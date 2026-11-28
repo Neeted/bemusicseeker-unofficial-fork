@@ -20,7 +20,7 @@ internal interface ISelectedChartResourceHealthStore
 }
 
 /// <summary>
-/// 選択した譜面の資源警告に関する操作の結果です。再スキャンは <see cref="MaintenanceRescanWorkflowOwner.RequestSelectedAsync"/> が同じ型で返します。
+/// 選択した譜面の資源警告に関する操作の結果です。再スキャンは <see cref="ChartMaintenanceWorkflowOwner.RequestSelectedAsync"/> が同じ型で返します。
 /// </summary>
 internal sealed class SelectedChartResourceHealthWorkflowResult
 {
@@ -60,7 +60,7 @@ internal sealed class SelectedChartResourceHealthWorkflowResult
 
 /// <summary>
 /// 選択した譜面の資源警告の無視指定を、Lの受付から保存・参照通知まで同じ権限で処理します。
-/// 再スキャンは進捗・取消・終端を持つ <see cref="MaintenanceRescanWorkflowOwner"/> が担当します。
+/// 再スキャンは進捗・取消・終端を持つ <see cref="ChartMaintenanceWorkflowOwner"/> が担当します。
 /// </summary>
 internal sealed class SelectedChartResourceHealthWorkflowOwner
 {

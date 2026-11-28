@@ -1206,7 +1206,7 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
             MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
             BMSLibrary library = CreateLibrary(root, "song.db", viewModel);
             using var maintenanceEntered = new ManualResetEventSlim(false);
-            var maintenance = new MaintenanceRescanWorkflowOwner(
+            var maintenance = new ChartMaintenanceWorkflowOwner(
                 (current, progress, token, capability, readFailures) =>
                 {
                     maintenanceEntered.Set();

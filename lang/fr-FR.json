@@ -410,6 +410,8 @@
   "Pending": "En attente",
   "Msg_failed_play": "La lecture a échoué.",
   "Mark_fixed": "Marquer comme corrigé",
+  "Redetect_encoding": "Redétecter l’encodage des caractères",
+  "Maintenance_encoding_progress_label_format": "Correction de l’encodage des caractères {0}/{1}",
   "PlaylistProp_headeruri": "URI d’en-tête : ",
   "Details_show_diag_chartview": "Afficher un message de confirmation lors de l’enregistrement dans le visualiseur de charts",
   "PlaylistProp_syncmode": "Mode de synchronisation",

@@ -41,7 +41,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.AreEqual(path, firstReadback.Table<LR2SongDBExtended.install>().Single().path);
             Assert.IsNull(firstReadback.Find<LR2SongDB.song>(companionPath));
         }
-        fixture.Library.SetBMSFilesEncoding([original.Chart], "big5", pendingEntries: [original]);
+        fixture.Library.AssignEncoding([original.Chart], "big5", pendingEntries: [original]);
         InstallEncodingTestInput.AssertFixed(original.Chart, path);
         fixture.Options = fixture.CreateOptions(true, false);
         Assert.IsTrue(fixture.Owner.Enqueue([source]));

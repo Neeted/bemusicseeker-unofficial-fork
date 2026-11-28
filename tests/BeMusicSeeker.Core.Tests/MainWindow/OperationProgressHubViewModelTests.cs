@@ -479,6 +479,54 @@ public sealed class OperationProgressHubViewModelTests
         Assert.IsNull(GetRow(hub, "maintenance"));
     }
 
+    /// <summary>
+    /// 文字コード操作は、再スキャンと同じ操作の進捗の一行（同じ行名・件数・最大値・取消の操作）を一つだけ、文字コード操作の表示名の書式（再スキャンの書式と異なる文字列）で表示する。
+    /// 取消の要求後は取消の操作を外し、終端で行を消す。続けて選択の再スキャンを開始すると、表示名は再スキャンの書式へ戻る。
+    /// 再スキャンの表示名の流用、文字コード操作の後に表示名が残る誤り、取消の操作の欠落・残留、終端後の行の残留を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task EncodingOperationPresentation_UsesEncodingLabelAndCancel()
+    {
+        var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        using var fixture = ProgressWorkflowFixture.Create(hub);
+
+        Task<SelectedChartResourceHealthWorkflowResult> encoding = fixture.StartEncodingMaintenanceProgress();
+        fixture.MaintenanceProgressStarted.Wait();
+        OperationProgressRow row = hub.Rows.Single(candidate => candidate.Key == "maintenance");
+        Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_encoding_progress_label_format, 1, 1), row.Label);
+        Assert.AreNotEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format, 1, 1), row.Label, "再スキャンの表示名と区別できる。");
+        Assert.AreEqual(1.0, row.Maximum);
+        Assert.AreEqual(1.0, row.Value);
+        Assert.AreEqual(OperationProgressAction.CancelMaintenance, row.Action, "取消の操作がある。");
+
+        fixture.Maintenance.Cancel();
+        Assert.AreEqual(OperationProgressAction.None, GetRow(hub, "maintenance")!.Action, "取消の要求後は取消の操作を外す。");
+
+        using var progressCleared = new ManualResetEventSlim(false);
+        hub.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(hub.Rows) && GetRow(hub, "maintenance") == null)
+            {
+                progressCleared.Set();
+            }
+        };
+        fixture.ReleaseMaintenanceProgress();
+        SelectedChartResourceHealthWorkflowResult result = await encoding;
+        await fixture.Maintenance.WaitForIdleAsync();
+        progressCleared.Wait();
+        Assert.IsTrue(result.Canceled);
+        Assert.IsNull(GetRow(hub, "maintenance"));
+
+        // 続く選択の再スキャンでは、再スキャンの書式へ戻る。
+        fixture.ResetMaintenanceProgressStart();
+        Task<SelectedChartResourceHealthWorkflowResult> selected = fixture.StartSelectedMaintenanceProgress();
+        fixture.MaintenanceProgressStarted.Wait();
+        Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format, 1, 1), GetRow(hub, "maintenance")!.Label);
+        fixture.ReleaseMaintenanceProgress();
+        await selected;
+        await fixture.Maintenance.WaitForIdleAsync();
+    }
+
     /// <summary>同じHubへ導入・再走査・フォルダ変更の通知源を二度接続すると拒否し、重複通知購読を防ぎます。</summary>
     [TestMethod]
     public void WorkflowProgressSources_CannotBeAttachedTwice()
@@ -1693,7 +1741,7 @@ public sealed class OperationProgressHubViewModelTests
         private ProgressWorkflowFixture(
             TestWorkspace ownedWorkspace, string root,
             PackageInstallWorkflowOwner package,
-            MaintenanceRescanWorkflowOwner maintenance,
+            ChartMaintenanceWorkflowOwner maintenance,
             FolderAutoRenameWorkflowOwner folder,
             ManualResetEventSlim packageProgressStarted,
             ManualResetEventSlim maintenanceProgressStarted,
@@ -1714,7 +1762,7 @@ public sealed class OperationProgressHubViewModelTests
         /// <summary>受理した実導入処理がmutation portへ到達した回数を取得します。</summary>
         internal int PackageExecutionCount => Volatile.Read(ref packageExecutionCount);
 
-        internal MaintenanceRescanWorkflowOwner Maintenance { get; }
+        internal ChartMaintenanceWorkflowOwner Maintenance { get; }
 
         internal FolderAutoRenameWorkflowOwner Folder { get; }
 
@@ -1762,7 +1810,7 @@ public sealed class OperationProgressHubViewModelTests
                         action();
                         return true;
                     });
-                var maintenance = new MaintenanceRescanWorkflowOwner(
+                var maintenance = new ChartMaintenanceWorkflowOwner(
                     (current, progress, token, capability, readFailures) =>
                     {
                         progress(new MaintenanceWorkflowProgress { TotalCount = 1, ProcessedCount = 1 });
@@ -1778,6 +1826,13 @@ public sealed class OperationProgressHubViewModelTests
                     action => action(),
                     dialogs: new AcceptedDialogService(),
                     executeSelected: (current, request, progress, token, capability, readFailures) =>
+                    {
+                        progress(new MaintenanceWorkflowProgress { TotalCount = 1, ProcessedCount = 1 });
+                        maintenanceProgressStarted.Set();
+                        fixture.maintenanceRelease.Wait();
+                        return new MaintenanceWorkflowResult { Canceled = token.IsCancellationRequested };
+                    },
+                    executeEncoding: (current, request, progress, token, capability, readFailures) =>
                     {
                         progress(new MaintenanceWorkflowProgress { TotalCount = 1, ProcessedCount = 1 });
                         maintenanceProgressStarted.Set();
@@ -1848,6 +1903,23 @@ public sealed class OperationProgressHubViewModelTests
                 ChartOperationCapabilities.RunResourceHealthCheck);
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([target], out ChartResourceHealthRequest? request));
             return Maintenance.RequestSelectedAsync(request!);
+        }
+
+        /// <summary>文字コード操作（再判定）の結果を待たずに開始します。結果は実行の終端まで返りません。</summary>
+        internal Task<SelectedChartResourceHealthWorkflowResult> StartEncodingMaintenanceProgress()
+        {
+            var chart = new ChartFile(ChartFileKind.Bms, Path.Combine(root, "encoding.bms"), "encoding-hash", null, "Title", "Title", "Artist", "Genre", "Folder", string.Empty, string.Empty, null, null, null);
+            var target = new ChartOperationTarget(
+                chart, null, ChartOperationSourceScope.Library, isOwned: true, isPending: false, isPlaylistMissing: false,
+                ChartOperationCapabilities.RunBmsEncodingFix);
+            return Maintenance.RequestEncodingAsync(new SelectedChartEncodingRequest([target], string.Empty, redetect: true));
+        }
+
+        /// <summary>保守の実行の開始の合図と解放を初期化し、続く実行を同じ手順で観測できるようにします。</summary>
+        internal void ResetMaintenanceProgressStart()
+        {
+            MaintenanceProgressStarted.Reset();
+            maintenanceRelease.Reset();
         }
 
         internal void StartMaintenanceProgress()

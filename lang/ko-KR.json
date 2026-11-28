@@ -410,6 +410,8 @@
   "Pending": "보류",
   "Msg_failed_play": "재생하지 못했습니다.",
   "Mark_fixed": "수정 완료로 표시",
+  "Redetect_encoding": "문자 인코딩 다시 판별",
+  "Maintenance_encoding_progress_label_format": "문자 인코딩 수정 {0}/{1}",
   "PlaylistProp_headeruri": "헤더 URI: ",
   "Details_show_diag_chartview": "채보 뷰어 등록 시 확인 메시지 표시",
   "PlaylistProp_syncmode": "동기화 모드",

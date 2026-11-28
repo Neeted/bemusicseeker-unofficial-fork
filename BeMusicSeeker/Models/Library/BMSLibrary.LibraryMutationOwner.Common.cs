@@ -1096,7 +1096,8 @@ internal sealed partial class LibraryMutationOwner
         CatalogMaintenanceOperationReceipt receipt,
         out MaintenanceWorkflowResult workflowResult,
         out ResourceHealthIndexMutation resourceHealthMutation,
-        out Action duplicateChartGroupsPostLeaseNotification)
+        out Action duplicateChartGroupsPostLeaseNotification,
+        bool warningPresentationChanged = false)
     {
         duplicateChartGroupsPostLeaseNotification = null;
         workflowResult = receipt?.WorkflowResult?.ToMutable() ?? new MaintenanceWorkflowResult();
@@ -1106,6 +1107,8 @@ internal sealed partial class LibraryMutationOwner
             resourceHealthMutation,
             workflowResult.HasUpdates);
         mutationResult.PresentationChangedCharts.AddRange(workflowResult.ChangedCharts);
+        // 文字コード操作は修正済み状態だけが変わる場合も、文字化けチェックの一覧へ反映します。変更がなければ通知を増やしません。
+        mutationResult.WarningPresentationChanged |= warningPresentationChanged && workflowResult.HasUpdates;
         mutationResult.OwnedCollectionChanged = receipt?.BasicValuesChanged == true;
         duplicateChartGroupsPostLeaseNotification = ApplyOwnedChartCollectionMutation(
             mutationResult,
@@ -1637,6 +1640,7 @@ internal sealed partial class LibraryMutationOwner
     /// 確定済み maintenance target を canonical writer と共通 semantic 反映へ渡し、
     /// lease 解放後に実行する公開 action を組み立てます。
     /// 明示された保留項目は所持分の必要なDB保存が成功してから同じentryへ反映します。保留だけならDB確定を必要とせず、所持全体のdispatchへ追加しません。
+    /// 文字コード操作の区分は、保留へ文字コード変更として反映し（元配置の健康度も置き換える）、保存の失敗では例外を返す前に失敗記録を一回公開します。他の区分の失敗時の扱いは変えません。
     /// </summary>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceCore(
         ResourceMaintenanceTargetSet maintenanceTargets,
@@ -1650,27 +1654,49 @@ internal sealed partial class LibraryMutationOwner
         Action<Action> postLeaseNotificationObserver = null,
         IReadOnlyList<PackageChartEntry> pendingEntries = null,
         MaintenanceReadFailureCollector readFailures = null,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        string assignedEncoding = null)
     {
         postCommitEffect = null;
         CatalogWriteFailureFact deferredFailureFact = null;
         Action catalogPostCommitEffects = null;
-        CatalogMaintenanceOperationReceipt receipt = catalogMaintenanceOwner.ApplyMaintenance(
-            maintenanceTargets,
-            kind,
-            progressReporter,
-            cancellationToken,
-            resourceHealthIndexUpdateMode,
-            resourceHealthMutationReason,
-            captureFailureFact: fact => deferredFailureFact = fact,
-            postCommitEffectsObserver: action => catalogPostCommitEffects = action,
-            selectedPendingPaths: (pendingEntries ?? []).Where(entry => entry.Chart.Token == null)
-                .Select(entry => entry.Chart.Path).ToHashSet(StringComparer.Ordinal),
-            readFailures: readFailures,
-            resourceScanPaths: resourceScanPaths);
+        bool encodingOperation = kind is MaintenanceEvaluationKind.EncodingAssignment or MaintenanceEvaluationKind.EncodingRedetection;
+        CatalogMaintenanceOperationReceipt receipt;
+        try
+        {
+            receipt = catalogMaintenanceOwner.ApplyMaintenance(
+                maintenanceTargets,
+                kind,
+                progressReporter,
+                cancellationToken,
+                resourceHealthIndexUpdateMode,
+                resourceHealthMutationReason,
+                captureFailureFact: fact => deferredFailureFact = fact,
+                postCommitEffectsObserver: action => catalogPostCommitEffects = action,
+                selectedPendingPaths: (pendingEntries ?? []).Where(entry => entry.Chart.Token == null)
+                    .Select(entry => entry.Chart.Path).ToHashSet(StringComparer.Ordinal),
+                readFailures: readFailures,
+                resourceScanPaths: resourceScanPaths,
+                assignedEncoding: assignedEncoding);
+        }
+        catch when (encodingOperation)
+        {
+            // 文字コード操作の保存失敗は、LR2同期の状態の段階表示とログへ届くよう、例外を返す前に失敗記録を一回公開します。
+            // 正常終了時の公開へは到達しないため、ここで公開しても二重になりません。他の区分の失敗時の扱いは変えません。
+            catalogMutationOwner.PublishCatalogWriteFailureFactBestEffort(deferredFailureFact);
+            throw;
+        }
         MaintenanceWorkflowResult workflowResult;
         currentMaintenanceTargetCharts = [.. maintenanceTargets.Charts];
-        ApplyPendingResourceHealth(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        // 所持分の保存が成功した後に、評価済みの保留項目だけを反映します。文字コード操作は元配置の健康度も新しい値へ置き換えます。
+        if (encodingOperation)
+        {
+            ApplyPendingEncoding(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        }
+        else
+        {
+            ApplyPendingResourceHealth(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        }
         resourceHealthMutationReason = receipt.Reason;
         ResourceHealthIndexMutation resourceHealthMutation;
         Action duplicateChartGroupsPostLeaseNotification;
@@ -1678,7 +1704,8 @@ internal sealed partial class LibraryMutationOwner
             receipt,
             out workflowResult,
             out resourceHealthMutation,
-            out duplicateChartGroupsPostLeaseNotification);
+            out duplicateChartGroupsPostLeaseNotification,
+            warningPresentationChanged: encodingOperation);
         postCommitEffect = () =>
         {
             TryInvokePostLeaseNotification(

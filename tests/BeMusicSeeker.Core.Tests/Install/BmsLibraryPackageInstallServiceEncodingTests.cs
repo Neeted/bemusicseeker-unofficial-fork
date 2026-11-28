@@ -54,7 +54,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
             try
             {
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
                 InstallEncodingTestInput.AssertFixed(entry.Chart, sourcePath);
                 if (estimated) { Assert.AreEqual(0, entry.Chart.WAVHealth); entry.SetInstallDestinationPathOnly(destination); }
                 ResourceHealthMaintenanceSnapshot sourceHealth = entry.Chart.ResourceHealthMaintenanceSnapshot with
@@ -173,7 +173,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
             try
             {
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
                 InstallEncodingTestInput.AssertFixed(entry.Chart, path);
                 LR2SongDBExtended.maintenance otherBefore;
                 using (LR2SongDBExtended before = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), database).OpenSongDbReadOnly())

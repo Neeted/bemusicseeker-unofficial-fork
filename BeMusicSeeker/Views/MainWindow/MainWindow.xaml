@@ -204,6 +204,7 @@
           <MenuItem Tag="gb2312" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Encoding_ChineseSimplified_GB2312, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
           <MenuItem Tag="big5" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Encoding_ChineseTraditional_Big5, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
           <MenuItem Tag="" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Mark_fixed, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
+          <MenuItem Tag="redetect" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Redetect_encoding, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
         </MenuItem>
         <MenuItem Name="tableContextMenuItemFullScanCheck">
           <MenuItem.Header>

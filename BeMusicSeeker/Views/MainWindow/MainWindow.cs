@@ -6901,7 +6901,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             bool canFixEncoding = contextMenuState.CanFixEncoding;
             menuItem17.Visibility = ((!canFixEncoding) ? Visibility.Collapsed : Visibility.Visible);
-            menuItem17.IsEnabled = canFixEncoding;
+            // 再スキャンまたは文字コード操作の実行中は、受付の前の入力として項目を無効にします。
+            menuItem17.IsEnabled = canFixEncoding && maintenanceRescanTerminal.IsActive != true;
         }
         if (menuItem9 != null)
         {
@@ -7970,25 +7971,30 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary>文字コード再判定の項目のTagです。指定する文字コード名やマーク（空）とは区別します。</summary>
+    private const string EncodingRedetectTag = "redetect";
+
     private async void fixEncodingSelectedBMS(object sender, RoutedEventArgs e)
     {
         try
         {
             if (e.Source is MenuItem menuItem && TryGetContextMenuRow(e.Source, out _))
             {
+                // 文字コードの指定・マーク・再判定は同じ入口です。再判定の項目はTagに redetect を持ちます。
+                string tag = menuItem.Tag?.ToString() ?? string.Empty;
+                bool redetect = string.Equals(tag, EncodingRedetectTag, StringComparison.Ordinal);
                 SelectedChartEncodingRequest request = new(
                     GetSelectedChartTargets(ChartOperationCapabilities.RunBmsEncodingFix),
-                    menuItem.Tag.ToString());
+                    redetect ? string.Empty : tag,
+                    redetect);
                 if (!request.HasTargets || base.DataContext is not MainWindowViewModel viewModel)
                 {
                     return;
                 }
-                SelectedChartMutationResult result = await selectedChartContextMenuTerminals.SelectedChartMutation.ApplyEncodingAsync(request);
-                if (result.Succeeded)
-                {
-                    e.Handled = true;
-                }
-                else if (result.Failure != null)
+                e.Handled = true;
+                // 進捗と取消は共有の進捗行が担い、結果は実行の終端まで待って受け取ります。使用中・取消・未開始は報告しません。
+                SelectedChartResourceHealthWorkflowResult result = await selectedChartContextMenuTerminals.SelectedChartEncoding.ApplyAsync(request);
+                if (!result.Succeeded && result.Failure != null)
                 {
                     await NotifyMainWindowOperationFailureAsync(result.Failure, "fixEncodingSelectedBMS");
                 }

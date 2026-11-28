@@ -15,6 +15,7 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
     internal MainWindowSelectedChartContextMenuTerminals(
         MainWindowSelectedChartMutationTerminal selectedChartMutation,
         MainWindowSelectedChartResourceHealthTerminal selectedChartResourceHealth,
+        MainWindowSelectedChartEncodingTerminal selectedChartEncoding,
         MainWindowSelectedChartAudioConversionTerminal selectedChartAudioConversion,
         MainWindowChartInfoParseFailureRemovalTerminal chartInfoParseFailureRemoval,
         MainWindowScoreViewerTerminal scoreViewer,
@@ -22,6 +23,7 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
     {
         SelectedChartMutation = selectedChartMutation ?? throw new ArgumentNullException(nameof(selectedChartMutation));
         SelectedChartResourceHealth = selectedChartResourceHealth ?? throw new ArgumentNullException(nameof(selectedChartResourceHealth));
+        SelectedChartEncoding = selectedChartEncoding ?? throw new ArgumentNullException(nameof(selectedChartEncoding));
         SelectedChartAudioConversion = selectedChartAudioConversion ?? throw new ArgumentNullException(nameof(selectedChartAudioConversion));
         ChartInfoParseFailureRemoval = chartInfoParseFailureRemoval ?? throw new ArgumentNullException(nameof(chartInfoParseFailureRemoval));
         ScoreViewer = scoreViewer ?? throw new ArgumentNullException(nameof(scoreViewer));
@@ -31,6 +33,8 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
     internal MainWindowSelectedChartMutationTerminal SelectedChartMutation { get; }
 
     internal MainWindowSelectedChartResourceHealthTerminal SelectedChartResourceHealth { get; }
+
+    internal MainWindowSelectedChartEncodingTerminal SelectedChartEncoding { get; }
 
     internal MainWindowSelectedChartAudioConversionTerminal SelectedChartAudioConversion { get; }
 
@@ -47,11 +51,12 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
             new MainWindowSelectedChartMutationTerminal(
                 viewModel.SelectedChartMutations.DeleteAsync,
                 viewModel.SelectedChartMutations.RenameInvalidExtensionsAsync,
-                viewModel.SelectedChartMutations.MoveAsync,
-                viewModel.SelectedChartMutations.ApplyEncodingAsync),
+                viewModel.SelectedChartMutations.MoveAsync),
             new MainWindowSelectedChartResourceHealthTerminal(
                 viewModel.MaintenanceRescanWorkflow.RequestSelectedAsync,
                 viewModel.SelectedChartResourceHealth.SetWarningsIgnored),
+            new MainWindowSelectedChartEncodingTerminal(
+                viewModel.MaintenanceRescanWorkflow.RequestEncodingAsync),
             new MainWindowSelectedChartAudioConversionTerminal(
                 viewModel.SelectedChartAudioConversion.RunAsync),
             new MainWindowChartInfoParseFailureRemovalTerminal(
@@ -78,18 +83,15 @@ internal sealed class MainWindowSelectedChartMutationTerminal
     private readonly Func<SelectedChartDeleteRequest, Task<SelectedChartMutationResult>> delete;
     private readonly Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions;
     private readonly Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move;
-    private readonly Func<SelectedChartEncodingRequest, Task<SelectedChartMutationResult>> applyEncoding;
 
     internal MainWindowSelectedChartMutationTerminal(
         Func<SelectedChartDeleteRequest, Task<SelectedChartMutationResult>> delete,
         Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions,
-        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move,
-        Func<SelectedChartEncodingRequest, Task<SelectedChartMutationResult>> applyEncoding)
+        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move)
     {
         this.delete = delete ?? throw new ArgumentNullException(nameof(delete));
         this.renameInvalidExtensions = renameInvalidExtensions ?? throw new ArgumentNullException(nameof(renameInvalidExtensions));
         this.move = move ?? throw new ArgumentNullException(nameof(move));
-        this.applyEncoding = applyEncoding ?? throw new ArgumentNullException(nameof(applyEncoding));
     }
 
     internal Task<SelectedChartMutationResult> DeleteAsync(SelectedChartDeleteRequest request)
@@ -100,10 +102,24 @@ internal sealed class MainWindowSelectedChartMutationTerminal
 
     internal Task<SelectedChartMutationResult> MoveAsync(SelectedChartMoveRequest request)
         => move(request ?? throw new ArgumentNullException(nameof(request)));
+}
 
-    /// <summary>文字コードの保存と反映通知の終端を呼出し元へ返します。</summary>
-    internal Task<SelectedChartMutationResult> ApplyEncodingAsync(SelectedChartEncodingRequest request)
-        => applyEncoding(request ?? throw new ArgumentNullException(nameof(request)));
+/// <summary>
+/// Narrows selected-chart encoding requests (assign, mark fixed, redetect) to the shared maintenance owner.
+/// </summary>
+internal sealed class MainWindowSelectedChartEncodingTerminal
+{
+    private readonly Func<SelectedChartEncodingRequest, Task<SelectedChartResourceHealthWorkflowResult>> apply;
+
+    internal MainWindowSelectedChartEncodingTerminal(
+        Func<SelectedChartEncodingRequest, Task<SelectedChartResourceHealthWorkflowResult>> apply)
+    {
+        this.apply = apply ?? throw new ArgumentNullException(nameof(apply));
+    }
+
+    /// <summary>文字コード操作の実行の終端まで待って結果を返します。進捗と取消は共有の進捗行が担います。</summary>
+    internal Task<SelectedChartResourceHealthWorkflowResult> ApplyAsync(SelectedChartEncodingRequest request)
+        => apply(request ?? throw new ArgumentNullException(nameof(request)));
 }
 
 /// <summary>

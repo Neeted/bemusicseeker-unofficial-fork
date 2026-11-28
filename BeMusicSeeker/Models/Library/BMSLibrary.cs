@@ -8065,7 +8065,8 @@ public partial class BMSLibrary : ObservableObject
         LibraryFileMutationCapability capability = null,
         Action<Action> postLeaseNotificationObserver = null,
         IReadOnlyList<PackageChartEntry> pendingEntries = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        string assignedEncoding = null)
     {
         if (charts == null)
         {
@@ -8099,7 +8100,8 @@ public partial class BMSLibrary : ObservableObject
                     out _,
                     out postCommitEffect,
                     pendingEntries: pendingEntries,
-                    readFailures: readFailures);
+                    readFailures: readFailures,
+                    assignedEncoding: assignedEncoding);
             }
         }
         catch
@@ -8416,40 +8418,44 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>
-    /// 指定した所持譜面と明示した保留項目の文字コードを確定します。所持分の必要なDB保存が成功してから反映し、保留だけならDB保存を要求せず同じ項目の寿命内に保持します。
+    /// 選択した所持譜面と保留項目の文字コードを、保守のパイプラインで一括して指定・マーク・再判定します。
+    /// 譜面ファイルの読取りと評価は並列で行い、書込みロックを保持しません。取消時は、評価済みの対象だけを最後の一回の保存の対象にして確定し、残りは変更しません。
+    /// 保存は評価の途中の書込みを蓄積して一回のトランザクションで行い、所持分の保存が成功してから現在値と選択した保留項目へ反映します。保留はDBへ保存しません。
+    /// 保存に失敗した場合は、所持・保留とも新しい値を反映せず例外にします（再スキャンと同じです）。
     /// </summary>
-    internal void SetBMSFilesEncoding(IEnumerable<ChartFile> charts, string encoding = "", LibraryFileMutationCapability capability = null,
-        IReadOnlyList<PackageChartEntry> pendingEntries = null)
+    /// <param name="charts">対象の所持譜面。BMSONは対象にしません。</param>
+    /// <param name="redetect">真なら保存済みの指定を捨てて自動判定で決め直す文字コード再判定、偽なら <paramref name="encoding"/> の指定・マークです。</param>
+    /// <param name="encoding">指定する文字コード名。空ならマークです。<paramref name="redetect"/> が真のときは使いません。</param>
+    /// <param name="progressReporter">進捗通知。</param>
+    /// <param name="cancellationToken">読取りの前に確認する取消 token。</param>
+    /// <param name="capability">親操作が保持する生存L権限。nullは新規非待機受付です。</param>
+    /// <param name="pendingEntries">選択した保留項目。同じ項目の寿命内へ結果を反映します。</param>
+    /// <param name="readFailures">読込み失敗の収集先。モデルは表示せず、受付を保持した呼出元が解放後に表示します。</param>
+    internal MaintenanceWorkflowResult ApplyEncodingOperation(
+        IEnumerable<ChartFile> charts,
+        bool redetect,
+        string encoding,
+        Action<MaintenanceWorkflowProgress> progressReporter = null,
+        CancellationToken cancellationToken = default,
+        LibraryFileMutationCapability capability = null,
+        IReadOnlyList<PackageChartEntry> pendingEntries = null,
+        MaintenanceReadFailureCollector readFailures = null)
     {
-        if (charts == null)
-        {
-            throw new ArgumentNullException("charts");
-        }
-        if (charts == null || charts.Count() == 0)
-        {
-            return;
-        }
-        if (capability == null && TryBlockLr2SongDbSyncMutation(nameof(SetBMSFilesEncoding)))
-        {
-            return;
-        }
-        using LibraryFileMutationLease mutationReservation = TryBeginLr2SongDbSyncBlockedMutation(
-            nameof(SetBMSFilesEncoding), capability: capability);
-        if (mutationReservation == null)
-        {
-            return;
-        }
-        MaintenanceEncodingUpdateResult result;
-        using (rwlockBMSFilesInitializedMin.GetReaderGuard())
-        {
-            using (rwlockBMSFiles.GetWriterGuard())
-            {
-                result = catalogMaintenanceOwner.ApplyEncoding(charts, encoding, pendingEntries);
-            }
-        }
-        libraryMutationOwner.ApplyPendingEncoding(pendingEntries, result.ChangedCharts);
-        libraryMutationOwner.DispatchWarningPresentationChanged("encoding_changed",
-            changedCharts: result.ChangedCharts.Where(chart => chart.Token != null).ToArray(), basicValuesChanged: result.SongMetadataUpdates.Count > 0, resourceHealthMutation: result.ResourceHealthMutation);
+        ArgumentNullException.ThrowIfNull(charts);
+        // 従来どおり、所持の対象は所持識別を持つ譜面だけにし、保留は明示した項目からだけ取ります。
+        // 項目参照のない未所持の譜面を所持と同じ保存へ入れません。
+        IEnumerable<ChartFile> targets = charts.Where(chart => chart?.Token != null)
+            .Concat((pendingEntries ?? []).Select(entry => entry.Chart).Where(chart => chart?.Token == null));
+        return ApplyCatalogMaintenance(
+            targets,
+            kind: redetect ? MaintenanceEvaluationKind.EncodingRedetection : MaintenanceEvaluationKind.EncodingAssignment,
+            progressReporter: progressReporter,
+            cancellationToken: cancellationToken,
+            resourceHealthMutationReason: "encoding_changed",
+            capability: capability,
+            pendingEntries: pendingEntries,
+            readFailures: readFailures,
+            assignedEncoding: redetect ? null : encoding ?? string.Empty);
     }
 
     /// <summary>

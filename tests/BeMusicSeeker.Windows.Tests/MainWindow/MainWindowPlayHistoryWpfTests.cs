@@ -1074,8 +1074,9 @@ public sealed class MainWindowPlayHistoryWpfTests
             input => { RightClickActionSettingsParseResult parsed = RightClickActionSettingsSerializer.Parse(settings.RightClickActionsJson); Assert.IsTrue(parsed.Succeeded); return RightClickActionResolver.Resolve(parsed.Settings, input); },
             (input, kind, id) => { configured(input, kind, id); return ExternalConfiguredActionResult.Success; });
         return new MainWindowSelectedChartContextMenuTerminals(
-            new MainWindowSelectedChartMutationTerminal(_ => throw new AssertFailedException(), _ => throw new AssertFailedException(), _ => throw new AssertFailedException(), _ => throw new AssertFailedException()),
+            new MainWindowSelectedChartMutationTerminal(_ => throw new AssertFailedException(), _ => throw new AssertFailedException(), _ => throw new AssertFailedException()),
             new MainWindowSelectedChartResourceHealthTerminal(_ => throw new AssertFailedException(), (_, _) => throw new AssertFailedException()),
+            new MainWindowSelectedChartEncodingTerminal(_ => throw new AssertFailedException()),
             new MainWindowSelectedChartAudioConversionTerminal((_, _) => throw new AssertFailedException()),
             new MainWindowChartInfoParseFailureRemovalTerminal(_ => throw new AssertFailedException()),
             scoreViewer ?? new MainWindowScoreViewerTerminal((_, _) => throw new AssertFailedException()), external);

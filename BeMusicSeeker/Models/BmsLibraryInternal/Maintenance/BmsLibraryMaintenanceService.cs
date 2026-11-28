@@ -484,47 +484,6 @@ internal sealed class BmsLibraryMaintenanceService
         return changes;
     }
 
-    /// <summary>確定した文字コードを同じ入力の生メタデータへ適用した不変値を返します。</summary>
-    public MaintenanceEncodingUpdateResult ApplyEncoding(IEnumerable<ChartFile> charts, string encoding)
-    {
-        var result = new MaintenanceEncodingUpdateResult();
-        foreach (ChartFile chart in (charts ?? []).Where(chart => chart?.Kind == ChartFileKind.Bms))
-        {
-            ResourceHealthMaintenanceSnapshot info = GetResourceHealthSnapshot(chart)
-                ?? new ResourceHealthMaintenanceSnapshot { Path = chart.Path, Hash = chart.Md5, Origin = MaintenanceInfoOrigin.Placeholder };
-            string nextEncoding = string.IsNullOrWhiteSpace(encoding)
-                ? ((info.Encoding?.EndsWith("?", StringComparison.Ordinal) == true && info.Encoding != "shift_jis?") || info.Encoding == "unknown" ? "shift_jis" : info.Encoding)
-                : encoding;
-            if (string.IsNullOrWhiteSpace(nextEncoding))
-            {
-                continue;
-            }
-
-            ChartFile updated = chart;
-            ResourceHealthMaintenanceSnapshot nextInfo = info;
-            bool reparsed = false;
-            if (LongPathFileSystem.FileExists(chart.Path))
-            {
-                ChartFileSnapshot snapshot = ChartFileContentReader.ReadSnapshot(chart.Path);
-                updated = BmsChartFileParser.ApplyEncoding(snapshot, chart, nextEncoding);
-                reparsed = true;
-                nextInfo = (BuildResourceHealthSnapshot(updated) ?? updated.ResourceHealthMaintenanceSnapshot) with { FilesWarningIgnored = info.FilesWarningIgnored };
-            }
-            nextInfo = nextInfo with { Encoding = nextEncoding, EncodingFixed = true };
-            bool metadataChanged = !HasSameDecodedMetadataText(chart, updated);
-            if (metadataChanged || !Equals(info with { Origin = nextInfo.Origin }, nextInfo)
-                || (chart.Resources != null && !chart.Resources.SequenceEqual(updated.Resources ?? []))
-                || (chart.Token == null && reparsed))
-            {
-                updated = ChartFileProjection.WithMaintenance(updated, nextInfo);
-                if (metadataChanged) { result.SongMetadataUpdates.Add(SongMetadataUpdate.FromChart(updated)); }
-                if (!Equals(info with { Origin = nextInfo.Origin }, nextInfo)) { result.MaintenanceInfosToUpsert.Add(nextInfo); }
-                result.ChangedCharts.Add(updated);
-            }
-        }
-        return result;
-    }
-
     /// <summary>文字コード再解釈で復号した生メタデータと合成表示の8文字列を比較し、DB保存と表示更新の必要性を判断します。</summary>
     /// <remarks>保守・警告を含む現在値全体の同値判定や、カタログ版の進行条件には使いません。</remarks>
     internal static bool HasSameDecodedMetadataText(ChartFile left, ChartFile right)
@@ -595,15 +554,17 @@ internal sealed class BmsLibraryMaintenanceService
         }
     }
 
-    /// <summary>評価を完了してから一つの不変要求を確定します。読取りに失敗した対象は窓口へ触れずに <see cref="MaintenanceWorkflowResult.ReadFailures"/> へ集め、評価対象から外して続行します。<paramref name="kind"/> が <see cref="MaintenanceEvaluationKind.ResourceScan"/> なら、全対象を読み直して健康度だけを再計算し、保存済みの文字コード・修正済み状態・文字メタデータ・無視指定を保持します。文字コードが未判定の所持BMSだけは初回の解析と同じ自動判定で補完します。保守値が同じなら保存しません。明示した選択保留は文字コードを維持してsongを保存せず、成功評価を保存差分と独立して返します。取消時も評価済み対象を従来どおり確定します。選択保留は現在の項目だけを比較元とし、DBへ保存しません。</summary>
+    /// <summary>評価を完了してから一つの不変要求を確定します。読取りに失敗した対象は窓口へ触れずに <see cref="MaintenanceWorkflowResult.ReadFailures"/> へ集め、評価対象から外して続行します。<paramref name="kind"/> が <see cref="MaintenanceEvaluationKind.ResourceScan"/> なら、全対象を読み直して健康度だけを再計算し、保存済みの文字コード・修正済み状態・文字メタデータ・無視指定を保持します。文字コードが未判定の所持BMSだけは初回の解析と同じ自動判定で補完します。保守値が同じなら保存しません。<see cref="MaintenanceEvaluationKind.EncodingRedetection"/> は保存済みの指定を捨てて自動判定で決め直し、<see cref="MaintenanceEvaluationKind.EncodingAssignment"/> は <paramref name="assignedEncoding"/> の名前で読み直して修正済みにします。
+    /// 明示した選択保留は、文字コード再判定と指定・マークでは新しい文字コードで、それ以外の区分では現在の文字コードを維持して評価し、成功評価を保存差分と独立して返します。選択保留はどの区分でも現在の項目だけを比較元とし、songと保守行をDBへ保存しません。取消時も評価済み対象を従来どおり確定します。</summary>
     /// <param name="resourceScanPaths">対象のうち、<paramref name="kind"/> に関わらずリソーススキャンで評価する譜面の経路です。導入で追加した譜面を新規解析にしたまま、同じ操作で再評価する導入先の既存譜面を同じ保存へ含めるために使います。省略時は全対象を <paramref name="kind"/> で評価します。</param>
+    /// <param name="assignedEncoding"><paramref name="kind"/> が <see cref="MaintenanceEvaluationKind.EncodingAssignment"/> のときに指定する文字コード名です。空ならマーク（保存済みの名前から次の名前を決める）で、名前が決まらない対象は読取りの前に対象から外します。BMSONは対象にしません。</param>
     public MaintenanceWorkflowResult UpdateMaintenanceInfo(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
         Func<CatalogMaintenanceWriteRequest, CatalogMaintenanceWriteReceipt> durableWrite,
         ResourceHealthLookupContext resourceLookupContext = null, Action<string> progressLogger = null,
         Action<MaintenanceWorkflowProgress> progressReporter = null, CancellationToken cancellationToken = default,
         Action durableCommitCompleted = null, Action<Action> postCommitEffectsSink = null,
         IReadOnlySet<string> selectedPendingPaths = null, MaintenanceReadFailureCollector readFailures = null,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null, string assignedEncoding = null)
     {
         if (durableWrite == null)
         {
@@ -623,7 +584,7 @@ internal sealed class BmsLibraryMaintenanceService
                 {
                     progressReporter?.Invoke(progress);
                 }
-            }, cancellationToken, selectedPendingPaths, readFailures, resourceScanPaths);
+            }, cancellationToken, selectedPendingPaths, readFailures, resourceScanPaths, assignedEncoding);
         ApplyDurableWrite(durableWrite, pending.CreateRequest(result.ChangedCharts));
         durableCommitCompleted?.Invoke();
         Action effects = () => { if (terminalProgress != null) { progressReporter?.Invoke(terminalProgress); } };
@@ -664,7 +625,8 @@ internal sealed class BmsLibraryMaintenanceService
         CancellationToken cancellationToken = default,
         IReadOnlySet<string> selectedPendingPaths = null,
         MaintenanceReadFailureCollector readFailures = null,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        string assignedEncoding = null)
     {
         var result = new MaintenanceWorkflowResult();
         if (readFailures != null)
@@ -677,7 +639,7 @@ internal sealed class BmsLibraryMaintenanceService
         }
 
         var stopwatch = Stopwatch.StartNew();
-        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, kind, selectedPendingPaths, resourceScanPaths);
+        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, kind, selectedPendingPaths, resourceScanPaths, assignedEncoding);
         result.CheckedFileCount = targets.Count;
         result.BmsResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && (target.EvaluationKind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true || string.IsNullOrWhiteSpace(target.Chart.EncodingName)));
         result.BmsonResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bmson);
@@ -794,7 +756,8 @@ internal sealed class BmsLibraryMaintenanceService
                 chunkCacheHitCount += itemResult.CacheHitCount;
                 chunkResourceIndexHitCount += itemResult.ResourceIndexHitCount;
                 chunkFileExistsFallbackCount += itemResult.FileExistsFallbackCount;
-                if (!item.Target.IsSelectedPending && itemResult.MaintenanceInfoChanged && itemResult.MaintenanceInfo?.IsInformationChecked == true)
+                if (!item.Target.IsSelectedPending && itemResult.MaintenanceInfoChanged
+                    && (itemResult.MaintenanceInfo?.IsInformationChecked == true || itemResult.PersistsUncheckedMaintenanceInfo))
                 {
                     changedMaintenanceInfos.Add(itemResult.MaintenanceInfo);
                 }
@@ -930,7 +893,12 @@ internal sealed class BmsLibraryMaintenanceService
                     long computeStart = Stopwatch.GetTimestamp();
                     MaintenanceEvaluationResult itemResult = null;
                     ChartFileSnapshot snapshot = null;
-                    if (candidate.Buffer != null)
+                    if (candidate.FileMissing)
+                    {
+                        // 文字コードの指定・マークで譜面ファイルが存在しない対象は、読込み失敗にせず名前と修正済みだけを評価します。
+                        itemResult = EvaluateEncodingAssignment(candidate.Target.Chart, null, candidate.Target.AssignedEncoding, candidate.Target.IsSelectedPending);
+                    }
+                    else if (candidate.Buffer != null)
                     {
                         long digestStart = Stopwatch.GetTimestamp();
                         snapshot = ChartFileContentReader.CreateSnapshot(candidate.Buffer);
@@ -1061,20 +1029,38 @@ internal sealed class BmsLibraryMaintenanceService
         return result;
     }
 
-    /// <summary>対象ごとの評価区分を決めます。<paramref name="resourceScanPaths"/> に含まれる経路の譜面だけを、<paramref name="kind"/> に関わらずリソーススキャンにします。</summary>
+    /// <summary>対象ごとの評価区分を決めます。<paramref name="resourceScanPaths"/> に含まれる経路の譜面だけを、<paramref name="kind"/> に関わらずリソーススキャンにします。文字コード操作の区分ではBMSだけを対象にし、マークで次の文字コード名が決まらない譜面は対象から外します。</summary>
     private static List<MaintenanceWorkflowTarget> CreateSnapshotPipelineTargets(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
-        IReadOnlySet<string> selectedPendingPaths, IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> selectedPendingPaths, IReadOnlySet<string> resourceScanPaths = null, string assignedEncoding = null)
         => [.. (charts ?? []).Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path))
             .Select(chart =>
             {
                 bool isSelectedPending = chart.Token == null && selectedPendingPaths?.Contains(chart.Path) == true;
                 MaintenanceEvaluationKind evaluationKind = chart.Token != null && resourceScanPaths?.Contains(chart.Path) == true
                     ? MaintenanceEvaluationKind.ResourceScan : kind;
-                return new MaintenanceWorkflowTarget(chart, isSelectedPending, evaluationKind);
+                string nextEncoding = evaluationKind == MaintenanceEvaluationKind.EncodingAssignment && chart.Kind == ChartFileKind.Bms
+                    ? ResolveAssignedEncoding(chart, assignedEncoding) : null;
+                return new MaintenanceWorkflowTarget(chart, isSelectedPending, evaluationKind, nextEncoding);
             })
-            .Where(target => target.EvaluationKind != MaintenanceEvaluationKind.MissingInformation
-                || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true
-                || (target.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(target.Chart.EncodingName)))];
+            .Where(target => target.EvaluationKind switch
+            {
+                MaintenanceEvaluationKind.EncodingAssignment => target.Kind == ChartFileKind.Bms && !string.IsNullOrWhiteSpace(target.AssignedEncoding),
+                MaintenanceEvaluationKind.EncodingRedetection => target.Kind == ChartFileKind.Bms,
+                MaintenanceEvaluationKind.MissingInformation => GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true
+                    || (target.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(target.Chart.EncodingName)),
+                _ => true
+            })];
+
+    /// <summary>指定した文字コード名、またはマークでの次の文字コード名を返します。末尾 ? の推定名と unknown は shift_jis にし、shift_jis? と確定名は保持します。決まらなければ空です。</summary>
+    private static string ResolveAssignedEncoding(ChartFile chart, string encoding)
+    {
+        if (!string.IsNullOrWhiteSpace(encoding))
+        {
+            return encoding;
+        }
+        string stored = GetResourceHealthSnapshot(chart)?.Encoding;
+        return (stored?.EndsWith("?", StringComparison.Ordinal) == true && stored != "shift_jis?") || stored == "unknown" ? "shift_jis" : stored;
+    }
 
     /// <summary>対象を読み取ります。回復可能な読込み失敗は窓口へ出さず、並列の読取りから安全に収集先へ集めます。</summary>
     private static MaintenanceWorkflowCandidate ReadMaintenanceWorkflowCandidate(
@@ -1085,6 +1071,11 @@ internal sealed class BmsLibraryMaintenanceService
         var stopwatch = Stopwatch.StartNew();
         try
         {
+            if (target.EvaluationKind == MaintenanceEvaluationKind.EncodingAssignment && !LongPathFileSystem.FileExists(target.Path))
+            {
+                stopwatch.Stop();
+                return new MaintenanceWorkflowCandidate(target, null, null, stopwatch.ElapsedTicks) { FileMissing = true };
+            }
             ChartFileReadBuffer buffer = ChartFileContentReader.ReadBuffer(target.Path);
             stopwatch.Stop();
             return new MaintenanceWorkflowCandidate(target, buffer, null, stopwatch.ElapsedTicks);
@@ -1099,7 +1090,9 @@ internal sealed class BmsLibraryMaintenanceService
 
     private static MaintenanceEvaluationResult EvaluateMaintenanceTarget(MaintenanceWorkflowTarget target,
         ChartFileSnapshot snapshot, ResourceHealthLookupContext lookupContext)
-        => EvaluateMaintenance(target.Chart, snapshot, lookupContext, target.EvaluationKind, selectedPending: target.IsSelectedPending);
+        => target.EvaluationKind == MaintenanceEvaluationKind.EncodingAssignment
+            ? EvaluateEncodingAssignment(target.Chart, snapshot, target.AssignedEncoding, target.IsSelectedPending)
+            : EvaluateMaintenance(target.Chart, snapshot, lookupContext, target.EvaluationKind, selectedPending: target.IsSelectedPending);
 
     /// <summary>基本解析で捕捉した同じ入力と共通値を使って、導入・走査用の短命な保守結果を返します。</summary>
     internal static MaintenanceEvaluationResult EvaluateMaintenanceForInline(ChartFile chart, ChartFileSnapshot snapshot,
@@ -1107,7 +1100,9 @@ internal sealed class BmsLibraryMaintenanceService
         BmsEncodingDetectionResult detectedEncoding = null)
         => EvaluateMaintenance(chart, snapshot, lookupContext ?? new ResourceHealthLookupContext(null), kind, detectedEncoding, reuseCapturedResources: true);
 
-    /// <summary>区分ごとに保存済みの保守値を引き継ぎます。未取得の補完は未計算または未判定の譜面だけを評価します。リソーススキャンは資源参照と健康度を取り直しますが、保存済みの文字コード名・確定の有無と無視指定を保ちます。新規解析は文字コードから判定し直し、無視指定を引き継ぎません。選択した保留は保存済み文字コードの有無にかかわらず判定しません。</summary>
+    /// <summary>区分ごとに保存済みの保守値を引き継ぎます。未取得の補完は未計算または未判定の譜面だけを評価します。リソーススキャンは資源参照と健康度を取り直しますが、保存済みの文字コード名・確定の有無と無視指定を保ちます。新規解析は文字コードから判定し直し、無視指定を引き継ぎません。
+    /// 文字コード再判定は、保存済みの指定と修正済み状態を捨てて初回の解析と同じ自動判定で決め直し、無視指定を保ちます。選択した保留も判定し直し、読み直した資源参照を結果に残します。ただし選択した保留の修正済み状態は、導入候補の発見と同じく自動判定では立てません。
+    /// 選択した保留は、文字コード再判定を除き、保存済み文字コードの有無にかかわらず判定しません。文字コードの指定・マークはこの関数ではなく <see cref="EvaluateEncodingAssignment"/> で評価します。</summary>
     private static MaintenanceEvaluationResult EvaluateMaintenance(ChartFile chart, ChartFileSnapshot snapshot,
         ResourceHealthLookupContext lookup, MaintenanceEvaluationKind kind, BmsEncodingDetectionResult detectedEncoding = null,
         bool reuseCapturedResources = false, bool selectedPending = false)
@@ -1115,17 +1110,18 @@ internal sealed class BmsLibraryMaintenanceService
         var result = new MaintenanceEvaluationResult();
         ResourceHealthMaintenanceSnapshot before = GetResourceHealthSnapshot(chart);
         bool reread = kind != MaintenanceEvaluationKind.MissingInformation;
-        bool needsEncoding = !selectedPending && chart.Kind == ChartFileKind.Bms
-            && (kind == MaintenanceEvaluationKind.NewAnalysis || string.IsNullOrWhiteSpace(before?.Encoding));
+        bool redetect = kind == MaintenanceEvaluationKind.EncodingRedetection;
+        bool needsEncoding = chart.Kind == ChartFileKind.Bms
+            && (redetect || (!selectedPending && (kind == MaintenanceEvaluationKind.NewAnalysis || string.IsNullOrWhiteSpace(before?.Encoding))));
         bool needsHealth = reread || before?.IsInformationChecked != true || needsEncoding;
         ChartFile parsed = chart;
         string adoptedEncoding = before?.Encoding ?? (selectedPending ? chart.EncodingName : null);
-        bool encodingFixed = before?.EncodingFixed == true;
+        bool encodingFixed = !redetect && before?.EncodingFixed == true;
         long refreshStart = Stopwatch.GetTimestamp();
         if (chart.Kind == ChartFileKind.Bms && (needsHealth || needsEncoding))
         {
             long encodingStart = Stopwatch.GetTimestamp();
-            string fixedEncoding = BmsChartFileParser.GetConcreteFixedEncoding(chart);
+            string fixedEncoding = redetect ? null : BmsChartFileParser.GetConcreteFixedEncoding(chart);
             bool parseInput = chart.Resources == null || ((reread || needsEncoding) && !reuseCapturedResources);
             ChartFileSnapshot input = snapshot;
             if ((parseInput || needsEncoding) && input == null) { input = ChartFileContentReader.ReadSnapshot(chart.Path); }
@@ -1142,11 +1138,22 @@ internal sealed class BmsLibraryMaintenanceService
             if (needsEncoding)
             {
                 adoptedEncoding = fixedEncoding ?? detection.EncodingName;
-                bool reloaded = fixedEncoding != null ? !HasSameDecodedMetadataText(chart, fresh)
-                    : !string.IsNullOrWhiteSpace(detection.EncodingName) && !detection.EncodingName.EndsWith("?", StringComparison.Ordinal)
-                        && !detection.EncodingName.Equals("unknown", StringComparison.OrdinalIgnoreCase)
-                        && System.Text.Encoding.GetEncoding(detection.EncodingName).CodePage != 932;
-                if (fixedEncoding == null) { result.EncodingDetectionResult = detection; encodingFixed |= reloaded; }
+                bool confirmedNonCp932 = fixedEncoding == null
+                    && !string.IsNullOrWhiteSpace(detection.EncodingName) && !detection.EncodingName.EndsWith("?", StringComparison.Ordinal)
+                    && !detection.EncodingName.Equals("unknown", StringComparison.OrdinalIgnoreCase)
+                    && System.Text.Encoding.GetEncoding(detection.EncodingName).CodePage != 932;
+                bool reloaded = fixedEncoding != null ? !HasSameDecodedMetadataText(chart, fresh) : confirmedNonCp932;
+                if (redetect)
+                {
+                    // 再判定は新規解析と同じ値にするため、復号結果・更新時刻が保存値と異なる場合と、非CP932の確定へ状態が変わる場合に読み直します。
+                    // 保存済みの指定で復号した古い値を残さず、同値なら保存しません。選択した保留は常に新しい値へ置き換えます。
+                    reloaded = selectedPending
+                        || (confirmedNonCp932 && before?.EncodingFixed != true)
+                        || !HasSameDecodedMetadataText(chart, fresh)
+                        || chart.Date != Lr2SongRowEnricher.ToLr2UnixSeconds(input.LastWriteTimeUtc);
+                }
+                // 選択した保留項目は新規解析（導入候補の発見）と同じく、利用者の指定がない限り修正済みにしない。
+                if (fixedEncoding == null) { result.EncodingDetectionResult = detection; encodingFixed |= confirmedNonCp932 && !(redetect && selectedPending); }
                 if (reloaded)
                 {
                     parsed = parsed with
@@ -1208,11 +1215,51 @@ internal sealed class BmsLibraryMaintenanceService
         result.MaintenanceInfo = after;
         // 保留は現在項目の寿命内で比較・反映し、保存要求には含めません。取得の由来は比較へ混ぜません。
         result.MaintenanceInfoChanged = !Equals(before is null ? null : before with { Origin = after.Origin }, after);
-        result.CurrentChart = ChartFileProjection.WithMaintenance(parsed with { Resources = null }, after);
+        // 文字コード再判定は、保留項目へ反映した後に譜面を読み直さずに済むよう、読み直した資源参照を選択した保留へ残します。
+        bool keepResources = selectedPending && kind == MaintenanceEvaluationKind.EncodingRedetection;
+        result.CurrentChart = ChartFileProjection.WithMaintenance(keepResources ? parsed : parsed with { Resources = null }, after);
         result.CacheHitCount = lookup?.CacheHitCount ?? 0;
         result.ResourceIndexHitCount = lookup?.ResourceIndexHitCount ?? 0;
         result.ResourceHealthSetCacheHitCount = lookup?.ResourceHealthSetCacheHitCount ?? 0;
         result.FileExistsFallbackCount = lookup?.FileExistsFallbackCount ?? 0;
+        return result;
+    }
+
+    /// <summary>文字コードの指定・マークの一件分を評価します。譜面を指定した名前で読み直し、実ファイルとの照合で健康度を計算します（資源索引は使いません）。
+    /// <paramref name="snapshot"/> が空なら譜面ファイルが存在しないものとして、文字コード名と修正済みだけを変え、文字メタデータと健康度を保ちます。
+    /// 文字メタデータの8項目が変わった場合だけsongの保存対象にします。保守値・文字メタデータ・資源参照のいずれも変わらず、選択した保留を読み直してもいなければ、現在値を返しません。</summary>
+    private static MaintenanceEvaluationResult EvaluateEncodingAssignment(ChartFile chart, ChartFileSnapshot snapshot, string nextEncoding, bool selectedPending)
+    {
+        var result = new MaintenanceEvaluationResult { PersistsUncheckedMaintenanceInfo = true };
+        ResourceHealthMaintenanceSnapshot info = GetResourceHealthSnapshot(chart)
+            ?? new ResourceHealthMaintenanceSnapshot { Path = chart.Path, Hash = chart.Md5, Origin = MaintenanceInfoOrigin.Placeholder };
+        ChartFile updated = chart;
+        ResourceHealthMaintenanceSnapshot nextInfo = info;
+        bool reparsed = false;
+        if (snapshot != null)
+        {
+            updated = BmsChartFileParser.ApplyEncoding(snapshot, chart, nextEncoding);
+            reparsed = true;
+            nextInfo = (BuildResourceHealthSnapshot(updated) ?? updated.ResourceHealthMaintenanceSnapshot) with { FilesWarningIgnored = info.FilesWarningIgnored };
+        }
+        nextInfo = nextInfo with { Encoding = nextEncoding, EncodingFixed = true };
+        bool metadataChanged = !HasSameDecodedMetadataText(chart, updated);
+        bool infoChanged = !Equals(info with { Origin = nextInfo.Origin }, nextInfo);
+        if (!metadataChanged && !infoChanged
+            && !(chart.Resources != null && !chart.Resources.SequenceEqual(updated.Resources ?? []))
+            && !(selectedPending && reparsed))
+        {
+            return result;
+        }
+        updated = ChartFileProjection.WithMaintenance(updated, nextInfo);
+        result.MaintenanceInfo = nextInfo;
+        result.MaintenanceInfoChanged = infoChanged;
+        result.CurrentChart = updated;
+        if (metadataChanged)
+        {
+            result.ReloadedBmsChart = updated;
+            result.EncodingReloadCount = 1;
+        }
         return result;
     }
 
@@ -1251,8 +1298,10 @@ internal sealed class BmsLibraryMaintenanceService
         Failed
     }
 
-    private sealed class MaintenanceWorkflowTarget(ChartFile chart, bool isSelectedPending, MaintenanceEvaluationKind evaluationKind)
+    private sealed class MaintenanceWorkflowTarget(ChartFile chart, bool isSelectedPending, MaintenanceEvaluationKind evaluationKind, string assignedEncoding = null)
     {
+        /// <summary>文字コードの指定・マークで確定する文字コード名です。他の区分では空です。</summary>
+        internal string AssignedEncoding { get; } = assignedEncoding;
         internal ChartFile Chart { get; } = chart;
         internal bool IsSelectedPending { get; } = isSelectedPending;
         /// <summary>この対象を評価する区分です。同じ保守適用の中でも、対象ごとに異なる場合があります。</summary>
@@ -1274,6 +1323,9 @@ internal sealed class BmsLibraryMaintenanceService
         public Exception Exception { get; } = exception;
 
         public long ReadElapsedTicks { get; } = readElapsedTicks;
+
+        /// <summary>文字コードの指定・マークで譜面ファイルが存在しないため、読取りを省いた対象です。</summary>
+        public bool FileMissing { get; init; }
     }
 
     private sealed class MaintenanceWorkflowComputedItem(
@@ -1301,6 +1353,9 @@ internal sealed class BmsLibraryMaintenanceService
         public ChartFile CurrentChart { get; set; }
 
         public bool MaintenanceInfoChanged { get; set; }
+
+        /// <summary>健康度が未計算の保守値でも、変更があれば保存する結果です。文字コードの指定・マークだけが真にします。</summary>
+        public bool PersistsUncheckedMaintenanceInfo { get; set; }
 
         public ChartFile ReloadedBmsChart { get; set; }
 

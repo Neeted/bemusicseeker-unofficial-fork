@@ -10,5 +10,11 @@ internal enum MaintenanceEvaluationKind
     ResourceScan,
 
     /// <summary>新規解析です。導入・走査で追加した譜面を、初回の解析と同じく文字コードの判定から評価します。保存済みの無視指定は引き継ぎません。</summary>
-    NewAnalysis
+    NewAnalysis,
+
+    /// <summary>文字コード再判定です。保存済みの文字コードの指定と修正済み状態を捨て、初回の解析と同じ自動判定で文字コード名・修正済み状態・文字メタデータ・健康度を決め直します。無視指定は保持します。選択した保留BMSも判定し直し、DBへ保存せず項目へ反映します（修正済み状態は導入候補の発見と同じく自動判定では立てません）。BMSONは対象にしません。</summary>
+    EncodingRedetection,
+
+    /// <summary>文字コードの指定・修正済みマークです。指定した名前（空ならマーク。末尾 ? の推定名と unknown は shift_jis にし、未設定は対象外）で読み直し、修正済みにします。譜面ファイルがなければ名前と修正済みだけを変えます。健康度は実ファイルとの照合で計算し、無視指定を保持します。BMSONは対象にしません。</summary>
+    EncodingAssignment
 }

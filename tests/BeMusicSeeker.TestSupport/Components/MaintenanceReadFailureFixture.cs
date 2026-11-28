@@ -19,8 +19,9 @@ internal sealed class MaintenanceReadFailureFixture
     private MaintenanceReadFailureFixture(
         ApplicationDatabaseScope databaseScope, string databasePath, TestBmsLibrary library,
         FileDbReportRecordingDialogs libraryDialogs, ChartFile readable, IReadOnlyList<ChartFile> missing,
-        IReadOnlyList<ChartFile> readableCharts)
+        IReadOnlyList<ChartFile> readableCharts, IReadOnlyList<ChartFile> locked)
     {
+        Locked = locked;
         DatabaseScope = databaseScope;
         DatabasePath = databasePath;
         Library = library;
@@ -43,6 +44,12 @@ internal sealed class MaintenanceReadFailureFixture
 
     /// <summary>読める譜面のすべてです。先頭は <see cref="Readable"/> で、追加分は評価の件数を確かめる再検査に使います。</summary>
     internal IReadOnlyList<ChartFile> ReadableCharts { get; }
+
+    /// <summary>
+    /// 共有なしで開いたままのため、存在するが読めない譜面です（<c>lockedCount</c> を指定した場合だけ）。要求の順で、パスの辞書順とは逆です。
+    /// ロックはこのフィクスチャが所有し、本体の終了後・ディレクトリの削除の前に必ず閉じます。
+    /// </summary>
+    internal IReadOnlyList<ChartFile> Locked { get; }
 
     /// <summary>登録後にファイルを削除した譜面です。要求の順です。</summary>
     internal IReadOnlyList<ChartFile> Missing { get; }
@@ -144,7 +151,12 @@ internal sealed class MaintenanceReadFailureFixture
     }
 
     /// <summary>実ライブラリと実SQLiteの上に、読める譜面1件と、登録後に削除した譜面を用意して本体を実行します。</summary>
-    internal static async Task RunAsync(Func<MaintenanceReadFailureFixture, Task> body, int additionalReadableCount = 0)
+    /// <param name="body">本体。</param>
+    /// <param name="additionalReadableCount">読める譜面の追加件数。</param>
+    /// <param name="lockedCount">存在するが読めない（共有なしで開いたままの）譜面の件数。</param>
+    /// <param name="savedEncoding">すべての所持譜面の現在値へ持たせる保存済みの文字コード名。nullなら保守値を持たせません。</param>
+    internal static async Task RunAsync(Func<MaintenanceReadFailureFixture, Task> body, int additionalReadableCount = 0,
+        int lockedCount = 0, string? savedEncoding = null)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var databaseScope = new ApplicationDatabaseScope();
@@ -152,6 +164,7 @@ internal sealed class MaintenanceReadFailureFixture
         Directory.CreateDirectory(root);
         string databasePath = Path.Combine(root, "song.db");
         TestBmsLibrary? library = null;
+        var locks = new List<FileStream>();
         try
         {
             BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, databasePath, songDb =>
@@ -171,28 +184,36 @@ internal sealed class MaintenanceReadFailureFixture
             List<ChartFile> missing = [.. Enumerable.Range(0, FailureCount).Select(index => Parse((char)('z' - index) + "-missing-" + index + ".bms"))];
             ChartFile readable = Parse("m-readable.bms");
             List<ChartFile> additional = [.. Enumerable.Range(0, additionalReadableCount).Select(index => Parse("m-readable-extra-" + index + ".bms"))];
+            List<ChartFile> locked = [.. Enumerable.Range(0, lockedCount).Select(index => Parse((char)('z' - index) + "-locked-" + index + ".bms"))];
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), databasePath)
-                .UpsertSongs([.. missing, readable, .. additional]);
+                .UpsertSongs([.. missing, .. locked, readable, .. additional]);
             var libraryDialogs = new FileDbReportRecordingDialogs();
+            ChartFile WithSaved(ChartFile chart) => savedEncoding == null ? chart : ChartFileProjection.WithMaintenance(chart,
+                new ResourceHealthMaintenanceSnapshot { Path = chart.Path, Hash = chart.Md5, Encoding = savedEncoding, Origin = MaintenanceInfoOrigin.Placeholder });
             library = new TestBmsLibrary(databaseScope, databasePath, null, null, null, libraryDialogs)
             {
-                BmsCharts = [.. missing, readable, .. additional]
+                BmsCharts = [.. missing.Select(WithSaved), .. locked.Select(WithSaved), WithSaved(readable), .. additional.Select(WithSaved)]
             };
             foreach (ChartFile chart in missing)
             {
                 File.Delete(PathOf(chart));
+            }
+            foreach (ChartFile chart in locked)
+            {
+                locks.Add(new FileStream(PathOf(chart), FileMode.Open, FileAccess.Read, FileShare.None));
             }
             // 要求には、ライブラリが所有する現在の譜面を使います。
             TestBmsLibrary current = library;
             ChartFile Owned(ChartFile chart) => current.BmsCharts.Single(owned => owned.Path == chart.Path);
             await body(new MaintenanceReadFailureFixture(
                 databaseScope, databasePath, library, libraryDialogs, Owned(readable), [.. missing.Select(Owned)],
-                [Owned(readable), .. additional.Select(Owned)]))
+                [Owned(readable), .. additional.Select(Owned)], [.. locked.Select(Owned)]))
                 .ConfigureAwait(false);
         }
         finally
         {
             library?.RequestShutdown("maintenance-read-failure-fixture");
+            foreach (FileStream held in locks) { held.Dispose(); }
             Directory.Delete(root, recursive: true);
         }
     }

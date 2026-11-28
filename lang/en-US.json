@@ -410,6 +410,8 @@
   "Pending": "Pending",
   "Msg_failed_play": "Playback failed.",
   "Mark_fixed": "Mark as fixed",
+  "Redetect_encoding": "Redetect character encoding",
+  "Maintenance_encoding_progress_label_format": "Fixing character encoding {0}/{1}",
   "PlaylistProp_headeruri": "Header URI: ",
   "Details_show_diag_chartview": "Show confirmation message on registering to the chart viewer",
   "PlaylistProp_syncmode": "Sync mode",

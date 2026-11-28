@@ -53,7 +53,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                 Assert.AreEqual(50, library.BmsCharts.Single(c => c.Path == path).WAVHealth);
                 Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(library.BmsCharts.Single(c => c.Path == path), null,
                     ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-                MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+                ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
                 Assert.IsTrue((await owner.RequestSelectedAsync(request)).Succeeded);
                 ChartFile current = library.BmsCharts.Single(c => c.Path == path);
                 Assert.AreEqual(100, current.WAVHealth);
@@ -93,7 +93,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             await MaintenanceReadFailureFixture.RunAsync(async fixture =>
             {
                 var ownerDialogs = new FileDbReportRecordingDialogs();
-                MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(
+                ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(
                     fixture.Library,
                     ownerDialogs,
                     ObservingExecutor(() => fixture.Library.RequestStop("read-failure-log-test")));
@@ -141,7 +141,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
         await WithTemporarySongDbAsync(async songDbPath =>
         {
             using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, fixedEncoding: fixedEncoding, savedEncoding: savedEncoding, ignored: true);
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(fixture.Library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(fixture.Library);
             fixture.RejectSongUpdates();
             string resourcePath = Path.Combine(Path.GetDirectoryName(fixture.Path) ?? throw new InvalidOperationException("譜面の親が必要です。"), "missing.wav");
 
@@ -183,7 +183,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
         await WithTemporarySongDbAsync(async songDbPath =>
         {
             using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, matchingMetadata, savedEncoding: null, ignored: true);
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(fixture.Library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(fixture.Library);
             string resourcePath = Path.Combine(Path.GetDirectoryName(fixture.Path) ?? throw new InvalidOperationException("譜面の親が必要です。"), "missing.wav");
 
             await RescanFixtureAsync(fixture, owner, allOwned);
@@ -217,7 +217,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
     }
 
     /// <summary>選択入口は実ownerを、全所持入口は実ライブラリを通して、同じ区分の再スキャンを一回実行します。</summary>
-    private static async Task RescanFixtureAsync(MaintenanceMetadataSongFixture fixture, MaintenanceRescanWorkflowOwner owner, bool allOwned)
+    private static async Task RescanFixtureAsync(MaintenanceMetadataSongFixture fixture, ChartMaintenanceWorkflowOwner owner, bool allOwned)
     {
         if (allOwned)
         {
@@ -247,7 +247,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             ChartFile chart = library.BmsCharts.Single();
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(chart, null,
                 ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             var ignoreOwner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
             try
             {
@@ -364,7 +364,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                     ChartOperationCapabilities.RunResourceHealthCheck));
             }
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate(targets, out ChartResourceHealthRequest request));
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 File.WriteAllText(path, afterText, fileEncoding);
@@ -474,7 +474,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             int catalogRevision = library.CatalogRevision;
             try
             {
@@ -601,7 +601,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 EnsureCurrentResourceHealthIndex(library);
@@ -709,7 +709,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            MaintenanceRescanWorkflowOwner owner = CreateRescanOwner(library);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 File.Delete(audioPath);
@@ -746,12 +746,12 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
     }
 
     /// <summary>選択の再スキャンの共有所有者を、実モデルへ接続して作ります。ライブラリへ接続済みで、確認は不要です。</summary>
-    private static MaintenanceRescanWorkflowOwner CreateRescanOwner(
+    private static ChartMaintenanceWorkflowOwner CreateRescanOwner(
         BMSLibrary library,
         IUiDialogService? dialogs = null,
         SelectedMaintenanceRescanExecutor? executeSelected = null)
     {
-        var owner = new MaintenanceRescanWorkflowOwner(
+        var owner = new ChartMaintenanceWorkflowOwner(
             (current, progress, token, capability, readFailures) => current.RescanAllOwnedChartMaintenance(progress, token, capability, readFailures),
             action => Task.Run(action),
             action => action(),

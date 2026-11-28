@@ -876,7 +876,7 @@ internal sealed class MainWindowChildComposition
             PlaybackPanel,
             dispatchPackageInstallUi,
             reportPackageInstallWorkflowNotificationFailure);
-        MaintenanceRescanWorkflow = new MaintenanceRescanWorkflowOwner(
+        MaintenanceRescanWorkflow = new ChartMaintenanceWorkflowOwner(
             maintenanceRescanExecutor ?? MissingMaintenanceRescanExecutor,
             maintenanceRescanScheduler ?? (action => Task.Run(action)),
             dispatchMainChartListAction,
@@ -1082,7 +1082,7 @@ internal sealed class MainWindowChildComposition
 
     internal PackageInstallWorkflowOwner PackageInstallWorkflow { get; }
 
-    internal MaintenanceRescanWorkflowOwner MaintenanceRescanWorkflow { get; }
+    internal ChartMaintenanceWorkflowOwner MaintenanceRescanWorkflow { get; }
 
     internal FolderAutoRenameWorkflowOwner FolderAutoRenameWorkflow { get; }
 

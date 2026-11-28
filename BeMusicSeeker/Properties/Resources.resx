@@ -628,6 +628,12 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Mark_fixed" xml:space="preserve">
     <value>修正済みとしてマーク</value>
   </data>
+  <data name="Redetect_encoding" xml:space="preserve">
+    <value>文字コード再判定</value>
+  </data>
+  <data name="Maintenance_encoding_progress_label_format" xml:space="preserve">
+    <value>文字化けの修正 {0}/{1}</value>
+  </data>
   <data name="PlaylistProp_headeruri" xml:space="preserve">
     <value>ヘッダーURI: </value>
   </data>

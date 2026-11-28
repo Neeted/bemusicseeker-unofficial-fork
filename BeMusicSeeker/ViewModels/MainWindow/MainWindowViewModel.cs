@@ -62,7 +62,7 @@ public partial class MainWindowViewModel : ViewModel,
     /// <summary>
     /// Gets the composed all-owned maintenance rescan workflow.
     /// </summary>
-    internal MaintenanceRescanWorkflowOwner MaintenanceRescanWorkflow { get; private set; }
+    internal ChartMaintenanceWorkflowOwner MaintenanceRescanWorkflow { get; private set; }
 
     /// <summary>
     /// Gets the composed folder auto-rename workflow.

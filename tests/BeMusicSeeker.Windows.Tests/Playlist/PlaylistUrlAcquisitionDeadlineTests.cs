@@ -39,7 +39,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var cleanupFailure = new IOException("shutdown-cleanup-failure-marker");
         var events = new ConcurrentQueue<string>();
         var library = new TestBmsLibrary(databaseScope, songPath);
-        var maintenance = new MaintenanceRescanWorkflowOwner(
+        var maintenance = new ChartMaintenanceWorkflowOwner(
             (_, _, _, _, _) =>
             {
                 workerEntered.TrySetResult();

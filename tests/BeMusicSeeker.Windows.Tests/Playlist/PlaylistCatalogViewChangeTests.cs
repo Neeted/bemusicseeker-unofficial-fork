@@ -93,7 +93,7 @@ public sealed class PlaylistCatalogViewChangeTests
             ChartFile target = fixture.Workspace.DetailViewState.Source.Rows[0].OwnedCurrent;
             fixture.WriteFirst("Z changed");
             // 資源保守は同一encodingのメタデータ再読解を要求しません。題名を変える正規入口を使います。
-            fixture.Library.SetBMSFilesEncoding([target], "utf-8");
+            fixture.Library.AssignEncoding([target], "utf-8");
             Assert.AreEqual("Z changed", fixture.Library.CapturePlaylistCatalogReadSnapshot(
                 [new PlaylistEntryLookupKey(PlaylistEntryLookupKeyKind.Md5, target.Md5)], default)
                 .Resolve(new PlaylistEntryLookupKey(PlaylistEntryLookupKeyKind.Md5, target.Md5)).Title,

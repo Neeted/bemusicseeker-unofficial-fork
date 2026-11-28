@@ -420,6 +420,8 @@
   "Pending": "保留",
   "Msg_failed_play": "再生に失敗しました。",
   "Mark_fixed": "修正済みとしてマーク",
+  "Redetect_encoding": "文字コード再判定",
+  "Maintenance_encoding_progress_label_format": "文字化けの修正 {0}/{1}",
   "PlaylistProp_headeruri": "ヘッダーURI: ",
   "Details_show_diag_chartview": "譜面ビューアへの登録時に確認メッセージを表示する",
   "PlaylistProp_syncmode": "同期モード",

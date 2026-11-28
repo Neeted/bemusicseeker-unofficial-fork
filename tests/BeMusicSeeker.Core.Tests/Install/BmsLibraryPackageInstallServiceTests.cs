@@ -5862,7 +5862,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             foreach (ChartPackage pending in packages)
             {
                 PackageChartEntry entry = pending.ChartEntries.Single();
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
             }
             // 保留一覧への読み込み後、導入操作を開始する前に source が削除された状態です。
             Directory.Delete(sources[1], recursive: true);
@@ -6429,7 +6429,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     .Where(warning => warning.Category == ChartWarningCategory.Lr2Compatibility).ToArray());
                 Assert.AreEqual(!ReferenceEquals(pending, firstPackage), originalLr2Warnings[pending]
                     .Any(warning => warning.Kind == ChartWarningKind.Lr2PathEncodingUnsupported));
-                library.SetBMSFilesEncoding([pendingEntry.Chart], "big5", pendingEntries: [pendingEntry]);
+                library.AssignEncoding([pendingEntry.Chart], "big5", pendingEntries: [pendingEntry]);
                 Assert.IsTrue(pendingEntry.Chart.ResourceHealthMaintenanceSnapshot.EncodingFixed);
             }
 

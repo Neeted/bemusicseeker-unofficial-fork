@@ -924,6 +924,10 @@ public class Resources
 
     public static string Mark_fixed => ResourceManager.GetString("Mark_fixed", resourceCulture);
 
+    public static string Redetect_encoding => ResourceManager.GetString("Redetect_encoding", resourceCulture);
+
+    public static string Maintenance_encoding_progress_label_format => ResourceManager.GetString("Maintenance_encoding_progress_label_format", resourceCulture);
+
     public static string Merge_to => ResourceManager.GetString("Merge_to", resourceCulture);
 
     public static string MissCount => ResourceManager.GetString("MissCount", resourceCulture);

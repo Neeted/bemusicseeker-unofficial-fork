@@ -77,8 +77,6 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
 
         internal int PathRefreshCalls { get; private set; }
 
-        internal int EncodingRefreshCalls { get; private set; }
-
         /// <summary>本番store接続試験で停止の実終端だけを保留し、準備済み対象とFSの条件差を観測します。</summary>
         internal Func<Task>? BeforeStop { get; set; }
 
@@ -115,11 +113,6 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
                     {
                         PathRefreshCalls++;
                         Events.Add("path-refresh");
-                    }
-                    if (mutationApplied.EncodingChanged)
-                    {
-                        EncodingRefreshCalls++;
-                        Events.Add("encoding-refresh");
                     }
                     break;
                 default:
@@ -172,8 +165,6 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
         internal int RenameCallCount { get; private set; }
 
         internal string MovedDirectory { get; private set; } = string.Empty;
-
-        internal int EncodingCallCount { get; private set; }
 
         internal Exception? Failure { get; set; }
 
@@ -240,22 +231,6 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
                 catalogChartPathChangeCount: 1,
                 folderReferenceMoveCount: 1);
         }
-
-        public virtual void SetBMSFilesEncoding(
-            BMSLibrary library,
-            IReadOnlyList<ChartFile> bmsFiles,
-            string encoding, IReadOnlyList<PackageChartEntry> pendingEntries)
-        {
-            EncodingCallCount++;
-            ThrowIfConfigured();
-            events?.Add("store-encoding");
-            EncodingFiles = bmsFiles;
-            Encoding = encoding;
-        }
-
-        internal IReadOnlyList<ChartFile> EncodingFiles { get; private set; } = [];
-
-        internal string Encoding { get; private set; } = string.Empty;
 
         private void ThrowIfConfigured()
         {

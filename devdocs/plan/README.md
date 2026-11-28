@@ -4,7 +4,6 @@
 
 | 計画 | 内容 |
 | --- | --- |
-| [リソーススキャンと保守評価の整理](resource-scan-and-maintenance.md) | 再スキャンの意味の明確化、導入後の既存譜面の再評価、`音源不足`、`文字コード再判定`。 |
 | [テスト基盤の残課題](test-platform-migration.md) | 追加速度目標、環境不足で未実行の条件、テスト側の改善候補。 |
 | [既知の課題・未採用の任意改善](release-follow-up-candidates.md) | 今回着手しない改善・検討項目。共有URLのBMTと標準偏差0のT-SCOREを含む。 |
 

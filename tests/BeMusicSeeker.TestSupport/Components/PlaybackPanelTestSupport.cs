@@ -416,6 +416,5 @@ internal static class PlaybackPanelTestSupport
         /// <summary>このfixtureで対象外のライブラリ譜面移動を拒否します。</summary>
         public LibraryMutationSessionReceipt MoveLibraryChartsWithReceipt(BMSLibrary library, ChartLibraryMoveRequest request, LibraryOperationNotices notices) => throw new NotSupportedException();
         /// <summary>このfixtureで対象外の文字コード変更を拒否します。</summary>
-        public void SetBMSFilesEncoding(BMSLibrary library, IReadOnlyList<ChartFile> bmsFiles, string encoding, IReadOnlyList<PackageChartEntry> pendingEntries) => throw new NotSupportedException();
     }
 }

@@ -38,8 +38,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         var mutation = new MainWindowSelectedChartMutationTerminal(
             request => { deleted = request; return Task.FromResult(SelectedChartMutationResult.Completed); },
             _ => Task.FromResult(SelectedChartMutationResult.Completed),
-            request => { moved = request; return Task.FromResult(SelectedChartMutationResult.Completed); },
-            _ => Task.FromResult(SelectedChartMutationResult.Completed));
+            request => { moved = request; return Task.FromResult(SelectedChartMutationResult.Completed); });
         RegularChartListOwnerTestSupport.WithTemporarySongDb(path =>
         {
             MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
@@ -303,7 +302,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
     {
         TaskCompletionSource<SelectedChartMutationResult> renameCompletion = NewCompletion<SelectedChartMutationResult>();
         TaskCompletionSource<SelectedChartMutationResult> deleteCompletion = NewCompletion<SelectedChartMutationResult>();
-        TaskCompletionSource<SelectedChartMutationResult> encodingCompletion = NewCompletion<SelectedChartMutationResult>();
+        TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> encodingCompletion = NewCompletion<SelectedChartResourceHealthWorkflowResult>();
         Task encodingTerminal = Task.CompletedTask;
         TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> rescanCompletion = NewCompletion<SelectedChartResourceHealthWorkflowResult>();
         TaskCompletionSource<SelectedChartAudioConversionResult> audioCompletion = NewCompletion<SelectedChartAudioConversionResult>();
@@ -327,7 +326,8 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 renameRequest = request;
                 return renameCompletion.Task;
             },
-            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            _ => Task.FromResult(SelectedChartMutationResult.Completed));
+        MainWindowSelectedChartEncodingTerminal encodingTerminalSink = new(
             request =>
             {
                 encodingRequest = request;
@@ -398,11 +398,29 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     encodingTerminal = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => encodingArgs = RaiseMenuClick(encoding));
                     Assert.IsFalse(encodingTerminal.IsCompleted);
                     Assert.AreEqual("shift_jis", encodingRequest!.Encoding);
+                    Assert.IsFalse(encodingRequest!.Redetect);
                     Assert.AreEqual(1, encodingRequest!.Charts.Count);
                     Assert.AreSame(row.Chart.Token, encodingRequest!.Charts[0].Token);
-                    encodingCompletion.SetResult(SelectedChartMutationResult.Completed);
+                    encodingCompletion.SetResult(SelectedChartResourceHealthWorkflowResult.Completed);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(encodingTerminal, "encoding event terminal");
                     Assert.IsTrue(encodingArgs!.Handled);
+
+                    // 末尾の文字コード再判定の項目は、文字コード操作の端末へ再判定の要求を一回だけ届ける。
+                    MenuItem redetect = FindMenuItem(menu, "tableContextMenuItemFixEncoding").Items.OfType<MenuItem>().Last();
+                    Assert.AreEqual(Resources.Redetect_encoding, redetect.Header);
+                    encodingRequest = null;
+                    TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> redetectCompletion = NewCompletion<SelectedChartResourceHealthWorkflowResult>();
+                    encodingCompletion = redetectCompletion;
+                    RoutedEventArgs? redetectArgs = null;
+                    Task redetectTerminal = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => redetectArgs = RaiseMenuClick(redetect));
+                    Assert.IsFalse(redetectTerminal.IsCompleted);
+                    Assert.IsTrue(encodingRequest!.Redetect);
+                    Assert.AreEqual(string.Empty, encodingRequest!.Encoding);
+                    Assert.AreEqual(1, encodingRequest!.Charts.Count);
+                    Assert.AreSame(row.Chart.Token, encodingRequest!.Charts[0].Token);
+                    redetectCompletion.SetResult(SelectedChartResourceHealthWorkflowResult.Completed);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(redetectTerminal, "redetect event terminal");
+                    Assert.IsTrue(redetectArgs!.Handled);
 
                     MenuItem rescan = FindMenuItem(menu, "tableContextMenuItemFullScanCheck").Items
                         .OfType<MenuItem>()
@@ -439,7 +457,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(renameCompletion.Task, "compiled-finally-delegate");
                     deleteCompletion.TrySetResult(SelectedChartMutationResult.Completed);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(deleteCompletion.Task, "compiled-finally-delegate");
-                    encodingCompletion.TrySetResult(SelectedChartMutationResult.Completed);
+                    encodingCompletion.TrySetResult(SelectedChartResourceHealthWorkflowResult.Completed);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(encodingTerminal, "encoding finally terminal");
                     rescanCompletion.TrySetResult(SelectedChartResourceHealthWorkflowResult.Completed);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(rescanCompletion.Task, "compiled-finally-delegate");
@@ -451,6 +469,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             selectedChartContextMenuTerminals: CreateTerminals(
                 mutation: mutation,
                 resourceHealth: resourceHealth,
+                encoding: encodingTerminalSink,
                 audio: audio));
     }
 
@@ -1501,8 +1520,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
     [TestMethod]
     [DataRow(0)] // renameのTask取得前に同期throw。
     [DataRow(1)] // renameの実Taskがgate後にfault。
-    [DataRow(2)] // encodingの非同期結果が型付き失敗。
-    [DataRow(3)] // 所有要求がないOCEも失敗として一度通知。
+    [DataRow(3)] // 所有要求がないOCEも失敗として一度通知（renameの型付き失敗）。
     public void CompiledSelectedMutationFailuresReachOneOwningNotice(int failureKind)
     {
         Exception failure = failureKind == 3
@@ -1526,14 +1544,11 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             {
                 paths.AddRange(request.Targets.Select(target => target.Chart.Path));
                 if (failureKind == 0) { throw failure; }
-                return releaseOperation.Task;
+                return failureKind == 3
+                    ? Task.FromResult(SelectedChartMutationResult.Failed(failure))
+                    : releaseOperation.Task;
             },
-            _ => Task.FromResult(SelectedChartMutationResult.Completed),
-            request =>
-            {
-                paths.AddRange(request.Charts.Select(chart => chart.Path));
-                return Task.FromResult(SelectedChartMutationResult.Failed(failure));
-            });
+            _ => Task.FromResult(SelectedChartMutationResult.Completed));
         LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('a', 32), @"C:\selected-terminal\chart.bms");
         MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
             TestSettingsFactory.CreateIsolatedSettings(),
@@ -1545,9 +1560,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
                 var menu = (ContextMenu)window.FindResource("tableContextMenu");
                 menu.PlacementTarget = new FrameworkElement { DataContext = row };
-                MenuItem item = failureKind >= 2
-                    ? FindMenuItem(menu, "tableContextMenuItemFixEncoding").Items.OfType<MenuItem>().First()
-                    : FindMenuItem(menu, "tableContextMenuItemRenameInvalidExt");
+                MenuItem item = FindMenuItem(menu, "tableContextMenuItemRenameInvalidExt");
                 Task terminal = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => RaiseMenuClick(item));
                 try
                 {
@@ -1590,7 +1603,6 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
     [TestMethod]
     [DataRow("delete")]
     [DataRow("rename")]
-    [DataRow("encoding")]
     public void CompiledSelectedMutationBusyShowsOneOwningWarning(string entry)
     {
         var dialogs = new FileDbReportRecordingDialogs();
@@ -1602,8 +1614,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         var mutation = new MainWindowSelectedChartMutationTerminal(
             request => Record(owner.DeleteAsync(request)),
             request => Record(owner.RenameInvalidExtensionsAsync(request)),
-            request => Record(owner.MoveAsync(request)),
-            request => Record(owner.ApplyEncodingAsync(request)));
+            request => Record(owner.MoveAsync(request)));
         LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('d', 32), @"C:\selected-busy\chart.bms");
         MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
             TestSettingsFactory.CreateIsolatedSettings(),
@@ -1618,8 +1629,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 MenuItem item = entry switch
                 {
                     "delete" => (MenuItem)FindMenuItem(menu, "tableContextMenuItemDeleteFile").Items[1],
-                    "rename" => FindMenuItem(menu, "tableContextMenuItemRenameInvalidExt"),
-                    _ => FindMenuItem(menu, "tableContextMenuItemFixEncoding").Items.OfType<MenuItem>().First()
+                    _ => FindMenuItem(menu, "tableContextMenuItemRenameInvalidExt")
                 };
                 Assert.IsTrue(admission.TryEnter(out IDisposable held));
                 using (held)
@@ -1673,7 +1683,6 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         var mutation = new MainWindowSelectedChartMutationTerminal(
             _ => Task.FromResult(SelectedChartMutationResult.Completed),
             ReportReceiptAsync,
-            _ => Task.FromResult(SelectedChartMutationResult.Completed),
             _ => Task.FromResult(SelectedChartMutationResult.Completed));
         LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('b', 32), @"C:\receipt\chart.bms");
         MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
@@ -1885,9 +1894,204 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         ownedWorkspace.Dispose();
     }
 
+    /// <summary>
+    /// 保守の所有者が実行中（再スキャンまたは文字コード操作）のとき、BMSを選択した右クリックメニューの再スキャン・全譜面を再スキャンと、文字化けを修正の7項目
+    /// （指定5種・修正済みとしてマーク・文字コード再判定）がすべて操作できず、待機に戻れば同じ選択で再び有効になる。末尾の項目の見出しは文字コード再判定である。
+    /// 文字コード操作の実行中に再スキャンの項目が有効のまま、または再スキャンの実行中に文字化けの項目が有効のまま残る誤りと、終了後も無効のまま残る誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void CompiledEncodingAndRescanItemsDisabledWhileMaintenanceOwnerIsActive()
+    {
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, "CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD", typeof(MainWindow).Assembly.Location);
+        bool running = false;
+        var rescanTerminal = new MainWindowMaintenanceRescanTerminal(
+            () => Task.FromResult(MaintenanceRescanStartResult.NotStarted),
+            () => running);
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var table = (CustomTableView)window.FindName("customTableView");
+                table.ItemsSource = new List<object> { row };
+                table.SelectRowsByPredicate(_ => true);
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                void AssertState(bool active)
+                {
+                    OpenContextMenu(menu);
+                    MenuItem parent = FindMenuItem(menu, "tableContextMenuItemFixEncoding");
+                    Assert.AreEqual(Visibility.Visible, parent.Visibility);
+                    MenuItem[] children = [.. parent.Items.OfType<MenuItem>()];
+                    Assert.AreEqual(7, children.Length, "指定5種・修正済みとしてマーク・文字コード再判定の7項目。");
+                    Assert.AreEqual(Resources.Mark_fixed, children[5].Header);
+                    Assert.AreEqual(Resources.Redetect_encoding, children[6].Header, "文字コード再判定は修正済みとしてマークの後の末尾。");
+                    foreach (MenuItem child in children)
+                    {
+                        Assert.AreEqual(!active, child.IsEnabled && parent.IsEnabled, "文字化けを修正の項目: " + child.Header);
+                    }
+                    MenuItem scan = FindMenuItem(menu, "tableContextMenuItemFullScanCheck");
+                    foreach (string name in new[] { "tableContextMenuItemFullScanCheckSelectedCharts", "tableContextMenuItemFullScanCheckAllCharts" })
+                    {
+                        MenuItem item = scan.Items.OfType<MenuItem>().First(candidate => candidate.Name == name);
+                        Assert.AreEqual(Visibility.Visible, item.Visibility);
+                        Assert.AreEqual(!active, item.IsEnabled && scan.IsEnabled, name);
+                    }
+                }
+                AssertState(active: false);
+                running = true;
+                AssertState(active: true);
+                running = false;
+                AssertState(active: false);
+            },
+            maintenanceRescanTerminal: rescanTerminal,
+            selectedChartContextMenuTerminals: CreateTerminals());
+    }
+
+    /// <summary>
+    /// 右クリックの文字化けを修正（指定の先頭・修正済みとしてマーク・文字コード再判定）は、受付後に未完了でHandledを立て、端末の結果を待つ。
+    /// 処理の失敗だけを操作失敗として一回報告し、使用中・取消・未開始・完了では報告しない。使用中を汎用の失敗として二重に表示する、失敗を握りつぶす、取消を失敗として表示する、
+    /// 終端より前に報告する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(5)]
+    [DataRow(6)]
+    public void CompiledEncodingOperationsReportOnlyProcessingFailure(int itemIndex)
+    {
+        var playlistDialogs = new RecordingRootDialogService();
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, "FEFEFEFEFEFEFEFEFEFEFEFEFEFEFEFE", typeof(MainWindow).Assembly.Location);
+        var completions = new Queue<TaskCompletionSource<SelectedChartResourceHealthWorkflowResult>>();
+        var requests = new List<SelectedChartEncodingRequest>();
+        MainWindowSelectedChartEncodingTerminal encoding = new(
+            request =>
+            {
+                requests.Add(request);
+                return completions.Peek().Task;
+            });
+
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var table = (CustomTableView)window.FindName("customTableView");
+                table.ItemsSource = new List<object> { row };
+                table.SelectRowsByPredicate(_ => true);
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                MenuItem item = FindMenuItem(menu, "tableContextMenuItemFixEncoding").Items.OfType<MenuItem>().ElementAt(itemIndex);
+                var failure = new InvalidOperationException("encoding operation failed");
+                (SelectedChartResourceHealthWorkflowResult Result, int ExpectedMessages)[] cases =
+                [
+                    (SelectedChartResourceHealthWorkflowResult.RejectedBusy, 0),
+                    (SelectedChartResourceHealthWorkflowResult.CanceledByLibrary, 0),
+                    (SelectedChartResourceHealthWorkflowResult.Completed, 0),
+                    (SelectedChartResourceHealthWorkflowResult.Failed(failure), 1)
+                ];
+                foreach ((SelectedChartResourceHealthWorkflowResult result, int expected) in cases)
+                {
+                    int before = playlistDialogs.MessageRequests.Count;
+                    TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> completion = NewCompletion<SelectedChartResourceHealthWorkflowResult>();
+                    completions.Clear();
+                    completions.Enqueue(completion);
+                    RoutedEventArgs args = RaiseMenuClick(item);
+                    Assert.IsTrue(args.Handled, "受付後は未完了でもHandledを立てる。");
+                    Assert.IsFalse(completion.Task.IsCompleted);
+                    Assert.AreEqual(before, playlistDialogs.MessageRequests.Count, "実行の終端までは報告しない。");
+                    completion.SetResult(result);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(completion.Task, "encoding-operation-terminal");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    Assert.AreEqual(expected, playlistDialogs.MessageRequests.Count - before, result.Failure?.Message ?? result.Busy.ToString());
+                }
+                Assert.AreEqual(Resources.Msg_error_unexpected, playlistDialogs.MessageRequests[^1].MessageBoxText);
+                Assert.AreEqual(4, requests.Count);
+                Assert.IsTrue(requests.All(request => request.Redetect == (itemIndex == 6)));
+                Assert.IsTrue(requests.All(request => request.Encoding == (itemIndex == 0 ? "shift_jis" : string.Empty)));
+            },
+            selectedChartContextMenuTerminals: CreateTerminals(encoding: encoding),
+            playlistWorkspaceDialogService: playlistDialogs);
+    }
+
+    /// <summary>
+    /// compiledメニューの文字コード再判定を実の保守所有者へ接続し、テストがLを保持した状態で操作したとき、
+    /// ownerと画面の通知先に共有した記録用ダイアログへ受付使用中の警告（本文・題名・Exclamation・OK）だけが一度届き、汎用エラーを重ねないことを確認します。
+    /// 結果は成功・失敗と区別した使用中で、実行を始めず、拒否後にLが解放済みで、解放だけでは再警告しないことも確認します。
+    /// 使用中の黙った拒否、警告の二重表示、使用中を汎用の失敗にする誤り、Lの保持の残存を検出します。
+    /// </summary>
+    [TestMethod]
+    public void CompiledEncodingOperationBusyShowsOneOwningWarning()
+    {
+        var dialogs = new FileDbReportRecordingDialogs();
+        int executions = 0;
+        RegularChartListOwnerTestSupport.WithTemporarySongDb(songDbPath =>
+        {
+            var databaseScope = new ApplicationDatabaseScope();
+            BMSLibrary library = new TestBmsLibrary(databaseScope, songDbPath);
+            var owner = new ChartMaintenanceWorkflowOwner(
+                (_, _, _, _, _) => throw new AssertFailedException("全譜面の実行は使わない。"),
+                action => Task.Run(action),
+                action => action(),
+                dialogs: dialogs,
+                executeEncoding: (_, _, _, _, _, _) =>
+                {
+                    Interlocked.Increment(ref executions);
+                    return new MaintenanceWorkflowResult();
+                });
+            owner.AttachLibrary(library);
+            var results = new List<Task<SelectedChartResourceHealthWorkflowResult>>();
+            var encoding = new MainWindowSelectedChartEncodingTerminal(request =>
+            {
+                Task<SelectedChartResourceHealthWorkflowResult> operation = owner.RequestEncodingAsync(request);
+                results.Add(operation);
+                return operation;
+            });
+            LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('e', 32), @"C:\selected-busy\encoding.bms");
+            MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+                TestSettingsFactory.CreateIsolatedSettings(),
+                (viewModel, window) =>
+                {
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    table.ItemsSource = new List<object> { row };
+                    table.SelectRowsByPredicate(_ => true);
+                    viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                    var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                    menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                    MenuItem item = FindMenuItem(menu, "tableContextMenuItemFixEncoding").Items.OfType<MenuItem>().Last();
+                    Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable held));
+                    using (held)
+                    {
+                        Task terminal = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => RaiseMenuClick(item));
+                        TestUiDispatcherHost.AwaitTaskOnDispatcher(terminal, "encoding busy event terminal");
+                        Task<SelectedChartResourceHealthWorkflowResult> operation = results.Single();
+                        TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "encoding busy owner result");
+                        SelectedChartResourceHealthWorkflowResult result = operation.Result;
+                        Assert.IsFalse(result.Succeeded);
+                        Assert.IsTrue(result.Busy, "使用中は成功・取消・失敗と区別します。");
+                        Assert.IsNull(result.Failure, "使用中を汎用の失敗にしません。");
+                        UiMessageRequest warning = dialogs.Messages.Single();
+                        Assert.AreEqual(Resources.Warn_LibraryOperationBusy, warning.MessageBoxText);
+                        Assert.AreEqual(Resources.Warning, warning.Caption);
+                        Assert.AreEqual(MessageBoxImage.Exclamation, warning.Icon);
+                        Assert.AreEqual(MessageBoxButton.OK, warning.Button);
+                        Assert.AreEqual(0, dialogs.Messages.Count(message => message.MessageBoxText == Resources.Msg_error_unexpected));
+                        Assert.AreEqual(0, Volatile.Read(ref executions), "使用中の要求は実行しない。");
+                    }
+                    Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable next), "拒否はLを保持し続けません。");
+                    next.Dispose();
+                    Assert.AreEqual(1, dialogs.Messages.Count, "解放だけでは再警告しません。");
+                    Assert.AreEqual(0, Volatile.Read(ref executions), "解放だけでは実行しません。");
+                },
+                selectedChartContextMenuTerminals: CreateTerminals(encoding: encoding),
+                playlistWorkspaceDialogService: dialogs);
+            library.RequestShutdown("encoding-busy-menu-test");
+        });
+    }
+
     private static MainWindowSelectedChartContextMenuTerminals CreateTerminals(
         MainWindowSelectedChartMutationTerminal? mutation = null,
         MainWindowSelectedChartResourceHealthTerminal? resourceHealth = null,
+        MainWindowSelectedChartEncodingTerminal? encoding = null,
         MainWindowSelectedChartAudioConversionTerminal? audio = null,
         MainWindowChartInfoParseFailureRemovalTerminal? chartInfoParseFailureRemoval = null,
         MainWindowScoreViewerTerminal? scoreViewer = null,
@@ -1897,11 +2101,12 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             mutation ?? new MainWindowSelectedChartMutationTerminal(
                 _ => Task.FromResult(SelectedChartMutationResult.Completed),
                 _ => Task.FromResult(SelectedChartMutationResult.Completed),
-                _ => Task.FromResult(SelectedChartMutationResult.Completed),
                 _ => Task.FromResult(SelectedChartMutationResult.Completed)),
             resourceHealth ?? new MainWindowSelectedChartResourceHealthTerminal(
                 _ => Task.FromResult(SelectedChartResourceHealthWorkflowResult.Completed),
                 (_, _) => SelectedChartResourceHealthWorkflowResult.Completed),
+            encoding ?? new MainWindowSelectedChartEncodingTerminal(
+                _ => Task.FromResult(SelectedChartResourceHealthWorkflowResult.Completed)),
             audio ?? new MainWindowSelectedChartAudioConversionTerminal(
                 (_, _) => Task.FromResult(SelectedChartAudioConversionResult.Empty)),
             chartInfoParseFailureRemoval ?? new MainWindowChartInfoParseFailureRemovalTerminal(

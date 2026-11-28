@@ -410,6 +410,8 @@
   "Pending": "已保留",
   "Msg_failed_play": "播放失败。",
   "Mark_fixed": "标记为已修复",
+  "Redetect_encoding": "重新判定字符编码",
+  "Maintenance_encoding_progress_label_format": "正在修复字符编码 {0}/{1}",
   "PlaylistProp_headeruri": "Header URI：",
   "Details_show_diag_chartview": "在向谱面查看器注册时显示确认消息",
   "PlaylistProp_syncmode": "同步模式",

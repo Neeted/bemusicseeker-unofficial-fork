@@ -19,6 +19,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
     private InstallEstimationProgressSnapshot installEstimationProgress = new();
     private PlaylistUrlDownloadStatusSnapshot playlistUrlDownloadStatus = PlaylistUrlDownloadStatusSnapshot.Inactive;
     private MaintenanceWorkflowProgress maintenanceProgress;
+    private ChartMaintenanceKind maintenanceKind;
     private FolderAutoRenameProgressSnapshot renameProgress;
     private Lr2SongDbSyncRuntimeStatus latestLr2SongDbSyncStatus = Lr2SongDbSyncStatusMapper.CreateNone();
     private DuplicateMaintenanceProgressSnapshot duplicateMaintenanceProgress;
@@ -60,7 +61,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
 
     /// <summary>処理管理主体の進捗を、それぞれ独立した表示行へ接続します。</summary>
     internal void AttachWorkflowProgressSources(PackageInstallWorkflowOwner packageInstallWorkflow,
-        MaintenanceRescanWorkflowOwner maintenanceRescanWorkflow, FolderAutoRenameWorkflowOwner folderAutoRenameWorkflow)
+        ChartMaintenanceWorkflowOwner maintenanceRescanWorkflow, FolderAutoRenameWorkflowOwner folderAutoRenameWorkflow)
     {
         ArgumentNullException.ThrowIfNull(packageInstallWorkflow);
         ArgumentNullException.ThrowIfNull(maintenanceRescanWorkflow);
@@ -72,7 +73,13 @@ public sealed class OperationProgressHubViewModel : ViewModel
 
         workflowProgressSourcesAttached = true;
         packageInstallWorkflow.StatusChanged += status => { dropInstallQueueStatus = status ?? new(); RaiseRowsChanged(); };
-        maintenanceRescanWorkflow.ProgressChanged += status => { maintenanceProgress = status; RaiseRowsChanged(); };
+        maintenanceRescanWorkflow.ProgressChanged += status =>
+        {
+            maintenanceProgress = status;
+            // 処理する時点の実行中の種類ではなく、進捗を生んだ実行の種類で表示名を選びます。
+            maintenanceKind = maintenanceRescanWorkflow.PublishedProgressKind;
+            RaiseRowsChanged();
+        };
         folderAutoRenameWorkflow.ProgressChanged += status => { renameProgress = status; RaiseRowsChanged(); };
     }
 
@@ -488,7 +495,10 @@ public sealed class OperationProgressHubViewModel : ViewModel
             {
                 int total = Math.Max(0, maintenance.TotalCount);
                 int processed = Math.Clamp(maintenance.ProcessedCount, 0, Math.Max(1, total));
-                rows.Add(new("maintenance", string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format,
+                string maintenanceLabelFormat = maintenanceKind == ChartMaintenanceKind.Encoding
+                    ? BeMusicSeeker.Properties.Resources.Maintenance_encoding_progress_label_format
+                    : BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format;
+                rows.Add(new("maintenance", string.Format(maintenanceLabelFormat,
                     processed, total), maintenance.CurrentPath ?? string.Empty, processed, Math.Max(1, total), total <= 0,
                     maintenance.IsCanceled ? OperationProgressAction.None : OperationProgressAction.CancelMaintenance));
             }

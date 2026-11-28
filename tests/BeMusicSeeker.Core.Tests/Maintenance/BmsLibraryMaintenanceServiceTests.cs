@@ -18,6 +18,32 @@ public sealed class BmsLibraryMaintenanceServiceTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
 
+    /// <summary>文字コードの指定・マークを保守のパイプラインで評価し、記録した書込み要求と現在値を、指定1回分の結果としてまとめます。</summary>
+    private sealed record EncodingAssignmentOutcome(
+        List<SongMetadataUpdate> SongMetadataUpdates,
+        List<ResourceHealthMaintenanceSnapshot> MaintenanceInfosToUpsert,
+        List<ChartFile> ChangedCharts,
+        int WriterCalls,
+        MaintenanceWorkflowResult Workflow);
+
+    private static EncodingAssignmentOutcome AssignEncoding(
+        BmsLibraryMaintenanceService service, IEnumerable<ChartFile> charts, string encoding, MaintenanceReadFailureCollector? readFailures = null)
+    {
+        var songs = new List<SongMetadataUpdate>();
+        var infos = new List<ResourceHealthMaintenanceSnapshot>();
+        int calls = 0;
+        CatalogMaintenanceWriteReceipt Write(CatalogMaintenanceWriteRequest request)
+        {
+            calls++;
+            songs.AddRange(request.SongMetadataUpdates);
+            infos.AddRange(request.MaintenanceInfos);
+            return new CatalogMaintenanceWriteReceipt(true, request.MaintenanceInfos.Count, request.SongMetadataUpdates.Count, 0, 0);
+        }
+        MaintenanceWorkflowResult workflow = service.UpdateMaintenanceInfo(
+            charts, MaintenanceEvaluationKind.EncodingAssignment, Write, readFailures: readFailures, assignedEncoding: encoding);
+        return new EncodingAssignmentOutcome(songs, infos, [.. workflow.ChangedCharts], calls, workflow);
+    }
+
     /// <summary>三用途とも先頭非空値を分類後に繰り上げず、後続の実在・不足・親参照を健康度や全定義探索へ混ぜません。</summary>
     [TestMethod]
     [DataRow(".png", "live.png", false, false)]
@@ -2035,7 +2061,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     /// 同じ指定文字コードでも実入力の生・合成メタデータが違えば再読解して保存更新対象へ返し、文字コード一致だけで古い値を維持する誤りを検出する。
     /// </summary>
     [TestMethod]
-    public void ApplyEncoding_ReloadsWhenEncodingMatchesButDecodedMetadataDiffers()
+    public void EncodingAssignment_ReloadsWhenEncodingMatchesButDecodedMetadataDiffers()
     {
 
         var service = new BmsLibraryMaintenanceService();
@@ -2062,7 +2088,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
             var info = new ResourceHealthMaintenanceSnapshot { Origin = MaintenanceInfoOrigin.Calculated, Path = file.Path, Hash = file.Md5, Encoding = "gb2312", EncodingFixed = false };
             file = ChartFileProjection.WithMaintenance(file, info);
 
-            MaintenanceEncodingUpdateResult result = service.ApplyEncoding([file], "gb2312");
+            EncodingAssignmentOutcome result = AssignEncoding(service, [file], "gb2312");
             if (result.ChangedCharts.Count > 0) { file = result.ChangedCharts.Single(); }
 
             Assert.AreEqual(expectedTitle, file.RawTitle);
@@ -2089,7 +2115,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     /// 実入力メタデータが同じ文字コード指定は譜面保存を増やさず、文字コードと修正済み保守値だけ返して、同値の不要保存や修正状態欠落を検出する。
     /// </summary>
     [TestMethod]
-    public void ApplyEncoding_SkipsSongReloadWhenDecodedMetadataMatchesButUpdatesEncoding()
+    public void EncodingAssignment_SkipsSongReloadWhenDecodedMetadataMatchesButUpdatesEncoding()
     {
 
         var service = new BmsLibraryMaintenanceService();
@@ -2116,7 +2142,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
             var info = new ResourceHealthMaintenanceSnapshot { Origin = MaintenanceInfoOrigin.Calculated, Path = file.Path, Hash = file.Md5, Encoding = "unknown", EncodingFixed = false };
             file = ChartFileProjection.WithMaintenance(file, info);
 
-            MaintenanceEncodingUpdateResult result = service.ApplyEncoding([file], "gb2312");
+            EncodingAssignmentOutcome result = AssignEncoding(service, [file], "gb2312");
             if (result.ChangedCharts.Count > 0) { file = result.ChangedCharts.Single(); }
 
             Assert.AreEqual(expectedTitle, file.Title);
@@ -2143,7 +2169,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     /// 合成題名・artistが同じでも生メタデータが違えば保存対象へ反映し、利用者の追加日・お気に入り・tagは保持して、合成値だけの同値判断や利用者情報の消失を検出する。
     /// </summary>
     [TestMethod]
-    public void ApplyEncoding_ReloadsWhenComposedMetadataMatchesButRawMetadataDiffers()
+    public void EncodingAssignment_ReloadsWhenComposedMetadataMatchesButRawMetadataDiffers()
     {
 
         var service = new BmsLibraryMaintenanceService();
@@ -2170,7 +2196,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
             var info = new ResourceHealthMaintenanceSnapshot { Origin = MaintenanceInfoOrigin.Calculated, Path = file.Path, Hash = file.Md5, Encoding = "shift_jis", EncodingFixed = false };
             file = ChartFileProjection.WithMaintenance(file, info);
 
-            MaintenanceEncodingUpdateResult result = service.ApplyEncoding([file], "shift_jis");
+            EncodingAssignmentOutcome result = AssignEncoding(service, [file], "shift_jis");
             if (result.ChangedCharts.Count > 0) { file = result.ChangedCharts.Single(); }
 
             Assert.AreEqual(expectedTitle, file.RawTitle);
@@ -2204,7 +2230,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     [DataRow("shift_jis", false)]
     [DataRow("", true)]
     [DataRow("shift_jis", true)]
-    public void ApplyEncoding_MatchingMetadataAndEncodingOnlyCommitsMissingFixedMark(string requestedEncoding, bool alreadyFixed)
+    public void EncodingAssignment_MatchingMetadataAndEncodingOnlyCommitsMissingFixedMark(string requestedEncoding, bool alreadyFixed)
     {
 
         var service = new BmsLibraryMaintenanceService();
@@ -2230,10 +2256,11 @@ public sealed class BmsLibraryMaintenanceServiceTests
             ResourceHealthMaintenanceSnapshot info = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(file) with { Encoding = "shift_jis", EncodingFixed = alreadyFixed };
             file = ChartFileProjection.WithMaintenance(file, info);
 
-            MaintenanceEncodingUpdateResult result = service.ApplyEncoding([file], requestedEncoding);
+            EncodingAssignmentOutcome result = AssignEncoding(service, [file], requestedEncoding);
             if (result.ChangedCharts.Count > 0) { file = result.ChangedCharts.Single(); }
 
             Assert.AreEqual(0, result.SongMetadataUpdates.Count);
+            Assert.AreEqual(alreadyFixed ? 0 : 1, result.WriterCalls, "既に確定済みなら書込み関数を呼びません。");
             Assert.AreEqual(alreadyFixed ? 0 : 1, result.MaintenanceInfosToUpsert.Count);
             Assert.AreEqual(alreadyFixed ? 0 : 1, result.ChangedCharts.Count);
             Assert.AreEqual("shift_jis", file.ResourceHealthMaintenanceSnapshot.Encoding);
@@ -2248,6 +2275,171 @@ public sealed class BmsLibraryMaintenanceServiceTests
             {
                 Directory.Delete(tempDirectoryPath, recursive: true);
             }
+        }
+    }
+
+    /// <summary>
+    /// 保存済みの指定・修正済み状態が実際の符号化と一致しない所持譜面を文字コード再判定すると、文字コード名・修正済み・文字メタデータ8項目・資源の存在数が
+    /// 同じ譜面ファイルの新規解析と一致し（UTF-8・CP932の原文とも一致）、無視指定とMD5・SHA-256を保ち、
+    /// 生5項目・更新時刻の差、または非CP932の確定へ状態が変わるときだけsongを限定保存し、保守値の差だけならsongを書かない。
+    /// 保存済みの確定指定の継続、旧い修正済みの引継ぎ、旧い復号値の残存、状態が確定へ変わるときの保存漏れ、同値の書込みを検出する。
+    /// R1: UTF-8を以前Big5で確定、R2: CP932を以前UTF-8で確定、R3: UTF-8が未確定、R4: ASCIIだけ、R5: 確定した非CP932どうし（生5項目は同じ）、R6: 推定名からUTF-8の確定へ、R7: 更新時刻だけの差。
+    /// </summary>
+    [TestMethod]
+    [DataRow("R1")]
+    [DataRow("R2")]
+    [DataRow("R3")]
+    [DataRow("R4")]
+    [DataRow("R5")]
+    [DataRow("R6")]
+    [DataRow("R7")]
+    public void UpdateMaintenanceInfo_EncodingRedetectionMatchesNewAnalysis(string row)
+    {
+        // (ファイルの符号化, 生5項目がASCIIか, 資源名が非ASCIIか, 保存済みの名前, 保存済みが確定か, 現在値の復号に使った名前, 期待するsong件数, 期待する保守行の件数)
+        (string FileEncoding, bool Ascii, bool NonAsciiWav, string Saved, bool SavedFixed, string DecodedAs, int Songs, int Maintenance) spec = row switch
+        {
+            "R1" => ("utf-8", false, true, "big5", true, "big5", 1, 1),
+            "R2" => ("shift_jis", false, false, "utf-8", true, "utf-8", 1, 1),
+            "R3" or "R7" => ("utf-8", false, false, "unknown", false, "utf-8", 1, 1),
+            "R4" => ("utf-8", true, false, "utf-8", true, "utf-8", 0, 1),
+            "R5" => ("utf-8", true, true, "big5", true, "big5", 0, 1),
+            "R6" => ("utf-8", false, false, "shift_jis?", false, "shift_jis", 1, 1),
+            _ => throw new ArgumentOutOfRangeException(nameof(row))
+        };
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string directory = Path.Combine(workspace.RootDirectory, "Redetect", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "chart.bms");
+        string title = spec.Ascii ? "ASCII title" : "日本語 title";
+        string wav = spec.NonAsciiWav ? "日本語の音源ファイル名.wav" : "tone.wav";
+        string text = $"#TITLE {title}\n#SUBTITLE {(spec.Ascii ? "[sub]" : "[副題]")}\n#ARTIST {(spec.Ascii ? "ASCII artist" : "作曲者 artist")}\n"
+            + $"#SUBARTIST {(spec.Ascii ? "ASCII sub" : "編曲者 sub")}\n#GENRE {(spec.Ascii ? "ASCII genre" : "ジャンル genre")}\n#WAV01 {wav}\n#00111:01\n";
+        File.WriteAllText(path, text, spec.FileEncoding == "utf-8" ? new UTF8Encoding(false) : Encoding.GetEncoding(932));
+        File.WriteAllBytes(Path.Combine(directory, Path.ChangeExtension(wav, ".ogg")), []);
+        var modified = new DateTime(2024, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, modified);
+
+        var requests = new List<CatalogMaintenanceWriteRequest>();
+        CatalogMaintenanceWriteReceipt Write(CatalogMaintenanceWriteRequest request)
+        {
+            requests.Add(request);
+            return new CatalogMaintenanceWriteReceipt(true, request.MaintenanceInfos.Count, request.SongMetadataUpdates.Count, 0, 0);
+        }
+        var service = new BmsLibraryMaintenanceService();
+        // 新規解析の基準値は、導入・走査と同じ区分で評価した同じ入力の現在値です。再判定の結果から作りません。
+        ChartFile Baseline()
+        {
+            ChartFile parsedForBaseline = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path));
+            return service.UpdateMaintenanceInfo([parsedForBaseline], MaintenanceEvaluationKind.NewAnalysis, _ => new CatalogMaintenanceWriteReceipt(true, 0, 0, 0, 0))
+                .ChangedCharts.Single();
+        }
+        ChartFileSnapshot snapshot = ChartFileContentReader.ReadSnapshot(path);
+        ChartFile saved = BmsChartFileParser.ParseSnapshot(snapshot, spec.DecodedAs) with { Token = new OwnedChartToken() };
+        saved = saved with { Date = Lr2SongRowEnricher.ToLr2UnixSeconds(snapshot.LastWriteTimeUtc) };
+        ResourceHealthMaintenanceSnapshot savedHealth = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(saved) with
+        { Encoding = spec.Saved, EncodingFixed = spec.SavedFixed, FilesWarningIgnored = true };
+        saved = ChartFileProjection.WithMaintenance(saved, savedHealth);
+        if (spec.NonAsciiWav) { Assert.AreEqual(0, savedHealth.WavFilesExisting, "保存済みの復号では資源名が一致しない前提。"); }
+
+        MaintenanceWorkflowResult first = service.UpdateMaintenanceInfo([saved], MaintenanceEvaluationKind.EncodingRedetection, Write);
+        ChartFile current = first.ChangedCharts.Single();
+        ChartFile baseline = Baseline();
+        AssertMatchesNewAnalysis(current, baseline);
+        if (spec.FileEncoding == "utf-8" && !spec.Ascii || row == "R5")
+        {
+            Assert.AreEqual("utf-8", baseline.ResourceHealthMaintenanceSnapshot.Encoding, row + ": UTF-8の日本語は新規解析で非CP932のUTF-8と確定する。");
+            Assert.IsTrue(baseline.ResourceHealthMaintenanceSnapshot.EncodingFixed);
+        }
+        Assert.AreEqual(spec.Songs, requests.Sum(request => request.SongMetadataUpdates.Count), "songの限定保存の件数");
+        Assert.AreEqual(spec.Maintenance, requests.Sum(request => request.MaintenanceInfos.Count), "保守行の件数");
+        if (spec.Songs > 0)
+        {
+            SongMetadataUpdate update = requests.SelectMany(request => request.SongMetadataUpdates).Single();
+            Assert.AreEqual(Lr2SongRowEnricher.ToLr2UnixSeconds(modified), update.Date);
+            Assert.AreEqual(title, update.RawTitle, "保存するのは新規解析と同じ原文の生メタデータ。");
+        }
+        if (spec.NonAsciiWav) { Assert.AreEqual(1, current.ResourceHealthMaintenanceSnapshot.WavFilesExisting, "資源名は判定結果の文字コードで復号する。"); }
+        if (row == "R2") { Assert.AreEqual("日本語 title", current.RawTitle, "CP932の原文へ戻る。"); }
+
+        requests.Clear();
+        if (row == "R7")
+        {
+            // 同じ入力の再判定の結果から、更新時刻だけを変える。生5項目と保守値は同じで、dateだけが異なる。
+            DateTime later = modified.AddMinutes(5);
+            File.SetLastWriteTimeUtc(path, later);
+            MaintenanceWorkflowResult dateOnly = service.UpdateMaintenanceInfo([current], MaintenanceEvaluationKind.EncodingRedetection, Write);
+            Assert.AreEqual(1, requests.Sum(request => request.SongMetadataUpdates.Count), "dateだけが異なればsongを限定保存する。");
+            Assert.AreEqual(0, requests.Sum(request => request.MaintenanceInfos.Count), "保守値が同じなら保守行を書かない。");
+            Assert.AreEqual(Lr2SongRowEnricher.ToLr2UnixSeconds(later), requests.SelectMany(request => request.SongMetadataUpdates).Single().Date);
+            AssertMatchesNewAnalysis(dateOnly.ChangedCharts.Single(), Baseline());
+            return;
+        }
+        MaintenanceWorkflowResult second = service.UpdateMaintenanceInfo([current], MaintenanceEvaluationKind.EncodingRedetection, Write);
+        Assert.AreEqual(0, requests.Count, "同値の再判定は書込み関数を呼ばない。");
+        Assert.IsFalse(second.HasUpdates);
+
+        static void AssertMatchesNewAnalysis(ChartFile actual, ChartFile expected)
+        {
+            Assert.AreEqual(expected.ResourceHealthMaintenanceSnapshot.Encoding, actual.ResourceHealthMaintenanceSnapshot.Encoding);
+            Assert.AreEqual(expected.ResourceHealthMaintenanceSnapshot.EncodingFixed, actual.ResourceHealthMaintenanceSnapshot.EncodingFixed);
+            Assert.IsTrue(BmsLibraryMaintenanceService.HasSameDecodedMetadataText(expected, actual));
+            Assert.AreEqual(expected.ResourceHealthMaintenanceSnapshot.WavFilesDefined, actual.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
+            Assert.AreEqual(expected.ResourceHealthMaintenanceSnapshot.WavFilesExisting, actual.ResourceHealthMaintenanceSnapshot.WavFilesExisting);
+            Assert.AreEqual(expected.Md5, actual.Md5);
+            Assert.AreEqual(expected.Sha256, actual.Sha256);
+            Assert.IsTrue(actual.ResourceHealthWarningsIgnored, "無視指定は再判定で保持する。");
+        }
+    }
+
+    /// <summary>
+    /// 文字コードの指定・修正済みマークの名前の規則（末尾 ? の推定名と unknown は shift_jis、shift_jis? と確定名は保持、未設定は何もしない）を保守のパイプラインで維持し、
+    /// 譜面ファイルがない対象は文字コード名と修正済みだけを保存して文字メタデータと健康度を保ち（健康度が未計算の仮の保守値でも保存する）、読込み失敗の収集先へ入れない。
+    /// 健康度が計算済みであることを保存条件にして未計算の譜面の指定を落とす誤り、名前の規則の変化、ファイルがない対象の読込み失敗扱いを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("M1", "", "euc-kr?", false, true, "shift_jis")]
+    [DataRow("M2", "", "unknown", false, true, "shift_jis")]
+    [DataRow("M3", "", "shift_jis?", false, true, "shift_jis?")]
+    [DataRow("M4", "", "gb2312", false, true, "gb2312")]
+    [DataRow("M5", "", null, false, true, null)]
+    [DataRow("M6", "big5", "utf-8", true, false, "big5")]
+    [DataRow("M7", "big5", "utf-8", true, true, "big5")]
+    public void UpdateMaintenanceInfo_EncodingAssignmentKeepsCurrentNameAndMissingFileRules(
+        string row, string requested, string? saved, bool fileMissing, bool healthChecked, string? expectedName)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string directory = Path.Combine(workspace.RootDirectory, "Assign", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "chart.bms");
+        File.WriteAllText(path, "#TITLE Assign title\n#ARTIST Assign artist\n#WAV01 tone.wav\n#00111:01\n", Encoding.ASCII);
+        ChartFile chart = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path), "shift_jis");
+        ResourceHealthMaintenanceSnapshot health = healthChecked
+            ? BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart) with { Encoding = saved, EncodingFixed = false }
+            : new ResourceHealthMaintenanceSnapshot { Path = chart.Path, Hash = chart.Md5, Encoding = saved, Origin = MaintenanceInfoOrigin.Placeholder };
+        chart = ChartFileProjection.WithMaintenance(chart with { Token = new OwnedChartToken(), Resources = null }, health);
+        ChartFile before = chart;
+        if (fileMissing) { File.Delete(path); }
+        var readFailures = new MaintenanceReadFailureCollector();
+
+        EncodingAssignmentOutcome result = AssignEncoding(new BmsLibraryMaintenanceService(), [chart], requested, readFailures);
+
+        Assert.AreEqual(0, readFailures.Count, row + ": ファイルがない対象は読込み失敗にしない。");
+        if (expectedName == null)
+        {
+            Assert.AreEqual(0, result.WriterCalls, row + ": 名前が決まらないマークは何もしない。");
+            Assert.AreEqual(0, result.ChangedCharts.Count);
+            return;
+        }
+        ChartFile current = result.ChangedCharts.Single();
+        Assert.AreEqual(expectedName, current.ResourceHealthMaintenanceSnapshot.Encoding, row);
+        Assert.IsTrue(current.ResourceHealthMaintenanceSnapshot.EncodingFixed, row + ": 修正済みになる。");
+        Assert.AreEqual(1, result.MaintenanceInfosToUpsert.Count, row + ": 名前と修正済みを保存する。");
+        if (fileMissing)
+        {
+            Assert.AreEqual(0, result.SongMetadataUpdates.Count, row + ": ファイルがなければsongは書かない。");
+            Assert.IsTrue(BmsLibraryMaintenanceService.HasSameDecodedMetadataText(before, current), row + ": 文字メタデータを保つ。");
+            Assert.AreEqual(before.ResourceHealthMaintenanceSnapshot.WavFilesDefined, current.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
+            Assert.AreEqual(before.ResourceHealthMaintenanceSnapshot.WavFilesExisting, current.ResourceHealthMaintenanceSnapshot.WavFilesExisting, row + ": 健康度を保つ。");
         }
     }
 
@@ -3377,7 +3569,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     [DataRow("gb2312", "\u7b80\u4f53\u6807\u9898", "\u7b80\u4f53\u4f5c\u8005")]
     [DataRow("big5", "\u7e41\u9ad4\u6a19\u984c", "\u7e41\u9ad4\u4f5c\u8005")]
     [DataRow("ks_c_5601-1987", "\ud55c\uad6d\uc5b4\uc81c\ubaa9", "\ud55c\uad6d\uc5b4\uc791\uac00")]
-    public void ApplyEncoding_ReloadsRequestedEncodingAndMarksFixed(string encoding, string expectedTitle, string expectedArtist)
+    public void EncodingAssignment_ReloadsRequestedEncodingAndMarksFixed(string encoding, string expectedTitle, string expectedArtist)
     {
 
         var service = new BmsLibraryMaintenanceService();
@@ -3397,7 +3589,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
             var info = new ResourceHealthMaintenanceSnapshot { Origin = MaintenanceInfoOrigin.Calculated, Path = file.Path, Hash = file.Md5, Encoding = "unknown", EncodingFixed = false };
             file = ChartFileProjection.WithMaintenance(file, info);
 
-            MaintenanceEncodingUpdateResult result = service.ApplyEncoding([file], encoding);
+            EncodingAssignmentOutcome result = AssignEncoding(service, [file], encoding);
             if (result.ChangedCharts.Count > 0) { file = result.ChangedCharts.Single(); }
 
             Assert.AreEqual(expectedTitle, file.Title);
