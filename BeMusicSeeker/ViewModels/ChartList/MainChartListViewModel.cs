@@ -212,6 +212,7 @@ public sealed class MainChartListViewModel : ViewModel
                 break;
             case MainViewUpdateMode.FileMissingFilterSelected:
             case MainViewUpdateMode.FileMissingIgnoredFilterSelected:
+            case MainViewUpdateMode.WavMissingFilterSelected:
             case MainViewUpdateMode.FullScanAllChartsFilterSelected:
             case MainViewUpdateMode.NewlyInstalledFolderSelected:
                 caseLabel = "fullscan";
@@ -302,7 +303,7 @@ public sealed class MainChartListViewModel : ViewModel
             MainViewUpdateMode.UnregisteredFilterSelected => CustomTableColumnSettings.ViewKind.UNREGISTERED,
             MainViewUpdateMode.ZeroNoteFilterSelected => CustomTableColumnSettings.ViewKind.ZERO_NOTE,
             MainViewUpdateMode.ChartInfoParseErrorFilterSelected => CustomTableColumnSettings.ViewKind.CHART_INFO_PARSE_ERROR,
-            MainViewUpdateMode.FileMissingFilterSelected or MainViewUpdateMode.FileMissingIgnoredFilterSelected or MainViewUpdateMode.FullScanAllChartsFilterSelected or MainViewUpdateMode.NewlyInstalledFolderSelected => CustomTableColumnSettings.ViewKind.FULLSCAN,
+            MainViewUpdateMode.FileMissingFilterSelected or MainViewUpdateMode.FileMissingIgnoredFilterSelected or MainViewUpdateMode.WavMissingFilterSelected or MainViewUpdateMode.FullScanAllChartsFilterSelected or MainViewUpdateMode.NewlyInstalledFolderSelected => CustomTableColumnSettings.ViewKind.FULLSCAN,
             MainViewUpdateMode.DuplicateFilterSelected or MainViewUpdateMode.SplitPlacementFilterSelected or MainViewUpdateMode.AudioDuplicateFilterSelected => CustomTableColumnSettings.ViewKind.DUPLICATE,
             MainViewUpdateMode.GarbledFilterSelected or MainViewUpdateMode.GarbleFixedFilterSelected => CustomTableColumnSettings.ViewKind.ENCODING,
             MainViewUpdateMode.PendingInstallFolderSelected => CustomTableColumnSettings.ViewKind.INSTALL,
@@ -317,6 +318,7 @@ public sealed class MainChartListViewModel : ViewModel
             or MainViewUpdateMode.ChartInfoParseErrorFilterSelected
             or MainViewUpdateMode.FileMissingFilterSelected
             or MainViewUpdateMode.FileMissingIgnoredFilterSelected
+            or MainViewUpdateMode.WavMissingFilterSelected
             or MainViewUpdateMode.FullScanAllChartsFilterSelected
             or MainViewUpdateMode.NewlyInstalledFolderSelected
             or MainViewUpdateMode.DuplicateFilterSelected
@@ -1207,7 +1209,7 @@ internal sealed class MainChartListOperationContext
             MainViewUpdateMode.PendingInstallFolderSelected => MainViewOperationSection.InstallPending,
             MainViewUpdateMode.NewlyInstalledFolderSelected => MainViewOperationSection.InstallInstalled,
             MainViewUpdateMode.PlaylistFilterSelected or MainViewUpdateMode.PlaylistNotOwnedFilterSelected => MainViewOperationSection.Playlist,
-            MainViewUpdateMode.FullScanAllChartsFilterSelected or MainViewUpdateMode.FileMissingFilterSelected or MainViewUpdateMode.FileMissingIgnoredFilterSelected => MainViewOperationSection.FullScanCheck,
+            MainViewUpdateMode.FullScanAllChartsFilterSelected or MainViewUpdateMode.FileMissingFilterSelected or MainViewUpdateMode.FileMissingIgnoredFilterSelected or MainViewUpdateMode.WavMissingFilterSelected => MainViewOperationSection.FullScanCheck,
             MainViewUpdateMode.ChartInfoParseErrorFilterSelected => MainViewOperationSection.ChartInfoParseError,
             MainViewUpdateMode.PlayHistorySelected => MainViewOperationSection.PlayHistory,
             _ => MainViewOperationSection.Library,

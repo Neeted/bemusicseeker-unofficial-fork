@@ -63,7 +63,7 @@ This section highlights representative improvements. See the [User Manual](docs/
   - Adds playlist summary, external sync `STATUS`, single/range reload, and URL1/URL2 completion improvements.
   - Can export all playlists as aggregated `.bmt` table cache files under beatoraja's `table` directory. This is intended for environments where beatoraja's own level aggregation is slow.
 - **Maintenance improvements**
-  - Adds and expands status-check screens such as LR2 compatibility warnings, zero-note search, parse errors, full resource scan, and duplicate-file checking.
+  - Adds and expands status-check screens such as LR2 compatibility warnings, zero-note search, parse errors, resource shortage check, and duplicate-file checking.
 - **UI, logs, and multilingual support**
   - Improves theme support, settings dialog organization, status-bar progress, log output, and multilingual resource handling.
 - **Play history**

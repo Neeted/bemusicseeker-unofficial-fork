@@ -377,6 +377,144 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
         }
     }
 
+    /// <summary>
+    /// 実ライブラリの変更（無視指定の追加・解除、リソーススキャンでWAVが増減、譜面の削除）に対し、<c>リソース不足チェック</c> と <c>音源不足</c> を
+    /// それぞれ表示した状態の通知処理が同じ判断（表示更新か再構築か）を返し、各段で一覧の所属が各モードの所属に一致する。
+    /// 再選択するまで古い集合を表示する、表示更新だけで所属を作り直さない、リソース不足チェックと別の判断で更新する誤りを検出する。
+    /// 導入による変更は通知の種類が保守・カタログの確定と同じであり、判断の一致は別のケースが全依存で確認する。
+    /// </summary>
+    [TestMethod]
+    public void ResourceMissingSubsets_FollowIgnoreRescanAndDeletionWithSameDecision()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
+
+        async Task RunAsync(string path)
+        {
+            string root = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
+            ChartFile Create(string name, string wav)
+            {
+                string file = Path.Combine(root, name + ".bms");
+                File.WriteAllText(file, "#PLAYER 1\r\n#TITLE Song " + name + "\r\n#WAV01 " + wav + "\r\n#00111:01\r\n");
+                return BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file));
+            }
+            File.WriteAllBytes(Path.Combine(root, "c.wav"), [0]);
+            ChartFile[] charts = [Create("a", "a.wav"), Create("b", "b.wav"), Create("c", "c.wav")];
+            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path).UpsertSongs(charts);
+            var library = new TestBmsLibrary(databaseScope, path) { BmsCharts = charts };
+            Assert.IsFalse((await Task.Run(() => library.RescanResourceHealthCharts(library.BmsCharts))).Canceled);
+            ChartFile Current(string name) => library.BmsCharts.Single(chart => chart.Path == Path.Combine(root, name + ".bms"));
+
+            var views = new List<SubsetView>
+            {
+                new(library, MainViewUpdateMode.FileMissingFilterSelected),
+                new(library, MainViewUpdateMode.WavMissingFilterSelected)
+            };
+            try
+            {
+                foreach (SubsetView view in views) { view.Show(); }
+                AssertViews("初期", ["a", "b"]);
+
+                await Step("無視指定の追加", () => library.SetChartResourceWarningsIgnored([Current("a")]), ["b"]);
+                await Step("無視指定の解除", () => library.SetChartResourceWarningsIgnored([Current("a")], unset: true), ["a", "b"]);
+                File.WriteAllBytes(Path.Combine(root, "a.wav"), [0]);
+                await Step("WAVを置いて再スキャン", () => library.RescanResourceHealthCharts([Current("a")]), ["b"]);
+                File.Delete(Path.Combine(root, "a.wav"));
+                await Step("WAVを消して再スキャン", () => library.RescanResourceHealthCharts([Current("a")]), ["a", "b"]);
+                await Step("譜面の削除", () =>
+                {
+                    LibraryChartRemovalOutcome removal = library.RemoveLibraryCharts(
+                        library.PrepareLibraryChartRemoval([LibraryChartRef.FromChartFile(Current("b"))]),
+                        sendToRecycleBin: false, approvedWholeFolderDeletePaths: [], notices: new LibraryOperationNotices());
+                    Assert.IsFalse(removal.HasError, removal.RequiredFailure?.ToString());
+                }, ["a"]);
+            }
+            finally
+            {
+                foreach (SubsetView view in views) { await view.DisposeAsync(); }
+                library.RequestShutdown("resource_missing_subsets_test");
+            }
+
+            void AssertViews(string step, string[] expected)
+            {
+                foreach (SubsetView view in views)
+                {
+                    string[] actual = view.Titles();
+                    CollectionAssert.AreEquivalent(expected.Select(name => "Song " + name).ToArray(), actual, step + " / " + view.Mode);
+                }
+            }
+
+            async Task Step(string step, Action change, string[] expected)
+            {
+                foreach (SubsetView view in views) { view.BeginWait(); }
+                await Task.Run(change);
+                await Task.WhenAll(views.Select(view => view.Applied));
+                Assert.AreEqual(views[0].LastAction, views[1].LastAction, step + ": 二つのモードの判断は同じ。");
+                Assert.AreEqual(MainViewRefreshAction.Refresh, views[0].LastAction, step + ": 所属を作り直す。");
+                AssertViews(step, expected);
+            }
+        }
+    }
+
+    /// <summary>一つのライブラリの変更通知を受けて、指定モードの部分集合の一覧を保つ表示の準備です。</summary>
+    private sealed class SubsetView
+    {
+        private readonly BMSLibrary library;
+        private readonly MainChartListViewModel table = new();
+        private readonly RegularChartListOwner owner;
+        private TaskCompletionSource<bool> applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal SubsetView(BMSLibrary library, MainViewUpdateMode mode)
+        {
+            this.library = library;
+            Mode = mode;
+            owner = CreateOwner(table, CreateWorkspaceForOwner(table));
+            owner.AttachNormalLibraryRefreshSource(library);
+            owner.NormalLibraryRefreshApplied += OnApplied;
+        }
+
+        internal MainViewUpdateMode Mode { get; }
+
+        internal MainViewRefreshAction? LastAction { get; private set; }
+
+        internal Task Applied => applied.Task;
+
+        internal void BeginWait()
+        {
+            LastAction = null;
+            applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        internal void Show()
+        {
+            RegularChartListEntryRequest entry = CreateEntryRequest(Mode);
+            entry.Library = library;
+            Assert.IsTrue(owner.ApplyRegularView(entry).WasCommitted);
+        }
+
+        internal string[] Titles() => [.. table.Rows.Cast<LibraryChartRow>().Select(row => row.Title)];
+
+        internal async Task DisposeAsync()
+        {
+            owner.NormalLibraryRefreshApplied -= OnApplied;
+            await owner.StopAsync();
+            owner.Dispose();
+        }
+
+        private void OnApplied(object? sender, NormalLibraryRefreshAppliedEventArgs args)
+        {
+            try
+            {
+                MainViewRefreshAction action = owner.ApplyNotificationPresentation(
+                    library, args.NotificationBatch, Mode, null, ChartListFilterSnapshot.Default, false);
+                if (action == MainViewRefreshAction.Refresh) { Show(); }
+                LastAction = action;
+                applied.TrySetResult(true);
+            }
+            catch (Exception exception) { applied.TrySetException(exception); }
+        }
+    }
+
     /// <summary>候補捕捉後の正規保守を配送前で止め、旧値の採用を待機させます。配送後は同じ候補へ対象差分だけを反映し、全構築をやり直しません。</summary>
     [TestMethod]
     [DataRow(false)]

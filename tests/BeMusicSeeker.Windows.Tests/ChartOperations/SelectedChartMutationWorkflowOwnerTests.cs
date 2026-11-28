@@ -1284,7 +1284,10 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             var owner = new SelectedChartMutationWorkflowOwner(() => library, library.OperationAdmission,
                 new ChartMutationActivityOwner(), new RecordingPresentation(), AcceptedMessageDialogs(),
                 AcceptedMessageDialogs(), new BmsLibrarySelectedChartMutationStore());
-            var resourceOwner = new SelectedChartResourceHealthWorkflowOwner(() => library, AcceptedMessageDialogs());
+            var resourceOwner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => current.RescanAllOwnedChartMaintenance(progress, token, capability, readFailures),
+                action => Task.Run(action), action => action(), dialogs: AcceptedMessageDialogs());
+            resourceOwner.AttachLibrary(library);
             string unavailableDatabase = songDbPath + ".unavailable";
             File.Move(songDbPath, unavailableDatabase);
             try
@@ -1301,7 +1304,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                     Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(entry.Chart, null,
                         ChartOperationSourceScope.PendingPackage, false, true, false,
                         ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-                    SelectedChartResourceHealthWorkflowResult result = await resourceOwner.RescanAsync(request);
+                    SelectedChartResourceHealthWorkflowResult result = await resourceOwner.RequestSelectedAsync(request);
                     Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                     Assert.AreEqual(resourceExists ? 100 : 0, entry.Chart.WAVHealth);
                     Assert.AreEqual(resourceExists ? 100 : 0, row.WAVHealth);

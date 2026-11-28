@@ -441,6 +441,44 @@ public sealed class OperationProgressHubViewModelTests
         Assert.IsFalse((GetRow(hub, "maintenance")?.CanCancel == true));
     }
 
+    /// <summary>
+    /// 選択の再スキャンは、全譜面と同じ操作の進捗の一行（同じ行名・表示名の書式・件数・最大値）を一つだけ表示し、取消の操作を持つ。
+    /// 取消の要求後は取消の操作を外し、終端で行を消す。選択で別の行や文言を出す誤り、取消の操作の欠落・残留、終端後の行の残留を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedMaintenanceRescanPresentation_UsesSameRowLabelAndCancelAsAllCharts()
+    {
+        var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        using var fixture = ProgressWorkflowFixture.Create(hub);
+
+        Task<SelectedChartResourceHealthWorkflowResult> selected = fixture.StartSelectedMaintenanceProgress();
+        fixture.MaintenanceProgressStarted.Wait();
+        OperationProgressRow row = hub.Rows.Single(candidate => candidate.Key == "maintenance");
+        Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format, 1, 1), row.Label);
+        Assert.AreEqual(1.0, row.Maximum);
+        Assert.AreEqual(1.0, row.Value);
+        Assert.AreEqual(OperationProgressAction.CancelMaintenance, row.Action, "取消の操作がある。");
+        Assert.IsFalse(selected.IsCompleted, "結果は実行の終端まで返らない。");
+
+        fixture.Maintenance.Cancel();
+        Assert.AreEqual(OperationProgressAction.None, GetRow(hub, "maintenance")!.Action, "取消の要求後は取消の操作を外す。");
+
+        using var progressCleared = new ManualResetEventSlim(false);
+        hub.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(hub.Rows) && GetRow(hub, "maintenance") == null)
+            {
+                progressCleared.Set();
+            }
+        };
+        fixture.ReleaseMaintenanceProgress();
+        SelectedChartResourceHealthWorkflowResult result = await selected;
+        await fixture.Maintenance.WaitForIdleAsync();
+        progressCleared.Wait();
+        Assert.IsTrue(result.Canceled);
+        Assert.IsNull(GetRow(hub, "maintenance"));
+    }
+
     /// <summary>同じHubへ導入・再走査・フォルダ変更の通知源を二度接続すると拒否し、重複通知購読を防ぎます。</summary>
     [TestMethod]
     public void WorkflowProgressSources_CannotBeAttachedTwice()
@@ -1738,7 +1776,14 @@ public sealed class OperationProgressHubViewModelTests
                         TaskCreationOptions.LongRunning,
                         TaskScheduler.Default),
                     action => action(),
-                    dialogs: new AcceptedDialogService());
+                    dialogs: new AcceptedDialogService(),
+                    executeSelected: (current, request, progress, token, capability, readFailures) =>
+                    {
+                        progress(new MaintenanceWorkflowProgress { TotalCount = 1, ProcessedCount = 1 });
+                        maintenanceProgressStarted.Set();
+                        fixture.maintenanceRelease.Wait();
+                        return new MaintenanceWorkflowResult { Canceled = token.IsCancellationRequested };
+                    });
                 var folder = new FolderAutoRenameWorkflowOwner(
                     new ChartFileOperationSynchronizer(),
                     new ChartMutationActivityOwner(),
@@ -1792,6 +1837,17 @@ public sealed class OperationProgressHubViewModelTests
         internal void ReleasePackageProgress()
         {
             packageRelease.Set();
+        }
+
+        /// <summary>選択の再スキャンの結果を待たずに開始します。結果は実行の終端まで返りません。</summary>
+        internal Task<SelectedChartResourceHealthWorkflowResult> StartSelectedMaintenanceProgress()
+        {
+            var chart = new ChartFile(ChartFileKind.Bms, Path.Combine(root, "selected.bms"), "selected-hash", null, "Title", "Title", "Artist", "Genre", "Folder", string.Empty, string.Empty, null, null, null);
+            var target = new ChartOperationTarget(
+                chart, null, ChartOperationSourceScope.Library, isOwned: true, isPending: false, isPlaylistMissing: false,
+                ChartOperationCapabilities.RunResourceHealthCheck);
+            Assert.IsTrue(ChartResourceHealthRequest.TryCreate([target], out ChartResourceHealthRequest? request));
+            return Maintenance.RequestSelectedAsync(request!);
         }
 
         internal void StartMaintenanceProgress()

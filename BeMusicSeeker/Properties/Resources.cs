@@ -635,6 +635,8 @@ public class Resources
 
     public static string Full_scan_all_charts => ResourceManager.GetString("Full_scan_all_charts", resourceCulture);
 
+    public static string Wav_missing => ResourceManager.GetString("Wav_missing", resourceCulture);
+
     public static string General => ResourceManager.GetString("General", resourceCulture);
 
     public static string Ignore_list => ResourceManager.GetString("Ignore_list", resourceCulture);

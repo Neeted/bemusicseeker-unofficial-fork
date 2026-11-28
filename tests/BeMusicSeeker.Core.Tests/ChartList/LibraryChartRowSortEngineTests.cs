@@ -231,6 +231,50 @@ public sealed class LibraryChartRowSortEngineTests
         Assert.IsTrue(route.IncludeBmsonRows);
     }
 
+    /// <summary>
+    /// <c>音源不足</c> の表示更新か再構築かの判断は、全依存・キーワード（空・非空）・譜面モード条件・折畳み条件・並べ替え列の全組合せで、
+    /// <c>リソース不足チェック</c> と同じ処理・理由になる。通知に対する判断を別にして、片方だけ古い集合を表示する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [TestCategory("SortEngine")]
+    public void MainViewRefreshDecision_WavMissingMatchesResourceMissingForEveryDependency()
+    {
+        string?[] sortColumns =
+        [
+            null,
+            nameof(LibraryChartRow.WAVHealth),
+            nameof(LibraryChartRow.Title),
+            nameof(LibraryChartRow.instl_dst),
+            nameof(LibraryChartRow.InstallDestinationTitle)
+        ];
+        int compared = 0;
+        foreach (MainViewDataDependency dependency in Enum.GetValues<MainViewDataDependency>())
+        {
+            foreach (string keyword in new[] { string.Empty, "keyword" })
+            {
+                foreach (ChartModeFilter modeFilter in new[] { ChartModeFilter.All, ChartModeFilter._7KEYS })
+                {
+                    foreach (bool folderFilterApplied in new[] { false, true })
+                    {
+                        foreach (string? sortColumn in sortColumns)
+                        {
+                            MainViewRefreshDecision expected = MainViewRefreshDecisionService.Build(
+                                MainViewUpdateMode.FileMissingFilterSelected, folderFilterApplied, keyword, modeFilter, sortColumn!, false, dependency, "test");
+                            MainViewRefreshDecision actual = MainViewRefreshDecisionService.Build(
+                                MainViewUpdateMode.WavMissingFilterSelected, folderFilterApplied, keyword, modeFilter, sortColumn!, false, dependency, "test");
+                            string label = $"{dependency}/{keyword}/{modeFilter}/{folderFilterApplied}/{sortColumn}";
+                            Assert.AreEqual(expected.Action, actual.Action, label);
+                            Assert.AreEqual(expected.Reason, actual.Reason, label);
+                            Assert.AreEqual(expected.Detail, actual.Detail, label);
+                            compared++;
+                        }
+                    }
+                }
+            }
+        }
+        Assert.IsTrue(compared > 100);
+    }
+
     /// <summary>playlist・保守・導入区分では通常bmson追加を避け、通常と全走査および未知区分では従来どおり含める条件を全modeで確認します。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]
@@ -242,6 +286,7 @@ public sealed class LibraryChartRowSortEngineTests
             MainViewUpdateMode.PlaylistNotOwnedFilterSelected,
             MainViewUpdateMode.FileMissingFilterSelected,
             MainViewUpdateMode.FileMissingIgnoredFilterSelected,
+            MainViewUpdateMode.WavMissingFilterSelected,
             MainViewUpdateMode.DuplicateFilterSelected,
             MainViewUpdateMode.SplitPlacementFilterSelected,
             MainViewUpdateMode.AudioDuplicateFilterSelected,

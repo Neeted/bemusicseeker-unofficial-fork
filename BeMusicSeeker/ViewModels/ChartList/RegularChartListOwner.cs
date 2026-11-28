@@ -900,6 +900,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         return mode is MainViewUpdateMode.FullScanAllChartsFilterSelected
             or MainViewUpdateMode.FileMissingFilterSelected
             or MainViewUpdateMode.FileMissingIgnoredFilterSelected
+            or MainViewUpdateMode.WavMissingFilterSelected
             or MainViewUpdateMode.DuplicateFilterSelected
             or MainViewUpdateMode.SplitPlacementFilterSelected
             or MainViewUpdateMode.AudioDuplicateFilterSelected
@@ -3179,6 +3180,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
     {
         return mode == MainViewUpdateMode.FileMissingFilterSelected
             || mode == MainViewUpdateMode.FileMissingIgnoredFilterSelected
+            || mode == MainViewUpdateMode.WavMissingFilterSelected
             || mode == MainViewUpdateMode.DuplicateFilterSelected
             || mode == MainViewUpdateMode.SplitPlacementFilterSelected
             || mode == MainViewUpdateMode.AudioDuplicateFilterSelected
@@ -3200,6 +3202,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
     {
         return treeMode == MainViewUpdateMode.FileMissingFilterSelected
             || treeMode == MainViewUpdateMode.FileMissingIgnoredFilterSelected
+            || treeMode == MainViewUpdateMode.WavMissingFilterSelected
             || treeMode == MainViewUpdateMode.NewlyInstalledFolderSelected;
     }
 
@@ -3241,6 +3244,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
         {
             case MainViewUpdateMode.FileMissingFilterSelected:
                 source = RegularChartListSubsetSource.ForCharts(library?.ChartFilesNeedResourceFix, "file_missing", applyResourceHealthProjection: true);
+                return true;
+            case MainViewUpdateMode.WavMissingFilterSelected:
+                source = RegularChartListSubsetSource.ForCharts(library?.ChartFilesWavMissing, "wav_missing", applyResourceHealthProjection: true);
                 return true;
             case MainViewUpdateMode.FileMissingIgnoredFilterSelected:
                 source = RegularChartListSubsetSource.ForCharts(library?.ChartFilesNeedResourceFixIgnored, "file_missing_ignored", applyResourceHealthProjection: true);
@@ -3550,7 +3556,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         ResourceHealthIndexSnapshot snapshot = library?.TryGetCurrentResourceHealthIndexSnapshotForView();
         int overlayCount = snapshot == null
             ? 0
-            : mode == MainViewUpdateMode.FileMissingFilterSelected
+            : mode is MainViewUpdateMode.FileMissingFilterSelected or MainViewUpdateMode.WavMissingFilterSelected
                 ? snapshot.ActiveTargets.Count
                 : mode == MainViewUpdateMode.FileMissingIgnoredFilterSelected
                     ? snapshot.IgnoredTargets.Count

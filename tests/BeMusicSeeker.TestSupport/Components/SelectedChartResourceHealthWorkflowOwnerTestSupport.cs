@@ -1,5 +1,4 @@
 using System.Windows;
-using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views.Dialogs;
@@ -52,20 +51,15 @@ internal static class SelectedChartResourceHealthWorkflowOwnerTestSupport
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    /// <summary>実際の保守の呼出しが戻った時点（受付を保持している間）の状態を観測するために、本物のstoreを委譲で包む。</summary>
-    internal sealed class ObservingStore(ISelectedChartResourceHealthStore inner, Action afterRescan) : ISelectedChartResourceHealthStore
-    {
-        public MaintenanceWorkflowResult RescanResourceHealthCharts(
-            BMSLibrary library, IReadOnlyList<ChartFile> charts, LibraryFileMutationCapability capability,
-            IReadOnlyList<PackageChartEntry> pendingEntries, MaintenanceReadFailureCollector readFailures)
+    /// <summary>
+    /// 実モデルの保守の呼出しが戻った時点（受付を保持している間）の状態を観測するために、本物の選択再スキャン実行を委譲で包みます。
+    /// </summary>
+    internal static SelectedMaintenanceRescanExecutor ObservingExecutor(Action afterRescan)
+        => (library, request, progress, cancellationToken, capability, readFailures) =>
         {
-            MaintenanceWorkflowResult result = inner.RescanResourceHealthCharts(library, charts, capability, pendingEntries, readFailures);
+            MaintenanceWorkflowResult result = library.RescanResourceHealthCharts(
+                request.Charts, progress, cancellationToken, capability, request.PendingEntries, readFailures);
             afterRescan();
             return result;
-        }
-
-        public void SetChartResourceWarningsIgnored(
-            BMSLibrary library, IReadOnlyList<ChartFile> charts, bool unset, LibraryFileMutationCapability capability)
-            => inner.SetChartResourceWarningsIgnored(library, charts, unset, capability);
-    }
+        };
 }

@@ -2798,6 +2798,7 @@ public sealed class ChartListVirtualViewTests
         [
             MainViewUpdateMode.FileMissingFilterSelected,
             MainViewUpdateMode.FileMissingIgnoredFilterSelected,
+            MainViewUpdateMode.WavMissingFilterSelected,
             MainViewUpdateMode.DuplicateFilterSelected,
             MainViewUpdateMode.SplitPlacementFilterSelected,
             MainViewUpdateMode.AudioDuplicateFilterSelected,
@@ -2940,6 +2941,7 @@ public sealed class ChartListVirtualViewTests
     {
         Assert.IsTrue(RegularChartListOwner.ShouldApplyResourceHealthProjection(MainViewUpdateMode.FileMissingFilterSelected));
         Assert.IsTrue(RegularChartListOwner.ShouldApplyResourceHealthProjection(MainViewUpdateMode.FileMissingIgnoredFilterSelected));
+        Assert.IsTrue(RegularChartListOwner.ShouldApplyResourceHealthProjection(MainViewUpdateMode.WavMissingFilterSelected));
         Assert.IsTrue(RegularChartListOwner.ShouldApplyResourceHealthProjection(MainViewUpdateMode.NewlyInstalledFolderSelected));
 
         Assert.IsFalse(RegularChartListOwner.ShouldApplyResourceHealthProjection(MainViewUpdateMode.FullScanAllChartsFilterSelected));

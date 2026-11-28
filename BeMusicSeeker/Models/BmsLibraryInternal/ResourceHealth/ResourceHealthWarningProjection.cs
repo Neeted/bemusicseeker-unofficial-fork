@@ -76,6 +76,25 @@ internal sealed class ResourceHealthIndexSnapshot
     /// <summary>ignored warning対象を既存順で返すread-only viewを返します。</summary>
     internal IReadOnlyList<LibraryChartRef> IgnoredTargets => ignoredTargetsView;
 
+    /// <summary>
+    /// 有効（無視していない）なwarning対象のうち、指定した種別の警告を持つものだけを既存順で返します。
+    /// 全所持ではなく有効なwarning対象だけを一度だけ列挙し、実ファイルは読み取りません。
+    /// </summary>
+    /// <param name="kind">絞り込む警告の種別。</param>
+    /// <returns>指定した種別の警告を持つ有効な対象。</returns>
+    internal IReadOnlyList<LibraryChartRef> GetActiveTargetsWithWarning(ChartWarningKind kind)
+    {
+        List<LibraryChartRef> targets = [];
+        foreach (ResourceHealthTargetEntry entry in activeTargetSequence.Enumerate(StoreWorkObserver))
+        {
+            if (entry.Projection != null && entry.Projection.Warnings.Any(warning => warning.Kind == kind))
+            {
+                targets.Add(entry.Target);
+            }
+        }
+        return targets;
+    }
+
     /// <summary>warningの有無にかかわらず保持するexact identityの対象数を返します。</summary>
     internal int TargetCount => entriesByIdentity.Count;
 

@@ -195,6 +195,7 @@ internal static class ChartListRefreshCoordinator
         return mode is MainViewUpdateMode.FullScanAllChartsFilterSelected
             or MainViewUpdateMode.FileMissingFilterSelected
             or MainViewUpdateMode.FileMissingIgnoredFilterSelected
+            or MainViewUpdateMode.WavMissingFilterSelected
             or MainViewUpdateMode.DuplicateFilterSelected
             or MainViewUpdateMode.SplitPlacementFilterSelected
             or MainViewUpdateMode.AudioDuplicateFilterSelected

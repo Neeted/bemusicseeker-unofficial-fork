@@ -4534,6 +4534,31 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    private async void fullScanCheckWavMissingFolderSelect(object sender, RoutedEventArgs e)
+    {
+        if (ShouldBlockStartupUiInteraction("tree_full_scan_wav_missing_select"))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (base.DataContext is MainWindowViewModel viewModel && sender is TreeViewItem treeViewItem)
+        {
+            e.Handled = true;
+            try
+            {
+                await maintenanceTreeTerminal
+                    .NavigateAsync(MainViewUpdateMode.WavMissingFilterSelected);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                await NotifyMainWindowOperationFailureAsync(exception, "fullScanCheckWavMissingFolderSelect");
+            }
+        }
+    }
+
     private async void dupulicateFileCheckFolderSelect(object sender, RoutedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("tree_duplicate_file_check_select"))
@@ -6617,6 +6642,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         MenuItem menuItem11 = null;
         MenuItem menuItem12 = null;
         MenuItem menuItemFullScanAllCharts = null;
+        MenuItem menuItemFullScanSelectedCharts = null;
         MenuItem menuItem13 = null;
         MenuItem menuItem14 = null;
         MenuItem menuItem15 = null;
@@ -6671,7 +6697,11 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                     foreach (Control item2 in (IEnumerable)menuItem10.Items)
                     {
                         string name = item2.Name;
-                        if (name == "tableContextMenuItemFullScanCheckAllCharts")
+                        if (name == "tableContextMenuItemFullScanCheckSelectedCharts")
+                        {
+                            menuItemFullScanSelectedCharts = item2 as MenuItem;
+                        }
+                        else if (name == "tableContextMenuItemFullScanCheckAllCharts")
                         {
                             menuItemFullScanAllCharts = item2 as MenuItem;
                         }
@@ -6881,7 +6911,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         if (menuItem11 != null)
         {
-            bool isSelected = treeViewItemFullScanCheck.IsSelected;
+            bool isSelected = treeViewItemFullScanCheck.IsSelected || treeViewItemFullScanCheckWavMissing.IsSelected;
             bool hasResourceHealthTarget = contextMenuState.HasResourceHealthTarget;
             menuItem11.Visibility = ((!isSelected) ? Visibility.Collapsed : Visibility.Visible);
             menuItem11.IsEnabled = isSelected && hasResourceHealthTarget;
@@ -6896,9 +6926,16 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         if (menuItemFullScanAllCharts != null)
         {
             bool canRescanAllCharts = menuItem10?.Visibility == Visibility.Visible
-                && mainWindowViewModel.MaintenanceRescanWorkflow?.IsActive != true;
+                && maintenanceRescanTerminal.IsActive != true;
             menuItemFullScanAllCharts.Visibility = Visibility.Visible;
             menuItemFullScanAllCharts.IsEnabled = canRescanAllCharts;
+        }
+        if (menuItemFullScanSelectedCharts != null)
+        {
+            // 選択・全譜面のどちらの再スキャンが実行中でも、受付の前の入力として両方の項目を無効にします。
+            // 使用中の拒否と警告は、無効化とは別に要求の入口の所有者が保ちます。
+            menuItemFullScanSelectedCharts.Visibility = Visibility.Visible;
+            menuItemFullScanSelectedCharts.IsEnabled = maintenanceRescanTerminal.IsActive != true;
         }
         if (menuItemChartProperties != null)
         {
@@ -7590,6 +7627,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             if (ChartResourceHealthRequest.TryCreate(targets, out ChartResourceHealthRequest request))
             {
                 e.Handled = true;
+                // 進捗と取消は共有の進捗行が担い、結果は実行の終端まで待って受け取ります。使用中・取消・未開始は報告しません。
                 SelectedChartResourceHealthWorkflowResult result = await selectedChartContextMenuTerminals.SelectedChartResourceHealth.RescanAsync(request);
                 if (!result.Succeeded && result.Failure != null)
                 {

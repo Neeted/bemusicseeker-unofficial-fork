@@ -18,7 +18,8 @@ internal sealed class MaintenanceReadFailureFixture
 
     private MaintenanceReadFailureFixture(
         ApplicationDatabaseScope databaseScope, string databasePath, TestBmsLibrary library,
-        FileDbReportRecordingDialogs libraryDialogs, ChartFile readable, IReadOnlyList<ChartFile> missing)
+        FileDbReportRecordingDialogs libraryDialogs, ChartFile readable, IReadOnlyList<ChartFile> missing,
+        IReadOnlyList<ChartFile> readableCharts)
     {
         DatabaseScope = databaseScope;
         DatabasePath = databasePath;
@@ -26,6 +27,7 @@ internal sealed class MaintenanceReadFailureFixture
         LibraryDialogs = libraryDialogs;
         Readable = readable;
         Missing = missing;
+        ReadableCharts = readableCharts;
     }
 
     internal ApplicationDatabaseScope DatabaseScope { get; }
@@ -38,6 +40,9 @@ internal sealed class MaintenanceReadFailureFixture
     internal FileDbReportRecordingDialogs LibraryDialogs { get; }
 
     internal ChartFile Readable { get; }
+
+    /// <summary>読める譜面のすべてです。先頭は <see cref="Readable"/> で、追加分は評価の件数を確かめる再検査に使います。</summary>
+    internal IReadOnlyList<ChartFile> ReadableCharts { get; }
 
     /// <summary>登録後にファイルを削除した譜面です。要求の順です。</summary>
     internal IReadOnlyList<ChartFile> Missing { get; }
@@ -61,6 +66,17 @@ internal sealed class MaintenanceReadFailureFixture
                 && current.Message.Contains("forced maintenance commit failure", StringComparison.Ordinal);
         }
         Assert.IsTrue(found, "保存の失敗の型と原因の連鎖が保たれる: " + failure);
+    }
+
+    /// <summary>指定した所持譜面だけの再検査の要求を作ります。読込み失敗を含めずに件数と取消を確かめるときに使います。</summary>
+    internal static ChartResourceHealthRequest CreateRequestFor(IEnumerable<ChartFile> charts)
+    {
+        ChartOperationTarget[] targets = [.. charts.Select(chart => new ChartOperationTarget(
+            chart, null, ChartOperationSourceScope.Library, isOwned: true, isPending: false, isPlaylistMissing: false,
+            ChartOperationCapabilities.RunResourceHealthCheck))];
+        Assert.IsTrue(ChartResourceHealthRequest.TryCreate(targets, out ChartResourceHealthRequest? request));
+        Assert.IsNotNull(request);
+        return request;
     }
 
     /// <summary>
@@ -128,7 +144,7 @@ internal sealed class MaintenanceReadFailureFixture
     }
 
     /// <summary>実ライブラリと実SQLiteの上に、読める譜面1件と、登録後に削除した譜面を用意して本体を実行します。</summary>
-    internal static async Task RunAsync(Func<MaintenanceReadFailureFixture, Task> body)
+    internal static async Task RunAsync(Func<MaintenanceReadFailureFixture, Task> body, int additionalReadableCount = 0)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var databaseScope = new ApplicationDatabaseScope();
@@ -154,12 +170,13 @@ internal sealed class MaintenanceReadFailureFixture
             // 辞書順は「要求の順」の逆になるよう、先頭ほど辞書順で後ろへ置きます。
             List<ChartFile> missing = [.. Enumerable.Range(0, FailureCount).Select(index => Parse((char)('z' - index) + "-missing-" + index + ".bms"))];
             ChartFile readable = Parse("m-readable.bms");
+            List<ChartFile> additional = [.. Enumerable.Range(0, additionalReadableCount).Select(index => Parse("m-readable-extra-" + index + ".bms"))];
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), databasePath)
-                .UpsertSongs([.. missing, readable]);
+                .UpsertSongs([.. missing, readable, .. additional]);
             var libraryDialogs = new FileDbReportRecordingDialogs();
             library = new TestBmsLibrary(databaseScope, databasePath, null, null, null, libraryDialogs)
             {
-                BmsCharts = [.. missing, readable]
+                BmsCharts = [.. missing, readable, .. additional]
             };
             foreach (ChartFile chart in missing)
             {
@@ -169,7 +186,8 @@ internal sealed class MaintenanceReadFailureFixture
             TestBmsLibrary current = library;
             ChartFile Owned(ChartFile chart) => current.BmsCharts.Single(owned => owned.Path == chart.Path);
             await body(new MaintenanceReadFailureFixture(
-                databaseScope, databasePath, library, libraryDialogs, Owned(readable), [.. missing.Select(Owned)]))
+                databaseScope, databasePath, library, libraryDialogs, Owned(readable), [.. missing.Select(Owned)],
+                [Owned(readable), .. additional.Select(Owned)]))
                 .ConfigureAwait(false);
         }
         finally

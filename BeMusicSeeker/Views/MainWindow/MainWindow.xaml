@@ -209,7 +209,7 @@
           <MenuItem.Header>
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.File_scan, Mode=OneWay}" />
           </MenuItem.Header>
-          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckSelectedCharts" />
+          <MenuItem Name="tableContextMenuItemFullScanCheckSelectedCharts" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckSelectedCharts" />
           <MenuItem Name="tableContextMenuItemFullScanCheckAllCharts" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan_all_charts, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckAllCharts" />
           <MenuItem Name="tableContextMenuItemIgnoreFileScanCheck" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Add_ignore, Mode=OneWay}" Click="ignoreFileScanCheckSelectedCharts" />
           <MenuItem Name="tableContextMenuItemNotIgnoreFileScanCheck" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_ignore, Mode=OneWay}" Click="notIgnoredFileScanCheckSelectedCharts" />
@@ -1705,6 +1705,7 @@
                 </ItemsControl.ItemContainerStyle>
                 <TreeViewItem Name="treeViewItemFullScanCheckAllCharts" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Full_scan_all_charts, Mode=OneWay}" Selected="fullScanAllChartsFolderSelect" />
                 <TreeViewItem Name="treeViewItemFullScanCheckIgnored" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Ignore_list, Mode=OneWay}" Selected="fullScanCheckIgnoredFolderSelect" />
+                <TreeViewItem Name="treeViewItemFullScanCheckWavMissing" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Wav_missing, Mode=OneWay}" Selected="fullScanCheckWavMissingFolderSelect" />
               </TreeViewItem>
               <TreeViewItem Name="treeViewItemSearchDuplicated" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Search_duplicates, Mode=OneWay}" ItemsSource="{Binding MaintenanceTree.DuplicateTreeChildren}" ItemContainerStyleSelector="{DynamicResource duplicateTreeItemContainerStyleSelector}" HeaderTemplate="{StaticResource ResourceKey=templateTreeViewItemHeaderMaintenanceDuplicateFolder}" Selected="dupulicateFileCheckFolderSelect" VirtualizingStackPanel.CleanUpVirtualizedItem="treeSelectionCleanUpVirtualizedItem">
                 <FrameworkElement.Resources>

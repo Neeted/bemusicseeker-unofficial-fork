@@ -374,6 +374,7 @@ public sealed class RegularChartNavigationTests
                 MainViewUpdateMode.FullScanAllChartsFilterSelected,
                 MainViewUpdateMode.FileMissingFilterSelected,
                 MainViewUpdateMode.FileMissingIgnoredFilterSelected,
+                MainViewUpdateMode.WavMissingFilterSelected,
                 MainViewUpdateMode.GarbledFilterSelected,
                 MainViewUpdateMode.GarbleFixedFilterSelected,
                 MainViewUpdateMode.UnregisteredFilterSelected,

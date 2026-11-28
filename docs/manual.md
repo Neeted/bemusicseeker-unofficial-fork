@@ -84,7 +84,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Duplicate File Check](#duplicate-file-check)
     - [Split Placement Check](#split-placement-check)
     - [Duplicate Audio Check](#duplicate-audio-check)
-    - [Full Resource Scan](#full-resource-scan)
+    - [Resource Shortage Check](#resource-shortage-check)
 - [Play Log](#play-log)
     - [Displayed History](#displayed-history)
     - [Periods and Unfinalized / Diagnostics](#periods-and-unfinalized--diagnostics)
@@ -610,7 +610,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 
 - `Chart properties`: Check the [resource details](#checking-chart-properties) in a read-only window.
 - `Fix character encoding`: Specifies the character encoding from options such as Japanese Shift_JIS, UTF-8, Korean KS_C_5601, Simplified Chinese GB2312, and Traditional Chinese Big5. Resource names in the chart are read again using the same encoding, and chart health is updated. `Mark as fixed` treats the current estimated result as confirmed.
-- `File scan`: Re-scans the selected chart and resets chart health information that can be checked in places such as the full resource scan screen. `Rescan all charts` targets all charts in the library. `Add to ignore list` / `Remove from ignore list` are settings used to exclude or include charts in displays such as the full resource scan. Rescanning a chart or saving the same chart content again preserves the ignore choice. A change to the chart content clears it.
+- `Resource scan`: `Rescan` checks the resources of the selected charts again and updates the health information shown in places such as the resource shortage check screen. It does not change the character encoding, title, or ignore choice. `Rescan all charts` targets all charts in the library. Both show progress and can be canceled. `Add to ignore list` / `Remove from ignore list` are settings used to exclude or include charts in displays such as the resource shortage check. Rescanning a chart or saving the same chart content again preserves the ignore choice. A change to the chart content clears it.
 
 #### Installation and Destination Correction
 
@@ -1576,11 +1576,11 @@ Folders are unchecked when their check finishes. If you press `Organize selected
 
 The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Move to Recycle Bin` each time the application starts.
 
-### Full Resource Scan
+### Resource Shortage Check
 
-![Full Resource Scan](img/一覧_構成ファイルフルスキャン.PNG)
+![Resource Shortage Check](img/一覧_構成ファイルフルスキャン.PNG)
 
-This view checks missing WAV, BGA, video, image, and similar resources.
+This view checks missing WAV, BGA, video, image, and similar resources. `Resource shortage check` in the tree lists charts with any missing resource. Its child `Missing audio` lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use `Ignore list` to see them.
 
 `WAV`, `BGA`, and `MOVIE` show existing / required files used by the chart. Multiple IDs referencing the same file count once, and unused definitions are excluded. All files defined for the same used ID are checked, without excluding conditional branches or LNOBJ references. For example, three existing files out of four required files give 75%. A category with no used files shows `-`. Empty names, extension-only names and images of unknown type are excluded. Invalid paths with a filename count as individual missing requirements. A chart with no audio requirements is not treated as missing audio. `-` also appears when the chart or resources cannot be checked.
 
@@ -1811,7 +1811,7 @@ For conversion, check the source chart, referenced audio, output folder, and ext
 
 #### Missing Resources Remain Reported After Adding Files Externally
 
-Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's `Reload`. Once reload finishes, use `File scan` → `Rescan` on the affected charts to update missing-resource status. Reload alone may not update that status.
+Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's `Reload`. Once reload finishes, use `Resource scan` → `Rescan` on the affected charts to update missing-resource status. Reload alone may not update that status.
 
 #### File Moving or Merging Fails
 

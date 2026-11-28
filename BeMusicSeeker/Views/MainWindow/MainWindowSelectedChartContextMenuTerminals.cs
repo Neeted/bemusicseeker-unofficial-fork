@@ -50,7 +50,7 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
                 viewModel.SelectedChartMutations.MoveAsync,
                 viewModel.SelectedChartMutations.ApplyEncodingAsync),
             new MainWindowSelectedChartResourceHealthTerminal(
-                viewModel.SelectedChartResourceHealth.RescanAsync,
+                viewModel.MaintenanceRescanWorkflow.RequestSelectedAsync,
                 viewModel.SelectedChartResourceHealth.SetWarningsIgnored),
             new MainWindowSelectedChartAudioConversionTerminal(
                 viewModel.SelectedChartAudioConversion.RunAsync),
@@ -107,7 +107,7 @@ internal sealed class MainWindowSelectedChartMutationTerminal
 }
 
 /// <summary>
-/// Narrows selected-chart resource-health requests to the existing workflow owner.
+/// Narrows selected-chart rescan requests to the shared rescan owner and warning-ignore requests to the resource-health owner.
 /// </summary>
 internal sealed class MainWindowSelectedChartResourceHealthTerminal
 {

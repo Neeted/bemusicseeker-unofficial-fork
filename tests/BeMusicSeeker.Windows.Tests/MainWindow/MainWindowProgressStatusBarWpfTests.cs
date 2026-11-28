@@ -343,6 +343,99 @@ public sealed class MainWindowProgressStatusBarWpfTests
     }
 
     /// <summary>
+    /// 標準構成で、右クリックの選択の再スキャンの端末から開始した実行の進捗が、全譜面と同じ共有の進捗行（同じ行名・表示名の書式・対象数の総数・取消の操作）に現れ、
+    /// 行の取消操作がその実行の取消へ届いて結果が取消になり、取消後は取消の操作が外れ、終端で行が消えて共通受付Lが解放される。
+    /// 選択の入口が共有の進捗の所有者へ接続されていない構成の誤りと、取消の接続漏れ、終端後の行の残留、受付の残存を検出する。
+    /// </summary>
+    [TestMethod]
+    public void SelectedRescanFromContextMenuUsesSharedProgressRowAndCancel()
+    {
+        const int Count = 400;
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var chartWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+            Settings settings = TestSettingsFactory.CreateIsolatedSettings(values => { values.OperationModeLR2DB = false; });
+            var composition = new ApplicationComposition(
+                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                settingsEditSession: new NoOpSettingsEditSession(settings),
+                playlistWorkspaceDialogService: new AcceptedStatusBarTestDialogService(),
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                applicationLifetime: TestApplicationContext.CreateLifetime(),
+                cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+                dialogService: UndeclaredDialogs.Create());
+            using PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
+                PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(composition.DatabaseScope);
+            MainWindowViewModel viewModel = composition.CreateMainWindowViewModelForTest();
+            TestBmsLibrary library = MainWindowViewModelTestFactory.CreateLibrary(composition.DatabaseScope,
+                ownedPlaylistStore.SongDbPath, settings, viewModel);
+            ChartFile[] charts = [.. Enumerable.Range(0, Count).Select(index =>
+            {
+                string file = Path.Combine(chartWorkspace.RootDirectory, "selected-" + index.ToString("D4") + ".bms");
+                File.WriteAllText(file, "#PLAYER 1\r\n#TITLE Selected " + index.ToString("D4") + "\r\n#WAV01 missing.wav\r\n#00111:01\r\n");
+                return BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file));
+            })];
+            new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), ownedPlaylistStore.SongDbPath).UpsertSongs(charts);
+            library.BmsCharts = charts;
+            // 標準構成の共有の再スキャン所有者へだけ接続し、起動後の背景処理（詳細情報の捕捉など）を始めない。
+            viewModel.MaintenanceRescanWorkflow.AttachLibrary(library);
+            var statusBar = MainWindowProgressStatusBarTerminals.Create(viewModel);
+            var contextMenu = MainWindowSelectedChartContextMenuTerminals.Create(viewModel);
+            OperationProgressRow? runningRow = null;
+            OperationProgressRow? rowAfterCancel = null;
+            int total = 0;
+            bool cancelRequested = false;
+            viewModel.MaintenanceRescanWorkflow.ProgressChanged += progress =>
+            {
+                if (cancelRequested && progress.IsCanceled && !progress.IsCompleted)
+                {
+                    rowAfterCancel ??= viewModel.ProgressHub.Rows.SingleOrDefault(row => row.Key == "maintenance");
+                }
+                if (cancelRequested || progress.IsCompleted || progress.ProcessedCount == 0) { return; }
+                cancelRequested = true;
+                total = progress.TotalCount;
+                runningRow = viewModel.ProgressHub.Rows.SingleOrDefault(row => row.Key == "maintenance");
+                statusBar.Invoke(runningRow?.Action ?? OperationProgressAction.None);
+
+            };
+
+            Task<SelectedChartResourceHealthWorkflowResult>? rescan = null;
+            try
+            {
+                Assert.IsTrue(ChartResourceHealthRequest.TryCreate(
+                    [.. library.BmsCharts.Select(chart => new ChartOperationTarget(
+                        chart, null, ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck))],
+                    out ChartResourceHealthRequest? request));
+                rescan = contextMenu.SelectedChartResourceHealth.RescanAsync(request!);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(rescan, "selected-rescan-from-context-menu");
+                SelectedChartResourceHealthWorkflowResult result = rescan.Result;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.MaintenanceRescanWorkflow.WaitForIdleAsync(), "selected-rescan-idle");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                Assert.IsTrue(cancelRequested, "共有の進捗の通知が届く。");
+                Assert.IsNotNull(runningRow, "実行中に共有の進捗行（maintenance）が現れる。");
+                Assert.AreEqual(OperationProgressAction.CancelMaintenance, runningRow.Action, "取消の操作がある。");
+                Assert.AreEqual(Count, total, "総数は選択した対象数。");
+                Assert.AreEqual(string.Format(Resources.Maintenance_rescan_progress_label_format, (int)runningRow.Value, Count), runningRow.Label, "全譜面と同じ表示名の書式。");
+                Assert.AreEqual(Count, runningRow.Maximum);
+                Assert.IsNotNull(rowAfterCancel, "取消の表示へ切り替わる。");
+                Assert.AreEqual(OperationProgressAction.None, rowAfterCancel.Action, "取消後は取消の操作が外れる。");
+                Assert.IsTrue(result.Canceled, "行の取消は実行の取消として結果へ届く。");
+                Assert.IsNull(result.Failure);
+                Assert.IsNull(viewModel.ProgressHub.Rows.SingleOrDefault(row => row.Key == "maintenance"), "終端で行が消える。");
+                Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable? lease), "共通受付Lは解放済み。");
+                lease.Dispose();
+            }
+            finally
+            {
+                if (rescan != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(rescan, "selected-rescan-cleanup"); }
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.MaintenanceRescanWorkflow.WaitForIdleAsync(), "selected-rescan-idle-cleanup");
+                library.RequestShutdown("selected-rescan-status-bar-test");
+                viewModel.SettingDialog.Dispose();
+            }
+        });
+    }
+
+    /// <summary>
     /// 実際の構成と実際の取得サービスで、更新ダイアログの選択の直後に始まった転送を状態表示バーの取消行から取り消す。
     /// ローカルのHTTPサーバーがZIPの本文を一部だけ送って止めるため、取消行が現れ、状態表示バーの取消先を呼ぶと取消の終端になり、
     /// 一時ファイルも検証済みZIPも残らず、宣言した更新ダイアログ以外のダイアログも更新ツールの準備もないことで、構成上の接続漏れや後始末漏れを検出する。

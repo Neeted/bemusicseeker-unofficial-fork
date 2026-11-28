@@ -4564,7 +4564,7 @@ public partial class MainWindowViewModel : ViewModel,
 
     private static void ReportMaintenanceRescanWorkflowFailure(Exception exception)
     {
-        NLogWrapper.FileLogger?.Error(exception, "maintenance_rescan failed scope=all_owned");
+        NLogWrapper.FileLogger?.Error(exception, "maintenance_rescan workflow_failed");
     }
 
     private async void FolderAutoRenameWorkflowCompletionPublished(FolderAutoRenameCompletionReceipt receipt)

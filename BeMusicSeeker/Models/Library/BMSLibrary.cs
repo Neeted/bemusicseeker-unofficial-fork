@@ -1209,6 +1209,9 @@ public partial class BMSLibrary : ObservableObject
 
     internal IEnumerable<ChartFile> ChartFilesNeedResourceFixIgnored => GetChartsNeedResourceFix(isInIgnoredList: true);
 
+    /// <summary>WAVの健康度が100%未満で、資源警告を無視していない所持譜面です。</summary>
+    internal IEnumerable<ChartFile> ChartFilesWavMissing => GetChartsWithWavMissing();
+
     /// <summary>
     /// 重複検出済みの chart group 一覧です。重複検出処理の結果が格納されます。
     /// </summary>
@@ -8302,6 +8305,18 @@ public partial class BMSLibrary : ObservableObject
     {
         ResourceHealthIndexSnapshot currentSnapshot = libraryMutationOwner.GetResourceHealthIndexSnapshot("resource_health_filter");
         return [.. CaptureCatalogReadSnapshot(isInIgnoredList ? currentSnapshot.IgnoredTargets : currentSnapshot.ActiveTargets).Charts.Values];
+    }
+
+    /// <summary>
+    /// 現在の健全性索引から、WAVの健康度が100%未満で警告を無視していない譜面を読取りだけで返します。
+    /// <see cref="GetChartsNeedResourceFix"/> と同じ索引・同じ捕捉済みの保守値を使い、未計算の譜面を評価し直しません。
+    /// 索引の有効なwarning対象だけを一度列挙し、所持全体は走査しません。BMSとBMSONの両方を含みます。
+    /// </summary>
+    /// <returns>索引の対象に対応する譜面。保守・DB書込み・ファイル読取りは行いません。</returns>
+    internal List<ChartFile> GetChartsWithWavMissing()
+    {
+        ResourceHealthIndexSnapshot currentSnapshot = libraryMutationOwner.GetResourceHealthIndexSnapshot("resource_health_filter");
+        return [.. CaptureCatalogReadSnapshot(currentSnapshot.GetActiveTargetsWithWarning(ChartWarningKind.ResourceWavMissing)).Charts.Values];
     }
 
     /// <summary>

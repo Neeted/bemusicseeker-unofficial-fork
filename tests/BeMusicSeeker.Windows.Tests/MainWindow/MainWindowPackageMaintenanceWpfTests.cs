@@ -137,9 +137,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         }
     }
 
-    /// <summary>三つの実treeから候補/手入力・取消・再表示保持をcompiled編集へ接続し、確定だけでは物理処理しません。全件条件は同path保留との分離と明示修復のfile/DB終端も確認します。</summary>
+    /// <summary>四つの実tree（全譜面・リソース不足チェック・無視リスト・音源不足）から候補/手入力・取消・再表示保持をcompiled編集へ接続し、確定だけでは物理処理しません。全件条件は同path保留との分離と明示修復のfile/DB終端も確認します。</summary>
     [TestMethod]
     [DataRow(0)]
+    [DataRow(3)]
     [DataRow(1)]
     [DataRow(2)]
     public void FullScanDestinationEditing_RealTreePreservesOriginAndFeedsExplicitRepair(int mode)
@@ -282,7 +283,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                         vm.MainChartList.PropertyChanged += changed;
                         try
                         {
-                            string name = mode == 0 ? "treeViewItemFullScanCheckAllCharts" : mode == 1 ? "treeViewItemFullScanCheck" : "treeViewItemFullScanCheckIgnored";
+                            string name = mode == 0 ? "treeViewItemFullScanCheckAllCharts" : mode == 1 ? "treeViewItemFullScanCheck" : mode == 3 ? "treeViewItemFullScanCheckWavMissing" : "treeViewItemFullScanCheckIgnored";
                             var item = (TreeViewItem)window.FindName(name); item.RaiseEvent(new RoutedEventArgs(TreeViewItem.SelectedEvent, item));
                             Task accepted = navigation ?? throw new AssertFailedException("実tree要求がありません。");
                             TestUiDispatcherHost.AwaitTaskOnDispatcher(accepted, "fullscan-destination-tree");
@@ -329,6 +330,99 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 });
         }
         finally { library?.RequestShutdown("fullscan-destination-test"); if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
+    }
+
+    /// <summary>
+    /// 実ツリーで <c>音源不足</c> を選んでも検索欄のキーワードは変わらず、表示行はWAV不足の所属とキーワードの積になり、
+    /// <c>リソース不足チェック</c> の根を同じキーワードで選んだ結果（WAV以外の不足も含む）と同じ規則で絞られる。操作区分は <c>FullScanCheck</c>。
+    /// 検索欄の書換え、キーワードの無視、集合の取り違えを検出する。
+    /// </summary>
+    [TestMethod]
+    public void WavMissingTree_KeepsKeywordAndUsesResourceMissingListBehavior()
+    {
+        using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using IDisposable culture = TestCultureScope.UseJapaneseCulture();
+        string root = Path.Combine(migrationWorkspace.RootDirectory, "WavMissingTree-" + Guid.NewGuid().ToString("N"));
+        string songs = Path.Combine(root, "Songs");
+        Directory.CreateDirectory(songs);
+        string alphaPath = Path.Combine(songs, "alpha.bms"), betaPath = Path.Combine(songs, "beta.bms"), gammaPath = Path.Combine(songs, "gamma.bms");
+        File.WriteAllText(alphaPath, "#PLAYER 1\r\n#TITLE Song Alpha\r\n#BPM 120\r\n#WAV01 missing.wav\r\n#00111:01\r\n");
+        File.WriteAllText(betaPath, "#PLAYER 1\r\n#TITLE Song Beta\r\n#BPM 120\r\n#WAV01 missing.wav\r\n#00111:01\r\n");
+        File.WriteAllText(gammaPath, "#PLAYER 1\r\n#TITLE Song Gamma\r\n#BPM 120\r\n#WAV01 tone.wav\r\n#BMP01 missing.bmp\r\n#00111:01\r\n#00104:01\r\n");
+        File.WriteAllText(Path.Combine(songs, "tone.wav"), "sound");
+        string songDb = Path.Combine(root, "song.db"); File.WriteAllBytes(songDb, []);
+        TestBmsLibrary? library = null;
+        MainWindowViewModel? prepared = null;
+        Task<bool>? navigation = null;
+        var tasks = new List<Task>();
+        var maintenance = new MainWindowMaintenanceTreeTerminal((update, parameter) =>
+        {
+            navigation = (prepared ?? throw new AssertFailedException()).RegularChartList.NavigateMaintenanceAsync(update, parameter);
+            tasks.Add(navigation); return navigation;
+        });
+        try
+        {
+            var scanner = CapturedChartFileScanner.FromFixture([alphaPath, betaPath, gammaPath],
+                new Dictionary<string, IEnumerable<string>>(StringComparer.OrdinalIgnoreCase) { [songs] = ["tone.wav"] }, [root]);
+            var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false, ScanBmsFilesOnStartup = true };
+            MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(values => values.StartupSelectInstallPending = false),
+                (scope, vm, window) =>
+                {
+                    MainWindowPresentationTestHarness.ShowCompiledContent(scope, vm, window);
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    try
+                    {
+                        string[] Select(string treeName)
+                        {
+                            var rowsApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            PropertyChangedEventHandler changed = (_, args) => { if (args.PropertyName == nameof(MainChartListViewModel.Rows)) { rowsApplied.TrySetResult(); } };
+                            vm.MainChartList.PropertyChanged += changed;
+                            try
+                            {
+                                var item = (TreeViewItem)window.FindName(treeName);
+                                item.RaiseEvent(new RoutedEventArgs(TreeViewItem.SelectedEvent, item));
+                                Task accepted = navigation ?? throw new AssertFailedException("実tree要求がありません。");
+                                TestUiDispatcherHost.AwaitTaskOnDispatcher(accepted, "wav-missing-tree");
+                                TestUiDispatcherHost.AwaitPresentationOnDispatcher(rowsApplied.Task, "wav-missing-rows");
+                                TestUiDispatcherHost.ProcessQueuedPresentation();
+                                Assert.AreEqual(MainViewOperationSection.FullScanCheck, vm.MainChartList.CurrentOperationContext.OperationSection);
+                                return [.. table.ItemsSource.Cast<LibraryChartRow>().Select(row => row.Title).Order(StringComparer.Ordinal)];
+                            }
+                            finally { vm.MainChartList.PropertyChanged -= changed; }
+                        }
+                        navigation = null;
+                        CollectionAssert.AreEqual(new[] { "Song Alpha", "Song Beta" }, Select("treeViewItemFullScanCheckWavMissing"), "キーワードなし: WAV不足だけ。");
+                        CollectionAssert.AreEqual(new[] { "Song Alpha", "Song Beta", "Song Gamma" }, Select("treeViewItemFullScanCheck"), "リソース不足チェックは他の不足も含む。");
+
+                        vm.ChartFilters.KeywordFilter = "Song";
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        navigation = null;
+                        CollectionAssert.AreEqual(new[] { "Song Alpha", "Song Beta" }, Select("treeViewItemFullScanCheckWavMissing"), "WAV不足 ∩ キーワード。");
+                        Assert.AreEqual("Song", vm.ChartFilters.KeywordFilter, "音源不足を選んでも検索欄は変わらない。");
+                        navigation = null;
+                        CollectionAssert.AreEqual(new[] { "Song Alpha", "Song Beta", "Song Gamma" }, Select("treeViewItemFullScanCheck"), "根 ∩ キーワード。");
+                        Assert.AreEqual("Song", vm.ChartFilters.KeywordFilter);
+
+                        vm.ChartFilters.KeywordFilter = "Alpha";
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        navigation = null;
+                        CollectionAssert.AreEqual(new[] { "Song Alpha" }, Select("treeViewItemFullScanCheckWavMissing"));
+                        Assert.AreEqual("Alpha", vm.ChartFilters.KeywordFilter);
+                    }
+                    finally { TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(tasks), "wav-missing-tree-cleanup"); }
+                }, maintenanceTreeTerminal: maintenance, prepareViewModel: vm =>
+                {
+                    prepared = vm;
+                    ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(vm);
+                    library = new TestBmsLibrary(composition.DatabaseScope, songDb, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
+                        optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                        operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: TestBmsFactory.CreateRootSettings([root]))
+                    { StartupBackgroundTaskScheduler = (_, _, _, _) => false };
+                    library.Initialize(null, null, BMSLibrary.LibraryInitializeMode.Startup);
+                    ((IStartupLibraryApplicationPort)vm).AttachStartupLibrary(library);
+                });
+        }
+        finally { library?.RequestShutdown("wav-missing-tree-test"); if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
     /// <summary>実際の表ヘッダーの並べ替え要求から通常一覧の全順を確認し、行の位置が変わっても所持譜面の識別と非空の選択を保つことを確認します。</summary>

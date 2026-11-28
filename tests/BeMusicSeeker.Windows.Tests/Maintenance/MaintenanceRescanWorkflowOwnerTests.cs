@@ -1069,6 +1069,478 @@ public sealed class MaintenanceRescanWorkflowOwnerTests
         }
     }
 
+    private static ChartResourceHealthRequest CreateSelectedRequest()
+    {
+        var chart = new ChartFile(ChartFileKind.Bms, @"C:\Songs\selected.bms", "selected-hash", null, "Title", "Title", "Artist", "Genre", "Folder", string.Empty, string.Empty, null, null, null);
+        var target = new ChartOperationTarget(
+            chart, null, ChartOperationSourceScope.Library, isOwned: true, isPending: false, isPlaylistMissing: false,
+            ChartOperationCapabilities.RunResourceHealthCheck);
+        Assert.IsTrue(ChartResourceHealthRequest.TryCreate([target], out ChartResourceHealthRequest? request));
+        return request!;
+    }
+
+    private static Task LongRunning(Action action) => Task.Factory.StartNew(
+        action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>
+    /// 選択の再スキャンは確認を出さずに開始し、進捗を初期・途中・終端の順に公開してから呼出し元へ結果を返す。
+    /// 実行関数の実行中は共通受付Lを保持し、結果を受け取った時点では解放済みである。確認の表示、終端より先に返る結果、
+    /// 受付の解放漏れ、実行前の解放を検出する。全譜面の確認は別のケースが維持する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedRequest_StartsWithoutConfirmationAndPublishesProgressBeforeTerminal()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        try
+        {
+            BMSLibrary library = CreateLibrary(root, "song.db");
+            var dialogs = new AcceptedDialogService();
+            var events = new List<string>();
+            bool heldDuringExecution = false;
+            var owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => throw new InvalidOperationException("全譜面の実行は使わない。"),
+                action => Task.Run(action),
+                action => action(),
+                dialogs: dialogs,
+                executeSelected: (current, request, progress, token, capability, readFailures) =>
+                {
+                    heldDuringExecution = !current.OperationAdmission.TryEnter(out IDisposable? lease);
+                    lease?.Dispose();
+                    progress(new MaintenanceWorkflowProgress { TotalCount = 3, ProcessedCount = 1, EvaluatedCount = 1, CurrentPath = "first.bms" });
+                    return new MaintenanceWorkflowResult { CheckedFileCount = 3 };
+                });
+            owner.AttachLibrary(library);
+            owner.ProgressChanged += progress =>
+            {
+                lock (events)
+                {
+                    events.Add(progress.IsCompleted ? "terminal" : progress.ProcessedCount == 0 ? "initial" : "progress");
+                }
+            };
+            owner.CompletionPublished += _ => { lock (events) { events.Add("completion"); } };
+
+            SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(CreateSelectedRequest());
+            lock (events) { events.Add("result"); }
+
+            Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
+            Assert.AreEqual(0, dialogs.ConfirmationCalls, "選択の再スキャンは確認を出さない。");
+            Assert.AreEqual(0, dialogs.Messages.Count);
+            CollectionAssert.AreEqual(new[] { "initial", "progress", "terminal", "completion", "result" }, events.ToArray());
+            Assert.IsTrue(heldDuringExecution, "実行中は共通受付Lを保持している。");
+            Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable? released), "結果を受け取った時点でLは解放済み。");
+            released.Dispose();
+            await owner.WaitForIdleAsync();
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    /// <summary>
+    /// 実行中の選択・全譜面のどちらの再スキャンに対しても、選択・全譜面のどちらの新しい要求も、副作用（確認・進捗・実行関数の呼出し）の前に拒否し、
+    /// 受付使用中の警告を一度だけ表示して使用中の結果を返す。先行の実行は継続し、解放後の次の明示要求は警告なしで開始する。
+    /// 選択と全譜面の同時実行、黙った拒否、警告の二重表示、使用中を一般の失敗にする誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("all", "all")]
+    [DataRow("all", "selected")]
+    [DataRow("selected", "all")]
+    [DataRow("selected", "selected")]
+    public async Task RunningRescan_RejectsEveryNewRequestAsBusyWithOneWarning(string running, string next)
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        using var release = new ManualResetEventSlim(false);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MaintenanceRescanWorkflowOwner? owner = null;
+        try
+        {
+            BMSLibrary library = CreateLibrary(root, "song.db");
+            var dialogs = new AcceptedDialogService();
+            int executions = 0;
+            int progressEvents = 0;
+            MaintenanceWorkflowResult Run()
+            {
+                if (Interlocked.Increment(ref executions) == 1)
+                {
+                    started.TrySetResult(true);
+                    release.Wait();
+                }
+                return new MaintenanceWorkflowResult();
+            }
+            owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => Run(),
+                LongRunning,
+                action => action(),
+                dialogs: dialogs,
+                executeSelected: (current, request, progress, token, capability, readFailures) => Run());
+            owner.AttachLibrary(library);
+            owner.ProgressChanged += _ => Interlocked.Increment(ref progressEvents);
+
+            Task firstRun = running == "all"
+                ? owner.RequestStartAsync()
+                : owner.RequestSelectedAsync(CreateSelectedRequest());
+            await TestUiDispatcherHost.AwaitNotificationAsync(started.Task, owner.WaitForIdleAsync(), "RunningRescan.started");
+            int confirmations = dialogs.ConfirmationCalls;
+            int progressBefore = Volatile.Read(ref progressEvents);
+            dialogs.Messages.Clear();
+
+            if (next == "all")
+            {
+                MaintenanceRescanStartResult rejected = await owner.RequestStartAsync();
+                Assert.AreEqual(MaintenanceRescanStartStatus.RejectedBusy, rejected.Status);
+                Assert.IsNull(rejected.Failure);
+            }
+            else
+            {
+                SelectedChartResourceHealthWorkflowResult rejected = await owner.RequestSelectedAsync(CreateSelectedRequest());
+                Assert.IsTrue(rejected.Busy);
+                Assert.IsNull(rejected.Failure, "使用中を一般の失敗にしない。");
+            }
+
+            AssertSingleBusyWarning(dialogs);
+            Assert.AreEqual(confirmations, dialogs.ConfirmationCalls, "使用中の要求では確認を表示しない。");
+            Assert.AreEqual(1, Volatile.Read(ref executions), "新しい要求の実行関数は呼ばれない。");
+            Assert.AreEqual(progressBefore, Volatile.Read(ref progressEvents), "新しい要求の進捗は追加されない。");
+            Assert.IsTrue(owner.IsActive, "先行の実行は継続する。");
+
+            release.Set();
+            await firstRun;
+            await owner.WaitForIdleAsync();
+            dialogs.Messages.Clear();
+            if (next == "all")
+            {
+                Assert.AreEqual(MaintenanceRescanStartStatus.Started, (await owner.RequestStartAsync()).Status);
+                await owner.WaitForIdleAsync();
+            }
+            else
+            {
+                Assert.IsTrue((await owner.RequestSelectedAsync(CreateSelectedRequest())).Succeeded);
+            }
+            Assert.AreEqual(2, Volatile.Read(ref executions), "解放後の次の明示要求は開始する。");
+            Assert.AreEqual(0, dialogs.Messages.Count, "解放後の明示要求では警告しない。");
+        }
+        finally
+        {
+            release.Set();
+            if (owner is not null) { await owner.WaitForIdleAsync(); }
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>
+    /// 外部が共通受付Lを保持している間の選択の要求は、確認なしで警告を一度だけ表示して使用中を返し、進捗・実行を始めない。
+    /// 解放だけでは実行せず、次の選択の要求は警告なしで一回実行する。黙った拒否、予約、自動再実行、一般失敗への置換を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedRequest_WhenAdmissionIsHeldElsewhere_WarnsOnceAndRunsNextRequest()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        BMSLibrary library = CreateLibrary(root, "song.db");
+        int executions = 0;
+        int progressEvents = 0;
+        var dialogs = new AcceptedDialogService();
+        var owner = new MaintenanceRescanWorkflowOwner(
+            (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+            action => Task.Run(action),
+            action => action(),
+            dialogs: dialogs,
+            executeSelected: (current, request, progress, token, capability, readFailures) =>
+            {
+                Interlocked.Increment(ref executions);
+                return new MaintenanceWorkflowResult();
+            });
+        owner.AttachLibrary(library);
+        owner.ProgressChanged += _ => progressEvents++;
+        try
+        {
+            Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable held));
+            using (held)
+            {
+                SelectedChartResourceHealthWorkflowResult rejected = await owner.RequestSelectedAsync(CreateSelectedRequest());
+                Assert.IsTrue(rejected.Busy);
+                Assert.IsNull(rejected.Failure);
+                Assert.AreEqual(0, dialogs.ConfirmationCalls);
+                AssertSingleBusyWarning(dialogs);
+            }
+            Assert.AreEqual(0, Volatile.Read(ref executions), "解放だけでは拒否した要求を実行しない。");
+            Assert.AreEqual(0, progressEvents);
+            Assert.IsFalse(owner.IsActive);
+
+            dialogs.Messages.Clear();
+            Assert.IsTrue((await owner.RequestSelectedAsync(CreateSelectedRequest())).Succeeded);
+            Assert.AreEqual(1, Volatile.Read(ref executions));
+            Assert.AreEqual(0, dialogs.Messages.Count, "解放後の明示要求では警告しない。");
+        }
+        finally
+        {
+            await owner.WaitForIdleAsync();
+            library.RequestShutdown("selected-busy-test");
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>
+    /// 実行中の選択の再スキャンへのCancelは、即時に取消の進捗へ切り替え、実行関数の取消tokenへ届き、呼出し元は取消の結果を受け取る。
+    /// 取消の後に未取消の進捗を出さず、使用中の警告を含むダイアログを出さない。取消がモデルへ届かない、取消を失敗や使用中として表示する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedCancel_ReachesExecutorAndReturnsCanceledWithoutDialogs()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        using var release = new ManualResetEventSlim(false);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MaintenanceRescanWorkflowOwner? owner = null;
+        try
+        {
+            BMSLibrary library = CreateLibrary(root, "song.db");
+            var dialogs = new AcceptedDialogService();
+            bool tokenWasCanceled = false;
+            bool canceledProgressReceived = false;
+            bool uncanceledProgressAfterCancel = false;
+            MaintenanceRescanCompletionReceipt? receipt = null;
+            owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+                LongRunning,
+                action => action(),
+                dialogs: dialogs,
+                executeSelected: (current, request, progress, token, capability, readFailures) =>
+                {
+                    started.TrySetResult(true);
+                    release.Wait();
+                    tokenWasCanceled = token.IsCancellationRequested;
+                    progress(new MaintenanceWorkflowProgress { TotalCount = 3, ProcessedCount = 2, CurrentPath = "after-cancel.bms" });
+                    return new MaintenanceWorkflowResult { Canceled = token.IsCancellationRequested };
+                });
+            owner.AttachLibrary(library);
+            owner.ProgressChanged += progress =>
+            {
+                if (progress.IsCanceled && !progress.IsCompleted) { canceledProgressReceived = true; }
+                if (progress.ProcessedCount == 2 && !progress.IsCanceled) { uncanceledProgressAfterCancel = true; }
+            };
+            owner.CompletionPublished += published => receipt = published;
+
+            Task<SelectedChartResourceHealthWorkflowResult> rescan = owner.RequestSelectedAsync(CreateSelectedRequest());
+            await TestUiDispatcherHost.AwaitNotificationAsync(started.Task, owner.WaitForIdleAsync(), "SelectedCancel.started");
+            owner.Cancel();
+            Assert.IsTrue(canceledProgressReceived, "取消の直後に取消の進捗へ切り替える。");
+            release.Set();
+            SelectedChartResourceHealthWorkflowResult result = await rescan;
+            await owner.WaitForIdleAsync();
+
+            Assert.IsTrue(tokenWasCanceled);
+            Assert.IsTrue(result.Canceled);
+            Assert.IsNull(result.Failure);
+            Assert.IsFalse(result.Busy);
+            Assert.IsTrue(receipt?.Canceled == true);
+            Assert.IsFalse(uncanceledProgressAfterCancel);
+            Assert.AreEqual(0, dialogs.Messages.Count, "取消ではダイアログを出さない。");
+        }
+        finally
+        {
+            release.Set();
+            if (owner is not null) { await owner.WaitForIdleAsync(); }
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>
+    /// 選択の再スキャンの実行中の終了要求は、取消tokenを立て、完了の公開とダイアログをせず、終端の待機は実行関数の終了と後片付け（Lの解放）の後に完了する。
+    /// 終了要求後の新しい選択の要求は案内なしで未開始とし、失敗ではない結果を返す。終了後の公開、受付の残存、終了後の案内を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedShutdown_CancelsActiveRunAndBlocksLaterStartSilently()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        using var release = new ManualResetEventSlim(false);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MaintenanceRescanWorkflowOwner? owner = null;
+        try
+        {
+            BMSLibrary library = CreateLibrary(root, "song.db");
+            var dialogs = new AcceptedDialogService();
+            int executions = 0;
+            int completions = 0;
+            bool tokenWasCanceled = false;
+            owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+                LongRunning,
+                action => action(),
+                dialogs: dialogs,
+                executeSelected: (current, request, progress, token, capability, readFailures) =>
+                {
+                    Interlocked.Increment(ref executions);
+                    started.TrySetResult(true);
+                    release.Wait();
+                    tokenWasCanceled = token.IsCancellationRequested;
+                    return new MaintenanceWorkflowResult { Canceled = token.IsCancellationRequested };
+                });
+            owner.AttachLibrary(library);
+            owner.CompletionPublished += _ => Interlocked.Increment(ref completions);
+
+            Task<SelectedChartResourceHealthWorkflowResult> rescan = owner.RequestSelectedAsync(CreateSelectedRequest());
+            await TestUiDispatcherHost.AwaitNotificationAsync(started.Task, owner.WaitForIdleAsync(), "SelectedShutdown.started");
+            owner.RequestShutdown();
+            Task idle = owner.WaitForIdleAsync();
+            Assert.IsFalse(idle.IsCompleted, "終端の待機は実行関数の終了前には完了しない。");
+            SelectedChartResourceHealthWorkflowResult later = await owner.RequestSelectedAsync(CreateSelectedRequest());
+            Assert.IsFalse(later.Succeeded);
+            Assert.IsNull(later.Failure, "終了要求後は失敗ではなく未開始。");
+            Assert.IsFalse(later.Busy);
+
+            release.Set();
+            SelectedChartResourceHealthWorkflowResult result = await rescan;
+            await idle;
+
+            Assert.IsTrue(tokenWasCanceled);
+            Assert.IsNull(result.Failure);
+            Assert.AreEqual(0, completions, "終了後は完了を公開しない。");
+            Assert.AreEqual(0, dialogs.Messages.Count);
+            Assert.AreEqual(0, dialogs.ConfirmationCalls);
+            Assert.AreEqual(1, Volatile.Read(ref executions), "終了後の要求は実行しない。");
+            Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable? released), "Lは解放済み。");
+            released.Dispose();
+        }
+        finally
+        {
+            release.Set();
+            if (owner is not null) { await owner.WaitForIdleAsync(); }
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>
+    /// 旧ライブラリの選択の実行を保持して接続を交換すると、旧実行の完了を公開せずダイアログも出さず、結果は失敗ではない。
+    /// 新しいライブラリへの選択の要求は一回実行して完了を一回だけ公開する。世代の混線を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedAttachLibrary_DropsStaleGenerationAndAllowsTheReplacementToRun()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MaintenanceRescanWorkflowOwner? owner = null;
+        try
+        {
+            string firstRoot = Path.Combine(root, "first");
+            string secondRoot = Path.Combine(root, "second");
+            Directory.CreateDirectory(firstRoot);
+            Directory.CreateDirectory(secondRoot);
+            BMSLibrary first = CreateLibrary(firstRoot, "song.db");
+            BMSLibrary second = CreateLibrary(secondRoot, "song.db");
+            var dialogs = new AcceptedDialogService();
+            int completionCount = 0;
+            owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+                LongRunning,
+                action => action(),
+                dialogs: dialogs,
+                executeSelected: (current, request, progress, token, capability, readFailures) =>
+                {
+                    if (ReferenceEquals(current, first))
+                    {
+                        firstStarted.TrySetResult(true);
+                        releaseFirst.Wait();
+                    }
+                    return new MaintenanceWorkflowResult();
+                });
+            owner.AttachLibrary(first);
+            owner.CompletionPublished += _ => Interlocked.Increment(ref completionCount);
+
+            Task<SelectedChartResourceHealthWorkflowResult> stale = owner.RequestSelectedAsync(CreateSelectedRequest());
+            await TestUiDispatcherHost.AwaitNotificationAsync(firstStarted.Task, owner.WaitForIdleAsync(), "SelectedAttach.firstStarted");
+            owner.AttachLibrary(second);
+            releaseFirst.Set();
+            SelectedChartResourceHealthWorkflowResult staleResult = await stale;
+            await owner.WaitForIdleAsync();
+            Assert.IsNull(staleResult.Failure, "差し替えられた実行は失敗ではない。");
+            Assert.AreEqual(0, completionCount, "旧世代は完了を公開しない。");
+            Assert.AreEqual(0, dialogs.Messages.Count);
+
+            SelectedChartResourceHealthWorkflowResult fresh = await owner.RequestSelectedAsync(CreateSelectedRequest());
+            await owner.WaitForIdleAsync();
+            Assert.IsTrue(fresh.Succeeded, fresh.Failure?.ToString());
+            Assert.AreEqual(1, completionCount);
+            Assert.AreEqual(0, dialogs.Messages.Count);
+        }
+        finally
+        {
+            releaseFirst.Set();
+            if (owner is not null) { await owner.WaitForIdleAsync(); }
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>
+    /// ライブラリ未接続の選択の要求は、案内も実行もなく未開始とし、失敗ではない結果を返す。未接続を汎用の失敗として表示する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedRequest_WithoutLibraryIsSilentAndNotStarted()
+    {
+        int executions = 0;
+        var dialogs = new AcceptedDialogService();
+        var owner = new MaintenanceRescanWorkflowOwner(
+            (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+            action => Task.Run(action),
+            action => action(),
+            dialogs: dialogs,
+            executeSelected: (current, request, progress, token, capability, readFailures) =>
+            {
+                Interlocked.Increment(ref executions);
+                return new MaintenanceWorkflowResult();
+            });
+
+        SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(CreateSelectedRequest());
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsNull(result.Failure);
+        Assert.IsFalse(result.Busy);
+        Assert.AreEqual(0, dialogs.Messages.Count);
+        Assert.AreEqual(0, executions);
+    }
+
+    /// <summary>
+    /// 選択の実行関数の失敗は、呼出し元へ同じ例外の失敗として返し、失敗を公開して完了は公開せず、所有者は待機状態へ戻り、Lは解放済みである。
+    /// 失敗の握りつぶし、成功への読み替え、受付の残存を検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SelectedExecutorFailure_ReturnsFailureAndLeavesOwnerIdle()
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(caseWorkspace);
+        try
+        {
+            BMSLibrary library = CreateLibrary(root, "song.db");
+            var failure = new InvalidOperationException("selected executor failed");
+            int failuresPublished = 0;
+            int completions = 0;
+            var owner = new MaintenanceRescanWorkflowOwner(
+                (current, progress, token, capability, readFailures) => new MaintenanceWorkflowResult(),
+                action => Task.Run(action),
+                action => action(),
+                dialogs: new AcceptedDialogService(),
+                executeSelected: (current, request, progress, token, capability, readFailures) => throw failure);
+            owner.AttachLibrary(library);
+            owner.FailurePublished += _ => Interlocked.Increment(ref failuresPublished);
+            owner.CompletionPublished += _ => Interlocked.Increment(ref completions);
+
+            SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(CreateSelectedRequest());
+            await owner.WaitForIdleAsync();
+
+            Assert.IsFalse(result.Succeeded);
+            Assert.AreSame(failure, result.Failure);
+            Assert.AreEqual(1, failuresPublished);
+            Assert.AreEqual(0, completions);
+            Assert.IsFalse(owner.IsActive);
+            Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable? released), "Lは解放済み。");
+            released.Dispose();
+        }
+        finally { DeleteRoot(root); }
+    }
+
     private static void AssertSingleBusyWarning(AcceptedDialogService dialogs)
     {
         UiMessageRequest warning = dialogs.Messages.Single();

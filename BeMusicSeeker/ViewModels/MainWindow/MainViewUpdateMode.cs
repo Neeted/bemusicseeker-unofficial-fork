@@ -21,6 +21,7 @@ internal enum MainViewUpdateMode
     PlayHistorySelected = 41,
     SplitPlacementFilterSelected = 42,
     AudioDuplicateFilterSelected = 43,
+    WavMissingFilterSelected = 44,
     NewlyInstalledFolderSelected = 49,
     PendingInstallFolderSelected = 50,
     KeywordFilterUpdated = 65,

@@ -406,7 +406,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
 
                     MenuItem rescan = FindMenuItem(menu, "tableContextMenuItemFullScanCheck").Items
                         .OfType<MenuItem>()
-                        .First(item => item.Name.Length == 0);
+                        .First(item => item.Name == "tableContextMenuItemFullScanCheckSelectedCharts");
                     RoutedEventArgs rescanArgs = RaiseMenuClick(rescan);
                     Assert.IsTrue(rescanArgs.Handled);
                     Assert.IsFalse(rescanCompletion.Task.IsCompleted);
@@ -514,6 +514,155 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             },
             selectedChartContextMenuTerminals: CreateTerminals(chartInfoParseFailureRemoval: parseTerminal),
             playlistWorkspaceDialogService: playlistDialogs);
+    }
+
+    /// <summary>
+    /// 右クリックの選択の再スキャンは、受付後に未完了でHandledを立て、端末の結果を待つ。処理の失敗だけを操作失敗として一回報告し、
+    /// 使用中・取消・未開始・完了では報告しない。使用中を汎用の失敗として二重に表示する、失敗を握りつぶす、取消を失敗として表示する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void CompiledSelectedRescanReportsOnlyProcessingFailure()
+    {
+        var playlistDialogs = new RecordingRootDialogService();
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", typeof(MainWindow).Assembly.Location);
+        var completions = new Queue<TaskCompletionSource<SelectedChartResourceHealthWorkflowResult>>();
+        MainWindowSelectedChartResourceHealthTerminal resourceHealth = new(
+            _ => completions.Peek().Task,
+            (_, _) => SelectedChartResourceHealthWorkflowResult.Completed);
+
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var table = (CustomTableView)window.FindName("customTableView");
+                table.ItemsSource = new List<object> { row };
+                table.SelectRowsByPredicate(_ => true);
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                MenuItem rescan = FindMenuItem(menu, "tableContextMenuItemFullScanCheck").Items
+                    .OfType<MenuItem>()
+                    .First(item => item.Name == "tableContextMenuItemFullScanCheckSelectedCharts");
+                var failure = new InvalidOperationException("selected rescan failed");
+                (SelectedChartResourceHealthWorkflowResult Result, int ExpectedMessages)[] cases =
+                [
+                    (SelectedChartResourceHealthWorkflowResult.RejectedBusy, 0),
+                    (SelectedChartResourceHealthWorkflowResult.CanceledByLibrary, 0),
+                    (SelectedChartResourceHealthWorkflowResult.Completed, 0),
+                    (SelectedChartResourceHealthWorkflowResult.Failed(failure), 1)
+                ];
+                foreach ((SelectedChartResourceHealthWorkflowResult result, int expected) in cases)
+                {
+                    int before = playlistDialogs.MessageRequests.Count;
+                    TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> completion = NewCompletion<SelectedChartResourceHealthWorkflowResult>();
+                    completions.Clear();
+                    completions.Enqueue(completion);
+                    RoutedEventArgs args = RaiseMenuClick(rescan);
+                    Assert.IsTrue(args.Handled, "受付後は未完了でもHandledを立てる。");
+                    Assert.IsFalse(completion.Task.IsCompleted);
+                    Assert.AreEqual(before, playlistDialogs.MessageRequests.Count, "実行の終端までは報告しない。");
+                    completion.SetResult(result);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(completion.Task, "selected-rescan-terminal");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    Assert.AreEqual(expected, playlistDialogs.MessageRequests.Count - before, result.Failure?.Message ?? result.Busy.ToString());
+                }
+                Assert.AreEqual(Resources.Msg_error_unexpected, playlistDialogs.MessageRequests[^1].MessageBoxText);
+            },
+            selectedChartContextMenuTerminals: CreateTerminals(resourceHealth: resourceHealth),
+            playlistWorkspaceDialogService: playlistDialogs);
+    }
+
+    /// <summary>
+    /// <c>音源不足</c> を選んだ右クリックメニューは、<c>リソース不足チェック</c> の根を選んだときと同じ表示・有効の状態になる
+    /// （リソーススキャンの群、再スキャン、全譜面を再スキャン、無視リストに追加は表示して有効、無視リストから削除は隠す、導入済み場所の修正の可否）。
+    /// 追加の押下は選択行を無視要求として届ける。再スキャン（選択・全譜面のどちらでも）の実行中は、再スキャンと全譜面を再スキャンの両方を無効にし、
+    /// 無視リストに追加の有効状態は変えない。<c>音源不足</c> だけ無視リストの項目が出ない、導入済み場所の修正の可否が異なる、
+    /// 実行中に選択の再スキャンだけ有効のまま残る誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void CompiledResourceMenuMatchesResourceMissingRootInWavMissingTree()
+    {
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, "ABABABABABABABABABABABABABABABAB", typeof(MainWindow).Assembly.Location);
+        ChartResourceHealthRequest? ignoredRequest = null;
+        bool rescanRunning = false;
+        MainWindowSelectedChartResourceHealthTerminal resourceHealth = new(
+            _ => Task.FromResult(SelectedChartResourceHealthWorkflowResult.Completed),
+            (request, unset) =>
+            {
+                if (!unset) { ignoredRequest = request; }
+                return SelectedChartResourceHealthWorkflowResult.Completed;
+            });
+        var maintenanceTree = new MainWindowMaintenanceTreeTerminal((_, _) => Task.FromResult(true));
+        var rescanTerminal = new MainWindowMaintenanceRescanTerminal(
+            () => Task.FromResult(MaintenanceRescanStartResult.NotStarted),
+            () => rescanRunning);
+
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var table = (CustomTableView)window.FindName("customTableView");
+                table.ItemsSource = new List<object> { row };
+                table.SelectRowsByPredicate(_ => true);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                string[] names =
+                [
+                    "tableContextMenuItemFullScanCheck",
+                    "tableContextMenuItemFullScanCheckSelectedCharts",
+                    "tableContextMenuItemFullScanCheckAllCharts",
+                    "tableContextMenuItemIgnoreFileScanCheck",
+                    "tableContextMenuItemNotIgnoreFileScanCheck",
+                    "tableContextMenuItemFixInstall"
+                ];
+                Dictionary<string, (Visibility Visibility, bool Enabled)> Capture()
+                {
+                    OpenContextMenu(menu);
+                    return names.ToDictionary(name => name, name =>
+                    {
+                        MenuItem item = FindMenuItem(menu, name);
+                        return (item.Visibility, item.IsEnabled);
+                    });
+                }
+                var root = (TreeViewItem)window.FindName("treeViewItemFullScanCheck");
+                var wavMissing = (TreeViewItem)window.FindName("treeViewItemFullScanCheckWavMissing");
+
+                root.IsSelected = true;
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FileMissingFilterSelected);
+                Dictionary<string, (Visibility Visibility, bool Enabled)> rootState = Capture();
+                root.IsSelected = false;
+                wavMissing.IsSelected = true;
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.WavMissingFilterSelected);
+                Dictionary<string, (Visibility Visibility, bool Enabled)> wavState = Capture();
+
+                foreach (string name in names)
+                {
+                    Assert.AreEqual(rootState[name], wavState[name], name + " の状態は根と音源不足で一致する。");
+                }
+                Assert.AreEqual((Visibility.Visible, true), wavState["tableContextMenuItemFullScanCheck"]);
+                Assert.AreEqual((Visibility.Visible, true), wavState["tableContextMenuItemFullScanCheckSelectedCharts"]);
+                Assert.AreEqual((Visibility.Visible, true), wavState["tableContextMenuItemFullScanCheckAllCharts"]);
+                Assert.AreEqual((Visibility.Visible, true), wavState["tableContextMenuItemIgnoreFileScanCheck"]);
+                Assert.AreEqual(Visibility.Collapsed, wavState["tableContextMenuItemNotIgnoreFileScanCheck"].Visibility);
+                Assert.IsFalse(wavState["tableContextMenuItemNotIgnoreFileScanCheck"].Enabled);
+
+                Assert.IsTrue(RaiseMenuClick(FindMenuItem(menu, "tableContextMenuItemIgnoreFileScanCheck")).Handled);
+                Assert.AreEqual(1, ignoredRequest!.Charts.Count);
+                Assert.AreSame(row.Chart, ignoredRequest.Charts[0]);
+
+                rescanRunning = true;
+                Dictionary<string, (Visibility Visibility, bool Enabled)> running = Capture();
+                Assert.IsFalse(running["tableContextMenuItemFullScanCheckSelectedCharts"].Enabled, "実行中は選択の再スキャンも無効。");
+                Assert.IsFalse(running["tableContextMenuItemFullScanCheckAllCharts"].Enabled, "実行中は全譜面の再スキャンも無効。");
+                Assert.AreEqual(wavState["tableContextMenuItemIgnoreFileScanCheck"], running["tableContextMenuItemIgnoreFileScanCheck"], "無視の追加は実行中の影響を受けない。");
+                rescanRunning = false;
+                Dictionary<string, (Visibility Visibility, bool Enabled)> idle = Capture();
+                Assert.IsTrue(idle["tableContextMenuItemFullScanCheckSelectedCharts"].Enabled);
+                Assert.IsTrue(idle["tableContextMenuItemFullScanCheckAllCharts"].Enabled);
+            },
+            maintenanceRescanTerminal: rescanTerminal,
+            maintenanceTreeTerminal: maintenanceTree,
+            selectedChartContextMenuTerminals: CreateTerminals(resourceHealth: resourceHealth));
     }
 
     /// <summary>解析失敗削除の受付拒否と受付未完了ではClickをHandledへ変更せず、処理Taskの存在だけで受付成功へ転換しません。</summary>

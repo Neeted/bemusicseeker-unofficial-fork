@@ -15,9 +15,7 @@
 | --- | --- | --- |
 | 手動の再スキャン | 健康度の再計算に加えて文字コードを再判定し、無視指定を解除する。 | [BmsLibraryMaintenanceService](../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) の `EvaluateMaintenance` |
 | 評価の切替え | `forceUpdate` と `resourceOnly` の組合せで挙動が決まり、目的が読み取れない。 | 同上 |
-| 選択譜面の再スキャン | 進捗を表示しない。モデルは進捗通知を受け取れる。 | [SelectedChartResourceHealthWorkflowOwner](../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartResourceHealthWorkflowOwner.cs) |
 | 文字コードの指定 | 書込みロックを保持して一件ずつ読み、進捗を表示しない。自動判定へ戻す手段がない。 | [BMSLibrary.cs](../../BeMusicSeeker/Models/Library/BMSLibrary.cs) の `SetBMSFilesEncoding`、`BmsLibraryMaintenanceService.ApplyEncoding` |
-| 名称 | ツリーの `構成ファイルフルスキャン` とメニューの `ファイルスキャン` が、健康度の再判定であることを表さない。 | [MainWindow.xaml](../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) |
 
 再利用できる既存の仕組みは次のとおり。
 
@@ -60,7 +58,7 @@
 ### 名称とツリー
 
 - ツリーの `構成ファイルフルスキャン` を `リソース不足チェック` にする。一覧の内容（いずれかの資源が不足し、無視していない譜面）は変えない。
-- `リソース不足チェック` の子に `音源不足` を追加する。WAVの健康度が100%未満で、無視リストに入っていない所持譜面を一覧にする。健康度が未計算の譜面は含めない。検索としては扱わず、健全性索引から集める。
+- `リソース不足チェック` の子に `音源不足` を追加する。WAVの健康度が100%未満で、無視リストに入っていない所持譜面（BMSとBMSON）を一覧にする。健康度が未計算の譜面は含めない。検索としては扱わず、健全性索引から集める。列構成・検索・並べ替え・右クリックメニュー・導入先の編集は `リソース不足チェック` の一覧と同じにする。
 - メニューの `ファイルスキャン` を `リソーススキャン` にする。配下の `再スキャン`、`全譜面を再スキャン`、無視リストの二項目の名称は変えない。
 - リソースのキー名は変えず、既定リソースと6言語の表示値を変える。
 

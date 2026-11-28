@@ -852,6 +852,80 @@ public sealed class RegularChartViewBuildAndOrderingTests
         Assert.AreEqual(2, second.DistinctFolderCount);
     }
 
+    /// <summary>
+    /// <c>音源不足</c> の一覧は、実ライブラリの索引から集めたWAV不足の所持譜面だけを部分集合の仮想経路で確定し、
+    /// 指定列の規則（同値は題名昇順）で並べ、<c>リソース不足チェック</c> と同じ <c>FULLSCAN</c> の列設定（利用者が変更した幅を含む）を使い、
+    /// 健全性の警告を行へ投影する。同じ入力でリソース不足チェックと行の順序規則・列の選択が一致する。
+    /// 標準の列や新しい列設定を使う、集合に他の不足を混ぜる、投影しない、順序規則が異なる誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void RegularEntry_WavMissingSubsetUsesFullScanColumnsSortAndHealthProjection()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(songDbPath =>
+        {
+            ChartFile Create(string title, int? wavDefined, int? wavExisting, int? bgaDefined = null, int? bgaExisting = null)
+            {
+                string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(songDbPath)!, title + ".bms");
+                var chart = new ChartFile(ChartFileKind.Bms, path, md5: title.PadRight(32, 'x'), sha256: null, title: title, rawTitle: title,
+                    artist: string.Empty, genre: string.Empty, folder: "Folder", tag: string.Empty, levelText: string.Empty, level: null, mode: null, chartInfo: null);
+                return ChartFileProjection.WithMaintenance(chart, new ResourceHealthMaintenanceSnapshot
+                {
+                    Origin = MaintenanceInfoOrigin.Calculated,
+                    Path = chart.Path,
+                    Hash = chart.Md5,
+                    WavFilesDefined = wavDefined,
+                    WavFilesExisting = wavExisting,
+                    BgaFilesDefined = bgaDefined,
+                    BgaFilesExisting = bgaExisting
+                });
+            }
+            ChartFile alpha = Create("Alpha", 2, 1);
+            ChartFile bravo = Create("Bravo", 1, 0);
+            ChartFile charlie = Create("Charlie", 2, 1);
+            ChartFile bgaOnly = Create("Delta", 2, 2, bgaDefined: 1, bgaExisting: 0);
+            var library = new TestBmsLibrary(databaseScope, songDbPath) { BmsCharts = [charlie, alpha, bravo, bgaOnly], BmsonCharts = [] };
+            var table = new MainChartListViewModel();
+            using RegularChartListOwner owner = CreateOwner(table, CreateWorkspaceForOwner());
+            CustomTableColumnSettings fullScan = table.LoadColumnSetting(MainViewUpdateMode.FileMissingFilterSelected, MainViewUpdateMode.FileMissingFilterSelected).ColumnsSettings;
+            fullScan.Title.Width = 77;
+            owner.QueueSort(new MainChartListSortRequestedEventArgs(
+                nameof(LibraryChartRow.WAVHealth), ListSortDirection.Ascending, MainChartListSortTarget.Regular));
+
+            string[] Apply(MainViewUpdateMode mode, string keyword)
+            {
+                RegularChartListEntryRequest entry = CreateEntryRequest(mode, keyword);
+                entry.Library = library;
+                RegularChartListEntryResult result = owner.ApplyRegularView(entry);
+                Assert.IsTrue(result.WasCommitted);
+                Assert.AreEqual(RegularChartListEntryRoute.SubsetVirtual, result.Route, "部分集合の仮想経路で確定する。");
+                return [.. table.Rows.Cast<LibraryChartRow>().Select(row => row.Title)];
+            }
+
+            string[] wav = Apply(MainViewUpdateMode.WavMissingFilterSelected, string.Empty);
+            CollectionAssert.AreEqual(new[] { "Bravo", "Alpha", "Charlie" }, wav, "WAV不足だけを、健康度の昇順・同値は題名昇順で並べる。");
+            Assert.AreSame(fullScan, table.ColumnsSettings, "FULLSCANの列設定を使う。");
+            Assert.AreEqual(CustomTableColumnSettings.ViewKind.FULLSCAN, table.ColumnsSettings.Kind);
+            Assert.AreEqual(77, table.ColumnsSettings.Title.Width, "利用者が変更したFULLSCANの幅が適用される。");
+            var expectedCounts = new Dictionary<string, (int Existing, int Defined)> { ["Alpha"] = (1, 2), ["Bravo"] = (0, 1), ["Charlie"] = (1, 2) };
+            foreach (LibraryChartRow row in table.Rows.Cast<LibraryChartRow>())
+            {
+                (int existing, int defined) = expectedCounts[row.Title];
+                StringAssert.Contains(row.DisplayWarning, string.Format(BeMusicSeeker.Properties.Resources.Warning_WavFilesNotFound, row.WAVHealth, existing, defined),
+                    "健全性索引の警告を行へ投影する: " + row.Title);
+            }
+            Assert.AreEqual(0, table.Rows.Cast<LibraryChartRow>().First().WAVHealth);
+
+            string[] keyworded = Apply(MainViewUpdateMode.WavMissingFilterSelected, "Alpha");
+            CollectionAssert.AreEqual(new[] { "Alpha" }, keyworded, "検索欄のキーワードを一覧の所属へ適用する。");
+
+            string[] resourceMissing = Apply(MainViewUpdateMode.FileMissingFilterSelected, string.Empty);
+            CollectionAssert.AreEqual(wav, resourceMissing.Where(title => title != "Delta").ToArray(), "リソース不足チェックと同じ順序規則。");
+            Assert.IsTrue(resourceMissing.Contains("Delta"), "BGAだけの不足はリソース不足チェックにだけ含まれる。");
+            Assert.AreSame(fullScan, table.ColumnsSettings);
+        });
+    }
+
     /// <summary>通常一覧入口の非対応sortを解除し、タイトル昇順の仮想経路へ確定して、非対応要求の残留と行欠けを検出します。</summary>
     [TestMethod]
     public void RegularEntry_SelectsDefaultVirtualAndResetsUnsupportedSort()

@@ -25,7 +25,7 @@
 | プレイリスト詳細、未所持表示 | `PLAYLIST` |
 | ゼロノート | `ZERO_NOTE` |
 | 解析失敗 | `CHART_INFO_PARSE_ERROR` |
-| リソース不足、全件確認、新規導入済み | `FULLSCAN` |
+| リソース不足、音源不足、全件確認、新規導入済み | `FULLSCAN` |
 | 重複 | `DUPLICATE` |
 | 文字化け、修正済み | `ENCODING` |
 | 導入保留 | `INSTALL` |

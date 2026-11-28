@@ -253,25 +253,33 @@ internal sealed class MainWindowDuplicateMaintenanceTerminal
 }
 
 /// <summary>
-/// Owns the full-resource-health start request used by the table context menu.
+/// Owns the full-resource-health start request used by the table context menu, and exposes whether a rescan
+/// (selected or all charts) is running so both rescan items can be disabled while it runs.
 /// </summary>
 internal sealed class MainWindowMaintenanceRescanTerminal
 {
     private readonly Func<Task<MaintenanceRescanStartResult>> requestStart;
+    private readonly Func<bool> isActive;
 
     internal MainWindowMaintenanceRescanTerminal(
-        Func<Task<MaintenanceRescanStartResult>> requestStart)
+        Func<Task<MaintenanceRescanStartResult>> requestStart,
+        Func<bool> isActive = null)
     {
         this.requestStart = requestStart ?? throw new ArgumentNullException(nameof(requestStart));
+        this.isActive = isActive ?? (() => false);
     }
 
     internal Task<MaintenanceRescanStartResult> RequestStartAsync() => requestStart();
+
+    /// <summary>選択・全譜面のどちらかの再スキャンが実行中なら真です。受付の前の入力の抑止に使い、要求の入口の拒否と警告は所有者が保ちます。</summary>
+    internal bool IsActive => isActive();
 
     internal static MainWindowMaintenanceRescanTerminal Create(MainWindowViewModel viewModel)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         return new MainWindowMaintenanceRescanTerminal(
-            viewModel.MaintenanceRescanWorkflow.RequestStartAsync);
+            viewModel.MaintenanceRescanWorkflow.RequestStartAsync,
+            () => viewModel.MaintenanceRescanWorkflow.IsActive);
     }
 }
 

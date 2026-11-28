@@ -440,7 +440,7 @@ title:re:^alpha
 正しくインストールできなかった可能性があります。</value>
   </data>
   <data name="File_scan" xml:space="preserve">
-    <value>ファイルスキャン</value>
+    <value>リソーススキャン</value>
   </data>
   <data name="Msg_warn_play_temp_install" xml:space="preserve">
     <value>既にインストールされているBMSファイルを新たに推定先のパスで再生する場合
@@ -692,10 +692,13 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
     <value>URL1/URL2列のクリックで自動ダウンロード・インストールを試みる</value>
   </data>
   <data name="Full_scan_check" xml:space="preserve">
-    <value>構成ファイルフルスキャン</value>
+    <value>リソース不足チェック</value>
   </data>
   <data name="Full_scan_all_charts" xml:space="preserve">
     <value>全譜面</value>
+  </data>
+  <data name="Wav_missing" xml:space="preserve">
+    <value>音源不足</value>
   </data>
   <data name="Custom_folder" xml:space="preserve">
     <value>カスタムフォルダ</value>
