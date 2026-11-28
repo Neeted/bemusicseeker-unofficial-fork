@@ -243,7 +243,7 @@ ScenariosとDesktopの必須ID、各段階とケースの制限時間、候補�
 | 各段階の期限・診断・停止 | [VerificationRunner](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationRunner.cs)、[検証スクリプト群](../../../scripts) | 実行に使う期限とプロセス所有情報、失敗時の診断・残留を確認する。 |
 | 失敗時の差し戻し・再実行 | [エージェント運用](agent-workflow.md#不備の差し戻し)、本書 | 修正担当への差し戻し、同一版の再実行と修正後の検証、反復回数による再計画を区別する。 |
 | 公開旧版の適用・現行更新 | [Scenarios/Update](../../../tests/BeMusicSeeker.Scenarios.Tests/Update) | `LegacyUpdaterDistributionMigrationTests`・`UpdaterPackageSyncTests` と `SC-CurrentUpdate` で実配布の適用・保存・再起動を確認する。UIの更新ダイアログからの提示・適用・別PIDの再起動と同じ配信での非循環は、[Desktop.E2E/Update](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update) の `SC-15A` が実UIAで確認する。更新ツールの再起動失敗から、前版への巻き戻し・前版の自動再起動・失敗記録の公開・再起動した前版での通知と記録の消費・配信を本物のNextへ切り替えた次の更新までの連続した流れは、同じ場所の `SC-15C` が実UIAで確認する。 |
-| 利用済み設定・既存DBの移行 | [Scenarios/Acceptance](../../../tests/BeMusicSeeker.Scenarios.Tests/Acceptance) | `PublishedExistingDataAcceptanceTests` で、Standalone・LR2の各2起動、意味の保持・設定の安定と元入力の保持を確認する。 |
+| 利用済み設定・既存DBの移行 | [Scenarios/Acceptance](../../../tests/BeMusicSeeker.Scenarios.Tests/Acceptance) | `PublishedExistingDataAcceptanceTests` で、Standalone・LR2の各2起動、意味の保持・設定の安定（スター依頼の起動の回数と次の表示予定の2項目は[通常起動ごとに更新される](../ui/github-star-prompt.md#起動の数え方)ため除く）と元入力の保持を確認する。 |
 | 予期しない所有モーダルの拒否 | [PublishedApplicationSession](../../../tests/BeMusicSeeker.TestSupport/Scenarios/PublishedApplicationSession.cs) | `SC-ExistingData`・`SC-CurrentUpdate`・`SC-16` が実際の所有Windowと通常終了を観測し、自動応答で異常を隠さない。スキーマ確認と初期化失敗の通知は、所有モーダルの観測で検出する。 |
 
 ## 関連資料

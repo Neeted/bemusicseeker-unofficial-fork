@@ -168,6 +168,37 @@ internal sealed class ExistingDataAcceptanceFixture
         .Descendants("setting").ToDictionary(e => (string?)e.Attribute("name") ?? throw new InvalidDataException(),
             e => e.Element("value")?.Value ?? throw new InvalidDataException());
 
+    /// <summary>スター依頼が通常起動ごとに更新する「起動の回数」と「次の表示予定」。保存と終了受付の順序を取らない(github-star-prompt仕様)ため、二回目の設定の安定からは名前の完全一致でだけ除きます。</summary>
+    private static readonly string[] StarPromptStartupSettingNames = ["GitHubStarPromptStartupCount", "GitHubStarPromptNextEligibleUtc"];
+
+    /// <summary>スター依頼の起動の回数と次の表示予定の2項目だけを除いた設定の比較用表現を返します。除く項目は各0個か1個であることを表明し、値は表明しません(値は Core の GitHubStarPrompt 系テストが保証します)。</summary>
+    /// <remarks>接頭辞では除かないため、GitHubStarPromptState と GitHubStarPromptShownCount を含むスター依頼以外の項目の書換え・削除・追加・並び順の変化、除く2項目以外への波及、除く2項目の要素の重複は残して検出します。字下げとBOMは読込み時に吸収し、XML宣言は比較に含めます。</remarks>
+    internal static (string Declaration, XElement Root) ReadSettingsWithoutStarPromptSchedule(string path)
+    {
+        var document = XDocument.Load(path);
+        foreach (string name in StarPromptStartupSettingNames)
+        {
+            var matches = document.Descendants("setting").Where(e => (string?)e.Attribute("name") == name).ToList();
+            Assert.IsLessThanOrEqualTo(1, matches.Count, $"{name} の setting 要素が重複しています。");
+            matches.ForEach(e => e.Remove());
+        }
+        return (document.Declaration?.ToString() ?? string.Empty, document.Root ?? throw new InvalidDataException(path));
+    }
+
+    /// <summary>二回の終了後の設定が、スター依頼の2項目を除いて完全に一致することを表明します。</summary>
+    internal static void AssertSettingsStableExceptStarPromptSchedule(string beforePath, string afterPath)
+    {
+        (string declarationBefore, XElement before) = ReadSettingsWithoutStarPromptSchedule(beforePath);
+        (string declarationAfter, XElement after) = ReadSettingsWithoutStarPromptSchedule(afterPath);
+        Assert.AreEqual(declarationBefore, declarationAfter, "二回目の起動でXML宣言が変わりました。");
+        if (XNode.DeepEquals(before, after)) { return; }
+        string[] differing = before.Descendants("setting").Concat(after.Descendants("setting"))
+            .GroupBy(e => (string?)e.Attribute("name") ?? string.Empty)
+            .Where(g => g.Select(e => e.ToString(SaveOptions.DisableFormatting)).Distinct().Count() > 1 || g.Count() % 2 != 0)
+            .Select(g => g.Key).ToArray();
+        Assert.Fail($"二回目の起動でスター依頼の起動の回数と次の表示予定以外の設定が変わりました。差のあるsetting: [{string.Join(", ", differing)}]");
+    }
+
     /// <summary>可変出力から期待値を作らず、元入力との同一性を検査するSHA-256です。</summary>
     internal static string Hash(string path)
     {
