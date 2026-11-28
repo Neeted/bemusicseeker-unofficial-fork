@@ -1516,7 +1516,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             selectedChartContextMenuTerminals: CreateTerminals(selectedChartExternalActions: external));
     }
 
-    /// <summary>改名・文字コード修正の実メニューから同期例外・待機後の失敗・型付き失敗を受け、正確な選択パスと一回の一般通知・イベント終端を保ちます。</summary>
+    /// <summary>改名の実メニューから同期例外・待機後の失敗・型付き失敗を受け、正確な選択パスと一回の一般通知・イベント終端を保ちます。</summary>
     [TestMethod]
     [DataRow(0)] // renameのTask取得前に同期throw。
     [DataRow(1)] // renameの実Taskがgate後にfault。
@@ -1596,7 +1596,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
     }
 
     /// <summary>
-    /// compiledメニューの削除・改名・文字コード修正を実の選択譜面変更ownerへ接続し、テストがLを保持した状態で操作したとき、
+    /// compiledメニューの削除・改名を実の選択譜面変更ownerへ接続し、テストがLを保持した状態で操作したとき、
     /// ownerと画面の通知先に共有した記録用ダイアログへ受付使用中の警告（本文・題名・Exclamation・OK・画面所有）だけが一度届き、汎用エラーを重ねないことを確認します。
     /// 結果は成功・失敗と区別した使用中で、確認ダイアログを出さず、拒否後にLが解放済みであることも確認します。移動は親フォルダ一覧の束縛が必要なためownerテストへ分担します。
     /// </summary>

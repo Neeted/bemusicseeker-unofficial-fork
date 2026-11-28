@@ -1208,7 +1208,6 @@ public sealed class MaintenanceRescanWorkflowOwnerTests
                 : RequestAsync(owner, running);
             await TestUiDispatcherHost.AwaitNotificationAsync(started.Task, owner.WaitForIdleAsync(), "RunningRescan.started");
             Assert.IsTrue(owner.IsActive, "再スキャン・文字コード操作のどちらの実行中も、所有者は実行中と判定する。");
-            Assert.AreEqual(running == "encoding" ? ChartMaintenanceKind.Encoding : ChartMaintenanceKind.Rescan, owner.ActiveKind);
             int confirmations = dialogs.ConfirmationCalls;
             int progressBefore = Volatile.Read(ref progressEvents);
             dialogs.Messages.Clear();

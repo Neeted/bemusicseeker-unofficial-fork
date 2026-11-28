@@ -375,6 +375,22 @@ BMIIDX/LR2でAの捕捉済み終了通知がB開始後に届くと、Bのprocess
 - 安全性確認と一括整理の取消は、進捗の更新の周期（約50ミリ秒）で処理側へ渡る。取消の押下からこの周期の間に処理中のグループが終わると、次のグループも最後まで処理する。押下の時点に厳密に合わせるには、処理側が進捗画面の取消を直接確かめる必要がある。
 - 安全性確認のリンクの判定は、列挙を一回にするため `FolderLinkInspector` と別に同じ基準を持つ。判定の述語だけを共有すると、手動統合の拒否との乖離を防げる。
 
+## 再スキャンの保存失敗で失敗記録が公開されない
+
+`リソーススキャン` の `再スキャン`・`全譜面を再スキャン`、フォルダ統合後と導入先修正後の必須保守は、保守値の保存に失敗すると操作を失敗として報告し、健全性索引を無効にする。一方、失敗記録は作るだけで `CatalogWriteFailurePublished` へ公開しない。このため、保存失敗の段階が[LR2同期の状態表示](../spec/integration/lr2-song-db.md)と失敗記録経由のログに現れない。`文字化けを修正` の文字コード操作は、同じ保守の経路を通るが、保存失敗時に失敗記録を一回公開する。既存の挙動で、所持・保留の値とDBは失敗時に変わらない。
+
+採用時は、文字コード操作と同じく例外を返す前に失敗記録を一回公開するかを決め、段階名、成功時の公開との二重化がないこと、状態表示に出る内容を確認する。
+
+根拠は [変更の管理主体](../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Common.cs) の `ApplyCatalogMaintenanceCore`（公開は文字コード操作の区分に限る）と、[カタログの保守](../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogMaintenanceOwner.cs) の `ApplyMaintenance`。
+
+## 取消のテストが並列度に依存する
+
+選択譜面の再スキャンと文字コード操作の取消を確認するテストは、最初の評価の通知で取消し、対象600件のうち保存された件数が600件未満であることを表明する。譜面の読取りと評価は並列で、取消が届く前に読取りを始めた対象は評価を終える。並列度が対象数に近いほどコア数の多い環境や、取消の伝達が遅れた実行では、全件が評価されてこの表明が失敗し得る。製品の契約（評価済みは確定し、残りは変更しない）には反しない。通常の開発機では発生していない。
+
+採用時は、件数の上限ではなく、取消の後に読取りを始めた対象がないことを直接観測する、読取りを止められる入力で取消の時点を固定する、などの方法へ表明を置き換える。
+
+対象は [保守の管理主体のテスト](../../tests/BeMusicSeeker.Core.Tests/Maintenance/MaintenanceRescanWorkflowOwnerTests.cs) の `RealSelectedRescan_ReportsTargetCountAndCancelKeepsEvaluatedTargets` と `RealEncodingOperation_ReportsTargetCountAndCancelKeepsProcessedTargets` の `cancelAfterFirstEvaluation` の行。
+
 ## 採用・完了時
 
 採用する場合は未確定の利用者挙動を質問し、実装計画へ必要な入口・契約・検証条件を移す。完了した項目は契約・採用理由・検証対応を仕様へ移して計画から除き、完了記録だけを残さない。[計画の運用](README.md#運用)に従う。

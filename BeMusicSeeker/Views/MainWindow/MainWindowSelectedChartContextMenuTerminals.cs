@@ -105,7 +105,7 @@ internal sealed class MainWindowSelectedChartMutationTerminal
 }
 
 /// <summary>
-/// Narrows selected-chart encoding requests (assign, mark fixed, redetect) to the shared maintenance owner.
+/// 選択譜面の文字コード操作（指定・修正済みとしてマーク・文字コード再判定）の要求を、共有の保守の管理主体へ渡す入口だけに絞ります。
 /// </summary>
 internal sealed class MainWindowSelectedChartEncodingTerminal
 {

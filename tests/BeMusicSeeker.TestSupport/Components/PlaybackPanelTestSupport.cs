@@ -415,6 +415,5 @@ internal static class PlaybackPanelTestSupport
         public void RenamePendingCharts(BMSLibrary library, IReadOnlyList<ChartFile> charts, string newExtension, LibraryOperationNotices notices) => throw new NotSupportedException();
         /// <summary>このfixtureで対象外のライブラリ譜面移動を拒否します。</summary>
         public LibraryMutationSessionReceipt MoveLibraryChartsWithReceipt(BMSLibrary library, ChartLibraryMoveRequest request, LibraryOperationNotices notices) => throw new NotSupportedException();
-        /// <summary>このfixtureで対象外の文字コード変更を拒否します。</summary>
     }
 }

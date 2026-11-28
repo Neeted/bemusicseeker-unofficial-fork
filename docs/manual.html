@@ -606,7 +606,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#duplicate-audio-check">Duplicate Audio Check</a></summary><ul>
 <li class="toc-level-4"><a href="#organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</a></li>
 </ul></details></li>
-<li class="toc-level-3"><a href="#full-resource-scan">Full Resource Scan</a></li>
+<li class="toc-level-3"><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#play-log">Play Log</a></summary><ul>
 <li class="toc-level-3"><a href="#displayed-history">Displayed History</a></li>
@@ -775,7 +775,7 @@ hr {
 <li><a href="#duplicate-file-check">Duplicate File Check</a></li>
 <li><a href="#split-placement-check">Split Placement Check</a></li>
 <li><a href="#duplicate-audio-check">Duplicate Audio Check</a></li>
-<li><a href="#full-resource-scan">Full Resource Scan</a></li>
+<li><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul>
 </li>
 <li><a href="#play-log">Play Log</a><ul>
@@ -1467,8 +1467,8 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <h4 id="checking-encoding-and-file-state">Checking Encoding and File State</h4>
 <ul>
 <li><code>Chart properties</code>: Check the <a href="#checking-chart-properties">resource details</a> in a read-only window.</li>
-<li><code>Fix character encoding</code>: Specifies the character encoding from options such as Japanese Shift_JIS, UTF-8, Korean KS_C_5601, Simplified Chinese GB2312, and Traditional Chinese Big5. Resource names in the chart are read again using the same encoding, and chart health is updated. <code>Mark as fixed</code> treats the current estimated result as confirmed.</li>
-<li><code>File scan</code>: Re-scans the selected chart and resets chart health information that can be checked in places such as the full resource scan screen. <code>Rescan all charts</code> targets all charts in the library. <code>Add to ignore list</code> / <code>Remove from ignore list</code> are settings used to exclude or include charts in displays such as the full resource scan. Saving the same chart content again preserves the ignore choice. A content change or an explicit forced scan clears it.</li>
+<li><code>Fix character encoding</code>: Specifies the character encoding from options such as Japanese Shift_JIS, UTF-8, Korean KS_C_5601, Simplified Chinese GB2312, and Traditional Chinese Big5. Resource names in the chart are read again using the same encoding, and chart health is updated. <code>Mark as fixed</code> treats the current estimated result as confirmed. <code>Redetect character encoding</code> discards the specified encoding and the fixed state, and runs the same automatic detection as when the chart was first read. None of these change the ignore choice. Progress is shown while they run, and they can be canceled.</li>
+<li><code>Resource scan</code>: <code>Rescan</code> checks the resources of the selected charts again and updates the health information shown in places such as the resource shortage check screen. It does not change the character encoding, title, or ignore choice. <code>Rescan all charts</code> targets all charts in the library. Both show progress and can be canceled. <code>Add to ignore list</code> / <code>Remove from ignore list</code> are settings used to exclude or include charts in displays such as the resource shortage check. Rescanning a chart or saving the same chart content again preserves the ignore choice. A change to the chart content clears it.</li>
 </ul>
 <h4 id="installation-and-destination-correction">Installation and Destination Correction</h4>
 <ul>
@@ -2601,9 +2601,9 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>Folders are unchecked when their check finishes. If you press <code>Organize selected folders</code> while a folder whose <code>STATUS</code> is <code>Unchecked</code> is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Organizing a folder marked <code>Caution: WAV/OGG not equivalent</code> keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and <code>OK</code> stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored.</p></div>
 <p>The check marks, check results, the conditions in the search and exclude boxes, and the values of <code>Collision cleanup</code> and <code>Delete</code> are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of <code>Collision cleanup</code> and <code>Delete</code> are kept until you close the application, and <code>Delete</code> returns to <code>Move to Recycle Bin</code> each time the application starts.</p>
-<h3 id="full-resource-scan">Full Resource Scan</h3>
-<p><img alt="Full Resource Scan" src="img/一覧_構成ファイルフルスキャン.PNG"/></p>
-<p>This view checks missing WAV, BGA, video, image, and similar resources.</p>
+<h3 id="resource-shortage-check">Resource Shortage Check</h3>
+<p><img alt="Resource Shortage Check" src="img/一覧_構成ファイルフルスキャン.PNG"/></p>
+<p>This view checks missing WAV, BGA, video, image, and similar resources. <code>Resource shortage check</code> in the tree lists charts with any missing resource. Its child <code>Missing audio</code> lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use <code>Ignore list</code> to see them.</p>
 <p><code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code> show existing / required files used by the chart. Multiple IDs referencing the same file count once, and unused definitions are excluded. All files defined for the same used ID are checked, without excluding conditional branches or LNOBJ references. For example, three existing files out of four required files give 75%. A category with no used files shows <code>-</code>. Empty names, extension-only names and images of unknown type are excluded. Invalid paths with a filename count as individual missing requirements. A chart with no audio requirements is not treated as missing audio. <code>-</code> also appears when the chart or resources cannot be checked.</p>
 <p><code>-</code> also appears before a check or when coverage cannot be determined. IDs without a resource definition are excluded from missing-resource checks. Rescanning also updates older saved counts to the used-file basis.</p>
 <p>An explicitly specified invalid auxiliary image path or parent-folder reference (<code>../</code>) in BMSON also produces a missing-image warning. With complete audio, requiring all used resources keeps the package pending when ON and permits automatic new installation when OFF.</p>
@@ -2739,7 +2739,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>For conversion, check the source chart, referenced audio, output folder, and external encoder executable. For integer-range overflow, follow the completion message to reduce gain, or retry with peak normalization and gain 1.0. Logs provide target and cause details.</p>
 <h3 id="maintenance-troubleshooting">Maintenance Troubleshooting</h3>
 <h4 id="missing-resources-remain-reported-after-adding-files-externally">Missing Resources Remain Reported After Adding Files Externally</h4>
-<p>Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's <code>Reload</code>. Once reload finishes, use <code>File scan</code> → <code>Rescan</code> on the affected charts to update missing-resource status. Reload alone may not update that status.</p>
+<p>Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's <code>Reload</code>. Once reload finishes, use <code>Resource scan</code> → <code>Rescan</code> on the affected charts to update missing-resource status. Reload alone may not update that status.</p>
 <h4 id="file-moving-or-merging-fails">File Moving or Merging Fails</h4>
 <p>Close other applications holding the files, and check permissions and free space. A same-name file/folder conflict stops the affected package before changes and reports the conflicting path. Check both source and destination, resolve the conflict, and retry.</p>
 <h4 id="retrying-metadata-parsing">Retrying Metadata Parsing</h4>

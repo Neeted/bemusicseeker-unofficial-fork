@@ -209,18 +209,6 @@ internal sealed class ChartMaintenanceWorkflowOwner
 
     internal bool IsIdle => !IsActive;
 
-    /// <summary>実行中の操作の種類です。実行中でなければ <see cref="ChartMaintenanceKind.Rescan"/> です。</summary>
-    internal ChartMaintenanceKind ActiveKind
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return activeRun?.Plan.Kind ?? ChartMaintenanceKind.Rescan;
-            }
-        }
-    }
-
     /// <summary>
     /// 直近に <see cref="ProgressChanged"/> で公開した進捗を生んだ実行の操作の種類です。進捗の行の表示名の選択に使います。
     /// 公開の時点の実行中の種類ではなく進捗の発生元から決めるため、実行の終了後に届く終端の進捗も同じ表示名になります。

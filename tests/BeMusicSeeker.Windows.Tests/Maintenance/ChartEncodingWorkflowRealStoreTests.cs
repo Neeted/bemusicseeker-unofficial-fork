@@ -82,6 +82,10 @@ public sealed class ChartEncodingWorkflowRealStoreTests
     }
 
     /// <summary>実ownerから本番adapter・モデル・DBへ同じLを渡します。資源だけが変わるBig5でも保存・現在値・健康度索引を更新し、余分なsong更新をせず、Busyと公開終端を守ります。</summary>
+    /// <remarks>
+    /// ライブラリの公開の時点は、worker上の保存と同期して観測できません。そのため公開終端は、所有者の完了の公開が一回であることと、
+    /// 結果を受け取った時点でLが解放済みであることで確認します。
+    /// </remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
