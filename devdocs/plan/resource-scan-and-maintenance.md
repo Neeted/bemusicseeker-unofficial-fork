@@ -15,9 +15,6 @@
 | --- | --- | --- |
 | 手動の再スキャン | 健康度の再計算に加えて文字コードを再判定し、無視指定を解除する。 | [BmsLibraryMaintenanceService](../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) の `EvaluateMaintenance` |
 | 評価の切替え | `forceUpdate` と `resourceOnly` の組合せで挙動が決まり、目的が読み取れない。 | 同上 |
-| 導入後の保守 | 対象は今回追加した譜面だけで、追加0件なら何もしない。導入先の既存譜面は再評価されない。 | [BMSLibrary.PackageInstall.cs](../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs) の `PrepareInstallPackagesForMutationSession`、`AppendStandardInstallSessionFinalizer` |
-| 資源のみ導入の「新規」表示 | 導入先直下の同ハッシュ譜面だけを引き、表示用に健康度を投影して保存しない。子階層の対応譜面は表示されない。 | 同 `CreateInstalledDisplayPackageForResourceOnlyMerge` |
-| 既所持資源の上書き | 保守の終端処理を登録しない。 | 同 `OverwritePendingInstalledOnlyPackagesResources` |
 | 選択譜面の再スキャン | 進捗を表示しない。モデルは進捗通知を受け取れる。 | [SelectedChartResourceHealthWorkflowOwner](../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartResourceHealthWorkflowOwner.cs) |
 | 文字コードの指定 | 書込みロックを保持して一件ずつ読み、進捗を表示しない。自動判定へ戻す手段がない。 | [BMSLibrary.cs](../../BeMusicSeeker/Models/Library/BMSLibrary.cs) の `SetBMSFilesEncoding`、`BmsLibraryMaintenanceService.ApplyEncoding` |
 | 名称 | ツリーの `構成ファイルフルスキャン` とメニューの `ファイルスキャン` が、健康度の再判定であることを表さない。 | [MainWindow.xaml](../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) |

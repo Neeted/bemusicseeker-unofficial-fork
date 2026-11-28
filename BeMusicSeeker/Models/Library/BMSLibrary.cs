@@ -7560,22 +7560,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    private List<ChartFile> CreateOwnedChartFilesForExactPathsUnsafe(
-        IEnumerable<string> paths,
-        bool includeWarningSnapshot,
-        bool includeResourceReferences)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateSnapshotForPaths(
-                paths,
-                includeWarningSnapshot: includeWarningSnapshot,
-                includeResourceReferences: includeResourceReferences,
-                includeScoreSnapshot: false);
-        }
-    }
-
     /// <summary>既存の読取り排他内でBMS現在値を捕捉し、再検査に必要な場合だけ現在の警告も含めます。</summary>
     private List<ChartFile> CreateOwnedBmsChartFilesUnsafe(bool includeWarningSnapshot = false)
     {
@@ -7749,17 +7733,6 @@ public partial class BMSLibrary : ObservableObject
     {
         return catalogOwnedCollectionOwner.GetDistinctInstalledDirectoriesByPrimaryHash(
             lookupHash,
-            catalogOwnedCollectionOwner,
-            LogInstallPerformance);
-    }
-
-    private List<string> GetInstalledDirectChildPathsByPrimaryHashesUnsafe(
-        IEnumerable<string> primaryHashes,
-        string destinationDirectory)
-    {
-        return catalogOwnedCollectionOwner.GetInstalledDirectChildPathsByPrimaryHashes(
-            primaryHashes,
-            destinationDirectory,
             catalogOwnedCollectionOwner,
             LogInstallPerformance);
     }
@@ -8020,12 +7993,14 @@ public partial class BMSLibrary : ObservableObject
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
-        out Action publishAfterGuard)
+        out Action publishAfterGuard,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         return libraryMutationOwner.ApplyEstimatedInstallMaintenanceForDeferredDispatch(
             BuildEstimatedInstallMaintenanceTargets(charts),
             deferredFeedback,
-            out publishAfterGuard);
+            out publishAfterGuard,
+            resourceScanPaths);
     }
 
     private PendingEstimatedInstallPostGuardResult BuildEstimatedInstallInlineChartInfoForDeferredDispatch(
@@ -8151,14 +8126,16 @@ public partial class BMSLibrary : ObservableObject
         MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         return libraryMutationOwner.ApplyCatalogMaintenanceUnderExistingReservation(
             charts,
             kind,
             resourceHealthMutationReason,
             postLeaseNotificationObserver,
-            readFailures);
+            readFailures,
+            resourceScanPaths);
     }
 
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenance(

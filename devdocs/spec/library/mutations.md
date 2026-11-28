@@ -280,7 +280,7 @@ flowchart TB
 | フォルダの移動・名前変更、自動名前変更 | 変更前後のパスを操作単位で反映する。自動変更のLR2同期は、確定結果とそれに対応する所持集合の版から、変更したディレクトリとその祖先の現在のBMSを捕捉して行う。呼出し元で追加の同期や通常の更新を行わない |
 | 通常譜面の拡張子修正 | `.b*` と `.p*` の処理を一つのセッションへ集める。拡張子の種類ごとに確定しない。保留だけの修正はパッケージの管理範囲に留める |
 | 自動・推定先・強制・手動の導入 | 実際の導入先に対応する保存対象と導入行を一つのトランザクションで反映し、パッケージ状態、推定先の解除、保守を必須の後処理として保持する |
-| リソースのみ・後片付けのみの導入 | 追加譜面が0件でも変更を保持する。必要なリソースの再走査・パッケージの更新を行うが、譜面の差分がなければ所持集合の版を増やさない |
+| リソースのみ・後片付けのみの導入 | 追加譜面が0件でも変更を保持する。必要なリソースの再走査・パッケージの更新と、導入先の既存譜面の再評価を行うが、譜面の差分と保守の変更がなければ所持集合の版を増やさない |
 | 明示的な走査 | 走査結果による全置換と、残る局所的な変更内容を区別する。局所操作を理由に全置換を省かず、逆に局所対象ごとに全保存集合を取得し直さない |
 | 譜面情報・文字コードなどの更新 | 保存対象と更新項目に応じて反映する。セルだけの変更で所持集合全体を公開し直さない |
 
@@ -322,7 +322,7 @@ flowchart TB
 
 推定先導入で実際の対象がなく正常にスキップした場合は、公開する結果に空の変更セッション結果を含めます。内部の実行票のスキップ判定は保ち、そのほかの結果の欠落や失敗を空の成功へ置き換えません。
 
-内部反映と公開通知は分けます。所持集合の世代と関連索引の世代の対応は内部反映で確定し、通知時に改めて世代を進めません。導入では、保存対象の反映に伴うリソース健全性索引の差分を後続の保守より前に適用し、保守も同じ操作の必須処理として反映してから公開します。索引の反映の例外を、公開通知の例外捕捉で診断だけに変えません。
+内部反映と公開通知は分けます。所持集合の世代と関連索引の世代の対応は内部反映で確定し、通知時に改めて世代を進めません。導入では、保存対象の反映に伴うリソース健全性索引の差分を後続の保守より前に適用し、保守も同じ操作の必須処理として反映してから公開します。所持行を追加・削除・移動しない確定（資源のみ・後片付けのみの導入）でも、構築済みの健全性索引を確定後の入力の版へ接続し、後続の保守が同値のときに索引を無効化して表示通知を増やさないようにします。索引の反映の例外を、公開通知の例外捕捉で診断だけに変えません。
 
 導入中の譜面解析も、譜面情報・ハッシュと派生索引の内部反映を入力変更区間内で完了させます。譜面情報索引・解析失敗警告の通知は導入の既存の通知範囲へ集約し、モデルの短い変更範囲を終えて公開します。必要な公開を終えるまで外側の論理的な受付を保持します。
 
@@ -342,6 +342,17 @@ flowchart TB
 後続パッケージの分類に使う一時情報へ追加するのは、先行する物理処理の成功だけです。失敗、取消、未処理、推定先の解除は所持の成功に加えません。開始前に欠落を確認した入力は失敗として保持し、独立した後続のパッケージは処理できます。コピー開始後の入力の消失は予期しない物理処理の失敗であり、依存する後続を止めます。
 
 リソースの上書きの成功件数は、物理的な準備だけでなく、カタログと必須反映の完了で確定します。後片付けだけの失敗は確定した成功を取り消しません。推定先の状態更新と `PackageChartEntry.PropertyChanged` の公開は分け、公開は排他権の解放後に行います。
+
+#### 導入後の既存譜面の再評価
+
+通常の導入（強制・自動）、推定先導入、既所持資源の上書きは、同じ導入保守の終端処理を変更セッションへ一つだけ登録します。二回目の登録は拒否します。`Commit` は、導入先の資源索引の反映が成功した後、他の必須の終端処理より前に、その終端処理を一度だけ呼びます。保守・「新規」表示・パッケージ集合の反映の順序は、登録順に依存しません。
+
+- 変更セッションが実際にファイルを置いた導入先のうち、資源索引を更新できたものごとに、次の所持譜面を集めます。今回追加した譜面を除き、種別とパスが同じものは一件にします。導入先の配下（直下と子階層）の所持譜面と、変更前の資源索引に Entry がある導入先の厳密な祖先の直下にある所持譜面です。Entry のない祖先、導入先を含まない別の子階層、全所持は読みません。新しいフォルダへの通常の導入では、導入先の既存譜面は0件です。
+- 必須の祖先走査が失敗した場合は、必須反映失敗とし、導入保守の終端処理を呼びません。任意の導入先走査は、必須の祖先走査と同じ列挙境界で一括に行い、失敗した場合はその走査の対象だった全導入先の既存譜面を対象から外します。この失敗は必須反映失敗にせず、追加した譜面の新規解析と、祖先直下の既存譜面の評価は続けます。
+- 全パッケージの物理処理と資源索引の更新が済んだ後に、追加した譜面（新規解析）と既存譜面（リソーススキャン）を一回の保守適用で評価します。既存譜面の文字コード・修正済み状態・タイトル・無視指定は変えず（文字コードが未判定の譜面だけ補完します）、`chart_info` の生成は追加した譜面だけに行います。変わった保守行だけを保存し、保存・索引反映・公開は一回です。健康度が変わらない導入では、既存譜面の保守行・`song`・健全性索引の差分反映・所持集合の版を増やしません。
+- 保守の書込み・反映の失敗と対象収集の例外は、追加した譜面の保守と同じく必須反映失敗です。後続の終端処理と完全成功の公開を止め、既所持資源の上書きの成功件数も公開しません。既存譜面の読込み失敗は必須反映失敗にせず、[導入の通知](#導入の通知)の経路で操作の案内へ集めます。
+- 資源のみ導入の「新規」表示は、保守後の現在値から集合反映の直前に作ります。入力パッケージの各譜面の相対ディレクトリを、物理配置と同じ規則で導入先へ写し、そのディレクトリの直下にある所持譜面を主ハッシュで解決します。相対ディレクトリと主ハッシュは、入力元の後片付けより前に捕捉します。子階層の対応譜面と別名の同じハッシュを含み、別ディレクトリの同じハッシュと無関係な所持譜面は含めません。同じ所持譜面は一件にまとめ、解決結果が0件なら表示パッケージを加えません。表示専用の健康度の再計算はせず、警告と充足値は保守後の保存値から出ます。
+- 親方向（`../`）の資源参照を持つ譜面の再評価と、共有資源を参照する全所持譜面への反映は行いません。
 
 導入先修正は選択した譜面だけを対象とし、兄弟のファイル、リソース、親フォルダをついでに処理しません。選択対象を除く既存の所持情報を一回捕捉し、物理移動の成功を後続の判定へ反映します。承認済みの重複削除も同じセッションへ追加します。確定後は、確定後の共通現在値から保守対象を作り、同じ外側の操作権限の下で、リソーススキャンの区分の保守を一回行います。無視指定と文字コードは変えません。
 
@@ -539,6 +550,8 @@ sequenceDiagram
 | 窓口を明示しないテストの予期しない投函の検出 | [`UnexpectedBmsLibraryDialogService`](../../../tests/BeMusicSeeker.TestSupport/Components/UnexpectedBmsLibraryDialogService.cs) | Windows の [`UndeclaredUiDialogServiceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Infrastructure/UndeclaredUiDialogServiceTests.cs) の `UnexpectedBmsLibraryDialogService_PostRecordsUndeclaredDialogAndDoesNotThrow` は観測記録の項目 D へ残すことを確認する。観測の境界を持たない Core では、静的な記録を module 終了の後始末が失敗にする。 |
 | 自動導入の必須反映失敗も、受付解放後に型付き結果で通知 | [`PackageInstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PackageInstallWorkflowOwner.cs) の終了処理 | [`PackageInstallWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/PackageInstallWorkflowOwnerTests.cs) の `DurableFinalizationFailure_PublishesTypedCompletionWithoutRegisteredPackages`（更新抑制の終了処理の例外あり／なし）。登録パッケージが空でも確定済みの結果を保持し、完了通知・終了処理失敗の通知時に受付を解放していることを確認する。 |
 | 複数対象の移動・削除・拡張子変更、反映回数と永続結果 | [`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.cs) | [`BmsLibraryFolderRenameRefreshTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) の `RenameIngress_CapturesOnlyLocalBmsRangeFacts`（BMS局所範囲と手動・自動の両終端）、[`BmsLibraryCatalogRelocationTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Catalog/BmsLibraryCatalogRelocationTests.cs) / [`BmsLibraryCatalogRelocationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/BmsLibraryCatalogRelocationTests.cs)、[`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs) の `RemoveLibraryCharts_ParentDeletionDependsOnObservedChildResult`、`RemoveLibraryCharts_PublishesOneResourceGenerationForConfirmedFoldersOnly`、`RemoveLibraryCharts_TwoWarmOperationsPreserveRemainingOwnersWithoutFullRebuild`、[`BmsLibraryLibraryFileOperationsServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/BmsLibraryLibraryFileOperationsServiceTests.cs) |
+| 導入後の既存譜面の再評価（対象の集め方、一回の保存、同値、読込み・書込み・走査の失敗、三つの入口） | [`LibraryMutationSession`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Session.cs) の `SetInstallMaintenanceFinalizer`・`CollectExistingInstallMaintenanceCharts`、[`BMSLibrary.PackageInstall`](../../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs) の `SetStandardInstallMaintenanceFinalizer`、[`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) の対象ごとの評価区分 | [`BmsLibraryPackageInstallServiceExistingChartMaintenanceTests`](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceExistingChartMaintenanceTests.cs) は、推定先導入の配下・祖先直下・対象外、新しいフォルダへの強制・自動・推定先導入、混在パッケージの一回の保存と保存失敗（健康度が変わらない対照との通知回数の比較を含む）、既所持資源の上書き（変更・同値・読込み失敗・保存失敗）、必須・任意の走査失敗を確認する。 |
+| 資源のみ導入の「新規」表示（写像先の直下・別名・子階層・重複・0件） | `ResourceOnlyInstallDisplayFact`、`BMSLibrary.PackageInstall` の `CreateInstalledDisplayPackagesForResourceOnlyInstalls` | 同上 `EstimatedResourceOnlyInstall_DisplaysMappedDirectoryChartsFromCurrentValues` は、入力元の削除設定の有無で、表示の項目集合と保守後の値を確認する。上書きの子階層は [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `OverwritePendingInstalledOnlyPackagesResources_PreservesChartsAndUpdatesChildResourceAtPackageRoot` が確認する。 |
 | 導入時の先行成功、欠落と途中失敗、リソースのみの処理 | [`BmsLibraryPackageInstallService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/BmsLibraryPackageInstallService.cs) | [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs)、[`PendingPackageWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/PendingPackageWorkflowOwnerTests.cs) / [`PendingPackageWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/PendingPackageWorkflowOwnerTests.cs)。`ManualInstallPackagesAsync_NoEstimatedDestinationsCompletesWithEmptyReceiptAndPreservesPendingSources` は、実入口の正常スキップ結果と保留パッケージ・元ファイルの保持を確認する。 |
 | 導入後の任意公開失敗、独立通知の継続と集合通知の延期完了 | [`BMSLibrary.PackageInstall`](../../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs) の `FlushPostLeaseEffects` / `PublishPendingEstimatedInstallPostGuardEffects` / `PublishPendingEstimatedInstallFeedback` | [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `InstallPendingPackagesToEstimatedDestinations_SubscriberFailureDoesNotReclassifyCommittedInstall` は実リソース導入で項目・保留集合の購読者が失敗した後も永続確定・必須反映成功・所属・ファイルと後続の `ChartPackagesInstalled` 通知を保つことを確認する。`ForceInstallPendingPackages_PublishesEntryNotificationsAfterLeaseAndBestEffort` は次の項目通知・排他解放・ファイル/DB確定を、`EstimatedCleanupKeepsNormalAdviceButDefersMixedAbnormalAdviceToTerminal` は実案内の選択と後片付け事実を分担する。NLogの二次故障は自動テストでは未確認であり、診断の捕捉と後続公開への制御を静的に確認する。 |
 | キュー公開中の集合状態確定、独立通知の継続と診断失敗の分離 | [`PackageLifecycleOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/PackageLifecycleOwner.cs) | [`BmsLibraryPackageLifecycleTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageLifecycleTests.cs) の `PackageLifecycleOwner_QueuedScopeReturnsBeforeUiPublicationAndObservesSubscriberFailure` は共有Dispatcher上で診断先の成功・例外を分担する。通知前の両集合状態の確定、保留通知の失敗後も導入済み通知を続けること、元原因の診断と公開処理の終端を確認する。 |

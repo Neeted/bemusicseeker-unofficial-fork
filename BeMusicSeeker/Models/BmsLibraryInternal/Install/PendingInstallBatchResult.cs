@@ -13,6 +13,9 @@ internal sealed class PendingInstallBatchResult
 
     public List<ChartPackage> DeferredInstalledPackages { get; } = [];
 
+    /// <summary>資源のみの導入が成功した事実。表示パッケージは、保守後の集合反映の直前にこの事実から現在値で作ります。</summary>
+    internal List<ResourceOnlyInstallDisplayFact> ResourceOnlyInstalls { get; } = [];
+
     /// <summary>session required finalizer で install destination を一括 clear する package。</summary>
     internal List<ChartPackage> PackagesToClearInstallDestinations { get; } = [];
 

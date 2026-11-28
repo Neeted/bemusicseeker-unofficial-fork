@@ -596,12 +596,14 @@ internal sealed class BmsLibraryMaintenanceService
     }
 
     /// <summary>評価を完了してから一つの不変要求を確定します。読取りに失敗した対象は窓口へ触れずに <see cref="MaintenanceWorkflowResult.ReadFailures"/> へ集め、評価対象から外して続行します。<paramref name="kind"/> が <see cref="MaintenanceEvaluationKind.ResourceScan"/> なら、全対象を読み直して健康度だけを再計算し、保存済みの文字コード・修正済み状態・文字メタデータ・無視指定を保持します。文字コードが未判定の所持BMSだけは初回の解析と同じ自動判定で補完します。保守値が同じなら保存しません。明示した選択保留は文字コードを維持してsongを保存せず、成功評価を保存差分と独立して返します。取消時も評価済み対象を従来どおり確定します。選択保留は現在の項目だけを比較元とし、DBへ保存しません。</summary>
+    /// <param name="resourceScanPaths">対象のうち、<paramref name="kind"/> に関わらずリソーススキャンで評価する譜面の経路です。導入で追加した譜面を新規解析にしたまま、同じ操作で再評価する導入先の既存譜面を同じ保存へ含めるために使います。省略時は全対象を <paramref name="kind"/> で評価します。</param>
     public MaintenanceWorkflowResult UpdateMaintenanceInfo(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
         Func<CatalogMaintenanceWriteRequest, CatalogMaintenanceWriteReceipt> durableWrite,
         ResourceHealthLookupContext resourceLookupContext = null, Action<string> progressLogger = null,
         Action<MaintenanceWorkflowProgress> progressReporter = null, CancellationToken cancellationToken = default,
         Action durableCommitCompleted = null, Action<Action> postCommitEffectsSink = null,
-        IReadOnlySet<string> selectedPendingPaths = null, MaintenanceReadFailureCollector readFailures = null)
+        IReadOnlySet<string> selectedPendingPaths = null, MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         if (durableWrite == null)
         {
@@ -621,7 +623,7 @@ internal sealed class BmsLibraryMaintenanceService
                 {
                     progressReporter?.Invoke(progress);
                 }
-            }, cancellationToken, selectedPendingPaths, readFailures);
+            }, cancellationToken, selectedPendingPaths, readFailures, resourceScanPaths);
         ApplyDurableWrite(durableWrite, pending.CreateRequest(result.ChangedCharts));
         durableCommitCompleted?.Invoke();
         Action effects = () => { if (terminalProgress != null) { progressReporter?.Invoke(terminalProgress); } };
@@ -661,7 +663,8 @@ internal sealed class BmsLibraryMaintenanceService
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         IReadOnlySet<string> selectedPendingPaths = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         var result = new MaintenanceWorkflowResult();
         if (readFailures != null)
@@ -674,16 +677,16 @@ internal sealed class BmsLibraryMaintenanceService
         }
 
         var stopwatch = Stopwatch.StartNew();
-        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, kind, selectedPendingPaths);
+        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, kind, selectedPendingPaths, resourceScanPaths);
         result.CheckedFileCount = targets.Count;
-        result.BmsResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && (kind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true || string.IsNullOrWhiteSpace(target.Chart.EncodingName)));
+        result.BmsResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && (target.EvaluationKind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true || string.IsNullOrWhiteSpace(target.Chart.EncodingName)));
         result.BmsonResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bmson);
         result.HealthTargetCount = result.BmsResourceTargetCount + result.BmsonResourceTargetCount;
         result.HealthDegree = maintenanceHealthDegree;
         result.ReaderDegree = readerDegreeOverride.HasValue
             ? Math.Max(1, Math.Min(readerDegreeOverride.Value, targets.Count))
             : ChartFileReadPipelinePolicy.ResolveReaderDegree(Environment.ProcessorCount, targets.Count);
-        result.ForceTargetCount = kind != MaintenanceEvaluationKind.MissingInformation ? targets.Count : 0;
+        result.ForceTargetCount = targets.Count(target => target.EvaluationKind != MaintenanceEvaluationKind.MissingInformation);
         result.MissingInfoTargetCount = targets.Count(target => target.Chart.ResourceHealthMaintenanceSnapshot?.IsInformationChecked != true);
         result.MissingEncodingTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(target.Chart.EncodingName));
         resourceLookupContext ??= new ResourceHealthLookupContext(null);
@@ -933,7 +936,7 @@ internal sealed class BmsLibraryMaintenanceService
                         snapshot = ChartFileContentReader.CreateSnapshot(candidate.Buffer);
                         digestElapsedTicks = Stopwatch.GetTimestamp() - digestStart;
                         ResourceHealthLookupContext itemLookupContext = resourceLookupContext.CreateCounterScope();
-                        itemResult = EvaluateMaintenanceTarget(candidate.Target, snapshot, itemLookupContext, kind);
+                        itemResult = EvaluateMaintenanceTarget(candidate.Target, snapshot, itemLookupContext);
                         resourceLookupContext.AddCounters(itemLookupContext);
                     }
                     long computeElapsedTicks = candidate.Buffer == null
@@ -1058,16 +1061,20 @@ internal sealed class BmsLibraryMaintenanceService
         return result;
     }
 
+    /// <summary>対象ごとの評価区分を決めます。<paramref name="resourceScanPaths"/> に含まれる経路の譜面だけを、<paramref name="kind"/> に関わらずリソーススキャンにします。</summary>
     private static List<MaintenanceWorkflowTarget> CreateSnapshotPipelineTargets(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
-        IReadOnlySet<string> selectedPendingPaths)
+        IReadOnlySet<string> selectedPendingPaths, IReadOnlySet<string> resourceScanPaths = null)
         => [.. (charts ?? []).Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path))
-            .Where(chart => kind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(chart)?.IsInformationChecked != true
-                || (chart.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(chart.EncodingName)))
             .Select(chart =>
             {
                 bool isSelectedPending = chart.Token == null && selectedPendingPaths?.Contains(chart.Path) == true;
-                return new MaintenanceWorkflowTarget(chart, isSelectedPending);
-            })];
+                MaintenanceEvaluationKind evaluationKind = chart.Token != null && resourceScanPaths?.Contains(chart.Path) == true
+                    ? MaintenanceEvaluationKind.ResourceScan : kind;
+                return new MaintenanceWorkflowTarget(chart, isSelectedPending, evaluationKind);
+            })
+            .Where(target => target.EvaluationKind != MaintenanceEvaluationKind.MissingInformation
+                || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true
+                || (target.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(target.Chart.EncodingName)))];
 
     /// <summary>対象を読み取ります。回復可能な読込み失敗は窓口へ出さず、並列の読取りから安全に収集先へ集めます。</summary>
     private static MaintenanceWorkflowCandidate ReadMaintenanceWorkflowCandidate(
@@ -1091,8 +1098,8 @@ internal sealed class BmsLibraryMaintenanceService
     }
 
     private static MaintenanceEvaluationResult EvaluateMaintenanceTarget(MaintenanceWorkflowTarget target,
-        ChartFileSnapshot snapshot, ResourceHealthLookupContext lookupContext, MaintenanceEvaluationKind kind)
-        => EvaluateMaintenance(target.Chart, snapshot, lookupContext, kind, selectedPending: target.IsSelectedPending);
+        ChartFileSnapshot snapshot, ResourceHealthLookupContext lookupContext)
+        => EvaluateMaintenance(target.Chart, snapshot, lookupContext, target.EvaluationKind, selectedPending: target.IsSelectedPending);
 
     /// <summary>基本解析で捕捉した同じ入力と共通値を使って、導入・走査用の短命な保守結果を返します。</summary>
     internal static MaintenanceEvaluationResult EvaluateMaintenanceForInline(ChartFile chart, ChartFileSnapshot snapshot,
@@ -1244,10 +1251,12 @@ internal sealed class BmsLibraryMaintenanceService
         Failed
     }
 
-    private sealed class MaintenanceWorkflowTarget(ChartFile chart, bool isSelectedPending)
+    private sealed class MaintenanceWorkflowTarget(ChartFile chart, bool isSelectedPending, MaintenanceEvaluationKind evaluationKind)
     {
         internal ChartFile Chart { get; } = chart;
         internal bool IsSelectedPending { get; } = isSelectedPending;
+        /// <summary>この対象を評価する区分です。同じ保守適用の中でも、対象ごとに異なる場合があります。</summary>
+        internal MaintenanceEvaluationKind EvaluationKind { get; } = evaluationKind;
         internal ChartFileKind Kind => Chart.Kind;
         internal string Path => Chart.Path;
     }

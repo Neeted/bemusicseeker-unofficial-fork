@@ -979,9 +979,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             library.OwnedChartHashIndexStoreWorkObserver = hashWork.Add;
             library.PlaylistLibraryResolveIndexStoreWorkObserver = playlistWork.Add;
             library.InstalledChartLookupStoreWorkObserver = installedWork.Add;
-            OwnedChartHashIndexVersionedSnapshot? snapshotAfterFirstHash = null;
             InstalledChartLookupIndexSnapshot? snapshotAfterFirstInstalled = null;
-            PlaylistLibraryResolveIndexSnapshot? snapshotAfterFirstPlaylist = null;
             for (int stepIndex = 0; stepIndex < 2; stepIndex++)
             {
                 (string DestinationDirectoryPath, string PendingDirectoryPath, string FirstInstalledPath, string SecondInstalledPath, string FirstPendingPath, string SecondPendingPath, string FirstResourceName, string SecondResourceName, ChartFile FirstInstalled, ChartFile SecondInstalled, ChartPackage Package) step = stepIndex == 0 ? firstStep : secondStep;
@@ -1073,6 +1071,14 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                         .Single(song => song.path == step.FirstInstalledPath);
                     Assert.AreEqual(step.FirstInstalled.Md5, persisted.md5);
                     Assert.AreEqual(step.FirstInstalled.Sha256, persisted.sha256);
+                    // 導入先の既存譜面の保守行が表示値と同じ定義数・存在数で保存され、背景の譜面は評価されない。
+                    LR2SongDBExtended.maintenance firstMaintenance = verifySongDb.Find<LR2SongDBExtended.maintenance>(step.FirstInstalledPath);
+                    LR2SongDBExtended.maintenance secondMaintenance = verifySongDb.Find<LR2SongDBExtended.maintenance>(step.SecondInstalledPath);
+                    Assert.AreEqual(2, firstMaintenance.wav_files_defined);
+                    Assert.AreEqual(2, firstMaintenance.wav_files_existing);
+                    Assert.AreEqual(2, secondMaintenance.wav_files_defined);
+                    Assert.AreEqual(1, secondMaintenance.wav_files_existing);
+                    Assert.AreEqual(0, verifySongDb.ExecuteScalar<int>("SELECT COUNT(1) FROM maintenance WHERE path LIKE ?;", backgroundDirectoryPath + "%"));
                 }
 
                 OwnedChartHashIndexVersionedSnapshot updatedHash = library.GetOwnedChartHashIndexSnapshot();
@@ -1089,12 +1095,13 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     CancellationToken.None,
                     out bool cachedPlaylistCacheHit,
                     out int cachedPlaylistStaleRetries);
-                Assert.AreSame(oldHash, updatedHash);
+                // 保守の公開で索引の版が変わるため同一性は求めず、全件列挙がないこと（下の作業記録）と、取得済み索引が背景の譜面を保つことで確認する。
                 Assert.AreSame(updatedHash, cachedHash);
+                Assert.IsTrue(updatedHash.ContainsMd5(backgroundSongs[0].Md5));
                 Assert.AreSame(oldInstalled, updatedInstalled);
                 Assert.AreSame(updatedInstalled, cachedInstalled);
-                Assert.AreSame(oldPlaylist, updatedPlaylist);
                 Assert.AreSame(updatedPlaylist, cachedPlaylist);
+                Assert.IsTrue(updatedPlaylist.ContainsCandidate(ChartFileKind.Bmson, backgroundSongs[0].Path));
                 Assert.IsTrue(updatedPlaylistCacheHit, string.Join(";", playlistWork));
                 Assert.AreEqual(0, updatedPlaylistStaleRetries);
                 Assert.IsTrue(cachedPlaylistCacheHit);
@@ -1104,15 +1111,11 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 Assert.IsTrue(oldPlaylist.ContainsCandidate(ChartFileKind.Bmson, backgroundSongs[0].Path));
                 if (stepIndex == 0)
                 {
-                    snapshotAfterFirstHash = updatedHash;
                     snapshotAfterFirstInstalled = updatedInstalled;
-                    snapshotAfterFirstPlaylist = updatedPlaylist;
                 }
                 else
                 {
-                    Assert.AreSame(snapshotAfterFirstHash, updatedHash);
                     Assert.AreSame(snapshotAfterFirstInstalled, updatedInstalled);
-                    Assert.AreSame(snapshotAfterFirstPlaylist, updatedPlaylist);
                 }
                 string[] operationHashWork = [.. hashWork.Skip(previousHashWorkCount)];
                 string[] operationInstalledWork = [.. installedWork.Skip(previousInstalledWorkCount)];

@@ -218,59 +218,6 @@ public sealed class OwnedChartCollectionReferenceIndexTests
     }
 
     /// <summary>
-    /// 指定した完全一致パスだけを一度ずつ射影し、無関係なパスや同じ場所のドット別表記を混入させない。
-    /// </summary>
-    [TestMethod]
-    public void CreateSnapshotForPaths_ProjectsOnlyRequestedPaths()
-    {
-
-        ChartFile firstBms = CreateFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Path.Combine("C:\\Installed", "Target", "first.bms"), new string('b', 64));
-        ChartFile secondBms = CreateFile("cccccccccccccccccccccccccccccccc", Path.Combine("C:\\Installed", "Other", "second.bms"), new string('d', 64));
-        ChartFile targetBmson = CreateBmsonSong(Path.Combine("C:\\Installed", "Target", "chart.bmson"), "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-        var state = OwnedChartCollectionState.FromCharts(ChartTestValues.Combine([firstBms, secondBms], [targetBmson]));
-
-        List<ChartFile> snapshot = state.CreateSnapshotForPaths(
-            [firstBms.Path, targetBmson.Path, targetBmson.Path],
-            includeWarningSnapshot: false,
-            includeResourceReferences: false,
-            includeScoreSnapshot: false);
-
-        Assert.AreEqual(2, snapshot.Count);
-        Assert.IsTrue(snapshot.Any(chart => ReferenceEquals(chart.Token, firstBms.Token)));
-        Assert.IsTrue(snapshot.Any(chart => ReferenceEquals(chart.Token, targetBmson.Token)));
-        Assert.IsFalse(snapshot.Any(chart => ReferenceEquals(chart.Token, secondBms.Token)));
-
-        Assert.AreEqual(0, state.CreateSnapshotForPaths(
-            [Path.Combine("C:\\Installed", "Target", ".", "first.bms")],
-            includeWarningSnapshot: false,
-            includeResourceReferences: false,
-            includeScoreSnapshot: false).Count);
-    }
-
-    /// <summary>
-    /// 完全一致パスの重複入力は最初の所有だけを射影し、重複行を別の所有として復活させない。
-    /// </summary>
-    [TestMethod]
-    public void CreateSnapshotForPaths_ReturnsOnlyFirstOwnedChartForDuplicateStoragePaths()
-    {
-
-        string sharedPath = Path.Combine("C:\\Installed", "Shared", "chart.bms");
-        ChartFile first = CreateFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sharedPath);
-        ChartFile second = CreateFile("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", sharedPath);
-        var state = OwnedChartCollectionState.FromCharts(ChartTestValues.Combine([first, second], []), out OwnedChartStorageRowFilterSummary filterSummary);
-
-        List<ChartFile> snapshot = state.CreateSnapshotForPaths(
-            [sharedPath],
-            includeWarningSnapshot: false,
-            includeResourceReferences: false,
-            includeScoreSnapshot: false);
-
-        Assert.AreEqual(1, snapshot.Count);
-        Assert.AreSame(first.Token, snapshot[0].Token);
-        Assert.AreEqual(1, filterSummary.DuplicatePathBmsCount);
-    }
-
-    /// <summary>
     /// BMS専用の射影は移転・hash適用後のBMSだけを返し、bmsonや古い現在値を混入させない。
     /// </summary>
     [TestMethod]

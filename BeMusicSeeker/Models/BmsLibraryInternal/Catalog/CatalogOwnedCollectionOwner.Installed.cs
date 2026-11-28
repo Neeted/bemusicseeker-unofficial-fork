@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
-using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -391,48 +389,6 @@ internal sealed partial class CatalogOwnedCollectionOwner
     }
 
     /// <summary>
-    /// 指定された primary hash 群に対応する destination の直下 path を返します。
-    /// </summary>
-    /// <param name="primaryHashes">照会する primary hash 群。</param>
-    /// <param name="destinationDirectory">直下判定する destination。</param>
-    /// <param name="storageRowsOwner">owned collection の canonical source。</param>
-    /// <param name="logOverride">必要な build のログ callback。</param>
-    /// <returns>重複を除いた path 一覧。</returns>
-    internal List<string> GetInstalledDirectChildPathsByPrimaryHashes(
-        IEnumerable<string> primaryHashes,
-        string destinationDirectory,
-        CatalogOwnedCollectionOwner storageRowsOwner,
-        Action<string> logOverride = null)
-    {
-        var hashes = new HashSet<string>(
-            (primaryHashes ?? []).Where(hash => !string.IsNullOrWhiteSpace(hash)),
-            StringComparer.OrdinalIgnoreCase);
-        string destinationDirectoryKey = CreateDirectChildDirectoryComparisonKey(destinationDirectory);
-        if (hashes.Count == 0 || string.IsNullOrWhiteSpace(destinationDirectoryKey))
-        {
-            return [];
-        }
-
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        EnsureInstalledChartLookupIndexBuilt(storageRowsOwner, logOverride);
-        lock (lockInstalledChartLookupIndex)
-        {
-            foreach (string hash in hashes)
-            {
-                foreach (string path in installedChartLookupIndex.GetPathsByPrimaryHash(hash))
-                {
-                    if (IsDirectChildPathOfDirectory(path, destinationDirectoryKey))
-                    {
-                        paths.Add(path);
-                    }
-                }
-            }
-        }
-
-        return [.. paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)];
-    }
-
-    /// <summary>
     /// chart の primary hash に対応する重複修復候補 path を返します。
     /// </summary>
     /// <param name="chart">修復対象 chart。</param>
@@ -519,50 +475,5 @@ internal sealed partial class CatalogOwnedCollectionOwner
                 + " bmson=" + bmsonCount);
         }
         return result;
-    }
-
-    /// <summary>
-    /// 指定 directory の直下判定用に path を正規化します。
-    /// </summary>
-    private static bool IsDirectChildPathOfDirectory(string path, string destinationDirectoryKey)
-    {
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(destinationDirectoryKey))
-        {
-            return false;
-        }
-
-        string directory;
-        try
-        {
-            directory = DirectoryExt.GetDirectoryNameSimple(path);
-        }
-        catch
-        {
-            return false;
-        }
-        string directoryKey = CreateDirectChildDirectoryComparisonKey(directory);
-        return !string.IsNullOrWhiteSpace(directoryKey)
-            && string.Equals(directoryKey, destinationDirectoryKey, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// path comparison 用の directory key を作成します。
-    /// </summary>
-    private static string CreateDirectChildDirectoryComparisonKey(string directory)
-    {
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            return null;
-        }
-
-        try
-        {
-            return LongPathFileSystem.TrimTrailingDirectorySeparators(
-                LongPathFileSystem.NormalizePathForStorage(directory.Trim()));
-        }
-        catch
-        {
-            return directory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
     }
 }

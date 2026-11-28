@@ -168,6 +168,7 @@ internal sealed class CatalogMaintenanceOwner
 
     /// <summary>保守結果を現在値へ確定し、更新がなければ既存の健全性索引を完了後の入力版へ接続します。明示した選択保留は資源だけを再調査し、成功結果を保存差分と独立して返します。保留の評価結果は項目の寿命内だけで使い、songと保守行を読み書きしません。読取りに失敗した対象は窓口へ出さず結果へ集めます。</summary>
     /// <param name="readFailures">読込み失敗の収集先。呼出元が保守の例外経路でも失敗を回収する場合に渡し、省略時は結果が保持します。</param>
+    /// <param name="resourceScanPaths">対象のうち <paramref name="kind"/> に関わらずリソーススキャンで評価する所持譜面の経路。一つの保存で、新規解析の追加譜面と再評価する既存譜面を一緒に確定する場合に渡します。</param>
     internal CatalogMaintenanceOperationReceipt ApplyMaintenance(
         ResourceMaintenanceTargetSet targetSet,
         MaintenanceEvaluationKind kind,
@@ -179,7 +180,8 @@ internal sealed class CatalogMaintenanceOwner
         Action<CatalogWriteFailureFact> captureFailureFact = null,
         Action<Action> postCommitEffectsObserver = null,
         IReadOnlySet<string> selectedPendingPaths = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         List<ChartFile> targetCharts = [.. (targetSet.Charts ?? [])
             .Where(chart => chart != null)];
@@ -232,7 +234,7 @@ internal sealed class CatalogMaintenanceOwner
                         effects =>
                         {
                             postCommitEffects = effects;
-                        }, selectedPendingPaths, readFailures);
+                        }, selectedPendingPaths, readFailures, resourceScanPaths);
                     if (workflowResult?.HasUpdates == true)
                     {
                         basicValuesChanged = ApplyCommittedCurrentValues(workflowResult.ChangedCharts);

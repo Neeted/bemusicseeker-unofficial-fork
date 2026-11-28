@@ -531,6 +531,13 @@ internal sealed partial class LibraryMutationOwner
             {
                 mutationResult.ResourceHealthMutation.Invalidate = true;
             }
+            else if (!mutationResult.ResourceHealthMutation.HasChanges && !mutationResult.ResourceHealthIndexInvalidated)
+            {
+                // 所持行を追加・削除・移動しない確定（資源のみ・後片付けのみの導入）でも入力保護で版が進むため、
+                // 構築済みの健全性索引を次の版へ接続します。接続しないと、続く導入後の保守が同値でも索引を無効化し、
+                // 警告・保守の表示通知と次の表示での全件再構築を増やします。
+                resourceHealthOwner.RebaseAfterInputMutation(resourceHealthMutation, GetCurrentResourceHealthIndexVersion());
+            }
             return new InstalledChartStorageTargetsApplyReceipt(
                 mutationResult,
                 installedTargetReceipt,
@@ -1642,7 +1649,8 @@ internal sealed partial class LibraryMutationOwner
         out Action postCommitEffect,
         Action<Action> postLeaseNotificationObserver = null,
         IReadOnlyList<PackageChartEntry> pendingEntries = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         postCommitEffect = null;
         CatalogWriteFailureFact deferredFailureFact = null;
@@ -1658,7 +1666,8 @@ internal sealed partial class LibraryMutationOwner
             postCommitEffectsObserver: action => catalogPostCommitEffects = action,
             selectedPendingPaths: (pendingEntries ?? []).Where(entry => entry.Chart.Token == null)
                 .Select(entry => entry.Chart.Path).ToHashSet(StringComparer.Ordinal),
-            readFailures: readFailures);
+            readFailures: readFailures,
+            resourceScanPaths: resourceScanPaths);
         MaintenanceWorkflowResult workflowResult;
         currentMaintenanceTargetCharts = [.. maintenanceTargets.Charts];
         ApplyPendingResourceHealth(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
@@ -1710,12 +1719,14 @@ internal sealed partial class LibraryMutationOwner
     /// 呼び出し側が保持する file-mutation reservation 内で subset maintenance を適用し、
     /// 外部公開だけを lease 解放後の observer へ遅延します。
     /// </summary>
+    /// <param name="resourceScanPaths"><paramref name="charts"/> のうち <paramref name="kind"/> に関わらずリソーススキャンで評価する所持譜面の経路。導入で追加した譜面（新規解析）と導入先の既存譜面（リソーススキャン）を、一回の保存・反映・公開で扱う場合に渡します。</param>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
         MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         if (charts == null)
         {
@@ -1732,7 +1743,8 @@ internal sealed partial class LibraryMutationOwner
             out _,
             out Action postCommitEffect,
             postLeaseNotificationObserver,
-            readFailures: readFailures);
+            readFailures: readFailures,
+            resourceScanPaths: resourceScanPaths);
     }
 
     /// <summary>排他解放後の任意通知を公開し、通知・診断先の失敗を確定結果や残る公開へ伝播させません。</summary>
@@ -2465,11 +2477,13 @@ internal sealed partial class LibraryMutationOwner
     /// <param name="charts">今回の導入で確定した対象。</param>
     /// <param name="deferredFeedback">導入側の診断・dialog 接続。</param>
     /// <param name="publishAfterGuard">解放後に実行する公開 action。</param>
+    /// <param name="resourceScanPaths"><paramref name="charts"/> のうち、新規解析ではなくリソーススキャンで評価する導入先の既存譜面の経路。</param>
     /// <returns>対象件数と確定 failure。</returns>
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
-        out Action publishAfterGuard)
+        out Action publishAfterGuard,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         ArgumentNullException.ThrowIfNull(deferredFeedback);
         List<ChartFile> targets = [.. (charts ?? [])
@@ -2497,7 +2511,8 @@ internal sealed partial class LibraryMutationOwner
                     : deferredFeedback.LogInstallPerformance,
                 captureFailureFact: fact => deferredFailureFact = fact,
                 postCommitEffectsObserver: action => catalogPostCommitEffects = action,
-                readFailures: readFailures);
+                readFailures: readFailures,
+                resourceScanPaths: resourceScanPaths);
             MaintenanceWorkflowResult workflowResult;
             ResourceHealthIndexMutation resourceHealthMutation;
             Action duplicateChartGroupsPostLeaseNotification;
