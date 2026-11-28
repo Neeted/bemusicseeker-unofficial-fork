@@ -1277,7 +1277,7 @@ internal sealed partial class LibraryMutationOwner
                 {
                     MaintenanceWorkflowResult maintenanceResult = ApplyCatalogMaintenanceUnderExistingReservation(
                         maintenanceTargets,
-                        true,
+                        MaintenanceEvaluationKind.ResourceScan,
                         "fix_installation_directory",
                         postLeaseNotifications.Add,
                         readFailures);

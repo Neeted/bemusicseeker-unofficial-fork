@@ -152,7 +152,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
     }
 
     /// <summary>
-    /// 実選択保守の保存値を同じ所持現在値へ反映して警告・保守表示を一回通知し、保守markerだけなら集合版とSourceChangedを進めず、不要な全体更新を検出する。
+    /// 実選択のリソーススキャンで求めた資源の不足を同じ所持現在値へ反映して警告・保守表示を一回通知し、保存済みの文字コード（unknown）を変えず、同値の繰返しは書込み・通知・索引の変化を起こさない。集合版とSourceChangedを進める不要な全体更新を検出する。
     /// </summary>
     /// <remarks>実ライブラリの保存・所持現在値・表示通知の接続を確認するため独立したSQLite DBを用いる。</remarks>
     [TestMethod]
@@ -162,7 +162,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
         WithTemporarySongDb(databaseScope, delegate (string songDbPath)
         {
             string chartPath = Path.Combine(Path.GetDirectoryName(songDbPath)!, "chart.bms");
-            File.WriteAllText(chartPath, "#PLAYER 1\r\n#TITLE maintenance\r\n", Encoding.ASCII);
+            File.WriteAllText(chartPath, "#PLAYER 1\r\n#TITLE maintenance\r\n#WAV01 missing.wav\r\n#00111:01\r\n", Encoding.ASCII);
             ChartFile file = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chartPath));
             file = ChartFileProjection.WithMaintenance(file, new ResourceHealthMaintenanceSnapshot
             {
@@ -196,7 +196,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
                 Assert.AreEqual(ownedVersion + 1, library.CatalogRevision);
                 Assert.IsFalse(batch.HasEffect(LibraryChartRefreshEffects.SourceChanged));
                 Assert.AreEqual("unknown", file.ResourceHealthMaintenanceSnapshot.Encoding);
-                Assert.AreEqual("shift_jis", OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library).Collection
+                Assert.AreEqual("unknown", OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library).Collection
                     .ResolveCurrentChart(LibraryChartRef.FromChartFile(file)).ResourceHealthMaintenanceSnapshot.Encoding);
                 ChartFile current = GetOwnedCollectionOwner(library).Collection.ResolveCurrentChart(LibraryChartRef.FromChartFile(file));
                 ResourceHealthIndexSnapshot index = library.GetResourceHealthIndexSnapshotForView("same-maintenance-before-force");

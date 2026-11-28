@@ -29,6 +29,9 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
     private readonly string subartist;
     private readonly string genre;
     private readonly string sha256;
+    private readonly string rawTitleBefore;
+    private readonly string titleBefore;
+    private readonly string? encodingNameBefore;
 
     /// <summary>実ファイルの識別・固定mtimeと、全保存列の非既定値、UTF-8の確定状態を準備し、本番読込み・詳細hydrateを通します。ASCIIでもUTF-8保存値を使います。</summary>
     /// <param name="databaseScope">対象ライブラリと共有する接続所有者。</param>
@@ -36,7 +39,10 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
     /// <param name="matchingMetadata">現在値と保存値の生メタデータを揃えるか。</param>
     /// <param name="fixedEncoding">保存済み文字コードを確定済みにするか。</param>
     /// <param name="asciiMetadata">生メタデータをASCIIだけで構成するか。</param>
-    internal MaintenanceMetadataSongFixture(ApplicationDatabaseScope databaseScope, string songDbPath, bool matchingMetadata = false, bool fixedEncoding = false, bool asciiMetadata = false)
+    /// <param name="savedEncoding">保存済みの文字コード名。nullは未判定です。</param>
+    /// <param name="ignored">保存済みの警告無視を有効にするか。</param>
+    internal MaintenanceMetadataSongFixture(ApplicationDatabaseScope databaseScope, string songDbPath, bool matchingMetadata = false, bool fixedEncoding = false, bool asciiMetadata = false,
+        string? savedEncoding = "utf-8", bool ignored = false)
     {
         this.databaseScope = databaseScope;
         this.songDbPath = songDbPath;
@@ -65,7 +71,7 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
             db.InsertOrReplace(row);
             db.InsertOrReplace(CreateRow(backgroundPath, new string('d', 32)));
             db.InsertOrReplace(ChartInfoComponentTestSupport.CreateChartDigestRow(parsed.Md5, parsed.Sha256));
-            db.InsertOrReplace(new LR2SongDBExtended.maintenance { path = Path, hash = parsed.Md5, encoding = "utf-8", is_encoding_fixed = fixedEncoding });
+            db.InsertOrReplace(new LR2SongDBExtended.maintenance { path = Path, hash = parsed.Md5, encoding = savedEncoding, is_encoding_fixed = fixedEncoding, is_files_warning_ignored = ignored });
         });
         SongTableLoadResult loaded = new BmsLibraryInitializationService().LoadSongTable(gateway,
             new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false }, new TestFileMutationService(), null, exception => exception.Message);
@@ -87,7 +93,11 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
             Assert.AreEqual(1, hydrated.CandidateOwnerCount, "背景一行だけが詳細未保存です。");
         }
         Assert.IsNull(Chart.ChartInfo, "DBから読んだ所持現在値へ詳細を付け直さない起動状態を使います。");
-        Assert.AreEqual("utf-8", Chart.EncodingName, "明示再指定と同じ文字コードを保存済みの現在値を使います。");
+        Assert.AreEqual(ignored, Chart.ResourceHealthWarningsIgnored);
+        if (savedEncoding != null) { Assert.AreEqual(savedEncoding, Chart.EncodingName, "保存済みの文字コードを現在値に持つ起動状態を使います。"); }
+        rawTitleBefore = Chart.RawTitle;
+        titleBefore = Chart.Title;
+        encodingNameBefore = Chart.EncodingName;
         using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
         before = ReadRow(read, Path);
         backgroundBefore = ReadRow(read, backgroundPath);
@@ -121,13 +131,67 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
         Assert.IsFalse(Library.OperationAdmission.IsActive);
     }
 
-    /// <summary>保存後の生5項目・合成表示・確定文字コードと、資源件数の現在値・DB読戻しを照合します。</summary>
-    internal void AssertCurrentAndResourceHealth(int existing)
+    /// <summary>songの全列・背景行・行数が、DB読込み直後から変わっていないことを読取り専用SELECTで確認します。</summary>
+    internal void AssertSongUnchanged()
     {
-        AssertSaved();
+        using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
+        AssertRowsEqual(read, before, "song.");
+    }
+
+    /// <summary>現在のsong行を以後の比較の基準として捕捉します。</summary>
+    internal Dictionary<string, string> CaptureSong()
+    {
+        using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
+        return ReadRow(read, Path);
+    }
+
+    /// <summary>捕捉した基準から、song全列と背景行・行数が変わっていないことを確認します。</summary>
+    internal void AssertSongUnchangedSince(Dictionary<string, string> baseline)
+    {
+        using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
+        AssertRowsEqual(read, baseline, "song.");
+    }
+
+    private void AssertRowsEqual(LR2SongDBExtended read, Dictionary<string, string> expectedRow, string label)
+    {
+        Dictionary<string, string> actual = ReadRow(read, Path);
+        foreach ((string column, string value) in expectedRow) { Assert.AreEqual(value, actual[column], label + column); }
+        Dictionary<string, string> background = ReadRow(read, backgroundPath);
+        foreach ((string column, string value) in backgroundBefore) { Assert.AreEqual(value, background[column], "background " + label + column); }
+        Assert.AreEqual(2, read.ExecuteScalar<int>("SELECT COUNT(*) FROM song;"));
+        Assert.IsFalse(Library.OperationAdmission.IsActive);
+    }
+
+    /// <summary>保守行の文字コード・修正印・無視指定と資源の存在数を実DBから読み戻して確認します。</summary>
+    internal void AssertMaintenance(string? encoding, bool encodingFixed, bool ignored, int? existing)
+    {
+        using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
+        LR2SongDBExtended.maintenance saved = read.Table<LR2SongDBExtended.maintenance>().Single(row => row.path == Path);
+        Assert.AreEqual(encoding, saved.encoding);
+        Assert.AreEqual(encodingFixed, saved.is_encoding_fixed);
+        Assert.AreEqual(ignored, saved.is_files_warning_ignored);
+        Assert.AreEqual(existing, saved.wav_files_existing);
+    }
+
+    /// <summary>現在値の文字メタデータ・文字コード・修正印・無視指定がDB読込み直後から変わらず、資源の存在数だけが求めた値であることを確認します。</summary>
+    internal void AssertCurrentMetadataUnchanged(string? encoding, bool encodingFixed, bool ignored, int existing)
+    {
         ChartFile chart = Chart;
-        Assert.AreEqual(before["hash"], Quote(chart.Md5));
-        Assert.AreEqual(sha256, chart.Sha256);
+        Assert.AreEqual(rawTitleBefore, chart.RawTitle);
+        Assert.AreEqual(titleBefore, chart.Title);
+        Assert.AreEqual(encodingNameBefore, chart.EncodingName);
+        Assert.AreEqual(encoding, chart.ResourceHealthMaintenanceSnapshot.Encoding);
+        Assert.AreEqual(encodingFixed, chart.ResourceHealthMaintenanceSnapshot.EncodingFixed);
+        Assert.AreEqual(ignored, chart.ResourceHealthWarningsIgnored);
+        Assert.AreEqual(1, chart.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
+        Assert.AreEqual(existing, chart.ResourceHealthMaintenanceSnapshot.WavFilesExisting);
+        Assert.IsNull(chart.Resources);
+    }
+
+    /// <summary>保存後の確定UTF-8の現在値を照合し、生メタデータが復号し直されていることを確認します。</summary>
+    internal void AssertCurrentRedecoded(int existing)
+    {
+        ChartFile chart = Chart;
         Assert.AreEqual(title, chart.RawTitle);
         Assert.AreEqual(subtitle, chart.RawSubtitle);
         Assert.AreEqual(artist, chart.RawArtist);
@@ -137,15 +201,21 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
         Assert.AreEqual(artist + " " + subartist, chart.Artist);
         Assert.AreEqual("utf-8", chart.EncodingName);
         Assert.IsTrue(chart.ResourceHealthMaintenanceSnapshot.EncodingFixed);
-        Assert.AreEqual(1, chart.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
         Assert.AreEqual(existing, chart.ResourceHealthMaintenanceSnapshot.WavFilesExisting);
-        Assert.IsNull(chart.Resources);
-        using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
-        LR2SongDBExtended.maintenance saved = read.Table<LR2SongDBExtended.maintenance>().Single(row => row.path == Path);
-        Assert.AreEqual(1, saved.wav_files_defined);
-        Assert.AreEqual(existing, saved.wav_files_existing);
     }
 
+    /// <summary>songとmaintenanceへの追加・更新・削除を拒否し、書込みを伴わない再スキャンだけが成功するようにします。</summary>
+    internal void RejectSongAndMaintenanceWrites()
+        => BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, db =>
+        {
+            foreach (string table in new[] { "song", "maintenance" })
+            {
+                foreach (string operation in new[] { "INSERT", "UPDATE", "DELETE" })
+                {
+                    db.Execute($"CREATE TRIGGER reject_{table}_{operation.ToLowerInvariant()}_all BEFORE {operation} ON {table} BEGIN SELECT RAISE(ABORT, 'unexpected {table} {operation}'); END;");
+                }
+            }
+        });
     /// <summary>後続の資源だけの変更でsongを再保存すると、同値UPDATEでも実DBが失敗するようにします。</summary>
     internal void RejectSongUpdates()
         => BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, db =>

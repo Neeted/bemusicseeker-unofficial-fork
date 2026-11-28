@@ -170,7 +170,7 @@ internal sealed class CatalogMaintenanceOwner
     /// <param name="readFailures">読込み失敗の収集先。呼出元が保守の例外経路でも失敗を回収する場合に渡し、省略時は結果が保持します。</param>
     internal CatalogMaintenanceOperationReceipt ApplyMaintenance(
         ResourceMaintenanceTargetSet targetSet,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         Action<MaintenanceWorkflowProgress> progressReporter,
         CancellationToken cancellationToken,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode,
@@ -222,7 +222,7 @@ internal sealed class CatalogMaintenanceOwner
                 {
                     workflowResult = maintenanceService.UpdateMaintenanceInfo(
                         targetCharts,
-                        forceUpdate,
+                        kind,
                         catalogMutationOwner.ApplyMaintenanceWriteUnderGuard,
                         new ResourceHealthLookupContext(resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache),
                         logPerformanceOverride ?? logPerformance,

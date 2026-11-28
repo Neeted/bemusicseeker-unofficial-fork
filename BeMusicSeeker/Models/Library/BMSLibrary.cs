@@ -2808,7 +2808,7 @@ public partial class BMSLibrary : ObservableObject
             GetDuplicateInstallRepairPaths,
             (charts, capability, postLeaseNotificationObserver, readFailures) => ApplyCatalogMaintenance(
                 charts,
-                forceUpdate: true,
+                kind: MaintenanceEvaluationKind.ResourceScan,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeferOnUpdates,
                 resourceHealthMutationReason: "merge_folder",
                 capability: capability,
@@ -8079,7 +8079,7 @@ public partial class BMSLibrary : ObservableObject
 
     private MaintenanceWorkflowResult ApplyCatalogMaintenance(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -8113,7 +8113,7 @@ public partial class BMSLibrary : ObservableObject
                 }
                 workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                     maintenanceTargets,
-                    forceUpdate,
+                    kind,
                     progressReporter,
                     cancellationToken,
                     resourceHealthIndexUpdateMode,
@@ -8148,14 +8148,14 @@ public partial class BMSLibrary : ObservableObject
     /// </summary>
     private MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
         MaintenanceReadFailureCollector readFailures = null)
     {
         return libraryMutationOwner.ApplyCatalogMaintenanceUnderExistingReservation(
             charts,
-            forceUpdate,
+            kind,
             resourceHealthMutationReason,
             postLeaseNotificationObserver,
             readFailures);
@@ -8163,7 +8163,7 @@ public partial class BMSLibrary : ObservableObject
 
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenance(
         string reason,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8187,7 +8187,7 @@ public partial class BMSLibrary : ObservableObject
             }
             workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                 maintenanceTargets,
-                forceUpdate,
+                kind,
                 progressReporter,
                 cancellationToken,
                 resourceHealthIndexUpdateMode,
@@ -8203,7 +8203,7 @@ public partial class BMSLibrary : ObservableObject
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenanceUnderExistingReservation(
         string reason,
         Action<Action> postLeaseEffectObserver,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8218,7 +8218,7 @@ public partial class BMSLibrary : ObservableObject
         }
         MaintenanceWorkflowResult workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
             maintenanceTargets,
-            forceUpdate,
+            kind,
             progressReporter,
             cancellationToken,
             resourceHealthIndexUpdateMode,
@@ -8242,7 +8242,7 @@ public partial class BMSLibrary : ObservableObject
         {
             return ApplyOwnedCatalogMaintenanceUnderExistingReservation(
                 reason,
-                forceUpdate: false,
+                kind: MaintenanceEvaluationKind.MissingInformation,
                 progressReporter: progressReporter,
                 cancellationToken: cancellationToken,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8258,7 +8258,7 @@ public partial class BMSLibrary : ObservableObject
         }
         MaintenanceWorkflowResult workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                 maintenanceTargets,
-                forceUpdate: false,
+                MaintenanceEvaluationKind.MissingInformation,
                 progressReporter,
                 cancellationToken,
                 ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -8329,7 +8329,8 @@ public partial class BMSLibrary : ObservableObject
 
     /// <summary>
     /// 指定された譜面の構成ファイル health を明示的に再計算します。
-    /// 利用者操作に基づいて実ファイルを確認し、所持分の必要なDB保存が成功してから結果を反映します。保留だけならDB保存は不要です。
+    /// リソーススキャンとして実ファイルを読み直します。文字コード・修正済み状態・文字メタデータ・無視指定は保持し、文字コードが未判定の所持BMSだけを補完します。
+    /// 所持分の必要なDB保存が成功してから結果を反映します。保留だけならDB保存は不要です。
     /// </summary>
     /// <param name="charts">再スキャン対象。</param>
     /// <param name="progressReporter">section 単位の進捗通知。</param>
@@ -8349,7 +8350,7 @@ public partial class BMSLibrary : ObservableObject
                 .Concat(pendingEntries.Select(entry => entry.Chart).Where(chart => chart.Token == null));
         MaintenanceWorkflowResult result = ApplyCatalogMaintenance(
             targets,
-            forceUpdate: true,
+            kind: MaintenanceEvaluationKind.ResourceScan,
             progressReporter: progressReporter,
             cancellationToken: cancellationToken,
             resourceHealthMutationReason: "resource_health_rescan", capability: capability, pendingEntries: pendingEntries,
@@ -8358,8 +8359,8 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>
-    /// 全所持譜面の構成ファイル health を明示的に再計算します。
-    /// 後から追加した BGA などを反映するための重い手動操作です。
+    /// 全所持譜面をリソーススキャンとして明示的に再計算します。
+    /// 後から追加した BGA などを反映するための重い手動操作です。文字コード・無視指定は保持します。
     /// </summary>
     /// <param name="progressReporter">section 単位の進捗通知。</param>
     /// <param name="cancellationToken">section 境界で確認するキャンセル token。</param>
@@ -8373,7 +8374,7 @@ public partial class BMSLibrary : ObservableObject
     {
         MaintenanceWorkflowResult result = ApplyOwnedCatalogMaintenance(
             "manual_rescan_all_owned",
-            forceUpdate: true,
+            kind: MaintenanceEvaluationKind.ResourceScan,
             progressReporter: progressReporter,
             cancellationToken: cancellationToken, capability: capability,
             readFailures: readFailures);

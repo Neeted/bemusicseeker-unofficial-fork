@@ -1033,7 +1033,7 @@ public partial class BMSLibrary
             {
                 ApplyCatalogMaintenanceUnderExistingReservation(
                     installedTargets.Charts,
-                    forceUpdate: true,
+                    kind: MaintenanceEvaluationKind.NewAnalysis,
                     resourceHealthMutationReason: "install_package",
                     postLeaseNotificationObserver: postLeaseEffects.Add,
                     readFailures: readFailures);

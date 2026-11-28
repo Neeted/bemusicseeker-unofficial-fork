@@ -63,7 +63,7 @@ internal sealed class BmsLibraryMaintenanceService
 
     /// <summary>取得済み使用資源を評価し、不変の保守値を返します。発見だけはincludeUnusedで全定義を一時評価します。配置指定時はその不変照合入力を使い、保存行と譜面の現在値を変更しません。</summary>
     internal static ResourceHealthMaintenanceSnapshot BuildResourceHealthSnapshot(
-        ChartFile chart, ResourceHealthLookupContext lookupContext = null, bool forceUpdate = false, bool includeUnused = false, ChartResourcePlacement placement = null)
+        ChartFile chart, ResourceHealthLookupContext lookupContext = null, bool includeUnused = false, ChartResourcePlacement placement = null)
     {
         if (chart == null || string.IsNullOrWhiteSpace(chart.Path)
             || (chart.Resources == null && !LongPathFileSystem.FileExists(chart.Path)))
@@ -118,7 +118,7 @@ internal sealed class BmsLibraryMaintenanceService
             BackbmpExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Backbmp), placement, counts.BackbmpExisting),
             BannerDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Banner)),
             BannerExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Banner), placement, counts.BannerExisting),
-            FilesWarningIgnored = !forceUpdate && chart.ResourceHealthWarningsIgnored,
+            FilesWarningIgnored = chart.ResourceHealthWarningsIgnored,
             Lr2WarningFlags = chart.Kind == ChartFileKind.Bms ? (int)(path.WarningFlags | resource.WarningFlags) : null,
             Lr2ResourceMaxRelativeCp932Bytes = chart.Kind == ChartFileKind.Bms ? resource.MaxRelativeCp932Bytes : null,
             Lr2ResourceHasParentTraversal = chart.Kind == ChartFileKind.Bms ? resource.HasParentTraversal : null
@@ -595,8 +595,8 @@ internal sealed class BmsLibraryMaintenanceService
         }
     }
 
-    /// <summary>評価を完了してから一つの不変要求を確定します。読取りに失敗した対象は窓口へ触れずに <see cref="MaintenanceWorkflowResult.ReadFailures"/> へ集め、評価対象から外して続行します。所持譜面の具体的な確定文字コードは保持してメタデータを再復号し、文字列が同じならsongを更新しません。明示した選択保留は文字コードを維持してsongを保存せず、成功評価を保存差分と独立して返します。取消時も評価済み対象を従来どおり確定します。選択保留は現在の項目だけを比較元とし、DBへ保存しません。</summary>
-    public MaintenanceWorkflowResult UpdateMaintenanceInfo(IEnumerable<ChartFile> charts, bool forceUpdate,
+    /// <summary>評価を完了してから一つの不変要求を確定します。読取りに失敗した対象は窓口へ触れずに <see cref="MaintenanceWorkflowResult.ReadFailures"/> へ集め、評価対象から外して続行します。<paramref name="kind"/> が <see cref="MaintenanceEvaluationKind.ResourceScan"/> なら、全対象を読み直して健康度だけを再計算し、保存済みの文字コード・修正済み状態・文字メタデータ・無視指定を保持します。文字コードが未判定の所持BMSだけは初回の解析と同じ自動判定で補完します。保守値が同じなら保存しません。明示した選択保留は文字コードを維持してsongを保存せず、成功評価を保存差分と独立して返します。取消時も評価済み対象を従来どおり確定します。選択保留は現在の項目だけを比較元とし、DBへ保存しません。</summary>
+    public MaintenanceWorkflowResult UpdateMaintenanceInfo(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
         Func<CatalogMaintenanceWriteRequest, CatalogMaintenanceWriteReceipt> durableWrite,
         ResourceHealthLookupContext resourceLookupContext = null, Action<string> progressLogger = null,
         Action<MaintenanceWorkflowProgress> progressReporter = null, CancellationToken cancellationToken = default,
@@ -610,7 +610,7 @@ internal sealed class BmsLibraryMaintenanceService
 
         var pending = new MaintenanceWriteAccumulator();
         MaintenanceWorkflowProgress terminalProgress = null;
-        MaintenanceWorkflowResult result = UpdateMaintenanceInfoSnapshotPipeline(charts, forceUpdate, pending.Capture,
+        MaintenanceWorkflowResult result = UpdateMaintenanceInfoSnapshotPipeline(charts, kind, pending.Capture,
             resourceLookupContext, progressLogger, progress =>
             {
                 if (progress?.IsCompleted == true || progress?.IsCanceled == true)
@@ -654,7 +654,7 @@ internal sealed class BmsLibraryMaintenanceService
 
     private MaintenanceWorkflowResult UpdateMaintenanceInfoSnapshotPipeline(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         Func<CatalogMaintenanceWriteRequest, CatalogMaintenanceWriteReceipt> durableWrite,
         ResourceHealthLookupContext resourceLookupContext = null,
         Action<string> progressLogger = null,
@@ -674,16 +674,16 @@ internal sealed class BmsLibraryMaintenanceService
         }
 
         var stopwatch = Stopwatch.StartNew();
-        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, forceUpdate, selectedPendingPaths);
+        List<MaintenanceWorkflowTarget> targets = CreateSnapshotPipelineTargets(charts, kind, selectedPendingPaths);
         result.CheckedFileCount = targets.Count;
-        result.BmsResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && (forceUpdate || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true || string.IsNullOrWhiteSpace(target.Chart.EncodingName)));
+        result.BmsResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && (kind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(target.Chart)?.IsInformationChecked != true || string.IsNullOrWhiteSpace(target.Chart.EncodingName)));
         result.BmsonResourceTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bmson);
         result.HealthTargetCount = result.BmsResourceTargetCount + result.BmsonResourceTargetCount;
         result.HealthDegree = maintenanceHealthDegree;
         result.ReaderDegree = readerDegreeOverride.HasValue
             ? Math.Max(1, Math.Min(readerDegreeOverride.Value, targets.Count))
             : ChartFileReadPipelinePolicy.ResolveReaderDegree(Environment.ProcessorCount, targets.Count);
-        result.ForceTargetCount = forceUpdate ? targets.Count : 0;
+        result.ForceTargetCount = kind != MaintenanceEvaluationKind.MissingInformation ? targets.Count : 0;
         result.MissingInfoTargetCount = targets.Count(target => target.Chart.ResourceHealthMaintenanceSnapshot?.IsInformationChecked != true);
         result.MissingEncodingTargetCount = targets.Count(target => target.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(target.Chart.EncodingName));
         resourceLookupContext ??= new ResourceHealthLookupContext(null);
@@ -933,7 +933,7 @@ internal sealed class BmsLibraryMaintenanceService
                         snapshot = ChartFileContentReader.CreateSnapshot(candidate.Buffer);
                         digestElapsedTicks = Stopwatch.GetTimestamp() - digestStart;
                         ResourceHealthLookupContext itemLookupContext = resourceLookupContext.CreateCounterScope();
-                        itemResult = EvaluateMaintenanceTarget(candidate.Target, snapshot, itemLookupContext, forceUpdate);
+                        itemResult = EvaluateMaintenanceTarget(candidate.Target, snapshot, itemLookupContext, kind);
                         resourceLookupContext.AddCounters(itemLookupContext);
                     }
                     long computeElapsedTicks = candidate.Buffer == null
@@ -1058,10 +1058,10 @@ internal sealed class BmsLibraryMaintenanceService
         return result;
     }
 
-    private static List<MaintenanceWorkflowTarget> CreateSnapshotPipelineTargets(IEnumerable<ChartFile> charts, bool forceUpdate,
+    private static List<MaintenanceWorkflowTarget> CreateSnapshotPipelineTargets(IEnumerable<ChartFile> charts, MaintenanceEvaluationKind kind,
         IReadOnlySet<string> selectedPendingPaths)
         => [.. (charts ?? []).Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path))
-            .Where(chart => forceUpdate || GetResourceHealthSnapshot(chart)?.IsInformationChecked != true
+            .Where(chart => kind != MaintenanceEvaluationKind.MissingInformation || GetResourceHealthSnapshot(chart)?.IsInformationChecked != true
                 || (chart.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(chart.EncodingName)))
             .Select(chart =>
             {
@@ -1091,31 +1091,35 @@ internal sealed class BmsLibraryMaintenanceService
     }
 
     private static MaintenanceEvaluationResult EvaluateMaintenanceTarget(MaintenanceWorkflowTarget target,
-        ChartFileSnapshot snapshot, ResourceHealthLookupContext lookupContext, bool forceUpdate)
-        => EvaluateMaintenance(target.Chart, snapshot, lookupContext, forceUpdate, resourceOnly: target.IsSelectedPending);
+        ChartFileSnapshot snapshot, ResourceHealthLookupContext lookupContext, MaintenanceEvaluationKind kind)
+        => EvaluateMaintenance(target.Chart, snapshot, lookupContext, kind, selectedPending: target.IsSelectedPending);
 
     /// <summary>基本解析で捕捉した同じ入力と共通値を使って、導入・走査用の短命な保守結果を返します。</summary>
     internal static MaintenanceEvaluationResult EvaluateMaintenanceForInline(ChartFile chart, ChartFileSnapshot snapshot,
-        ResourceHealthLookupContext lookupContext, bool forceUpdate = false, BmsEncodingDetectionResult detectedEncoding = null)
-        => EvaluateMaintenance(chart, snapshot, lookupContext ?? new ResourceHealthLookupContext(null), forceUpdate, detectedEncoding, reuseCapturedResources: true);
+        ResourceHealthLookupContext lookupContext, MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
+        BmsEncodingDetectionResult detectedEncoding = null)
+        => EvaluateMaintenance(chart, snapshot, lookupContext ?? new ResourceHealthLookupContext(null), kind, detectedEncoding, reuseCapturedResources: true);
 
+    /// <summary>区分ごとに保存済みの保守値を引き継ぎます。未取得の補完は未計算または未判定の譜面だけを評価します。リソーススキャンは資源参照と健康度を取り直しますが、保存済みの文字コード名・確定の有無と無視指定を保ちます。新規解析は文字コードから判定し直し、無視指定を引き継ぎません。選択した保留は保存済み文字コードの有無にかかわらず判定しません。</summary>
     private static MaintenanceEvaluationResult EvaluateMaintenance(ChartFile chart, ChartFileSnapshot snapshot,
-        ResourceHealthLookupContext lookup, bool forceUpdate, BmsEncodingDetectionResult detectedEncoding = null,
-        bool reuseCapturedResources = false, bool resourceOnly = false)
+        ResourceHealthLookupContext lookup, MaintenanceEvaluationKind kind, BmsEncodingDetectionResult detectedEncoding = null,
+        bool reuseCapturedResources = false, bool selectedPending = false)
     {
         var result = new MaintenanceEvaluationResult();
         ResourceHealthMaintenanceSnapshot before = GetResourceHealthSnapshot(chart);
-        bool needsEncoding = !resourceOnly && chart.Kind == ChartFileKind.Bms && (forceUpdate || string.IsNullOrWhiteSpace(before?.Encoding));
-        bool needsHealth = forceUpdate || before?.IsInformationChecked != true || needsEncoding;
+        bool reread = kind != MaintenanceEvaluationKind.MissingInformation;
+        bool needsEncoding = !selectedPending && chart.Kind == ChartFileKind.Bms
+            && (kind == MaintenanceEvaluationKind.NewAnalysis || string.IsNullOrWhiteSpace(before?.Encoding));
+        bool needsHealth = reread || before?.IsInformationChecked != true || needsEncoding;
         ChartFile parsed = chart;
-        string adoptedEncoding = before?.Encoding ?? (resourceOnly ? chart.EncodingName : null);
+        string adoptedEncoding = before?.Encoding ?? (selectedPending ? chart.EncodingName : null);
         bool encodingFixed = before?.EncodingFixed == true;
         long refreshStart = Stopwatch.GetTimestamp();
         if (chart.Kind == ChartFileKind.Bms && (needsHealth || needsEncoding))
         {
             long encodingStart = Stopwatch.GetTimestamp();
             string fixedEncoding = BmsChartFileParser.GetConcreteFixedEncoding(chart);
-            bool parseInput = chart.Resources == null || ((forceUpdate || needsEncoding) && !reuseCapturedResources);
+            bool parseInput = chart.Resources == null || ((reread || needsEncoding) && !reuseCapturedResources);
             ChartFileSnapshot input = snapshot;
             if ((parseInput || needsEncoding) && input == null) { input = ChartFileContentReader.ReadSnapshot(chart.Path); }
             BmsEncodingDetectionResult detection = null;
@@ -1160,7 +1164,7 @@ internal sealed class BmsLibraryMaintenanceService
         }
         else if (chart.Kind == ChartFileKind.Bmson)
         {
-            if (needsHealth && snapshot != null && ((forceUpdate && !reuseCapturedResources) || chart.Resources == null
+            if (needsHealth && snapshot != null && ((reread && !reuseCapturedResources) || chart.Resources == null
                 || chart.LastWriteTimeUtc != snapshot.LastWriteTimeUtc))
             {
                 ChartFile fresh;
@@ -1185,12 +1189,12 @@ internal sealed class BmsLibraryMaintenanceService
         }
         result.BmsonRefreshElapsedTicks = chart.Kind == ChartFileKind.Bmson ? Stopwatch.GetTimestamp() - refreshStart : 0;
         long healthStart = Stopwatch.GetTimestamp();
-        ResourceHealthMaintenanceSnapshot after = needsHealth ? BuildResourceHealthSnapshot(parsed, lookup, forceUpdate) : before with { Origin = MaintenanceInfoOrigin.Calculated };
+        ResourceHealthMaintenanceSnapshot after = needsHealth ? BuildResourceHealthSnapshot(parsed, lookup) : before with { Origin = MaintenanceInfoOrigin.Calculated };
         result.HealthElapsedTicks = Stopwatch.GetTimestamp() - healthStart;
         if (after == null) { return result; }
         after = after with
         {
-            FilesWarningIgnored = !forceUpdate && before?.FilesWarningIgnored == true,
+            FilesWarningIgnored = kind != MaintenanceEvaluationKind.NewAnalysis && before?.FilesWarningIgnored == true,
             Encoding = chart.Kind == ChartFileKind.Bms ? adoptedEncoding : "utf-8",
             EncodingFixed = encodingFixed
         };

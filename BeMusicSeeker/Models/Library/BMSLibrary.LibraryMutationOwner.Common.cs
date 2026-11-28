@@ -1633,7 +1633,7 @@ internal sealed partial class LibraryMutationOwner
     /// </summary>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceCore(
         ResourceMaintenanceTargetSet maintenanceTargets,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         Action<MaintenanceWorkflowProgress> progressReporter,
         CancellationToken cancellationToken,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode,
@@ -1649,7 +1649,7 @@ internal sealed partial class LibraryMutationOwner
         Action catalogPostCommitEffects = null;
         CatalogMaintenanceOperationReceipt receipt = catalogMaintenanceOwner.ApplyMaintenance(
             maintenanceTargets,
-            forceUpdate,
+            kind,
             progressReporter,
             cancellationToken,
             resourceHealthIndexUpdateMode,
@@ -1712,7 +1712,7 @@ internal sealed partial class LibraryMutationOwner
     /// </summary>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
         MaintenanceReadFailureCollector readFailures = null)
@@ -1724,7 +1724,7 @@ internal sealed partial class LibraryMutationOwner
         ResourceMaintenanceTargetSet maintenanceTargets = CreateResourceMaintenanceTargetSet(charts);
         return ApplyCatalogMaintenanceCore(
             maintenanceTargets,
-            forceUpdate,
+            kind,
             progressReporter: null,
             cancellationToken: CancellationToken.None,
             resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -2487,7 +2487,7 @@ internal sealed partial class LibraryMutationOwner
         {
             CatalogMaintenanceOperationReceipt ownerReceipt = catalogMaintenanceOwner.ApplyMaintenance(
                 CreateResourceMaintenanceTargetSet(targets),
-                forceUpdate: true,
+                kind: MaintenanceEvaluationKind.NewAnalysis,
                 progressReporter: null,
                 cancellationToken: CancellationToken.None,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,

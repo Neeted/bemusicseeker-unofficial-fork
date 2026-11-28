@@ -51,7 +51,7 @@ BMSONの旧キーは、基本値と詳細値が共有する `BmsonJsonParser` �
 
 #### 導入した保留譜面への引継ぎ
 
-導入に成功した保留譜面では、入力元の保守値が元のパスおよびMD5と（大文字小文字を区別せずに）一致する場合だけ、成功先のパス、同じMD5、文字コード、修正印を、未評価の保守値へ引き継ぎます。元の配置の健全性、警告の無視、LR2診断は持ち越さず、成功先で通常の強制保守評価を行って、既存の所持データの保存にまとめます。具体的な文字コード名・未確定の値・推定名を採用するかは、既存の保守評価に任せます。導入前の単体・子譜面の警告は、[警告の更新契約](warnings.md#種類ごとの更新)に従い、成功した項目でだけ解除します。
+導入に成功した保留譜面では、入力元の保守値が元のパスおよびMD5と（大文字小文字を区別せずに）一致する場合だけ、成功先のパス、同じMD5、文字コード、修正印を、未評価の保守値へ引き継ぎます。元の配置の健全性、警告の無視、LR2診断は持ち越さず、成功先で新規解析の保守評価を行って、既存の所持データの保存にまとめます。具体的な文字コード名・未確定の値・推定名を採用するかは、既存の保守評価に任せます。導入前の単体・子譜面の警告は、[警告の更新契約](warnings.md#種類ごとの更新)に従い、成功した項目でだけ解除します。
 
 導入に失敗した譜面と未処理の保留指定は、その項目の中に保持します。リソースだけを更新した別の所持譜面や、同じMD5の別の配置へは指定を広げません。成功後の所持譜面の再調査やDB読込みでは、通常の確定した文字コードの保持を使い、保留の指定を再起動後に復元する仕組みは追加しません。
 
@@ -157,7 +157,7 @@ LR2の `folder` の行には、生のキーが異なる場合にこの利用者�
 | --- | --- |
 | 初期化と差分処理 | 既存の公開・確定の境界までに両形式の結果を解放する。全件の常駐や、直後の読み直しを生まない。 |
 | DBから読み込んだ未取得の既存譜面 | 保守の既存の入口で明示的に取得する。 |
-| 通常の保守と強制の再走査 | 各譜面の評価結果へ集約した後は、適用する共通現在値のリソース参照を解放し、保存成功後の状態へ戻さない。捕捉済みの入力値と、パッケージが共有する結果は変更しない。 |
+| 未取得の補完・リソーススキャン・新規解析 | 各譜面の評価結果へ集約した後は、適用する共通現在値のリソース参照を解放し、保存成功後の状態へ戻さない。捕捉済みの入力値と、パッケージが共有する結果は変更しない。 |
 | 保存に失敗した場合 | 共通現在値を適用せず、その処理で新たに取得した短命な参照を残さない。 |
 | パッケージ | 評価に必要な期間だけ同じ結果を共有し、元のバイト列を長期間保持しない。 |
 
@@ -197,7 +197,17 @@ LR2診断は、CP932自身の論理行で、全WAV・BMP・任意画像の原文
 
 保留中は[警告の配置基準](warnings.md#リソース状態の評価)に従い、設定済みの導入先、先頭の候補、現在の入力元の配置の順で、健全性と一時的な `ResourceHealth` 警告を評価します。設定先・候補では、実際に持ち込む同梱リソースを加えて数えます。導入に成功したらこの一時的な警告を解除し、導入後は通常のライブラリと同じ保守情報から表示します。
 
-手動の再スキャンと全譜面の再スキャンは、リソースと文字コードを評価し直します。同じパス・同じ内容で `EncodingFixed=true` の具体的な文字コード名（空でなく、unknown でなく、末尾に `?` がない）であれば、由来を問わず指定を保持し、同じ入力から文字のメタデータと通常リソースを復号し直します。確定したCP932も、明示指定と同じBOMの認識に従います。未確定の値は既存の検出の対象です。
+保守の評価は目的ごとに三つの区分を使い分けます。
+
+| 区分 | 使う場面 | 健康度 | 文字コード・文字メタデータ | 無視指定 |
+| --- | --- | --- | --- | --- |
+| 未取得の補完 | 起動時などの補完 | 未計算の譜面だけ計算する。 | 未判定の譜面だけ判定する。 | 保持する。 |
+| リソーススキャン | 手動の再スキャン・全譜面の再スキャン、フォルダ統合後と導入先修正後の必須保守 | 譜面を読み直して資源参照を取り直し、再計算する。 | 保持する。未判定の所持BMSだけ補完する。 | 保持する。 |
+| 新規解析 | 導入・走査で追加した譜面 | 計算する。 | 判定する。 | 該当しない。 |
+
+手動の再スキャンと全譜面の再スキャンは、リソーススキャンです。譜面を読み直して資源参照を取り直し、健康度（WAV・BGA・MOVIEの定義数と存在数、補助画像、LR2互換の資源診断）を実配置から再計算します。保存済みの文字コード名・修正済み状態・文字メタデータ・`song` の全列は変えません。`unknown` と末尾 `?` の推定名も判定済みとして保持します。資源名は、保持した文字コード（名前と確定の有無）に[採用本文の規則](#bmsの文字コードと採用本文)を当てて復号します。確定したCP932も、明示指定と同じBOMの認識に従います。
+
+保存済みの文字コードが未判定（null・空・空白だけ）の所持BMSだけは、初回の解析と同じ自動判定で補完します。非CP932と確定すれば、文字列が同じでも、生5項目と `date` を限定保存して修正済みにします。保守値のパスまたはMD5が現在の譜面と一致しない場合は、保存済みの保守値がない場合と同じ扱い（無視指定は外れ、文字コードは補完）です。選択した保留譜面は、保守値の文字コードが空でも自動判定せず、資源だけを再調査してDBへ保存しません。
 
 リソースだけが変わる文字コードの変更も、所持譜面の保守・現在値・健全性の索引へ反映し、保存に成功する前には公開しません。元のバイト列・ハッシュ・保存するBMSの画像三項目・利用者列は変えません。
 
@@ -205,9 +215,9 @@ LR2診断は、CP932自身の論理行で、全WAV・BMP・任意画像の原文
 
 | 再評価の結果 | 保存 |
 | --- | --- |
-| 確定した文字コードで復号し直したメタデータと保守値が同じ | 書き込まない。 |
+| 健康度と保守値が保存済みの行と同じ | 書き込まない。カタログ版・通知・健全性の索引も変えない。 |
 | リソースだけが変わった | 保守行だけを保存する。 |
-| 未確定の値を検出し直して非CP932が確定した | 文字列が同じでも、限定した `song` の更新を行う。 |
+| 未判定の値を検出して非CP932が確定した | 文字列が同じでも、限定した `song` の更新を行う。 |
 
 保存列の追加・由来の推測・全件の再保存は行いません。この操作では `chart_info` を作らず、不足や版の違いは譜面情報の読込み・補完に任せます。
 
@@ -252,7 +262,7 @@ LR2の `song_rows` は、一回だけ読んだスナップショットを共通�
 | 保留文字コードの項目寿命内の保持、所持混在の保存成功境界 | [`CatalogMaintenanceOwner.ApplyEncoding`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogMaintenanceOwner.cs)、`BmsLibraryMaintenanceService.ApplyEncoding`、`PackageChartEntry` | [`SelectedChartMutationWorkflowOwnerTests.ApplyEncoding_RealStoreUpdatesSelectedPendingEntriesWithoutChangingPlacement`](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) は、実際の管理主体・DB窓口・ライブラリ・SQLiteで、Big5の明示的な再復号と現在の指定の確定、保留での行の新設禁止と既存行の不変、所持混在の成功と、所持の保存失敗時に両者を反映せず成功を通知しないことを確認する。同じ項目と生成済みの行の復号値・修正印、`BuildTargetMetadataProfile` への原題・元の作者の受渡しも確認する。`ApplyEncoding_AndPendingResourceRescanKeepBig5WithoutDatabase` は、DBファイルなしで、指定後のリソースの増減と既存行の表示の保持を確認する。フォルダ名生成の `CreateChartFolderPathFromCharts` が同じ項目から渡された Title・Artist を使うことは静的確認、所持譜面の限定保存列の網羅は既存の `MaintenanceMetadataSongFixture`、孤立行の整理は既存のカタログのテストへ分担する。 |
 | リソースだけが変わる指定の保存、探索前の固定指定 | `CatalogMaintenanceOwner`、`BmsLibraryMaintenanceService`、`BmsLibraryPackageInstallService` | `SelectedChartMutationWorkflowOwnerTests.ApplyEncoding_RealStorePersistsEncodingAndFixedMarkUnderSameAdmission` が、実DBの健全性・現在値・索引と `song` を更新しないことを、[`BmsLibraryPackageInstallServiceTests.PrepareAutoInstallWorkflow_AppliesSameInputFixedEncodingBeforePackageDiscovery`](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPendingNormalizationTests.cs) が、同じパス・SHA-256での親への昇格と、内容が変わった場合に引き継がないことを確認する。再取得と譜面プロパティでの捕捉した指定は、既存の保守・譜面プロパティのテストで確認する。 |
 | 導入成功先への文字コードの保存、資源だけの導入で別配置を変えないこと | `BmsLibraryPackageInstallService`、`PackageInstallWorkflowOwner` | [`BmsLibraryPackageInstallServiceTests.PendingFixedEncoding_InstallPersistsOnlySuccessfulPlacementAndSurvivesRescan`](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceEncodingTests.cs) は、固定したBig5の実際のバイト列・タイトル・MD5・SHA-256を、通常の新規と推定先の実ファイルシステム・SQLite、所持譜面と同じ現在の項目、再調査と新しいDB読取りで照合する。元フォルダと成功先でCP932の対応可否が逆になる二方向で、実際の保留評価のLR2警告の投影を成功時に解放し、再調査の前から同じ現在の項目と所持譜面の成功先の診断が一致することも確認する。自然な単体の再投入から実際の推定・自動の後段へ進む接続は [`PackageInstallWorkflowOwnerTests.AutomaticContinuation_ReimportedPendingFixedEncodingReachesInstalledDatabase`](../../../tests/BeMusicSeeker.Core.Tests/Install/PackageInstallWorkflowOwnerEncodingTests.cs)、リソースだけの導入で別の所持譜面・同じMD5の別配置が変わらないことは `PendingFixedEncoding_ResourceOnlyInstallDoesNotOverwriteOwnedSameHashPlacements` が担当する。 |
-| 所持譜面の再スキャンでの具体的な確定文字コードの保持、指定での復号、同値で書き込まないこと | [`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) | [`BmsLibraryMaintenanceServiceTests.UpdateMaintenanceInfo_ForceUpdatePreservesOnlyConcreteFixedEncoding`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) は、確定したUTF-8のASCII・BOMなしの非ASCII、生の5項目、確定したCP932、推定名と未確定の具体名での既存の検出、更新時刻を固定した同値の場合に書込み処理を呼ばないことを確認する。[`SelectedChartResourceHealthWorkflowOwnerTests.Rescan_FixedUtf8AfterDbLoadPreservesMetadataAndOnlyPersistsResourceChanges`](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartResourceHealthWorkflowOwnerTests.cs) は、実DBの読込み後に選択・全所持の入口から保存値・現在の一覧とリソースの増減を確認し、`song` の更新を拒否するトリガーで、リソースだけの変更に余分な `song` の更新がないことを検出する。 |
+| 所持譜面の再スキャンでの保存済み文字コード・文字メタデータ・無視指定の保持、未判定の補完、同値で書き込まないこと | [`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs)、[`MaintenanceEvaluationKind`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/MaintenanceEvaluationKind.cs) | [`BmsLibraryMaintenanceServiceTests.UpdateMaintenanceInfo_ResourceScanPreservesStoredEncodingAndCompletesOnlyUndetermined`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) は、保存値（文字コード・確定の有無）ごとに、確定UTF-8・確定CP932・推定名・非確定・unknown の保持と、生5項目の保持、保持した文字コードでの資源名の復号（存在数）、未判定のUTF-8・ASCIIでの補完、更新時刻を固定した同値で書込み処理を呼ばないことを確認する。[`SelectedChartResourceHealthWorkflowOwnerTests.Rescan_DeterminedEncodingAfterDbLoadKeepsMetadataAndIgnoreAndOnlyPersistsResourceChanges`](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartResourceHealthWorkflowOwnerTests.cs) は、実DBの読込み後に選択・全所持の入口から、判定済みの行で `song` の全列・修正印・無視指定・現在値を保ったまま資源の増減だけを保存し、無視一覧と有効な一覧への所属が追従し、変更なしの再実行で書込みがないことを、`song` の更新を拒否するトリガーで確認する。`Rescan_UndeterminedEncodingAfterDbLoadCompletesOnceAndThenOnlyPersistsResourceChanges` は、未判定の行で最初の一回だけ生5項目と `date` を限定保存し（復号し直した文字列が保存済みと異なる場合も同じ場合も）、以後は `song` を変えないことを確認する。 |
 | LR2同期での確定指定の適用と、通常リソース・CP932の保守事実・一回の読取り | [`Lr2SongDbSyncService.CreateSyncSongRow`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs) | `Lr2SongDbSyncServiceTests.SyncService_AppliesFixedEncodingWithIndependentCp932Facts` は、Big5・UTF-8・CP932での生の5項目の固定値、CP932が混在したリソースの既知の長さ・警告と、読取りが1回であることを、実際の実行・SQLiteで確認する。`SyncService_DetectsEncodingUnlessConcreteFixedIdentityMatches` は、未指定・空の名前・unknown・推定名・未確定・別のパス・パスの大文字小文字の違い・別のハッシュでの自動検出を分担する。BOMの有無による既存の検出・詳細の再利用は既存のサービスのテストに残す。DB再読込み後に復活しないことと、実際のカタログの捕捉への接続は[LR2楽曲DBの対応表](../integration/lr2-song-db.md#実装とテストの対応)に集約する。 |
 | UTF-8 BOMの実際の判定と採用したメタデータ・通常リソース、CP932の保存画像・元のバイト列のハッシュの保持 | [`BmsEncodingDetector`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsEncodingDetector.cs)、[`BmsChartFileParser`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsChartFileParser.cs) | [`BMSFileSnapshotTests`](../../../tests/BeMusicSeeker.Core.Tests/Chart/BMSFileSnapshotTests.cs) の `CreateBMSFileFromSnapshot_WithDetectedUtf8BomAdoptsResourcesAndKeepsSavedImages` は、BMS・PMSと先頭・後続の TITLE を実際の判定と共通の解析へ渡し、5項目の原文、採用した本文のリソース名、BOMを含むバイト列から独立に計算したハッシュを確認する。`CreateBMSFileFromSnapshot_Utf8BomWithCp932ResourceBytesPreservesMetadataAndHashes` は、有効なUTF-8の5項目と生のCP932のリソース名が混在する入力の受理、採用した原文、元のバイト列のハッシュを確認する。韓国語のリソース・ASCII・捕捉後の差替えと時刻は、同じ既存のテスト群が分担する。 |
 | 共通の判定から各入口の保存・現在値・通知への接続 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs)、[`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs)、[`Lr2SongDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs)、[`PackageChartEntry`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/PackageChartEntry.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) の `ApplyFileScanDiff_AddsBmsWithLr2FolderAndParentHashes` は、BOM付きの新規差分について、DBの原文・文字コードと一覧用の現在値、ハッシュ・通常列・LR2列を確認する。[`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) の `UpdateMaintenanceInfo_BmsEncodingMaintenanceDoesNotMutateDigest` は、文字化けした値の自動判定・保存と、ハッシュ・利用者列・CP932のリソースを確認する。[`Lr2SongDbSyncServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2SongDbSyncServiceTests.cs) の `SyncService_ParsesSongRowsWithDetectedUtf8Encoding` は、BOMの有無による実際のSQLiteへの保存と確定の通知を、[`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `PackageChartEntry_FromPathReadsUtf8BomMetadata` は、実際のパスからの共通現在値を確認する。条件の網羅はスナップショットのテスト群に集約する。 |
