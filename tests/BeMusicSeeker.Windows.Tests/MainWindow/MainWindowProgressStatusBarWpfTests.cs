@@ -359,7 +359,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
                 settingsEditSession: new NoOpSettingsEditSession(settings),
                 playlistWorkspaceDialogService: new AcceptedStatusBarTestDialogService(),
-                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                uiScheduler: new WorkerWaitsForDeliveryUiScheduler(new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                 applicationLifetime: TestApplicationContext.CreateLifetime(),
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                 dialogService: UndeclaredDialogs.Create());
@@ -452,7 +452,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
                 settingsEditSession: new NoOpSettingsEditSession(settings),
                 playlistWorkspaceDialogService: new AcceptedStatusBarTestDialogService(),
-                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                uiScheduler: new WorkerWaitsForDeliveryUiScheduler(new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                 applicationLifetime: TestApplicationContext.CreateLifetime(),
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                 dialogService: UndeclaredDialogs.Create());
@@ -619,6 +619,42 @@ public sealed class MainWindowProgressStatusBarWpfTests
         {
             server.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
+    }
+
+    /// <summary>
+    /// 作業スレッドからの通常優先度の予約を、UIスレッドが実行し終えるまで作業スレッドを待たせて届ける窓口です。UIスレッドからの呼出しと他の優先度は元の窓口のままです。
+    /// </summary>
+    /// <remarks>
+    /// 保守の進捗は、より新しい公開や終端の開始で古い通知を捨てて束ねます。通常の窓口では、処理が速いと途中経過の通知が一度も届かないまま完了することがあり、
+    /// 「処理件数が1以上の通知を受けたら取消す」テストが取消を要求せずに終わります。
+    /// この窓口は、公開した通知が届くまで次の公開を起こさせないため、最初の途中経過が必ず届き、その通知の中の取消が次の処理より先に反映されます。
+    /// 製品の経路（標準構成、右クリックの入口、共有の進捗の所有者）はそのまま通し、通知の時機だけを決定的にします。
+    /// </remarks>
+    private sealed class WorkerWaitsForDeliveryUiScheduler(IUiScheduler inner) : IUiScheduler
+    {
+        public bool IsAvailable => inner.IsAvailable;
+
+        public bool CanExecuteInline => inner.CanExecuteInline;
+
+        public bool CheckAccess() => inner.CheckAccess();
+
+        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        {
+            if (priority != UiSchedulePriority.Normal || inner.CheckAccess() || !inner.IsAvailable)
+            {
+                return inner.Schedule(action, priority);
+            }
+            inner.Invoke(action, priority);
+            return CompletedUiScheduledOperation.Instance;
+        }
+
+        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
+
+        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
+
+        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
+
+        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
     }
 
     /// <summary>更新ダイアログだけを宣言し、テストが選択結果を与える窓口です。それ以外の要求は数えて、失敗として表明します。</summary>
