@@ -66,6 +66,10 @@ internal sealed class UpdaterPackageProbe
                     Assert.IsFalse(request.Restarting);
                     RecoverCommandDefersWhenTheApplicationExecutableIsStillRunning();
                     break;
+                case nameof(ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns):
+                    Assert.IsFalse(request.Restarting);
+                    ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns();
+                    break;
                 case nameof(ApplyUpdate_PostRestartDiagnosticFailureKeepsCommittedApplication):
                     ApplyUpdate_PostRestartDiagnosticFailureKeepsCommittedApplication(request.Restarting);
                     break;
@@ -380,6 +384,61 @@ internal sealed class UpdaterPackageProbe
         }
     }
 
+    /// <summary>
+    /// 親の終了確認後・事前確認より前（更新後のZIPに再起動先が含まれない）に更新が失敗しても、再起動先と同じ実行ファイルのプロセスが
+    /// すでに動いていれば旧アプリを二重に起動せず、動いているプロセスをそのままにして失敗記録を残す。
+    /// 生存を確認せずに起動して二重起動を作る誤りを検出する。
+    /// </summary>
+    private void ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns()
+    {
+        string appDirectoryPath = Path.Combine(request.RootDirectory, "app");
+        string sourceDirectoryPath = Path.Combine(request.RootDirectory, "package-source");
+        string packagePath = Path.Combine(appDirectoryPath, "update_work", "downloads", "package.zip");
+        string restartExecutablePath = Path.Combine(appDirectoryPath, "restart.exe");
+        const string manifest = "BeMusicSeeker.exe\nrestart.exe\nrestart.json";
+        WriteTextFile(appDirectoryPath, "BeMusicSeeker.exe", "old-app");
+        CopyRestartExecutable(appDirectoryPath, waitForRelease: true, launchRecordPrefix: "restart-launch-");
+        WriteTextFile(appDirectoryPath, "update-managed-files.txt", manifest);
+        // 再起動先を含まないZIPは、親の終了確認後の展開の直後に拒否される（動いているexeへの排他確認には進まない）。
+        WriteTextFile(sourceDirectoryPath, "BeMusicSeeker.exe", "new-app");
+        WriteTextFile(sourceDirectoryPath, "update-managed-files.txt", manifest);
+        Directory.CreateDirectory(Path.GetDirectoryName(packagePath) ?? throw new InvalidOperationException());
+        System.IO.Compression.ZipFile.CreateFromDirectory(sourceDirectoryPath, packagePath);
+
+        Process liveApplication = StartLiveApplicationFixture(appDirectoryPath, restartExecutablePath);
+        try
+        {
+            Assert.AreEqual(1, Directory.GetFiles(appDirectoryPath, "restart-launch-*.json").Length, "生存fixtureの起動記録は1件です。");
+            // 生存fixtureが配置先へ起動記録を書くため、基準の木ハッシュはその後に取る。
+            string canonical = ComputeCanonicalTreeHash(appDirectoryPath);
+            Commands.RunUpdaterExpectFailure(appDirectoryPath, packagePath, Path.Combine(appDirectoryPath, "update_backup"), restartExecutablePath);
+
+            Assert.IsFalse(liveApplication.HasExited, "動いているプロセスはそのままです。");
+            Assert.AreEqual(1, Directory.GetFiles(appDirectoryPath, "restart-launch-*.json").Length, "同じ実行ファイルが動いている間は旧アプリを起動しません。");
+            Assert.AreEqual(canonical, ComputeCanonicalTreeHash(appDirectoryPath));
+            StringAssert.Contains(File.ReadAllText(Path.Combine(appDirectoryPath, "update_work", "update-failure.txt")), "must be included in the updated package");
+            Assert.IsFalse(Directory.Exists(Path.Combine(appDirectoryPath, "update_work", "extracted")));
+            Assert.IsFalse(File.Exists(Path.Combine(appDirectoryPath, "update_work", "update-transaction.json")));
+            Assert.AreEqual(0, GetRecoveryRunOnceValues(appDirectoryPath).Count);
+            Assert.AreEqual(0, GetRecoverySupervisorValues(appDirectoryPath).Count);
+        }
+        finally
+        {
+            ProcessDeadline cleanup = cleanupDeadline.Value;
+            try
+            {
+                if (!liveApplication.HasExited) { liveApplication.StandardInput.WriteLine("release"); }
+                WaitForDirectExit(liveApplication, cleanup);
+            }
+            catch (Exception exception)
+            {
+                cleanupDiagnostics.Add("live application fixture cleanup failed: " + exception.Message);
+                try { StopDirectProcess(liveApplication); }
+                catch (Exception stopException) { cleanupDiagnostics.Add("live application fixture stop failed: " + stopException.Message); }
+            }
+        }
+    }
+
     /// <summary>実再起動後の診断故障や監視者の起動でも新版と回復資料を保ち、次回の明示回復だけが残留一時物を退役します。</summary>
     /// <remarks>実再起動のPIDを持つ確定済み・確定保存直前の両journalを使い、全processとアプリ固有登録を所有scopeで回収します。</remarks>
     private void ApplyUpdate_PostRestartDiagnosticFailureKeepsCommittedApplication(bool restarting)
@@ -389,6 +448,8 @@ internal sealed class UpdaterPackageProbe
             (string appDirectory, string packagePath, string backupDirectory) = PrepareCleanupFailurePackage(tempDirectoryPath);
             (Type program, object request) = Commands.PrepareManagedUpdate(appDirectory, packagePath, backupDirectory);
             string extractDirectory = Path.Combine(appDirectory, "update_work", "extracted");
+            // ZIPの削除は共有違反で期限まで再試行される。実時間を待たないよう、時刻と待機だけを代替する（期待結果は変えない）。
+            using var retryClock = new VirtualRetryClock(program);
             bool extractRemovedBeforeRestart = false;
             bool packageRetainedBeforeRestart = false;
             int diagnosticAttemptsBeforeRestart = 0;

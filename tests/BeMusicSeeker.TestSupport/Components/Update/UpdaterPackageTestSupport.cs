@@ -227,7 +227,8 @@ internal static class UpdaterPackageTestSupport
     /// <param name="markerContents">版ごとのmarker内容です。</param>
     /// <param name="waitForRelease">準備通知と標準入力のreleaseで生存期間を制御する場合にtrueです。</param>
     /// <param name="argumentsFile">指定すると、再起動先がMainの引数をJSON文字列配列としてこの名前で記録します。</param>
-    internal static void CopyRestartExecutable(string rootDirectoryPath, string? markerFile = null, string? markerContents = null, bool waitForRelease = false, string? argumentsFile = null)
+    /// <param name="launchRecordPrefix">指定すると、再起動先が起動のたびにPIDと引数を、この接頭辞の一意な名前のファイルへ記録します。起動回数の確認に使います。</param>
+    internal static void CopyRestartExecutable(string rootDirectoryPath, string? markerFile = null, string? markerContents = null, bool waitForRelease = false, string? argumentsFile = null, string? launchRecordPrefix = null)
     {
         Directory.CreateDirectory(rootDirectoryPath);
         File.Copy(
@@ -239,12 +240,13 @@ internal static class UpdaterPackageTestSupport
             WaitForRelease = waitForRelease,
             MarkerFile = markerFile,
             MarkerContents = markerContents,
-            ArgumentsFile = argumentsFile
+            ArgumentsFile = argumentsFile,
+            LaunchRecordPrefix = launchRecordPrefix
         }));
     }
 
     /// <summary>明示したmanaged updaterと終了済PIDから実要求を作り、本番journal準備を呼びます。</summary>
-    internal static (Type Program, object Request) PrepareManagedUpdate(string assemblyPath, int exitedProcessId, string appDirectoryPath, string packagePath, string backupDirectoryPath)
+    internal static (Type Program, object Request) PrepareManagedUpdate(string assemblyPath, int exitedProcessId, string appDirectoryPath, string packagePath, string backupDirectoryPath, string? restartArgumentsJson = null)
     {
         // この呼出し単位の再起動失敗境界はmanaged buildを使う。
         // 実配布exeの供給とは分離した明示build fixtureだけを読み込む。
@@ -262,6 +264,10 @@ internal static class UpdaterPackageTestSupport
             "--ready-file", Path.Combine(appDirectoryPath, "update_work", "current", "updater-ready.txt"),
             "--decision-file", Path.Combine(appDirectoryPath, "update_work", "current", "updater-decision.txt")
         ];
+        if (restartArgumentsJson is not null)
+        {
+            arguments = [.. arguments, "--restart-arguments-json", restartArgumentsJson];
+        }
         object request = requestType.GetMethod("Parse")!.Invoke(null, [arguments])!;
         // ケース所有のアプリ領域へ本番の準備処理を通し、journal生成を複製しない。
         program.GetMethod("WritePreparedTransactionJournal", BindingFlags.NonPublic | BindingFlags.Static)!
@@ -317,21 +323,25 @@ internal static class UpdaterPackageTestSupport
         return startInfo;
     }
 
-    /// <summary>本番適用後の固定再起動失敗と、成功した巻き戻しが元例外同一性を保つことを照合します。</summary>
+    /// <summary>
+    /// 本番適用後の固定再起動失敗と、成功した巻き戻しが元例外同一性を保つことを照合します。
+    /// 巻き戻し後は更新前のアプリを同じ再起動先・同じ引数で一度だけ起動しようとするため、受け口は2回呼ばれます。
+    /// </summary>
     internal static void AssertRestartFailure(Type program, object request, string restartPath)
     {
-        bool restartAttempted = false;
+        var startInfos = new List<ProcessStartInfo>();
         var startFailure = new Win32Exception(5, "Injected restart launch failure.");
         Func<ProcessStartInfo, Process> startApplication = startInfo =>
         {
             Assert.AreEqual(restartPath, startInfo.FileName);
-            restartAttempted = true;
+            startInfos.Add(startInfo);
             throw startFailure;
         };
         TargetInvocationException failure = Assert.ThrowsExactly<TargetInvocationException>(() =>
             program.GetMethod("ApplyUpdate", BindingFlags.NonPublic | BindingFlags.Static)!
                 .Invoke(null, [request, startApplication]));
-        Assert.IsTrue(restartAttempted, "The test must reach restart after applying the package, not fail during preflight.");
+        Assert.AreEqual(2, startInfos.Count, "The test must reach restart after applying the package (not fail during preflight), and the restored application is restarted once.");
+        CollectionAssert.AreEqual(startInfos[0].ArgumentList.ToArray(), startInfos[1].ArgumentList.ToArray());
         Assert.AreSame(startFailure, failure.InnerException, "Successful rollback must preserve the original launch failure.");
     }
 }

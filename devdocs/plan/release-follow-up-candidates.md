@@ -342,12 +342,6 @@ BMIIDX/LR2でAの捕捉済み終了通知がB開始後に届くと、Bのprocess
 
 根拠は [保存行への変換](../../BeMusicSeeker/Models/BmsLibraryInternal/ChartSongStorageMapping.cs) の `ToBmsRow`、[song.dbの行](../../BeMusicSeeker/Models/LR2/LR2SongDB.cs) の `tag`、[新しい行の既定値](../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の `ApplyGeneratedPersistenceDefaults`。
 
-## 巻き戻し後の片付け失敗での旧アプリの起動
-
-[ポータブル更新](../spec/integration/portable-update.md#適用と巻き戻し)は、通常の適用失敗では復元後に旧アプリを自動起動しないと定める。ただし通常の適用失敗の後片付けで退避の削除またはジャーナルの削除に失敗すると、ジャーナルが残る。復元に成功した後なら巻き戻し済み、本体の変更前なら退避中のphaseのままである。監視プロセスはphaseを問わず、[更新ツール](../../BeMusicSeeker.Updater/Program.cs) の `StartRecoveredApplication` で旧アプリを起動する。退避中のphaseでは、`RecoverIncompleteTransaction` の再削除が成功した場合に起こる。既存の挙動である。
-
-採用時は、これらの経路で旧アプリを起動するかどうかを利用者の目的から決め、仕様の例外として記述するか実装を揃えるかを選ぶ。同じ仕様の回復登録の解除条件と、回復経路で旧アプリを起動する規定との関係、復元済みの構成とジャーナルの整合、失敗記録の通知との関係を合わせて確認する。
-
 ## 一覧のDirect2D描画で未採用の改善
 
 一覧の表示面は、[Direct2Dで描いて `D3DImage` で合成する方式](../decisions/table-direct2d-rendering.md)へ置き換え済みで、契約は[一覧の仕様](../spec/ui/table-view.md)にある。次は、採用していない改善である。
