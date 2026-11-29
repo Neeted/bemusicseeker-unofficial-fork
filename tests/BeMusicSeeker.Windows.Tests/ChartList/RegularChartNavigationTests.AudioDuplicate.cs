@@ -88,18 +88,11 @@ public sealed partial class RegularChartNavigationTests
             TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.AudioDuplicateSearch.SelectAsync(null), "audio duplicate root selection");
             Assert.AreEqual(1, vm.MainChartList.Rows.Count);
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
-            var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            System.ComponentModel.PropertyChangedEventHandler rowsChanged = (_, args) =>
-            { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && vm.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-            vm.MainChartList.PropertyChanged += rowsChanged;
-            try
-            {
-                fixture.Library.BmsCharts = fixture.AllCharts;
-
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "displayed audio duplicate list invalidation");
-                AwaitIdleFence();
-            }
-            finally { vm.MainChartList.PropertyChanged -= rowsChanged; }
+            ReplaceChartsAndAwaitInvalidation(
+                fixture,
+                handler => vm.MaintenanceTree.AudioDuplicatePresentationChanged += handler,
+                handler => vm.MaintenanceTree.AudioDuplicatePresentationChanged -= handler,
+                "displayed audio duplicate list invalidation");
 
             Assert.IsNull(fixture.Library.AudioDuplicateFolders);
             Assert.AreEqual(0, vm.MaintenanceTree.AudioDuplicateTreeChildren.Count, "ツリーの子は空。");

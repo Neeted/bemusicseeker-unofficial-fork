@@ -31,6 +31,37 @@ public sealed partial class RegularChartNavigationTests
         => TestUiDispatcherHost.AwaitTaskOnDispatcher(
             TestUiDispatcherHost.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task, "dispatcher idle fence");
 
+    /// <summary>
+    /// 全置換で保守結果を失効させ、指定した失効通知が画面の管理主体へ届いて、それが起こす一覧の作り直しが終わるまで進めます。
+    /// </summary>
+    /// <remarks>
+    /// 全置換は、カタログ変更の配送と、ライブラリがワーカー経由で出す結果の失効通知の二つの経路で一覧を作り直します。
+    /// ツリーの子を空にするのは失効通知の受信で、一覧はカタログ変更の配送だけでも空になるため、一覧が空になった時点ではツリーへの反映が済んでいるとは限りません。
+    /// 画面の管理主体は通知の受信の中でツリーを更新して一覧の作り直しを登録し、ここでの購読は後から登録するため、その後に呼ばれます。
+    /// </remarks>
+    /// <param name="fixture">失効させる結果を表示中の構成。</param>
+    /// <param name="subscribe">待つ失効通知を購読する処理。</param>
+    /// <param name="unsubscribe">購読を解除する処理。</param>
+    /// <param name="stage">待機失敗時の診断に使う段階名。</param>
+    private static void ReplaceChartsAndAwaitInvalidation(
+        DuplicateNavigationTestFixture fixture,
+        Action<EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs>> subscribe,
+        Action<EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs>> unsubscribe,
+        string stage)
+    {
+        var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> changed = (_, _) => notified.TrySetResult();
+        subscribe(changed);
+        try
+        {
+            fixture.Library.BmsCharts = fixture.AllCharts;
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(notified.Task, $"{stage} notification");
+        }
+        finally { unsubscribe(changed); }
+        RegularChartNavigationTestFixture.AwaitViewPreparationsOnDispatcher(fixture.ViewModel.RegularChartList, stage);
+        AwaitIdleFence();
+    }
+
     private static string[] RowPaths(MainWindowViewModel vm) => [.. vm.MainChartList.Rows.Cast<LibraryChartRow>().Select(row => row.Chart.Path).Order()];
 
     /// <summary>
@@ -91,18 +122,11 @@ public sealed partial class RegularChartNavigationTests
             TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.SplitPlacementSearch.SelectAsync(null), "split placement root selection");
             Assert.AreEqual(2, vm.MainChartList.Rows.Count);
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
-            var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            PropertyChangedEventHandler rowsChanged = (_, args) =>
-            { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && vm.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-            vm.MainChartList.PropertyChanged += rowsChanged;
-            try
-            {
-                fixture.Library.BmsCharts = fixture.AllCharts;
-
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "displayed split placement list invalidation");
-                AwaitIdleFence();
-            }
-            finally { vm.MainChartList.PropertyChanged -= rowsChanged; }
+            ReplaceChartsAndAwaitInvalidation(
+                fixture,
+                handler => vm.MaintenanceTree.SplitPlacementPresentationChanged += handler,
+                handler => vm.MaintenanceTree.SplitPlacementPresentationChanged -= handler,
+                "displayed split placement list invalidation");
 
             Assert.IsNull(fixture.Library.SplitPlacementGroups);
             Assert.AreEqual(0, vm.MaintenanceTree.SplitPlacementTreeChildren.Count, "ツリーの子は空。");
