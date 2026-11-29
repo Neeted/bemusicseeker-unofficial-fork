@@ -39,6 +39,29 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.4.0.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>同じ名前のWAVとOGGを波形で比べる同等性検査と、一つの譜面フォルダに両方の形式が置かれた状態を探して整理する「重複音源チェック」を追加しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>統合候補一覧に、衝突したWAV/OGGの同等性検査、残す形式を選ぶ「衝突整理」、削除方法の選択、検索欄の入力補完を追加しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>プレイリスト詳細に「BASE」列を追加し、未所持譜面の本体フォルダをすでに持っていると推定できる行を見分けられるようにしました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>自動アップデートのダウンロードを起動中から開始でき、進捗の表示と取消に対応しました。更新に失敗したときは元の版を自動で起動します。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「構成ファイルフルスキャン」を「リソース不足チェック」に改名して「音源不足」を追加し、再スキャンで無視リストの指定などが変わらないようにしました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>設定の「通信」、wav: / bga: / movie: での検索、「文字コード再判定」、GitHubのスターの案内を追加しました。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.3.0.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>
