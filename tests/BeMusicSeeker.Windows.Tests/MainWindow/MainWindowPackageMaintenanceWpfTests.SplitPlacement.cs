@@ -71,12 +71,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(0, duplicateOperationCalls);
 
             // 結果の失効後は、受付が使用中のBusyで、案内を一件だけ出して一覧を変えない。
-            var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            viewModel.MainChartList.PropertyChanged += (_, args) =>
-            { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && viewModel.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-            library.BmsCharts = charts;
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "split placement invalidation empties list");
-            TestUiDispatcherHost.ProcessQueuedPresentation();
+            // 失効が起こす一覧の作り直しをすべて回収してから一覧を捕捉し、その後の差し替えをBusyの選択だけに帰属させる。
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsNull(library.SplitPlacementGroups);
             IList rows = viewModel.MainChartList.Rows;
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
@@ -97,20 +93,54 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         }, terminal, dialogService: dialogs);
     }
 
-    /// <summary>実際の変更で結果を失効させ、一覧が空になって画面の反映が落ち着くまで進めます。</summary>
-    private static void InvalidateSplitPlacementAndSettle(MainWindowViewModel viewModel, Action invalidate)
+    /// <summary>
+    /// 実際の変更で結果を失効させ、失効が起こす譜面一覧の作り直しがすべて終わって、画面の反映が落ち着くまで進めます。
+    /// 戻った後は、新しい操作をしない限り、表示中の一覧のインスタンスは差し替わりません。
+    /// </summary>
+    /// <remarks>
+    /// 一回の失効は、一覧の作り直しを独立した複数の経路で起こします。カタログ変更の配送（変更の呼出しの中で予約されます）と、
+    /// 分裂配置・重複音源・重複検索のそれぞれの結果の失効通知です。全置換では、失効通知をライブラリがワーカーへ投げます。
+    /// そのため、一覧が最初に空になった時点や、その時点の予約の消化では、まだ届いていない通知が残り、後から一覧を別のインスタンスへ差し替えます。
+    /// ここでは、出るはずの失効通知が画面の管理主体へ届くまでを実際の通知で待ち、その後に、登録済みの配送と表示準備を終端まで回収します。
+    /// 画面の管理主体は通知の受信の中で一覧の作り直しを登録し、この補助の購読は後から登録するため、その登録の後に呼ばれます。
+    /// ライブラリは直前まで結果があったものだけを通知するため、分裂配置と重複音源は呼出し前に結果があった場合、重複検索は失効の版が進んだ場合にだけ待ちます。
+    /// </remarks>
+    /// <param name="viewModel">一覧とツリーを持つ画面の管理主体。</param>
+    /// <param name="library">失効させる結果を持つライブラリ。呼出しの時点で分裂配置または重複音源の結果を持つことが前提です。</param>
+    /// <param name="invalidate">結果を同期に失効させる実際の変更。</param>
+    private static void InvalidateMaintenanceResultsAndSettle(MainWindowViewModel viewModel, BMSLibrary library, Action invalidate)
     {
-        var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        System.ComponentModel.PropertyChangedEventHandler changed = (_, args) =>
-        { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && viewModel.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-        viewModel.MainChartList.PropertyChanged += changed;
+        bool hadSplit = library.SplitPlacementGroups != null, hadAudio = library.AudioDuplicateFolders != null;
+        Assert.IsTrue(hadSplit || hadAudio, "前提：失効させる分裂配置または重複音源の結果がある。");
+        var splitNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audioNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var duplicateNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> splitChanged = (_, _) => splitNotified.TrySetResult();
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> audioChanged = (_, _) => audioNotified.TrySetResult();
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> duplicateChanged = (_, _) => duplicateNotified.TrySetResult();
+        int duplicateVersion = library.DuplicateChartGroupsInvalidationVersion;
+        viewModel.MaintenanceTree.SplitPlacementPresentationChanged += splitChanged;
+        viewModel.MaintenanceTree.AudioDuplicatePresentationChanged += audioChanged;
+        viewModel.MaintenanceTree.DuplicatePresentationChanged += duplicateChanged;
         try
         {
             invalidate();
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "split placement invalidation empties list");
+            Assert.IsNull(library.SplitPlacementGroups, "変更は、戻る前に分裂配置の結果を失効させる。");
+            Assert.IsNull(library.AudioDuplicateFolders, "変更は、戻る前に重複音源の結果を失効させる。");
+            if (hadSplit) { TestUiDispatcherHost.AwaitTaskOnDispatcher(splitNotified.Task, "split placement invalidation notification"); }
+            if (hadAudio) { TestUiDispatcherHost.AwaitTaskOnDispatcher(audioNotified.Task, "audio duplicate invalidation notification"); }
+            if (library.DuplicateChartGroupsInvalidationVersion != duplicateVersion)
+            {
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(duplicateNotified.Task, "duplicate invalidation notification");
+            }
         }
-        finally { viewModel.MainChartList.PropertyChanged -= changed; }
-        TestUiDispatcherHost.ProcessQueuedPresentation();
+        finally
+        {
+            viewModel.MaintenanceTree.SplitPlacementPresentationChanged -= splitChanged;
+            viewModel.MaintenanceTree.AudioDuplicatePresentationChanged -= audioChanged;
+            viewModel.MaintenanceTree.DuplicatePresentationChanged -= duplicateChanged;
+        }
+        RegularChartNavigationTestFixture.AwaitViewPreparationsOnDispatcher(viewModel.RegularChartList, "maintenance result invalidation");
         TestUiDispatcherHost.ProcessQueuedPresentation();
     }
 
@@ -169,7 +199,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             try
             {
                 // 受付を他者が保持している間の失効は、保持している操作自身の変更（フォルダの統合）で起こす。受付が空いているときは全置換で起こす。
-                InvalidateSplitPlacementAndSettle(viewModel, () =>
+                InvalidateMaintenanceResultsAndSettle(viewModel, library, () =>
                 {
                     if (lease == null) { library.BmsCharts = charts; return; }
                     using LibraryFileMutationCapability capability = library.OperationAdmission.CreateMutationCapability(lease);
@@ -214,7 +244,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             TestUiDispatcherHost.ProcessQueuedPresentation();
             Assert.AreSame(firstProgress, dialogs.ProgressRequest, "有効な結果があるときは何も変えない。");
 
-            InvalidateSplitPlacementAndSettle(viewModel, () => library.BmsCharts = charts);
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsTrue(root.IsSelected);
             Assert.AreSame(firstProgress, dialogs.ProgressRequest, "失効だけでは探索しない。");
             RaiseSplitPlacementRootEnter(root);

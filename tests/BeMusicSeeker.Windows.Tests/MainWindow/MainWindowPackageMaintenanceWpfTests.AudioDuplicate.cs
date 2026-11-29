@@ -363,7 +363,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreSame(first, dialogs.ProgressRequest, "有効な結果があれば探索しない");
             Assert.AreEqual(messages, dialogs.Messages.Count);
 
-            InvalidateSplitPlacementAndSettle(viewModel, () => library.BmsCharts = charts);
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsNull(library.AudioDuplicateFolders);
             Assert.IsTrue(root.IsSelected);
             RaiseAudioDuplicateRootClick(root);
@@ -371,7 +371,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             UiProgressRequest? second = dialogs.ProgressRequest;
             Assert.AreNotSame(first, second);
 
-            InvalidateSplitPlacementAndSettle(viewModel, () => library.BmsCharts = charts);
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsNull(library.AudioDuplicateFolders);
             RaiseAudioDuplicateRootEnter(root);
             Assert.IsTrue(library.HasCurrentAudioDuplicateFolders, "Enterキーで探索する");
