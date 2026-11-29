@@ -101,7 +101,7 @@ uv run scripts/build-doc-html.py --source-root . --output-root docs --site --sit
 
 ### 配布物の生成と検証
 
-公開候補は `prepare-candidate` で先に生成し、その配布候補の目録を `full` へ渡します。候補の出力先は存在しない専有の絶対パスを指定します。
+公開候補は、公開するソースを確定したブランチ（正式版は `dev`、緊急修正は修正ブランチ）で `prepare-candidate` により先に生成し、その配布候補の目録を `full` へ渡します。候補の出力先は存在しない専有の絶対パスを指定します。変更をコミットしたクリーンな作業ツリーで生成します。
 
 ```powershell
 $candidate = Join-Path (Get-Location) 'artifacts/candidates/release-1'
@@ -110,7 +110,7 @@ dotnet run --project tools/BeMusicSeeker.Verify -- prepare-candidate --output $c
 dotnet run --project tools/BeMusicSeeker.Verify -- prepare-candidate --output "$candidate-with-metadata" --include-metadata
 ```
 
-候補には、HTML付きの通常版のCurrent ZIP、固定のLegacy、試験用のNextを含め、完成後だけ出力直下へ配布候補の目録（`catalog.json`）を保存します。`--include-metadata` は、Currentの同じpublish出力からメタデータ同梱版も生成し、追加したメタデータ以外の内容が通常版と同じことを確認します。元データの指定には `--metadata-source <path>` を使います。候補の構成・検査と `full` での利用は[配布物の受渡し](../../../tools/BeMusicSeeker.Verify/README.md#配布物の受渡し)に示します。
+候補には、HTML付きの通常版のCurrent ZIP、固定のLegacy、試験用のNextを含め、完成後だけ出力直下へ配布候補の目録（`catalog.json`）を保存します。`--include-metadata` は、Currentの同じpublish出力からメタデータ同梱版も生成し、追加したメタデータ以外の内容が通常版と同じことを確認します。元データの指定には `--metadata-source <path>` を使います。目録には、生成開始時の作業ツリーがクリーンな場合だけ、生成元のコミット（`SourceCommit`）を記録します。候補の構成・検査と `full` での利用は[配布物の受渡し](../../../tools/BeMusicSeeker.Verify/README.md#配布物の受渡し)に示します。
 
 公開に使うのは正本の版を持つCurrentとその同梱版だけです。試験用のNextは、Currentの実バイナリの版から生成する更新検証用の版であり、公開対象にしません。`full` は指定した候補へCore・Windows・Scenarios・Desktopと既存データ起動・現行更新の実配布受入を接続し、製品のpublishやZIPの生成を繰り返しません。環境suiteはCompatibilityで別に明示実行します。
 
@@ -141,7 +141,9 @@ dotnet restore BeMusicSeeker/BeMusicSeeker.csproj --runtime win-x64 --force-eval
 
 #### 公開候補の検証
 
-正式リリース前は `full --distribution-catalog <absolute catalog>` で公開予定の候補を検証し、合格した同じZIPを公開します。`full` のsummaryに記録する `passed` と `releaseArtifacts` を、公開時に配布候補の目録および実際のZIPの版・パス・サイズ・SHA-256と照合します。合格後の再ビルドやZIPの再生成を、同じ候補の検証済みとして扱いません。
+正式リリース前は `full --distribution-catalog <absolute catalog>` で公開予定の候補を検証し、合格した同じZIPを公開します。`full` は `main` へのマージ前に実行し、失敗した場合は元のブランチで通常どおり修正して、候補の生成からやり直します。合格後の再ビルドやZIPの再生成を、同じ候補の検証済みとして扱いません。
+
+`full` に合格した候補だけを公開することは、この手順で守ります。公開スクリプトは `full` の結果を読まず、合格の有無を判定しません。公開スクリプトが検査するのは、候補の取り違えや作り直し忘れなどの操作の誤りです。検査の内容は[下書きと公開](#下書きと公開)に示します。
 
 候補を再利用できる条件と、通常開発のコミット・`dev` への統合で行う検証は[実行範囲の選択](testing.md#実行範囲の選択)に従います。
 
@@ -149,29 +151,40 @@ dotnet restore BeMusicSeeker/BeMusicSeeker.csproj --runtime win-x64 --force-eval
 
 ### 正式リリースの準備
 
-作業ツリーをクリーンにし、最新の公開 `main` に対象の `dev` をローカルでマージします。各コマンドの成功を確認してから次へ進みます。
+作業ツリーをクリーンにした `dev` で候補を生成し、`full` に合格してから、最新の公開 `main` に対象の `dev` をローカルでマージします。各コマンドの成功を確認してから次へ進みます。
 
 ```powershell
 git fetch origin --tags
 git switch dev
 git pull --ff-only
 # ここで対象のdevのコミットを確定する
-git switch main
-git pull --ff-only
-git merge --no-ff dev
 $candidate = Join-Path (Get-Location) 'artifacts/candidates/release-1'
 dotnet run --project tools/BeMusicSeeker.Verify -- prepare-candidate --output $candidate
 dotnet run --project tools/BeMusicSeeker.Verify -- full --distribution-catalog "$candidate/catalog.json"
-# Fullが表示した結果ディレクトリの合格summaryを指定する
-$fullSummary = 'C:/path/to/full-run/summary.json'
-pwsh -NoProfile -File scripts/release.ps1 -CreateDraft -DistributionCatalog "$candidate/catalog.json" -FullSummary $fullSummary
+# fullの合格を確認してからmainへマージする
+git switch main
+git pull --ff-only
+git merge --no-ff dev
+pwsh -NoProfile -File scripts/release.ps1 -CreateDraft -DistributionCatalog "$candidate/catalog.json"
 ```
 
-公開 `main` への反映はRelease公開後に行います。準備中のHEADは公開 `main` を祖先に持つことが必要です。緊急修正では、上記の `dev` の代わりに `main` から分岐した修正ブランチをマージします。
+`full` が失敗した場合や自動整形で差分が出た場合は、`main` へマージする前に `dev` で修正・コミットします。候補を再利用できるかは[実行範囲の選択](testing.md#実行範囲の選択)で判断し、作り直す場合は新しい出力先へ生成して `full` を再実行します。
+
+公開 `main` が `dev` の祖先であれば、マージ後のツリーは候補を生成した `dev` と同じになります。`main` だけにある変更は、先に `dev` へマージしてから候補を生成します。
+
+公開 `main` への反映はRelease公開後に行います。準備中のHEADは公開 `main` を祖先に持つことが必要です。緊急修正では、`main` から分岐した修正ブランチで候補の生成と `full` を行い、上記の `dev` の代わりにその修正ブランチをマージします。
 
 ### 下書きと公開
 
-[release.ps1](../../../scripts/release.ps1) は、明示した配布候補の目録のCurrentと任意のメタデータ同梱版、合格した `full` のsummary、版別のリリースノートを使います。すべてのモードで `-DistributionCatalog` と `-FullSummary` に絶対パスが必要です。候補・summary・ZIPの集合が一致しない場合は公開準備に進みません。正式版の準備・公開は、作業ツリーがクリーンな `main` 上で実行します。
+[release.ps1](../../../scripts/release.ps1) は、明示した配布候補の目録のCurrentと任意のメタデータ同梱版、版別のリリースノートを使います。すべてのモードで `-DistributionCatalog` に絶対パスが必要です。正式版の準備・公開は、作業ツリーがクリーンな `main` 上で実行します。
+
+すべてのモードで、生成物の作成・タグ・Releaseの操作より前に候補を検査し、次のいずれかに当たる場合は停止します。
+
+- 候補の版が正本の版と違う、ZIPが標準の名前でない、ZIPがない、ZIPのサイズ・SHA-256が目録と違う、配置が不正。
+- 目録に生成元のコミットがない、またはそのコミットがローカルのリポジトリにない。クリーンでない作業ツリーから生成した候補が該当します。
+- 生成元のコミットとHEADのツリーに差がある。`tests/` 配下と、公開時の生成物（`update.json`、`docs/` 直下のHTML、`docs/.nojekyll`）の差は対象にしません。停止時は差のあるパスを表示します。
+
+ツリーの比較は、古い候補の取り違え、修正後の候補の作り直し忘れ、`dev` にない変更が `main` に混ざった状態での公開を検出します。コミットの一致や祖先関係ではなく内容で比べるため、マージコミットや公開時の生成物のコミットでHEADが進んでいても停止しません。
 
 既定では候補の全ZIPをRelease資産と `update.json` に載せます。`-MetadataBundleOnly` を指定すると、`full` で検証した候補のうちメタデータ同梱版だけを載せます。メタデータの更新で利用者の手元の再解析を減らしたい版などに使います。通常版は同梱版の内容一致を確かめる基準として候補に残り、公開しません。同じ版の `-CreateDraft` と `-PublishDraft` には同じ指定を使い、指定が食い違う場合は公開メタデータや資産の照合で停止します。`update.json` の資産の `kind` は、[v3.1.0.0以前のアプリとの互換](../integration/portable-update.md#v3100以前のアプリとの互換)のため並び順で付けます。
 
@@ -183,7 +196,7 @@ pwsh -NoProfile -File scripts/release.ps1 -CreateDraft -DistributionCatalog "$ca
 下書きのタイトル・本文はGitHub上で編集できます。確認した内容で公開し、`main` を `dev` へマージして生成物・修正を引き継ぎます。
 
 ```powershell
-pwsh -NoProfile -File scripts/release.ps1 -PublishDraft -DistributionCatalog "$candidate/catalog.json" -FullSummary $fullSummary
+pwsh -NoProfile -File scripts/release.ps1 -PublishDraft -DistributionCatalog "$candidate/catalog.json"
 git switch dev
 git merge main
 git push origin dev
@@ -197,7 +210,7 @@ Releaseの公開に失敗したらmainを送信しません。mainへの送信�
 
 ### プレビュー版
 
-`dev` の確定したソースから候補を生成し、`full` に合格した後、`release.ps1 -CreatePrereleaseDraft -PreviewSuffix preview.1 -DistributionCatalog <absolute catalog> -FullSummary <absolute summary>` を実行します。HEADにプレビュータグを付け、prereleaseの下書きを作成します。内容を確認し、GitHub上で公開します。追跡中の公開メタデータと公開mainは変更しません。
+`dev` の確定したソースから候補を生成し、`full` に合格した後、`release.ps1 -CreatePrereleaseDraft -PreviewSuffix preview.1 -DistributionCatalog <absolute catalog>` を実行します。HEADにプレビュータグを付け、prereleaseの下書きを作成します。内容を確認し、GitHub上で公開します。追跡中の公開メタデータと公開mainは変更しません。
 
 次の候補では `preview.2` など新しい接尾辞を使います。`-PublishDraft` は正式版専用です。
 
@@ -207,7 +220,8 @@ Releaseの公開に失敗したらmainを送信しません。mainへの送信�
 | --- | --- | --- |
 | ブランチと作業起点・コミット・統合方法 | [AGENTS.md](../../../AGENTS.md)、[CONTRIBUTING.md](../../../CONTRIBUTING.md)、[エージェント運用](agent-workflow.md)、[開発手順](../../setup.md)、GitHubのブランチ・タグ設定 | 文書と設定を照合する。統合手順は隔離したリポジトリの実Gitでfast-forward、分岐時の停止、作業ブランチのrebase、公開履歴のマージ、最新 `dev` からの次ブランチ作成と統合済み・全ワークツリー未使用の完了ブランチ削除を確認する。責任者による検証・独立レビュー後のローカルコミット、メイン作業ツリーの統合専用運用、準備済み単位からの統合、更新後の必要な検証・レビュー、統合引継ぎの版・根拠と全体ルートの確認は担当間の連絡と対象版を照合する。 |
 | バージョンの正本・互換ファイル不変・公開順序 | [release.ps1](../../../scripts/release.ps1) | [ReleaseScriptVersionSourceTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs) をCoreの日常検証で実行する。実Gitと専有のローカルのリモートを使い、`gh` と文書生成だけを代替して実際の公開は行わず、本番スクリプトの入口から生成物・参照・失敗時の副作用を確認する。 |
-| 正式リリース前の配布物生成と引渡し | [publish.ps1](../../../scripts/publish.ps1)、[検証入口](../../../tools/BeMusicSeeker.Verify/README.md) | `prepare-candidate` で生成・構成検査し、指定した同じ候補の `full` で既存データの利用、更新・起動を確認する。公開スクリプトが合格summaryと同じZIPの集合を照合する。 |
+| 正式リリース前の配布物生成と引渡し | [publish.ps1](../../../scripts/publish.ps1)、[検証入口](../../../tools/BeMusicSeeker.Verify/README.md) | `prepare-candidate` で生成・構成検査し、指定した同じ候補の `full` で既存データの利用、更新・起動を確認する。`full` の合格は手順で確認する。 |
+| 公開時の候補の検査（目録とZIPの一致、生成元のコミットとHEADのツリーの一致） | [release.ps1](../../../scripts/release.ps1)、[DistributionPreparer](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionPreparer.cs) | [ReleaseScriptVersionSourceTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs) が、不一致ごとの副作用前の停止、除外するパスの境界、`-CreateDraft` の再実行を確認する。生成元のコミットの記録は [DistributionPreparerTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/DistributionPreparerTests.cs) が確認する。 |
 | 表示リソースの整合 | [Resources.resx](../../../BeMusicSeeker/Properties/Resources.resx)、[翻訳](../../../lang) | [LocalizationResourceParityTests](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs)。履歴内容は差分で確認する。 |
 | 実公開 | [release.ps1](../../../scripts/release.ps1) | 自動テストでは実GitHubを変更しない。許可された公開でタグ・資産・リモートブランチの照合結果を確認する。 |
 

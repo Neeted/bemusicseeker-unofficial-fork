@@ -3,8 +3,13 @@
     同じリポジトリの配布物からリリース下書きを作成・公開するスクリプト
 
 .DESCRIPTION
-    全モードで -DistributionCatalog と -FullSummary に絶対パスを指定し、
-    full 合格時と同一の公開候補だけを使います。
+    全モードで -DistributionCatalog に prepare-candidate が生成した目録の絶対パスを指定し、
+    その目録が記録するZIPだけを使います。目録の版・標準のZIP名・サイズ・SHA-256・配置は、
+    ZIP実体と正本の版に照らして確認します。
+
+    全モードで、目録に記録された生成元のコミットと現在の HEAD のツリーが、リリース生成物と
+    tests/ 配下を除いて一致することも、生成物・タグ・Release の操作より前に確認します。
+    確認の対象外は、tests/ 配下、ルートの update.json、docs/ 直下の *.html と docs/.nojekyll です。
 
     -CreateDraft は main 上の配布物から update.json と GitHub Pages 用の HTML を
     生成し、生成物だけをコミットしてタグと draft Release を作成します。
@@ -15,7 +20,7 @@
     -CreatePrereleaseDraft は dev の HEAD に明示した preview tag を付け、main と追跡中の
     配布情報を変更せずに prerelease draft を作成します。
 
-    -MetadataBundleOnly は、full で検証した候補のうちメタデータ同梱版だけを Release 資産と
+    -MetadataBundleOnly は、候補のうちメタデータ同梱版だけを Release 資産と
     update.json へ載せます。通常版は検証用に候補へ残し、公開しません。同じ版の全モードで
     同じ指定を使います。
 #>
@@ -25,8 +30,7 @@ param(
     [switch]$PublishDraft,
     [switch]$MetadataBundleOnly,
     [string]$PreviewSuffix = "preview.1",
-    [string]$DistributionCatalog,
-    [string]$FullSummary
+    [string]$DistributionCatalog
 )
 
 $ErrorActionPreference = "Stop"
@@ -144,29 +148,18 @@ function Get-ReleaseContext {
         throw "リリースノートが見つかりません: $notesPath"
     }
 
-    foreach ($inputPath in @($DistributionCatalog, $FullSummary)) {
-        if ([string]::IsNullOrWhiteSpace($inputPath) -or
-            -not [IO.Path]::IsPathFullyQualified($inputPath) -or
-            -not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
-            throw "-DistributionCatalog と -FullSummary には存在する絶対ファイルパスが必要です。"
-        }
+    if ([string]::IsNullOrWhiteSpace($DistributionCatalog) -or
+        -not [IO.Path]::IsPathFullyQualified($DistributionCatalog) -or
+        -not (Test-Path -LiteralPath $DistributionCatalog -PathType Leaf)) {
+        throw "-DistributionCatalog には存在する絶対ファイルパスが必要です。"
     }
     $catalog = Get-Content -LiteralPath $DistributionCatalog -Raw | ConvertFrom-Json
-    $summary = Get-Content -LiteralPath $FullSummary -Raw | ConvertFrom-Json
-    if ($summary.profile -cne "full" -or $summary.passed -isnot [bool] -or -not $summary.passed) {
-        throw "公開には full が合格した summary が必要です。"
-    }
-    if ([string]::IsNullOrWhiteSpace([string]$summary.distributionCatalog) -or
-        -not [IO.Path]::IsPathFullyQualified([string]$summary.distributionCatalog) -or
-        [IO.Path]::GetFullPath([string]$summary.distributionCatalog) -ine [IO.Path]::GetFullPath($DistributionCatalog)) {
-        throw "full summary の catalog が指定候補と一致しません。"
-    }
     if ($null -eq $catalog.Current) { throw "catalog に Current がありません。" }
     $candidates = @($catalog.Current)
     $metadataProperty = $catalog.PSObject.Properties["CurrentWithMetadata"]
     if ($null -ne $metadataProperty -and $null -ne $metadataProperty.Value) { $candidates += $metadataProperty.Value }
-    $verified = @($summary.releaseArtifacts)
-    if ($verified.Count -ne $candidates.Count) { throw "full summary の公開 ZIP 集合が候補と一致しません。" }
+    $sourceCommitProperty = $catalog.PSObject.Properties["SourceCommit"]
+    $sourceCommit = if ($null -ne $sourceCommitProperty -and $sourceCommitProperty.Value -is [string]) { $sourceCommitProperty.Value.Trim() } else { "" }
     $verifiedAssets = @()
     for ($index = 0; $index -lt $candidates.Count; $index++) {
         $candidate = $candidates[$index]
@@ -183,16 +176,11 @@ function Get-ReleaseContext {
         if ([int64]$candidate.sizeBytes -ne $asset.Length -or [string]$candidate.sha256 -ine $hash) {
             throw "公開候補の ZIP 実体が catalog と一致しません: $packagePath"
         }
-        $matches = @($verified | Where-Object {
-            [string]$_.packagePath -ieq $packagePath -and [string]$_.version -ceq $version -and
-            [int64]$_.sizeBytes -eq $asset.Length -and [string]$_.sha256 -ieq $hash
-        })
-        if ($matches.Count -ne 1) { throw "公開候補の ZIP が full 合格時の実体と一致しません: $packagePath" }
         Assert-PortableReleasePackageLayout $asset.FullName
         $verifiedAssets += $asset
     }
 
-    # full は候補全体を検証し、公開する資産はその部分集合から選びます。
+    # 候補全体を検査し、公開する資産はその部分集合から選びます。
     # 同梱版だけを公開しても、通常版は同梱版の内容一致を確かめる検証の基準として候補に残ります。
     if ($MetadataBundleOnly) {
         if ($verifiedAssets.Count -lt 2) { throw "-MetadataBundleOnly には catalog の CurrentWithMetadata が必要です。" }
@@ -207,6 +195,38 @@ function Get-ReleaseContext {
         Tag = $tag
         NotesPath = $notesPath
         ReleaseAssets = @($releaseAssets)
+        SourceCommit = $sourceCommit
+    }
+}
+
+# 生成物（update.json と GitHub Pages 用の HTML）と tests/ 配下は、候補の生成元からの差として許します。
+# -CreateDraft が作るコミットは生成物だけで、tests/ 配下は ZIP の内容に入りません。
+function Test-ExcludedFromSourceComparison {
+    param([Parameter(Mandatory)][string]$Path)
+
+    return $Path.StartsWith("tests/", [StringComparison]::Ordinal) -or
+        $Path -ceq "update.json" -or
+        $Path -ceq "docs/.nojekyll" -or
+        $Path -cmatch '^docs/[^/]+\.(?i:html)$'
+}
+
+function Assert-SourceMatchesCatalog {
+    param([string]$SourceCommit)
+
+    if ([string]::IsNullOrWhiteSpace($SourceCommit)) {
+        throw "catalog に SourceCommit がありません。クリーンな作業ツリーで prepare-candidate を実行した候補が必要です。"
+    }
+    if ($SourceCommit -notmatch '^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$') {
+        throw "catalog の SourceCommit がコミット ID の形式ではありません: $SourceCommit"
+    }
+    Assert-CommitObjectAvailable $SourceCommit "catalog の SourceCommit"
+    # リネーム検出を使わず、元パスの削除と先パスの追加を別々の差として見ます。
+    $changed = @((Get-GitOutput @("-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", $SourceCommit, "HEAD", "--")) -split "\r?\n" |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { $_.Replace('\', '/') })
+    $unexpected = @($changed | Where-Object { -not (Test-ExcludedFromSourceComparison $_) })
+    if ($unexpected.Count -gt 0) {
+        throw "候補の生成元 $SourceCommit と HEAD のツリーが一致しません。次のパスに差があります。`n$($unexpected -join [Environment]::NewLine)"
     }
 }
 
@@ -746,6 +766,7 @@ function Invoke-PublishDraft {
 Write-Host "=== 前提条件の確認 ===" -ForegroundColor Cyan
 Assert-ExactlyOneMode
 $context = Get-ReleaseContext
+Assert-SourceMatchesCatalog $context.SourceCommit
 Assert-GhAuthenticated
 Write-Host "  対象バージョン: $($context.Tag)"
 Write-Host "  リリースノート: $($context.NotesPath)"

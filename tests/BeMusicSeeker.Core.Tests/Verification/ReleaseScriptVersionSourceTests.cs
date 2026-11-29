@@ -30,6 +30,7 @@ public sealed class ReleaseScriptVersionSourceTests
         {
             await fixture.AddCommitAsync("source-a.txt", "first ahead commit");
             await fixture.AddCommitAsync("source-b.txt", "second ahead commit");
+            await fixture.WriteCatalogForHeadAsync();
             string aheadHeadBefore = await fixture.HeadCommitAsync();
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
 
@@ -200,57 +201,265 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// 通常app・metadata packageがともにない入力はdraft生成を拒否し、tagや生成commitを残さない。
+    /// 目録が記録するZIPの内容・サイズ・版・標準名・存在のどれか一つが実体や正本と一致しない入力を、生成物・タグ・gh のRelease操作より前に拒否する。
+    /// 実体が変わったZIPやサイズ違い、別の版、標準名でないZIP、欠落したZIPを公開候補として受理する誤りを検出する。
     /// </summary>
-    /// <remarks>一時領域の実git履歴とremoteを実スクリプトへ渡す。gh/文書生成は局所fixtureに差し替える。</remarks>
+    /// <remarks>一時領域の実git履歴とremoteを実スクリプトへ渡す。各行は一つの検査だけが失敗する入力で、gh/文書生成は局所fixtureに差し替える。</remarks>
     [TestMethod]
-    public async Task CreateDraftRequiresNormalPackage()
+    [DataRow("hash")]
+    [DataRow("size")]
+    [DataRow("version")]
+    [DataRow("name")]
+    [DataRow("missing-zip")]
+    public async Task ReleaseRejectsCatalogThatDoesNotMatchThePackagesBeforeSideEffects(string mismatch)
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(true, false, async fixture =>
         {
-            File.Delete(fixture.NormalPackagePath);
+            switch (mismatch)
+            {
+                case "hash":
+                    // サイズと名前は目録のままで、内容だけが違うZIPにする。
+                    fixture.RewriteNormalPackageContent();
+                    break;
+                case "size":
+                    fixture.ModifyCatalog(catalog => catalog["Current"]!["sizeBytes"] = new FileInfo(fixture.NormalPackagePath).Length + 1);
+                    break;
+                case "version":
+                    fixture.ModifyCatalog(catalog => catalog["Current"]!["version"] = "1.0.0.0");
+                    break;
+                case "name":
+                    // サイズとSHA-256は一致するが、標準のZIP名ではない。
+                    string renamed = Path.Combine(fixture.DistRoot, "nonstandard.zip");
+                    File.Copy(fixture.NormalPackagePath, renamed);
+                    fixture.ModifyCatalog(catalog => catalog["Current"]!["packagePath"] = renamed);
+                    break;
+                case "missing-zip":
+                    File.Delete(fixture.NormalPackagePath);
+                    break;
+                default:
+                    Assert.Fail("Unknown mismatch: " + mismatch);
+                    break;
+            }
+            Func<ProcessResult, Task> assertUnchanged = await CaptureUnchangedStateAsync(fixture);
 
             ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
 
-            AssertFailure(result);
-            Assert.IsNull(await fixture.LocalTagCommitAsync(Tag));
-            Assert.AreEqual(fixture.InitialHead, await fixture.HeadCommitAsync());
+            await assertUnchanged(result);
+            Assert.AreEqual(0, fixture.GhLogLines().Count, result.CombinedOutput);
         });
     }
 
     /// <summary>
-    /// Full未実行・不合格・別候補・公開集合や実体の不一致を各公開入口で拒否し、生成物・タグ・外部操作を残す誤りを検出する。
+    /// -CreateDraftで、目録のSourceCommitが無い・空・nullの入力と、ローカルのリポジトリに存在しないコミットIDの入力を、
+    /// 生成物・タグ・gh のRelease操作より前に拒否する。クリーンな作業ツリーで作られていない候補や別のリポジトリの候補を受理する誤りを検出する。
     /// </summary>
+    /// <remarks>この検査が無ければ成功する入力(ZIPと目録は正しく、HEADは生成元のまま)から、SourceCommitだけを壊す。</remarks>
     [TestMethod]
-    [DataRow("missing", "-CreateDraft")]
-    [DataRow("profile", "-CreatePrereleaseDraft")]
-    [DataRow("failed", "-PublishDraft")]
-    [DataRow("catalog", "-CreateDraft")]
-    [DataRow("set", "-CreateDraft")]
-    [DataRow("hash", "-CreateDraft")]
-    [DataRow("size", "-CreateDraft")]
-    [DataRow("version", "-CreateDraft")]
-    [DataRow("path", "-CreateDraft")]
-    [DataRow("zip", "-CreateDraft")]
-    public async Task ReleaseRequiresMatchingSuccessfulFullBeforeSideEffects(string mismatch, string mode)
+    [DataRow("absent")]
+    [DataRow("empty")]
+    [DataRow("null")]
+    [DataRow("missing-local")]
+    public async Task CreateDraftRequiresARecordedSourceCommitThatExistsLocally(string form)
     {
         await RunCaseAsync(true, false, async fixture =>
         {
-            byte[] manifestBefore = File.ReadAllBytes(fixture.UpdateManifestPath);
-            string remoteBefore = await fixture.RemoteMainCommitAsync();
-            fixture.InvalidateFullEvidence(mismatch);
+            switch (form)
+            {
+                case "absent": fixture.WriteCatalog(null, omitSourceCommit: true); break;
+                case "empty": fixture.WriteCatalog(""); break;
+                case "null": fixture.WriteCatalog(null); break;
+                case "missing-local": fixture.WriteCatalog(new string('a', 40)); break;
+                default: Assert.Fail("Unknown form: " + form); break;
+            }
+            Func<ProcessResult, Task> assertUnchanged = await CaptureUnchangedStateAsync(fixture);
 
-            ProcessResult result = await fixture.RunReleaseAsync(mode);
+            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
+
+            await assertUnchanged(result);
+            StringAssert.Contains(result.CombinedOutput, "SourceCommit");
+        });
+    }
+
+    /// <summary>
+    /// -CreatePrereleaseDraftで、目録の生成元からdevのソースが変わっている入力を拒否し、preview tagをローカルにもremoteにも作らない。
+    /// 正式版以外のモードでだけ生成元の一致を省く誤りを検出する。
+    /// </summary>
+    /// <remarks>この検査が無ければ成功する入力(devへ移りソースを変更するコミットを積み、目録は古い生成元のまま)にする。</remarks>
+    [TestMethod]
+    public async Task PrereleaseDraftRejectsSourceChangedSinceTheCandidateWasPrepared()
+    {
+        await RunCaseAsync(true, false, async fixture =>
+        {
+            await fixture.CheckoutDevelopmentBranchAsync();
+            await fixture.AddCommitAsync("src.txt", "changed after the candidate was prepared");
+            Func<ProcessResult, Task> assertUnchanged = await CaptureUnchangedStateAsync(fixture);
+
+            ProcessResult result = await fixture.RunReleaseAsync("-CreatePrereleaseDraft");
+
+            await assertUnchanged(result);
+            StringAssert.Contains(result.CombinedOutput, "src.txt");
+        });
+    }
+
+    /// <summary>
+    /// -PublishDraftで、draft作成後に目録の生成元とHEADのソースが食い違う入力を拒否し、Releaseの公開(--draft=false)もremote mainの更新も行わない。
+    /// 作成時だけ生成元を確かめ、公開時に別のソースの候補で公開する誤りを検出する。
+    /// </summary>
+    /// <remarks>この検査が無ければ成功する入力(HEAD・タグ・追跡中のupdate.json・Release資産が整合している)から、目録のSourceCommitだけを古いコミットへ戻す。</remarks>
+    [TestMethod]
+    public async Task PublishDraftRejectsACatalogPreparedFromDifferentSource()
+    {
+        await RunCaseAsync(true, false, async fixture =>
+        {
+            await fixture.AddCommitAsync("src.txt", "source change");
+            await fixture.WriteCatalogForHeadAsync();
+            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            string remoteMainBefore = await fixture.RemoteMainCommitAsync();
+            fixture.WriteCatalog(fixture.InitialHead);
+
+            ProcessResult result = await fixture.RunReleaseAsync("-PublishDraft");
 
             AssertFailure(result);
-            Assert.AreEqual(fixture.InitialHead, await fixture.HeadCommitAsync());
-            Assert.AreEqual(remoteBefore, await fixture.RemoteMainCommitAsync());
-            Assert.IsNull(await fixture.LocalTagCommitAsync(Tag));
-            Assert.IsNull(await fixture.LocalTagCommitAsync(Tag + "-preview.1"));
-            CollectionAssert.AreEqual(manifestBefore, File.ReadAllBytes(fixture.UpdateManifestPath));
-            Assert.AreEqual("source", File.ReadAllText(Path.Combine(fixture.Root, "docs", "index.html")));
-            Assert.AreEqual(0, fixture.GhLogLines().Count, result.CombinedOutput);
+            StringAssert.Contains(result.CombinedOutput, "src.txt");
+            Assert.IsFalse(fixture.GhLogLines().Any(line => line.Contains("--draft=false", StringComparison.Ordinal)));
+            Assert.AreEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
         });
+    }
+
+    /// <summary>
+    /// 目録の生成元とHEADのツリーに、tests/配下・ルートのupdate.json・docs/直下の*.html・docs/.nojekyll以外の差がある入力を拒否し、差のあるパスを表示する。
+    /// 名前が似ているだけのパス(tests-data/、src/tests/、nested/update.json、docs/の下位のhtml、docs/のmd)を除外する誤りと、
+    /// リネームで除外対象へ移した元パスの削除を見落とす誤りを検出する。
+    /// </summary>
+    /// <remarks>この検査が無ければ成功する入力から、生成元からのコミット一つだけを足す。除外対象と対象外が混在する行は、対象外のパスだけを表示する。</remarks>
+    [TestMethod]
+    [DataRow("src.txt")]
+    [DataRow("docs/guide.md")]
+    [DataRow("docs/sub/page.html")]
+    [DataRow("tests-data/x.txt")]
+    [DataRow("src/tests/x.txt")]
+    [DataRow("nested/update.json")]
+    [DataRow("rename")]
+    [DataRow("mixed")]
+    public async Task CreateDraftRejectsSourceDifferencesOutsideTheExcludedPaths(string change)
+    {
+        await RunCaseAsync(false, false, async fixture =>
+        {
+            string[] offending;
+            string[] allowed = [];
+            switch (change)
+            {
+                case "rename":
+                    await fixture.AddCommitAsync("source.txt", "content");
+                    await fixture.WriteCatalogForHeadAsync();
+                    await fixture.RenameCommitAsync("source.txt", "tests/source.txt");
+                    offending = ["source.txt"];
+                    allowed = ["tests/source.txt"];
+                    break;
+                case "mixed":
+                    await fixture.AddFilesCommitAsync(("tests/a.txt", "a"), ("docs/page.html", "page"), ("src.txt", "source"));
+                    offending = ["src.txt"];
+                    allowed = ["tests/a.txt", "docs/page.html"];
+                    break;
+                default:
+                    await fixture.AddCommitAsync(change, "changed");
+                    offending = [change];
+                    break;
+            }
+            Func<ProcessResult, Task> assertUnchanged = await CaptureUnchangedStateAsync(fixture);
+
+            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
+
+            await assertUnchanged(result);
+            // PowerShellのエラー表示は色指定を含み、メッセージの最初の改行以降を装飾付きの行へ折り返すため、装飾を除いて行末のパスを照合する。
+            string[] lines = System.Text.RegularExpressions.Regex.Replace(result.CombinedOutput, "\u001B\\[[0-9;]*m", "")
+                .Split('\n').Select(line => line.Trim()).ToArray();
+            bool Listed(string path) => lines.Any(line => line == path || line.EndsWith(" " + path, StringComparison.Ordinal));
+            foreach (string path in offending) { Assert.IsTrue(Listed(path), result.CombinedOutput); }
+            foreach (string path in allowed) { Assert.IsFalse(Listed(path), result.CombinedOutput); }
+        });
+    }
+
+    /// <summary>
+    /// 目録の生成元からの差が除外対象(tests/配下の追加、update.jsonの変更、docs/直下のhtmlの追加と変更、docs/.nojekyllの変更)だけなら、
+    /// また目録の生成元が祖先ではなくても同じツリーのコミットなら受理し、draft作成まで進む。コミットIDの一致や祖先関係で判定して、
+    /// 同じソースの候補を拒否する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("excluded-paths")]
+    [DataRow("same-tree-non-ancestor")]
+    public async Task CreateDraftAcceptsExcludedPathsAndANonAncestorCommitWithTheSameTree(string kind)
+    {
+        await RunCaseAsync(false, false, async fixture =>
+        {
+            if (kind == "excluded-paths")
+            {
+                await fixture.AddFilesCommitAsync(
+                    ("tests/new.txt", "new"),
+                    ("tests/deep/x.txt", "deep"),
+                    ("update.json", "{\"unchanged\":false}\n"),
+                    ("docs/index.html", "edited"),
+                    ("docs/extra.html", "added"),
+                    ("docs/.nojekyll", "marker"));
+            }
+            else
+            {
+                fixture.WriteCatalog(await fixture.CreateSameTreeRootCommitAsync());
+            }
+
+            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
+
+            AssertSuccess(result);
+            Assert.AreEqual(await fixture.HeadCommitAsync(), await fixture.LocalTagCommitAsync(Tag));
+        });
+    }
+
+    /// <summary>
+    /// -CreateDraftの再実行(HEADが生成物のコミットだけ進んだ状態)も成功し、新しいコミットを作らず、タグも同じHEADを指したままにする。
+    /// -CreateDraftがコミットする生成物と除外対象が食い違い、再実行が生成元の不一致で失敗する誤りや、再実行のたびにコミットが増える誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task CreateDraftCanBeRunTwiceWithoutCreatingAnotherCommit()
+    {
+        await RunCaseAsync(true, false, async fixture =>
+        {
+            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            string releaseHead = await fixture.HeadCommitAsync();
+            Assert.AreNotEqual(fixture.InitialHead, releaseHead);
+
+            ProcessResult second = await fixture.RunReleaseAsync("-CreateDraft");
+
+            AssertSuccess(second);
+            Assert.AreEqual(releaseHead, await fixture.HeadCommitAsync(), second.CombinedOutput);
+            Assert.AreEqual(releaseHead, await fixture.LocalTagCommitAsync(Tag));
+        });
+    }
+
+    /// <summary>失敗した公開操作が残していないことを後から確かめる、操作前の状態の確認を捕捉します。</summary>
+    /// <remarks>
+    /// 戻り値の検査は、失敗、HEAD・remote main・update.json・docs/index.htmlの不変、正式タグとpreview tagの不在(ローカルとremote)、
+    /// ghのRelease操作が0件であることを確認します。
+    /// </remarks>
+    private static async Task<Func<ProcessResult, Task>> CaptureUnchangedStateAsync(ReleaseFixture fixture)
+    {
+        string head = await fixture.HeadCommitAsync();
+        string remoteMain = await fixture.RemoteMainCommitAsync();
+        byte[] manifest = File.ReadAllBytes(fixture.UpdateManifestPath);
+        byte[] docs = File.ReadAllBytes(Path.Combine(fixture.Root, "docs", "index.html"));
+        return async result =>
+        {
+            AssertFailure(result);
+            Assert.AreEqual(head, await fixture.HeadCommitAsync(), result.CombinedOutput);
+            Assert.AreEqual(remoteMain, await fixture.RemoteMainCommitAsync(), result.CombinedOutput);
+            foreach (string tag in new[] { Tag, Tag + "-preview.1" })
+            {
+                Assert.IsNull(await fixture.LocalTagCommitAsync(tag), result.CombinedOutput);
+                Assert.IsNull(await fixture.RemoteTagCommitAsync(tag), result.CombinedOutput);
+            }
+            CollectionAssert.AreEqual(manifest, File.ReadAllBytes(fixture.UpdateManifestPath));
+            CollectionAssert.AreEqual(docs, File.ReadAllBytes(Path.Combine(fixture.Root, "docs", "index.html")));
+            Assert.AreEqual(0, fixture.GhLogLines().Count(line => line.StartsWith("release ", StringComparison.Ordinal)), result.CombinedOutput);
+        };
     }
 
     /// <summary>
@@ -304,7 +513,8 @@ public sealed class ReleaseScriptVersionSourceTests
             switch (mismatch)
             {
                 case "head":
-                    await fixture.AddCommitAsync("after-release.txt", "head moved");
+                    // 生成元との差が除外対象(tests/配下)だけなので生成元の検査は通り、タグとHEADの不一致で止まる。
+                    await fixture.AddCommitAsync("tests/after-release.txt", "head moved");
                     break;
                 case "remote-tag":
                     await fixture.SetRemoteTagCommitAsync(fixture.InitialHead);
@@ -315,8 +525,8 @@ public sealed class ReleaseScriptVersionSourceTests
                     string packageHash = Convert.ToHexString(
                         SHA256.HashData(File.ReadAllBytes(fixture.NormalPackagePath)));
                     fixture.RewriteNormalPackageContent();
-                    // 合格した新候補でも追跡中のmanifestと異なれば公開できないことを分けて確認します。
-                    fixture.WriteFullEvidence();
+                    // 内容が整合した新しい目録でも追跡中のmanifestと異なれば公開できないことを分けて確認します。
+                    fixture.WriteCatalog(fixture.InitialHead);
                     Assert.AreEqual(packageLength, new FileInfo(fixture.NormalPackagePath).Length);
                     CollectionAssert.AreEqual(packageEntries, fixture.ZipEntryNames(fixture.NormalPackagePath));
                     Assert.AreNotEqual(
@@ -461,6 +671,7 @@ public sealed class ReleaseScriptVersionSourceTests
             string previewTag = Tag + "-preview.1";
             await fixture.CreateLocalTagAsync(previewTag, fixture.InitialHead);
             await fixture.AddCommitAsync("dev-change.txt", "new dev head");
+            await fixture.WriteCatalogForHeadAsync();
 
             ProcessResult result = await fixture.RunReleaseAsync("-CreatePrereleaseDraft");
 
@@ -665,8 +876,6 @@ public sealed class ReleaseScriptVersionSourceTests
 
         public string CatalogPath => Path.Combine(DistRoot, "catalog.json");
 
-        public string SummaryPath => workspace.GetPath("full-summary.json");
-
         public string NormalPackagePath { get; }
 
         public string MetadataPackagePath { get; }
@@ -716,13 +925,36 @@ public sealed class ReleaseScriptVersionSourceTests
             environment = CreateEnvironment();
             await RunGitAsync("config", "remote.origin.url", RemotePath);
             InitialHead = template.InitialHead;
+            WriteCatalog(InitialHead);
         }
 
-        public async Task AddCommitAsync(string relativePath, string content)
+        public Task AddCommitAsync(string relativePath, string content) => AddFilesCommitAsync((relativePath, content));
+
+        /// <summary>指定したファイルを必要なディレクトリごと書き、一つのコミットにまとめます。</summary>
+        public async Task AddFilesCommitAsync(params (string RelativePath, string Content)[] files)
         {
-            File.WriteAllText(Path.Combine(Root, relativePath), content, Encoding.UTF8);
-            await RunGitAsync("add", "--", relativePath);
+            foreach ((string relativePath, string content) in files)
+            {
+                string path = Path.Combine(Root, relativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new InvalidOperationException(relativePath));
+                File.WriteAllText(path, content, Encoding.UTF8);
+            }
+            await RunGitAsync(new[] { "add", "--" }.Concat(files.Select(file => file.RelativePath)).ToArray());
             await RunGitAsync("commit", "-m", "source change");
+        }
+
+        /// <summary>追跡中のファイルを移動して一つのコミットにします。</summary>
+        public async Task RenameCommitAsync(string from, string to)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Root, to)) ?? throw new InvalidOperationException(to));
+            await RunGitAsync("mv", from, to);
+            await RunGitAsync("commit", "-m", "move file");
+        }
+
+        /// <summary>現在のHEADと同じツリーを持ち、HEADの祖先ではない親なしのコミットを作り、そのIDを返します。</summary>
+        public async Task<string> CreateSameTreeRootCommitAsync()
+        {
+            return await RunGitAsync("commit-tree", "HEAD^{tree}", "-m", "same tree");
         }
 
         public async Task SeedExistingManifestAsync(string version, string releaseTag, string publishedAt)
@@ -797,28 +1029,13 @@ public sealed class ReleaseScriptVersionSourceTests
             File.WriteAllText(GhAssetsPath, json, Encoding.ASCII);
         }
 
-        /// <summary>指定した合格根拠だけを壊し、公開副作用前の拒否を観測します。</summary>
-        public void InvalidateFullEvidence(string mismatch)
+        /// <summary>目録を読み、変更してから書き戻します。</summary>
+        public void ModifyCatalog(Action<JsonObject> change)
         {
-            if (mismatch == "missing") { File.Delete(SummaryPath); return; }
-            if (mismatch == "zip") { RewriteNormalPackageContent(); return; }
-            JsonNode summary = JsonNode.Parse(File.ReadAllText(SummaryPath))
-                ?? throw new InvalidDataException("summary がありません。");
-            JsonNode artifact = summary["releaseArtifacts"]?[0]
-                ?? throw new InvalidDataException("公開 ZIP がありません。");
-            switch (mismatch)
-            {
-                case "profile": summary["profile"] = "verify"; break;
-                case "failed": summary["passed"] = false; break;
-                case "catalog": summary["distributionCatalog"] = workspace.GetPath("other-catalog.json"); break;
-                case "set": summary["releaseArtifacts"] = new JsonArray(artifact.DeepClone()); break;
-                case "hash": artifact["sha256"] = new string('0', 64); break;
-                case "size": artifact["sizeBytes"] = new FileInfo(NormalPackagePath).Length + 1; break;
-                case "version": artifact["version"] = "1.0.0.0"; break;
-                case "path": artifact["packagePath"] = MetadataPackagePath; break;
-                default: throw new ArgumentException("不明な不一致条件です。", nameof(mismatch));
-            }
-            File.WriteAllText(SummaryPath, summary.ToJsonString());
+            JsonObject catalog = JsonNode.Parse(File.ReadAllText(CatalogPath))?.AsObject()
+                ?? throw new InvalidDataException("catalog がありません。");
+            change(catalog);
+            File.WriteAllText(CatalogPath, catalog.ToJsonString());
         }
 
         public void RewriteNormalPackageContent()
@@ -851,7 +1068,7 @@ public sealed class ReleaseScriptVersionSourceTests
                 ["GH_FAIL_EDIT"] = FailReleasePublication ? "1" : null
             };
             return RunProcessAsync(pwshPath, new[] { "-NoProfile", "-NonInteractive", "-File", ScriptPath,
-                "-DistributionCatalog", CatalogPath, "-FullSummary", SummaryPath }.Concat(arguments), Root, additions);
+                "-DistributionCatalog", CatalogPath }.Concat(arguments), Root, additions);
         }
 
         public async Task AdvanceRemoteMainOnIndependentCloneAsync()
@@ -953,8 +1170,6 @@ public sealed class ReleaseScriptVersionSourceTests
                 CreateZip(MetadataPackagePath, includeMetadata: true);
             }
 
-            WriteFullEvidence();
-
             File.Delete(GhStatePath);
             File.WriteAllText(GhAssetsPath, BuildAssetJson(includeMetadata), Encoding.ASCII);
             File.WriteAllText(GhLogPath, string.Empty, Encoding.UTF8);
@@ -962,31 +1177,27 @@ public sealed class ReleaseScriptVersionSourceTests
             File.WriteAllText(Path.Combine(FakeBinRoot, "uv.cmd"), FakeUvScript, Encoding.ASCII);
         }
 
-        /// <summary>現在のfixture ZIPに合格記録を接続し、公開時の入力照合を通す前提を用意します。</summary>
-        public void WriteFullEvidence()
+        /// <summary>
+        /// 現在のfixture ZIPの実体を記録した配布候補の目録を書きます。SourceCommitは指定値(nullはJSONのnull)を記録し、
+        /// omitSourceCommitがtrueならキーごと省きます。
+        /// </summary>
+        public void WriteCatalog(string? sourceCommit, bool omitSourceCommit = false)
         {
-            object Artifact(string path) => new
+            JsonObject Artifact(string path) => new()
             {
-                version = Version,
-                packagePath = path,
-                sizeBytes = new FileInfo(path).Length,
-                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant()
+                ["version"] = Version,
+                ["packagePath"] = path,
+                ["sizeBytes"] = new FileInfo(path).Length,
+                ["sha256"] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant()
             };
-            object normal = Artifact(NormalPackagePath);
-            object? metadata = File.Exists(MetadataPackagePath) ? Artifact(MetadataPackagePath) : null;
-            File.WriteAllText(CatalogPath, JsonSerializer.Serialize(new
-            {
-                Current = normal,
-                CurrentWithMetadata = metadata
-            }));
-            File.WriteAllText(SummaryPath, JsonSerializer.Serialize(new
-            {
-                profile = "full",
-                passed = true,
-                distributionCatalog = CatalogPath,
-                releaseArtifacts = metadata is null ? new[] { normal } : new[] { normal, metadata }
-            }));
+            var catalog = new JsonObject { ["Current"] = Artifact(NormalPackagePath) };
+            if (File.Exists(MetadataPackagePath)) { catalog["CurrentWithMetadata"] = Artifact(MetadataPackagePath); }
+            if (!omitSourceCommit) { catalog["SourceCommit"] = sourceCommit; }
+            File.WriteAllText(CatalogPath, catalog.ToJsonString());
         }
+
+        /// <summary>現在のHEADを生成元として目録を作り直します。生成元のソースを変える前提のケースで使います。</summary>
+        public async Task WriteCatalogForHeadAsync() => WriteCatalog(await HeadCommitAsync());
 
         private async Task InitializeGitAsync()
         {

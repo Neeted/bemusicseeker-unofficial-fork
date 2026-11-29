@@ -84,6 +84,12 @@ public sealed record DistributionCatalog(DistributionArtifact Legacy, Distributi
     /// <summary>通常Currentと同一のpublish出力・版を持つmetadata同梱ZIPです。</summary>
     public DistributionArtifact? CurrentWithMetadata { get; init; }
 
+    /// <summary>
+    /// 候補を生成したときのHEADのコミットIDです。生成時の作業ツリーがクリーンな場合だけ記録し、そうでなければnullです。
+    /// 公開手順(release.ps1)が候補と公開時のソースの一致を確かめる根拠にします。Fullとこのcatalogの読取りは値の有無を検査しません。
+    /// </summary>
+    public string? SourceCommit { get; init; }
+
     /// <summary>runnerと直接module実行で共用するcatalogの環境変数名です。</summary>
     public const string EnvironmentVariable = "BMS_TEST_DISTRIBUTION_CATALOG";
 

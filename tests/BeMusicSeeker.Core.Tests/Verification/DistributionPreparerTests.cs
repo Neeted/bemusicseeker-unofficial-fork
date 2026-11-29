@@ -142,6 +142,12 @@ public sealed class DistributionPreparerTests
             """);
         async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
         {
+            if (name == "source-commit")
+            {
+                // gitは実リポジトリではなく専有fixtureへ向くため、応答だけを代替します。
+                await action(DistributionFixture.RespondToSourceGit, Deadline(), default);
+                return;
+            }
             int commands = 0;
             bool next = name == "publish-next";
             string root = Path.Combine(runRoot, next ? "next" : "v");
@@ -190,7 +196,98 @@ public sealed class DistributionPreparerTests
         Assert.AreEqual(currentApp, catalog.Current.AppPublishRoot);
         Assert.AreEqual(nextApp, catalog.Next.AppPublishRoot);
         Assert.AreEqual(includeMetadata, catalog.CurrentWithMetadata is not null);
+        Assert.AreEqual(DistributionFixture.HeadCommit, catalog.SourceCommit);
         Assert.AreEqual(parentEncoding, Console.OutputEncoding);
+    }
+
+    /// <summary>
+    /// 生成元のgitを最初の配布段階より前に実行し、作業ツリーがクリーンなときだけHEADのコミットID(前後空白除去)をcatalogへ記録します。
+    /// 追跡済みの変更や未追跡fileだけがある状態でも値を記録する誤り、gitを配布段階の後に実行して候補とずれた状態を記録する誤りを検出します。
+    /// </summary>
+    /// <remarks>gitは引数が完全一致したときだけ応答する代替で観測し、catalog.jsonは生のJSONとして読みます。実gitの応答は代用しません。</remarks>
+    [TestMethod]
+    [DataRow("clean")]
+    [DataRow("tracked-change")]
+    [DataRow("untracked-only")]
+    public async Task CatalogRecordsTheHeadCommitOnlyForACleanWorkingTree(string state)
+    {
+        using var fixture = new DistributionFixture();
+        fixture.CreateLegacy();
+        string status = state switch
+        {
+            "clean" => "",
+            "tracked-change" => " M BeMusicSeeker/App.xaml.cs\n",
+            _ => "?? new-file.txt\n",
+        };
+        var order = new List<string>();
+        async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
+        {
+            order.Add("stage:" + name);
+            await action((executable, arguments, _) =>
+            {
+                if (executable == "git" && arguments.SequenceEqual(new[] { "status", "--porcelain" }))
+                {
+                    order.Add("git status");
+                    return Task.FromResult(new ProcessCompletion(0, status, ""));
+                }
+                if (executable == "git" && arguments.SequenceEqual(new[] { "rev-parse", "HEAD" }))
+                {
+                    order.Add("git rev-parse");
+                    return Task.FromResult(new ProcessCompletion(0, "  " + DistributionFixture.HeadCommit + "\r\n", ""));
+                }
+                if (executable == "pwsh" && name.StartsWith("publish-", StringComparison.Ordinal))
+                {
+                    if (arguments[^1].Contains(" -ArtifactRoot ", StringComparison.Ordinal)) { fixture.CreatePublishedVariant(name == "publish-next"); }
+                    return Task.FromResult(new ProcessCompletion(0, "", ""));
+                }
+                throw new InvalidOperationException($"想定外のcommandです: {executable} {string.Join(' ', arguments)}");
+            }, Deadline(), default);
+        }
+
+        string catalogPath = await DistributionPreparer.PrepareAsync(fixture.Root, fixture.PathFor("candidate"), Stage);
+
+        Assert.AreEqual("stage:source-commit", order[0]);
+        Assert.AreEqual("git status", order[1]);
+        Assert.IsTrue(order.IndexOf("git status") < order.IndexOf("stage:legacy-artifact"));
+        if (state == "clean") { Assert.IsTrue(order.IndexOf("git rev-parse") < order.IndexOf("stage:legacy-artifact")); }
+        using var raw = JsonDocument.Parse(File.ReadAllText(catalogPath));
+        bool present = raw.RootElement.TryGetProperty("SourceCommit", out JsonElement value) && value.ValueKind != JsonValueKind.Null;
+        if (state == "clean")
+        {
+            Assert.IsTrue(present);
+            Assert.AreEqual(DistributionFixture.HeadCommit, value.GetString());
+        }
+        else { Assert.IsFalse(present); }
+    }
+
+    /// <summary>
+    /// git statusまたはgit rev-parseが非ゼロで終了したら候補生成を失敗させ、以降の段階を開始せずcatalog.jsonも公開しません。
+    /// gitの失敗を値なしの候補へ読み替えて公開候補を作る誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("status")]
+    [DataRow("rev-parse")]
+    public async Task GitFailureFailsCandidateGenerationWithoutPublishingTheCatalog(string failing)
+    {
+        using var fixture = new DistributionFixture();
+        fixture.CreateLegacy();
+        var stages = new List<string>();
+        async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
+        {
+            stages.Add(name);
+            await action((executable, arguments, _) =>
+            {
+                string verb = arguments[0];
+                if (executable != "git" || (verb != "status" && verb != "rev-parse")) { throw new InvalidOperationException("想定外のcommandです: " + executable); }
+                return Task.FromResult(verb == failing ? new ProcessCompletion(128, "", "fatal: git fixture")
+                    : new ProcessCompletion(0, verb == "status" ? "" : DistributionFixture.HeadCommit, ""));
+            }, Deadline(), default);
+        }
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => DistributionPreparer.PrepareAsync(fixture.Root, fixture.PathFor("candidate"), Stage));
+
+        CollectionAssert.AreEqual(new[] { "source-commit" }, stages);
+        Assert.IsFalse(File.Exists(fixture.PathFor("candidate/catalog.json")));
     }
 
     /// <summary>存在する出力や相対出力を拒否し、既存内容を変更せず準備段階も開始しません。</summary>
@@ -218,6 +315,7 @@ public sealed class DistributionPreparerTests
         FileStream? held = null;
         async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
         {
+            if (name == "source-commit") { await action(DistributionFixture.RespondToSourceGit, Deadline(), default); return; }
             if (name == "publish-next")
             {
                 held = new FileStream(fixture.PathFor("candidate/catalog.json.tmp"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -258,6 +356,7 @@ public sealed class DistributionPreparerTests
         async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
         {
             stages.Add(name);
+            if (name == "source-commit") { await action(DistributionFixture.RespondToSourceGit, Deadline(), default); return; }
             await action((_, args, _) =>
             {
                 commands++;
@@ -273,7 +372,8 @@ public sealed class DistributionPreparerTests
         await Assert.ThrowsAsync<Exception>(() => DistributionPreparer.PrepareAsync(fixture.Root, fixture.PathFor("candidate"), Stage));
         Assert.AreEqual(failingStage == "publish-v" ? 1 : 3, commands);
         Assert.AreEqual(failingStage == "publish-v" ? 1 : 2, publishes);
-        CollectionAssert.AreEqual(failingStage == "publish-v" ? new[] { "legacy-artifact", "publish-v" } : ["legacy-artifact", "publish-v", "publish-next"], stages);
+        CollectionAssert.AreEqual(failingStage == "publish-v" ? new[] { "source-commit", "legacy-artifact", "publish-v" }
+            : ["source-commit", "legacy-artifact", "publish-v", "publish-next"], stages);
         Assert.IsFalse(File.Exists(fixture.PathFor("candidate/catalog.json")));
     }
 
@@ -293,6 +393,7 @@ public sealed class DistributionPreparerTests
         async Task Stage(string name, Func<ExecuteCommand, ProcessDeadline, CancellationToken, Task> action)
         {
             stages.Add(name);
+            if (name == "source-commit") { await action(DistributionFixture.RespondToSourceGit, Deadline(), default); return; }
             if (name == "legacy-artifact") { await action((_, _, _) => throw new InvalidOperationException(), Deadline(), default); return; }
             Assert.AreEqual("publish-v", name);
             // 製品はpublishの実行前にcandidate/vを参照・変更しないため、publish出力に当たる移動を期限の作成前に済ませ、期限内に含めない。
@@ -325,7 +426,7 @@ public sealed class DistributionPreparerTests
         Assert.IsTrue(layoutReached);
         Assert.IsTrue(layoutWaitCompleted);
         Assert.AreEqual(2, commands);
-        CollectionAssert.AreEqual(new[] { "legacy-artifact", "publish-v" }, stages);
+        CollectionAssert.AreEqual(new[] { "source-commit", "legacy-artifact", "publish-v" }, stages);
         Assert.IsFalse(File.Exists(fixture.PathFor("candidate/catalog.json")));
     }
 

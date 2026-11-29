@@ -133,6 +133,8 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 
 `prepare-candidate --output <専有の絶対パス>` は、存在しない専有の出力先に、CurrentとNextを各1回publishし、HTMLを含む公開可能なZIPを作ります。
 
+- 配布物の生成より前に、作業ツリーの状態を `git status --porcelain` で確認します。未追跡ファイルを含めて差分がなければ、HEADのコミットを生成元（`SourceCommit`）として配布候補の目録へ記録します。差分があれば記録しません。gitの実行が失敗した場合は、候補の生成を失敗とします。
+- 生成元の記録は、[公開時の候補の検査](../../devdocs/spec/development/release.md#下書きと公開)が使います。`full` は記録の有無と値を検査しません。
 - Native AOTのリンク準備が使う `vswhere.exe` がPATHから解決できず、Visual Studio Installerの標準の導入先（`ProgramFiles(x86)` 配下の `Microsoft Visual Studio\Installer`、環境変数がなければOSの既知フォルダー）にある場合だけ、その場所を `scripts/publish.ps1` が実行中のpublishのPATH先頭へ加え、1行を出力します。解決できるなら何もせず、終了時に元のPATHへ戻し、利用者の環境設定は変えません。
 - NextはCurrentの実バイナリの版の末尾を、桁あふれを検査して1増やした実行限定の版です。通常の公開版と `AssemblyVersion` は変えず、publishの `-ApplicationVersion` とvariant別の `ArtifactRoot` で分離します。
 - 生成したZIPは実publishのアプリ・更新プログラムと照合します。`update-managed-files.txt` 自身を除く全ファイルとの集合の一致、既存の配置、代表HTMLの `README.html` / `README.ja.html` の存在と非空、採用済みネイティブ部品のハッシュ・AMD64、テスト依存の混入を検査します。管理一覧の列挙順・改行は契約にしません。
@@ -161,7 +163,7 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 - 直接moduleへ配布候補の目録を渡す場合は、そのCurrent ZIPを専有領域へ展開した絶対パスも `BMS_TEST_APPLICATION_ROOT` に指定します。
 - 更新・故障の検査が明示する配置はこの選択で上書きせず、既存の `ExtractInstallationAsync` でケース専有に展開します。
 
-候補の再利用の条件は[実行範囲の選択](../../devdocs/spec/development/testing.md#実行範囲の選択)、公開の手順は[正式リリースの準備](../../devdocs/spec/development/release.md#正式リリースの準備)に従います。公開には `full` 合格時のsummaryに記録された通常ZIPと任意のメタデータ同梱ZIPをそのまま使い、後で再ビルドしたものを同一の検証済みとは扱いません。
+候補の再利用の条件は[実行範囲の選択](../../devdocs/spec/development/testing.md#実行範囲の選択)、公開の手順は[正式リリースの準備](../../devdocs/spec/development/release.md#正式リリースの準備)に従います。公開には `full` に合格した候補の通常ZIPと任意のメタデータ同梱ZIPをそのまま使い、後で再ビルドしたものを同一の検証済みとは扱いません。
 
 ### 更新の実配布境界
 
@@ -219,7 +221,6 @@ Windowsは同じアセンブリを、`Windows.Shell`（MainWindow・Playlist）�
 | `cleanupMs` | 重なりを除いた回収区間。`executionMs` の内数。 |
 | `totalMs` | 入口全体の経過時間。回収時間を重複して加算しない。 |
 | `passed` | 全選択moduleと必須IDを含む最終判定。 |
-| `distributionCatalog`・`releaseArtifacts` | 公開時に同じZIPを照合するための入力。 |
 
 ケースの所要時間や並行moduleの時間の合計を、全体の経過時間と比較しません。速度の目標を定める場合の比較方法は[テスト時間の短縮](../../devdocs/spec/development/test-runtime.md#テスト時間の短縮)に従い、制限時間の延長だけで達成とはしません。
 
