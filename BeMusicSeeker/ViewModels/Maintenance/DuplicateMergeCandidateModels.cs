@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Views;
 
 namespace BeMusicSeeker.ViewModels;
@@ -55,6 +56,12 @@ internal sealed class DuplicateMergeCandidateGroupState
     /// </summary>
     internal DuplicateMergeGroupInspection Inspection { get; set; }
 
+    /// <summary>今回採用した表示値をグループ内で比べた結果です。確認結果と独立に更新します。</summary>
+    internal (bool Title, bool Artist) RepresentativeMismatch { get; set; }
+
+    /// <summary>表示・検索・除外・並べ替えが共用する、現在の表示言語のSTATUSです。</summary>
+    internal string StatusText => Verification.FormatStatus(RepresentativeMismatch);
+
     /// <summary>SELECTを操作できるかです。統合不可のグループはオンにできません。</summary>
     internal bool CanSelect => Verification.Stage != DuplicateMergeVerificationStage.Unmergeable;
 }
@@ -62,7 +69,11 @@ internal sealed class DuplicateMergeCandidateGroupState
 /// <summary>グループの初期状態を、構築時に一度だけ導いた不変の値です。</summary>
 internal sealed record DuplicateMergeCandidateGroupInitial(
     DuplicateGroup Group, IReadOnlyList<string> Folders, string KeepFolder, bool KeepFixed, bool Unmergeable,
-    IReadOnlyList<string> RegisteredFolders);
+    IReadOnlyList<string> RegisteredFolders)
+{
+    /// <summary>構築時の代表TITLE・ARTISTがグループ内のフォルダ間で異なるかです。</summary>
+    internal (bool Title, bool Artist) RepresentativeMismatch { get; init; }
+}
 
 /// <summary>後続の単位が、表示中でSELECTがオンのグループから捕捉する変更不能な対象です。</summary>
 /// <param name="Group">対象のグループ。</param>
@@ -71,9 +82,26 @@ internal sealed record DuplicateMergeCandidateGroupInitial(
 /// <param name="KeepFixed">KEEPが固定かどうか。</param>
 /// <param name="RegisteredFolders">グループ内の登録範囲のフォルダ。一覧の構築時に捕捉した値です。</param>
 /// <param name="Verification">捕捉した時点の確認結果。一括整理の確認文が、未確認・要注意・衝突の有無を数える入力です。</param>
+/// <param name="CollisionCleanup">捕捉した時点の「衝突整理」の値。一括整理が、WAV・OGGの衝突整理を指定するかと残す形式を決める入力です。</param>
+/// <param name="DeleteMethod">捕捉した時点の「削除」の値。一括整理の確認文・要求・結果の案内が、削除するファイルの削除方法として共通に使う入力です。</param>
 internal sealed record DuplicateMergeCandidateGroupTarget(
     DuplicateGroup Group, IReadOnlyList<string> Folders, string KeepFolder, bool KeepFixed,
-    IReadOnlyList<string> RegisteredFolders, DuplicateMergeVerificationResult Verification = null);
+    IReadOnlyList<string> RegisteredFolders, DuplicateMergeVerificationResult Verification = null,
+    DuplicateMergeCollisionCleanupMode CollisionCleanup = DuplicateMergeCollisionCleanupMode.KeepBoth,
+    DuplicateOrganizeDeleteMethod DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin);
+
+/// <summary>統合候補一覧の「衝突整理」の値です。同名で衝突したWAVとOGGの、一括整理での扱いを決めます。同等性の判定によりません。捨てる形式は、「削除」の値の方法で削除します。</summary>
+public enum DuplicateMergeCollisionCleanupMode
+{
+    /// <summary>両方残します（既定）。</summary>
+    KeepBoth,
+
+    /// <summary>OGGを残し、WAVを削除します。</summary>
+    KeepOgg,
+
+    /// <summary>WAVを残し、OGGを削除します。</summary>
+    KeepWav
+}
 
 /// <summary>現在の状態表の一グループの識別とフォルダです。別のグループとの重なりを判定する入力です。</summary>
 /// <param name="Group">グループ。</param>
@@ -132,7 +160,7 @@ internal sealed class DuplicateMergeCandidateRow
     internal bool IsKeep => string.Equals(State.KeepFolder, Path, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>グループのSTATUSの表示文言です。読取りのたびに現在の表示言語で作ります。</summary>
-    internal string StatusText => State.Verification.FormatStatus();
+    internal string StatusText => State.StatusText;
 
     /// <summary>グループのSTATUSのツールチップです。読取りのたびに現在の表示言語と現在の上書きの設定で作ります。未確認はnullです。</summary>
     internal string StatusTooltipText => State.Verification.FormatTooltip(overwriteSettings());

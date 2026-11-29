@@ -32,6 +32,11 @@ internal sealed class PlaylistDetailDependencies
     internal List<PlaylistDetailSourceRow> Rows { get; }
     /// <summary>この元集合だけの参照bucketと実適用済み位置です。</summary>
     internal ChartListReferenceInput ReferenceInput;
+    /// <summary>
+    /// この元集合の行の本体候補の判定が照らした索引（反映済みの索引）への参照です。未構築は null です。
+    /// 版の番号や履歴は持たず、画面へ配送済みの索引と参照が異なるときだけ照合します。詳細の構築状態の排他（DetailBuildState.SyncRoot）の下でだけ更新します。
+    /// </summary>
+    internal CatalogBaseCandidateIndex ReconciledBaseCandidateIndex;
     /// <summary>構築中・採用待ちに受信した、境界を保つ参照確定です。適用後に除去します。</summary>
     internal readonly List<PlaylistReferenceCommitReceipt> ReferenceCommits = [];
     /// <summary>未配送の捕捉位置を待つ一つの元receiptと投影です。索引や履歴の正本にはしません。</summary>

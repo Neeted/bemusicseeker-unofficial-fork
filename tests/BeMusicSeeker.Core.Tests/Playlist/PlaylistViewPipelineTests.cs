@@ -2576,6 +2576,10 @@ public sealed class PlaylistViewPipelineTests
             MainViewOperationSection.FullScanCheck,
             ChartOperationSourceScope.Library);
         AssertMainViewOperationContext(
+            MainViewUpdateMode.WavMissingFilterSelected,
+            MainViewOperationSection.FullScanCheck,
+            ChartOperationSourceScope.Library);
+        AssertMainViewOperationContext(
             MainViewUpdateMode.ChartInfoParseErrorFilterSelected,
             MainViewOperationSection.ChartInfoParseError,
             ChartOperationSourceScope.Library);

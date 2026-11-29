@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Xml.Linq;
 using System.Xml.Serialization;
 using BeMusicSeeker.Models;
@@ -742,6 +743,79 @@ public sealed class CustomTableColumnFactoryTests
         }
     }
 
+    /// <summary>
+    /// 本体候補の列（BASE）は、判定が Available の行だけに非空のアイコン一字を中央へ出し、None・Owned の行は空文字にする。
+    /// 文字色は他の列と同じ既定色で専用色を持たず、編集できず、幅40固定でプレイリスト詳細の設定にだけ置く。
+    /// URL1列の文字色は、幅40・41・260のどれでも判定によらず既定色のままになる。
+    /// 判定による色の分岐の残存、アイコンの出る行の取り違え、編集可能・リサイズ可能な列、プレイリスト以外の表示種別への出現を検出する。
+    /// </summary>
+    [TestMethod]
+    public void BaseCandidateColumn_IconOnlyForAvailableWithDefaultColorAndNoEdit()
+    {
+        var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST);
+        settings.Url1.Visibility = Visibility.Visible;
+        settings.Url2.Visibility = Visibility.Visible;
+        var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
+        CustomTableColumn column = columns["BaseCandidate"];
+        Assert.AreEqual("BASE", column.Header);
+        Assert.AreEqual(nameof(PlaylistDetailSourceRow.BaseCandidateState), column.SortMemberPath);
+        Assert.AreEqual(CustomTableCellKind.FolderIcon, column.CellKind);
+        Assert.AreEqual(TextAlignment.Center, column.Alignment);
+        Assert.AreEqual((40, 40, false, true), (column.MinWidth, column.MaxWidth, column.CanResize, column.CanReorder));
+        Assert.IsNull(column.EditPropertyName, "編集できない。");
+        Assert.AreEqual(settings.Url2.DisplayIndex + 1, column.DisplayIndex, "既定の位置はURL2の直後。");
+
+        PlaylistDetailRow available = CreateBaseRow(PlaylistBaseCandidateState.Available);
+        PlaylistDetailRow none = CreateBaseRow(PlaylistBaseCandidateState.None);
+        PlaylistDetailRow owned = CreateBaseRow(PlaylistBaseCandidateState.Owned);
+        Assert.AreEqual(1, column.GetText(available).Length, "Available はアイコン一字。");
+        Assert.AreEqual(string.Empty, column.GetText(none));
+        Assert.AreEqual(string.Empty, column.GetText(owned));
+        // パレットは並列のテストやテーマ変更で作り直されうるため、ブラシの参照ではなく色の値で比べる。
+        Color defaultColor = ColorOf(CustomTablePalette.Current.DefaultForeground);
+        foreach (PlaylistDetailRow row in new[] { available, none, owned })
+        {
+            Assert.AreEqual(defaultColor, ColorOf(column.GetForeground(row)), "専用色を持たない。");
+        }
+        foreach (int width in new[] { 40, 41, 260, 40 })
+        {
+            columns["Url1"].Layout.Width = width;
+            foreach (PlaylistDetailRow row in new[] { available, none, owned })
+            {
+                Assert.AreEqual(defaultColor, ColorOf(columns["Url1"].GetForeground(row)), "URL1は判定によらず既定色。幅" + width);
+                Assert.AreEqual(defaultColor, ColorOf(columns["Url2"].GetForeground(row)), "URL2も既定色。幅" + width);
+            }
+        }
+        foreach (CustomTableColumnSettings.ViewKind kind in Enum.GetValues<CustomTableColumnSettings.ViewKind>().Where(kind => kind != CustomTableColumnSettings.ViewKind.PLAYLIST))
+        {
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(new CustomTableColumnSettings(kind)).Any(other => other.Id == "BaseCandidate"), kind.ToString());
+        }
+    }
+
+    /// <summary>指定した判定の行を、実の索引の照合で作ります。Available と None は未所持行で、索引に一致する題名・作者の組があるかだけが異なります。</summary>
+    private static PlaylistDetailRow CreateBaseRow(PlaylistBaseCandidateState state)
+    {
+        if (state == PlaylistBaseCandidateState.Owned)
+        {
+            ChartFile file = ChartTestValues.Empty() with { Path = @"C:\Songs\Owned\chart.bms", Md5 = "abcdefabcdefabcdefabcdefabcdefab", Title = "Song", Artist = "abc" };
+            return new PlaylistDetailSourceRow(new BMSTableEntry(file), file).CreateViewRow();
+        }
+        var builder = new CatalogBaseCandidateIndex.Builder();
+        builder.Add(new BaseCandidateKey("song", "abc", @"C:\BaseCandidates\F1"));
+        var entry = new BMSTableEntry { md5 = new string('9', 32), title = "Song", artist = "abc" };
+        PlaylistDetailSourceRow row = new PlaylistDetailSourceRow(entry, resolvedChart: null)
+            .WithBaseCandidate(state == PlaylistBaseCandidateState.Available ? ("song", "abc") : ("nothing", "abc"), builder.ToIndex());
+        Assert.AreEqual(state, row.BaseCandidateState);
+        return row.CreateViewRow();
+    }
+
+    /// <summary>単色のブラシの色を返します。単色でなければ失敗にします。</summary>
+    private static Color ColorOf(Brush brush)
+    {
+        Assert.IsInstanceOfType<SolidColorBrush>(brush);
+        return ((SolidColorBrush)brush).Color;
+    }
+
     /// <summary>一度生成した両URL列を40→41→広幅→40へ変え、空値も含め種別・配置・再クリック・tooltipが現在幅に追随し、編集・セルコピー・TSVは元URLを保つことを確認します。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -843,6 +917,39 @@ public sealed class CustomTableColumnFactoryTests
         Assert.AreEqual("https://example.test/main", columns["Url1"].GetTooltip(row));
         Assert.AreEqual("diff\nhttps://example.test/diff", columns["Url2"].GetTooltip(row));
         Assert.AreEqual("table A", columns["PlaylistSymbols"].GetTooltip(row));
+    }
+
+    /// <summary>
+    /// 統合候補一覧と整理候補一覧のSTATUS列のツールチップは420 DIPを最小幅として内容の幅まで広げ、メイン一覧のCOMMENT・MEMOは420 DIPの固定幅のままであることを確認します。
+    /// フルパスを含むSTATUSの説明を固定幅で折り返す誤りと、文章の列まで内容の幅へ広げる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void CandidateStatusColumns_GrowTooltipToContentWhileCommentAndMemoStayFixed()
+    {
+        var mainSettings = new CustomTableColumnSettings();
+        foreach (CustomTableColumnSettings.ColumnLayout layout in CustomTableColumnFactory.EnumerateMainColumnLayouts(mainSettings))
+        {
+            layout.DisplayIndex = -1;
+            layout.Visibility = Visibility.Visible;
+        }
+        var mainColumns = CustomTableColumnFactory.CreateMainColumns(mainSettings).ToDictionary(column => column.Id);
+        CustomTableColumn mergeStatus = CustomTableColumnFactory.CreateDuplicateCandidateColumns(new DuplicateMergeCandidateColumnSettings())
+            .Single(column => column.Id == "Status");
+        CustomTableColumn audioStatus = CustomTableColumnFactory.CreateAudioDuplicateCandidateColumns(new AudioDuplicateCandidateColumnSettings())
+            .Single(column => column.Id == "Status");
+
+        foreach (CustomTableColumn status in new[] { mergeStatus, audioStatus })
+        {
+            Assert.AreEqual(420d, status.TooltipTextWidth);
+            Assert.IsTrue(status.TooltipGrowsToContent);
+        }
+        foreach (string id in new[] { "Comment", "Memo" })
+        {
+            Assert.AreEqual(420d, mainColumns[id].TooltipTextWidth);
+            Assert.IsFalse(mainColumns[id].TooltipGrowsToContent);
+        }
+        // 幅の指定がない列は、広げる指定を持ちません。
+        Assert.IsFalse(mainColumns["Warning"].TooltipGrowsToContent);
     }
 
     /// <summary>異文化と非Gregorian暦でも再生中の複合状態・キー数・率・健全率・統計値・日付を固定書式と既存丸めで表示することを確認し、状態分類や数値の尺度を変える誤りを検出します。</summary>

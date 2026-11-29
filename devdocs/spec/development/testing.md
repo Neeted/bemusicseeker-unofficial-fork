@@ -38,12 +38,12 @@
 
 必要な実行検証の成功と独立した最終静的レビューの合格を揃えて、通常開発のコミット・`dev` への統合を行えます。軽微な修正で `verify` とレビューを省略できる条件は[工程の適用範囲](agent-workflow.md#工程の適用範囲)に従います。文書のみの変更は[文書と検証](../../../AGENTS.md#文書と検証)に従います。
 
-`full` は正式リリース前の公開候補に必須です。公開時には合格summaryと同じZIPを照合し、後で再生成したものへ差し替えません。公開までの順序は[リリース手順](release.md#正式リリースの準備)に従います。
+`full` は正式リリース前の公開候補に必須で、`main` へのマージ前に実行します。合格した候補のZIPをそのまま公開し、後で再生成したものへ差し替えません。合格の確認は手順で行い、公開スクリプトは `full` の結果を判定しません。公開までの順序と、公開時に候補へ行う検査は[リリース手順](release.md#正式リリースの準備)に従います。
 
 公開候補は、次の条件で再利用を判断します。
 
 - テストだけを変更し、製品・依存関係・配布設定・同梱資料やその内容が変わらない場合は、通常のGit差分を確認して同じ候補を再利用できます。
-- それらが変わった場合は、新しい候補を生成して `full` を再実行します。
+- それらが変わった場合は、新しい候補を生成して `full` を再実行します。公開スクリプトは、候補の生成元のコミットと公開するHEADの間で `tests/` 配下以外に差があると停止します。
 - `full` の自動整形による変更も、同じ基準で判断します。
 
 配布スクリプトや更新処理を開発中に変更する場合も、通常の最終検証は `verify` とし、変更した契約を確認できる関連テスト・受入検証を絞って追加します。必要なら開発中にも `full` を実行できますが、変更ファイルの種類や将来のリリースだけを理由に、コミット前の `full` を必須にしません。次版のリリースノート作成や、配布物に含まれる実行時設定の変更だけでも同様です。レビューでは作業段階と変更の影響を確認し、変更固有の検証が不足する場合は、その対象と確認すべき契約を示します。
@@ -58,7 +58,7 @@
 
 同一ワークツリーでも静的レビューと実行検証は並行できます。その間は次を守ります。
 
-- レビュー対象と判断に使う共有依存を固定し、それらを書き換える編集・自動整形・生成処理を止めます。必要な自動整形は凍結前に済ませます。標準入口に自動整形が含まれる場合は、その工程をレビューと重ねません。
+- レビュー対象と判断に使う共有依存を固定し、それらを書き換える編集・自動整形・生成処理を止めます。必要な自動整形は凍結前に済ませます。標準入口に自動整形が含まれる場合は、[手動の整形入口](#自動整形の対象と実行)で先に整形した版を凍結し、内容を変える整形をレビューと重ねません。
 - ソースを変更しないテストと、レビュー対象外の生成物だけを書くビルドは継続できます。
 - 実行中のテストが読むバイナリやデータをビルド等で上書きしません。別ワークツリーを含め、共有出力・設定・DB等の資源衝突を避けます。
 
@@ -242,8 +242,8 @@ ScenariosとDesktopの必須ID、各段階とケースの制限時間、候補�
 | 手動・標準の整形、前段失敗 | [RepositoryFormatter](../../../tests/BeMusicSeeker.TestSupport/Verification/RepositoryFormatter.cs)、[手動入口](../../../scripts/format-code.ps1) | Coreの `RepositoryFormatterTests`・`VerificationRunnerTests` が、Gitの三集合、全体整形、`NoRestore`、共有期限、実際のアダプター、元の診断・非ゼロ終了と後続の停止、整形と同時のビルドの取消と、整形が内容を変えた場合の再ビルドによる置換を確認する。 |
 | 各段階の期限・診断・停止 | [VerificationRunner](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationRunner.cs)、[検証スクリプト群](../../../scripts) | 実行に使う期限とプロセス所有情報、失敗時の診断・残留を確認する。 |
 | 失敗時の差し戻し・再実行 | [エージェント運用](agent-workflow.md#不備の差し戻し)、本書 | 修正担当への差し戻し、同一版の再実行と修正後の検証、反復回数による再計画を区別する。 |
-| 公開旧版の適用・現行更新 | [Scenarios/Update](../../../tests/BeMusicSeeker.Scenarios.Tests/Update) | `LegacyUpdaterDistributionMigrationTests`・`UpdaterPackageSyncTests` と `SC-CurrentUpdate` で実配布の適用・保存・再起動を確認する。UIの更新ダイアログからの提示・適用・別PIDの再起動と同じ配信での非循環は、[Desktop.E2E/Update](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update) の `SC-15A` が実UIAで確認する。更新ツールの再起動失敗から、前版への巻き戻し・失敗記録の公開・次の明示起動での通知と記録の消費・配信を本物のNextへ切り替えた次の更新までの連続した流れは、同じ場所の `SC-15C` が実UIAで確認する。 |
-| 利用済み設定・既存DBの移行 | [Scenarios/Acceptance](../../../tests/BeMusicSeeker.Scenarios.Tests/Acceptance) | `PublishedExistingDataAcceptanceTests` で、Standalone・LR2の各2起動、意味の保持・設定の安定と元入力の保持を確認する。 |
+| 公開旧版の適用・現行更新 | [Scenarios/Update](../../../tests/BeMusicSeeker.Scenarios.Tests/Update) | `LegacyUpdaterDistributionMigrationTests`・`UpdaterPackageSyncTests` と `SC-CurrentUpdate` で実配布の適用・保存・再起動を確認する。UIの更新ダイアログからの提示・適用・別PIDの再起動と同じ配信での非循環は、[Desktop.E2E/Update](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update) の `SC-15A` が実UIAで確認する。更新ツールの再起動失敗から、前版への巻き戻し・前版の自動再起動・失敗記録の公開・再起動した前版での通知と記録の消費・配信を本物のNextへ切り替えた次の更新までの連続した流れは、同じ場所の `SC-15C` が実UIAで確認する。 |
+| 利用済み設定・既存DBの移行 | [Scenarios/Acceptance](../../../tests/BeMusicSeeker.Scenarios.Tests/Acceptance) | `PublishedExistingDataAcceptanceTests` で、Standalone・LR2の各2起動、意味の保持・設定の安定（スター依頼の起動の回数と次の表示予定の2項目は[通常起動ごとに更新される](../ui/github-star-prompt.md#起動の数え方)ため除く）と元入力の保持を確認する。 |
 | 予期しない所有モーダルの拒否 | [PublishedApplicationSession](../../../tests/BeMusicSeeker.TestSupport/Scenarios/PublishedApplicationSession.cs) | `SC-ExistingData`・`SC-CurrentUpdate`・`SC-16` が実際の所有Windowと通常終了を観測し、自動応答で異常を隠さない。スキーマ確認と初期化失敗の通知は、所有モーダルの観測で検出する。 |
 
 ## 関連資料

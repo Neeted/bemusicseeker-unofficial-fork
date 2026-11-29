@@ -20,7 +20,13 @@
 
 `KeywordSearchSavedQueryOwner` は、保存用の接続先を明示的に受け取ります。保存先の設定値の更新に成功した後で、メモリ上の順序、候補、変更通知を更新します。設定値の更新が失敗した場合は、すべて従前の状態を保ちます。操作のたびに `Settings.Save` を呼びません。
 
-`KeywordSearchEditor` は、候補の表示、候補間の選択、区画ごとの仮想スクロール、IME、フォーカス、行内操作を担当します。画面の親は二つの検索欄を構成しますが、ポップアップの `IsOpen` をViewModelへ双方向には結び付けません。
+`KeywordSearchEditor` は、候補の表示、候補間の選択、区画ごとの仮想スクロール、IME、フォーカス、行内操作を担当します。画面の親が各入力欄を構成し、エディターがポップアップの開閉を管理します。
+
+### 統合候補一覧
+
+[統合候補一覧](../library/duplicate-files.md#統合候補一覧)の検索欄と除外欄は、共通の入力支援を個別に使います。空欄では `path:`、`folder:`、`title:`、`artist:`、`status:` を候補に出します。`status:` の値には、表示言語の「未確認」「安全」「要注意」「統合不可」をこの順で先頭に並べ、すべての理由名、段階によらない補助情報の語（「.bmx/.txtの衝突」「WAV/OGG同等」「代表TITLE不一致」「代表ARTIST不一致」）を続けます。スペースを含む値を選ぶと引用符を補います。候補は現在の行集合に関係なく選択できます。
+
+候補の表示・適用、IME、キーボード、警告とクリアは共通の操作に従います。各欄が自分の構文警告とクリアを持ち、言語の変更は候補・警告の文言へ反映します。入力・カーソル位置・現在の行集合は保ちます。履歴とお気に入りの参照・書き込みは行わず、フィルターとヘルプは置きません。入力は各一覧で個別に保持し、一覧の更新には300ミリ秒の入力遅延を使います。
 
 ### 正規表現の表示候補
 
@@ -33,6 +39,10 @@
 プレイ履歴の`date:re:`の候補、日付・日時・範囲、`year` / `month`、フィールド指定のない日付候補は、[プレイ履歴の検索と整列](../playlist/play-history.md#検索と整列)に従います。
 
 通常一覧とプレイリスト詳細の `RATE` は表示では百分率、検索では0～1の数値です。数値条件 `rate:>=0.8` は80%以上に一致し、正規表現 `rate:re:^0[.]8$` は80%の小数表記に一致します。正規表現の候補は、現在の文化圏によらない小数点の数値文字列です。プレイ履歴のRATE検索は未対応です。
+
+通常一覧とプレイリスト詳細の `WAV`・`BGA`・`MOVIE` は、`wav` / `bga` / `movie` で検索します。検索上の値は、列に表示する整数の百分率を100で割った0～1の数値で、`wav:1` は100%、`wav:<1` は不足のある譜面に一致します。列が「-」の行は未定義で、`undefined` に一致し、数値条件には一致しません。未定義には、その種類のリソースを使わない譜面と未検査の譜面の両方を含み、区別しません。正規表現は文化圏によらない小数点の数値文字列へ適用し、未定義の行は空欄として評価します。項目指定のない検索語は、これらの値を対象にしません。プレイ履歴、プレイリスト一覧、統合候補一覧では未対応項目です。
+
+プレイリスト詳細の `base` は、未所持行の本体候補の有無を真偽値で検索します。一致の条件、所持行と否定の扱い、正規表現の候補値は[未所持行の本体候補](../playlist/base-candidates.md#検索)に従います。通常の譜面一覧、プレイ履歴、プレイリスト一覧、統合候補一覧では未対応項目です。
 
 ### 候補の内容
 
@@ -60,7 +70,9 @@
 | 譜面の特徴 | `ln mine random lnmode cn hcn stop scroll defined undefined` |
 | レベル、BPM、長さ、ノート数、ロングノート数、スクラッチ数、TOTAL、T/N、密度、最大密度、終盤密度、変速回数 | `defined undefined` |
 | 未定義を許す率・得点・コンボ・BP | `defined undefined` |
+| `wav` / `bga` / `movie` | `defined undefined` |
 | 履歴の確定状態 | `true false` |
+| プレイリスト詳細の `base` | `true false` |
 | 履歴の月 | `1` ～ `12` |
 | 履歴の `type` / `kind` | `score bp clear combo play` |
 
@@ -90,7 +102,7 @@
 
 通常検索（譜面一覧・プレイリスト詳細・プレイ履歴）とプレイリスト一覧の外側の警告ツールチップ・開いているヘルプも、同じ入力・文脈のまま言語変更へ追従します。各機能の管理主体が既存の警告の整形とヘルプの通知を行い、検索の再実行・サマリー再取得・入力や文脈の再代入は行いません。入力文字列・カーソル位置・候補集合の版・候補選択・履歴・お気に入り・保存値を維持します。`MainWindow` の既存の表示接続・切離しで両方の管理主体のリソースの購読を接続・解除し、重複購読を防ぎます。切離し・閉鎖後は表示通知を送らず、再接続時は現在の資源へ同期します。
 
-検索欄のクリア操作は、入力イベントの受付時に対応する検索文字列を同期的に空にし、フォーカスを維持・復帰させ、空入力の候補を直ちに表示します。タイマーで後から戻さず、二つの検索欄を相互に操作しません。検索結果側の遅延は変えません。
+検索欄のクリア操作は、入力イベントの受付時に対応する検索文字列を同期的に空にし、フォーカスを維持・復帰させ、空入力の候補を直ちに表示します。検索結果の更新には各欄の入力遅延を適用します。
 
 ### 履歴とお気に入りの保存
 
@@ -116,6 +128,8 @@
 | 値全体とOR選択肢の置換、特殊文字の引用・エスケープ・前後句・caret | 同上 | `GridKeywordSearchQueryTests.KeywordSearchAssistance_ReservedPrefixCandidatesRemainLiteralThroughParser` が実候補の適用結果をparserへ渡し、通常名としての一致と予約prefixを除いた名前への不一致、後続条件と保持したOR選択肢を確認する。`KeywordSearchAssistance_CompletionSurvivesSavedQueryRoundTripAndReediting` は補完から実検索・保存・空入力・再適用・再編集まで原文と結果集合を確認する。 |
 | 正規表現の意味を保持した詳細要求、初回と局所更新の一致 | [`PlaylistRequestFactory`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistRequestFactory.cs)、[`PlaylistDetailVirtualView`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistDetailVirtualView.cs) | `GridKeywordSearchQueryTests.MatchesChartList_RegexCharacterClassCasePreservesMeaning` は通常一覧の表示行とsource行で単一バックスラッシュの6式を評価する。`PlaylistViewPipelineTests.PlaylistRegexRequest_CharacterClassSwitchBuildsDistinctInitialViews` は実factoryから要求合流と初回表示を確認し、実DBへのMEMO保存・譜面TITLE確定後の集合は `PlaylistCatalogViewChangeTests.TitleRegex_EntryMemoCommitsPreserveMembershipAndMetadataChangesReevaluate` が分担する。 |
 | RATEの数値・正規表現検索 | [`GridKeywordSearchQuery`](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchQuery.cs) | `GridKeywordSearchQueryTests.RateSearch_NumericAndRegexUseInvariantFractionAcrossRowSources` が、通常一覧の二入口と表詳細をen-US/de-DEで確認する。表示の百分率は `CustomTableColumnFactoryTests` と履歴表示テストが分担する。 |
+| WAV・BGA・MOVIEの数値・未定義・正規表現検索、未対応画面の診断、候補 | [`GridKeywordSearchQuery`](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchQuery.cs)、[`KeywordSearchCatalog`](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchCatalog.cs) | `GridKeywordSearchQueryTests.ResourceHealthSearch_FractionDefinedRegexAndFieldIndependenceAcrossRowSources` が、通常一覧の二入口と表詳細をen-US/de-DEで、0～1の数値条件、未定義、正規表現、3項目の独立、項目指定のない語への非混入を確認する。`ResourceHealthFields_UnsupportedContextsMismatchAndReportUnknownField` がプレイ履歴・プレイリスト一覧・統合候補一覧での不一致と未知の項目の診断を、`KsaCatalog_ExactAuthoritySetsCoverEveryFieldAliasAndContext` が値の候補の集合を、`KeywordSearchPresentationTests.KsaResourceHealthFields_CandidatesOnlyInChartListAndPlaylistDetail` と `BuildKeywordSearchHelpText_ContainsContextFields` が画面ごとの候補とヘルプの項目を確認する。表示の百分率と「-」は `CustomTableColumnFactoryTests` が分担する。検査結果が変わったときの行の出入りは、通常一覧の確定差分に検索と同じ判定を適用する既存の経路に従う。ヘルプの項目一覧を6言語で揃えることは静的レビューで確認する。 |
+| プレイリスト詳細の `base`（真偽の語、否定、OR、正規表現、項目指定のない語、未対応画面の診断、候補、ヘルプ） | [`GridKeywordSearchQuery`](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchQuery.cs)、[`KeywordSearchCatalog`](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchCatalog.cs)、検索ヘルプのリソース | `GridKeywordSearchQueryTests` の `BaseSearch_TrueFalseNegationRegexAndUnqualifiedTerms`（A・N・Oの3値の行に対する一致、大文字小文字、`finalized` などの非受理）、`BaseField_UnsupportedContextsMismatchAndReportUnknownField`、`KsaCatalog_ExactAuthoritySetsCoverEveryFieldAliasAndContext`（値の候補）と、`KeywordSearchPresentationTests` の `KsaBaseField_CandidatesOnlyInPlaylistDetail`、`BuildKeywordSearchHelpText_ContainsContextFields` |
 | 空欄と候補不存在の正規表現、表示日時、BP投影 | [`GridKeywordSearchQuery`](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchQuery.cs)、[`DateTimeDisplayFormatter`](../../../BeMusicSeeker/ViewModels/DateTimeDisplayFormatter.cs)、`CustomTableColumnFactory` | `GridKeywordSearchQueryTests.MatchesRegex_DisplayBlankCandidatesAreEvaluated` と `MatchesRegex_BlankCandidateDiffersFromAbsentCandidates` が各入口の空欄・空白・非空と0候補を区別する。`MatchesPlayHistoryRow_DateRegexIncludesDisplayedTimestamp` はLR2/beatorajaの実投影とDATE列の秒表示、旧日付候補を確認する。`MatchesScore_MinBpProjectionPreservesMissingAndRecordedValues` は共通投影のBP欠損・0・正数から3入口の検索を確認し、取得元の欠損変換はスコア取得側へ分担する。`PlaylistCatalogViewChangeTests.MemoBlankRegex_InitialAndCommittedUpdatesUseSamePredicate` は実MEMO保存による同じ一覧への離脱・再加入とDB確定を確認する。 |
 | 保存の成功順序、失敗時の不変性、履歴とお気に入り | [`KeywordSearchSavedQueryOwner`](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchSavedQuery.cs) | [`KeywordSearchSavedQueryStoreTests`](../../../tests/BeMusicSeeker.Core.Tests/Search/KeywordSearchSavedQueryStoreTests.cs)、[`ApplicationCompositionTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/ApplicationCompositionTests.cs) / [`ApplicationCompositionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionTests.cs) |
 | 保存式の文法に沿う同一性、regex原文、旧Base64形式と上限 | [`GridKeywordSearchSyntax`](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchSyntax.cs)、[`KeywordSearchSavedQueryComparer`](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchSavedQueryComparer.cs)、履歴・お気に入りstore | `KeywordSearchSavedQueryStoreTests.KsaHistory_AddEntryUsesSyntaxIdentityAndPreservesOtherOrder` が構文条件と順序、`KsaStores_LegacyRowsPreserveRegexIdentityAndLineNormalization` が独立Base64行の復元と両serializer出力、`KsaFavorites_RegexIdentitySurvivesPinUnpinDeleteAndReconstructionInBothScopes` が両保存範囲のpin・解除・削除・再構築を確認する。`KeywordSearchPresentationTests.KsaSavedRowApply_ReplacesWholeQueryAndCommitsHistory` は原文適用と反対文字クラス履歴の保持を分担する。比較が検索条件全体の解析・Regex生成を呼ばないことは静的レビューで確認する。 |
@@ -124,6 +138,7 @@
 | 保存行本人の選択維持、所有Popupからの離脱、保留focusの寿命 | 同上 | `SearchEditor_SavedRowSelectionSurvivesActionRoundTripAndClearsOnRemoval` はCtrl+Spaceの同値再計算後も選択した保存行のボタンへ移動できること、`SearchEditor_LargeFavoritesVirtualizeOffViewportRows` は言語往復後のボタン往復と同候補適用を含む。`SearchEditor_OwnedPopupFocusTransitionsEndOnlyTheDepartedEditor`、`SearchEditor_PendingActionFocusIsInvalidatedAtEachLifetimeBoundary` と共に実部品の入力・focusイベント接続と保存状態・閉鎖通知を確認する。古い入力の拒否と同値通知・Blur冪等は `KeywordSearchPresentationTests.KsaRevisionCandidate_*` / `KsaLifecycle_*` が分担する。OSの物理フォーカス・IME・キー操作は[利用者に推奨する実機確認](../development/testing.md#利用者に推奨する実機確認)へ分ける。 |
 | 外側の警告・ヘルプの言語更新と購読寿命 | [`ChartListFilterViewModel`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListFilterViewModel.cs)、[`PlaylistWorkspaceViewModel.KeywordSearch`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.KeywordSearch.cs)、MainWindowの表示接続・切離し | `ChartListFilterViewModelTests.KeywordSearchLanguage_RefreshesOnlyAttachedPresentation` が通常・詳細・履歴の各文脈と警告あり／なし、`PlaylistWorkspacePresentationStateTests.PlaylistSummaryKeywordSearchLanguage_RefreshesOnlyAttachedPresentation` が表示中サマリーの行・世代保持を確認する。両ownerで二重接続・切離し中の無通知・再接続同期と、検索／再取得なし・入力支援／保存値保持を分担する。`MainWindowChartPresentationWpfTests.SearchLanguage_UpdatesOuterBindingsAndDetachesBothOwnersAfterClose` が両入口の実Tooltip・開いたhelp本文へのBinding、入力・caret・候補選択保持、実Close完了後の両ownerの通知停止を確認する。 |
 | 表示文字列の言語間整合 | 表示リソースと各言語の辞書 | [`LocalizationResourceParityTests`](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs) |
+| 統合候補一覧の補完、警告とクリア、保存範囲の分離 | `KeywordSearchEditor`、`DuplicateMergeCandidateListOwner`、[`DuplicateMergeVerificationPresentation`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMergeVerificationPresentation.cs) | `KeywordSearchPresentationTests.CandidateListAssistance_` は項目・段階・理由・段階によらない補助情報の語の候補と構文診断を確認する。[`MainWindowDuplicateCandidateListWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowDuplicateCandidateListWpfTests.cs) の `CandidateList_SearchEditorsKeepCompletionAndDiagnosticsIndependent` は両欄の候補・適用・0件・表示言語・警告とクリア・保存式への非影響を確認する。検索と除外の行・グループ単位の採否は[統合候補一覧のテスト](../library/duplicate-files.md#実装とテストの対応)が分担する。 |
 
 ## 関連資料
 

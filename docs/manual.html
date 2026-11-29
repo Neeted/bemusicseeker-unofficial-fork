@@ -554,6 +554,7 @@ hr {
 <li class="toc-level-4"><a href="#creating-and-editing-local-playlists">Creating and Editing Local Playlists</a></li>
 </ul></details></li>
 <li class="toc-level-3"><details open><summary><a href="#downloading-main-packages-and-additional-charts">Downloading Main Packages and Additional Charts</a></summary><ul>
+<li class="toc-level-4"><a href="#checking-base-candidates">Checking Base Candidates</a></li>
 <li class="toc-level-4"><a href="#importing-multiple-urls">Importing Multiple URLs</a></li>
 <li class="toc-level-4"><a href="#finding-sources-through-external-apis">Finding Sources through External APIs</a></li>
 </ul></details></li>
@@ -602,7 +603,10 @@ hr {
 <li class="toc-level-4"><a href="#merge-candidate-folders">Merge Candidate Folders</a></li>
 <li class="toc-level-4"><a href="#adjust-the-search-conditions">Adjust the Search Conditions</a></li>
 </ul></details></li>
-<li class="toc-level-3"><a href="#full-resource-scan">Full Resource Scan</a></li>
+<li class="toc-level-3"><details open><summary><a href="#duplicate-audio-check">Duplicate Audio Check</a></summary><ul>
+<li class="toc-level-4"><a href="#organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</a></li>
+</ul></details></li>
+<li class="toc-level-3"><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#play-log">Play Log</a></summary><ul>
 <li class="toc-level-3"><a href="#displayed-history">Displayed History</a></li>
@@ -770,7 +774,8 @@ hr {
 <li><a href="#garbled-text-check">Garbled Text Check</a></li>
 <li><a href="#duplicate-file-check">Duplicate File Check</a></li>
 <li><a href="#split-placement-check">Split Placement Check</a></li>
-<li><a href="#full-resource-scan">Full Resource Scan</a></li>
+<li><a href="#duplicate-audio-check">Duplicate Audio Check</a></li>
+<li><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul>
 </li>
 <li><a href="#play-log">Play Log</a><ul>
@@ -1238,8 +1243,45 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>OFF</td>
 <td>Retrieves LR2IR score information and detects unsent state from differences with local scores.</td>
 </tr>
+<tr>
+<td>Network</td>
+<td>Simultaneous external table downloads</td>
+<td>32 tables</td>
+<td>How many external difficulty tables are fetched at the same time when registering or reloading. Enter <code>1</code> to <code>64</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>Maximum size per chart or archive file</td>
+<td>512 MiB</td>
+<td>Upper limit for one chart or archive file downloaded from a URL. Larger files are not downloaded. Enter <code>1</code> to <code>16384</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>Download wait time</td>
+<td>30 seconds</td>
+<td>For file downloads from a URL, how long to wait for a response to start, and for more data after the transfer stalls. While data keeps arriving, the download continues beyond this time. Enter <code>5</code> to <code>600</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>External table fetch time limit</td>
+<td>300 seconds</td>
+<td>Time allowed for each HTML, header, or data request of an external table, from sending the request until the whole body is read. Enter <code>10</code> to <code>3600</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>External table HTML size limit</td>
+<td>10 MiB</td>
+<td>Upper limit for the size of an external table's HTML after decompression. Enter <code>1</code> to <code>512</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>External table JSON size limit</td>
+<td>100 MiB</td>
+<td>Upper limit for the size of an external table's header and data JSON after decompression. Enter <code>1</code> to <code>512</code>.</td>
+</tr>
 </tbody>
 </table></div>
+<p>Enter whole numbers in the <code>Network</code> fields. A value is saved when you press Enter or move to another field. Out-of-range values and non-integers are not saved, and the allowed range appears below the field. A changed value applies to downloads started afterward.</p>
 <h4 id="startup-sort-cache-preparation">Startup Sort Cache Preparation</h4>
 <p>In <code>Advanced</code> → <code>Initialization</code>, use <code>Startup sort cache preparation</code> to choose how much sorting to prepare in advance for the regular library list after startup. The results are cached for use when you select a prepared column. The default is <code>Basic only</code>, and changes apply from the next application start.</p>
 <p>Both ascending and descending orders are prepared. <code>Standard</code> includes every column in <code>Basic only</code>, and <code>All</code> includes every column in <code>Standard</code>, adding the columns shown below.</p>
@@ -1332,7 +1374,9 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p><img alt="Automatic Update" src="img/auto_update_dialog.png"/></p>
 <p>When a newer version is found at startup, the automatic update dialog is shown. Pressing <code>Update</code> downloads the selected update package, verifies it, closes the app, and lets the updater replace the files. After the update completes, the app restarts automatically.</p>
 <p>The dialog may offer both an app-only package and a package bundled with analyzed metadata. The app-only package updates only the application files. The metadata bundle also includes the latest analyzed metadata, making it easier to show metadata in playlists even for charts you do not currently have.</p>
-<p>The update may wait for initialization or file operations to finish. Do not force-close the app while the update is running.</p>
+<p>You can press <code>Update</code> before startup initialization finishes. The download starts immediately, and the status bar shows <code>Downloading update</code> with the amount received. If the download finishes first, the status bar shows <code>Update downloaded; waiting for startup to finish</code>, and the update proceeds after initialization and the startup notices are done. While data keeps arriving, the download does not time out even on a slow connection.</p>
+<p>Use the cancel button in the status bar to cancel the update. Closing the app during the download or while it waits for startup also cancels the update and exits. A canceled update is offered again the next time you start the app.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>After file replacement has started, do not force-close the app or the updater until the update finishes.</p></div>
 <p>If automatic update fails, or if you prefer to inspect the release manually, press <code>Release Page</code> to open the GitHub release page, download the ZIP, and overwrite the files.</p>
 <h3 id="progress-display">Progress Display</h3>
 <p>The status bar shows startup progress such as settings and file checks, chart loading, and preparation for install-destination estimation. Chart information completion and playlist, score, and maintenance loading may continue after the application becomes usable.</p>
@@ -1412,6 +1456,7 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <li><code>Open web pages</code>: Enabled items from <code>Settings &gt; Right-click settings</code> are shown in their configured order. The defaults are BMS-IR, Mocha, MinIR, rianIR, STELLAVERSE IR, and Kaleid IR; BMS-IR is BMS-only. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.</li>
 <li><code>Open main URL in browser</code> / <code>Open diff URL in browser</code>: Opens the main URL / diff URL obtained from a playlist or URL completion in a browser. When multiple rows are selected, these actions are shown as <code>Import selected main URLs</code> / <code>Import selected diff URLs</code>; after confirmation, only URLs that can be downloaded as supported files are passed to install processing. URLs that need to open in a browser are skipped without opening them, and progress is shown in the status bar.</li>
 <li><code>Find source via external API</code>: In playlist detail, sends the selected rows' MD5 values to external APIs and looks for main-package source candidates. It does not use <code>URL1</code> / <code>URL2</code>, so rows with empty URLs can still be targets when an MD5 is available.</li>
+<li><code>Base candidates</code>: Appears on unowned rows in playlist detail when main-folder candidates exist. Choosing a candidate folder opens it in Explorer. See <a href="#checking-base-candidates">Checking Base Candidates</a>.</li>
 <li><code>Open in Explorer</code>: Opens the folder containing the chart file in Explorer.</li>
 <li><code>Open install destination</code>: Opens the folder recorded as <code>INSTL DST</code> or as the install destination.</li>
 <li><code>Open with default app</code>: Opens the chart file using the OS file association.</li>
@@ -1422,8 +1467,8 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <h4 id="checking-encoding-and-file-state">Checking Encoding and File State</h4>
 <ul>
 <li><code>Chart properties</code>: Check the <a href="#checking-chart-properties">resource details</a> in a read-only window.</li>
-<li><code>Fix character encoding</code>: Specifies the character encoding from options such as Japanese Shift_JIS, UTF-8, Korean KS_C_5601, Simplified Chinese GB2312, and Traditional Chinese Big5. Resource names in the chart are read again using the same encoding, and chart health is updated. <code>Mark as fixed</code> treats the current estimated result as confirmed.</li>
-<li><code>File scan</code>: Re-scans the selected chart and resets chart health information that can be checked in places such as the full resource scan screen. <code>Rescan all charts</code> targets all charts in the library. <code>Add to ignore list</code> / <code>Remove from ignore list</code> are settings used to exclude or include charts in displays such as the full resource scan. Saving the same chart content again preserves the ignore choice. A content change or an explicit forced scan clears it.</li>
+<li><code>Fix character encoding</code>: Specifies the character encoding from options such as Japanese Shift_JIS, UTF-8, Korean KS_C_5601, Simplified Chinese GB2312, and Traditional Chinese Big5. Resource names in the chart are read again using the same encoding, and chart health is updated. <code>Mark as fixed</code> treats the current estimated result as confirmed. <code>Redetect character encoding</code> discards the specified encoding and the fixed state, and runs the same automatic detection as when the chart was first read. None of these change the ignore choice. Progress is shown while they run, and they can be canceled.</li>
+<li><code>Resource scan</code>: <code>Rescan</code> checks the resources of the selected charts again and updates the health information shown in places such as the resource shortage check screen. It does not change the character encoding, title, or ignore choice. <code>Rescan all charts</code> targets all charts in the library. Both show progress and can be canceled. <code>Add to ignore list</code> / <code>Remove from ignore list</code> are settings used to exclude or include charts in displays such as the resource shortage check. Rescanning a chart or saving the same chart content again preserves the ignore choice. A change to the chart content clears it.</li>
 </ul>
 <h4 id="installation-and-destination-correction">Installation and Destination Correction</h4>
 <ul>
@@ -1516,7 +1561,7 @@ level:12
 rate:&gt;=0.8
 playlist:"Satellite Sub"
 </code></pre></div>
-<p><code>RATE</code> is displayed as a percentage. Numeric searches and regular expressions in the chart list and playlist detail use 0 to 1: <code>rate:&gt;=0.8</code> matches 80% or higher, and <code>rate:re:^0[.]8$</code> matches 80%.</p>
+<p><code>RATE</code> is displayed as a percentage. Numeric searches and regular expressions in the chart list and playlist detail use 0 to 1: <code>rate:&gt;=0.8</code> matches 80% or higher, and <code>rate:re:^0[.]8$</code> matches 80%. The <code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code> columns can be searched the same way with <code>wav:</code> / <code>bga:</code> / <code>movie:</code> on the 0 to 1 scale: <code>wav:&lt;1</code> matches charts with missing audio files, and <code>bga:undefined</code> matches charts whose column shows <code>-</code>.</p>
 <h3 id="completion-history-and-favorites">Completion, History, and Favorites</h3>
 <p>Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
 For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword Search Syntax Guide</a>.</p>
@@ -1606,9 +1651,31 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>Adding charts to the root of a folder-based playlist selects a suitable existing named folder and creates one if necessary. To add charts to <code>No folder name</code>, drop them onto that folder explicitly.</p>
 <h3 id="downloading-main-packages-and-additional-charts">Downloading Main Packages and Additional Charts</h3>
 <p>Open main-package and additional-chart URLs from the <code>URL1</code> / <code>URL2</code> columns. <a href="#url1url2-completion">URL completion</a> may fill empty URLs. To automatically retrieve and install files by clicking a single URL cell, turn ON <code>Try automatic download and installation when clicking the URL1/URL2 columns</code> under <code>Install</code> and <code>Scan BMS files and component files at startup</code> under <code>Advanced settings</code> → <code>Initialization</code>. If either is OFF, clicking opens the URL in a browser. The single-row <code>Open main URL in browser</code> / <code>Open diff URL in browser</code> context-menu commands open a browser. You can also cancel a single automatic download from its progress display.</p>
+<h4 id="checking-base-candidates">Checking Base Candidates</h4>
+<p>For an unowned chart, BeMusicSeeker tells you in two places when it estimates that you already have the song's main folder. Use this to spot rows where you only need the additional chart.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Display</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Color of the <code>URL1</code> column</td>
+<td>An unowned row that has a diff URL (<code>URL2</code>) and at least one main-folder candidate shows <code>URL1</code> in a dedicated color. The color stays the same while the row or cell is selected.</td>
+</tr>
+<tr>
+<td><code>Base candidates</code> in the context menu</td>
+<td>Right-clicking an unowned row lists up to five candidate folders. Choosing one opens that folder in Explorer. The menu also appears on rows without a diff URL, and it does not appear on rows without candidates.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Candidates are found by comparing the <code>TITLE</code> and <code>ARTIST</code> written in the playlist with those of the charts you own. After notation differences such as difficulty names and chart authors are removed, a folder becomes a candidate when it contains a chart whose title matches and whose artist matches or is close. Rows whose playlist entry has no artist are compared by title only.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Base candidates are an estimate. An unowned chart has no file on your computer, so the only information available is the playlist's <code>TITLE</code> and <code>ARTIST</code>. A candidate may be missing even though you own the main package, and a different work with the same title may be listed. Loosening the conditions reduces misses but adds wrong candidates, so the current conditions are a balance between the two. Before installing an additional chart, open the folder from <code>Base candidates</code> and check it.</p><p>Preparing data that records the correct main package for each chart hash is another possible approach, but it cannot cover newly released charts, so there are no plans to adopt it.</p></div>
 <h4 id="importing-multiple-urls">Importing Multiple URLs</h4>
 <p>Select several rows and choose <code>Import selected main URLs</code> / <code>Import selected diff URLs</code> from the context menu. After confirmation, duplicate URLs are removed, downloads run in order, and automatic installation is attempted regardless of the single-download setting. Cancel through the progress display; files downloaded before cancellation still proceed to installation. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.</p>
-<p>Supported charts are <code>.bme</code>, <code>.bms</code>, <code>.bml</code>, <code>.pms</code>, and <code>.bmson</code>; archives are <code>.zip</code>, <code>.7z</code>, <code>.rar</code>, and <code>.lzh</code>. Automatic downloads are limited to <code>512 MiB</code> per file. Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, <code>venue.bmssearch.net</code>, and <code>bmssearch.net/bmses</code>. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and <a href="#installation-steps">install by drag and drop</a>.</p>
+<p>Supported charts are <code>.bme</code>, <code>.bms</code>, <code>.bml</code>, <code>.pms</code>, and <code>.bmson</code>; archives are <code>.zip</code>, <code>.7z</code>, <code>.rar</code>, and <code>.lzh</code>. By default, automatic downloads are limited to <code>512 MiB</code> per file. You can change the limit and the wait time under <code>Advanced</code> → <code>Network</code> (see <a href="#advanced-settings-reference">Advanced Settings Reference</a>). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, <code>venue.bmssearch.net</code>, and <code>bmssearch.net/bmses</code>. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and <a href="#installation-steps">install by drag and drop</a>.</p>
 <p>See <a href="#where-are-downloaded-files-and-temporary-extraction-files-stored">Temporary Download Storage</a> for download and extraction locations.</p>
 <h4 id="finding-sources-through-external-apis">Finding Sources through External APIs</h4>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Queries send the selected chart's MD5 to external APIs. Candidates may not be official sources, and redistribution may not be authorized. Prefer the author's official distribution and read the confirmation shown each time before proceeding.</p></div>
@@ -1668,7 +1735,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Turning a playlist's <code>BMT OUTPUT</code> OFF removes its managed <code>.bmt</code> and registered URL at the next output. Before disabling output globally, enable <code>Keep existing .bmt files when output is disabled</code> if you want to preserve them.</p></div>
 <p>With the keep-existing-files option enabled, disabling global output stops automatic re-export while retaining the existing <code>.bmt</code> files and registered URLs.</p>
 <h3 id="import-external-playlist">Import External Playlist</h3>
-<p>Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose <code>Import playlists</code>. External table HTML is limited to <code>10 MiB</code>; header and chart-data JSON are each limited to <code>100 MiB</code>. Compressed responses are measured after decompression.</p>
+<p>Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose <code>Import playlists</code>. By default, external table HTML is limited to <code>10 MiB</code>; header and chart-data JSON are each limited to <code>100 MiB</code>. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under <code>Advanced</code> → <code>Network</code> (see <a href="#advanced-settings-reference">Advanced Settings Reference</a>).</p>
 <p><img alt="Import playlists" src="img/プレイリストをインポート.png"/></p>
 <div class="table-scroll"><table>
 <thead>
@@ -2084,6 +2151,34 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 </tbody>
 </table></div>
+<p>After the stage and reasons, <code>STATUS</code> shows supplementary notes that do not affect the safety rating or whether the group can be organized, all in one pair of parentheses. When there are several, they are separated by commas in the following order, as in <code>Caution: same audio name, different extension (Representative TITLE mismatch, .bmx/.txt collision)</code>. Notes appear whether the stage is <code>Safe</code>, <code>Caution</code>, or <code>Cannot merge</code>.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Note</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WAV/OGG equivalent</code></td>
+<td>Every colliding same-name WAV and OGG pair was judged equivalent by <code>Check WAV/OGG collisions for equivalence</code>.</td>
+</tr>
+<tr>
+<td><code>Representative TITLE mismatch</code></td>
+<td>Folders in the same group show different values in the <code>TITLE</code> column.</td>
+</tr>
+<tr>
+<td><code>Representative ARTIST mismatch</code></td>
+<td>Folders in the same group show different values in the <code>ARTIST</code> column.</td>
+</tr>
+<tr>
+<td><code>.bmx/.txt collision</code></td>
+<td>Same-name <code>.bmx</code>, <code>.pmx</code>, or <code>.txt</code> files exist in more than one folder and differ in content. The <code>STATUS</code> tooltip explains what happens to them when the folders are merged.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Representative TITLE mismatch</code> and <code>Representative ARTIST mismatch</code> appear before verification in both the duplicate file check and the split placement check. The comparison distinguishes case, full-width and half-width characters, and whitespace. Two empty values match. An empty value and a nonempty value differ. You can also filter by notes. Enter <code>status:"Representative TITLE mismatch"</code> in the search box to show matching groups or in the exclusion box to hide them.</p>
 <p>The basic steps are as follows.</p>
 <ol>
 <li>Press <code>Select all shown</code>, or check the target groups in <code>SELECT</code>.</li>
@@ -2107,7 +2202,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 <tr>
 <td><code>Safe</code></td>
-<td>Nothing was found that gets in the way of merging. <code>Safe (.bmx/.txt collision)</code> means that same-name <code>.bmx</code>, <code>.pmx</code>, or <code>.txt</code> files exist in more than one folder and differ in content. The <code>STATUS</code> tooltip explains what happens to them when the folders are merged.</td>
+<td>Nothing was found that gets in the way of merging.</td>
 </tr>
 <tr>
 <td><code>Caution</code></td>
@@ -2137,7 +2232,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <tr>
 <td><code>same audio name, different extension</code></td>
 <td><code>Caution</code></td>
-<td>Audio files with the same name exist in different formats, such as <code>.wav</code> and <code>.ogg</code>, in different folders. Both remain after merging, and the audio used for playback may change.</td>
+<td>For example, if one folder has only <code>foo.wav</code> and another has <code>foo.ogg</code> at the same relative location, a chart may play a different audio file after merging. If every folder containing that audio name already has the same set of formats, this warning does not appear. A same-name WAV and OGG that are judged equivalent with <code>Check WAV/OGG collisions for equivalence</code> are also excluded from this warning.</td>
 </tr>
 <tr>
 <td><code>files with different content</code></td>
@@ -2182,17 +2277,201 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tbody>
 </table></div>
 <p>When comparing content, same-name files with different sizes are treated as different; files with the same size are read and compared. When content is read, audio files (WAV, OGG, MP3, FLAC) and still images (PNG, BMP, JPG, JPEG) are read in full. Videos up to 192 KiB and other files up to 32 MiB are also read in full. Above those limits, only the beginning, middle, and end are read. <code>.bmx</code>, <code>.pmx</code>, and <code>.txt</code> files are compared in the same way.</p>
-<p><code>Quick check for speed (treat files with the same size and modified time as identical without reading them)</code> is disabled by default. When you check it, files whose size and modified time are exactly the same are treated as identical without being read, which makes verification faster.</p>
+<p><code>Quick check for speed</code> is disabled by default. When you check it, files whose size and modified time are exactly the same are treated as identical without being read, which makes verification faster. The check box tooltip also gives this explanation.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Content comparison does not guarantee that whole files are identical. Partial comparisons can miss differences outside the sampled regions. While <code>Quick check for speed</code> is enabled, files with different content may be judged identical. Files with the same name, size, and modified time almost always have the same content, but a file whose content has changed through corruption is missed. With old BMS packages, mismatches that appear to be audio files corrupted by a single flipped bit have actually been found, depending on where the files were obtained. Leaving it disabled is recommended when you handle old BMS packages.</p></div>
-<p><code>Organize selected groups</code> processes the shown, checked groups in order. The confirmation before it runs is shown even when confirmation messages are turned off. For a group with two or more folders, every folder other than <code>KEEP</code> is merged into the <code>KEEP</code> folder. Files are moved and overwritten by the same rules as <a href="#merge-duplicate-folders">Merge Duplicate Folders</a>. Then, for duplicate charts in the same folder, one is kept and the rest are moved to the Recycle Bin. For a group with only one folder, only this duplicate-chart cleanup is performed. The chart to keep is chosen in the same way as in <a href="#continuous-cleanup-with-ctrl--g">Continuous Cleanup with <code>Ctrl + G</code></a>.</p>
-<p>A progress dialog is shown during processing, and other operations are unavailable. Pressing <code>Cancel</code> stops after the group being processed is finished. When processing ends, the numbers of completed, partially completed, skipped, failed, and unprocessed groups are shown, together with the number of charts moved to the Recycle Bin. Up to 20 groups other than completed ones are listed, with the reason for a skip or failure. Verification results of groups that were not affected by the operation are kept. The organized groups are unchecked, even when they remain in the list.</p>
+<p><code>Check WAV/OGG collisions for equivalence</code> is a check below the search box row. It is disabled by default. When it is enabled and you press <code>Verify selected groups</code>, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.</p>
+<p>A name judged equivalent is removed from <code>same audio name, different extension</code>. When every colliding WAV and OGG in a group was judged equivalent, <code>STATUS</code> gets the <code>WAV/OGG equivalent</code> note, and becomes <code>Safe (WAV/OGG equivalent)</code> if nothing else gets in the way. A group that still has even one collision that is not equivalent keeps <code>same audio name, different extension</code>. The <code>STATUS</code> tooltip shows how many names were judged equivalent.</p>
+<p>When some names were not judged equivalent, the <code>STATUS</code> tooltip shows the count for each reason, such as <code>Breakdown: Length differs (comparison stopped) 5, Insufficient correlation 3</code>. When the OGG or the WAV looks like a lower-quality version, it also shows the number of such names, such as <code>Quality hints: OGG has a low bitrate 3</code>.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WAV cannot be decoded</code>, <code>OGG cannot be decoded</code></td>
+<td>The file could not be read as audio. A file with the <code>.wav</code> extension whose content is not uncompressed PCM becomes <code>WAV cannot be decoded</code>.</td>
+</tr>
+<tr>
+<td><code>Channel count differs</code>, <code>3 or more channels</code></td>
+<td>A mono and stereo pair, or audio with three or more channels.</td>
+</tr>
+<tr>
+<td><code>Unsupported sample rate pair</code></td>
+<td>The sampling rates differ, and the pair is not a 48 kHz WAV with a 44.1 kHz OGG.</td>
+</tr>
+<tr>
+<td><code>Length differs (comparison stopped)</code></td>
+<td>The lengths differ beyond the tolerance. The waveforms are not compared.</td>
+</tr>
+<tr>
+<td><code>Length differs, excess is audible (comparison stopped)</code></td>
+<td>The length difference is within the tolerance, but the extra part of the longer file contains sound. The waveforms are not compared.</td>
+</tr>
+<tr>
+<td><code>Only one side is silent</code></td>
+<td>Only one of the files is silent.</td>
+</tr>
+<tr>
+<td><code>Low-band waveform mismatch</code>, <code>Insufficient correlation</code>, <code>Volume difference</code>, <code>Per-segment volume difference</code></td>
+<td>The waveform or the volume differs beyond the change caused by conversion.</td>
+</tr>
+<tr>
+<td><code>Non-finite values</code></td>
+<td>The audio data contains values that cannot be treated as numbers.</td>
+</tr>
+<tr>
+<td><code>Read failure</code></td>
+<td>The file could not be opened or read.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Quality hint</th>
+<th>Condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OGG has a low bitrate</code></td>
+<td>The OGG is at least one second long and its average bitrate is below 96 kbps for stereo or 48 kbps for mono.</td>
+</tr>
+<tr>
+<td><code>WAV is 8-bit</code></td>
+<td>The bit depth of the WAV is 8 bits.</td>
+</tr>
+<tr>
+<td><code>WAV has a low sample rate</code></td>
+<td>The sampling rate of the WAV is below 44.1 kHz.</td>
+</tr>
+<tr>
+<td><code>OGG sample rate is lower than WAV</code></td>
+<td>The sampling rate of the OGG is lower than that of the WAV.</td>
+</tr>
+<tr>
+<td><code>Only the WAV is mono</code>, <code>Only the OGG is mono</code></td>
+<td>Only one of the files is mono.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Choosing <code>Copy inspection details</code> from the context menu copies the inspection result of every WAV and OGG pair in the groups of the selected rows to the clipboard. The text is tab-separated with a header on the first line, so you can paste it straight into a spreadsheet. Every pair is included, including pairs judged equivalent.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Columns</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FOLDER</code>, <code>NAME</code></td>
+<td>The <code>KEEP</code> folder and the colliding name.</td>
+</tr>
+<tr>
+<td><code>RESULT</code>, <code>REASON</code>, <code>QUALITY_HINT</code></td>
+<td>The judgment (<code>Equivalent</code>, <code>Not equivalent</code>, or <code>Read failure</code>), the reason it is not equivalent, and the quality hints.</td>
+</tr>
+<tr>
+<td><code>WAV_PATH</code>, <code>WAV_FORMAT</code>, <code>WAV_BITS</code>, <code>WAV_RATE</code>, <code>WAV_CHANNELS</code>, <code>WAV_FRAMES</code>, <code>WAV_SECONDS</code>, <code>WAV_BYTES</code></td>
+<td>The full path, format (<code>PCM</code>, <code>FLOAT</code>, or the format tag otherwise), bit depth, sampling rate, channel count, frame count, duration in seconds, and file size of the WAV.</td>
+</tr>
+<tr>
+<td><code>OGG_PATH</code>, <code>OGG_RATE</code>, <code>OGG_CHANNELS</code>, <code>OGG_FRAMES</code>, <code>OGG_SECONDS</code>, <code>OGG_BYTES</code>, <code>OGG_KBPS</code></td>
+<td>The full path, sampling rate, channel count, frame count, duration in seconds, file size, and average bitrate (calculated from the file size and duration) of the OGG.</td>
+</tr>
+<tr>
+<td><code>FRAME_DIFF</code>, <code>EXCESS_SILENT</code></td>
+<td>The difference in frame count (OGG − WAV), and whether the extra part of the longer file is silent.</td>
+</tr>
+<tr>
+<td><code>CORRELATION</code>, <code>VOLUME_DB</code>, <code>LOW_VOLUME_DB</code>, <code>LOW_ERROR_1K</code>, <code>LOW_ERROR_4K</code>, <code>SEGMENT_MIN_DB</code></td>
+<td>For pairs whose waveforms were compared: the correlation, the volume difference (overall and at 4 kHz and below, in dB), the low-band waveform error (at 1 kHz and below and at 4 kHz and below; above 1 means not equivalent), and the smallest per-segment volume difference (in dB).</td>
+</tr>
+</tbody>
+</table></div>
+<p>For pairs whose waveforms were not compared (a file that cannot be decoded, a length difference, and so on), the comparison columns are empty. When no selected group was verified with <code>Check WAV/OGG collisions for equivalence</code> enabled, a message tells you that there is nothing to copy.</p>
+<p>The tolerance of the judgment is based on the change in sound caused by converting to Ogg Vorbis at about 128 kbps. The following differences are treated as part of the conversion and can be judged equivalent.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Difference</th>
+<th>Range that can be judged equivalent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sound quality</td>
+<td>The change caused by converting to Ogg Vorbis at about 128 kbps or higher. A lower-quality OGG may not be judged equivalent.</td>
+</tr>
+<tr>
+<td>Sampling rate</td>
+<td>A 44.1 kHz OGG paired with a 48 kHz WAV.</td>
+</tr>
+<tr>
+<td>Length</td>
+<td>A difference only in the length of the silence at the end, where the OGG is up to 1152 samples longer or up to 128 samples shorter.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Collision cleanup</code> is the combo box on the same row. It sets which of a colliding same-name WAV and OGG <code>Organize selected groups</code> keeps. It applies to every colliding WAV and OGG name in verified groups, whether or not the pair was judged equivalent. Only pairs of WAV and OGG are covered. Names that include mp3 or flac are not cleaned up.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Keep both</code></td>
+<td>The default. Neither the WAV nor the OGG is cleaned up, and merging follows the usual rules.</td>
+</tr>
+<tr>
+<td><code>Keep OGG</code></td>
+<td>For each colliding name, the WAV in the <code>KEEP</code> folder is deleted.</td>
+</tr>
+<tr>
+<td><code>Keep WAV</code></td>
+<td>For each colliding name, the OGG in the <code>KEEP</code> folder is deleted.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>When <code>Collision cleanup</code> is <code>Keep OGG</code> or <code>Keep WAV</code>, <code>Organize selected groups</code> deletes the file of the other format for each colliding name found by verification where the <code>KEEP</code> folder has both the WAV and the OGG. Pairs that were not judged equivalent also keep only one file, so a different sound may be lost. Verify with <code>Check WAV/OGG collisions for equivalence</code> enabled, and check the contents of groups whose <code>STATUS</code> still shows <code>same audio name, different extension</code> before organizing them. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Groups that were not verified keep both. The confirmation dialog shows how many groups keep one format and how many include pairs not judged equivalent.</p></div>
+<p><code>Delete</code> is the combo box at the end of the same row. It sets how <code>Organize selected groups</code> deletes files: duplicate charts in the same folder, and the audio of the format that <code>Collision cleanup</code> does not keep.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Move to Recycle Bin</code></td>
+<td>The default. Deleted files are moved to the Recycle Bin.</td>
+</tr>
+<tr>
+<td><code>Delete permanently</code></td>
+<td>Files are deleted without using the Recycle Bin. This is faster when you organize a large number of audio files.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored. The confirmation dialog also shows a warning. Keep copies of any files you need before organizing.</p></div>
+<p>The values of <code>Check WAV/OGG collisions for equivalence</code>, <code>Collision cleanup</code>, and <code>Delete</code> are kept per list until you close the application. <code>Delete</code> returns to <code>Move to Recycle Bin</code> each time the application starts.</p>
+<p><code>Organize selected groups</code> processes the shown, checked groups in order. The confirmation before it runs is shown even when confirmation messages are turned off. For a group with two or more folders, every folder other than <code>KEEP</code> is merged into the <code>KEEP</code> folder. Files are moved and overwritten by the same rules as <a href="#merge-duplicate-folders">Merge Duplicate Folders</a>. Then, for duplicate charts in the same folder, one is kept and the rest are deleted by the method chosen with <code>Delete</code>. For a group with only one folder, only this duplicate-chart cleanup is performed. The chart to keep is chosen in the same way as in <a href="#continuous-cleanup-with-ctrl--g">Continuous Cleanup with <code>Ctrl + G</code></a>.</p>
+<p>A progress dialog is shown during processing, and other operations are unavailable. Pressing <code>Cancel</code> stops after the group being processed is finished. When processing ends, the numbers of completed, partially completed, skipped, failed, and unprocessed groups are shown, together with the numbers of charts and audio files deleted. Up to 20 groups other than completed ones are listed, with the reason for a skip or failure. Verification results of groups that were not affected by the operation are kept. The organized groups are unchecked, even when they remain in the list.</p>
 <p>Other operations are as follows.</p>
 <ul>
 <li>Filtering with the search box shows every row of a group when at least one row matches. Entering a condition in the exclude box to its right removes every row of a group from the list when at least one row matches. Both accept <code>path:</code>, <code>folder:</code>, <code>title:</code>, <code>artist:</code>, and <code>status:</code>. <code>Select all shown</code>, <code>Verify selected groups</code>, and <code>Organize selected groups</code> apply only to the shown groups.</li>
+<li>Both boxes suggest available fields when empty. After <code>status:</code>, you can choose a stage, reason, or note in the current display language. Suggestions are available even when the list shows no results.</li>
 <li>Clicking a column header sorts by group. Rows inside a group are always in path order.</li>
 <li>When you register folders with <code>Preferred destinations...</code> and confirm, for every group, a folder that is the same as or under one of them becomes <code>KEEP</code> when it is the only such folder in its group. The registered folders are kept until you close the application.</li>
 <li>Double-clicking a row moves to that folder in the duplicate-file-check tree.</li>
-<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, or <code>Verify this group</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
+<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Verify this group</code>, or <code>Copy inspection details</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
 </ul>
 <h3 id="split-placement-check">Split Placement Check</h3>
 <p>This view finds songs whose files are split across several folders and lets you merge those folders together. Duplicate file check finds folders that contain the same chart (charts whose MD5 matches). Split placement check finds folders that share many audio file names even when they have no chart in common. It is useful, for example, when only the additional charts of a song are stored in a separate folder.</p>
@@ -2216,7 +2495,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <ul>
 <li>Groups whose <code>STATUS</code> is <code>Unchecked</code> cannot be organized. If you press <code>Organize selected groups</code> while an <code>Unchecked</code> group is checked, a message asks you to verify first and nothing is organized. Run <code>Verify selected groups</code> before organizing.</li>
 <li>When organizing finishes, the search runs again automatically. <code>KEEP</code> and the verification results of groups that were not affected are kept.</li>
-<li>The check marks, <code>KEEP</code>, verification results, the conditions in the search and exclude boxes, and the folders registered with <code>Preferred destinations...</code> are kept separately from the merge candidates list of duplicate file check.</li>
+<li>The check marks, <code>KEEP</code>, verification results, the conditions in the search and exclude boxes, the folders registered with <code>Preferred destinations...</code>, and the values of <code>Check WAV/OGG collisions for equivalence</code>, <code>Collision cleanup</code>, and <code>Delete</code> are kept separately from the merge candidates list of duplicate file check.</li>
 </ul>
 <p>In the split-placement-check tree, <code>Merge to</code> in the folder context menu and <code>Ctrl + G</code> are not available.</p>
 <h4 id="adjust-the-search-conditions">Adjust the Search Conditions</h4>
@@ -2249,9 +2528,82 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </table></div>
 <p>Choosing a value does not change the result. Press <code>Search again</code> to search with the chosen values. While the chosen values are not applied yet, <code>Search again</code> is shown in bold. After searching again, the check marks, <code>KEEP</code>, and verification results are kept for groups whose folders and charts did not change.</p>
 <p>The applied values are kept until you exit the app and return to the defaults at the next start. Searches started from the left tree and the search after organizing also use the applied values.</p>
-<h3 id="full-resource-scan">Full Resource Scan</h3>
-<p><img alt="Full Resource Scan" src="img/一覧_構成ファイルフルスキャン.PNG"/></p>
-<p>This view checks missing WAV, BGA, video, image, and similar resources.</p>
+<h3 id="duplicate-audio-check">Duplicate Audio Check</h3>
+<p>This view finds chart folders that contain the same audio name as both WAV and OGG (for example <code>foo.wav</code> and <code>foo.ogg</code>) and lets you keep only one format. It is useful for works where both the WAV version and the OGG version were installed into the same folder. It does not merge folders.</p>
+<p>Selecting <code>Duplicate audio check</code> in the left tree starts the search. A progress dialog is shown during the search, and <code>Cancel</code> stops it. No result is shown when you cancel. When the search finishes, the folders that contain a same-name WAV and OGG appear in the tree. Selecting <code>Duplicate audio check</code> shows all folders that were found, and selecting a song title or a folder shows the charts in that folder.</p>
+<p>A pair is a WAV and an OGG in the same folder whose names match without the extension. Subfolders of a chart folder are searched too, so <code>sound/kick.wav</code> and <code>sound/kick.ogg</code> count as one pair. mp3 and flac files are not covered and are never changed.</p>
+<p>When the library changes, for example by deleting or moving charts or by installing packages, the result is discarded and the folders disappear from the tree. Click <code>Duplicate audio check</code> again to search again.</p>
+<h4 id="organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</h4>
+<p>Selecting <code>Cleanup candidates</code> at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a> for duplicate file check. From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Check this folder</code>, or <code>Copy inspection details</code> for the selected rows, and <code>Open in Explorer</code> for the folders. Double-clicking a row moves to that folder in the tree. There is no <code>KEEP</code> column because folders are not merged.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SELECT</code></td>
+<td>The check mark for folders to check or organize.</td>
+</tr>
+<tr>
+<td><code>STATUS</code></td>
+<td>The result of the check. It is <code>Unchecked</code> before you check the folder.</td>
+</tr>
+<tr>
+<td><code>CONFLICTS</code></td>
+<td>The number of same-name WAV and OGG pairs.</td>
+</tr>
+<tr>
+<td><code>PATH</code>, <code>FOLDER</code></td>
+<td>The path and name of the folder.</td>
+</tr>
+<tr>
+<td><code>TITLE</code>, <code>ARTIST</code></td>
+<td>The representative title and artist of the folder.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Organize in the following order.</p>
+<ol>
+<li>Check the folders you want to organize and press <code>Check selected folders</code>. Each same-name WAV and OGG pair is compared by waveform to judge whether the OGG was converted from the WAV. The method and the differences treated as equivalent are the same as for <code>Check WAV/OGG collisions for equivalence</code> in the merge candidates list (see <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a>).</li>
+<li>Review <code>STATUS</code>.</li>
+</ol>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th><code>STATUS</code></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Safe (WAV/OGG equivalent)</code></td>
+<td>Every pair was judged equivalent.</td>
+</tr>
+<tr>
+<td><code>Caution: WAV/OGG not equivalent</code></td>
+<td>Some pairs were not judged equivalent. The tooltip of <code>STATUS</code> lists the names with their reasons, the count for each reason, and the quality hints.</td>
+</tr>
+<tr>
+<td><code>Cannot organize: Link</code>, <code>Cannot organize: Unreadable</code></td>
+<td>The folder is a link, or the folder or its audio could not be read, so it cannot be organized.</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li>Choose the format to keep with <code>Collision cleanup</code> (<code>Keep OGG</code> or <code>Keep WAV</code>). The default is <code>Keep OGG</code>.</li>
+<li>Choose how files are deleted with <code>Delete</code> (<code>Move to Recycle Bin</code> or <code>Delete permanently</code>). The default is <code>Move to Recycle Bin</code>.</li>
+<li>Check the folders to organize again and press <code>Organize selected folders</code>. When you press <code>OK</code> in the confirmation dialog, the files of the other format are deleted by the chosen method.</li>
+</ol>
+<p>The reasons for not being judged equivalent, the quality hints, and the columns written by <code>Copy inspection details</code> are the same as in the merge candidates list (see <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a>). The <code>FOLDER</code> column contains the folder of the row.</p>
+<p>Folders are unchecked when their check finishes. If you press <code>Organize selected folders</code> while a folder whose <code>STATUS</code> is <code>Unchecked</code> is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Organizing a folder marked <code>Caution: WAV/OGG not equivalent</code> keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and <code>OK</code> stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored.</p></div>
+<p>The check marks, check results, the conditions in the search and exclude boxes, and the values of <code>Collision cleanup</code> and <code>Delete</code> are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of <code>Collision cleanup</code> and <code>Delete</code> are kept until you close the application, and <code>Delete</code> returns to <code>Move to Recycle Bin</code> each time the application starts.</p>
+<h3 id="resource-shortage-check">Resource Shortage Check</h3>
+<p><img alt="Resource Shortage Check" src="img/一覧_構成ファイルフルスキャン.PNG"/></p>
+<p>This view checks missing WAV, BGA, video, image, and similar resources. <code>Resource shortage check</code> in the tree lists charts with any missing resource. Its child <code>Missing audio</code> lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use <code>Ignore list</code> to see them.</p>
 <p><code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code> show existing / required files used by the chart. Multiple IDs referencing the same file count once, and unused definitions are excluded. All files defined for the same used ID are checked, without excluding conditional branches or LNOBJ references. For example, three existing files out of four required files give 75%. A category with no used files shows <code>-</code>. Empty names, extension-only names and images of unknown type are excluded. Invalid paths with a filename count as individual missing requirements. A chart with no audio requirements is not treated as missing audio. <code>-</code> also appears when the chart or resources cannot be checked.</p>
 <p><code>-</code> also appears before a check or when coverage cannot be determined. IDs without a resource definition are excluded from missing-resource checks. Rescanning also updates older saved counts to the used-file basis.</p>
 <p>An explicitly specified invalid auxiliary image path or parent-folder reference (<code>../</code>) in BMSON also produces a missing-image warning. With complete audio, requiring all used resources keeps the package pending when ON and permits automatic new installation when OFF.</p>
@@ -2270,7 +2622,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>The dedicated summary row below the list header shows judge count, play count, playtime, SCORE / BP / COMBO / CLEAR updates, and a compact clear breakdown such as ASSIST, EASY, NORMAL, HARD, and FC. EXH is shown only when displaying beatoraja history. Clicking an update-type or clear-breakdown card filters the list by that condition.</p>
 <p>Multiple selected cards are combined with OR, and the card filter is combined with the search box by AND. Selected cards are visually highlighted; click them again to clear the card filter.</p>
 <p>For LR2, playtime and judge count are calculated from eligible records remaining in the filtered list. For example, filtering 60-second and 120-second records down to the 60-second record changes playtime from 3:00 to 1:00.</p>
-<p>For beatoraja, judge count, play count, and playtime are values for the period selected on the screen. They do not change when the search box, summary cards, or the top-right drop-down reduces the visible row count. If beatoraja period-summary data cannot be read, the value is shown as <code>-</code>. For loading problems, check the summary diagnostic and <a href="#logs--bug-reports">logs</a>.</p>
+<p>For beatoraja, judge count, play count, and playtime are values for the period selected on the screen. They do not change when the search box, summary cards, or the top-right drop-down reduces the visible row count. If beatoraja period-summary data cannot be read, the value is shown as <code>-</code>. For loading problems, check the <a href="#logs--bug-reports">logs</a>.</p>
 <h3 id="reading-rows">Reading Rows</h3>
 <p>Play-log rows show best-update transitions such as <code>old -&gt; new</code> for SCORE, BEST DJ, BEST RATE, BP, COMBO, and CLEAR. CLEAR uses compact labels such as <code>NP</code>, <code>EASY</code>, <code>NORMAL</code>, <code>HARD</code>, <code>EXH</code>, and <code>FC</code>; CLEAR and BEST DJ color the source, arrow, and destination separately when the row is not selected. Initial BP values are shown as the value only. <code>TYPE</code> can contain multiple update kinds, such as <code>score bp clear</code>; <code>play</code> is used only when no more specific update kind applies. LR2 <code>OP HISTORY</code> shows newly achieved option history by name.</p>
 <p>For beatoraja, only rows where a best value was updated are shown. Plays without an update, including interrupted plays, do not become list rows.</p>
@@ -2387,7 +2739,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>For conversion, check the source chart, referenced audio, output folder, and external encoder executable. For integer-range overflow, follow the completion message to reduce gain, or retry with peak normalization and gain 1.0. Logs provide target and cause details.</p>
 <h3 id="maintenance-troubleshooting">Maintenance Troubleshooting</h3>
 <h4 id="missing-resources-remain-reported-after-adding-files-externally">Missing Resources Remain Reported After Adding Files Externally</h4>
-<p>Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's <code>Reload</code>. Once reload finishes, use <code>File scan</code> → <code>Rescan</code> on the affected charts to update missing-resource status. Reload alone may not update that status.</p>
+<p>Close BeMusicSeeker before changing charts or resources in the library with external tools. After the changes, start the app and run the library's <code>Reload</code>. Once reload finishes, use <code>Resource scan</code> → <code>Rescan</code> on the affected charts to update missing-resource status. Reload alone may not update that status.</p>
 <h4 id="file-moving-or-merging-fails">File Moving or Merging Fails</h4>
 <p>Close other applications holding the files, and check permissions and free space. A same-name file/folder conflict stops the affected package before changes and reports the conflicting path. Check both source and destination, resolve the conflict, and retry.</p>
 <h4 id="retrying-metadata-parsing">Retrying Metadata Parsing</h4>

@@ -222,10 +222,14 @@ title:alpha|beta
 | `score` | SCORE |
 | `combo` | COMBO |
 | `bp` | BP |
+| `wav` / `bga` / `movie` | WAV・BGA・MOVIE列（使用ファイルの存在率）。100%は `1` と入力します。`defined` / `undefined` も利用できます |
 | `memo` | メモ（プレイリスト詳細のみ） |
+| `base` | 未所持譜面の本体候補の有無（プレイリスト詳細のみ）。`true` は候補がある未所持行、`false` は候補がない未所持行に一致します。所持している行はどちらにも一致しません |
 | `comment` | コメント（プレイリスト詳細のみ） |
 
 `RATE` の表示は百分率ですが、数値条件と正規表現は0～1の尺度を使います。`rate:>=0.8` は80%以上、`rate:re:^0[.]8$` は80%に一致します。正規表現でも小数点は `.` を使います。
+
+`WAV`・`BGA`・`MOVIE` も同じく0～1の尺度を使います。`wav:<1` は音源が不足している譜面、`wav:1` はすべてそろっている譜面に一致します。列が `-` の譜面は `bga:undefined`、値が表示されている譜面は `bga:defined` で探せます。
 
 検索対象を指定しない場合、メインの譜面一覧では TITLE、ARTIST、GENRE、TAG、PATH、プレイリストの表示記号、MD5、SHA256 を検索します。プレイリスト詳細では、さらにメモとコメントも検索します。
 
@@ -321,6 +325,7 @@ rank:undefined
 | `rank` / `djlevel` / `dj` | `F`、`E`、`D`、`C`、`B`、`A`、`AA`、`AAA`、`MAX` |
 | プレイログの `type` / `kind` | `score`、`bp`、`clear`、`combo`、`play` |
 | プレイログの `finalized` | `true`、`false` |
+| プレイリスト詳細の `base` | `true`、`false` |
 
 値の有無を検索できる対象では、これらに加えて `defined` と `undefined` も候補に表示されます。
 

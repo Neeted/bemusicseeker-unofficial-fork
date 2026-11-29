@@ -594,9 +594,11 @@ public sealed class UpdaterPackageSyncTests
     }
 
     /// <summary>
-    /// 管理ファイルの排他失敗では本体と利用者ツリー・ZIPを維持して元理由を保存し、backup移動や再起動を始める誤りを検出する。
+    /// 管理ファイルの排他失敗では、事前確認が最初の失敗から30秒以上再試行してから失敗し、本体と利用者ツリー・ZIPを維持して元理由を保存し、
+    /// backup移動を始めず、成功時と同じ引数で旧アプリを実プロセスとして一度だけ起動し、更新ツールは非0で終了する。
+    /// 再試行しない・30秒より早く諦める、旧アプリを起動しない・二重に起動する・引数を失う、片付け前の起動の誤りを検出する。
     /// </summary>
-    /// <remarks>独立Jobと固有パスを所有し、共有registryはこのアプリ領域の登録だけを回収する。</remarks>
+    /// <remarks>独立Jobと固有パスを所有し、共有registryはこのアプリ領域の登録だけを回収する。固定の期限は実時間で確認し、下限だけを固定する。</remarks>
     [TestMethod]
     public void ApplyUpdate_PreflightManagedLockLeavesCanonicalAndPreservedTreesUnchanged()
     {
@@ -610,7 +612,7 @@ public sealed class UpdaterPackageSyncTests
             string restartMarkerPath = Path.Combine(appDirectoryPath, "restart-marker.txt");
 
             WriteTextFile(appDirectoryPath, "BeMusicSeeker.exe", "old-app");
-            CopyRestartExecutable(appDirectoryPath, "restart-marker.txt", "restarted" + Environment.NewLine);
+            CopyRestartExecutable(appDirectoryPath, "restart-marker.txt", "restarted" + Environment.NewLine, argumentsFile: "restart-arguments.json", launchRecordPrefix: "restart-launch-");
             WriteTextFile(appDirectoryPath, "update-managed-files.txt", "BeMusicSeeker.exe\nrestart.exe\nrestart.json");
             WriteTextFile(appDirectoryPath, "data/settings.db", "preserved-data");
             WriteTextFile(appDirectoryPath, "config/user.config", "preserved-config");
@@ -621,7 +623,7 @@ public sealed class UpdaterPackageSyncTests
             WriteTextFile(packageSourceDirectoryPath, "update-managed-files.txt", "BeMusicSeeker.exe\nrestart.exe\nrestart.json");
             ZipFile.CreateFromDirectory(packageSourceDirectoryPath, packagePath);
 
-            string canonicalBefore = ComputeCanonicalTreeHash(appDirectoryPath);
+            string canonicalBeforeRestartExecutable = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(restartExecutablePath)));
             string preservedBefore = ComputePreservedTreeHash(appDirectoryPath);
             using FileStream managedLock = new(
                 Path.Combine(appDirectoryPath, "BeMusicSeeker.exe"),
@@ -629,13 +631,31 @@ public sealed class UpdaterPackageSyncTests
                 FileAccess.Read,
                 FileShare.Read);
 
+            var elapsed = Stopwatch.StartNew();
             Commands.RunUpdaterExpectFailure(
                 appDirectoryPath,
                 packagePath,
                 backupDirectoryPath,
-                restartExecutablePath);
+                restartExecutablePath,
+                restartArgumentsJson: "[\"--first\",\"second arg\"]");
+            elapsed.Stop();
 
-            Assert.AreEqual(canonicalBefore, ComputeCanonicalTreeHash(appDirectoryPath));
+            Assert.AreEqual(0, GetRecoveryRunOnceValues(appDirectoryPath).Count, "旧アプリを再起動した失敗では、回復登録が解除済みです。");
+            Assert.AreEqual(0, GetRecoverySupervisorValues(appDirectoryPath).Count);
+            Assert.IsTrue(elapsed.Elapsed >= TimeSpan.FromSeconds(30), "事前確認は最初の失敗から30秒以上再試行してから失敗します: " + elapsed.Elapsed);
+            // 旧アプリは終了コード非0の更新ツールの下で、全Jobの終了までに一度だけ起動される（更新ツールと監視の合計）。
+            string[] launchRecords = Directory.GetFiles(appDirectoryPath, "restart-launch-*.json");
+            Assert.AreEqual(1, launchRecords.Length, "旧アプリは更新ツールと監視プロセスの合計で一度だけ起動されます。");
+            using (var launch = JsonDocument.Parse(File.ReadAllText(launchRecords[0])))
+            {
+                CollectionAssert.AreEqual(
+                    new[] { "--first", "second arg" },
+                    launch.RootElement.GetProperty("Arguments").EnumerateArray().Select(argument => argument.GetString()).ToArray());
+            }
+            // 旧アプリの起動が記録・markerを作るため、木全体のhashではなく更新前の各ファイルの内容を確認する。
+            Assert.AreEqual("old-app", File.ReadAllText(Path.Combine(appDirectoryPath, "BeMusicSeeker.exe")));
+            Assert.AreEqual("user-content", File.ReadAllText(Path.Combine(appDirectoryPath, "unmanaged.txt")));
+            Assert.AreEqual(canonicalBeforeRestartExecutable, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(restartExecutablePath))));
             Assert.AreEqual(preservedBefore, ComputePreservedTreeHash(appDirectoryPath));
             Assert.IsTrue(File.Exists(packagePath), "A preflight failure must leave the verified package available.");
             Assert.IsFalse(Directory.Exists(backupDirectoryPath), "Preflight must fail before backup rotation.");
@@ -645,7 +665,112 @@ public sealed class UpdaterPackageSyncTests
             string failureReceiptPath = Path.Combine(appDirectoryPath, "update_work", "update-failure.txt");
             Assert.IsTrue(File.Exists(failureReceiptPath), "The preflight failure must be durably receipted.");
             StringAssert.Contains(File.ReadAllText(failureReceiptPath), "exclusive access");
-            Assert.IsFalse(File.Exists(restartMarkerPath), "A preflight failure must not restart the application.");
+            AssertRestartFileExists(restartMarkerPath);
+        });
+    }
+
+    /// <summary>
+    /// 親の終了確認後に更新後のZIPへ再起動先が含まれず失敗しても、再起動先と同じ実行ファイルのプロセスがすでに動いていれば旧アプリを二重に起動せず、動いているプロセスを保つ誤りを検出する。
+    /// </summary>
+    /// <remarks>実processの生存は共通のprobeが独立Jobで所有する。</remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public void ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns()
+    {
+        WithTemporaryDirectory(tempDirectoryPath => RunProbe(nameof(ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns), tempDirectoryPath, restarting: false));
+    }
+
+    /// <summary>
+    /// 復元に成功したが退避の片付けに失敗してジャーナルが残ると、更新ツール自身は旧アプリを起動せず（終了時点で起動記録0件・ジャーナルが残る）、
+    /// 監視プロセスが回復経路で旧アプリを全体でちょうど一度だけ起動し、保持が解けた後に片付けて回復登録も消す。
+    /// 更新ツールと監視プロセスの二重起動、更新ツールが片付け前に起動する誤りを検出する。
+    /// </summary>
+    /// <remarks>
+    /// 新版の再起動先を実行できないファイルにして巻き戻させ、退避世代のファイルを共有削除なしで保持して片付けを失敗させる。
+    /// 保持は更新ツールの10秒の再試行より長く続け、更新ツール本体の終了後に解く。独立Jobと固有パスを所有する。
+    /// </remarks>
+    [TestMethod]
+    public void ApplyUpdate_CleanupFailureAfterRollbackIsRecoveredByWatchdogWithSingleRestart()
+    {
+        WithTemporaryDirectory(delegate (string tempDirectoryPath)
+        {
+            string appDirectoryPath = Path.Combine(tempDirectoryPath, "app");
+            string packageSourceDirectoryPath = Path.Combine(tempDirectoryPath, "package-source");
+            string packagePath = Path.Combine(appDirectoryPath, "update_work", "downloads", "package.zip");
+            string backupDirectoryPath = Path.Combine(appDirectoryPath, "update_backup");
+            string journalPath = Path.Combine(appDirectoryPath, "update_work", "update-transaction.json");
+            string restartExecutablePath = Path.Combine(appDirectoryPath, "restart.exe");
+            string manifest = string.Join(Environment.NewLine, new[] { "BeMusicSeeker.exe", "restart.exe", "restart.json" });
+            WriteTextFile(appDirectoryPath, "BeMusicSeeker.exe", "old-app");
+            CopyRestartExecutable(appDirectoryPath, "restart-marker.txt", "restarted" + Environment.NewLine, argumentsFile: "restart-arguments.json", launchRecordPrefix: "restart-launch-");
+            WriteTextFile(appDirectoryPath, "update-managed-files.txt", manifest);
+            WriteTextFile(packageSourceDirectoryPath, "BeMusicSeeker.exe", "new-app");
+            WriteTextFile(packageSourceDirectoryPath, "restart.exe", "not-an-executable");
+            WriteTextFile(packageSourceDirectoryPath, "restart.json", "{}");
+            WriteTextFile(packageSourceDirectoryPath, "update-managed-files.txt", manifest);
+            ZipFile.CreateFromDirectory(packageSourceDirectoryPath, packagePath);
+            string[] restartArguments = ["--first", "second arg"];
+
+            OwnedProcess updater = Commands.StartUpdater(
+                appDirectoryPath,
+                packagePath,
+                backupDirectoryPath,
+                restartExecutablePath,
+                restartArgumentsJson: JsonSerializer.Serialize(restartArguments));
+            FileStream? backupHold = null;
+            try
+            {
+                // 退避世代の最初に完成したファイルを、共有削除なしで保持する。復元の読取りは妨げない。
+                string previousDirectoryPath = Path.Combine(backupDirectoryPath, "previous");
+                while (backupHold is null)
+                {
+                    Assert.IsFalse(updater.RootExit.IsCompleted, "退避世代のファイルを保持する前に更新ツールが終了しました。");
+                    try
+                    {
+                        foreach (string candidate in Directory.EnumerateFiles(previousDirectoryPath))
+                        {
+                            backupHold = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read);
+                            break;
+                        }
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // 作成中のファイルや、まだない退避世代です。保持できるまで待ちます。
+                    }
+                    Thread.Sleep(0);
+                }
+
+                // 更新ツール本体は片付けを10秒再試行して失敗し、非0で終了する。その時点ではジャーナルが残り、旧アプリは未起動である。
+                int exitCode = updater.RootExit.WaitAsync(TimeSpan.FromSeconds(120)).GetAwaiter().GetResult();
+                Assert.AreNotEqual(0, exitCode);
+                Assert.IsTrue(File.Exists(journalPath), "片付けに失敗した更新ツールは、ジャーナルを回復経路へ残します。");
+                using (var journal = JsonDocument.Parse(File.ReadAllText(journalPath)))
+                {
+                    Assert.AreEqual("rolled-back", journal.RootElement.GetProperty("Phase").GetString());
+                }
+                // 監視プロセスは更新ツールの終了直後に旧アプリを起動し得るため、時点の件数ではなく、起動した親で判定する（下の確認）。
+            }
+            finally
+            {
+                backupHold?.Dispose();
+            }
+
+            // 保持を解くと、監視プロセスの回復経路が旧アプリを一度だけ起動して片付ける。Job全体の終了後に確認する。
+            Commands.WaitForExit(updater);
+            string[] launchRecords = Directory.GetFiles(appDirectoryPath, "restart-launch-*.json");
+            Assert.AreEqual(1, launchRecords.Length, "旧アプリは更新ツールと監視プロセスの合計で一度だけ起動されます。");
+            using (var launch = JsonDocument.Parse(File.ReadAllText(launchRecords[0])))
+            {
+                Assert.AreNotEqual(updater.ProcessId, launch.RootElement.GetProperty("ParentProcessId").GetInt32(), "起動したのは更新ツール本体ではなく監視プロセスです。");
+                CollectionAssert.AreEqual(
+                    restartArguments,
+                    launch.RootElement.GetProperty("Arguments").EnumerateArray().Select(argument => argument.GetString()).ToArray());
+            }
+            Assert.AreEqual("old-app", File.ReadAllText(Path.Combine(appDirectoryPath, "BeMusicSeeker.exe")));
+            Assert.IsFalse(File.Exists(journalPath), "保持が解けた後は、回復経路が片付けを終えます。");
+            Assert.IsFalse(Directory.Exists(backupDirectoryPath));
+            Assert.AreEqual(0, GetRecoveryRunOnceValues(appDirectoryPath).Count);
+            Assert.AreEqual(0, GetRecoverySupervisorValues(appDirectoryPath).Count);
         });
     }
 
@@ -1234,15 +1359,22 @@ public sealed class UpdaterPackageSyncTests
             string? observedAppliedContents = null;
             bool extractRemovedBeforeRestart = false;
             bool packageRetainedBeforeRestart = false;
+            var launchedRestartPaths = new List<string>();
             Func<ProcessStartInfo, Process> startApplication = startInfo =>
             {
-                observedRestartPath = startInfo.FileName;
-                observedAppliedContents = File.ReadAllText(Path.Combine(appDirectory, "BeMusicSeeker.exe"));
-                extractRemovedBeforeRestart = !Directory.Exists(extractDirectory);
-                packageRetainedBeforeRestart = File.Exists(packagePath);
+                launchedRestartPaths.Add(startInfo.FileName);
+                if (launchedRestartPaths.Count == 1)
+                {
+                    observedRestartPath = startInfo.FileName;
+                    observedAppliedContents = File.ReadAllText(Path.Combine(appDirectory, "BeMusicSeeker.exe"));
+                    extractRemovedBeforeRestart = !Directory.Exists(extractDirectory);
+                    packageRetainedBeforeRestart = File.Exists(packagePath);
+                }
                 return ThrowRestartLaunchFailure();
             };
             using FileStream packageLock = new(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // ZIPの削除は共有違反で10秒の期限まで再試行される。実時間を待たないよう、時刻と待機だけを代替する。
+            using var retryClock = new VirtualRetryClock(program);
             TextWriter originalError = Console.Error;
             var diagnosticWriter = new ThrowingDiagnosticWriter();
             TargetInvocationException failure;
@@ -1262,6 +1394,11 @@ public sealed class UpdaterPackageSyncTests
             }
 
             Assert.AreEqual(Path.Combine(appDirectory, "restart.exe"), observedRestartPath);
+            CollectionAssert.AreEqual(
+                new[] { observedRestartPath, observedRestartPath },
+                launchedRestartPaths,
+                "ZIPが残っていても、復元後に旧アプリを一度だけ起動しようとします。");
+            Assert.IsTrue(retryClock.Sleeps.Count > 0, "ZIPの共有違反は期限まで再試行されます。");
             Assert.AreEqual("new-app", observedAppliedContents);
             Assert.IsTrue(extractRemovedBeforeRestart, "The second cleanup must run before attempting restart even when ZIP deletion fails.");
             Assert.IsTrue(packageRetainedBeforeRestart);

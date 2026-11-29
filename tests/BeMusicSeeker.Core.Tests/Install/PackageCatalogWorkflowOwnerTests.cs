@@ -627,6 +627,7 @@ public sealed class PackageCatalogWorkflowOwnerTests
     [DataRow("both")]
     [DataRow("siblings")]
     [DataRow("retired")]
+    [DataRow("child")]
     public async Task RemoveSelectionAsync_ResolvesActualInstalledMembership(string selection)
     {
         await InstallServiceComponentTestSupport.WithTemporarySongDbAsync(async (dbPath, root) =>
@@ -635,15 +636,30 @@ public sealed class PackageCatalogWorkflowOwnerTests
             string install = Directory.CreateDirectory(Path.Combine(root, "Library")).FullName;
             string pSource = Directory.CreateDirectory(Path.Combine(root, "P")).FullName;
             string qSource = Directory.CreateDirectory(Path.Combine(root, "Q")).FullName;
+            // childは、資源のみ導入Qが子階層の対応譜面（所持はPの導入で配置済み）も表示し、その行の削除がQの所属だけを除くことを確認する。
+            bool child = selection == "child";
             const string a = "#TITLE Song\n#ARTIST Artist\n#GENRE a\n#WAV01 sound.wav\n#00111:01\n";
             File.WriteAllText(Path.Combine(pSource, "a.bms"), a);
             File.WriteAllText(Path.Combine(pSource, "b.bms"), a + "#PLAYLEVEL 2\n");
             File.WriteAllText(Path.Combine(pSource, "sound.wav"), "original");
             File.WriteAllText(Path.Combine(qSource, "a.bms"), a);
             File.WriteAllText(Path.Combine(qSource, "extra.wav"), "additional");
-            var p = ChartPackage.FromChartEntries([PackageChartEntry.FromPath(Path.Combine(pSource, "a.bms")), PackageChartEntry.FromPath(Path.Combine(pSource, "b.bms"))]);
+            List<PackageChartEntry> pEntries = [PackageChartEntry.FromPath(Path.Combine(pSource, "a.bms")), PackageChartEntry.FromPath(Path.Combine(pSource, "b.bms"))];
+            List<PackageChartEntry> qEntries = [PackageChartEntry.FromPath(Path.Combine(qSource, "a.bms"))];
+            if (child)
+            {
+                const string c = a + "#PLAYLEVEL 3\n";
+                Directory.CreateDirectory(Path.Combine(pSource, "sub"));
+                Directory.CreateDirectory(Path.Combine(qSource, "sub"));
+                File.WriteAllText(Path.Combine(pSource, "sub", "c.bms"), c);
+                File.WriteAllText(Path.Combine(qSource, "sub", "c.bms"), c);
+                pEntries.Add(PackageChartEntry.FromPath(Path.Combine(pSource, "sub", "c.bms")));
+                qEntries.Add(PackageChartEntry.FromPath(Path.Combine(qSource, "sub", "c.bms")));
+            }
+            int ownedCount = child ? 3 : 2;
+            var p = ChartPackage.FromChartEntries(pEntries);
             p.path = pSource;
-            var q = ChartPackage.FromChartEntries([PackageChartEntry.FromPath(Path.Combine(qSource, "a.bms"))]); q.path = qSource;
+            var q = ChartPackage.FromChartEntries(qEntries); q.path = qSource;
             var library = new TestBmsLibrary(scope, dbPath, null, null, new InstallServiceComponentTestSupport.RealFileMutationService(), new FileDbReportRecordingDialogs(),
                 new TestUiScheduler(() => null), () => new BmsLibraryOptionsSnapshot
                 {
@@ -656,16 +672,16 @@ public sealed class PackageCatalogWorkflowOwnerTests
             try
             {
                 library.ForceInstallPendingPackages([p], approveNormalInstallOverride: true, notices: new LibraryOperationNotices());
-                Assert.AreEqual(2, library.BmsCharts.Count());
-                string destination = Path.GetDirectoryName(library.BmsCharts.First().Path) ?? throw new AssertFailedException("導入先が必要です。");
+                Assert.AreEqual(ownedCount, library.BmsCharts.Count());
+                string destination = Path.GetDirectoryName(library.BmsCharts.Single(chart => Path.GetFileName(chart.Path) == "a.bms").Path) ?? throw new AssertFailedException("導入先が必要です。");
                 library.ChartPackagesPending = [q];
                 foreach (PackageChartEntry entry in q.ChartEntries) { BmsLibraryPackageInstallService.InitializePendingResourceHealth(entry); }
-                Assert.IsTrue(library.SetPendingInstallDestination(q.ChartEntries.Single(), destination, false, new LibraryOperationNotices()));
+                foreach (PackageChartEntry entry in q.ChartEntries) { Assert.IsTrue(library.SetPendingInstallDestination(entry, destination, false, new LibraryOperationNotices())); }
                 PendingInstallBatchResult installed = library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([q], new LibraryOperationNotices());
                 Assert.IsTrue(installed.HasDurableCommit);
                 Assert.AreEqual(2, library.ChartPackagesInstalled.Count);
-                ChartPackage installedP = library.ChartPackagesInstalled.Single(package => package.ChartEntries.Count == 2);
-                ChartPackage installedQ = library.ChartPackagesInstalled.Single(package => package.ChartEntries.Count == 1);
+                ChartPackage installedP = library.ChartPackagesInstalled.Single(package => package.ChartEntries.Count == ownedCount);
+                ChartPackage installedQ = library.ChartPackagesInstalled.Single(package => package.ChartEntries.Count == (child ? 2 : 1));
                 ChartFile[] before = library.BmsCharts.ToArray();
                 Dictionary<string, byte[]> bytes = before.ToDictionary(chart => chart.Path, chart => File.ReadAllBytes(chart.Path));
                 var projector = new MainChartRowProjectionOwner();
@@ -675,10 +691,14 @@ public sealed class PackageCatalogWorkflowOwnerTests
                     Assert.IsTrue(GridRowResolver.TryGetChartOperationTarget(row, ChartOperationSourceScope.NewlyInstalledPackage, out ChartOperationTarget target));
                     return target;
                 }
-                ChartOperationTarget qTarget = Target(installedQ.ChartEntries.Single());
+                if (child)
+                {
+                    Assert.IsTrue(installedQ.ChartEntries.Any(entry => Path.GetFileName(entry.Chart.Path) == "c.bms" && Path.GetFileName(Path.GetDirectoryName(entry.Chart.Path)) == "sub"), "子階層の対応譜面を表示する。");
+                }
+                ChartOperationTarget qTarget = Target(child ? installedQ.ChartEntries.Single(entry => Path.GetFileName(entry.Chart.Path) == "c.bms") : installedQ.ChartEntries.Single());
                 ChartOperationTarget[] targets = selection switch
                 {
-                    "q" or "retired" => [qTarget],
+                    "q" or "retired" or "child" => [qTarget],
                     "p" => [Target(installedP.ChartEntries[0])],
                     "siblings" => [.. installedP.ChartEntries.Select(Target)],
                     _ => [Target(installedP.ChartEntries[0]), qTarget]
@@ -688,15 +708,15 @@ public sealed class PackageCatalogWorkflowOwnerTests
                 if (selection == "retired") { Assert.IsTrue((await owner.RemovePackageAsync(PackageCatalogSection.Installed, installedQ)).Succeeded); }
                 PackageCatalogMutationResult result = await owner.RemoveSelectionAsync(PackageCatalogRemovalRequest.CreateInstalled(targets));
                 Assert.IsTrue(result.Succeeded);
-                Assert.AreEqual(selection is "q" or "retired", library.ChartPackagesInstalled.Contains(installedP));
+                Assert.AreEqual(selection is "q" or "retired" or "child", library.ChartPackagesInstalled.Contains(installedP));
                 Assert.AreEqual(selection is "p" or "siblings", library.ChartPackagesInstalled.Contains(installedQ));
-                Assert.AreEqual(2, library.BmsCharts.Count());
+                Assert.AreEqual(ownedCount, library.BmsCharts.Count());
                 foreach (ChartFile chart in before)
                 {
                     CollectionAssert.AreEqual(bytes[chart.Path], File.ReadAllBytes(chart.Path));
                     Assert.AreSame(chart.Token, library.BmsCharts.Single(current => current.Path == chart.Path).Token);
                     Assert.IsTrue(library.TryGetInstalledDirectoryByHash(chart.Md5, out string directory));
-                    Assert.AreEqual(destination, directory);
+                    Assert.AreEqual(Path.GetDirectoryName(chart.Path), directory);
                 }
                 Assert.IsTrue(File.Exists(Path.Combine(destination, "extra.wav")));
                 using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), dbPath).OpenSongDbReadOnly();

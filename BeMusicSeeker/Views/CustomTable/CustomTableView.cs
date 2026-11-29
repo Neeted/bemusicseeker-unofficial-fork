@@ -108,6 +108,13 @@ public sealed partial class CustomTableView : Grid
         typeof(CustomTableView),
         new FrameworkPropertyMetadata(null, OnDuplicateCandidateColumnsSettingsChanged));
 
+    /// <summary>重複音源の整理候補一覧の列設定です。起動中だけの設定で、設定へ保存しません。指定すると、この表は整理候補一覧の列を持ちます。</summary>
+    public static readonly DependencyProperty AudioDuplicateCandidateColumnsSettingsProperty = DependencyProperty.Register(
+        nameof(AudioDuplicateCandidateColumnsSettings),
+        typeof(AudioDuplicateCandidateColumnSettings),
+        typeof(CustomTableView),
+        new FrameworkPropertyMetadata(null, OnDuplicateCandidateColumnsSettingsChanged));
+
     public static readonly DependencyProperty RowHeightProperty = DependencyProperty.Register(
         nameof(RowHeight),
         typeof(double),
@@ -204,6 +211,7 @@ public sealed partial class CustomTableView : Grid
     private string toolTipColumnId;
     private string toolTipText;
     private double? toolTipTextWidth;
+    private bool toolTipGrowsToContent;
     private CustomTableHitTestResult currentCellHit;
     private Point? rowDragStartPoint;
     private CustomTableHitTestResult rowDragStartHit;
@@ -629,6 +637,12 @@ public sealed partial class CustomTableView : Grid
     {
         get => (DuplicateMergeCandidateColumnSettings)GetValue(DuplicateCandidateColumnsSettingsProperty);
         set => SetValue(DuplicateCandidateColumnsSettingsProperty, value);
+    }
+
+    public AudioDuplicateCandidateColumnSettings AudioDuplicateCandidateColumnsSettings
+    {
+        get => (AudioDuplicateCandidateColumnSettings)GetValue(AudioDuplicateCandidateColumnsSettingsProperty);
+        set => SetValue(AudioDuplicateCandidateColumnsSettingsProperty, value);
     }
 
     public double RowHeight
@@ -1064,7 +1078,9 @@ public sealed partial class CustomTableView : Grid
 
     private void AttachColumnLayoutHandlers()
     {
-        IEnumerable<ICustomTableColumnLayout> layouts = DuplicateCandidateColumnsSettings != null
+        IEnumerable<ICustomTableColumnLayout> layouts = AudioDuplicateCandidateColumnsSettings != null
+            ? CustomTableColumnFactory.EnumerateAudioDuplicateCandidateColumnLayouts(AudioDuplicateCandidateColumnsSettings).Cast<ICustomTableColumnLayout>()
+            : DuplicateCandidateColumnsSettings != null
             ? CustomTableColumnFactory.EnumerateDuplicateCandidateColumnLayouts(DuplicateCandidateColumnsSettings).Cast<ICustomTableColumnLayout>()
             : PlaylistSummaryColumnsSettings != null
             ? CustomTableColumnFactory.EnumeratePlaylistSummaryColumnLayouts(PlaylistSummaryColumnsSettings).Cast<ICustomTableColumnLayout>()
@@ -1125,7 +1141,9 @@ public sealed partial class CustomTableView : Grid
 
     private void RebuildColumns()
     {
-        Columns = DuplicateCandidateColumnsSettings != null
+        Columns = AudioDuplicateCandidateColumnsSettings != null
+            ? CustomTableColumnFactory.CreateAudioDuplicateCandidateColumns(AudioDuplicateCandidateColumnsSettings).ToArray()
+            : DuplicateCandidateColumnsSettings != null
             ? CustomTableColumnFactory.CreateDuplicateCandidateColumns(DuplicateCandidateColumnsSettings).ToArray()
             : PlaylistSummaryColumnsSettings != null
             ? CustomTableColumnFactory.CreatePlaylistSummaryColumns(PlaylistSummaryColumnsSettings).ToArray()
@@ -2263,6 +2281,16 @@ public sealed partial class CustomTableView : Grid
         return true;
     }
 
+    /// <summary>
+    /// 指定した文字列をクリップボードへコピーします。選択行のTSVコピーと同じ書込みと、失敗の通知（ログとエラー表示）を使います。
+    /// 一覧の管理主体が組み立てた、表の列以外の内容（検査結果の詳細など）のコピーに使います。
+    /// </summary>
+    internal void CopyTextToClipboard(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        SetClipboardText(text);
+    }
+
     private void SetClipboardText(string text)
     {
         try { Clipboard.SetText(text); }
@@ -3159,11 +3187,15 @@ public sealed partial class CustomTableView : Grid
             cellToolTip.IsOpen = false;
         }
         double? tooltipTextWidth = hit.Column.TooltipTextWidth;
-        if (!string.Equals(toolTipText, tooltip, StringComparison.Ordinal) || toolTipTextWidth != tooltipTextWidth)
+        bool tooltipGrowsToContent = hit.Column.TooltipGrowsToContent;
+        if (!string.Equals(toolTipText, tooltip, StringComparison.Ordinal)
+            || toolTipTextWidth != tooltipTextWidth
+            || toolTipGrowsToContent != tooltipGrowsToContent)
         {
-            cellToolTip.Content = CreateCellToolTipContent(tooltip, tooltipTextWidth);
+            cellToolTip.Content = CreateCellToolTipContent(tooltip, tooltipTextWidth, tooltipGrowsToContent);
             toolTipText = tooltip;
             toolTipTextWidth = tooltipTextWidth;
+            toolTipGrowsToContent = tooltipGrowsToContent;
         }
         toolTipRowIndex = toolTipCellKey;
         toolTipColumnId = hit.Column.Id;
@@ -3173,16 +3205,38 @@ public sealed partial class CustomTableView : Grid
         }
     }
 
-    internal static object CreateCellToolTipContent(string tooltip, double? tooltipTextWidth)
+    /// <summary>内容の幅まで広げるツールチップが、主モニターの作業領域の幅から空ける余白（DIP）です。ツールチップの枠と余白の分です。</summary>
+    internal const double GrowingToolTipScreenMargin = 48d;
+
+    /// <summary>
+    /// セルのツールチップの内容を作ります。幅の指定がなければ文字列のまま、指定があれば折り返しつきの <see cref="TextBlock"/> です。
+    /// </summary>
+    /// <param name="tooltip">表示する文字列。</param>
+    /// <param name="tooltipTextWidth">文字の幅（DIP）。</param>
+    /// <param name="growsToContent">
+    /// 真なら <paramref name="tooltipTextWidth"/> を最小幅として内容の幅まで広げ、主モニターの作業領域の幅から余白を引いた幅を超える行だけ折り返します
+    /// （画面からはみ出して読めなくならないための上限です）。偽なら <paramref name="tooltipTextWidth"/> の固定幅で折り返します。
+    /// </param>
+    internal static object CreateCellToolTipContent(string tooltip, double? tooltipTextWidth, bool growsToContent = false)
     {
         if (!tooltipTextWidth.HasValue)
         {
             return tooltip;
         }
+        if (!growsToContent)
+        {
+            return new TextBlock
+            {
+                Text = tooltip,
+                Width = tooltipTextWidth.Value,
+                TextWrapping = TextWrapping.Wrap
+            };
+        }
         return new TextBlock
         {
             Text = tooltip,
-            Width = tooltipTextWidth.Value,
+            MinWidth = tooltipTextWidth.Value,
+            MaxWidth = Math.Max(tooltipTextWidth.Value, SystemParameters.WorkArea.Width - GrowingToolTipScreenMargin),
             TextWrapping = TextWrapping.Wrap
         };
     }
@@ -3226,6 +3280,7 @@ public sealed partial class CustomTableView : Grid
         toolTipColumnId = null;
         toolTipText = null;
         toolTipTextWidth = null;
+        toolTipGrowsToContent = false;
     }
 
     private static CustomTableHitTestResult CreateEmptyHit()

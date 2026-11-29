@@ -9,6 +9,19 @@ using BeMusicSeeker.Models.LR2;
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
+/// プレイリスト詳細の行の本体候補の判定です。値の順が <c>BASE</c> 列の並べ替えの順（昇順で Available、None、Owned）になります。
+/// </summary>
+internal enum PlaylistBaseCandidateState
+{
+    /// <summary>未所持で、本体フォルダを所持していると推定できる候補が一件以上あります。</summary>
+    Available = 0,
+    /// <summary>未所持で、候補がありません（題名の比較キーが空の項目、未構築の索引を含む）。</summary>
+    None = 1,
+    /// <summary>所持しています。</summary>
+    Owned = 2
+}
+
+/// <summary>
 /// プレイリスト詳細表示の source snapshot 1 行分を表します。
 /// keyword/mode/sort 用の軽量な元データとして保持し、UI へは <see cref="PlaylistDetailRow"/> を生成して渡します。
 /// </summary>
@@ -291,7 +304,57 @@ internal sealed class PlaylistDetailSourceRow
         EntryLevelSortKey = EntryValue.Level;
         Level = EntryValue.Level?.ToString("R", CultureInfo.InvariantCulture) ?? Chart?.LevelText ?? string.Empty;
         SearchText = BuildSearchText();
+        BaseCandidateState = IsOwned ? PlaylistBaseCandidateState.Owned : PlaylistBaseCandidateState.None;
     }
+
+    /// <summary>
+    /// 本体候補の判定です。表示・並べ替え・絞込みはこの値だけを読み、索引へ問い合わせません。
+    /// 作成直後は所持なら <see cref="PlaylistBaseCandidateState.Owned"/>、未所持なら <see cref="PlaylistBaseCandidateState.None"/> で、
+    /// 索引に照らした値は <see cref="WithBaseCandidate"/> と <see cref="WithBaseCandidateIndex"/> が与えます。複製は判定と比較キーを引き継ぎます。
+    /// </summary>
+    internal PlaylistBaseCandidateState BaseCandidateState { get; private set; }
+
+    /// <summary>
+    /// 項目側の本体候補の比較キー（正規化した題名・作者）です。未所持で題名キーが空でない行だけが持ちます。
+    /// 元行を作るときに一度だけ作り、複製・照合・メニュー・ツールチップでは正規化せずにこの値を使います。
+    /// </summary>
+    internal (string Title, string Artist)? BaseCandidateKey { get; private set; }
+
+    /// <summary>比較キーと、その索引に照らした判定を持つ複製を返します。元行を作った直後に一度だけ使います。</summary>
+    /// <param name="key">項目側の比較キー。所持行や題名キーが空の項目では null。</param>
+    /// <param name="index">判定に使う索引。null（未構築）なら未所持行は <see cref="PlaylistBaseCandidateState.None"/> です。</param>
+    internal PlaylistDetailSourceRow WithBaseCandidate((string Title, string Artist)? key, CatalogBaseCandidateIndex index)
+    {
+        var copy = (PlaylistDetailSourceRow)MemberwiseClone();
+        copy.BaseCandidateKey = IsOwned ? null : key;
+        copy.BaseCandidateState = copy.ResolveBaseCandidateState(index);
+        return copy;
+    }
+
+    /// <summary>指定した索引に照らした判定を、複製を作らずに返します。所持行は索引によらず <see cref="PlaylistBaseCandidateState.Owned"/> です。</summary>
+    internal PlaylistBaseCandidateState ResolveBaseCandidateState(CatalogBaseCandidateIndex index)
+    {
+        if (IsOwned) { return PlaylistBaseCandidateState.Owned; }
+        return index != null && BaseCandidateKey is (string title, string artist) && index.HasAny(title, artist)
+            ? PlaylistBaseCandidateState.Available
+            : PlaylistBaseCandidateState.None;
+    }
+
+    /// <summary>指定した索引に照らして判定を引き直します。判定が変わらなければ自身を返し、変わるときだけ複製します。正規化はしません。</summary>
+    internal PlaylistDetailSourceRow WithBaseCandidateIndex(CatalogBaseCandidateIndex index)
+    {
+        PlaylistBaseCandidateState state = ResolveBaseCandidateState(index);
+        if (state == BaseCandidateState) { return this; }
+        var copy = (PlaylistDetailSourceRow)MemberwiseClone();
+        copy.BaseCandidateState = state;
+        return copy;
+    }
+
+    /// <summary>行が持つ比較キーで、現在の索引から本体候補を最大5件返します。所持行・比較キーのない行・読取り口のない行では空です。</summary>
+    internal System.Collections.Generic.IReadOnlyList<BaseCandidate> FindBaseCandidates()
+        => !IsOwned && BaseCandidateKey is (string title, string artist) && BaseCandidateProvider != null
+            ? BaseCandidateProvider(title, artist)
+            : [];
 
     private bool SetEntryChartInfo(BeMusicSeeker.Models.ChartDetails chartInfo)
     {
@@ -394,7 +457,10 @@ internal sealed class PlaylistDetailSourceRow
     /// <summary>表示行生成時にstatus読取りへ渡す、現在の再生状態のdelegateです。</summary>
     internal Func<ChartFile, ChartFileStatus> PlaybackStatusProvider { get; set; }
 
-    /// <summary>UI表示用の行を生成し、再生状態の読取り口へ接続します。</summary>
+    /// <summary>メニューとツールチップが候補を引く、現在の索引の読取り口です。題名・作者の比較キーから所持フォルダを返します。判定の算出には使いません。</summary>
+    internal Func<string, string, System.Collections.Generic.IReadOnlyList<BaseCandidate>> BaseCandidateProvider { get; set; }
+
+    /// <summary>UI表示用の行を生成し、再生状態へ接続します。</summary>
     internal PlaylistDetailRow CreateViewRow()
     {
         var row = new PlaylistDetailRow(this);

@@ -360,10 +360,10 @@ title:re:^alpha
 詳細は docs/keyword-search-syntax-guide.ja.md を参照してください。</value>
   </data>
   <data name="Keyword_search_help_fields_bmsfile" xml:space="preserve">
-    <value>title, artist, genre, tag, path, playlist/ref/table, md5/hash, sha256, level, difficulty, mainbpm, maxbpm, minbpm, duration, judge/judge%/judgepct, feature, notes, long/ln, scratch, total, tn/t/n, density, peak, end, soflan, clear, rank/djlevel/dj, rate, score, combo, bp</value>
+    <value>title, artist, genre, tag, path, playlist/ref/table, md5/hash, sha256, level, difficulty, mainbpm, maxbpm, minbpm, duration, judge/judge%/judgepct, feature, notes, long/ln, scratch, total, tn/t/n, density, peak, end, soflan, clear, rank/djlevel/dj, rate, score, combo, bp, wav, bga, movie</value>
   </data>
   <data name="Keyword_search_help_fields_playlist_detail" xml:space="preserve">
-    <value>title, artist, genre, tag, path, playlist/ref/table, md5/hash, sha256, memo, comment, level, difficulty, mainbpm, maxbpm, minbpm, duration, judge/judge%/judgepct, feature, notes, long/ln, scratch, total, tn/t/n, density, peak, end, soflan, clear, rank/djlevel/dj, rate, score, combo, bp</value>
+    <value>title, artist, genre, tag, path, playlist/ref/table, md5/hash, sha256, memo, comment, base, level, difficulty, mainbpm, maxbpm, minbpm, duration, judge/judge%/judgepct, feature, notes, long/ln, scratch, total, tn/t/n, density, peak, end, soflan, clear, rank/djlevel/dj, rate, score, combo, bp, wav, bga, movie</value>
   </data>
   <data name="Keyword_search_help_fields_playlist_summary" xml:space="preserve">
     <value>id, output, name, folder/foldername, prefix, symbol, header, data</value>
@@ -440,7 +440,7 @@ title:re:^alpha
 正しくインストールできなかった可能性があります。</value>
   </data>
   <data name="File_scan" xml:space="preserve">
-    <value>ファイルスキャン</value>
+    <value>リソーススキャン</value>
   </data>
   <data name="Msg_warn_play_temp_install" xml:space="preserve">
     <value>既にインストールされているBMSファイルを新たに推定先のパスで再生する場合
@@ -628,6 +628,12 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Mark_fixed" xml:space="preserve">
     <value>修正済みとしてマーク</value>
   </data>
+  <data name="Redetect_encoding" xml:space="preserve">
+    <value>文字コード再判定</value>
+  </data>
+  <data name="Maintenance_encoding_progress_label_format" xml:space="preserve">
+    <value>文字化けの修正 {0}/{1}</value>
+  </data>
   <data name="PlaylistProp_headeruri" xml:space="preserve">
     <value>ヘッダーURI: </value>
   </data>
@@ -692,10 +698,13 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
     <value>URL1/URL2列のクリックで自動ダウンロード・インストールを試みる</value>
   </data>
   <data name="Full_scan_check" xml:space="preserve">
-    <value>構成ファイルフルスキャン</value>
+    <value>リソース不足チェック</value>
   </data>
   <data name="Full_scan_all_charts" xml:space="preserve">
     <value>全譜面</value>
+  </data>
+  <data name="Wav_missing" xml:space="preserve">
+    <value>音源不足</value>
   </data>
   <data name="Custom_folder" xml:space="preserve">
     <value>カスタムフォルダ</value>
@@ -1683,16 +1692,16 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>演奏時間</value>
   </data>
   <data name="Play_history_summary_score_update" xml:space="preserve">
-    <value>スコア更新</value>
+    <value>スコア</value>
   </data>
   <data name="Play_history_summary_bp_update" xml:space="preserve">
-    <value>BP更新</value>
+    <value>BP</value>
   </data>
   <data name="Play_history_summary_combo_update" xml:space="preserve">
-    <value>コンボ更新</value>
+    <value>コンボ</value>
   </data>
   <data name="Play_history_summary_clear_update" xml:space="preserve">
-    <value>クリア更新</value>
+    <value>クリア</value>
   </data>
   <data name="Play_history_display_target_set_format" xml:space="preserve">
     <value>プリセット: {0}</value>
@@ -2971,8 +2980,11 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="UpdateDialog_PackageWithMetadataDescription" xml:space="preserve">
     <value>解析済みメタデータを同梱します。未所持譜面でもプレイリストでメタデータを閲覧できます。</value>
   </data>
-  <data name="UpdateDialog_StartupBlocked" xml:space="preserve">
-    <value>起動初期化が完了するまでアップデートを開始できません。</value>
+  <data name="Statusbar_progress_update_download_format" xml:space="preserve">
+    <value>更新をダウンロード中 {0} / {1}</value>
+  </data>
+  <data name="Statusbar_progress_update_waiting_initialization" xml:space="preserve">
+    <value>更新のダウンロード完了・初期化待ち</value>
   </data>
   <data name="UpdateDialog_UpdateButton" xml:space="preserve">
     <value>更新</value>
@@ -3098,6 +3110,11 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="About_original_site_link" xml:space="preserve"><value>オリジナルサイト</value></data>
   <data name="About_version_format" xml:space="preserve"><value>バージョン: {0}</value></data>
   <data name="About_build_format" xml:space="preserve"><value>ビルド: {0}</value></data>
+  <data name="GitHubStarPrompt_title" xml:space="preserve"><value>アプリを気に入っていただけましたか？</value></data>
+  <data name="GitHubStarPrompt_message" xml:space="preserve"><value>このアプリが役に立っているなら、このフォーク版のGitHubリポジトリにスターを付けて応援していただけると嬉しいです。今後の開発の励みになります。</value></data>
+  <data name="GitHubStarPrompt_star_button" xml:space="preserve"><value>GitHubでスターを付ける</value></data>
+  <data name="GitHubStarPrompt_later_button" xml:space="preserve"><value>あとで</value></data>
+  <data name="GitHubStarPrompt_never_button" xml:space="preserve"><value>今後表示しない</value></data>
   <data name="RightClick_actions" xml:space="preserve"><value>右クリック設定</value></data>
   <data name="RightClick_web_actions" xml:space="preserve"><value>Webページを開く</value></data>
   <data name="RightClick_web_actions_description" xml:space="preserve"><value>譜面のハッシュを使って開くWebページを保存順に設定します。</value></data>
@@ -4222,14 +4239,65 @@ ON：すべての使用リソースを要求し、不足時は保留にします
   <data name="Duplicate_merge_candidate_status_safe" xml:space="preserve">
     <value>安全</value>
   </data>
-  <data name="Duplicate_merge_candidate_status_safe_protected_collision" xml:space="preserve">
-    <value>安全（.bmx/.txtの衝突）</value>
+  <data name="Duplicate_merge_candidate_status_protected_collision" xml:space="preserve">
+    <value>.bmx/.txtの衝突</value>
   </data>
-  <data name="Duplicate_merge_candidate_status_caution_format" xml:space="preserve">
-    <value>要注意：{0}</value>
+  <data name="Duplicate_merge_candidate_title_mismatch" xml:space="preserve">
+    <value>代表TITLE不一致</value>
   </data>
-  <data name="Duplicate_merge_candidate_status_unmergeable_format" xml:space="preserve">
-    <value>統合不可：{0}</value>
+  <data name="Duplicate_merge_candidate_artist_mismatch" xml:space="preserve">
+    <value>代表ARTIST不一致</value>
+  </data>
+  <data name="Duplicate_merge_candidate_status_note_format" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="Duplicate_merge_candidate_status_audio_equivalent" xml:space="preserve">
+    <value>WAV/OGG同等</value>
+  </data>
+  <data name="Duplicate_merge_candidate_tooltip_audio_equivalent_format" xml:space="preserve">
+    <value>同名のWAVとOGG {0}組を同等と判定しました。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_equivalence" xml:space="preserve">
+    <value>衝突WAV/OGGの同等性を検査</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_equivalence_tooltip" xml:space="preserve">
+    <value>同じ名前のWAVとOGGを復号して比べ、OGGがWAVから変換されたものかを判定します。確認に時間がかかります。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_collision_cleanup" xml:space="preserve">
+    <value>衝突整理</value>
+  </data>
+  <data name="Duplicate_merge_candidate_collision_cleanup_tooltip" xml:space="preserve">
+    <value>一括整理で、同名で衝突したWAVとOGGのどちらを残すかを選びます。同等と判定されていない組も一方だけが残ります。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_collision_cleanup_keep_both" xml:space="preserve">
+    <value>両方残す</value>
+  </data>
+  <data name="Duplicate_merge_candidate_collision_cleanup_keep_ogg" xml:space="preserve">
+    <value>OGGを残す</value>
+  </data>
+  <data name="Duplicate_merge_candidate_collision_cleanup_keep_wav" xml:space="preserve">
+    <value>WAVを残す</value>
+  </data>
+  <data name="Duplicate_merge_candidate_delete_method" xml:space="preserve">
+    <value>削除</value>
+  </data>
+  <data name="Duplicate_merge_candidate_delete_method_tooltip" xml:space="preserve">
+    <value>整理で削除するファイルを、ごみ箱へ移動するか完全に削除するかを選びます。完全に削除したファイルは元に戻せません。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_delete_method_recycle_bin" xml:space="preserve">
+    <value>ごみ箱へ移動</value>
+  </data>
+  <data name="Duplicate_merge_candidate_delete_method_permanent" xml:space="preserve">
+    <value>完全に削除</value>
+  </data>
+  <data name="Duplicate_merge_candidate_status_caution" xml:space="preserve">
+    <value>要注意</value>
+  </data>
+  <data name="Duplicate_merge_candidate_status_unmergeable" xml:space="preserve">
+    <value>統合不可</value>
+  </data>
+  <data name="Duplicate_merge_candidate_status_reasons_format" xml:space="preserve">
+    <value>{0}：{1}</value>
   </data>
   <data name="Duplicate_merge_candidate_reason_link" xml:space="preserve">
     <value>リンクあり</value>
@@ -4286,7 +4354,7 @@ ON：すべての使用リソースを要求し、不足時は保留にします
     <value>移動元になるフォルダの譜面が、使用中のリソースに親ディレクトリ参照（..）を持ちます。</value>
   </data>
   <data name="Duplicate_merge_candidate_reason_audio_extension_description" xml:space="preserve">
-    <value>同じ名前の音源が、別のフォルダに異なる拡張子で存在します。</value>
+    <value>統合すると、同じ名前の音源に別の形式が加わるため、譜面の再生に使われる音源が変わる可能性があります。</value>
   </data>
   <data name="Duplicate_merge_candidate_reason_content_conflict_description" xml:space="preserve">
     <value>同じ名前のファイルの内容が、フォルダ間で異なります。</value>
@@ -4340,7 +4408,10 @@ ON：すべての使用リソースを要求し、不足時は保留にします
     <value>このグループを確認</value>
   </data>
   <data name="Duplicate_merge_candidate_quick_compare" xml:space="preserve">
-    <value>高速化のための簡易チェック（サイズと更新日時が同じファイルは読まずに同一とみなす）</value>
+    <value>高速化のための簡易チェック</value>
+  </data>
+  <data name="Duplicate_merge_candidate_quick_compare_tooltip" xml:space="preserve">
+    <value>サイズと更新日時が同じファイルは、内容を読まずに同一とみなします。</value>
   </data>
   <data name="Duplicate_merge_candidate_quick_compare_notice" xml:space="preserve">
     <value>高速化のための簡易チェックです。サイズと更新日時が完全に同じファイルは、内容を読まずに同一とみなすため、内容が異なるファイルを同一と判定することがあります。
@@ -4391,6 +4462,27 @@ ON：すべての使用リソースを要求し、不足時は保留にします
   <data name="Duplicate_batch_organize_confirm_trash" xml:space="preserve">
     <value>同じフォルダにある重複した譜面は、一つを残してごみ箱へ送ります。</value>
   </data>
+  <data name="Duplicate_batch_organize_confirm_permanent" xml:space="preserve">
+    <value>同じフォルダにある重複した譜面は、一つを残して完全に削除します。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_audio_keep_ogg_format" xml:space="preserve">
+    <value>同名のWAVとOGGが衝突する{0}グループは、OGGを残し、WAVをごみ箱へ送ります。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_audio_keep_wav_format" xml:space="preserve">
+    <value>同名のWAVとOGGが衝突する{0}グループは、WAVを残し、OGGをごみ箱へ送ります。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_audio_keep_ogg_permanent_format" xml:space="preserve">
+    <value>同名のWAVとOGGが衝突する{0}グループは、OGGを残し、WAVを完全に削除します。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_audio_keep_wav_permanent_format" xml:space="preserve">
+    <value>同名のWAVとOGGが衝突する{0}グループは、WAVを残し、OGGを完全に削除します。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_audio_unequal_format" xml:space="preserve">
+    <value>{0}グループは、同等と判定されていない同名のWAVとOGGも、一方だけを残します。</value>
+  </data>
+  <data name="Duplicate_batch_organize_confirm_permanent_warning" xml:space="preserve">
+    <value>完全に削除したファイルは、ごみ箱に入らず、元に戻せません。</value>
+  </data>
   <data name="Duplicate_batch_organize_confirm_unverified_caution_format" xml:space="preserve">
     <value>未確認 {0}グループ／要注意 {1}グループを含みます。</value>
   </data>
@@ -4417,6 +4509,15 @@ ON：すべての使用リソースを要求し、不足時は保留にします
   </data>
   <data name="Duplicate_batch_organize_result_trashed_format" xml:space="preserve">
     <value>重複した譜面 {0}件をごみ箱へ送りました。</value>
+  </data>
+  <data name="Duplicate_batch_organize_result_trashed_audio_format" xml:space="preserve">
+    <value>衝突したWAV・OGGの音源 {0}件をごみ箱へ送りました。</value>
+  </data>
+  <data name="Duplicate_batch_organize_result_deleted_format" xml:space="preserve">
+    <value>重複した譜面 {0}件を完全に削除しました。</value>
+  </data>
+  <data name="Duplicate_batch_organize_result_deleted_audio_format" xml:space="preserve">
+    <value>衝突したWAV・OGGの音源 {0}件を完全に削除しました。</value>
   </data>
   <data name="Duplicate_batch_organize_result_canceled" xml:space="preserve">
     <value>取り消されました。</value>
@@ -4534,5 +4635,248 @@ ON：すべての使用リソースを要求し、不足時は保留にします
   </data>
   <data name="Split_placement_research" xml:space="preserve">
     <value>再探索</value>
+  </data>
+  <data name="Search_audio_duplicate" xml:space="preserve">
+    <value>重複音源チェック</value>
+  </data>
+  <data name="Audio_duplicate_candidate_list" xml:space="preserve">
+    <value>整理候補一覧</value>
+  </data>
+  <data name="Audio_duplicate_candidate_summary" xml:space="preserve">
+    <value>表示中 {0} フォルダ／選択 {1} フォルダ</value>
+  </data>
+  <data name="Audio_duplicate_candidate_status_unorganizable" xml:space="preserve">
+    <value>整理不可</value>
+  </data>
+  <data name="Audio_duplicate_candidate_reason_link" xml:space="preserve">
+    <value>リンク</value>
+  </data>
+  <data name="Audio_duplicate_candidate_reason_unreadable" xml:space="preserve">
+    <value>解析不能</value>
+  </data>
+  <data name="Audio_duplicate_candidate_reason_non_equivalent" xml:space="preserve">
+    <value>WAV/OGG非同等</value>
+  </data>
+  <data name="Audio_duplicate_candidate_non_equivalent_description" xml:space="preserve">
+    <value>同等と判定されていない同名のWAVとOGGがあります。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_copy_details" xml:space="preserve">
+    <value>検査結果の詳細をコピー</value>
+  </data>
+  <data name="Duplicate_merge_candidate_copy_details_none" xml:space="preserve">
+    <value>コピーできる検査結果の詳細がありません。先に確認を実行してください（統合候補一覧では「衝突WAV/OGGの同等性を検査」をオンにします）。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_result_equivalent" xml:space="preserve">
+    <value>同等</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_result_non_equivalent" xml:space="preserve">
+    <value>非同等</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_result_read_failure" xml:space="preserve">
+    <value>読取り失敗</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_wav_undecodable" xml:space="preserve">
+    <value>WAV復号不可</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_ogg_undecodable" xml:space="preserve">
+    <value>OGG復号不可</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_channel_mismatch" xml:space="preserve">
+    <value>チャンネル数違い</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_multi_channel" xml:space="preserve">
+    <value>3チャンネル以上</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_unsupported_rates" xml:space="preserve">
+    <value>対象外のサンプルレート</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_length_mismatch" xml:space="preserve">
+    <value>長さ違い（比較打ち切り）</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_length_excess_audible" xml:space="preserve">
+    <value>長さ違い・超過分に音あり（比較打ち切り）</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_non_finite" xml:space="preserve">
+    <value>有限でない値</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_one_side_silent" xml:space="preserve">
+    <value>片方だけ無音</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_low_band_waveform" xml:space="preserve">
+    <value>低域波形の不一致</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_correlation" xml:space="preserve">
+    <value>相関不足</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_volume" xml:space="preserve">
+    <value>音量差</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_reason_segment_volume" xml:space="preserve">
+    <value>区間音量差</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_ogg_low_bitrate" xml:space="preserve">
+    <value>OGGが低ビットレート</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_wav_8bit" xml:space="preserve">
+    <value>WAVが8ビット</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_wav_low_rate" xml:space="preserve">
+    <value>WAVが低サンプルレート</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_ogg_lower_rate" xml:space="preserve">
+    <value>OGGのサンプルレートがWAVより低い</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_wav_only_mono" xml:space="preserve">
+    <value>WAVだけモノラル</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_ogg_only_mono" xml:space="preserve">
+    <value>OGGだけモノラル</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_breakdown_format" xml:space="preserve">
+    <value>内訳：{0}</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_hint_format" xml:space="preserve">
+    <value>音質の目安：{0}</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_count_item_format" xml:space="preserve">
+    <value>{0} {1}</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_list_separator" xml:space="preserve">
+    <value>／</value>
+  </data>
+  <data name="Duplicate_merge_candidate_audio_name_reason_format" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="Audio_duplicate_candidate_verify_selected" xml:space="preserve">
+    <value>選択フォルダを確認</value>
+  </data>
+  <data name="Audio_duplicate_candidate_verify_folder" xml:space="preserve">
+    <value>このフォルダを確認</value>
+  </data>
+  <data name="Audio_duplicate_organize_selected" xml:space="preserve">
+    <value>選択フォルダを整理</value>
+  </data>
+  <data name="Audio_duplicate_verify_progress_title" xml:space="preserve">
+    <value>重複音源を確認中</value>
+  </data>
+  <data name="Audio_duplicate_verify_progress_label" xml:space="preserve">
+    <value>フォルダごとに、同名のWAVとOGGを確認しています。</value>
+  </data>
+  <data name="Audio_duplicate_verify_result_format" xml:space="preserve">
+    <value>{0}フォルダを確認しました。安全 {1}／要注意 {2}／整理不可 {3}。</value>
+  </data>
+  <data name="Audio_duplicate_verify_result_cancelled_format" xml:space="preserve">
+    <value>{0}フォルダを確認しました。安全 {1}／要注意 {2}／整理不可 {3}／未確認 {4}。</value>
+  </data>
+  <data name="Audio_duplicate_search_progress_title" xml:space="preserve">
+    <value>重複音源を探索中</value>
+  </data>
+  <data name="Audio_duplicate_search_progress_label" xml:space="preserve">
+    <value>同名のWAVとOGGがあるフォルダを探しています。</value>
+  </data>
+  <data name="Audio_duplicate_search_progress_enumerate" xml:space="preserve">
+    <value>音源を列挙中</value>
+  </data>
+  <data name="Audio_duplicate_search_progress_aggregate" xml:space="preserve">
+    <value>フォルダへ集計中</value>
+  </data>
+  <data name="Audio_duplicate_organize_title" xml:space="preserve">
+    <value>重複音源の整理</value>
+  </data>
+  <data name="Audio_duplicate_organize_progress_label" xml:space="preserve">
+    <value>選択したフォルダを整理しています。</value>
+  </data>
+  <data name="Audio_duplicate_organize_unverified_notice" xml:space="preserve">
+    <value>未確認のフォルダが選択されています。先に確認を行ってください。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_pairs_format" xml:space="preserve">
+    <value>{0}フォルダにある、同名のWAVとOGG {1}組を整理します。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_keep_ogg" xml:space="preserve">
+    <value>OGGを残し、WAVをごみ箱へ送ります。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_keep_wav" xml:space="preserve">
+    <value>WAVを残し、OGGをごみ箱へ送ります。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_keep_ogg_permanent" xml:space="preserve">
+    <value>OGGを残し、WAVを完全に削除します。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_keep_wav_permanent" xml:space="preserve">
+    <value>WAVを残し、OGGを完全に削除します。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_caution_format" xml:space="preserve">
+    <value>要注意 {0}フォルダを含みます。</value>
+  </data>
+  <data name="Audio_duplicate_organize_confirm_non_equivalent_format" xml:space="preserve">
+    <value>{0}フォルダは、同等と判定されていない同名のWAVとOGGも、一方だけを残します。</value>
+  </data>
+  <data name="Audio_duplicate_organize_acknowledgment" xml:space="preserve">
+    <value>要注意フォルダの整理を続行する</value>
+  </data>
+  <data name="Audio_duplicate_organize_result_format" xml:space="preserve">
+    <value>{0}フォルダを整理しました。完了 {1}／一部完了 {2}／スキップ {3}／未処理 {4}。</value>
+  </data>
+  <data name="Audio_duplicate_organize_result_trashed_format" xml:space="preserve">
+    <value>WAV・OGGの音源 {0}件をごみ箱へ送りました。</value>
+  </data>
+  <data name="Audio_duplicate_organize_result_deleted_format" xml:space="preserve">
+    <value>WAV・OGGの音源 {0}件を完全に削除しました。</value>
+  </data>
+  <data name="Audio_duplicate_organize_result_more_format" xml:space="preserve">
+    <value>ほか{0}フォルダはログを確認してください。</value>
+  </data>
+  <data name="Playlist_base_candidates" xml:space="preserve">
+    <value>本体候補</value>
+  </data>
+  <data name="Network_settings_section" xml:space="preserve">
+    <value>通信</value>
+  </data>
+  <data name="Network_external_table_sync_max_concurrency_label" xml:space="preserve">
+    <value>外部難度表の同時取得数</value>
+  </data>
+  <data name="Network_external_table_sync_max_concurrency_description" xml:space="preserve">
+    <value>外部難度表を登録・再読込みするときに、同時に取得する表の数です。大きいほど速くなる場合がありますが、接続先と回線への負荷が増えます。</value>
+  </data>
+  <data name="Network_url_download_max_file_size_label" xml:space="preserve">
+    <value>譜面・アーカイブの1ファイルの上限</value>
+  </data>
+  <data name="Network_url_download_max_file_size_description" xml:space="preserve">
+    <value>URLから取得する譜面や配布アーカイブ1ファイルの大きさの上限です。超えるファイルは取得しません。</value>
+  </data>
+  <data name="Network_url_download_idle_timeout_label" xml:space="preserve">
+    <value>ファイル取得の待ち時間</value>
+  </data>
+  <data name="Network_url_download_idle_timeout_description" xml:space="preserve">
+    <value>応答が始まるまでと、受信が途切れてから待つ時間です。この時間を過ぎると、そのファイルの取得は失敗します。</value>
+  </data>
+  <data name="Network_external_table_request_timeout_label" xml:space="preserve">
+    <value>外部難度表の取得期限</value>
+  </data>
+  <data name="Network_external_table_request_timeout_description" xml:space="preserve">
+    <value>外部難度表のHTML・ヘッダー・データの要求1件ごとに、送信を始めてから本文を読み終えるまでに使える時間です。</value>
+  </data>
+  <data name="Network_external_table_html_limit_label" xml:space="preserve">
+    <value>外部難度表のHTMLの上限</value>
+  </data>
+  <data name="Network_external_table_html_limit_description" xml:space="preserve">
+    <value>外部難度表のHTMLの展開後の大きさの上限です。</value>
+  </data>
+  <data name="Network_external_table_json_limit_label" xml:space="preserve">
+    <value>外部難度表のJSONの上限</value>
+  </data>
+  <data name="Network_external_table_json_limit_description" xml:space="preserve">
+    <value>外部難度表のヘッダーとデータ（JSON）の展開後の大きさの上限です。</value>
+  </data>
+  <data name="Network_unit_tables" xml:space="preserve">
+    <value>表</value>
+  </data>
+  <data name="Network_unit_seconds" xml:space="preserve">
+    <value>秒</value>
+  </data>
+  <data name="Network_unit_mib" xml:space="preserve">
+    <value>MiB</value>
+  </data>
+  <data name="Network_setting_range_error_format" xml:space="preserve">
+    <value>{0}～{1}の整数で入力してください。</value>
   </data>
 </root>

@@ -13,7 +13,10 @@ internal static class DistributionPreparer
     // UTF-8固定のpipe readerへ合わせるため、子の起動時に出力encodingを確定する。
     private const string PowerShellUtf8 = "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); ";
 
-    /// <summary>存在しない専有絶対出力へ配布物を生成し、全検査の完成後だけ直下のcatalogをatomicに公開します。metadata-sourceは同梱指定時だけ受け付けます。</summary>
+    /// <summary>
+    /// 存在しない専有絶対出力へ配布物を生成し、全検査の完成後だけ直下のcatalogをatomicに公開します。metadata-sourceは同梱指定時だけ受け付けます。
+    /// 出力先の検査の後、配布段階より先に生成元のコミットを確定し、作業ツリーがクリーンな場合だけcatalogへ記録します。
+    /// </summary>
     internal static async Task<string> PrepareAsync(string repository, string outputRoot, RunDistributionStage runStage,
         bool includeMetadata = false, string? metadataSource = null)
     {
@@ -23,6 +26,11 @@ internal static class DistributionPreparer
         if (Directory.Exists(root) || File.Exists(root)) { throw new IOException("候補出力は存在しない専有パスが必要です。"); }
         DistributionArtifact? legacy = null, current = null, metadata = null;
         Directory.CreateDirectory(root);
+        string? sourceCommit = null;
+        await runStage("source-commit", async (execute, deadline, token) =>
+        {
+            sourceCommit = await ReadSourceCommitAsync(execute, deadline, token);
+        });
         await runStage("legacy-artifact", async (_, deadline, token) =>
         {
             legacy = await PrepareLegacyAsync(repository, deadline, token);
@@ -48,7 +56,7 @@ internal static class DistributionPreparer
             DistributionArtifact next = await PublishAsync(repository, Path.Combine(root, "next"), nextVersion, execute, deadline, token);
             var catalog = new DistributionCatalog(legacy ?? throw new InvalidOperationException("固定旧版の準備が完了していません。"),
                 completedCurrent, next)
-            { CurrentWithMetadata = metadata };
+            { CurrentWithMetadata = metadata, SourceCommit = sourceCommit };
             string temporary = Path.Combine(root, "catalog.json.tmp");
             Exception? primary = null;
             try
@@ -70,6 +78,21 @@ internal static class DistributionPreparer
             }
         });
         return Path.Combine(root, "catalog.json");
+    }
+
+    /// <summary>作業ツリーがクリーン(未追跡fileもない)ならHEADのコミットIDを、そうでなければnullを返します。gitの非ゼロ終了は候補生成の失敗です。</summary>
+    private static async Task<string?> ReadSourceCommitAsync(ExecuteCommand execute, ProcessDeadline deadline, CancellationToken token)
+    {
+        DistributionValidation.CheckDeadline(deadline, token);
+        ProcessCompletion status = await execute("git", ["status", "--porcelain"], deadline);
+        RequireSuccess(status);
+        DistributionValidation.CheckDeadline(deadline, token);
+        if (status.StandardOutput.Trim().Length != 0) { return null; }
+        ProcessCompletion head = await execute("git", ["rev-parse", "HEAD"], deadline);
+        RequireSuccess(head);
+        DistributionValidation.CheckDeadline(deadline, token);
+        string commit = head.StandardOutput.Trim();
+        return commit.Length != 0 ? commit : throw new InvalidDataException("git rev-parse HEADがコミットIDを返しませんでした。");
     }
 
     private static async Task<DistributionArtifact> PublishAsync(string repository, string root, string? version,

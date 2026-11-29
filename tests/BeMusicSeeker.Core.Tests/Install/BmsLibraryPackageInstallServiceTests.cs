@@ -1774,7 +1774,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             }
         });
     }
-    /// <summary>直下と子に全既所持譜面を持つpackageの資源だけを共通根へ上書きし、譜面bytes・MD5・所持件数とDBを保持して保留を解除します。子directoryの二重付加や譜面再登録を検出します。</summary>
+    /// <summary>直下と子に全既所持譜面を持つpackageの資源だけを共通根へ上書きし、譜面bytes・MD5・所持件数とDBを保持して保留を解除します。「新規」の表示パッケージが直下と子階層の対応譜面を含むこと、譜面再登録がないことを検出します。</summary>
     /// <remarks>実FS・SQLiteと本番の資源上書き入口を接続します。相対構成の条件網羅・複数所持先の拒否はInstalledOnlyResourceOverwriteValidationTestsへ分担します。</remarks>
     [TestMethod]
     [DataRow(false)]
@@ -1860,9 +1860,14 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 Assert.AreEqual(expectedTxt, current.Txt);
                 Assert.AreEqual(expectedTxt, db.Find<LR2SongDB.song>(before.Path).txt);
                 PackageChartEntry[] memberships = [.. library.ChartPackagesInstalled.SelectMany(value => value.ChartEntries).Where(entry => entry.Chart.Token == before.Token)];
-                Assert.AreEqual(before.Path == installedRootPath ? 2 : 1, memberships.Length);
+                // 既存の所属と、資源のみ導入の表示パッケージ（子階層の対応譜面を含む）の二つに所属します。
+                Assert.AreEqual(2, memberships.Length);
                 Assert.IsTrue(memberships.All(entry => entry.Chart.Txt == expectedTxt));
             }
+            ChartPackage displayPackage = library.ChartPackagesInstalled.Single(value => !ReferenceEquals(value, priorMembership));
+            CollectionAssert.AreEquivalent(
+                new[] { installedRootPath, installedChildPath },
+                displayPackage.ChartEntries.Select(entry => entry.Chart.Path).ToArray());
         });
     }
 
@@ -5857,7 +5862,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             foreach (ChartPackage pending in packages)
             {
                 PackageChartEntry entry = pending.ChartEntries.Single();
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
             }
             // 保留一覧への読み込み後、導入操作を開始する前に source が削除された状態です。
             Directory.Delete(sources[1], recursive: true);
@@ -6424,7 +6429,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     .Where(warning => warning.Category == ChartWarningCategory.Lr2Compatibility).ToArray());
                 Assert.AreEqual(!ReferenceEquals(pending, firstPackage), originalLr2Warnings[pending]
                     .Any(warning => warning.Kind == ChartWarningKind.Lr2PathEncodingUnsupported));
-                library.SetBMSFilesEncoding([pendingEntry.Chart], "big5", pendingEntries: [pendingEntry]);
+                library.AssignEncoding([pendingEntry.Chart], "big5", pendingEntries: [pendingEntry]);
                 Assert.IsTrue(pendingEntry.Chart.ResourceHealthMaintenanceSnapshot.EncodingFixed);
             }
 

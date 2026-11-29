@@ -54,7 +54,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
             try
             {
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
                 InstallEncodingTestInput.AssertFixed(entry.Chart, sourcePath);
                 if (estimated) { Assert.AreEqual(0, entry.Chart.WAVHealth); entry.SetInstallDestinationPathOnly(destination); }
                 ResourceHealthMaintenanceSnapshot sourceHealth = entry.Chart.ResourceHealthMaintenanceSnapshot with
@@ -117,8 +117,12 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         });
     }
 
-    /// <summary>同hashの既所持へ資源だけを導入しても、保留のBig5指定を別所持や別pathへ拡散せず、既存encoding・修正印・メタデータを保持します。</summary>
-    /// <remarks>一つの実資源更新先と同hashの別配置を同じDBへ置き、元入力の明示指定と独立した所持値の不変を照合します。</remarks>
+    /// <summary>
+    /// 同hashの既所持へ資源だけを導入しても、保留のBig5指定を別所持や別pathへ拡散せず、既存encoding・修正印・メタデータを保持します。
+    /// 導入先の既存譜面は導入後にリソーススキャンで再評価して保守行の健康度だけを実配置へ更新し、同hashの別配置は評価せず、
+    /// 「新規」の表示は導入先の譜面だけにします。既存譜面を新規解析して自動判定の文字コードへ変える誤り、別配置まで再評価・表示する誤りを検出します。
+    /// </summary>
+    /// <remarks>一つの実資源更新先と同hashの別配置を同じDBへ置き、元入力の明示指定と独立した所持値の不変を照合します。固定入力は自動判定でBig5になり、保存済みのutf-8と異なります。</remarks>
     [TestMethod]
     public void PendingFixedEncoding_ResourceOnlyInstallDoesNotOverwriteOwnedSameHashPlacements()
     {
@@ -169,8 +173,13 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
             try
             {
-                library.SetBMSFilesEncoding([entry.Chart], "big5", pendingEntries: [entry]);
+                library.AssignEncoding([entry.Chart], "big5", pendingEntries: [entry]);
                 InstallEncodingTestInput.AssertFixed(entry.Chart, path);
+                LR2SongDBExtended.maintenance otherBefore;
+                using (LR2SongDBExtended before = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), database).OpenSongDbReadOnly())
+                {
+                    otherBefore = before.Find<LR2SongDBExtended.maintenance>(ownedPaths[1]);
+                }
                 PendingInstallBatchResult result = library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([package], new LibraryOperationNotices());
                 Assert.IsTrue(result.SessionReceipt.DurableCommit, result.SessionReceipt.PrimaryFailure?.ToString());
                 Assert.IsFalse(result.SessionReceipt.HasRequiredFailure, result.SessionReceipt.PrimaryFailure?.ToString());
@@ -189,6 +198,27 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     Assert.AreEqual("utf-8", maintenance.encoding);
                     Assert.AreEqual(index == 0, maintenance.is_encoding_fixed);
                 }
+                // 導入先の既存譜面は tone.wav を含む実配置へ健康度だけ更新し、同hashの別配置の健康度の列は変えません。
+                LR2SongDBExtended.maintenance ownedMaintenance = db.Find<LR2SongDBExtended.maintenance>(ownedPaths[0]);
+                Assert.AreEqual(1, ownedMaintenance.wav_files_defined);
+                Assert.AreEqual(1, ownedMaintenance.wav_files_existing);
+                LR2SongDBExtended.maintenance otherAfter = db.Find<LR2SongDBExtended.maintenance>(ownedPaths[1]);
+                Assert.AreEqual(otherBefore.wav_files_defined, otherAfter.wav_files_defined);
+                Assert.AreEqual(otherBefore.wav_files_existing, otherAfter.wav_files_existing);
+                Assert.AreEqual(otherBefore.bga_files_defined, otherAfter.bga_files_defined);
+                Assert.AreEqual(otherBefore.bga_files_existing, otherAfter.bga_files_existing);
+                Assert.AreEqual(otherBefore.movie_files_defined, otherAfter.movie_files_defined);
+                Assert.AreEqual(otherBefore.movie_files_existing, otherAfter.movie_files_existing);
+                Assert.AreEqual(otherBefore.is_stagefile_defined, otherAfter.is_stagefile_defined);
+                Assert.AreEqual(otherBefore.is_stagefile_existing, otherAfter.is_stagefile_existing);
+                Assert.AreEqual(otherBefore.is_banner_defined, otherAfter.is_banner_defined);
+                Assert.AreEqual(otherBefore.is_banner_existing, otherAfter.is_banner_existing);
+                Assert.AreEqual(otherBefore.is_backbmp_defined, otherAfter.is_backbmp_defined);
+                Assert.AreEqual(otherBefore.is_backbmp_existing, otherAfter.is_backbmp_existing);
+                Assert.AreEqual(otherBefore.is_files_warning_ignored, otherAfter.is_files_warning_ignored);
+                CollectionAssert.AreEqual(new[] { ownedPaths[0] },
+                    library.ChartPackagesInstalled.Single().ChartEntries.Select(installedEntry => installedEntry.Chart.Path).ToArray(),
+                    "「新規」の表示は導入先の譜面だけ。");
                 Assert.IsNull(db.Find<LR2SongDBExtended.maintenance>(path));
             }
             finally { library.RequestShutdown("resource-only-fixed-encoding-test"); }

@@ -278,7 +278,10 @@ public sealed class VerificationRunnerTests
         using var distribution = new DistributionFixture();
         (string Path, DistributionCatalog Catalog) prepared = await distribution.PrepareCatalogAsync();
         DistributionArtifact metadata = distribution.CreateMetadataVariant(prepared.Catalog.Current);
-        File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata }));
+        // Fullはcatalogの生成元コミットを検査しないため、代替のHEADと異なる値でも成功し続けることを確かめます。
+        const string unrelatedSourceCommit = "fedcba9876543210fedcba9876543210fedcba98";
+        Assert.AreNotEqual(DistributionFixture.HeadCommit, unrelatedSourceCommit);
+        File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
         using var fixture = new RunnerFixture(distribution)
         {
             FormatInput = true,
@@ -337,18 +340,6 @@ public sealed class VerificationRunnerTests
         }
         using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
         Assert.IsTrue(summary.RootElement.GetProperty("passed").GetBoolean());
-        Assert.AreEqual(catalogPath, summary.RootElement.GetProperty("distributionCatalog").GetString());
-        JsonElement[] releases = summary.RootElement.GetProperty("releaseArtifacts").EnumerateArray().ToArray();
-        Assert.AreEqual(2, releases.Length);
-        JsonElement release = releases.Single(value => value.GetProperty("packagePath").GetString() == prepared.Catalog.Current.PackagePath);
-        JsonElement bundled = releases.Single(value => value.GetProperty("packagePath").GetString() == metadata.PackagePath);
-        Assert.AreEqual(metadata.Version, bundled.GetProperty("version").GetString());
-        Assert.AreEqual(metadata.SizeBytes, bundled.GetProperty("sizeBytes").GetInt64());
-        Assert.AreEqual(metadata.Sha256, bundled.GetProperty("sha256").GetString());
-        Assert.AreEqual(prepared.Catalog.Current.PackagePath, release.GetProperty("packagePath").GetString());
-        Assert.AreEqual(prepared.Catalog.Current.Sha256, release.GetProperty("sha256").GetString());
-        Assert.AreEqual(prepared.Catalog.Current.SizeBytes, release.GetProperty("sizeBytes").GetInt64());
-        Assert.AreEqual(prepared.Catalog.Current.Version, release.GetProperty("version").GetString());
         Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
         Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
         Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);

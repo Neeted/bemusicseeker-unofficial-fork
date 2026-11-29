@@ -635,6 +635,8 @@ public class Resources
 
     public static string Full_scan_all_charts => ResourceManager.GetString("Full_scan_all_charts", resourceCulture);
 
+    public static string Wav_missing => ResourceManager.GetString("Wav_missing", resourceCulture);
+
     public static string General => ResourceManager.GetString("General", resourceCulture);
 
     public static string Ignore_list => ResourceManager.GetString("Ignore_list", resourceCulture);
@@ -921,6 +923,10 @@ public class Resources
     public static string Maintenance => ResourceManager.GetString("Maintenance", resourceCulture);
 
     public static string Mark_fixed => ResourceManager.GetString("Mark_fixed", resourceCulture);
+
+    public static string Redetect_encoding => ResourceManager.GetString("Redetect_encoding", resourceCulture);
+
+    public static string Maintenance_encoding_progress_label_format => ResourceManager.GetString("Maintenance_encoding_progress_label_format", resourceCulture);
 
     public static string Merge_to => ResourceManager.GetString("Merge_to", resourceCulture);
 
@@ -2234,7 +2240,9 @@ public class Resources
 
     public static string UpdateDialog_PackageWithMetadataDescription => ResourceManager.GetString("UpdateDialog_PackageWithMetadataDescription", resourceCulture);
 
-    public static string UpdateDialog_StartupBlocked => ResourceManager.GetString("UpdateDialog_StartupBlocked", resourceCulture);
+    public static string Statusbar_progress_update_download_format => ResourceManager.GetString("Statusbar_progress_update_download_format", resourceCulture);
+
+    public static string Statusbar_progress_update_waiting_initialization => ResourceManager.GetString("Statusbar_progress_update_waiting_initialization", resourceCulture);
 
     public static string UpdateDialog_UpdateButton => ResourceManager.GetString("UpdateDialog_UpdateButton", resourceCulture);
 
@@ -2372,6 +2380,11 @@ public class Resources
     public static string About_original_site_link => ResourceManager.GetString("About_original_site_link", resourceCulture);
     public static string About_version_format => ResourceManager.GetString("About_version_format", resourceCulture);
     public static string About_build_format => ResourceManager.GetString("About_build_format", resourceCulture);
+    public static string GitHubStarPrompt_title => ResourceManager.GetString("GitHubStarPrompt_title", resourceCulture);
+    public static string GitHubStarPrompt_message => ResourceManager.GetString("GitHubStarPrompt_message", resourceCulture);
+    public static string GitHubStarPrompt_star_button => ResourceManager.GetString("GitHubStarPrompt_star_button", resourceCulture);
+    public static string GitHubStarPrompt_later_button => ResourceManager.GetString("GitHubStarPrompt_later_button", resourceCulture);
+    public static string GitHubStarPrompt_never_button => ResourceManager.GetString("GitHubStarPrompt_never_button", resourceCulture);
 
     public static string RightClick_actions => ResourceManager.GetString("RightClick_actions", resourceCulture);
     public static string RightClick_web_actions => ResourceManager.GetString("RightClick_web_actions", resourceCulture);
@@ -3368,12 +3381,46 @@ public class Resources
     public static string Duplicate_merge_candidate_exclude_placeholder => ResourceManager.GetString("Duplicate_merge_candidate_exclude_placeholder", resourceCulture);
     /// <summary>統合候補一覧のSTATUS列で、安全と判断したグループに表示する文言です。</summary>
     public static string Duplicate_merge_candidate_status_safe => ResourceManager.GetString("Duplicate_merge_candidate_status_safe", resourceCulture);
-    /// <summary>統合候補一覧のSTATUS列で、安全だが保護対象のファイル名が複数のフォルダで衝突しているグループに表示する文言です。</summary>
-    public static string Duplicate_merge_candidate_status_safe_protected_collision => ResourceManager.GetString("Duplicate_merge_candidate_status_safe_protected_collision", resourceCulture);
-    /// <summary>統合候補一覧のSTATUS列で、要注意のグループに表示する書式です。{0}は成立した理由の名前を「, 」で結んだものです。</summary>
-    public static string Duplicate_merge_candidate_status_caution_format => ResourceManager.GetString("Duplicate_merge_candidate_status_caution_format", resourceCulture);
-    /// <summary>統合候補一覧のSTATUS列で、統合不可のグループに表示する書式です。{0}は成立した理由の名前を「, 」で結んだものです。</summary>
-    public static string Duplicate_merge_candidate_status_unmergeable_format => ResourceManager.GetString("Duplicate_merge_candidate_status_unmergeable_format", resourceCulture);
+    /// <summary>統合候補一覧のSTATUS列の補助情報で、保護対象（.bmx・.pmx・.txt）の同じ相対パスが別内容で衝突していることを示す語です。段階によらず付記します。</summary>
+    public static string Duplicate_merge_candidate_status_protected_collision => ResourceManager.GetString("Duplicate_merge_candidate_status_protected_collision", resourceCulture);
+    /// <summary>代表TITLEがフォルダ間で異なる場合の付記です。</summary>
+    public static string Duplicate_merge_candidate_title_mismatch => ResourceManager.GetString("Duplicate_merge_candidate_title_mismatch", resourceCulture);
+    /// <summary>代表ARTISTがフォルダ間で異なる場合の付記です。</summary>
+    public static string Duplicate_merge_candidate_artist_mismatch => ResourceManager.GetString("Duplicate_merge_candidate_artist_mismatch", resourceCulture);
+    /// <summary>STATUSの段階の文言に、補助情報をまとめた一つの括弧を添える書式です。{0}は段階の文言、{1}は「, 」でつないだ補助情報です。</summary>
+    public static string Duplicate_merge_candidate_status_note_format => ResourceManager.GetString("Duplicate_merge_candidate_status_note_format", resourceCulture);
+    /// <summary>STATUSの補助情報で、衝突した同名のWAVとOGGがすべて同等と判定されたことを示す語です。段階によらず付記します。</summary>
+    public static string Duplicate_merge_candidate_status_audio_equivalent => ResourceManager.GetString("Duplicate_merge_candidate_status_audio_equivalent", resourceCulture);
+    /// <summary>STATUSのツールチップの末尾に、同等と判定した同名のWAVとOGGの組数を示す書式です。</summary>
+    public static string Duplicate_merge_candidate_tooltip_audio_equivalent_format => ResourceManager.GetString("Duplicate_merge_candidate_tooltip_audio_equivalent_format", resourceCulture);
+    /// <summary>統合候補一覧の「衝突WAV/OGGの同等性を検査」のチェックの文言です。</summary>
+    public static string Duplicate_merge_candidate_audio_equivalence => ResourceManager.GetString("Duplicate_merge_candidate_audio_equivalence", resourceCulture);
+    /// <summary>「衝突WAV/OGGの同等性を検査」のチェックのツールチップです。</summary>
+    public static string Duplicate_merge_candidate_audio_equivalence_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_audio_equivalence_tooltip", resourceCulture);
+    /// <summary>統合候補一覧の「衝突整理」の選択欄のラベルです。</summary>
+    public static string Duplicate_merge_candidate_collision_cleanup => ResourceManager.GetString("Duplicate_merge_candidate_collision_cleanup", resourceCulture);
+    /// <summary>「衝突整理」の選択欄のツールチップです。</summary>
+    public static string Duplicate_merge_candidate_collision_cleanup_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_collision_cleanup_tooltip", resourceCulture);
+    /// <summary>「衝突整理」の選択肢「両方残す」です。</summary>
+    public static string Duplicate_merge_candidate_collision_cleanup_keep_both => ResourceManager.GetString("Duplicate_merge_candidate_collision_cleanup_keep_both", resourceCulture);
+    /// <summary>「衝突整理」の選択肢「OGGを残す」です。</summary>
+    public static string Duplicate_merge_candidate_collision_cleanup_keep_ogg => ResourceManager.GetString("Duplicate_merge_candidate_collision_cleanup_keep_ogg", resourceCulture);
+    /// <summary>「衝突整理」の選択肢「WAVを残す」です。</summary>
+    public static string Duplicate_merge_candidate_collision_cleanup_keep_wav => ResourceManager.GetString("Duplicate_merge_candidate_collision_cleanup_keep_wav", resourceCulture);
+    /// <summary>統合候補一覧・整理候補一覧の「削除」の選択欄のラベルです。</summary>
+    public static string Duplicate_merge_candidate_delete_method => ResourceManager.GetString("Duplicate_merge_candidate_delete_method", resourceCulture);
+    /// <summary>「削除」の選択欄のツールチップです。</summary>
+    public static string Duplicate_merge_candidate_delete_method_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_delete_method_tooltip", resourceCulture);
+    /// <summary>「削除」の選択肢「ごみ箱へ移動」です。</summary>
+    public static string Duplicate_merge_candidate_delete_method_recycle_bin => ResourceManager.GetString("Duplicate_merge_candidate_delete_method_recycle_bin", resourceCulture);
+    /// <summary>「削除」の選択肢「完全に削除」です。</summary>
+    public static string Duplicate_merge_candidate_delete_method_permanent => ResourceManager.GetString("Duplicate_merge_candidate_delete_method_permanent", resourceCulture);
+    /// <summary>統合候補一覧のSTATUSで使う「要注意」の段階名です。</summary>
+    public static string Duplicate_merge_candidate_status_caution => ResourceManager.GetString("Duplicate_merge_candidate_status_caution", resourceCulture);
+    /// <summary>統合候補一覧のSTATUSで使う「統合不可」の段階名です。</summary>
+    public static string Duplicate_merge_candidate_status_unmergeable => ResourceManager.GetString("Duplicate_merge_candidate_status_unmergeable", resourceCulture);
+    /// <summary>要注意・統合不可のSTATUS書式です。{0}は段階名、{1}は成立した理由の名前を「, 」で結んだものです。</summary>
+    public static string Duplicate_merge_candidate_status_reasons_format => ResourceManager.GetString("Duplicate_merge_candidate_status_reasons_format", resourceCulture);
     /// <summary>統合候補一覧の確認結果で、フォルダの本体または配下にリンクがある理由の短い名前です。</summary>
     public static string Duplicate_merge_candidate_reason_link => ResourceManager.GetString("Duplicate_merge_candidate_reason_link", resourceCulture);
     /// <summary>統合候補一覧の確認結果で、登録範囲のフォルダがグループ内に二つ以上ある理由の短い名前です。</summary>
@@ -3388,7 +3435,7 @@ public class Resources
     public static string Duplicate_merge_candidate_reason_unreadable => ResourceManager.GetString("Duplicate_merge_candidate_reason_unreadable", resourceCulture);
     /// <summary>統合候補一覧の確認結果で、移動元の譜面が親ディレクトリ参照を持つ理由の短い名前です。</summary>
     public static string Duplicate_merge_candidate_reason_parent_reference => ResourceManager.GetString("Duplicate_merge_candidate_reason_parent_reference", resourceCulture);
-    /// <summary>統合候補一覧の確認結果で、同名の音源が別のフォルダに異なる拡張子である理由の短い名前です。</summary>
+    /// <summary>統合候補一覧の確認結果で、統合で同名音源の候補が増える理由の短い名前です。</summary>
     public static string Duplicate_merge_candidate_reason_audio_extension => ResourceManager.GetString("Duplicate_merge_candidate_reason_audio_extension", resourceCulture);
     /// <summary>統合候補一覧の確認結果で、同じ相対パスのファイルの内容が異なる理由の短い名前です。</summary>
     public static string Duplicate_merge_candidate_reason_content_conflict => ResourceManager.GetString("Duplicate_merge_candidate_reason_content_conflict", resourceCulture);
@@ -3410,7 +3457,7 @@ public class Resources
     public static string Duplicate_merge_candidate_reason_unreadable_description => ResourceManager.GetString("Duplicate_merge_candidate_reason_unreadable_description", resourceCulture);
     /// <summary>統合候補一覧のSTATUSのツールチップで、移動元の譜面が親ディレクトリ参照を持つ理由の説明です。</summary>
     public static string Duplicate_merge_candidate_reason_parent_reference_description => ResourceManager.GetString("Duplicate_merge_candidate_reason_parent_reference_description", resourceCulture);
-    /// <summary>統合候補一覧のSTATUSのツールチップで、同名の音源が別のフォルダに異なる拡張子である理由の説明です。</summary>
+    /// <summary>統合候補一覧のSTATUSのツールチップで、統合で同名音源の候補が増え、再生に使われる音源が変わる可能性を伝える説明です。</summary>
     public static string Duplicate_merge_candidate_reason_audio_extension_description => ResourceManager.GetString("Duplicate_merge_candidate_reason_audio_extension_description", resourceCulture);
     /// <summary>統合候補一覧のSTATUSのツールチップで、同じ相対パスのファイルの内容が異なる理由の説明です。</summary>
     public static string Duplicate_merge_candidate_reason_content_conflict_description => ResourceManager.GetString("Duplicate_merge_candidate_reason_content_conflict_description", resourceCulture);
@@ -3446,8 +3493,10 @@ public class Resources
     public static string Duplicate_merge_candidate_verify_selected => ResourceManager.GetString("Duplicate_merge_candidate_verify_selected", resourceCulture);
     /// <summary>統合候補一覧の右クリックメニューで、選択行のグループの安全性を確認する項目の文言です。</summary>
     public static string Duplicate_merge_candidate_verify_group => ResourceManager.GetString("Duplicate_merge_candidate_verify_group", resourceCulture);
-    /// <summary>統合候補一覧のツールバーで、高速化のための簡易チェック（サイズと更新日時が同じファイルを読まずに同一とみなす）のチェックボックスの文言です。</summary>
+    /// <summary>統合候補一覧のツールバーで、高速化のための簡易チェックのチェックボックスの文言です。説明はツールチップに置きます。</summary>
     public static string Duplicate_merge_candidate_quick_compare => ResourceManager.GetString("Duplicate_merge_candidate_quick_compare", resourceCulture);
+    /// <summary>高速化のための簡易チェックのツールチップです。サイズと更新日時が同じファイルを、内容を読まずに同一とみなすことを説明します。</summary>
+    public static string Duplicate_merge_candidate_quick_compare_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_quick_compare_tooltip", resourceCulture);
     /// <summary>高速化のための簡易チェックをオンにしたときに案内する警告です。内容が異なるファイルを同一と判定しうること、破損による不一致を見逃すこと、オフのままを推奨することを伝えます。</summary>
     public static string Duplicate_merge_candidate_quick_compare_notice => ResourceManager.GetString("Duplicate_merge_candidate_quick_compare_notice", resourceCulture);
     /// <summary>統合候補一覧の安全性確認の進捗画面の題名です。</summary>
@@ -3478,6 +3527,20 @@ public class Resources
     public static string Duplicate_batch_organize_confirm_merge_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_merge_format", resourceCulture);
     /// <summary>重複グループの一括整理の確認文で、同じフォルダにある重複した譜面をごみ箱へ送る旨の行です。</summary>
     public static string Duplicate_batch_organize_confirm_trash => ResourceManager.GetString("Duplicate_batch_organize_confirm_trash", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文で、同じフォルダにある重複した譜面を完全に削除する旨の行です。</summary>
+    public static string Duplicate_batch_organize_confirm_permanent => ResourceManager.GetString("Duplicate_batch_organize_confirm_permanent", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文で、同名で衝突したWAVとOGGの衝突整理でOGGを残しWAVをごみ箱へ送る旨の行です。{0}は指定するグループ数です。</summary>
+    public static string Duplicate_batch_organize_confirm_audio_keep_ogg_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_audio_keep_ogg_format", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文で、同名で衝突したWAVとOGGの衝突整理でWAVを残しOGGをごみ箱へ送る旨の行です。{0}は指定するグループ数です。</summary>
+    public static string Duplicate_batch_organize_confirm_audio_keep_wav_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_audio_keep_wav_format", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文で、同名で衝突したWAVとOGGの衝突整理でOGGを残しWAVを完全に削除する旨の行です。{0}は指定するグループ数です。</summary>
+    public static string Duplicate_batch_organize_confirm_audio_keep_ogg_permanent_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_audio_keep_ogg_permanent_format", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文で、同名で衝突したWAVとOGGの衝突整理でWAVを残しOGGを完全に削除する旨の行です。{0}は指定するグループ数です。</summary>
+    public static string Duplicate_batch_organize_confirm_audio_keep_wav_permanent_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_audio_keep_wav_permanent_format", resourceCulture);
+    /// <summary>重複グループの一括整理の確認文の警告用の本文で、衝突整理の指定に同等と判定されていない同名のWAVとOGGを含み、それも一方だけが残る旨の行です。{0}はそのグループ数です。</summary>
+    public static string Duplicate_batch_organize_confirm_audio_unequal_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_audio_unequal_format", resourceCulture);
+    /// <summary>一括整理と重複音源の整理の確認文の警告用の本文の先頭に、「完全に削除」を選んだときだけ加える行です。</summary>
+    public static string Duplicate_batch_organize_confirm_permanent_warning => ResourceManager.GetString("Duplicate_batch_organize_confirm_permanent_warning", resourceCulture);
     /// <summary>重複グループの一括整理の確認文で、未確認と要注意のグループを含む旨の行です。{0}は未確認、{1}は要注意のグループ数です。</summary>
     public static string Duplicate_batch_organize_confirm_unverified_caution_format => ResourceManager.GetString("Duplicate_batch_organize_confirm_unverified_caution_format", resourceCulture);
     /// <summary>重複グループの一括整理の確認文で、未確認のグループだけを含む旨の行です。{0}は未確認のグループ数です。</summary>
@@ -3496,6 +3559,12 @@ public class Resources
     public static string Duplicate_batch_organize_result_format => ResourceManager.GetString("Duplicate_batch_organize_result_format", resourceCulture);
     /// <summary>重複グループの一括整理の結果で、ごみ箱へ送った重複した譜面の数を示す行です。{0}は譜面の数です。</summary>
     public static string Duplicate_batch_organize_result_trashed_format => ResourceManager.GetString("Duplicate_batch_organize_result_trashed_format", resourceCulture);
+    /// <summary>重複グループの一括整理の結果へ加える、衝突整理でごみ箱へ送った音源の合計の行です。{0}は件数です。</summary>
+    public static string Duplicate_batch_organize_result_trashed_audio_format => ResourceManager.GetString("Duplicate_batch_organize_result_trashed_audio_format", resourceCulture);
+    /// <summary>重複グループの一括整理の結果で、完全に削除した重複した譜面の数を示す行です。{0}は譜面の数です。</summary>
+    public static string Duplicate_batch_organize_result_deleted_format => ResourceManager.GetString("Duplicate_batch_organize_result_deleted_format", resourceCulture);
+    /// <summary>重複グループの一括整理の結果へ加える、衝突整理で完全に削除した音源の合計の行です。{0}は件数です。</summary>
+    public static string Duplicate_batch_organize_result_deleted_audio_format => ResourceManager.GetString("Duplicate_batch_organize_result_deleted_audio_format", resourceCulture);
     /// <summary>重複グループの一括整理を取り消した旨を、結果へ加える文言です。</summary>
     public static string Duplicate_batch_organize_result_canceled => ResourceManager.GetString("Duplicate_batch_organize_result_canceled", resourceCulture);
     /// <summary>重複グループの一括整理の結果で、詳細の最大件数を超えたグループをログへ案内する行です。{0}は超えたグループ数です。</summary>
@@ -3574,4 +3643,166 @@ public class Resources
     public static string Split_placement_criteria_basis_both => ResourceManager.GetString("Split_placement_criteria_basis_both", resourceCulture);
     /// <summary>分裂配置の探索条件の行で、入力中の探索条件で探索し直すボタンの文言です。</summary>
     public static string Split_placement_research => ResourceManager.GetString("Split_placement_research", resourceCulture);
+    /// <summary>メンテナンスのツリーで、同じフォルダ内の同名のWAVとOGGを探索するルートの見出しです。</summary>
+    public static string Search_audio_duplicate => ResourceManager.GetString("Search_audio_duplicate", resourceCulture);
+    /// <summary>重複音源チェックの整理候補一覧のノードと表の名前です。</summary>
+    public static string Audio_duplicate_candidate_list => ResourceManager.GetString("Audio_duplicate_candidate_list", resourceCulture);
+    /// <summary>整理候補一覧の件数表示の書式です。{0}は表示中のフォルダ数、{1}は選択中のフォルダ数です。</summary>
+    public static string Audio_duplicate_candidate_summary => ResourceManager.GetString("Audio_duplicate_candidate_summary", resourceCulture);
+    /// <summary>整理候補一覧のSTATUS列で、整理できないフォルダの段階名です。</summary>
+    public static string Audio_duplicate_candidate_status_unorganizable => ResourceManager.GetString("Audio_duplicate_candidate_status_unorganizable", resourceCulture);
+    /// <summary>整理候補一覧のSTATUS列で、リンクがあるため整理できない理由の語です。</summary>
+    public static string Audio_duplicate_candidate_reason_link => ResourceManager.GetString("Audio_duplicate_candidate_reason_link", resourceCulture);
+    /// <summary>整理候補一覧のSTATUS列で、確認できなかったため整理できない理由の語です。</summary>
+    public static string Audio_duplicate_candidate_reason_unreadable => ResourceManager.GetString("Audio_duplicate_candidate_reason_unreadable", resourceCulture);
+    /// <summary>整理候補一覧のSTATUS列で、同等と判定されていない同名のWAVとOGGがあることを示す語です。</summary>
+    public static string Audio_duplicate_candidate_reason_non_equivalent => ResourceManager.GetString("Audio_duplicate_candidate_reason_non_equivalent", resourceCulture);
+    /// <summary>整理候補一覧のSTATUSのツールチップで、同等と判定されていない衝突名の見出しです。</summary>
+    public static string Audio_duplicate_candidate_non_equivalent_description => ResourceManager.GetString("Audio_duplicate_candidate_non_equivalent_description", resourceCulture);
+    /// <summary>統合候補一覧と整理候補一覧の右クリックメニューで、選択行の検査結果の詳細（WAVとOGGの組ごとの結果・理由・測定値）をTSVでコピーする項目の文言です。</summary>
+    public static string Duplicate_merge_candidate_copy_details => ResourceManager.GetString("Duplicate_merge_candidate_copy_details", resourceCulture);
+    /// <summary>検査結果の詳細をコピーする対象に、組の診断が一件もないときの案内です。</summary>
+    public static string Duplicate_merge_candidate_copy_details_none => ResourceManager.GetString("Duplicate_merge_candidate_copy_details_none", resourceCulture);
+    /// <summary>検査結果の詳細で、同名のWAVとOGGの組を同等と判定した結果の名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_result_equivalent => ResourceManager.GetString("Duplicate_merge_candidate_audio_result_equivalent", resourceCulture);
+    /// <summary>検査結果の詳細で、同名のWAVとOGGの組を同等と判定しなかった結果の名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_result_non_equivalent => ResourceManager.GetString("Duplicate_merge_candidate_audio_result_non_equivalent", resourceCulture);
+    /// <summary>同名のWAVとOGGの組で、ファイルの読取りが入出力の失敗で終わり判定できなかった結果の名前です。ツールチップの内訳では理由名にも使います。</summary>
+    public static string Duplicate_merge_candidate_audio_result_read_failure => ResourceManager.GetString("Duplicate_merge_candidate_audio_result_read_failure", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、WAVを復号できないことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_wav_undecodable => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_wav_undecodable", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、OGGを復号できないことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_ogg_undecodable => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_ogg_undecodable", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、WAVとOGGのチャンネル数が異なることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_channel_mismatch => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_channel_mismatch", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、3チャンネル以上のため比べないことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_multi_channel => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_multi_channel", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、比べる対象外のサンプルレートの組であることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_unsupported_rates => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_unsupported_rates", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、比べる範囲に当たらない長さの違いがあり比較を打ち切ったことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_length_mismatch => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_length_mismatch", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、長さの違いの超過分に音があり比較を打ち切ったことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_length_excess_audible => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_length_excess_audible", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、比べる範囲に非数・無限大のサンプルがあることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_non_finite => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_non_finite", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、WAVとOGGの一方だけが無音であることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_one_side_silent => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_one_side_silent", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、低域の波形が一致しないことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_low_band_waveform => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_low_band_waveform", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、全帯域の相関が不足していることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_correlation => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_correlation", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、全帯域または4000Hz以下の音量比が範囲外であることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_volume => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_volume", resourceCulture);
+    /// <summary>同等と判定しなかった理由で、区間ごとの音量差が大きいことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_reason_segment_volume => ResourceManager.GetString("Duplicate_merge_candidate_audio_reason_segment_volume", resourceCulture);
+    /// <summary>音質の目安で、OGGが低ビットレートであることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_ogg_low_bitrate => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_ogg_low_bitrate", resourceCulture);
+    /// <summary>音質の目安で、WAVが8ビットであることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_wav_8bit => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_wav_8bit", resourceCulture);
+    /// <summary>音質の目安で、WAVのサンプルレートが低いことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_wav_low_rate => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_wav_low_rate", resourceCulture);
+    /// <summary>音質の目安で、OGGのサンプルレートがWAVより低いことの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_ogg_lower_rate => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_ogg_lower_rate", resourceCulture);
+    /// <summary>音質の目安で、WAVだけがモノラルであることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_wav_only_mono => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_wav_only_mono", resourceCulture);
+    /// <summary>音質の目安で、OGGだけがモノラルであることの名前です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_ogg_only_mono => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_ogg_only_mono", resourceCulture);
+    /// <summary>STATUSのツールチップで、同等と判定しなかった衝突名の理由ごとの内訳の行の書式です。{0}は項目を区切り文字でつないだ文字列です。</summary>
+    public static string Duplicate_merge_candidate_audio_breakdown_format => ResourceManager.GetString("Duplicate_merge_candidate_audio_breakdown_format", resourceCulture);
+    /// <summary>STATUSのツールチップで、同等と判定しなかった衝突名の音質の目安の行の書式です。{0}は項目を区切り文字でつないだ文字列です。</summary>
+    public static string Duplicate_merge_candidate_audio_hint_format => ResourceManager.GetString("Duplicate_merge_candidate_audio_hint_format", resourceCulture);
+    /// <summary>STATUSのツールチップの内訳と音質の目安の一項目の書式です。{0}は理由名または目安名、{1}は衝突名の数です。</summary>
+    public static string Duplicate_merge_candidate_audio_count_item_format => ResourceManager.GetString("Duplicate_merge_candidate_audio_count_item_format", resourceCulture);
+    /// <summary>STATUSのツールチップの内訳と音質の目安で、項目を区切る文字列です。</summary>
+    public static string Duplicate_merge_candidate_audio_list_separator => ResourceManager.GetString("Duplicate_merge_candidate_audio_list_separator", resourceCulture);
+    /// <summary>STATUSのツールチップで、同等と判定しなかった衝突名とその理由を並べる書式です。{0}は衝突名、{1}は理由名です。</summary>
+    public static string Duplicate_merge_candidate_audio_name_reason_format => ResourceManager.GetString("Duplicate_merge_candidate_audio_name_reason_format", resourceCulture);
+    /// <summary>整理候補一覧のツールバーで、選択したフォルダを確認するボタンの文言です。</summary>
+    public static string Audio_duplicate_candidate_verify_selected => ResourceManager.GetString("Audio_duplicate_candidate_verify_selected", resourceCulture);
+    /// <summary>整理候補一覧の右クリックメニューで、選択行のフォルダを確認する項目の文言です。</summary>
+    public static string Audio_duplicate_candidate_verify_folder => ResourceManager.GetString("Audio_duplicate_candidate_verify_folder", resourceCulture);
+    /// <summary>整理候補一覧のツールバーで、選択したフォルダを整理するボタンの文言です。</summary>
+    public static string Audio_duplicate_organize_selected => ResourceManager.GetString("Audio_duplicate_organize_selected", resourceCulture);
+    /// <summary>整理候補一覧の確認の進捗画面の見出しです。</summary>
+    public static string Audio_duplicate_verify_progress_title => ResourceManager.GetString("Audio_duplicate_verify_progress_title", resourceCulture);
+    /// <summary>整理候補一覧の確認の進捗画面の説明です。</summary>
+    public static string Audio_duplicate_verify_progress_label => ResourceManager.GetString("Audio_duplicate_verify_progress_label", resourceCulture);
+    /// <summary>整理候補一覧の確認の結果の案内の書式です。{0}は確認したフォルダ数、{1}は安全、{2}は要注意、{3}は整理不可の数です。</summary>
+    public static string Audio_duplicate_verify_result_format => ResourceManager.GetString("Audio_duplicate_verify_result_format", resourceCulture);
+    /// <summary>整理候補一覧の確認を取り消したときの結果の案内の書式です。{4}は着手しなかったフォルダ数です。</summary>
+    public static string Audio_duplicate_verify_result_cancelled_format => ResourceManager.GetString("Audio_duplicate_verify_result_cancelled_format", resourceCulture);
+    /// <summary>重複音源の探索の進捗画面の見出しです。</summary>
+    public static string Audio_duplicate_search_progress_title => ResourceManager.GetString("Audio_duplicate_search_progress_title", resourceCulture);
+    /// <summary>重複音源の探索の進捗画面の説明です。</summary>
+    public static string Audio_duplicate_search_progress_label => ResourceManager.GetString("Audio_duplicate_search_progress_label", resourceCulture);
+    /// <summary>重複音源の探索の進捗で、音源を列挙している段階の文言です。</summary>
+    public static string Audio_duplicate_search_progress_enumerate => ResourceManager.GetString("Audio_duplicate_search_progress_enumerate", resourceCulture);
+    /// <summary>重複音源の探索の進捗で、フォルダへ集計している段階の文言です。</summary>
+    public static string Audio_duplicate_search_progress_aggregate => ResourceManager.GetString("Audio_duplicate_search_progress_aggregate", resourceCulture);
+    /// <summary>整理候補一覧からの整理の進捗画面と結果の案内の見出しです。</summary>
+    public static string Audio_duplicate_organize_title => ResourceManager.GetString("Audio_duplicate_organize_title", resourceCulture);
+    /// <summary>整理候補一覧からの整理の進捗画面の説明です。</summary>
+    public static string Audio_duplicate_organize_progress_label => ResourceManager.GetString("Audio_duplicate_organize_progress_label", resourceCulture);
+    /// <summary>整理候補一覧で、未確認のフォルダが選択されたまま整理しようとしたときの案内です。</summary>
+    public static string Audio_duplicate_organize_unverified_notice => ResourceManager.GetString("Audio_duplicate_organize_unverified_notice", resourceCulture);
+    /// <summary>整理の確認文の1行目の書式です。{0}はフォルダ数、{1}は対象の同名のWAVとOGGの組の合計です。</summary>
+    public static string Audio_duplicate_organize_confirm_pairs_format => ResourceManager.GetString("Audio_duplicate_organize_confirm_pairs_format", resourceCulture);
+    /// <summary>整理の確認文で、OGGを残してWAVをごみ箱へ送ることを示す行です。</summary>
+    public static string Audio_duplicate_organize_confirm_keep_ogg => ResourceManager.GetString("Audio_duplicate_organize_confirm_keep_ogg", resourceCulture);
+    /// <summary>整理の確認文で、WAVを残してOGGをごみ箱へ送ることを示す行です。</summary>
+    public static string Audio_duplicate_organize_confirm_keep_wav => ResourceManager.GetString("Audio_duplicate_organize_confirm_keep_wav", resourceCulture);
+    /// <summary>整理の確認文で、OGGを残してWAVを完全に削除することを示す行です。</summary>
+    public static string Audio_duplicate_organize_confirm_keep_ogg_permanent => ResourceManager.GetString("Audio_duplicate_organize_confirm_keep_ogg_permanent", resourceCulture);
+    /// <summary>整理の確認文で、WAVを残してOGGを完全に削除することを示す行です。</summary>
+    public static string Audio_duplicate_organize_confirm_keep_wav_permanent => ResourceManager.GetString("Audio_duplicate_organize_confirm_keep_wav_permanent", resourceCulture);
+    /// <summary>整理の確認文の警告用の本文で、要注意のフォルダを含むことを示す行の書式です。{0}は要注意のフォルダ数です。</summary>
+    public static string Audio_duplicate_organize_confirm_caution_format => ResourceManager.GetString("Audio_duplicate_organize_confirm_caution_format", resourceCulture);
+    /// <summary>整理の確認文の警告用の本文で、同等と判定されていない組も一方だけが残ることを示す行の書式です。{0}は要注意のフォルダ数です。</summary>
+    public static string Audio_duplicate_organize_confirm_non_equivalent_format => ResourceManager.GetString("Audio_duplicate_organize_confirm_non_equivalent_format", resourceCulture);
+    /// <summary>整理の確認ダイアログで、要注意のフォルダの整理を続行する意思を示すチェックの文言です。</summary>
+    public static string Audio_duplicate_organize_acknowledgment => ResourceManager.GetString("Audio_duplicate_organize_acknowledgment", resourceCulture);
+    /// <summary>整理候補一覧からの整理の結果の案内の1行目の書式です。{0}は対象のフォルダ数、{1}以降は完了・一部完了・スキップ・未処理の数です。</summary>
+    public static string Audio_duplicate_organize_result_format => ResourceManager.GetString("Audio_duplicate_organize_result_format", resourceCulture);
+    /// <summary>整理候補一覧からの整理の結果の案内で、ごみ箱へ送った音源の合計の書式です。{0}は件数です。</summary>
+    public static string Audio_duplicate_organize_result_trashed_format => ResourceManager.GetString("Audio_duplicate_organize_result_trashed_format", resourceCulture);
+    /// <summary>整理候補一覧からの整理の結果の案内で、完全に削除した音源の合計の書式です。{0}は件数です。</summary>
+    public static string Audio_duplicate_organize_result_deleted_format => ResourceManager.GetString("Audio_duplicate_organize_result_deleted_format", resourceCulture);
+    /// <summary>整理候補一覧からの整理の結果の案内で、詳細を省略したフォルダ数の書式です。{0}は省略した数です。</summary>
+    public static string Audio_duplicate_organize_result_more_format => ResourceManager.GetString("Audio_duplicate_organize_result_more_format", resourceCulture);
+    /// <summary>プレイリストの未所持行の右クリックメニューで、その曲の本体フォルダと推定した所持フォルダを並べるサブメニューの見出しです。</summary>
+    public static string Playlist_base_candidates => ResourceManager.GetString("Playlist_base_candidates", resourceCulture);
+    /// <summary>詳細設定の「通信」節の見出しです。</summary>
+    public static string Network_settings_section => ResourceManager.GetString("Network_settings_section", resourceCulture);
+    /// <summary>外部難度表の同時取得数の項目名です。</summary>
+    public static string Network_external_table_sync_max_concurrency_label => ResourceManager.GetString("Network_external_table_sync_max_concurrency_label", resourceCulture);
+    /// <summary>外部難度表の同時取得数の説明です。</summary>
+    public static string Network_external_table_sync_max_concurrency_description => ResourceManager.GetString("Network_external_table_sync_max_concurrency_description", resourceCulture);
+    /// <summary>譜面・アーカイブの1ファイル上限の項目名です。</summary>
+    public static string Network_url_download_max_file_size_label => ResourceManager.GetString("Network_url_download_max_file_size_label", resourceCulture);
+    /// <summary>譜面・アーカイブの1ファイル上限の説明です。</summary>
+    public static string Network_url_download_max_file_size_description => ResourceManager.GetString("Network_url_download_max_file_size_description", resourceCulture);
+    /// <summary>ファイル取得の待ち時間の項目名です。</summary>
+    public static string Network_url_download_idle_timeout_label => ResourceManager.GetString("Network_url_download_idle_timeout_label", resourceCulture);
+    /// <summary>ファイル取得の待ち時間の説明です。</summary>
+    public static string Network_url_download_idle_timeout_description => ResourceManager.GetString("Network_url_download_idle_timeout_description", resourceCulture);
+    /// <summary>外部難度表の取得期限の項目名です。</summary>
+    public static string Network_external_table_request_timeout_label => ResourceManager.GetString("Network_external_table_request_timeout_label", resourceCulture);
+    /// <summary>外部難度表の取得期限の説明です。</summary>
+    public static string Network_external_table_request_timeout_description => ResourceManager.GetString("Network_external_table_request_timeout_description", resourceCulture);
+    /// <summary>外部難度表のHTML上限の項目名です。</summary>
+    public static string Network_external_table_html_limit_label => ResourceManager.GetString("Network_external_table_html_limit_label", resourceCulture);
+    /// <summary>外部難度表のHTML上限の説明です。</summary>
+    public static string Network_external_table_html_limit_description => ResourceManager.GetString("Network_external_table_html_limit_description", resourceCulture);
+    /// <summary>外部難度表のJSON上限の項目名です。</summary>
+    public static string Network_external_table_json_limit_label => ResourceManager.GetString("Network_external_table_json_limit_label", resourceCulture);
+    /// <summary>外部難度表のJSON上限の説明です。</summary>
+    public static string Network_external_table_json_limit_description => ResourceManager.GetString("Network_external_table_json_limit_description", resourceCulture);
+    /// <summary>通信設定の入力欄に添える、表の数の単位です。</summary>
+    public static string Network_unit_tables => ResourceManager.GetString("Network_unit_tables", resourceCulture);
+    /// <summary>通信設定の入力欄に添える、秒の単位です。</summary>
+    public static string Network_unit_seconds => ResourceManager.GetString("Network_unit_seconds", resourceCulture);
+    /// <summary>通信設定の入力欄に添える、MiBの単位です。</summary>
+    public static string Network_unit_mib => ResourceManager.GetString("Network_unit_mib", resourceCulture);
+    /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
+    public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
 }

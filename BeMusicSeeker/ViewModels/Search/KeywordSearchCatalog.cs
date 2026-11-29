@@ -96,7 +96,7 @@ internal static class KeywordSearchCatalog
     private static readonly IReadOnlyList<string> PlayHistoryTypeValues = ReadOnly("score", "bp", "clear", "combo", "play");
 
     /// <summary>
-    /// Returns the canonical values applicable to one field and context.
+    /// 検索範囲と項目に対応する補完値を返します。統合候補一覧のSTATUSは現在の表示言語で取得します。
     /// </summary>
     internal static IReadOnlyList<string> GetValues(
         GridKeywordSearchContext context,
@@ -104,6 +104,14 @@ internal static class KeywordSearchCatalog
         IEnumerable<string> playlistNames)
     {
         string canonicalField = (field ?? string.Empty).Trim().ToLowerInvariant();
+        if (context == GridKeywordSearchContext.DuplicateMergeCandidate)
+        {
+            return canonicalField == "status" ? DuplicateMergeVerificationPresentation.GetSearchStatusValues() : [];
+        }
+        if (context == GridKeywordSearchContext.AudioDuplicateCandidate)
+        {
+            return canonicalField == "status" ? AudioDuplicateStatusPresentation.GetSearchStatusValues() : [];
+        }
         if (canonicalField.Length == 0)
         {
             return [];
@@ -124,9 +132,10 @@ internal static class KeywordSearchCatalog
                 or "long" or "ln" or "scratch" or "total" or "tn" or "t/n" or "density"
                 or "peak" or "peakdensity" or "end" or "enddensity" or "soflan"
                 => context == GridKeywordSearchContext.PlaylistSummary || context == GridKeywordSearchContext.PlayHistory ? [] : DefinedValues,
-            "rate" or "score" or "combo" or "bp"
+            "rate" or "score" or "combo" or "bp" or "wav" or "bga" or "movie"
                 => context == GridKeywordSearchContext.PlaylistSummary || context == GridKeywordSearchContext.PlayHistory ? [] : DefinedValues,
             "finalized" => context == GridKeywordSearchContext.PlayHistory ? BooleanValues : [],
+            "base" => context == GridKeywordSearchContext.PlaylistDetail ? BooleanValues : [],
             "month" => context == GridKeywordSearchContext.PlayHistory ? MonthValues : [],
             "type" or "kind" => context == GridKeywordSearchContext.PlayHistory ? PlayHistoryTypeValues : [],
             "playlist" or "ref" or "table" => context == GridKeywordSearchContext.PlaylistSummary
@@ -137,22 +146,27 @@ internal static class KeywordSearchCatalog
     }
 
     /// <summary>
-    /// Returns whether a field is eligible for value completion even when a dynamic snapshot is empty.
+    /// 動的な候補が空でも、その検索範囲内で値の補完を扱う項目かを返します。
     /// </summary>
     internal static bool IsValueField(GridKeywordSearchContext context, string field)
     {
         string canonicalField = (field ?? string.Empty).Trim().ToLowerInvariant();
+        if (context is GridKeywordSearchContext.DuplicateMergeCandidate or GridKeywordSearchContext.AudioDuplicateCandidate)
+        {
+            return canonicalField == "status";
+        }
         if (context == GridKeywordSearchContext.PlaylistSummary)
         {
             return false;
         }
 
+        if (canonicalField == "base") { return context == GridKeywordSearchContext.PlaylistDetail; }
         return canonicalField is
             "clear" or "oldclear" or "newclear" or "rank" or "djlevel" or "dj" or "difficulty"
             or "judge" or "judge%" or "judgepct" or "feature" or "level" or "mainbpm" or "maxbpm"
             or "minbpm" or "duration" or "length" or "notes" or "long" or "ln" or "scratch" or "total"
             or "tn" or "t/n" or "density" or "peak" or "peakdensity" or "end" or "enddensity" or "soflan"
-            or "rate" or "score" or "combo" or "bp" or "finalized" or "month" or "type" or "kind"
+            or "rate" or "score" or "combo" or "bp" or "wav" or "bga" or "movie" or "finalized" or "month" or "type" or "kind"
             or "playlist" or "ref" or "table";
     }
 

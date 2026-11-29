@@ -559,7 +559,7 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual(0, rows.Count);
         PlaylistDetailSourceRow target = fixture.Workspace.DetailViewState.Source.Rows[0];
         fixture.WriteFirst("Z changed");
-        fixture.Library.SetBMSFilesEncoding([target.OwnedCurrent], "utf-8");
+        fixture.Library.AssignEncoding([target.OwnedCurrent], "utf-8");
         await fixture.DrainLibraryChanges();
         Assert.AreEqual(0, rows.Count, "検索に一致しても未選択modeの間は非表示を保ちます。");
         CatalogOwnedCollectionOwner catalog = OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(fixture.Library);
@@ -624,7 +624,7 @@ public sealed class PlaylistCatalogViewChangeTests
     {
         await using var fixture = new Fixture(2, prepareTable: (_, entries) => entries[1].memo = otherTitle, modelUiScheduler: new TestUiScheduler(() => null));
         fixture.WriteFirst(matchingTitle);
-        fixture.Library.SetBMSFilesEncoding([fixture.Library.BmsCharts[0]], "utf-8");
+        fixture.Library.AssignEncoding([fixture.Library.BmsCharts[0]], "utf-8");
         fixture.Workspace.InitializePlaylistDetailFilter(new ChartListFilterSnapshot(expression, ChartModeFilter.All));
         await fixture.Refresh();
         var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
@@ -650,11 +650,11 @@ public sealed class PlaylistCatalogViewChangeTests
             Assert.AreEqual(matchingTitle, db.ExecuteScalar<string>("SELECT memo FROM playlist_entry WHERE title = 'entry 1';"));
         }
         fixture.WriteFirst(otherTitle);
-        fixture.Library.SetBMSFilesEncoding([fixture.Library.BmsCharts[0]], "utf-8");
+        fixture.Library.AssignEncoding([fixture.Library.BmsCharts[0]], "utf-8");
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreEqual(0, rows.Count);
         fixture.WriteFirst(matchingTitle);
-        fixture.Library.SetBMSFilesEncoding([fixture.Library.BmsCharts[0]], "utf-8");
+        fixture.Library.AssignEncoding([fixture.Library.BmsCharts[0]], "utf-8");
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreEqual(1, rows.Count);
         Assert.AreSame(target.Entry, ((PlaylistDetailRow)rows[0]).Entry);
@@ -689,7 +689,7 @@ public sealed class PlaylistCatalogViewChangeTests
             Assert.AreSame(realized[0], rows[count - 1]);
         };
         fixture.WriteFirst("Z changed");
-        fixture.Library.SetBMSFilesEncoding([fixture.Workspace.DetailViewState.Source.Rows[0].OwnedCurrent], "utf-8");
+        fixture.Library.AssignEncoding([fixture.Workspace.DetailViewState.Source.Rows[0].OwnedCurrent], "utf-8");
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreSame(realized[0], rows[count - 1]);
         Assert.AreEqual(count, rows.RealizedRowCount);
@@ -945,7 +945,7 @@ public sealed class PlaylistCatalogViewChangeTests
         BMSTable oldTable = fixture.Workspace.DetailViewState.Source.CurrentTable;
         fixture.PauseDelivery = true;
         fixture.WriteFirst("Z changed");
-        fixture.Library.SetBMSFilesEncoding([fixture.Library.BmsCharts[0]], "utf-8");
+        fixture.Library.AssignEncoding([fixture.Library.BmsCharts[0]], "utf-8");
         Assert.IsTrue(fixture.Playlist.AddPlaylistEntriesToFolderBMSTable(
             [new BMSTableEntry { md5 = new string('f', 32), title = "old table added" }], oldTable, string.Empty));
         var otherTable = new BMSTable
@@ -1008,7 +1008,7 @@ public sealed class PlaylistCatalogViewChangeTests
         string originalFolder = first.Folder;
         fixture.PauseDelivery = true;
         fixture.WriteFirst("Z changed");
-        fixture.Library.SetBMSFilesEncoding([first.Chart], "utf-8");
+        fixture.Library.AssignEncoding([first.Chart], "utf-8");
         Assert.IsTrue(fixture.Playlist.AddPlaylistEntriesToFolderBMSTable(
             [first.Entry, new BMSTableEntry { md5 = new string('f', 32), title = "new member" }], table, "moved"));
         Assert.AreEqual("moved", first.Entry.folder);

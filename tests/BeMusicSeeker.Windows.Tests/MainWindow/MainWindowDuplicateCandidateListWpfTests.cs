@@ -14,9 +14,12 @@ using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using BeMusicSeeker.Views.Dialogs;
+using Ribbit.Media.Audio;
 using static BeMusicSeeker.Tests.TreeSelectionDisplayTestSupport;
+using AudioFiles = BeMusicSeeker.TestSupport.Components.DuplicateMergeAudioTestFiles;
 using ConversionTestSupport = BeMusicSeeker.TestSupport.Components.SelectedChartAudioConversionWorkflowOwnerTestSupport;
 using DuplicateSupport = BeMusicSeeker.TestSupport.Components.DuplicateMaintenanceWorkflowOwnerTestSupport;
+using OwnedSupport = BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
@@ -43,9 +46,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
             var search = (Border)window.FindName("KeywordSearchComposite");
             var candidateSearch = (Border)window.FindName("duplicateCandidateSearchComposite");
-            var candidateEditor = (TextBox)window.FindName("duplicateCandidateSearchEditor");
+            var candidateEditor = (KeywordSearchEditor)window.FindName("duplicateCandidateSearchEditor");
             var candidateExclude = (Border)window.FindName("duplicateCandidateExcludeComposite");
-            var excludeEditor = (TextBox)window.FindName("duplicateCandidateExcludeEditor");
+            var excludeEditor = (KeywordSearchEditor)window.FindName("duplicateCandidateExcludeEditor");
             var bar = (Border)window.FindName("duplicateCandidateOperationBar");
             var summary = (TextBlock)window.FindName("duplicateCandidateSummaryText");
             var pendingBar = (Border)window.FindName("pendingInstallOperationBar");
@@ -153,6 +156,138 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreSame(first, candidates.RowSet.Select(row => row.State.Group).Last(), "降順の並べ替えを保ちます。");
             Assert.AreEqual(1, FindDescendants<TreeViewItem>(tree).Count(item => item.IsSelected));
         });
+    }
+
+    /// <summary>
+    /// 両欄で実エディターの候補を開き、行が0件でも空白付きの値を選択して対応する式へ引用付きで反映できることを確認します。
+    /// 言語変更で候補と警告だけを更新し、式・キャレット・行集合を保ちます。警告とクリアが別欄へ及ぶ誤り、通常一覧の保存式の表示・変更も検出します。
+    /// 対象を識別する従来のUI Automation識別子と現在の言語のアクセシブル名は、実際の入力欄で確認します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CandidateList_SearchEditorsKeepCompletionAndDiagnosticsIndependent(bool exclude)
+    {
+        RunDuplicateSelectionFixture((scope, viewModel, window, library, charts, navigation) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            var root = (TreeViewItem)window.FindName("treeViewItemSearchDuplicated");
+            var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
+            var normal = (KeywordSearchEditor)window.FindName("KeywordSearchEditor");
+            var search = (KeywordSearchEditor)window.FindName("duplicateCandidateSearchEditor");
+            var exclusion = (KeywordSearchEditor)window.FindName("duplicateCandidateExcludeEditor");
+            KeywordSearchSavedQueryOwner normalSaved = viewModel.ChartFilters.KeywordSearchAssistanceOwner.SavedQueryOwner;
+            Assert.IsTrue(normalSaved.TryAddFavorite("title:pinned").Succeeded);
+            Assert.IsTrue(normalSaved.TryCommitHistory("title:recent").Succeeded);
+            FocusCandidateEditor(normal);
+            Assert.IsTrue(normal.Presentation.VisibleItems.Any(item => item.Query == "title:pinned"));
+            Assert.IsTrue(normal.Presentation.VisibleItems.Any(item => item.Query == "title:recent"));
+            normal.ClearKeyboardFocusIfOutside(table);
+            KeywordSearchSavedQueryState saved = normalSaved.State;
+
+            SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(root));
+            DuplicateMergeCandidateListOwner candidates = viewModel.DuplicateMergeCandidateList;
+            KeywordSearchEditor target = exclude ? exclusion : search;
+            KeywordSearchEditor other = exclude ? search : exclusion;
+            string targetProperty = exclude ? nameof(candidates.ExcludeText) : nameof(candidates.SearchText);
+            string otherProperty = exclude ? nameof(candidates.SearchText) : nameof(candidates.ExcludeText);
+            string TargetValue() => exclude ? candidates.ExcludeText : candidates.SearchText;
+            string OtherValue() => exclude ? candidates.SearchText : candidates.ExcludeText;
+            string TargetFieldName() => exclude ? Resources.Duplicate_merge_candidate_exclude_search : Resources.Duplicate_merge_candidate_search;
+            string targetAutomationId = exclude ? "DuplicateCandidateExclude" : "DuplicateCandidateSearch";
+            var warning = (AppFontIcon)window.FindName(exclude ? "duplicateCandidateExcludeWarningIcon" : "duplicateCandidateSearchWarningIcon");
+            var otherWarning = (AppFontIcon)window.FindName(exclude ? "duplicateCandidateSearchWarningIcon" : "duplicateCandidateExcludeWarningIcon");
+            var clear = (AppFontIcon)window.FindName(exclude ? "duplicateCandidateExcludeClearIcon" : "duplicateCandidateSearchClearIcon");
+
+            string previous = Resources.Culture?.Name ?? "ja-JP";
+            try
+            {
+                ResourceService.Current.ChangeCulture("en-US");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(targetAutomationId, AutomationProperties.GetAutomationId(target.InputTextBoxControl));
+                Assert.AreNotEqual(targetAutomationId, AutomationProperties.GetAutomationId(target));
+                Assert.AreEqual(TargetFieldName(), AutomationProperties.GetName(target.InputTextBoxControl));
+                FocusCandidateEditor(target);
+                CollectionAssert.AreEquivalent(new[] { "path:", "folder:", "title:", "artist:", "status:" },
+                    target.Presentation.VisibleItems.Select(item => item.DisplayText).ToArray());
+                Assert.IsFalse(other.AssistancePopupControl.IsOpen, "候補は操作中の欄にだけ開きます。");
+
+                const string otherText = "folder:NoSuchFolder";
+                EnterCandidateText(candidates, other, otherText, otherProperty, OtherValue);
+                const string prefix = "status:";
+                EnterCandidateText(candidates, target, prefix, targetProperty, TargetValue);
+                target.InputTextBoxControl.CaretIndex = prefix.Length;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(0, table.ItemsSource.Count);
+                Assert.IsTrue(target.AssistancePopupControl.IsOpen);
+                Assert.AreEqual("Cannot merge", target.Presentation.VisibleItems[3].DisplayText);
+                Assert.AreEqual(Visibility.Visible, warning.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, otherWarning.Visibility);
+                object rows = table.ItemsSource;
+                object englishWarning = warning.ToolTip;
+
+                ResourceService.Current.ChangeCulture("ja-JP");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual("統合不可", target.Presentation.VisibleItems[3].DisplayText);
+                Assert.AreEqual(targetAutomationId, AutomationProperties.GetAutomationId(target.InputTextBoxControl));
+                Assert.AreEqual(TargetFieldName(), AutomationProperties.GetName(target.InputTextBoxControl));
+                Assert.AreNotEqual(englishWarning, warning.ToolTip);
+                Assert.AreEqual(prefix, target.Text);
+                Assert.AreEqual(prefix.Length, target.InputTextBoxControl.CaretIndex);
+                Assert.AreSame(rows, table.ItemsSource, "言語を変更しても絞り込みを再実行しません。");
+                Assert.AreEqual(otherText, other.Text);
+
+                ResourceService.Current.ChangeCulture("en-US");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual("Cannot merge", target.Presentation.VisibleItems[3].DisplayText);
+                Assert.IsTrue(target.HandleInputKey(Key.Space, ModifierKeys.Control));
+                for (int i = 0; i < 3; i++) { Assert.IsTrue(target.HandleInputKey(Key.Down, ModifierKeys.None)); }
+                const string completed = "status:\"Cannot merge\" ";
+                AwaitCandidateText(candidates, completed, targetProperty, TargetValue, () =>
+                {
+                    Assert.IsTrue(target.HandleInputKey(Key.Enter, ModifierKeys.None));
+                    Assert.AreEqual(completed, target.InputTextBoxControl.Text);
+                });
+                Assert.AreEqual(otherText, other.Text);
+                Assert.AreEqual(Visibility.Collapsed, warning.Visibility);
+                target.ClearKeyboardFocusIfOutside(table);
+                Assert.AreSame(saved, normalSaved.State, "入力が残った状態で離れても通常一覧の保存式を変更しません。");
+
+                EnterCandidateText(candidates, target, "genre:invalid", targetProperty, TargetValue);
+                Assert.AreEqual(Visibility.Visible, warning.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, otherWarning.Visibility);
+                Assert.AreEqual(Visibility.Visible, clear.Visibility);
+                AwaitCandidateText(candidates, string.Empty, targetProperty, TargetValue, () =>
+                {
+                    clear.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    {
+                        RoutedEvent = UIElement.MouseLeftButtonDownEvent,
+                    });
+                    Assert.AreEqual(string.Empty, target.InputTextBoxControl.Text, "クリアは同期で入力欄へ反映します。");
+                });
+                Assert.AreEqual(Visibility.Collapsed, warning.Visibility);
+                Assert.AreEqual(Visibility.Hidden, clear.Visibility);
+                Assert.AreEqual(otherText, OtherValue());
+                target.ClearKeyboardFocusIfOutside(table);
+                Assert.AreSame(saved, normalSaved.State, "候補の適用・クリア・離脱で通常一覧の保存式を変更しません。");
+            }
+            finally
+            {
+                target.ClearKeyboardFocusIfOutside(table);
+                ResourceService.Current.ChangeCulture(previous);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+            }
+        });
+    }
+
+    private static void FocusCandidateEditor(KeywordSearchEditor editor)
+    {
+        TextBox input = editor.InputTextBoxControl;
+        input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, null, input)
+        {
+            RoutedEvent = Keyboard.GotKeyboardFocusEvent,
+        });
+        TestUiDispatcherHost.ProcessQueuedPresentation();
     }
 
     /// <summary>
@@ -385,9 +520,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     /// <summary>
     /// 保証：ツールバーの五つのボタンとチェックボックスは共通スタイルの見た目を保つ。表示言語を変えると、ノードの見出し・STATUS・件数・ボタン・メニュー・除外欄の名前と
-    /// プレースホルダーが現在の言語に追従する。終わったら元の言語へ戻す。
+    /// プレースホルダー、同等性検査のチェック、衝突整理の名前・説明・選択肢が現在の言語に追従し、チェックと選択の値は保たれる。
+    /// 切替え先の言語で書き込んだ同等の結果（STATUSの付記とツールチップの最後の文）は、元の言語へ戻すと戻した言語で読める。終わったら元の言語へ戻す。
     /// 検出する誤り：画面内の旧スタイル（個別の配色・テンプレート・無効時の不透明度）の残り、標準部品のままのチェックボックス、
-    /// 起動時の言語のまま残る文言、言語の変更で一覧の状態（SELECT）が失われる誤り。
+    /// 「削除」のアクセシブル名・ツールチップ・選択肢（ごみ箱へ移動・完全に削除）も現在の言語に追従し、選択値（完全に削除）は保たれる。
+    /// 起動時の言語のまま残る文言、書込み時点の言語で固定した付記・ツールチップ、固定文字列の付記・ツールチップ、言語の変更で一覧の状態（SELECT）や
+    /// チェック・選択の値が失われる誤り。
     /// </summary>
     [TestMethod]
     public void CandidateList_PresentationFollowsDisplayLanguageRoundTrip()
@@ -401,7 +539,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var select = (Button)window.FindName("duplicateCandidateSelectVisibleButton");
             var verify = (Button)window.FindName("duplicateCandidateVerifyButton");
             var quickCompare = (CheckBox)window.FindName("duplicateCandidateQuickCompareCheckBox");
-            var excludeEditor = (TextBox)window.FindName("duplicateCandidateExcludeEditor");
+            var audioEquivalence = (CheckBox)window.FindName("duplicateCandidateAudioEquivalenceCheckBox");
+            var collisionCleanup = (ComboBox)window.FindName("duplicateCandidateCollisionCleanupComboBox");
+            var deleteMode = (ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox");
+            var excludeEditor = (KeywordSearchEditor)window.FindName("duplicateCandidateExcludeEditor");
             var excludePlaceholder = (TextBlock)window.FindName("duplicateCandidateExcludePlaceholder");
             var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
             DuplicateMergeCandidateListOwner candidates = viewModel.DuplicateMergeCandidateList;
@@ -417,14 +558,28 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     (Button)window.FindName("duplicateCandidateOrganizeButton")
                 ],
                 quickCompare);
+            AssertKeepsCanonicalPresentation(
+                audioEquivalence, "App.Canonical.CheckBoxStyle", "App.Canonical.CheckBoxTemplate",
+                [Control.TemplateProperty, Control.BackgroundProperty, Control.BorderBrushProperty]);
+            AssertKeepsCanonicalPresentation(
+                collisionCleanup, "App.Canonical.CompactComboBoxStyle", "App.Canonical.ComboBoxTemplate",
+                [Control.TemplateProperty, Control.BackgroundProperty, Control.BorderBrushProperty]);
             // 確認済みのグループ（要注意、理由に該当の一覧あり）を書き込み、STATUSとツールチップの追従も確かめる。
             DuplicateMergeVerificationResult cautionResult = new(
                 DuplicateMergeVerificationStage.Caution,
                 [new DuplicateMergeVerificationReason(DuplicateMergeVerificationReasonKind.ParentReference, [new DuplicateMergeFinding(candidates.RowSet[0].Path, "c.bms", "../x.wav")])]);
             candidates.WriteVerifications([new DuplicateMergeVerificationWrite(candidates.RowSet[0].State.Group, cautionResult)]);
             Click(table, 0, "Select");
+            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+            collisionCleanup.SelectedItem = collisionCleanup.Items.Cast<ComboBoxItem>()
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav));
+            deleteMode.SelectedItem = deleteMode.Items.Cast<ComboBoxItem>()
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_permanent));
             string previous = Resources.Culture?.Name ?? "ja-JP";
             string other = previous == "en-US" ? "ja-JP" : "en-US";
+            // 切替え先の言語で読んだ付記とツールチップの最後の文です。元の言語へ戻した後の文言と異なることで、言語の往復を判別できる前提を確かめます。
+            string otherEquivalentStatus;
+            string otherEquivalentTooltipLast;
             try
             {
                 ResourceService.Current.ChangeCulture(other);
@@ -436,20 +591,86 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_check_on, menu.Items.OfType<MenuItem>().First().Header);
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_verify_selected, verify.Content);
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_quick_compare, quickCompare.Content);
-                Assert.AreEqual(Resources.Duplicate_merge_candidate_exclude_search, AutomationProperties.GetName(excludeEditor), "除外欄のアクセシブル名は現在の言語です。");
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_quick_compare_tooltip, quickCompare.ToolTip, "簡易チェックのツールチップは現在の言語です。");
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_exclude_search, AutomationProperties.GetName(excludeEditor.InputTextBoxControl), "除外欄のアクセシブル名は現在の言語です。");
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_exclude_placeholder, excludePlaceholder.Text, "除外欄のプレースホルダーは現在の言語です。");
                 Assert.IsTrue(menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, Resources.Duplicate_merge_candidate_verify_group)));
                 Assert.AreEqual(
-                    string.Format(Resources.Duplicate_merge_candidate_status_caution_format, Resources.Duplicate_merge_candidate_reason_parent_reference),
+                    string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_caution, Resources.Duplicate_merge_candidate_reason_parent_reference),
                     candidates.RowSet[0].StatusText, "確認済みのSTATUSは現在の言語で作り直します。");
                 string tooltip = ResolveStatusTooltip(table, 0);
                 StringAssert.StartsWith(tooltip, Resources.Duplicate_merge_candidate_reason_parent_reference_description, "ツールチップも現在の言語です。");
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_audio_equivalence, audioEquivalence.Content);
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_audio_equivalence_tooltip, audioEquivalence.ToolTip);
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_collision_cleanup, AutomationProperties.GetName(collisionCleanup));
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_collision_cleanup_tooltip, collisionCleanup.ToolTip);
+                CollectionAssert.AreEqual(
+                    new[]
+                    {
+                        Resources.Duplicate_merge_candidate_collision_cleanup_keep_both,
+                        Resources.Duplicate_merge_candidate_collision_cleanup_keep_ogg,
+                        Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav
+                    },
+                    collisionCleanup.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "衝突整理の選択肢は現在の言語です。");
+                Assert.IsTrue(audioEquivalence.IsChecked == true && candidates.AudioEquivalenceEnabled, "言語の変更で同等性検査の値は保たれます。");
+                Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "言語の変更で衝突整理の選択は保たれます。");
+                Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, candidates.CollisionCleanupMode);
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, AutomationProperties.GetName(deleteMode), "削除のアクセシブル名は現在の言語です。");
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method_tooltip, deleteMode.ToolTip, "削除のツールチップは現在の言語です。");
+                CollectionAssert.AreEqual(
+                    new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
+                    deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "削除の選択肢は現在の言語です。");
+                Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "言語の変更で削除の選択は保たれます。");
+                Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, candidates.DeleteMethod);
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_status_unverified, candidates.RowSet[2].StatusText, "未確認のグループは未確認のままです。");
+                // 未確認のグループへ、全衝突が同等の安全な結果を書き込み、付記とツールチップの最後の文も現在の言語で作られることを確かめる。
+                DuplicateMergeVerificationResult equivalentResult = new(
+                    DuplicateMergeVerificationStage.Safe, [], null, null, [@"bgm\a", @"bgm\b"], true);
+                candidates.WriteVerifications([new DuplicateMergeVerificationWrite(candidates.RowSet[2].State.Group, equivalentResult)]);
+                otherEquivalentStatus = candidates.RowSet[2].StatusText;
+                otherEquivalentTooltipLast = ResolveStatusTooltip(table, 2).Split(Environment.NewLine)[^1];
+                Assert.AreEqual(
+                    string.Format(Resources.Duplicate_merge_candidate_status_note_format, Resources.Duplicate_merge_candidate_status_safe, Resources.Duplicate_merge_candidate_status_audio_equivalent),
+                    otherEquivalentStatus, "同等の付記は現在の言語です。");
+                Assert.AreEqual(
+                    string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, 2),
+                    otherEquivalentTooltipLast, "ツールチップの最後の文は現在の言語です。");
                 Assert.AreEqual(1, candidates.SelectedGroupCount, "言語の変更で状態は失われません。");
             }
             finally { ResourceService.Current.ChangeCulture(previous); }
             TestUiDispatcherHost.ProcessQueuedPresentation();
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 1), summary.Text);
+            // 元の言語へ戻すと、切替え先の言語で書き込んだ同等の結果も、読む時点の言語（元の言語）で作り直す。書込み時点の言語の文言を保持する誤りと固定文字列を検出する。
+            string restoredEquivalentStatus = string.Format(
+                Resources.Duplicate_merge_candidate_status_note_format, Resources.Duplicate_merge_candidate_status_safe, Resources.Duplicate_merge_candidate_status_audio_equivalent);
+            string restoredEquivalentTooltipLast = string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, 2);
+            Assert.AreNotEqual(otherEquivalentStatus, restoredEquivalentStatus, "前提：付記は二つの言語で異なる文言です。");
+            Assert.AreNotEqual(otherEquivalentTooltipLast, restoredEquivalentTooltipLast, "前提：ツールチップの最後の文は二つの言語で異なる文言です。");
+            Assert.AreEqual(restoredEquivalentStatus, candidates.RowSet[2].StatusText, "書込み後に言語を戻すと、同等の付記は戻した言語です。");
+            Assert.AreEqual(restoredEquivalentTooltipLast, ResolveStatusTooltip(table, 2).Split(Environment.NewLine)[^1], "書込み後に言語を戻すと、ツールチップの最後の文は戻した言語です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_quick_compare_tooltip, quickCompare.ToolTip, "簡易チェックのツールチップは戻した言語です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_audio_equivalence, audioEquivalence.Content, "同等性検査のチェックは戻した言語です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_audio_equivalence_tooltip, audioEquivalence.ToolTip);
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_collision_cleanup, AutomationProperties.GetName(collisionCleanup), "衝突整理のアクセシブル名は戻した言語です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_collision_cleanup_tooltip, collisionCleanup.ToolTip);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    Resources.Duplicate_merge_candidate_collision_cleanup_keep_both,
+                    Resources.Duplicate_merge_candidate_collision_cleanup_keep_ogg,
+                    Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav
+                },
+                collisionCleanup.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "衝突整理の選択肢は戻した言語です。");
+            Assert.IsTrue(audioEquivalence.IsChecked == true && candidates.AudioEquivalenceEnabled, "言語を戻しても同等性検査の値は保たれます。");
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "言語を戻しても衝突整理の選択は保たれます。");
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, candidates.CollisionCleanupMode);
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, AutomationProperties.GetName(deleteMode), "削除のアクセシブル名は戻した言語です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method_tooltip, deleteMode.ToolTip);
+            CollectionAssert.AreEqual(
+                new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
+                deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "削除の選択肢は戻した言語です。");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "言語を戻しても削除の選択は保たれます。");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, candidates.DeleteMethod);
         });
     }
 
@@ -466,7 +687,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// チェックに触れずに確認すると、サイズと更新日時が同じで内容が異なる資源のグループは要注意になり（既定のオフが検査器へ届く）、そのツールチップは標準構成の上書きの設定に合った扱いを添える。
     /// 衝突を解消して右クリックで再確認すれば安全になるが、SELECTはオフのまま操作できる。
     /// 標準構成の接続は、共通の受付が使用中なら確認がBusyの案内で未開始になることで確かめる。条件の網羅は検査器・管理主体のケースが担当する。
-    /// 検出する誤り：ボタン・メニュー・チェックの未接続、進捗の所有者の欠落、案内の重複・欠落、SELECT・件数表示・STATUSの更新漏れ、標準構成の受付への未接続、
+    /// 右クリックメニューの「検査結果の詳細をコピー」は、未確認のグループ（診断なし）を選んで押すと案内を一件だけ出す（TSVの内容・順序は管理主体のケースが担当し、クリップボードへの実際の書込みは既存の選択行のコピーと同じ経路の再利用として静的に確認する）。
+    /// 検出する誤り：ボタン・メニュー・チェックの未接続、「検査結果の詳細をコピー」の未接続・案内の欠落、進捗の所有者の欠落、案内の重複・欠落、SELECT・件数表示・STATUSの更新漏れ、標準構成の受付への未接続、
     /// チェックの既定がオン・起動時の案内、既定の値が検査器へ届かない、ツールチップが構成の設定を読まない。
     /// </summary>
     [TestMethod]
@@ -504,6 +726,14 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.IsFalse(candidates.QuickCompareEnabled);
             Assert.IsFalse(dialogs.Messages.Any(message => message.MessageBoxText == Resources.Duplicate_merge_candidate_quick_compare_notice), "起動から開始までに警告の案内は出ません。");
 
+            // 右クリックメニューの「検査結果の詳細をコピー」は、未確認のグループを選ぶと診断がなく、クリップボードを変えず案内を一件だけ出す（接続の確認）。
+            table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 0 });
+            MenuItem copyDetails = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_copy_details));
+            AwaitHandler(() => RaiseMenuClick(copyDetails), "copy-details-without-diagnostics");
+            Assert.AreEqual(messagesBefore + 1, dialogs.Messages.Count, "案内は一件です。");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_copy_details_none, dialogs.Messages[^1].MessageBoxText);
+            messagesBefore = dialogs.Messages.Count;
+
             // 標準構成の受付が使用中なら、確認はBusyの案内で未開始になる。
             Assert.IsTrue(MainWindowViewModelTestFactory.GetComposition(viewModel).OperationAdmission.TryEnter(out IDisposable? lease));
             try
@@ -521,7 +751,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-toolbar");
             Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, rows[0].StatusText);
             Assert.AreEqual(
-                string.Format(Resources.Duplicate_merge_candidate_status_caution_format, Resources.Duplicate_merge_candidate_reason_content_conflict), rows[2].StatusText);
+                string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_caution, Resources.Duplicate_merge_candidate_reason_content_conflict), rows[2].StatusText);
             Assert.IsFalse(rows[0].State.IsSelected, "安全のSELECTも確認で消費してオフにします。");
             Assert.IsFalse(rows[2].State.IsSelected, "要注意のSELECTはオフです。");
             Assert.AreEqual(0, candidates.SelectedGroupCount);
@@ -568,6 +798,106 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.IsFalse(candidates.QuickCompareEnabled);
             Assert.AreEqual(messagesBefore + 1, dialogs.Messages.Count, "外す操作では案内しません。");
         }, dialogService: dialogs);
+    }
+
+    /// <summary>
+    /// 保証：実画面の同等性検査のチェックと衝突整理の選択が、実ファイル（実のWAVとOGG）・実の復号・実際の保存窓口を通る一連の操作として働く。
+    /// 初期はチェックなし・「両方残す」で、チェックを入れても案内は増えない。「選択グループを確認」でSTATUSが「安全（WAV/OGG同等）」になり、
+    /// ツールチップの最後の文が1組を示す。三つの選択肢の選択は値へ届き、案内を出さず、STATUSを変えない。「OGGを残す」でSELECTを入れて整理すると、
+    /// 確認文にOGGを残す行が1グループで出て、結果の案内に音源1件の行が出る。KEEP側にはOGGが元のバイト列で残りWAVはなくなり、ごみ箱へ送った音源はKEEP側のWAVだけで、移動元のフォルダは消える。
+    /// 「削除」は既定の「ごみ箱へ移動」のままで、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」である（このテストはごみ箱のまま残す）。
+    /// 検出する誤り：チェック・選択の未接続、チェックの値が確認へ届かない、同等の付記・ツールチップの欠落、選択の切替えでの案内・STATUSの変化、
+    /// 選択の値が整理へ届かない、残す形式と削除する形式の取り違え、移動元の音源のごみ箱への誤送、結果の案内の欠落、既定で完全削除の指定が渡る誤り。
+    /// </summary>
+    [TestMethod]
+    public void CandidateList_AudioEquivalenceCheckAndCollisionCleanupCarryRealWavOggFromVerificationToTrash()
+    {
+        string audioDirectory = Path.Combine(AppContext.BaseDirectory, "TestData", "audio");
+        byte[] originalOgg = File.ReadAllBytes(Path.Combine(audioDirectory, "nvorbis-1test.ogg"));
+        var trashed = new List<string>();
+        var mutations = new OwnedSupport.TestFileMutationService { BeforeFileDelete = path => trashed.Add(path) };
+        var dialogs = new DuplicateSupport.FakeUiDialogService
+        {
+            ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)
+        };
+        BassAudioRuntime.Shutdown();
+        try
+        {
+            RunDuplicateSelectionFixture((scope, viewModel, window, library, charts, navigation) =>
+            {
+                MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+                var root = (TreeViewItem)window.FindName("treeViewItemSearchDuplicated");
+                var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
+                var audioEquivalence = (CheckBox)window.FindName("duplicateCandidateAudioEquivalenceCheckBox");
+                var collisionCleanup = (ComboBox)window.FindName("duplicateCandidateCollisionCleanupComboBox");
+                DuplicateMergeCandidateListOwner candidates = viewModel.DuplicateMergeCandidateList;
+                SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(root));
+                DuplicateMergeCandidateRow[] rows = [.. candidates.RowSet];
+                Assert.AreEqual(4, rows.Length);
+                string keep = rows[0].Path, source = rows[1].Path;
+                // KEEP側に参照PCMから作るWAV、移動元に同じ名前のOGG、両フォルダに同じ内容の共有ファイルを置く。
+                AudioFiles.WriteWave(
+                    Path.Combine(keep, "bgm", "a.wav"), 44100, 1,
+                    AudioFiles.ReadFloat32(File.ReadAllBytes(Path.Combine(audioDirectory, "nvorbis-1test-reference.f32"))));
+                Directory.CreateDirectory(Path.Combine(source, "bgm"));
+                File.WriteAllBytes(Path.Combine(source, "bgm", "a.ogg"), originalOgg);
+                File.WriteAllBytes(Path.Combine(keep, "shared.bin"), [9, 9, 9]);
+                File.WriteAllBytes(Path.Combine(source, "shared.bin"), [9, 9, 9]);
+
+                Assert.IsFalse(audioEquivalence.IsChecked, "初期はチェックなしです。");
+                Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "初期は「両方残す」です。");
+                Assert.AreEqual(
+                    DuplicateOrganizeDeleteMethod.MoveToRecycleBin,
+                    ((ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox")).SelectedValue, "削除の初期の表示は「ごみ箱へ移動」です。");
+                audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+                Assert.IsTrue(candidates.AudioEquivalenceEnabled);
+                Assert.AreEqual(0, dialogs.Messages.Count, "チェックを入れても案内は出ません。");
+
+                Click(table, 0, "Select");
+                AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-audio-equivalence");
+                string equivalentStatus = "安全（WAV/OGG同等）";
+                Assert.AreEqual(equivalentStatus, rows[0].StatusText);
+                Assert.AreEqual(
+                    string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, 1),
+                    ResolveStatusTooltip(table, 0).Split(Environment.NewLine)[^1]);
+                int messagesAfterVerify = dialogs.Messages.Count;
+                Assert.AreEqual(1, messagesAfterVerify, "確認の結果の案内だけが一件です。");
+
+                (string Label, DuplicateMergeCollisionCleanupMode Mode)[] choices =
+                [
+                    (Resources.Duplicate_merge_candidate_collision_cleanup_keep_both, DuplicateMergeCollisionCleanupMode.KeepBoth),
+                    (Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav, DuplicateMergeCollisionCleanupMode.KeepWav),
+                    (Resources.Duplicate_merge_candidate_collision_cleanup_keep_ogg, DuplicateMergeCollisionCleanupMode.KeepOgg)
+                ];
+                foreach ((string label, DuplicateMergeCollisionCleanupMode mode) in choices)
+                {
+                    collisionCleanup.SelectedItem = collisionCleanup.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Content, label));
+                    Assert.AreEqual(mode, candidates.CollisionCleanupMode, label);
+                }
+                Assert.AreEqual(messagesAfterVerify, dialogs.Messages.Count, "選択の切替えで案内は出ません。");
+                Assert.AreEqual(equivalentStatus, rows[0].StatusText, "選択の切替えでSTATUSは変わりません。");
+
+                // 「OGGを残す」でSELECTを入れて整理する。
+                Click(table, 0, "Select");
+                Assert.AreEqual(1, candidates.SelectedGroupCount);
+                AwaitHandler(() => ClickButton(window, "duplicateCandidateOrganizeButton"), "organize-keep-ogg");
+                AwaitCandidateRows(candidates, 2);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                StringAssert.Contains(dialogs.ConfirmationRequest!.MessageBoxText, string.Format(Resources.Duplicate_batch_organize_confirm_audio_keep_ogg_format, 1));
+                StringAssert.Contains(dialogs.Messages[^1].MessageBoxText, string.Format(Resources.Duplicate_batch_organize_result_trashed_audio_format, 1));
+                CollectionAssert.AreEqual(originalOgg, File.ReadAllBytes(Path.Combine(keep, "bgm", "a.ogg")), "OGGは元のバイト列で残ります。");
+                Assert.IsFalse(File.Exists(Path.Combine(keep, "bgm", "a.wav")), "WAVはなくなります。");
+                string[] trashedAudio = [.. trashed.Where(path => path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase))];
+                CollectionAssert.AreEqual(new[] { Path.Combine(keep, "bgm", "a.wav") }, trashedAudio, "ごみ箱へ送った音源はKEEP側のWAVだけです。");
+                Assert.IsFalse(Directory.Exists(source), "移動元のフォルダは消えています。");
+                Assert.IsTrue(
+                    mutations.FileRecycleOptions.Count > 0
+                    && mutations.FileRecycleOptions.All(option => option == Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin),
+                    "既定の削除方法（ごみ箱へ移動）では、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」です。");
+            }, dialogService: dialogs, fileMutations: mutations);
+        }
+        finally { BassAudioRuntime.Shutdown(); }
     }
 
     /// <summary>実Dispatcherへ配送するasync voidのハンドラーを起こし、その終端まで待ちます。</summary>
@@ -626,7 +956,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// <param name="propertyName">対象の語のプロパティ名（検索語または除外語）。</param>
     /// <param name="currentValue">対象の語の現在値の取得。</param>
     private static void EnterCandidateText(
-        DuplicateMergeCandidateListOwner owner, TextBox editor, string text, string propertyName, Func<string> currentValue)
+        DuplicateMergeCandidateListOwner owner, KeywordSearchEditor editor, string text, string propertyName, Func<string> currentValue)
+        => AwaitCandidateText(owner, text, propertyName, currentValue,
+            () => editor.InputTextBoxControl.SetCurrentValue(TextBox.TextProperty, text));
+
+    private static void AwaitCandidateText(
+        DuplicateMergeCandidateListOwner owner, string text, string propertyName, Func<string> currentValue, Action input)
     {
         var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         PropertyChangedEventHandler changed = (_, args) =>
@@ -637,7 +972,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         try
         {
             Assert.AreNotEqual(text, currentValue(), "前提：入力前の語は異なります。");
-            editor.Text = text;
+            input();
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(applied.Task, "candidate text binding " + propertyName);
         }
         finally { owner.PropertyChanged -= changed; }

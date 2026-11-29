@@ -24,7 +24,7 @@ internal static class ShellShutdownTestSupport
         Action<string>? logShutdownWarning = null,
         PlaylistWorkspaceViewModel? playlistWorkspace = null,
         PackageInstallWorkflowOwner? packageInstallWorkflow = null,
-        MaintenanceRescanWorkflowOwner? maintenanceRescanWorkflow = null,
+        ChartMaintenanceWorkflowOwner? maintenanceRescanWorkflow = null,
         FolderAutoRenameWorkflowOwner? folderAutoRenameWorkflow = null,
         Action<Exception>? reportSettingsSaveFailure = null,
         Func<Task>? startApplicationRestart = null,
@@ -37,7 +37,7 @@ internal static class ShellShutdownTestSupport
             "startupBackgroundTaskScheduler");
         startupUpdate ??= new StartupUpdateWorkflowOwner(
                 () => Task.FromResult(UpdateCheckResult.NoUpdate("1.0.0.0")),
-                asset => Task.FromResult("package.zip"),
+                (asset, _, _) => Task.FromResult("package.zip"),
                 packagePath => new NoOpPreparedUpdaterLaunch(),
                 () => { },
                 packagePath => { },

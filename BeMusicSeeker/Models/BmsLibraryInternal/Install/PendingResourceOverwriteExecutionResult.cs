@@ -33,6 +33,9 @@ internal sealed class PendingResourceOverwriteExecutionResult
     /// <summary>durable success 後の collection finalizer で installed collection に反映する package。</summary>
     internal List<ChartPackage> DeferredInstalledPackages { get; } = [];
 
+    /// <summary>資源の上書きが成功した事実。表示パッケージは、保守後の集合反映の直前にこの事実から現在値で作ります。</summary>
+    internal List<ResourceOnlyInstallDisplayFact> ResourceOnlyInstalls { get; } = [];
+
     public List<string> InstallRowsToDelete { get; } = [];
 
     /// <summary>operation-scoped install session の canonical terminal facts。</summary>

@@ -7,6 +7,7 @@ using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
 using Ribbit.Logging;
 using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSupport;
 using static BeMusicSeeker.TestSupport.Components.SelectedChartResourceHealthWorkflowOwnerTestSupport;
@@ -52,8 +53,8 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                 Assert.AreEqual(50, library.BmsCharts.Single(c => c.Path == path).WAVHealth);
                 Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(library.BmsCharts.Single(c => c.Path == path), null,
                     ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-                var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
-                Assert.IsTrue((await owner.RescanAsync(request)).Succeeded);
+                ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
+                Assert.IsTrue((await owner.RequestSelectedAsync(request)).Succeeded);
                 ChartFile current = library.BmsCharts.Single(c => c.Path == path);
                 Assert.AreEqual(100, current.WAVHealth);
                 Assert.AreEqual(parsed.Md5, current.Md5);
@@ -92,11 +93,12 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             await MaintenanceReadFailureFixture.RunAsync(async fixture =>
             {
                 var ownerDialogs = new FileDbReportRecordingDialogs();
-                var store = new ObservingStore(
-                    new BmsLibrarySelectedChartResourceHealthStore(), () => fixture.Library.RequestStop("read-failure-log-test"));
-                var owner = new SelectedChartResourceHealthWorkflowOwner(() => fixture.Library, ownerDialogs, store);
+                ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(
+                    fixture.Library,
+                    ownerDialogs,
+                    ObservingExecutor(() => fixture.Library.RequestStop("read-failure-log-test")));
 
-                SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(fixture.CreateRequest());
+                SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(fixture.CreateRequest());
 
                 Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                 Assert.AreEqual(0, ownerDialogs.Messages.Count, "終了中は表示しない。");
@@ -122,68 +124,112 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
         });
     }
 
-    /// <summary>DB起動後の強制再調査は、再復号の文字列差分あり・同値とも生メタデータとmtimeだけを保存し、他のsong全列・背景行を保持します。本番owner・store・hydrate・SQLiteを通します。</summary>
+    /// <summary>
+    /// DB起動後の選択・全所持のリソーススキャンは、判定済みの文字コード（確定UTF-8・非確定UTF-8・unknown）・修正印・無視指定・文字メタデータを変えず、資源の増減だけを保守行へ保存します。
+    /// 最初からsongのUPDATEを拒否するトリガーの下で、不足の間だけ無視一覧へ入り有効な一覧へは入らないことと、変更なしの再実行で書込みが起きないことを本番owner・store・SQLiteで確認します。
+    /// </summary>
+    /// <remarks>全所持入口は実ライブラリの入口から、選択入口は実ownerから呼びます。Windowは生成しません。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task RescanAsync_RealStoreAfterDbLoadPreservesUnchangedSongColumns(bool matchingMetadata)
+    [DataRow("utf-8", true, false)]
+    [DataRow("utf-8", true, true)]
+    [DataRow("utf-8", false, false)]
+    [DataRow("utf-8", false, true)]
+    [DataRow("unknown", false, false)]
+    [DataRow("unknown", false, true)]
+    public async Task Rescan_DeterminedEncodingAfterDbLoadKeepsMetadataAndIgnoreAndOnlyPersistsResourceChanges(string savedEncoding, bool fixedEncoding, bool allOwned)
     {
         await WithTemporarySongDbAsync(async songDbPath =>
         {
-            using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, matchingMetadata);
-            Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(fixture.Chart, null,
-                ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => fixture.Library, new RecordingDialogService());
-            SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
-            Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
-            fixture.AssertSaved();
+            using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, fixedEncoding: fixedEncoding, savedEncoding: savedEncoding, ignored: true);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(fixture.Library);
+            fixture.RejectSongUpdates();
+            string resourcePath = Path.Combine(Path.GetDirectoryName(fixture.Path) ?? throw new InvalidOperationException("譜面の親が必要です。"), "missing.wav");
+
+            void AssertStage(int existing)
+            {
+                fixture.AssertSongUnchanged();
+                fixture.AssertMaintenance(savedEncoding, fixedEncoding, true, existing);
+                fixture.AssertCurrentMetadataUnchanged(savedEncoding, fixedEncoding, true, existing);
+                Assert.AreEqual(existing == 0, fixture.Library.GetChartsNeedResourceFix(true).Any(chart => chart.Path == fixture.Path), "不足の間だけ無視一覧に入ります。");
+                Assert.IsFalse(fixture.Library.GetChartsNeedResourceFix(false).Any(chart => chart.Path == fixture.Path), "無視中は有効な一覧へ入りません。");
+            }
+
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(0);
+            File.WriteAllBytes(resourcePath, [1]);
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(1);
+            File.Delete(resourcePath);
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(0);
+            fixture.RejectSongAndMaintenanceWrites();
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(0);
         });
     }
 
     /// <summary>
-    /// DB読込み後の選択・全所持再スキャンで確定UTF-8を保持して5項目を復号し、資源増減だけならmaintenanceだけを保存します。
-    /// ASCIIのShift_JISへの再判定、BOMなし非ASCIIの文字化け、hash・song対象外全列の改変、同値song更新を検出します。
+    /// 文字コードが未判定（保存値がnull）の所持譜面は、最初のリソーススキャンだけ初回解析と同じ判定で補完し、生5項目とdateだけを限定保存して修正印を立て、無視指定は保ちます。
+    /// 復号し直した文字列が保存済みと異なる場合も同じ場合も限定保存が行われ、以後の資源の増減・変更なしの再実行ではsongが変わらず、変更なしの再実行は書込みを起こしません。
     /// </summary>
-    /// <remarks>実owner/storeまたは全所持入口から、実SQLiteと現在一覧への反映まで確認します。Windowは生成しません。</remarks>
+    /// <remarks>全所持入口は実ライブラリの入口から、選択入口は実ownerから呼びます。Windowは生成しません。</remarks>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task Rescan_FixedUtf8AfterDbLoadPreservesMetadataAndOnlyPersistsResourceChanges(bool allOwned, bool asciiMetadata)
+    public async Task Rescan_UndeterminedEncodingAfterDbLoadCompletesOnceAndThenOnlyPersistsResourceChanges(bool matchingMetadata, bool allOwned)
     {
         await WithTemporarySongDbAsync(async songDbPath =>
         {
-            using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, fixedEncoding: true, asciiMetadata: asciiMetadata);
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => fixture.Library, new RecordingDialogService());
-            async Task Rescan()
-            {
-                if (allOwned)
-                {
-                    MaintenanceWorkflowResult result = await Task.Run(() => fixture.Library.RescanAllOwnedChartMaintenance());
-                    Assert.IsFalse(result.Canceled);
-                }
-                else
-                {
-                    Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(fixture.Chart, null,
-                        ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-                    SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
-                    Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
-                }
-            }
-            await Rescan();
-            fixture.AssertCurrentAndResourceHealth(0);
-            fixture.RejectSongUpdates();
+            using var fixture = new MaintenanceMetadataSongFixture(databaseScope, songDbPath, matchingMetadata, savedEncoding: null, ignored: true);
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(fixture.Library);
             string resourcePath = Path.Combine(Path.GetDirectoryName(fixture.Path) ?? throw new InvalidOperationException("譜面の親が必要です。"), "missing.wav");
+
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            fixture.AssertSaved();
+            fixture.AssertMaintenance("utf-8", true, true, 0);
+            fixture.AssertCurrentRedecoded(0);
+            Assert.IsTrue(fixture.Chart.ResourceHealthWarningsIgnored);
+            Dictionary<string, string> baseline = fixture.CaptureSong();
+            fixture.RejectSongUpdates();
+
+            void AssertStage(int existing)
+            {
+                fixture.AssertSongUnchangedSince(baseline);
+                fixture.AssertMaintenance("utf-8", true, true, existing);
+                fixture.AssertCurrentRedecoded(existing);
+                Assert.IsTrue(fixture.Chart.ResourceHealthWarningsIgnored);
+                Assert.AreEqual(existing == 0, fixture.Library.GetChartsNeedResourceFix(true).Any(chart => chart.Path == fixture.Path));
+                Assert.IsFalse(fixture.Library.GetChartsNeedResourceFix(false).Any(chart => chart.Path == fixture.Path));
+            }
+
             File.WriteAllBytes(resourcePath, [1]);
-            await Rescan();
-            fixture.AssertCurrentAndResourceHealth(1);
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(1);
             File.Delete(resourcePath);
-            await Rescan();
-            fixture.AssertCurrentAndResourceHealth(0);
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(0);
+            fixture.RejectSongAndMaintenanceWrites();
+            await RescanFixtureAsync(fixture, owner, allOwned);
+            AssertStage(0);
         });
     }
 
+    /// <summary>選択入口は実ownerを、全所持入口は実ライブラリを通して、同じ区分の再スキャンを一回実行します。</summary>
+    private static async Task RescanFixtureAsync(MaintenanceMetadataSongFixture fixture, ChartMaintenanceWorkflowOwner owner, bool allOwned)
+    {
+        if (allOwned)
+        {
+            MaintenanceWorkflowResult result = await Task.Run(() => fixture.Library.RescanAllOwnedChartMaintenance());
+            Assert.IsFalse(result.Canceled);
+            return;
+        }
+        Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(fixture.Chart, null,
+            ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
+        SelectedChartResourceHealthWorkflowResult selected = await owner.RequestSelectedAsync(request);
+        Assert.IsTrue(selected.Succeeded, selected.Failure?.ToString());
+    }
     /// <summary>実警告無視・再検査を本番adapterとDBへ転送し、拒否要求が保存を始めないことを確認します。</summary>
     [TestMethod]
     public async Task RealStore_WarningIgnoreAndRescanBorrowAcceptedLibraryAuthority()
@@ -201,22 +247,23 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             ChartFile chart = library.BmsCharts.Single();
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(chart, null,
                 ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RunResourceHealthCheck)], out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
+            var ignoreOwner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
             try
             {
                 Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable busy));
                 using (busy)
                 {
-                    Assert.IsTrue(owner.SetWarningsIgnored(request).Busy);
-                    Assert.IsTrue((await owner.RescanAsync(request)).Busy);
+                    Assert.IsTrue(ignoreOwner.SetWarningsIgnored(request).Busy);
+                    Assert.IsTrue((await owner.RequestSelectedAsync(request)).Busy);
                     using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
                     Assert.IsFalse(read.Table<LR2SongDBExtended.maintenance>().Any(row => row.path == path));
                 }
-                Assert.IsTrue(owner.SetWarningsIgnored(request).Succeeded);
+                Assert.IsTrue(ignoreOwner.SetWarningsIgnored(request).Succeeded);
                 using (LR2SongDBExtended read = gateway.OpenSongDbReadOnly())
                 { Assert.IsTrue(read.Table<LR2SongDBExtended.maintenance>().Single(row => row.path == path).is_files_warning_ignored); }
-                Assert.IsTrue(owner.SetWarningsIgnored(request, unset: true).Succeeded);
-                Assert.IsTrue((await owner.RescanAsync(request)).Succeeded);
+                Assert.IsTrue(ignoreOwner.SetWarningsIgnored(request, unset: true).Succeeded);
+                Assert.IsTrue((await owner.RequestSelectedAsync(request)).Succeeded);
                 using (LR2SongDBExtended read = gateway.OpenSongDbReadOnly())
                 {
                     LR2SongDBExtended.maintenance row = read.Table<LR2SongDBExtended.maintenance>().Single(row => row.path == path);
@@ -230,7 +277,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
         });
     }
 
-    /// <summary>保留のみ・所持混在で実再調査から既存表示行までの反映と、入力元100%・配置先0%の分離、保留pathのINSERT/UPDATE拒否による無書込みを確認します。ASCIIの自動判定と異なる指定文字コード、非CP932入力、修正印の真偽を交差させ、保留のsong非新設と所持の再復号保存、元配置・所属・非選択項目の保持を保証します。</summary>
+    /// <summary>保留のみ・所持混在で実再調査から既存表示行までの反映と、入力元100%・配置先0%の分離、保留pathのINSERT/UPDATE拒否による無書込みを確認します。ASCIIの自動判定と異なる指定文字コード、非CP932入力、修正印の真偽を交差させ、保留のsong非新設と所持の再復号保存、元配置・所属・非選択項目の保持を保証します。所持項目は保守値がなく文字コードが未判定のため、リソーススキャンが初回解析と同じ判定で補完します。保留項目は保守値の文字コードに依らず自動判定しません。</summary>
     [TestMethod]
     [DataRow(false, false, false, true)]
     [DataRow(false, true, false, false)]
@@ -317,7 +364,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                     ChartOperationCapabilities.RunResourceHealthCheck));
             }
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate(targets, out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 File.WriteAllText(path, afterText, fileEncoding);
@@ -326,7 +373,12 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                 Assert.AreEqual(nonCp932 ? 65001 : 932, Encoding.GetEncoding(BmsEncodingDetector.Detect(File.ReadAllBytes(path)).EncodingName).CodePage);
                 if (nonCp932) { Assert.AreNotEqual(title, library.BmsCharts.Single().RawTitle); }
                 File.WriteAllText(Path.Combine(root, "tone.wav"), "audio");
-                SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
+                MaintenanceWorkflowProgress? terminalProgress = null;
+                owner.ProgressChanged += progress => { if (progress.IsCompleted) { terminalProgress = progress; } };
+                SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(request);
+                Assert.IsNotNull(terminalProgress, "終端の進捗が届く。");
+                Assert.AreEqual(includeOwned ? 2 : 1, terminalProgress.TotalCount, "総数は選択した対象数（保留を含む）。");
+                Assert.AreEqual(terminalProgress.TotalCount, terminalProgress.ProcessedCount);
                 Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                 using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
                 Assert.IsFalse(read.Table<LR2SongDBExtended.maintenance>().Any(info => info.path == path));
@@ -422,13 +474,13 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             int catalogRevision = library.CatalogRevision;
             try
             {
                 File.WriteAllText(path, afterText);
                 File.WriteAllText(Path.Combine(source, "new.wav"), "audio");
-                SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
+                SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(request);
                 Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                 using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
                 ResourceHealthMaintenanceSnapshot saved = MaintenanceStorageMapping.ToCommon(read.Table<LR2SongDBExtended.maintenance>().Single());
@@ -549,7 +601,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 EnsureCurrentResourceHealthIndex(library);
@@ -562,7 +614,7 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
                 int catalogRevision = library.CatalogRevision;
                 if (sourceExisting == 1) { File.WriteAllText(audioPath, "audio"); }
                 else { File.Delete(audioPath); }
-                SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
+                SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(request);
                 Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                 ResourceHealthIndexSnapshot indexAfter = library.TryGetCurrentResourceHealthIndexSnapshotForView();
                 Assert.AreSame(indexBefore, indexAfter, "再構築しない取得で、保留だけの更新後も既存の所持索引を維持します。");
@@ -657,11 +709,11 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             Assert.IsTrue(ChartResourceHealthRequest.TryCreate([new ChartOperationTarget(before, null,
                 ChartOperationSourceScope.PendingPackage, false, true, false,
                 ChartOperationCapabilities.RunResourceHealthCheck, entry)], out ChartResourceHealthRequest request));
-            var owner = new SelectedChartResourceHealthWorkflowOwner(() => library, new RecordingDialogService());
+            ChartMaintenanceWorkflowOwner owner = CreateRescanOwner(library);
             try
             {
                 File.Delete(audioPath);
-                SelectedChartResourceHealthWorkflowResult result = await owner.RescanAsync(request);
+                SelectedChartResourceHealthWorkflowResult result = await owner.RequestSelectedAsync(request);
                 Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
                 using LR2SongDBExtended read = gateway.OpenSongDbReadOnly();
                 Assert.IsFalse(read.Table<LR2SongDBExtended.maintenance>().Any(info => info.path == path));
@@ -691,6 +743,22 @@ public sealed class SelectedChartResourceHealthWorkflowOwnerTests
             }
             finally { library.RequestShutdown("nested-pending-resource-rescan-test"); }
         });
+    }
+
+    /// <summary>選択の再スキャンの共有所有者を、実モデルへ接続して作ります。ライブラリへ接続済みで、確認は不要です。</summary>
+    private static ChartMaintenanceWorkflowOwner CreateRescanOwner(
+        BMSLibrary library,
+        IUiDialogService? dialogs = null,
+        SelectedMaintenanceRescanExecutor? executeSelected = null)
+    {
+        var owner = new ChartMaintenanceWorkflowOwner(
+            (current, progress, token, capability, readFailures) => current.RescanAllOwnedChartMaintenance(progress, token, capability, readFailures),
+            action => Task.Run(action),
+            action => action(),
+            dialogs: dialogs ?? new RecordingDialogService(),
+            executeSelected: executeSelected);
+        owner.AttachLibrary(library);
+        return owner;
     }
 
     /// <summary>保留pathだけの同値を含む書込みを拒否し、混在する所持の保存は妨げません。</summary>

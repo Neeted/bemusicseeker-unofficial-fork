@@ -37,7 +37,7 @@ internal enum DuplicateMergeVerificationReasonKind
     Unreadable,
     /// <summary>移動元になるフォルダの所持譜面が、使用中のリソースに親ディレクトリ参照を持ちます。</summary>
     ParentReference,
-    /// <summary>同じ相対ディレクトリ・同じ名前の音源が、別のフォルダに異なる拡張子であります。</summary>
+    /// <summary>統合により、同じ相対ディレクトリ・同じ名前の音源を持つフォルダのいずれかで、再生に使われる音源の候補が増えます。</summary>
     AudioExtension,
     /// <summary>同じ相対パスの資源が、グループ内の二つのフォルダで別内容と判定されました。</summary>
     ContentConflict,
@@ -87,11 +87,25 @@ internal sealed record DuplicateMergeComparisonSummary(int SizeAndTime, int Full
 /// <param name="Reasons">同時に成立した理由。<see cref="DuplicateMergeVerificationReasonKind"/> の宣言順です。</param>
 /// <param name="ProtectedNameCollisions">同じ相対パスの保護対象（.bmx・.pmx・.txt）が複数のフォルダにあり、別内容と判定された組がある場合の、その相対パスです。段階を変えない付記です。</param>
 /// <param name="Comparisons">同一内容と判定した同名の資源の組の数です。安全の説明に使います。</param>
+/// <param name="EquivalentAudioNames">同等性検査で、同名のWAVとOGGが同等と判定された名前（相対ディレクトリと拡張子なしの名前）です。検査を行わなければ空です。KEEPによりません。</param>
+/// <param name="AllAudioCollisionsEquivalent">同等性検査を行わない場合に「同名音源の拡張子違い」へ該当する名前が一つ以上あり、そのすべてを同等と判定したかです。KEEPによりません。</param>
+/// <param name="WavOggCollisionNames">
+/// WAV・OGGの衝突名です。同等性検査を行わない場合に「同名音源の拡張子違い」へ該当する名前のうち、グループ内の拡張子が <c>.wav</c> と <c>.ogg</c> のちょうど二種類のものです。
+/// 同等性検査のオン・オフとKEEPによらず求め、<paramref name="EquivalentAudioNames"/> はその部分集合です。一括整理の衝突整理が対象とする名前です。
+/// </param>
+/// <param name="AudioPairDiagnostics">
+/// 同等性検査で判定した、WAV・OGGの衝突名ごとの全組（全フォルダの全WAV×全OGG。同じフォルダ内の組を含む）の診断です。KEEPによりません。
+/// 同等性検査を行わない確認と、診断を持たない値（テスト補助など）は <c>null</c> です。寿命は確認結果と同じで、永続化しません。
+/// </param>
 internal sealed record DuplicateMergeVerificationResult(
     DuplicateMergeVerificationStage Stage,
     IReadOnlyList<DuplicateMergeVerificationReason> Reasons,
     IReadOnlyList<string> ProtectedNameCollisions = null,
-    DuplicateMergeComparisonSummary Comparisons = null)
+    DuplicateMergeComparisonSummary Comparisons = null,
+    IReadOnlyList<string> EquivalentAudioNames = null,
+    bool AllAudioCollisionsEquivalent = false,
+    IReadOnlyList<string> WavOggCollisionNames = null,
+    IReadOnlyList<DuplicateMergeAudioPairDiagnostic> AudioPairDiagnostics = null)
 {
     /// <summary>未確認の結果です。新しいグループの初期値です。</summary>
     internal static DuplicateMergeVerificationResult Unverified { get; } = new(DuplicateMergeVerificationStage.Unverified, []);

@@ -23,6 +23,29 @@ internal sealed class PlaylistDetailRow : NotificationObject
     internal void SetPlaybackStatusProvider(Func<ChartFile, ChartFileStatus> provider) => playbackStatusProvider = provider;
 
     /// <summary>
+    /// 未所持の項目について、その曲の本体フォルダと推定できる所持フォルダを、呼んだ時点の現在の索引から最大5件返します。
+    /// 元行が持つ比較キーで問い合わせ、正規化しません。所持行・題名キーが空の項目・未構築の索引では空です。URL2の有無には依存しません。
+    /// </summary>
+    internal System.Collections.Generic.IReadOnlyList<BaseCandidate> GetBaseCandidates() => source.FindBaseCandidates();
+
+    /// <summary><c>BASE</c> 列のアイコンの識別です。判定が <see cref="PlaylistBaseCandidateState.Available"/> の行だけ "folder"、それ以外は空です。</summary>
+    public string BaseCandidateIconText => source.BaseCandidateState == PlaylistBaseCandidateState.Available ? "folder" : string.Empty;
+
+    /// <summary>
+    /// <c>BASE</c> 列のツールチップです。判定が <see cref="PlaylistBaseCandidateState.Available"/> の行だけ、表示する時点の索引から引いた候補のフルパスを一行に一件ずつ返します。
+    /// 候補が0件（確定の後・配送の前に候補が消えた場合を含む）なら null です。
+    /// </summary>
+    public string BaseCandidateToolTipText
+    {
+        get
+        {
+            if (source.BaseCandidateState != PlaylistBaseCandidateState.Available) { return null; }
+            System.Collections.Generic.IReadOnlyList<BaseCandidate> candidates = source.FindBaseCandidates();
+            return candidates.Count == 0 ? null : string.Join(Environment.NewLine, System.Linq.Enumerable.Select(candidates, candidate => candidate.Folder));
+        }
+    }
+
+    /// <summary>
     /// 元の playlist エントリです。
     /// </summary>
     internal BMSTableEntry Entry => source.Entry;

@@ -6,6 +6,93 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class KeywordSearchPresentationTests
 {
+    /// <summary>統合候補一覧専用の5項目と、先頭の4段階・全理由・付記を確認し、通常一覧の項目や値が混ざる誤りと候補欠落を検出します。</summary>
+    [TestMethod]
+    public void CandidateListAssistance_ExposesItsFiveFieldsAndAllStatusValues()
+    {
+        const GridKeywordSearchContext context = GridKeywordSearchContext.DuplicateMergeCandidate;
+        KeywordSearchAssistanceOwner assistance = new(null, context);
+
+        KeywordSearchPresentationState empty = assistance.Focus(string.Empty, 0);
+        Assert.AreEqual(KeywordSearchPresentationSectionKind.Fields, empty.Sections.Single().Kind);
+        CollectionAssert.AreEquivalent(new[] { "path:", "folder:", "title:", "artist:", "status:" },
+            empty.VisibleItems.Select(item => item.DisplayText).ToArray());
+
+        KeywordSearchPresentationState status = assistance.Refresh("status:", "status:".Length);
+        Assert.AreEqual(KeywordSearchPresentationSectionKind.Values, status.Sections.Single().Kind);
+        string[] values = status.VisibleItems.Select(item => item.DisplayText).ToArray();
+        CollectionAssert.AreEqual(new[]
+        {
+            Resources.Duplicate_merge_candidate_status_unverified,
+            Resources.Duplicate_merge_candidate_status_safe,
+            Resources.Duplicate_merge_candidate_status_caution,
+            Resources.Duplicate_merge_candidate_status_unmergeable,
+        }, values[..4]);
+        CollectionAssert.AreEquivalent(new[]
+        {
+            Resources.Duplicate_merge_candidate_reason_link,
+            Resources.Duplicate_merge_candidate_reason_registered_root,
+            Resources.Duplicate_merge_candidate_reason_parent_child,
+            Resources.Duplicate_merge_candidate_reason_type_conflict,
+            Resources.Duplicate_merge_candidate_reason_other_group,
+            Resources.Duplicate_merge_candidate_reason_unreadable,
+            Resources.Duplicate_merge_candidate_reason_parent_reference,
+            Resources.Duplicate_merge_candidate_reason_audio_extension,
+            Resources.Duplicate_merge_candidate_reason_content_conflict,
+            Resources.Duplicate_merge_candidate_reason_no_shared_content,
+            Resources.Duplicate_merge_candidate_reason_nested_chart_folder,
+            Resources.Duplicate_merge_candidate_status_protected_collision,
+            Resources.Duplicate_merge_candidate_status_audio_equivalent,
+            Resources.Duplicate_merge_candidate_title_mismatch,
+            Resources.Duplicate_merge_candidate_artist_mismatch,
+        }, values[4..]);
+
+        foreach (string field in new[] { "path:", "folder:", "title:", "artist:", "playlist:", "clear:" })
+        {
+            Assert.IsFalse(assistance.Refresh(field, field.Length).IsOpen, field);
+        }
+    }
+
+    /// <summary>
+    /// 整理候補一覧の検索欄は統合候補一覧と同じ5項目を持ち、<c>status:</c> の入力候補はこの一覧の語（段階・WAV/OGG非同等・リンク・解析不能）だけで、
+    /// 統合候補一覧の理由の語を出さないことを確認します。統合候補一覧の語の混入と、この一覧の語の欠落を検出します。
+    /// </summary>
+    [TestMethod]
+    public void AudioDuplicateCandidateAssistance_ExposesOnlyItsOwnStatusValues()
+    {
+        KeywordSearchAssistanceOwner assistance = new(null, GridKeywordSearchContext.AudioDuplicateCandidate);
+
+        CollectionAssert.AreEquivalent(new[] { "path:", "folder:", "title:", "artist:", "status:" },
+            assistance.Focus(string.Empty, 0).VisibleItems.Select(item => item.DisplayText).ToArray());
+        string[] values = assistance.Refresh("status:", "status:".Length).VisibleItems.Select(item => item.DisplayText).ToArray();
+
+        CollectionAssert.AreEqual(new[]
+        {
+            Resources.Duplicate_merge_candidate_status_unverified,
+            Resources.Duplicate_merge_candidate_status_safe,
+            Resources.Duplicate_merge_candidate_status_caution,
+            Resources.Audio_duplicate_candidate_status_unorganizable,
+            Resources.Audio_duplicate_candidate_reason_non_equivalent,
+            Resources.Audio_duplicate_candidate_reason_link,
+            Resources.Audio_duplicate_candidate_reason_unreadable,
+        }, values);
+        CollectionAssert.DoesNotContain(values, Resources.Duplicate_merge_candidate_reason_registered_root);
+        CollectionAssert.DoesNotContain(values, Resources.Duplicate_merge_candidate_status_unmergeable);
+    }
+
+    /// <summary>統合候補一覧用の項目診断と共通の構文警告を確認し、他の画面で使える項目を受理済みと扱う誤りを検出します。</summary>
+    [TestMethod]
+    public void CandidateListAssistance_UsesCandidateFieldsForDiagnostics()
+    {
+        const GridKeywordSearchContext context = GridKeywordSearchContext.DuplicateMergeCandidate;
+        Assert.AreEqual(string.Empty, KeywordSearchPresentationText.BuildWarningText("path:a folder:b title:c artist:d status:e", context));
+
+        string warning = KeywordSearchPresentationText.BuildWarningText("genre:g status: title:re:[", context);
+        StringAssert.Contains(warning, string.Format(Resources.Keyword_search_warning_unknown_field, "genre"));
+        StringAssert.Contains(warning, string.Format(Resources.Keyword_search_warning_empty_field_term, "status"));
+        StringAssert.Contains(warning, string.Format(Resources.Keyword_search_warning_invalid_regex, "["));
+    }
+
     /// <summary>memoの非対応画面だけに警告を表示し、履歴で有効なfinalizedは警告へ含めないことを確認し、表示先と異なる項目診断を文言化する誤りを検出します。</summary>
     [TestMethod]
     public void BuildKeywordSearchWarningText_UsesContextSpecificFields()
@@ -48,12 +135,72 @@ public sealed class KeywordSearchPresentationTests
         StringAssert.Contains(chartListHelp, "rate");
         StringAssert.Contains(chartListHelp, "bp");
         StringAssert.Contains(playlistDetailHelp, "memo");
+        StringAssert.Contains(playlistDetailHelp, "base");
+        foreach (string help in new[] { chartListHelp, summaryHelp, playHistoryHelp })
+        {
+            Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(help, @"\bbase\b"), "base はプレイリスト詳細の項目だけ。");
+        }
         StringAssert.Contains(playlistDetailHelp, "clear");
         StringAssert.Contains(playlistDetailHelp, "rate");
         StringAssert.Contains(playlistDetailHelp, "bp");
         StringAssert.Contains(summaryHelp, "symbol");
         StringAssert.Contains(playHistoryHelp, "finalized");
         StringAssert.Contains(playHistoryHelp, "date");
+        foreach (string field in new[] { "wav", "bga", "movie" })
+        {
+            StringAssert.Contains(chartListHelp, field);
+            StringAssert.Contains(playlistDetailHelp, field);
+        }
+    }
+
+    /// <summary>
+    /// wav / bga / movie の項目名と値の候補が通常一覧と表詳細だけに出て、プレイ履歴とプレイリスト一覧には出ないことを確認します。
+    /// 項目一覧と値の補完対象の登録漏れ、未対応画面への候補の混入を検出します。値の正確な集合はカタログのテストが分担します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(GridKeywordSearchContext.ChartList, true)]
+    [DataRow(GridKeywordSearchContext.PlaylistDetail, true)]
+    [DataRow(GridKeywordSearchContext.PlayHistory, false)]
+    [DataRow(GridKeywordSearchContext.PlaylistSummary, false)]
+    public void KsaResourceHealthFields_CandidatesOnlyInChartListAndPlaylistDetail(GridKeywordSearchContext context, bool supported)
+    {
+        KeywordSearchAssistanceOwner assistance = new(null, context, KeywordSearchCatalogSnapshot.Empty);
+
+        string[] fields = assistance.Focus(string.Empty, 0).VisibleItems.Select(item => item.DisplayText).ToArray();
+        foreach (string field in new[] { "wav:", "bga:", "movie:" })
+        {
+            Assert.AreEqual(supported, fields.Contains(field), field);
+
+            KeywordSearchPresentationState values = assistance.Refresh(field, field.Length);
+            Assert.AreEqual(
+                supported,
+                values.Sections.Any(section => section.Kind == KeywordSearchPresentationSectionKind.Values),
+                field + " values");
+        }
+    }
+
+    /// <summary>
+    /// 本体候補の検索項目 base の項目名と値（true / false）の候補が、プレイリスト詳細だけに出ることを確認します。
+    /// 項目一覧・値の補完対象の登録漏れと、通常一覧・プレイ履歴・プレイリスト一覧への候補の混入を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(GridKeywordSearchContext.PlaylistDetail, true)]
+    [DataRow(GridKeywordSearchContext.ChartList, false)]
+    [DataRow(GridKeywordSearchContext.PlayHistory, false)]
+    [DataRow(GridKeywordSearchContext.PlaylistSummary, false)]
+    public void KsaBaseField_CandidatesOnlyInPlaylistDetail(GridKeywordSearchContext context, bool supported)
+    {
+        KeywordSearchAssistanceOwner assistance = new(null, context, KeywordSearchCatalogSnapshot.Empty);
+
+        string[] fields = assistance.Focus(string.Empty, 0).VisibleItems.Select(item => item.DisplayText).ToArray();
+        Assert.AreEqual(supported, fields.Contains("base:"));
+
+        KeywordSearchPresentationState values = assistance.Refresh("base:", "base:".Length);
+        Assert.AreEqual(supported, values.Sections.Any(section => section.Kind == KeywordSearchPresentationSectionKind.Values));
+        if (supported)
+        {
+            CollectionAssert.AreEqual(new[] { "true", "false" }, values.VisibleItems.Select(item => item.DisplayText).ToArray());
+        }
     }
 
     /// <summary>空入力ではお気に入り・履歴・項目を順に表示し、重複履歴と非対応memoを隠して表示先変更で戻すことを確認し、保存式の投影や行操作の可否の誤りを検出します。</summary>

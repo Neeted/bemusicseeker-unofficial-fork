@@ -205,6 +205,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private readonly MainWindowPlaylistWorkspaceTerminals playlistWorkspaceTerminals;
 
+    private readonly MainWindowPlaylistBaseCandidateTerminal playlistBaseCandidateTerminal;
+
     private readonly PlaylistLampViewerWindowManager playlistLampViewerWindowManager;
 
     private readonly ChartPropertiesWindowManager chartPropertiesWindowManager;
@@ -540,7 +542,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         MainWindowForegroundTerminal? mainWindowForegroundTerminal = null,
         Func<Window, ChartPropertiesWindowManager>? chartPropertiesManagerFactory = null,
         Func<IntPtr>? readPlaybackForegroundWindow = null,
-        Action<IInputElement>? requestPlaybackKeyboardFocus = null)
+        Action<IInputElement>? requestPlaybackKeyboardFocus = null,
+        MainWindowPlaylistBaseCandidateTerminal? playlistBaseCandidateTerminal = null)
     {
         if (viewModel == null)
         {
@@ -577,6 +580,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             ?? MainWindowPlaylistWorkspaceTerminals.Create(
                 viewModel,
                 () => newlyInstalledTreeViewItem.IsExpanded = true);
+        this.playlistBaseCandidateTerminal = playlistBaseCandidateTerminal
+            ?? MainWindowPlaylistBaseCandidateTerminal.Create(viewModel);
         this.progressStatusBarTerminals = progressStatusBarTerminals
             ?? MainWindowProgressStatusBarTerminals.Create(viewModel);
         dialogService = viewModel.DialogService;
@@ -625,11 +630,12 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         Task initializationTask = viewModel.ShellActivationWorkflow.ActivateRenderedShell(
             ApplyStartupInitialSelectionRequest,
             action => Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, action),
-            CanPresentElevatedProcessWarning);
+            CanPresentStartupNotice);
         await initializationTask.LoggingAndPropagate("MainWindow_ContentRendered");
     }
 
-    private bool CanPresentElevatedProcessWarning()
+    /// <summary>起動時の案内（昇格の警告とGitHubのスター依頼）を表示できる画面の状態かを、UIスレッドで確認します。</summary>
+    private bool CanPresentStartupNotice()
     {
         if (IsShellClosingOrClosed() || !IsLoaded || Visibility != Visibility.Visible)
         {
@@ -668,6 +674,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         viewModel.ProgressHub?.AttachLanguagePresentation();
         viewModel.ChartFilters.AttachKeywordSearchPresentation();
         viewModel.PlaylistWorkspace.AttachPlaylistSummaryKeywordSearchPresentation();
+        viewModel.DuplicateMergeCandidateList.AttachKeywordSearchPresentation();
+        viewModel.SplitPlacementMergeCandidateList.AttachKeywordSearchPresentation();
+        viewModel.AudioDuplicateCandidateList.AttachKeywordSearchPresentation();
         viewModel.RequiredStartupUiApplying += ApplyRequiredStartupPlayerHost;
         playlistWorkspaceTerminals.UrlInstallTreeExpansionEventSource
             .Subscribe(MainWindow_PlaylistUrlInstallTreeExpansionRequested);
@@ -679,6 +688,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         viewModel.ShellShutdownWorkflow.OperationModeRestartRequested += MainWindowViewModel_OperationModeRestartRequested;
         viewModel.ShellShutdownWorkflow.InitializationExitRequested += MainWindowViewModel_InitializationExitRequested;
         viewModel.ElevatedProcessWarningWorkflow.PresentationRequested += MainWindowViewModel_ElevatedProcessWarningPresentationRequested;
+        viewModel.GitHubStarPromptWorkflow.PresentationRequested += MainWindowViewModel_GitHubStarPromptPresentationRequested;
     }
 
     private void UnsubscribeViewModelUiInteractions()
@@ -692,6 +702,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         subscribedViewModel.MainChartList.DetachLanguagePresentation();
         subscribedViewModel.ProgressHub?.DetachLanguagePresentation();
         subscribedViewModel.PlaylistWorkspace.DetachPlaylistSummaryKeywordSearchPresentation();
+        subscribedViewModel.DuplicateMergeCandidateList.DetachKeywordSearchPresentation();
+        subscribedViewModel.SplitPlacementMergeCandidateList.DetachKeywordSearchPresentation();
+        subscribedViewModel.AudioDuplicateCandidateList.DetachKeywordSearchPresentation();
         subscribedViewModel.RequiredStartupUiApplying -= ApplyRequiredStartupPlayerHost;
         subscribedViewModel.SettingDialog.DetachPresentationPort(this);
         playlistWorkspaceTerminals.UrlInstallTreeExpansionEventSource
@@ -704,6 +717,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         subscribedViewModel.ShellShutdownWorkflow.OperationModeRestartRequested -= MainWindowViewModel_OperationModeRestartRequested;
         subscribedViewModel.ShellShutdownWorkflow.InitializationExitRequested -= MainWindowViewModel_InitializationExitRequested;
         subscribedViewModel.ElevatedProcessWarningWorkflow.PresentationRequested -= MainWindowViewModel_ElevatedProcessWarningPresentationRequested;
+        subscribedViewModel.GitHubStarPromptWorkflow.PresentationRequested -= MainWindowViewModel_GitHubStarPromptPresentationRequested;
         subscribedViewModel = null;
     }
 
@@ -745,7 +759,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         try
         {
-            if (!CanPresentElevatedProcessWarning())
+            if (!CanPresentStartupNotice())
             {
                 request.Complete(false);
                 return;
@@ -760,6 +774,44 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 owner: this));
             UiDialogRoute.ThrowIfNotShown(notification, caption);
             request.Complete(true);
+        }
+        catch (Exception exception)
+        {
+            request.Fail(exception);
+        }
+    }
+
+    private void MainWindowViewModel_GitHubStarPromptPresentationRequested(GitHubStarPromptPresentationRequest request)
+    {
+        _ = PresentGitHubStarPromptAsync(request);
+    }
+
+    /// <summary>
+    /// GitHubのスター依頼を共通の窓口で表示し、要求へ一度だけ結果を返します。戻り値の Task は失敗させません。
+    /// 閉じる操作とEscでも画面が持つ選択（初期値はあとで）を返します。終了中は表示せずに未表示として返し、表示の失敗は失敗として返します。
+    /// </summary>
+    private async Task PresentGitHubStarPromptAsync(GitHubStarPromptPresentationRequest request)
+    {
+        if (request == null)
+        {
+            return;
+        }
+        try
+        {
+            if (IsShellClosingOrClosed())
+            {
+                request.CompleteNotPresented();
+                return;
+            }
+            MainWindowViewModel viewModel = base.DataContext as MainWindowViewModel
+                ?? throw new InvalidOperationException("MainWindowViewModel is required to present the GitHub star prompt.");
+            UiWindowDialogResult<GitHubStarPromptChoice> dialogResult = await dialogService
+                .ShowWindowAsync(new UiWindowDialogRequest<GitHubStarPromptDialog, GitHubStarPromptChoice>(
+                    () => new GitHubStarPromptDialog(viewModel.ExternalShellGateway, dialogService),
+                    dialog => dialog.Choice,
+                    this));
+            ThrowIfWindowDialogFailed(dialogResult.Status, dialogResult.Error, "GitHub star prompt dialog");
+            request.Complete(dialogResult.Value);
         }
         catch (Exception exception)
         {
@@ -789,7 +841,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 ?? throw new InvalidOperationException("MainWindowViewModel is required to present the update dialog.");
             UiWindowDialogResult<UpdateAssetInfo> dialogResult = await dialogService
                 .ShowWindowAsync(new UiWindowDialogRequest<UpdateAvailableDialog, UpdateAssetInfo>(
-                    () => new UpdateAvailableDialog(request.Result, viewModel.ProgressHub, viewModel.ExternalShellGateway, dialogService),
+                    () => new UpdateAvailableDialog(request.Result, viewModel.ExternalShellGateway, dialogService),
                     dialog => dialog.SelectedAsset,
                     this));
             ThrowIfWindowDialogFailed(dialogResult.Status, dialogResult.Error, "Update available dialog");
@@ -2841,12 +2893,16 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         var clickedElement = e.OriginalSource as DependencyObject;
         KeywordSearchEditor.ClearKeyboardFocusIfOutside(clickedElement);
         PlaylistSummaryKeywordSearchEditor.ClearKeyboardFocusIfOutside(clickedElement);
+        duplicateCandidateSearchEditor.ClearKeyboardFocusIfOutside(clickedElement);
+        duplicateCandidateExcludeEditor.ClearKeyboardFocusIfOutside(clickedElement);
     }
 
     private void MainWindow_Deactivated(object sender, EventArgs e)
     {
         KeywordSearchEditor.CloseForWindowDeactivation();
         PlaylistSummaryKeywordSearchEditor.CloseForWindowDeactivation();
+        duplicateCandidateSearchEditor.CloseForWindowDeactivation();
+        duplicateCandidateExcludeEditor.CloseForWindowDeactivation();
     }
 
     private void keywordSearchClearMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -4474,6 +4530,31 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             catch (Exception exception)
             {
                 await NotifyMainWindowOperationFailureAsync(exception, "fullScanCheckIgnoredFolderSelect");
+            }
+        }
+    }
+
+    private async void fullScanCheckWavMissingFolderSelect(object sender, RoutedEventArgs e)
+    {
+        if (ShouldBlockStartupUiInteraction("tree_full_scan_wav_missing_select"))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (base.DataContext is MainWindowViewModel viewModel && sender is TreeViewItem treeViewItem)
+        {
+            e.Handled = true;
+            try
+            {
+                await maintenanceTreeTerminal
+                    .NavigateAsync(MainViewUpdateMode.WavMissingFilterSelected);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                await NotifyMainWindowOperationFailureAsync(exception, "fullScanCheckWavMissingFolderSelect");
             }
         }
     }
@@ -6561,6 +6642,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         MenuItem menuItem11 = null;
         MenuItem menuItem12 = null;
         MenuItem menuItemFullScanAllCharts = null;
+        MenuItem menuItemFullScanSelectedCharts = null;
         MenuItem menuItem13 = null;
         MenuItem menuItem14 = null;
         MenuItem menuItem15 = null;
@@ -6615,7 +6697,11 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                     foreach (Control item2 in (IEnumerable)menuItem10.Items)
                     {
                         string name = item2.Name;
-                        if (name == "tableContextMenuItemFullScanCheckAllCharts")
+                        if (name == "tableContextMenuItemFullScanCheckSelectedCharts")
+                        {
+                            menuItemFullScanSelectedCharts = item2 as MenuItem;
+                        }
+                        else if (name == "tableContextMenuItemFullScanCheckAllCharts")
                         {
                             menuItemFullScanAllCharts = item2 as MenuItem;
                         }
@@ -6815,7 +6901,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             bool canFixEncoding = contextMenuState.CanFixEncoding;
             menuItem17.Visibility = ((!canFixEncoding) ? Visibility.Collapsed : Visibility.Visible);
-            menuItem17.IsEnabled = canFixEncoding;
+            // 再スキャンまたは文字コード操作の実行中は、受付の前の入力として項目を無効にします。
+            menuItem17.IsEnabled = canFixEncoding && maintenanceRescanTerminal.IsActive != true;
         }
         if (menuItem9 != null)
         {
@@ -6825,7 +6912,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         if (menuItem11 != null)
         {
-            bool isSelected = treeViewItemFullScanCheck.IsSelected;
+            bool isSelected = treeViewItemFullScanCheck.IsSelected || treeViewItemFullScanCheckWavMissing.IsSelected;
             bool hasResourceHealthTarget = contextMenuState.HasResourceHealthTarget;
             menuItem11.Visibility = ((!isSelected) ? Visibility.Collapsed : Visibility.Visible);
             menuItem11.IsEnabled = isSelected && hasResourceHealthTarget;
@@ -6840,9 +6927,16 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         if (menuItemFullScanAllCharts != null)
         {
             bool canRescanAllCharts = menuItem10?.Visibility == Visibility.Visible
-                && mainWindowViewModel.MaintenanceRescanWorkflow?.IsActive != true;
+                && maintenanceRescanTerminal.IsActive != true;
             menuItemFullScanAllCharts.Visibility = Visibility.Visible;
             menuItemFullScanAllCharts.IsEnabled = canRescanAllCharts;
+        }
+        if (menuItemFullScanSelectedCharts != null)
+        {
+            // 選択・全譜面のどちらの再スキャンが実行中でも、受付の前の入力として両方の項目を無効にします。
+            // 使用中の拒否と警告は、無効化とは別に要求の入口の所有者が保ちます。
+            menuItemFullScanSelectedCharts.Visibility = Visibility.Visible;
+            menuItemFullScanSelectedCharts.IsEnabled = maintenanceRescanTerminal.IsActive != true;
         }
         if (menuItemChartProperties != null)
         {
@@ -7034,6 +7128,12 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                     item.Visibility = Visibility.Visible;
                     item.IsEnabled = entry != null;
                     break;
+                case "tableContextMenuItemBaseCandidates":
+                    if (item is MenuItem baseCandidatesMenuItem)
+                    {
+                        ApplyBaseCandidatesMenuItem(baseCandidatesMenuItem, playlistBaseCandidateTerminal.Capture(row));
+                    }
+                    break;
                 case "tableContextMenuItemRegisterScore":
                     if (item is MenuItem scoreViewerMenuItem)
                     {
@@ -7044,6 +7144,33 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         CollapseRedundantTableContextMenuSeparators(contextMenu);
         NLogWrapper.FileLogger?.Info("playlist_missing_context_menu rowType=" + row?.GetType().FullName + " entryParent=" + entry?.parent?.name + " isBmson=" + isBmsonContextRow + " url=" + playlistUrlAvailability.CanOpenUrl + " urlDiff=" + playlistUrlAvailability.CanOpenDiffUrl + " scoreViewerMode=" + scoreViewerMode);
+    }
+
+    /// <summary>
+    /// メニューを開いた行の本体候補を、フォルダのフルパスの見出しで並べます。候補がなければサブメニューを表示しません。
+    /// 見出しの「_」はアクセスキーにせずそのまま表示し、選んだ項目はメニューを開いた時点の候補のパスを開きます。
+    /// </summary>
+    private void ApplyBaseCandidatesMenuItem(MenuItem parent, IReadOnlyList<BaseCandidate> candidates)
+    {
+        parent.Items.Clear();
+        foreach (BaseCandidate candidate in candidates)
+        {
+            var item = new MenuItem { Header = candidate.Folder, HeaderTemplate = LiteralMenuHeader.Template, Tag = candidate.Folder };
+            item.Click += tableContextMenuItemBaseCandidateClick;
+            parent.Items.Add(item);
+        }
+        bool any = parent.Items.Count > 0;
+        parent.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        parent.IsEnabled = any;
+    }
+
+    private void tableContextMenuItemBaseCandidateClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string path })
+        {
+            playlistBaseCandidateTerminal.OpenFolder(path);
+            e.Handled = true;
+        }
     }
 
     /// <summary>現在表示する譜面メニューの先頭・連続・末尾に不要な区切り線を残しません。</summary>
@@ -7501,6 +7628,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             if (ChartResourceHealthRequest.TryCreate(targets, out ChartResourceHealthRequest request))
             {
                 e.Handled = true;
+                // 進捗と取消は共有の進捗行が担い、結果は実行の終端まで待って受け取ります。使用中・取消・未開始は報告しません。
                 SelectedChartResourceHealthWorkflowResult result = await selectedChartContextMenuTerminals.SelectedChartResourceHealth.RescanAsync(request);
                 if (!result.Succeeded && result.Failure != null)
                 {
@@ -7843,25 +7971,30 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary>文字コード再判定の項目のTagです。指定する文字コード名やマーク（空）とは区別します。</summary>
+    private const string EncodingRedetectTag = "redetect";
+
     private async void fixEncodingSelectedBMS(object sender, RoutedEventArgs e)
     {
         try
         {
             if (e.Source is MenuItem menuItem && TryGetContextMenuRow(e.Source, out _))
             {
+                // 文字コードの指定・マーク・再判定は同じ入口です。再判定の項目はTagに redetect を持ちます。
+                string tag = menuItem.Tag?.ToString() ?? string.Empty;
+                bool redetect = string.Equals(tag, EncodingRedetectTag, StringComparison.Ordinal);
                 SelectedChartEncodingRequest request = new(
                     GetSelectedChartTargets(ChartOperationCapabilities.RunBmsEncodingFix),
-                    menuItem.Tag.ToString());
+                    redetect ? string.Empty : tag,
+                    redetect);
                 if (!request.HasTargets || base.DataContext is not MainWindowViewModel viewModel)
                 {
                     return;
                 }
-                SelectedChartMutationResult result = await selectedChartContextMenuTerminals.SelectedChartMutation.ApplyEncodingAsync(request);
-                if (result.Succeeded)
-                {
-                    e.Handled = true;
-                }
-                else if (result.Failure != null)
+                e.Handled = true;
+                // 進捗と取消は共有の進捗行が担い、結果は実行の終端まで待って受け取ります。使用中・取消・未開始は報告しません。
+                SelectedChartResourceHealthWorkflowResult result = await selectedChartContextMenuTerminals.SelectedChartEncoding.ApplyAsync(request);
+                if (!result.Succeeded && result.Failure != null)
                 {
                     await NotifyMainWindowOperationFailureAsync(result.Failure, "fixEncodingSelectedBMS");
                 }

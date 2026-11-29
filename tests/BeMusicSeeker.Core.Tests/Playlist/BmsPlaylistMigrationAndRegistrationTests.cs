@@ -1475,7 +1475,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             Assert.AreEqual(5.0, library.BmsCharts.Single(chart => chart.Path == otherBms.Path).Level);
             Assert.AreEqual(6.0, library.BmsonCharts.Single().Level);
 
-            library.SetBMSFilesEncoding(library.BmsCharts.Where(chart => chart.Path == chartPath), "utf-8");
+            library.AssignEncoding(library.BmsCharts.Where(chart => chart.Path == chartPath), "utf-8");
 
             ChartFile current = library.BmsCharts.Single(chart => chart.Path == chartPath);
             Assert.AreEqual(correctedTitle, current.RawTitle);

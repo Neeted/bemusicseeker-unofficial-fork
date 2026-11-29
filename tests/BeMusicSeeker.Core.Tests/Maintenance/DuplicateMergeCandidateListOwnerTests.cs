@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 
@@ -29,7 +31,10 @@ public sealed class DuplicateMergeCandidateListOwnerTests
 
     /// <summary>登録ルートによる統合不可のSTATUSの文言を、現在の表示言語のリソースから作ります。</summary>
     private static string UnmergeableRegisteredRootStatus
-        => string.Format(Resources.Duplicate_merge_candidate_status_unmergeable_format, Resources.Duplicate_merge_candidate_reason_registered_root);
+        => string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_unmergeable, Resources.Duplicate_merge_candidate_reason_registered_root);
+
+    private static string WithMismatch(string status, params string[] notes)
+        => string.Format(Resources.Duplicate_merge_candidate_status_note_format, status, string.Join(", ", notes));
 
     /// <summary>解決と登録範囲の捕捉の呼出しを記録する入力の代替です。</summary>
     private sealed class Source : IDuplicateMergeCandidateListSource
@@ -226,13 +231,18 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         // グループ2は登録範囲のフォルダを二つ持つため統合不可（SELECTはオフのまま）。STATUS以外の列の期待順には影響しない。
         fixture.Source.RegisteredRoots.UnionWith([@"C:\S\Z\aa", @"C:\S\Z\ab"]);
         fixture.Adopt(groups);
-        Assert.AreEqual(UnmergeableRegisteredRootStatus, fixture.Row(@"C:\S\Z\aa").StatusText, "前提：グループ2は統合不可です。");
+        string titleNote = Resources.Duplicate_merge_candidate_title_mismatch;
+        string artistNote = Resources.Duplicate_merge_candidate_artist_mismatch;
+        string blocked = WithMismatch(UnmergeableRegisteredRootStatus, titleNote, artistNote);
+        Assert.AreEqual(blocked, fixture.Row(@"C:\S\Z\aa").StatusText, "登録ルートの理由と両方の付記が残ります。");
         if (expectedOrder == null)
         {
-            // 未確認（0・1・3）と統合不可（2）の二値。同値の未確認は昇順・降順とも結果順を保つ。
-            bool unmergeableFirst = StringComparer.OrdinalIgnoreCase.Compare(
-                UnmergeableRegisteredRootStatus, Resources.Duplicate_merge_candidate_status_unverified) < 0;
-            expectedOrder = unmergeableFirst != descending ? [2, 0, 1, 3] : [0, 1, 3, 2];
+            string plain = Resources.Duplicate_merge_candidate_status_unverified;
+            string[] statuses = [WithMismatch(plain, titleNote, artistNote), plain, blocked, plain];
+            int[] indices = [0, 1, 2, 3];
+            expectedOrder = descending
+                ? [.. indices.OrderByDescending(i => statuses[i], StringComparer.OrdinalIgnoreCase)]
+                : [.. indices.OrderBy(i => statuses[i], StringComparer.OrdinalIgnoreCase)];
         }
         // SELECT：グループ0と1をオン。昇順はオフが先、降順はオンが先。
         fixture.Owner.ToggleSelect(fixture.Rows[0]);
@@ -915,7 +925,7 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         DuplicateMergeCandidateGroupState state = fixture.Row(@"C:\S\a").State;
         Assert.AreEqual(DuplicateMergeVerificationStage.Caution, state.Verification.Stage);
         Assert.AreEqual(
-            string.Format(Resources.Duplicate_merge_candidate_status_caution_format, Resources.Duplicate_merge_candidate_reason_parent_reference),
+            string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_caution, Resources.Duplicate_merge_candidate_reason_parent_reference),
             fixture.Row(@"C:\S\a").StatusText);
         Assert.IsTrue(state.IsSelected, "KEEPの変更で段階が変わっても、SELECTは変えません。");
         Assert.AreEqual(0, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.Rows)), "利用者操作では並べ直しません。");
@@ -998,30 +1008,27 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
-    /// 保証：STATUSの文言は、未確認「未確認」、安全「安全」（.bmx/.txtの衝突があれば付記つき）、要注意・統合不可「（段階）：（理由, 理由…）」で、
-    /// 成立した理由をすべて結果の順に、表示言語によらない「, 」で並べる（理由が一つなら一つだけ）。.bmx/.txtの衝突は要注意・統合不可の文言へ出さない。
-    /// 統合不可と要注意の理由が混在する結果は、段階は統合不可のまま両方の理由を並べる。
-    /// 検出する誤り：最初の理由だけの表示・「ほか{n}件」への省略、理由の順の入れ替え、区切りの取り違え、段階と書式の取り違え、.bmx/.txtの衝突の混入。
+    /// 保証：補助情報のないSTATUSの段階の文言は、未確認「未確認」、安全「安全」、要注意・統合不可「（段階）：（理由, 理由…）」で、
+    /// 成立した理由をすべて結果の順に、表示言語によらない「, 」で並べる（理由が一つなら一つだけ）。
+    /// 統合不可と要注意の理由が混在する結果は、段階は統合不可のまま両方の理由を並べる。補助情報の付記は <see cref="StatusText_AppendsAuxiliaryNotesInOneBracketOnEveryStage"/> が分担する。
+    /// 検出する誤り：最初の理由だけの表示・「ほか{n}件」への省略、理由の順の入れ替え、区切りの取り違え、段階と書式の取り違え。
     /// </summary>
     [TestMethod]
     public void StatusText_ListsAllReasonsInResultOrder()
     {
-        var withNote = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Safe, [], ["readme.txt"]);
         Assert.AreEqual(Resources.Duplicate_merge_candidate_status_unverified, DuplicateMergeVerificationResult.Unverified.FormatStatus());
         Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, Result(DuplicateMergeVerificationStage.Safe).FormatStatus());
-        Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe_protected_collision, withNote.FormatStatus());
 
         static string Caution(params string[] names)
-            => string.Format(Resources.Duplicate_merge_candidate_status_caution_format, string.Join(", ", names));
+            => string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_caution, string.Join(", ", names));
         static string Unmergeable(params string[] names)
-            => string.Format(Resources.Duplicate_merge_candidate_status_unmergeable_format, string.Join(", ", names));
+            => string.Format(Resources.Duplicate_merge_candidate_status_reasons_format, Resources.Duplicate_merge_candidate_status_unmergeable, string.Join(", ", names));
 
         DuplicateMergeVerificationResult one = Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.AudioExtension, 1));
         Assert.AreEqual(Caution(Resources.Duplicate_merge_candidate_reason_audio_extension), one.FormatStatus(), "理由が一つなら従来と同じ表示です。");
         DuplicateMergeVerificationResult many = Result(
             DuplicateMergeVerificationStage.Caution,
-            (DuplicateMergeVerificationReasonKind.ParentReference, 1), (DuplicateMergeVerificationReasonKind.ContentConflict, 2), (DuplicateMergeVerificationReasonKind.NestedChartFolder, 1)) with
-        { ProtectedNameCollisions = ["readme.txt"] };
+            (DuplicateMergeVerificationReasonKind.ParentReference, 1), (DuplicateMergeVerificationReasonKind.ContentConflict, 2), (DuplicateMergeVerificationReasonKind.NestedChartFolder, 1));
         Assert.AreEqual(
             Caution(
                 Resources.Duplicate_merge_candidate_reason_parent_reference,
@@ -1042,6 +1049,80 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         Assert.AreEqual(
             Unmergeable(Resources.Duplicate_merge_candidate_reason_registered_root),
             DuplicateMergeVerificationResult.UnmergeableRegisteredRoot([@"C:\S\a", @"C:\S\b"]).FormatStatus());
+    }
+
+    /// <summary>代表値が3行目だけ異なる場合も、列ごとに表示文字列を比較し、全行の未確認STATUSに同じ付記を出すことを確認します。</summary>
+    [TestMethod]
+    [DataRow("Song", "Name", "Song", "Name", false, false)]
+    [DataRow("", "", "", "", false, false)]
+    [DataRow("Song", "", "song", "", true, false)]
+    [DataRow("Song", "Name", "Song", "Ｎame", false, true)]
+    [DataRow("Song", "", "Song", "Name", false, true)]
+    [DataRow("", "", "Song", "", true, false)]
+    [DataRow("Song", "Name", "Song ", "name", true, true)]
+    public void StatusText_UsesEachRepresentativeDisplayValue(
+        string title, string artist, string otherTitle, string otherArtist, bool titleDiffers, bool artistDiffers)
+    {
+        var fixture = new Fixture();
+        DuplicateGroup group = Group(@"C:\S\a", @"C:\S\b", @"C:\S\c");
+        fixture.Source.Pairs[group.Folders[0]] = fixture.Source.Pairs[group.Folders[1]] = (title, artist);
+        fixture.Source.Pairs[group.Folders[2]] = (otherTitle, otherArtist);
+        fixture.Adopt(group);
+
+        var notes = new List<string>();
+        if (titleDiffers) { notes.Add(Resources.Duplicate_merge_candidate_title_mismatch); }
+        if (artistDiffers) { notes.Add(Resources.Duplicate_merge_candidate_artist_mismatch); }
+        string plain = Resources.Duplicate_merge_candidate_status_unverified;
+        string expected = notes.Count == 0 ? plain : WithMismatch(plain, [.. notes]);
+        foreach (DuplicateMergeCandidateRow row in fixture.Rows) { Assert.AreEqual(expected, row.StatusText); }
+    }
+
+    /// <summary>安全性確認とKEEP変更の後も付記で検索・除外でき、再構築で列値が揃えば付記だけが消えることを確認します。</summary>
+    [TestMethod]
+    public void RepresentativeMismatch_FollowsCurrentPairsAcrossVerificationAndAdoption()
+    {
+        var fixture = new Fixture();
+        DuplicateGroup group = Group(@"C:\S\a", @"C:\S\b"), single = Group(@"C:\S\single");
+        string a = group.Folders[0], b = group.Folders[1];
+        fixture.Source.Pairs[a] = ("Song", "Artist");
+        fixture.Source.Pairs[b] = ("Song", "artist");
+        fixture.Adopt(group, single);
+        string note = Resources.Duplicate_merge_candidate_artist_mismatch;
+        string query = "status:\"" + note + "\"";
+        fixture.Owner.SearchText = query;
+        CollectionAssert.AreEqual(new[] { a, b }, fixture.Paths);
+        Assert.IsTrue(fixture.Owner.SetKeep(fixture.Row(b)));
+
+        var safe = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Safe, [], ["readme.txt"]);
+        foreach (DuplicateMergeVerificationResult? result in new[]
+        {
+            Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.AudioExtension, 1)),
+            DuplicateMergeVerificationResult.UnmergeableRegisteredRoot(group.Folders),
+            safe
+        })
+        {
+            fixture.Owner.WriteVerifications([new(group, result)]);
+            // 代表値の付記と.bmx/.txtの衝突は、段階の文言の後ろの一つの括弧へこの順に並ぶ。
+            string stage = (result with { ProtectedNameCollisions = null }).FormatStatus();
+            string expected = result.HasProtectedNameCollision
+                ? WithMismatch(stage, note, Resources.Duplicate_merge_candidate_status_protected_collision)
+                : WithMismatch(stage, note);
+            Assert.AreEqual(expected, fixture.Row(b).StatusText);
+            Assert.AreEqual(result.Stage != DuplicateMergeVerificationStage.Unmergeable, fixture.Row(b).State.CanSelect);
+        }
+
+        Assert.IsTrue(fixture.Owner.ToggleSelect(fixture.Row(b)));
+        fixture.Owner.SearchText = string.Empty;
+        fixture.Owner.ExcludeText = query;
+        CollectionAssert.AreEqual(single.Folders, fixture.Paths);
+        fixture.Source.Pairs[b] = fixture.Source.Pairs[a];
+        fixture.Adopt(group, single);
+        CollectionAssert.AreEqual(new[] { a, b, single.Folders[0] }, fixture.Paths);
+        Assert.AreEqual(
+            WithMismatch(Resources.Duplicate_merge_candidate_status_safe, Resources.Duplicate_merge_candidate_status_protected_collision),
+            fixture.Row(b).StatusText);
+        Assert.IsTrue(fixture.Row(b).IsKeep);
+        Assert.IsTrue(fixture.Row(b).State.IsSelected);
     }
 
     /// <summary>
@@ -1069,6 +1150,142 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         fixture.Owner.SearchText = string.Empty;
         fixture.Owner.ExcludeText = second;
         CollectionAssert.AreEqual(new[] { plain }, fixture.Rows.Select(row => row.State.Group).Distinct().ToArray(), "除外なら二番目の理由名に一致するグループが消えます。");
+    }
+
+    private static DuplicateMergeVerificationResult WithEquivalence(
+        DuplicateMergeVerificationResult result, int names, bool all, bool protectedCollision = false)
+        => result with
+        {
+            EquivalentAudioNames = [.. Enumerable.Range(0, names).Select(index => @"bgm\n" + index)],
+            AllAudioCollisionsEquivalent = all,
+            ProtectedNameCollisions = protectedCollision ? ["readme.txt"] : null
+        };
+
+    /// <summary>
+    /// 保証：STATUSは、段階の文言の後ろに、補助情報（WAV/OGG同等、代表TITLE不一致、代表ARTIST不一致、.bmx/.txtの衝突）のうち成立したものを
+    /// この順に「, 」でつないだ一つの括弧で付記し、段階（安全・要注意・統合不可）によらず同じ規則で付ける。「WAV/OGG同等」は全衝突が同等のときだけ成立し、
+    /// 何も成立しなければ括弧を付けない。
+    /// 検出する誤り：付記ごとの別の括弧、付記の順序の誤り、要注意・統合不可での付記の欠落、全同等でない結果への「WAV/OGG同等」、成立なしでの空の括弧。
+    /// </summary>
+    [TestMethod]
+    public void StatusText_AppendsAuxiliaryNotesInOneBracketOnEveryStage()
+    {
+        var fixture = new Fixture();
+        DuplicateGroup cautionTitle = Group(@"C:\S\a1", @"C:\S\a2"), safeArtist = Group(@"C:\S\b1", @"C:\S\b2"),
+            blockedAll = Group(@"C:\S\c1", @"C:\S\c2"), safeTwo = Group(@"C:\S\d1", @"C:\S\d2"),
+            conflictEquivalent = Group(@"C:\S\e1", @"C:\S\e2"), partial = Group(@"C:\S\f1", @"C:\S\f2"), plain = Group(@"C:\S\g1", @"C:\S\g2");
+        fixture.Source.Pairs[@"C:\S\a1"] = ("Song", "Artist");
+        fixture.Source.Pairs[@"C:\S\a2"] = ("Other", "Artist");
+        fixture.Source.Pairs[@"C:\S\b1"] = ("Song", "Artist");
+        fixture.Source.Pairs[@"C:\S\b2"] = ("Song", "Other");
+        fixture.Source.Pairs[@"C:\S\c1"] = ("Song", "Artist");
+        fixture.Source.Pairs[@"C:\S\c2"] = ("Other", "Other");
+        fixture.Adopt(cautionTitle, safeArtist, blockedAll, safeTwo, conflictEquivalent, partial, plain);
+        DuplicateMergeVerificationResult safe = Result(DuplicateMergeVerificationStage.Safe);
+        DuplicateMergeVerificationResult blocked = Result(DuplicateMergeVerificationStage.Unmergeable, (DuplicateMergeVerificationReasonKind.Link, 1));
+        DuplicateMergeVerificationResult conflict = Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.ContentConflict, 1));
+        fixture.Owner.WriteVerifications(
+        [
+            new(cautionTitle, WithEquivalence(Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.AudioExtension, 1)), 0, false, protectedCollision: true)),
+            new(safeArtist, WithEquivalence(safe, 1, true)),
+            new(blockedAll, WithEquivalence(blocked, 1, true, protectedCollision: true)),
+            new(safeTwo, WithEquivalence(safe, 2, true, protectedCollision: true)),
+            new(conflictEquivalent, WithEquivalence(conflict, 1, true)),
+            new(partial, WithEquivalence(safe, 1, false)),
+            new(plain, safe)
+        ]);
+
+        Assert.AreEqual("要注意：同名音源の拡張子違い（代表TITLE不一致, .bmx/.txtの衝突）", fixture.Row(@"C:\S\a1").StatusText);
+        Assert.AreEqual("安全（WAV/OGG同等, 代表ARTIST不一致）", fixture.Row(@"C:\S\b1").StatusText);
+        Assert.AreEqual(
+            WithMismatch(
+                blocked.FormatStatus(),
+                Resources.Duplicate_merge_candidate_status_audio_equivalent,
+                Resources.Duplicate_merge_candidate_title_mismatch,
+                Resources.Duplicate_merge_candidate_artist_mismatch,
+                Resources.Duplicate_merge_candidate_status_protected_collision),
+            fixture.Row(@"C:\S\c1").StatusText,
+            "統合不可でも四つの補助情報をすべて、この順に一つの括弧で付記します。");
+        Assert.AreEqual("安全（WAV/OGG同等, .bmx/.txtの衝突）", fixture.Row(@"C:\S\d1").StatusText, "付記ごとに別の括弧を付けません。");
+        Assert.AreEqual(
+            WithMismatch(conflict.FormatStatus(), Resources.Duplicate_merge_candidate_status_audio_equivalent),
+            fixture.Row(@"C:\S\e1").StatusText,
+            "要注意でも全衝突が同等なら「WAV/OGG同等」を付記します。");
+        Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, fixture.Row(@"C:\S\f1").StatusText, "全衝突が同等でなければ付記しません。");
+        Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, fixture.Row(@"C:\S\g1").StatusText, "成立した補助情報がなければ括弧を付けません。");
+    }
+
+    /// <summary>
+    /// 保証：同等と判定した名前が一つ以上あれば、段階によらずツールチップの最後の行が「同名のWAVとOGG {n}組を同等と判定しました。」になり、0件なら出ない。
+    /// 検出する誤り：段階による出し分け、件数の取り違え、0件での表示、末尾以外への配置。
+    /// </summary>
+    [TestMethod]
+    public void StatusTooltip_EndsWithEquivalentAudioCountOnEveryStage()
+    {
+        DuplicateMergeVerificationResult[] stages =
+        [
+            Result(DuplicateMergeVerificationStage.Safe),
+            Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.ParentReference, 1)),
+            Result(DuplicateMergeVerificationStage.Unmergeable, (DuplicateMergeVerificationReasonKind.Link, 1))
+        ];
+        foreach (DuplicateMergeVerificationResult stage in stages)
+        {
+            foreach (int count in new[] { 0, 1, 3 })
+            {
+                string sentence = string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, count);
+                string[] lines = WithEquivalence(stage, count, count > 0).FormatTooltip(default)!.Split(Environment.NewLine);
+                if (count == 0) { CollectionAssert.DoesNotContain(lines, sentence); }
+                else { Assert.AreEqual(sentence, lines[^1], stage.Stage + " n=" + count); }
+            }
+        }
+        Assert.AreEqual(
+            "同名のWAVとOGG 3組を同等と判定しました。",
+            WithEquivalence(stages[0], 3, true).FormatTooltip(default)!.Split(Environment.NewLine)[^1]);
+    }
+
+    /// <summary>
+    /// 保証：STATUSの補助情報の語「WAV/OGG同等」「.bmx/.txtの衝突」の検索と除外は、段階によらず、その付記を持つグループに一致する（他の付記と同じ括弧の中でも一致する）。
+    /// 「安全」の検索は、付記を持つ安全なグループにも一致する。
+    /// 検出する誤り：付記を検索・除外へ使わない、安全なグループだけへの一致、他の付記と並んだときの不一致、「安全」の検索からの脱落。
+    /// </summary>
+    [TestMethod]
+    public void StatusSearchAndExclude_MatchAuxiliaryNotesOnEveryStage()
+    {
+        var fixture = new Fixture();
+        DuplicateGroup safeEquivalent = Group(@"C:\S\a1", @"C:\S\a2"), cautionEquivalent = Group(@"C:\S\b1", @"C:\S\b2"),
+            cautionProtected = Group(@"C:\S\c1", @"C:\S\c2"), safeProtectedTitle = Group(@"C:\S\d1", @"C:\S\d2"), plain = Group(@"C:\S\e1", @"C:\S\e2");
+        fixture.Source.Pairs[@"C:\S\d1"] = ("Song", "Artist");
+        fixture.Source.Pairs[@"C:\S\d2"] = ("Other", "Artist");
+        fixture.Adopt(safeEquivalent, cautionEquivalent, cautionProtected, safeProtectedTitle, plain);
+        DuplicateMergeVerificationResult caution = Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.ParentReference, 1));
+        fixture.Owner.WriteVerifications(
+        [
+            new(safeEquivalent, WithEquivalence(Result(DuplicateMergeVerificationStage.Safe), 1, true)),
+            new(cautionEquivalent, WithEquivalence(caution, 1, true)),
+            new(cautionProtected, WithEquivalence(caution, 0, false, protectedCollision: true)),
+            new(safeProtectedTitle, WithEquivalence(Result(DuplicateMergeVerificationStage.Safe), 0, false, protectedCollision: true)),
+            new(plain, Result(DuplicateMergeVerificationStage.Safe))
+        ]);
+        DuplicateGroup[] Visible() => [.. fixture.Rows.Select(row => row.State.Group).Distinct()];
+
+        string equivalent = "status:\"" + Resources.Duplicate_merge_candidate_status_audio_equivalent + "\"";
+        fixture.Owner.SearchText = equivalent;
+        CollectionAssert.AreEquivalent(new[] { safeEquivalent, cautionEquivalent }, Visible());
+        fixture.Owner.SearchText = string.Empty;
+        fixture.Owner.ExcludeText = equivalent;
+        CollectionAssert.AreEquivalent(new[] { cautionProtected, safeProtectedTitle, plain }, Visible());
+
+        string protectedCollision = "status:\"" + Resources.Duplicate_merge_candidate_status_protected_collision + "\"";
+        fixture.Owner.ExcludeText = string.Empty;
+        fixture.Owner.SearchText = protectedCollision;
+        CollectionAssert.AreEquivalent(new[] { cautionProtected, safeProtectedTitle }, Visible(), "代表値の付記と同じ括弧の中でも一致します。");
+        fixture.Owner.SearchText = string.Empty;
+        fixture.Owner.ExcludeText = protectedCollision;
+        CollectionAssert.AreEquivalent(new[] { safeEquivalent, cautionEquivalent, plain }, Visible());
+
+        fixture.Owner.ExcludeText = string.Empty;
+        fixture.Owner.SearchText = "status:" + Resources.Duplicate_merge_candidate_status_safe;
+        CollectionAssert.AreEquivalent(new[] { safeEquivalent, safeProtectedTitle, plain }, Visible());
     }
 
     /// <summary>
@@ -1180,7 +1397,8 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     /// 保証：STATUSのツールチップは、理由ごとに説明と該当するフォルダ・相対パスを出し、一つの理由につき10件を超える分は「ほか{n}件」と省略する。
     /// 別内容ファイル衝突は統合したときの扱いを添え、.bmx/.txtの衝突はファイル名と扱いを付記として出す（要注意でも出る）。未確認はツールチップを持たない。
     /// 上書きの設定は一つ（スマート上書きがオフ）に固定し、設定ごとの分岐は <see cref="StatusTooltip_OverwriteNotesFollowTheSettingsAtReadTime"/> が確認する。
-    /// 検出する誤り：件数の省略の誤り（11件目の混入、省略の注記の欠落）、理由の説明の欠落、扱いの説明の欠落、付記の脱落。
+    /// 同等性検査の診断を持たない確認結果（このケースの入力）では、「同名音源の拡張子違い」の節に内訳・音質の目安の行を出さない（診断を持つ場合は別のケースが確認する）。
+    /// 検出する誤り：件数の省略の誤り（11件目の混入、省略の注記の欠落）、理由の説明の欠落、扱いの説明の欠落、付記の脱落、診断を持たない結果への内訳の混入。
     /// </summary>
     [TestMethod]
     public void StatusTooltip_ListsReasonsWithOmissionNoteAndProtectedCollisions()
@@ -1207,6 +1425,10 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         Assert.AreEqual(Resources.Duplicate_merge_candidate_overwrite_note_source, lines[protectedHeading + 1]);
         CollectionAssert.Contains(lines, "- Data.BMX");
         CollectionAssert.Contains(lines, "- readme.txt");
+
+        DuplicateMergeVerificationResult audio = Result(DuplicateMergeVerificationStage.Caution, (DuplicateMergeVerificationReasonKind.AudioExtension, 1));
+        CollectionAssert.AreEqual(new[] { Resources.Duplicate_merge_candidate_reason_audio_extension_description, @"- C:\S\f\item00" },
+            audio.FormatTooltip(overwrite)!.Split(Environment.NewLine));
     }
 
     /// <summary>
@@ -1304,6 +1526,86 @@ public sealed class DuplicateMergeCandidateListOwnerTests
 
         Assert.IsTrue(fixture.Owner.QuickCompareEnabled, "ライブラリの交換後も有効のまま残ります。");
         Assert.AreEqual(1, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.QuickCompareEnabled)));
+    }
+
+    /// <summary>
+    /// 保証：同等性検査の値は既定でオフで、有効にして変更を一回通知し、ライブラリを交換しても有効を保つ（アプリの起動中だけの値）。
+    /// 検出する誤り：既定がオン、ライブラリの交換での値の消失、変更の通知の欠落・重複。
+    /// </summary>
+    [TestMethod]
+    public void AudioEquivalence_DefaultsOffAndKeepsEnabledValueAcrossLibraryExchange()
+    {
+        var fixture = new Fixture();
+        var changed = new List<string?>();
+        fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        Assert.IsFalse(fixture.Owner.AudioEquivalenceEnabled, "既定は無効です。");
+
+        fixture.Owner.AudioEquivalenceEnabled = true;
+        fixture.Owner.AttachLibrary(new object());
+
+        Assert.IsTrue(fixture.Owner.AudioEquivalenceEnabled, "ライブラリの交換後も有効のまま残ります。");
+        Assert.AreEqual(1, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.AudioEquivalenceEnabled)));
+    }
+
+    /// <summary>
+    /// 保証：衝突整理の値は既定で両方残すで、変更を一回通知し、ライブラリを交換しても保つ（アプリの起動中だけの値）。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
+    /// 検出する誤り：既定が両方残す以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化。
+    /// </summary>
+    [TestMethod]
+    public void CollisionCleanup_DefaultsKeepBothAndKeepsSelectionAcrossLibraryExchange()
+    {
+        var fixture = new Fixture();
+        var changed = new List<string?>();
+        fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, fixture.Owner.CollisionCleanupMode, "既定は両方残すです。");
+
+        fixture.Adopt(Group(@"C:\S\a1", @"C:\S\a2"));
+        fixture.Owner.SelectVisible();
+        fixture.Owner.CollisionCleanupMode = DuplicateMergeCollisionCleanupMode.KeepOgg;
+        fixture.Owner.CollisionCleanupMode = DuplicateMergeCollisionCleanupMode.KeepOgg;
+        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
+        fixture.Owner.CollisionCleanupMode = DuplicateMergeCollisionCleanupMode.KeepWav;
+        Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepOgg, captured.Single().CollisionCleanup, "捕捉した値は後の変更で変わりません。");
+        Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, fixture.Owner.CaptureSelectedGroups().Single().CollisionCleanup);
+
+        fixture.Owner.AttachLibrary(new object());
+
+        Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, fixture.Owner.CollisionCleanupMode, "ライブラリの交換後も保ちます。");
+        Assert.AreEqual(2, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.CollisionCleanupMode)),
+            "値が変わった二回だけ通知し、同じ値の設定と交換では通知しません。");
+    }
+
+    /// <summary>
+    /// 保証：「削除」の値は既定でごみ箱へ移動で、変わったときだけ変更を通知し（同じ値の設定では通知しない）、ライブラリを交換しても保つ。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
+    /// 「衝突整理」の値とは独立している。
+    /// 検出する誤り：既定がごみ箱へ移動以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化、衝突整理の値との連動。
+    /// </summary>
+    [TestMethod]
+    public void DeleteMethod_DefaultsToRecycleBinAndKeepsValueAcrossLibraryExchange()
+    {
+        var fixture = new Fixture();
+        var changed = new List<string?>();
+        fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.DeleteMethod, "既定はごみ箱へ移動です。");
+
+        fixture.Adopt(Group(@"C:\S\a1", @"C:\S\a2"));
+        fixture.Owner.SelectVisible();
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        Assert.AreEqual(0, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)), "既定と同じ値の設定では通知しません。");
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, captured.Single().DeleteMethod, "捕捉した値は後の変更で変わりません。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.CaptureSelectedGroups().Single().DeleteMethod);
+        Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, fixture.Owner.CollisionCleanupMode, "衝突整理の値は連動しません。");
+
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        fixture.Owner.AttachLibrary(new object());
+
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.DeleteMethod, "ライブラリの交換後も保ちます。");
+        Assert.AreEqual(3, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)),
+            "値が変わった三回だけ通知し、同じ値の設定と交換では通知しません。");
     }
 
     /// <summary>
@@ -1405,5 +1707,137 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         fixture.Adopt();
         Assert.AreEqual(0, fixture.Owner.Rows.Count, "0件の結果は行0件");
         Assert.IsFalse(fixture.Owner.TryGetState(kept, out _), "0件の結果の採用は通常どおり状態を捨てる");
+    }
+
+    private static string Item(string name, int count) => string.Format(Resources.Duplicate_merge_candidate_audio_count_item_format, name, count);
+
+    private static string Joined(params string[] items) => string.Join(Resources.Duplicate_merge_candidate_audio_list_separator, items);
+
+    private static DuplicateMergeVerificationResult AudioResult(
+        IReadOnlyList<DuplicateMergeAudioPairDiagnostic>? diagnostics, params DuplicateMergeFinding[] findings)
+        => new(
+            DuplicateMergeVerificationStage.Caution,
+            [new DuplicateMergeVerificationReason(DuplicateMergeVerificationReasonKind.AudioExtension, findings)],
+            AudioPairDiagnostics: diagnostics);
+
+    /// <summary>
+    /// 保証：診断を持つ確認結果のツールチップは、「同名音源の拡張子違い」の節の説明行の次に、同等と判定しなかったWAV・OGGの衝突名の内訳と音質の目安を、ツールチップと同じ書式で出す。
+    /// 一つの名前に複数の組がある場合、名前の理由は非同等の組のうち順位が最も早いもの（読取り失敗の組は無視。非同等の組がすべて読取り失敗なら読取り失敗）、
+    /// 名前の目安は非同等の組（読取り失敗を除く）の和集合で、すべての組が同等の名前は数えない。該当ファイルの列挙は従来のまま（理由を添えない）で、mp3を含む名前は診断を持たず数えない。
+    /// 検出する誤り：名前の理由の選び方の誤り（先頭の組・最後の組）、読取り失敗の優先、同等の名前の混入、目安の和集合の誤り、列挙への理由の混入。
+    /// </summary>
+    [TestMethod]
+    public void StatusTooltip_WithDiagnostics_SummarizesNonEquivalentNamesAfterTheDescription()
+    {
+        var overwrite = new DuplicateMergeOverwriteSettings(SmartOverwrite: false, KeepProtectedByRenaming: false);
+        const string folder = @"C:\S\a";
+        DuplicateMergeAudioPairDiagnostic[] diagnostics =
+        [
+            // x: 同等・音量差（目安OGG低ビットレート）・低域波形（目安WAV8ビット）。理由は順位の早い低域波形、目安は和集合。
+            DuplicateMergeAudioDiagnosticTestSupport.Equivalent("x", folder),
+            DuplicateMergeAudioDiagnosticTestSupport.NonEquivalent("x", folder, DuplicateMergeAudioPairReason.Volume, DuplicateMergeAudioQualityHints.OggLowBitrate),
+            DuplicateMergeAudioDiagnosticTestSupport.NonEquivalent("x", folder, DuplicateMergeAudioPairReason.LowBandWaveform, DuplicateMergeAudioQualityHints.Wav8Bit),
+            // y: すべて同等（数えない）。
+            DuplicateMergeAudioDiagnosticTestSupport.Equivalent("y", folder, DuplicateMergeAudioQualityHints.WavOnlyMono),
+            // z: 読取り失敗と相関不足。理由は相関不足。
+            DuplicateMergeAudioDiagnosticTestSupport.ReadFailure("z", folder),
+            DuplicateMergeAudioDiagnosticTestSupport.NonEquivalent("z", folder, DuplicateMergeAudioPairReason.Correlation),
+            // w: 同等でない組がすべて読取り失敗。
+            DuplicateMergeAudioDiagnosticTestSupport.Equivalent("w", folder),
+            DuplicateMergeAudioDiagnosticTestSupport.ReadFailure("w", folder)
+        ];
+        DuplicateMergeFinding[] findings = [new(folder, "x.wav"), new(folder, "x.ogg"), new(folder, "m.mp3")];
+
+        string[] lines = AudioResult(diagnostics, findings).FormatTooltip(overwrite)!.Split(Environment.NewLine);
+
+        Assert.AreEqual(Resources.Duplicate_merge_candidate_reason_audio_extension_description, lines[0]);
+        Assert.AreEqual(
+            string.Format(
+                Resources.Duplicate_merge_candidate_audio_breakdown_format,
+                Joined(
+                    Item(Resources.Duplicate_merge_candidate_audio_reason_low_band_waveform, 1),
+                    Item(Resources.Duplicate_merge_candidate_audio_reason_correlation, 1),
+                    Item(Resources.Duplicate_merge_candidate_audio_result_read_failure, 1))),
+            lines[1]);
+        Assert.AreEqual(
+            string.Format(
+                Resources.Duplicate_merge_candidate_audio_hint_format,
+                Joined(Item(Resources.Duplicate_merge_candidate_audio_hint_ogg_low_bitrate, 1), Item(Resources.Duplicate_merge_candidate_audio_hint_wav_8bit, 1))),
+            lines[2]);
+        CollectionAssert.AreEqual(new[] { @"- C:\S\a\x.wav", @"- C:\S\a\x.ogg", @"- C:\S\a\m.mp3" }, lines[3..], "該当ファイルの列挙は従来のまま、理由を添えません。");
+    }
+
+    /// <summary>
+    /// 保証：診断を持つが、同等と判定しなかったWAV・OGGの衝突名がない（すべて同等。拡張子違いの節は mp3 を含む名前だけで残る）場合は、内訳・音質の目安の行を出さない。
+    /// 診断を持たない確認結果（同等性検査オフ、診断なしのテスト補助）は、従来どおり内訳・音質の目安を出さない（既存の <see cref="StatusTooltip_ListsReasonsWithOmissionNoteAndProtectedCollisions"/> が
+    /// 診断なしの保証）。
+    /// 検出する誤り：該当なしでの空の内訳、診断を持たない結果への内訳の混入。
+    /// </summary>
+    [TestMethod]
+    public void StatusTooltip_WithoutNonEquivalentWavOggNamesOrDiagnostics_HasNoSummaryLines()
+    {
+        var overwrite = new DuplicateMergeOverwriteSettings(SmartOverwrite: false, KeepProtectedByRenaming: false);
+        DuplicateMergeFinding[] findings = [new(@"C:\S\a", "m.mp3")];
+
+        CollectionAssert.AreEqual(
+            new[] { Resources.Duplicate_merge_candidate_reason_audio_extension_description, @"- C:\S\a\m.mp3" },
+            AudioResult([DuplicateMergeAudioDiagnosticTestSupport.Equivalent("x", @"C:\S\a")], findings).FormatTooltip(overwrite)!.Split(Environment.NewLine));
+        CollectionAssert.AreEqual(
+            new[] { Resources.Duplicate_merge_candidate_reason_audio_extension_description, @"- C:\S\a\m.mp3" },
+            AudioResult([], findings).FormatTooltip(overwrite)!.Split(Environment.NewLine));
+        CollectionAssert.AreEqual(
+            new[] { Resources.Duplicate_merge_candidate_reason_audio_extension_description, @"- C:\S\a\m.mp3" },
+            AudioResult(null, findings).FormatTooltip(overwrite)!.Split(Environment.NewLine));
+    }
+
+    /// <summary>
+    /// 保証：統合候補一覧の検査結果の詳細は、選択行が属するグループごとに一度、表の表示順で、FOLDER列にコピー時点のKEEPのフォルダを出す。
+    /// 診断はKEEPを変えても保たれ（FOLDER列だけが新しいKEEPになる）、WAV・OGGのパスは各ファイルのフォルダから組み立てる。
+    /// 行の順は、グループの表示順、衝突名の昇順、WAVのフルパス・OGGのフルパスの昇順。診断を持たない（未確認、同等性検査オフの確認）グループは行を出さず、対象に診断が一件もなければ <c>null</c>。
+    /// 検出する誤り：KEEPの変更後の古いFOLDER、グループの二重出力、選択順の出力、WAV・OGGのフォルダの取り違え、診断のないグループの空行。
+    /// </summary>
+    [TestMethod]
+    public void BuildInspectionDetailsTsv_UsesTheCurrentKeepAndTheGroupDisplayOrder()
+    {
+        var fixture = new Fixture();
+        DuplicateGroup first = Group((@"C:\S\a1", 2), (@"C:\S\a2", 1));
+        DuplicateGroup second = Group(@"C:\S\b1", @"C:\S\b2");
+        DuplicateGroup third = Group(@"C:\S\c1", @"C:\S\c2");
+        fixture.Adopt(first, second, third);
+        DuplicateMergeAudioPairDiagnostic[] diagnostics =
+        [
+            // 一つの名前の複数の組は、WAVとOGGのフルパスの昇順（同じ名前の二組）。
+            DuplicateMergeAudioDiagnosticTestSupport.Pair("n", @"C:\S\a1", DuplicateMergeAudioPairResult.NonEquivalent, DuplicateMergeAudioPairReason.Volume, oggFolder: @"C:\S\a2"),
+            DuplicateMergeAudioDiagnosticTestSupport.Pair("n", @"C:\S\a1", DuplicateMergeAudioPairResult.Equivalent, wavFolder: @"C:\S\a1", oggFolder: @"C:\S\a1"),
+            DuplicateMergeAudioDiagnosticTestSupport.Pair("a", @"C:\S\a1", DuplicateMergeAudioPairResult.Equivalent, wavFolder: @"C:\S\a2", oggFolder: @"C:\S\a1")
+        ];
+        var groupInspection = new DuplicateMergeGroupInspection(
+            new Dictionary<DuplicateMergeVerificationReasonKind, IReadOnlyList<DuplicateMergeFinding>>(),
+            [], DuplicateMergeComparisonSummary.None, new Dictionary<string, DuplicateMergeKeepDependentFacts>(),
+            [], false, [], diagnostics);
+        fixture.Owner.WriteVerifications(
+        [
+            new DuplicateMergeVerificationWrite(first, groupInspection.Evaluate(@"C:\S\a1"), groupInspection),
+            new DuplicateMergeVerificationWrite(third, groupInspection.Evaluate(@"C:\S\c1") with { AudioPairDiagnostics = null })
+        ]);
+        string[] FoldersAndNames(string? tsv) => [.. tsv!.Split("\r\n").Skip(1).Select(line => string.Join("|", line.Split('\t').Take(2)))];
+        string[] WavPaths(string? tsv) => [.. tsv!.Split("\r\n").Skip(1).Select(line => line.Split('\t')[5] + ">" + line.Split('\t')[13])];
+
+        string tsv = fixture.Owner.BuildInspectionDetailsTsv([fixture.Row(@"C:\S\c1"), fixture.Row(@"C:\S\a2"), fixture.Row(@"C:\S\a1"), fixture.Row(@"C:\S\b1")])!;
+
+        CollectionAssert.AreEqual(new[] { @"C:\S\a1|a", @"C:\S\a1|n", @"C:\S\a1|n" }, FoldersAndNames(tsv), "グループは表示順で一度。診断のないグループb・cは行を出しません。");
+        CollectionAssert.AreEqual(
+            new[] { @"C:\S\a2\a.wav>C:\S\a1\a.ogg", @"C:\S\a1\n.wav>C:\S\a1\n.ogg", @"C:\S\a1\n.wav>C:\S\a2\n.ogg" },
+            WavPaths(tsv),
+            "WAV・OGGのフォルダは組ごとの値で、同じ名前の組はWAVとOGGのフルパスの昇順です。");
+
+        Assert.IsTrue(fixture.Owner.SetKeep(fixture.Row(@"C:\S\a2")));
+        CollectionAssert.AreEqual(
+            new[] { @"C:\S\a2|a", @"C:\S\a2|n", @"C:\S\a2|n" },
+            FoldersAndNames(fixture.Owner.BuildInspectionDetailsTsv([fixture.Row(@"C:\S\a1")])),
+            "KEEPを変えた後は、FOLDER列だけが新しいKEEPになり、診断は保たれます。");
+
+        Assert.IsNull(fixture.Owner.BuildInspectionDetailsTsv([fixture.Row(@"C:\S\b1"), fixture.Row(@"C:\S\c1")]), "未確認と診断なしのグループだけなら null です。");
+        Assert.IsNull(fixture.Owner.BuildInspectionDetailsTsv([]), "選択なしは null です。");
     }
 }

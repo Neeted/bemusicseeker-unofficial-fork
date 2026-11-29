@@ -23,25 +23,28 @@ public sealed class UpdateRestartFailureDesktopTests
     /// 条件: catalogのCurrentを専有コピーへ展開し、保持領域・管理外・旧管理ファイルの目印と、appの外のprofile・譜面3件を置く。
     /// ケース所有のloopback配信が、世代1ではNext ZIPの実行ファイルを実行できないbytesへ差し替えpackage専用ファイルを足した
     /// 手作りpackage(実bytesのサイズ・SHA-256のmanifest)を配る。test sessionでCurrentを起動し、更新ダイアログの適用をUIAで実行する。
-    /// アプリの終了後、更新ツールの再起動先の起動が失敗する。その後に同じappとprofileでCurrentを明示起動し、通知をUIAで閉じて通常終了し、
+    /// アプリの終了後、更新ツールの再起動先の起動が失敗し、更新ツールは前版へ巻き戻して前版(Current)を自動で再起動する。
+    /// 別PIDの後継へつなぎ直し、後継が前版であることを確認する。再起動した前版の通知をUIAで閉じて通常終了し、
     /// 配信を世代2(本物のNext)へ切り替えて再度起動し、更新を適用する。
-    /// 期待結果: 手作りpackageでもアプリ側の取得・検証・終了合意は通常どおり終わり(Applied・終了準備済み・Currentがexit 0)、
-    /// 所有Job全体が自動起動なしに終わる。更新前の構成へ戻り(管理一覧は更新前の一覧+旧管理ファイル、各管理ファイルは更新前のhash、
-    /// 旧管理ファイルは元のbytes、package専用ファイルなし)、保持領域・管理外は変わらず、回復登録が残らず、再起動先の起動失敗を示す失敗記録が公開される。
-    /// 次の明示起動では所有modalの通知が現れ、本文が失敗記録の全文を含み、表示中は記録が残り、OKを閉じた後だけ記録が消える。
+    /// 期待結果: 手作りpackageでもアプリ側の取得・検証・終了合意は通常どおり終わり(Applied・終了準備済み)、
+    /// 更新ツールが前版を自動で再起動する(別PIDの後継の実行ファイルがappのBeMusicSeeker.exe)。
+    /// 再起動後の点検で、更新前の構成へ戻り(管理一覧は更新前の一覧+旧管理ファイル、各管理ファイルは更新前のhash、
+    /// 旧管理ファイルは元のbytes、package専用ファイルなし)、保持領域・管理外は変わらず、再起動先の起動失敗を示す失敗記録が公開されている。
+    /// 再起動した前版では所有modalの通知が現れ、本文が失敗記録の全文を含み、表示中は記録が残り、OKを閉じた後だけ記録が消える。
     /// 通知した起動では更新確認を続けず(Failed終端・配信の要求なし)、前版は初期化に成功して操作でき、通常Closeでexit 0になる。
+    /// 終了後は、所有Jobの全processが終わり回復登録が残らない。
     /// 配信を世代2へ切り替えた次の起動では更新ダイアログだけが現れ(通知の再表示なし)、適用でNextへ再起動し、管理ファイルがNext ZIPと一致して
     /// 旧管理ファイルが除去され、保持領域・設定・永続DBが保たれる。配信の要求は5件(世代1: manifest・手作りpackage、世代2: manifest・Next package・manifest)。
     /// 検出する誤り: 再起動の失敗を確定扱いにする・一部だけ復元する・新規パスを取り残す・旧管理ファイルや一覧を復元しない、
-    /// 巻き戻し後の旧アプリの自動起動、更新ツール・監視のprocess残留、回復登録の取り残し、失敗の記録漏れ、
+    /// 巻き戻し後に前版を再起動しない(アプリが消えたままになる)、前版を重複して起動する、更新ツール・監視のprocess残留、回復登録の取り残し、失敗の記録漏れ、
     /// 再起動まで到達せず本体変更前に失敗した試行を巻き戻し成功と取り違えること、
-    /// 次回起動で通知されない・別の内容を通知する・閉じる前に記録を消す・閉じても消えない、通知が起動を止める、
+    /// 再起動した前版で通知されない・別の内容を通知する・閉じる前に記録を消す・閉じても消えない、通知が起動を止める、
     /// 通知した起動での更新確認、失敗した試行の残留物による次の更新の失敗、失敗の再通知、巻き戻した一覧が次の更新に使われない。
     /// </summary>
-    [TestMethod(DisplayName = "[SC-15C] 更新後の再起動に失敗すると前版へ戻り、次の起動で通知してから次の更新が通る")]
+    [TestMethod(DisplayName = "[SC-15C] 更新後の再起動に失敗すると前版へ戻って自動で再起動し、通知してから次の更新が通る")]
     [TestCategory("ReleaseAcceptance")]
     [TestCategory("SC-15C")]
-    public async Task RestartFailureRollsBackNotifiesOnNextLaunchAndLaterUpdateSucceeds()
+    public async Task RestartFailureRollsBackRestartsPreviousVersionNotifiesAndLaterUpdateSucceeds()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         // Desktopの期限規則: 外側の期限から回収用の10秒を除いた操作期限を全段階へ渡し、最初の失敗で回収期限を一度だけ確定する。
@@ -76,7 +79,7 @@ public sealed class UpdateRestartFailureDesktopTests
             string failureRecord = Path.Combine(fixture.AppRoot, "update_work", "update-failure.txt");
             string failureRecordTemporary = failureRecord + ".tmp";
 
-            // ---- 起動1: 手作りpackageを適用する。アプリは通常どおり終了し、失敗は終了後の更新ツールで起こる。 ----
+            // ---- 起動1: 手作りpackageを適用する。アプリは通常どおり終了し、失敗は終了後の更新ツールで起こる。更新ツールは前版を自動で再起動する。 ----
             Step("before Current start #1");
             desktop = await DesktopApplicationSession.StartConnectedAsync(fixture.ExecutablePath, fixture.ProfileDirectory,
                 workspace.GetPath("session-1.json"), workspace.CaseId, fixture.UpdateManifestUrl, deadline);
@@ -100,7 +103,8 @@ public sealed class UpdateRestartFailureDesktopTests
             AssertRequest(fixture.Feed.Requests[0], CurrentToNextUpdateFixture.ManifestPath);
 
             // UI入力より先に、自然終了の期待と更新確認の終端要求を登録する。
-            desktop.Driver.ExpectNaturalExit();
+            int firstPid = desktop.Driver.ProcessId;
+            desktop.Driver.ExpectRestart();
             Task<ScenarioStartupUpdateCompleted> appliedTask = desktop.Driver.WaitForStartupUpdateAsync(deadline);
             _ = await desktop.Driver.TableStateAsync(deadline);
             UpdateDialogUi.Apply(apply, deadline, Step);
@@ -114,21 +118,33 @@ public sealed class UpdateRestartFailureDesktopTests
             Assert.AreEqual("Url", opened.Kind);
             Assert.AreEqual(fixture.ReleasePageUrl, opened.Target, "適用が開いたURLがmanifestの配布ページと一致しません。");
 
-            // Currentのexit 0と、所有Job(更新ツール・監視を含む)が自動起動なしに空になることを待つ。
-            await desktop.Driver.WaitForExpectedExitAsync(deadline);
-            Step("after first owned process exit");
-            await RetireAsync();
+            // 更新ツールは、再起動先の起動失敗の後に前版へ巻き戻し、前版を自動で再起動する。別PIDの後継へつなぎ直す。
+            (int restartedPid, _) = await desktop.RebindAfterRestartAsync(deadline);
+            Step("after previous-version rebind pid=" + restartedPid);
+            Assert.AreNotEqual(firstPid, restartedPid, "再起動した前版が最初のCurrentと同じPIDです。");
+            using (var previousProcess = Process.GetProcessById(restartedPid))
+            {
+                Assert.IsTrue(string.Equals(Path.GetFullPath(fixture.ExecutablePath), previousProcess.MainModule?.FileName, StringComparison.OrdinalIgnoreCase),
+                    "再起動した前版の実行ファイルが `app` の BeMusicSeeker.exe ではありません: " + previousProcess.MainModule?.FileName);
+            }
 
-            // 所有Job終端後の点検: 更新前への巻き戻し、保持、自動起動なし、回復登録なし、失敗記録の公開。
+            // ---- 再起動した前版: 失敗を通知し、OKで閉じた後だけ記録が消え、その起動では更新確認をしない。 ----
+            Task<ScenarioInitializationResult> startupTask2 = desktop.Driver.WaitForStartupAsync(deadline);
+            Task<ScenarioStartupUpdateCompleted> failedTask = desktop.Driver.WaitForStartupUpdateAsync(deadline);
+            Window notification = UpdateFailureNotificationUi.WaitForNotification(desktop.Window, deadline, Step,
+                () => startupTask2.IsCompleted && !(startupTask2.IsCompletedSuccessfully && IsStartupSuccess(startupTask2.Result)));
+            string message = UpdateFailureNotificationUi.ReadMessage(notification);
+            Step($"notification message chars={message.Length}");
+
+            // 再起動後の点検: 更新前への巻き戻し、保持、失敗記録の公開。
             fixture.AssertInstallationRolledBackTo(catalog.Current.PackagePath, RestartFailurePackage.PackageOnlyFileName);
             fixture.AssertSentinelsPreserved();
-            AssertNoResidue(fixture.AppRoot);
-            fixture.AssertNoRecoveryRegistrations();
             Assert.IsTrue(File.Exists(failureRecord), "失敗記録 update-failure.txt が公開されていません。");
             Assert.IsFalse(File.Exists(failureRecordTemporary), "失敗記録が一時名のまま残っています。");
             string record = File.ReadAllText(failureRecord);
             Assert.IsFalse(string.IsNullOrWhiteSpace(record), "失敗記録の内容が空です。");
             // 再起動先の起動失敗(Process.Start)でだけ生じる例外型で、本体変更前の検査の失敗など別原因の失敗と区別する。
+            // 旧アプリの再起動(成功)は失敗記録へ混ざらない。
             Assert.IsTrue(record.Contains("System.ComponentModel.Win32Exception", StringComparison.Ordinal),
                 "失敗記録が再起動先の起動失敗(Win32Exception)ではありません。記録の先頭: " + record[..Math.Min(record.Length, 600)]);
             Step($"failure record chars={record.Length}");
@@ -139,16 +155,6 @@ public sealed class UpdateRestartFailureDesktopTests
             Assert.AreEqual(broken.Bytes.LongLength, afterFirst[1].SentBytes, "手作りpackageの全bytesを送信できていません。");
             Assert.IsTrue(afterFirst.All(request => request.Completed && request.Failure is null), "配信の応答が完了していません: " + Describe(afterFirst));
 
-            // ---- 起動2: 同じappとprofileでCurrentを明示起動する。通知が現れ、OKで閉じた後だけ記録が消える。 ----
-            Step("before Current start #2");
-            desktop = await DesktopApplicationSession.StartConnectedAsync(fixture.ExecutablePath, fixture.ProfileDirectory,
-                workspace.GetPath("session-2.json"), workspace.CaseId, fixture.UpdateManifestUrl, deadline);
-            Task<ScenarioInitializationResult> startupTask2 = desktop.Driver.WaitForStartupAsync(deadline);
-            Task<ScenarioStartupUpdateCompleted> failedTask = desktop.Driver.WaitForStartupUpdateAsync(deadline);
-            Window notification = UpdateFailureNotificationUi.WaitForNotification(desktop.Window, deadline, Step,
-                () => startupTask2.IsCompleted && !(startupTask2.IsCompletedSuccessfully && IsStartupSuccess(startupTask2.Result)));
-            string message = UpdateFailureNotificationUi.ReadMessage(notification);
-            Step($"notification message chars={message.Length}");
             StringAssert.Contains(NormalizeText(message), NormalizeText(record), "通知の本文が失敗記録の全文を含んでいません。");
             Assert.IsTrue(File.Exists(failureRecord), "通知の表示中に失敗記録が消えています。");
             ScenarioStartupUpdateCompleted failed = await failedTask;
@@ -180,7 +186,7 @@ public sealed class UpdateRestartFailureDesktopTests
             Assert.AreEqual(2, fixture.Feed.Requests.Count, "通知した起動が配信へ要求しています(更新確認を続けてはいけません): " + Describe(fixture.Feed.Requests));
 
             await desktop.CloseAsync(deadline);
-            Step("after second owned process exit");
+            Step("after restarted previous version exit");
             await RetireAsync();
             fixture.AssertInstallationRolledBackTo(catalog.Current.PackagePath, RestartFailurePackage.PackageOnlyFileName);
             fixture.AssertSentinelsPreserved();

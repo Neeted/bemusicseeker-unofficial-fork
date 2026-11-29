@@ -86,14 +86,53 @@ internal sealed class MaintenanceRescanStartResult
     }
 }
 
-/// <summary>
-/// 全所持再検査のLをworker起動前に受理し、モデル保存と必須通知・取消回収の実終端まで追跡します。
-/// </summary>
-internal sealed class MaintenanceRescanWorkflowOwner
+/// <summary>選択した所持譜面と保留項目を再検査する実行です。受理済みの権限・進捗・取消・読込み失敗の収集先を実モデルへ渡します。</summary>
+internal delegate MaintenanceWorkflowResult SelectedMaintenanceRescanExecutor(
+    BMSLibrary library,
+    ChartResourceHealthRequest request,
+    Action<MaintenanceWorkflowProgress> progress,
+    CancellationToken cancellationToken,
+    LibraryFileMutationCapability capability,
+    MaintenanceReadFailureCollector readFailures);
+
+/// <summary>選択した所持譜面と保留項目の文字コードを、指定・マーク・再判定する実行です。受理済みの権限・進捗・取消・読込み失敗の収集先を実モデルへ渡します。</summary>
+internal delegate MaintenanceWorkflowResult SelectedChartEncodingExecutor(
+    BMSLibrary library,
+    SelectedChartEncodingRequest request,
+    Action<MaintenanceWorkflowProgress> progress,
+    CancellationToken cancellationToken,
+    LibraryFileMutationCapability capability,
+    MaintenanceReadFailureCollector readFailures);
+
+/// <summary>共有の進捗の行が表示する、保守の操作の種類です。</summary>
+internal enum ChartMaintenanceKind
 {
+    /// <summary>全譜面または選択譜面の再スキャンです。</summary>
+    Rescan,
+
+    /// <summary>選択譜面の文字コードの指定・修正済みマーク・再判定です。</summary>
+    Encoding
+}
+
+/// <summary>
+/// 全所持再検査・選択譜面の再検査・選択譜面の文字コード操作のLをworker起動前に受理し、モデル保存と必須通知・取消回収の実終端まで追跡します。
+/// 受付・worker起動・進捗・取消・終端通知・読込み失敗の案内は共有し、違いは確認の有無・対象・結果の返し方・進捗の行の表示名だけです。
+/// </summary>
+internal sealed class ChartMaintenanceWorkflowOwner
+{
+    private const string AllOwnedScope = "all_owned";
+
+    private const string SelectedScope = "selected";
+
+    private const string EncodingScope = "encoding";
+
     private readonly object syncRoot = new();
 
     private readonly Func<BMSLibrary, Action<MaintenanceWorkflowProgress>, CancellationToken, LibraryFileMutationCapability, MaintenanceReadFailureCollector, MaintenanceWorkflowResult> execute;
+
+    private readonly SelectedMaintenanceRescanExecutor executeSelected;
+
+    private readonly SelectedChartEncodingExecutor executeEncoding;
 
     private readonly Func<Action, Task> schedule;
 
@@ -117,10 +156,12 @@ internal sealed class MaintenanceRescanWorkflowOwner
 
     private RunContext activeRun;
 
+    private ChartMaintenanceKind publishedProgressKind;
+
     private bool shutdownRequested;
 
     /// <summary>受理済みL権限を実モデルへ渡す実行と、worker・UI通知の終端を接続します。</summary>
-    internal MaintenanceRescanWorkflowOwner(
+    internal ChartMaintenanceWorkflowOwner(
         Func<BMSLibrary, Action<MaintenanceWorkflowProgress>, CancellationToken, LibraryFileMutationCapability, MaintenanceReadFailureCollector, MaintenanceWorkflowResult> execute,
         Func<Action, Task> schedule,
         Action<Action> dispatchToUi,
@@ -128,9 +169,13 @@ internal sealed class MaintenanceRescanWorkflowOwner
         Action<Exception> reportNotificationFailure = null,
         Action<Exception> reportWorkflowFailure = null,
         IUiDialogService dialogs = null,
-        Func<Action, Task> dispatchTerminalToUi = null)
+        Func<Action, Task> dispatchTerminalToUi = null,
+        SelectedMaintenanceRescanExecutor executeSelected = null,
+        SelectedChartEncodingExecutor executeEncoding = null)
     {
         this.execute = execute ?? throw new ArgumentNullException(nameof(execute));
+        this.executeSelected = executeSelected ?? ExecuteSelectedOnLibrary;
+        this.executeEncoding = executeEncoding ?? ExecuteEncodingOnLibrary;
         this.schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
         this.dispatchToUi = dispatchToUi ?? throw new ArgumentNullException(nameof(dispatchToUi));
         this.dispatchTerminalToUi = dispatchTerminalToUi;
@@ -163,6 +208,21 @@ internal sealed class MaintenanceRescanWorkflowOwner
     }
 
     internal bool IsIdle => !IsActive;
+
+    /// <summary>
+    /// 直近に <see cref="ProgressChanged"/> で公開した進捗を生んだ実行の操作の種類です。進捗の行の表示名の選択に使います。
+    /// 公開の時点の実行中の種類ではなく進捗の発生元から決めるため、実行の終了後に届く終端の進捗も同じ表示名になります。
+    /// </summary>
+    internal ChartMaintenanceKind PublishedProgressKind
+    {
+        get
+        {
+            lock (syncRoot)
+            {
+                return publishedProgressKind;
+            }
+        }
+    }
 
     /// <summary>
     /// 開始済みworkerと必須終端通知、取消回収、L解放の実終端を待ちます。
@@ -233,7 +293,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
                     result.Exception ?? new InvalidOperationException(
                         "Maintenance rescan confirmation could not be displayed (" + result.Status + ")."));
             }
-            MaintenanceRescanStartResult started = StartCore();
+            MaintenanceRescanStartResult started = StartCore(CreateAllOwnedPlan(), out _);
             return started.Status == MaintenanceRescanStartStatus.RejectedBusy
                 ? await RejectBusyAsync().ConfigureAwait(false)
                 : started;
@@ -243,6 +303,93 @@ internal sealed class MaintenanceRescanWorkflowOwner
             return MaintenanceRescanStartResult.Failed(exception);
         }
     }
+
+    /// <summary>
+    /// 選択した所持譜面と保留項目を、確認なしで全譜面と同じ受付・進捗・取消・終端で再検査し、実行の終端まで待って結果を返します。
+    /// 受付の使用中（共通受付Lの他操作・選択/全譜面の実行中）は副作用の前に警告を一度だけ表示して <see cref="SelectedChartResourceHealthWorkflowResult.RejectedBusy"/> を返します。
+    /// 取消・終了要求後・ライブラリの差替え・未接続は案内せず、失敗ではない <see cref="SelectedChartResourceHealthWorkflowResult.CanceledByLibrary"/> を返します。
+    /// 読込み失敗の案内は受付と権限の解放後に表示を終えてから結果を返し、処理の失敗だけを <see cref="SelectedChartResourceHealthWorkflowResult.Failed"/> にします。
+    /// </summary>
+    internal Task<SelectedChartResourceHealthWorkflowResult> RequestSelectedAsync(ChartResourceHealthRequest request)
+        => request?.HasTargets != true
+            ? Task.FromResult(SelectedChartResourceHealthWorkflowResult.Completed)
+            : RequestSelectedCoreAsync(() => CreateSelectedPlan(request));
+
+    /// <summary>
+    /// 選択した所持譜面と保留項目の文字コードを、確認なしで再スキャンと同じ受付・進捗・取消・終端で指定・マーク・再判定し、実行の終端まで待って結果を返します。
+    /// 受付の使用中（共通受付Lの他操作・再スキャン・文字コード操作の実行中）、取消・終了要求後・差替え・未接続、読込み失敗の案内と処理の失敗の扱いは
+    /// <see cref="RequestSelectedAsync"/> と同じです。
+    /// </summary>
+    internal Task<SelectedChartResourceHealthWorkflowResult> RequestEncodingAsync(SelectedChartEncodingRequest request)
+        => request?.HasTargets != true
+            ? Task.FromResult(SelectedChartResourceHealthWorkflowResult.Completed)
+            : RequestSelectedCoreAsync(() => CreateEncodingPlan(request));
+
+    private async Task<SelectedChartResourceHealthWorkflowResult> RequestSelectedCoreAsync(Func<RescanPlan> createPlan)
+    {
+        try
+        {
+            if (IsBusyForExplicitRequest())
+            {
+                await RejectBusyAsync().ConfigureAwait(false);
+                return SelectedChartResourceHealthWorkflowResult.RejectedBusy;
+            }
+            MaintenanceRescanStartResult started = StartCore(createPlan(), out RunContext run);
+            switch (started.Status)
+            {
+                case MaintenanceRescanStartStatus.RejectedBusy:
+                    await RejectBusyAsync().ConfigureAwait(false);
+                    return SelectedChartResourceHealthWorkflowResult.RejectedBusy;
+                case MaintenanceRescanStartStatus.Started:
+                    return await run.Outcome.Task.ConfigureAwait(false);
+                default:
+                    return SelectedChartResourceHealthWorkflowResult.CanceledByLibrary;
+            }
+        }
+        catch (Exception exception)
+        {
+            return SelectedChartResourceHealthWorkflowResult.Failed(exception);
+        }
+    }
+
+    private RescanPlan CreateAllOwnedPlan()
+        => new(AllOwnedScope, execute, awaitsReadFailureNotice: false, ChartMaintenanceKind.Rescan);
+
+    private RescanPlan CreateSelectedPlan(ChartResourceHealthRequest request)
+        => new(
+            SelectedScope,
+            (library, progress, cancellationToken, capability, readFailures)
+                => executeSelected(library, request, progress, cancellationToken, capability, readFailures),
+            awaitsReadFailureNotice: true,
+            ChartMaintenanceKind.Rescan);
+
+    private RescanPlan CreateEncodingPlan(SelectedChartEncodingRequest request)
+        => new(
+            EncodingScope,
+            (library, progress, cancellationToken, capability, readFailures)
+                => executeEncoding(library, request, progress, cancellationToken, capability, readFailures),
+            awaitsReadFailureNotice: true,
+            ChartMaintenanceKind.Encoding);
+
+    private static MaintenanceWorkflowResult ExecuteEncodingOnLibrary(
+        BMSLibrary library,
+        SelectedChartEncodingRequest request,
+        Action<MaintenanceWorkflowProgress> progress,
+        CancellationToken cancellationToken,
+        LibraryFileMutationCapability capability,
+        MaintenanceReadFailureCollector readFailures)
+        => library.ApplyEncodingOperation(
+            request.Charts, request.Redetect, request.Encoding, progress, cancellationToken, capability, request.PendingEntries, readFailures);
+
+    private static MaintenanceWorkflowResult ExecuteSelectedOnLibrary(
+        BMSLibrary library,
+        ChartResourceHealthRequest request,
+        Action<MaintenanceWorkflowProgress> progress,
+        CancellationToken cancellationToken,
+        LibraryFileMutationCapability capability,
+        MaintenanceReadFailureCollector readFailures)
+        => library.RescanResourceHealthCharts(
+            request.Charts, progress, cancellationToken, capability, request.PendingEntries, readFailures);
 
     /// <summary>終了要求前で接続中のライブラリがあり、自分の実行中または共通受付Lの使用中なら真です。受付は予約しません。</summary>
     private bool IsBusyForExplicitRequest()
@@ -265,8 +412,9 @@ internal sealed class MaintenanceRescanWorkflowOwner
         return MaintenanceRescanStartResult.RejectedBusy;
     }
 
-    private MaintenanceRescanStartResult StartCore()
+    private MaintenanceRescanStartResult StartCore(RescanPlan plan, out RunContext started)
     {
+        started = null;
         RunContext run;
         lock (syncRoot)
         {
@@ -282,8 +430,9 @@ internal sealed class MaintenanceRescanWorkflowOwner
                     : MaintenanceRescanStartResult.RejectedBusy;
             }
             generation++;
-            run = new RunContext(generation, library, new CancellationTokenSource(), admission);
+            run = new RunContext(generation, library, new CancellationTokenSource(), admission, plan);
             activeRun = run;
+            started = run;
         }
 
         PublishProgress(run, new MaintenanceWorkflowProgress
@@ -365,8 +514,8 @@ internal sealed class MaintenanceRescanWorkflowOwner
                 CompleteStale(run);
                 return;
             }
-            LogInfoSafely("maintenance_rescan start scope=all_owned");
-            result = execute(
+            LogInfoSafely("maintenance_rescan start scope=" + run.Plan.Scope);
+            result = run.Plan.Execute(
                     run.Library,
                     progress =>
                     {
@@ -388,7 +537,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
                 throw new InvalidOperationException("Maintenance rescan executor returned no result.");
             }
             bool canceled = result.Canceled || run.CancellationTokenSource.IsCancellationRequested;
-            LogInfoSafely("maintenance_rescan " + (canceled ? "canceled" : "done") + " scope=all_owned");
+            LogInfoSafely("maintenance_rescan " + (canceled ? "canceled" : "done") + " scope=" + run.Plan.Scope);
             CompleteSuccess(run, result, canceled);
         }
         catch (OperationCanceledException) when (run.CancelRequested || run.CancellationTokenSource.IsCancellationRequested)
@@ -401,7 +550,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
         }
         catch (Exception exception)
         {
-            LogInfoSafely("maintenance_rescan failed scope=all_owned message=" + (exception.Message ?? string.Empty).Replace(Environment.NewLine, " "));
+            LogInfoSafely("maintenance_rescan failed scope=" + run.Plan.Scope + " message=" + (exception.Message ?? string.Empty).Replace(Environment.NewLine, " "));
             CompleteFailure(run, exception);
         }
     }
@@ -453,6 +602,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
                 {
                     return;
                 }
+                publishedProgressKind = run.Plan.Kind;
             }
             ProgressChanged?.Invoke(CloneProgress(snapshot));
         });
@@ -471,11 +621,11 @@ internal sealed class MaintenanceRescanWorkflowOwner
     private async Task FinishRunAsync(RunContext run)
     {
         if (Interlocked.Exchange(ref run.TerminalStarted, 1) != 0) { return; }
+        bool canceled = run.Canceled || run.CancelRequested || run.CancellationTokenSource.IsCancellationRequested;
         try
         {
             bool publish;
             long terminalStatusVersion;
-            bool canceled = run.Canceled || run.CancelRequested || run.CancellationTokenSource.IsCancellationRequested;
             lock (syncRoot)
             {
                 publish = !run.Stale && IsCurrentGenerationUnsafe(run);
@@ -495,6 +645,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
                         lock (syncRoot)
                         {
                             if (!IsCurrentGenerationUnsafe(run) || statusVersion != terminalStatusVersion) { return; }
+                            publishedProgressKind = run.Plan.Kind;
                         }
                         InvokeObserverSafely(() => ProgressChanged?.Invoke(CloneProgress(terminalProgress)));
                         if (run.Failure != null && !canceled)
@@ -530,24 +681,46 @@ internal sealed class MaintenanceRescanWorkflowOwner
         catch (Exception failure) { ReportNotificationFailure(failure); }
         finally
         {
-            run.DisposeCancellationTokenSource();
-            run.Capability.Dispose();
-            lock (syncRoot)
+            try
             {
-                run.Admission.Dispose();
-                if (ReferenceEquals(activeRun, run)) { activeRun = null; }
+                run.DisposeCancellationTokenSource();
+                run.Capability.Dispose();
+                lock (syncRoot)
+                {
+                    run.Admission.Dispose();
+                    if (ReferenceEquals(activeRun, run)) { activeRun = null; }
+                }
+                // 受付の解放後に表示の要否を決め、実行の終端（待機の完了）を先に確定してから表示を始めます。
+                // 実行の終端は、窓口が同期に表示を始める場合も、表示の完了を待ちません。
+                // 選択の再検査だけは、呼出し元へ返す結果を表示の完了まで保留します（失敗の報告より前に案内を終えるため）。
+                bool present = ShouldPresentReadFailures(run);
+                run.IdleCompletion.TrySetResult(true);
+                Task noticeShown = Task.CompletedTask;
+                if (present)
+                {
+                    try { noticeShown = PresentReadFailuresAsync(run); }
+                    catch (Exception failure) { ReportNotificationFailure(failure); }
+                }
+                if (run.Plan.AwaitsReadFailureNotice)
+                {
+                    try { await noticeShown.ConfigureAwait(false); }
+                    catch (Exception failure) { ReportNotificationFailure(failure); }
+                }
             }
-            // 受付の解放後に表示の要否を決め、実行の終端（待機の完了）を先に確定してから表示を始めます。
-            // 実行の終端は、窓口が同期に表示を始める場合も、表示の完了を待ちません。
-            bool present = ShouldPresentReadFailures(run);
-            run.IdleCompletion.TrySetResult(true);
-            if (present)
+            finally
             {
-                try { PresentReadFailures(run); }
-                catch (Exception failure) { ReportNotificationFailure(failure); }
+                // 後片付けの途中で例外が出ても、呼出し元の結果を永久に保留しません。
+                if (run.Plan.AwaitsReadFailureNotice)
+                {
+                    run.Outcome.TrySetResult(CreateSelectedOutcome(run, canceled));
+                }
             }
         }
     }
+
+    /// <summary>世代が現在で、ライブラリの終了要求も出ていないときだけ、読込み失敗を表示できます。</summary>
+    private bool CanPresentReadFailures(RunContext run)
+        => IsCurrentGeneration(run) && !run.Library.IsShutdownRequested;
 
     /// <summary>
     /// 集めた読込み失敗を表示するかを決めます。終了中と世代の失効では表示せず、決定を診断へ残します。
@@ -559,7 +732,7 @@ internal sealed class MaintenanceRescanWorkflowOwner
         {
             return false;
         }
-        bool present = IsCurrentGeneration(run);
+        bool present = CanPresentReadFailures(run);
         LogInfoSafely("maintenance_rescan read_failure_notice " + (present ? "presented" : "skipped") + " count=" + count);
         return present;
     }
@@ -568,16 +741,71 @@ internal sealed class MaintenanceRescanWorkflowOwner
     /// 読取りが集めた読込み失敗を、受付と権限を解放した後に一つの通知として表示します。
     /// 完了・取消・失敗のいずれでも捨てず、終了中と世代の失効では表示しません。
     /// 実行の終端と待機は表示の完了を待たず、表示の失敗は診断だけに残します。
+    /// 戻るタスクは、表示が終わるか、表示しないと決まった時点で完了し、失敗しません。
     /// </summary>
-    private void PresentReadFailures(RunContext run)
+    private Task PresentReadFailuresAsync(RunContext run)
     {
-        DispatchNotification(() =>
+        return DispatchNotificationAsync(() => CanPresentReadFailures(run)
+            ? FileDbMutationReport.ShowMaintenanceReadFailuresAsync(dialogs, run.ReadFailures, reportNotificationFailure)
+            : Task.CompletedTask);
+    }
+
+    /// <summary>
+    /// UIの通知文脈で非同期の通知を始め、その完了で完了するタスクを返します。
+    /// 振り分けや通知自体の失敗は診断へ残して完了とし、呼出し元を失敗させません。
+    /// </summary>
+    private Task DispatchNotificationAsync(Func<Task> notification)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
         {
-            if (IsCurrentGeneration(run))
+            dispatchToUi(() =>
             {
-                FileDbMutationReport.ShowMaintenanceReadFailuresAsync(dialogs, run.ReadFailures, reportNotificationFailure).ObserveFault();
-            }
-        });
+                Task shown;
+                try
+                {
+                    shown = notification() ?? Task.CompletedTask;
+                }
+                catch (Exception exception)
+                {
+                    ReportNotificationFailure(exception);
+                    done.TrySetResult(true);
+                    return;
+                }
+                shown.ContinueWith(
+                    task =>
+                    {
+                        if (task.IsFaulted)
+                        {
+                            task.ObserveFault();
+                        }
+                        done.TrySetResult(true);
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            });
+        }
+        catch (Exception exception)
+        {
+            ReportNotificationFailure(exception);
+            done.TrySetResult(true);
+        }
+        return done.Task;
+    }
+
+    /// <summary>
+    /// 選択の再検査の呼出し元へ返す結果です。取消・失効（終了要求・ライブラリの差替え）は失敗ではない結果にし、処理の失敗だけを失敗にします。
+    /// </summary>
+    private static SelectedChartResourceHealthWorkflowResult CreateSelectedOutcome(RunContext run, bool canceled)
+    {
+        if (run.Failure != null && !canceled)
+        {
+            return SelectedChartResourceHealthWorkflowResult.Failed(run.Failure);
+        }
+        return canceled || run.Stale
+            ? SelectedChartResourceHealthWorkflowResult.CanceledByLibrary
+            : SelectedChartResourceHealthWorkflowResult.Completed;
     }
 
     private MaintenanceWorkflowProgress CreateTerminalProgress(RunContext run, bool canceled)
@@ -716,18 +944,53 @@ internal sealed class MaintenanceRescanWorkflowOwner
         };
     }
 
+    /// <summary>一回の再検査の対象に固有の部分です。全譜面と選択の違いを、共有の受付・進捗・終端へ要求として渡します。</summary>
+    private sealed class RescanPlan
+    {
+        internal RescanPlan(
+            string scope,
+            Func<BMSLibrary, Action<MaintenanceWorkflowProgress>, CancellationToken, LibraryFileMutationCapability, MaintenanceReadFailureCollector, MaintenanceWorkflowResult> execute,
+            bool awaitsReadFailureNotice,
+            ChartMaintenanceKind kind)
+        {
+            Kind = kind;
+            Scope = scope;
+            Execute = execute;
+            AwaitsReadFailureNotice = awaitsReadFailureNotice;
+        }
+
+        /// <summary>診断へ残す対象の区分です。</summary>
+        internal string Scope { get; }
+
+        /// <summary>進捗の行の表示名を決める操作の種類です。</summary>
+        internal ChartMaintenanceKind Kind { get; }
+
+        internal Func<BMSLibrary, Action<MaintenanceWorkflowProgress>, CancellationToken, LibraryFileMutationCapability, MaintenanceReadFailureCollector, MaintenanceWorkflowResult> Execute { get; }
+
+        /// <summary>呼出し元の結果を、読込み失敗の案内の表示が終わるまで保留するかです。</summary>
+        internal bool AwaitsReadFailureNotice { get; }
+    }
+
     private sealed class RunContext
     {
-        internal RunContext(long generation, BMSLibrary library, CancellationTokenSource cancellationTokenSource, IDisposable admission)
+        internal RunContext(long generation, BMSLibrary library, CancellationTokenSource cancellationTokenSource, IDisposable admission, RescanPlan plan)
         {
             Generation = generation;
             Library = library;
             CancellationTokenSource = cancellationTokenSource;
             Admission = admission;
+            Plan = plan;
             Capability = library.OperationAdmission.CreateMutationCapability(admission);
         }
 
         internal IDisposable Admission { get; }
+
+        internal RescanPlan Plan { get; }
+
+        /// <summary>選択の再検査の呼出し元へ返す結果です。表示の完了を含む実行の終端で一度だけ確定します。</summary>
+        internal TaskCompletionSource<SelectedChartResourceHealthWorkflowResult> Outcome { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         internal LibraryFileMutationCapability Capability { get; }
         internal MaintenanceWorkflowResult Result { get; set; }
 

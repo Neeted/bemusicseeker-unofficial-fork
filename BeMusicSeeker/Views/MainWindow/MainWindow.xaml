@@ -43,6 +43,7 @@
       <v:playHistorySummaryVisibilityConverter x:Key="playHistorySummaryVisibilityConverter" />
       <v:hiddenWhenAnyTrueVisibilityConverter x:Key="hiddenWhenAnyTrueVisibilityConverter" />
       <v:duplicateMergeCandidateSummaryConverter x:Key="duplicateMergeCandidateSummaryConverter" />
+      <v:audioDuplicateCandidateSummaryConverter x:Key="audioDuplicateCandidateSummaryConverter" />
       <!-- 外枠・サイドバー区切り線1 DIPの内縁へ背景とつまみの外端を合わせる外枠補正を、Paddingで共通に渡す。 -->
       <Style x:Key="MainWindowScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource App.Canonical.ScrollBarStyle}">
         <Style.Triggers>
@@ -105,6 +106,23 @@
       <Style x:Key="searchKeywordClearIconStyle" TargetType="{x:Type v:AppFontIcon}" BasedOn="{StaticResource App.Canonical.FontIconStyle}">
         <Setter Property="Foreground" Value="{DynamicResource App.AccentSubtleBrush}" />
         <Setter Property="Cursor" Value="Hand" />
+      </Style>
+      <Style x:Key="candidateKeywordSearchCompositeStyle" TargetType="{x:Type Border}">
+        <Setter Property="DockPanel.Dock" Value="Right" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Width" Value="260" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource App.SearchBorderBrush}" />
+        <Setter Property="Visibility" Value="{Binding DisplayedCandidatePresentation.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" />
+        <Style.Triggers>
+          <Trigger Property="IsKeyboardFocusWithin" Value="True">
+            <Setter Property="BorderBrush" Value="{DynamicResource App.InputFocusBorderBrush}" />
+          </Trigger>
+        </Style.Triggers>
       </Style>
       <Style x:Key="SidebarSplitterStyle" TargetType="{x:Type GridSplitter}">
         <Setter Property="Focusable" Value="False" />
@@ -186,12 +204,13 @@
           <MenuItem Tag="gb2312" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Encoding_ChineseSimplified_GB2312, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
           <MenuItem Tag="big5" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Encoding_ChineseTraditional_Big5, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
           <MenuItem Tag="" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Mark_fixed, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
+          <MenuItem Tag="redetect" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Redetect_encoding, Mode=OneWay}" Click="fixEncodingSelectedBMS" />
         </MenuItem>
         <MenuItem Name="tableContextMenuItemFullScanCheck">
           <MenuItem.Header>
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.File_scan, Mode=OneWay}" />
           </MenuItem.Header>
-          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckSelectedCharts" />
+          <MenuItem Name="tableContextMenuItemFullScanCheckSelectedCharts" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckSelectedCharts" />
           <MenuItem Name="tableContextMenuItemFullScanCheckAllCharts" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rescan_all_charts, Mode=OneWay}" Click="tableContextMenuItemForceFileScanCheckAllCharts" />
           <MenuItem Name="tableContextMenuItemIgnoreFileScanCheck" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Add_ignore, Mode=OneWay}" Click="ignoreFileScanCheckSelectedCharts" />
           <MenuItem Name="tableContextMenuItemNotIgnoreFileScanCheck" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_ignore, Mode=OneWay}" Click="notIgnoredFileScanCheckSelectedCharts" />
@@ -245,6 +264,7 @@
         <MenuItem Name="tableContextMenuItemOpenURL" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_Url, Mode=OneWay}" Click="tableContextMenuItemOpenURLClick" />
         <MenuItem Name="tableContextMenuItemOpenURLdiff" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_Url_diff, Mode=OneWay}" Click="tableContextMenuItemOpenURLdiffClick" />
         <MenuItem Name="tableContextMenuItemFindExternalPackage" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Find_external_package_from_playlist_md5, Mode=OneWay}" Click="tableContextMenuItemFindExternalPackageClick" />
+        <MenuItem Name="tableContextMenuItemBaseCandidates" Visibility="Collapsed" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_base_candidates, Mode=OneWay}" />
         <Separator />
         <MenuItem Name="tableContextMenuItemRegisterScore" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_chart_viewer, Mode=OneWay}" Click="tableContextMenuItemRegisterBMSFileToScoreViwer" />
         <Separator />
@@ -339,6 +359,16 @@
           </ItemsControl.ItemContainerStyle>
         </MenuItem>
       </ContextMenu>
+      <ContextMenu x:Key="audioDuplicateCandidateContextMenu" HasDropShadow="True">
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_on, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCheckOnClick" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_off, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCheckOffClick" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_candidate_verify_folder, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuVerifyClick" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_copy_details, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCopyDetailsClick" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuOpenExplorerClick" />
+      </ContextMenu>
+      <ContextMenu x:Key="treeViewAudioDuplicateFolderContextMenu" HasDropShadow="True">
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewDuplicateFolderContextMenuOpenExplorerClick" />
+      </ContextMenu>
       <ContextMenu x:Key="treeViewSplitPlacementFolderContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewDuplicateFolderContextMenuOpenExplorerClick" />
       </ContextMenu>
@@ -363,6 +393,7 @@
         <MenuItem Header="TAG" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Tag.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="URL1" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" Visibility="{Binding PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist, Source={StaticResource vm}}" IsChecked="{Binding MainChartList.ColumnsSettings.Url1.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="URL2" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" Visibility="{Binding PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist, Source={StaticResource vm}}" IsChecked="{Binding MainChartList.ColumnsSettings.Url2.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="BASE" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" Visibility="{Binding PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist, Source={StaticResource vm}}" IsChecked="{Binding MainChartList.ColumnsSettings.BaseCandidate.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="WARNING" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Warning.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="COMMENT" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" Visibility="{Binding PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist, Source={StaticResource vm}}" IsChecked="{Binding MainChartList.ColumnsSettings.Comment.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="MEMO" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" Visibility="{Binding PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist, Source={StaticResource vm}}" IsChecked="{Binding MainChartList.ColumnsSettings.Memo.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
@@ -492,6 +523,7 @@
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_on, Mode=OneWay}" Click="duplicateCandidateContextMenuCheckOnClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_off, Mode=OneWay}" Click="duplicateCandidateContextMenuCheckOffClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_verify_group, Mode=OneWay}" Click="duplicateCandidateContextMenuVerifyClick" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_copy_details, Mode=OneWay}" Click="duplicateCandidateContextMenuCopyDetailsClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="duplicateCandidateContextMenuOpenExplorerClick" />
       </ContextMenu>
       <FontFamily x:Key="SovjetBox">/BeMusicSeeker;component/Assets/Fonts/#Sovjet Box</FontFamily>
@@ -698,7 +730,7 @@
                 <Border.Visibility>
                   <MultiBinding Converter="{StaticResource hiddenWhenAnyTrueVisibilityConverter}">
                     <Binding Path="PlaylistWorkspace.IsPlaylistSummaryMode" />
-                    <Binding Path="DisplayedCandidateList.IsViewActive" />
+                    <Binding Path="DisplayedCandidatePresentation.IsViewActive" />
                   </MultiBinding>
                 </Border.Visibility>
                 <Border.Style>
@@ -736,7 +768,7 @@
                       </ContextMenu>
                     </v:DropDownMenuButton.DropDownContextMenu>
                   </v:DropDownMenuButton>
-                  <v:KeywordSearchEditor x:Name="KeywordSearchEditor" AutomationProperties.AutomationId="MainKeywordSearch" Grid.Column="1" Text="{Binding ChartFilters.KeywordFilter, Delay=500, UpdateSourceTrigger=PropertyChanged}" />
+                  <v:KeywordSearchEditor x:Name="KeywordSearchEditor" AutomationProperties.AutomationId="MainKeywordSearch" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Keyword_search_editor_name, Mode=OneWay}" Grid.Column="1" Text="{Binding ChartFilters.KeywordFilter, Delay=500, UpdateSourceTrigger=PropertyChanged}" />
                   <Grid x:Name="KeywordSearchWarningSlot" Grid.Column="2" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
                     <v:AppFontIcon Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Warning}" Foreground="{DynamicResource App.WarningTextBrush}" ToolTip="{Binding ChartFilters.KeywordSearchWarningText, Source={StaticResource vm}}" Visibility="{Binding ChartFilters.HasKeywordSearchWarning, Source={StaticResource vm}, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" />
                   </Grid>
@@ -787,7 +819,7 @@
                       </ContextMenu>
                     </v:DropDownMenuButton.DropDownContextMenu>
                   </v:DropDownMenuButton>
-                  <v:KeywordSearchEditor x:Name="PlaylistSummaryKeywordSearchEditor" Grid.Column="1" Text="{Binding PlaylistWorkspace.PlaylistSummaryKeywordFilter, Delay=500, UpdateSourceTrigger=PropertyChanged}" />
+                  <v:KeywordSearchEditor x:Name="PlaylistSummaryKeywordSearchEditor" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Keyword_search_summary_editor_name, Mode=OneWay}" Grid.Column="1" Text="{Binding PlaylistWorkspace.PlaylistSummaryKeywordFilter, Delay=500, UpdateSourceTrigger=PropertyChanged}" />
                   <Grid x:Name="PlaylistSummaryKeywordSearchWarningSlot" Grid.Column="2" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
                     <v:AppFontIcon Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Warning}" Foreground="{DynamicResource App.WarningTextBrush}" ToolTip="{Binding PlaylistWorkspace.PlaylistSummaryKeywordSearchWarningText}" Visibility="{Binding PlaylistWorkspace.HasPlaylistSummaryKeywordSearchWarning, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" />
                   </Grid>
@@ -811,14 +843,19 @@
                    <MultiBinding Converter="{StaticResource mainSummaryVisibilityConverter}">
                      <Binding Path="PlaylistWorkspace.IsPlaylistSummaryMode" />
                      <Binding Path="PlayHistory.IsViewActive" />
-                     <Binding Path="DisplayedCandidateList.IsViewActive" />
+                     <Binding Path="DisplayedCandidatePresentation.IsViewActive" />
                    </MultiBinding>
                  </TextBlock.Visibility>
                </TextBlock>
               <TextBlock DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{DynamicResource App.TextBrush}" HorizontalAlignment="Left" Visibility="{Binding PlaylistWorkspace.IsPlaylistSummaryMode, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Text="{Binding PlaylistWorkspace.PlaylistSummaryText}" />
-              <Border x:Name="duplicateCandidateExcludeComposite" DockPanel.Dock="Right" Height="24" BorderThickness="1" Width="180" Margin="0,0,2,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{DynamicResource App.ControlBackgroundBrush}" BorderBrush="{DynamicResource App.SearchBorderBrush}" Visibility="{Binding DisplayedCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
+              <Border x:Name="duplicateCandidateExcludeComposite" Style="{StaticResource candidateKeywordSearchCompositeStyle}">
                 <Grid>
-                  <TextBox x:Name="duplicateCandidateExcludeEditor" AutomationProperties.AutomationId="DuplicateCandidateExclude" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_exclude_search, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_exclude_search, Mode=OneWay}" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource App.TextBrush}" CaretBrush="{DynamicResource App.TextBrush}" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding DisplayedCandidateList.ExcludeText, Delay=300, UpdateSourceTrigger=PropertyChanged}" />
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="20" />
+                  </Grid.ColumnDefinitions>
+                  <v:KeywordSearchEditor x:Name="duplicateCandidateExcludeEditor" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_exclude_search, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_exclude_search, Mode=OneWay}" DataContext="{Binding DisplayedCandidatePresentation}" DataContextChanged="DuplicateCandidateExcludeEditorDataContextChanged" Text="{Binding ExcludeText, Delay=300, UpdateSourceTrigger=PropertyChanged}" />
                   <TextBlock x:Name="duplicateCandidateExcludePlaceholder" IsHitTestVisible="False" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource App.SubtleTextBrush}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_exclude_placeholder, Mode=OneWay}">
                     <TextBlock.Style>
                       <Style TargetType="{x:Type TextBlock}">
@@ -831,10 +868,29 @@
                       </Style>
                     </TextBlock.Style>
                   </TextBlock>
+                  <Grid Grid.Column="1" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
+                    <v:AppFontIcon x:Name="duplicateCandidateExcludeWarningIcon" Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Warning}" Foreground="{DynamicResource App.WarningTextBrush}" ToolTip="{Binding DisplayedCandidatePresentation.ExcludeWarningText}" Visibility="{Binding DisplayedCandidatePresentation.ExcludeWarningText, Converter={StaticResource stringToVisibilityCollapsedConverter}}" />
+                  </Grid>
+                  <Grid Grid.Column="2" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
+                    <v:AppFontIcon x:Name="duplicateCandidateExcludeClearIcon" Style="{StaticResource searchKeywordClearIconStyle}" Glyph="{StaticResource App.IconGlyph.Clear}" Visibility="{Binding Text, ElementName=duplicateCandidateExcludeEditor, Converter={StaticResource stringToVisibilityHiddenConverter}}" MouseLeftButtonDown="DuplicateCandidateExcludeClearMouseLeftButtonDown" />
+                  </Grid>
                 </Grid>
               </Border>
-              <Border x:Name="duplicateCandidateSearchComposite" DockPanel.Dock="Right" Height="24" BorderThickness="1" Width="260" Margin="0,0,2,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{DynamicResource App.ControlBackgroundBrush}" BorderBrush="{DynamicResource App.SearchBorderBrush}" Visibility="{Binding DisplayedCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
-                <TextBox x:Name="duplicateCandidateSearchEditor" AutomationProperties.AutomationId="DuplicateCandidateSearch" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_search, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_search, Mode=OneWay}" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource App.TextBrush}" CaretBrush="{DynamicResource App.TextBrush}" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding DisplayedCandidateList.SearchText, Delay=300, UpdateSourceTrigger=PropertyChanged}" />
+              <Border x:Name="duplicateCandidateSearchComposite" Style="{StaticResource candidateKeywordSearchCompositeStyle}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="20" />
+                  </Grid.ColumnDefinitions>
+                  <v:KeywordSearchEditor x:Name="duplicateCandidateSearchEditor" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_search, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_search, Mode=OneWay}" DataContext="{Binding DisplayedCandidatePresentation}" DataContextChanged="DuplicateCandidateSearchEditorDataContextChanged" Text="{Binding SearchText, Delay=300, UpdateSourceTrigger=PropertyChanged}" />
+                  <Grid Grid.Column="1" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
+                    <v:AppFontIcon x:Name="duplicateCandidateSearchWarningIcon" Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Warning}" Foreground="{DynamicResource App.WarningTextBrush}" ToolTip="{Binding DisplayedCandidatePresentation.SearchWarningText}" Visibility="{Binding DisplayedCandidatePresentation.SearchWarningText, Converter={StaticResource stringToVisibilityCollapsedConverter}}" />
+                  </Grid>
+                  <Grid Grid.Column="2" Style="{StaticResource searchKeywordAffordanceSlotStyle}">
+                    <v:AppFontIcon x:Name="duplicateCandidateSearchClearIcon" Style="{StaticResource searchKeywordClearIconStyle}" Glyph="{StaticResource App.IconGlyph.Clear}" Visibility="{Binding Text, ElementName=duplicateCandidateSearchEditor, Converter={StaticResource stringToVisibilityHiddenConverter}}" MouseLeftButtonDown="DuplicateCandidateSearchClearMouseLeftButtonDown" />
+                  </Grid>
+                </Grid>
               </Border>
               <TextBlock x:Name="duplicateCandidateSummaryText" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{DynamicResource App.TextBrush}" HorizontalAlignment="Left" Visibility="{Binding DisplayedCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
                 <TextBlock.Text>
@@ -842,6 +898,15 @@
                     <Binding Source="{x:Static vm:ResourceService.Current}" Path="Resources" Mode="OneWay" />
                     <Binding Path="DisplayedCandidateList.VisibleGroupCount" />
                     <Binding Path="DisplayedCandidateList.SelectedGroupCount" />
+                  </MultiBinding>
+                </TextBlock.Text>
+              </TextBlock>
+              <TextBlock x:Name="audioDuplicateCandidateSummaryText" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{DynamicResource App.TextBrush}" HorizontalAlignment="Left" Visibility="{Binding AudioDuplicateCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
+                <TextBlock.Text>
+                  <MultiBinding Converter="{StaticResource audioDuplicateCandidateSummaryConverter}">
+                    <Binding Source="{x:Static vm:ResourceService.Current}" Path="Resources" Mode="OneWay" />
+                    <Binding Path="AudioDuplicateCandidateList.VisibleGroupCount" />
+                    <Binding Path="AudioDuplicateCandidateList.SelectedGroupCount" />
                   </MultiBinding>
                 </TextBlock.Text>
               </TextBlock>
@@ -918,76 +983,87 @@
                  <Binding Path="PlaylistWorkspace.IsPlaylistSummaryMode" />
                </MultiBinding>
              </Border.Visibility>
-            <DockPanel LastChildFill="True">
-              <TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource App.WarningTextBrush}" Text="{Binding PlayHistory.SummaryDiagnosticText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,2,0" Visibility="{Binding PlayHistory.SummaryDiagnosticText, Converter={StaticResource stringToVisibilityCollapsedConverter}}" />
-              <ItemsControl ItemsSource="{Binding PlayHistory.SummaryCards}">
-                <ItemsControl.ItemsPanel>
-                  <ItemsPanelTemplate>
-                    <WrapPanel Orientation="Horizontal" />
-                  </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Button Command="{Binding DataContext.PlayHistory.ToggleSummaryFilterCommand, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}" CommandParameter="{Binding}" ToolTip="{Binding FilterText}">
-                      <Button.Style>
-                        <Style TargetType="{x:Type Button}">
-                          <Setter Property="OverridesDefaultStyle" Value="True" />
-                          <Setter Property="Background" Value="Transparent" />
-                          <Setter Property="BorderThickness" Value="0" />
-                          <Setter Property="Padding" Value="0" />
-                          <Setter Property="Focusable" Value="False" />
-                          <Setter Property="IsTabStop" Value="False" />
-                          <Setter Property="Cursor" Value="Arrow" />
-                          <Setter Property="Template">
-                            <Setter.Value>
-                              <ControlTemplate TargetType="{x:Type Button}">
-                                <ContentPresenter />
-                              </ControlTemplate>
-                            </Setter.Value>
-                          </Setter>
+            <ItemsControl ItemsSource="{Binding PlayHistory.SummaryCards}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Command="{Binding DataContext.PlayHistory.ToggleSummaryFilterCommand, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}" CommandParameter="{Binding}" ToolTip="{Binding FilterText}">
+                    <Button.Style>
+                      <Style TargetType="{x:Type Button}">
+                        <Setter Property="OverridesDefaultStyle" Value="True" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="IsTabStop" Value="False" />
+                        <Setter Property="Cursor" Value="Arrow" />
+                        <Setter Property="Template">
+                          <Setter.Value>
+                            <ControlTemplate TargetType="{x:Type Button}">
+                              <ContentPresenter />
+                            </ControlTemplate>
+                          </Setter.Value>
+                        </Setter>
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsFilterable}" Value="True">
+                            <Setter Property="Cursor" Value="Hand" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <Border BorderThickness="1" Margin="0,0,4,0">
+                      <Border.Style>
+                        <Style TargetType="{x:Type Border}">
+                          <Setter Property="Padding" Value="8,2" />
+                          <Setter Property="BorderBrush" Value="{DynamicResource App.StrongBorderBrush}" />
+                          <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
                           <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsFilterable}" Value="True">
-                              <Setter Property="Cursor" Value="Hand" />
+                            <DataTrigger Binding="{Binding Compact}" Value="True">
+                              <Setter Property="Padding" Value="4,2" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                              <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
+                              <Setter Property="BorderBrush" Value="{DynamicResource App.AccentBrush}" />
                             </DataTrigger>
                           </Style.Triggers>
                         </Style>
-                      </Button.Style>
-                      <Border BorderThickness="1" Margin="0,0,4,0">
-                        <Border.Style>
-                          <Style TargetType="{x:Type Border}">
-                            <Setter Property="MinWidth" Value="82" />
-                            <Setter Property="Padding" Value="8,2" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource App.StrongBorderBrush}" />
-                            <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding Compact}" Value="True">
-                                <Setter Property="MinWidth" Value="58" />
-                                <Setter Property="Padding" Value="4,2" />
-                              </DataTrigger>
-                              <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
-                                <Setter Property="BorderBrush" Value="{DynamicResource App.AccentBrush}" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </Border.Style>
-                        <Grid>
-                          <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                          </Grid.ColumnDefinitions>
-                          <TextBlock Grid.Column="0" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Text="{Binding Label}" TextAlignment="Center" VerticalAlignment="Center" Margin="0,0,4,0" />
-                          <TextBlock Grid.Column="1" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource App.TextBrush}" Text="{Binding Value}" TextAlignment="Center" VerticalAlignment="Center" />
-                        </Grid>
-                      </Border>
-                    </Button>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </DockPanel>
+                      </Border.Style>
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Text="{Binding Label}" TextAlignment="Center" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <TextBlock Grid.Column="1" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource App.TextBrush}" Text="{Binding Value}" TextAlignment="Center" VerticalAlignment="Center" />
+                      </Grid>
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </Border>
           <Border x:Name="duplicateCandidateOperationBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4" Visibility="{Binding DisplayedCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
             <StackPanel Orientation="Vertical">
+              <!-- 重複・分裂配置のどちらの一覧でも、表示中の一覧の値へ接続する。切替えで案内は出さず、値の保持は一覧の管理主体が担う。 -->
+              <StackPanel x:Name="duplicateCandidateAudioEquivalenceRow" AutomationProperties.AutomationId="DuplicateCandidateAudioEquivalenceRow" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,4">
+                <CheckBox x:Name="duplicateCandidateAudioEquivalenceCheckBox" Style="{StaticResource App.Canonical.CheckBoxStyle}" AutomationProperties.AutomationId="DuplicateCandidateAudioEquivalence" VerticalAlignment="Center" Margin="4,0,12,0" IsChecked="{Binding DisplayedCandidateList.AudioEquivalenceEnabled, Mode=TwoWay}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_audio_equivalence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_audio_equivalence_tooltip, Mode=OneWay}" />
+                <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Margin="0,0,4,0" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup, Mode=OneWay}" />
+                <ComboBox x:Name="duplicateCandidateCollisionCleanupComboBox" AutomationProperties.AutomationId="DuplicateCandidateCollisionCleanup" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" VerticalAlignment="Center" FontSize="12" IsEditable="False" SelectedValuePath="Tag" SelectedValue="{Binding DisplayedCandidateList.CollisionCleanupMode, Mode=TwoWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_tooltip, Mode=OneWay}">
+                  <ComboBoxItem Tag="{x:Static vm:DuplicateMergeCollisionCleanupMode.KeepBoth}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_keep_both, Mode=OneWay}" />
+                  <ComboBoxItem Tag="{x:Static vm:DuplicateMergeCollisionCleanupMode.KeepOgg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_keep_ogg, Mode=OneWay}" />
+                  <ComboBoxItem Tag="{x:Static vm:DuplicateMergeCollisionCleanupMode.KeepWav}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav, Mode=OneWay}" />
+                </ComboBox>
+                <CheckBox x:Name="duplicateCandidateQuickCompareCheckBox" Style="{StaticResource App.Canonical.CheckBoxStyle}" AutomationProperties.AutomationId="DuplicateCandidateQuickCompare" Click="duplicateCandidateQuickCompareClick" VerticalAlignment="Center" Margin="12,0,0,0" IsChecked="{Binding DisplayedCandidateList.QuickCompareEnabled, Mode=OneWay}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_quick_compare, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_quick_compare_tooltip, Mode=OneWay}" />
+                <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Margin="12,0,4,0" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method, Mode=OneWay}" />
+                <ComboBox x:Name="duplicateCandidateDeleteModeComboBox" AutomationProperties.AutomationId="DuplicateCandidateDeleteMode" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" VerticalAlignment="Center" FontSize="12" IsEditable="False" SelectedValuePath="Tag" SelectedValue="{Binding DisplayedCandidateList.DeleteMethod, Mode=TwoWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_tooltip, Mode=OneWay}">
+                  <ComboBoxItem Tag="{x:Static lib:DuplicateOrganizeDeleteMethod.MoveToRecycleBin}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Mode=OneWay}" />
+                  <ComboBoxItem Tag="{x:Static lib:DuplicateOrganizeDeleteMethod.DeletePermanently}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_permanent, Mode=OneWay}" />
+                </ComboBox>
+              </StackPanel>
               <StackPanel x:Name="splitPlacementCriteriaRow" AutomationProperties.AutomationId="SplitPlacementCriteriaRow" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,4" Visibility="{Binding DisplaysSplitPlacementCandidateList, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
                 <StackPanel.Resources>
                   <Style x:Key="splitPlacementResearchButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.CompactButtonStyle}">
@@ -1089,10 +1165,38 @@
                 <Button x:Name="duplicateCandidatePreferredDestinationsButton" AutomationProperties.AutomationId="DuplicateCandidatePreferredDestinations" Click="duplicateCandidatePreferredDestinationsClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_preferred_destinations, Mode=OneWay}" />
                 <Button x:Name="duplicateCandidateVerifyButton" AutomationProperties.AutomationId="DuplicateCandidateVerify" Click="duplicateCandidateVerifyClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_verify_selected, Mode=OneWay}" />
                 <Button x:Name="duplicateCandidateOrganizeButton" AutomationProperties.AutomationId="DuplicateCandidateOrganize" Click="duplicateCandidateOrganizeClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_batch_organize_selected, Mode=OneWay}" />
-                <CheckBox x:Name="duplicateCandidateQuickCompareCheckBox" Style="{StaticResource App.Canonical.CheckBoxStyle}" AutomationProperties.AutomationId="DuplicateCandidateQuickCompare" Click="duplicateCandidateQuickCompareClick" VerticalAlignment="Center" Margin="8,0,0,0" IsChecked="{Binding DisplayedCandidateList.QuickCompareEnabled, Mode=OneWay}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_quick_compare, Mode=OneWay}" />
               </StackPanel>
             </StackPanel>
           </Border>
+          <Border x:Name="audioDuplicateCandidateOperationBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4" Visibility="{Binding AudioDuplicateCandidateList.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" AutomationProperties.AutomationId="AudioDuplicateCandidateOperationRow">
+              <StackPanel.Resources>
+                <!-- 見た目（配色・テンプレート・状態）は共通の省スペースボタンのスタイルに任せ、ここでは余白だけを足す。 -->
+                <Style TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.CompactButtonStyle}">
+                  <Setter Property="Margin" Value="0,0,4,0" />
+                </Style>
+              </StackPanel.Resources>
+              <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Margin="4,0,4,0" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup, Mode=OneWay}" />
+              <ComboBox x:Name="audioDuplicateCandidateCollisionCleanupComboBox" AutomationProperties.AutomationId="AudioDuplicateCandidateCollisionCleanup" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" VerticalAlignment="Center" FontSize="12" Margin="0,0,12,0" IsEditable="False" SelectedValuePath="Tag" SelectedValue="{Binding AudioDuplicateCandidateList.CollisionCleanupMode, Mode=TwoWay}">
+                <ComboBoxItem Tag="{x:Static vm:AudioDuplicateCollisionCleanupMode.KeepOgg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_keep_ogg, Mode=OneWay}" />
+                <ComboBoxItem Tag="{x:Static vm:AudioDuplicateCollisionCleanupMode.KeepWav}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav, Mode=OneWay}" />
+              </ComboBox>
+              <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource App.SubtleTextBrush}" Margin="0,0,4,0" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method, Mode=OneWay}" />
+              <ComboBox x:Name="audioDuplicateCandidateDeleteModeComboBox" AutomationProperties.AutomationId="AudioDuplicateCandidateDeleteMode" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" VerticalAlignment="Center" FontSize="12" Margin="0,0,12,0" IsEditable="False" SelectedValuePath="Tag" SelectedValue="{Binding AudioDuplicateCandidateList.DeleteMethod, Mode=TwoWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_tooltip, Mode=OneWay}">
+                <ComboBoxItem Tag="{x:Static lib:DuplicateOrganizeDeleteMethod.MoveToRecycleBin}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Mode=OneWay}" />
+                <ComboBoxItem Tag="{x:Static lib:DuplicateOrganizeDeleteMethod.DeletePermanently}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_delete_method_permanent, Mode=OneWay}" />
+              </ComboBox>
+              <Button x:Name="audioDuplicateCandidateSelectVisibleButton" AutomationProperties.AutomationId="AudioDuplicateCandidateSelectVisible" Click="audioDuplicateCandidateSelectVisibleClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_select_visible, Mode=OneWay}" />
+              <Button x:Name="audioDuplicateCandidateClearVisibleButton" AutomationProperties.AutomationId="AudioDuplicateCandidateClearVisible" Click="audioDuplicateCandidateClearVisibleClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_clear_visible, Mode=OneWay}" />
+              <Button x:Name="audioDuplicateCandidateVerifyButton" AutomationProperties.AutomationId="AudioDuplicateCandidateVerify" Click="audioDuplicateCandidateVerifyClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_candidate_verify_selected, Mode=OneWay}" />
+              <Button x:Name="audioDuplicateCandidateOrganizeButton" AutomationProperties.AutomationId="AudioDuplicateCandidateOrganize" Click="audioDuplicateCandidateOrganizeClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_organize_selected, Mode=OneWay}" />
+            </StackPanel>
+          </Border>
+          <v:CustomTableView x:Name="customTableAudioDuplicateCandidates" AutomationProperties.AutomationId="AudioDuplicateCandidateTable" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_candidate_list, Mode=OneWay}" Grid.Row="3" Grid.ColumnSpan="1" Grid.Column="1" DataContext="{Binding AudioDuplicateCandidateList}" RowHeight="{Binding DataContext.ViewSettings.CustomTableRowHeight, ElementName=window, Mode=OneWay}" HeaderHeight="{Binding DataContext.ViewSettings.CustomTableHeaderHeight, ElementName=window, Mode=OneWay}" TextFontFamily="{DynamicResource App.TableFontFamily}" TextFontSize="{Binding DataContext.ViewSettings.CustomTableFontSize, ElementName=window, Mode=OneWay}" ItemsSource="{Binding Rows, Mode=OneWay}" AudioDuplicateCandidateColumnsSettings="{Binding ColumnsSettings, Mode=OneWay}" SortColumnName="{Binding SortColumnName, Mode=OneWay}" SortDirection="{Binding SortDirection, Mode=OneWay}" SortRequested="customTableAudioDuplicateCandidates_SortRequested" RowActivated="customTableAudioDuplicateCandidates_RowActivated" RowContextMenuRequested="customTableAudioDuplicateCandidates_RowContextMenuRequested" CellActionRequested="customTableAudioDuplicateCandidates_CellActionRequested" KeyDown="customTableAudioDuplicateCandidates_KeyDown" Visibility="{Binding IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
+            <v:CustomTableView.Resources>
+              <Style x:Key="App.Canonical.ListScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowListScrollBarStyle}" />
+            </v:CustomTableView.Resources>
+          </v:CustomTableView>
           <v:CustomTableView x:Name="customTableDuplicateCandidates" AutomationProperties.AutomationId="DuplicateCandidateTable" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_list, Mode=OneWay}" Grid.Row="3" Grid.ColumnSpan="1" Grid.Column="1" DataContext="{Binding DisplayedCandidateList}" RowHeight="{Binding DataContext.ViewSettings.CustomTableRowHeight, ElementName=window, Mode=OneWay}" HeaderHeight="{Binding DataContext.ViewSettings.CustomTableHeaderHeight, ElementName=window, Mode=OneWay}" TextFontFamily="{DynamicResource App.TableFontFamily}" TextFontSize="{Binding DataContext.ViewSettings.CustomTableFontSize, ElementName=window, Mode=OneWay}" ItemsSource="{Binding Rows, Mode=OneWay}" DuplicateCandidateColumnsSettings="{Binding ColumnsSettings, Mode=OneWay}" SortColumnName="{Binding SortColumnName, Mode=OneWay}" SortDirection="{Binding SortDirection, Mode=OneWay}" SortRequested="customTableDuplicateCandidates_SortRequested" RowActivated="customTableDuplicateCandidates_RowActivated" RowContextMenuRequested="customTableDuplicateCandidates_RowContextMenuRequested" CellActionRequested="customTableDuplicateCandidates_CellActionRequested" KeyDown="customTableDuplicateCandidates_KeyDown" Visibility="{Binding IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
             <v:CustomTableView.Resources>
               <Style x:Key="App.Canonical.ListScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowListScrollBarStyle}" />
@@ -1102,7 +1206,7 @@
             <v:CustomTableView.Visibility>
               <MultiBinding Converter="{StaticResource hiddenWhenAnyTrueVisibilityConverter}">
                 <Binding Path="DataContext.PlaylistWorkspace.IsPlaylistSummaryMode" ElementName="window" />
-                <Binding Path="DataContext.DisplayedCandidateList.IsViewActive" ElementName="window" />
+                <Binding Path="DataContext.DisplayedCandidatePresentation.IsViewActive" ElementName="window" />
               </MultiBinding>
             </v:CustomTableView.Visibility>
             <v:CustomTableView.Style>
@@ -1602,6 +1706,7 @@
                   </Style>
                 </ItemsControl.ItemContainerStyle>
                 <TreeViewItem Name="treeViewItemFullScanCheckAllCharts" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Full_scan_all_charts, Mode=OneWay}" Selected="fullScanAllChartsFolderSelect" />
+                <TreeViewItem Name="treeViewItemFullScanCheckWavMissing" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Wav_missing, Mode=OneWay}" Selected="fullScanCheckWavMissingFolderSelect" />
                 <TreeViewItem Name="treeViewItemFullScanCheckIgnored" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Ignore_list, Mode=OneWay}" Selected="fullScanCheckIgnoredFolderSelect" />
               </TreeViewItem>
               <TreeViewItem Name="treeViewItemSearchDuplicated" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Search_duplicates, Mode=OneWay}" ItemsSource="{Binding MaintenanceTree.DuplicateTreeChildren}" ItemContainerStyleSelector="{DynamicResource duplicateTreeItemContainerStyleSelector}" HeaderTemplate="{StaticResource ResourceKey=templateTreeViewItemHeaderMaintenanceDuplicateFolder}" Selected="dupulicateFileCheckFolderSelect" VirtualizingStackPanel.CleanUpVirtualizedItem="treeSelectionCleanUpVirtualizedItem">
@@ -1682,6 +1787,46 @@
                       <EventSetter Event="VirtualizingStackPanel.CleanUpVirtualizedItem" Handler="treeSelectionCleanUpVirtualizedItem" />
                     </Style>
                     <v:duplicateTreeItemContainerStyleSelector x:Key="splitPlacementTreeItemContainerStyleSelector" GroupStyle="{StaticResource styleSplitPlacementGroupTreeItem}" CandidateListStyle="{StaticResource styleSplitPlacementCandidateListTreeItem}" />
+                  </ResourceDictionary>
+                </FrameworkElement.Resources>
+              </TreeViewItem>
+              <TreeViewItem Name="treeViewItemSearchAudioDuplicate" AutomationProperties.AutomationId="AudioDuplicateTreeRoot" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Search_audio_duplicate, Mode=OneWay}" ItemsSource="{Binding MaintenanceTree.AudioDuplicateTreeChildren}" ItemContainerStyleSelector="{DynamicResource audioDuplicateTreeItemContainerStyleSelector}" HeaderTemplate="{StaticResource ResourceKey=templateTreeViewItemHeaderMaintenance}" Selected="audioDuplicateCheckFolderSelect" PreviewMouseLeftButtonDown="audioDuplicateRootPreviewMouseLeftButtonDown" KeyDown="audioDuplicateRootKeyDown" VirtualizingStackPanel.CleanUpVirtualizedItem="treeSelectionCleanUpVirtualizedItem">
+                <FrameworkElement.Resources>
+                  <ResourceDictionary>
+                    <DataTemplate x:Key="templateTreeViewItemHeaderAudioDuplicateGroup">
+                      <StackPanel Orientation="Horizontal" DataContext="{Binding DataContext, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type TreeViewItem}}}">
+                        <v:AppFontIcon Style="{StaticResource styleTreeViewItemIconFolder}" />
+                        <TextBlock Style="{StaticResource styleTreeViewItemTextBlockCommon}" Text="{Binding Header}" />
+                      </StackPanel>
+                    </DataTemplate>
+                    <Style x:Key="styleAudioDuplicateGroupTreeItem" TargetType="{x:Type TreeViewItem}">
+                      <Setter Property="FrameworkElement.FocusVisualStyle" Value="{x:Null}" />
+                      <Setter Property="Header" Value="{Binding Header}" />
+                      <Setter Property="HeaderTemplate" Value="{StaticResource templateTreeViewItemHeaderAudioDuplicateGroup}" />
+                      <Setter Property="ItemsSource" Value="{Binding Folders}" />
+                      <Setter Property="Template" Value="{StaticResource TreeViewItemFullWidth}" />
+                      <EventSetter Event="VirtualizingStackPanel.CleanUpVirtualizedItem" Handler="treeSelectionCleanUpVirtualizedItem" />
+                      <Setter Property="ItemContainerStyle">
+                        <Setter.Value>
+                          <Style TargetType="{x:Type TreeViewItem}">
+                            <Setter Property="FrameworkElement.FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="HeaderTemplate" Value="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder2}" />
+                            <Setter Property="Header" Value="{Binding Mode=OneWay, Converter={StaticResource fileNameConverter}}" />
+                            <Setter Property="FrameworkElement.ToolTip" Value="{Binding Mode=OneWay}" />
+                            <Setter Property="FrameworkElement.ContextMenu" Value="{StaticResource treeViewAudioDuplicateFolderContextMenu}" />
+                            <Setter Property="Template" Value="{StaticResource TreeViewItemFullWidth}" />
+                          </Style>
+                        </Setter.Value>
+                      </Setter>
+                    </Style>
+                    <Style x:Key="styleAudioDuplicateCandidateListTreeItem" TargetType="{x:Type TreeViewItem}">
+                      <Setter Property="FrameworkElement.FocusVisualStyle" Value="{x:Null}" />
+                      <Setter Property="Header" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_candidate_list, Mode=OneWay}" />
+                      <Setter Property="HeaderTemplate" Value="{StaticResource templateTreeViewItemHeaderMaintenanceSubFolder}" />
+                      <Setter Property="Template" Value="{StaticResource TreeViewItemFullWidth}" />
+                      <EventSetter Event="VirtualizingStackPanel.CleanUpVirtualizedItem" Handler="treeSelectionCleanUpVirtualizedItem" />
+                    </Style>
+                    <v:duplicateTreeItemContainerStyleSelector x:Key="audioDuplicateTreeItemContainerStyleSelector" GroupStyle="{StaticResource styleAudioDuplicateGroupTreeItem}" CandidateListStyle="{StaticResource styleAudioDuplicateCandidateListTreeItem}" />
                   </ResourceDictionary>
                 </FrameworkElement.Resources>
               </TreeViewItem>

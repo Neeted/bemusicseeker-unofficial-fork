@@ -166,11 +166,13 @@ internal sealed class CatalogMaintenanceOwner
         }
     }
 
-    /// <summary>保守結果を現在値へ確定し、更新がなければ既存の健全性索引を完了後の入力版へ接続します。明示した選択保留は資源だけを再調査し、成功結果を保存差分と独立して返します。保留の評価結果は項目の寿命内だけで使い、songと保守行を読み書きしません。読取りに失敗した対象は窓口へ出さず結果へ集めます。</summary>
+    /// <summary>保守結果を現在値へ確定し、更新がなければ既存の健全性索引を完了後の入力版へ接続します。明示した選択保留は、文字コード再判定と指定・マークでは新しい文字コードで読み直し、それ以外の区分では資源だけを再調査して、成功結果を保存差分と独立して返します。保留の評価結果はどの区分でも項目の寿命内だけで使い、songと保守行を読み書きしません。文字コード操作の区分の保存失敗では、健全性索引を無効にし、失敗記録の段階名を文字コードの保存失敗にします。読取りに失敗した対象は窓口へ出さず結果へ集めます。</summary>
     /// <param name="readFailures">読込み失敗の収集先。呼出元が保守の例外経路でも失敗を回収する場合に渡し、省略時は結果が保持します。</param>
+    /// <param name="resourceScanPaths">対象のうち <paramref name="kind"/> に関わらずリソーススキャンで評価する所持譜面の経路。一つの保存で、新規解析の追加譜面と再評価する既存譜面を一緒に確定する場合に渡します。</param>
+    /// <param name="assignedEncoding">文字コードの指定の名前です。空ならマークです。<see cref="MaintenanceEvaluationKind.EncodingAssignment"/> だけが使います。</param>
     internal CatalogMaintenanceOperationReceipt ApplyMaintenance(
         ResourceMaintenanceTargetSet targetSet,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         Action<MaintenanceWorkflowProgress> progressReporter,
         CancellationToken cancellationToken,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode,
@@ -179,7 +181,9 @@ internal sealed class CatalogMaintenanceOwner
         Action<CatalogWriteFailureFact> captureFailureFact = null,
         Action<Action> postCommitEffectsObserver = null,
         IReadOnlySet<string> selectedPendingPaths = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null,
+        string assignedEncoding = null)
     {
         List<ChartFile> targetCharts = [.. (targetSet.Charts ?? [])
             .Where(chart => chart != null)];
@@ -222,7 +226,7 @@ internal sealed class CatalogMaintenanceOwner
                 {
                     workflowResult = maintenanceService.UpdateMaintenanceInfo(
                         targetCharts,
-                        forceUpdate,
+                        kind,
                         catalogMutationOwner.ApplyMaintenanceWriteUnderGuard,
                         new ResourceHealthLookupContext(resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache),
                         logPerformanceOverride ?? logPerformance,
@@ -232,7 +236,7 @@ internal sealed class CatalogMaintenanceOwner
                         effects =>
                         {
                             postCommitEffects = effects;
-                        }, selectedPendingPaths, readFailures);
+                        }, selectedPendingPaths, readFailures, resourceScanPaths, assignedEncoding);
                     if (workflowResult?.HasUpdates == true)
                     {
                         basicValuesChanged = ApplyCommittedCurrentValues(workflowResult.ChangedCharts);
@@ -245,7 +249,13 @@ internal sealed class CatalogMaintenanceOwner
                 {
                     if (!durableCommitBoundaryReached)
                     {
-                        failureFact = CreateMaintenanceWriteFailureFact(ex, mutationReason);
+                        bool encodingOperation = kind is MaintenanceEvaluationKind.EncodingAssignment or MaintenanceEvaluationKind.EncodingRedetection;
+                        failureFact = CreateMaintenanceWriteFailureFact(ex, encodingOperation ? EncodingUpsertFailedReason : mutationReason);
+                        if (encodingOperation)
+                        {
+                            // 文字コード操作の保存失敗は、従来どおり健全性索引を無効にして次の参照で作り直します。
+                            resourceHealthOwner.ForceInvalidate(EncodingUpsertFailedReason);
+                        }
                     }
                     throw;
                 }
@@ -340,65 +350,6 @@ internal sealed class CatalogMaintenanceOwner
         }
     }
 
-    /// <summary>所持の現行値と明示した保留項目から文字コード変更を準備し、所持分のDB成功後に現在値の反映を許可します。保留だけならDB保存を要求せず、その項目の寿命内に保持します。</summary>
-    internal MaintenanceEncodingUpdateResult ApplyEncoding(IEnumerable<ChartFile> charts, string encoding,
-        IReadOnlyList<PackageChartEntry> pendingEntries = null)
-    {
-        MaintenanceEncodingUpdateResult result;
-        bool durable = false;
-        try
-        {
-            using (catalogMutationOwner.EnterMaintenanceWriteGuard())
-            {
-                List<ChartFile> targets;
-                lock (ownedCollectionOwner.Gate)
-                {
-                    targets = [.. (charts ?? []).Where(chart => chart?.Token != null)
-                        .Select(chart => ownedCollectionOwner.Collection.ResolveCurrentChart(LibraryChartRef.FromChartFile(chart)))
-                        .Where(chart => chart != null)];
-                }
-                targets.AddRange((pendingEntries ?? []).Select(entry => entry.Chart).Where(chart => chart.Token == null));
-                result = maintenanceService.ApplyEncoding(targets, encoding);
-                var ownedKeys = targets.Where(chart => chart.Token != null).Select(chart => (chart.Path, chart.Md5)).ToHashSet();
-                result.SongMetadataUpdates.RemoveAll(value => !ownedKeys.Contains((value.Path, value.Hash)));
-                if (result.ChangedCharts.Count == 0)
-                {
-                    return result;
-                }
-
-                using ResourceHealthIndexOwner.ResourceHealthInputMutation inputMutation = result.SongMetadataUpdates.Count > 0 || result.MaintenanceInfosToUpsert.Any(value => ownedKeys.Contains((value.Path, value.Hash)))
-                    ? resourceHealthOwner.BeginInputMutation() : null;
-                var writeRequest = new CatalogMaintenanceWriteRequest(
-                    result.MaintenanceInfosToUpsert.Where(value => ownedKeys.Contains((value.Path, value.Hash))),
-                    result.SongMetadataUpdates, currentValues: result.ChangedCharts);
-                if (writeRequest.HasChanges && !catalogMutationOwner.ApplyMaintenanceWriteUnderGuard(writeRequest).Applied)
-                {
-                    throw new InvalidOperationException("Encoding changes were not persisted.");
-                }
-
-                durable = true;
-                ApplyCommittedCurrentValues(result.ChangedCharts.Where(chart => chart.Token != null));
-                if (inputMutation != null)
-                {
-                    result.ResourceHealthMutation.UpdatedTargets.AddRange(result.ChangedCharts.Where(chart => chart.Token != null));
-                    result.ResourceHealthMutation.DeltaBaseResourceHealthInputVersion = inputMutation.BaseInputVersion;
-                    result.ResourceHealthMutation.DeltaTargetResourceHealthInputVersion = inputMutation.TargetInputVersion;
-                    result.ResourceHealthMutation.InvalidateIfDeltaFails = true;
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            if (!durable)
-            {
-                resourceHealthOwner.ForceInvalidate("lr2_song_db_encoding_upsert_failed");
-                PublishCatalogWriteFailureFactBestEffort(CreateMaintenanceWriteFailureFact(exception, "lr2_song_db_encoding_upsert_failed"));
-            }
-            throw;
-        }
-        return result;
-    }
-
     /// <summary>保守が変更する値だけを現在値へ採用し、実変更batchを一回確定します。</summary>
     private bool ApplyCommittedCurrentValues(IEnumerable<ChartFile> values)
     {
@@ -429,11 +380,14 @@ internal sealed class CatalogMaintenanceOwner
         catalogMutationOwner.PublishCatalogWriteFailureFactBestEffort(failureFact);
     }
 
+    /// <summary>文字コードの指定・マーク・再判定の保存失敗を表す理由名です。失敗記録の段階名と健全性索引の無効化の理由に使います。</summary>
+    internal const string EncodingUpsertFailedReason = "lr2_song_db_encoding_upsert_failed";
+
     private static CatalogWriteFailureFact CreateMaintenanceWriteFailureFact(Exception exception, string reason)
     {
-        bool encodingUpsert = string.Equals(reason, "lr2_song_db_encoding_upsert_failed", StringComparison.Ordinal);
+        bool encodingUpsert = string.Equals(reason, EncodingUpsertFailedReason, StringComparison.Ordinal);
         string stage = encodingUpsert
-            ? "lr2_song_db_encoding_upsert_failed"
+            ? EncodingUpsertFailedReason
             : "lr2_song_db_maintenance_write_failed";
         return new CatalogWriteFailureFact(
             runId: "song_db_write",

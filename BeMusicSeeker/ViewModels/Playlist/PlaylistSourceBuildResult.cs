@@ -42,6 +42,8 @@ internal sealed class PlaylistSourceBuildResult
 
     internal List<PlaylistDetailSourceRow> SourceRows { get; }
     internal ChartListReferenceInput ReferenceInput { get; init; }
+    /// <summary>構築の開始時に読んだ配送済みの索引です。全行の本体候補の判定に使い、元集合の反映済みの索引になります。未構築は null です。</summary>
+    internal BeMusicSeeker.Models.BmsLibraryInternal.CatalogBaseCandidateIndex BaseCandidateIndex { get; init; }
     internal int CatalogRevision { get; init; }
     internal int PlaylistRevision { get; init; }
     /// <summary>filter前の選択表/実folderの全entryを、最初のscore投影前に捕捉したlookupで構築して覆った基準位置です。</summary>

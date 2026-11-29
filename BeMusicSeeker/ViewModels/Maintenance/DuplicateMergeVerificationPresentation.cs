@@ -31,34 +31,73 @@ internal static class DuplicateMergeVerificationPresentation
     internal const string ReasonSeparator = ", ";
 
     /// <summary>
-    /// STATUSの表示文言です。未確認は「未確認」、安全は「安全」（.bmx/.txtの衝突があれば付記つき）、
-    /// 要注意と統合不可は「要注意：（理由, 理由…）」「統合不可：（理由, 理由…）」で、成立した理由をすべて結果の順に並べます。
-    /// 区切りは表示言語によらない「, 」で、譜面一覧のWARNING列と同じです。理由の順は <see cref="DuplicateMergeVerificationReasonKind"/> の宣言順（結果が保つ順）です。
-    /// .bmx/.txtの衝突は、要注意と統合不可の文言には含めません。
+    /// STATUSの表示文言です。段階の文言の後ろに、段階・整理の可否に関係しない補助情報を一つの括弧で付記します。
+    /// 段階の文言は、未確認が「未確認」、安全が「安全」、要注意と統合不可が「要注意：理由, 理由…」「統合不可：理由, 理由…」で、成立した理由をすべて結果の順
+    /// （<see cref="DuplicateMergeVerificationReasonKind"/> の宣言順）に並べます。
+    /// 補助情報は「WAV/OGG同等」（全衝突が同等）、「代表TITLE不一致」「代表ARTIST不一致」、「.bmx/.txtの衝突」の順で、成立したものを段階によらず付記し、
+    /// 成立したものがなければ括弧を付けません。区切りはどちらも表示言語によらない「, 」で、譜面一覧のWARNING列と同じです。
     /// </summary>
-    internal static string FormatStatus(this DuplicateMergeVerificationResult result)
+    /// <param name="representativeMismatch">今回の一覧の表示値で、グループ内のフォルダのTITLE・ARTISTが異なるかです。確認結果と独立に決まります。</param>
+    internal static string FormatStatus(this DuplicateMergeVerificationResult result, (bool Title, bool Artist) representativeMismatch = default)
     {
         ArgumentNullException.ThrowIfNull(result);
+        string stage = FormatStage(result);
+        var notes = new List<string>(4);
+        if (result.AllAudioCollisionsEquivalent) { notes.Add(Resources.Duplicate_merge_candidate_status_audio_equivalent); }
+        if (representativeMismatch.Title) { notes.Add(Resources.Duplicate_merge_candidate_title_mismatch); }
+        if (representativeMismatch.Artist) { notes.Add(Resources.Duplicate_merge_candidate_artist_mismatch); }
+        if (result.HasProtectedNameCollision) { notes.Add(Resources.Duplicate_merge_candidate_status_protected_collision); }
+        return notes.Count == 0
+            ? stage
+            : string.Format(Resources.Duplicate_merge_candidate_status_note_format, stage, string.Join(ReasonSeparator, notes));
+    }
+
+    /// <summary>補助情報を除いた、段階と理由の文言です。</summary>
+    private static string FormatStage(DuplicateMergeVerificationResult result)
+    {
         switch (result.Stage)
         {
             case DuplicateMergeVerificationStage.Safe:
-                return result.HasProtectedNameCollision
-                    ? Resources.Duplicate_merge_candidate_status_safe_protected_collision
-                    : Resources.Duplicate_merge_candidate_status_safe;
+                return StageName(result.Stage);
             case DuplicateMergeVerificationStage.Caution:
             case DuplicateMergeVerificationStage.Unmergeable:
                 if (result.Reasons.Count == 0) { break; }
+                // 段階名を検索候補と同じ資源から得るため、書式は段階名と理由の一覧を受け取ります。
                 return string.Format(
-                    result.Stage == DuplicateMergeVerificationStage.Unmergeable
-                        ? Resources.Duplicate_merge_candidate_status_unmergeable_format
-                        : Resources.Duplicate_merge_candidate_status_caution_format,
+                    Resources.Duplicate_merge_candidate_status_reasons_format,
+                    StageName(result.Stage),
                     string.Join(ReasonSeparator, result.Reasons.Select(reason => ReasonName(reason.Kind))));
         }
-        return Resources.Duplicate_merge_candidate_status_unverified;
+        return StageName(DuplicateMergeVerificationStage.Unverified);
     }
+
+    /// <summary>STATUSで検索できる、現在の言語の段階名、理由名、付記を補完順に返します。</summary>
+    internal static IReadOnlyList<string> GetSearchStatusValues()
+        =>
+        [
+            StageName(DuplicateMergeVerificationStage.Unverified),
+            StageName(DuplicateMergeVerificationStage.Safe),
+            StageName(DuplicateMergeVerificationStage.Caution),
+            StageName(DuplicateMergeVerificationStage.Unmergeable),
+            .. Enum.GetValues<DuplicateMergeVerificationReasonKind>().Select(ReasonName),
+            Resources.Duplicate_merge_candidate_status_protected_collision,
+            Resources.Duplicate_merge_candidate_status_audio_equivalent,
+            Resources.Duplicate_merge_candidate_title_mismatch,
+            Resources.Duplicate_merge_candidate_artist_mismatch,
+        ];
+
+    private static string StageName(DuplicateMergeVerificationStage stage) => stage switch
+    {
+        DuplicateMergeVerificationStage.Unverified => Resources.Duplicate_merge_candidate_status_unverified,
+        DuplicateMergeVerificationStage.Safe => Resources.Duplicate_merge_candidate_status_safe,
+        DuplicateMergeVerificationStage.Caution => Resources.Duplicate_merge_candidate_status_caution,
+        DuplicateMergeVerificationStage.Unmergeable => Resources.Duplicate_merge_candidate_status_unmergeable,
+        _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Unknown duplicate merge stage.")
+    };
 
     /// <summary>
     /// STATUSのツールチップです。理由ごとに説明と該当するフォルダ・相対パスを出し、一つの理由につき10件を超える分は「ほか{n}件」と省略します。
+    /// 「同名音源の拡張子違い」の節には、同等性検査の診断を持つ確認結果なら説明行の次に、同等と判定しなかったWAV・OGGの衝突名の内訳と音質の目安を出します。
     /// 安全では比較した同名の資源の数と方法を出します。別内容ファイル衝突と.bmx/.txtの衝突（ファイル名を併記）には、統合したときの扱いを添えます。未確認はnullです。
     /// </summary>
     /// <param name="overwrite">読む時点の上書きの設定です。衝突に添える扱いの説明を決めます。</param>
@@ -73,6 +112,12 @@ internal static class DuplicateMergeVerificationPresentation
             if (reason.Kind == DuplicateMergeVerificationReasonKind.ContentConflict)
             {
                 lines.Add(OverwriteNote(overwrite));
+            }
+            if (reason.Kind == DuplicateMergeVerificationReasonKind.AudioExtension && result.AudioPairDiagnostics != null)
+            {
+                // 同等性検査の診断を持つ確認結果だけ、説明行の次に、同等と判定しなかったWAV・OGGの衝突名の内訳と音質の目安を出す（該当の列挙は従来のまま）。
+                lines.AddRange(DuplicateMergeAudioDiagnosticPresentation.FormatSummaryLines(
+                    [.. DuplicateMergeAudioDiagnosticPresentation.SummarizeNonEquivalentNames(result.AudioPairDiagnostics).Values]));
             }
             AppendFindings(lines, reason.Findings.Select(FormatFinding));
             sections.Add(string.Join(Environment.NewLine, lines));
@@ -90,6 +135,11 @@ internal static class DuplicateMergeVerificationPresentation
         if (result.Stage == DuplicateMergeVerificationStage.Safe)
         {
             sections.Add(FormatComparisons(result.Comparisons ?? DuplicateMergeComparisonSummary.None));
+        }
+        // 同等と判定した名前の数は、段階によらずツールチップの末尾に示します。
+        if (result.EquivalentAudioNames is { Count: > 0 } equivalentNames)
+        {
+            sections.Add(string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, equivalentNames.Count));
         }
         return sections.Count == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, sections);
     }

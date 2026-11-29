@@ -81,6 +81,7 @@ internal sealed partial class LibraryMutationOwner
         private readonly List<PackageInstallSessionPhysicalMutation> preparedPackageMutations = [];
         private readonly HashSet<string> installedResourceDirectories = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Action> requiredDurableFinalizers = [];
+        private Action<IReadOnlyList<ChartFile>> installMaintenanceFinalizer;
         private readonly List<FileDbMutationDestinationTypeConflict> destinationTypeConflicts = [];
         private readonly HashSet<string> destinationTypeConflictKeys = new(StringComparer.OrdinalIgnoreCase);
         private LibraryStorageRowPathNotificationPolicy storageRowPathNotificationPolicy =
@@ -339,7 +340,9 @@ internal sealed partial class LibraryMutationOwner
 
         /// <summary>
         /// canonical durable apply 後に一度だけ実行する required finalizer を追加します。
-        /// merge の対象捕捉は source cleanup 前、install の保守・lifecycle 反映は resource scan 後に行います。
+        /// merge の対象捕捉は source cleanup 前、install の lifecycle 反映は resource scan 後に行います。
+        /// 導入後の保守はここへ登録せず、<see cref="SetInstallMaintenanceFinalizer"/> の専用の口で、
+        /// ここで登録した終端処理より前に一度だけ実行します。
         /// </summary>
         internal void AppendRequiredDurableFinalizer(Action finalizer)
         {
@@ -348,6 +351,28 @@ internal sealed partial class LibraryMutationOwner
             {
                 requiredDurableFinalizers.Add(finalizer);
             }
+        }
+
+        /// <summary>
+        /// 導入後の保守を実行する唯一の終端処理を登録します。<see cref="Commit"/> は、導入先の逆引き反映が成功した後、
+        /// 他の必須の終端処理より前に一度だけ呼び、変更セッションが実際にファイルを置いた導入先の既存譜面を渡します。
+        /// 保守・表示・集合反映の順序を、登録順への暗黙の依存にしないための専用の口です。
+        /// </summary>
+        /// <param name="finalizer">
+        /// 導入先の既存譜面を受け取る保守の終端処理。既存譜面は、今回追加した譜面を除き、導入先の配下と、
+        /// 変更前の資源索引に Entry がある導入先の祖先ディレクトリ直下の所持譜面を、種別とパスで重複なく集めたものです。
+        /// 例外は必須反映失敗として保持され、後続の必須の終端処理と完全成功の公開を止めます。
+        /// </param>
+        /// <exception cref="InvalidOperationException">二回目の登録です。</exception>
+        internal void SetInstallMaintenanceFinalizer(Action<IReadOnlyList<ChartFile>> finalizer)
+        {
+            EnsureOpen();
+            ArgumentNullException.ThrowIfNull(finalizer);
+            if (installMaintenanceFinalizer != null)
+            {
+                throw new InvalidOperationException("The install maintenance finalizer can be registered only once per session.");
+            }
+            installMaintenanceFinalizer = finalizer;
         }
 
         /// <summary>一 package の事前拒否または physical prepare failure を session terminal facts に集約します。</summary>
@@ -598,9 +623,21 @@ internal sealed partial class LibraryMutationOwner
                 }
             }
 
+            FolderResourceApplyResult folderResourceResult = FolderResourceApplyResult.Empty;
             if (finalizationFailure == null)
             {
-                try { reverseLookupMutation = ApplyFolderResourceChanges(); }
+                try
+                {
+                    folderResourceResult = ApplyFolderResourceChanges();
+                    reverseLookupMutation = folderResourceResult.ReverseLookupMutation;
+                }
+                catch (Exception exception) { finalizationFailure = exception; }
+            }
+
+            if (hasInstallChanges && finalizationFailure == null && installMaintenanceFinalizer != null)
+            {
+                // 全パッケージの物理処理と資源索引の更新が済んだ後に、導入先の既存譜面を一度だけ集めて保守を実行します。
+                try { installMaintenanceFinalizer(CollectExistingInstallMaintenanceCharts(folderResourceResult)); }
                 catch (Exception exception) { finalizationFailure = exception; }
             }
 
@@ -668,8 +705,11 @@ internal sealed partial class LibraryMutationOwner
                     : finalizationFailure);
         }
 
-        /// <summary>成功scope外の既存祖先だけを最終FSへ揃え、成功subtreeと同時に一度だけ公開します。</summary>
-        private DirectoryResourceLookupCache.ReverseLookupMutationResult ApplyFolderResourceChanges()
+        /// <summary>
+        /// 成功scope外の既存祖先だけを最終FSへ揃え、成功subtreeと同時に一度だけ公開します。
+        /// 導入後の既存譜面の保守が使う、必要祖先と走査に成功した導入先も返します。
+        /// </summary>
+        private FolderResourceApplyResult ApplyFolderResourceChanges()
         {
             HashSet<string> changedScopes = new(StringComparer.OrdinalIgnoreCase);
             foreach (LibraryFolderPathChange change in movedFolders.Concat(mergedFolders))
@@ -705,7 +745,7 @@ internal sealed partial class LibraryMutationOwner
             changedScopes.Remove(null);
             if (changedScopes.Count == 0)
             {
-                return DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty;
+                return FolderResourceApplyResult.Empty;
             }
 
             DirectoryResourceLookupCache previousCache = owner.resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache;
@@ -751,6 +791,9 @@ internal sealed partial class LibraryMutationOwner
             }
             AddInstalledReplacements(ancestorScan);
             AddInstalledReplacements(installScan);
+            // 必須祖先の走査に含まれる導入先は成功済みです。任意の導入先走査は一括で成否が決まり、失敗時は対象の全導入先が外れます。
+            string[] scannedInstallDirectories = [.. installedScopes.Where(scope =>
+                IsWithinScopes(scope, scanRoots) || (installScan != null && IsWithinScopes(scope, optionalInstallRoots)))];
 
             var removedScopes = new List<string>(resourceDirectoryRemovals);
             // 同じ成功先へ統合した旧scopeを一度だけまとめ、対象ごとの全merge再検索を避けます。
@@ -794,7 +837,7 @@ internal sealed partial class LibraryMutationOwner
 
             bool TryScanOptional(IEnumerable<string> roots, out ChartScanResult scan)
             {
-                if (ChartDirectoryScanBuilder.TryBuildFromRoots(roots, out scan, out string optionalFailureReason)) { return true; }
+                if (ChartDirectoryScanBuilder.TryBuildFromRoots(roots, out scan, out string optionalFailureReason, owner.rootFileEnumerator)) { return true; }
                 scan = null;
                 try { owner.LogInstallPerformanceWarning(reason + " resource_cache_update skipped reason=incomplete_scan detail=" + optionalFailureReason); }
                 catch (Exception)
@@ -805,10 +848,71 @@ internal sealed partial class LibraryMutationOwner
             }
             if (movedFolders.Count == 0 && removedScopes.Count == 0 && replacements.Count == 0)
             {
-                return DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty;
+                return new FolderResourceApplyResult(
+                    DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty, requiredAncestors, scannedInstallDirectories);
             }
             applyCounts = applyCounts with { ReverseLookupApplyCount = applyCounts.ReverseLookupApplyCount + 1 };
-            return owner.resourceIndexOwner.ApplyFolderChanges(movedFolders, removedScopes, replacements).Receipt.MutationResult;
+            return new FolderResourceApplyResult(
+                owner.resourceIndexOwner.ApplyFolderChanges(movedFolders, removedScopes, replacements).Receipt.MutationResult,
+                requiredAncestors,
+                scannedInstallDirectories);
+        }
+
+        /// <summary>
+        /// 導入後の保守で再評価する既存譜面を集めます。走査に成功した導入先の配下の所持譜面と、変更前の資源索引に Entry がある
+        /// 必須祖先の直下の所持譜面から、今回追加した譜面を除き、種別とパスで重複を除きます。全所持の走査・複製はしません。
+        /// </summary>
+        private IReadOnlyList<ChartFile> CollectExistingInstallMaintenanceCharts(FolderResourceApplyResult folderResources)
+        {
+            HashSet<string> subtreeRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(folderResources.ScannedInstallDirectories);
+            if (subtreeRoots.Count == 0 && folderResources.RequiredAncestors.Count == 0)
+            {
+                return [];
+            }
+            var added = new HashSet<string>(installedPackageCharts.Select(CreateExistingChartKey), StringComparer.OrdinalIgnoreCase);
+            var existing = new Dictionary<string, ChartFile>(StringComparer.OrdinalIgnoreCase);
+            lock (owner.catalogOwnedCollectionOwner.Gate)
+            {
+                OwnedChartCollectionState collection = owner.catalogOwnedCollectionOwner.Collection;
+                foreach (string root in subtreeRoots)
+                {
+                    AddExisting(collection.CreateSnapshotForSubtreeDirectory(
+                        root, includeWarningSnapshot: false, includeResourceReferences: false, includeScoreSnapshot: false));
+                }
+                if (folderResources.RequiredAncestors.Count > 0)
+                {
+                    AddExisting(collection.CreateSnapshotForDirectChildDirectories(
+                        folderResources.RequiredAncestors, includeWarningSnapshot: false, includeResourceReferences: false, includeScoreSnapshot: false));
+                }
+            }
+            return [.. existing.Values];
+
+            void AddExisting(IEnumerable<ChartFile> charts)
+            {
+                foreach (ChartFile chart in charts)
+                {
+                    string key = CreateExistingChartKey(chart);
+                    if (chart.Token != null && !added.Contains(key))
+                    {
+                        existing.TryAdd(key, chart);
+                    }
+                }
+            }
+        }
+
+        private static string CreateExistingChartKey(ChartFile chart) => chart.Kind + "|" + chart.Path;
+
+        /// <summary>導入先の逆引き反映の結果と、導入後の既存譜面の保守が使う範囲です。</summary>
+        /// <param name="ReverseLookupMutation">逆引きの変更結果。</param>
+        /// <param name="RequiredAncestors">変更前の資源索引に Entry がある、変更範囲の外の厳密な祖先。</param>
+        /// <param name="ScannedInstallDirectories">最終ファイル取得に成功し、資源索引を更新できた導入先。</param>
+        private readonly record struct FolderResourceApplyResult(
+            DirectoryResourceLookupCache.ReverseLookupMutationResult ReverseLookupMutation,
+            IReadOnlyCollection<string> RequiredAncestors,
+            IReadOnlyCollection<string> ScannedInstallDirectories)
+        {
+            internal static FolderResourceApplyResult Empty { get; } = new(
+                DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty, [], []);
         }
 
         /// <summary>正規化済みpathを親方向へ辿り、小さい成功scope集合への包含を確認します。</summary>

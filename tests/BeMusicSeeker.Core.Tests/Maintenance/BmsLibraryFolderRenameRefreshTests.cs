@@ -3945,7 +3945,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
     /// 文字コード指定を保存して既存表示行へ通知し、警告集合の不要な通知や短命識別の取り替えを検出します。
     /// </summary>
     [TestMethod]
-    public void SetBMSFilesEncoding_UpdatesEncodingCellWithoutLibraryCollectionChanged()
+    public void AssignEncoding_UpdatesEncodingCellWithoutLibraryCollectionChanged()
     {
 
         WithTemporarySongDb(databaseScope, delegate (string songDbPath)
@@ -4016,7 +4016,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 Interlocked.Exchange(ref garbledFixedChangedCount, 0);
                 Interlocked.Exchange(ref encodingChangedCount, 0);
 
-                library.SetBMSFilesEncoding([file], "gb2312");
+                library.AssignEncoding([file], "gb2312");
 
                 Assert.AreEqual(0, Volatile.Read(ref garbledChangedCount));
                 Assert.AreEqual(0, Volatile.Read(ref garbledFixedChangedCount));

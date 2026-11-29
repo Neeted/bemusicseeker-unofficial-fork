@@ -572,7 +572,7 @@ public partial class BMSLibrary
                     packageInstallService.CreateSessionSuccessOwnershipOverlay(
                         installedChartLookup,
                         installedChartLookup);
-                AppendStandardInstallSessionFinalizer(
+                SetStandardInstallMaintenanceFinalizer(
                     mutationSession,
                     deferredMaintenanceCharts,
                     postLeaseEffects,
@@ -1008,9 +1008,11 @@ public partial class BMSLibrary
     }
 
     /// <summary>
-    /// install session の成功 chart に対する maintenance / score / inline apply を operation 終端へ集約します。
+    /// 導入の保守を、変更セッションの導入保守の終端処理として登録します。追加した譜面は新規解析、導入先の既存譜面は
+    /// リソーススキャンで、一回の保守適用（一つの保存・反映・公開）にまとめます。詳細情報の生成は追加した譜面だけに行います。
+    /// 追加した譜面がなく資源だけを置く入口（既所持資源の上書き）は、空の <paramref name="deferredMaintenanceCharts"/> を渡します。
     /// </summary>
-    private void AppendStandardInstallSessionFinalizer(
+    private void SetStandardInstallMaintenanceFinalizer(
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         List<ChartFile> deferredMaintenanceCharts,
         ICollection<Action> postLeaseEffects,
@@ -1020,11 +1022,11 @@ public partial class BMSLibrary
         ArgumentNullException.ThrowIfNull(notices);
         ArgumentNullException.ThrowIfNull(deferredMaintenanceCharts);
         ArgumentNullException.ThrowIfNull(postLeaseEffects);
-        mutationSession.AppendRequiredDurableFinalizer(() =>
+        mutationSession.SetInstallMaintenanceFinalizer(existingCharts =>
         {
             var installedTargets = ChartStorageTargetSet.FromInstalledCharts(
                 BuildEstimatedInstallMaintenanceTargets(deferredMaintenanceCharts));
-            if (installedTargets.Charts.Count == 0)
+            if (installedTargets.Charts.Count == 0 && existingCharts.Count == 0)
             {
                 return;
             }
@@ -1032,22 +1034,112 @@ public partial class BMSLibrary
             try
             {
                 ApplyCatalogMaintenanceUnderExistingReservation(
-                    installedTargets.Charts,
-                    forceUpdate: true,
+                    [.. installedTargets.Charts, .. existingCharts],
+                    kind: MaintenanceEvaluationKind.NewAnalysis,
                     resourceHealthMutationReason: "install_package",
                     postLeaseNotificationObserver: postLeaseEffects.Add,
-                    readFailures: readFailures);
+                    readFailures: readFailures,
+                    resourceScanPaths: CreatePathSet(existingCharts));
             }
             finally
             {
                 // 保守の書込み保護の外で、成功でも例外でも集めた読込み失敗を操作の収集先へ加えます。
                 AddMaintenanceReadFailures(readFailures, notices);
             }
-            BuildAndPersistInlineChartInfoForInstalledCharts(
-                "install_package_inline",
-                installedTargets.Charts,
-                postLeaseEffects.Add);
+            if (installedTargets.Charts.Count > 0)
+            {
+                BuildAndPersistInlineChartInfoForInstalledCharts(
+                    "install_package_inline",
+                    installedTargets.Charts,
+                    postLeaseEffects.Add);
+            }
         });
+    }
+
+    /// <summary>保守の区分を切り替える対象の経路集合を作ります。</summary>
+    private static HashSet<string> CreatePathSet(IEnumerable<ChartFile> charts)
+        => [.. (charts ?? []).Where(chart => !string.IsNullOrWhiteSpace(chart?.Path)).Select(chart => chart.Path)];
+
+    /// <summary>
+    /// 資源のみ導入が成功した事実から、保守後の現在値で「新規」に加える表示パッケージを作ります。
+    /// 入力パッケージの各譜面の相対ディレクトリを導入先へ写し、そのディレクトリの直下にある所持譜面を主ハッシュで解決します。
+    /// 元のファイル名からは所持パスを推測せず、別ディレクトリの同じハッシュと無関係な所持譜面は含めません。
+    /// 同じ所持譜面は一件にまとめ、解決結果が0件の導入では表示パッケージを作りません。
+    /// </summary>
+    private List<ChartPackage> CreateInstalledDisplayPackagesForResourceOnlyInstalls(IEnumerable<ResourceOnlyInstallDisplayFact> facts)
+    {
+        List<ResourceOnlyInstallDisplayFact> items = [.. (facts ?? []).Where(fact => fact != null)];
+        if (items.Count == 0)
+        {
+            return [];
+        }
+        string[] directories = [.. items.SelectMany(fact => fact.Placements.Select(placement => placement.Directory))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+        List<ChartFile> ownedCharts;
+        lock (lockOwnedChartCollection)
+        {
+            ownedCharts = catalogOwnedCollectionOwner.Collection.CreateSnapshotForDirectChildDirectories(
+                directories,
+                includeWarningSnapshot: true,
+                includeResourceReferences: false,
+                includeScoreSnapshot: false);
+        }
+        var chartsByDirectory = new Dictionary<string, List<ChartFile>>(StringComparer.OrdinalIgnoreCase);
+        foreach (ChartFile chart in ownedCharts.Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path)))
+        {
+            string directory = Lr2FolderPath.NormalizeDirectoryPath(Path.GetDirectoryName(chart.Path));
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                continue;
+            }
+            if (!chartsByDirectory.TryGetValue(directory, out List<ChartFile> directoryCharts))
+            {
+                chartsByDirectory[directory] = directoryCharts = [];
+            }
+            directoryCharts.Add(chart);
+        }
+
+        List<ChartPackage> packages = [];
+        foreach (ResourceOnlyInstallDisplayFact fact in items)
+        {
+            var matched = new Dictionary<string, ChartFile>(StringComparer.OrdinalIgnoreCase);
+            foreach (ResourceOnlyInstallPlacement placement in fact.Placements)
+            {
+                string directory = Lr2FolderPath.NormalizeDirectoryPath(placement.Directory);
+                if (string.IsNullOrWhiteSpace(directory) || !chartsByDirectory.TryGetValue(directory, out List<ChartFile> directoryCharts))
+                {
+                    continue;
+                }
+                foreach (ChartFile chart in directoryCharts.Where(chart =>
+                    string.Equals(ChartLookupKey.GetPrimaryHash(chart), placement.PrimaryHash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    matched.TryAdd(chart.Path, chart);
+                }
+            }
+            if (matched.Count == 0)
+            {
+                continue;
+            }
+            List<PackageChartEntry> entries = [.. installDestinationStateOwner
+                .OverlayRuntimeStates(matched.Values.OrderBy(chart => chart.Path, StringComparer.OrdinalIgnoreCase))
+                .Select(PackageChartEntry.FromChart)
+                .Where(entry => entry?.Chart != null)];
+            if (entries.Count == 0)
+            {
+                continue;
+            }
+            foreach (PackageChartEntry entry in entries)
+            {
+                // 保守後の保存値から警告の投影を作ります。ファイルを読み直して再計算しません。
+                ResourceHealthMaintenanceSnapshot health = entry.Chart.ResourceHealthMaintenanceSnapshot;
+                entry.ReplaceResourceHealthProjection(health, BmsLibraryMaintenanceService.BuildResourceHealthWarnings(health));
+            }
+            var displayPackage = ChartPackage.FromChartEntries(entries);
+            displayPackage.path = fact.DestinationDirectory;
+            displayPackage.delete_parent = false;
+            packages.Add(displayPackage);
+        }
+        return packages;
     }
 
     /// <summary>
@@ -1881,7 +1973,7 @@ public partial class BMSLibrary
                         postLeaseEffects,
                         notices);
                 List<ChartFile> deferredMaintenanceCharts = [];
-                AppendStandardInstallSessionFinalizer(
+                SetStandardInstallMaintenanceFinalizer(
                     mutationSession,
                     deferredMaintenanceCharts,
                     postLeaseEffects,
@@ -2127,54 +2219,6 @@ public partial class BMSLibrary
             && !excludedPathSet.Contains(path));
     }
 
-    private ChartPackage CreateInstalledDisplayPackageForResourceOnlyMerge(ChartPackage originalPackage, string destinationDirectory)
-    {
-        if (originalPackage == null || string.IsNullOrWhiteSpace(destinationDirectory))
-        {
-            return null;
-        }
-        var hashSet = new HashSet<string>((originalPackage.ChartEntries ?? [])
-            .Select(entry => ChartLookupKey.GetPrimaryHash(entry?.Chart))
-            .Where(key => !string.IsNullOrWhiteSpace(key)), StringComparer.OrdinalIgnoreCase);
-        if (hashSet.Count == 0)
-        {
-            return null;
-        }
-        List<string> destinationPaths = GetInstalledDirectChildPathsByPrimaryHashesUnsafe(hashSet, destinationDirectory);
-        if (destinationPaths.Count == 0)
-        {
-            return null;
-        }
-        List<ChartFile> destinationCharts = installDestinationStateOwner.OverlayRuntimeStates(CreateOwnedChartFilesForExactPathsUnsafe(
-            destinationPaths,
-            includeWarningSnapshot: false,
-            includeResourceReferences: false));
-        List<PackageChartEntry> entries = [.. destinationCharts.Where(delegate (ChartFile chart)
-        {
-            if (chart == null || string.IsNullOrWhiteSpace(chart.Path))
-            {
-                return false;
-            }
-            string key = ChartLookupKey.GetPrimaryHash(chart);
-            if (string.IsNullOrWhiteSpace(key) || !hashSet.Contains(key))
-            {
-                return false;
-            }
-            return true;
-        }).Select(PackageChartEntry.FromChart).Where(entry => entry?.Chart != null)];
-        if (entries.Count == 0)
-        {
-            return null;
-        }
-        // resource-only導入でも、destinationへ実際に移ったresourceを基準に
-        // installed表示のhealth/warning projectionを確定する。
-        BmsLibraryPackageInstallService.ApplyPendingResourceHealthProjectionToEntries(entries);
-        var displayPackage = ChartPackage.FromChartEntries(entries);
-        displayPackage.path = destinationDirectory;
-        displayPackage.delete_parent = false;
-        return displayPackage;
-    }
-
     /// <summary>捕捉済み設定で既存の推定先導入を準備し、同じ対象・同梱物をP判定と実行へ渡します。guard内で停止や外部通知を待ちません。</summary>
     private PendingEstimatedInstallPreparation PreparePendingEstimatedInstall(IEnumerable<ChartPackage> packages, BmsLibraryOptionsSnapshot options)
     {
@@ -2257,15 +2301,17 @@ public partial class BMSLibrary
         Action maintenancePublication = null;
         Action inlineChartInfoPublication = null;
         long maintenanceMs = 0;
-        mutationSession.AppendRequiredDurableFinalizer(() =>
+        mutationSession.SetInstallMaintenanceFinalizer(existingCharts =>
         {
             var maintenanceStopwatch = Stopwatch.StartNew();
             try
             {
+                // 追加した譜面は新規解析、導入先の既存譜面はリソーススキャンで、一回の保守適用にまとめます。
                 maintenanceReceipt = ApplyEstimatedInstallMaintenanceForDeferredDispatch(
-                    deferredMaintenanceCharts,
+                    [.. deferredMaintenanceCharts, .. existingCharts],
                     deferredFeedback,
-                    out maintenancePublication);
+                    out maintenancePublication,
+                    CreatePathSet(existingCharts));
                 maintenanceReceipt.ThrowIfFailed();
                 List<ChartFile> targets =
                     BuildEstimatedInstallMaintenanceTargets(deferredMaintenanceCharts);
@@ -2318,7 +2364,6 @@ public partial class BMSLibrary
                     optionsSnapshot: options,
                     pendingInputProtection: new PendingInstallInputProtection(item.OriginalPackage, installPlan.InputReferences));
             },
-            CreateInstalledDisplayPackageForResourceOnlyMerge,
             PreparePendingPackageSourceCleanupForMutationSession,
             mutationSession,
             logInfo: deferredFeedback.LogInstallPerformance,
@@ -2358,6 +2403,9 @@ public partial class BMSLibrary
                 scope => collectionPublicationScope = scope,
                 () =>
                 {
+                    // 資源のみ導入の表示は、保守後の現在値から集合反映の直前に作ります。
+                    batchResult.DeferredInstalledPackages.AddRange(
+                        CreateInstalledDisplayPackagesForResourceOnlyInstalls(batchResult.ResourceOnlyInstalls));
                     (
                         pendingApplyResult,
                         installedApplyResult,
@@ -2965,6 +3013,8 @@ public partial class BMSLibrary
                     packageInstallService.CreateSessionSuccessOwnershipOverlay(
                         installedDirectoryIndexSnapshot,
                         installedDirectoryIndexSnapshot);
+                // 追加する譜面はなく、導入先の既存譜面をリソーススキャンで再評価します。
+                SetStandardInstallMaintenanceFinalizer(mutationSession, [], terminalEffects, notices);
                 PendingResourceOverwriteExecutionResult executionResult = packageInstallService.ExecuteInstalledOnlyResourceOverwriteForMutationSession(
                     packages,
                     pendingPackageSnapshot,
@@ -3005,7 +3055,6 @@ public partial class BMSLibrary
                             optionsSnapshot: options);
                     },
                     PreparePendingPackageSourceCleanupForMutationSession,
-                    CreateInstalledDisplayPackageForResourceOnlyMerge,
                     mutationSession,
                     token,
                     () => deferredProcessedCount++,
@@ -3040,6 +3089,9 @@ public partial class BMSLibrary
                         scope => terminalEffects.Add(scope.Dispose),
                         () =>
                         {
+                            // 資源の上書きの表示は、保守後の現在値から集合反映の直前に作ります。
+                            executionResult.DeferredInstalledPackages.AddRange(
+                                CreateInstalledDisplayPackagesForResourceOnlyInstalls(executionResult.ResourceOnlyInstalls));
                             packageLifecycleOwner.ApplyEstimatedInstallCollections(
                                 pendingDelta,
                                 executionResult.PendingPackagesToRemove.Count,

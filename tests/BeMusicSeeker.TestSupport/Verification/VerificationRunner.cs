@@ -452,9 +452,6 @@ internal static class VerificationRunner
             var summary = new
             {
                 passed,
-                distributionCatalog,
-                releaseArtifacts = new[] { catalog?.Current, catalog?.CurrentWithMetadata }.OfType<DistributionArtifact>()
-                    .Select(artifact => new { version = artifact.Version, packagePath = artifact.PackagePath, sizeBytes = artifact.SizeBytes, sha256 = artifact.Sha256 }),
                 profile = plan.Profile,
                 suite = plan.Suite,
                 filters = plan.Modules.Select(module => new { module.Name, module.ExecutionId, module.Filter }),

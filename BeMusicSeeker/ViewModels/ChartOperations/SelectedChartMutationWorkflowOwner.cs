@@ -40,17 +40,12 @@ internal sealed class SelectedChartMutationRefreshSuppressionChangedEventArgs : 
 
 internal sealed class SelectedChartMutationAppliedEventArgs : SelectedChartMutationWorkflowChangedEventArgs
 {
-    internal SelectedChartMutationAppliedEventArgs(
-        bool libraryPathChanged = false,
-        bool encodingChanged = false)
+    internal SelectedChartMutationAppliedEventArgs(bool libraryPathChanged = false)
     {
         LibraryPathChanged = libraryPathChanged;
-        EncodingChanged = encodingChanged;
     }
 
     internal bool LibraryPathChanged { get; }
-
-    internal bool EncodingChanged { get; }
 }
 
 internal interface IPendingDeleteConfirmationDialogPort
@@ -110,13 +105,6 @@ internal interface ISelectedChartMutationStore
         BMSLibrary library,
         ChartLibraryMoveRequest request,
         LibraryOperationNotices notices);
-
-    /// <summary>所持の捕捉値と選択した保留項目を、同じ受理済み操作で保存へ渡します。</summary>
-    void SetBMSFilesEncoding(
-        BMSLibrary library,
-        IReadOnlyList<ChartFile> charts,
-        string encoding,
-        IReadOnlyList<PackageChartEntry> pendingEntries);
 }
 
 internal sealed class SelectedChartDeleteRequest
@@ -260,31 +248,6 @@ internal sealed class SelectedChartMutationResult
             false,
             failure ?? throw new ArgumentNullException(nameof(failure)), mutationReceipt);
     }
-}
-
-internal sealed class SelectedChartEncodingRequest
-{
-    internal SelectedChartEncodingRequest(
-        IEnumerable<ChartOperationTarget> targets,
-        string encoding)
-    {
-        ChartOperationTarget[] eligible = [.. (targets ?? [])
-            .Where(target => target?.HasCapability(ChartOperationCapabilities.RunBmsEncodingFix) == true
-                && ChartFileKindResolver.IsBmsChartFile(target.Chart))];
-        Charts = [.. eligible.Select(target => target.Chart)];
-        PendingEntries = [.. eligible.Where(target => target.IsPending && target.PackageEntry != null)
-            .Select(target => target.PackageEntry).Distinct()];
-        Encoding = encoding ?? string.Empty;
-    }
-
-    internal IReadOnlyList<ChartFile> Charts { get; }
-
-    /// <summary>選択時の保留項目参照です。所持tokenへの逆照合や全保留検索には使いません。</summary>
-    internal IReadOnlyList<PackageChartEntry> PendingEntries { get; }
-
-    internal string Encoding { get; }
-
-    internal bool HasTargets => Charts.Count > 0;
 }
 
 internal sealed class SelectedChartMutationWorkflowOwner
@@ -673,42 +636,6 @@ internal sealed class SelectedChartMutationWorkflowOwner
         }
     }
 
-    /// <summary>受付を取得して文字コードの保存をUI外で行い、反映通知が終わるまで同じ受付を保持します。</summary>
-    internal async Task<SelectedChartMutationResult> ApplyEncodingAsync(SelectedChartEncodingRequest request)
-    {
-        if (request?.HasTargets != true)
-        {
-            return SelectedChartMutationResult.Completed;
-        }
-
-        if (!TryEnterOperation(pending: false, out IDisposable operationGate))
-        {
-            try
-            {
-                return await RejectAdmissionAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                return SelectedChartMutationResult.Failed(ex);
-            }
-        }
-        using IDisposable accepted = operationGate;
-        try
-        {
-            using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(operationGate);
-            BMSLibrary library = RequireLibrary();
-            ISelectedChartMutationStore operationStore = store.ForAcceptedOperation(capability);
-            await Task.Run(() => operationStore.SetBMSFilesEncoding(library, request.Charts, request.Encoding, request.PendingEntries))
-                .ConfigureAwait(false);
-            PublishMutationApplied(encodingChanged: true);
-            return SelectedChartMutationResult.Completed;
-        }
-        catch (Exception ex)
-        {
-            return SelectedChartMutationResult.Failed(ex);
-        }
-    }
-
     private async Task<SelectedChartMutationResult> ExecuteMutation(
         SelectedChartMutationRefreshScope refreshScope,
         Action<BMSLibrary, ISelectedChartMutationStore, LibraryOperationNotices> mutation,
@@ -851,13 +778,11 @@ internal sealed class SelectedChartMutationWorkflowOwner
             new SelectedChartMutationRefreshSuppressionChangedEventArgs(isSuppressed, scope));
     }
 
-    private void PublishMutationApplied(
-        bool libraryPathChanged = false,
-        bool encodingChanged = false)
+    private void PublishMutationApplied(bool libraryPathChanged = false)
     {
         WorkflowChanged?.Invoke(
             this,
-            new SelectedChartMutationAppliedEventArgs(libraryPathChanged, encodingChanged));
+            new SelectedChartMutationAppliedEventArgs(libraryPathChanged));
     }
 
     /// <summary>明示Noだけを譜面のみへ進め、Cancelと既定Yesを持つ閉鎖も要求全体の取消として区別します。</summary>
@@ -1042,14 +967,5 @@ internal sealed class BmsLibrarySelectedChartMutationStore : ISelectedChartMutat
             notices,
             false,
             reportAtTerminal: true, capability: capability, preparedBatch: request.PreparedBatch);
-    }
-
-    public void SetBMSFilesEncoding(
-        BMSLibrary library,
-        IReadOnlyList<ChartFile> charts,
-        string encoding,
-        IReadOnlyList<PackageChartEntry> pendingEntries)
-    {
-        library.SetBMSFilesEncoding(charts, encoding, capability, pendingEntries);
     }
 }

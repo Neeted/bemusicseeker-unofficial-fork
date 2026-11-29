@@ -22,6 +22,14 @@ internal static class Program
                 File.WriteAllText(Path.Combine(argumentsDirectory, argumentsFile), JsonSerializer.Serialize(args));
                 File.WriteAllText(Path.Combine(argumentsDirectory, argumentsFile + ".commandline.txt"), Environment.CommandLine);
             }
+            if (configuration.LaunchRecordPrefix is string launchRecordPrefix)
+            {
+                // 起動ごとに一意な記録を残し、更新ツールと監視プロセスによる起動回数と引数を数えられるようにする。
+                string recordDirectory = Path.GetDirectoryName(executable) ?? throw new InvalidDataException("実行ディレクトリがありません。");
+                File.WriteAllText(
+                    Path.Combine(recordDirectory, launchRecordPrefix + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N") + ".json"),
+                    JsonSerializer.Serialize(new LaunchRecord(Environment.ProcessId, args, GetParentProcessId())));
+            }
             if (configuration.WaitForRelease)
             {
                 Console.WriteLine("BMS_TEST_FIXTURE_READY");
@@ -47,5 +55,33 @@ internal static class Program
 
     /// <summary>packageやbackupとともに移動する版固有のfixture入力です。</summary>
     /// <param name="ArgumentsFile">指定すると、起動時のargvをJSON文字列配列としてこの名前で実行ディレクトリへ記録します。</param>
-    private sealed record Configuration(bool WaitForRelease, string? MarkerFile, string? MarkerContents, string? ArgumentsFile = null);
+    /// <param name="LaunchRecordPrefix">指定すると、起動のたびにこの接頭辞のファイルへPIDとargvを一意な名前で記録します。</param>
+    private sealed record Configuration(bool WaitForRelease, string? MarkerFile, string? MarkerContents, string? ArgumentsFile = null, string? LaunchRecordPrefix = null);
+
+    /// <summary>起動ごとの記録です。</summary>
+    private sealed record LaunchRecord(int ProcessId, string[] Arguments, int ParentProcessId);
+
+    /// <summary>起動したプロセス（更新ツールか監視プロセスか）を区別するため、親のPIDを返します。取得できなければ0です。</summary>
+    private static int GetParentProcessId()
+    {
+        var information = new ProcessBasicInformation();
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return NtQueryInformationProcess(self.Handle, 0, ref information, System.Runtime.InteropServices.Marshal.SizeOf<ProcessBasicInformation>(), out _) == 0
+            ? (int)information.InheritedFromUniqueProcessId
+            : 0;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ProcessBasicInformation
+    {
+        public IntPtr ExitStatus;
+        public IntPtr PebBaseAddress;
+        public IntPtr AffinityMask;
+        public IntPtr BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr processHandle, int informationClass, ref ProcessBasicInformation information, int size, out int returnLength);
 }

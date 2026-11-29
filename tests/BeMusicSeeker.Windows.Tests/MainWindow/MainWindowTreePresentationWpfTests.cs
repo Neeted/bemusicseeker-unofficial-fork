@@ -249,7 +249,7 @@ public sealed class MainWindowTreePresentationWpfTests
             regularLibraryTreeTerminal: terminal);
     }
 
-    /// <summary>全走査・無視・重複・文字化け・未登録・零ノート・解析失敗の実tree選択を各対応modeへ届けることを確認し、隣の項目へ配送する接続誤りを検出します。</summary>
+    /// <summary>リソース不足チェック（根・全譜面・無視リスト・音源不足）・重複・文字化け・未登録・零ノート・解析失敗の実tree選択を各対応modeへ届けることを確認し、隣の項目へ配送する接続誤りを検出します。</summary>
     [TestMethod]
     public void MaintenanceTreeSelectionsUseActualCompiledRoutes()
     {
@@ -271,6 +271,7 @@ public sealed class MainWindowTreePresentationWpfTests
                     ("Resources.Full_scan_check", MainViewUpdateMode.FileMissingFilterSelected),
                     ("Resources.Full_scan_all_charts", MainViewUpdateMode.FullScanAllChartsFilterSelected),
                     ("Resources.Ignore_list", MainViewUpdateMode.FileMissingIgnoredFilterSelected),
+                    ("Resources.Wav_missing", MainViewUpdateMode.WavMissingFilterSelected),
                     ("Resources.Search_duplicates", MainViewUpdateMode.DuplicateFilterSelected),
                     ("Resources.Search_garbled", MainViewUpdateMode.GarbledFilterSelected),
                     ("Resources.Fixed", MainViewUpdateMode.GarbleFixedFilterSelected),
@@ -294,6 +295,10 @@ public sealed class MainWindowTreePresentationWpfTests
                     Assert.AreEqual(routes[i].Mode, calls[i].Mode);
                     Assert.IsNull(calls[i].Parameter);
                 }
+                var rootItem = (TreeViewItem)FindElementWithBinding(window, HeaderedItemsControl.HeaderProperty, "Resources.Full_scan_check")!;
+                var wavItem = (TreeViewItem)FindElementWithBinding(window, HeaderedItemsControl.HeaderProperty, "Resources.Wav_missing")!;
+                Assert.AreSame(rootItem, wavItem.Parent, "音源不足はリソース不足チェックの子として並ぶ。");
+                Assert.AreEqual(3, rootItem.Items.Count, "全譜面・無視リスト・音源不足の三つの子。");
             },
             allowStartupUiInteraction: true,
             maintenanceTreeTerminal: terminal);

@@ -15,7 +15,7 @@ namespace BeMusicSeeker.Tests;
 [TestCategory("ReleaseAcceptance")]
 public sealed class PublishedExistingDataAcceptanceTests
 {
-    /// <summary>Standalone/LR2各二回の通常起動・実HWND正常終了後に旧設定/DBの保持、LR2同期、二回目設定hash安定と元入力不変を確認します。</summary>
+    /// <summary>Standalone/LR2各二回の通常起動・実HWND正常終了後に旧設定/DBの保持、LR2同期、スター依頼の起動の回数と次の表示予定を除く設定の二回目の不変と元入力不変を確認します。除く2項目は通常起動ごとに更新され、保存と終了受付の順序を取らないためで、それ以外の項目の書換え・削除・追加・並び順の変化は検出します。</summary>
     [TestMethod(DisplayName = "[SC-ExistingData] 既存StandaloneとLR2を通常起動し二回目の保存と元入力を保持する")]
     [TestCategory("SC-ExistingData")]
     public async Task PublishedCurrent_ImportsExistingProfilesAndPreservesSecondStartup()
@@ -33,15 +33,19 @@ public sealed class PublishedExistingDataAcceptanceTests
                 string app = await catalog.Current.ExtractInstallationAsync(session.Workspace, name + "/app", session.Deadline);
                 var fixture = new ExistingDataAcceptanceFixture(repository, session.Workspace.GetPath(name), app, lr2, update: false);
                 await session.AssertIsolationAsync(fixture.Launch);
-                string? savedHash = null;
+                string? firstSettings = null;
                 for (int startup = 0; startup < 2; startup++)
                 {
                     (OwnedProcess owner, Process process) = await session.StartApplicationAsync(fixture.Launch, maintenance: true);
                     await session.CloseAsync(owner, process, waitWholeJob: true);
                     fixture.AssertSavedState();
-                    string currentHash = ExistingDataAcceptanceFixture.Hash(fixture.PortablePath);
-                    if (savedHash is not null) { Assert.AreEqual(savedHash, currentHash, "二回目の起動で設定bytesが変わりました。"); }
-                    savedHash = currentHash;
+                    if (firstSettings is null)
+                    {
+                        // 比較は終了後の内容で行うため、一回目の終了後の設定を複写して保持します。
+                        firstSettings = Path.Combine(session.Workspace.GetPath(name), "first-user.config");
+                        File.Copy(fixture.PortablePath, firstSettings);
+                    }
+                    else { ExistingDataAcceptanceFixture.AssertSettingsStableExceptStarPromptSchedule(firstSettings, fixture.PortablePath); }
                 }
             }
         }

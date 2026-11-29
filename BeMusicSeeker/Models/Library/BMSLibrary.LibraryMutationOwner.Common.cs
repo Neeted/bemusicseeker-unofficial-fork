@@ -531,6 +531,13 @@ internal sealed partial class LibraryMutationOwner
             {
                 mutationResult.ResourceHealthMutation.Invalidate = true;
             }
+            else if (!mutationResult.ResourceHealthMutation.HasChanges && !mutationResult.ResourceHealthIndexInvalidated)
+            {
+                // 所持行を追加・削除・移動しない確定（資源のみ・後片付けのみの導入）でも入力保護で版が進むため、
+                // 構築済みの健全性索引を次の版へ接続します。接続しないと、続く導入後の保守が同値でも索引を無効化し、
+                // 警告・保守の表示通知と次の表示での全件再構築を増やします。
+                resourceHealthOwner.RebaseAfterInputMutation(resourceHealthMutation, GetCurrentResourceHealthIndexVersion());
+            }
             return new InstalledChartStorageTargetsApplyReceipt(
                 mutationResult,
                 installedTargetReceipt,
@@ -1089,7 +1096,8 @@ internal sealed partial class LibraryMutationOwner
         CatalogMaintenanceOperationReceipt receipt,
         out MaintenanceWorkflowResult workflowResult,
         out ResourceHealthIndexMutation resourceHealthMutation,
-        out Action duplicateChartGroupsPostLeaseNotification)
+        out Action duplicateChartGroupsPostLeaseNotification,
+        bool warningPresentationChanged = false)
     {
         duplicateChartGroupsPostLeaseNotification = null;
         workflowResult = receipt?.WorkflowResult?.ToMutable() ?? new MaintenanceWorkflowResult();
@@ -1099,6 +1107,8 @@ internal sealed partial class LibraryMutationOwner
             resourceHealthMutation,
             workflowResult.HasUpdates);
         mutationResult.PresentationChangedCharts.AddRange(workflowResult.ChangedCharts);
+        // 文字コード操作は修正済み状態だけが変わる場合も、文字化けチェックの一覧へ反映します。変更がなければ通知を増やしません。
+        mutationResult.WarningPresentationChanged |= warningPresentationChanged && workflowResult.HasUpdates;
         mutationResult.OwnedCollectionChanged = receipt?.BasicValuesChanged == true;
         duplicateChartGroupsPostLeaseNotification = ApplyOwnedChartCollectionMutation(
             mutationResult,
@@ -1630,10 +1640,11 @@ internal sealed partial class LibraryMutationOwner
     /// 確定済み maintenance target を canonical writer と共通 semantic 反映へ渡し、
     /// lease 解放後に実行する公開 action を組み立てます。
     /// 明示された保留項目は所持分の必要なDB保存が成功してから同じentryへ反映します。保留だけならDB確定を必要とせず、所持全体のdispatchへ追加しません。
+    /// 文字コード操作の区分は、保留へ文字コード変更として反映し（元配置の健康度も置き換える）、保存の失敗では例外を返す前に失敗記録を一回公開します。他の区分の失敗時の扱いは変えません。
     /// </summary>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceCore(
         ResourceMaintenanceTargetSet maintenanceTargets,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         Action<MaintenanceWorkflowProgress> progressReporter,
         CancellationToken cancellationToken,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode,
@@ -1642,26 +1653,50 @@ internal sealed partial class LibraryMutationOwner
         out Action postCommitEffect,
         Action<Action> postLeaseNotificationObserver = null,
         IReadOnlyList<PackageChartEntry> pendingEntries = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null,
+        string assignedEncoding = null)
     {
         postCommitEffect = null;
         CatalogWriteFailureFact deferredFailureFact = null;
         Action catalogPostCommitEffects = null;
-        CatalogMaintenanceOperationReceipt receipt = catalogMaintenanceOwner.ApplyMaintenance(
-            maintenanceTargets,
-            forceUpdate,
-            progressReporter,
-            cancellationToken,
-            resourceHealthIndexUpdateMode,
-            resourceHealthMutationReason,
-            captureFailureFact: fact => deferredFailureFact = fact,
-            postCommitEffectsObserver: action => catalogPostCommitEffects = action,
-            selectedPendingPaths: (pendingEntries ?? []).Where(entry => entry.Chart.Token == null)
-                .Select(entry => entry.Chart.Path).ToHashSet(StringComparer.Ordinal),
-            readFailures: readFailures);
+        bool encodingOperation = kind is MaintenanceEvaluationKind.EncodingAssignment or MaintenanceEvaluationKind.EncodingRedetection;
+        CatalogMaintenanceOperationReceipt receipt;
+        try
+        {
+            receipt = catalogMaintenanceOwner.ApplyMaintenance(
+                maintenanceTargets,
+                kind,
+                progressReporter,
+                cancellationToken,
+                resourceHealthIndexUpdateMode,
+                resourceHealthMutationReason,
+                captureFailureFact: fact => deferredFailureFact = fact,
+                postCommitEffectsObserver: action => catalogPostCommitEffects = action,
+                selectedPendingPaths: (pendingEntries ?? []).Where(entry => entry.Chart.Token == null)
+                    .Select(entry => entry.Chart.Path).ToHashSet(StringComparer.Ordinal),
+                readFailures: readFailures,
+                resourceScanPaths: resourceScanPaths,
+                assignedEncoding: assignedEncoding);
+        }
+        catch when (encodingOperation)
+        {
+            // 文字コード操作の保存失敗は、LR2同期の状態の段階表示とログへ届くよう、例外を返す前に失敗記録を一回公開します。
+            // 正常終了時の公開へは到達しないため、ここで公開しても二重になりません。他の区分の失敗時の扱いは変えません。
+            catalogMutationOwner.PublishCatalogWriteFailureFactBestEffort(deferredFailureFact);
+            throw;
+        }
         MaintenanceWorkflowResult workflowResult;
         currentMaintenanceTargetCharts = [.. maintenanceTargets.Charts];
-        ApplyPendingResourceHealth(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        // 所持分の保存が成功した後に、評価済みの保留項目だけを反映します。文字コード操作は元配置の健康度も新しい値へ置き換えます。
+        if (encodingOperation)
+        {
+            ApplyPendingEncoding(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        }
+        else
+        {
+            ApplyPendingResourceHealth(pendingEntries, receipt.WorkflowResult.EvaluatedPendingCharts);
+        }
         resourceHealthMutationReason = receipt.Reason;
         ResourceHealthIndexMutation resourceHealthMutation;
         Action duplicateChartGroupsPostLeaseNotification;
@@ -1669,7 +1704,8 @@ internal sealed partial class LibraryMutationOwner
             receipt,
             out workflowResult,
             out resourceHealthMutation,
-            out duplicateChartGroupsPostLeaseNotification);
+            out duplicateChartGroupsPostLeaseNotification,
+            warningPresentationChanged: encodingOperation);
         postCommitEffect = () =>
         {
             TryInvokePostLeaseNotification(
@@ -1710,12 +1746,14 @@ internal sealed partial class LibraryMutationOwner
     /// 呼び出し側が保持する file-mutation reservation 内で subset maintenance を適用し、
     /// 外部公開だけを lease 解放後の observer へ遅延します。
     /// </summary>
+    /// <param name="resourceScanPaths"><paramref name="charts"/> のうち <paramref name="kind"/> に関わらずリソーススキャンで評価する所持譜面の経路。導入で追加した譜面（新規解析）と導入先の既存譜面（リソーススキャン）を、一回の保存・反映・公開で扱う場合に渡します。</param>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         if (charts == null)
         {
@@ -1724,7 +1762,7 @@ internal sealed partial class LibraryMutationOwner
         ResourceMaintenanceTargetSet maintenanceTargets = CreateResourceMaintenanceTargetSet(charts);
         return ApplyCatalogMaintenanceCore(
             maintenanceTargets,
-            forceUpdate,
+            kind,
             progressReporter: null,
             cancellationToken: CancellationToken.None,
             resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -1732,7 +1770,8 @@ internal sealed partial class LibraryMutationOwner
             out _,
             out Action postCommitEffect,
             postLeaseNotificationObserver,
-            readFailures: readFailures);
+            readFailures: readFailures,
+            resourceScanPaths: resourceScanPaths);
     }
 
     /// <summary>排他解放後の任意通知を公開し、通知・診断先の失敗を確定結果や残る公開へ伝播させません。</summary>
@@ -2465,11 +2504,13 @@ internal sealed partial class LibraryMutationOwner
     /// <param name="charts">今回の導入で確定した対象。</param>
     /// <param name="deferredFeedback">導入側の診断・dialog 接続。</param>
     /// <param name="publishAfterGuard">解放後に実行する公開 action。</param>
+    /// <param name="resourceScanPaths"><paramref name="charts"/> のうち、新規解析ではなくリソーススキャンで評価する導入先の既存譜面の経路。</param>
     /// <returns>対象件数と確定 failure。</returns>
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
-        out Action publishAfterGuard)
+        out Action publishAfterGuard,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         ArgumentNullException.ThrowIfNull(deferredFeedback);
         List<ChartFile> targets = [.. (charts ?? [])
@@ -2487,7 +2528,7 @@ internal sealed partial class LibraryMutationOwner
         {
             CatalogMaintenanceOperationReceipt ownerReceipt = catalogMaintenanceOwner.ApplyMaintenance(
                 CreateResourceMaintenanceTargetSet(targets),
-                forceUpdate: true,
+                kind: MaintenanceEvaluationKind.NewAnalysis,
                 progressReporter: null,
                 cancellationToken: CancellationToken.None,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -2497,7 +2538,8 @@ internal sealed partial class LibraryMutationOwner
                     : deferredFeedback.LogInstallPerformance,
                 captureFailureFact: fact => deferredFailureFact = fact,
                 postCommitEffectsObserver: action => catalogPostCommitEffects = action,
-                readFailures: readFailures);
+                readFailures: readFailures,
+                resourceScanPaths: resourceScanPaths);
             MaintenanceWorkflowResult workflowResult;
             ResourceHealthIndexMutation resourceHealthMutation;
             Action duplicateChartGroupsPostLeaseNotification;

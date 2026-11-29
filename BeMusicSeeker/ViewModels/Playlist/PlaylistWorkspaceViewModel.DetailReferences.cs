@@ -138,7 +138,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (!dependencies.TryGet(entry, out PlaylistDetailSourceRow row)) { continue; }
             ReportDetailWork("playlist_detail_dependency_projection");
             projection.Changes.Add((row, CreateDetailProjection(detailDataSource, entry, row.EntryValue, row.OwnedCurrent,
-                row.EntryOrder, scores, referenceInput: dependencies.ReferenceInput)));
+                row.EntryOrder, scores, referenceInput: dependencies.ReferenceInput, previous: row)));
         }
         dependencies.PendingReferenceProjections.Add(dependencies.DetailProjectionKey, projection);
         return TryCommitReferenceProjection(dependencies, dependencies.DetailProjectionKey, projection, view, identity);

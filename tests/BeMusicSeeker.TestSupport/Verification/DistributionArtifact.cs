@@ -84,6 +84,12 @@ public sealed record DistributionCatalog(DistributionArtifact Legacy, Distributi
     /// <summary>通常Currentと同一のpublish出力・版を持つmetadata同梱ZIPです。</summary>
     public DistributionArtifact? CurrentWithMetadata { get; init; }
 
+    /// <summary>
+    /// 候補を生成したときのHEADのコミットIDです。生成時の作業ツリーがクリーンな場合だけ記録し、そうでなければnullです。
+    /// 公開手順(release.ps1)が候補と公開時のソースの一致を確かめる根拠にします。Fullとこのcatalogの読取りは値の有無を検査しません。
+    /// </summary>
+    public string? SourceCommit { get; init; }
+
     /// <summary>runnerと直接module実行で共用するcatalogの環境変数名です。</summary>
     public const string EnvironmentVariable = "BMS_TEST_DISTRIBUTION_CATALOG";
 
@@ -163,7 +169,7 @@ internal static class DistributionValidation
         ["libs/x64/bassasio.dll"] = "73BF79C8ECCD63DEA8EB3E3E9B5FFE6F9406DEB9BBCCCC7557CA54F5013B4B96",
         ["libs/x64/bms_vorbis.dll"] = "403287F5E79580C4987F5018AF7FFE5B180F63819B10D09EA744AF5465D360C9",
         ["native/Everything3_x64.dll"] = "BE25B01C73BBF359B50DDF30255133225F93B4BC40A8D208173319373BCDAA5C",
-        ["native/EverythingBridge_x64.dll"] = "886298F310E3FE3F73E635431E380277E21A740844D5D3E093AB5AFC867F2E3B",
+        ["native/EverythingBridge_x64.dll"] = "24D166164EC7A7A163FE02ACA15F64F6A463BBFD7ECAB9C9BC5051B117FFB4A0",
     };
 
     /// <summary>Win32 ProductVersionに埋め込まれたInformationalVersionを実効版として読みます。</summary>

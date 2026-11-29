@@ -152,7 +152,76 @@ public sealed class BmsLibraryMaintenanceServiceTests
     }
 
     /// <summary>
-    /// 実選択保守の保存値を同じ所持現在値へ反映して警告・保守表示を一回通知し、保守markerだけなら集合版とSourceChangedを進めず、不要な全体更新を検出する。
+    /// <c>音源不足</c> の源（<c>ChartFilesWavMissing</c>）は、WAVの健康度が計算済みで100%未満かつ警告を無視していない所持譜面だけを、BMSとBMSONの両方から返す。
+    /// WAVが100%でBGAだけ不足する譜面（<c>リソース不足チェック</c> には含まれる）、無視中、保守値なし、ハッシュ・パスが現在と一致しない保守値、
+    /// 要求数・存在数が揃わない仮の値、WAVの要求が0件で対象外の譜面は含めない。
+    /// 索引を構築した後に実ファイルを増減しても結果は変わらない。<c>リソース不足チェック</c> の集合をそのまま使う、無視を見落とす、
+    /// 未計算の譜面を実ファイルから評価し直す、対象外を0%として扱う、BMSONを落とす誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void WavMissingCharts_IncludeOnlyCalculatedUnignoredOwnedWavDeficits()
+    {
+        WithTemporarySongDb(databaseScope, delegate (string songDbPath)
+        {
+            string root = Path.GetDirectoryName(songDbPath)!;
+            ChartFile Create(ChartFileKind kind, string name, Func<ChartFile, ResourceHealthMaintenanceSnapshot?> Snapshot)
+            {
+                ChartFile chart = ChartTestValues.Empty(kind) with { Path = Path.Combine(root, name), Md5 = Guid.NewGuid().ToString("N") };
+                ResourceHealthMaintenanceSnapshot? snapshot = Snapshot(chart);
+                return snapshot == null ? chart : ChartFileProjection.WithMaintenance(chart, snapshot);
+            }
+            ResourceHealthMaintenanceSnapshot Calculated(ChartFile chart, int? wavDefined, int? wavExisting, int? bgaDefined = null, int? bgaExisting = null, bool ignored = false)
+                => new()
+                {
+                    Origin = MaintenanceInfoOrigin.Calculated,
+                    Path = chart.Path,
+                    Hash = chart.Md5,
+                    WavFilesDefined = wavDefined,
+                    WavFilesExisting = wavExisting,
+                    BgaFilesDefined = bgaDefined,
+                    BgaFilesExisting = bgaExisting,
+                    FilesWarningIgnored = ignored
+                };
+            ChartFile bmsWav = Create(ChartFileKind.Bms, "bms-wav.bms", chart => Calculated(chart, 2, 1));
+            ChartFile bmsonWav = Create(ChartFileKind.Bmson, "bmson-wav.bmson", chart => Calculated(chart, 1, 0));
+            ChartFile bgaOnly = Create(ChartFileKind.Bms, "bga-only.bms", chart => Calculated(chart, 2, 2, bgaDefined: 1, bgaExisting: 0));
+            ChartFile ignored = Create(ChartFileKind.Bms, "ignored.bms", chart => Calculated(chart, 1, 0, ignored: true));
+            ChartFile uncalculated = Create(ChartFileKind.Bms, "uncalculated.bms", _ => null);
+            ChartFile hashMismatch = Create(ChartFileKind.Bms, "hash-mismatch.bms", chart => Calculated(chart, 1, 0) with { Hash = new string('f', 32) });
+            ChartFile pathMismatch = Create(ChartFileKind.Bmson, "path-mismatch.bmson", chart => Calculated(chart, 1, 0) with { Path = Path.Combine(root, "other.bmson") });
+            ChartFile placeholder = Create(ChartFileKind.Bms, "placeholder.bms", chart => Calculated(chart, 3, null) with { Origin = MaintenanceInfoOrigin.Placeholder });
+            ChartFile noWavRequest = Create(ChartFileKind.Bms, "no-wav.bms", chart => Calculated(chart, 0, 0));
+            var library = new TestBmsLibrary(databaseScope, songDbPath)
+            {
+                BmsCharts = [bmsWav, bgaOnly, ignored, uncalculated, hashMismatch, placeholder, noWavRequest],
+                BmsonCharts = [bmsonWav, pathMismatch]
+            };
+            EnsureCurrentResourceHealthIndex(library);
+
+            List<ChartFile> wavMissing = library.GetChartsWithWavMissing();
+            List<ChartFile> resourceMissing = library.GetChartsNeedResourceFix();
+
+            CollectionAssert.AreEquivalent(
+                new[] { (ChartFileKind.Bms, bmsWav.Path), (ChartFileKind.Bmson, bmsonWav.Path) },
+                wavMissing.Select(chart => (chart.Kind, chart.Path)).ToArray(),
+                "WAVが不足し無視していない所持のBMSとBMSONだけが含まれる。");
+            Assert.IsTrue(resourceMissing.Any(chart => chart.Path == bgaOnly.Path), "BGAだけの不足は音源不足には含まれないが、リソース不足チェックには含まれる。");
+            Assert.IsFalse(wavMissing.Any(chart => chart.Path == bgaOnly.Path));
+            Assert.IsTrue(resourceMissing.Count > wavMissing.Count, "音源不足は、リソース不足チェックの集合そのものではない。");
+
+            // 索引から集めており、実ファイルを読み直さない。
+            File.WriteAllText(Path.Combine(root, "added-after-index.wav"), "x");
+            File.WriteAllText(bmsWav.Path, "#PLAYER 1\r\n#WAV01 added-after-index.wav\r\n#00111:01\r\n");
+            File.Delete(bmsWav.Path);
+            CollectionAssert.AreEquivalent(
+                wavMissing.Select(chart => chart.Path).ToArray(),
+                library.GetChartsWithWavMissing().Select(chart => chart.Path).ToArray(),
+                "実ファイルの増減で結果は変わらない。");
+        });
+    }
+
+    /// <summary>
+    /// 実選択のリソーススキャンで求めた資源の不足を同じ所持現在値へ反映して警告・保守表示を一回通知し、保存済みの文字コード（unknown）を変えず、同値の繰返しは書込み・通知・索引の変化を起こさない。集合版とSourceChangedを進める不要な全体更新を検出する。
     /// </summary>
     /// <remarks>実ライブラリの保存・所持現在値・表示通知の接続を確認するため独立したSQLite DBを用いる。</remarks>
     [TestMethod]
@@ -162,7 +231,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
         WithTemporarySongDb(databaseScope, delegate (string songDbPath)
         {
             string chartPath = Path.Combine(Path.GetDirectoryName(songDbPath)!, "chart.bms");
-            File.WriteAllText(chartPath, "#PLAYER 1\r\n#TITLE maintenance\r\n", Encoding.ASCII);
+            File.WriteAllText(chartPath, "#PLAYER 1\r\n#TITLE maintenance\r\n#WAV01 missing.wav\r\n#00111:01\r\n", Encoding.ASCII);
             ChartFile file = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chartPath));
             file = ChartFileProjection.WithMaintenance(file, new ResourceHealthMaintenanceSnapshot
             {
@@ -196,7 +265,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
                 Assert.AreEqual(ownedVersion + 1, library.CatalogRevision);
                 Assert.IsFalse(batch.HasEffect(LibraryChartRefreshEffects.SourceChanged));
                 Assert.AreEqual("unknown", file.ResourceHealthMaintenanceSnapshot.Encoding);
-                Assert.AreEqual("shift_jis", OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library).Collection
+                Assert.AreEqual("unknown", OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library).Collection
                     .ResolveCurrentChart(LibraryChartRef.FromChartFile(file)).ResourceHealthMaintenanceSnapshot.Encoding);
                 ChartFile current = GetOwnedCollectionOwner(library).Collection.ResolveCurrentChart(LibraryChartRef.FromChartFile(file));
                 ResourceHealthIndexSnapshot index = library.GetResourceHealthIndexSnapshotForView("same-maintenance-before-force");

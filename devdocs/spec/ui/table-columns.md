@@ -25,7 +25,7 @@
 | プレイリスト詳細、未所持表示 | `PLAYLIST` |
 | ゼロノート | `ZERO_NOTE` |
 | 解析失敗 | `CHART_INFO_PARSE_ERROR` |
-| リソース不足、全件確認、新規導入済み | `FULLSCAN` |
+| リソース不足、音源不足、全件確認、新規導入済み | `FULLSCAN` |
 | 重複 | `DUPLICATE` |
 | 文字化け、修正済み | `ENCODING` |
 | 導入保留 | `INSTALL` |
@@ -109,28 +109,31 @@ LR2互換性警告の画面は、LR2連携モードと単独動作モードの�
 | 4 | `Artist` | `ARTIST` | 100 |
 | 5 | `Url1` | `URL1` | 40 |
 | 6 | `Url2` | `URL2` | 40 |
-| 7 | `Comment` | `COMMENT` | 200 |
-| 8 | `Clear` | `CLEAR` | 90 |
-| 9 | `Rank` | `DJ LEVEL` | 60 |
-| 10 | `Rate` | `RATE` | 60 |
-| 11 | `Bp` | `BP` | 40 |
-| 12 | `ChartJudge` | `JUDGE` | 70 |
-| 13 | `ChartJudgePercent` | `JUDGE%` | 60 |
-| 14 | `Notes` | `NOTES` | 40 |
-| 15 | `ChartLongNotes` | `LONG` | 40 |
-| 16 | `ChartScratchNotes` | `SCRATCH` | 40 |
-| 17 | `ChartMainBpm` | `MAINBPM` | 40 |
-| 18 | `ChartMinBpm` | `MINBPM` | 40 |
-| 19 | `ChartMaxBpm` | `MAXBPM` | 40 |
-| 20 | `ChartSoflan` | `SOFLAN` | 40 |
-| 21 | `ChartTotal` | `TOTAL` | 40 |
-| 22 | `ChartTotalPerNote` | `T/N` | 40 |
-| 23 | `ChartDuration` | `DURATION` | 60 |
-| 24 | `ChartFeature` | `FEATURE` | 60 |
-| 25 | `ChartDensity` | `DENSITY` | 40 |
-| 26 | `ChartPeakDensity` | `PEAK` | 40 |
-| 27 | `ChartEndDensity` | `END` | 40 |
-| 28 | `PlaylistSymbols` | `PLAYLIST` | 70 |
+| 7 | `BaseCandidate` | `BASE` | 40 |
+| 8 | `Comment` | `COMMENT` | 200 |
+| 9 | `Clear` | `CLEAR` | 90 |
+| 10 | `Rank` | `DJ LEVEL` | 60 |
+| 11 | `Rate` | `RATE` | 60 |
+| 12 | `Bp` | `BP` | 40 |
+| 13 | `ChartJudge` | `JUDGE` | 70 |
+| 14 | `ChartJudgePercent` | `JUDGE%` | 60 |
+| 15 | `Notes` | `NOTES` | 40 |
+| 16 | `ChartLongNotes` | `LONG` | 40 |
+| 17 | `ChartScratchNotes` | `SCRATCH` | 40 |
+| 18 | `ChartMainBpm` | `MAINBPM` | 40 |
+| 19 | `ChartMinBpm` | `MINBPM` | 40 |
+| 20 | `ChartMaxBpm` | `MAXBPM` | 40 |
+| 21 | `ChartSoflan` | `SOFLAN` | 40 |
+| 22 | `ChartTotal` | `TOTAL` | 40 |
+| 23 | `ChartTotalPerNote` | `T/N` | 40 |
+| 24 | `ChartDuration` | `DURATION` | 60 |
+| 25 | `ChartFeature` | `FEATURE` | 60 |
+| 26 | `ChartDensity` | `DENSITY` | 40 |
+| 27 | `ChartPeakDensity` | `PEAK` | 40 |
+| 28 | `ChartEndDensity` | `END` | 40 |
+| 29 | `PlaylistSymbols` | `PLAYLIST` | 70 |
+
+`BaseCandidate` は、プレイリスト詳細の設定（`PLAYLIST`。未所持のみの表示もこの設定を使います）でだけ表示対象にし、列選択メニューにもプレイリスト詳細でだけ出します。保存済みの列設定にこの列の設定がない場合は、表示する状態で `Url2` の直後の表示位置へ補い、それより後ろの列の表示位置を一つずつ後ろへずらします。他の列の幅・可視性と、列どうしの前後関係は変えません。
 
 #### ゼロノート
 
@@ -304,6 +307,7 @@ LR2互換性警告の画面は、LR2連携モードと単独動作モードの�
 | Mode | `KEYS` | 50 | 50 | false | true | 幅固定 |
 | Url1 | `URL1` | 40 | unbounded | true | true | 40 DIPは取得アイコン、広幅は元URLの通常セル |
 | Url2 | `URL2` | 40 | unbounded | true | true | 40 DIPは取得アイコン、広幅は元URLの通常セル |
+| BaseCandidate | `BASE` | 40 | 40 | false | true | 幅固定。プレイリスト詳細にだけ置き、本体候補のある未所持行にフォルダのアイコンを描く（[未所持行の本体候補](../playlist/base-candidates.md#列)） |
 | Hash | `MD5 HASH` | 40 | 240 | true | true | 最大幅のみ制限 |
 | Sha256 | `SHA256 HASH` | 40 | 480 | true | true | 最大幅のみ制限 |
 | WavHealth | `WAV` | 40 | 50 | true | true | リソース健全性 |
@@ -334,6 +338,8 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 | プレイリスト一覧の `Status` | `StatusDetail` |
 | 履歴の `FOLDER` | `PlaylistNames`。他の履歴テキスト列は省略時に全文を表示 |
 
+ツールチップの幅は列ごとに決めます。幅の指定がない列は、文字列をそのまま表示します。`Comment`・`Memo` は、420 DIPの固定幅で折り返します。統合候補一覧（分裂配置の一覧を含む）と整理候補一覧の `STATUS` は、420 DIPを最小幅として内容の幅まで広げ、フルパスを含む行を途中で折り返しません。上限は主モニターの作業領域の幅から48 DIPを引いた幅で、これを超える行だけを折り返します。
+
 意味付きの説明がない通常のテキスト列は、原則として、省略時に全文を表示します。ただし、メイン一覧の `Status`、`Mode`、`Clear`、`Rank`、`Rate`、`ChartDifficulty`、`ChartJudge`、`WavHealth`、`BgaHealth`、`MovieHealth` は対象外です。プレイリスト一覧では、`PlaylistId`、`OutputBase`、`CompatPrefix`、`Symbol`、`IsExternalSync`、`IsRootFolder`、`BmtSort`、`IsBmtOutput` を対象外とします。
 
 ### リソース健全性の3列
@@ -350,7 +356,7 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 
 ### 列定義と変更時の整合
 
-`CustomTableColumn` は識別子、見出し、設定、並べ替え項目、文字列・色・説明・チェック状態の取得方法、セルの種類、編集先と候補取得方法を定義します。セルの種類は `Text`、`DownloadIcon`、`StatusIcon`、`ActionText`、`CheckBox` です。`SortMemberPath` がなければ並べ替え不可、`EditPropertyName` がなければ編集不可です。
+`CustomTableColumn` は識別子、見出し、設定、並べ替え項目、文字列・色・説明・チェック状態の取得方法、セルの種類、編集先と候補取得方法を定義します。セルの種類は `Text`、`DownloadIcon`、`FolderIcon`、`StatusIcon`、`ActionText`、`CheckBox` です。`FolderIcon` は表示だけのアイコンで、クリックしても操作を起こしません。`SortMemberPath` がなければ並べ替え不可、`EditPropertyName` がなければ編集不可です。
 
 列を追加・変更するときは、設定プロパティ、生成処理、列選択メニュー、並べ替え・説明・表示形式、編集・操作、保存値の互換性補完を同じ変更で揃えます。
 
@@ -360,8 +366,12 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 | --- | --- | --- |
 | 保存済み列設定の保持と欠損補完 | [`CustomTableColumnSettings`](../../../BeMusicSeeker/Models/Settings/CustomTableColumnSettings.cs)、[`PlaylistSummaryColumnSettings`](../../../BeMusicSeeker/Models/Settings/PlaylistSummaryColumnSettings.cs)、[`ICustomTableColumnLayout`](../../../BeMusicSeeker/Models/Settings/ICustomTableColumnLayout.cs) | [`CustomTableColumnSettingsTests`](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnSettingsTests.cs) は保存済みの選択・幅等を保持し、欠損した設定だけを補うことと非表示列を含む表示位置の一意性を確認する。`SavedColumnSettingsFromPreviousVersion_AreReadWithoutRevertingUserChoices` と `SavedColumnSettingsFromPreviousVersion_AreSavedAgainWithSameElementAndEnumNames` が、列設定の型を `BeMusicSeeker.ViewModels` に置いていた版が保存した実XMLの固定入力から全表示先とプレイリスト一覧の利用者の値を読み、同じ要素名・列挙名で保存し直すことを確認し、`ColumnLayouts_NotifyWidthDisplayIndexAndVisibilityChangesSynchronously` が両方の `ColumnLayout` の幅・表示位置・表示状態の同期の通知を確認する。既定値の全一覧・全順序は固定しない。 |
 | 列の定義、意味付きの説明、表示と編集の値 | [`CustomTableColumnFactory`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) |
+| ツールチップの幅（固定幅での折り返し、最小幅から内容の幅までの拡大と上限） | [`CustomTableColumn.TooltipTextWidth`・`TooltipGrowsToContent`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs)、[`CustomTableView.CreateCellToolTipContent`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs) | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs) の `CandidateStatusColumns_GrowTooltipToContentWhileCommentAndMemoStayFixed` は、二つの `STATUS` が広げる指定を持ち、`Comment`・`Memo` が固定幅のままであることを確認する。[`CustomTablePhase6CacheTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTablePhase6CacheTests.cs) の `CustomTableView_CreatesWrappedTooltipContentWhenWidthIsSpecified` は固定幅の折り返しを、`CustomTableView_GrowingTooltipContentKeepsMinimumWidthAndWrapsOnlyBeyondTheScreenLimit` は実際に測った大きさで、最小幅、長い一行への拡大、上限を超える行の折り返しを確認する。 |
 | WAV・BGA・MOVIEの未判定／対象外表示と数値の百分率表示 | [`CustomTableColumnFactory`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) の各列の文字列取得 | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) で実際の列formatterへnullと数値を渡し、3列の `-` と百分率を確認する。計数・検査済み判定は保守テストへ分担する。 |
 | URL列の可変幅と保存後の役割復元 | `CustomTableColumnFactory`、`CustomTableColumn`、`CustomTableColumnSettings` | `CustomTableColumnFactoryTests.CreateMainColumns_UsesCurrentWidthForUrlDisplayAndRawEditing` は両URL列の可変幅と元URL、`CustomTableColumnLayout_ResizeHitPrefersResizableColumnBoundary` はURLのresize受理と状態列の固定を確認する。`CustomTableColumnSettingsTests.UrlWidths_SaveAndReloadThroughProviderRestoreColumnRoles` は専用パスの実Settings providerへ異なる幅を保存し、新wrapperの読戻し・既定補完後の実factoryから幅と役割を復元する。入力・描画・局所cacheの保証は[一覧](table-view.md#実装とテストの対応)へ分担する。 |
+| 本体候補列（`BaseCandidate`）の表示・色・編集不可・幅固定・並べ替え項目、プレイリスト詳細以外では表示しない | `CustomTableColumnFactory`、`CustomTableColumn`、`CustomTableCellKind.FolderIcon`、`CustomTableSurface` | `CustomTableColumnFactoryTests.BaseCandidateColumn_IconOnlyForAvailableWithDefaultColorAndNoEdit`（Core、文字・既定色・URL1の色・表示種別）と `CustomTableRenderingTests.BaseCandidateColumn_DrawsCenteredIconOnlyForAvailableAndKeepsSelectionForegroundRules`（Windows、中央の描画・選択と現在セルの文字色・クリックで操作も編集も起こさない）。自身の色を持つアイコンが選択・現在セルでも保たれる汎用規則は `CustomTableRenderingTests.IconCellsWithOwnForeground_KeepItOverSelectionAndCurrentCell`。 |
+| 本体候補列の保存済み設定への一度だけの補完（`Url2` の直後、後ろの列を一つずつ後ろへ） | `CustomTableColumnSettings.EnsureChartInfoColumnDefaults` | `CustomTableColumnSettingsTests` の `SavedPlaylistColumnsWithoutBaseCandidate_InsertVisibleAfterUrl2KeepingOtherChoices`（旧版の保存XML、手組みの配置、`Url2` が非表示、他の表示種別）、`SavedBaseCandidateChoice_SurvivesSaveReloadAndRepeatedCompletion`（補完の重ね掛け・保存・読戻し）、`SavedColumnSettingsFromPreviousVersion_AreSavedAgainWithSameElementAndEnumNames`（保存要素の集合） |
+| 列選択メニューの本体候補列の項目（`URL2` の直後、プレイリスト詳細でだけ表示、チェックと表示状態の連動） | [`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) の `tableColumnHeaderContextMenu` | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) の `ColumnHeaderMenu_BaseCandidateItemFollowsPlaylistVisibilityAndTogglesItsLayout` |
 | 導入先候補0・1・2件と設定先有無、表示装飾と生パスの分離 | [`CustomTableColumnFactory`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) の `InstallDst` | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) の `InstallDestinationCell_DecoratesCandidatesWithoutChangingEditPaths`: 6通りの表示、編集初期値、セルコピー・TSVの生パス、モデルの導入先、候補項目を確認する。 |
 | 候補の印と長い導入先の省略表示 | `CustomTableColumnFactory`、`CustomTableSurface` | [`CustomTablePhase6CacheTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTablePhase6CacheTests.cs)、[`CustomTablePhase6CacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTablePhase6CacheTests.cs) の `InstallDestinationCell_RendersCandidateMarkerInsideNarrowCell`: 幅250px・既定行高で実列を描画し、候補0・1・2件と設定先有無について、長いパスが省略されても候補の印の字形がセルのクリップ内に残ることを確認する。 |
 | 省略判定と描画の書体・文字列の一致 | [`CustomTableTextLayoutCache`](../../../BeMusicSeeker/Views/CustomTable/CustomTableTextLayoutCache.cs) | [`CustomTableTextLayoutCacheTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs)、[`CustomTableTextLayoutCacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs) |

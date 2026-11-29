@@ -28,14 +28,49 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private void ReportDetailWork(string kind) => DetailWorkObserver?.Invoke(kind);
 
+    /// <summary>
+    /// 画面へ配送済みの本体候補の索引への参照です。表示・並び・絞込みが収束する先で、未構築は null です。
+    /// 更新は詳細の構築状態の排他（DetailBuildState.SyncRoot）の下でだけ行い、元集合の構築開始時は排他なしで一度だけ読みます。
+    /// </summary>
+    private CatalogBaseCandidateIndex deliveredBaseCandidateIndex;
+
     private PlaylistDetailDependencies EnsureDetailDependencies()
     {
         PlaylistDetailSourceSnapshotState state = DetailViewState.Source;
         if (state.Dependencies == null || !ReferenceEquals(state.Dependencies.Rows, state.Rows))
         {
-            state.Dependencies = new(state.Rows ??= [], ReportDetailWork);
+            // 既存の行から作り直す入口で、行の判定がどの索引に照らした値かは分からないため、配送済みの索引を反映済みとして扱う。
+            state.Dependencies = new(state.Rows ??= [], ReportDetailWork) { ReconciledBaseCandidateIndex = Volatile.Read(ref deliveredBaseCandidateIndex) };
         }
         return state.Dependencies;
+    }
+
+    /// <summary>
+    /// 配送済みの索引を、詳細データ元の現在の索引へ更新します。<see cref="DetailBuildState"/> の排他の中で呼びます。
+    /// </summary>
+    private void UpdateDeliveredBaseCandidateIndexUnsafe()
+        => Volatile.Write(ref deliveredBaseCandidateIndex, detailDataSource?.GetBaseCandidateIndex());
+
+    /// <summary>
+    /// 元集合の未所持行の本体候補の判定を、配送済みの索引へ引き直します。反映済みの索引が配送済みの索引と同じ参照なら何もしません。
+    /// 比較キーを持つ未所持行だけを対象に、正規化せずに索引へ問い合わせ、値が変わった行だけを既存の局所更新（<see cref="ReplaceDetailProjection"/>）へ流します。
+    /// 詳細の構築状態の排他と表示状態の排他の内側で呼びます。
+    /// </summary>
+    private void ReconcileBaseCandidates(PlaylistDetailDependencies dependencies, PlaylistDetailVirtualView view, PlaylistRequestIdentity? identity)
+    {
+        CatalogBaseCandidateIndex delivered = Volatile.Read(ref deliveredBaseCandidateIndex);
+        if (ReferenceEquals(dependencies.ReconciledBaseCandidateIndex, delivered)) { return; }
+        dependencies.ReconciledBaseCandidateIndex = delivered;
+        List<PlaylistDetailSourceRow> rows = dependencies.Rows;
+        for (int index = 0; index < rows.Count; index++)
+        {
+            PlaylistDetailSourceRow row = rows[index];
+            if (row.BaseCandidateKey == null) { continue; }
+            ReportDetailWork("playlist_base_candidate_reconcile");
+            // 差替えの入口が反映済みの索引で判定を引き直すため、判定が変わる行だけを同じ行のまま渡す。
+            if (row.ResolveBaseCandidateState(delivered) != row.BaseCandidateState)
+            { ReplaceDetailProjection(dependencies, row, row, view, identity); }
+        }
     }
 
     private void SetDetailEntryCommitStore(BMSPlaylist store)
@@ -296,6 +331,14 @@ public sealed partial class PlaylistWorkspaceViewModel
                         UpdateDetailIdentities();
                     }
                 }
+                // 既存の差分をすべて反映した後、同じ排他の中で配送済みの索引を現在の索引へ更新し、表示中の元集合を照合する。
+                // 索引が変わらない確定では同じ参照のままで、照合の作業はない。公開は、この適用の既存の公開と同じ時点で行う。
+                UpdateDeliveredBaseCandidateIndexUnsafe();
+                if (state.CurrentIdentity.HasValue)
+                {
+                    ReconcileBaseCandidates(EnsureDetailDependencies(), DetailViewState.View.Rows as PlaylistDetailVirtualView,
+                        DetailViewState.View.CurrentIdentity);
+                }
             }
         }
         PublishDetailChanges();
@@ -350,7 +393,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (candidateEntries.Contains(entry)) { current = candidates.Resolve(row.LookupKey); }
             else if (receipt.Snapshot?.TryGetChart(row.OwnedCurrent.Token, out current, out _) != true) { current = null; }
             PlaylistDetailSourceRow next = CreateDetailProjection(detailDataSource, entry, row.EntryValue, current,
-                row.EntryOrder, scores, referenceInput: dependencies.ReferenceInput);
+                row.EntryOrder, scores, referenceInput: dependencies.ReferenceInput, previous: row);
             projection.Changes.Add((row, next));
         }
         return TryCommitReferenceProjection(dependencies, receipt, projection, view, identity);
@@ -393,7 +436,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                 chart = catalog.Resolve(LookupKey(change.After));
             }
             PlaylistDetailSourceRow next = CreateDetailProjection(detailDataSource, change.Entry, change.After, chart,
-                change.AfterOrder ?? before?.EntryOrder ?? 0, scores, referenceInput: dependencies.ReferenceInput);
+                change.AfterOrder ?? before?.EntryOrder ?? 0, scores, referenceInput: dependencies.ReferenceInput, previous: before);
             projection.Changes.Add((before, next));
         }
         return TryCommitReferenceProjection(dependencies, receipt, projection, view, identity);
@@ -402,6 +445,8 @@ public sealed partial class PlaylistWorkspaceViewModel
     private void ReplaceDetailProjection(PlaylistDetailDependencies dependencies, PlaylistDetailSourceRow before,
         PlaylistDetailSourceRow next, PlaylistDetailVirtualView view = null, PlaylistRequestIdentity? identity = null)
     {
+        // 差替え後の行の判定は、その元集合の反映済みの索引で引き直す。照合の前に作って保留していた投影が、照合の後に古い判定を戻すことを防ぐ。
+        next = next.WithBaseCandidateIndex(dependencies.ReconciledBaseCandidateIndex);
         dependencies.Replace(next);
         if (view == null && ReferenceEquals(dependencies.Rows, DetailViewState.Source.Rows))
         { view = DetailViewState.View.Rows as PlaylistDetailVirtualView; identity ??= DetailViewState.View.CurrentIdentity; }
@@ -465,7 +510,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         PlaylistDetailDependencies dependencies = request.InputDependencies;
         if (dependencies == null)
         {
-            dependencies = rows == null ? EnsureDetailDependencies() : new(rows, ReportDetailWork);
+            dependencies = rows == null ? EnsureDetailDependencies()
+                : new(rows, ReportDetailWork) { ReconciledBaseCandidateIndex = Volatile.Read(ref deliveredBaseCandidateIndex) };
             request.InputDependencies = dependencies;
         }
         dependencies.ReferenceCommits.AddRange(request.ReferenceCommits);
@@ -513,6 +559,9 @@ public sealed partial class PlaylistWorkspaceViewModel
         request.EntryCommits.RemoveAll(receipt => receipt.Revision <= entryRevision);
         request.Identity = WithDetailVersions(request.Identity, catalogRevision, entryRevision, scoreVersion, detailVersion);
         if (dependencies.PendingReferenceProjections.Count == 0) { ApplyReferenceCommits(dependencies, view, request.Identity); }
+        // 要求の元集合と一覧を、表示中の元集合と同じ関数で配送済みの索引へ照合する。表示中の元集合を共有する入口（rows が null で依存が未設定の場合）は、
+        // 表示中の一覧への反映をこの要求の一覧では行えないため、ライブラリ変更の適用と索引の設置の完了に任せる。本番の採用は、どちらの経路でも要求が自身の依存を持つ。
+        if (!ReferenceEquals(dependencies, DetailViewState.Source.Dependencies)) { ReconcileBaseCandidates(dependencies, view, request.Identity); }
         request.ReferenceInput = dependencies.ReferenceInput;
         request.RequiredReferenceRevision = dependencies.ReferenceInput?.Library?.CapturePlaylistReferenceReadSnapshot([]).Revision ?? 0;
         request.WaitingForData = !HasRequiredDetailCandidateVersions(request, request.RequiredReferenceRevision);

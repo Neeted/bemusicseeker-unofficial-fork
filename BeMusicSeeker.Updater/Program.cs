@@ -147,6 +147,7 @@ internal static partial class Program
 
         UpdateRequest request = null;
         bool transactionLeaseAcquired = false;
+        bool applyUpdateStarted = false;
         try
         {
             request = UpdateRequest.Parse(args);
@@ -167,6 +168,7 @@ internal static partial class Program
                 return 0;
             }
             PrepareFullTransactionJournal(request);
+            applyUpdateStarted = true;
             ApplyUpdate(request, Process.Start);
             return 0;
         }
@@ -179,7 +181,9 @@ internal static partial class Program
         {
             if (request != null)
             {
-                if (transactionLeaseAcquired)
+                // ApplyUpdateは失敗の片付けと失敗記録の保存を自分で終えています。旧アプリの再起動後に
+                // 失敗記録を書き直すと、通知を消費した後の起動へ同じ記録が再び現れるため、ここでは繰り返しません。
+                if (transactionLeaseAcquired && !applyUpdateStarted)
                 {
                     TryDiscardPreparedTransactionJournal(request.AppDirectory);
                     TryWriteFailureReceipt(request, ex);
@@ -313,6 +317,8 @@ internal static partial class Program
         }
         catch (Exception exception)
         {
+            // 親アプリが終了していないため旧アプリは起動しない。準備段階の片付けと失敗記録は、ここで済ませる。
+            TryDiscardPreparedTransactionJournal(request.AppDirectory);
             TryWriteFailureReceipt(request, exception);
             throw;
         }
@@ -330,9 +336,48 @@ internal static partial class Program
         }
         catch (Exception exception)
         {
-            TryDiscardPreparedTransactionJournal(request.AppDirectory);
+            // 本体を変更する前の失敗と、復元に成功した失敗がここへ届く。復元の失敗は上のcatchで終わる。
+            bool journalRetired = TryDiscardPreparedTransactionJournal(request.AppDirectory);
             TryWriteFailureReceipt(request, exception);
+            if (journalRetired)
+            {
+                // 片付けでジャーナルが残った場合は起動しない。監視プロセスの回復経路が旧アプリを一度だけ起動する。
+                TryRestartPreviousApplication(request, startApplication);
+            }
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 更新に失敗して本体が更新前の構成と確定した後、元の版のアプリを成功時と同じ起動情報で一度だけ起動します。
+    /// 同じ実行ファイルのプロセスがすでに動いている場合は二重に起動しません。
+    /// 起動の失敗は診断へ残すだけで、更新の失敗・失敗記録・終了コードを変えず、再試行もしません。
+    /// </summary>
+    private static void TryRestartPreviousApplication(UpdateRequest request, Func<ProcessStartInfo, Process> startApplication)
+    {
+        try
+        {
+            string appDirectory = NormalizeExistingDirectory(request.AppDirectory);
+            string restartExePath = NormalizeExistingFile(request.RestartExePath);
+            EnsurePathUnderDirectory(appDirectory, restartExePath, "restart executable");
+            if (IsProcessRunningForExecutable(restartExePath))
+            {
+                WriteDiagnosticBestEffort("The previous application was not restarted because the same executable is already running.");
+                return;
+            }
+
+            using Process restartProcess = startApplication(CreateRestartStartInfo(
+                restartExePath,
+                appDirectory,
+                request.RestartArguments));
+            if (restartProcess == null)
+            {
+                WriteDiagnosticBestEffort("The previous application could not be restarted after the update failure.");
+            }
+        }
+        catch (Exception restartException)
+        {
+            WriteDiagnosticBestEffort("The previous application could not be restarted after the update failure: ", restartException);
         }
     }
 
@@ -871,7 +916,11 @@ internal static partial class Program
         DeleteTransactionJournal(journal);
     }
 
-    private static void TryDiscardPreparedTransactionJournal(string appDirectory)
+    /// <summary>
+    /// 準備段階のジャーナルと展開領域を片付けます。ジャーナルが残らなければtrueを返し、
+    /// 片付けの失敗や準備段階以外のジャーナルが残る場合はfalseを返します。
+    /// </summary>
+    private static bool TryDiscardPreparedTransactionJournal(string appDirectory)
     {
         try
         {
@@ -881,7 +930,7 @@ internal static partial class Program
             if (!UpdaterFileSystem.FileExists(journalPath))
             {
                 ClearRecoveryStartup(normalizedAppDirectory);
-                return;
+                return true;
             }
 
             TransactionJournalRecord journal = ReadTransactionJournal(journalPath);
@@ -891,11 +940,14 @@ internal static partial class Program
                 SafeDeleteDirectory(journal.ExtractDirectory);
                 DeleteTransactionJournal(journal);
                 ClearRecoveryStartup(normalizedAppDirectory);
+                return true;
             }
+            return false;
         }
         catch (Exception cleanupException)
         {
             WriteDiagnosticBestEffort("The updater could not discard its prepared transaction after failure: ", cleanupException);
+            return false;
         }
     }
 
@@ -1129,7 +1181,7 @@ internal static partial class Program
             }
 
             byte[] details = Encoding.UTF8.GetBytes(detailsText);
-            using (FileStream stream = UpdaterFileSystem.Open(temporaryReceiptPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (FileStream stream = UpdaterFileSystem.OpenForWrite(temporaryReceiptPath, FileMode.Create, FileShare.None))
             {
                 stream.Write(details, 0, details.Length);
                 stream.Flush(flushToDisk: true);
@@ -1420,7 +1472,7 @@ internal static partial class Program
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(
             journal,
             UpdaterJsonSerializerContext.Default.TransactionJournalRecord);
-        using (FileStream stream = UpdaterFileSystem.Open(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (FileStream stream = UpdaterFileSystem.OpenForWrite(temporaryPath, FileMode.Create, FileShare.None))
         {
             stream.Write(payload, 0, payload.Length);
             stream.Flush(flushToDisk: true);
@@ -1591,7 +1643,7 @@ internal static partial class Program
                 UpdaterFileSystem.CreateDirectory(destinationDirectory);
             }
             using Stream source = entry.Open();
-            using FileStream destinationStream = UpdaterFileSystem.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using FileStream destinationStream = UpdaterFileSystem.OpenForWrite(destination, FileMode.CreateNew, FileShare.None);
             source.CopyTo(destinationStream);
             destinationStream.Flush(flushToDisk: true);
         }
@@ -1726,6 +1778,8 @@ internal static partial class Program
         HashSet<string> previousManagedPaths,
         HashSet<string> newPackagePaths)
     {
+        // 管理ファイルの数に応じて長くなり得るため、確認全体で一つの期限を共有する。
+        var deadline = new UpdaterFileRetry.SharedDeadline(UpdaterFileRetry.PreflightBudgetMilliseconds);
         foreach (string relativePath in previousManagedPaths.Union(newPackagePaths, StringComparer.OrdinalIgnoreCase))
         {
             string normalizedRelativePath = NormalizeRelativePackagePath(relativePath);
@@ -1739,26 +1793,33 @@ internal static partial class Program
             EnsureNoReparsePoint(path);
             if (UpdaterFileSystem.FileExists(path))
             {
-                EnsureManagedFileHasExclusiveAccess(path);
+                EnsureManagedFileHasExclusiveAccess(path, deadline);
                 continue;
             }
 
             foreach (string managedFile in UpdaterFileSystem.EnumerateFiles(path, "*", SearchOption.AllDirectories))
             {
-                EnsureManagedFileHasExclusiveAccess(managedFile);
+                EnsureManagedFileHasExclusiveAccess(managedFile, deadline);
             }
         }
     }
 
-    private static void EnsureManagedFileHasExclusiveAccess(string path)
+    private static void EnsureManagedFileHasExclusiveAccess(string path, UpdaterFileRetry.SharedDeadline deadline)
     {
         try
         {
-            using FileStream stream = UpdaterFileSystem.Open(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.None);
+            // 期限を過ぎたときの最後の例外を、ここで従来どおり排他確認の失敗として包む。
+            UpdaterFileRetry.Run(
+                UpdaterRetryScope.Common,
+                () =>
+                {
+                    using FileStream stream = UpdaterFileSystem.Open(
+                        path,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.None);
+                },
+                deadline);
         }
         catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
         {

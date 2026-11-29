@@ -281,6 +281,7 @@ public sealed class DialogPresentationTests
     [DataRow("PlaylistImportDialog")]
     [DataRow("PlaylistPropertyDialog")]
     [DataRow("PlaylistSummaryBulkEditDialog")]
+    [DataRow("GitHubStarPromptDialog")]
     public void CustomDialogScope_UsesAppliedCanonicalRolesAndKeepsOuterSentinelIsolated(string dialogName)
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
@@ -439,6 +440,7 @@ public sealed class DialogPresentationTests
     [TestMethod]
     [DataRow("ReleaseNotesWindow")]
     [DataRow("Lr2PlayHistorySchemaUninstallDialog")]
+    [DataRow("GitHubStarPromptDialog")]
     public void NonExceptionNativeWindows_KeepSemanticContentInsideClientBounds(string dialogName)
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
@@ -919,6 +921,13 @@ public sealed class DialogPresentationTests
                     ButtonWithAutomationId("PendingDeleteCancel", DialogButtonRole.Quiet, "pending-delete cancel"),
                 ]),
             "PlayHistoryFolderDisplayPresetEditDialog" => CreatePlayHistoryPresetFixture(),
+            "GitHubStarPromptDialog" => CreateNativeFixture(
+                new GitHubStarPromptDialog(new FailingUpdateShellGateway(), UndeclaredDialogs.Create()),
+                [
+                    ButtonWithAutomationId("GitHubStarPromptStar", DialogButtonRole.Primary, "star prompt open repository"),
+                    ButtonWithAutomationId("GitHubStarPromptLater", DialogButtonRole.Neutral, "star prompt later"),
+                    ButtonWithAutomationId("GitHubStarPromptNever", DialogButtonRole.Neutral, "star prompt never show again"),
+                ]),
             "Lr2PlayHistorySchemaUninstallDialog" => CreateNativeFixture(
                 new Lr2PlayHistorySchemaUninstallDialog("score.db"),
                 [
@@ -1049,10 +1058,8 @@ public sealed class DialogPresentationTests
         IExternalShellGateway? shell = null,
         IUiDialogService? dialogs = null)
     {
-        var progressHub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
         var dialog = new UpdateAvailableDialog(
             result ?? UpdateCheckResult.NoUpdate("1.0.0.0"),
-            progressHub,
             shell ?? ExternalShellGatewayPolicy.Current,
             dialogs ?? UndeclaredDialogs.Create());
         return CreateNativeFixture(
@@ -1061,8 +1068,7 @@ public sealed class DialogPresentationTests
                 ButtonWithAutomationId("UpdateApply", DialogButtonRole.Primary, "update affirmative"),
                 ButtonWithAutomationId("UpdateOpenReleasePage", DialogButtonRole.Quiet, "release page secondary action"),
                 ButtonWithAutomationId("UpdateClose", DialogButtonRole.Quiet, "update close"),
-            ],
-            cleanup: progressHub.Dispose);
+            ]);
     }
 
     private static PresentationFixture CreatePlayHistoryPresetFixture()
@@ -1213,7 +1219,7 @@ public sealed class DialogPresentationTests
             "ReleaseNotesWindow" => documents
                 .Cast<FrameworkElement>()
                 .ToArray(),
-            "Lr2PlayHistorySchemaUninstallDialog" => FindVisualDescendants<FrameworkElement>(root)
+            "Lr2PlayHistorySchemaUninstallDialog" or "GitHubStarPromptDialog" => FindVisualDescendants<FrameworkElement>(root)
                 .Where(element => element.Visibility == Visibility.Visible
                     && element.ActualWidth > 0
                     && element.ActualHeight > 0

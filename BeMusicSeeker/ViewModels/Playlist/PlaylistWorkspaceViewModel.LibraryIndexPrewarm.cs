@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -84,6 +86,19 @@ public sealed partial class PlaylistWorkspaceViewModel
                     LogPlaylistLibraryIndex("playlist_library_index_prewarm completed status=" + (cacheHit ? "cached" : "built")
                         + " chartsByMd5Count=" + snapshot.Md5HashCount + " buildMs=" + snapshot.BuildElapsedMs
                         + " staleRetries=" + staleRetryCount + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
+                    // 未所持行の本体候補は、同じ準備の仕事の中で、参照解決索引の後に続けて構築する。
+                    token.ThrowIfCancellationRequested();
+                    var baseCandidateWatch = Stopwatch.StartNew();
+                    BaseCandidateIndexPrepareResult baseCandidates = source.PrepareBaseCandidateIndex(token);
+                    LogPlaylistLibraryIndex("playlist_library_index_prewarm base_candidates status=" + baseCandidates
+                        + " elapsedMs=" + baseCandidateWatch.ElapsedMilliseconds);
+                    if (baseCandidates == BaseCandidateIndexPrepareResult.Installed)
+                    {
+                        // 設置して排他を解放した後に、設置の完了を画面へ渡す。本番の配送（ApplyMainChartListPresentationActionAsync）は
+                        // UIスレッドで処理を同期的に実行し、完了済みのTaskを返す（UIの停止中は失敗のTaskを返す）ため、準備の仕事はUIでの反映の完了まで待つ。
+                        // 返されたTaskは待たず、失敗の観測だけを行う。
+                        playlistRestoreUiApplyScheduler(() => DeliverInstalledBaseCandidateIndex(source)).ObserveFault("playlist_base_candidates_redraw");
+                    }
                     return snapshot;
                 }
                 catch (OperationCanceledException)
@@ -100,6 +115,40 @@ public sealed partial class PlaylistWorkspaceViewModel
             return playlistLibraryIndexPrewarmTask;
         }
     }
+
+    /// <summary>
+    /// 本体候補の索引の設置の完了を画面へ渡します。UIスレッドで、配送済みの索引を現在の索引へ更新し、構築中・採用待ちの要求へデータの変化を知らせ、
+    /// 表示中の元集合を照合して、判定が変わった行の差替えを公開します。同じ接続先でなければ何もしません。
+    /// </summary>
+    private void DeliverInstalledBaseCandidateIndex(IPlaylistDetailDataSource source)
+        => PreserveDetailSelection(() =>
+        {
+            lock (DetailBuildState.SyncRoot)
+            {
+                if (!ReferenceEquals(source, Volatile.Read(ref detailDataSource))) { return false; }
+                UpdateDeliveredBaseCandidateIndexUnsafe();
+                foreach (PlaylistBuildRequest request in new[] { DetailBuildState.CurrentBuildRequest, DetailBuildState.PendingRequest })
+                { request?.SignalDataChanged(); }
+                lock (DetailViewState.SyncRoot)
+                {
+                    if (DetailViewState.Source.CurrentIdentity.HasValue)
+                    {
+                        ReconcileBaseCandidates(EnsureDetailDependencies(), DetailViewState.View.Rows as PlaylistDetailVirtualView,
+                            DetailViewState.View.CurrentIdentity);
+                    }
+                }
+            }
+            PublishDetailChanges();
+            return true;
+        });
+
+    /// <summary>
+    /// メニューを開いた行の本体候補を、開いた時点の現在の索引から最大5件返します。未所持行でだけ値があり、URL2の有無には依存しません。
+    /// 行が持つ比較キーで問い合わせ、正規化しません。
+    /// </summary>
+    /// <param name="row">メニューを開いた行。</param>
+    internal IReadOnlyList<BaseCandidate> CaptureBaseCandidates(object row)
+        => row is PlaylistDetailRow detailRow ? detailRow.GetBaseCandidates() : [];
 
     private static PlaylistLibraryResolveIndexSnapshot CreatePlaylistLibraryResolveIndexSnapshot(
         IPlaylistDetailDataSource dataSource, CancellationToken cancellationToken,

@@ -71,12 +71,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(0, duplicateOperationCalls);
 
             // 結果の失効後は、受付が使用中のBusyで、案内を一件だけ出して一覧を変えない。
-            var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            viewModel.MainChartList.PropertyChanged += (_, args) =>
-            { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && viewModel.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-            library.BmsCharts = charts;
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "split placement invalidation empties list");
-            TestUiDispatcherHost.ProcessQueuedPresentation();
+            // 失効が起こす一覧の作り直しをすべて回収してから一覧を捕捉し、その後の差し替えをBusyの選択だけに帰属させる。
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsNull(library.SplitPlacementGroups);
             IList rows = viewModel.MainChartList.Rows;
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
@@ -97,20 +93,54 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         }, terminal, dialogService: dialogs);
     }
 
-    /// <summary>実際の変更で結果を失効させ、一覧が空になって画面の反映が落ち着くまで進めます。</summary>
-    private static void InvalidateSplitPlacementAndSettle(MainWindowViewModel viewModel, Action invalidate)
+    /// <summary>
+    /// 実際の変更で結果を失効させ、失効が起こす譜面一覧の作り直しがすべて終わって、画面の反映が落ち着くまで進めます。
+    /// 戻った後は、新しい操作をしない限り、表示中の一覧のインスタンスは差し替わりません。
+    /// </summary>
+    /// <remarks>
+    /// 一回の失効は、一覧の作り直しを独立した複数の経路で起こします。カタログ変更の配送（変更の呼出しの中で予約されます）と、
+    /// 分裂配置・重複音源・重複検索のそれぞれの結果の失効通知です。全置換では、失効通知をライブラリがワーカーへ投げます。
+    /// そのため、一覧が最初に空になった時点や、その時点の予約の消化では、まだ届いていない通知が残り、後から一覧を別のインスタンスへ差し替えます。
+    /// ここでは、出るはずの失効通知が画面の管理主体へ届くまでを実際の通知で待ち、その後に、登録済みの配送と表示準備を終端まで回収します。
+    /// 画面の管理主体は通知の受信の中で一覧の作り直しを登録し、この補助の購読は後から登録するため、その登録の後に呼ばれます。
+    /// ライブラリは直前まで結果があったものだけを通知するため、分裂配置と重複音源は呼出し前に結果があった場合、重複検索は失効の版が進んだ場合にだけ待ちます。
+    /// </remarks>
+    /// <param name="viewModel">一覧とツリーを持つ画面の管理主体。</param>
+    /// <param name="library">失効させる結果を持つライブラリ。呼出しの時点で分裂配置または重複音源の結果を持つことが前提です。</param>
+    /// <param name="invalidate">結果を同期に失効させる実際の変更。</param>
+    private static void InvalidateMaintenanceResultsAndSettle(MainWindowViewModel viewModel, BMSLibrary library, Action invalidate)
     {
-        var emptied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        System.ComponentModel.PropertyChangedEventHandler changed = (_, args) =>
-        { if (args.PropertyName == nameof(MainChartListViewModel.Rows) && viewModel.MainChartList.Rows.Count == 0) { emptied.TrySetResult(); } };
-        viewModel.MainChartList.PropertyChanged += changed;
+        bool hadSplit = library.SplitPlacementGroups != null, hadAudio = library.AudioDuplicateFolders != null;
+        Assert.IsTrue(hadSplit || hadAudio, "前提：失効させる分裂配置または重複音源の結果がある。");
+        var splitNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audioNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var duplicateNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> splitChanged = (_, _) => splitNotified.TrySetResult();
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> audioChanged = (_, _) => audioNotified.TrySetResult();
+        EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> duplicateChanged = (_, _) => duplicateNotified.TrySetResult();
+        int duplicateVersion = library.DuplicateChartGroupsInvalidationVersion;
+        viewModel.MaintenanceTree.SplitPlacementPresentationChanged += splitChanged;
+        viewModel.MaintenanceTree.AudioDuplicatePresentationChanged += audioChanged;
+        viewModel.MaintenanceTree.DuplicatePresentationChanged += duplicateChanged;
         try
         {
             invalidate();
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(emptied.Task, "split placement invalidation empties list");
+            Assert.IsNull(library.SplitPlacementGroups, "変更は、戻る前に分裂配置の結果を失効させる。");
+            Assert.IsNull(library.AudioDuplicateFolders, "変更は、戻る前に重複音源の結果を失効させる。");
+            if (hadSplit) { TestUiDispatcherHost.AwaitTaskOnDispatcher(splitNotified.Task, "split placement invalidation notification"); }
+            if (hadAudio) { TestUiDispatcherHost.AwaitTaskOnDispatcher(audioNotified.Task, "audio duplicate invalidation notification"); }
+            if (library.DuplicateChartGroupsInvalidationVersion != duplicateVersion)
+            {
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(duplicateNotified.Task, "duplicate invalidation notification");
+            }
         }
-        finally { viewModel.MainChartList.PropertyChanged -= changed; }
-        TestUiDispatcherHost.ProcessQueuedPresentation();
+        finally
+        {
+            viewModel.MaintenanceTree.SplitPlacementPresentationChanged -= splitChanged;
+            viewModel.MaintenanceTree.AudioDuplicatePresentationChanged -= audioChanged;
+            viewModel.MaintenanceTree.DuplicatePresentationChanged -= duplicateChanged;
+        }
+        RegularChartNavigationTestFixture.AwaitViewPreparationsOnDispatcher(viewModel.RegularChartList, "maintenance result invalidation");
         TestUiDispatcherHost.ProcessQueuedPresentation();
     }
 
@@ -169,7 +199,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             try
             {
                 // 受付を他者が保持している間の失効は、保持している操作自身の変更（フォルダの統合）で起こす。受付が空いているときは全置換で起こす。
-                InvalidateSplitPlacementAndSettle(viewModel, () =>
+                InvalidateMaintenanceResultsAndSettle(viewModel, library, () =>
                 {
                     if (lease == null) { library.BmsCharts = charts; return; }
                     using LibraryFileMutationCapability capability = library.OperationAdmission.CreateMutationCapability(lease);
@@ -214,7 +244,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             TestUiDispatcherHost.ProcessQueuedPresentation();
             Assert.AreSame(firstProgress, dialogs.ProgressRequest, "有効な結果があるときは何も変えない。");
 
-            InvalidateSplitPlacementAndSettle(viewModel, () => library.BmsCharts = charts);
+            InvalidateMaintenanceResultsAndSettle(viewModel, library, () => library.BmsCharts = charts);
             Assert.IsTrue(root.IsSelected);
             Assert.AreSame(firstProgress, dialogs.ProgressRequest, "失効だけでは探索しない。");
             RaiseSplitPlacementRootEnter(root);
@@ -254,7 +284,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// <summary>
     /// 保証：分裂配置のツリーの子の先頭に統合候補一覧のノード（リソースの見出し）が現れ、選ぶと共用の専用の表が分裂配置の一覧主体へ束縛される。
     /// 表示中は譜面一覧の表・メインの検索欄・件数表示・保留の操作バー・プレイログの集計バーを出さない。
-    /// 検索欄・除外欄・SELECTのセル・簡易チェックのチェック・優先統合先は分裂配置の一覧主体にだけ作用し、重複の一覧へ切り替えると重複の値、戻ると分裂配置の値が現れる。
+    /// 検索欄・除外欄・SELECTのセル・簡易チェックのチェック・優先統合先・「削除」の選択は分裂配置の一覧主体にだけ作用し、重複の一覧へ切り替えると重複の値（削除はごみ箱へ移動）、戻ると分裂配置の値（完全に削除）が現れる。
+    /// 「削除」のラベルとコンボボックスは同等性検査の行の末尾にあり、選択肢はリソースの文言で、切替えで案内を出さない。
     /// 検出する誤り：ノードの欠落・位置・見出し、重複の一覧主体への束縛の残り、二つの一覧の状態の共有、切替えでの値の取り違え、ライブラリの交換での状態の残存。
     /// </summary>
     [TestMethod]
@@ -272,10 +303,15 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
             var search = (Border)window.FindName("KeywordSearchComposite");
             var candidateSearch = (Border)window.FindName("duplicateCandidateSearchComposite");
-            var candidateEditor = (TextBox)window.FindName("duplicateCandidateSearchEditor");
-            var excludeEditor = (TextBox)window.FindName("duplicateCandidateExcludeEditor");
+            var candidateEditor = (KeywordSearchEditor)window.FindName("duplicateCandidateSearchEditor");
+            var excludeEditor = (KeywordSearchEditor)window.FindName("duplicateCandidateExcludeEditor");
             var summary = (TextBlock)window.FindName("duplicateCandidateSummaryText");
             var quickCompare = (CheckBox)window.FindName("duplicateCandidateQuickCompareCheckBox");
+            var audioEquivalence = (CheckBox)window.FindName("duplicateCandidateAudioEquivalenceCheckBox");
+            var collisionCleanup = (ComboBox)window.FindName("duplicateCandidateCollisionCleanupComboBox");
+            var deleteMode = (ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox");
+            var audioRow = (FrameworkElement)window.FindName("duplicateCandidateAudioEquivalenceRow");
+            var criteriaRow = (FrameworkElement)window.FindName("splitPlacementCriteriaRow");
             var pendingBar = (Border)window.FindName("pendingInstallOperationBar");
             var historyBar = (Border)window.FindName("playHistorySummaryBar");
             TextBlock mainSummary = FindMainSummaryText(window);
@@ -325,6 +361,39 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             CollectionAssert.AreEqual(new[] { preferred }, split.PreferredDestinations.ToArray());
             Assert.AreEqual(preferred, split.RowSet.First(row => row.Path == preferred).State.KeepFolder, "優先統合先が分裂配置の一覧のKEEPへ適用される");
 
+            // 同等性検査のチェックと衝突整理：分裂配置の一覧では探索条件の行の上に出て、分裂配置の一覧主体にだけ作用し、案内を出さない。
+            Assert.IsTrue(audioRow.IsVisible, "分裂配置の一覧でも同等性検査の行が見える");
+            Assert.IsTrue(criteriaRow.IsVisible);
+            UIElementCollection barRows = ((Panel)audioRow.Parent).Children;
+            Assert.AreSame(audioRow.Parent, criteriaRow.Parent);
+            Assert.IsLessThan(barRows.IndexOf(criteriaRow), barRows.IndexOf(audioRow), "同等性検査の行は探索条件の行の上");
+            Assert.IsFalse(audioEquivalence.IsChecked, "前提：同等性検査は既定で外れています。");
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "前提：衝突整理は既定で両方残す");
+            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+            collisionCleanup.SelectedItem = collisionCleanup.Items.Cast<ComboBoxItem>()
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav));
+            Assert.IsTrue(split.AudioEquivalenceEnabled);
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, split.CollisionCleanupMode);
+            Assert.AreEqual(1, dialogs.Messages.Count, "同等性検査・衝突整理の切替えで案内は増えません。");
+
+            // 削除：同じ上段の行の末尾に、ラベルとコンボボックスが分裂配置の一覧でも見え、選択が分裂配置の一覧主体にだけ届く。
+            Assert.IsTrue(deleteMode.IsVisible, "分裂配置の一覧でも削除の選択が見える");
+            Assert.AreSame(audioRow, deleteMode.Parent, "削除の選択は同等性検査の行にある");
+            Assert.AreEqual(((Panel)audioRow).Children.Count - 1, ((Panel)audioRow).Children.IndexOf(deleteMode), "削除の選択は行の末尾");
+            Assert.IsInstanceOfType<TextBlock>(((Panel)audioRow).Children[((Panel)audioRow).Children.IndexOf(deleteMode) - 1], "直前はラベル");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, ((TextBlock)((Panel)audioRow).Children[((Panel)audioRow).Children.IndexOf(deleteMode) - 1]).Text);
+            Assert.AreEqual("DuplicateCandidateDeleteMode", System.Windows.Automation.AutomationProperties.GetAutomationId(deleteMode));
+            CollectionAssert.AreEqual(
+                new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
+                deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "選択肢の文言はリソースと一致する");
+            Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method_tooltip, deleteMode.ToolTip);
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "前提：削除は既定でごみ箱へ移動");
+            deleteMode.SelectedItem = deleteMode.Items.Cast<ComboBoxItem>()
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_permanent));
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, split.DeleteMethod, "選択は分裂配置の一覧主体へ届く");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, duplicate.DeleteMethod, "重複の一覧の値は変わらない");
+            Assert.AreEqual(1, dialogs.Messages.Count, "削除の切替えで案内は増えません。");
+
             // 重複の一覧へ切り替える：重複の一覧主体の値（独立した状態）が現れ、分裂配置の一覧の値は変わらない。
             SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(duplicateRoot));
             TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -337,6 +406,13 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(0, duplicate.PreferredDestinations.Count);
             Assert.IsFalse(quickCompare.IsChecked, "重複の一覧の簡易チェックは既定のまま");
             Assert.IsFalse(duplicate.QuickCompareEnabled);
+            Assert.IsTrue(audioRow.IsVisible, "重複の一覧でも同等性検査の行が見える");
+            Assert.IsFalse(audioEquivalence.IsChecked, "重複の一覧の同等性検査は既定のまま");
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "重複の一覧の衝突整理は既定のまま");
+            Assert.IsFalse(duplicate.AudioEquivalenceEnabled);
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, duplicate.CollisionCleanupMode);
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "重複へ切り替えるとごみ箱へ移動");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, split.DeleteMethod, "分裂配置の削除は変わらない");
             Assert.AreEqual(4, table.ItemsSource.Count);
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 0), summary.Text, "重複の一覧の件数");
             Click(table, 2, "Select");
@@ -354,6 +430,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual("group0-0", candidateEditor.Text);
             Assert.AreEqual("group1-1", excludeEditor.Text);
             Assert.IsTrue(quickCompare.IsChecked);
+            Assert.IsTrue(audioEquivalence.IsChecked, "分裂配置の同等性検査の値が戻る");
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "分裂配置の衝突整理の値が戻る");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "分裂配置の削除の値が戻る（完全に削除）");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, duplicate.DeleteMethod);
+            Assert.IsFalse(duplicate.AudioEquivalenceEnabled);
+            Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, duplicate.CollisionCleanupMode);
             Assert.AreEqual(1, split.SelectedGroupCount);
             Assert.AreEqual(1, duplicate.SelectedGroupCount);
             Assert.AreEqual(0, duplicate.PreferredDestinations.Count);

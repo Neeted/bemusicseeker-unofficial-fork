@@ -377,6 +377,241 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
         }
     }
 
+    /// <summary>
+    /// 実ライブラリの変更（無視指定の追加・解除、リソーススキャンでWAVが増減、譜面の削除）に対し、<c>リソース不足チェック</c> と <c>音源不足</c> を
+    /// それぞれ表示した状態の通知処理が同じ判断（表示更新か再構築か）を返し、各段で一覧の所属が各モードの所属に一致する。
+    /// 再選択するまで古い集合を表示する、表示更新だけで所属を作り直さない、リソース不足チェックと別の判断で更新する誤りを検出する。
+    /// 導入による変更は通知の種類が保守・カタログの確定と同じであり、判断の一致は別のケースが全依存で確認する。
+    /// </summary>
+    [TestMethod]
+    public void ResourceMissingSubsets_FollowIgnoreRescanAndDeletionWithSameDecision()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
+
+        async Task RunAsync(string path)
+        {
+            string root = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
+            ChartFile Create(string name, string wav)
+            {
+                string file = Path.Combine(root, name + ".bms");
+                File.WriteAllText(file, "#PLAYER 1\r\n#TITLE Song " + name + "\r\n#WAV01 " + wav + "\r\n#00111:01\r\n");
+                return BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file));
+            }
+            File.WriteAllBytes(Path.Combine(root, "c.wav"), [0]);
+            ChartFile[] charts = [Create("a", "a.wav"), Create("b", "b.wav"), Create("c", "c.wav")];
+            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path).UpsertSongs(charts);
+            var library = new TestBmsLibrary(databaseScope, path) { BmsCharts = charts };
+            Assert.IsFalse((await Task.Run(() => library.RescanResourceHealthCharts(library.BmsCharts))).Canceled);
+            ChartFile Current(string name) => library.BmsCharts.Single(chart => chart.Path == Path.Combine(root, name + ".bms"));
+
+            var views = new List<SubsetView>
+            {
+                new(library, MainViewUpdateMode.FileMissingFilterSelected),
+                new(library, MainViewUpdateMode.WavMissingFilterSelected)
+            };
+            try
+            {
+                foreach (SubsetView view in views) { view.Show(); }
+                AssertViews("初期", ["a", "b"]);
+
+                await Step("無視指定の追加", () => library.SetChartResourceWarningsIgnored([Current("a")]), ["b"]);
+                await Step("無視指定の解除", () => library.SetChartResourceWarningsIgnored([Current("a")], unset: true), ["a", "b"]);
+                File.WriteAllBytes(Path.Combine(root, "a.wav"), [0]);
+                await Step("WAVを置いて再スキャン", () => library.RescanResourceHealthCharts([Current("a")]), ["b"]);
+                File.Delete(Path.Combine(root, "a.wav"));
+                await Step("WAVを消して再スキャン", () => library.RescanResourceHealthCharts([Current("a")]), ["a", "b"]);
+                await Step("譜面の削除", () =>
+                {
+                    LibraryChartRemovalOutcome removal = library.RemoveLibraryCharts(
+                        library.PrepareLibraryChartRemoval([LibraryChartRef.FromChartFile(Current("b"))]),
+                        sendToRecycleBin: false, approvedWholeFolderDeletePaths: [], notices: new LibraryOperationNotices());
+                    Assert.IsFalse(removal.HasError, removal.RequiredFailure?.ToString());
+                }, ["a"]);
+            }
+            finally
+            {
+                foreach (SubsetView view in views) { await view.DisposeAsync(); }
+                library.RequestShutdown("resource_missing_subsets_test");
+            }
+
+            void AssertViews(string step, string[] expected)
+            {
+                foreach (SubsetView view in views)
+                {
+                    string[] actual = view.Titles();
+                    CollectionAssert.AreEquivalent(expected.Select(name => "Song " + name).ToArray(), actual, step + " / " + view.Mode);
+                }
+            }
+
+            async Task Step(string step, Action change, string[] expected)
+            {
+                foreach (SubsetView view in views) { view.BeginWait(); }
+                await Task.Run(change);
+                await Task.WhenAll(views.Select(view => view.Applied));
+                Assert.AreEqual(views[0].LastAction, views[1].LastAction, step + ": 二つのモードの判断は同じ。");
+                Assert.AreEqual(MainViewRefreshAction.Refresh, views[0].LastAction, step + ": 所属を作り直す。");
+                AssertViews(step, expected);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 実ライブラリの文字コード操作（修正済みとしてマーク・文字コードの指定・文字コード再判定）に対し、<c>文字化けチェック</c>・<c>修正済み</c>・<c>リソース不足チェック</c>・<c>音源不足</c> を
+    /// 表示した状態が追従する。修正済みだけが変わる段（マーク）、文字コードの指定で資源名の復号が変わって不足が解消する段、再判定でCP932の原文へ戻り修正済みから外れる段、
+    /// 同値の再判定で通知が増えない段、指定で不足へ戻る段を、入力の役割から決めた所属と照合する。
+    /// 修正済みだけの変化で一覧が更新されない、健全性の変化を通常一覧にだけ反映する、同値で通知を増やす、再選択まで古い所属を表示する誤りを検出する。
+    /// A: UTF-8で未確定、B: CP932を以前UTF-8で確定、C: ASCIIで別の名前が未確定、D: 日本語の資源名を持つUTF-8でshift_jis指定（音源不足）。
+    /// </summary>
+    [TestMethod]
+    public void EncodingSubsets_FollowAssignMarkAndRedetect()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
+
+        async Task RunAsync(string path)
+        {
+            string root = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
+            File.WriteAllBytes(Path.Combine(root, "tone.ogg"), []);
+            File.WriteAllBytes(Path.Combine(root, "日本語の音源ファイル名.ogg"), []);
+            ChartFile Create(string name, string text, System.Text.Encoding fileEncoding, string decodedAs, string saved, bool savedFixed)
+            {
+                string file = Path.Combine(root, name + ".bms");
+                File.WriteAllText(file, text, fileEncoding);
+                File.SetLastWriteTimeUtc(file, new DateTime(2024, 2, 3, 4, 5, 6, DateTimeKind.Utc));
+                ChartFile parsed = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file), decodedAs);
+                return ChartFileProjection.WithMaintenance(parsed,
+                    BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(parsed) with { Encoding = saved, EncodingFixed = savedFixed });
+            }
+            var utf8 = new System.Text.UTF8Encoding(false);
+            ChartFile a = Create("a", "#PLAYER 1\n#TITLE 日本語A\n#ARTIST 作曲者A\n#WAV01 tone.wav\n#00111:01\n", utf8, "utf-8", "unknown", false);
+            ChartFile b = Create("b", "#PLAYER 1\n#TITLE 日本語B\n#ARTIST 作曲者B\n#WAV01 tone.wav\n#00111:01\n", System.Text.Encoding.GetEncoding(932), "utf-8", "utf-8", true);
+            ChartFile c = Create("c", "#PLAYER 1\n#TITLE ASCII C\n#ARTIST ASCII\n#WAV01 tone.wav\n#00111:01\n", utf8, "shift_jis", "euc-kr", false);
+            ChartFile d = Create("d", "#PLAYER 1\n#TITLE ASCII D\n#ARTIST ASCII\n#WAV01 日本語の音源ファイル名.wav\n#00111:01\n", utf8, "shift_jis", "shift_jis", false);
+            Assert.AreNotEqual("日本語B", b.Title, "準備の時点では、Bの現在値はUTF-8で復号した値。");
+            Assert.AreEqual(0, d.ResourceHealthMaintenanceSnapshot.WavFilesExisting, "準備の時点では、Dはshift_jis指定の復号で資源名が一致しない。");
+            ChartFile[] charts = [a, b, c, d];
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path);
+            gateway.UpsertSongs(charts);
+            gateway.UpsertMaintenanceInfos(charts.Select(chart => chart.ResourceHealthMaintenanceSnapshot));
+            var library = new TestBmsLibrary(databaseScope, path) { BmsCharts = charts };
+            ChartFile Current(string name) => library.BmsCharts.Single(chart => chart.Path == Path.Combine(root, name + ".bms"));
+
+            var views = new Dictionary<string, SubsetView>
+            {
+                ["garbled"] = new(library, MainViewUpdateMode.GarbledFilterSelected),
+                ["fixed"] = new(library, MainViewUpdateMode.GarbleFixedFilterSelected),
+                ["resource"] = new(library, MainViewUpdateMode.FileMissingFilterSelected),
+                ["wav"] = new(library, MainViewUpdateMode.WavMissingFilterSelected)
+            };
+            try
+            {
+                foreach (SubsetView view in views.Values) { view.Show(); }
+                string bBefore = b.Title;
+                AssertViews("初期", garbled: ["日本語A", "ASCII C"], fixedList: [bBefore], missing: ["ASCII D"]);
+
+                await Step("マーク[C]（修正済みだけが変わる）", () => library.AssignEncoding([Current("c")]),
+                    garbled: ["日本語A"], fixedList: [bBefore, "ASCII C"], missing: ["ASCII D"]);
+                await Step("指定utf-8[A]", () => library.AssignEncoding([Current("a")], "utf-8"),
+                    garbled: [], fixedList: [bBefore, "ASCII C", "日本語A"], missing: ["ASCII D"]);
+                await Step("再判定[B]（CP932の原文へ戻り修正済みから外れる）", () => library.RedetectEncoding([Current("b")]),
+                    garbled: [], fixedList: ["ASCII C", "日本語A"], missing: ["ASCII D"]);
+                await Step("指定utf-8[D]（資源名が一致して不足が解消）", () => library.AssignEncoding([Current("d")], "utf-8"),
+                    garbled: [], fixedList: ["ASCII C", "日本語A", "ASCII D"], missing: []);
+
+                // 同値の再判定: 健全性索引を構築済みにしてから実行し、通知の版が変わらず所属も変わらないことを確かめる。
+                library.GetResourceHealthIndexSnapshotForView("encoding-subsets-same-value");
+                int version = library.NormalLibraryRefreshNotificationVersion;
+                await Task.Run(() => library.RedetectEncoding([Current("d")]));
+                Assert.AreEqual(version, library.NormalLibraryRefreshNotificationVersion, "同値の再判定は通知を増やさない。");
+                AssertViews("同値の再判定[D]", garbled: [], fixedList: ["ASCII C", "日本語A", "ASCII D"], missing: []);
+
+                await Step("指定shift_jis[D]（不足へ戻る）", () => library.AssignEncoding([Current("d")], "shift_jis"),
+                    garbled: [], fixedList: ["ASCII C", "日本語A"], missing: ["ASCII D"]);
+            }
+            finally
+            {
+                foreach (SubsetView view in views.Values) { await view.DisposeAsync(); }
+                library.RequestShutdown("encoding_subsets_test");
+            }
+
+            void AssertViews(string step, string[] garbled, string[] fixedList, string[] missing)
+            {
+                CollectionAssert.AreEquivalent(garbled, views["garbled"].Titles(), step + " / 文字化けチェック");
+                CollectionAssert.AreEquivalent(fixedList, views["fixed"].Titles(), step + " / 修正済み");
+                CollectionAssert.AreEquivalent(missing, views["resource"].Titles(), step + " / リソース不足チェック");
+                CollectionAssert.AreEquivalent(missing, views["wav"].Titles(), step + " / 音源不足");
+            }
+
+            async Task Step(string step, Action change, string[] garbled, string[] fixedList, string[] missing)
+            {
+                foreach (SubsetView view in views.Values) { view.BeginWait(); }
+                await Task.Run(change);
+                await Task.WhenAll(views.Values.Select(view => view.Applied));
+                AssertViews(step, garbled, fixedList, missing);
+            }
+        }
+    }
+
+    /// <summary>一つのライブラリの変更通知を受けて、指定モードの部分集合の一覧を保つ表示の準備です。</summary>
+    private sealed class SubsetView
+    {
+        private readonly BMSLibrary library;
+        private readonly MainChartListViewModel table = new();
+        private readonly RegularChartListOwner owner;
+        private TaskCompletionSource<bool> applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal SubsetView(BMSLibrary library, MainViewUpdateMode mode)
+        {
+            this.library = library;
+            Mode = mode;
+            owner = CreateOwner(table, CreateWorkspaceForOwner(table));
+            owner.AttachNormalLibraryRefreshSource(library);
+            owner.NormalLibraryRefreshApplied += OnApplied;
+        }
+
+        internal MainViewUpdateMode Mode { get; }
+
+        internal MainViewRefreshAction? LastAction { get; private set; }
+
+        internal Task Applied => applied.Task;
+
+        internal void BeginWait()
+        {
+            LastAction = null;
+            applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        internal void Show()
+        {
+            RegularChartListEntryRequest entry = CreateEntryRequest(Mode);
+            entry.Library = library;
+            Assert.IsTrue(owner.ApplyRegularView(entry).WasCommitted);
+        }
+
+        internal string[] Titles() => [.. table.Rows.Cast<LibraryChartRow>().Select(row => row.Title)];
+
+        internal async Task DisposeAsync()
+        {
+            owner.NormalLibraryRefreshApplied -= OnApplied;
+            await owner.StopAsync();
+            owner.Dispose();
+        }
+
+        private void OnApplied(object? sender, NormalLibraryRefreshAppliedEventArgs args)
+        {
+            try
+            {
+                MainViewRefreshAction action = owner.ApplyNotificationPresentation(
+                    library, args.NotificationBatch, Mode, null, ChartListFilterSnapshot.Default, false);
+                if (action == MainViewRefreshAction.Refresh) { Show(); }
+                LastAction = action;
+                applied.TrySetResult(true);
+            }
+            catch (Exception exception) { applied.TrySetException(exception); }
+        }
+    }
+
     /// <summary>候補捕捉後の正規保守を配送前で止め、旧値の採用を待機させます。配送後は同じ候補へ対象差分だけを反映し、全構築をやり直しません。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -419,7 +654,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 if (changed) { return; }
                 changed = true;
                 ChartFile target = library.CaptureNormalLibraryChartSnapshot(false).BmsRows.Single(chart => chart.Path == file);
-                library.SetBMSFilesEncoding([target], "utf-8");
+                library.AssignEncoding([target], "utf-8");
                 Assert.AreEqual("Z after あ", library.CaptureCatalogReadSnapshot([LibraryChartRef.FromChartFile(target)]).Resolve(LibraryChartRef.FromChartFile(target)).Title);
                 // ここまでが候補の初回仕事です。配送を再開した後の全再構築を独立に観測します。
                 work.Clear();
@@ -536,7 +771,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 var oldCandidate = new ChartListVirtualView(displayed.NormalInput, ChartListOrder.CreateTitleAscending(displayed.NormalInput),
                     LibraryChartRow.FromSourceRow, scorePosition: displayed.ScorePosition);
                 ChartFile target = library.CaptureNormalLibraryChartSnapshot(false).BmsRows.Single(chart => chart.Path == file);
-                library.SetBMSFilesEncoding([target], "utf-8");
+                library.AssignEncoding([target], "utf-8");
                 Task delivered = owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None);
                 ScheduledScoreOperation operation = await scheduler.NextAsync();
                 operation.Run(); operation.Complete();

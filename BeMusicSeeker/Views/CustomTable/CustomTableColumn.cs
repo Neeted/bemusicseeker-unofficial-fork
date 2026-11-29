@@ -15,6 +15,8 @@ public enum CustomTableCellKind
 {
     Text,
     DownloadIcon,
+    /// <summary>フォルダのアイコンを中央に描きます。テキストが空ならなにも描かず、クリックでの操作も編集もありません。</summary>
+    FolderIcon,
     StatusIcon,
     ActionText,
     CheckBox,
@@ -180,7 +182,8 @@ public sealed class CustomTableColumn
         bool autoTrimTooltip = true,
         Func<string> headerSelector = null,
         bool mergesRowGroup = false,
-        Func<object, bool> enabledSelector = null)
+        Func<object, bool> enabledSelector = null,
+        bool tooltipGrowsToContent = false)
     {
         Id = id;
         configuredHeader = header;
@@ -209,6 +212,7 @@ public sealed class CustomTableColumn
         EditTextSelector = editTextSelector;
         EditSuggestionsSelector = editSuggestionsSelector;
         TooltipTextWidth = NormalizeTooltipTextWidth(tooltipTextWidth);
+        TooltipGrowsToContent = tooltipGrowsToContent && TooltipTextWidth.HasValue;
         AutoTrimTooltip = autoTrimTooltip;
         MergesRowGroup = mergesRowGroup;
         EnabledSelector = enabledSelector;
@@ -257,7 +261,14 @@ public sealed class CustomTableColumn
 
     public int? EditOverlayWidth { get; }
 
+    /// <summary>ツールチップの文字の幅（DIP）です。指定がなければ、文字列をそのまま表示します。</summary>
     public double? TooltipTextWidth { get; }
+
+    /// <summary>
+    /// <see cref="TooltipTextWidth"/> を最小幅として、ツールチップを内容の幅まで広げるかです。
+    /// フルパスのように途中で折り返すと読みにくい行を持つ列に使います。偽なら <see cref="TooltipTextWidth"/> の固定幅で折り返します。
+    /// </summary>
+    public bool TooltipGrowsToContent { get; }
 
     public bool AutoTrimTooltip { get; }
 
@@ -394,6 +405,9 @@ public sealed class CustomTableColumn
 internal static class CustomTableColumnFactory
 {
     private const string DownloadIconGlyphText = "\uE14F";
+    /// <summary>フォルダのアイコンを描く列の「描く」印です。<see cref="CustomTableCellKind.FolderIcon"/> は線で描くため、この文字自体は描かず、非空かどうかだけを使います。</summary>
+    private const string FolderIconGlyphText = "\uE188";
+    private const string BaseCandidateColumnId = "BaseCandidate";
     private const double WrappedTooltipTextWidth = 420d;
     private static Brush UndefinedCellBackgroundBrush => CustomTablePalette.Current.UndefinedCellBackground;
 
@@ -463,7 +477,7 @@ internal static class CustomTableColumnFactory
 
     private static CustomTableColumn[] CreateAllMainColumns(CustomTableColumnSettings settings, Func<object, bool> canEditInstallDestination = null)
     {
-        return
+        CustomTableColumn[] columns =
         [
             new CustomTableColumn("Status", "♬", settings.Status, 0, null, TextAlignment.Center, row => GetStatusIconText(row), tooltipSelector: GetStatusTooltip, minWidth: 18, maxWidth: 18, canResize: false, canReorder: false, cellKind: CustomTableCellKind.StatusIcon, autoTrimTooltip: false),
             new CustomTableColumn("EntryLevel", "ENTRY LEVEL", settings.EntryLevel, 1, "EntryLevelSortKey", TextAlignment.Right, row => GetString(row, "Level"), editPropertyName: "Level"),
@@ -516,8 +530,13 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 48, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
             new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 49, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
             new CustomTableColumn("TScore", "T-SCORE", settings.TScore, 50, "stddevVal", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "stddevVal"))),
-            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty")))
+            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty"))),
+            // 本体候補の列はプレイリスト詳細にだけ置く。並べ替えは、元行が持つ判定の値（Available、None、Owned の順）で行う。
+            new CustomTableColumn(BaseCandidateColumnId, "BASE", settings.BaseCandidate, 52, nameof(PlaylistDetailSourceRow.BaseCandidateState), TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.BaseCandidateIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.BaseCandidateToolTipText)), minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.FolderIcon, autoTrimTooltip: false, tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true)
         ];
+        return settings.Kind == CustomTableColumnSettings.ViewKind.PLAYLIST
+            ? columns
+            : [.. columns.Where(column => !string.Equals(column.Id, BaseCandidateColumnId, StringComparison.Ordinal))];
     }
 
     private static CustomTableColumn[] CreateAllPlayHistoryColumns(CustomTableColumnSettings settings)
@@ -615,7 +634,7 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Status", "STATUS", settings.Status, 1, "Status", TextAlignment.Left,
                 row => (row as DuplicateMergeCandidateRow)?.StatusText ?? string.Empty,
                 tooltipSelector: row => (row as DuplicateMergeCandidateRow)?.StatusTooltipText,
-                tooltipTextWidth: WrappedTooltipTextWidth, mergesRowGroup: true),
+                tooltipTextWidth: WrappedTooltipTextWidth, mergesRowGroup: true, tooltipGrowsToContent: true),
             new CustomTableColumn("Keep", "KEEP", settings.Keep, 2, null, TextAlignment.Center, row => string.Empty,
                 checkedSelector: row => (row as DuplicateMergeCandidateRow)?.IsKeep,
                 cellKind: CustomTableCellKind.RadioButton, autoTrimTooltip: false,
@@ -624,6 +643,59 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Folder", "FOLDER", settings.Folder, 4, "Folder", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.FolderName ?? string.Empty),
             new CustomTableColumn("Title", "TITLE", settings.Title, 5, "Title", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Title ?? string.Empty),
             new CustomTableColumn("Artist", "ARTIST", settings.Artist, 6, "Artist", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Artist ?? string.Empty)
+        ];
+    }
+
+    /// <summary>重複音源の整理候補一覧の表示列を作成します。列の並びは、表示位置の指定がなければ既定の順です。</summary>
+    internal static IReadOnlyList<CustomTableColumn> CreateAudioDuplicateCandidateColumns(AudioDuplicateCandidateColumnSettings settings)
+    {
+        if (settings == null)
+        {
+            return [];
+        }
+        return [.. CreateAllAudioDuplicateCandidateColumns(settings)
+            .Where(column => column.IsVisible)
+            .OrderBy(column => column.DisplayIndex >= 0 ? column.DisplayIndex : int.MaxValue)
+            .ThenBy(column => column.FallbackOrder)];
+    }
+
+    internal static IEnumerable<PlaylistSummaryColumnSettings.ColumnLayout> EnumerateAudioDuplicateCandidateColumnLayouts(AudioDuplicateCandidateColumnSettings settings)
+    {
+        if (settings == null)
+        {
+            yield break;
+        }
+        foreach (CustomTableColumn column in CreateAllAudioDuplicateCandidateColumns(settings))
+        {
+            if (column.Layout is PlaylistSummaryColumnSettings.ColumnLayout layout)
+            {
+                yield return layout;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 一行が一つのフォルダなので、結合列は使いません。SELECTはチェックボックスで、整理不可のフォルダは無効表示で操作できません。
+    /// CONFLICTSは衝突名の数（右寄せ）で、KEEPの列はありません。値は行（不変）が指す状態から読みます。
+    /// </summary>
+    private static CustomTableColumn[] CreateAllAudioDuplicateCandidateColumns(AudioDuplicateCandidateColumnSettings settings)
+    {
+        return
+        [
+            new CustomTableColumn("Select", "SELECT", settings.Select, 0, "Select", TextAlignment.Center, row => string.Empty,
+                checkedSelector: row => (row as AudioDuplicateCandidateRow)?.State.IsSelected,
+                cellKind: CustomTableCellKind.CheckBox, autoTrimTooltip: false,
+                enabledSelector: row => (row as AudioDuplicateCandidateRow)?.State.CanSelect == true),
+            new CustomTableColumn("Status", "STATUS", settings.Status, 1, "Status", TextAlignment.Left,
+                row => (row as AudioDuplicateCandidateRow)?.StatusText ?? string.Empty,
+                tooltipSelector: row => (row as AudioDuplicateCandidateRow)?.StatusTooltipText,
+                tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true),
+            new CustomTableColumn("Conflicts", "CONFLICTS", settings.Conflicts, 2, "Conflicts", TextAlignment.Right,
+                row => (row as AudioDuplicateCandidateRow)?.ConflictsText ?? string.Empty, autoTrimTooltip: false),
+            new CustomTableColumn("Path", "PATH", settings.Path, 3, "Path", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Path ?? string.Empty),
+            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 4, "Folder", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.FolderName ?? string.Empty),
+            new CustomTableColumn("Title", "TITLE", settings.Title, 5, "Title", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Title ?? string.Empty),
+            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 6, "Artist", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Artist ?? string.Empty)
         ];
     }
 
@@ -674,7 +746,9 @@ internal static class CustomTableColumnFactory
 
     internal static string ConvertLigatureSymbolText(string text)
     {
-        return string.Equals(text, "download", StringComparison.Ordinal) ? DownloadIconGlyphText : text;
+        return string.Equals(text, "download", StringComparison.Ordinal) ? DownloadIconGlyphText
+            : string.Equals(text, "folder", StringComparison.Ordinal) ? FolderIconGlyphText
+            : text;
     }
 
     internal static string ConvertStatusToIconText(ChartFileStatus status)

@@ -59,7 +59,7 @@ public sealed class DuplicateBatchOrganizeTests
                 Assert.IsTrue(result.Admitted);
                 Assert.IsTrue(result.Receipt.MergeApplied, result.Receipt.SessionReceipt.PrimaryFailure?.ToString());
                 Assert.IsTrue(result.Groups.All(group => group.Status == DuplicateBatchOrganizeGroupStatus.Completed));
-                Assert.AreEqual(0, result.Groups.Sum(group => group.TrashedChartCount));
+                Assert.AreEqual(0, result.Groups.Sum(group => group.DeletedChartCount));
                 Assert.IsFalse(Directory.Exists(batch.At("A")) || Directory.Exists(batch.At("B")) || Directory.Exists(batch.At("C")));
                 AssertSameTree(stepwise.Tree(), batch.Tree());
                 CollectionAssert.AreEquivalent(stepwise.SongRows(), batch.SongRows());
@@ -129,8 +129,8 @@ public sealed class DuplicateBatchOrganizeTests
 
                 DuplicateBatchOrganizeGroupResult group = result.Groups.Single();
                 Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, group.Status);
-                Assert.AreEqual(3, group.TrashedChartCount);
-                Assert.AreEqual(0, group.TrashFailureCount);
+                Assert.AreEqual(3, group.DeletedChartCount);
+                Assert.AreEqual(0, group.DeleteFailureCount);
                 CollectionAssert.AreEqual(new[] { rig.At("A") }, group.MergedSources.ToArray());
                 CollectionAssert.AreEquivalent(new[] { newShort, longName, bmsonDrop }, rig.Mutations.ShellDeletedFiles.ToArray());
                 Assert.IsTrue(File.Exists(oldLong) && File.Exists(shortName) && File.Exists(bmsonKeep));
@@ -181,7 +181,7 @@ public sealed class DuplicateBatchOrganizeTests
 
                 DuplicateBatchOrganizeGroupResult group = result.Groups.Single();
                 Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, group.Status);
-                Assert.AreEqual(1, group.TrashedChartCount);
+                Assert.AreEqual(1, group.DeletedChartCount);
                 CollectionAssert.AreEqual(new[] { moving }, rig.Mutations.ShellDeletedFiles.ToArray(),
                     "KEEP に既にある主ハッシュの譜面は、移動元の重複整理でごみ箱へ送りません。");
                 Assert.AreEqual(1, rig.CountDirectCharts("K", "m"));
@@ -218,8 +218,8 @@ public sealed class DuplicateBatchOrganizeTests
                 DuplicateBatchOrganizeResult result = rig.Organize([("F", []), ("G", [])]);
 
                 Assert.IsTrue(result.Groups.All(group => group.IsSingleFolder && group.Status == DuplicateBatchOrganizeGroupStatus.Completed));
-                Assert.AreEqual(1, result.Groups[0].TrashedChartCount);
-                Assert.AreEqual(0, result.Groups[1].TrashedChartCount);
+                Assert.AreEqual(1, result.Groups[0].DeletedChartCount);
+                Assert.AreEqual(0, result.Groups[1].DeletedChartCount);
                 Assert.AreEqual(0, result.Groups[0].MergedSources.Count);
                 CollectionAssert.AreEqual(new[] { duplicate }, rig.Mutations.ShellDeletedFiles.ToArray());
                 Assert.IsTrue(File.Exists(nested), "直下でない譜面は整理しません。");
@@ -268,10 +268,10 @@ public sealed class DuplicateBatchOrganizeTests
                 DuplicateBatchOrganizeResult result = rig.Organize([("F", []), ("K", ["S"])]);
 
                 Assert.IsTrue(result.Groups.All(group => group.Status == DuplicateBatchOrganizeGroupStatus.Completed));
-                Assert.AreEqual(1, result.Groups[0].TrashedChartCount);
-                Assert.AreEqual(0, result.Groups[0].TrashFailureCount);
-                Assert.AreEqual(0, result.Groups[1].TrashedChartCount);
-                Assert.AreEqual(0, result.Groups[1].TrashFailureCount);
+                Assert.AreEqual(1, result.Groups[0].DeletedChartCount);
+                Assert.AreEqual(0, result.Groups[0].DeleteFailureCount);
+                Assert.AreEqual(0, result.Groups[1].DeletedChartCount);
+                Assert.AreEqual(0, result.Groups[1].DeleteFailureCount);
                 CollectionAssert.AreEqual(new[] { yNewer }, rig.Mutations.ShellDeletedFiles.ToArray());
                 Assert.AreEqual(xExistingBytes, File.ReadAllText(xExisting));
                 Assert.AreEqual(yOlderBytes, File.ReadAllText(yOlder));
@@ -826,7 +826,7 @@ public sealed class DuplicateBatchOrganizeTests
                     value =>
                     {
                         progress.Add(value);
-                        locksFreeInReceiver &= AreModelLocksFree(rig.Library);
+                        locksFreeInReceiver &= BmsLibraryLockProbe.AreModelLocksFree(rig.Library);
                         if (value.Kind == DuplicateBatchOrganizeProgressKind.GroupStarted && value.Number == 2)
                         {
                             cancellation.Cancel();
@@ -927,10 +927,10 @@ public sealed class DuplicateBatchOrganizeTests
                 Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Failed, result.Groups[0].Status);
                 Assert.AreEqual(0, result.Groups[0].MergedSources.Count);
                 Assert.AreEqual(DuplicateBatchOrganizeSourceReason.NotCommitted, result.Groups[0].RetainedSources.Single().Reason);
-                Assert.AreEqual(1, result.Groups[0].TrashedChartCount);
+                Assert.AreEqual(1, result.Groups[0].DeletedChartCount);
                 Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Skipped, result.Groups[1].Status);
                 Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Failed, result.Groups[2].Status);
-                Assert.AreEqual(1, result.Groups[2].TrashedChartCount);
+                Assert.AreEqual(1, result.Groups[2].DeletedChartCount);
                 CollectionAssert.AreEquivalent(new[] { keepDuplicate, folderDuplicate }, rig.Mutations.ShellDeletedFiles.ToArray());
                 Assert.IsTrue(File.Exists(rig.At("A1\\a1.bms")) && File.Exists(rig.At("A1\\res.wav")), "確定に失敗した操作は、入力元の後片付けを行いません。");
                 CollectionAssert.IsSubsetOf(
@@ -993,8 +993,8 @@ public sealed class DuplicateBatchOrganizeTests
             Assert.IsTrue(result.Groups.All(group => group.Status == DuplicateBatchOrganizeGroupStatus.Completed));
             Assert.IsTrue(result.Receipt.MergeApplied);
             Assert.IsTrue(result.Receipt.MaintenanceHadUpdates);
-            string[] expectedTrashed = [.. Enumerable.Range(1, groupCount).SelectMany(index => new[] { Path.Combine(rig.At("K" + index), "k2.bms"), Path.Combine(rig.At("A" + index), "b.bms") })];
-            CollectionAssert.AreEquivalent(expectedTrashed, rig.Mutations.ShellDeletedFiles.ToArray(), "残る譜面は更新日時と名前の長さの規則だけで決まります。");
+            string[] expectedDeleted = [.. Enumerable.Range(1, groupCount).SelectMany(index => new[] { Path.Combine(rig.At("K" + index), "k2.bms"), Path.Combine(rig.At("A" + index), "b.bms") })];
+            CollectionAssert.AreEquivalent(expectedDeleted, rig.Mutations.ShellDeletedFiles.ToArray(), "残る譜面は更新日時と名前の長さの規則だけで決まります。");
             using LR2SongDBExtended db = rig.OpenSongReadOnly();
             for (int index = 1; index <= groupCount; index++)
             {
@@ -1168,7 +1168,7 @@ public sealed class DuplicateBatchOrganizeTests
         Assert.IsFalse(result.Receipt.MergeApplied);
         Assert.AreEqual(0, result.Receipt.SessionReceipt.ConfirmedChangeCount);
         Assert.IsTrue(result.Groups.All(group => group.Status == DuplicateBatchOrganizeGroupStatus.Unprocessed
-            && group.MergedSources.Count == 0 && group.RetainedSources.Count == 0 && group.TrashedChartCount == 0));
+            && group.MergedSources.Count == 0 && group.RetainedSources.Count == 0 && group.DeletedChartCount == 0));
         Assert.AreEqual(0, progress.Count);
         Assert.AreEqual(expectedNoticeCount, notices.Snapshot().Count, "既存の案内の件数が一致しません。");
     }
@@ -1203,23 +1203,438 @@ public sealed class DuplicateBatchOrganizeTests
         }
     }
 
-    /// <summary>別のスレッドから、モデルの短期ロック（譜面・保留・初期化）の排他取得が待たずにできることで、呼出元スレッドが保持していないことを確かめます。</summary>
-    private static bool AreModelLocksFree(BMSLibrary library)
+    private static DuplicateBatchAudioCollisionCleanup Cleanup(string discardExtension, params string[] names) => new(discardExtension, names);
+
+    private static string[] ShellDeletedAudio(Rig rig)
+        => [.. rig.Mutations.ShellDeletedFiles
+            .Where(path => path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase))
+            .Select(path => Path.GetRelativePath(rig.Root, path).ToLowerInvariant())
+            .Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 衝突整理の指定があるグループは、移動元の統合と KEEP 直下の重複整理の後に、KEEP で WAV と OGG が両方ともファイルとして実在する名前だけ、捨てる形式をごみ箱へ送ります。
+    /// 統合で両形式が揃う名前、元から両形式がある名前（拡張子の大文字を含む、下位フォルダの名前も含む）は送り、捨てる形式だけの名前・残す形式だけの名前・存在しない名前・一覧にない名前は変えません。
+    /// 親ディレクトリがない名前と、どちらかの形式の名前がディレクトリである名前は、不存在として変えず、失敗にも数えません。
+    /// 実在を確かめずに送る誤り（残す形式がない音源を失う）、一覧にない名前を送る誤り、大文字の拡張子を見逃す誤り、
+    /// 親ディレクトリがない場合を失敗として数える誤り、ディレクトリをファイルとして削除する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(".wav", DisplayName = "OGGを残す")]
+    [DataRow(".ogg", DisplayName = "WAVを残す")]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_DeletesDiscardFormatOnlyWhereBothFormsExistInKeep(string discard)
     {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        ReaderWriterLockSlimWrapper[] locks =
-        [
-            (ReaderWriterLockSlimWrapper)typeof(BMSLibrary).GetProperty("rwlockBMSFiles", flags)!.GetValue(library)!,
-            (ReaderWriterLockSlimWrapper)typeof(BMSLibrary).GetField("rwlockPendingInstallCharts", flags)!.GetValue(library)!,
-            (ReaderWriterLockSlimWrapper)typeof(BMSLibrary).GetField("rwlockBMSFilesInitializedMin", flags)!.GetValue(library)!
-        ];
-        return Task.Run(() =>
+        string keepExtension = discard == ".wav" ? ".ogg" : ".wav";
+        WithTemporarySongDb(databaseScope, songDbPath =>
         {
-            foreach (ReaderWriterLockSlimWrapper gate in locks)
+            using var rig = new Rig(databaseScope, songDbPath);
+            rig.Chart("K", "k1.bms", "k", BaseTime.AddDays(-1));
+            rig.Chart("K", "k2.bms", "k");
+            rig.Resource("K", "a" + discard, "keep-a-discard", BaseTime);
+            rig.Resource("K", "sub\\s" + discard.ToUpperInvariant(), "sub-discard", BaseTime);
+            rig.Resource("K", "sub\\s" + keepExtension.ToUpperInvariant(), "sub-keep", BaseTime);
+            rig.Resource("K", "up" + discard, "up-discard", BaseTime);
+            rig.Resource("K", "up" + keepExtension.ToUpperInvariant(), "up-keep", BaseTime);
+            rig.Resource("K", "onlydiscard" + discard, "only-discard", BaseTime);
+            rig.Resource("K", "onlykeep" + keepExtension, "only-keep", BaseTime);
+            rig.Resource("K", "unlisted" + discard, "unlisted-discard", BaseTime);
+            rig.Resource("K", "unlisted" + keepExtension, "unlisted-keep", BaseTime);
+            rig.Resource("K", "dirkeep" + discard, "dirkeep-discard", BaseTime);
+            Directory.CreateDirectory(rig.At("K\\dirkeep" + keepExtension));
+            rig.Resource("K", "dirdiscard" + keepExtension, "dirdiscard-keep", BaseTime);
+            Directory.CreateDirectory(rig.At("K\\dirdiscard" + discard));
+            rig.Chart("A", "a.bms", "a");
+            rig.Resource("A", "a" + keepExtension, "source-a-keep", BaseTime);
+            rig.Start();
+            try
             {
-                using (gate.GetWriterGuard()) { }
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K", ["A"])],
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup>
+                    {
+                        ["K"] = Cleanup(discard, "a", "sub\\s", "up", "onlydiscard", "onlykeep", "missing", "nodir\\x", "dirkeep", "dirdiscard")
+                    });
+
+                DuplicateBatchOrganizeGroupResult group = result.Groups.Single();
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, group.Status);
+                Assert.AreEqual(3, group.DeletedAudioCount);
+                Assert.AreEqual(0, group.AudioDeleteFailureCount);
+                Assert.AreEqual(1, group.DeletedChartCount);
+                CollectionAssert.AreEqual(
+                    new[] { "k\\a" + discard, "k\\sub\\s" + discard, "k\\up" + discard }.Order(StringComparer.Ordinal).ToArray(),
+                    ShellDeletedAudio(rig));
+                Assert.IsFalse(File.Exists(rig.At("K\\a" + discard)) || File.Exists(rig.At("K\\sub\\s" + discard)) || File.Exists(rig.At("K\\up" + discard)));
+                Assert.AreEqual("source-a-keep", File.ReadAllText(rig.At("K\\a" + keepExtension)));
+                Assert.AreEqual("sub-keep", File.ReadAllText(rig.At("K\\sub\\s" + keepExtension)));
+                Assert.AreEqual("up-keep", File.ReadAllText(rig.At("K\\up" + keepExtension)));
+                Assert.AreEqual("only-discard", File.ReadAllText(rig.At("K\\onlydiscard" + discard)));
+                Assert.AreEqual("only-keep", File.ReadAllText(rig.At("K\\onlykeep" + keepExtension)));
+                Assert.AreEqual("unlisted-discard", File.ReadAllText(rig.At("K\\unlisted" + discard)));
+                Assert.AreEqual("unlisted-keep", File.ReadAllText(rig.At("K\\unlisted" + keepExtension)));
+                Assert.IsFalse(File.Exists(rig.At("K\\missing" + discard)) || File.Exists(rig.At("K\\missing" + keepExtension)));
+                Assert.IsFalse(Directory.Exists(rig.At("K\\nodir")), "親ディレクトリがない名前は、不存在として何も作らず数えません。");
+                Assert.AreEqual("dirkeep-discard", File.ReadAllText(rig.At("K\\dirkeep" + discard)), "残す形式がディレクトリの名前は変えません。");
+                Assert.IsTrue(Directory.Exists(rig.At("K\\dirkeep" + keepExtension)));
+                Assert.AreEqual("dirdiscard-keep", File.ReadAllText(rig.At("K\\dirdiscard" + keepExtension)));
+                Assert.IsTrue(Directory.Exists(rig.At("K\\dirdiscard" + discard)), "捨てる形式がディレクトリの名前はファイルとして送りません。");
             }
-        }).Wait(TimeSpan.FromSeconds(10));
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 指定がないグループ、一フォルダのグループ（指定があっても無視）、移動元を一つも統合できなかったグループ、書込み前に拒否したグループでは音源を変えません。
+    /// 移動元を一つ統合して一つ残したグループでは KEEP だけを整理し、残した移動元の両形式は変えません。
+    /// 条件を見ずに整理する誤りと、移動元のフォルダまで整理する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("no-spec")]
+    [DataRow("single-folder")]
+    [DataRow("no-source-merged")]
+    [DataRow("skipped")]
+    [DataRow("retained-source")]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_DoesNotTouchAudioWithoutSpecOrMerge(string scenario)
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            rig.Chart("K", "k.bms", "k");
+            rig.Resource("K", "a.wav", "k-wav", BaseTime);
+            rig.Resource("K", "a.ogg", "k-ogg", BaseTime);
+            if (scenario == "retained-source")
+            {
+                rig.Resource("K", "BGA\\sentinel.txt", "directory", BaseTime);
+                rig.Chart("A", "a1.bms", "y");
+                rig.Resource("A", "BGA", "file", BaseTime);
+                rig.Resource("A", "a.wav", "a-wav", BaseTime);
+                rig.Resource("A", "a.ogg", "a-ogg", BaseTime);
+                rig.Chart("D", "d.bms", "d");
+            }
+            else if (scenario == "no-spec")
+            {
+                rig.Chart("A", "a.bms", "a");
+            }
+            else if (scenario == "skipped")
+            {
+                rig.Dir("K\\sub");
+            }
+            rig.Start();
+            if (scenario == "no-source-merged")
+            {
+                Assert.IsFalse(Directory.Exists(rig.At("A")));
+            }
+            try
+            {
+                var cleanups = new Dictionary<string, DuplicateBatchAudioCollisionCleanup> { ["K"] = Cleanup(".wav", "a") };
+                if (scenario == "no-spec")
+                {
+                    cleanups.Clear();
+                }
+                (string, string[])[] groups = scenario switch
+                {
+                    "single-folder" => [("K", [])],
+                    "no-source-merged" => [("K", ["A"])],
+                    "skipped" => [("K", ["K\\sub"])],
+                    "retained-source" => [("K", ["A", "D"])],
+                    _ => [("K", ["A"])]
+                };
+                DuplicateBatchOrganizeResult result = rig.Organize(groups, cleanups: cleanups);
+
+                DuplicateBatchOrganizeGroupResult group = result.Groups.Single();
+                Assert.AreEqual(scenario switch
+                {
+                    "no-spec" => DuplicateBatchOrganizeGroupStatus.Completed,
+                    "single-folder" => DuplicateBatchOrganizeGroupStatus.Completed,
+                    "no-source-merged" => DuplicateBatchOrganizeGroupStatus.Failed,
+                    "skipped" => DuplicateBatchOrganizeGroupStatus.Skipped,
+                    _ => DuplicateBatchOrganizeGroupStatus.PartiallyCompleted
+                }, group.Status);
+                Assert.AreEqual(0, group.AudioDeleteFailureCount);
+                if (scenario == "retained-source")
+                {
+                    Assert.AreEqual(1, group.DeletedAudioCount, "統合できた移動元がある KEEP は整理します。");
+                    CollectionAssert.AreEqual(new[] { "k\\a.wav" }, ShellDeletedAudio(rig));
+                    Assert.IsFalse(File.Exists(rig.At("K\\a.wav")));
+                    Assert.AreEqual("k-ogg", File.ReadAllText(rig.At("K\\a.ogg")));
+                    Assert.AreEqual("a-wav", File.ReadAllText(rig.At("A\\a.wav")), "残した移動元は整理しません。");
+                    Assert.AreEqual("a-ogg", File.ReadAllText(rig.At("A\\a.ogg")));
+                }
+                else
+                {
+                    Assert.AreEqual(0, group.DeletedAudioCount);
+                    Assert.AreEqual(0, ShellDeletedAudio(rig).Length);
+                    Assert.AreEqual("k-wav", File.ReadAllText(rig.At("K\\a.wav")));
+                    Assert.AreEqual("k-ogg", File.ReadAllText(rig.At("K\\a.ogg")));
+                }
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup-untouched");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 音源のごみ箱への送信が一件失敗しても、そのファイルは残して数え、同じグループの残りの名前と次のグループの整理を続けます。
+    /// 失敗が一件以上あるグループは一部完了で、確定は成立します。失敗で整理を止める誤りと、失敗を完了として報告する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_DeleteFailureKeepsTheFileCountsItAndContinues()
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            foreach (string keep in new[] { "K1", "K2" })
+            {
+                rig.Chart(keep, keep + ".bms", keep);
+                foreach (string name in new[] { "x", "y" })
+                {
+                    rig.Resource(keep, name + ".wav", keep + name + "wav", BaseTime);
+                    rig.Resource(keep, name + ".ogg", keep + name + "ogg", BaseTime);
+                }
+            }
+            rig.Chart("A1", "a1.bms", "a1");
+            rig.Chart("A2", "a2.bms", "a2");
+            rig.Start();
+            string failing = rig.At("K1\\x.wav");
+            rig.Mutations.FailDeleteFileShellWhen = path => string.Equals(path, failing, StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K1", ["A1"]), ("K2", ["A2"])],
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup>
+                    {
+                        ["K1"] = Cleanup(".wav", "x", "y"),
+                        ["K2"] = Cleanup(".wav", "x", "y")
+                    });
+
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.PartiallyCompleted, result.Groups[0].Status);
+                Assert.AreEqual(1, result.Groups[0].DeletedAudioCount);
+                Assert.AreEqual(1, result.Groups[0].AudioDeleteFailureCount);
+                Assert.IsTrue(File.Exists(rig.At("K1\\x.wav")) && !File.Exists(rig.At("K1\\y.wav")));
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, result.Groups[1].Status);
+                Assert.AreEqual(2, result.Groups[1].DeletedAudioCount);
+                Assert.IsFalse(File.Exists(rig.At("K2\\x.wav")) || File.Exists(rig.At("K2\\y.wav")));
+                Assert.IsTrue(result.Receipt.MergeApplied);
+                Assert.IsTrue(result.Receipt.HasDurableCommit);
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup-failure");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 属性を取得できない名前（NUL文字・予約文字を含み、不存在とは別の例外になる名前）は、削除を試みず、送れなかった数に一件数えます。
+    /// 同じグループの後続の名前と次のグループの整理は続き、失敗のあるグループは一部完了で、確定は成立します。
+    /// 観測の失敗を不存在として黙って外す誤り、観測せずに削除する誤り、例外を外へ出して後続を止める誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("null-char", DisplayName = "NUL文字を含む名前")]
+    [DataRow("reserved-char", DisplayName = "予約文字を含む名前")]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_UnobservableNameCountsAsFailureWithoutDeleteAndContinues(string kind)
+    {
+        string bad = kind == "null-char" ? "bad\0name" : "bad|name";
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            foreach (string keep in new[] { "K1", "K2" })
+            {
+                rig.Chart(keep, keep + ".bms", keep);
+                rig.Resource(keep, "x.wav", keep + "wav", BaseTime);
+                rig.Resource(keep, "x.ogg", keep + "ogg", BaseTime);
+            }
+            rig.Chart("A1", "a1.bms", "a1");
+            rig.Chart("A2", "a2.bms", "a2");
+            rig.Start();
+            try
+            {
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K1", ["A1"]), ("K2", ["A2"])],
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup>
+                    {
+                        ["K1"] = Cleanup(".wav", bad, "x"),
+                        ["K2"] = Cleanup(".wav", "x")
+                    });
+
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.PartiallyCompleted, result.Groups[0].Status);
+                Assert.AreEqual(1, result.Groups[0].DeletedAudioCount);
+                Assert.AreEqual(1, result.Groups[0].AudioDeleteFailureCount);
+                Assert.IsFalse(File.Exists(rig.At("K1\\x.wav")));
+                Assert.IsTrue(File.Exists(rig.At("K1\\x.ogg")));
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, result.Groups[1].Status);
+                Assert.AreEqual(1, result.Groups[1].DeletedAudioCount);
+                Assert.AreEqual(0, result.Groups[1].AudioDeleteFailureCount);
+                Assert.IsTrue(result.Receipt.HasDurableCommit);
+                Assert.IsFalse(rig.Mutations.ShellDeletedFiles.Any(path => path.Contains(bad, StringComparison.Ordinal)),
+                    "観測できなかった名前の削除を試みてはいけません。");
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup-unobservable");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 確定に失敗しても、ごみ箱へ送れた音源の数は実数のままで、グループは失敗になります。
+    /// 確定の失敗で数を0へ戻す誤りと、物理的に送った音源を数えない誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_CountKeepsActualDeletesOnCommitFailure()
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            rig.Chart("K1", "k1.bms", "k1");
+            rig.Resource("K1", "x.wav", "wav", BaseTime);
+            rig.Resource("K1", "x.ogg", "ogg", BaseTime);
+            rig.Chart("A1", "a1.bms", "a1");
+            rig.Start();
+            using (LR2SongDBExtended db = rig.OpenSongWrite())
+            {
+                db.Execute("CREATE TRIGGER fail_batch_commit BEFORE INSERT ON song WHEN NEW.path = '"
+                    + rig.At("K1\\a1.bms").Replace("'", "''") + "' BEGIN SELECT RAISE(ABORT, 'forced batch commit failure'); END;");
+            }
+            try
+            {
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K1", ["A1"])],
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup> { ["K1"] = Cleanup(".wav", "x") });
+
+                Assert.IsFalse(result.Receipt.HasDurableCommit);
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Failed, result.Groups[0].Status);
+                Assert.AreEqual(1, result.Groups[0].DeletedAudioCount);
+                Assert.AreEqual(0, result.Groups[0].AudioDeleteFailureCount);
+                Assert.IsFalse(File.Exists(rig.At("K1\\x.wav")));
+                Assert.IsTrue(File.Exists(rig.At("K1\\x.ogg")));
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup-commit-failure");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 処理中のグループは取消の合図の後も音源の整理まで行い、未着手のグループの音源は変えません。
+    /// 取消で処理中のグループの整理を省く誤りと、未着手のグループの音源を整理する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void OrganizeDuplicateGroups_AudioCollisionCleanup_CancelFinishesTheStartedGroupsCleanup()
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            foreach (string keep in new[] { "K1", "K2", "K3" })
+            {
+                rig.Chart(keep, keep + ".bms", keep);
+                rig.Resource(keep, "x.wav", keep + "wav", BaseTime);
+                rig.Resource(keep, "x.ogg", keep + "ogg", BaseTime);
+            }
+            rig.Chart("A1", "a1.bms", "a1");
+            rig.Chart("A2", "a2.bms", "a2");
+            rig.Chart("A3", "a3.bms", "a3");
+            rig.Start();
+            try
+            {
+                using var cancellation = new CancellationTokenSource();
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K1", ["A1"]), ("K2", ["A2"]), ("K3", ["A3"])],
+                    value =>
+                    {
+                        if (value.Kind == DuplicateBatchOrganizeProgressKind.GroupStarted && value.Number == 2)
+                        {
+                            cancellation.Cancel();
+                        }
+                    },
+                    cancellation.Token,
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup>
+                    {
+                        ["K1"] = Cleanup(".wav", "x"),
+                        ["K2"] = Cleanup(".wav", "x"),
+                        ["K3"] = Cleanup(".wav", "x")
+                    });
+
+                Assert.IsTrue(result.Canceled);
+                Assert.AreEqual(1, result.Groups[0].DeletedAudioCount);
+                Assert.AreEqual(1, result.Groups[1].DeletedAudioCount);
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Unprocessed, result.Groups[2].Status);
+                Assert.AreEqual(0, result.Groups[2].DeletedAudioCount);
+                Assert.IsFalse(File.Exists(rig.At("K1\\x.wav")) || File.Exists(rig.At("K2\\x.wav")));
+                Assert.IsTrue(File.Exists(rig.At("K3\\x.wav")) && File.Exists(rig.At("K3\\x.ogg")));
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-audio-cleanup-cancel");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 削除方法は一回の要求で一つで、重複整理（移動元直下・KEEP直下・一フォルダのグループ）で削除する譜面と、衝突整理で捨てる音源のすべてが、
+    /// 削除の窓口へ同じ指定（ごみ箱へ送る、または完全に削除）で渡ります。入力元の後片付けなどの一括整理はディレクトリをシェル経由で削除せず、入力元の後片付けにこの指定は流れ込みません。
+    /// 削除するファイルの集合・残るファイルとバイト列・DBの行・削除した数と失敗の数・各グループの状態は、どちらの方法でも同じです。
+    /// 一部の削除だけ別の指定になる誤り、指定を窓口へ渡さない誤り、削除方法によって削除の対象や結果が変わる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin, DisplayName = "ごみ箱へ移動")]
+    [DataRow(DuplicateOrganizeDeleteMethod.DeletePermanently, Microsoft.VisualBasic.FileIO.RecycleOption.DeletePermanently, DisplayName = "完全に削除")]
+    public void OrganizeDuplicateGroups_DeleteMethod_AppliesToEveryKindOfDeletionAndChangesNothingElse(
+        DuplicateOrganizeDeleteMethod method, Microsoft.VisualBasic.FileIO.RecycleOption expectedOption)
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            using var rig = new Rig(databaseScope, songDbPath);
+            // KEEP直下の重複（kk.bms）、移る主ハッシュの移動元直下の重複（mm.bms）、一フォルダのグループの重複（ff.bms）、衝突整理で捨てる音源（K直下のa.wav）の四種類を含める。
+            rig.Chart("K", "k.bms", "k");
+            rig.Chart("K", "kk.bms", "k");
+            rig.Resource("K", "a.wav", "keep-wav", BaseTime);
+            rig.Chart("A", "m.bms", "m");
+            rig.Chart("A", "mm.bms", "m");
+            rig.Resource("A", "a.ogg", "source-ogg", BaseTime);
+            rig.Chart("F", "f.bms", "f");
+            rig.Chart("F", "ff.bms", "f");
+            rig.Start();
+            try
+            {
+                DuplicateBatchOrganizeResult result = rig.Organize(
+                    [("K", ["A"]), ("F", [])],
+                    cleanups: new Dictionary<string, DuplicateBatchAudioCollisionCleanup> { ["K"] = Cleanup(".wav", "a") },
+                    deleteMethod: method);
+
+                // 削除の窓口へ渡った指定は、四種類の削除のすべてで、選んだ方法の一種類だけです。
+                (string Path, Microsoft.VisualBasic.FileIO.RecycleOption RecycleOption)[] calls = [.. rig.Mutations.ShellDeleteFileCalls];
+                CollectionAssert.AreEquivalent(
+                    new[] { rig.At("K\\kk.bms"), rig.At("A\\mm.bms"), rig.At("F\\ff.bms"), rig.At("K\\a.wav") },
+                    calls.Select(call => call.Path).ToArray());
+                Assert.IsTrue(calls.All(call => call.RecycleOption == expectedOption), "削除の指定が、選んだ削除方法と一致しません。");
+                // 一括整理は、ディレクトリをシェル経由（削除方法の指定を受ける窓口）で削除しません。入力元の後片付けは別の削除経路を使うため、削除方法の指定は流れ込みません。
+                Assert.AreEqual(0, rig.Mutations.ShellDeleteDirectoryCalls.Count, "一括整理はディレクトリをシェル経由で削除しません。");
+
+                // 削除方法によらない結果。
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, result.Groups[0].Status);
+                Assert.AreEqual(DuplicateBatchOrganizeGroupStatus.Completed, result.Groups[1].Status);
+                Assert.AreEqual(2, result.Groups[0].DeletedChartCount);
+                Assert.AreEqual(1, result.Groups[0].DeletedAudioCount);
+                Assert.AreEqual(1, result.Groups[1].DeletedChartCount);
+                Assert.IsTrue(result.Groups.All(group => group.DeleteFailureCount == 0 && group.AudioDeleteFailureCount == 0));
+                CollectionAssert.AreEquivalent(
+                    new[] { "K\\k.bms", "K\\m.bms", "K\\a.ogg", "F\\f.bms" },
+                    rig.Tree().Keys.ToArray());
+                Assert.AreEqual("source-ogg", File.ReadAllText(rig.At("K\\a.ogg")));
+                Assert.IsFalse(Directory.Exists(rig.At("A")), "統合した移動元のフォルダは、削除方法によらず後片付けされます。");
+                string[] rows = [.. rig.SongRows().Select(pair => pair.Key)];
+                CollectionAssert.AreEquivalent(new[] { "F\\f.bms", "K\\k.bms", "K\\m.bms" }, rows);
+            }
+            finally
+            {
+                rig.Library.RequestShutdown("batch-delete-method");
+            }
+        });
     }
 
     /// <summary>実ファイルとSQLiteを持つ、一回の一括整理の入力一式です。</summary>
@@ -1330,10 +1745,14 @@ public sealed class DuplicateBatchOrganizeTests
             IEnumerable<(string Keep, string[] Sources)> groups,
             Action<DuplicateBatchOrganizeProgress>? progress = null,
             CancellationToken cancellationToken = default,
-            LibraryOperationNotices? notices = null)
+            LibraryOperationNotices? notices = null,
+            IReadOnlyDictionary<string, DuplicateBatchAudioCollisionCleanup>? cleanups = null,
+            DuplicateOrganizeDeleteMethod deleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin)
             => Library.OrganizeDuplicateGroups(
                 new DuplicateBatchOrganizeRequest(groups.Select(group => new DuplicateBatchOrganizeGroup(
-                    Path.Combine(Root, group.Keep), group.Sources.Select(source => Path.Combine(Root, source))))),
+                    Path.Combine(Root, group.Keep), group.Sources.Select(source => Path.Combine(Root, source)),
+                    cleanups != null && cleanups.TryGetValue(group.Keep, out DuplicateBatchAudioCollisionCleanup? cleanup) ? cleanup : null)),
+                    deleteMethod),
                 1,
                 notices ?? new LibraryOperationNotices(),
                 progress,

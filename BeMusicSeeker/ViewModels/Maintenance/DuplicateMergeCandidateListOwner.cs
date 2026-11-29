@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using Livet;
 
 namespace BeMusicSeeker.ViewModels;
@@ -44,8 +45,10 @@ internal sealed class DuplicateMergeCandidateListPreparation
 /// 新しいインスタンスと、登録範囲のフォルダの集合が変わったグループは初期値になり、消えたグループの状態は採用時に破棄します。永続化しません。
 /// 並べ替え・検索・除外・SELECT・KEEPの操作は、構築済みの値だけを使い、TITLE・ARTISTの解決を呼びません。
 /// </remarks>
-public sealed class DuplicateMergeCandidateListOwner : ViewModel
+public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateListSearchSurface
 {
+    private const GridKeywordSearchContext SearchContext = GridKeywordSearchContext.DuplicateMergeCandidate;
+
     private readonly Func<string, bool> directoryExists;
     private readonly Action<string> openDirectory;
     private readonly Func<DuplicateMergeOverwriteSettings> overwriteSettings;
@@ -65,6 +68,9 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
     private int visibleGroupCount;
     private int selectedGroupCount;
     private bool quickCompareEnabled;
+    private bool audioEquivalenceEnabled;
+    private DuplicateMergeCollisionCleanupMode collisionCleanupMode;
+    private DuplicateOrganizeDeleteMethod deleteMethod;
     private IReadOnlyList<string> preferredDestinations = [];
 
     /// <param name="directoryExists">フォルダの存在を確認する窓口です。エクスプローラーで開く対象の判定に使います。</param>
@@ -140,6 +146,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
             searchText = next;
             searchQuery = GridKeywordSearchQuery.Parse(next);
             RaisePropertyChanged(nameof(SearchText));
+            RaisePropertyChanged(nameof(SearchWarningText));
             RebuildView();
         }
     }
@@ -159,7 +166,46 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
             excludeText = next;
             excludeQuery = GridKeywordSearchQuery.Parse(next);
             RaisePropertyChanged(nameof(ExcludeText));
+            RaisePropertyChanged(nameof(ExcludeWarningText));
             RebuildView();
+        }
+    }
+
+    /// <summary>検索欄の構文警告です。空なら警告を表示しません。</summary>
+    public string SearchWarningText => KeywordSearchPresentationText.BuildWarningText(searchQuery, SearchContext);
+
+    /// <summary>除外欄の構文警告です。空なら警告を表示しません。</summary>
+    public string ExcludeWarningText => KeywordSearchPresentationText.BuildWarningText(excludeQuery, SearchContext);
+
+    /// <inheritdoc />
+    KeywordSearchAssistanceOwner ICandidateListSearchSurface.SearchAssistance => SearchAssistance;
+
+    /// <inheritdoc />
+    KeywordSearchAssistanceOwner ICandidateListSearchSurface.ExcludeAssistance => ExcludeAssistance;
+
+    /// <summary>検索欄独自の補完状態です。保存式の管理主体は接続しません。</summary>
+    internal KeywordSearchAssistanceOwner SearchAssistance { get; } = new(null, SearchContext);
+
+    /// <summary>除外欄独自の補完状態です。保存式の管理主体は接続しません。</summary>
+    internal KeywordSearchAssistanceOwner ExcludeAssistance { get; } = new(null, SearchContext);
+
+    /// <summary>画面の寿命に合わせ、言語変更を警告の再表示へ接続します。</summary>
+    internal void AttachKeywordSearchPresentation()
+    {
+        ResourceService.Current.PropertyChanged -= KeywordSearchResourcesChanged;
+        ResourceService.Current.PropertyChanged += KeywordSearchResourcesChanged;
+    }
+
+    /// <summary>画面の表示寿命が終わった検索欄を言語通知から切り離します。</summary>
+    internal void DetachKeywordSearchPresentation()
+        => ResourceService.Current.PropertyChanged -= KeywordSearchResourcesChanged;
+
+    private void KeywordSearchResourcesChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(ResourceService.Resources))
+        {
+            RaisePropertyChanged(nameof(SearchWarningText));
+            RaisePropertyChanged(nameof(ExcludeWarningText));
         }
     }
 
@@ -184,6 +230,53 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
             if (quickCompareEnabled == value) { return; }
             quickCompareEnabled = value;
             RaisePropertyChanged(nameof(QuickCompareEnabled));
+        }
+    }
+
+    /// <summary>
+    /// 安全性の確認で、同名のWAVとOGGの波形が同等かを検査し、同等な名前を「同名音源の拡張子違い」から外すか（衝突WAV/OGGの同等性を検査）です。
+    /// 既定はオフで、<see cref="QuickCompareEnabled"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
+    /// 確認の開始時に一度だけ読み、確認の途中の変更は進行中の確認へ影響しません。
+    /// 画面のチェックから直接書き込みます（切替えで案内は出しません）。
+    /// </summary>
+    public bool AudioEquivalenceEnabled
+    {
+        get => audioEquivalenceEnabled;
+        set
+        {
+            if (audioEquivalenceEnabled == value) { return; }
+            audioEquivalenceEnabled = value;
+            RaisePropertyChanged(nameof(AudioEquivalenceEnabled));
+        }
+    }
+
+    /// <summary>
+    /// 一括整理で、同名で衝突したWAVとOGGのどちらを残すか（衝突整理）です。同等と判定されていない名前にも適用します。既定は両方残すで、<see cref="QuickCompareEnabled"/> と同じく、
+    /// アプリの起動中だけ保持し、ライブラリの交換後も残ります。対象の捕捉と同じ時点で一度だけ読み、整理の途中の変更は進行中の整理へ影響しません。切替えで案内は出しません。
+    /// </summary>
+    public DuplicateMergeCollisionCleanupMode CollisionCleanupMode
+    {
+        get => collisionCleanupMode;
+        set
+        {
+            if (collisionCleanupMode == value) { return; }
+            collisionCleanupMode = value;
+            RaisePropertyChanged(nameof(CollisionCleanupMode));
+        }
+    }
+
+    /// <summary>
+    /// 一括整理で削除するファイル（重複した譜面と、衝突整理の音源）を、ごみ箱へ移動するか完全に削除するか（削除）です。既定はごみ箱へ移動で、<see cref="CollisionCleanupMode"/> と同じく、
+    /// アプリの起動中だけ保持し、ライブラリの交換後も残ります。設定へは保存しません。対象の捕捉と同じ時点で一度だけ読み、整理の途中の変更は進行中の整理へ影響しません。切替えで案内は出さず、安全性の確認には使いません。
+    /// </summary>
+    public DuplicateOrganizeDeleteMethod DeleteMethod
+    {
+        get => deleteMethod;
+        set
+        {
+            if (deleteMethod == value) { return; }
+            deleteMethod = value;
+            RaisePropertyChanged(nameof(DeleteMethod));
         }
     }
 
@@ -240,8 +333,27 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
             folders.AddRange(initial.Folders);
         }
         IReadOnlyDictionary<string, (string Title, string Artist)> pairs = source.ResolveDestinationDisplayPairs(folders, cancellationToken);
+        for (int i = 0; i < initials.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DuplicateMergeCandidateGroupInitial initial = initials[i];
+            if (initial.Folders.Count < 2) { continue; }
+            (string Title, string Artist) first = DisplayPairOf(pairs, initial.Folders[0]);
+            bool title = false, artist = false;
+            for (int j = 1; j < initial.Folders.Count && !(title && artist); j++)
+            {
+                (string Title, string Artist) pair = DisplayPairOf(pairs, initial.Folders[j]);
+                title |= !string.Equals(first.Title, pair.Title, StringComparison.Ordinal);
+                artist |= !string.Equals(first.Artist, pair.Artist, StringComparison.Ordinal);
+            }
+            initials[i] = initial with { RepresentativeMismatch = (title, artist) };
+        }
         return new DuplicateMergeCandidateListPreparation(libraryToken, initials, pairs);
     }
+
+    private static (string Title, string Artist) DisplayPairOf(
+        IReadOnlyDictionary<string, (string Title, string Artist)> pairs, string folder)
+        => pairs.GetValueOrDefault(folder, (string.Empty, string.Empty));
 
     private static DuplicateMergeCandidateGroupInitial CreateInitial(DuplicateGroup group, Func<string, bool> isRegistered)
     {
@@ -300,6 +412,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
             {
                 state = new DuplicateMergeCandidateGroupState(initial);
             }
+            state.RepresentativeMismatch = initial.RepresentativeMismatch;
             next[initial.Group] = state;
         }
         states = next;
@@ -527,6 +640,25 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
     }
 
     /// <summary>
+    /// 右クリックメニューの「検査結果の詳細をコピー」の本文です。指定した行が属するグループを、グループごとに一度、表の表示順（並べ替え・検索・除外を当てた後）で対象にし、
+    /// 各グループの確認結果が持つ組の診断をTSVにします。FOLDER列には、コピー時点のKEEPのフォルダを出します。書式は <see cref="DuplicateMergeAudioDiagnosticPresentation.BuildTsv"/> が定めます。
+    /// 現在の状態表にないグループと、未確認・同等性検査をオフにした確認など診断を持たないグループは行を出しません。UIスレッドで呼びます。
+    /// </summary>
+    /// <returns>TSV。対象に組の診断が一件もなければ <c>null</c> で、呼出し側はクリップボードを変えず案内を出します。</returns>
+    internal string BuildInspectionDetailsTsv(IEnumerable<DuplicateMergeCandidateRow> targetRows)
+    {
+        var seen = new HashSet<DuplicateMergeCandidateGroupState>(ReferenceEqualityComparer.Instance);
+        var ordered = new List<DuplicateMergeCandidateRow>();
+        foreach (DuplicateMergeCandidateRow row in targetRows ?? [])
+        {
+            if (IsCurrent(row) && seen.Add(row.State)) { ordered.Add(row); }
+        }
+        return DuplicateMergeAudioDiagnosticPresentation.BuildTsv(
+            ordered.OrderBy(row => row.GroupIndex).ThenBy(row => row.Index)
+                .Select(row => (row.State.KeepFolder, row.State.Verification?.AudioPairDiagnostics)));
+    }
+
+    /// <summary>
     /// 表示中でSELECTがオンのグループを、グループ・PATH昇順のフォルダ・KEEP・固定の有無・登録範囲のフォルダを持つ変更不能な対象として、表示順に捕捉します。
     /// 以後の状態の変更は捕捉した値へ影響しません。後続の単位も使う窓口です。
     /// </summary>
@@ -548,8 +680,8 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
         return targets;
     }
 
-    private static DuplicateMergeCandidateGroupTarget CaptureTarget(DuplicateMergeCandidateGroupState state)
-        => new(state.Group, [.. state.Folders], state.KeepFolder, state.KeepFixed, [.. state.RegisteredFolders], state.Verification);
+    private DuplicateMergeCandidateGroupTarget CaptureTarget(DuplicateMergeCandidateGroupState state)
+        => new(state.Group, [.. state.Folders], state.KeepFolder, state.KeepFixed, [.. state.RegisteredFolders], state.Verification, collisionCleanupMode, deleteMethod);
 
     /// <summary>
     /// 現在の状態表の全グループ（検索で非表示のグループと確認対象外のグループを含む）のフォルダを捕捉します。
@@ -635,13 +767,13 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
         if (preparation == null) { return; }
         IReadOnlyDictionary<string, (string Title, string Artist)> pairs = preparation.Pairs;
         (string Title, string Artist) PairOf(string folder)
-            => pairs.TryGetValue(folder, out (string Title, string Artist) pair) ? pair : (string.Empty, string.Empty);
+            => DisplayPairOf(pairs, folder);
 
         IEnumerable<DuplicateMergeCandidateGroupState> candidates = preparation.Groups.Select(initial => states[initial.Group]);
         // 検索で残るグループのうち、除外で除かれないグループを表示する。どちらも行単位で評価し、一行でも一致すればグループ単位で作用する。
         bool HasMatchingRow(GridKeywordSearchQuery query, DuplicateMergeCandidateGroupState state)
         {
-            string status = state.Verification.FormatStatus();
+            string status = state.StatusText;
             return state.Folders.Any(folder =>
             {
                 (string title, string artist) = PairOf(folder);
@@ -698,7 +830,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel
         }
         Func<DuplicateMergeCandidateGroupState, string> key = sortColumnName switch
         {
-            "Status" => state => state.Verification.FormatStatus(),
+            "Status" => state => state.StatusText,
             "Path" => state => state.Folders.Count > 0 ? state.Folders[0] : string.Empty,
             "Folder" => state => state.Folders.Count > 0 ? GetFolderName(state.Folders[0]) : string.Empty,
             "Title" => state => state.Folders.Count > 0 ? pairOf(state.Folders[0]).Title : string.Empty,

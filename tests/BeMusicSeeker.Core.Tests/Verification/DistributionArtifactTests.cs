@@ -306,6 +306,29 @@ public sealed class DistributionArtifactTests
         else { Assert.AreEqual(prepared.Catalog.Legacy.Version, result.StandardOutput.Trim()); }
     }
 
+    /// <summary>
+    /// catalogにSourceCommitが無い、またはnullでも読取りを受理し、SourceCommitを必須にしてFullの候補を拒否する誤りを検出します。
+    /// 同じcatalogでもZIPの同一性検査は働き続け、SourceCommitの欠落を理由に他の検査まで省く誤りも検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("absent")]
+    [DataRow("null")]
+    public async Task CatalogReadingAcceptsAnAbsentOrNullSourceCommitAndKeepsTheOtherChecks(string form)
+    {
+        using var fixture = new DistributionFixture();
+        (string Path, DistributionCatalog Catalog) prepared = await fixture.PrepareCatalogAsync();
+        Assert.AreEqual(DistributionFixture.HeadCommit, prepared.Catalog.SourceCommit);
+        JsonObject root = JsonNode.Parse(File.ReadAllText(prepared.Path))?.AsObject() ?? throw new InvalidDataException();
+        if (form == "absent") { root.Remove("SourceCommit"); } else { root["SourceCommit"] = null; }
+        File.WriteAllText(prepared.Path, root.ToJsonString());
+
+        DistributionCatalog accepted = await DistributionCatalog.ReadAsync(prepared.Path, fixture.Root, Deadline());
+
+        Assert.IsNull(accepted.SourceCommit);
+        File.AppendAllText(prepared.Catalog.Current.PackagePath, "changed");
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadAsync(prepared.Path, fixture.Root, Deadline()));
+    }
+
     /// <summary>サイズ違いと同サイズ改変を独立に拒否し、hashだけまたはサイズだけの同一性判定を検出します。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -359,6 +382,26 @@ internal sealed class DistributionFixture : IDisposable
     internal string PathFor(string path) => workspace.GetPath(path);
     internal string App(string variant) => PathFor(variant + "/app");
 
+    /// <summary>source-commit段階のgitが返す、クリーンな作業ツリー上のHEADのコミットIDです。</summary>
+    internal const string HeadCommit = "0123456789abcdef0123456789abcdef01234567";
+
+    /// <summary>
+    /// source-commit段階のgitへ、完全に一致する引数のときだけクリーンな作業ツリーとHEADのコミットIDで応答します。
+    /// 未知のcommandは成功を装わず失敗させ、段階が想定外のcommandを実行する誤りを検出します。
+    /// </summary>
+    internal static Task<ProcessCompletion> RespondToSourceGit(string executable, IReadOnlyList<string> arguments, ProcessDeadline deadline)
+    {
+        if (executable == "git" && arguments.SequenceEqual(new[] { "status", "--porcelain" }))
+        {
+            return Task.FromResult(new ProcessCompletion(0, "", ""));
+        }
+        if (executable == "git" && arguments.SequenceEqual(new[] { "rev-parse", "HEAD" }))
+        {
+            return Task.FromResult(new ProcessCompletion(0, HeadCommit + "\n", ""));
+        }
+        throw new InvalidOperationException($"source-commit段階の想定外のcommandです: {executable} {string.Join(' ', arguments)}");
+    }
+
     /// <summary>mockはcommand内の動的値を再解釈せず、既知の段階に対応する専有publish出力を作ります。引数の接続は実pwshの正例で検査します。</summary>
     internal DistributionArtifact CreatePublishedVariant(bool next) => Create(next ? "candidate/next" : "candidate/v",
         next ? DistributionValidation.IncrementVersion(DistributionValidation.ReadVersion(System.IO.Path.Combine(App("candidate/v"), "BeMusicSeeker.exe"))) : null);
@@ -369,6 +412,11 @@ internal sealed class DistributionFixture : IDisposable
         CreateLegacy();
         string path = await DistributionPreparer.PrepareAsync(Root, PathFor("candidate"), async (stage, action) =>
         {
+            if (stage == "source-commit")
+            {
+                await action(RespondToSourceGit, ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)), default);
+                return;
+            }
             await action((_, arguments, _) =>
             {
                 if (arguments[^1].Contains(" -ArtifactRoot ", StringComparison.Ordinal))

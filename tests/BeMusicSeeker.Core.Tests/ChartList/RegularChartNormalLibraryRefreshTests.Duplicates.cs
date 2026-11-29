@@ -82,7 +82,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                     fixture.Library, args.NotificationBatch, request.Mode, null, request.Filters, false));
                 presentationCalls++;
             };
-            fixture.Library.SetBMSFilesEncoding([capturedTarget], "utf-8");
+            fixture.Library.AssignEncoding([capturedTarget], "utf-8");
             if (reselectBeforeDelivery)
             {
                 Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);

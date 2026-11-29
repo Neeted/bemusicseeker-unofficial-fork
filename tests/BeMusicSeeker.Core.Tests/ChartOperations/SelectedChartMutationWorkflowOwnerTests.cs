@@ -760,97 +760,6 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
         Assert.AreEqual(string.Empty, store.MovedDirectory);
     }
 
-    /// <summary>文字コード指定が空欄でも維持し、二件のBMSから修正capabilityのある対象だけを要求へ残す選別誤りを検出します。</summary>
-    [TestMethod]
-    public void SelectedChartEncodingRequest_FiltersBmsCapabilityAndPreservesEncoding()
-    {
-        ChartOperationTarget eligible = CreateTarget(
-            "alpha.bms",
-            ChartOperationSourceScope.Library,
-            false,
-            ChartOperationCapabilities.RunBmsEncodingFix);
-        ChartOperationTarget ineligible = CreateTarget(
-            "beta.bms",
-            ChartOperationSourceScope.Library,
-            false,
-            ChartOperationCapabilities.None);
-
-        var request = new SelectedChartEncodingRequest([eligible, ineligible], string.Empty);
-
-        Assert.IsTrue(request.HasTargets);
-        Assert.AreEqual(string.Empty, request.Encoding);
-        Assert.AreEqual(1, request.Charts.Count);
-        Assert.AreSame(eligible.Chart.Token, request.Charts[0].Token);
-    }
-
-    /// <summary>文字コードは指定と対象を維持して保存後に更新を通知し、保存前の成功公開を検出します。</summary>
-    [TestMethod]
-    public async Task ApplyEncoding_StoresBeforeRefresh()
-    {
-        var events = new List<string>();
-        var store = new RecordingStore(events);
-        var presentation = new RecordingPresentation(events);
-        SelectedChartMutationWorkflowOwner owner = CreateOwner(presentation, new FakeUiDialogService(), store);
-        ChartOperationTarget target = CreateTarget(
-            "alpha.bms",
-            ChartOperationSourceScope.Library,
-            false,
-            ChartOperationCapabilities.RunBmsEncodingFix);
-
-        SelectedChartMutationResult result = await owner.ApplyEncodingAsync(new SelectedChartEncodingRequest([target], string.Empty));
-
-        Assert.IsTrue(result.Succeeded);
-        Assert.AreEqual(1, store.EncodingCallCount);
-        Assert.AreEqual(string.Empty, store.Encoding);
-        Assert.AreSame(target.Chart.Token, store.EncodingFiles[0].Token);
-        Assert.IsTrue(events.IndexOf("store-encoding") < events.IndexOf("encoding-refresh"));
-    }
-
-    /// <summary>文字コード修正権限がない場合は保存も通知も行わず、不適格な対象の変更を検出します。</summary>
-    [TestMethod]
-    public async Task ApplyEncoding_WithoutTargetsDoesNotStoreOrRefresh()
-    {
-        var events = new List<string>();
-        var store = new RecordingStore(events);
-        var presentation = new RecordingPresentation(events);
-        SelectedChartMutationWorkflowOwner owner = CreateOwner(presentation, new FakeUiDialogService(), store);
-        ChartOperationTarget target = CreateTarget(
-            "alpha.bms",
-            ChartOperationSourceScope.Library,
-            false,
-            ChartOperationCapabilities.None);
-
-        SelectedChartMutationResult result = await owner.ApplyEncodingAsync(new SelectedChartEncodingRequest([target], "utf-8"));
-
-        Assert.IsTrue(result.Succeeded);
-        Assert.AreEqual(0, store.EncodingCallCount);
-        Assert.AreEqual(0, presentation.EncodingRefreshCalls);
-        CollectionAssert.AreEqual(Array.Empty<string>(), events);
-    }
-
-    /// <summary>文字コード保存の例外は失敗を返して更新を通知せず、未保存の値を画面へ公開する誤りを検出します。</summary>
-    [TestMethod]
-    public async Task ApplyEncoding_FailureDoesNotRefresh()
-    {
-        var events = new List<string>();
-        var store = new RecordingStore(events) { Failure = new IOException("encoding failed") };
-        var presentation = new RecordingPresentation(events);
-        SelectedChartMutationWorkflowOwner owner = CreateOwner(presentation, new FakeUiDialogService(), store);
-        ChartOperationTarget target = CreateTarget(
-            "alpha.bms",
-            ChartOperationSourceScope.Library,
-            false,
-            ChartOperationCapabilities.RunBmsEncodingFix);
-
-        SelectedChartMutationResult result = await owner.ApplyEncodingAsync(new SelectedChartEncodingRequest([target], "utf-8"));
-
-        Assert.IsFalse(result.Succeeded);
-        Assert.IsInstanceOfType<IOException>(result.Failure);
-        Assert.AreEqual(1, store.EncodingCallCount);
-        Assert.AreEqual(0, presentation.EncodingRefreshCalls);
-        CollectionAssert.AreEqual(Array.Empty<string>(), events);
-    }
-
     /// <summary>移動storeの例外ではpath更新を行わず抑制と活動を終端させ、失敗後の更新や変更境界の終端漏れを検出します。</summary>
     [TestMethod]
     public async Task MutationFailure_ReleasesSuppressionAndActivity()
@@ -888,7 +797,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 共通受付Lを外部が保持している間の選択譜面の明示操作（所有・保留削除、拡張子修正、移動、文字コード修正）は、確認・準備・変更へ進まず、
+    /// 共通受付Lを外部が保持している間の選択譜面の明示操作（所有・保留削除、拡張子修正、移動）は、確認・準備・変更へ進まず、
     /// 受付使用中の警告を一度だけ表示して、失敗を持たない受付使用中の結果を返します。解放だけでは実行されず、次の明示要求は警告なしで一度実行されます。
     /// 一般の失敗通知への置換、確認の表示、副作用、Lの保持漏れ、解放後の自動再実行を検出します。
     /// </summary>
@@ -897,7 +806,6 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
     [DataRow("delete-pending")]
     [DataRow("rename")]
     [DataRow("move")]
-    [DataRow("encoding")]
     public async Task BusyAdmission_RejectsExplicitMutationWithOneWarningAndRunsNextRequestAfterRelease(string operation)
     {
         var events = new List<string>();
@@ -939,8 +847,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             "delete-library" => store.LibraryDeleteCalls,
             "delete-pending" => store.PendingDeleteCalls,
             "rename" => store.RenameCallCount,
-            "move" => store.MovedDirectory.Length == 0 ? 0 : 1,
-            _ => store.EncodingCallCount,
+            _ => store.MovedDirectory.Length == 0 ? 0 : 1,
         });
         Assert.IsTrue(gate.CanEnter);
 
@@ -950,7 +857,6 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             Assert.AreEqual(0, store.PendingDeleteCalls);
             Assert.AreEqual(0, store.RenameCallCount);
             Assert.AreEqual(string.Empty, store.MovedDirectory);
-            Assert.AreEqual(0, store.EncodingCallCount);
             Assert.AreEqual(0, store.PhysicalMutationStarts);
             Assert.IsFalse(activity.IsActive);
             CollectionAssert.AreEqual(Array.Empty<string>(), events, "活動・再生停止・更新抑制へ進みません。");
@@ -968,10 +874,8 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 "rename" => owner.RenameInvalidExtensionsAsync(new SelectedInvalidExtensionRenameRequest(
                     [CreateTarget("alpha.bme", ChartOperationSourceScope.Library, false, ChartOperationCapabilities.RenameInvalidExtension)],
                     isPendingSelected: false)),
-                "move" => owner.MoveAsync(new SelectedChartMoveRequest(
+                _ => owner.MoveAsync(new SelectedChartMoveRequest(
                     [LibraryTarget(ChartOperationCapabilities.MoveInLibrary)], @"D:\Moved")),
-                _ => owner.ApplyEncodingAsync(new SelectedChartEncodingRequest(
-                    [LibraryTarget(ChartOperationCapabilities.RunBmsEncodingFix)], "utf-8")),
             };
         }
     }

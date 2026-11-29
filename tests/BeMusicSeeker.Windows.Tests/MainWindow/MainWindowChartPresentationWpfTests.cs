@@ -207,6 +207,44 @@ public sealed class MainWindowChartPresentationWpfTests
     }
 
     /// <summary>
+    /// compiled列メニューに本体候補列（BASE）の項目がURL2の直後にあり、プレイリスト詳細の列メニューの表示状態にだけ従って見え、
+    /// チェックの切替えが本体候補列の表示状態（<c>ColumnsSettings.BaseCandidate.Visibility</c>）へ反映されることを確認します。
+    /// 項目の欠落、URL1・URL2と異なる表示条件、別の列の設定への束縛の取り違えを検出します。
+    /// </summary>
+    [TestMethod]
+    public void ColumnHeaderMenu_BaseCandidateItemFollowsPlaylistVisibilityAndTogglesItsLayout()
+    {
+        WithSimpleTextBoxStyles(() =>
+        {
+            MainWindowPresentationTestHarness.RunConstructorOnly(
+                TestSettingsFactory.CreateIsolatedSettings(),
+                (viewModel, window) =>
+                {
+                    viewModel.RegularChartList.InitializeColumnPresentation(MainViewUpdateMode.FolderFilterSelected);
+                    var menu = (ContextMenu)window.FindResource("tableColumnHeaderContextMenu");
+                    MenuItem[] items = [.. menu.Items.OfType<MenuItem>()];
+                    int url2 = Array.FindIndex(items, item => (string)item.Header == "URL2");
+                    Assert.IsTrue(url2 >= 0);
+                    MenuItem item = items[url2 + 1];
+                    Assert.AreEqual("BASE", item.Header);
+
+                    viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Collapsed;
+                    Assert.AreEqual(Visibility.Collapsed, item.Visibility, "プレイリスト詳細以外では見えない。");
+                    viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Visible;
+                    Assert.AreEqual(Visibility.Visible, item.Visibility, "プレイリスト詳細では見える。");
+
+                    CustomTableColumnSettings.ColumnLayout layout = viewModel.MainChartList.ColumnsSettings.BaseCandidate;
+                    item.IsChecked = true;
+                    Assert.AreEqual(Visibility.Visible, layout.Visibility);
+                    item.IsChecked = false;
+                    Assert.AreNotEqual(Visibility.Visible, layout.Visibility, "チェックを外すと非表示になる。");
+                    layout.Visibility = Visibility.Visible;
+                    Assert.IsTrue(item.IsChecked, "設定の表示状態がチェックへ反映される。");
+                });
+        });
+    }
+
+    /// <summary>
     /// compiled列メニューのリセットClickが、既定の端末を通して構成の共通の窓口へ確認をちょうど1件送り、明示的なOKのときだけ列の表示を初期化することを確認します。
     /// 取消は初期化せず、表示の失敗（Failed、窓口の例外）は承認とも取消とも読み替えず初期化しません。失敗の案内は、所有する入口が
     /// プレイリストの窓口へMsg_error_unexpectedを1件だけ出し、例外はハンドラーの外へ出しません。

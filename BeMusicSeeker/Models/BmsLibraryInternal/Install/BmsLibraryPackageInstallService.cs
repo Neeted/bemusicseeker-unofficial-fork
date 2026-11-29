@@ -3305,7 +3305,6 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="plan">副作用なしに確定した候補 plan。</param>
     /// <param name="deletePendingPackageSourceAfterInstall">source cleanup を durable apply 後に許可するか。</param>
     /// <param name="installPackage">一件分の physical install を session へ append する callback。</param>
-    /// <param name="createInstalledDisplayPackage">resource-only 成功時の installed 表示 package 作成 callback。</param>
     /// <param name="prepareCleanupOnly">cleanup-only source を prepare する callback。</param>
     /// <param name="mutationSession">外側 ingress が所有する唯一の mutation session。</param>
     /// <param name="logInfo">診断ログ callback。</param>
@@ -3315,7 +3314,6 @@ internal sealed partial class BmsLibraryPackageInstallService
         PendingInstallBatchPlan plan,
         bool deletePendingPackageSourceAfterInstall,
         Func<PendingInstallBatchItem, PackageInstallExecutionResult> installPackage,
-        Func<ChartPackage, string, ChartPackage> createInstalledDisplayPackage,
         Func<ChartPackage, PackageInstallSessionMoveResult> prepareCleanupOnly,
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         Action<string> logInfo = null,
@@ -3422,6 +3420,10 @@ internal sealed partial class BmsLibraryPackageInstallService
                     continue;
                 }
 
+                // 入力元の後片付けで入力の配置が失われる前に、資源のみ導入の表示範囲を捕捉します。
+                ResourceOnlyInstallDisplayFact displayFact = item.IsResourceOnlyInstall
+                    ? ResourceOnlyInstallDisplayFact.Capture(originalPackage, item.DestinationDirectory)
+                    : null;
                 PackageInstallExecutionResult installResult = installPackage?.Invoke(item);
                 bool packageSucceeded = installResult != null
                     && installResult.FailedPackages.Count == 0;
@@ -3435,19 +3437,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                     {
                         result.InstallRowsToDelete.Add(originalPackage.path);
                     }
-                    if (item.IsResourceOnlyInstall && createInstalledDisplayPackage != null)
+                    if (displayFact != null)
                     {
-                        mutationSession.AppendRequiredDurableFinalizer(() =>
-                        {
-                            ChartPackage installedDisplayPackage = createInstalledDisplayPackage(
-                                originalPackage,
-                                item.DestinationDirectory);
-                            if (installedDisplayPackage != null
-                                && installedDisplayPackage.ChartEntries.Count > 0)
-                            {
-                                result.DeferredInstalledPackages.Add(installedDisplayPackage);
-                            }
-                        });
+                        result.ResourceOnlyInstalls.Add(displayFact);
                     }
                     result.PendingPackagesToRemove.Add(originalPackage);
                     result.PackagesToClearInstallDestinations.Add(originalPackage);
@@ -3879,7 +3871,6 @@ internal sealed partial class BmsLibraryPackageInstallService
         Func<ChartPackage, string, bool> hasResourceOverwriteTargets,
         Func<ChartPackage, string, PackageInstallExecutionResult> installPackage,
         Func<ChartPackage, PackageInstallSessionMoveResult> prepareCleanupOnly,
-        Func<ChartPackage, string, ChartPackage> createInstalledDisplayPackage,
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         CancellationToken token = default,
         Action onEachProcessed = null,
@@ -4009,6 +4000,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                     continue;
                 }
 
+                // 入力元の後片付けで入力の配置が失われる前に、表示範囲を捕捉します。
+                var displayFact = ResourceOnlyInstallDisplayFact.Capture(pendingPackage, destinationDirectory);
                 PackageInstallExecutionResult installResult = installPackage?.Invoke(
                     pendingPackage,
                     destinationDirectory);
@@ -4024,19 +4017,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                     {
                         result.InstallRowsToDelete.Add(pendingPackage.path);
                     }
-                    if (createInstalledDisplayPackage != null)
+                    if (displayFact != null)
                     {
-                        mutationSession.AppendRequiredDurableFinalizer(() =>
-                        {
-                            ChartPackage installedDisplayPackage = createInstalledDisplayPackage(
-                                pendingPackage,
-                                destinationDirectory);
-                            if (installedDisplayPackage != null
-                                && installedDisplayPackage.ChartEntries.Count > 0)
-                            {
-                                result.DeferredInstalledPackages.Add(installedDisplayPackage);
-                            }
-                        });
+                        result.ResourceOnlyInstalls.Add(displayFact);
                     }
                     logInfo?.Invoke(
                         "advanced_pending_resource_overwrite install_success path="

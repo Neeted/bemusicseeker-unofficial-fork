@@ -1209,6 +1209,9 @@ public partial class BMSLibrary : ObservableObject
 
     internal IEnumerable<ChartFile> ChartFilesNeedResourceFixIgnored => GetChartsNeedResourceFix(isInIgnoredList: true);
 
+    /// <summary>WAVの健康度が100%未満で、資源警告を無視していない所持譜面です。</summary>
+    internal IEnumerable<ChartFile> ChartFilesWavMissing => GetChartsWithWavMissing();
+
     /// <summary>
     /// 重複検出済みの chart group 一覧です。重複検出処理の結果が格納されます。
     /// </summary>
@@ -1241,6 +1244,7 @@ public partial class BMSLibrary : ObservableObject
     {
         // 分裂配置の結果は、重複検索の結果の有無と通知の抑止に関係なく、同じ契機で失効させる。
         InvalidateSplitPlacementGroups();
+        InvalidateAudioDuplicateFolders();
         if (_DuplicateChartGroups == null)
         {
             return false;
@@ -2687,6 +2691,7 @@ public partial class BMSLibrary : ObservableObject
         this.irClient = irClient ?? new BmsLibraryIrClient();
         OperationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
         everythingNative = new EverythingNative(this.applicationPathSnapshot);
+        audioDuplicateRootFileEnumerator = rootFileEnumerator;
         this.fileMutationService = fileMutationService ?? new ResilientFileMutationService();
         this.dialogService = dialogService;
         dbGateway = new BmsLibraryDbGateway(databaseScope, databaseLoadOptions, lr2SongDBPath, lr2ScoreDBPath);
@@ -2806,7 +2811,7 @@ public partial class BMSLibrary : ObservableObject
             GetDuplicateInstallRepairPaths,
             (charts, capability, postLeaseNotificationObserver, readFailures) => ApplyCatalogMaintenance(
                 charts,
-                forceUpdate: true,
+                kind: MaintenanceEvaluationKind.ResourceScan,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeferOnUpdates,
                 resourceHealthMutationReason: "merge_folder",
                 capability: capability,
@@ -7299,6 +7304,26 @@ public partial class BMSLibrary : ObservableObject
         };
     }
 
+    /// <summary>
+    /// 所持譜面の現在値から、プレイリスト未所持行の本体候補を引く派生索引を、構築済みでなければ一度だけ構築して設置します。
+    /// 取消されたら未構築のまま例外で終わります。通常の局所確定では構築せず、構築済みの索引へ差分だけを反映します。
+    /// </summary>
+    internal BaseCandidateIndexPrepareResult PrepareBaseCandidateIndex(CancellationToken cancellationToken, int? maxDegreeOfParallelism = null)
+        => catalogOwnedCollectionOwner.PrepareBaseCandidateIndex(cancellationToken, maxDegreeOfParallelism);
+
+    /// <summary>
+    /// 現在の本体候補の索引への参照です。未構築（全置換の直後を含む）では null で、読取りは構築を起こさず排他も取りません。
+    /// 索引は不変なので、取得した参照は後の更新の影響を受けません。
+    /// </summary>
+    internal CatalogBaseCandidateIndex BaseCandidateIndex => catalogOwnedCollectionOwner.BaseCandidateIndex;
+
+    /// <summary>
+    /// 項目の題名・作者の比較キーから、その曲の本体を持つと推定できる所持フォルダを最大5件返します。
+    /// 排他を取らず、未構築なら空です。
+    /// </summary>
+    internal IReadOnlyList<BaseCandidate> FindBaseCandidates(string titleKey, string artistKey)
+        => catalogOwnedCollectionOwner.FindBaseCandidates(titleKey, artistKey);
+
     private List<ChartFile> CreateOwnedChartInfoFullBackfillTargetSnapshot()
     {
 
@@ -7544,22 +7569,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    private List<ChartFile> CreateOwnedChartFilesForExactPathsUnsafe(
-        IEnumerable<string> paths,
-        bool includeWarningSnapshot,
-        bool includeResourceReferences)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateSnapshotForPaths(
-                paths,
-                includeWarningSnapshot: includeWarningSnapshot,
-                includeResourceReferences: includeResourceReferences,
-                includeScoreSnapshot: false);
-        }
-    }
-
     /// <summary>既存の読取り排他内でBMS現在値を捕捉し、再検査に必要な場合だけ現在の警告も含めます。</summary>
     private List<ChartFile> CreateOwnedBmsChartFilesUnsafe(bool includeWarningSnapshot = false)
     {
@@ -7733,17 +7742,6 @@ public partial class BMSLibrary : ObservableObject
     {
         return catalogOwnedCollectionOwner.GetDistinctInstalledDirectoriesByPrimaryHash(
             lookupHash,
-            catalogOwnedCollectionOwner,
-            LogInstallPerformance);
-    }
-
-    private List<string> GetInstalledDirectChildPathsByPrimaryHashesUnsafe(
-        IEnumerable<string> primaryHashes,
-        string destinationDirectory)
-    {
-        return catalogOwnedCollectionOwner.GetInstalledDirectChildPathsByPrimaryHashes(
-            primaryHashes,
-            destinationDirectory,
             catalogOwnedCollectionOwner,
             LogInstallPerformance);
     }
@@ -8004,12 +8002,14 @@ public partial class BMSLibrary : ObservableObject
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
-        out Action publishAfterGuard)
+        out Action publishAfterGuard,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         return libraryMutationOwner.ApplyEstimatedInstallMaintenanceForDeferredDispatch(
             BuildEstimatedInstallMaintenanceTargets(charts),
             deferredFeedback,
-            out publishAfterGuard);
+            out publishAfterGuard,
+            resourceScanPaths);
     }
 
     private PendingEstimatedInstallPostGuardResult BuildEstimatedInstallInlineChartInfoForDeferredDispatch(
@@ -8063,7 +8063,7 @@ public partial class BMSLibrary : ObservableObject
 
     private MaintenanceWorkflowResult ApplyCatalogMaintenance(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -8071,7 +8071,8 @@ public partial class BMSLibrary : ObservableObject
         LibraryFileMutationCapability capability = null,
         Action<Action> postLeaseNotificationObserver = null,
         IReadOnlyList<PackageChartEntry> pendingEntries = null,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        string assignedEncoding = null)
     {
         if (charts == null)
         {
@@ -8097,7 +8098,7 @@ public partial class BMSLibrary : ObservableObject
                 }
                 workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                     maintenanceTargets,
-                    forceUpdate,
+                    kind,
                     progressReporter,
                     cancellationToken,
                     resourceHealthIndexUpdateMode,
@@ -8105,7 +8106,8 @@ public partial class BMSLibrary : ObservableObject
                     out _,
                     out postCommitEffect,
                     pendingEntries: pendingEntries,
-                    readFailures: readFailures);
+                    readFailures: readFailures,
+                    assignedEncoding: assignedEncoding);
             }
         }
         catch
@@ -8132,22 +8134,24 @@ public partial class BMSLibrary : ObservableObject
     /// </summary>
     private MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
-        bool forceUpdate,
+        MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
-        MaintenanceReadFailureCollector readFailures = null)
+        MaintenanceReadFailureCollector readFailures = null,
+        IReadOnlySet<string> resourceScanPaths = null)
     {
         return libraryMutationOwner.ApplyCatalogMaintenanceUnderExistingReservation(
             charts,
-            forceUpdate,
+            kind,
             resourceHealthMutationReason,
             postLeaseNotificationObserver,
-            readFailures);
+            readFailures,
+            resourceScanPaths);
     }
 
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenance(
         string reason,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8171,7 +8175,7 @@ public partial class BMSLibrary : ObservableObject
             }
             workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                 maintenanceTargets,
-                forceUpdate,
+                kind,
                 progressReporter,
                 cancellationToken,
                 resourceHealthIndexUpdateMode,
@@ -8187,7 +8191,7 @@ public partial class BMSLibrary : ObservableObject
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenanceUnderExistingReservation(
         string reason,
         Action<Action> postLeaseEffectObserver,
-        bool forceUpdate = false,
+        MaintenanceEvaluationKind kind = MaintenanceEvaluationKind.MissingInformation,
         Action<MaintenanceWorkflowProgress> progressReporter = null,
         CancellationToken cancellationToken = default,
         ResourceHealthIndexUpdateMode resourceHealthIndexUpdateMode = ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8202,7 +8206,7 @@ public partial class BMSLibrary : ObservableObject
         }
         MaintenanceWorkflowResult workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
             maintenanceTargets,
-            forceUpdate,
+            kind,
             progressReporter,
             cancellationToken,
             resourceHealthIndexUpdateMode,
@@ -8226,7 +8230,7 @@ public partial class BMSLibrary : ObservableObject
         {
             return ApplyOwnedCatalogMaintenanceUnderExistingReservation(
                 reason,
-                forceUpdate: false,
+                kind: MaintenanceEvaluationKind.MissingInformation,
                 progressReporter: progressReporter,
                 cancellationToken: cancellationToken,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.FullOnUpdates,
@@ -8242,7 +8246,7 @@ public partial class BMSLibrary : ObservableObject
         }
         MaintenanceWorkflowResult workflowResult = libraryMutationOwner.ApplyCatalogMaintenanceCore(
                 maintenanceTargets,
-                forceUpdate: false,
+                MaintenanceEvaluationKind.MissingInformation,
                 progressReporter,
                 cancellationToken,
                 ResourceHealthIndexUpdateMode.DeltaOnUpdates,
@@ -8312,8 +8316,21 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>
+    /// 現在の健全性索引から、WAVの健康度が100%未満で警告を無視していない譜面を読取りだけで返します。
+    /// <see cref="GetChartsNeedResourceFix"/> と同じ索引・同じ捕捉済みの保守値を使い、未計算の譜面を評価し直しません。
+    /// 索引の有効なwarning対象だけを一度列挙し、所持全体は走査しません。BMSとBMSONの両方を含みます。
+    /// </summary>
+    /// <returns>索引の対象に対応する譜面。保守・DB書込み・ファイル読取りは行いません。</returns>
+    internal List<ChartFile> GetChartsWithWavMissing()
+    {
+        ResourceHealthIndexSnapshot currentSnapshot = libraryMutationOwner.GetResourceHealthIndexSnapshot("resource_health_filter");
+        return [.. CaptureCatalogReadSnapshot(currentSnapshot.GetActiveTargetsWithWarning(ChartWarningKind.ResourceWavMissing)).Charts.Values];
+    }
+
+    /// <summary>
     /// 指定された譜面の構成ファイル health を明示的に再計算します。
-    /// 利用者操作に基づいて実ファイルを確認し、所持分の必要なDB保存が成功してから結果を反映します。保留だけならDB保存は不要です。
+    /// リソーススキャンとして実ファイルを読み直します。文字コード・修正済み状態・文字メタデータ・無視指定は保持し、文字コードが未判定の所持BMSだけを補完します。
+    /// 所持分の必要なDB保存が成功してから結果を反映します。保留だけならDB保存は不要です。
     /// </summary>
     /// <param name="charts">再スキャン対象。</param>
     /// <param name="progressReporter">section 単位の進捗通知。</param>
@@ -8333,7 +8350,7 @@ public partial class BMSLibrary : ObservableObject
                 .Concat(pendingEntries.Select(entry => entry.Chart).Where(chart => chart.Token == null));
         MaintenanceWorkflowResult result = ApplyCatalogMaintenance(
             targets,
-            forceUpdate: true,
+            kind: MaintenanceEvaluationKind.ResourceScan,
             progressReporter: progressReporter,
             cancellationToken: cancellationToken,
             resourceHealthMutationReason: "resource_health_rescan", capability: capability, pendingEntries: pendingEntries,
@@ -8342,8 +8359,8 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>
-    /// 全所持譜面の構成ファイル health を明示的に再計算します。
-    /// 後から追加した BGA などを反映するための重い手動操作です。
+    /// 全所持譜面をリソーススキャンとして明示的に再計算します。
+    /// 後から追加した BGA などを反映するための重い手動操作です。文字コード・無視指定は保持します。
     /// </summary>
     /// <param name="progressReporter">section 単位の進捗通知。</param>
     /// <param name="cancellationToken">section 境界で確認するキャンセル token。</param>
@@ -8357,7 +8374,7 @@ public partial class BMSLibrary : ObservableObject
     {
         MaintenanceWorkflowResult result = ApplyOwnedCatalogMaintenance(
             "manual_rescan_all_owned",
-            forceUpdate: true,
+            kind: MaintenanceEvaluationKind.ResourceScan,
             progressReporter: progressReporter,
             cancellationToken: cancellationToken, capability: capability,
             readFailures: readFailures);
@@ -8407,40 +8424,44 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>
-    /// 指定した所持譜面と明示した保留項目の文字コードを確定します。所持分の必要なDB保存が成功してから反映し、保留だけならDB保存を要求せず同じ項目の寿命内に保持します。
+    /// 選択した所持譜面と保留項目の文字コードを、保守のパイプラインで一括して指定・マーク・再判定します。
+    /// 譜面ファイルの読取りと評価は並列で行います。書込みロックは対象の捕捉の間だけ保持し、読取り・評価・保存の間は保持しません。取消時は、評価済みの対象だけを最後の一回の保存の対象にして確定し、残りは変更しません。
+    /// 保存は評価の途中の書込みを蓄積して一回のトランザクションで行い、所持分の保存が成功してから現在値と選択した保留項目へ反映します。保留はDBへ保存しません。
+    /// 保存に失敗した場合は、所持・保留とも新しい値を反映せず例外にします（再スキャンと同じです）。
     /// </summary>
-    internal void SetBMSFilesEncoding(IEnumerable<ChartFile> charts, string encoding = "", LibraryFileMutationCapability capability = null,
-        IReadOnlyList<PackageChartEntry> pendingEntries = null)
+    /// <param name="charts">対象の所持譜面。BMSONは対象にしません。</param>
+    /// <param name="redetect">真なら保存済みの指定を捨てて自動判定で決め直す文字コード再判定、偽なら <paramref name="encoding"/> の指定・マークです。</param>
+    /// <param name="encoding">指定する文字コード名。空ならマークです。<paramref name="redetect"/> が真のときは使いません。</param>
+    /// <param name="progressReporter">進捗通知。</param>
+    /// <param name="cancellationToken">読取りの前に確認する取消 token。</param>
+    /// <param name="capability">親操作が保持する生存L権限。nullは新規非待機受付です。</param>
+    /// <param name="pendingEntries">選択した保留項目。同じ項目の寿命内へ結果を反映します。</param>
+    /// <param name="readFailures">読込み失敗の収集先。モデルは表示せず、受付を保持した呼出元が解放後に表示します。</param>
+    internal MaintenanceWorkflowResult ApplyEncodingOperation(
+        IEnumerable<ChartFile> charts,
+        bool redetect,
+        string encoding,
+        Action<MaintenanceWorkflowProgress> progressReporter = null,
+        CancellationToken cancellationToken = default,
+        LibraryFileMutationCapability capability = null,
+        IReadOnlyList<PackageChartEntry> pendingEntries = null,
+        MaintenanceReadFailureCollector readFailures = null)
     {
-        if (charts == null)
-        {
-            throw new ArgumentNullException("charts");
-        }
-        if (charts == null || charts.Count() == 0)
-        {
-            return;
-        }
-        if (capability == null && TryBlockLr2SongDbSyncMutation(nameof(SetBMSFilesEncoding)))
-        {
-            return;
-        }
-        using LibraryFileMutationLease mutationReservation = TryBeginLr2SongDbSyncBlockedMutation(
-            nameof(SetBMSFilesEncoding), capability: capability);
-        if (mutationReservation == null)
-        {
-            return;
-        }
-        MaintenanceEncodingUpdateResult result;
-        using (rwlockBMSFilesInitializedMin.GetReaderGuard())
-        {
-            using (rwlockBMSFiles.GetWriterGuard())
-            {
-                result = catalogMaintenanceOwner.ApplyEncoding(charts, encoding, pendingEntries);
-            }
-        }
-        libraryMutationOwner.ApplyPendingEncoding(pendingEntries, result.ChangedCharts);
-        libraryMutationOwner.DispatchWarningPresentationChanged("encoding_changed",
-            changedCharts: result.ChangedCharts.Where(chart => chart.Token != null).ToArray(), basicValuesChanged: result.SongMetadataUpdates.Count > 0, resourceHealthMutation: result.ResourceHealthMutation);
+        ArgumentNullException.ThrowIfNull(charts);
+        // 従来どおり、所持の対象は所持識別を持つ譜面だけにし、保留は明示した項目からだけ取ります。
+        // 項目参照のない未所持の譜面を所持と同じ保存へ入れません。
+        IEnumerable<ChartFile> targets = charts.Where(chart => chart?.Token != null)
+            .Concat((pendingEntries ?? []).Select(entry => entry.Chart).Where(chart => chart?.Token == null));
+        return ApplyCatalogMaintenance(
+            targets,
+            kind: redetect ? MaintenanceEvaluationKind.EncodingRedetection : MaintenanceEvaluationKind.EncodingAssignment,
+            progressReporter: progressReporter,
+            cancellationToken: cancellationToken,
+            resourceHealthMutationReason: "encoding_changed",
+            capability: capability,
+            pendingEntries: pendingEntries,
+            readFailures: readFailures,
+            assignedEncoding: redetect ? null : encoding ?? string.Empty);
     }
 
     /// <summary>

@@ -104,7 +104,7 @@ internal sealed class ShellShutdownWorkflowOwner
 
     private readonly PackageInstallWorkflowOwner packageInstallWorkflow;
 
-    private readonly MaintenanceRescanWorkflowOwner maintenanceRescanWorkflow;
+    private readonly ChartMaintenanceWorkflowOwner maintenanceRescanWorkflow;
 
     private readonly FolderAutoRenameWorkflowOwner folderAutoRenameWorkflow;
 
@@ -225,7 +225,7 @@ internal sealed class ShellShutdownWorkflowOwner
         PlaylistWorkspaceViewModel playlistWorkspace,
         PlayHistoryWorkflowOwner playHistoryWorkflowOwner,
         PackageInstallWorkflowOwner packageInstallWorkflow,
-        MaintenanceRescanWorkflowOwner maintenanceRescanWorkflow,
+        ChartMaintenanceWorkflowOwner maintenanceRescanWorkflow,
         FolderAutoRenameWorkflowOwner folderAutoRenameWorkflow,
         PlaybackPanelViewModel playbackPanel,
         ISettingsEditSession settingsEditSession,

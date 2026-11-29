@@ -94,6 +94,7 @@ internal static class MainViewRefreshDecisionService
                 or MainViewUpdateMode.FullScanAllChartsFilterSelected
                 or MainViewUpdateMode.FileMissingFilterSelected
                 or MainViewUpdateMode.FileMissingIgnoredFilterSelected
+                or MainViewUpdateMode.WavMissingFilterSelected
                 or MainViewUpdateMode.NewlyInstalledFolderSelected
                 or MainViewUpdateMode.PendingInstallFolderSelected
             && IsDisplayRefreshEnough(sortDependency, dependency))

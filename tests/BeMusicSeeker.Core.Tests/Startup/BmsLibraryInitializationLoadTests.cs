@@ -312,11 +312,11 @@ public sealed class BmsLibraryInitializationLoadTests
                 return owner.ApplyMaintenanceWrite(request);
             }
             var maintenance = new BmsLibraryMaintenanceService();
-            MaintenanceWorkflowResult automatic = maintenance.UpdateMaintenanceInfo([loaded], false, Write);
+            MaintenanceWorkflowResult automatic = maintenance.UpdateMaintenanceInfo([loaded], MaintenanceEvaluationKind.MissingInformation, Write);
             Assert.AreEqual(0, automatic.HealthTargetCount);
             Assert.AreEqual(0, automatic.CheckedFileCount);
             Assert.AreEqual(0, writes);
-            MaintenanceWorkflowResult forced = maintenance.UpdateMaintenanceInfo([loaded], true, Write);
+            MaintenanceWorkflowResult forced = maintenance.UpdateMaintenanceInfo([loaded], MaintenanceEvaluationKind.ResourceScan, Write);
             Assert.AreEqual(1, forced.HealthTargetCount);
             Assert.AreEqual(1, forced.CheckedFileCount);
             Assert.AreEqual(0, forced.MaintenanceInfoUnchangedCount);

@@ -48,9 +48,42 @@ v3.1.0.0以前のアプリは、`releaseTag`（`v{version}`）・`schemaVersion`
 
 ### 取得と適用の受付
 
-起動時に非同期で更新を確認し、現在より新しい版があればダイアログを表示します。資産は更新情報の順に並べ、先頭を初期選択とします。適用ボタンは `ProgressHub.StartupProgress.IsActive=false` のときだけ有効です。適用操作ではリリースページも開きます。
+起動時に非同期で更新を確認し、現在より新しい版があればダイアログを表示します。資産は更新情報の順に並べ、先頭を初期選択とします。適用ボタンは、選択できるパッケージが1件以上あれば、起動時の初期化の進行中でも有効です。適用操作ではリリースページも開き、開けたらダイアログは選択結果を返して閉じます。開けなかった場合は閉じず、取得も始めません。
 
 選択したZIPは `update_work/downloads/` へ取得し、サイズとSHA-256の両方を検証します。実行中のアプリは自分のファイルを置き換えません。配布物に含まれる単一ファイルの `BeMusicSeeker.Updater.exe` を `update_work/current/` へコピーして起動します。
+
+#### ZIPの転送
+
+応答ヘッダーの受信後、本文を完成名に `.download` を付けた一時ファイルへ逐次書き込みます。全文をメモリへ溜めず、受信量とSHA-256を同じ読取りで計算してファイルを読み直しません。受信量が資産の `SizeBytes` を超えた時点で失敗にし、それ以上読み取りません。EOFでサイズとハッシュの両方が一致した場合だけ完成名へ移します。
+
+- 転送全体の時間制限は設けません。応答ヘッダーの受信までと、本文の各読取りに、通信設定に依存しない固定30秒の期限を適用します。本文を受信するたびに期限を更新し、ディスク書込みの時間は含めません。受信が続く限り、累計時間では打ち切りません。期限切れは取消以外の失敗です。
+- 呼出し側の取消は、ヘッダー待ち・本文読取り・ファイル書込みへ伝わり、`OperationCanceledException` で終わります。通常の失敗へ変換しません。
+- 途中切断・期限切れ・取消・書込み失敗・サイズ不一致・ハッシュ不一致・HTTPエラーのすべてで、本文のストリームを閉じてから自分が作った `.download` を消し、完成名のファイルを残しません。保留中の実I/Oが終わってからTaskが完了し、回収の失敗で元の失敗・取消を置き換えません。同名の完成ファイルが転送前から存在する場合、開始時には消さず、成功時は置き換え、失敗・取消時は触りません。
+- 受信済み量と合計（資産の `SizeBytes`）を進捗として通知できます。通知は受信量と経過時間でまとめ、読取り回数に比例しません。返したTaskの完了後には通知しません。
+- 不正なファイル名は、HTTP要求と `update_work` 配下のディレクトリ作成のどちらよりも前に `UpdateManifestValidationException` で拒否します。
+
+#### 取得の開始と初期化との合流
+
+ダイアログが選択結果を返した直後に、起動時の初期化の完了を待たず、ZIPの取得を始めます。押下前には取得しません。更新ツールの起動を確定するまでの判断は、`StartupUpdateWorkflowOwner` が管理主体のlock内で一度だけ行います。
+
+- 更新ツールの起動準備と起動は、ZIPのサイズ・SHA-256の検証の成功と、初期化の成功がそろった時点で一度だけ行います。どちらが先でも同じです。初期化の成功は、`ShellActivationWorkflowOwner.StartupCompletion` の結果が `StartupInitializationResult.IsCompletedSuccessfully`（`Outcome` が `Succeeded`、`CompletionPublished` が真、`Failure` が空）であることです。起動完了後の案内ダイアログを閉じた後に確定し、任意の起動後処理の完了は待ちません。
+- 初期化が成功以外（失敗・設定要求・終了要求・退出要求・例外・取消・案内の表示失敗を伴う成功・完了未公開）で終わった場合は、自動適用へ進みません。転送中なら取得を取り消してその終わりを待ち、検証済みZIPがあれば破棄します。更新ツールは起動せず、失敗の表示・案内・アプリの終了要求も出しません。初期化の結果と退出の経路は変えず、更新の取消が初期化を止めることもありません。ダイアログの選択の時点ですでに成功以外で終わっていれば、取得を始めません。
+- 初期化の完了の待ちは、この実行の取消で解ける待ちで行い、初期化のTask自体の終端は待ちません。取得の終わり、取消付きの待ちの終わり、一時物（`.download` と検証済みZIP）の回収の後にだけ、終端を一度だけ公開します。
+- 取得・検証の失敗（通信失敗・期限切れ・サイズ・ハッシュの不一致）は、初期化の完了を待たず直ちに失敗として公開し、失敗の表示を要求して起動しません。初期化結果の待ちは自分の取消で解いてから公開し、その後に初期化が成功以外で終わっても結果を変えません。
+- ZIPの取得・検証が成功した後に更新ツールを起動しない全経路（終了・明示取消・初期化の成功以外・起動準備の失敗、および起動後に終了が先着して起動を中止した経路）では、検証済みZIPを終端の公開より前に破棄します。
+
+終端の種類は `StartupUpdateWorkflowOutcome` を使い、新しい種類を設けません。明示取消と、初期化が成功以外で終わったための取消は `Cancelled`、終了の通知による取消は `Closing` です。原因が重なった場合は、管理主体のlock内で最初に記録した原因で決め、その後に別の原因が届いても変えません。
+
+#### 進捗と明示取消
+
+メイン画面の進捗表示に、取得を1行で出します。
+
+- 転送中は、転送開始の時点（最初の進捗通知の前）から、受信済み量と合計（資産の `SizeBytes`）と取消操作を示します。ZIPの検証が先に済んで初期化を待つ間は、「ダウンロード完了・初期化待ち」と取消操作を示します。
+- 表示値は、管理主体が注入されたUIへの配送を通して、UIスレッドで変更不能な値として発行します。同期の進捗通知は最新値を保持し、未配送の印でUIへの配送を一件にまとめ、配送先ではその時点の状態から値を作ります。受信量と段階は後戻りせず、段階が変わった後や終端の後の古い通知で行が戻ったり復活したりしません。
+- 取消を受け付けた後は、終端まで行を残して取消操作だけを外します。終端の後に行は消えます。更新ツールの起動を確定した後は取消操作を出しません。
+- 明示取消は転送中と初期化待ちのどちらでも受け付け、HTTP・ファイルI/O・初期化結果の待ちへ伝えます。回収の後に `Cancelled` を公開し、失敗は表示しません。更新ダイアログは再表示しません（更新確認は起動ごとに一度です）。取消の後に初期化が成功しても起動しません。起動を確定した後の取消は効果がありません。
+
+更新ツールの起動前の通常終了は、更新の取消として扱います（[終了仕様](../runtime/shutdown.md#更新の取得中の通常終了)）。
 
 ### 終了前の合意
 
@@ -99,7 +132,7 @@ Windowsでは完成名への変更後も、移動用の `DELETE` 権限を持つ
 sequenceDiagram
     participant App as 実行中アプリ
     participant Updater as 更新ツール
-    App->>App: ZIPのサイズ・SHA-256を検証
+    App->>App: ZIPのサイズ・SHA-256の検証と初期化の成功がそろう
     App->>Updater: 待機状態で起動
     Updater-->>App: updater-ready.txt
     App->>App: 終了要求の先着受付を試みる
@@ -148,9 +181,9 @@ sequenceDiagram
 
 ### 適用と巻き戻し
 
-退避先は `update_backup/previous/` の1世代です。退避の入替えや本体変更の前に、既存管理ファイル全体を排他アクセスで確認します。確認できないパスが一つでもあれば、本体・退避世代を変更せず、ZIPと利用者データを保持して失敗を記録します。事前確認後の競合や電源断を完全に吸収する保証ではありません。
+退避先は `update_backup/previous/` の1世代です。退避の入替えや本体変更の前に、既存管理ファイル全体を排他アクセスで確認します。[再試行の期限](#一時的なファイル競合の再試行)を過ぎても確認できないパスが一つでもあれば、本体・退避世代を変更せず、ZIPと利用者データを保持して失敗を記録します。事前確認後の競合や電源断を完全に吸収する保証ではありません。
 
-再起動先の `Process.Start` 成功までは巻き戻せる段階です。適用失敗では、その更新のZIP・展開領域を整理し、退避内容から復元します。復元は本体を先に一括削除せず、隣接する作業領域へ退避内容をコピーしてから置換します。型が変わる項目は隣接領域へ隔離して入れ替えます。利用者の追加ファイルと保持対象は変更しません。通常の適用失敗では、復元後に旧アプリを自動起動せず、復元が成功した時点で退避とジャーナルを片付けて失敗記録だけを残します。
+再起動先の `Process.Start` 成功までは巻き戻せる段階です。適用失敗では、その更新のZIP・展開領域を整理し、退避内容から復元します。復元は本体を先に一括削除せず、隣接する作業領域へ退避内容をコピーしてから置換します。型が変わる項目は隣接領域へ隔離して入れ替えます。利用者の追加ファイルと保持対象は変更しません。通常の適用失敗では、復元が成功した時点で退避とジャーナルを片付けて失敗記録を残し、[更新前のアプリを再起動](#失敗後の旧アプリの再起動)します。
 
 復元にも失敗した場合は再起動・確定を行いません。適用と復元の両原因を記録し、唯一の退避内容、作業領域、ジャーナルを削除しません。障害解消後にジャーナルから、旧版または新版の完全な構成へ収束できる状態を維持します。
 
@@ -170,19 +203,75 @@ ZIPと展開先の一時物の回収は、それぞれ独立して試み、一�
 ```mermaid
 flowchart TB
     Preflight["管理ファイル全体の排他アクセスを事前確認"] -->|成功| Backup["退避を作成"]
-    Preflight -->|失敗| Untouched["本体・退避世代・ZIPを保持して失敗"]
-    Backup -->|本体変更開始前に失敗| BeforeMutation["本体は変更せず失敗"]
+    Preflight -->|失敗| Untouched["本体・退避世代・ZIPを保持して失敗：旧アプリを再起動"]
+    Backup -->|本体変更開始前に失敗| BeforeMutation["本体は変更せず失敗：旧アプリを再起動"]
     Backup -->|準備完了| Apply["本体適用"]
     Apply -->|適用成功| Cleanup["再起動前の後片付け（失敗は警告）"]
     Apply -->|本体変更後に失敗| Restore["退避から復元を試みる"]
     Cleanup --> Restart["再起動先のProcess.Start"]
     Restart -->|失敗| Restore
     Restart -->|成功| Committed["更新確定：以後は巻戻さない"]
-    Restore -->|成功| Old["旧構成を保持し失敗記録：自動起動しない"]
+    Restore -->|成功| Old["旧構成を保持し失敗記録：旧アプリを再起動"]
     Restore -->|失敗| Keep["両原因・唯一の退避・作業領域・ジャーナルを保持"]
 ```
 
-再起動前の後片付けだけの失敗は警告として引き継ぎ、適用失敗とは区別します。
+再起動前の後片付けだけの失敗は警告として引き継ぎ、適用失敗とは区別します。旧アプリを再起動する条件と起動しない場合は[失敗後の旧アプリの再起動](#失敗後の旧アプリの再起動)に従います。
+
+#### 一時的なファイル競合の再試行
+
+ウイルス対策や索引作成は、書込み直後のファイルやプロセス終了直後の実行ファイルを短時間だけ開くことがあります。更新ツールは、この種の一時的な保持による失敗を、待機して同じ操作をやり直すことで吸収します。再試行は成否が変わる場合にだけ結果へ影響し、失敗の意味・巻き戻し・失敗記録の契約は変えません。
+
+対象は、更新ツールがアプリ配置先・`update_work/`・`update_backup/` に対して行う次の操作です。適用・退避・ジャーナルの保存・失敗記録の保存・復元・回復・後片付けのどの段階でも同じです。
+
+- ファイルの移動・置換・削除と、書込み用のオープン（コピー先の作成を含む）。
+- ディレクトリの移動・削除。
+- 事前確認で行う、管理ファイルの排他アクセスの確認。
+
+再試行する失敗は、次のWin32エラーに限ります。これ以外の失敗は、待たずに従来どおり失敗させます。
+
+| エラー | 対象の操作 |
+| --- | --- |
+| 共有違反（32）、ロック違反（33）、アクセス拒否（5） | 上記のすべて。アクセス拒否は、削除保留中のファイルや走査中のファイルでも返るため含める。 |
+| ディレクトリが空でない（145） | ディレクトリの削除。 |
+| 置換先を削除できない（1175）、置換元を移動できない（1176） | ファイルの置換。 |
+
+期限と待機は次のとおりです。
+
+- 一回の操作は、最初の失敗から10秒まで再試行します。待機は50ミリ秒から始めて倍に伸ばし、500ミリ秒を上限とします。
+- 事前確認は、管理ファイル全体で一つの期限を共有し、事前確認の中で最初に起きた失敗から30秒まで再試行します。ファイルごとに期限を取り直しません。
+- 期限を過ぎたら、最後の失敗をそのまま送出し、再試行がない場合と同じ失敗・巻き戻しへ進みます。
+- 期限と待機は更新ツールの固定値で、コマンドライン引数や環境変数では変えません。
+
+ファイルの置換をやり直すときは、置換先の有無を確認し直します。置換元を移動できない失敗（1176）では、置換先がなくなり置換元が元の名前で残るため、やり直しは移動として行います。
+
+次は対象外で、従来どおり一回で判定します。
+
+- 受付・決定マーカー、ジャーナル、失敗記録、管理ファイル一覧、ZIPの読取り。
+- 受付マーカーの公開（[既存の公開契約](#受付決定マーカーの公開と読取り)に従います）。
+- 更新トランザクションの排他権の取得（保持者の終了を待つ既存の待機に従います）。
+- アプリ側の処理（更新ツールの `current/` へのコピー、起動時の一時物回収）。
+
+#### 失敗後の旧アプリの再起動
+
+更新ツールが親アプリの終了を確認した後に更新が失敗し、本体が更新前の構成であると確定できた場合、更新ツールは更新前のアプリを再起動します。利用者には、更新を適用した結果としてアプリが元の版で戻り、失敗が通知されます。親アプリの終了を確認する前の失敗（決定の受領前後の失敗、取消）は対象外です。
+
+対象は次の二つです。
+
+- 事前確認の失敗など、本体を変更する前の失敗。
+- 適用の失敗、または再起動先の起動の失敗の後に、復元が成功した場合。
+
+再起動は、失敗記録の保存を試み、その失敗の段階に応じた片付けを終えた後に行います。片付けの範囲は再起動の有無で変わりません。本体を変更する前の事前確認の失敗では、ジャーナルと展開領域を片付け、ZIPと既存の退避世代を保持します。退避の入替えを始めた後の失敗では、ZIP・展開領域・今回の退避・ジャーナルを片付けます。再起動先は更新要求の `--restart-exe`、引数は更新成功時と同じ再起動引数です。失敗記録を保存できなかった場合も再起動します。再起動したアプリは、[失敗記録](#失敗記録と回復要求)を通知し、その起動では更新確認を行いません。
+
+次の場合、更新ツールは旧アプリを起動しません。
+
+| 状況 | 扱い |
+| --- | --- |
+| 復元に失敗した | 従来どおり再起動せず、退避・作業領域・ジャーナル・回復要求を保持する。 |
+| 親アプリが60秒の終了待ちの間に終了しなかった | アプリが生存しているため起動しない。 |
+| 再起動先と同じ実行ファイルのプロセスがすでに動いている | 二重に起動しない。回復経路と同じく、プロセスの実行ファイルの正規化した完全パスが再起動先と一致することで判定する。 |
+| 片付けに失敗してジャーナルが残った | 更新ツール自身は起動しない。ジャーナルは、本体変更後の復元済みでは `rolled-back`、本体変更前では `prepared` または `backing-up` のまま残る。`rolled-back` は復元の完了を片付けの前に保存済みなので、監視プロセスが既存の[回復経路](#失敗記録と回復要求)で復元を繰り返さず、旧アプリを起動してから片付ける。本体変更前の段階は、監視プロセスが先に片付けを済ませてから旧アプリを起動する。本体変更前の段階で保持が続いて片付けが失敗する間は、監視プロセスも起動せずに回復登録を残し、次の回復で再試行する。 |
+
+旧アプリの起動に失敗した場合は診断へ残し、再試行しません。更新の失敗記録、終了コード、片付け済みの状態は変えません。
 
 ### 起動時の一時物回収と同期ロック
 
@@ -229,19 +318,23 @@ v2.1.6.0からの更新受入には、[固定成果物の定義](../../acceptanc
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 完成名への変更後・移動用ハンドル解放前の読取り | [`Program`](../../../BeMusicSeeker.Updater/Program.cs) の `WaitForLaunchDecision`、[`WindowsUpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) の `WaitForReady` | [`UpdateMarkerReaderSharingTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdateMarkerReaderSharingTests.cs) は実際に名前変更へ使ったDELETEハンドルを保持し、旧共有の読取りが共有違反32となる同じ区間で、本番のproceed/cancel判定・決定消費と、通常Gatewayのready receipt・完全bytes・読取りハンドル回収を確認する。更新テストが管理する限定反射は、既存managed fixtureの `UpdateRequest.Parse` と `WaitForLaunchDecision` だけに絞り、本番API追加と更新全体の準備を避ける。通常の狭い本番境界が責務整理で得られた時に退役する。公開処理と実CLIの保証は既存テストが分担する。 |
+| 完成名への変更後・移動用ハンドル解放前の読取り | [`Program`](../../../BeMusicSeeker.Updater/Program.cs) の `WaitForLaunchDecision`、[`WindowsUpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) の `WaitForReady` | [`UpdateMarkerReaderSharingTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdateMarkerReaderSharingTests.cs) は実際に名前変更へ使ったDELETEハンドルを保持し、旧共有の読取りが共有違反32となる同じ区間で、本番のproceed/cancel判定・決定消費と、通常Gatewayのready receipt・完全bytes・読取りハンドル回収を確認する。このケースが使う限定反射は、既存managed fixtureの `UpdateRequest.Parse` と `WaitForLaunchDecision` に絞る。再試行と失敗後の再起動を扱う別のケースは、再試行を判断する入口・ファイル操作・本番のジャーナル準備・`ApplyUpdate` までを反射で呼び、本番API追加を避ける。通常の狭い本番境界が責務整理で得られた時に退役する。公開処理と実CLIの保証は既存テストが分担する。 |
 | ローカル更新検証の配信先・起動案内 | [`prepare-local-update-test.ps1`](../../../scripts/prepare-local-update-test.ps1) の起動例と `StartServer` / `StopServer` | 恒久テストは設けず、python / pyの両経路で空白入り `OutputDir` からHTTPでmanifest・ZIPを取得し、サイズ・SHA-256を照合する実行確認を行う。案内する配布ZIP展開先の本体・Updaterの共存と、同じ `OutputDir` を指定した停止後の待受・所有プロセスの解放を確認する。 |
 | 不正JSONの分類と原因保持 | [`UpdateCheckService`](../../../BeMusicSeeker/Models/Update/UpdateCheckService.cs) の `ParseManifest` | [`UpdateCheckServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateCheckServiceTests.cs) の `ParseManifest_MalformedJsonRetainsValidationCause` は検証失敗への変換と元原因の保持を確認する。有効・無効マニフェストの資産検証は同クラスの既存ケースが分担する。 |
 | マニフェスト整数の`Int32`/`Int64`上下範囲外と`BigInteger`、表現可能な非対応版・非正数、最大サイズの維持 | [`UpdateCheckService`](../../../BeMusicSeeker/Models/Update/UpdateCheckService.cs) の `ReadOptionalInt` / `ReadRequiredLong` | [`UpdateCheckServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateCheckServiceTests.cs) の `ParseManifest_OutOfRangeIntegerRetainsValidationCause`、`ParseManifest_RepresentableIntegerKeepsSemanticValidation`、`ParseManifest_MaximumInt64SizeRemainsAccepted` は実JSON解析から型付き失敗・元原因・既存の意味検証と正の上限受理を確認する。 |
 | 更新情報・資産選択・取得検証 | [`UpdateCheckService`](../../../BeMusicSeeker/Models/Update/UpdateCheckService.cs)、[`UpdateDownloadService`](../../../BeMusicSeeker/Models/Update/UpdateDownloadService.cs) | [`UpdateCheckServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateCheckServiceTests.cs)、[`UpdateDownloadServiceTests`（Coreの判断検査）](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateDownloadServiceTests.cs)、[`UpdateDownloadServiceTests`（実配布payload）](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdateDownloadServiceTests.cs)、[`UpdateDownloadServiceTests`（reparse専用）](../../../tests/BeMusicSeeker.Compatibility.Tests/Update/UpdateDownloadServiceTests.cs)、[`UpdateAvailableDialogViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateAvailableDialogViewModelTests.cs) |
+| 取得の開始・初期化との合流・進捗行・明示取消・終了前の取消 | [`StartupUpdateWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupUpdateWorkflowOwner.cs)、[`ShellActivationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellActivationWorkflowOwner.cs)、[`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs)、[`UpdateAvailableDialogViewModel`](../../../BeMusicSeeker/ViewModels/Update/UpdateAvailableDialogViewModel.cs) | [`UpdateAvailableDialogViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateAvailableDialogViewModelTests.cs) は、押せる条件がパッケージの有無だけであることを確認する。[`StartupUpdateWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupUpdateWorkflowOwnerTests.cs) は、実際の管理主体と取消・進捗を受ける取得の代替で、ダイアログの完了の直後だけに取得が始まること、初期化とZIPのどちらが先でも起動準備・起動が一度だけであること、初期化が成功以外の場合・明示取消・終了通知を、転送中と初期化待ちの両段階で、取得の保持中は終端が出ず、解放後に検証済みZIPの削除、`Cancelled` または `Closing` の終端の順で、起動準備・失敗の表示・アプリの終了要求がないこと、取消後の初期化の成功で起動しないこと、起動確定後の取消が効果を持たないこと、終了通知の呼出し元のスレッドで後続処理が走らないこと、取得の失敗が初期化の完了を待たず `Failed` になることを確認する。[`ShellActivationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/ShellActivationWorkflowOwnerTests.cs) は、実際の接続で成功以外の全種類の結果が起動処理のTaskと起動完了の結果を変えないこと、成功では初期化の処理が戻った後だけ起動準備に進むことを確認する。[`OperationProgressHubViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs) は、手で順に処理する配送で、転送開始直後の行、受信量と段階が戻らないこと、取消受付後に操作だけが外れること、終端後に行がなく復活しないことを確認する。実際の構成と取得サービスでの取消行と回収は [`MainWindowProgressStatusBarWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowProgressStatusBarWpfTests.cs)、終了との接続は [`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs) が分担する。 |
 | 受付確認・終了準備・起動失敗 | [`StartupUpdateWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupUpdateWorkflowOwner.cs) | [`StartupUpdateWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupUpdateWorkflowOwnerTests.cs)、[`UpdaterProcessGatewayTests`（Coreの判断検査）](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdaterProcessGatewayTests.cs)、[`UpdaterProcessGatewayTests`（Windowsの実プロセス検査）](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs) |
+| ZIPの逐次転送・固定期限・取消・失敗時の回収 | [`UpdateDownloadService`](../../../BeMusicSeeker/Models/Update/UpdateDownloadService.cs) の `DownloadAndVerifyAsync` | [`UpdateDownloadServiceTransferTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateDownloadServiceTransferTests.cs) は、実の `HttpClient` 経路・実ファイル・手動時計で、累計300秒超でも受信が続けば成功し書込みの時間を期限へ含めないこと、ヘッダー・本文の30秒期限と呼出し側の取消が各段階へ伝わり保留中の実I/Oの終了までTaskが完了しないこと、短い本文・超過・ハッシュ不一致・途中切断・書込み失敗・HTTP 404で一時ファイルと完成名を残さず本文を閉じること、進捗が受信中に始まり回数がまとまり完了後に増えないこと、不正なファイル名が要求とディレクトリ作成の前に拒否されることを確認する。 |
 | 起動時回収・同期ロックの寿命・本来の失敗通知 | [`UpdateDownloadService`](../../../BeMusicSeeker/Models/Update/UpdateDownloadService.cs) の `CleanupPreviousWorkDirectory`、`StartupUpdateWorkflowOwner` | `UpdateDownloadServiceTests.CleanupPreviousWorkDirectoryPreservesActiveUpdaterPayload` はjournal・receiptなしで解放済みlock/currentの元bytes保持とdownloads回収・同じロックパスの再利用を、`CleanupPreviousWorkDirectoryPublishesAndConsumesUpdaterFailureReceipt` は実排他保持中の本来のreceipt通知・lock/current/未確認receipt保持・downloads回収・確認後だけの消費を確認する。`StartupUpdateWorkflowOwnerTests.Start_CleansUpWithHeldTransactionLockAndPublishesNoUpdateTerminal` は実service清掃から実ownerの確認・NoUpdate終端までロック解放前に待ち、確認1回・終端1回・失敗提示なしを確認する。`CleanupFailurePublishesFailureBeforeCheckingForUpdates` は実download削除失敗の原因保持・提示1回・確認なしを分担する。receipt提示成功後の確認・提示失敗/延期/終了中の未確認保持は既存ownerケースが担う。実CLIのready・proceed前不変・適用・実再起動・journal退役は既存のProgram/Gateway検証が担い、標準compositionとactivationへの清掃接続は静的に点検する。これらの分担は単独では連続した流れの検証ではなく、失敗記録の公開から次回起動の通知・閉じた後だけの消費・配信を切り替えた次の更新までの連続した流れは、[`UpdateRestartFailureDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/UpdateRestartFailureDesktopTests.cs)のSC-15Cが担う。 |
 | マーカーの完成後公開・重複と置換・所有一時物の回収 | [`UpdateMarkerPublisher`](../../../BeMusicSeeker/Models/Update/UpdateMarkerPublisher.cs)、更新ツールの `PublishReadyHandshake`、Gatewayの `TryPublishDecision` | [`UpdateMarkerPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateMarkerPublisherTests.cs) は実FSでready重複拒否・元bytes保持、decision置換、旧固定一時名・他writerの保護、部分出力失敗の元例外同一性と所有一時物回収、readonlyによる実回収失敗の元例外と残パスを確認する。`UpdaterProcessGatewayTests.WindowsGatewayAcceptsReadyOnlyAfterMarkerPublicationCompletes`（Windowsの日常検証）はproducer保持中の完成名不存在、writer完了前に開始した通常Gatewayのreceipt、完成内容と排他openによるclose済みを分担する。Gateway開始通知だけで保持中の存在検査を観測したとは扱わず、`Flush(true)`・close・Moveの順序はコード点検も併用する。 |
 | 未公開の受付期限・失敗後の停止とアプリ寿命 | [`WindowsUpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs)、`StartupUpdateWorkflowOwner`、`ShellShutdownWorkflowOwner` | `UpdaterProcessGatewayTests.WindowsGatewayStopsUpdaterWhenReadyPublicationRemainsIncomplete`（Windowsの日常検証）は未公開のproducerとstdin待ち実fixtureを保持し、1秒へ注入した受付期限での受付失敗・process停止・両pipeと試験所有writerの個別回収を確認する。製品の構築が受付10秒・停止10秒・回復2分の既定値を使うことは、Coreの `UpdaterProcessGatewayTests.ProductGatewayUsesDefaultDeadlines` が確認する。既存のdecision公開失敗2ケースは元原因・停止・既存file保護と失敗temp非残存を分担する。`ShellShutdownWorkflowOwnerTests.StartupUpdatePublishesReadyBeforePreparationAndTerminalBeforeClose` と `AcceptedOperationModeRestartInvalidatesLaterStartupUpdateContinuation`、`StartupUpdateWorkflowOwnerTests.ProcessStartFailureBeforeShutdownPreparationDeletesPackageAndKeepsApplicationOpen` と `ShutdownPreparationFailureRetainsBoundaryForDelayedUiNotification` が受付と終了準備の順序・アプリ寿命を分担する。Programのマーカー内容・実CLI接続・proceed前の非適用・親終了待ちとcancelは `UpdaterPackageSyncTests` の既存ケースが担う。 |
-| 配布境界・管理ファイル・巻き戻し | [更新ツール](../../../BeMusicSeeker.Updater) | [`UpdaterDeploymentBoundaryTests`（Coreの判断検査）](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdaterDeploymentBoundaryTests.cs)、[`UpdaterDeploymentBoundaryTests`（実プロセス・配布検査）](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterDeploymentBoundaryTests.cs)、[`UpdaterPackageSyncTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterPackageSyncTests.cs)。実OSが再起動先を起動できない場合の前版への巻き戻し・旧アプリを自動起動しないこと・回復登録の解除は、実配布を使う[`UpdateRestartFailureDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/UpdateRestartFailureDesktopTests.cs)のSC-15Cが代表の一つとして確認し、巻き戻しの組合せは前者のケースが担う。 |
+| 配布境界・管理ファイル・巻き戻し | [更新ツール](../../../BeMusicSeeker.Updater) | [`UpdaterDeploymentBoundaryTests`（Coreの判断検査）](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdaterDeploymentBoundaryTests.cs)、[`UpdaterDeploymentBoundaryTests`（実プロセス・配布検査）](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterDeploymentBoundaryTests.cs)、[`UpdaterPackageSyncTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterPackageSyncTests.cs)。実OSが再起動先を起動できない場合の前版への巻き戻し・前版の自動再起動・回復登録の解除は、実配布を使う[`UpdateRestartFailureDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/UpdateRestartFailureDesktopTests.cs)のSC-15Cが代表の一つとして確認し、巻き戻しの組合せは前者のケースが担う。 |
 | 管理外の空ディレクトリと保存済み検索ルートの保持 | 更新ツールの `ApplyExtractedPackage`、`LibraryDirectoryPreflightService` | `UpdaterPackageSyncTests.UpdaterAppliesDriveRootPackageOnlyAfterProceedFromSameDriveChildDirectory` は実ZIP・manifest・CLI更新後の空Songsと別名の空階層、管理外ファイル・保護領域の保持を確認する。専用設定へ保存したルートを更新後の新しいreaderで読み戻し、実preflightへ渡して利用可能なことを確認する。アプリ全体の起動初期化とは分担し、空ルートの読取り専用検査と欠落時の拒否は [`LibraryDirectoryPreflightTests`](../../../tests/BeMusicSeeker.Core.Tests/Library/LibraryDirectoryPreflightTests.cs) が担う。 |
 | ドライブルート配置・同ドライブの子作業場所・長パス・受付と取消・巻き戻しと回復 | [`Program`](../../../BeMusicSeeker.Updater/Program.cs) の `NormalizeDirectoryPath` / `EnsurePathUnderDirectory` / `GetRelativePath` / `CreateDestinationDirectory`、[`WindowsUpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) | [`UpdaterPackageSyncTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/Update/UpdaterPackageSyncTests.cs) の `UpdaterAppliesDriveRootPackageOnlyAfterProceedFromSameDriveChildDirectory` は非Zの所有ドライブで実CLIのready・proceed前保持・適用・長い管理ファイル・旧管理ファイル削除・保持領域・実再起動を確認し、`WindowsGatewayAcceptsDriveRootReadyReceiptAndCancelsWithoutApplying` は本番がArgumentListで渡す引数から実CLIのready receipt・cancelと全所有プロセスの回収へ接続する。`ApplyUpdate_RollbackRestoresAppManagedMetadataArtifactsAfterFailure` は同rootで本番準備・適用と呼出し単位の起動失敗代替から元例外・旧本体・メタデータ・利用者データ・失敗記録を確認し、`RecoverCommandDoesNotTrustReusedApplicationPidAfterRestart` は同rootの実`--recover`でPID再利用の誤認拒否・旧版復元・実再起動・journal退役を確認する。実CLI成功とmanaged境界の通常巻き戻しを分担し、専用領域外・再起動先・reparse pointの拒否は既存ケースを維持する。UNCは正規化・包含・URI基点の静的確認とし、実共有の更新成功は未確認とする。 |
 | 一時物回収・任意診断の分離 | [`Program`](../../../BeMusicSeeker.Updater/Program.cs) の `ApplyUpdate` / `TryCleanupTemporaryUpdateArtifacts` / `WriteDiagnosticBestEffort` | [`UpdaterPackageSyncTests.ApplyUpdate_TemporaryCleanupAndDiagnosticFailurePreserveRestartFailure`](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterPackageSyncTests.cs) が再起動前の回収順と元起動失敗・旧版復元を、`ApplyUpdate_PostRestartDiagnosticFailureKeepsCommittedApplication` が実再起動と新版・残留ジャーナルの保持、削除可能なZIPを監視処理が保持して後続の明示回復だけが退役することを確認します。既存の配布プロセス検証と巻戻し二次故障の回復材料保持は継続します。 |
+| [一時的なファイル競合の再試行](#一時的なファイル競合の再試行)（対象エラーと操作の対応、待機と10秒・30秒の期限、期限後の元例外の送出、置換のやり直し） | [`UpdaterFileRetry`](../../../BeMusicSeeker.Updater/UpdaterFileRetry.cs)、[`UpdaterFileSystem`](../../../BeMusicSeeker.Updater/UpdaterFileSystem.cs)、`Program` の `PreflightManagedPathsForMutation` / `EnsureManagedFileHasExclusiveAccess` | [`UpdaterTransientFileRetryTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterTransientFileRetryTests.cs)（Windowsの日常検証）は、実ファイル・実ハンドルを使い、時刻と待機だけを呼出し単位の仮想時計へ代替する。エラーコードと操作の全組合せ（データ駆動）、50・100・200・400・500ミリ秒の待機と最初の失敗から10秒での断念・最後の例外の無包装送出、置換先が保持された置換と置換先が消えた状態のやり直し、空でないディレクトリの削除（145）、読取り専用ファイルの削除（5）、事前確認と退避入替えの一時保持からの成功、事前確認の15秒後の解除での成功と、最初に滞留したファイルが25秒後に解け次のファイルが保持され続けるときの、最初の失敗から30秒の共有期限での失敗（本体・退避世代不変、排他確認の失敗と元のWin32原因の記録、旧アプリの再起動）を確認する。置換元を移動できない失敗（1176）は実機で再現できず、1176そのものは未観測である。置換先が消えた状態をやり直しの前に人為的に作り、分岐だけを確認する。実CLIでの事前確認の失敗が30秒以上かかることは [`UpdaterPackageSyncTests.ApplyUpdate_PreflightManagedLockLeavesCanonicalAndPreservedTreesUnchanged`](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterPackageSyncTests.cs) が下限だけ確認し、同じケースが旧アプリの再起動後に回復登録が解除済みであること（EnvironmentIntegration）も確認する。復元成功後の解除は、実アプリの SC-15C が終了後に確認する。期限と待機が固定値でコマンドライン引数・環境変数で変わらないこと、アプリ側と対象外の操作を再試行しないことは静的に点検する。 |
+| [失敗後の旧アプリの再起動](#失敗後の旧アプリの再起動)（本体変更前の失敗・復元成功での一度の起動、起動しない場合、起動失敗の無影響） | `Program` の `ApplyUpdate` / `TryRestartPreviousApplication` / `TryDiscardPreparedTransactionJournal` | [`UpdaterFailureRestartTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterFailureRestartTests.cs)（Windowsの日常検証）は、同一プロセスの `ApplyUpdate` へ渡した起動の受け口が呼ばれた時点の状態を記録し、事前確認の失敗と、新版の起動失敗・適用の失敗の後の復元成功で、起動情報・失敗記録・片付けが済んでから一度だけ起動すること（回復登録の解除は日常検証では扱わず、Scenarios の事前確認のケースと SC-15C が担う）、失敗記録の保存失敗でも起動すること、復元の失敗と片付けの失敗（ジャーナルが残る）では起動しないこと、旧アプリの起動失敗が例外・失敗記録・片付け済みの状態を変えず再試行しないことを確認する。同じ実行ファイルの生存では起動しないことは `UpdaterPackageSyncTests.ApplyUpdate_FailureDoesNotRestartWhileSameExecutableRuns`（`WindowsProcessProbe` の実プロセス。更新後のZIPに再起動先が含まれず、親の終了確認後・事前確認の前に失敗する入力）、実CLIの起動情報・起動1回・終了コード非0と、片付け失敗後に監視プロセスだけが一度起動すること（起動記録の親が更新ツール本体でないこと）は同クラスの事前確認のケースと `ApplyUpdate_CleanupFailureAfterRollbackIsRecoveredByWatchdogWithSingleRestart` が確認する。実アプリでの再起動と通知は [`UpdateRestartFailureDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/UpdateRestartFailureDesktopTests.cs) のSC-15Cが担う。親アプリが60秒以内に終了しない場合は静的に点検する。 |
 | 再起動引数の引継ぎ（`--restart-arguments-json`、journalの`RestartArguments`、適用後・`--recover`・`--watch`の再起動、不正値の扱い） | [`UpdateDownloadService`](../../../BeMusicSeeker/Models/Update/UpdateDownloadService.cs)、[`WindowsUpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) の `Prepare` / `RecoverIncompleteTransaction`、[`Program`](../../../BeMusicSeeker.Updater/Program.cs) の `UpdateRequest.Parse` / `CreateRestartStartInfo` / `ValidateTransactionJournal` | Coreの [`UpdateDownloadServiceTests.PrepareUpdaterLaunchCopiesUpdaterAndPublishesTypedRequest`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdateDownloadServiceTests.cs) は捕捉引数が要求へ件数・順序・値のまま渡ることを、[`UpdaterProcessGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Update/UpdaterProcessGatewayTests.cs) の `WindowsGatewayMapsTypedRequestToUpdaterProcessStartInfo` / `WindowsGatewayPassesEmptyRestartArgumentsAsEmptyList` / `WindowsGatewayRecoveryPassesRecoverCommandTokens` は `ArgumentList` の値・JSON1トークン・空配列・復旧起動の引数を確認する。Scenarios/Updateの [`UpdaterPackageSyncTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Update/UpdaterPackageSyncTests.cs) は、`UpdaterRestartsAppliedApplicationWithRestartArgumentsUnchanged`（難集合の完全一致と、未指定・空配列で引数なし）、`UpdaterRejectsInvalidRestartArgumentsJsonBeforeReadyWithoutMutation`（不正値8件をready前に拒否し無変更）、`RecoverCommandRestartsRestoredApplicationWithJournalRestartArguments`（`--recover`）、`RecoverCommandRejectsInvalidJournalRestartArgumentsWithoutRestarting`（journalの不正値は失敗記録・回復登録の再設定・再起動なし）と、`UpdaterWaitsForProceedDecisionBeforeApplyingOrWaitingForApplicationExit`（Version 1と項目の保持）・`WatchdogRecoversApplyingTransactionAndRestartsPreviousApplication`（項目なしの旧journalと`--watch`で引数なし）が分担する。SC-CurrentUpdateは引き継いだ `--update-manifest-url` の別loopbackで後継が更新確認することを確認する。標準compositionから `UpdateDownloadService` への捕捉引数の接続は静的に点検し、UIの更新ダイアログから再起動までの連続したE2Eは、[`CurrentToNextUpdateDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/CurrentToNextUpdateDesktopTests.cs)のSC-15Aが担う。 |
 | UIからの提示・適用・別PIDの再起動と、同じ配信での非循環 | [`UpdateAvailableDialog`](../../../BeMusicSeeker/Views/Dialogs/UpdateAvailableDialog.xaml)（AutomationIdは `UpdateAvailableDialog`、現在版 `UpdateCurrentVersion`、最新版 `UpdateLatestVersion`、package一覧 `UpdatePackages`、`UpdateApply`）、[`StartupUpdateWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupUpdateWorkflowOwner.cs)、検証起動の外部shell記録窓口 [`ApplicationScenarioExternalShell`](../../../BeMusicSeeker/Runtime/ApplicationScenarioExternalShell.cs) | [`CurrentToNextUpdateDesktopTests`](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update/CurrentToNextUpdateDesktopTests.cs)（SC-15A）は、展開したCurrentをtest sessionで起動し、ダイアログの現在版・最新版・Next ZIPの項目をUIAで確認して適用する。外部shellの要求がmanifestの配布ページとちょうど一致し、loopback配信がpackageを1回送り切り、更新確認がAppliedで終端してCurrentがexit 0で退出し、別PIDの新版が同じ引数で `app` から再起動することを確認する。終了後は管理ファイルのNext ZIPとの一致、旧管理ファイルの除去、保持領域・管理外・profile設定の不変、回復登録の不在を確認し、新版の更新確認がNoUpdateで、配信の要求がmanifest・package・manifestの3件だけであることで循環しないことを示す。 |
 

@@ -664,6 +664,110 @@ public sealed class GridKeywordSearchQueryTests
         finally { CultureInfo.CurrentCulture = previous; }
     }
 
+    /// <summary>
+    /// 通常一覧の二入口と表詳細で、WAV・BGA・MOVIEの存在率を表示の百分率を100で割った0～1の値として検索することを確認します。
+    /// 値のない行は未定義で数値条件に一致せず、正規表現では空欄として評価します。百分率のままの比較、乗算による小数誤差、
+    /// 未定義と0%の混同、3項目の取り違え、項目指定のない語への混入、文化圏依存の小数カンマを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("de-DE")]
+    public void ResourceHealthSearch_FractionDefinedRegexAndFieldIndependenceAcrossRowSources(string cultureName)
+    {
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo(cultureName, useUserOverride: false);
+            ChartFile[] files =
+            [
+                CreateFile() with { WAVHealth = 100, BGAHealth = 57, MovieHealth = null },
+                CreateFile() with { WAVHealth = 0, BGAHealth = null, MovieHealth = 87 },
+                CreateFile() with { WAVHealth = null, BGAHealth = null, MovieHealth = null }
+            ];
+            (string Text, bool[] Expected)[] cases =
+            [
+                ("wav:1", [true, false, false]),
+                ("wav:100", [false, false, false]),
+                ("wav:0", [false, true, false]),
+                ("wav:<1", [false, true, false]),
+                ("wav:>=0", [true, true, false]),
+                ("wav:defined", [true, true, false]),
+                ("wav:undefined", [false, false, true]),
+                ("wav:undef", [false, false, true]),
+                ("wav:null", [false, false, true]),
+                ("bga:0.57", [true, false, false]),
+                ("bga:>=0.5", [true, false, false]),
+                ("bga:0.5..0.57", [true, false, false]),
+                ("bga:57", [false, false, false]),
+                ("bga:undefined", [false, true, true]),
+                ("movie:0.87", [false, true, false]),
+                ("movie:0.5..0.9", [false, true, false]),
+                ("movie:87", [false, false, false]),
+                ("movie:defined", [false, true, false]),
+                ("wav:re:^1$", [true, false, false]),
+                ("bga:re:^0[.]57$", [true, false, false]),
+                ("movie:re:^0[.]87$", [false, true, false]),
+                ("movie:re:^0,87$", [false, false, false]),
+                ("wav:re:^100", [false, false, false]),
+                ("wav:re:^$", [false, false, true]),
+                ("movie:re:^$", [true, false, true]),
+                ("bga:1", [false, false, false]),
+                ("bga:0", [false, false, false]),
+                ("wav:0.87", [false, false, false]),
+                ("movie:0.57", [false, false, false]),
+                ("0.87", [false, false, false]),
+                ("0.57", [false, false, false]),
+                ("re:^0[.]87$", [false, false, false]),
+                ("wav:1|undefined", [true, false, true]),
+                ("-wav:1", [false, true, true])
+            ];
+            for (int index = 0; index < files.Length; index++)
+            {
+                var library = LibraryChartRow.FromChartFile(files[index]);
+                ChartListSourceRow source = CreateSourceRow(files[index]);
+                var detail = new PlaylistDetailSourceRow(new BMSTableEntry(files[index]), files[index]);
+                foreach ((string text, bool[] expected) in cases)
+                {
+                    var query = GridKeywordSearchQuery.Parse(text);
+                    string label = text + " row" + (index + 1);
+                    Assert.AreEqual(expected[index], query.MatchesLibraryChartRow(library), label + " library");
+                    Assert.AreEqual(expected[index], query.MatchesChartListSourceRow(source), label + " source");
+                    Assert.AreEqual(expected[index], query.MatchesPlaylistDetail(detail), label + " detail");
+                }
+            }
+        }
+        finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    /// <summary>
+    /// プレイ履歴・プレイリスト一覧・統合候補一覧では wav / bga / movie が未対応項目で、否定でも不一致となり項目ごとに未知の項目の診断を出すことと、
+    /// 通常一覧と表詳細では診断を出さないことを確認します。対応画面の項目一覧を他の画面へ広げる誤りと、対応画面で警告を出す誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void ResourceHealthFields_UnsupportedContextsMismatchAndReportUnknownField()
+    {
+        PlayHistoryRow history = CreatePlayHistoryRow(finalized: true);
+        var summary = new PlaylistSummaryRow { Name = "Alpha" };
+        foreach (string text in new[] { "wav:undefined", "-wav:1", "bga:undefined", "-movie:1" })
+        {
+            var query = GridKeywordSearchQuery.Parse(text);
+            Assert.IsFalse(query.MatchesPlayHistoryRow(history), text + " history");
+            Assert.IsFalse(query.MatchesPlaylistSummary(summary), text + " summary");
+            Assert.IsFalse(query.MatchesDuplicateMergeCandidate(@"C:\Songs\Alpha", "Alpha", "Alpha Title", "ArtistX", "status"), text + " candidate");
+        }
+
+        var fields = GridKeywordSearchQuery.Parse("wav:1 bga:defined movie:re:^$");
+        foreach (GridKeywordSearchContext context in new[] { GridKeywordSearchContext.PlayHistory, GridKeywordSearchContext.PlaylistSummary, GridKeywordSearchContext.DuplicateMergeCandidate })
+        {
+            CollectionAssert.AreEquivalent(
+                new[] { "wav", "bga", "movie" },
+                fields.GetDiagnostics(context).Where(diagnostic => diagnostic.Kind == GridKeywordSearchDiagnosticKind.UnknownField).Select(diagnostic => diagnostic.Value).ToArray(),
+                context.ToString());
+        }
+        Assert.AreEqual(0, fields.GetDiagnostics(GridKeywordSearchContext.ChartList).Count);
+        Assert.AreEqual(0, fields.GetDiagnostics(GridKeywordSearchContext.PlaylistDetail).Count);
+    }
+
     /// <summary>未登録成績のランク・スコア・率・コンボ・BPは欠損別名に一致し、クリアの既定状態は定義済みとなることを確認し、成績項目の欠損区分を一律にする誤りを検出します。</summary>
     [TestMethod]
     public void MatchesChartList_ScoreFieldsSupportUndefinedTerms()
@@ -1299,7 +1403,7 @@ public sealed class GridKeywordSearchQueryTests
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlayHistory, field));
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, field));
         }
-        foreach (string field in new[] { "rate", "score", "combo", "bp" })
+        foreach (string field in new[] { "rate", "score", "combo", "bp", "wav", "bga", "movie" })
         {
             AssertSetEqual(defined, snapshot.GetValues(GridKeywordSearchContext.ChartList, field));
             AssertSetEqual(defined, snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, field));
@@ -1320,6 +1424,19 @@ public sealed class GridKeywordSearchQueryTests
         AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, "month"));
         AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, "type"));
         AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, "kind"));
+
+        // 本体候補の真偽値の検索項目 base は、プレイリスト詳細でだけ true / false を候補にする。
+        AssertSetEqual(new[] { "true", "false" }, snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, "base"));
+        foreach (GridKeywordSearchContext context in new[]
+        {
+            GridKeywordSearchContext.ChartList, GridKeywordSearchContext.PlaylistSummary, GridKeywordSearchContext.PlayHistory,
+            GridKeywordSearchContext.DuplicateMergeCandidate, GridKeywordSearchContext.AudioDuplicateCandidate
+        })
+        {
+            AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(context, "base"));
+            Assert.IsFalse(snapshot.IsValueField(context, "base"), context.ToString());
+        }
+        Assert.IsTrue(snapshot.IsValueField(GridKeywordSearchContext.PlaylistDetail, "base"));
 
         foreach (string field in new[] { "playlist", "ref", "table" })
         {
@@ -1349,6 +1466,91 @@ public sealed class GridKeywordSearchQueryTests
         AssertSetEqual(new[] { "alpha", "Beta" }, snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, "ref"));
         AssertSetEqual(new[] { "alpha", "Beta" }, snapshot.GetValues(GridKeywordSearchContext.PlayHistory, "table"));
         AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, "playlist"));
+    }
+
+    /// <summary>
+    /// 判定の3値の行（A=Available、N=None、O=Owned）に対し、<c>base</c> の真偽値の語・否定・OR・正規表現・項目指定のない語が、仕様どおりの行だけへ一致することを確認します。
+    /// 真偽の語の取り違え、Owned を値ありとして扱う誤り、否定の反転の誤り、正規表現の候補値（true / false / 空欄）の誤り、
+    /// 項目指定のない語や受理しない語（finalized・pending）への一致を検出します。
+    /// </summary>
+    [TestMethod]
+    public void BaseSearch_TrueFalseNegationRegexAndUnqualifiedTerms()
+    {
+        PlaylistDetailSourceRow available = BaseRow(PlaylistBaseCandidateState.Available);
+        PlaylistDetailSourceRow none = BaseRow(PlaylistBaseCandidateState.None);
+        PlaylistDetailSourceRow owned = BaseRow(PlaylistBaseCandidateState.Owned);
+        Assert.AreEqual(PlaylistBaseCandidateState.Available, available.BaseCandidateState);
+        Assert.AreEqual(PlaylistBaseCandidateState.None, none.BaseCandidateState);
+        Assert.AreEqual(PlaylistBaseCandidateState.Owned, owned.BaseCandidateState);
+
+        (string Query, string Expected)[] cases =
+        [
+            ("base:true", "A"), ("base:1", "A"), ("base:yes", "A"), ("base:y", "A"),
+            ("base:false", "N"), ("base:0", "N"), ("base:no", "N"), ("base:n", "N"),
+            ("-base:true", "NO"), ("-base:false", "AO"), ("base:true|false", "AN"),
+            ("base:re:^true$", "A"), ("base:re:^false$", "N"), ("base:re:^$", "O"), ("base:re:.*", "ANO"), ("base:re:^1$", ""),
+            ("true", ""), ("false", ""),
+            // 大文字小文字を区別せず、履歴の確定状態の語（finalized・pending）は受理しない。
+            ("base:TRUE", "A"), ("base:No", "N"), ("base:finalized", ""), ("base:pending", ""), ("base:unfinalized", ""), ("base:maybe", "")
+        ];
+        foreach ((string query, string expected) in cases)
+        {
+            string actual = string.Concat(
+                GridKeywordSearchQuery.Parse(query).MatchesPlaylistDetail(available) ? "A" : "",
+                GridKeywordSearchQuery.Parse(query).MatchesPlaylistDetail(none) ? "N" : "",
+                GridKeywordSearchQuery.Parse(query).MatchesPlaylistDetail(owned) ? "O" : "");
+            Assert.AreEqual(expected, actual, query);
+            Assert.AreEqual(string.Empty, KeywordSearchPresentationText.BuildWarningText(query, GridKeywordSearchContext.PlaylistDetail), query + " は未知の項目の診断を出さない。");
+        }
+        CollectionAssert.Contains(GridKeywordSearchQuery.GetKnownFields(GridKeywordSearchContext.PlaylistDetail).ToArray(), "base");
+    }
+
+    /// <summary>
+    /// <c>base</c> は通常の譜面一覧・プレイ履歴・プレイリスト一覧・統合候補一覧では未対応の項目で、真・否定・正規表現のどれもが不一致になり、
+    /// 未知の項目 <c>base</c> の診断が一件だけ出ることを確認します。プレイリスト詳細の項目を他の画面へ流用する誤りと、診断の欠落・重複を検出します。
+    /// </summary>
+    [TestMethod]
+    public void BaseField_UnsupportedContextsMismatchAndReportUnknownField()
+    {
+        ChartFile file = CreateFile();
+        var libraryRow = LibraryChartRow.FromChartFile(file);
+        ChartListSourceRow sourceRow = CreateSourceRow(file);
+        PlayHistoryRow historyRow = CreatePlayHistoryRow(finalized: true);
+        var summaryRow = new PlaylistSummaryRow();
+        foreach (string query in new[] { "base:true", "-base:true", "base:re:^$" })
+        {
+            var parsed = GridKeywordSearchQuery.Parse(query);
+            Assert.IsFalse(parsed.MatchesLibraryChartRow(libraryRow), query + " / 通常一覧");
+            Assert.IsFalse(parsed.MatchesChartListSourceRow(sourceRow), query + " / 通常一覧の元行");
+            Assert.IsFalse(parsed.MatchesPlayHistoryRow(historyRow), query + " / プレイ履歴");
+            Assert.IsFalse(parsed.MatchesPlaylistSummary(summaryRow), query + " / プレイリスト一覧");
+            Assert.IsFalse(parsed.MatchesDuplicateMergeCandidate("p", "f", "t", "a", "s"), query + " / 統合候補一覧");
+            foreach (GridKeywordSearchContext context in new[]
+            {
+                GridKeywordSearchContext.ChartList, GridKeywordSearchContext.PlayHistory, GridKeywordSearchContext.PlaylistSummary,
+                GridKeywordSearchContext.DuplicateMergeCandidate, GridKeywordSearchContext.AudioDuplicateCandidate
+            })
+            {
+                GridKeywordSearchDiagnostic diagnostic = parsed.GetDiagnostics(context).Single();
+                Assert.AreEqual(GridKeywordSearchDiagnosticKind.UnknownField, diagnostic.Kind, query + " / " + context);
+                Assert.AreEqual("base", diagnostic.Value, query + " / " + context);
+            }
+            Assert.AreEqual(0, parsed.GetDiagnostics(GridKeywordSearchContext.PlaylistDetail).Count, query + " / プレイリスト詳細");
+        }
+    }
+
+    /// <summary>
+    /// 本体候補の判定の3値を持つ元行を作ります。Available と None は未所持行で、索引に一致する題名・作者の組があるかだけが異なります。
+    /// 他の項目に <c>true</c>・<c>false</c>・<c>base</c> を含めません。
+    /// </summary>
+    private static PlaylistDetailSourceRow BaseRow(PlaylistBaseCandidateState state)
+    {
+        if (state == PlaylistBaseCandidateState.Owned) { return new PlaylistDetailSourceRow(new BMSTableEntry(CreateFile()), CreateFile()); }
+        var builder = new CatalogBaseCandidateIndex.Builder();
+        builder.Add(new BaseCandidateKey("song", "abc", @"C:\BaseCandidates\F1"));
+        var entry = new BMSTableEntry { md5 = new string('9', 32), title = "x", artist = "y" };
+        return new PlaylistDetailSourceRow(entry, null).WithBaseCandidate(
+            state == PlaylistBaseCandidateState.Available ? ("song", "abc") : ("nothing", "abc"), builder.ToIndex());
     }
 
     private sealed class SearchAssistanceSettingsStore : IKeywordSearchHistorySettingsStore, IKeywordSearchFavoritesSettingsStore
