@@ -1771,6 +1771,16 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(InstallDestinationAutoApplyMinAudioHealth)] = value;
     }
 
+    /// <summary>自動新規インストールを許可するために各譜面へ要求する、同梱分だけの最低音源充足率です。旧設定での欠如は既定と同じ99とし、保存済み範囲外値は丸めず自動新規導入を許可しません。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("99")]
+    public int AutoNewInstallMinAudioHealth
+    {
+        get => (int)this[nameof(AutoNewInstallMinAudioHealth)];
+        set => this[nameof(AutoNewInstallMinAudioHealth)] = value;
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]

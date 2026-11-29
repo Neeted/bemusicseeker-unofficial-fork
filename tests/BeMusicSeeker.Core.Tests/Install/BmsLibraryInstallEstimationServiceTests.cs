@@ -270,6 +270,26 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         Assert.AreEqual(complete || matched == required ? InstallEstimationSourceAudioStatus.Verified : InstallEstimationSourceAudioStatus.LowerBound, source.Status);
     }
 
+    /// <summary>
+    /// 同梱索引がない入力(単体ファイルなど)でも、全譜面の音源要求が0件で設定値が範囲内なら自動新規インストールの最低充足率を満たし、
+    /// 要求が1件以上なら確認できず不成立になります。索引があれば存在件数で丸めずに判定し、範囲外の設定値は常に不成立です。
+    /// </summary>
+    [TestMethod]
+    public void AllChartsMeetAutoNewInstallAudioThreshold_TreatsZeroRequirementAsMetWithoutBundledIndex()
+    {
+        var none = ChartResourceSnapshot.Create(CreateFile("h", @"C:\Source\c.bms"));
+        var one = ChartResourceSnapshot.Create(CreateFile("h", @"C:\Source\c.bms", "tone.wav"));
+        var bundled = new DirectoryResourceLookupCache();
+        bundled.AddDir(@"C:\Source", ["tone.wav"]);
+        DirectoryResourceLookupCache.Entry entry = bundled.GetEntryOrNull(@"C:\Source");
+        Assert.IsTrue(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(none, string.Empty)], null, true, 99));
+        Assert.IsFalse(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(none, string.Empty)], null, true, 101));
+        Assert.IsFalse(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(one, string.Empty)], null, true, 99));
+        Assert.IsFalse(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(none, string.Empty), (one, string.Empty)], null, true, 99));
+        Assert.IsTrue(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(one, string.Empty)], entry, true, 100));
+        Assert.IsFalse(BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold([(one, string.Empty)], entry, true, 101));
+    }
+
     /// <summary>未取得・既知0件・不正参照を区別し、未知でも観測済み件数を失わず正規化重複を一件に数えます。</summary>
     [TestMethod]
     public void SourceAudio_DistinguishesUnknownEmptyAndUnresolvedWithoutLosingObserved()

@@ -743,6 +743,43 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(OrdinaryConfirmationDoesNotPublishOtherSectionCandidates));
     }
 
+    /// <summary>
+    /// 自動新規インストールの最低音源充足率は、範囲外の保存値を丸めず警告し、null・範囲外の入力では保存値を変えません。
+    /// 有効値(90～100の1%刻み)を選ぶと実ファイルへ保存して警告が消え、導入先の自動設定の閾値には影響しません。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void AutoNewInstallMinAudioHealth_KeepsSavedValueForInvalidInputAndClearsWarningOnValidSelection()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "auto-new-install-min-audio");
+            Settings values = OpenPersistedSettings(directory.Path);
+            values.AutoNewInstallMinAudioHealth = 101;
+            values.Save();
+            string configPath = Path.Combine(directory.Path, "user.config");
+            using var harness = SettingsDialogHarness.Create(values);
+            CollectionAssert.AreEqual(Enumerable.Range(90, 11).ToArray(), harness.Dialog.InstallDestinationAutoApplyMinAudioHealthOptions.Select(option => option.Key).ToArray());
+            string warning = string.Format(Resources.Details_auto_new_install_min_audio_health_invalid, 101);
+            Assert.AreEqual(warning, harness.Dialog.AutoNewInstallMinAudioHealthWarning);
+            int destinationThreshold = values.InstallDestinationAutoApplyMinAudioHealth;
+
+            harness.Dialog.AutoNewInstallMinAudioHealth = null;
+            harness.Dialog.AutoNewInstallMinAudioHealth = 89;
+            harness.Dialog.AutoNewInstallMinAudioHealth = 101;
+            Assert.AreEqual(101, values.AutoNewInstallMinAudioHealth);
+            Assert.AreEqual(101, TestSettingsFactory.OpenSettings(configPath).AutoNewInstallMinAudioHealth);
+            Assert.AreEqual(warning, harness.Dialog.AutoNewInstallMinAudioHealthWarning);
+
+            harness.Dialog.AutoNewInstallMinAudioHealth = 95;
+            Assert.AreEqual(95, values.AutoNewInstallMinAudioHealth);
+            Assert.AreEqual(95, TestSettingsFactory.OpenSettings(configPath).AutoNewInstallMinAudioHealth);
+            Assert.AreEqual(string.Empty, harness.Dialog.AutoNewInstallMinAudioHealthWarning);
+            Assert.AreEqual(destinationThreshold, TestSettingsFactory.OpenSettings(configPath).InstallDestinationAutoApplyMinAudioHealth);
+            await Task.CompletedTask;
+        }, nameof(AutoNewInstallMinAudioHealth_KeepsSavedValueForInvalidInputAndClearsWarningOnValidSelection));
+    }
+
     /// <summary>外部encoderが利用不能でも保存済みMP3を表示し、別形式の拒否では確定値を保ち、明示WAVEだけを保存して他カテゴリの候補を保持します。</summary>
     [TestMethod]
     [DoNotParallelize]

@@ -2592,14 +2592,16 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 全定義による発見・グループ化を終え、同一または捕捉済みの親に包含されるパッケージをまとめてから、使用資源の件数と警告を確定します。
     /// </summary>
     /// <param name="fullySelectedDirectories">元入力で直下全項目を選択した不変集合です。nullだけが未捕捉で、既知空は確保先から再判定しません。</param>
-    /// <param name="requireCompleteUsedResourcesForAutoInstall">音声に加え、使用画像・動画・補助画像も必須にする場合はtrue。今回の操作で捕捉済みの値を渡します。</param>
+    /// <param name="requireCompleteUsedResourcesForAutoInstall">音声以外の使用画像・動画・補助画像も必須にする場合はtrue。音源の条件は変えません。今回の操作で捕捉済みの値を渡します。</param>
+    /// <param name="autoNewInstallMinAudioHealth">各譜面の同梱分の音源充足率に要求する最低値。90～100の範囲外は自動新規導入を許可しません。今回の操作で捕捉済みの値を渡します。</param>
     public AutoInstallWorkflowResult PrepareAutoInstallWorkflow(
         IEnumerable<string> installPaths,
         IEnumerable<ChartPackage> currentPendingPackages,
         IEnumerable<string> registeredBmsRoots,
         Func<ChartFile, bool> isInstalledChart,
         IPrimaryHashLookup installedChartLookup = null,
-        CancellationToken token = default, bool requireCompleteUsedResourcesForAutoInstall = false, IReadOnlySet<string> fullySelectedDirectories = null)
+        CancellationToken token = default, bool requireCompleteUsedResourcesForAutoInstall = false, IReadOnlySet<string> fullySelectedDirectories = null,
+        int autoNewInstallMinAudioHealth = 99)
     {
         var result = new AutoInstallWorkflowResult();
         var totalStopwatch = Stopwatch.StartNew();
@@ -2844,7 +2846,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             {
                 ApplyPendingResourceHealthProjection(entry, out ResourceHealthMaintenanceSnapshot health);
                 entry.InitializeOriginalResourceHealth(entry.Chart.ResourceHealthMaintenanceSnapshot);
-                if (entry.ResourceSnapshot.HasUnsupportedParentTraversalReference || !HasCompleteUsedAudio(health) || (requireCompleteUsedResourcesForAutoInstall && !HasCompleteUsedResources(health)))
+                if (entry.ResourceSnapshot.HasUnsupportedParentTraversalReference || !MeetsAutoNewInstallAudioThreshold(health, autoNewInstallMinAudioHealth) || (requireCompleteUsedResourcesForAutoInstall && !HasCompleteNonAudioUsedResources(health)))
                 {
                     pendingByPackage[pkg] = true;
                 }
@@ -2955,15 +2957,21 @@ internal sealed partial class BmsLibraryPackageInstallService
         }
     }
 
-    /// <summary>取得済みの使用音源件数で完全性を判断し、要求0件も充足として扱います。</summary>
-    internal static bool HasCompleteUsedAudio(ResourceHealthMaintenanceSnapshot health)
+    /// <summary>
+    /// 同梱分だけで確認した使用音源の存在件数と要求件数を、丸めずに自動新規インストールの最低充足率と比較します。
+    /// 要求件数を確認できない場合と範囲外の設定値は充足として扱わず、要求0件は充足とします。
+    /// </summary>
+    internal static bool MeetsAutoNewInstallAudioThreshold(ResourceHealthMaintenanceSnapshot health, int threshold)
     {
-        return health?.WavFilesDefined.HasValue == true && health.WavFilesExisting == health.WavFilesDefined;
+        if (health?.WavFilesDefined is not int defined || health.WavFilesExisting is not int existing) { return false; }
+        return new InstallAudioEvaluation(existing == defined ? InstallAudioCompleteness.Complete : InstallAudioCompleteness.Missing, existing, defined)
+            .MeetsThreshold(threshold);
     }
 
-    private static bool HasCompleteUsedResources(ResourceHealthMaintenanceSnapshot health)
+    /// <summary>音源以外の使用リソース（BGA画像・動画・STAGEFILE・BANNER・BACKBMP）がすべて揃うかを判断します。音源は含めません。</summary>
+    private static bool HasCompleteNonAudioUsedResources(ResourceHealthMaintenanceSnapshot health)
     {
-        return HasCompleteUsedAudio(health) && health.BgaFilesDefined.HasValue && health.BgaFilesExisting == health.BgaFilesDefined
+        return health != null && health.BgaFilesDefined.HasValue && health.BgaFilesExisting == health.BgaFilesDefined
             && health.MovieFilesDefined.HasValue && health.MovieFilesExisting == health.MovieFilesDefined
             && health.GetStagefileHealth() == true && health.GetBannerHealth() == true && health.GetBackbmpHealth() == true;
     }

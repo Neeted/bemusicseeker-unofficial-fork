@@ -455,7 +455,8 @@ public partial class BMSLibrary
             return !string.IsNullOrWhiteSpace(hash) && installed.ContainsPrimaryHash(hash);
         }
         AutoInstallWorkflowResult workflow = packageInstallService.PrepareAutoInstallWorkflow(expandedPaths, pending,
-            registeredBmsRoots, IsInstalled, installed, token, options.RequireCompleteUsedResourcesForAutoInstall, fullySelectedDirectories);
+            registeredBmsRoots, IsInstalled, installed, token, options.RequireCompleteUsedResourcesForAutoInstall, fullySelectedDirectories,
+            options.AutoNewInstallMinAudioHealth);
         workflow.OptionsSnapshot = options;
         workflow.PendingPackageSnapshot = pending;
         workflow.InstalledChartLookup = installed;

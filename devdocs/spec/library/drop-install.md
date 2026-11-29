@@ -187,7 +187,7 @@ WPFの対応形式は `DataFormats.FileDrop` です。ドラッグ中は `GetDat
 
 導入の進捗表示は、一要求の完了パス数と総パス数を示します。`Drop_install_queue_label_format` の引数はこの順序の2値です。辞書間の書式対応は[全件共通検査](../development/test-authoring.md#表示リソースの検査)で確認します。
 
-新規パッケージに採用要求の名前付き親参照が一件でもあれば、全資源要求設定OFF・音声0/0でもパッケージ全体を保留します。別パッケージへは波及しません。既存の完全音源による新規探索省略は維持し、WARNINGを表示します。通常資源と発見PREVIEWは同じ採用復号・三分類で存在確認し、ルート付き PREVIEWは原文で除外します。発見・共有率へ対象外・非照合・任意画像後続を戻さず、入れ子判定では補助画像とpreviewだけを根拠にしません。同パス・SHAの保留固定指定はこの分類より前に適用します。既存`PrepareAutoInstallWorkflow`・PackageDiscovery・ResourceBearingNestedDiscovery系列が分担して確認します。
+新規パッケージに採用要求の名前付き親参照が一件でもあれば、全資源要求設定OFF・音声0/0でもパッケージ全体を保留します。別パッケージへは波及しません。全譜面が最低音源充足率を満たす場合の新規探索省略は維持し、WARNINGを表示します。通常資源と発見PREVIEWは同じ採用復号・三分類で存在確認し、ルート付き PREVIEWは原文で除外します。発見・共有率へ対象外・非照合・任意画像後続を戻さず、入れ子判定では補助画像とpreviewだけを根拠にしません。同パス・SHAの保留固定指定はこの分類より前に適用します。既存`PrepareAutoInstallWorkflow`・PackageDiscovery・ResourceBearingNestedDiscovery系列が分担して確認します。
 
 ## 実装とテストの対応
 

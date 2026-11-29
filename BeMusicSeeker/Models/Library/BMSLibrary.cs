@@ -4083,7 +4083,7 @@ public partial class BMSLibrary : ObservableObject
                     continue;
                 }
 
-                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state);
+                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state, options.AutoNewInstallMinAudioHealth);
             }
 
             PendingInstallEstimatePreparationResult result = CommitPendingEstimatePreparationUnsafe(candidateSnapshot);
@@ -4345,21 +4345,26 @@ public partial class BMSLibrary : ObservableObject
             && state.PreparationInstalledResolution.Reason != InstalledDirectoryResolveReason.MultipleCandidateDirectories;
     }
 
-    private static bool ShouldDeferPendingEstimateBatchPackageUnsafe(PendingEstimateSourceBatchPackageState state)
+    /// <summary>
+    /// 全譜面が同梱分の音源で自動新規インストールの最低充足率を満たす場合に、リソースから新たに候補を探す処理を省略します。
+    /// 判定は音源の充足だけで行い、音源以外の不足など保留になった理由には依存しません。Keep設定で残した新規対象は、準備前に自動推定から除外されるためこの判定に届きません。
+    /// </summary>
+    private static bool ShouldDeferPendingEstimateBatchPackageUnsafe(PendingEstimateSourceBatchPackageState state, int autoNewInstallMinAudioHealth)
     {
         if (state?.Package == null || !state.HasTargetEntries)
         {
             return false;
         }
 
-        // 既知のハッシュ候補は完全音源でもStrong評価を残し、新たなリソース探索だけを省略します。
+        // 既知のハッシュ候補は、最低音源充足率を満たす音源でもStrong評価を残し、新たなリソース探索だけを省略します。
         if (state.PreparationInstalledResolution?.Success == true
             || state.PreparationInstalledResolution?.Reason == InstalledDirectoryResolveReason.MultipleCandidateDirectories)
         {
             return false;
         }
 
-        return BmsLibraryInstallEstimationService.HasCompleteAudio(state.ChartResources, state.SourceSurface?.ResourceEntry, null);
+        return BmsLibraryInstallEstimationService.AllChartsMeetAutoNewInstallAudioThreshold(
+            state.TargetChartResources, state.SourceSurface?.ResourceEntry, state.SourceSurface?.IsComplete ?? true, autoNewInstallMinAudioHealth);
     }
 
     /// <summary>既存の入力型判定を相対配置の捕捉と共有し、存在確認を追加せず入力元を解決します。解決不能をdirectory型として補完しません。</summary>

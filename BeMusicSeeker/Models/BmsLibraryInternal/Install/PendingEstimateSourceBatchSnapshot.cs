@@ -58,7 +58,7 @@ internal sealed class PendingEstimateSourceBatchPackageState
 
     public SourceSurfaceEntryView SourceSurface { get; set; }
 
-    /// <summary>音源完全でハッシュ候補がない入力の新規リソース探索を省略します。既知ハッシュ候補のStrong評価や手動推定では設定しません。</summary>
+    /// <summary>全譜面が同梱分の音源で自動新規インストールの最低音源充足率を満たし、ハッシュ候補がない入力の新規リソース探索を省略します。既知ハッシュ候補のStrong評価や手動推定では設定しません。</summary>
     public bool SkipAutomaticEstimation { get; set; }
 
     public bool UsesBatchSourceSurface { get; set; }

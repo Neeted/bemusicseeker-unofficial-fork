@@ -163,7 +163,11 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         }
     }
 
-    /// <summary>自動設定閾値97%でも元音源99%の欠損1件を補う候補へ実自動推定します。画像不足またはBMSONの親参照補助だけの厳格保留は自動推定を省略し、照合不能を実欠損の画像警告へ変換しません。通常画像不足で手動推定を許し、準備中のprovider変更は次操作へ反映します。</summary>
+    /// <summary>
+    /// 自動新規インストールの最低音源充足率(100%に設定)に1件届かない元音源99%は保留して実自動推定し、導入先の自動設定閾値97%で欠損を補う候補へ設定します。
+    /// 画像不足またはBMSONの親参照補助だけの厳格保留は、全譜面の音源が既定の最低値99%を満たすため自動推定を省略し、照合不能を実欠損の画像警告へ変換しません。
+    /// 通常画像不足で手動推定を許し、準備中のprovider変更(最低値の逆転を含む)は取り込み開始時の値で分類した結果を変えず、次操作へ反映します。
+    /// </summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
@@ -203,16 +207,18 @@ public sealed partial class PackageInstallWorkflowOwnerTests
 
         string songDb = Path.Combine(root, "song.db");
         File.WriteAllBytes(songDb, []);
-        BmsLibraryOptionsSnapshot Options(bool strict) => new()
+        // 開始時は99/100の音源を保留させるため100%、親参照・画像不足の1/1は既定の99%。途中では結果が逆になる値へ変える。
+        BmsLibraryOptionsSnapshot Options(bool strict, int autoNewInstallMin) => new()
         {
             OperationModeLR2DB = false,
             ScanBmsFilesOnStartup = true,
             BMSInstallDir = libraryRoot,
             FolderNameFormat = "%TITLE%",
             InstallDestinationAutoApplyMinAudioHealth = 97,
+            AutoNewInstallMinAudioHealth = autoNewInstallMin,
             RequireCompleteUsedResourcesForAutoInstall = strict
         };
-        BmsLibraryOptionsSnapshot options = Options(onlyVisualMissing);
+        BmsLibraryOptionsSnapshot options = Options(onlyVisualMissing, onlyVisualMissing ? 99 : 100);
         var background = new ConcurrentQueue<Func<Task>>();
         var admission = new ChartFileOperationSynchronizer();
         var observer = new CompletenessEstimationObserver();
@@ -233,7 +239,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         {
             if (status.IsActive && status.CompletedPathCount == 1 && Interlocked.Exchange(ref changed, 1) == 0)
             {
-                options = Options(!onlyVisualMissing);
+                options = Options(!onlyVisualMissing, onlyVisualMissing ? 101 : 99);
             }
         };
         try
@@ -257,7 +263,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.AreEqual(onlyVisualMissing ? 0 : 1, observer.WorkCount);
             if (onlyVisualMissing)
             {
-                // 音源完全による既存の探索省略を維持し、親参照は別の自動導入禁止条件とします。
+                // 全譜面が最低音源充足率を満たす保留は、保留理由(厳格設定の画像不足・親参照)によらず新規探索を省略します。親参照は別の自動導入禁止条件です。
                 Assert.AreEqual(PendingEstimateDeferredReason.CompleteSourceAudio,
                     package.DeferredEstimateReason);
                 Assert.IsTrue(string.IsNullOrEmpty(package.ChartEntries.Single().Chart.InstallDestination));
@@ -280,6 +286,8 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                     Directory.CreateDirectory(next);
                     File.WriteAllText(Path.Combine(next, "next.bms"), body + "#PLAYLEVEL 12\n", Encoding.ASCII);
                     File.WriteAllBytes(Path.Combine(next, sounds[0]), [1]);
+                    // 途中変更で範囲外にした最低値を、次操作では有効値(99%)へ戻して自動新規導入の反映を確認します。
+                    options = Options(false, 99);
                     Assert.IsTrue(owner.Enqueue([next]));
                     await owner.WaitForIdleAsync();
                     Assert.IsNull(failure, failure?.Exception.ToString());
@@ -304,6 +312,116 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 }
             }
             finally { library.RequestShutdown("resource-completeness-test"); Directory.Delete(root, recursive: true); }
+        }
+    }
+
+    /// <summary>
+    /// 全譜面が捕捉した最低音源充足率(同梱分)を満たす保留だけが新規探索を省略され、1譜面でも下回る・範囲外の設定値なら探索して導入先を設定します。
+    /// 音源が99/100で条件を満たし、音源以外の完全要求(ON)とBGA画像不足で保留になった場合も、探索の省略を判定する経路で省略します(省略条件が音源100%の完全ではなく閾値充足であることの確認)。
+    /// 条件を満たし他の保留理由がなければ自動新規導入され、探索しません。取り込み途中に最低値を結果が逆になる値へ変えても、開始時の値で決まります。
+    /// </summary>
+    /// <remarks>本番ownerのEnqueueからidleまでを通し、推定の作業件数・保留/導入済み・導入先で観測します。導入先の自動設定閾値は97%に固定し、新設定と独立であることも保ちます。</remarks>
+    // 列: 場面, 存在件数(2譜面のときは譜面Bの件数。譜面Aは100/100), 要求件数, 開始時の最低値, 保留維持, 2譜面か, 途中で変える最低値, 推定の作業件数, 導入済みか, 音源以外の完全要求(ON), BGA画像の不足。
+    [TestMethod]
+    [DataRow("meets-with-keep-skips-search", 99, 100, 99, true, false, 101, 0, false, false, false)]
+    [DataRow("below-minimum-searches", 99, 100, 100, true, false, 90, 1, false, false, false)]
+    [DataRow("out-of-range-searches", 100, 100, 101, true, false, 99, 1, false, false, false)]
+    [DataRow("one-chart-below-searches", 98, 100, 99, true, true, 90, 1, false, false, false)]
+    [DataRow("meets-auto-installs", 99, 100, 99, false, false, 101, 0, true, false, false)]
+    [DataRow("meets-with-strict-bga-missing-skips-search", 99, 100, 99, false, false, 101, 0, false, true, true)]
+    public async Task ProductionImport_SkipsSearchOnlyWhenEveryChartMeetsCapturedAudioMinimum(
+        string scenario, int existing, int required, int minimum, bool keepPending, bool twoCharts, int changedMinimum, int expectedWork, bool expectInstalled,
+        bool requireComplete, bool bgaMissing)
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = Path.Combine(caseWorkspace.RootDirectory, nameof(PackageInstallWorkflowOwnerTests), Guid.NewGuid().ToString("N"));
+        string libraryRoot = Path.Combine(root, "Library");
+        string candidate = Path.Combine(libraryRoot, "Candidate");
+        string source = Path.Combine(root, "Input");
+        Directory.CreateDirectory(candidate);
+        Directory.CreateDirectory(source);
+        string installedChart = Path.Combine(candidate, "chart.bms");
+        File.WriteAllText(installedChart, "#TITLE Song\n#ARTIST Artist\n#BPM 120\n", Encoding.ASCII);
+        (string Prefix, int Existing)[] charts = twoCharts ? [("a", required), ("b", existing)] : [("a", existing)];
+        var candidateSounds = new List<string>();
+        foreach ((string prefix, int present) in charts)
+        {
+            string[] names = Enumerable.Range(0, required).Select(i => prefix + i + ".wav").ToArray();
+            string body = "#TITLE Song\n#ARTIST Artist\n#BPM 120\n#GENRE " + prefix + "\n" + (bgaMissing ? "#BMP01 missing.png\n#00104:01\n" : "") + string.Join("", names.Select((name, i) =>
+                "#WAV" + (i + 1).ToString("X2") + " " + name + "\n#00101:" + (i + 1).ToString("X2") + "\n"));
+            File.WriteAllText(Path.Combine(source, prefix + ".bms"), body, Encoding.ASCII);
+            foreach (string name in names.Take(present)) { File.WriteAllBytes(Path.Combine(source, name), [1]); }
+            // 候補先には欠損分と最後の既存分を置き、探索すれば欠損を補う導入先が設定される。
+            foreach (string name in names.Skip(Math.Max(present - 1, 0))) { File.WriteAllBytes(Path.Combine(candidate, name), [1]); candidateSounds.Add(name); }
+        }
+        string songDb = Path.Combine(root, "song.db");
+        File.WriteAllBytes(songDb, []);
+        BmsLibraryOptionsSnapshot Options(int autoNewInstallMin) => new()
+        {
+            OperationModeLR2DB = false,
+            ScanBmsFilesOnStartup = true,
+            BMSInstallDir = libraryRoot,
+            FolderNameFormat = "%TITLE%",
+            KeepInstallablePackagesPending = keepPending,
+            RequireCompleteUsedResourcesForAutoInstall = requireComplete,
+            InstallDestinationAutoApplyMinAudioHealth = 97,
+            AutoNewInstallMinAudioHealth = autoNewInstallMin
+        };
+        BmsLibraryOptionsSnapshot options = Options(minimum);
+        var background = new ConcurrentQueue<Func<Task>>();
+        var admission = new ChartFileOperationSynchronizer();
+        var observer = new CompletenessEstimationObserver();
+        var library = new TestBmsLibrary(databaseScope, songDb, null, null, null, new FileDbReportRecordingDialogs(),
+            new TestUiScheduler(() => null), () => options,
+            CapturedChartFileScanner.FromFixture([installedChart], new Dictionary<string, IEnumerable<string>> { [candidate] = candidateSounds }, [candidate]), observer, admission, settings: TestBmsFactory.CreateRootSettings([libraryRoot]))
+        {
+            StartupBackgroundTaskScheduler = (_, _, _, work) => { background.Enqueue(work); return true; }
+        };
+        var owner = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(), admission, new ChartMutationActivityOwner(),
+            new BmsLibraryPackageInstallMutationPort(), new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
+        owner.AttachLibrary(library);
+        PackageInstallFailure? failure = null;
+        owner.FailurePublished += value => failure = value;
+        int changed = 0;
+        owner.StatusChanged += status =>
+        {
+            if (status.IsActive && status.CompletedPathCount == 1 && Interlocked.Exchange(ref changed, 1) == 0) { options = Options(changedMinimum); }
+        };
+        try
+        {
+            library.Initialize(null, null, BMSLibrary.LibraryInitializeMode.Startup);
+            while (background.TryDequeue(out Func<Task>? work)) { await work(); }
+            Assert.IsTrue(owner.Enqueue([source]));
+            await owner.WaitForIdleAsync();
+            Assert.IsNull(failure, failure?.Exception.ToString());
+            Assert.AreEqual(expectedWork, observer.WorkCount, scenario);
+            if (expectInstalled)
+            {
+                Assert.AreEqual(0, library.ChartPackagesPending.Count, scenario);
+                Assert.AreEqual(1, library.ChartPackagesInstalled.Count, scenario);
+                return;
+            }
+            Assert.AreEqual(0, library.ChartPackagesInstalled.Count, scenario);
+            ChartPackage package = library.ChartPackagesPending.Single();
+            if (expectedWork == 0)
+            {
+                // 保留維持設定で残した新規対象は準備前に省略されるため、探索の省略理由は付きません。
+                if (!keepPending) { Assert.AreEqual(PendingEstimateDeferredReason.CompleteSourceAudio, package.DeferredEstimateReason, scenario); }
+                Assert.IsTrue(package.ChartEntries.All(entry => string.IsNullOrEmpty(entry.Chart.InstallDestination)), scenario);
+            }
+            else
+            {
+                Assert.IsTrue(package.ChartEntries.All(entry => entry.Chart.InstallDestination == candidate), scenario);
+            }
+        }
+        finally
+        {
+            try
+            {
+                await owner.WaitForIdleAsync(); while (background.TryDequeue(out Func<Task>? work)) { await work(); }
+            }
+            finally { library.RequestShutdown("audio-minimum-estimation-test"); Directory.Delete(root, recursive: true); }
         }
     }
 
