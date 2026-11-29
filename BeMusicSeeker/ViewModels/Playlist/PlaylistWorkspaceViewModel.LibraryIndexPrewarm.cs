@@ -94,10 +94,10 @@ public sealed partial class PlaylistWorkspaceViewModel
                         + " elapsedMs=" + baseCandidateWatch.ElapsedMilliseconds);
                     if (baseCandidates == BaseCandidateIndexPrepareResult.Installed)
                     {
-                        // 設置して排他を解放した後に、画面へ再評価を依頼する。本番の配送（ApplyMainChartListPresentationActionAsync）は
-                        // UIスレッドで通知を同期的に実行し、完了済みのTaskを返す（UIの停止中は失敗のTaskを返す）ため、準備の仕事はUIでの通知の完了まで待つ。
+                        // 設置して排他を解放した後に、設置の完了を画面へ渡す。本番の配送（ApplyMainChartListPresentationActionAsync）は
+                        // UIスレッドで処理を同期的に実行し、完了済みのTaskを返す（UIの停止中は失敗のTaskを返す）ため、準備の仕事はUIでの反映の完了まで待つ。
                         // 返されたTaskは待たず、失敗の観測だけを行う。
-                        playlistRestoreUiApplyScheduler(NotifyBaseCandidatesChanged).ObserveFault("playlist_base_candidates_redraw");
+                        playlistRestoreUiApplyScheduler(() => DeliverInstalledBaseCandidateIndex(source)).ObserveFault("playlist_base_candidates_redraw");
                     }
                     return snapshot;
                 }
@@ -117,14 +117,34 @@ public sealed partial class PlaylistWorkspaceViewModel
     }
 
     /// <summary>
-    /// 本体候補の索引の設置や所持譜面の変更の後に、現在のビューの実体化済みの未所持行へ変更通知だけを出します。
-    /// 元行・依存・確定結果・要求識別へは何も加えません。行ごとの厳密な時機は保証しません。UIスレッドで呼びます。
+    /// 本体候補の索引の設置の完了を画面へ渡します。UIスレッドで、配送済みの索引を現在の索引へ更新し、構築中・採用待ちの要求へデータの変化を知らせ、
+    /// 表示中の元集合を照合して、判定が変わった行の差替えを公開します。同じ接続先でなければ何もしません。
     /// </summary>
-    private void NotifyBaseCandidatesChanged()
-        => (DetailViewState.View.Rows as PlaylistDetailVirtualView)?.NotifyUnownedRowsBaseCandidatesChanged();
+    private void DeliverInstalledBaseCandidateIndex(IPlaylistDetailDataSource source)
+        => PreserveDetailSelection(() =>
+        {
+            lock (DetailBuildState.SyncRoot)
+            {
+                if (!ReferenceEquals(source, Volatile.Read(ref detailDataSource))) { return false; }
+                UpdateDeliveredBaseCandidateIndexUnsafe();
+                foreach (PlaylistBuildRequest request in new[] { DetailBuildState.CurrentBuildRequest, DetailBuildState.PendingRequest })
+                { request?.SignalDataChanged(); }
+                lock (DetailViewState.SyncRoot)
+                {
+                    if (DetailViewState.Source.CurrentIdentity.HasValue)
+                    {
+                        ReconcileBaseCandidates(EnsureDetailDependencies(), DetailViewState.View.Rows as PlaylistDetailVirtualView,
+                            DetailViewState.View.CurrentIdentity);
+                    }
+                }
+            }
+            PublishDetailChanges();
+            return true;
+        });
 
     /// <summary>
-    /// メニューを開いた行の本体候補を、現在の索引から最大5件返します。未所持行でだけ値があり、URL2の有無には依存しません。
+    /// メニューを開いた行の本体候補を、開いた時点の現在の索引から最大5件返します。未所持行でだけ値があり、URL2の有無には依存しません。
+    /// 行が持つ比較キーで問い合わせ、正規化しません。
     /// </summary>
     /// <param name="row">メニューを開いた行。</param>
     internal IReadOnlyList<BaseCandidate> CaptureBaseCandidates(object row)

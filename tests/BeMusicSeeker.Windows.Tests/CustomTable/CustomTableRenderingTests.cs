@@ -1327,91 +1327,149 @@ public sealed class CustomTableRenderingTests
         internal int Index { get; } = index;
     }
 
+    /// <summary>指定した判定の行を、実の索引の照合で作ります。Available と None は未所持行で、索引に一致する題名・作者の組があるかだけが異なります。</summary>
+    private static PlaylistDetailRow CreateBaseRow(PlaylistBaseCandidateState state)
+    {
+        if (state == PlaylistBaseCandidateState.Owned)
+        {
+            ChartFile file = ChartTestValues.Empty() with { Path = @"C:\Songs\Owned\chart.bms", Md5 = "abcdefabcdefabcdefabcdefabcdefab", Title = "Song", Artist = "abc" };
+            return new PlaylistDetailSourceRow(new BMSTableEntry(file), file).CreateViewRow();
+        }
+        var builder = new CatalogBaseCandidateIndex.Builder();
+        builder.Add(new BaseCandidateKey("song", "abc", @"C:\BaseCandidates\F1"));
+        var entry = new BMSTableEntry { md5 = new string('9', 32), title = "Song", artist = "abc" };
+        PlaylistDetailSourceRow row = new PlaylistDetailSourceRow(entry, resolvedChart: null)
+            .WithBaseCandidate(state == PlaylistBaseCandidateState.Available ? ("song", "abc") : ("nothing", "abc"), builder.ToIndex());
+        Assert.AreEqual(state, row.BaseCandidateState);
+        return row.CreateViewRow();
+    }
+
     /// <summary>
-    /// プレイリストの本体候補ありの未所持行（URL1あり・URL2が絶対URL・候補1件以上）のURL1は、未選択・行の選択・現在セルのどれでも専用色で描かれ、
-    /// 背景は行の背景・選択行の背景・現在セルの背景の規則のままです。候補なしの行のURL1は従来どおり（現在セルは現在セルの文字色、選択だけなら選択時の文字色）で、
-    /// 候補あり行のURL2の文字色も従来どおりです。URL1が40のアイコン表示でも200の文字表示でも同じです。
-    /// 期待結果は、未選択（候補あり行URL1は専用色・行背景、候補なし行URL1と候補あり行URL2は通常色）、候補あり行を選択して現在セルがURL2
-    /// （URL1は専用色・選択行背景、URL2は現在セルの文字色・現在セルの背景）、現在セルがURL1（URL1は専用色・現在セルの背景、URL2は選択時の文字色）、
-    /// 候補なし行を選択して現在セルがURL1（現在セルの文字色・現在セルの背景）またはURL2（URL1は選択時の文字色・選択行背景）です。
+    /// 本体候補の列（BASE、幅40）は、判定が Available の行だけにフォルダのアイコンを描き、アイコンのインク範囲の中心がセルの中心から2画素以内にあることを確認します。
+    /// 前景は、未選択で既定色、行の選択（現在セルは別の列）で選択時の文字色、現在セルで現在セルの文字色で、専用色を持ちません。
+    /// セルのクリックと再クリックでは操作（CellActionRequested）も編集の開始（CellEditBeginning）も起こさず、行は通常どおり選択されます。
     /// </summary>
     /// <remarks>
-    /// アイコン表示だけ・文字表示だけが選択色へ戻る誤り、選択では保つが現在セルでは保たない誤り、判定によらず全て専用色にする誤り、
-    /// 指定色の有無によらず全セルが自身の前景を保つ誤り（URL2や候補なし行が選択色にならない）、背景を変える誤り、何も描かない誤りを検出します。
-    /// Lightでは選択時の文字色と通常色が同じ色のため、選択状態の候補なし行は一部を区別できず、現在セルの観測で検出します。
-    /// 判定の真偽はCore、再描画の時機は行通知の検証が受け持ち、ここでは扱いません。
+    /// アイコンを描かない・全行に描く誤り、中央から外れる誤り、専用色や固定色で選択・現在セルの文字色へ切り替わらない誤り、
+    /// クリックで操作や編集が始まる誤り、行の選択を妨げる誤りを検出します。判定の真偽と並び・絞込みはCore、再描画の時機は行通知の検証が受け持ちます。
     /// </remarks>
     [TestMethod]
-    [DataRow(40)]
-    [DataRow(200)]
-    public void PlaylistUrl1BaseCandidateColor_IsKeptOverSelectionAndCurrentCell(int url1Width)
+    public void BaseCandidateColumn_DrawsCenteredIconOnlyForAvailableAndKeepsSelectionForegroundRules()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
             CustomTablePalette palette = CustomTablePalette.Current;
-            Color candidateColor = Solid(palette.BaseCandidateForeground), defaultColor = Solid(palette.DefaultForeground);
-            Color selectedColor = Solid(palette.SelectedForeground), currentColor = Solid(palette.CurrentCellForeground);
-            Assert.AreNotEqual(selectedColor, candidateColor, "前提: 専用色と選択時の文字色は異なります。");
-            Assert.AreNotEqual(currentColor, candidateColor, "前提: 専用色と現在セルの文字色は異なります。");
-            Assert.AreNotEqual(defaultColor, candidateColor, "前提: 専用色と通常色は異なります。");
+            Color defaultColor = Solid(palette.DefaultForeground), selectedColor = Solid(palette.SelectedForeground), currentColor = Solid(palette.CurrentCellForeground);
             Assert.AreNotEqual(defaultColor, currentColor, "前提: 現在セルの文字色と通常色は異なります。");
 
-            var settings = new CustomTableColumnSettings();
-            settings.Url1.Visibility = Visibility.Visible;
-            settings.Url2.Visibility = Visibility.Visible;
-            CustomTableColumn[] columns = [.. CustomTableColumnFactory.CreateMainColumns(settings).Where(column => column.Id is "Url1" or "Url2")];
-            Assert.AreEqual(2, columns.Length);
-            foreach (CustomTableColumn column in columns) { column.Layout.Width = url1Width; }
-            PlaylistDetailRow CreateRow(bool hasCandidate)
-            {
-                var entry = new BMSTableEntry { title = "Song", artist = "abc", Url = new Uri("https://example.test/main"), Url_diff = new Uri("https://example.test/diff") };
-                PlaylistDetailRow row = new PlaylistDetailSourceRow(entry, resolvedChart: null).CreateViewRow();
-                row.SetBaseCandidateProvider((_, _) => hasCandidate ? [new BaseCandidate(@"C:\Lib", 1)] : []);
-                return row;
-            }
-            PlaylistDetailRow[] rows = [CreateRow(true), CreateRow(false)];
-            Assert.IsTrue(rows[0].HasBaseCandidateUrl1Highlight);
-            Assert.IsFalse(rows[1].HasBaseCandidateUrl1Highlight);
-
+            var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST);
+            CustomTableColumn baseColumn = CustomTableColumnFactory.CreateMainColumns(settings).Single(column => column.Id == "BaseCandidate");
+            Assert.AreEqual(40, baseColumn.Width);
+            CustomTableColumn other = Column("Other", 40, text: _ => "x");
+            PlaylistDetailRow[] rows = [CreateBaseRow(PlaylistBaseCandidateState.Available), CreateBaseRow(PlaylistBaseCandidateState.None), CreateBaseRow(PlaylistBaseCandidateState.Owned)];
             const double dpi = 2d;
-            CustomTableView table = CreateTable(columns, rows, url1Width * 2d, 20d + 19d * 2d, dpi);
+            CustomTableView table = CreateTable([baseColumn, other], rows, 80d, 20d + 19d * 3d, dpi);
+            int actions = 0, edits = 0;
+            table.CellActionRequested += (_, _) => actions++;
+            table.CellEditBeginning += (_, _) => edits++;
             try
             {
-                int headerPx = table.RowGeometry.HeaderHeightPx, rowPx = table.RowGeometry.RowHeightPx, columnPx = Px(url1Width, dpi);
+                int headerPx = table.RowGeometry.HeaderHeightPx, rowPx = table.RowGeometry.RowHeightPx, columnPx = Px(40d, dpi);
                 double RowCenterY(int row) => table.HeaderHeight + (row + 0.5d) * table.RowHeight;
-                double ColumnCenterX(int column) => (column + 0.5d) * url1Width;
+                Int32Rect Area(int row) => new(1, headerPx + row * rowPx + 1, columnPx - 3, rowPx - 3);
 
-                void AssertCell(SurfacePixels pixels, int row, int column, Color foreground, Brush background, string label)
+                void AssertIcon(SurfacePixels pixels, Color foreground, Brush background, string label)
                 {
-                    var area = new Int32Rect(column * columnPx + 1, headerPx + row * rowPx + 1, columnPx - 3, rowPx - 3);
+                    Int32Rect area = Area(0);
                     Color expectedBackground = Solid(background);
-                    Assert.AreEqual(expectedBackground, pixels.GetColor(area.X, area.Y), label + " 背景");
-                    Assert.IsNotNull(pixels.FindInkBounds(area, expectedBackground), label + " は何か描かれます。");
+                    Int32Rect? ink = pixels.FindInkBounds(area, expectedBackground);
+                    Assert.IsNotNull(ink, label + " Availableの行にはアイコンが描かれます。");
+                    double centerX = ink.Value.X + ink.Value.Width / 2d, centerY = ink.Value.Y + ink.Value.Height / 2d;
+                    Assert.AreEqual(area.X + area.Width / 2d, centerX, 2d, label + " 横の中心");
+                    Assert.AreEqual(area.Y + area.Height / 2d, centerY, 2d, label + " 縦の中心");
                     Assert.AreEqual(foreground, pixels.DominantInkColor(area, expectedBackground), label + " 前景");
                 }
 
                 SurfacePixels shown = CustomTableRenderProbe.Redraw(table);
-                AssertCell(shown, 0, 0, candidateColor, palette.RowBackground, "未選択 候補あり URL1");
-                AssertCell(shown, 1, 0, defaultColor, palette.AlternatingRowBackground, "未選択 候補なし URL1");
-                AssertCell(shown, 0, 1, defaultColor, palette.RowBackground, "未選択 候補あり URL2");
+                AssertIcon(shown, defaultColor, palette.RowBackground, "未選択");
+                Assert.IsNull(shown.FindInkBounds(Area(1), Solid(palette.AlternatingRowBackground)), "None の行は空欄です。");
+                Assert.IsNull(shown.FindInkBounds(Area(2), Solid(palette.RowBackground)), "Owned の行は空欄です。");
 
-                PressAt(table, ColumnCenterX(1), RowCenterY(0));
-                SurfacePixels url2Current = CustomTableRenderProbe.Redraw(table);
-                AssertCell(url2Current, 0, 0, candidateColor, palette.SelectedRowBackground, "候補あり行選択・現在セルURL2 URL1");
-                AssertCell(url2Current, 0, 1, currentColor, palette.CurrentCellBackground, "候補あり行選択・現在セルURL2 URL2");
+                PressAt(table, 60d, RowCenterY(0));
+                AssertIcon(CustomTableRenderProbe.Redraw(table), selectedColor, palette.SelectedRowBackground, "行の選択（現在セルは別の列）");
 
-                PressAt(table, ColumnCenterX(0), RowCenterY(0));
-                SurfacePixels url1Current = CustomTableRenderProbe.Redraw(table);
-                AssertCell(url1Current, 0, 0, candidateColor, palette.CurrentCellBackground, "候補あり行選択・現在セルURL1 URL1");
-                AssertCell(url1Current, 0, 1, selectedColor, palette.SelectedRowBackground, "候補あり行選択・現在セルURL1 URL2");
+                PressAt(table, 20d, RowCenterY(0));
+                AssertIcon(CustomTableRenderProbe.Redraw(table), currentColor, palette.CurrentCellBackground, "現在セル");
 
-                PressAt(table, ColumnCenterX(0), RowCenterY(1));
-                SurfacePixels plainCurrent = CustomTableRenderProbe.Redraw(table);
-                AssertCell(plainCurrent, 1, 0, currentColor, palette.CurrentCellBackground, "候補なし行選択・現在セルURL1");
+                // 続けて同じセルを押しても（再クリック）、操作も編集も起こさず、行は選択されたままです。
+                PressAt(table, 20d, RowCenterY(0));
+                PressAt(table, 20d, RowCenterY(1));
+                PressAt(table, 20d, RowCenterY(1));
+                Assert.AreEqual(0, actions, "クリックで操作を起こさない。");
+                Assert.AreEqual(0, edits, "編集を始めない。");
+                Assert.AreEqual(1, table.SelectedIndex, "行は通常どおり選択される。");
+            }
+            finally { Release(table); }
+        });
+    }
 
-                PressAt(table, ColumnCenterX(1), RowCenterY(1));
-                SurfacePixels plainSelected = CustomTableRenderProbe.Redraw(table);
-                AssertCell(plainSelected, 1, 0, selectedColor, palette.SelectedRowBackground, "候補なし行選択・現在セルURL2 URL1");
+    /// <summary>
+    /// 既定色でない色の取得アイコン・状態アイコンを持つ列は、未選択・行の選択・現在セルのどれでも自身の色で描かれ、
+    /// 背景は行の背景・選択行の背景・現在セルの背景の規則のままであることを確認します。
+    /// （一覧の「自身の色を持つセルは選択・現在セルでも自身の色を保つ」汎用規則の保証です。）
+    /// </summary>
+    /// <remarks>
+    /// 選択や現在セルで自身の色が選択色へ置き換わる誤り、自身の色を保つために背景まで変える誤り、アイコンを描かない誤りを検出します。
+    /// 色を持つ列を、アプリの特定の列に依存せず、色を指定した列定義で確認します。
+    /// </remarks>
+    [TestMethod]
+    public void IconCellsWithOwnForeground_KeepItOverSelectionAndCurrentCell()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            CustomTablePalette palette = CustomTablePalette.Current;
+            Color ownColor = Colors.OrangeRed;
+            Brush ownBrush = new SolidColorBrush(ownColor);
+            Assert.AreNotEqual(ownColor, Solid(palette.SelectedForeground), "前提: 自身の色と選択時の文字色は異なります。");
+            Assert.AreNotEqual(ownColor, Solid(palette.CurrentCellForeground), "前提: 自身の色と現在セルの文字色は異なります。");
+            Assert.AreNotEqual(ownColor, Solid(palette.DefaultForeground), "前提: 自身の色と通常色は異なります。");
+            CustomTableColumn download = Column("Download", 40, text: _ => "x", foreground: _ => ownBrush, kind: CustomTableCellKind.DownloadIcon);
+            CustomTableColumn status = Column("Status", 40, text: _ => "Play", foreground: _ => ownBrush, kind: CustomTableCellKind.StatusIcon);
+            CustomTableColumn text = Column("Text", 40, text: _ => "x");
+            const double dpi = 2d;
+            CustomTableView table = CreateTable([download, status, text], Rows(1), 120d, 20d + 19d, dpi);
+            try
+            {
+                int headerPx = table.RowGeometry.HeaderHeightPx, rowPx = table.RowGeometry.RowHeightPx, columnPx = Px(40d, dpi);
+                double RowCenterY() => table.HeaderHeight + 0.5d * table.RowHeight;
+
+                void AssertOwn(SurfacePixels pixels, int column, Brush background, string label)
+                {
+                    var area = new Int32Rect(column * columnPx + 1, headerPx + 1, columnPx - 3, rowPx - 3);
+                    Color expectedBackground = Solid(background);
+                    Assert.AreEqual(expectedBackground, pixels.GetColor(area.X, area.Y), label + " 背景");
+                    Assert.IsNotNull(pixels.FindInkBounds(area, expectedBackground), label + " は何か描かれます。");
+                    Assert.AreEqual(ownColor, pixels.DominantInkColor(area, expectedBackground), label + " 前景");
+                }
+
+                SurfacePixels shown = CustomTableRenderProbe.Redraw(table);
+                AssertOwn(shown, 0, palette.RowBackground, "未選択 取得アイコン");
+                AssertOwn(shown, 1, palette.RowBackground, "未選択 状態アイコン");
+
+                PressAt(table, 100d, RowCenterY());
+                SurfacePixels selected = CustomTableRenderProbe.Redraw(table);
+                AssertOwn(selected, 0, palette.SelectedRowBackground, "行の選択 取得アイコン");
+                AssertOwn(selected, 1, palette.SelectedRowBackground, "行の選択 状態アイコン");
+
+                PressAt(table, 20d, RowCenterY());
+                SurfacePixels downloadCurrent = CustomTableRenderProbe.Redraw(table);
+                AssertOwn(downloadCurrent, 0, palette.CurrentCellBackground, "現在セル 取得アイコン");
+                AssertOwn(downloadCurrent, 1, palette.SelectedRowBackground, "現在セルが取得アイコンのとき 状態アイコン");
+
+                PressAt(table, 60d, RowCenterY());
+                SurfacePixels statusCurrent = CustomTableRenderProbe.Redraw(table);
+                AssertOwn(statusCurrent, 1, palette.CurrentCellBackground, "現在セル 状態アイコン");
+                AssertOwn(statusCurrent, 0, palette.SelectedRowBackground, "現在セルが状態アイコンのとき 取得アイコン");
             }
             finally { Release(table); }
         });

@@ -109,6 +109,8 @@ public class CustomTableColumnSettings : ObservableObject
 
     private ColumnLayout _Url2;
 
+    private ColumnLayout _BaseCandidate;
+
     private ColumnLayout _Clear;
 
     private ColumnLayout _Rank;
@@ -399,6 +401,26 @@ public class CustomTableColumnSettings : ObservableObject
             {
                 _Url2 = value;
                 RaisePropertyChanged("Url2");
+            }
+        }
+    }
+
+    /// <summary>
+    /// プレイリスト詳細の本体候補列（<c>BASE</c>）の幅・表示位置・表示状態です。この列の設定を持たない保存済みの設定は、
+    /// 読込み後の既定値の補完（<see cref="EnsureChartInfoColumnDefaults"/>）が一度だけ補います。表示位置が未設定（負）の間は、補っていない状態です。
+    /// </summary>
+    public ColumnLayout BaseCandidate
+    {
+        get
+        {
+            return _BaseCandidate;
+        }
+        set
+        {
+            if (_BaseCandidate != value)
+            {
+                _BaseCandidate = value;
+                RaisePropertyChanged("BaseCandidate");
             }
         }
     }
@@ -1187,6 +1209,13 @@ public class CustomTableColumnSettings : ObservableObject
             Width = 70
         };
         ApplyColumnOrder(GetColumnLayoutsForCurrentKind());
+        // 既定の表示位置の付番の後に、位置が未設定（-1）の状態で作る。保存済みの設定の読込みは、この引数なしのコンストラクターの後に保存値を設定するため、
+        // 保存値のない列は位置が未設定のままで残り、補完が検出できる。表示種別を指定するコンストラクターは、続けて位置を付番する。
+        BaseCandidate = new ColumnLayout
+        {
+            Width = 40,
+            Visibility = Visibility.Hidden
+        };
     }
 
     public CustomTableColumnSettings(ViewKind type)
@@ -1278,6 +1307,7 @@ public class CustomTableColumnSettings : ObservableObject
                         Artist,
                         Url1,
                         Url2,
+                        BaseCandidate,
                         Comment,
                         Clear,
                         Rank,
@@ -1372,6 +1402,7 @@ public class CustomTableColumnSettings : ObservableObject
             Tag,
             Url1,
             Url2,
+            BaseCandidate,
             Warning,
             Comment,
             Memo,
@@ -1489,7 +1520,7 @@ public class CustomTableColumnSettings : ObservableObject
     {
         foreach (ColumnLayout layout in GetColumnLayoutsForVisibilityReset())
         {
-            layout.Visibility = Visibility.Hidden;
+            if (layout != null) { layout.Visibility = Visibility.Hidden; }
         }
         foreach (ColumnLayout layout in visibleLayouts)
         {
@@ -1503,11 +1534,11 @@ public class CustomTableColumnSettings : ObservableObject
         int displayIndex = 0;
         foreach (ColumnLayout layout in firstLayouts)
         {
-            layout.DisplayIndex = displayIndex++;
+            if (layout != null) { layout.DisplayIndex = displayIndex++; }
         }
         foreach (ColumnLayout layout in GetColumnLayoutsForCurrentKind())
         {
-            if (Array.IndexOf(firstLayouts, layout) < 0)
+            if (layout != null && Array.IndexOf(firstLayouts, layout) < 0)
             {
                 layout.DisplayIndex = displayIndex++;
             }
@@ -1518,6 +1549,7 @@ public class CustomTableColumnSettings : ObservableObject
     {
         Kind = type;
         EnsureStatusColumnDefaults();
+        EnsureBaseCandidateColumnDefaults(type);
         _ = EntryLevel;
         _ = ChartDifficulty;
         _ = ChartMainBpm;
@@ -1588,6 +1620,46 @@ public class CustomTableColumnSettings : ObservableObject
             Width = width,
             Visibility = Visibility.Hidden
         };
+    }
+
+    /// <summary>
+    /// 本体候補列の設定を持たない保存済みの設定へ、この列を一度だけ補います。表示位置が未設定（負）のときだけを補っていない状態とみなすため、
+    /// 補った後に利用者が変えた位置・表示状態は、読込みごとの補完で上書きしません。
+    /// プレイリスト詳細（<see cref="ViewKind.PLAYLIST"/>）は表示する状態で <c>Url2</c> の直後へ置き、それより後ろの列の表示位置を一つずつ後ろへずらします。
+    /// 他の表示種別は非表示のまま末尾の位置を与え、他の列の幅・表示状態・前後関係を変えません。
+    /// </summary>
+    private void EnsureBaseCandidateColumnDefaults(ViewKind type)
+    {
+        if (_BaseCandidate != null && _BaseCandidate.DisplayIndex >= 0)
+        {
+            return;
+        }
+        ColumnLayout layout = _BaseCandidate ??= new ColumnLayout();
+        layout.Width = 40;
+        int url2Index = _Url2?.DisplayIndex ?? -1;
+        if (type == ViewKind.PLAYLIST && url2Index >= 0)
+        {
+            foreach (ColumnLayout other in GetMainColumnLayouts())
+            {
+                if (other != null && !ReferenceEquals(other, layout) && other.DisplayIndex > url2Index)
+                {
+                    other.DisplayIndex++;
+                }
+            }
+            layout.DisplayIndex = url2Index + 1;
+            layout.Visibility = Visibility.Visible;
+            return;
+        }
+        int lastIndex = -1;
+        foreach (ColumnLayout other in GetMainColumnLayouts())
+        {
+            if (other != null && !ReferenceEquals(other, layout) && other.DisplayIndex > lastIndex)
+            {
+                lastIndex = other.DisplayIndex;
+            }
+        }
+        layout.DisplayIndex = lastIndex + 1;
+        layout.Visibility = type == ViewKind.PLAYLIST ? Visibility.Visible : Visibility.Hidden;
     }
 
     private void EnsureStatusColumnDefaults()

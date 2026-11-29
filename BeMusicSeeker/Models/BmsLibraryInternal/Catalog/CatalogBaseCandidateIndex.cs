@@ -80,13 +80,7 @@ internal sealed class CatalogBaseCandidateIndex
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (KeyValuePair<string, ImmutableDictionary<string, int>> artist in artistMap)
         {
-            bool match = artistKey.Length == 0 || string.Equals(artist.Key, artistKey, StringComparison.Ordinal);
-            if (!match && artist.Key.Length > 0)
-            {
-                bigrams ??= InstallEstimationMetadataNormalizer.BuildBigramCounts(artistKey);
-                match = InstallEstimationMetadataNormalizer.ComputeSimilarity(artistKey, artist.Key, bigrams) >= ArtistSimilarityThreshold;
-            }
-            if (!match) { continue; }
+            if (!IsArtistMatch(artistKey, artist.Key, ref bigrams)) { continue; }
             foreach (KeyValuePair<string, int> folder in artist.Value)
             {
                 counts[folder.Key] = counts.GetValueOrDefault(folder.Key) + folder.Value;
@@ -98,6 +92,36 @@ internal sealed class CatalogBaseCandidateIndex
             .ThenBy(folder => folder.Key, StringComparer.Ordinal)
             .Take(MaxCandidates)
             .Select(folder => new BaseCandidate(folder.Key, folder.Value))];
+    }
+
+    /// <summary>
+    /// <see cref="Find"/> と同じ照合の規則で、候補が一件以上あるかだけを返します。一件見つかった時点で打ち切り、候補の一覧を作りません。
+    /// 入れ物は空を残さないため、作者キーが一致する組があれば必ず所持フォルダがあります。
+    /// </summary>
+    /// <param name="titleKey">項目の題名の比較キー。空なら候補なしです。</param>
+    /// <param name="artistKey">項目の作者の比較キー。空なら譜面の作者によらず一致します。</param>
+    internal bool HasAny(string titleKey, string artistKey)
+    {
+        if (string.IsNullOrEmpty(titleKey) || !titles.TryGetValue(titleKey, out ImmutableDictionary<string, ImmutableDictionary<string, int>> artistMap))
+        {
+            return false;
+        }
+        artistKey ??= string.Empty;
+        Dictionary<string, int> bigrams = null;
+        foreach (KeyValuePair<string, ImmutableDictionary<string, int>> artist in artistMap)
+        {
+            if (IsArtistMatch(artistKey, artist.Key, ref bigrams)) { return true; }
+        }
+        return false;
+    }
+
+    /// <summary>項目側の作者キーが、所持譜面側の作者キーと一致・項目側が空・または類似度が閾値以上かを返します。<see cref="Find"/> と <see cref="HasAny"/> が共有する規則です。</summary>
+    private static bool IsArtistMatch(string itemArtistKey, string chartArtistKey, ref Dictionary<string, int> bigrams)
+    {
+        if (itemArtistKey.Length == 0 || string.Equals(chartArtistKey, itemArtistKey, StringComparison.Ordinal)) { return true; }
+        if (chartArtistKey.Length == 0) { return false; }
+        bigrams ??= InstallEstimationMetadataNormalizer.BuildBigramCounts(itemArtistKey);
+        return InstallEstimationMetadataNormalizer.ComputeSimilarity(itemArtistKey, chartArtistKey, bigrams) >= ArtistSimilarityThreshold;
     }
 
     /// <summary>所属数の増減を一括で反映した新しい索引を返します。0以下になった組は取り除き、空になった作者・題名の入れ物も残しません。</summary>

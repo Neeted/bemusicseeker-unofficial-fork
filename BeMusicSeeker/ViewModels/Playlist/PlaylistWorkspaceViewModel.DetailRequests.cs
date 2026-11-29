@@ -383,7 +383,11 @@ public sealed partial class PlaylistWorkspaceViewModel
             lock (DetailBuildState.SyncRoot)
             {
                 request.ReferenceInput = sourceBuild.ReferenceInput;
-                request.InputDependencies = new(sourceRows, ReportDetailWork) { ReferenceInput = sourceBuild.ReferenceInput };
+                request.InputDependencies = new(sourceRows, ReportDetailWork)
+                {
+                    ReferenceInput = sourceBuild.ReferenceInput,
+                    ReconciledBaseCandidateIndex = sourceBuild.BaseCandidateIndex
+                };
                 request.Identity = WithDetailVersions(request.Identity, sourceBuild.CatalogRevision, sourceBuild.PlaylistRevision,
                     sourceBuild.ScoreSnapshotVersion, sourceBuild.ChartInfoIndexVersion);
             }

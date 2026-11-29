@@ -39,6 +39,9 @@ internal interface IPlaylistDetailDataSource
     /// <summary>未所持行の本体候補の索引を、構築済みでなければ一度だけ構築して設置します。取消されたら未構築のまま例外で終わります。</summary>
     BaseCandidateIndexPrepareResult PrepareBaseCandidateIndex(CancellationToken cancellationToken);
 
+    /// <summary>現在の本体候補の索引への参照を返します。未構築（全置換の直後を含む）なら null です。排他を取らず、構築を起こしません。</summary>
+    CatalogBaseCandidateIndex GetBaseCandidateIndex();
+
     BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5);
 
     /// <summary>同じentry/currentと捕捉済み参照入力から一行を投影します。参照入力はgetterの可変モデル読取りへ置き換えません。</summary>
@@ -119,6 +122,8 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
 
     public BaseCandidateIndexPrepareResult PrepareBaseCandidateIndex(CancellationToken cancellationToken)
         => library.PrepareBaseCandidateIndex(cancellationToken);
+
+    public CatalogBaseCandidateIndex GetBaseCandidateIndex() => library.BaseCandidateIndex;
 
     public BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5)
     {

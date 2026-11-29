@@ -7312,6 +7312,12 @@ public partial class BMSLibrary : ObservableObject
         => catalogOwnedCollectionOwner.PrepareBaseCandidateIndex(cancellationToken, maxDegreeOfParallelism);
 
     /// <summary>
+    /// 現在の本体候補の索引への参照です。未構築（全置換の直後を含む）では null で、読取りは構築を起こさず排他も取りません。
+    /// 索引は不変なので、取得した参照は後の更新の影響を受けません。
+    /// </summary>
+    internal CatalogBaseCandidateIndex BaseCandidateIndex => catalogOwnedCollectionOwner.BaseCandidateIndex;
+
+    /// <summary>
     /// 項目の題名・作者の比較キーから、その曲の本体を持つと推定できる所持フォルダを最大5件返します。
     /// 排他を取らず、未構築なら空です。
     /// </summary>

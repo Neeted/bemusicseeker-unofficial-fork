@@ -20,6 +20,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         var stopwatch = Stopwatch.StartNew();
         if (table == null) { return new([], 0, 0, 0, 0, new()); }
         dataSource.EnsureEntriesLoaded(table, "BuildDetailSourceRows");
+        // 本体候補の判定に使う索引は、構築の開始時に配送済みの索引を一度だけ読み、全行で共有する。以後の変化は採用前の照合が追従させる。
+        CatalogBaseCandidateIndex baseCandidateIndex = Volatile.Read(ref deliveredBaseCandidateIndex);
         cancellationToken.ThrowIfCancellationRequested();
         PlaylistEntryReadSnapshot entries = table.CaptureEntriesReadSnapshot();
         List<PlaylistEntryChange> selected = [];
@@ -46,11 +48,13 @@ public sealed partial class PlaylistWorkspaceViewModel
             PlaylistEntryLookupKey key = LookupKey(entry.After);
             ChartFile chart = catalog.Resolve(key);
             catalog.ResolvedCandidates.TryGetValue(key, out LibraryChartRef reference);
-            rows.Add(CreateDetailProjection(dataSource, entry.Entry, entry.After, chart, entry.AfterOrder ?? 0, scores, reference, references));
+            rows.Add(CreateDetailProjection(dataSource, entry.Entry, entry.After, chart, entry.AfterOrder ?? 0, scores, reference, references,
+                baseCandidateIndex));
         }
         return new(rows, rows.Count, stopwatch.ElapsedMilliseconds, 0, 0, new() { TargetCount = rows.Count })
         {
             ReferenceInput = references,
+            BaseCandidateIndex = baseCandidateIndex,
             CatalogRevision = catalog.CatalogRevision,
             PlaylistRevision = entries.Revision,
             ScoreSnapshotVersion = scoreBaseline,
@@ -60,14 +64,35 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private PlaylistDetailSourceRow CreateDetailProjection(IPlaylistDetailDataSource dataSource, BMSTableEntry entry,
         PlaylistEntryValue value, ChartFile current, long order, BMSLibrary.ScoreSnapshot scores, LibraryChartRef reference = null,
-        ChartListReferenceInput referenceInput = null)
+        ChartListReferenceInput referenceInput = null, CatalogBaseCandidateIndex baseCandidateIndex = null, PlaylistDetailSourceRow previous = null)
     {
         DetailWorkObserver?.Invoke("playlist_source_projection");
         BeMusicSeeker.Models.ChartDetails detail = current == null ? dataSource.ResolveChartInfo(value.Sha256, value.Md5) : null;
         BMSScore score = PlaylistEntryScoreSnapshotResolver.Resolve(value, current, detail, scores,
             scores?.ScoresByHash, scores?.ScoresBySha256, (dataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver);
         if (score != null) { (dataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver?.Invoke("score_projection_value_copied"); }
-        return dataSource.CreateSourceRow(entry, current, score, detail, reference ?? LibraryChartRef.FromChartFile(current), value, order, referenceInput);
+        PlaylistDetailSourceRow row = dataSource.CreateSourceRow(entry, current, score, detail, reference ?? LibraryChartRef.FromChartFile(current), value, order, referenceInput);
+        return AttachBaseCandidateKey(row, previous, baseCandidateIndex);
+    }
+
+    /// <summary>
+    /// 作成した元行へ、本体候補の比較キーを一度だけ与えます。所持行は比較キーを持ちません。
+    /// 同じ項目の未所持の元行から作り直す場合は、前の行の比較キーを引き継ぎ、正規化を繰り返しません。
+    /// 判定は <paramref name="baseCandidateIndex"/> に照らして決めます。null（初回構築以外を含む）では未所持行は None で、元集合へ差し替えるときに反映済みの索引で引き直されます。
+    /// </summary>
+    private PlaylistDetailSourceRow AttachBaseCandidateKey(PlaylistDetailSourceRow row, PlaylistDetailSourceRow previous, CatalogBaseCandidateIndex baseCandidateIndex)
+    {
+        if (row.IsOwned) { return row; }
+        PlaylistEntryValue value = row.EntryValue;
+        (string Title, string Artist)? key;
+        if (previous is { IsOwned: false } && previous.EntryValue.Title == value.Title && previous.EntryValue.Artist == value.Artist)
+        { key = previous.BaseCandidateKey; }
+        else
+        {
+            ReportDetailWork("playlist_base_candidate_key");
+            key = InstallEstimationMetadataNormalizer.BuildPairKey(value.Title, value.Artist);
+        }
+        return row.WithBaseCandidate(key, baseCandidateIndex);
     }
 
     private static IEnumerable<PlaylistEntryLookupKey> ReferenceKeys(PlaylistEntryValue value, ChartFile current, string detailSha = null)

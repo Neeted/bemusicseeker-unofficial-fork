@@ -73,7 +73,7 @@ internal sealed class GridKeywordSearchQuery
 
     private static readonly string[] ChartListFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
 
-    private static readonly string[] PlaylistDetailFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", "memo", "comment", .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
+    private static readonly string[] PlaylistDetailFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", "memo", "comment", "base", .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
 
     private static readonly string[] PlaylistSummaryFields = ["id", "output", "name", "folder", "foldername", "prefix", "symbol", "header", "data"];
 
@@ -488,8 +488,28 @@ internal sealed class GridKeywordSearchQuery
                 ? condition.Alternatives.Any(alternative => MatchesScoreAlternative(alternative, condition.Field, row.clear, row.rank, row.rateDouble, row.score, row.maxcombo, row.minbp))
                 : IsResourceHealthField(condition.Field) && !condition.IsRegex
                     ? MatchesResourceHealthCondition(condition, GetResourceHealthFraction(condition.Field, row))
-                    : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistDetailValues(row, condition.Field)));
+                    : string.Equals(condition.Field, "base", StringComparison.Ordinal) && !condition.IsRegex
+                        ? condition.Alternatives.Any(alternative => MatchesBaseCandidateAlternative(alternative, row.BaseCandidateState))
+                        : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistDetailValues(row, condition.Field)));
         return condition.IsNegated ? !matched : matched;
+    }
+
+    /// <summary>
+    /// <c>base</c> の真偽値の語を、元行の判定と照合します。真の語（1 / true / yes / y）は Available、偽の語（0 / false / no / n）は None に一致し、
+    /// Owned は値を持たないためどちらにも一致しません。語は大文字小文字を区別せず、これ以外の語は一致しません。
+    /// </summary>
+    private static bool MatchesBaseCandidateAlternative(SearchAlternative alternative, PlaylistBaseCandidateState state)
+    {
+        if (alternative.IsInvalid || alternative.IsEmpty)
+        {
+            return false;
+        }
+        return NormalizeEnumTerm(alternative.Term) switch
+        {
+            "1" or "true" or "yes" or "y" => state == PlaylistBaseCandidateState.Available,
+            "0" or "false" or "no" or "n" => state == PlaylistBaseCandidateState.None,
+            _ => false,
+        };
     }
 
     private static bool MatchesCondition(SearchCondition condition, PlaylistSummaryRow row)
@@ -854,6 +874,15 @@ internal sealed class GridKeywordSearchQuery
                 break;
             case "comment":
                 yield return row.comment;
+                break;
+            case "base":
+                // 正規表現へ渡す検索候補値です。未所持行は true / false、所持行は空欄です。
+                yield return row.BaseCandidateState switch
+                {
+                    PlaylistBaseCandidateState.Available => "true",
+                    PlaylistBaseCandidateState.None => "false",
+                    _ => string.Empty,
+                };
                 break;
             case "clear":
                 yield return ScoreDisplayTextFormatter.FormatClear(row.clear);

@@ -141,7 +141,7 @@ public sealed class CatalogBaseCandidateIndexTests
         ChartFile bmsonChart = Bmson(@"C:\Lib\C", "Song", "abc", "unrelated");
         CatalogOwnedCollectionOwner owner = Prepared([bmsChart, Bms(@"C:\Lib\a", "Song", "abc")], [bmsonChart]);
         CatalogBaseCandidateIndex index = owner.BaseCandidateIndex;
-        var contents = index.Enumerate().ToArray();
+        (string Title, string Artist, string Folder, int Count)[] contents = index.Enumerate().ToArray();
 
         owner.CommitCurrentValues([Current(owner, bmsChart)], (current, _) => current with { Title = "Display title", Artist = "Display artist" });
         owner.CommitCurrentValues([Current(owner, bmsonChart)], (current, _) => current with { RawArtist = "other raw artist" });
@@ -344,11 +344,22 @@ public sealed class CatalogBaseCandidateIndexTests
         Assert.AreEqual(fresh.BaseCandidateIndex.Shape, owner.BaseCandidateIndex.Shape);
     }
 
-    /// <summary>項目の題名・作者から候補を引き、「フォルダ|一致譜面数」の列で返します。</summary>
+    /// <summary>
+    /// 項目の題名・作者から候補を引き、「フォルダ|一致譜面数」の列で返します。引くたびに、一件でも見つかるかだけを返す <c>HasAny</c> が
+    /// 候補の一覧 <c>Find</c> の件数と一致する（照合の規則を共有する）ことも確認し、全ての照合の条件で規則の食い違いを検出します。
+    /// </summary>
     private static string[] Candidates(CatalogOwnedCollectionOwner owner, string title, string artist)
     {
         (string Title, string Artist)? key = InstallEstimationMetadataNormalizer.BuildPairKey(title, artist);
-        return key == null ? [] : [.. owner.FindBaseCandidates(key.Value.Title, key.Value.Artist).Select(candidate => candidate.Folder + "|" + candidate.ChartCount)];
+        if (key == null)
+        {
+            Assert.IsFalse(owner.BaseCandidateIndex?.HasAny(string.Empty, artist) ?? false, "題名の比較キーが空なら候補なし。");
+            return [];
+        }
+        string[] found = [.. owner.FindBaseCandidates(key.Value.Title, key.Value.Artist).Select(candidate => candidate.Folder + "|" + candidate.ChartCount)];
+        Assert.AreEqual(found.Length > 0, owner.BaseCandidateIndex?.HasAny(key.Value.Title, key.Value.Artist) ?? false,
+            "HasAny は Find の件数と一致する: " + title + "/" + artist);
+        return found;
     }
 
     private static ChartFile Bms(string folder, string rawTitle, string rawArtist, string? title = null, string? artist = null)

@@ -135,6 +135,11 @@ public sealed class KeywordSearchPresentationTests
         StringAssert.Contains(chartListHelp, "rate");
         StringAssert.Contains(chartListHelp, "bp");
         StringAssert.Contains(playlistDetailHelp, "memo");
+        StringAssert.Contains(playlistDetailHelp, "base");
+        foreach (string help in new[] { chartListHelp, summaryHelp, playHistoryHelp })
+        {
+            Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(help, @"\bbase\b"), "base はプレイリスト詳細の項目だけ。");
+        }
         StringAssert.Contains(playlistDetailHelp, "clear");
         StringAssert.Contains(playlistDetailHelp, "rate");
         StringAssert.Contains(playlistDetailHelp, "bp");
@@ -171,6 +176,30 @@ public sealed class KeywordSearchPresentationTests
                 supported,
                 values.Sections.Any(section => section.Kind == KeywordSearchPresentationSectionKind.Values),
                 field + " values");
+        }
+    }
+
+    /// <summary>
+    /// 本体候補の検索項目 base の項目名と値（true / false）の候補が、プレイリスト詳細だけに出ることを確認します。
+    /// 項目一覧・値の補完対象の登録漏れと、通常一覧・プレイ履歴・プレイリスト一覧への候補の混入を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(GridKeywordSearchContext.PlaylistDetail, true)]
+    [DataRow(GridKeywordSearchContext.ChartList, false)]
+    [DataRow(GridKeywordSearchContext.PlayHistory, false)]
+    [DataRow(GridKeywordSearchContext.PlaylistSummary, false)]
+    public void KsaBaseField_CandidatesOnlyInPlaylistDetail(GridKeywordSearchContext context, bool supported)
+    {
+        KeywordSearchAssistanceOwner assistance = new(null, context, KeywordSearchCatalogSnapshot.Empty);
+
+        string[] fields = assistance.Focus(string.Empty, 0).VisibleItems.Select(item => item.DisplayText).ToArray();
+        Assert.AreEqual(supported, fields.Contains("base:"));
+
+        KeywordSearchPresentationState values = assistance.Refresh("base:", "base:".Length);
+        Assert.AreEqual(supported, values.Sections.Any(section => section.Kind == KeywordSearchPresentationSectionKind.Values));
+        if (supported)
+        {
+            CollectionAssert.AreEqual(new[] { "true", "false" }, values.VisibleItems.Select(item => item.DisplayText).ToArray());
         }
     }
 

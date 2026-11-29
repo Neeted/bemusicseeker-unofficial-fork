@@ -22,43 +22,28 @@ internal sealed class PlaylistDetailRow : NotificationObject
     /// <summary>現在の再生ownerをstatus getterだけへ接続し、Chartと編集値を変更しません。</summary>
     internal void SetPlaybackStatusProvider(Func<ChartFile, ChartFileStatus> provider) => playbackStatusProvider = provider;
 
-    private Func<string, string, System.Collections.Generic.IReadOnlyList<BaseCandidate>> baseCandidateProvider;
-    private string baseCandidateRawTitle;
-    private string baseCandidateRawArtist;
-    private (string Title, string Artist)? baseCandidateItemKey;
-    private bool hasBaseCandidateItemKey;
+    /// <summary>
+    /// 未所持の項目について、その曲の本体フォルダと推定できる所持フォルダを、呼んだ時点の現在の索引から最大5件返します。
+    /// 元行が持つ比較キーで問い合わせ、正規化しません。所持行・題名キーが空の項目・未構築の索引では空です。URL2の有無には依存しません。
+    /// </summary>
+    internal System.Collections.Generic.IReadOnlyList<BaseCandidate> GetBaseCandidates() => source.FindBaseCandidates();
 
-    /// <summary>本体候補の現在の索引の読取り口を接続します。行は項目側の比較キーだけを保持し、候補の結果は保持しません。</summary>
-    internal void SetBaseCandidateProvider(Func<string, string, System.Collections.Generic.IReadOnlyList<BaseCandidate>> provider) => baseCandidateProvider = provider;
+    /// <summary><c>BASE</c> 列のアイコンの識別です。判定が <see cref="PlaylistBaseCandidateState.Available"/> の行だけ "folder"、それ以外は空です。</summary>
+    public string BaseCandidateIconText => source.BaseCandidateState == PlaylistBaseCandidateState.Available ? "folder" : string.Empty;
 
     /// <summary>
-    /// 未所持の項目について、その曲の本体フォルダと推定できる所持フォルダを現在の索引から最大5件返します。
-    /// 所持行・題名キーが空の項目・未構築の索引では空です。URL2の有無には依存しません。
+    /// <c>BASE</c> 列のツールチップです。判定が <see cref="PlaylistBaseCandidateState.Available"/> の行だけ、表示する時点の索引から引いた候補のフルパスを一行に一件ずつ返します。
+    /// 候補が0件（確定の後・配送の前に候補が消えた場合を含む）なら null です。
     /// </summary>
-    internal System.Collections.Generic.IReadOnlyList<BaseCandidate> GetBaseCandidates()
+    public string BaseCandidateToolTipText
     {
-        if (IsOwned || baseCandidateProvider == null) { return []; }
-        PlaylistEntryValue value = source.EntryValue;
-        // 項目の題名・作者は編集されないが、差し替えられた入力でも古い比較キーを使わないよう、元の文字列で照合する。
-        if (!hasBaseCandidateItemKey || !ReferenceEquals(baseCandidateRawTitle, value.Title) || !ReferenceEquals(baseCandidateRawArtist, value.Artist))
+        get
         {
-            baseCandidateRawTitle = value.Title;
-            baseCandidateRawArtist = value.Artist;
-            baseCandidateItemKey = InstallEstimationMetadataNormalizer.BuildPairKey(value.Title, value.Artist);
-            hasBaseCandidateItemKey = true;
+            if (source.BaseCandidateState != PlaylistBaseCandidateState.Available) { return null; }
+            System.Collections.Generic.IReadOnlyList<BaseCandidate> candidates = source.FindBaseCandidates();
+            return candidates.Count == 0 ? null : string.Join(Environment.NewLine, System.Linq.Enumerable.Select(candidates, candidate => candidate.Folder));
         }
-        return baseCandidateItemKey is (string title, string artist) ? baseCandidateProvider(title, artist) : [];
     }
-
-    /// <summary>
-    /// URL1列を本体候補の色で示すかです。未所持で、URL2が絶対URI（実行時のURL補完を反映した実効値）で、候補が1件以上のときだけ true です。
-    /// 安い判定を先に行い、候補は現在の索引から毎回引きます。
-    /// </summary>
-    public bool HasBaseCandidateUrl1Highlight
-        => !IsOwned && Url_diff is { IsAbsoluteUri: true } && GetBaseCandidates().Count > 0;
-
-    /// <summary>索引の変化を受けて、本体候補に依存する表示だけの再評価を求めます。</summary>
-    internal void NotifyBaseCandidatesChanged() => RaisePropertyChanged(nameof(HasBaseCandidateUrl1Highlight));
 
     /// <summary>
     /// 元の playlist エントリです。

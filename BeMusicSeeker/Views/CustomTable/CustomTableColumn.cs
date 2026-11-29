@@ -15,6 +15,8 @@ public enum CustomTableCellKind
 {
     Text,
     DownloadIcon,
+    /// <summary>フォルダのアイコンを中央に描きます。テキストが空ならなにも描かず、クリックでの操作も編集もありません。</summary>
+    FolderIcon,
     StatusIcon,
     ActionText,
     CheckBox,
@@ -403,6 +405,9 @@ public sealed class CustomTableColumn
 internal static class CustomTableColumnFactory
 {
     private const string DownloadIconGlyphText = "\uE14F";
+    /// <summary>フォルダのアイコンを描く列の「描く」印です。<see cref="CustomTableCellKind.FolderIcon"/> は線で描くため、この文字自体は描かず、非空かどうかだけを使います。</summary>
+    private const string FolderIconGlyphText = "\uE188";
+    private const string BaseCandidateColumnId = "BaseCandidate";
     private const double WrappedTooltipTextWidth = 420d;
     private static Brush UndefinedCellBackgroundBrush => CustomTablePalette.Current.UndefinedCellBackground;
 
@@ -472,7 +477,7 @@ internal static class CustomTableColumnFactory
 
     private static CustomTableColumn[] CreateAllMainColumns(CustomTableColumnSettings settings, Func<object, bool> canEditInstallDestination = null)
     {
-        return
+        CustomTableColumn[] columns =
         [
             new CustomTableColumn("Status", "♬", settings.Status, 0, null, TextAlignment.Center, row => GetStatusIconText(row), tooltipSelector: GetStatusTooltip, minWidth: 18, maxWidth: 18, canResize: false, canReorder: false, cellKind: CustomTableCellKind.StatusIcon, autoTrimTooltip: false),
             new CustomTableColumn("EntryLevel", "ENTRY LEVEL", settings.EntryLevel, 1, "EntryLevelSortKey", TextAlignment.Right, row => GetString(row, "Level"), editPropertyName: "Level"),
@@ -481,7 +486,7 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Genre", "GENRE", settings.Genre, 4, "genre", TextAlignment.Left, row => GetString(row, "genre")),
             new CustomTableColumn("Mode", "KEYS", settings.Mode, 5, "mode", TextAlignment.Right, row => FormatSuffix(GetValue(row, "mode"), "KEYS", "?KEYS"), minWidth: 50, maxWidth: 50, canResize: false, autoTrimTooltip: false),
             new CustomTableColumn("Tag", "TAG", settings.Tag, 6, "tag", TextAlignment.Left, row => GetString(row, "tag")),
-            new CustomTableColumn("Url1", "URL1", settings.Url1, 7, null, TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.UrlDownloadIconText))), foregroundSelector: GetUrl1Foreground, tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.UrlToolTipText)), minWidth: 40, cellKind: CustomTableCellKind.DownloadIcon, editPropertyName: nameof(PlaylistDetailRow.Url), editOnRepeatClick: false, editOverlayWidth: 250, editTextSelector: row => GridRowResolver.GetUrl(row)?.ToString()),
+            new CustomTableColumn("Url1", "URL1", settings.Url1, 7, null, TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.UrlDownloadIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.UrlToolTipText)), minWidth: 40, cellKind: CustomTableCellKind.DownloadIcon, editPropertyName: nameof(PlaylistDetailRow.Url), editOnRepeatClick: false, editOverlayWidth: 250, editTextSelector: row => GridRowResolver.GetUrl(row)?.ToString()),
             new CustomTableColumn("Url2", "URL2", settings.Url2, 8, null, TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.UrlDiffDownloadIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.UrlDiffToolTipText)), minWidth: 40, cellKind: CustomTableCellKind.DownloadIcon, editPropertyName: nameof(PlaylistDetailRow.Url_diff), editOnRepeatClick: false, editOverlayWidth: 250, editTextSelector: row => GridRowResolver.GetUrlDiff(row)?.ToString()),
             new CustomTableColumn("Warning", "WARNING", settings.Warning, 9, nameof(LibraryChartRow.WarningDigestText), TextAlignment.Left, row => GetString(row, nameof(LibraryChartRow.WarningDigestText)), tooltipSelector: row => GetString(row, nameof(LibraryChartRow.WarningTooltipText))),
             new CustomTableColumn("Comment", "COMMENT", settings.Comment, 10, null, TextAlignment.Left, row => GetString(row, "comment"), tooltipSelector: row => GetString(row, "comment"), editPropertyName: "comment", editTextWrapping: true, tooltipTextWidth: WrappedTooltipTextWidth),
@@ -525,8 +530,13 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 48, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
             new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 49, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
             new CustomTableColumn("TScore", "T-SCORE", settings.TScore, 50, "stddevVal", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "stddevVal"))),
-            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty")))
+            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty"))),
+            // 本体候補の列はプレイリスト詳細にだけ置く。並べ替えは、元行が持つ判定の値（Available、None、Owned の順）で行う。
+            new CustomTableColumn(BaseCandidateColumnId, "BASE", settings.BaseCandidate, 52, nameof(PlaylistDetailSourceRow.BaseCandidateState), TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.BaseCandidateIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.BaseCandidateToolTipText)), minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.FolderIcon, autoTrimTooltip: false, tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true)
         ];
+        return settings.Kind == CustomTableColumnSettings.ViewKind.PLAYLIST
+            ? columns
+            : [.. columns.Where(column => !string.Equals(column.Id, BaseCandidateColumnId, StringComparison.Ordinal))];
     }
 
     private static CustomTableColumn[] CreateAllPlayHistoryColumns(CustomTableColumnSettings settings)
@@ -736,7 +746,9 @@ internal static class CustomTableColumnFactory
 
     internal static string ConvertLigatureSymbolText(string text)
     {
-        return string.Equals(text, "download", StringComparison.Ordinal) ? DownloadIconGlyphText : text;
+        return string.Equals(text, "download", StringComparison.Ordinal) ? DownloadIconGlyphText
+            : string.Equals(text, "folder", StringComparison.Ordinal) ? FolderIconGlyphText
+            : text;
     }
 
     internal static string ConvertStatusToIconText(ChartFileStatus status)
@@ -1122,12 +1134,6 @@ internal static class CustomTableColumnFactory
         object value = GetValue(row, propertyName);
         return value is bool flag ? flag : null;
     }
-
-    /// <summary>プレイリストの未所持行で、本体フォルダを所持していると推定できる（差分だけ入手すればよい）ときだけ専用色にします。</summary>
-    private static Brush GetUrl1Foreground(object row)
-        => row is PlaylistDetailRow { HasBaseCandidateUrl1Highlight: true }
-            ? CustomTablePalette.Current.BaseCandidateForeground
-            : CustomTableScoreBrushProvider.DefaultForeground;
 
     private static ChartFileStatus GetStatus(object row)
     {

@@ -744,35 +744,69 @@ public sealed class CustomTableColumnFactoryTests
     }
 
     /// <summary>
-    /// URL1列の文字色は、行の本体候補の判定が真のときだけ専用色になり、偽のときは従来の色になる。
-    /// 列幅が40のアイコン表示でも41以上の文字表示でも同じで、他の列の色は変わらない。
+    /// 本体候補の列（BASE）は、判定が Available の行だけに非空のアイコン一字を中央へ出し、None・Owned の行は空文字にする。
+    /// 文字色は他の列と同じ既定色で専用色を持たず、編集できず、幅40固定でプレイリスト詳細の設定にだけ置く。
+    /// URL1列の文字色は、幅40・41・260のどれでも判定によらず既定色のままになる。
+    /// 判定による色の分岐の残存、アイコンの出る行の取り違え、編集可能・リサイズ可能な列、プレイリスト以外の表示種別への出現を検出する。
     /// </summary>
     [TestMethod]
-    public void CreateMainColumns_Url1ForegroundFollowsBaseCandidateHighlight()
+    public void BaseCandidateColumn_IconOnlyForAvailableWithDefaultColorAndNoEdit()
     {
-        var settings = new CustomTableColumnSettings();
+        var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST);
         settings.Url1.Visibility = Visibility.Visible;
         settings.Url2.Visibility = Visibility.Visible;
-        BMSTableEntry CreateEntry() => new() { title = "Song", artist = "abc", Url_diff = new Uri("https://example.test/diff") };
-        PlaylistDetailRow highlighted = new PlaylistDetailSourceRow(CreateEntry(), resolvedChart: null).CreateViewRow();
-        highlighted.SetBaseCandidateProvider((_, _) => [new BaseCandidate(@"C:\Lib\a", 1)]);
-        PlaylistDetailRow plain = new PlaylistDetailSourceRow(CreateEntry(), resolvedChart: null).CreateViewRow();
-        plain.SetBaseCandidateProvider((_, _) => []);
-        Assert.IsTrue(highlighted.HasBaseCandidateUrl1Highlight);
-        Assert.IsFalse(plain.HasBaseCandidateUrl1Highlight);
         var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
-        // パレットは並列のテストやテーマ変更で作り直されうるため、ブラシの参照ではなく色の値で比べる。
-        Color baseCandidateColor = ColorOf(CustomTablePalette.Current.BaseCandidateForeground);
-        Color defaultColor = ColorOf(CustomTablePalette.Current.DefaultForeground);
-        Assert.AreNotEqual(defaultColor, baseCandidateColor);
+        CustomTableColumn column = columns["BaseCandidate"];
+        Assert.AreEqual("BASE", column.Header);
+        Assert.AreEqual(nameof(PlaylistDetailSourceRow.BaseCandidateState), column.SortMemberPath);
+        Assert.AreEqual(CustomTableCellKind.FolderIcon, column.CellKind);
+        Assert.AreEqual(TextAlignment.Center, column.Alignment);
+        Assert.AreEqual((40, 40, false, true), (column.MinWidth, column.MaxWidth, column.CanResize, column.CanReorder));
+        Assert.IsNull(column.EditPropertyName, "編集できない。");
+        Assert.AreEqual(settings.Url2.DisplayIndex + 1, column.DisplayIndex, "既定の位置はURL2の直後。");
 
+        PlaylistDetailRow available = CreateBaseRow(PlaylistBaseCandidateState.Available);
+        PlaylistDetailRow none = CreateBaseRow(PlaylistBaseCandidateState.None);
+        PlaylistDetailRow owned = CreateBaseRow(PlaylistBaseCandidateState.Owned);
+        Assert.AreEqual(1, column.GetText(available).Length, "Available はアイコン一字。");
+        Assert.AreEqual(string.Empty, column.GetText(none));
+        Assert.AreEqual(string.Empty, column.GetText(owned));
+        // パレットは並列のテストやテーマ変更で作り直されうるため、ブラシの参照ではなく色の値で比べる。
+        Color defaultColor = ColorOf(CustomTablePalette.Current.DefaultForeground);
+        foreach (PlaylistDetailRow row in new[] { available, none, owned })
+        {
+            Assert.AreEqual(defaultColor, ColorOf(column.GetForeground(row)), "専用色を持たない。");
+        }
         foreach (int width in new[] { 40, 41, 260, 40 })
         {
             columns["Url1"].Layout.Width = width;
-            Assert.AreEqual(baseCandidateColor, ColorOf(columns["Url1"].GetForeground(highlighted)), "幅" + width);
-            Assert.AreEqual(defaultColor, ColorOf(columns["Url1"].GetForeground(plain)), "幅" + width);
-            Assert.AreEqual(defaultColor, ColorOf(columns["Url2"].GetForeground(highlighted)), "URL2列の色は変えない。");
+            foreach (PlaylistDetailRow row in new[] { available, none, owned })
+            {
+                Assert.AreEqual(defaultColor, ColorOf(columns["Url1"].GetForeground(row)), "URL1は判定によらず既定色。幅" + width);
+                Assert.AreEqual(defaultColor, ColorOf(columns["Url2"].GetForeground(row)), "URL2も既定色。幅" + width);
+            }
         }
+        foreach (CustomTableColumnSettings.ViewKind kind in Enum.GetValues<CustomTableColumnSettings.ViewKind>().Where(kind => kind != CustomTableColumnSettings.ViewKind.PLAYLIST))
+        {
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(new CustomTableColumnSettings(kind)).Any(other => other.Id == "BaseCandidate"), kind.ToString());
+        }
+    }
+
+    /// <summary>指定した判定の行を、実の索引の照合で作ります。Available と None は未所持行で、索引に一致する題名・作者の組があるかだけが異なります。</summary>
+    private static PlaylistDetailRow CreateBaseRow(PlaylistBaseCandidateState state)
+    {
+        if (state == PlaylistBaseCandidateState.Owned)
+        {
+            ChartFile file = ChartTestValues.Empty() with { Path = @"C:\Songs\Owned\chart.bms", Md5 = "abcdefabcdefabcdefabcdefabcdefab", Title = "Song", Artist = "abc" };
+            return new PlaylistDetailSourceRow(new BMSTableEntry(file), file).CreateViewRow();
+        }
+        var builder = new CatalogBaseCandidateIndex.Builder();
+        builder.Add(new BaseCandidateKey("song", "abc", @"C:\BaseCandidates\F1"));
+        var entry = new BMSTableEntry { md5 = new string('9', 32), title = "Song", artist = "abc" };
+        PlaylistDetailSourceRow row = new PlaylistDetailSourceRow(entry, resolvedChart: null)
+            .WithBaseCandidate(state == PlaylistBaseCandidateState.Available ? ("song", "abc") : ("nothing", "abc"), builder.ToIndex());
+        Assert.AreEqual(state, row.BaseCandidateState);
+        return row.CreateViewRow();
     }
 
     /// <summary>単色のブラシの色を返します。単色でなければ失敗にします。</summary>

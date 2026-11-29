@@ -27,7 +27,12 @@ public sealed partial class PlaylistWorkspaceViewModel
                 // 明示した sort/filter の入力だけを固定します。通常の確定差分ではこの経路を呼びません。
                 sourceRows = [.. DetailViewState.Source.Rows ?? []];
                 PlaylistDetailDependencies current = EnsureDetailDependencies();
-                var dependencies = new PlaylistDetailDependencies(sourceRows, ReportDetailWork) { ReferenceInput = current.ReferenceInput };
+                // 元集合を複写する行と同じ排他の中で、行の判定が照らした索引も写す。
+                var dependencies = new PlaylistDetailDependencies(sourceRows, ReportDetailWork)
+                {
+                    ReferenceInput = current.ReferenceInput,
+                    ReconciledBaseCandidateIndex = current.ReconciledBaseCandidateIndex
+                };
                 dependencies.ReferenceCommits.AddRange(current.ReferenceCommits);
                 dependencies.PendingDetailMd5s.UnionWith(current.PendingDetailMd5s);
                 dependencies.PendingDetailSha256s.UnionWith(current.PendingDetailSha256s);

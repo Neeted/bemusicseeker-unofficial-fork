@@ -855,8 +855,12 @@ For an unowned chart, BeMusicSeeker tells you in two places when it estimates th
 
 | Display | Description |
 | --- | --- |
-| Color of the `URL1` column | An unowned row that has a diff URL (`URL2`) and at least one main-folder candidate shows `URL1` in a dedicated color. The color stays the same while the row or cell is selected. |
-| `Base candidates` in the context menu | Right-clicking an unowned row lists up to five candidate folders. Choosing one opens that folder in Explorer. The menu also appears on rows without a diff URL, and it does not appear on rows without candidates. |
+| `BASE` column | An unowned row with at least one main-folder candidate shows a folder icon. Hovering over the icon lists up to five candidate folders. Unowned rows without candidates and owned rows are blank. |
+| `Base candidates` in the context menu | Right-clicking an unowned row lists up to five candidate folders. Choosing one opens that folder in Explorer. The menu does not appear on rows without candidates. |
+
+The `BASE` column and `Base candidates` in the context menu use the same condition, regardless of whether `URL1` / `URL2` are set.
+
+Clicking the `BASE` column header sorts rows in the order of unowned rows with candidates, unowned rows without candidates, and owned rows. In the search box, `base:true` narrows the list to unowned rows with candidates, and `base:false` to unowned rows without candidates. Owned rows match neither. When your owned charts change and a row gains or loses its candidates, the sort order and the filtered result are updated as well.
 
 Candidates are found by comparing the `TITLE` and `ARTIST` written in the playlist with those of the charts you own. After notation differences such as difficulty names and chart authors are removed, a folder becomes a candidate when it contains a chart whose title matches and whose artist matches or is close. Rows whose playlist entry has no artist are compared by title only.
 

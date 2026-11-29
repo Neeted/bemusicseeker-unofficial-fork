@@ -87,6 +87,37 @@ internal sealed partial class CustomTableSurface
         EndDipDrawing();
     }
 
+    /// <summary>取得アイコンと同じ線の太さ・端の形で、タブのあるフォルダの輪郭を、セルの中央に一つ描きます。テキストが空なら描きません。</summary>
+    private void DrawFolderIcon(string text, PixelRect interior, Brush foreground)
+    {
+        Rect cellRect = ToDip(interior);
+        if (string.IsNullOrEmpty(text) || cellRect.Width <= 8d || cellRect.Height <= 8d)
+        {
+            return;
+        }
+        D2D.ID2D1SolidColorBrush iconBrush = ResolveTextBrush(foreground);
+        const double width = 12d;
+        const double height = 10d;
+        double left = cellRect.Left + (cellRect.Width - width) / 2d;
+        double top = cellRect.Top + (cellRect.Height - height) / 2d;
+        double right = left + width;
+        double bottom = top + height;
+        double tabBottom = top + 2d;
+        using D2D.ID2D1PathGeometry outline = CreateGeometry(sink =>
+        {
+            sink.BeginFigure(ToVector(left, bottom), D2D.FigureBegin.Hollow);
+            sink.AddLine(ToVector(left, top));
+            sink.AddLine(ToVector(left + 4.5d, top));
+            sink.AddLine(ToVector(left + 6d, tabBottom));
+            sink.AddLine(ToVector(right, tabBottom));
+            sink.AddLine(ToVector(right, bottom));
+            sink.EndFigure(D2D.FigureEnd.Closed);
+        });
+        BeginDipDrawing();
+        target.DrawGeometry(outline, iconBrush, 1.7f, CustomTableRenderResources.SquareCapStroke);
+        EndDipDrawing();
+    }
+
     private void DrawStatusIcon(string text, PixelRect interior, Brush foreground)
     {
         Rect cellRect = ToDip(interior);

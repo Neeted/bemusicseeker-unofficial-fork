@@ -224,6 +224,7 @@ title:alpha|beta
 | `bp` | BP |
 | `wav` / `bga` / `movie` | WAV, BGA, and MOVIE columns (share of used files that exist). Enter `1` for 100%. Also accepts `defined` / `undefined` |
 | `memo` | Memo; Playlist detail only |
+| `base` | Whether an unowned chart has base candidates; Playlist detail only. `true` matches unowned rows with candidates, and `false` matches unowned rows without candidates. Owned rows match neither |
 | `comment` | Comment; Playlist detail only |
 
 `RATE` is displayed as a percentage, but numeric conditions and regular expressions use a value from 0 to 1. `rate:>=0.8` matches 80% or higher; `rate:re:^0[.]8$` matches 80%. Regular expressions also use `.` as the decimal separator.
@@ -324,6 +325,7 @@ Missing chart-analysis or score information matches `undefined`. In the main cha
 | `rank` / `djlevel` / `dj` | `F`, `E`, `D`, `C`, `B`, `A`, `AA`, `AAA`, `MAX` |
 | Play Log `type` / `kind` | `score`, `bp`, `clear`, `combo`, `play` |
 | Play Log `finalized` | `true`, `false` |
+| Playlist detail `base` | `true`, `false` |
 
 Fields that can distinguish missing information also suggest `defined` and `undefined`.
 

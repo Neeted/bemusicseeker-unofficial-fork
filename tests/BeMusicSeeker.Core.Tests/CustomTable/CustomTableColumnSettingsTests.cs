@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Reflection;
 using System.Windows;
+using System.Xml;
 using System.Xml.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
@@ -250,7 +251,14 @@ public sealed class CustomTableColumnSettingsTests
             Assert.AreEqual(expectedRoot.Name, actualRoot.Name, settingName);
             Assert.AreEqual(string.Empty, actualRoot.Name.NamespaceName, settingName);
             Assert.IsFalse(actualRoot.DescendantsAndSelf().Any(element => element.Attribute(xsi + "type") != null), settingName + " has xsi:type");
-            CollectionAssert.AreEquivalent(ElementPaths(expectedRoot), ElementPaths(actualRoot), settingName);
+            // 固定入力は作り直さず、意図して足した本体候補列（BaseCandidate）の要素だけを期待する集合へ明示的に加える。列設定の型を持つ全表示先が対象で、プレイリスト一覧の設定は対象外。
+            List<string> expectedPaths = ElementPaths(expectedRoot);
+            if (settingName != SavedPlaylistSummarySettingName)
+            {
+                string rootPath = expectedPaths[0];
+                expectedPaths.AddRange(new[] { "BaseCandidate", "BaseCandidate/Width", "BaseCandidate/DisplayIndex", "BaseCandidate/Visibility" }.Select(path => rootPath + "/" + path));
+            }
+            CollectionAssert.AreEquivalent(expectedPaths, ElementPaths(actualRoot), settingName);
             foreach (string columnName in new[] { "Genre", "Memo", "PlayHistoryOption", "Hash", "FolderName", "Link" })
             {
                 Assert.AreEqual((string?)expectedRoot.Element(columnName)?.Element("Visibility"), (string?)actualRoot.Element(columnName)?.Element("Visibility"), settingName + "/" + columnName);
@@ -276,6 +284,147 @@ public sealed class CustomTableColumnSettingsTests
             Assert.AreEqual(1000 + (int)kind, reopenedStore.GetMain(kind, reset: false).Url1.Width, kind.ToString());
         }
         Assert.AreEqual(1100, reopenedStore.GetPlaylistSummary(ensureCompatibility: true).OwnedRatio.Width);
+    }
+
+    /// <summary>
+    /// 本体候補列（BaseCandidate）の設定を持たない保存済みの列設定を、本番の読込みと既定値の補完で読むと、
+    /// プレイリスト詳細では表示する状態でURL2の直後へ置かれ、URL2より後ろの全列（非表示を含む）だけが一つずつ後ろへずれて、他の幅・表示状態と表示位置の一意性は変わらないことを確認する。
+    /// 実の旧版の保存XML、手組みの列配置、URL2が非表示の配置、プレイリスト以外の表示種別（BASE列を表示せず他の列を変えない）を同じ条件で確認し、
+    /// 位置のずれの誤り・非表示列の取りこぼし・幅や表示状態の上書き・他の表示種別への出現を検出する。
+    /// </summary>
+    [TestMethod]
+    public void SavedPlaylistColumnsWithoutBaseCandidate_InsertVisibleAfterUrl2KeepingOtherChoices()
+    {
+        // 実の旧版の保存XML（本体候補列の設定なし）。
+        string savedPath = CopySavedColumnSettingsFixture();
+        XElement savedRoot = SavedSettingElement(XDocument.Load(savedPath), "PlaylistCustomTableColumnSettings").Element("value")!.Elements().Single();
+        CustomTableColumnSettings before;
+        using (XmlReader reader = savedRoot.CreateReader())
+        {
+            before = (CustomTableColumnSettings)new System.Xml.Serialization.XmlSerializer(typeof(CustomTableColumnSettings)).Deserialize(reader)!;
+        }
+        Assert.IsTrue(before.BaseCandidate.DisplayIndex < 0, "旧版の保存値には本体候補列の位置がない。");
+        var expectedOthers = MainLayoutsExceptBaseCandidate(before)
+            .ToDictionary(item => item.Name, item => (item.Layout.Width, item.Layout.DisplayIndex, item.Layout.Visibility));
+        int url2 = before.Url2.DisplayIndex;
+        Assert.IsTrue(url2 >= 0);
+        // 本番の読込みと既定値の補完。
+        Settings saved = TestSettingsFactory.OpenSettings(savedPath);
+        Settings.EnsureColumnSettingDefaults(saved);
+        CustomTableColumnSettings after = saved.PlaylistCustomTableColumnSettings;
+        Assert.AreEqual(Visibility.Visible, after.BaseCandidate.Visibility);
+        Assert.AreEqual(url2 + 1, after.BaseCandidate.DisplayIndex);
+        Assert.AreEqual(40, after.BaseCandidate.Width);
+        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(after))
+        {
+            (int width, int display, Visibility visibility) = expectedOthers[name];
+            Assert.AreEqual(width, layout.Width, name);
+            Assert.AreEqual(visibility, layout.Visibility, name);
+            Assert.AreEqual(display > url2 ? display + 1 : display, layout.DisplayIndex, name);
+        }
+        int[] positions = [.. CustomTableColumnFactory.EnumerateMainColumnLayouts(after).Select(layout => layout.DisplayIndex).Where(index => index >= 0)];
+        Assert.AreEqual(positions.Length, positions.Distinct().Count(), "表示位置は一意。");
+        Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(saved.StandardCustomTableColumnSettings).Any(column => column.Id == "BaseCandidate"));
+
+        // 手組みの配置: Status0, Folder1, Title2, Url2=3, Artist=4（非表示）, Url1=5, Comment=6（幅123）。
+        foreach (bool url2Visible in new[] { true, false })
+        {
+            CustomTableColumnSettings settings = CreateLegacyPlaylistSettings(url2Visible);
+            settings.EnsureChartInfoColumnDefaults(CustomTableColumnSettings.ViewKind.PLAYLIST);
+            Assert.AreEqual((4, Visibility.Visible), (settings.BaseCandidate.DisplayIndex, settings.BaseCandidate.Visibility), "BASEはURL2の直後で表示。URL2表示=" + url2Visible);
+            Assert.AreEqual(url2Visible ? Visibility.Visible : Visibility.Hidden, settings.Url2.Visibility);
+            Assert.AreEqual((0, 1, 2, 3), (settings.Status.DisplayIndex, settings.Folder.DisplayIndex, settings.Title.DisplayIndex, settings.Url2.DisplayIndex));
+            Assert.AreEqual((5, Visibility.Hidden), (settings.Artist.DisplayIndex, settings.Artist.Visibility), "非表示の列も後ろへずれる。");
+            Assert.AreEqual(6, settings.Url1.DisplayIndex);
+            Assert.AreEqual((7, 123), (settings.Comment.DisplayIndex, settings.Comment.Width));
+            Assert.AreEqual(101, settings.Memo.DisplayIndex, "URL2より後ろの他の列も一つずつずれる。");
+        }
+
+        // プレイリスト以外の表示種別: BASE列を表示せず、他の列の幅・表示状態・位置を変えない。
+        foreach (CustomTableColumnSettings.ViewKind kind in Enum.GetValues<CustomTableColumnSettings.ViewKind>()
+            .Where(kind => kind is not CustomTableColumnSettings.ViewKind.PLAYLIST and not CustomTableColumnSettings.ViewKind.PLAY_HISTORY))
+        {
+            var settings = new CustomTableColumnSettings(kind);
+            settings.BaseCandidate = new CustomTableColumnSettings.ColumnLayout { Width = 40, Visibility = Visibility.Hidden };
+            var snapshot = MainLayoutsExceptBaseCandidate(settings)
+                .ToDictionary(item => item.Name, item => (item.Layout.Width, item.Layout.DisplayIndex, item.Layout.Visibility));
+            settings.EnsureChartInfoColumnDefaults(kind);
+            Assert.AreEqual(Visibility.Hidden, settings.BaseCandidate.Visibility, kind.ToString());
+            Assert.IsTrue(settings.BaseCandidate.DisplayIndex > snapshot.Values.Max(value => value.DisplayIndex), kind + " は末尾へ置く。");
+            foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(settings))
+            {
+                Assert.AreEqual(snapshot[name], (layout.Width, layout.DisplayIndex, layout.Visibility), kind + "/" + name);
+            }
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(settings).Any(column => column.Id == "BaseCandidate"), kind.ToString());
+        }
+    }
+
+    /// <summary>
+    /// 本体候補列の利用者の選択（位置・非表示）を実のproviderへ保存して読み戻し、補完を重ねても位置の再シフトがなく、利用者の位置と非表示を保つことを確認する。
+    /// 補完を一度きりにせず毎回URL2の直後へ戻す誤りと、保存・読戻しでの値の欠落を検出する。
+    /// </summary>
+    [TestMethod]
+    public void SavedBaseCandidateChoice_SurvivesSaveReloadAndRepeatedCompletion()
+    {
+        CustomTableColumnSettings settings = CreateLegacyPlaylistSettings(url2Visible: true);
+        settings.EnsureChartInfoColumnDefaults(CustomTableColumnSettings.ViewKind.PLAYLIST);
+        var afterFirst = MainLayoutsExceptBaseCandidate(settings).ToDictionary(item => item.Name, item => item.Layout.DisplayIndex);
+        settings.EnsureChartInfoColumnDefaults(CustomTableColumnSettings.ViewKind.PLAYLIST);
+        Assert.AreEqual(4, settings.BaseCandidate.DisplayIndex, "二回目の補完は位置を動かさない。");
+        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(settings))
+        {
+            Assert.AreEqual(afterFirst[name], layout.DisplayIndex, name + " は再シフトしない。");
+        }
+
+        string directory = TestSettingsFactory.CreateIsolatedSettingsDirectory();
+        string path = Path.Combine(directory, "user.config");
+        try
+        {
+            settings.BaseCandidate.Visibility = Visibility.Hidden;
+            settings.BaseCandidate.DisplayIndex = 90;
+            Settings provider = TestSettingsFactory.OpenSettings(path);
+            provider.PlaylistCustomTableColumnSettings = settings;
+            provider.Save();
+
+            Settings reopened = TestSettingsFactory.OpenSettings(path);
+            Settings.EnsureColumnSettingDefaults(reopened);
+            Settings.EnsureColumnSettingDefaults(reopened);
+            CustomTableColumnSettings restored = reopened.PlaylistCustomTableColumnSettings;
+            Assert.AreEqual((Visibility.Hidden, 90, 40), (restored.BaseCandidate.Visibility, restored.BaseCandidate.DisplayIndex, restored.BaseCandidate.Width));
+            Assert.AreEqual(afterFirst["Artist"], restored.Artist.DisplayIndex, "読戻し後の補完でも他の列はずれない。");
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(restored).Any(column => column.Id == "BaseCandidate"), "非表示の選択は列にも反映される。");
+        }
+        finally { if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); } }
+    }
+
+    /// <summary>手組みの旧配置: Status0, Folder1, Title2, Url2=3, Artist=4（非表示）, Url1=5, Comment=6（幅123）。他の列は100以降の一意な位置で、本体候補列は位置が未設定です。</summary>
+    private static CustomTableColumnSettings CreateLegacyPlaylistSettings(bool url2Visible)
+    {
+        var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST);
+        int other = 100;
+        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(settings))
+        {
+            layout.DisplayIndex = other++;
+        }
+        settings.Status.DisplayIndex = 0;
+        settings.Folder.DisplayIndex = 1;
+        settings.Title.DisplayIndex = 2;
+        settings.Url2.DisplayIndex = 3;
+        settings.Url2.Visibility = url2Visible ? Visibility.Visible : Visibility.Hidden;
+        settings.Artist.DisplayIndex = 4;
+        settings.Artist.Visibility = Visibility.Hidden;
+        settings.Url1.DisplayIndex = 5;
+        settings.Comment.DisplayIndex = 6;
+        settings.Comment.Width = 123;
+        settings.Memo.DisplayIndex = 100;
+        settings.BaseCandidate = new CustomTableColumnSettings.ColumnLayout { Width = 40, Visibility = Visibility.Hidden };
+        return settings;
+    }
+
+    /// <summary>表示種別の設定の主な列（履歴専用の列を除く）の列名と設定を、本体候補列を除いて返します。</summary>
+    private static IReadOnlyList<(string Name, CustomTableColumnSettings.ColumnLayout Layout)> MainLayoutsExceptBaseCandidate(CustomTableColumnSettings settings)
+    {
+        return [.. GetLayouts(settings).Where(item => item.Layout != null && item.Name != nameof(CustomTableColumnSettings.BaseCandidate) && !item.Name.StartsWith("PlayHistory", StringComparison.Ordinal))];
     }
 
     /// <summary>

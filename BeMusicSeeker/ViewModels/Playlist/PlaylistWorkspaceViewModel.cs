@@ -108,6 +108,9 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
                 DetailViewState.Source.CurrentSelectionScope = PlaylistDetailSelectionScope.OrdinaryRoot;
                 DetailViewState.View.CurrentIdentity = null;
             }
+            // 配送済みの索引は現在のデータ元の索引でなければならないため、旧データ元の索引を捨て、新しいデータ元の索引の設置・配送まで未構築として扱う。
+            // データ元より先に書き、新しいデータ元を読んだ構築開始が旧データ元の索引を読まないようにする。
+            Volatile.Write(ref deliveredBaseCandidateIndex, null);
             Volatile.Write(ref detailDataSource, dataSource);
         }
         ResetPlaylistLibraryIndexPrewarmForDataSourceChange();

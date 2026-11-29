@@ -99,6 +99,11 @@ internal sealed class FakePlaylistDetailDataSource : IPlaylistDetailDataSource
         return BaseCandidatePrepareResult;
     }
 
+    /// <summary>現在の索引としてテストが返す本体候補の索引です。未構築を表す null が既定です。</summary>
+    internal CatalogBaseCandidateIndex? BaseCandidateIndex { get; set; }
+
+    public CatalogBaseCandidateIndex? GetBaseCandidateIndex() => BaseCandidateIndex;
+
     public BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5)
     {
         return ChartInfo;

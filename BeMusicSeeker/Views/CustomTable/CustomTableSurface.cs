@@ -568,6 +568,9 @@ internal sealed partial class CustomTableSurface : FrameworkElement
             case CustomTableCellKind.DownloadIcon:
                 DrawDownloadIcon(cellValue.Text, interior, foreground);
                 break;
+            case CustomTableCellKind.FolderIcon:
+                DrawFolderIcon(cellValue.Text, interior, foreground);
+                break;
             case CustomTableCellKind.StatusIcon:
                 DrawStatusIcon(cellValue.Text, interior, foreground);
                 break;

@@ -135,6 +135,7 @@ internal static class KeywordSearchCatalog
             "rate" or "score" or "combo" or "bp" or "wav" or "bga" or "movie"
                 => context == GridKeywordSearchContext.PlaylistSummary || context == GridKeywordSearchContext.PlayHistory ? [] : DefinedValues,
             "finalized" => context == GridKeywordSearchContext.PlayHistory ? BooleanValues : [],
+            "base" => context == GridKeywordSearchContext.PlaylistDetail ? BooleanValues : [],
             "month" => context == GridKeywordSearchContext.PlayHistory ? MonthValues : [],
             "type" or "kind" => context == GridKeywordSearchContext.PlayHistory ? PlayHistoryTypeValues : [],
             "playlist" or "ref" or "table" => context == GridKeywordSearchContext.PlaylistSummary
@@ -159,6 +160,7 @@ internal static class KeywordSearchCatalog
             return false;
         }
 
+        if (canonicalField == "base") { return context == GridKeywordSearchContext.PlaylistDetail; }
         return canonicalField is
             "clear" or "oldclear" or "newclear" or "rank" or "djlevel" or "dj" or "difficulty"
             or "judge" or "judge%" or "judgepct" or "feature" or "level" or "mainbpm" or "maxbpm"
