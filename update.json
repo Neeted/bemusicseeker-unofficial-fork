@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
-  "version": "3.4.0.0",
-  "releaseTag": "v3.4.0.0",
-  "releasePageUrl": "https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/tag/v3.4.0.0",
+  "version": "3.4.1.0",
+  "releaseTag": "v3.4.1.0",
+  "releasePageUrl": "https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/tag/v3.4.1.0",
   "packageFormatVersion": 1,
-  "publishedAt": "2026-11-29T07:11:30Z",
+  "publishedAt": "2026-12-01T17:02:25Z",
   "minimumUpdaterVersion": "1",
   "assets": [
     {
       "kind": "app",
       "label": "App with metadata bundle",
-      "fileName": "bemusicseeker-unofficial-fork-v3.4.0.0-with-metadata.zip",
-      "url": "https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/download/v3.4.0.0/bemusicseeker-unofficial-fork-v3.4.0.0-with-metadata.zip",
-      "sha256": "d91a7276a8ee44f2095ef03da4f29fe8d3f60da197920dcf39d5427df1f1ca3e",
-      "sizeBytes": 165249245,
+      "fileName": "bemusicseeker-unofficial-fork-v3.4.1.0-with-metadata.zip",
+      "url": "https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/download/v3.4.1.0/bemusicseeker-unofficial-fork-v3.4.1.0-with-metadata.zip",
+      "sha256": "9101b788346c1195b66363a1bf9d03f569e1edb2d1a6201ecca63c5d1f8f282a",
+      "sizeBytes": 165252075,
       "includesChartInfoMetadata": true
     }
   ]
