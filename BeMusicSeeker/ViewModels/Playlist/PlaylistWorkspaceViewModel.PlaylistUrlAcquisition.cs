@@ -14,21 +14,24 @@ internal enum PlaylistUrlAcquisitionKind
     /// <summary>URL候補の取得です。</summary>
     UrlDownload,
 
-    /// <summary>外部パッケージの探索です。</summary>
+    /// <summary>選択した譜面の自動収集です。</summary>
     ExternalPackageLookup
 }
 
+/// <summary>一つの取得操作の件数、取消可否と、その時点で稼働中の収集作業を表示へ渡します。</summary>
 internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
 {
     internal static PlaylistUrlDownloadStatusSnapshot Inactive { get; } = new(false, 0, 0, string.Empty, false, PlaylistUrlAcquisitionKind.UrlDownload);
 
+    /// <summary>生の対象名と件数を保持し、並行する実作業を通知時点の変更不能な一覧にします。</summary>
     internal PlaylistUrlDownloadStatusSnapshot(
         bool isActive,
         int totalCount,
         int completedCount,
         string currentDisplayName,
         bool canCancel,
-        PlaylistUrlAcquisitionKind kind)
+        PlaylistUrlAcquisitionKind kind,
+        IReadOnlyList<PlaylistCollectionActivity> activities = null)
     {
         IsActive = isActive;
         TotalCount = isActive ? Math.Max(0, totalCount) : 0;
@@ -36,6 +39,8 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
         CurrentDisplayName = isActive ? currentDisplayName ?? string.Empty : string.Empty;
         CanCancel = isActive && canCancel;
         Kind = kind;
+        Activities = isActive && kind == PlaylistUrlAcquisitionKind.ExternalPackageLookup && activities is { Count: > 0 }
+            ? Array.AsReadOnly(activities.ToArray()) : [];
     }
 
     internal bool IsActive { get; }
@@ -50,6 +55,9 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
 
     /// <summary>取得行の種別です。表示用の書式は保持しません。</summary>
     internal PlaylistUrlAcquisitionKind Kind { get; }
+
+    /// <summary>自動収集で進行中の実作業。通常URLの取得と終端通知では空です。</summary>
+    internal IReadOnlyList<PlaylistCollectionActivity> Activities { get; }
 }
 
 internal sealed class PlaylistUrlContextMenuAvailability

@@ -19,6 +19,56 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class OperationProgressHubViewModelTests
 {
+    /// <summary>親の譜面件数と、一つの共有転送・同名別転送・探索の実作業を独立して表示し、段階変更や終端で古い行を残す誤りを検出します。</summary>
+    [TestMethod]
+    public void PlaylistCollectionRows_ShowOnlyActiveWorkAndKeepTransferUnitsSeparateFromChartCounts()
+    {
+        var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        const long Mib = 1_048_576;
+        List<PlaylistCollectionActivity> activities =
+        [
+            new("shared", PlaylistCollectionStage.Download, "mirror-a", "song.zip", 3 * Mib, 8 * Mib),
+            new("other", PlaylistCollectionStage.Download, "mirror-b", "song.zip", 2 * Mib),
+            new("chart", PlaylistCollectionStage.Lookup, "catalog", "chart.bms")
+        ];
+        var status = new PlaylistUrlDownloadStatusSnapshot(true, 7, 2, "", true, PlaylistUrlAcquisitionKind.ExternalPackageLookup, activities);
+        activities.Clear();
+        hub.UpdatePlaylistUrlDownloadStatus(status);
+        OperationProgressRow parent = hub.Rows.Single();
+        Assert.AreEqual(string.Format(Resources.Playlist_external_package_lookup_progress_label_format, 2, 7), parent.Label);
+        Assert.AreEqual(2d, parent.Value);
+        Assert.AreEqual(7d, parent.Maximum);
+        Assert.AreEqual(OperationProgressAction.CancelUrlDownload, parent.Action);
+
+        IReadOnlyList<OperationProgressRow> rows = hub.PlaylistCollectionRows;
+        Assert.AreEqual(3, rows.Count);
+        Assert.IsTrue(rows.All(row => row.ParentKey == parent.Key && !row.CanCancel));
+        OperationProgressRow shared = rows.Single(row => row.Detail.Contains("mirror-a"));
+        StringAssert.Contains(shared.Detail, "song.zip");
+        Assert.AreEqual(string.Format(Resources.Playlist_collection_download_known, 3, 8), shared.Label);
+        Assert.IsFalse(shared.IsIndeterminate);
+        Assert.AreEqual((double)(3 * Mib), shared.Value);
+        Assert.AreEqual((double)(8 * Mib), shared.Maximum);
+        OperationProgressRow unknown = rows.Single(row => row.Detail.Contains("mirror-b"));
+        StringAssert.Contains(unknown.Detail, "song.zip");
+        Assert.IsTrue(unknown.IsIndeterminate);
+        Assert.AreEqual(string.Format(Resources.Playlist_collection_download_unknown, 2), unknown.Label);
+        OperationProgressRow lookup = rows.Single(row => row.Detail.Contains("chart.bms"));
+        Assert.AreEqual(Resources.Playlist_collection_lookup, lookup.Label);
+
+        hub.UpdatePlaylistUrlDownloadStatus(new(true, 7, 4, "", false, PlaylistUrlAcquisitionKind.ExternalPackageLookup,
+            [new("chart", PlaylistCollectionStage.Estimate, "", "chart.bms")]));
+        OperationProgressRow estimate = hub.PlaylistCollectionRows.Single();
+        Assert.AreEqual(lookup.Key, estimate.Key);
+        Assert.AreEqual(Resources.Playlist_collection_estimate, estimate.Label);
+        Assert.AreEqual("chart.bms", estimate.Detail);
+        Assert.IsTrue(estimate.IsIndeterminate);
+        Assert.IsFalse(hub.Rows.Single().CanCancel);
+        hub.UpdatePlaylistUrlDownloadStatus(PlaylistUrlDownloadStatusSnapshot.Inactive);
+        Assert.IsEmpty(hub.PlaylistCollectionRows);
+        Assert.IsFalse(hub.HasRows);
+    }
+
     /// <summary>
     /// 起動時の更新ZIPの取得を、実際の管理主体と実際の接続で一行へ投影する。転送の開始直後（最初の進捗通知の前）から受信0と合計・取消操作を示し、
     /// 受信量は後戻りせず、検証後は古い通知が届いても初期化待ちの行から戻らない。文言は新しい資源と入力値から作った期待値で比べる。

@@ -129,9 +129,11 @@
 
 共通の通知の集約は最新値を使い、短い処理の開始・中間値が描画されることを必須にしません。実処理の完了は表示の排出を待たず、保存の成功・失敗を処理済みの件数100%から判断しません。通常の成功の行は終端で消え、初期化の親の完了の余韻は維持します。LR2の未完了・失敗など、利用者の操作が必要な状態は、他の進捗と同時に残します。
 
+自動収集では対象譜面数と処理済み数を親に表示し、進行中の実作業を変更不能な一覧として受け取ります。子行の転送量・段階、他の操作と併存する場合の配置は[ステータスバーの表示仕様](statusbar-progress.md#譜面を自動収集中の子行)に従います。
+
 ### 言語変更への追従
 
-各処理は、段階・対象・件数・進捗値・時刻・URI・診断などの事実と、操作の種別を保持します。種別には、URL取得か外部探索か、プレイリストの外部同期・手動の再読込み・取込み・beatorajaのURL取込み・属性の保存・外部属性の初期化・カスタムフォルダの出力・修復・BMTの出力か、取込みの段階、カスタムフォルダの処理の段階を含みます。
+各処理は、段階・対象・件数・進捗値・時刻・URI・診断などの事実と、操作の種別を保持します。種別には、通常のURL取得か選択譜面の自動収集か、プレイリストの外部同期・手動の再読込み・取込み・beatorajaのURL取込み・属性の保存・外部属性の初期化・カスタムフォルダの出力・修復・BMTの出力か、取込みの段階、カスタムフォルダの処理の段階を含みます。
 
 - 作業名・書式・段階名・段階と対象名の連結・LR2とプレイリストの同期状態の文言は、保持した事実から、表示側が読取りのたびに現在のリソースで作ります。
 - 生成元は翻訳済みの文字列を保持せず、翻訳済みの文字列から引数を逆算しません。
@@ -139,7 +141,7 @@
 
 進捗行と `StartupProgress` の表示の言語追従については、`ResourceService.Current` の `Resources` の通知を `OperationProgressHubViewModel` だけが購読します。購読はメイン画面の寿命（`AttachLanguagePresentation` / `DetachLanguagePresentation`）に従い、閉鎖中・切離し後は何も通知しません。
 
-言語の通知を受けたHubは、実行中の `StartupProgress` の表示値を現在の状態から現在の言語で再適用し、`Rows` を一回だけ再通知します。
+言語の通知を受けたHubは、実行中の `StartupProgress` の表示値を現在の状態から現在の言語で再適用し、`Rows` を一回だけ再通知します。自動収集の子行がある場合は `PlaylistCollectionRows` も再通知し、次の転送や段階の変化を待たずに表示言語を更新します。
 
 - 再適用は、完了の記録・完了の通知・非表示の予約・操作の準備を行わず、非アクティブの親には何も出しません。
 - 失敗理由は、登録フォルダの検査の失敗なら事実として保持して現在の言語のリソースから作り、一般の例外は技術的な診断として原文のまま保持します。
@@ -148,9 +150,9 @@
 
 ### 表示と後続処理の区別
 
-`OperationProgressHubViewModel` の `Rows`・`HasRows`・起動の背景表示の変更通知は、任意の表示更新です。購読者の例外でも、受理済みの管理主体の実処理・結果・次の受付を止めません。必須の参照・索引・公開の故障を、この扱いへ広げません。
+`OperationProgressHubViewModel` の `Rows`・`HasRows`・起動の背景表示・収集の子行の変更通知は、任意の表示更新です。購読者の例外でも、受理済みの管理主体の実処理・結果・次の受付を止めません。必須の参照・索引・公開の故障を、この扱いへ広げません。
 
-行の更新は高頻度のため、同じ表示通知の連続した故障区間では、元の原因を一度だけ局所診断し、三つの通知が全て成功したときだけ次の区間へ戻します。診断先の失敗で再通知や同期的なログの連打を作りません。この状態は表示通知の寿命の中だけで使い、操作の通知済みの台帳や再実行の条件にしません。
+行の更新は高頻度のため、同じ表示通知の連続した故障区間では、元の原因を一度だけ局所診断し、その更新で必要な通知が全て成功したときだけ次の区間へ戻します。診断先の失敗で再通知や同期的なログの連打を作りません。この状態は表示通知の寿命の中だけで使い、操作の通知済みの台帳や再実行の条件にしません。
 
 表示は少なくとも、開始、DBの読込み、列挙、差分、画面準備、各種情報の読込み、必須処理の完了を区別します。件数を持つ子の処理は、処理済みの件数・総数と対象を出せます。
 
@@ -265,7 +267,8 @@ Playlist・通常フォルダ・差分更新・出力先の設定変更・カタ
 | LR2全体同期の実段階・件数と保存前の未確定 | [`Lr2SongDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs)、[`Lr2FolderTableReconciliationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderTableReconciliationService.cs) | [`Lr2SongDbSyncServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2SongDbSyncServiceTests.cs) の `SyncService_ReportsActualStageTargetsAndKeepsPreparationSeparateFromCommit` は小さい実DBと通常・カスタム・楽曲の複数入力から通知を観測し、分母を入力から判定する。通知例外・空投影は既存ケース、実QueueとUI排出の独立は `BmsLibraryLr2SongDbSyncTests`（Core）が担う。 |
 | LR2の翻訳・保存位置から独立した段階進捗 | [`Lr2SongDbSyncStatusMapper`](../../../BeMusicSeeker/ViewModels/Lr2/Lr2SongDbSyncStatusMapper.cs) | [`Lr2SongDbSyncStatusMapperTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2SongDbSyncStatusMapperTests.cs) は既知・旧・未知・空段階と段階総数なし・0・正数を、[`Lr2SongDbSyncStatusMapperTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Lr2/Lr2SongDbSyncStatusMapperTests.cs) は共有表示文化圏を保存・復元して日本語と英語を確認する。辞書整合は `LocalizationResourceParityTests`、有限→不定→正常終端と親計算の独立は `OperationProgressHubViewModelTests`、Bindingは既存の `MainWindowProgressStatusBarWpfTests` が担う。 |
 | 進捗行・StartupProgressの言語追従、再通知の一回化、Detach・閉鎖・非アクティブでの無通知 | [`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs)（`AttachLanguagePresentation` / `DetachLanguagePresentation`）、[`StartupProgressWorkflowOwner.ReapplyPresentationForLanguageChange`](../../../BeMusicSeeker/ViewModels/Startup/StartupProgressWorkflowOwner.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`OperationProgressHubLanguageTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/OperationProgressHubLanguageTests.cs) は、全playlist種別・StartupProgress・詳細行・推定・背景・追加親・LR2・URL取得を同時に投入した往復で行の文言が現在語になり、行の事実・呼出し回数・Rows通知回数が変わらないこと、保留通知と次の通常進捗が現在語であること、Detach・閉鎖・非アクティブで通知しないこと、StartupProgressの各状態（実行中・完了待ち・登録フォルダ検査の失敗・一般の例外）の補足を確認する。`MainWindowProgressStatusBarWpfTests.ProgressStatusBar_LanguageChangeUpdatesBoundRowsAndStopsAfterClose` は実status barのTextBlockとtooltipの追従と閉鎖後の無通知、`MainWindowViewModelStartupProgressTests.StartupPreflightFailure_ProgressReasonFollowsLanguage`（Windows）は実起動の登録フォルダ検査失敗の理由の追従を確認する。 |
-| 進捗の生成元が種別・段階・生の対象名の事実だけを渡すこと | [`PlaylistSyncProgressSnapshot`](../../../BeMusicSeeker/Models/Playlist/PlaylistSyncProgressSnapshot.cs)、`PlaylistUrlDownloadStatusSnapshot`、`PlaylistCustomFolderOutputMaintenanceOwner`、`PlaylistWorkspaceViewModel` の進捗生成元 | `BmsPlaylistCustomFolderOutputTests.ReOutputCustomFoldersAndCommitHeadersToDB_ProgressReportsStageFactsWithRawTableName`（Core）、`PlaylistSummaryBulkEditTests`（Core）、`PlaylistWorkspaceExternalSourceTests`（Core）、`BmsPlaylistExternalReloadTests`（Core）、`PlaylistUrlAcquisitionOwnershipTests.PlaylistUrlProgressAttachedHubPublishesActiveCancelAndTerminalStates`（Core）は、各通知の種別・段階・生の対象名・URIと、URL取得・外部探索の取消後も同じ種別の書式であることを確認する。 |
+| 自動収集の親子進捗と表示領域 | `PlaylistUrlDownloadStatusSnapshot`、`OperationProgressHubViewModel`、`MainWindow.xaml` | `OperationProgressHubViewModelTests.PlaylistCollectionRows_ShowOnlyActiveWorkAndKeepTransferUnitsSeparateFromChartCounts` と `MainWindowProgressStatusBarWpfTests.PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork` で、譜面件数、取得元別のバイト量・不定ゲージ、子行の消去、親以外を取り消さずスクロールできることを確認する。 |
+| 進捗の生成元が種別・段階・生の対象名の事実だけを渡すこと | [`PlaylistSyncProgressSnapshot`](../../../BeMusicSeeker/Models/Playlist/PlaylistSyncProgressSnapshot.cs)、`PlaylistUrlDownloadStatusSnapshot`、`PlaylistCustomFolderOutputMaintenanceOwner`、`PlaylistWorkspaceViewModel` の進捗生成元 | `BmsPlaylistCustomFolderOutputTests.ReOutputCustomFoldersAndCommitHeadersToDB_ProgressReportsStageFactsWithRawTableName`（Core）、`PlaylistSummaryBulkEditTests`（Core）、`PlaylistWorkspaceExternalSourceTests`（Core）、`BmsPlaylistExternalReloadTests`（Core）、`PlaylistUrlAcquisitionOwnershipTests.PlaylistUrlProgressAttachedHubPublishesActiveCancelAndTerminalStates`（Core）は、各通知の種別・段階・生の対象名・URIと、URL取得・自動収集の取消後も同じ種別の書式であることを確認する。 |
 | 処理別の行、伸縮する配置と行固有の操作 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowProgressStatusBarWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowProgressStatusBarWpfTests.cs) |
 | プレイリストの要求元ごとの生産・終端、同じ外部同期だけの表示統合 | [`PlaylistWorkspaceViewModel.SyncProgress`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.SyncProgress.cs)、[`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs) | [`PlaylistWorkspaceExternalSourceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs)、[`BmsPlaylistExternalReloadTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalReloadTests.cs) / [`BmsPlaylistExternalReloadTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistExternalReloadTests.cs)、[`PlaylistSummaryBulkEditTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) は実操作からの進捗・終端を確認する。[`MainWindowPlaylistWorkspaceWpfTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `MainWindowPlaylistSync_UsesHttpAndUiTerminalBeforeAcceptingAnotherEdit` は実Queue外部同期の要求元・対象・終端と既存の受付・UI終端を確認する。[`OperationProgressHubViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs) の `PlaylistRows_SyncAndBeatorajaImportRemainIndependentInEitherCompletionOrder` は進捗受付境界への開始・更新・終端入力で、併存・同源だけの統合・両完了順の片側保持・保留表示排出後の消去を確認する。 |
 | 行の任意購読先故障と受理済み管理主体・次操作の継続 | [`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs) | [`OperationProgressHubViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs) の `ThrowingRowsObserverDoesNotStopAcceptedOwnerOrNextOperation` が実導入管理主体の終端・行消去・次受付を確認する。既存の `StartupBackgroundInitializationPresentation_IsolatesThrowingSubscriber` が起動背景表示の通知分離を担う。連続故障時の診断頻度は局所配線の静的点検に分担する。 |

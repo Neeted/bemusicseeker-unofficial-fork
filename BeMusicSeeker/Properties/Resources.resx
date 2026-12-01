@@ -1281,7 +1281,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>差分URLをブラウザで開く</value>
   </data>
   <data name="Find_external_package_from_playlist_md5" xml:space="preserve">
-    <value>外部APIから入手先を探す</value>
+    <value>選択した譜面を自動収集</value>
   </data>
   <data name="Backup_playlist" xml:space="preserve">
     <value>プレイリストのバックアップ</value>
@@ -1413,7 +1413,32 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>プレイリストURLからの取得 {0}/{1}件</value>
   </data>
   <data name="Playlist_external_package_lookup_progress_label_format" xml:space="preserve">
-    <value>外部サービスでパッケージの入手先を検索 {0}/{1}件</value>
+    <value>譜面を自動収集中　{0}/{1}件処理済み</value>
+  </data>
+  <data name="Playlist_collection_lookup" xml:space="preserve">
+    <value>入手先を探索中</value>
+  </data>
+  <data name="Playlist_collection_estimate" xml:space="preserve">
+    <value>導入先を推定中</value>
+  </data>
+  <data name="Playlist_collection_install" xml:space="preserve">
+    <value>導入中</value>
+  </data>
+  <data name="Playlist_collection_download_known" xml:space="preserve">
+    <value>受信中　{0:0.0} / {1:0.0} MiB</value>
+  </data>
+  <data name="Playlist_collection_download_unknown" xml:space="preserve">
+    <value>受信中　{0:0.0} MiB</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResult" xml:space="preserve">
+    <value>譜面の自動収集結果
+
+対象譜面：{0}
+所持済み：{1}
+今回導入：{2}
+保留：{3}
+未取得：{4}
+キャンセルにより未処理：{5}</value>
   </data>
   <data name="Playlist_sync_progress_label_format" xml:space="preserve">
     <value>プレイリストの同期 {0}/{1}</value>
@@ -2389,10 +2414,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
 完了後にもう一度実行してください。</value>
   </data>
   <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
-    <value>選択範囲の譜面 MD5 {0} 件を外部 API に問い合わせ、見つかった本体パッケージをダウンロードして対応ファイルのみインストール処理へ渡します。
-ダウンロードしたファイルとアーカイブの解凍用一時ファイルは Windows の一時領域 (通常は C ドライブ) に作成されるため、空き容量に注意してください。
-ダウンロードや解凍処理に時間がかかる場合があります。
-ダウンロードされるのは譜面を含む本体パッケージです。必要に応じて保留画面から既所持先へマージしてください。
+    <value>選択した譜面 {0} 件のうち、未所持の譜面を探してダウンロードします。本体は新規導入し、差分は導入先を自動で確定できた場合にそのフォルダへ追加します。導入先が確定しない場合は保留になります。
+
+ダウンロードと解凍に Windows の一時領域（通常は C ドライブ）を使います。空き容量を確認してください。取得や解凍に時間がかかる場合があります。
 
 続行しますか？</value>
   </data>
@@ -2402,11 +2426,10 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
 この処理では、選択した譜面の MD5 を外部 API へ送信します。</value>
   </data>
   <data name="Warn_SelectedPlaylistExternalPackageLookupNoTargets" xml:space="preserve">
-    <value>選択範囲に外部 API へ問い合わせ可能な MD5 がありません。</value>
+    <value>選択範囲に自動収集に使える MD5 を持つ譜面がありません。</value>
   </data>
   <data name="Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue" xml:space="preserve">
-    <value>インストール処理が実行中のため、外部 API からの入手先検索を開始できません。
-インストール処理の完了後、またはキャンセル後に再実行してください。</value>
+    <value>インストール処理が実行中のため、譜面の自動収集を開始できません。完了またはキャンセル後に再実行してください。</value>
   </data>
   <data name="Msg_SelectedPlaylistExternalPackageLookupResult" xml:space="preserve">
     <value>外部 API 入手先検索結果

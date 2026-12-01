@@ -668,9 +668,9 @@
             <ItemsPanelTemplate><Grid /></ItemsPanelTemplate>
           </StatusBar.ItemsPanel>
           <StatusBarItem HorizontalContentAlignment="Stretch">
-            <ItemsControl x:Name="progressRows" ItemsSource="{Binding Rows}" HorizontalContentAlignment="Stretch">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
+            <StackPanel>
+              <StackPanel.Resources>
+                <DataTemplate x:Key="ProgressRowTemplate">
                   <Grid ToolTip="{Binding FullText}">
                     <Grid.Style>
                       <Style TargetType="Grid">
@@ -707,8 +707,13 @@
                     </StackPanel>
                   </Grid>
                 </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
+              </StackPanel.Resources>
+              <ItemsControl x:Name="progressRows" ItemsSource="{Binding Rows}" HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ProgressRowTemplate}" />
+              <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            Visibility="{Binding HasItems, ElementName=collectionActivityRows, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
+                <ItemsControl x:Name="collectionActivityRows" ItemsSource="{Binding PlaylistCollectionRows}" HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ProgressRowTemplate}" />
+              </ScrollViewer>
+            </StackPanel>
           </StatusBarItem>
         </StatusBar>
         <Grid Name="grid">

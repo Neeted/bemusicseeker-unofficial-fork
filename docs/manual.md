@@ -598,7 +598,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 
 - `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. The defaults are BMS-IR, Mocha, MinIR, rianIR, STELLAVERSE IR, and Kaleid IR; BMS-IR is BMS-only. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
 - `Open main URL in browser` / `Open diff URL in browser`: Opens the main URL / diff URL obtained from a playlist or URL completion in a browser. When multiple rows are selected, these actions are shown as `Import selected main URLs` / `Import selected diff URLs`; after confirmation, only URLs that can be downloaded as supported files are passed to install processing. URLs that need to open in a browser are skipped without opening them, and progress is shown in the status bar.
-- `Find source via external API`: In playlist detail, sends the selected rows' MD5 values to external APIs and looks for main-package source candidates. It does not use `URL1` / `URL2`, so rows with empty URLs can still be targets when an MD5 is available.
+- `Automatically collect selected charts`: Finds charts you do not own in the playlist selection and installs main packages and additional charts. See [Automatically Collecting Charts](#automatically-collecting-charts).
 - `Base candidates`: Appears on unowned rows in playlist detail when main-folder candidates exist. Choosing a candidate folder opens it in Explorer. See [Checking Base Candidates](#checking-base-candidates).
 - `Open in Explorer`: Opens the folder containing the chart file in Explorer.
 - `Open install destination`: Opens the folder recorded as `INSTL DST` or as the install destination.
@@ -645,7 +645,7 @@ With LR2 integration enabled, renaming or moving a folder also updates external 
 - `Remove from list`: Removes the target from the new / pending / installed package display. Distinguish this from operations that delete actual files.
 - `Remove metadata parse failure record`: Shown on the parse errors screen. Deletes the saved parse failure record and returns the item to the set of files to be parsed again.
 
-In playlist detail for unowned charts, configured `Open web pages` entries, `Open main URL in browser`, `Open diff URL in browser`, `Find source via external API`, `Open in chart viewer`, and `Remove entry` remain available where their row capabilities allow them. Hash-based actions, such as web pages and external APIs, require the corresponding MD5 or SHA-256. Main and additional-chart URL actions require a valid URL; `Remove entry` requires no hash.
+In playlist detail for unowned charts, configured `Open web pages` entries, `Open main URL in browser`, `Open diff URL in browser`, `Automatically collect selected charts`, `Open in chart viewer`, and `Remove entry` remain available where their row capabilities allow them. Hash-based actions, such as web pages and external APIs, require the corresponding MD5 or SHA-256. Main and additional-chart URL actions require a valid URL; `Remove entry` requires no hash.
 
 #### Rename to Invalid Extension
 
@@ -878,12 +878,14 @@ Supported charts are `.bme`, `.bms`, `.bml`, `.pms`, and `.bmson`; archives are 
 
 See [Temporary Download Storage](#where-are-downloaded-files-and-temporary-extraction-files-stored) for download and extraction locations.
 
-#### Finding Sources through External APIs
+#### Automatically Collecting Charts
 
 > [!CAUTION]
 > Queries send the selected chart's MD5 to external APIs. Candidates may not be official sources, and redistribution may not be authorized. Prefer the author's official distribution and read the confirmation shown each time before proceeding.
 
-`Find source via external API` retrieves main-package candidates for owned or unowned charts with an MD5, even when URL1 / URL2 are empty. Downloadable candidates proceed to installation. If packages contain already-owned charts, merge them from Pending as needed.
+In playlist detail, select the charts, right-click, and choose `Automatically collect selected charts`. Charts with the same MD5 count once. BeMusicSeeker looks for charts you do not own, installs main packages in new folders, and adds additional charts to their folders when it can determine the destination. If it finds a missing main package, it installs that package and checks the destination for the additional chart again. You can review packages with an unresolved destination in Pending.
+
+The status bar shows how many charts have been processed and which sources are being searched, files are downloading, or packages are being checked or installed. Use Cancel on the parent row to stop collection. The result shows how many charts you already owned, were installed this time, remain pending, could not be obtained, or were left unprocessed by cancellation.
 
 ### Playlist Lamp Viewer
 
@@ -1740,7 +1742,7 @@ If the problem remains, check the logs described in [Logs / Bug Reports](#logs--
 
 #### Where Are Downloaded Files and Temporary Extraction Files Stored?
 
-When importing playlist URLs in bulk or searching for main packages through external APIs, BeMusicSeeker creates downloaded files and temporary extraction files in the Windows temporary area. This is usually under `%TEMP%` on the C drive, in a BeMusicSeeker-managed temporary area. When importing many URLs or large main packages, make sure the C drive has enough free space.
+When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in the Windows temporary area. This is usually under `%TEMP%` on the C drive, in a BeMusicSeeker-managed temporary area. When importing many URLs or large main packages, make sure the C drive has enough free space.
 
 #### When Are Temporary Files Deleted?
 

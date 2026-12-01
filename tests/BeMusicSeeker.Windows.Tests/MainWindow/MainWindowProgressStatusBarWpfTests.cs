@@ -28,6 +28,50 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize]
 public sealed class MainWindowProgressStatusBarWpfTests
 {
+    /// <summary>16件の並行取得を実テンプレートで描画し、子領域だけを末尾までスクロールしても全体取消・他作業・表示高さを保つことを確認します。</summary>
+    [TestMethod]
+    public void PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork()
+    {
+        int cancelRequests = 0;
+        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => cancelRequests++, () => { });
+        RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
+        {
+            OperationProgressHubViewModel hub = viewModel.ProgressHub;
+            hub.UpdateInstallEstimationProgress(new() { IsActive = true, TotalWorkCount = 2, CurrentDisplayName = "independent.bms" });
+            PlaylistCollectionActivity[] activities = [.. Enumerable.Range(1, 16).Select(i =>
+                new PlaylistCollectionActivity(i.ToString(), PlaylistCollectionStage.Download, "host", $"song-{i}.zip", 1, i == 16 ? null : 42))];
+            void UpdateCollection(int completed) => hub.UpdatePlaylistUrlDownloadStatus(new(true, 32, completed, "", true,
+                PlaylistUrlAcquisitionKind.ExternalPackageLookup, activities));
+            UpdateCollection(2);
+            host.UpdateLayout();
+            StatusBar status = GetNamedElement<StatusBar>(window, "progressStatusBar");
+            ScrollViewer viewer = FindVisualChildren<ScrollViewer>(status).Single(scroll => scroll.ScrollableHeight > 0);
+            Assert.IsTrue(viewer.ViewportHeight < viewer.ExtentHeight);
+            double boundedHeight = status.ActualHeight;
+            viewer.ScrollToBottom();
+            UpdateCollection(3);
+            host.UpdateLayout();
+            Assert.IsGreaterThan(0d, viewer.VerticalOffset);
+            Assert.AreEqual(boundedHeight, status.ActualHeight);
+            ItemsControl children = GetNamedElement<ItemsControl>(window, "collectionActivityRows");
+            ProgressBar last = FindVisualChildren<ProgressBar>(children).Single(bar =>
+                ((OperationProgressRow)bar.DataContext).Detail.Contains("song-16.zip"));
+            Assert.IsTrue(last.IsIndeterminate);
+            double lastY = last.TranslatePoint(new Point(), viewer).Y;
+            Assert.IsTrue(lastY >= 0 && lastY < viewer.ActualHeight);
+            Assert.IsTrue(FindVisualChildren<ProgressBar>(children).Any(bar => !bar.IsIndeterminate && bar.Maximum == 42));
+            ItemsControl parents = GetNamedElement<ItemsControl>(window, "progressRows");
+            Assert.IsTrue(FindVisualChildren<ProgressBar>(parents).Any(bar => bar.IsVisible && ((OperationProgressRow)bar.DataContext).Key == "estimate"));
+            Button cancel = FindVisualChildren<Button>(parents).Single(button => button.IsVisible && ((OperationProgressRow)button.DataContext).Key == "url");
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));
+            Assert.AreEqual(1, cancelRequests);
+            hub.UpdatePlaylistUrlDownloadStatus(PlaylistUrlDownloadStatusSnapshot.Inactive);
+            host.UpdateLayout();
+            Assert.IsFalse(viewer.IsVisible);
+            Assert.IsTrue(status.ActualHeight < boundedHeight);
+        });
+    }
+
     /// <summary>実起動の任意後続作業をgateで保持し、status barが稼働中を表示して同じ作業の終端で行を除くことを確認し、compiled Bindingの接続漏れや進捗行の残留を検出します。</summary>
     [TestMethod]
     public void StartupPostInitialization_ActualWorkReflectsThroughCompiledStatusBarBinding()
@@ -144,7 +188,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
-    /// <summary>実起動状態のStartupProgressと型付きplaylist進捗が、言語変更で実status barのTextBlockとtooltipをHub行の現在語へ更新し、窓を閉じた後はRows通知もStartupProgress通知も出さないことを確認します。</summary>
+    /// <summary>実行中の起動・プレイリスト・収集の親子行が言語変更だけで再表示され、件数と転送量を保ち、閉鎖後は更新を停止することを確認します。</summary>
     /// <remarks>ApplyPresentationを直接呼ばず、実状態でStartupProgressを開始します。入口は本番の <see cref="ResourceService.ChangeCulture"/> で、標準構成ではMainWindow構築でAttach・閉鎖でDetachされます。</remarks>
     [TestMethod]
     public void ProgressStatusBar_LanguageChangeUpdatesBoundRowsAndStopsAfterClose()
@@ -159,6 +203,14 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 OperationProgressHubViewModel hub = viewModel.ProgressHub;
                 ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
+                ItemsControl collectionRows = GetNamedElement<ItemsControl>(window, "collectionActivityRows");
+                const long Mib = 1_048_576;
+                hub.UpdatePlaylistUrlDownloadStatus(new(true, 9, 4, "", true, PlaylistUrlAcquisitionKind.ExternalPackageLookup,
+                    [
+                        new("lookup", PlaylistCollectionStage.Lookup, "", "chart.bms"),
+                        new("known", PlaylistCollectionStage.Download, "mirror-A", "song.zip", 3 * Mib, 8 * Mib),
+                        new("unknown", PlaylistCollectionStage.Download, "mirror-B", "diff.zip", 2 * Mib)
+                    ]));
                 viewModel.ProgressHub.StartupProgress.StartStartupProgressOperation(StartupProgressOperationKind.Startup);
                 viewModel.PlaylistWorkspace.ReportPlaylistSyncProgress(new PlaylistSyncProgressSnapshot
                 {
@@ -190,6 +242,19 @@ public sealed class MainWindowProgressStatusBarWpfTests
                     Assert.AreEqual(string.Format(Resources.Playlist_import_progress_label_format, 1, 3), expected.Single(row => row.Key == "playlist:w6_import:0").Label, stage);
                     Assert.AreEqual(Resources.Playlist_import_progress_phase_register_playlists + ": 表A", expected.Single(row => row.Key == "playlist:w6_import:0").Detail, stage);
                     Assert.IsTrue(expected.Single(row => row.Key == "startup").Label.EndsWith(Resources.Statusbar_progress_startup, StringComparison.Ordinal), stage);
+                    Assert.AreEqual(string.Format(Resources.Playlist_external_package_lookup_progress_label_format, 4, 9), expected.Single(row => row.Key == "url").Label);
+                    TextBlock[] children = [.. FindVisualChildren<TextBlock>(collectionRows).Where(text => text.DataContext is OperationProgressRow && text.Inlines.Count > 0)];
+                    CollectionAssert.AreEquivalent(new[]
+                    {
+                        Resources.Playlist_collection_lookup + " chart.bms",
+                        string.Format(Resources.Playlist_collection_download_known, 3, 8) + " mirror-A · song.zip",
+                        string.Format(Resources.Playlist_collection_download_unknown, 2) + " mirror-B · diff.zip"
+                    }, children.Select(text => string.Concat(text.Inlines.OfType<Run>().Select(run => run.Text))).ToArray(), stage);
+                    IReadOnlyList<ProgressBar> gauges = FindVisualChildren<ProgressBar>(collectionRows);
+                    ProgressBar known = gauges.Single(gauge => !gauge.IsIndeterminate);
+                    Assert.AreEqual(3d * Mib, known.Value, stage);
+                    Assert.AreEqual(8d * Mib, known.Maximum, stage);
+                    Assert.AreEqual(2, gauges.Count(gauge => gauge.IsIndeterminate), stage);
                 }
                 AssertBoundToHub("ja-JP");
                 string japanese = string.Join("|", hub.Rows.Select(row => row.FullText));
@@ -214,6 +279,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 ResourceService.Current.ChangeCulture("en-US");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 CollectionAssert.DoesNotContain(notifications, "hub:" + nameof(OperationProgressHubViewModel.Rows));
+                CollectionAssert.DoesNotContain(notifications, "hub:" + nameof(OperationProgressHubViewModel.PlaylistCollectionRows));
                 CollectionAssert.DoesNotContain(notifications, "hub:" + nameof(OperationProgressHubViewModel.HasRows));
                 CollectionAssert.DoesNotContain(notifications, "startup:" + nameof(StartupProgressWorkflowOwner.Label));
                 CollectionAssert.DoesNotContain(notifications, "startup:" + nameof(StartupProgressWorkflowOwner.SubLabel));

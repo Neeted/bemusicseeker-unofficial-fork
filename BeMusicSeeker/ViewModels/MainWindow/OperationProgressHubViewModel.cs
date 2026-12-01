@@ -142,9 +142,16 @@ public sealed class OperationProgressHubViewModel : ViewModel
                 return;
             }
 
-            playlistUrlDownloadStatus = snapshot ?? PlaylistUrlDownloadStatusSnapshot.Inactive;
-            RaiseRowsChanged();
+            UpdatePlaylistUrlDownloadStatus(snapshot);
         });
+    }
+
+    /// <summary>受信した親の件数と実作業の一覧をまとめて置換し、終了した作業を表示から取り除きます。</summary>
+    internal void UpdatePlaylistUrlDownloadStatus(PlaylistUrlDownloadStatusSnapshot snapshot)
+    {
+        bool hadActivities = playlistUrlDownloadStatus.Activities.Count > 0;
+        playlistUrlDownloadStatus = snapshot ?? PlaylistUrlDownloadStatusSnapshot.Inactive;
+        RaiseRowsChanged(hadActivities || playlistUrlDownloadStatus.Activities.Count > 0);
     }
 
     /// <summary>
@@ -355,7 +362,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
             catch (Exception exception) { ReportPresentationFailureOnce(exception, "StartupProgress"); }
         }
         finally { isReapplyingLanguagePresentation = false; }
-        RaiseRowsChanged();
+        RaiseRowsChanged(playlistUrlDownloadStatus.Activities.Count > 0);
     }
 
     /// <summary>再取得の逆順終了通知を投入前に除外し、件数と対象を同じ採用値から表示します。</summary>
@@ -534,6 +541,31 @@ public sealed class OperationProgressHubViewModel : ViewModel
         }
     }
 
+    /// <summary>高さを制限した領域に表示する自動収集の子行です。既知長と受信量をバイト単位でゲージに反映します。</summary>
+    public IReadOnlyList<OperationProgressRow> PlaylistCollectionRows =>
+        [.. playlistUrlDownloadStatus.Activities.Select(CreatePlaylistCollectionRow)];
+
+    private static OperationProgressRow CreatePlaylistCollectionRow(PlaylistCollectionActivity activity)
+    {
+        const double BytesPerMebibyte = 1024d * 1024d;
+        string label = activity.Stage switch
+        {
+            PlaylistCollectionStage.Lookup => Properties.Resources.Playlist_collection_lookup,
+            PlaylistCollectionStage.Estimate => Properties.Resources.Playlist_collection_estimate,
+            PlaylistCollectionStage.Install => Properties.Resources.Playlist_collection_install,
+            PlaylistCollectionStage.Download when activity.TotalBytes is long total => string.Format(
+                Properties.Resources.Playlist_collection_download_known, activity.ReceivedBytes / BytesPerMebibyte, total / BytesPerMebibyte),
+            PlaylistCollectionStage.Download => string.Format(
+                Properties.Resources.Playlist_collection_download_unknown, activity.ReceivedBytes / BytesPerMebibyte),
+            _ => throw new ArgumentOutOfRangeException(nameof(activity))
+        };
+        string detail = string.IsNullOrEmpty(activity.Source) ? activity.DisplayName
+            : string.IsNullOrEmpty(activity.DisplayName) ? activity.Source : activity.Source + " · " + activity.DisplayName;
+        bool knownLength = activity.Stage == PlaylistCollectionStage.Download && activity.TotalBytes.HasValue;
+        return new("collection:" + activity.Key, label, detail, knownLength ? activity.ReceivedBytes : 0,
+            Math.Max(1, activity.TotalBytes.GetValueOrDefault()), !knownLength, ParentKey: "url");
+    }
+
     /// <summary>更新ZIPの取得の行を現在の資源で作ります。転送中は受信済み量と合計、検証後は初期化待ちを示し、取消を受け付けた後は操作だけを外します。</summary>
     private static OperationProgressRow CreateStartupUpdateRow(StartupUpdateProgressSnapshot status)
     {
@@ -704,7 +736,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
     };
 
 
-    private static int GetRowGroup(OperationProgressRow row)
+    private int GetRowGroup(OperationProgressRow row)
     {
         string key = row.IsChild ? row.ParentKey : row.Key;
         if (key == "startup")
@@ -719,7 +751,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
 
         if (key == "url")
         {
-            return 2;
+            // 収集の親だけを、専用のスクロール領域にある子行のすぐ上に配置します。
+            return playlistUrlDownloadStatus.Kind == PlaylistUrlAcquisitionKind.ExternalPackageLookup ? 9 : 2;
         }
 
         if (key == "install")
@@ -818,11 +851,12 @@ public sealed class OperationProgressHubViewModel : ViewModel
             ? "startup_background" : string.Empty;
     }
 
-    private void RaiseRowsChanged()
+    private void RaiseRowsChanged(bool collectionRowsChanged = false)
     {
         // 同じ表示故障が進捗の高頻度通知ごとに同期ログを増やさないよう、
-        // 三つの表示通知が回復するまでの連続した故障区間を一回だけ診断します。
+        // 表示通知が回復するまでの連続した故障区間を一回だけ診断します。
         bool completed = RaisePresentationPropertyChanged(nameof(Rows))
+            & (!collectionRowsChanged || RaisePresentationPropertyChanged(nameof(PlaylistCollectionRows)))
             & RaisePresentationPropertyChanged(nameof(HasRows))
             & RaisePresentationPropertyChanged(nameof(IsStartupBackgroundInitializationActive));
         if (completed) { Interlocked.Exchange(ref rowsPresentationFailureActive, 0); }

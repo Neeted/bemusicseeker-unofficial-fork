@@ -668,6 +668,24 @@ public class Resources
 
     public static string Playlist_external_package_lookup_progress_label_format => ResourceManager.GetString("Playlist_external_package_lookup_progress_label_format", resourceCulture);
 
+    /// <summary>収集の入手先照会の段階です。</summary>
+    public static string Playlist_collection_lookup => ResourceManager.GetString("Playlist_collection_lookup", resourceCulture);
+
+    /// <summary>収集した入力の導入先を推定する段階です。</summary>
+    public static string Playlist_collection_estimate => ResourceManager.GetString("Playlist_collection_estimate", resourceCulture);
+
+    /// <summary>収集した譜面を導入する段階です。</summary>
+    public static string Playlist_collection_install => ResourceManager.GetString("Playlist_collection_install", resourceCulture);
+
+    /// <summary>収集の転送で受信量と既知の総量を MiB で示します。</summary>
+    public static string Playlist_collection_download_known => ResourceManager.GetString("Playlist_collection_download_known", resourceCulture);
+
+    /// <summary>収集の転送で総量が不明な場合に、受信量を MiB で示します。</summary>
+    public static string Playlist_collection_download_unknown => ResourceManager.GetString("Playlist_collection_download_unknown", resourceCulture);
+
+    /// <summary>対象譜面数と所持済み・今回導入・保留・未取得・取消による未処理の内訳です。</summary>
+    public static string Msg_PlaylistCollectionResult => ResourceManager.GetString("Msg_PlaylistCollectionResult", resourceCulture);
+
     public static string Playlist_sync_progress_label_format => ResourceManager.GetString("Playlist_sync_progress_label_format", resourceCulture);
 
     public static string Playlist_sync_progress_single_label => ResourceManager.GetString("Playlist_sync_progress_single_label", resourceCulture);
