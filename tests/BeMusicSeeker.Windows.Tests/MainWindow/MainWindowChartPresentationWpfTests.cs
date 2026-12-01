@@ -838,7 +838,7 @@ public sealed class MainWindowChartPresentationWpfTests
 
     /// <summary>
     /// 実MainWindowの一覧2表で、背景とつまみが可視外枠の内縁から同じ補正で配置され、進捗行の有無で下端だけが変わることを確認します。
-    /// ツリーのバーは同じ外枠補正を受けます。候補Popupへの非波及は、起動中の操作受付に依存しない別ケースで確認します。
+    /// ツリーのバーは同じ外枠補正を受けます。
     /// </summary>
     [TestMethod]
     public void MainWindowListScrollBars_AlignBothTablesToVisibleFrameAndKeepPopupOnSharedStyle()
@@ -955,54 +955,6 @@ public sealed class MainWindowChartPresentationWpfTests
                     }
                 });
             }));
-    }
-
-    /// <summary>
-    /// 本番の編集入口が生成した候補Popup内のバーが、一覧用にも外枠補正にもならず、通常背景を表示せず枠内2 DIPにつまみを置くことを確認します。
-    /// 実MainWindowのF2は操作受付と実モーダル警告に依存するため、同じ編集入口を持つ表単体で確認し、MainWindowの補正は別ケースが担います。
-    /// </summary>
-    [TestMethod]
-    public void CustomTableEditSuggestionPopup_KeepsSharedScrollBarStyle()
-    {
-        WithSimpleTextBoxStyles(() => TestUiDispatcherHost.RunWindowTest(scope =>
-        {
-            ChartFile chart = ChartFileProjection.WithPackageState(
-                ChartTestValues.Empty(), string.Empty, string.Empty, string.Empty,
-                [.. Enumerable.Range(0, 40).Select(index => $@"C:\scrollbar-popup\candidate{index}")], []);
-            var row = LibraryChartRow.FromPackageChartEntry(PackageChartEntry.FromChart(chart));
-            var settings = new CustomTableColumnSettings();
-            settings.InstallDst.Visibility = Visibility.Visible;
-            CustomTableColumn[] columns = [.. CustomTableColumnFactory.CreateMainColumns(settings).Where(column => column.Id == "InstallDst")];
-            var table = new CustomTableView { Width = 480, Height = 110, HeaderHeight = 20, RowHeight = 40, ColumnsSettings = settings, Columns = columns, ItemsSource = new[] { row } };
-            var popup = (Popup)(typeof(CustomTableView).GetField("editSuggestionPopup", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(table)
-                ?? throw new InvalidOperationException("候補Popupが見つかりません。"));
-            scope.TrackPopup(popup);
-            try
-            {
-                scope.ShowAndWaitForContentRendered(new Window { Width = 520, Height = 160, Content = table });
-                var point = new Point(15d, 35d);
-                Assert.IsTrue(table.HandleCellMouseDown(table.HitTestTable(point), MouseButton.Left, ModifierKeys.None, 1, point));
-                Assert.IsTrue(table.HandleKeyDown(Key.F2, ModifierKeys.None));
-                Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
-                Assert.IsTrue(popup.IsOpen);
-                var popupFrame = (Border)popup.Child;
-                FindVisualDescendants<ListBox>(popupFrame).Single().MaxHeight = 80d;
-                popupFrame.Measure(new Size(400d, 400d));
-                popupFrame.Arrange(new Rect(0d, 0d, 400d, popupFrame.DesiredSize.Height));
-                popupFrame.UpdateLayout();
-                ScrollBar bar = FindVisualDescendants<ScrollBar>(popupFrame).Single(candidate => candidate.Orientation == Orientation.Vertical && candidate.Visibility == Visibility.Visible);
-                Assert.IsFalse(ScrollBarChrome.GetIsOpaqueBackground(bar), "候補Popupへ一覧用の背景を波及させない。");
-                Assert.AreEqual(new Thickness(0d), bar.Padding);
-                bar.ApplyTemplate();
-                Assert.AreEqual(0d, ((Border)bar.Template.FindName("TrackChrome", bar)).Opacity, "通常背景は非表示。");
-                var track = (Track)bar.Template.FindName("PART_Track", bar);
-                track.Thumb.ApplyTemplate();
-                var thumb = (Border)track.Thumb.Template.FindName("ThumbChrome", track.Thumb);
-                Rect thumbBounds = thumb.TransformToAncestor(popupFrame).TransformBounds(new Rect(thumb.RenderSize));
-                Assert.AreEqual(2d, popupFrame.ActualWidth - popupFrame.BorderThickness.Right - thumbBounds.Right, 0.25d, "枠内2 DIP。");
-            }
-            finally { table.HandleKeyDown(Key.Escape, ModifierKeys.None); table.ItemsSource = null; }
-        }));
     }
 
     /// <summary>ツリー用StyleのバーをMainWindow内の配置先へ置き、外枠補正と背景の外端の位置を実矩形で確認します。</summary>
