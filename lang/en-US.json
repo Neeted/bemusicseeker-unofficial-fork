@@ -1666,5 +1666,18 @@
   "Network_unit_tables": "tables",
   "Network_unit_seconds": "seconds",
   "Network_unit_mib": "MiB",
+  "Network_collection_sources_label": "Automatic BMS collection sources",
+  "Network_collection_sources_description": "Check the sources to use and use the up and down buttons to change their priority. Sources at the top have higher priority.",
+  "Network_collection_concurrency_label": "Automatic BMS collection concurrency",
+  "Network_collection_concurrency_description": "How many items automatic BMS collection processes at the same time.",
+  "Network_collection_concurrency_unit": "items",
+  "Network_collection_concurrency_warning": "Use 5 or fewer parallel tasks to reduce server load. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5.",
+  "Network_integer_increase": "Increase by 1",
+  "Network_integer_decrease": "Decrease by 1",
+  "Network_collection_source_GingerRush": "GingerRush",
+  "Network_collection_source_Konmai": "Konmai",
+  "Network_collection_source_Urls": "URL1/URL2",
+  "Network_collection_source_BmsSearch": "BMS SEARCH",
+  "Network_collection_source_Lr2Ir": "LR2IR Archive",
   "Network_setting_range_error_format": "Enter a whole number from {0} to {1}."
 }

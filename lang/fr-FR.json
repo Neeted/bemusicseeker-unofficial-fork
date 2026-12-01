@@ -1666,5 +1666,18 @@
   "Network_unit_tables": "tableaux",
   "Network_unit_seconds": "secondes",
   "Network_unit_mib": "Mio",
+  "Network_collection_sources_label": "Sources de collecte automatique de BMS",
+  "Network_collection_sources_description": "Cochez les sources à utiliser et réglez leur priorité avec les boutons haut et bas. Les sources en haut sont prioritaires.",
+  "Network_collection_concurrency_label": "Nombre de tâches simultanées pour la collecte automatique de BMS",
+  "Network_collection_concurrency_description": "Nombre d’éléments traités en même temps lors de la collecte automatique de BMS.",
+  "Network_collection_concurrency_unit": "éléments",
+  "Network_collection_concurrency_warning": "Limitez le nombre de tâches simultanées à 5 pour réduire la charge sur les serveurs. LR2oraja Endless Dream et Ginger-Downloader utilisent tous deux 5 tâches simultanées.",
+  "Network_integer_increase": "Augmenter de 1",
+  "Network_integer_decrease": "Diminuer de 1",
+  "Network_collection_source_GingerRush": "GingerRush",
+  "Network_collection_source_Konmai": "Konmai",
+  "Network_collection_source_Urls": "URL1/URL2",
+  "Network_collection_source_BmsSearch": "BMS SEARCH",
+  "Network_collection_source_Lr2Ir": "LR2IR Archive",
   "Network_setting_range_error_format": "Saisissez un nombre entier de {0} à {1}."
 }

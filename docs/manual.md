@@ -443,8 +443,15 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | External table fetch time limit | 300 seconds | Time allowed for each HTML, header, or data request of an external table, from sending the request until the whole body is read. Enter `10` to `3600`. |
 | Network | External table HTML size limit | 10 MiB | Upper limit for the size of an external table's HTML after decompression. Enter `1` to `512`. |
 | Network | External table JSON size limit | 100 MiB | Upper limit for the size of an external table's header and data JSON after decompression. Enter `1` to `512`. |
+| Network | Automatic BMS collection sources | See below | Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources. |
+| Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
 
-Enter whole numbers in the `Network` fields. A value is saved when you press Enter or move to another field. Out-of-range values and non-integers are not saved, and the allowed range appears below the field. A changed value applies to downloads started afterward.
+Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
+
+The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.
+
+> [!CAUTION]
+> Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5.
 
 #### Startup Sort Cache Preparation
 

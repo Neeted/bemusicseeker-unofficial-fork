@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BeMusicSeeker.Properties;
 
 namespace BeMusicSeeker.Models;
@@ -20,6 +21,12 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
     /// <summary>ヘッダー待ちと、本文の一回の読取りごとの無受信を切る期間です。</summary>
     internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(Settings.UrlDownloadIdleTimeoutSecondsRange.Default);
 
+    /// <summary>BMS自動収集全体に適用する並列数です。</summary>
+    internal int CollectionConcurrency { get; init; } = Settings.BmsCollectionConcurrencyRange.Default;
+
+    /// <summary>優先順に並んだ有効なBMS自動収集元の識別子です。全件無効の場合は空です。</summary>
+    internal IReadOnlyList<string> EnabledCollectionSources { get; init; } = BmsCollectionSource.EnabledIds(BmsCollectionSource.DefaultSetting);
+
     private const long BytesPerMiB = 1024L * 1024L;
 
     internal static PlaylistUrlAcquisitionOptionsSnapshot CreateCurrent(Settings settings)
@@ -34,7 +41,9 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
             ScanBmsFilesOnStartup = settings.ScanBmsFilesOnStartup,
             AutoInstall = settings.AutoInstall,
             MaxFileSizeBytes = settings.UrlDownloadMaxFileSizeMiB * BytesPerMiB,
-            IdleTimeout = TimeSpan.FromSeconds(settings.UrlDownloadIdleTimeoutSeconds)
+            IdleTimeout = TimeSpan.FromSeconds(settings.UrlDownloadIdleTimeoutSeconds),
+            CollectionConcurrency = settings.BmsCollectionConcurrency,
+            EnabledCollectionSources = BmsCollectionSource.EnabledIds(settings.BmsCollectionSources)
         };
     }
 }

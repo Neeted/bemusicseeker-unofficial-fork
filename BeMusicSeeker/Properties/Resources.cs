@@ -3827,6 +3827,32 @@ public class Resources
     public static string Network_unit_seconds => ResourceManager.GetString("Network_unit_seconds", resourceCulture);
     /// <summary>通信設定の入力欄に添える、MiBの単位です。</summary>
     public static string Network_unit_mib => ResourceManager.GetString("Network_unit_mib", resourceCulture);
+    /// <summary>BMS自動収集の収集元の項目名です。</summary>
+    public static string Network_collection_sources_label => ResourceManager.GetString("Network_collection_sources_label", resourceCulture);
+    /// <summary>収集元の選択と優先順の説明です。</summary>
+    public static string Network_collection_sources_description => ResourceManager.GetString("Network_collection_sources_description", resourceCulture);
+    /// <summary>BMS自動収集の並列数の項目名です。</summary>
+    public static string Network_collection_concurrency_label => ResourceManager.GetString("Network_collection_concurrency_label", resourceCulture);
+    /// <summary>BMS自動収集の並列数の説明です。</summary>
+    public static string Network_collection_concurrency_description => ResourceManager.GetString("Network_collection_concurrency_description", resourceCulture);
+    /// <summary>BMS自動収集の並列数の入力欄に添える件数の単位です。</summary>
+    public static string Network_collection_concurrency_unit => ResourceManager.GetString("Network_collection_concurrency_unit", resourceCulture);
+    /// <summary>サーバー負荷を理由にBMS自動収集の並列数を5以下に勧める警告です。</summary>
+    public static string Network_collection_concurrency_warning => ResourceManager.GetString("Network_collection_concurrency_warning", resourceCulture);
+    /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
+    public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
+    /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>
+    public static string Network_integer_decrease => ResourceManager.GetString("Network_integer_decrease", resourceCulture);
+    /// <summary>自動収集元「GingerRush」の表示名です。</summary>
+    public static string Network_collection_source_GingerRush => ResourceManager.GetString("Network_collection_source_GingerRush", resourceCulture);
+    /// <summary>自動収集元「Konmai」の表示名です。</summary>
+    public static string Network_collection_source_Konmai => ResourceManager.GetString("Network_collection_source_Konmai", resourceCulture);
+    /// <summary>自動収集元「URL1/URL2」の表示名です。</summary>
+    public static string Network_collection_source_Urls => ResourceManager.GetString("Network_collection_source_Urls", resourceCulture);
+    /// <summary>自動収集元「BMS SEARCH」の表示名です。</summary>
+    public static string Network_collection_source_BmsSearch => ResourceManager.GetString("Network_collection_source_BmsSearch", resourceCulture);
+    /// <summary>自動収集元「LR2IR Archive」の表示名です。</summary>
+    public static string Network_collection_source_Lr2Ir => ResourceManager.GetString("Network_collection_source_Lr2Ir", resourceCulture);
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
 }

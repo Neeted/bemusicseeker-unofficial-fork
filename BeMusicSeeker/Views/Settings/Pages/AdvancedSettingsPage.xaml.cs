@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using BeMusicSeeker.ViewModels;
 
 namespace BeMusicSeeker.Views.Settings.Pages;
 
@@ -21,6 +22,19 @@ public partial class AdvancedSettingsPage : UserControl
     {
         return Window.GetWindow(this) as SettingsWindow
             ?? throw new InvalidOperationException("Advanced settings page is not hosted by SettingsWindow.");
+    }
+
+    private void MoveCollectionSourceUp(object sender, RoutedEventArgs e) => MoveCollectionSource(sender, up: true);
+
+    private void MoveCollectionSourceDown(object sender, RoutedEventArgs e) => MoveCollectionSource(sender, up: false);
+
+    private void MoveCollectionSource(object sender, bool up)
+    {
+        if (sender is Button { DataContext: SettingsDialogViewModel.CollectionSourceRow row }
+            && DataContext is SettingsDialogViewModel settings)
+        {
+            settings.MoveCollectionSource(row, up);
+        }
     }
 
     private async void uninstallLr2PlayHistorySchemaButtonClicked(object sender, RoutedEventArgs e)

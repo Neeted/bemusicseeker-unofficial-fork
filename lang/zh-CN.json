@@ -1666,5 +1666,18 @@
   "Network_unit_tables": "表",
   "Network_unit_seconds": "秒",
   "Network_unit_mib": "MiB",
+  "Network_collection_sources_label": "BMS 自动收集来源",
+  "Network_collection_sources_description": "勾选要使用的来源，再用上下按钮调整顺序。排在上方的来源优先。",
+  "Network_collection_concurrency_label": "BMS 自动收集并发数",
+  "Network_collection_concurrency_description": "BMS 自动收集同时处理的项目数。",
+  "Network_collection_concurrency_unit": "项",
+  "Network_collection_concurrency_warning": "为减轻服务器负载，建议将并发数设为 5 或更低。LR2oraja Endless Dream 和 Ginger-Downloader 的并发数均为 5。",
+  "Network_integer_increase": "增加 1",
+  "Network_integer_decrease": "减少 1",
+  "Network_collection_source_GingerRush": "GingerRush",
+  "Network_collection_source_Konmai": "Konmai",
+  "Network_collection_source_Urls": "URL1/URL2",
+  "Network_collection_source_BmsSearch": "BMS SEARCH",
+  "Network_collection_source_Lr2Ir": "LR2IR Archive",
   "Network_setting_range_error_format": "请输入 {0} 到 {1} 之间的整数。"
 }

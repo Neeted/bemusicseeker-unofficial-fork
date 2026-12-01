@@ -1284,9 +1284,23 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>100 MiB</td>
 <td>Upper limit for the size of an external table's header and data JSON after decompression. Enter <code>1</code> to <code>512</code>.</td>
 </tr>
+<tr>
+<td>Network</td>
+<td>Automatic BMS collection sources</td>
+<td>See below</td>
+<td>Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources.</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>Automatic BMS collection concurrency</td>
+<td>5 items</td>
+<td>How many items automatic BMS collection processes at the same time. Enter <code>1</code> to <code>16</code>.</td>
+</tr>
 </tbody>
 </table></div>
-<p>Enter whole numbers in the <code>Network</code> fields. A value is saved when you press Enter or move to another field. Out-of-range values and non-integers are not saved, and the allowed range appears below the field. A changed value applies to downloads started afterward.</p>
+<p>Enter whole numbers in the <code>Network</code> number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.</p>
+<p>The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5.</p></div>
 <h4 id="startup-sort-cache-preparation">Startup Sort Cache Preparation</h4>
 <p>In <code>Advanced</code> → <code>Initialization</code>, use <code>Startup sort cache preparation</code> to choose how much sorting to prepare in advance for the regular library list after startup. The results are cached for use when you select a prepared column. The default is <code>Basic only</code>, and changes apply from the next application start.</p>
 <p>Both ascending and descending orders are prepared. <code>Standard</code> includes every column in <code>Basic only</code>, and <code>All</code> includes every column in <code>Standard</code>, adding the columns shown below.</p>

@@ -3,6 +3,8 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -1703,11 +1705,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
-    /// 実BAMLの詳細設定ページで、通信の6個のテキスト欄を欄ごとに異なる値（5・2048・45・900・3・200）でEnterとフォーカス移動に分けて確定し、
+    /// 実BAMLの詳細設定ページで、通信の7個のテキスト欄を欄ごとに異なる値でEnterとフォーカス移動に分けて確定し、
     /// 各値が確定値へ保存されること、1欄の無効な入力でその欄の <see cref="SettingsField"/> がErrorと文言になり入力文字列と保存値が保たれることを確認します。
     /// </summary>
     /// <remarks>
-    /// 欄の特定は <c>Text</c> のBindingの経路で行い、Enterは <c>PreviewKeyDown</c>、フォーカス移動は <c>LostFocus</c> の実イベントをそのTextBoxへ送ります。
+    /// 欄の特定は既存の自動化識別子で行い、Enterは <c>PreviewKeyDown</c>、フォーカス移動は <c>LostFocus</c> の実イベントをそのTextBoxへ送ります。
     /// 欄の取り違え（別の設定への配線）、Enterとフォーカス移動の接続漏れ、検証結果の接続漏れを検出します。条件の網羅はVMの系列が分担します。
     /// </remarks>
     [TestMethod]
@@ -1726,17 +1728,18 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
                 Materialize(window);
                 var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
-                string[] bindingPaths =
+                string[] ids =
                 [
-                    nameof(SettingsDialogViewModel.ExternalTableSyncMaxConcurrencyField) + ".Text",
-                    nameof(SettingsDialogViewModel.UrlDownloadMaxFileSizeMiBField) + ".Text",
-                    nameof(SettingsDialogViewModel.UrlDownloadIdleTimeoutSecondsField) + ".Text",
-                    nameof(SettingsDialogViewModel.ExternalTableRequestTimeoutSecondsField) + ".Text",
-                    nameof(SettingsDialogViewModel.ExternalTableHtmlLimitMiBField) + ".Text",
-                    nameof(SettingsDialogViewModel.ExternalTableJsonLimitMiBField) + ".Text"
+                    "NetworkExternalTableSyncMaxConcurrency",
+                    "NetworkUrlDownloadMaxFileSize",
+                    "NetworkUrlDownloadIdleTimeout",
+                    "NetworkExternalTableRequestTimeout",
+                    "NetworkExternalTableHtmlLimit",
+                    "NetworkExternalTableJsonLimit",
+                    "NetworkBmsCollectionConcurrency"
                 ];
-                TextBox[] boxes = [.. bindingPaths.Select(path => FindLogicalDescendants<TextBox>(page).Single(box => GetBindingPath(box, TextBox.TextProperty) == path))];
-                int[] inputs = [5, 2048, 45, 900, 3, 200];
+                TextBox[] boxes = [.. ids.Select(id => FindNetworkEditor(page, id))];
+                int[] inputs = [5, 2048, 45, 900, 3, 200, 6];
                 for (int index = 0; index < boxes.Length; index++)
                 {
                     boxes[index].Text = inputs[index].ToString(CultureInfo.InvariantCulture);
@@ -1749,6 +1752,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(900, values.ExternalTableRequestTimeoutSeconds);
                 Assert.AreEqual(3, values.ExternalTableHtmlLimitMiB);
                 Assert.AreEqual(200, values.ExternalTableJsonLimitMiB);
+                Assert.AreEqual(6, values.BmsCollectionConcurrency);
 
                 boxes[2].Text = "4";
                 CommitWithEnter(boxes[2]);
@@ -1758,6 +1762,16 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 5, 600), field.ValidationMessage);
                 Assert.AreEqual("4", boxes[2].Text, "入力文字列を保持します。");
                 Assert.AreEqual(45, values.UrlDownloadIdleTimeoutSeconds, "無効な入力は保存しません。");
+
+                TextBox collection = boxes[6];
+                SettingsField collectionField = FindNearestSettingsField(collection);
+                Assert.AreEqual("Warning", collectionField.ValidationStatus);
+                Assert.AreEqual(Resources.Network_collection_concurrency_warning, collectionField.ValidationMessage);
+                Assert.AreEqual("Warning", AutomationProperties.GetItemStatus(collection));
+                Assert.AreEqual(Resources.Network_collection_concurrency_warning, AutomationProperties.GetHelpText(collection));
+                Assert.AreEqual(Resources.Network_collection_concurrency_label, AutomationProperties.GetName(collection));
+                Assert.AreEqual(Resources.Network_collection_concurrency_unit, ((StackPanel)collectionField.Content).Children.OfType<TextBlock>().Single().Text);
+                Assert.AreEqual("Error", field.ValidationStatus, "収集の警告は他の欄の入力エラーから独立します。");
             }
             finally
             {
@@ -1766,6 +1780,223 @@ public sealed class SettingsWindowCompiledBehaviorTests
             }
         });
     }
+
+    /// <summary>
+    /// 実BAMLの7欄で上下操作が表示中の値を1だけ変え、保存に接続することを確認します。
+    /// 並列数の保存に失敗した場合は直前の確定値を表示して既存の窓口へ通知し、次の操作で保存できます。
+    /// 範囲端・無効文字列での増減、無効入力と警告の混同、フォーカス外のホイールの横取りを検出します。
+    /// </summary>
+    /// <remarks>フォーカス外は実際のWPF入力経路、フォーカス中は同じ入力アダプターのフォーカス入力を使います。共通ホストではOSフォーカスを取得しません。</remarks>
+    [TestMethod]
+    public void AdvancedPageNetworkSpinnersUseDraftAndWheelRespectsKeyboardFocus()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var files = new SettingsFiles();
+            Settings values = TestSettingsFactory.OpenSettings(files.Path);
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
+                Materialize(window);
+                var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
+                SettingsIntegerInput[] inputs = FindLogicalDescendants<SettingsIntegerInput>(page).ToArray();
+                Assert.AreEqual(7, inputs.Length);
+                foreach (SettingsIntegerInput input in inputs)
+                {
+                    TextBox editor = GetSpinnerEditor(input);
+                    editor.SetCurrentValue(TextBox.TextProperty, "  11  ");
+                    ClickButton((Button)input.FindName("IncreaseButton"));
+                    Assert.AreEqual("12", editor.Text, input.EditorAutomationId);
+                    ClickButton((Button)input.FindName("DecreaseButton"));
+                    Assert.AreEqual("11", editor.Text, input.EditorAutomationId);
+                }
+                Settings saved = TestSettingsFactory.OpenSettings(files.Path);
+                Assert.AreEqual(11, saved.ExternalTableSyncMaxConcurrency);
+                Assert.AreEqual(11, saved.UrlDownloadMaxFileSizeMiB);
+                Assert.AreEqual(11, saved.UrlDownloadIdleTimeoutSeconds);
+                Assert.AreEqual(11, saved.ExternalTableRequestTimeoutSeconds);
+                Assert.AreEqual(11, saved.ExternalTableHtmlLimitMiB);
+                Assert.AreEqual(11, saved.ExternalTableJsonLimitMiB);
+                Assert.AreEqual(11, saved.BmsCollectionConcurrency);
+
+                SettingsIntegerInput spinner = inputs.Single(input => input.EditorAutomationId == "NetworkBmsCollectionConcurrency");
+                TextBox collection = GetSpinnerEditor(spinner);
+                SettingsField field = FindNearestSettingsField(collection);
+                var increase = (Button)spinner.FindName("IncreaseButton");
+                collection.SetCurrentValue(TextBox.TextProperty, "15");
+                ClickButton(increase);
+                ClickButton(increase);
+                Materialize(window);
+                Assert.AreEqual("16", collection.Text);
+                Assert.AreEqual(16, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual("Warning", field.ValidationStatus);
+                Assert.AreEqual(Resources.Network_collection_concurrency_warning, field.ValidationMessage);
+
+                collection.SetCurrentValue(TextBox.TextProperty, "invalid");
+                ClickButton((Button)spinner.FindName("DecreaseButton"));
+                Assert.AreEqual("invalid", collection.Text);
+                Assert.AreEqual(16, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                CommitWithEnter(collection);
+                Materialize(window);
+                Assert.AreEqual("Error", field.ValidationStatus);
+                Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 16), field.ValidationMessage);
+                Assert.AreEqual("invalid", collection.Text);
+
+                collection.SetCurrentValue(TextBox.TextProperty, "2");
+                ClickButton((Button)spinner.FindName("DecreaseButton"));
+                ClickButton((Button)spinner.FindName("DecreaseButton"));
+                Assert.AreEqual("1", collection.Text);
+                Assert.AreEqual(1, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+
+                collection.SetCurrentValue(TextBox.TextProperty, "6");
+                var unfocusedWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
+                {
+                    RoutedEvent = Mouse.PreviewMouseWheelEvent,
+                    Source = collection
+                };
+                Assert.IsFalse(collection.IsKeyboardFocused);
+                collection.RaiseEvent(unfocusedWheel);
+                Assert.IsFalse(unfocusedWheel.Handled, "フォーカス外のホイールをページに渡します。");
+                ScrollViewer body = SettingsTabs.Body(window);
+                body.ScrollToTop();
+                Materialize(window);
+                unfocusedWheel.RoutedEvent = Mouse.MouseWheelEvent;
+                collection.RaiseEvent(unfocusedWheel);
+                Materialize(window);
+                Assert.IsTrue(body.VerticalOffset > 0, "フォーカス外では同じホイール入力で本文がスクロールします。");
+                Assert.AreEqual("6", collection.Text);
+                Assert.AreEqual(1, values.BmsCollectionConcurrency);
+
+                Assert.IsTrue(spinner.ApplyWheel(editorHasFocus: true, delta: -120));
+                Materialize(window);
+                Assert.AreEqual("5", collection.Text);
+                Assert.AreEqual(5, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual(string.Empty, field.ValidationStatus);
+                Assert.AreEqual(string.Empty, field.ValidationMessage);
+                Assert.AreEqual(0, failures.Count);
+
+                // 直前の保存値5に対し入力途中の7から8への増加を要求し、実ファイルの置換だけを妨げます。
+                using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    collection.SetCurrentValue(TextBox.TextProperty, "7");
+                    ClickButton(increase);
+                    Materialize(window);
+                    Assert.AreEqual("5", collection.Text, "保存失敗後は確定済みの値を表示します。");
+                    Assert.AreEqual(5, values.BmsCollectionConcurrency);
+                    Assert.AreEqual(string.Empty, field.ValidationStatus);
+                }
+                var failure = (PortableSettingsException)failures.Single();
+                Assert.AreEqual("Save", failure.Operation);
+                Assert.AreEqual(files.Path, failure.FilePath);
+                Assert.AreEqual(5, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+
+                collection.SetCurrentValue(TextBox.TextProperty, "7");
+                ClickButton(increase);
+                Materialize(window);
+                Assert.AreEqual("8", collection.Text);
+                Assert.AreEqual(8, values.BmsCollectionConcurrency);
+                Assert.AreEqual(8, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual("Warning", field.ValidationStatus);
+                Assert.AreEqual(1, failures.Count);
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+            }
+        });
+    }
+
+    /// <summary>
+    /// 実BAMLの収集元欄で、無効行の上下移動とチェック操作が画面の各行と新しい読取り口に反映されることを確認します。
+    /// 保存失敗は既存の通知窓口へ渡し、行の順序とチェック表示を直前の確定値に保ちます。
+    /// 無効行の移動を失う誤り、保存前の表示更新、並列数への波及を検出します。
+    /// </summary>
+    /// <remarks>閉じて開き直した設定の全無効と操作スナップショットはCoreが担当し、ここでは編集中の実テンプレートと保存の接続を確認します。</remarks>
+    [TestMethod]
+    public void AdvancedPageCollectionSourceControlsPersistTogglesAndMoveDisabledRows()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var files = new SettingsFiles();
+            Settings values = TestSettingsFactory.OpenSettings(files.Path);
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
+                Materialize(window);
+                var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
+                ItemsControl sourceList = FindLogicalDescendants<ItemsControl>(page)
+                    .Single(list => AutomationProperties.GetAutomationId(list) == "NetworkCollectionSources");
+
+                CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                CheckBox konmai = GetSourceControl<CheckBox>(sourceList, 1, "SourceEnabled");
+                Assert.AreEqual(false, konmai.IsChecked);
+                ClickButton(GetSourceControl<Button>(sourceList, 1, "SourceUp"));
+                Materialize(window);
+                CollectionAssert.AreEqual(new[] { "Konmai", "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                Assert.AreEqual(false, GetSourceControl<CheckBox>(sourceList, 0, "SourceEnabled").IsChecked);
+                Assert.AreEqual("-Konmai,GingerRush,Urls,BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+
+                konmai = GetSourceControl<CheckBox>(sourceList, 0, "SourceEnabled");
+                Assert.IsFalse(GetSourceControl<Button>(sourceList, 0, "SourceUp").IsEnabled);
+                Assert.IsTrue(GetSourceControl<Button>(sourceList, 0, "SourceDown").IsEnabled);
+                var toggle = (IToggleProvider)new CheckBoxAutomationPeer(konmai).GetPattern(PatternInterface.Toggle);
+                toggle.Toggle();
+                Materialize(window);
+                Assert.AreEqual(true, konmai.IsChecked);
+                ClickButton(GetSourceControl<Button>(sourceList, 0, "SourceDown"));
+                Materialize(window);
+                CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                Settings saved = TestSettingsFactory.OpenSettings(files.Path);
+                Assert.AreEqual("GingerRush,Konmai,Urls,BmsSearch,Lr2Ir", saved.BmsCollectionSources);
+                Assert.AreEqual(5, saved.BmsCollectionConcurrency);
+                Assert.AreEqual(0, failures.Count);
+
+                konmai = GetSourceControl<CheckBox>(sourceList, 1, "SourceEnabled");
+                toggle = (IToggleProvider)new CheckBoxAutomationPeer(konmai).GetPattern(PatternInterface.Toggle);
+                using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    toggle.Toggle();
+                    Materialize(window);
+                    Assert.AreEqual(true, konmai.IsChecked, "保存失敗後も直前のチェック状態を表示します。");
+                    ClickButton(GetSourceControl<Button>(sourceList, 1, "SourceUp"));
+                    Materialize(window);
+                    CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                }
+                Assert.AreEqual(2, failures.Count);
+                Assert.IsTrue(failures.All(failure => failure is PortableSettingsException));
+                Assert.AreEqual(saved.BmsCollectionSources, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+            }
+        });
+    }
+
+    private static TextBox FindNetworkEditor(AdvancedSettingsPage page, string automationId)
+        => FindLogicalDescendants<SettingsIntegerInput>(page).Select(GetSpinnerEditor)
+            .Single(editor => AutomationProperties.GetAutomationId(editor) == automationId);
+
+    private static TextBox GetSpinnerEditor(SettingsIntegerInput input) => (TextBox)input.FindName("Editor");
+
+    private static string[] GetDisplayedSourceIds(ItemsControl list)
+        => list.Items.Cast<SettingsDialogViewModel.CollectionSourceRow>().Select(row => row.Id).ToArray();
+
+    private static T GetSourceControl<T>(ItemsControl list, int index, string templateName) where T : FrameworkElement
+    {
+        var container = (ContentPresenter)list.ItemContainerGenerator.ContainerFromIndex(index);
+        return (T)list.ItemTemplate.FindName(templateName, container);
+    }
+
+    private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
 
     private static void CommitWithEnter(TextBox box)
     {

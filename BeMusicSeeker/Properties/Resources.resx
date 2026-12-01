@@ -4908,6 +4908,45 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_unit_mib" xml:space="preserve">
     <value>MiB</value>
   </data>
+  <data name="Network_collection_sources_label" xml:space="preserve">
+    <value>BMS自動収集の収集元</value>
+  </data>
+  <data name="Network_collection_sources_description" xml:space="preserve">
+    <value>使う収集元にチェックを入れ、上下のボタンで優先順を変更します。上の行ほど優先されます。</value>
+  </data>
+  <data name="Network_collection_concurrency_label" xml:space="preserve">
+    <value>BMS自動収集の並列数</value>
+  </data>
+  <data name="Network_collection_concurrency_description" xml:space="preserve">
+    <value>BMS自動収集で同時に処理する件数です。</value>
+  </data>
+  <data name="Network_collection_concurrency_unit" xml:space="preserve">
+    <value>件</value>
+  </data>
+  <data name="Network_collection_concurrency_warning" xml:space="preserve">
+    <value>サーバーへの負荷を抑えるため、並列数は5以下を推奨します。LR2oraja Endless Dream と Ginger-Downloader の並列数は5です。</value>
+  </data>
+  <data name="Network_integer_increase" xml:space="preserve">
+    <value>1増やす</value>
+  </data>
+  <data name="Network_integer_decrease" xml:space="preserve">
+    <value>1減らす</value>
+  </data>
+  <data name="Network_collection_source_GingerRush" xml:space="preserve">
+    <value>GingerRush</value>
+  </data>
+  <data name="Network_collection_source_Konmai" xml:space="preserve">
+    <value>Konmai</value>
+  </data>
+  <data name="Network_collection_source_Urls" xml:space="preserve">
+    <value>URL1/URL2</value>
+  </data>
+  <data name="Network_collection_source_BmsSearch" xml:space="preserve">
+    <value>BMS SEARCH</value>
+  </data>
+  <data name="Network_collection_source_Lr2Ir" xml:space="preserve">
+    <value>LR2IR Archive</value>
+  </data>
   <data name="Network_setting_range_error_format" xml:space="preserve">
     <value>{0}～{1}の整数で入力してください。</value>
   </data>

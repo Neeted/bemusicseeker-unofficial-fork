@@ -1971,6 +1971,29 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>外部難度表のJSON本文上限（MiB）の範囲です。</summary>
     internal static readonly IntegerRange ExternalTableJsonLimitMiBRange = new(1, 512, 100);
 
+    /// <summary>BMS自動収集全体の並列数の範囲です。</summary>
+    internal static readonly IntegerRange BmsCollectionConcurrencyRange = new(1, 16, 5);
+
+    /// <summary>BMS自動収集全体の並列数です。欠損や無効な保存値は既定の5になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("5")]
+    public int BmsCollectionConcurrency
+    {
+        get => BmsCollectionConcurrencyRange.Normalize((int)this[nameof(BmsCollectionConcurrency)]);
+        set => this[nameof(BmsCollectionConcurrency)] = BmsCollectionConcurrencyRange.Normalize(value);
+    }
+
+    /// <summary>BMS自動収集の収集元の順序と有効性です。明示的に全件を無効にできます。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(BmsCollectionSource.DefaultSetting)]
+    public string BmsCollectionSources
+    {
+        get => this[nameof(BmsCollectionSources)] as string ?? string.Empty;
+        set => this[nameof(BmsCollectionSources)] = value;
+    }
+
     /// <summary>外部難度表を同時に取得する表の数です。旧設定での欠如と範囲外の保存値は既定の32になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -2062,6 +2085,7 @@ internal sealed class Settings : ApplicationSettingsBase
         NormalizeIntegerSetting(settings, nameof(ExternalTableRequestTimeoutSeconds), ExternalTableRequestTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableHtmlLimitMiB), ExternalTableHtmlLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableJsonLimitMiB), ExternalTableJsonLimitMiBRange);
+        NormalizeIntegerSetting(settings, nameof(BmsCollectionConcurrency), BmsCollectionConcurrencyRange);
         EnsureColumnSettingDefaults(settings);
         if (settings.WindowPlacement.NormalPosition.Left >= settings.WindowPlacement.NormalPosition.Right || settings.WindowPlacement.NormalPosition.Top >= settings.WindowPlacement.NormalPosition.Bottom)
         {

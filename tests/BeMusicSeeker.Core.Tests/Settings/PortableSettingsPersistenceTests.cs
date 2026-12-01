@@ -181,7 +181,7 @@ public sealed class PortableSettingsPersistenceTests
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "ファイルなし");
     }
 
-    /// <summary>通信設定6値の既定値を、実装の定数ではなく仕様の数値で確認します。</summary>
+    /// <summary>通信設定の既定値を、実装の定数ではなく仕様の数値と収集元で確認します。</summary>
     private static void AssertNetworkDefaults(Settings settings, string condition)
     {
         Assert.AreEqual(32, settings.ExternalTableSyncMaxConcurrency, condition);
@@ -190,11 +190,18 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(300, settings.ExternalTableRequestTimeoutSeconds, condition);
         Assert.AreEqual(10, settings.ExternalTableHtmlLimitMiB, condition);
         Assert.AreEqual(100, settings.ExternalTableJsonLimitMiB, condition);
+        Assert.AreEqual(5, settings.BmsCollectionConcurrency, condition);
+        AssertCollectionSources(settings, ("GingerRush", true), ("Konmai", false), ("Urls", true), ("BmsSearch", true), ("Lr2Ir", true));
+        foreach (PlaylistUrlAcquisitionOptionsSnapshot snapshot in new[] { new PlaylistUrlAcquisitionOptionsSnapshot(), PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings) })
+        {
+            Assert.AreEqual(5, snapshot.CollectionConcurrency, condition);
+            CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, snapshot.EnabledCollectionSources.ToArray(), condition);
+        }
     }
 
     /// <summary>通信設定の範囲外・整数以外の保存値は読込み時に既定値になり、下限・上限ちょうどはそのまま保持します。他の設定キーと未知キーは保持し、起動失敗やファイル全体の初期化にしません。</summary>
     /// <remarks>
-    /// 下限-1・上限+1・0・負数・整数以外（abc・1.5・空）・int32とint64を超える桁を、6キーそれぞれの実ファイルと実providerで確認します。
+    /// 下限-1・上限+1・0・負数・整数以外（abc・1.5・空）・int32とint64を超える桁を、7キーそれぞれの実ファイルと実providerで確認します。
     /// 範囲外を上限・下限へ丸める誤りと、不正値で設定全体を読めなくする誤りを検出します。
     /// </remarks>
     [TestMethod]
@@ -204,6 +211,7 @@ public sealed class PortableSettingsPersistenceTests
     [DataRow("ExternalTableRequestTimeoutSeconds", 300, 10, 3600)]
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
+    [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
     public void NetworkSettingsInvalidFileValuesUseDefaultsAndBoundariesAreKept(string key, int defaultValue, int minimum, int maximum)
     {
         using var files = new SettingsFiles();
@@ -269,6 +277,66 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(536870912, PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(maximum).JsonLimitBytes);
         Assert.AreEqual(536870912, PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(maximum).HtmlLimitBytes);
     }
+
+    /// <summary>
+    /// 無効行を含む優先順の移動と有効性の変更を一項目として実保存し、再読込み後の表示用順序と操作用の有効分を確認します。
+    /// 全無効を既定に戻す誤りと、後の設定保存で進行中の操作の並列数や収集順が変わる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void CollectionSettingsRoundTripPreservesDisabledOrderAndOperationSnapshot()
+    {
+        using var files = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        var original = PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings);
+        BmsCollectionSource[] rows = BmsCollectionSource.Decode(settings.BmsCollectionSources);
+        (rows[1], rows[2]) = (rows[2], rows[1]);
+        rows[0] = rows[0] with { IsEnabled = false };
+        rows[2] = rows[2] with { IsEnabled = true };
+        settings.Commit((nameof(Settings.BmsCollectionSources), BmsCollectionSource.Encode(rows)));
+        Settings loaded = TestSettingsFactory.OpenSettings(files.Path);
+        AssertCollectionSources(loaded, ("GingerRush", false), ("Urls", true), ("Konmai", true), ("BmsSearch", true), ("Lr2Ir", true));
+        Assert.AreEqual(5, loaded.BmsCollectionConcurrency, "収集元の保存で並列数を変更しません。");
+
+        loaded.Commit((nameof(Settings.BmsCollectionConcurrency), 16));
+        Settings reloaded = TestSettingsFactory.OpenSettings(files.Path);
+        var changed = PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(reloaded);
+        Assert.AreEqual(16, changed.CollectionConcurrency);
+        CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "BmsSearch", "Lr2Ir" }, changed.EnabledCollectionSources.ToArray());
+
+        reloaded.Commit((nameof(Settings.BmsCollectionSources), BmsCollectionSource.Encode(rows.Select(source => source with { IsEnabled = false }))));
+        Settings disabled = TestSettingsFactory.OpenSettings(files.Path);
+        AssertCollectionSources(disabled, ("GingerRush", false), ("Urls", false), ("Konmai", false), ("BmsSearch", false), ("Lr2Ir", false));
+        Assert.AreEqual(0, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(disabled).EnabledCollectionSources.Count);
+        Assert.AreEqual(16, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(disabled).CollectionConcurrency);
+        CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, original.EnabledCollectionSources.ToArray());
+        Assert.AreEqual(5, original.CollectionConcurrency);
+        CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "BmsSearch", "Lr2Ir" }, changed.EnabledCollectionSources.ToArray());
+    }
+
+    /// <summary>キーが存在する設定から未知・欠落の収集元を有効にしないことを、空値・不明な値・一部だけ有効な実ファイルで確認します。</summary>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("unknown,--Lr2Ir")]
+    [DataRow("BmsSearch,-Urls,unknown,Konmai")]
+    public void InvalidOrPartialCollectionSettingDoesNotEnableUnspecifiedSources(string raw)
+    {
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config(nameof(Settings.BmsCollectionSources), raw));
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        if (raw.StartsWith("BmsSearch", StringComparison.Ordinal))
+        {
+            AssertCollectionSources(settings, ("BmsSearch", true), ("Urls", false), ("Konmai", true), ("GingerRush", false), ("Lr2Ir", false));
+            CollectionAssert.AreEqual(new[] { "BmsSearch", "Konmai" }, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings).EnabledCollectionSources.ToArray());
+        }
+        else
+        {
+            AssertCollectionSources(settings, ("GingerRush", false), ("Konmai", false), ("Urls", false), ("BmsSearch", false), ("Lr2Ir", false));
+            Assert.AreEqual(0, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings).EnabledCollectionSources.Count);
+        }
+    }
+
+    private static void AssertCollectionSources(Settings settings, params (string Id, bool IsEnabled)[] expected)
+        => CollectionAssert.AreEqual(expected, BmsCollectionSource.Decode(settings.BmsCollectionSources).Select(source => (source.Id, source.IsEnabled)).ToArray());
 
     /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>
     // 引数は検査する設定キー。もう一方のキーは既定99のまま変わらないことも確認する。
