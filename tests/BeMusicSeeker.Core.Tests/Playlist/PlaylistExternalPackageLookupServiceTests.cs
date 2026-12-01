@@ -31,15 +31,15 @@ public sealed class PlaylistExternalPackageLookupServiceTests
         Assert.AreEqual(18927067L, result.FileSize);
     }
 
-    /// <summary>URL欠損・不正形式・FTP・案内ページ・拡張子なし・不正JSONを取得候補にしない。取得可能なアーカイブと案内URLを混同する解析を検出する。</summary>
+    /// <summary>URL欠損・不正形式・FTP・不正JSONを除外し、共有ページや拡張子なしの明示URLを候補にする。ファイル名で応答解析を制限する誤りを検出する。</summary>
     [TestMethod]
     public void GingerProvider_RejectsMissingInvalidAndNonHttpDownloadUrl()
     {
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""fileName"":""package.7z""}", out _));
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""not a url""}", out _));
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""ftp://example.invalid/package.7z""}", out _));
-        Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""https://www.mediafire.com/file/abc/package.7z/file""}", out _));
-        Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""https://example.invalid/download""}", out _));
+        Assert.IsTrue(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""https://www.mediafire.com/file/abc/package.7z/file""}", out _));
+        Assert.IsTrue(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":""https://example.invalid/download""}", out _));
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, "not-json", out _));
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"42", out _));
         Assert.IsFalse(GingerPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""downloadURL"":{}}", out _));
@@ -68,7 +68,7 @@ public sealed class PlaylistExternalPackageLookupServiceTests
         Assert.AreEqual("星の器～STAR OF ANDROMEDA", result.FileName);
     }
 
-    /// <summary>失敗応答・URL欠損・不正形式・ローカルファイル・案内ページ・拡張子なし・不正JSONを候補にしない。成功判定の無視や非アーカイブ取得を検出する。</summary>
+    /// <summary>失敗応答・URL欠損・不正形式・ローカルファイル・不正JSONを除外し、共有ページや拡張子なしの明示URLを候補にする。成功判定の無視やファイル名での過剰な除外を検出する。</summary>
     [TestMethod]
     public void KonmaiProvider_RejectsNonSuccessMissingInvalidAndNonHttpSongUrl()
     {
@@ -76,8 +76,8 @@ public sealed class PlaylistExternalPackageLookupServiceTests
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{}}", out _));
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""not a url""}}", out _));
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""file:///C:/package.7z""}}", out _));
-        Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""https://www.mediafire.com/file/abc/package.7z/file""}}", out _));
-        Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""https://example.invalid/download""}}", out _));
+        Assert.IsTrue(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""https://www.mediafire.com/file/abc/package.7z/file""}}", out _));
+        Assert.IsTrue(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":{""song_url"":""https://example.invalid/download""}}", out _));
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, "not-json", out _));
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"42", out _));
         Assert.IsFalse(KonmaiPlaylistExternalPackageLookupProvider.TryParseLookupResult(SampleMd5, @"{""result"":""success"",""data"":42}", out _));

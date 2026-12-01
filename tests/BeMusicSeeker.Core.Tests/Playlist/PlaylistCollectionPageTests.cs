@@ -1,0 +1,395 @@
+using System.Net;
+using BeMusicSeeker.Models;
+using Ribbit.Net;
+
+namespace BeMusicSeeker.Tests;
+
+/// <summary>取得済みページから指定譜面の候補だけを抽出し、役割と相対参照を保つことを検証します。</summary>
+[TestClass]
+public sealed class PlaylistCollectionPageTests
+{
+    private const string FirstMd5 = "f8dcdfe070630bbb365323c662561a1a";
+    private const string SecondMd5 = "1b183408863bfc8df81ae0c64e784c2b";
+
+    /// <summary>各段の実応答URIを基準に表を解決し、同じ表データから二つのMD5に対応する行だけを別々に返します。</summary>
+    [TestMethod]
+    public void AuthorTable_ResolvesEachResponseBaseAndIndexesRowsByMd5()
+    {
+        var author = PlaylistCollectionPage.Parse(new Uri("https://author.example/pages/index"),
+            """
+            <html><head><meta name="bmstable" content="../tables/header?group=a&amp;mode=b"></head>
+            <body><a href="https://author.example/unknown.zip">Unrelated</a></body></html>
+            """, PlaylistCollectionDocumentKind.Download);
+        AssertLinks(author, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://author.example/tables/header?group=a&mode=b", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.TableHeader));
+
+        var header = PlaylistCollectionPage.Parse(new Uri("https://static.example/group/header"),
+            """{"data_url":"../v1/charts","data":"https://static.example/unrelated"}""", PlaylistCollectionDocumentKind.TableHeader);
+        AssertLinks(header, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://static.example/v1/charts", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.TableData));
+
+        var data = PlaylistCollectionPage.Parse(new Uri("https://records.example/active/list"), $$"""
+            [
+              {"md5":"{{FirstMd5.ToUpperInvariant()}}","url":"../archive/body","url_diff":"patches/first.bms"},
+              {"md5":"{{SecondMd5}}","url":"//mirror.example/second","url_diff":"file:///C:/second.bms"},
+              {"md5":"{{FirstMd5}}","url":"https://other.example/first"},
+              {"md5":"invalid","url":"https://other.example/invalid"},
+              {"sha256":"{{SecondMd5}}","url":"https://other.example/unrelated"}
+            ]
+            """, PlaylistCollectionDocumentKind.TableData);
+        AssertLinks(data, FirstMd5, PlaylistPackageCandidateRole.Package,
+            ("https://records.example/archive/body", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://records.example/active/patches/first.bms", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.Download),
+            ("https://other.example/first", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        AssertLinks(data, SecondMd5.ToUpperInvariant(), PlaylistPackageCandidateRole.Diff,
+            ("https://mirror.example/second", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        AssertLinks(data, new string('0', 32), PlaylistPackageCandidateRole.Package);
+    }
+
+    /// <summary>汎用HTMLにある配布に見える任意リンクは採用せず、共有元や作者の明示した配布構造を要求します。</summary>
+    [TestMethod]
+    public void UnknownHtml_IgnoresArchiveAnchorsAndUnrelatedMeta()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://unknown.example/"),
+            """<html><head><meta name="other" content="/header.json"></head><body><a href="/archive.zip">download</a></body></html>""",
+            PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package);
+    }
+
+    /// <summary>venueでURLに一致する作品のCORE複数と同作品マニフェストだけを取得し、別作品・追加素材・イベント・無関係な難度表を除外します。</summary>
+    [TestMethod]
+    public void Venue_CollectsOnlySameWorkCoreAndManifest()
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string html = """
+            <html><head><meta name="bmstable" content="/unrelated-header.json"></head><body>
+              <a href="bndlr://manifest/bms?url=https%3A%2F%2Fvenue.bmssearch.net%2Fentry%2F18%2Fmanifest">Other manifest</a>
+              <a href="bndlr://manifest/bms?url=https%3A%2F%2Fforeign.example%2Fentry%2F17%2Fmanifest">Other host</a>
+              <a href="https://venue.bmssearch.net/entry/17/manifest">Unmarked manifest</a>
+              <a href="bndlr://manifest/bms?url=https%3A%2F%2Fvenue.bmssearch.net%2Fentry%2F17%2Fmanifest">Work manifest</a>
+              <script type="application/json">
+                {"bms":{"number":17,"exhibition":{"alias":"entry"},"downloadLinks":[
+                  {"type":"CORE","downloadURL":"download?token=AbC"},
+                  {"type":"CORE","downloadURL":"Download?token=AbC"},
+                  {"type":"CORE","downloadURL":"https://author.example/first.7z"},
+                  {"type":"CORE","downloadURL":"https://drive.google.com/drive/folders/folder?id=folder"},
+                  {"type":"CORE","downloadURL":"ftp://author.example/ignored.zip"},
+                  {"type":"CORE","downloadURL":"https://www.pixeldrain.com/u/aBc-D123/"},
+                  {"type":"BGA","downloadURL":"https://author.example/bga.zip"}]},
+                 "another":{"number":18,"exhibition":{"alias":"entry"},"downloadLinks":[
+                  {"type":"CORE","downloadURL":"https://author.example/another.zip"}]},
+                 "packages":[{"type":"CORE","downloadURL":"https://author.example/event.zip"}]}
+              </script>
+            </body></html>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+        Assert.AreEqual(new Uri("https://author.example/first.7z"), PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://venue.bmssearch.net/entry/17/download?token=AbC", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/Download?token=AbC", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://author.example/first.7z", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://pixeldrain.com/api/file/aBc-D123", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/manifest", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.VenueManifest));
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package,
+            ("https://venue.bmssearch.net/entry/17/download?token=AbC", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/Download?token=AbC", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
+            ("https://author.example/first.7z", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
+            ("https://pixeldrain.com/api/file/aBc-D123", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/manifest", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.VenueManifest));
+    }
+
+    /// <summary>venueマニフェストのv1ではcoreとdiffだけを読み、相対ダウンロード参照と役割を正しく解決します。</summary>
+    [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(1, true)]
+    [DataRow(2, false)]
+    public void VenueManifest_RequiresVersionOneAndKnownResourceTypes(int version, bool packageOrigin)
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://venue.bmssearch.net/entry/17/manifest"), $$"""
+            {"version":{{version}},"resources":[
+              {"type":"body","url":"https://author.example/not-a-role.zip"},
+              {"type":"CORE","url":"https://author.example/wrong-case.zip"},
+              {"type":"bga","url":"https://author.example/extra.zip"},
+              {"type":"core","url":"/mirror/core.7z"},
+              {"type":"diff","url":"../diffs/patch.bms"},
+              {"type":"diff","url":"ftp://author.example/patch.bms"}
+            ]}
+            """, PlaylistCollectionDocumentKind.VenueManifest);
+
+        if (version == 1)
+        {
+            PlaylistPackageCandidateRole inheritedRole = packageOrigin ? PlaylistPackageCandidateRole.Package : PlaylistPackageCandidateRole.Body;
+            PlaylistPackageCandidateRole core = packageOrigin ? PlaylistPackageCandidateRole.Package : PlaylistPackageCandidateRole.Body;
+            PlaylistPackageCandidateRole diff = packageOrigin ? PlaylistPackageCandidateRole.Package : PlaylistPackageCandidateRole.Diff;
+            AssertLinks(page, FirstMd5, inheritedRole,
+                ("https://venue.bmssearch.net/mirror/core.7z", core, PlaylistCollectionDocumentKind.Download),
+                ("https://venue.bmssearch.net/entry/diffs/patch.bms", diff, PlaylistCollectionDocumentKind.Download));
+        }
+        else
+        {
+            AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package);
+        }
+    }
+
+    /// <summary>BMS SEARCHの当該作品のミラーをすべて採用し、他作品だけに識別情報がある場合も任意リンクや難度表メタを候補に加えません。</summary>
+    [TestMethod]
+    [DataRow("wanted", true)]
+    [DataRow("other", false)]
+    public void BmsSearchPage_UsesMatchingWorkOrStopsAtIdentifiedWorks(string id, bool matches)
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://bmssearch.net/bmses/wanted"), $$"""
+            <html><head><meta name="bmstable" content="/unrelated-header.json"></head><body>
+              <a href="https://foreign.example/unrelated.zip">Unrelated archive</a>
+              <script type="application/json">
+                {"minimal":{"id":"wanted","title":"作品"},"work":{"id":"{{id}}","downloads":[
+                {"url":"https://author.example/charts"},{"url":"https://mirror.example/a.zip"},
+                {"url":"https://pixeldrain.com/api/file/BcD23"},{"url":"https://drive.google.com/folderview?id=folder"}],
+                "relatedLinks":[{"url":"https://foreign.example/related.7z"}] } }
+              </script>
+            </body></html>
+            """, PlaylistCollectionDocumentKind.Download);
+        if (matches)
+        {
+            AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+                ("https://author.example/charts", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+                ("https://mirror.example/a.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+                ("https://pixeldrain.com/api/file/BcD23", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        }
+        else
+        {
+            AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body);
+        }
+    }
+
+    /// <summary>BMS SEARCHに当該作品または別作品の省略形だけがある場合、収集では関連ZIPを配布候補に加えません。
+    /// 通常URL取得は旧リンクの選択を維持します。</summary>
+    [TestMethod]
+    [DataRow("wanted")]
+    [DataRow("other")]
+    public void BmsSearchPage_SummaryDoesNotPromoteRelatedArchive(string id)
+    {
+        var uri = new Uri("https://bmssearch.net/bmses/wanted");
+        string html = $$"""
+            <html><body><script type="application/json">
+              {"id":"{{id}}","title":"作品","relatedLinks":[{"url":"https://foreign.example/related.zip"}]}
+            </script><a href="https://foreign.example/related.zip">Related work</a></body></html>
+            """;
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body);
+        Assert.AreEqual(new Uri("https://foreign.example/related.zip"), PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+    }
+
+    /// <summary>純JSONとJSONだけを埋めたHTMLから、掲載された二つの本体ミラーを掲載順に一度ずつ返します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BmsSearchPage_ReadsEachPublishedMirrorOnce(bool embedded)
+    {
+        const string json = """{"id":"wanted","downloads":[{"url":"/primary.zip"},{"url":"/mirror.zip"}]}""";
+        string text = embedded ? $"<html><body><script type='application/json'>{json}</script></body></html>" : json;
+        var page = PlaylistCollectionPage.Parse(new Uri("https://bmssearch.net/bmses/wanted"), text, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body,
+            ("https://bmssearch.net/primary.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://bmssearch.net/mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>旧形式の作品配布を維持し、イベントのパッケージを埋込みや同じURLのanchorから採用しません。</summary>
+    [TestMethod]
+    public void LegacyVenue_AllowsCoreButExcludesEventPackage()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://venue.bmssearch.net/entry/17"), """
+            <html><body><a href="https://foreign.example/event.zip">Whole event</a>
+              <script type="application/json">
+                {"bms":{"downloadLinks":[{"type":"CORE","downloadURL":"https://mirror.example/song.7z"}]},
+                 "event":{"packages":[{"type":"CORE","downloadURL":"https://foreign.example/event.zip"}]}}
+              </script>
+            </body></html>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://mirror.example/song.7z", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>識別子のない既知共有ページの旧リンクとMediaFireの同一提供元のミラーを収集でき、外部リンクや共有ページ上の難度表メタは除外します。</summary>
+    [TestMethod]
+    public void KnownPages_KeepBoundedLegacyLinksAndMediaFireMirrors()
+    {
+        var bmsSearch = PlaylistCollectionPage.Parse(new Uri("https://bmssearch.net/bmses/wanted"),
+            """<html><body><a href="https://author.example/charts">table</a><a href="https://mirror.example/a.zip">download</a><a href="/bmses/another">other</a></body></html>""",
+            PlaylistCollectionDocumentKind.Download);
+        AssertLinks(bmsSearch, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://mirror.example/a.zip", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.Download));
+
+        var mediaFire = PlaylistCollectionPage.Parse(new Uri("https://www.mediafire.com/file/id"),
+            """
+            <html><head><meta name="bmstable" content="/unrelated-header.json"></head><body>
+              <a id="downloadButton" href="/a">first</a>
+              <a class="popsok" href="https://download1.mediafire.com/b">second</a>
+              <a class="popsok" href="https://other.example/ignore">unrelated</a>
+              <a href="/ignored">unmarked</a>
+            </body></html>
+            """, PlaylistCollectionDocumentKind.Download);
+        AssertLinks(mediaFire, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://www.mediafire.com/a", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.Download),
+            ("https://download1.mediafire.com/b", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>Manbowの配布欄で先頭に追加物があっても、本体と明示ミラーだけを本体として収集します。
+    /// パッケージ由来では実照合を要する役割を保ち、通常URL取得では従来条件に合う先頭候補を選びます。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Manbow_CollectsExplicitExtensionlessMirrorsOnlyInDistributionCell(bool startsWithBga)
+    {
+        var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        string leadingLink = startsWithBga ? """追加BGA <a href="https://author.example/bga.zip">Download</a><br>""" : "";
+        string html = $"""
+            <html><body><table>
+              <tr><th>Download Address</th><td>
+                {leadingLink}
+                <a href="https://author.example/table">Body</a><br>
+                <a href="../files/Current">Body Mirror</a><br>
+                <a href="https://author.example/extra.zip">BGA Mirror</a><br>
+                <a href="https://author.example/contact">Contact</a><br>
+                <a href="https://drive.google.com/drive/u/0/folders/example">Mirror</a><br>
+                <a href="https://mirror.example/current.7z">Mirror</a>
+              </td></tr>
+              <tr><th>Other Works</th><td><a href="https://mirror.example/other.7z">Mirror</a></td></tr>
+            </table></body></html>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+        foreach (PlaylistPackageCandidateRole parent in new[] { PlaylistPackageCandidateRole.Body, PlaylistPackageCandidateRole.Diff, PlaylistPackageCandidateRole.Package })
+        {
+            PlaylistPackageCandidateRole expected = parent == PlaylistPackageCandidateRole.Package ? PlaylistPackageCandidateRole.Package : PlaylistPackageCandidateRole.Body;
+            AssertLinks(page, FirstMd5, parent,
+                ("https://author.example/table", expected, PlaylistCollectionDocumentKind.Download),
+                ("https://manbow.nothing.sh/files/Current", expected, PlaylistCollectionDocumentKind.Download),
+                ("https://mirror.example/current.7z", expected, PlaylistCollectionDocumentKind.Download));
+        }
+        Assert.AreEqual(new Uri(startsWithBga ? "https://author.example/bga.zip" : "https://mirror.example/current.7z"),
+            PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+    }
+
+    /// <summary>Manbowの収集では独立した英語のDIFFラベルを差分として除き、differentを含む本体とミラーを選びます。
+    /// 通常URL取得では先頭リンクを選ぶ従来の条件を使います。</summary>
+    [TestMethod]
+    public void Manbow_CollectionRecognizesDiffAsAWord()
+    {
+        var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        const string html = """
+            <table><tr><th>Download Address</th><td>
+              DIFF<a href="/patch.zip">Download</a><br>
+              <a href="/body.zip">Different edition</a><br>
+              <a href="/extra.zip">Mirror (diff)</a><br>
+              <a href="/mirror.zip">Different mirror</a>
+            </td></tr></table>
+            """;
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://manbow.nothing.sh/body.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        Assert.AreEqual(new Uri("https://manbow.nothing.sh/patch.zip"), PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+    }
+
+    /// <summary>Manbowの収集では名前アンカーをリンクに数えず、本体と、名前アンカーを挟んで前後に説明があるミラーを収集します。
+    /// 通常URL取得は従来どおり、先頭アンカー以降の明示ミラーを選びます。</summary>
+    [TestMethod]
+    public void Manbow_CollectionIgnoresNamedAnchorsInDistributionCell()
+    {
+        var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        const string html = """
+            <table><tr><th>Download Address</th><td>
+              <a name="download"></a><a href="/body.zip">本体</a><br>
+              本体ミラー<a name="marker"></a><a href="/named-prefix.zip">Download</a><br>
+              <a href="/second.zip">Download</a><a name="second"></a>（本体ミラー）<br>
+              <a href="/third.zip">Mirror</a>
+            </td></tr></table>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body,
+            ("https://manbow.nothing.sh/body.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/named-prefix.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/second.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/third.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        Assert.AreEqual(new Uri("https://manbow.nothing.sh/third.zip"), PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+    }
+
+    /// <summary>Manbowの収集ではリンク後の説明から先頭の追加物と追加BGAミラーを除き、後置の本体ミラーを採用します。
+    /// 同じ行のリンク間の説明は次のリンクに、行末の説明は直前のリンクにだけ適用します。</summary>
+    [TestMethod]
+    public void Manbow_AssociatesDistributionLabelsWithTheirLinks()
+    {
+        var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        const string html = """
+            <table><tr><th>Download Address</th><td>
+              <a href="/first-extra.zip">Download</a>（追加BGA）<br>
+              <a href="/body.zip">本体</a> 差分 <span><a href="/diff.zip">Mirror</a></span><br>
+              <a href="/bga.zip">Mirror</a>（追加BGA）<br>
+              <strong><a href="/mirror-one.zip">Download</a></strong> <span>（本体ミラー）</span><br>
+              追加BGA<br>
+              <a href="/mirror-two.zip">Mirror</a><br>
+              <a href="/contact">連絡先</a> <nobr>本体ミラー</nobr> <a href="/mirror-three.zip">Download</a>
+            </td></tr></table>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://manbow.nothing.sh/body.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/mirror-one.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/mirror-two.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/mirror-three.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        Assert.AreEqual(new Uri("https://manbow.nothing.sh/first-extra.zip"), PlaylistUrlAcquisitionWorkflow.ResolveSharedDownloadPageUri(uri, html));
+    }
+
+    /// <summary>作者HTMLと明示した表・マニフェストを読み、既知共有ページのファイル判定の優先順位も保ちます。</summary>
+    [TestMethod]
+    [DataRow("https://author.example/download.zip", "text/html", nameof(PlaylistCollectionDocumentKind.Download), true)]
+    [DataRow("https://author.example/download", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.Download), false)]
+    [DataRow("https://drive.usercontent.google.com/download?id=fileId", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.Download), true)]
+    [DataRow("https://drive.usercontent.google.com/archive.zip", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.Download), false)]
+    [DataRow("https://venue.bmssearch.net/entry/17", "application/json", nameof(PlaylistCollectionDocumentKind.Download), true)]
+    [DataRow("https://venue.bmssearch.net/entry/17/manifest", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.VenueManifest), true)]
+    [DataRow("https://author.example/header", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.TableHeader), true)]
+    [DataRow("https://author.example/data", "application/octet-stream", nameof(PlaylistCollectionDocumentKind.TableData), true)]
+    public void ShouldReadCollectionPage_UsesKindMimeAndKnownSiteRules(string url, string mediaType, string kind, bool expected)
+    {
+        var uri = new Uri(url);
+        using var content = new StringContent("body", encoding: null, mediaType: mediaType);
+        using var message = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        using var response = new AppHttpResponse(uri, message, Stream.Null);
+
+        Assert.AreEqual(expected, PlaylistUrlAcquisitionWorkflow.ShouldReadCollectionPage(uri, response, Enum.Parse<PlaylistCollectionDocumentKind>(kind)));
+    }
+
+    /// <summary>正規形に合うPixeldrain共有URLだけをIDの大小文字を保って直接URLへ変換します。</summary>
+    [TestMethod]
+    [DataRow("https://pixeldrain.com/u/aBcd_9", "https://pixeldrain.com/api/file/aBcd_9")]
+    [DataRow("http://www.pixeldrain.com/u/iD-9/?view=1#file", "https://pixeldrain.com/api/file/iD-9")]
+    [DataRow("https://pixeldrain.com/u/abc", null)]
+    [DataRow("https://pixeldrain.com/u/aBcd_9/more", null)]
+    [DataRow("https://pixeldrain.com/u/aBcd%2f9", null)]
+    [DataRow("https://pixeldrain.com:444/u/aBcd", null)]
+    [DataRow("https://name@pixeldrain.com/u/aBcd", null)]
+    [DataRow("https://pixeldrain.com.other.example/u/aBcd", null)]
+    [DataRow("https://pixeldrain.com/U/aBcd", null)]
+    [DataRow("ftp://pixeldrain.com/u/aBcd", null)]
+    public void NormalizeDownloadUri_OnlyConvertsWellFormedPixelDrainShare(string url, string? normalized)
+    {
+        Uri original = new(url);
+        Assert.AreEqual(normalized ?? original.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(original).AbsoluteUri);
+    }
+
+    private static void AssertLinks(PlaylistCollectionPage page, string md5, PlaylistPackageCandidateRole inheritedRole,
+        params (string Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind)[] expected)
+    {
+        CollectionAssert.AreEqual(expected, page.GetLinks(md5, inheritedRole)
+            .Select(link => (link.Uri.AbsoluteUri, link.Role, link.Kind)).ToArray());
+    }
+}

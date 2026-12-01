@@ -344,8 +344,11 @@ public sealed class PlaylistExternalFailureBoundaryTests
             }
             else
             {
-                failure = await SingleRequestHttpServer.AwaitOperationAsync(Assert.ThrowsExactlyAsync<HttpRequestException>(
+                AppHttpRequestException httpException = await SingleRequestHttpServer.AwaitOperationAsync(Assert.ThrowsExactlyAsync<AppHttpRequestException>(
                     () => owner.LoadExternalTableAsync(server.Address, cancellationToken: httpOperation.Token)), httpRequests, httpOperation.Token);
+                Assert.AreEqual((HttpStatusCode)statusCode, httpException.StatusCode);
+                Assert.AreEqual(server.Address, httpException.ResponseUri);
+                failure = httpException;
             }
 
             Assert.AreEqual(1, diagnostics.Count);

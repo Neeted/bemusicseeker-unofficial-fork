@@ -14,6 +14,22 @@ using Ribbit.Logging;
 
 namespace Ribbit.Net;
 
+/// <summary>HTTP の非成功応答を、応答コードと転送後の URI とともに通知します。</summary>
+internal sealed class AppHttpRequestException : HttpRequestException
+{
+    /// <summary>非成功応答から例外を作成します。</summary>
+    /// <param name="statusCode">応答の HTTP ステータス。</param>
+    /// <param name="responseUri">リダイレクト後を含む応答元の URI。</param>
+    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri)
+        : base("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode, null, statusCode)
+    {
+        ResponseUri = responseUri;
+    }
+
+    /// <summary>リダイレクト後を含む応答元の URI です。</summary>
+    internal Uri ResponseUri { get; }
+}
+
 /// <summary>
 /// メタデータ付きの HTTP 応答ストリームを表します。
 /// 応答メッセージとストリームの寿命をまとめて管理し、呼び出し側は <see cref="IDisposable"/> として扱えます。
@@ -648,8 +664,9 @@ internal sealed class AppHttpClient
             {
                 LogRequestFailure(method.Method, uri, httpResponseMessage, null, null);
                 HttpStatusCode statusCode = httpResponseMessage.StatusCode;
+                Uri responseUri = httpResponseMessage.RequestMessage?.RequestUri ?? uri;
                 httpResponseMessage.Dispose();
-                throw new HttpRequestException("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode);
+                throw new AppHttpRequestException(statusCode, responseUri);
             }
             return httpResponseMessage;
         }

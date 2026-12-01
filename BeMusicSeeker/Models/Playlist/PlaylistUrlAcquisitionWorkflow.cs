@@ -572,7 +572,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return input;
     }
 
-    /// <summary>対応する共有URLを取得用へ変換し、Driveのresourcekeyを初回要求から使えるクエリ値として保持します。</summary>
+    /// <summary>対応する共有URLを取得用へ変換し、DriveのresourcekeyやPixeldrainのファイルIDを保持します。</summary>
     internal static Uri NormalizeDownloadUri(Uri uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)
@@ -581,7 +581,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         try
         {
-            return new Uri(NormalizeDownloadUrlString(uri.ToString()), UriKind.Absolute);
+            string pixelDrainId = ReadPixelDrainFileId(uri, "/u/");
+            return pixelDrainId != null
+                ? new Uri("https://pixeldrain.com/api/file/" + pixelDrainId)
+                : new Uri(NormalizeDownloadUrlString(uri.ToString()), UriKind.Absolute);
         }
         catch (UriFormatException)
         {
@@ -771,7 +774,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return true;
         }
-        if (IsKnownDownloadLandingPageUri(uri))
+        if (ReadPixelDrainFileId(uri, "/api/file/") != null || IsKnownDownloadLandingPageUri(uri))
         {
             return true;
         }

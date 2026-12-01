@@ -3,11 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Ribbit.Net;
 
 namespace BeMusicSeeker.Models;
@@ -72,14 +69,37 @@ internal sealed class AppPlaylistExternalPackageLookupHttpClient : IPlaylistExte
     }
 
     /// <inheritdoc />
-    public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
+    /// <remarks>送信から本文の読取り完了まで、クライアント生成時の既定期限を使います。</remarks>
+    /// <exception cref="InvalidDataException">宣言長または展開後の本文が 2 MiB を超えます。</exception>
+    /// <exception cref="TaskCanceledException">要求期限を超えた場合。内部例外は <see cref="TimeoutException"/> です。</exception>
+    public async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
     {
-        return httpClient.GetStringAsync(uri, Encoding.UTF8, cancellationToken);
+        const int maxMetadataBytes = 2 * 1024 * 1024;
+        using CancellationTokenSource deadline = httpClient.CreateRequestDeadline();
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            CancellationToken requestToken = requestCancellation.Token;
+            using AppHttpResponse response = await httpClient.OpenReadAsync(uri, Timeout.InfiniteTimeSpan, requestToken).ConfigureAwait(false);
+            if (response.ContentLength > maxMetadataBytes)
+            {
+                throw new InvalidDataException("Playlist lookup metadata exceeds 2 MiB.");
+            }
+
+            (string text, bool _) = await ExternalPlaylistContentReader.ReadAsync(
+                response.ResponseStream, detectKind: false, maxMetadataBytes, maxMetadataBytes, requestToken).ConfigureAwait(false);
+            requestToken.ThrowIfCancellationRequested();
+            return text.TrimStart('\uFEFF');
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TaskCanceledException("Playlist lookup request timed out.", new TimeoutException("The request timed out.", error), requestCancellation.Token);
+        }
     }
 }
 
 /// <summary>
-/// 外部 API から取得した本体パッケージ候補を表します。
+/// 外部取得元から得た配布候補を表します。
 /// </summary>
 internal sealed class PlaylistExternalPackageLookupResult
 {
@@ -88,16 +108,21 @@ internal sealed class PlaylistExternalPackageLookupResult
     /// </summary>
     /// <param name="providerId">候補を返した provider の識別名。</param>
     /// <param name="chartMd5">検索対象の譜面 MD5。</param>
-    /// <param name="downloadUri">直接ダウンロード相当として扱う候補 URL。</param>
+    /// <param name="downloadUri">配布物または配布ページを示す HTTP(S) の候補 URL。</param>
     /// <param name="fileName">API が返したファイル名。未提供の場合は空文字列。</param>
     /// <param name="fileSize">API が返したファイルサイズ。未提供の場合は <see langword="null"/>。</param>
-    internal PlaylistExternalPackageLookupResult(string providerId, string chartMd5, Uri downloadUri, string fileName = null, long? fileSize = null)
+    /// <param name="role">取得元で示された候補の役割。</param>
+    /// <param name="includedMd5s">取得元が示した同梱譜面の MD5。未提供の場合は空。</param>
+    internal PlaylistExternalPackageLookupResult(string providerId, string chartMd5, Uri downloadUri, string fileName = null,
+        long? fileSize = null, PlaylistPackageCandidateRole role = PlaylistPackageCandidateRole.Package, IReadOnlyList<string> includedMd5s = null)
     {
         ProviderId = providerId ?? string.Empty;
         ChartMd5 = chartMd5 ?? string.Empty;
         DownloadUri = downloadUri ?? throw new ArgumentNullException(nameof(downloadUri));
         FileName = fileName ?? string.Empty;
         FileSize = fileSize;
+        Role = role;
+        IncludedMd5s = includedMd5s == null ? [] : Array.AsReadOnly(includedMd5s.ToArray());
     }
 
     /// <summary>
@@ -111,7 +136,7 @@ internal sealed class PlaylistExternalPackageLookupResult
     internal string ChartMd5 { get; }
 
     /// <summary>
-    /// 直接ダウンロード相当として扱う候補 URL です。
+    /// 配布物または配布ページを示す HTTP(S) の候補 URL です。
     /// </summary>
     internal Uri DownloadUri { get; }
 
@@ -124,6 +149,12 @@ internal sealed class PlaylistExternalPackageLookupResult
     /// API が返したファイルサイズです。信頼境界外の値なので、ダウンロード時のサイズ検査は別途行います。
     /// </summary>
     internal long? FileSize { get; }
+
+    /// <summary>取得元で示されたパッケージ・本体・差分の役割です。</summary>
+    internal PlaylistPackageCandidateRole Role { get; }
+
+    /// <summary>取得元が示した同梱譜面の正規 MD5 です。実際の同梱内容は取得後に検査します。</summary>
+    internal IReadOnlyList<string> IncludedMd5s { get; }
 }
 
 /// <summary>
@@ -391,39 +422,8 @@ internal sealed class GingerPlaylistExternalPackageLookupProvider : IPlaylistExt
     /// <returns>候補を取得できた場合は <see langword="true"/>。</returns>
     internal static bool TryParseLookupResult(string chartMd5, string json, out PlaylistExternalPackageLookupResult result)
     {
-        result = null;
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return false;
-        }
-        try
-        {
-            var root = JObject.Parse(json);
-            // NOTE:
-            // Ginger は downloadURL を直ダウンロード相当の契約点として公開しているため、
-            // md5s や shardMD5 は補助情報として扱い、導入可否は既存ダウンロード検証で判断します。
-            string downloadUrl = root.Value<string>("downloadURL");
-            if (!PlaylistExternalPackageLookupUriSupport.TryCreateDirectDownloadCandidateUri(downloadUrl, out Uri downloadUri))
-            {
-                return false;
-            }
-            result = new PlaylistExternalPackageLookupResult(
-                ProviderIdValue,
-                NormalizeMd5(chartMd5),
-                downloadUri,
-                root.Value<string>("fileName"),
-                root.Value<long?>("fileSize"));
-            return true;
-        }
-        catch (Exception failure) when (failure is JsonException or FormatException or InvalidCastException or OverflowException)
-        {
-            return false;
-        }
-    }
-
-    private static string NormalizeMd5(string chartMd5)
-    {
-        return (chartMd5 ?? string.Empty).ToLowerInvariant();
+        result = PlaylistExternalPackageLookupService.ParseGinger(ProviderIdValue, (chartMd5 ?? string.Empty).ToLowerInvariant(), json);
+        return result != null;
     }
 }
 
@@ -486,59 +486,43 @@ internal sealed class KonmaiPlaylistExternalPackageLookupProvider : IPlaylistExt
     /// <returns>候補を取得できた場合は <see langword="true"/>。</returns>
     internal static bool TryParseLookupResult(string chartMd5, string json, out PlaylistExternalPackageLookupResult result)
     {
-        result = null;
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return false;
-        }
-        try
-        {
-            var root = JObject.Parse(json);
-            // NOTE:
-            // Konmai は成功時に data.song_url を返す契約だが、エラー形状にも data が混在する可能性を避けるため
-            // result == success も確認してから URL を採用します。
-            if (!string.Equals(root.Value<string>("result"), "success", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-            if (root["data"] is not JObject data) { return false; }
-            string downloadUrl = data.Value<string>("song_url");
-            if (!PlaylistExternalPackageLookupUriSupport.TryCreateDirectDownloadCandidateUri(downloadUrl, out Uri downloadUri))
-            {
-                return false;
-            }
-            result = new PlaylistExternalPackageLookupResult(
-                ProviderIdValue,
-                NormalizeMd5(chartMd5),
-                downloadUri,
-                data.Value<string>("song_name"));
-            return true;
-        }
-        catch (Exception failure) when (failure is JsonException or FormatException or InvalidCastException or OverflowException)
-        {
-            return false;
-        }
-    }
-
-    private static string NormalizeMd5(string chartMd5)
-    {
-        return (chartMd5 ?? string.Empty).ToLowerInvariant();
+        result = PlaylistExternalPackageLookupService.ParseKonmai((chartMd5 ?? string.Empty).ToLowerInvariant(), json);
+        return result != null;
     }
 }
 
 /// <summary>
 /// 複数の外部 API provider を優先順に扱い、候補 URL のダウンロード試行までを制御します。
 /// </summary>
-internal sealed class PlaylistExternalPackageLookupService
+internal sealed partial class PlaylistExternalPackageLookupService
 {
     private readonly IReadOnlyList<IPlaylistExternalPackageLookupProvider> providers;
+    private readonly IPlaylistExternalPackageLookupHttpClient lookupHttpClient;
 
     /// <summary>
     /// 指定した provider 群を優先順として初期化します。
     /// </summary>
     /// <param name="providers">優先順に並べた provider 群。</param>
     internal PlaylistExternalPackageLookupService(IEnumerable<IPlaylistExternalPackageLookupProvider> providers)
+        : this(new AppPlaylistExternalPackageLookupHttpClient(), providers)
     {
+    }
+
+    /// <summary>収集候補の取得に使う HTTP 境界を指定して初期化します。</summary>
+    /// <param name="lookupHttpClient">提供元 API の取得に使う HTTP 境界。</param>
+    internal PlaylistExternalPackageLookupService(IPlaylistExternalPackageLookupHttpClient lookupHttpClient)
+        : this(lookupHttpClient,
+        [
+            new GingerPlaylistExternalPackageLookupProvider(lookupHttpClient),
+            new KonmaiPlaylistExternalPackageLookupProvider(lookupHttpClient)
+        ])
+    {
+    }
+
+    private PlaylistExternalPackageLookupService(IPlaylistExternalPackageLookupHttpClient lookupHttpClient,
+        IEnumerable<IPlaylistExternalPackageLookupProvider> providers)
+    {
+        this.lookupHttpClient = lookupHttpClient ?? throw new ArgumentNullException(nameof(lookupHttpClient));
         this.providers = [.. providers ?? throw new ArgumentNullException(nameof(providers))];
         if (this.providers.Count == 0)
         {
@@ -552,11 +536,7 @@ internal sealed class PlaylistExternalPackageLookupService
     /// <returns>Ginger、Konmai の順に問い合わせるサービス。</returns>
     internal static PlaylistExternalPackageLookupService CreateDefault()
     {
-        return new PlaylistExternalPackageLookupService(
-        [
-            new GingerPlaylistExternalPackageLookupProvider(),
-            new KonmaiPlaylistExternalPackageLookupProvider()
-        ]);
+        return new PlaylistExternalPackageLookupService(new AppPlaylistExternalPackageLookupHttpClient());
     }
 
     /// <summary>
@@ -613,7 +593,7 @@ internal sealed class PlaylistExternalPackageLookupService
             {
                 throw;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
             {
                 sawLookupFailure = true;
                 Log("playlist_external_package_lookup provider_failed provider=" + provider.ProviderId + " md5=" + chartMd5 + Environment.NewLine + ex);
@@ -726,51 +706,4 @@ internal sealed class PlaylistExternalPackageLookupService
     }
 
 
-}
-
-/// <summary>
-/// 外部 API から得た URL をダウンロード候補として扱える形か検証します。
-/// </summary>
-internal static class PlaylistExternalPackageLookupUriSupport
-{
-    private static readonly string[] ArchiveExtensions = [".zip", ".7z", ".rar", ".lzh"];
-
-    /// <summary>
-    /// HTTP/HTTPS の absolute URI かつ直ダウンロード相当のファイル名に見える URL のみを候補として受け入れます。
-    /// </summary>
-    /// <param name="value">検証する URL 文字列。</param>
-    /// <param name="uri">検証に成功した URI。</param>
-    /// <returns>直ダウンロード相当の候補 URL の場合は <see langword="true"/>。</returns>
-    internal static bool TryCreateDirectDownloadCandidateUri(string value, out Uri uri)
-    {
-        uri = null;
-        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri parsedUri))
-        {
-            return false;
-        }
-        if (!string.Equals(parsedUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(parsedUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        if (!IsDirectDownloadCandidateFileName(Path.GetFileName(parsedUri.AbsolutePath)))
-        {
-            return false;
-        }
-        uri = parsedUri;
-        return true;
-    }
-
-    private static bool IsDirectDownloadCandidateFileName(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-        {
-            return false;
-        }
-        if (ChartFileKindResolver.IsSupportedChartFilePath(fileName))
-        {
-            return true;
-        }
-        return ArchiveExtensions.Any(extension => fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
-    }
 }

@@ -40,14 +40,23 @@ URLセルクリックの単体操作は、`AutoInstall` が有効で起動時フ
 
 毎回、外部へMD5を送ること、再配布許諾が不明な場合があること、作者・正規配布元を優先すべきこと、一時容量・時間、本体パッケージ取得後は必要に応じて保留画面から統合することを確認します。
 
-| 順序 | 問合せ先 | 採用条件 |
-| --- | --- | --- |
-| 1 | `https://gingerrush.com/download/package/{md5}` | `downloadURL` がHTTP(S)の直接取得候補。不要な `md5s` 等は検証しない。 |
-| 2 | `https://bms.alvorna.com/api/hash?md5={md5}` | `result=success` で `data.song_url` がHTTP(S)の直接取得候補。 |
+このメニューはMD5ごとに、まずGingerの `https://gingerrush.com/download/package/{md5}` で `downloadURL` を照会します。候補なし・取得失敗ならKonmaiの `https://bms.alvorna.com/api/hash?md5={md5}` へ進み、成功応答の `data.song_url` を使います。配布先の応答から対応ファイルを直接保存できた時点で、そのMD5の処理を終えます。共有ページのHTMLは解決しません。
 
-URLパスから対応する譜面・アーカイブ名を判定できるものだけを候補とし、共有ページHTMLの再解決やAPI応答の任意リンク探索は行いません。候補なし・取得失敗なら次の提供元を試し、ダウンロード成功ならそのMD5を終えます。同じ操作内の成功済み・失敗済みURLは再取得せず、次回操作へその状態を持ち越しません。
+同じ操作内の成功済み・失敗済みURLは再取得せず、次回操作へその状態を持ち越しません。MD5ごとに逐次処理し、取消後は新しい問合せ・取得を始めません。取得済みファイルは通常と同じ導入受付へ渡します。結果は対象数、成功、候補なし、成功済み重複、失敗済み重複、サイズ上限、対象外、失敗、取消を区別します。
 
-MD5ごとに逐次処理し、取消後は新しい問合せ・取得を始めません。取得済みファイルは通常と同じ導入受付へ渡します。結果は対象数、成功、候補なし、成功済み重複、失敗済み重複、サイズ上限、対象外、失敗、取消を区別します。
+### 収集サービスの取得元と候補
+
+`PlaylistExternalPackageLookupService.LookupCandidatesAsync` は、指定した取得元について、対象譜面の候補URLとその役割を返します。収集用のページ解析は、その候補の応答から作品の配布リンクや難度表を解決します。
+
+| 取得元 | 問合せ先と候補 |
+| --- | --- |
+| GingerRush | `https://gingerrush.com/api/v1/files/package/{md5}` の `downloadURL` をパッケージ候補にする。配布停止の応答は採用しない。`songs[].md5` から32桁の16進MD5だけを正規化し、重複を除いた同梱候補を得る。 |
+| Konmai | `https://bms.alvorna.com/api/hash?md5={md5}` の成功応答にある `data.song_url` をパッケージ候補にする。 |
+| 行URL | 選択行が示す本体URLと差分URLを、それぞれ本体と差分の候補にする。 |
+| BMS SEARCH | `https://api.bmssearch.net/v1/patterns/{md5}` に `file.hashMd5` があれば対象と照合し、直下の `downloads[].url` を差分候補にする。`bms.id` があれば `/v1/bmses/{id}` を照会し、応答に `id` があれば一致を確認してから作品の `downloads[].url` を本体候補にする。差分が省略されても作品を照会する。関連リンクや別作品は採用しない。 |
+| LR2IR | `https://lr2ir.com/api/charts/{md5}` の `chart.md5` があれば対象と照合し、`body_url` と `diff_url` をそれぞれ本体と差分の候補にする。 |
+
+APIや行に明示されたHTTP(S)の候補は拡張子で限定せず、配布物か共有ページかは取得応答で判定します。メタAPIの本文は宣言長・展開後の実長ともに2 MiBまでです。明示照会ごとに、送信開始から本文完了までクライアント生成時の既定期限（本番30秒）を適用します。期限切れと利用者取消は区別し、どちらも本文の読取りが終わって応答を解放するまで待ちます。404ではその照会から候補を得られなかったものとし、429・503等は応答コードと実応答URIを持つ通信失敗として扱います。APIの明示照会ごとに送信可否を確認し、後続照会を停止しても読取り済みの候補は保持します。
 
 ### ファイル判定と上限
 
@@ -62,6 +71,7 @@ MD5ごとに逐次処理し、取消後は新しい問合せ・取得を始め�
 | Driveの `file/d/{id}`、`open?id=`、Docsの `uc?id=` | `drive.usercontent.google.com/download?id={id}&export=download` へ変換する。元URLの `resourcekey` は不透明なクエリ値として保持し、最初の取得要求から渡す。既存downloadにも `export=download` を付け、キーと確認用クエリを保持する。 |
 | Dropbox | `/scl/fi/` に `dl=1` を設定し、旧直リンクは `dl.dropboxusercontent.com` へ変換する。 |
 | OneDrive | `onedrive.live.com/redir` を `download` へ変換する。 |
+| Pixeldrain | `pixeldrain.com` と `www.pixeldrain.com` の共有パス `/u/{id}` を `https://pixeldrain.com/api/file/{id}` へ変換する。ファイルIDの大小文字を保持し、別ホストや複数のパス要素をIDとみなさない。 |
 
 正規化できない場合は元の許可済みURLを使います。
 
@@ -73,21 +83,27 @@ Driveのキーは一度復号した値をクエリ値として符号化し、繰
 
 取得済みのHTMLとJSONは、構造として解析します。文字コードは、BOM、有効なHTTPの `charset`、本文先頭の `meta`、UTF-8の順に決めます。不明な `charset` は `meta` へ進み、`http-equiv` のShift-JISも扱います。属性とJSON文字列は一回だけ復号し、解析器に通信を委ねません。
 
-当該作品の配布候補とそのscheme検査は同じ集合を使います。無関係な `mailto` や `javascript` を理由に、取得や元ページへのブラウザー代替を拒否しません。本体候補が非HTTPだけなら入力エラーとし、非HTTPへ要求しません。対応候補を選んで通信を開始した後は別候補へ再試行しません。
+当該作品の配布候補とそのscheme検査は同じ集合を使います。無関係な `mailto` や `javascript` を理由に、取得や元ページへのブラウザー代替を拒否しません。通常のURL取得では、本体候補が非HTTPだけなら入力エラーとし、非HTTPへ要求しません。対応候補を選んで通信を開始した後は別候補へ再試行しません。外部取得元からの収集では、同じ配布構造が示す複数のHTTP(S)ミラーを掲載順に候補とします。
 
 | HTMLの取得元 | 解決方法と制限 |
 | --- | --- |
 | Google Drive / usercontent | `download-form` のGETフォームとhidden入力。actionはDrive系ホストのHTTP(S)だけ。 |
 | MediaFire | `downloadButton` または `popsok` のリンク。MediaFire自身またはそのサブドメインだけ。 |
-| `manbow.nothing.sh/event.cgi` | 大小文字・空白を正規化したDownloadAddress見出しの隣接配布セル。先頭本体と明示本体mirrorだけを掲載順で選び、追加BGA等を除く。省略タグでも次項目へ探索を広げない。 |
+| `manbow.nothing.sh/event.cgi` | 大小文字・空白を正規化したDownloadAddress見出しの隣接配布セル。通常URL取得は先頭のリンクと後続の明示本体ミラーのうち、従来の解決条件に合う先頭候補を使う。省略タグでも次項目へ探索を広げない。 |
 | `venue.bmssearch.net` の末尾が数値の作品ページ | 埋込みの `type: CORE` の `downloadURL` またはリンク。イベント全体の `packages` を除き、リンク経由でも復活させない。 |
 | `bmssearch.net/bmses/` | 埋込みの `downloads[].url` またはリンク。 |
 
-後二者は直接アーカイブまたは既知の共有ページだけを許可し、他の作品・会場ページへ再帰しません。再帰は最大4段、フラグメントを除いたURIで循環を止めます。解決先にも同じURI・サイズ・ファイル判定を適用します。
+通常のURL取得では後二者の解決先を直接アーカイブまたは既知の共有ページに限定し、他の作品・会場ページへ再帰しません。再帰は最大4段、フラグメントを除いたURIで循環を止めます。解決先にも同じURI・サイズ・ファイル判定を適用します。
+
+収集ではvenue・BMS SEARCHの当該作品の明示配布欄に加え、ManbowのDownloadAddress欄の本体・明示ミラーも、拡張子やホストを問わずHTTP(S)候補とします。Manbowでは取得先の `href` を持つアンカーをリンクとして扱います。リンク本文と同じ行の説明から追加BGA・差分（英語では単語 `DIFF`）などを除き、残った先頭の本体と後続の明示本体ミラーを掲載順に選びます。リンクの直前にある説明はそのリンクに、行末にある後置の説明は直前のリンクに適用します。同じ行の二つのリンクに挟まれた説明は後ろのリンクに属します。差分候補からこのページに到達しても解決先は本体とし、パッケージ候補から到達した場合は対象譜面の実照合を要するパッケージの役割を保ちます。Driveのフォルダは候補から外します。識別子なしの旧埋込みや旧anchorには従来の解決先条件を適用します。
 
 Driveフォルダ、JavaScript操作、CAPTCHA、ログイン、同意フォーム、ブラウザーの取得イベントが必要な配布元は自動解決しません。埋込み解析は現在の形式に依存し、形式変更を成功と推定しません。
 
-venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE、BMS SEARCHはURLの作品IDに一致しdownloads[].urlを持つ完全データを使います。同ID省略形・relatedLinks・別作品・イベントpackagesは除きます。当該配布構造が読めたら除外物をanchorで復活させません。既知Next文字列を文書順に連結し、通常JSONレコードだけを読み、I/HL等や汎用Flight参照解決は扱いません。識別子なしの旧埋込みとanchorだけの既存入力は維持します。
+venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE、BMS SEARCHはURLの作品IDに一致しdownloads[].urlを持つ完全データを使います。同ID省略形・relatedLinks・別作品・イベントpackagesは除きます。当該配布構造が読めたら除外物をanchorで復活させません。収集では、BMS SEARCHの作品IDとタイトルを持つ省略形だけがある場合も、関連リンクや任意のanchorを配布候補に加えません。既知Next文字列を文書順に連結し、通常JSONレコードだけを読み、I/HL等や汎用Flight参照解決は扱いません。純JSONとHTMLの埋込みJSONはそれぞれ一度だけ読み、配布候補の掲載順を保ちます。識別子なしの旧埋込みとanchorだけの既存入力は維持します。
+
+既知の作品・共有ページでは、そのページ専用の配布構造から候補を取得します。それ以外の一般HTMLでは、作者が明示した `meta[name=bmstable]` の `content` を難度表ヘッダーとして読みます。`data_url` の指す表を一度解析してMD5で索引化し、対象MD5に一致する行の `url` を本体、`url_diff` を差分とします。HTML、ヘッダー、表データの各段で、相対参照はその応答の最終URIから解決します。作者HTMLの任意リンクは候補にしません。
+
+venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ作品に対応するvenueのマニフェストだけを読みます。v1の `resources` のうち `type=core` は本体、`type=diff` は差分として、応答の最終URIから `url` を解決します。作品識別情報があるvenueとBMS SEARCHのページでは、別作品や紐付けのないanchorを採用しません。作品の配布構造が示す本体・差分の役割を使います。パッケージ候補から作品ページとマニフェストを解決する場合は、対象譜面が含まれることを作品の一致だけから判断できないため、パッケージの役割を維持します。対象MD5に一致した難度表の行では行が示す本体・差分の役割を使います。
 
 ### URL本文の無受信期限と終了
 
@@ -157,6 +173,8 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | queryキー/値・共有IDの有意なcaseと同実体抑止 | `PlaylistUrlAcquisitionWorkflow.CreatePlaylistUrlDownloadKey`、`DownloadCandidateAsync` | `DownloadCandidate_PreservesSignificantUrlCaseAndSuppressesSameFile` はqueryキー/値、Drive/MediaFire IDを別本文・実書込みで区別し、scheme/host/fragment・共有別表記・resourcekeyや揮発tokenの差は一保存へ抑止する。 |
 | 循環と非CORE除外でのcase保持 | `PlaylistUrlAcquisitionWorkflow` | `DownloadCandidate_SharedPageDistinguishesCaseAndStopsFragmentCycle` はcase別ページの実保存とfragment循環の早期停止を要求順で区別する。`DownloadCandidate_NonCoreExclusionPreservesCaseDistinctAnchor` は同じ非COREの表記違いを除外し、case別anchorだけを取得・保存する。 |
 | 作品の配布構造に一致する候補の採用 | `PlaylistUrlAcquisitionWorkflow` | `PlaylistUrlAcquisitionOwnershipTests.DownloadCandidate_SelectsOnlyCurrentWorkDistribution` と既存の共有ページのケース。 |
+| 収集候補の取得元・役割・対象照合とHTTPの失敗 | `PlaylistExternalPackageLookupService.LookupCandidatesAsync`、`AppPlaylistExternalPackageLookupHttpClient.GetStringAsync` | [`PlaylistCollectionLookupTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionLookupTests.cs) は取得元ごとの照会先、対象・役割、送信抑止、応答コードとメタ本文上限を確認する。手動時計と保留中の本文を使い、総期限と利用者取消の区別、読取り終端と応答解放を確認する。 |
+| 収集向けの共有ページ、作者表、venueマニフェスト | `PlaylistCollectionPage`、`PlaylistUrlAcquisitionWorkflow.ShouldReadCollectionPage` | [`PlaylistCollectionPageTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionPageTests.cs) は対象作品、複数ミラー、最終URIからの相対参照、MD5索引、候補役割、本文判定とPixeldrain正規化を確認する。 |
 | API候補・優先順・重複・取消 | [`PlaylistExternalPackageLookupService`](../../../BeMusicSeeker/Models/Playlist/PlaylistExternalPackageLookupService.cs) | [`PlaylistExternalPackageLookupServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistExternalPackageLookupServiceTests.cs) |
 | 失敗実体の再試行抑止とcase別候補への続行 | `PlaylistExternalPackageLookupService`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `LookupService_TriesNextProviderWhenDownloadFails` / `LookupService_DoesNotRetryFailedUrlInSameRun` は優先順、別MD5での同実体抑止とcase別候補の成功を確認する。`LookupService_DoesNotRetryRedirectedFailedUrlInSameRun` は元・最終失敗キー、`LookupService_SkipsAlreadyDownloadedUrlWithoutTryingLowerPriorityProvider` は成功重複後の下位照会なしを維持する。`ExternalPackageLookup_FailedUrlSuppressesOnlySameCaseFile` はworkspace所有集合から実取得・保存・一回sinkまでを確認する。 |
 | 取得完了と取消の交差、取得済み入力の集約 | [`PlaylistExternalPackageLookupService`](../../../BeMusicSeeker/Models/Playlist/PlaylistExternalPackageLookupService.cs)、[`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistUrlAcquisition.cs) | `LookupService_StopsAtFirstProviderWhenDownloadSucceeds` は成功返却直前の取消でも成功pathを保持する。`DownloadedPackages_CancellationDuringResponseDisposalHandsOffCompletedDownloadsOnce` はAPI・URL一括双方でquery値のcaseだけ違う二本文を保存し、二件目の応答解放中に取り消す。解放前の未引渡し、開始済み取得の終端、二取得物の一回引渡し、次対象の未開始と受理後保持を確認する。導入の受理・利用終端は既存の所有テストへ分担する。 |
