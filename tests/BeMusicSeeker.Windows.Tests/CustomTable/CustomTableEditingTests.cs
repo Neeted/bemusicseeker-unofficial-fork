@@ -233,7 +233,7 @@ public sealed class CustomTableEditingTests
     [DataRow(true)]
     public void InstallDestination_ExplicitArrowSelectionCommitsRawCandidate(bool moveBackUp)
     {
-        WithEditor(2, string.Empty, (table, editor, completed) =>
+        WithEditor([CandidateA, LongCandidate], string.Empty, (_, _, table, editor, completed) =>
         {
             Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
             Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
@@ -244,7 +244,7 @@ public sealed class CustomTableEditingTests
             table.RefreshDisplay();
             Assert.AreSame(editor, EditBox(table)); Assert.AreEqual(0, completed.Count);
             Assert.IsTrue(table.HandleKeyDown(Key.Return, ModifierKeys.None));
-            AssertCommitted(completed, moveBackUp ? CandidateA : CandidateB);
+            AssertCommitted(completed, moveBackUp ? CandidateA : LongCandidate);
         });
     }
 
@@ -435,22 +435,159 @@ public sealed class CustomTableEditingTests
     private static TextBox? EditBox(CustomTableView table)
         => table.Children.OfType<Canvas>().SelectMany(canvas => canvas.Children.OfType<TextBox>()).SingleOrDefault();
 
-    private static void TrackEditPopup(TestWindowPresentationScope scope, CustomTableView table)
+    private static Popup TrackEditPopup(TestWindowPresentationScope scope, CustomTableView table)
     {
         var popup = (Popup)(typeof(CustomTableView).GetField("editSuggestionPopup", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(table)
             ?? throw new InvalidOperationException("候補Popupが見つかりません。"));
         scope.TrackPopup(popup);
+        return popup;
     }
 
-    /// <summary>二件目の候補クリックはその実パスを一回確定して編集を閉じることを確認し、先頭候補を採用する誤りやクリックの二重確定を検出します。</summary>
+    /// <summary>候補の自然幅と編集欄幅の両方を確保し、長くても収まるパスを固定幅で省略する誤りを検出します。</summary>
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(8)]
+    [DataRow(160)]
+    public void InstallDestination_SizesSuggestionsToEditorAndPath(int directoryCount)
+    {
+        string path = CandidateWithLineBreaks + string.Concat(Enumerable.Repeat(@"\WWWWWWWW", directoryCount));
+        WithEditor([CandidateA, path], string.Empty, (scope, popup, table, editor, _) =>
+        {
+            var border = (Border)popup.Child;
+            var list = (ListBox)border.Child;
+            var first = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1);
+            TextBlock label = WPFUtil.FindVisualChild<TextBlock>(row);
+            Assert.AreEqual(first.ActualHeight, row.ActualHeight, 1d, "パスに行区切りが含まれても候補は一行。");
+            StringAssert.Contains(label.Text, "末尾");
+            double popupWidth = ((FrameworkElement)PresentationSource.FromVisual(border).RootVisual).ActualWidth;
+            double visibleWidth = label.ActualWidth;
+            double naturalWidth = NaturalWidth(label);
+            Assert.IsGreaterThanOrEqualTo(editor.Width, popupWidth);
+            if (directoryCount == 0) { Assert.IsLessThan(editor.Width, naturalWidth); }
+            else { Assert.IsGreaterThan(600d, naturalWidth); }
+
+            // 同じ編集セルに標準Popupを開いて画面の制約だけを測る。候補Popupの実配置には手を加えない。
+            double chrome = border.BorderThickness.Left + border.BorderThickness.Right
+                + row.BorderThickness.Left + row.BorderThickness.Right + row.Padding.Left + row.Padding.Right;
+            double desiredWidth = Math.Max(editor.Width, naturalWidth + chrome);
+            var reference = new Popup
+            {
+                PlacementTarget = editor,
+                Placement = popup.Placement,
+                Child = new Border { Width = desiredWidth, Height = 1 }
+            };
+            scope.TrackPopup(reference);
+            reference.IsOpen = true;
+            try
+            {
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var root = (FrameworkElement)PresentationSource.FromVisual(reference.Child).RootVisual;
+                // 画面を超える場合は、末尾の一文字を省略した後の幅で再配置され得る。
+                double tolerance = desiredWidth > root.ActualWidth + 1 ? label.FontSize * 2 : 1;
+                Assert.AreEqual(root.ActualWidth, popupWidth, tolerance);
+                Assert.IsGreaterThanOrEqualTo(Math.Min(naturalWidth, root.ActualWidth - chrome) - tolerance, visibleWidth);
+            }
+            finally { reference.IsOpen = false; }
+            Assert.IsTrue(table.HandleKeyDown(Key.Escape, ModifierKeys.None));
+            Assert.IsTrue(table.HandleKeyDown(Key.Escape, ModifierKeys.None));
+        });
+    }
+
+    /// <summary>画面幅を超える候補は一行で末尾を省略し、スクロールバーを表示しないことを確認します。ツールチップでは元のパスがそのままテキストに渡り、折り返しが有効であることを確認します。</summary>
+    [TestMethod]
+    public void InstallDestination_TrimsLongSuggestionAndShowsFullPathOnHover()
+    {
+        WithEditor([CandidateA, LongCandidate], string.Empty, (scope, popup, table, _, _) =>
+        {
+            ListBox list = WPFUtil.FindVisualChild<ListBox>(popup.Child);
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1);
+            TextBlock label = WPFUtil.FindVisualChild<TextBlock>(row);
+            ScrollViewer viewer = WPFUtil.FindVisualChild<ScrollViewer>(list);
+            Assert.IsGreaterThan(label.ActualWidth, NaturalWidth(label));
+            Assert.AreEqual(TextWrapping.NoWrap, label.TextWrapping);
+            Assert.AreEqual(TextTrimming.CharacterEllipsis, label.TextTrimming);
+            Assert.AreNotEqual(Visibility.Visible, viewer.ComputedHorizontalScrollBarVisibility);
+            Assert.AreNotEqual(Visibility.Visible, viewer.ComputedVerticalScrollBarVisibility);
+
+            var tip = (ToolTip)label.ToolTip;
+            scope.TrackToolTip(tip);
+            tip.PlacementTarget = label;
+            tip.IsOpen = true;
+            try
+            {
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                TextBlock fullPath = WPFUtil.FindVisualChild<TextBlock>(tip);
+                Assert.AreEqual(LongCandidate, fullPath.Text);
+                Assert.AreEqual(TextWrapping.Wrap, fullPath.TextWrapping);
+            }
+            finally { tip.IsOpen = false; }
+            Assert.IsTrue(table.HandleKeyDown(Key.Escape, ModifierKeys.None));
+            Assert.IsTrue(table.HandleKeyDown(Key.Escape, ModifierKeys.None));
+        });
+    }
+
+    /// <summary>候補一行分の高さでも縦バーを表示せず、上下キーで選んだ行を表示してそのパスを確定します。</summary>
+    [TestMethod]
+    public void InstallDestination_ArrowKeysRevealSuggestionsWithoutVerticalBar()
+    {
+        string[] paths = [CandidateA, CandidateB, @"C:\BMS\C"];
+        WithEditor(paths, string.Empty, (_, popup, table, _, completed) =>
+        {
+            ListBox list = WPFUtil.FindVisualChild<ListBox>(popup.Child);
+            list.MaxHeight = ((ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0)).ActualHeight;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            ScrollViewer viewer = WPFUtil.FindVisualChild<ScrollViewer>(list);
+            Assert.IsGreaterThan(0d, viewer.ScrollableHeight);
+            Assert.AreNotEqual(Visibility.Visible, viewer.ComputedVerticalScrollBarVisibility);
+            foreach (string path in paths)
+            {
+                Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
+                AssertVisiblePath(path);
+            }
+            Assert.IsTrue(table.HandleKeyDown(Key.Up, ModifierKeys.None));
+            AssertVisiblePath(CandidateB);
+            Assert.IsTrue(table.HandleKeyDown(Key.Return, ModifierKeys.None));
+            AssertCommitted(completed, CandidateB);
+            Assert.IsFalse(popup.IsOpen);
+
+            void AssertVisiblePath(string path)
+            {
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var hit = (DependencyObject)list.InputHitTest(new Point(list.ActualWidth / 2, list.ActualHeight / 2));
+                var visible = (ListBoxItem)ItemsControl.ContainerFromElement(list, hit);
+                Assert.AreEqual(path, visible.Content);
+            }
+        });
+    }
+
+    /// <summary>横スクロールバーが重なっていた最終候補の右下を一覧全体からクリックし、元のパスを一回確定して一覧が閉じることを確認します。</summary>
     [TestMethod]
     public void InstallDestination_ClickCommitsTargetCandidate()
     {
-        WithEditor(2, string.Empty, (table, _, completed) =>
+        WithEditor([CandidateA, LongCandidate], string.Empty, (_, popup, _, _, completed) =>
         {
-            Assert.IsTrue(table.HandleEditSuggestionClick(CandidateB));
-            AssertCommitted(completed, CandidateB);
+            ListBox list = WPFUtil.FindVisualChild<ListBox>(popup.Child);
+            var lastRow = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(list.Items.Count - 1);
+            Point bottom = lastRow.TranslatePoint(new Point(0, lastRow.ActualHeight), list);
+            var hit = list.InputHitTest(new Point(list.ActualWidth - 2, bottom.Y - 2)) as UIElement;
+            Assert.IsNotNull(hit);
+            ScrollBar? bar = hit as ScrollBar ?? WPFUtil.FindVisualParent<ScrollBar>(hit);
+            hit.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent });
+            Assert.IsFalse(popup.IsOpen, $"最終行をクリックした後も一覧が開いています。入力先={hit.GetType().Name}, スクロールバー={bar?.Orientation}, 確定通知={completed.Count}件");
+            AssertCommitted(completed, LongCandidate);
         });
+    }
+
+    private static double NaturalWidth(TextBlock label)
+    {
+        // 同じ表示要素を使い、配置先のフォント・DPI・文字の丸めを含めて比較する。
+        Size allocated = label.RenderSize;
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = label.DesiredSize.Width;
+        label.Measure(allocated);
+        return width;
     }
 
     /// <summary>候補数と空/手入力の各条件で編集内部のフォーカス移動は確定せず、外へ出た場合だけ現在入力を確定することを確認し、候補への移動で意図せず保存する誤りを検出します。</summary>
@@ -675,13 +812,19 @@ public sealed class CustomTableEditingTests
 
     private const string CandidateA = @"C:\BMS\A";
     private const string CandidateB = @"C:\BMS\B";
+    private const string CandidateWithLineBreaks = "C:\\BMS\\A\u0085B\u2028C\u2029末尾";
+    private static readonly string LongCandidate = CandidateWithLineBreaks + string.Concat(Enumerable.Repeat(@"\Long_directory_name", 120));
 
     private static void WithEditor(int candidateCount, string initial, Action<CustomTableView, TextBox, List<CustomTableCellEditEndedEventArgs>> action)
+        => WithEditor(new[] { CandidateA, CandidateB }.Take(candidateCount).ToArray(), initial,
+            (_, _, table, editor, completed) => action(table, editor, completed));
+
+    private static void WithEditor(string[] suggestions, string initial,
+        Action<TestWindowPresentationScope, Popup, CustomTableView, TextBox, List<CustomTableCellEditEndedEventArgs>> action)
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             using IDisposable culture = TestCultureScope.UseJapaneseCulture();
-            string[] suggestions = new[] { CandidateA, CandidateB }.Take(candidateCount).ToArray();
             ChartFile chart = ChartFileProjection.WithPackageState(
                 (ChartTestValues.Empty()), initial, string.Empty, string.Empty, suggestions, []);
             var row = LibraryChartRow.FromChartFile(chart);
@@ -698,17 +841,19 @@ public sealed class CustomTableEditingTests
                 Columns = [column],
                 ItemsSource = new List<object> { row }
             };
-            // Popupの所有登録だけに内部参照を使い、開閉のOS状態を判定基準にしません。
-            var popup = (Popup)(typeof(CustomTableView).GetField("editSuggestionPopup", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(table)
-                ?? throw new InvalidOperationException("候補Popupが見つかりません。"));
-            scope.TrackPopup(popup);
+            Popup popup = TrackEditPopup(scope, table);
+            ((FrameworkElement)popup.Child).Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/BeMusicSeeker;component/Themes/Simple Styles.xaml", UriKind.Relative)
+            });
             scope.ShowAndWaitForContentRendered(new Window { Width = 320d, Height = 130d, Content = table });
             var completed = new List<CustomTableCellEditEndedEventArgs>();
             table.CellEditEnded += (_, args) => completed.Add(args);
             Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
             Assert.IsTrue(table.HandleKeyDown(Key.F2, ModifierKeys.None));
             TextBox editor = table.Children.OfType<Canvas>().SelectMany(canvas => canvas.Children.OfType<TextBox>()).Single();
-            action(table, editor, completed);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            action(scope, popup, table, editor, completed);
             Assert.AreEqual(0, table.Children.OfType<Canvas>().SelectMany(canvas => canvas.Children.OfType<TextBox>()).Count());
             CollectionAssert.AreEqual(suggestions, row.Chart.InstallDestinationSuggestions.ToArray());
         });

@@ -550,6 +550,12 @@ public class Resources
 
     public static string Details_install_destination_min_audio_health_invalid => ResourceManager.GetString("Details_install_destination_min_audio_health_invalid", resourceCulture);
 
+    public static string Details_auto_new_install_min_audio_health => ResourceManager.GetString("Details_auto_new_install_min_audio_health", resourceCulture);
+
+    public static string Details_auto_new_install_min_audio_health_description => ResourceManager.GetString("Details_auto_new_install_min_audio_health_description", resourceCulture);
+
+    public static string Details_auto_new_install_min_audio_health_invalid => ResourceManager.GetString("Details_auto_new_install_min_audio_health_invalid", resourceCulture);
+
     public static string Warning_InstallEstimationUnrelated => ResourceManager.GetString("Warning_InstallEstimationUnrelated", resourceCulture);
 
     public static string Warning_InstallEstimationMetadataUnavailable => ResourceManager.GetString("Warning_InstallEstimationMetadataUnavailable", resourceCulture);

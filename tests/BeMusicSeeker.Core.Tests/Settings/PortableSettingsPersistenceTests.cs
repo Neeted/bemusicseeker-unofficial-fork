@@ -175,6 +175,7 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(2, TestSettingsFactory.OpenSettings(files.Path).PlayerResamplingQuality);
         Assert.AreEqual(1, TestSettingsFactory.OpenSettings(files.Path).PlayerMixerThreadCount);
         Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).InstallDestinationAutoApplyMinAudioHealth);
+        Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).AutoNewInstallMinAudioHealth);
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "旧設定のキー欠損");
         File.Delete(files.Path);
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "ファイルなし");
@@ -269,22 +270,36 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(536870912, PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(maximum).HtmlLimitBytes);
     }
 
-    /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めを検出します。</summary>
+    /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>
+    // 引数は検査する設定キー。もう一方のキーは既定99のまま変わらないことも確認する。
     [TestMethod]
-    public void InstallDestinationAudioThresholdRoundTripsWithoutNormalizingInvalidValues()
+    [DataRow("InstallDestinationAutoApplyMinAudioHealth")]
+    [DataRow("AutoNewInstallMinAudioHealth")]
+    public void AudioThresholdRoundTripsWithoutNormalizingInvalidValues(string key)
     {
+        static int Read(Settings settings, string name) => name == "AutoNewInstallMinAudioHealth"
+            ? settings.AutoNewInstallMinAudioHealth : settings.InstallDestinationAutoApplyMinAudioHealth;
+        static int ReadSnapshot(Settings settings, string name)
+        {
+            var snapshot = Models.BmsLibraryInternal.BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+            return name == "AutoNewInstallMinAudioHealth" ? snapshot.AutoNewInstallMinAudioHealth : snapshot.InstallDestinationAutoApplyMinAudioHealth;
+        }
+        string other = key == "AutoNewInstallMinAudioHealth" ? "InstallDestinationAutoApplyMinAudioHealth" : "AutoNewInstallMinAudioHealth";
         using var files = new SettingsFiles();
-        Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).InstallDestinationAutoApplyMinAudioHealth);
+        Assert.AreEqual(99, Read(TestSettingsFactory.OpenSettings(files.Path), key));
         File.WriteAllText(files.Path, Config());
-        Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).InstallDestinationAutoApplyMinAudioHealth);
+        Assert.AreEqual(99, Read(TestSettingsFactory.OpenSettings(files.Path), key));
         foreach (int threshold in new[] { 90, 97, 100, 89, 101 })
         {
             Settings settings = TestSettingsFactory.OpenSettings(files.Path);
-            settings.InstallDestinationAutoApplyMinAudioHealth = threshold;
+            if (key == "AutoNewInstallMinAudioHealth") { settings.AutoNewInstallMinAudioHealth = threshold; }
+            else { settings.InstallDestinationAutoApplyMinAudioHealth = threshold; }
             settings.Save();
             Settings loaded = TestSettingsFactory.OpenSettings(files.Path);
-            Assert.AreEqual(threshold, loaded.InstallDestinationAutoApplyMinAudioHealth);
-            Assert.AreEqual(threshold, Models.BmsLibraryInternal.BmsLibraryOptionsSnapshot.CreateCurrent(loaded).InstallDestinationAutoApplyMinAudioHealth);
+            Assert.AreEqual(threshold, Read(loaded, key));
+            Assert.AreEqual(threshold, ReadSnapshot(loaded, key));
+            Assert.AreEqual(99, Read(loaded, other), "他方の閾値は変わりません。");
+            Assert.AreEqual(99, ReadSnapshot(loaded, other), "他方の閾値は操作snapshotでも変わりません。");
         }
     }
 

@@ -3313,6 +3313,27 @@ public partial class SettingsDialogViewModel : ViewModel
             ? string.Empty
             : string.Format(Resources.Details_install_destination_min_audio_health_invalid, ApplicationSettings.InstallDestinationAutoApplyMinAudioHealth);
 
+    /// <summary>自動新規インストールに各譜面の同梱分へ要求する最低音源充足率を編集します（選択肢は <see cref="InstallDestinationAutoApplyMinAudioHealthOptions"/> と共通）。範囲外の保存値やComboBoxの選択解除は自動補正しません。</summary>
+    public int? AutoNewInstallMinAudioHealth
+    {
+        get => ApplicationSettings.AutoNewInstallMinAudioHealth;
+        set
+        {
+            if (value is >= 90 and <= 100 && ApplicationSettings.AutoNewInstallMinAudioHealth != value.Value)
+            {
+                if (!TryCommitSetting(nameof(AutoNewInstallMinAudioHealth), (nameof(Settings.AutoNewInstallMinAudioHealth), value.Value))) { return; }
+                RaisePropertyChanged(nameof(AutoNewInstallMinAudioHealth));
+                RaisePropertyChanged(nameof(AutoNewInstallMinAudioHealthWarning));
+            }
+        }
+    }
+
+    /// <summary>保存済みの不正値が未選択になる理由と、自動新規インストールが行われないこと、明示修正が必要なことを表示します。</summary>
+    public string AutoNewInstallMinAudioHealthWarning =>
+        ApplicationSettings.AutoNewInstallMinAudioHealth is >= 90 and <= 100
+            ? string.Empty
+            : string.Format(Resources.Details_auto_new_install_min_audio_health_invalid, ApplicationSettings.AutoNewInstallMinAudioHealth);
+
     /// <summary>取り込み後の自動推定で導入先が確定した保留を、続けて確認なしで導入するかを編集します。</summary>
     public bool AutoInstallAfterAutomaticEstimation
     {
@@ -3945,6 +3966,7 @@ public partial class SettingsDialogViewModel : ViewModel
         resourceServiceEventListener.RegisterHandler(() => ResourceService.Current.Resources, delegate
         {
             settingDialogViewModel.RaisePropertyChanged(nameof(InstallDestinationAutoApplyMinAudioHealthWarning));
+            settingDialogViewModel.RaisePropertyChanged(nameof(AutoNewInstallMinAudioHealthWarning));
             settingDialogViewModel.RaisePropertyChanged(nameof(StartupSortCachePrewarmOptions));
             settingDialogViewModel.RaisePropertyChanged(nameof(StartupSortCachePrewarmPriority));
             settingDialogViewModel.RaisePropertyChanged(nameof(StartupSortCachePrewarmWarning));

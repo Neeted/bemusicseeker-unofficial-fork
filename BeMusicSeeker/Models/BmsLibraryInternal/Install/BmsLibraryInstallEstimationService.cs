@@ -966,11 +966,30 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
                 || Above(evaluation.OptionalImageMatched, evaluation.OptionalImageDefined);
     }
 
-    /// <summary>同梱と候補の和集合で音声欠損ゼロを検査します。未取得や定義済み参照の照合不能を空成功へ置き換えません。</summary>
-    internal static bool HasCompleteAudio(ChartResourceSnapshot resources, DirectoryResourceLookupCache.Entry bundled, DirectoryResourceLookupCache.Entry candidate)
+    /// <summary>
+    /// 全対象譜面が、同梱分だけの使用音源について自動新規インストールの最低充足率を満たすかを、丸めずに検査します。
+    /// 要求0件は同梱索引がなくても満たします。要求が1件以上で同梱索引がない場合、同梱列挙が不完全で欠損を確定できない場合、設定値が範囲外の場合は満たすとみなしません。
+    /// 初期分類と同じ「同梱分の存在件数/要求件数」を使い、候補側の索引は加えません。
+    /// </summary>
+    internal static bool AllChartsMeetAutoNewInstallAudioThreshold(
+        IReadOnlyList<(ChartResourceSnapshot Resources, string RelativeDirectory)> charts,
+        DirectoryResourceLookupCache.Entry bundled, bool bundledComplete, int threshold)
     {
-        return new ChartResourcePlacement(ChartResourcePlacementBasis.Destination, string.Empty, bundled, candidate)
-            .EvaluateAudio(resources) == InstallAudioCompleteness.Complete;
+        if (charts == null || charts.Count == 0) { return false; }
+        foreach ((ChartResourceSnapshot resources, string relativeDirectory) in charts)
+        {
+            if (bundled == null)
+            {
+                // 索引を作らない単体ファイルなどでは、要求0件だけを範囲内の設定で充足とみなします。
+                if (resources?.AudioReferenceCount == 0 && threshold is >= 90 and <= 100) { continue; }
+                return false;
+            }
+            // 空の候補索引を渡し、同梱にない音源を未確認ではなく不足件数として数えます（列挙が不完全なときは未確認のままです）。
+            var placement = new ChartResourcePlacement(ChartResourcePlacementBasis.Destination, string.Empty, bundled,
+                new DirectoryResourceLookupCache.Entry(), bundledComplete, relativeDirectory);
+            if (!placement.EvaluateAudioResources(resources).MeetsThreshold(threshold)) { return false; }
+        }
+        return true;
     }
 
     private static MetadataValidationResult EvaluateSelectedCandidateMetadata(string directory, InstallEstimationMetadataMatch match)

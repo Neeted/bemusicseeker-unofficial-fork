@@ -39,6 +39,23 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.4.1.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>自動新規インストールに必要な最低音源充足率を90～100%の1%刻みで選べるようにしました。既定は99%です。従来と同じ基準にするには100%を選んでください。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>パッケージ内の全譜面が最低音源充足率を満たすと自動新規インストールの対象になります。画像・動画などの使用リソースも要求する場合は、設定で個別に指定できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>保留に追加したパッケージでも、全譜面が最低音源充足率を満たす場合は新しい導入先候補の自動探索を省略します。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「INSTL DST」に長いパスがあると最後の候補をクリックできない問題を修正しました。省略されたパスはツールチップで確認できます。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.4.0.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>

@@ -274,7 +274,7 @@ public sealed partial class CustomTableView : Grid
             Minimum = 0d,
             SmallChange = 16d
         };
-        // 本体の2本だけ一覧用Styleを明示する。暗黙Styleにしないため、編集候補Popupなど同じ資源範囲の他のバーへは波及しない。
+        // 本体の2本だけ一覧用Styleを明示する。暗黙Styleにしないため、同じ資源範囲の他のバーへは波及しない。
         verticalScrollBar.SetResourceReference(StyleProperty, ListScrollBarStyleKey);
         horizontalScrollBar.SetResourceReference(StyleProperty, ListScrollBarStyleKey);
         cellToolTip = new ToolTip
@@ -282,11 +282,8 @@ public sealed partial class CustomTableView : Grid
             PlacementTarget = this,
             Placement = PlacementMode.MousePoint
         };
-        editSuggestionListBox = new ListBox
-        {
-            BorderThickness = new Thickness(0d),
-            Padding = new Thickness(0d)
-        };
+        editSuggestionListBox = (ListBox)Application.LoadComponent(
+            new Uri("/BeMusicSeeker;component/Views/CustomTable/EditSuggestionList.xaml", UriKind.Relative));
         editSuggestionPopup = new Popup
         {
             Placement = PlacementMode.Bottom,
@@ -297,7 +294,6 @@ public sealed partial class CustomTableView : Grid
                 Background = CustomTablePalette.Current.RowBackground,
                 BorderBrush = CustomTablePalette.Current.HeaderBorder.Brush,
                 BorderThickness = new Thickness(1d),
-                MaxWidth = 600d,
                 Child = editSuggestionListBox
             }
         };

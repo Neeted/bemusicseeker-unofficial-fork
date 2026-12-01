@@ -632,7 +632,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         });
     }
 
-    /// <summary>同じ実入力を設定ON/OFFで分類し、非音声だけの欠損はOFFで許可、ONで保留とします。音源欠損は行頭の空白種別にかかわらず保留し、未定義ID・未使用定義は要求へ混入させず、配置未確認になっても全定義由来のLR2診断を保持します。</summary>
+    /// <summary>同じ実入力を設定ON/OFFで分類し、非音声だけの欠損はOFFで許可、ONで保留とします。閾値(既定99%)未満の音源欠損は行頭の空白種別にかかわらず保留し、未定義ID・未使用定義は要求へ混入させず、配置未確認になっても全定義由来のLR2診断を保持します。STAGEFILE・BANNER・BACKBMPは個別に不足を検出します。</summary>
     [TestMethod]
     [DataRow("parent-image")]
     [DataRow("parent-movie")]
@@ -642,7 +642,9 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     [DataRow("later-parent")]
     [DataRow("image")]
     [DataRow("movie")]
-    [DataRow("auxiliary")]
+    [DataRow("stagefile")]
+    [DataRow("banner")]
+    [DataRow("backbmp")]
     [DataRow("invalid-stagefile")]
     [DataRow("invalid-banner")]
     [DataRow("invalid-backbmp")]
@@ -669,7 +671,9 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 "later-parent" => "#STAGEFILE stage.png\n#STAGEFILE ../ignored.png\n",
                 "image" => "#BMP01 missing.png\n#00104:01\n",
                 "movie" => "#BMP01 missing.mp4\n#00104:01\n",
-                "auxiliary" => "#STAGEFILE missing.png\n#BANNER absent.png\n#BACKBMP background.png\n",
+                "stagefile" => "#STAGEFILE missing.png\n",
+                "banner" => "#BANNER absent.png\n",
+                "backbmp" => "#BACKBMP background.png\n",
                 "undefined-bmp" => "#00104:02\n",
                 "audio" => "#WAV02 missing.wav\n#00101:02\n",
                 "space-tab-audio" => "#WAV02 missing.wav\n \t#00111:02\n",
@@ -727,6 +731,105 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// 同梱分だけの音源存在件数/要求件数を、捕捉した最低充足率と丸めずに比較して初期分類することを確認します。
+    /// 閾値ちょうどは自動、1件でも下回れば保留。範囲外の設定値は丸めず保留。要求0件は範囲内の設定で自動。
+    /// 音源以外の完全要求(ON)は音源を100%へ引き上げず、音源以外の不足だけを保留にします。採用された親参照は閾値に関わらず保留です。
+    /// </summary>
+    // 列: 場面, 存在件数, 要求件数, 設定値, 音源以外の完全要求, 音源以外の状態, 保留になるか。
+    [TestMethod]
+    [DataRow("99-of-100-meets-99-off", 99, 100, 99, false, "", false)]
+    [DataRow("99-of-100-meets-99-on", 99, 100, 99, true, "", false)]
+    [DataRow("99-of-100-below-100", 99, 100, 100, false, "", true)]
+    [DataRow("989-of-1000-below-99", 989, 1000, 99, false, "", true)]
+    [DataRow("9-of-10-meets-90", 9, 10, 90, false, "", false)]
+    [DataRow("9-of-10-below-91", 9, 10, 91, false, "", true)]
+    [DataRow("zero-required-90", 0, 0, 90, false, "", false)]
+    [DataRow("zero-required-100", 0, 0, 100, false, "", false)]
+    [DataRow("full-below-range-89", 100, 100, 89, false, "", true)]
+    [DataRow("full-above-range-101", 100, 100, 101, false, "", true)]
+    [DataRow("zero-required-above-range-101", 0, 0, 101, false, "", true)]
+    [DataRow("on-99-of-100-aux-complete", 99, 100, 99, true, "complete", false)]
+    [DataRow("on-99-of-100-aux-missing", 99, 100, 99, true, "missing-bga", true)]
+    [DataRow("off-99-of-100-aux-missing", 99, 100, 99, false, "missing-bga", false)]
+    [DataRow("on-98-of-100-aux-complete", 98, 100, 99, true, "complete", true)]
+    [DataRow("parent-reference-full-audio", 100, 100, 90, false, "parent-reference", true)]
+    public void PrepareAutoInstallWorkflow_ClassifiesBundledAudioAgainstCapturedMinimum(
+        string scenario, int existing, int required, int threshold, bool requireComplete, string auxiliary, bool expectPending)
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string directory = Path.Combine(root, "package");
+            Directory.CreateDirectory(directory);
+            string extra = auxiliary switch
+            {
+                "complete" => "#BMP01 picture.png\n#00104:01\n",
+                "missing-bga" => "#BMP01 missing.png\n#00104:01\n",
+                "parent-reference" => "#STAGEFILE ../missing.png\n",
+                _ => ""
+            };
+            if (auxiliary == "complete") { File.WriteAllText(Path.Combine(directory, "picture.png"), "image"); }
+            WriteAudioChart(directory, "chart.bms", "a", required, existing, extra);
+
+            AutoInstallWorkflowResult result = new BmsLibraryPackageInstallService().PrepareAutoInstallWorkflow([directory], [], [], _ => false,
+                requireCompleteUsedResourcesForAutoInstall: requireComplete, autoNewInstallMinAudioHealth: threshold);
+
+            Assert.AreEqual(expectPending ? 1 : 0, result.PendingPackagesToAdd.Count, scenario);
+            Assert.AreEqual(expectPending ? 0 : 1, result.AutoInstallCandidates.Count, scenario);
+            ChartFile chart = result.DiscoveredPackages.Single().ChartEntries.Single().Chart;
+            // 自動導入できる場合も、不足の警告は表示に残します。
+            bool anyMissing = existing < required || auxiliary is "missing-bga" or "parent-reference";
+            Assert.AreEqual(anyMissing, chart.Warnings.Any(warning => warning.Category == ChartWarningCategory.ResourceHealth), scenario);
+        });
+    }
+
+    /// <summary>1譜面でも閾値を下回ればパッケージ全体を保留し、全譜面が閾値を満たせば自動新規導入とします。集約ではなく譜面ごとに判定します。</summary>
+    // 列: 場面, 譜面Bの存在件数, 保留になるか。譜面Aは100/100、設定値は99。
+    [TestMethod]
+    [DataRow("one-chart-below", 98, true)]
+    [DataRow("both-meet", 99, false)]
+    public void PrepareAutoInstallWorkflow_RequiresEveryChartToMeetCapturedMinimum(string scenario, int secondExisting, bool expectPending)
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string directory = Path.Combine(root, "package");
+            Directory.CreateDirectory(directory);
+            WriteAudioChart(directory, "a.bms", "a", 100, scenario == "both-meet" ? 99 : 100, "");
+            WriteAudioChart(directory, "b.bms", "b", 100, secondExisting, "");
+
+            AutoInstallWorkflowResult result = new BmsLibraryPackageInstallService().PrepareAutoInstallWorkflow([directory], [], [], _ => false,
+                autoNewInstallMinAudioHealth: 99);
+
+            Assert.AreEqual(2, result.DiscoveredPackages.Single().ChartEntries.Count, scenario);
+            Assert.AreEqual(expectPending ? 1 : 0, result.PendingPackagesToAdd.Count, scenario);
+            Assert.AreEqual(expectPending ? 0 : 1, result.AutoInstallCandidates.Count, scenario);
+        });
+    }
+
+    /// <summary>
+    /// 要求件数 <paramref name="required"/> の音源を使うBMSを書き、先頭 <paramref name="existing"/> 件だけ実ファイルを作ります。
+    /// 36進IDは1から採番し、一行100件ずつ別小節の音源チャンネルへ置いて、使用参照だけを要求件数へ数えさせます。
+    /// </summary>
+    private static void WriteAudioChart(string directory, string chartFileName, string prefix, int required, int existing, string extra)
+    {
+        const string digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        var text = new System.Text.StringBuilder("#TITLE " + prefix + "\n");
+        var lines = new List<string>();
+        for (int i = 0; i < required; i++)
+        {
+            int id = i + 1;
+            string name = prefix + i + ".wav";
+            string key = new string([digits[id / 36], digits[id % 36]]);
+            text.Append("#WAV").Append(key).Append(' ').Append(name).Append('\n');
+            if (i < existing) { File.WriteAllText(Path.Combine(directory, name), "sound"); }
+            if (i % 100 == 0) { lines.Add("#" + (i / 100 + 1).ToString("D3") + "01:"); }
+            lines[^1] += key;
+        }
+        foreach (string line in lines) { text.Append(line).Append('\n'); }
+        text.Append(extra);
+        File.WriteAllText(Path.Combine(directory, chartFileName), text.ToString(), new System.Text.UTF8Encoding(false));
     }
 
     /// <summary>補助・件数の保存形が完了でもDB由来の古いnull診断は操作内の根拠へ使わず、実取得した全原文の新しいLR2診断を保持します。</summary>

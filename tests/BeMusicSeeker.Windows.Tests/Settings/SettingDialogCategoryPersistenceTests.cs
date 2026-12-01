@@ -1299,6 +1299,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                 values.AutoInstallAfterAutomaticEstimation = false;
                 // 範囲外の保存値は画面初期化で丸めず、選び直して97%へ修正します。
                 values.InstallDestinationAutoApplyMinAudioHealth = 89;
+                values.AutoNewInstallMinAudioHealth = 101;
                 values.FolderNameFormat = "%TITLE%";
                 values.RightClickActionsJson = "{\"webActions\":[{\"id\":\"edited\",\"name\":\"Before\",\"urlTemplate\":\"https://example.com/{md5}\",\"enabled\":true,\"chartKind\":\"All\"},{\"id\":\"kept\",\"name\":\"Other\",\"urlTemplate\":\"https://example.org/{md5}\",\"enabled\":true,\"chartKind\":\"BmsOnly\"}],\"programActions\":[]}";
                 values.Save();
@@ -1327,6 +1328,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                     ("Install", "AutoApplyAmbiguousInstallDestination", false, true),
                     ("Install", "AutoInstallAfterAutomaticEstimation", false, true),
                     ("Install", "InstallDestinationAutoApplyMinAudioHealth", 89, 97),
+                    ("Install", "AutoNewInstallMinAudioHealth", 101, 95),
                     ("RightClick", "RightClickActionSettingsEditor.SelectedWebAction.Name", "Before", "Saved custom action")
                 ];
                 // 期待状態は既知の入力値だけから進め、観測した保存値を次の正解へ取り込みません。
@@ -1346,6 +1348,12 @@ public sealed class SettingDialogCategoryPersistenceTests
                         Assert.IsNull(before);
                         Assert.AreEqual(89, owner.SettingDialog.InstallDestinationAutoApplyMinAudioHealth);
                         Assert.IsFalse(string.IsNullOrEmpty(owner.SettingDialog.InstallDestinationAutoApplyMinAudioHealthWarning));
+                    }
+                    else if (input.Path == "AutoNewInstallMinAudioHealth")
+                    {
+                        Assert.IsNull(before);
+                        Assert.AreEqual(101, owner.SettingDialog.AutoNewInstallMinAudioHealth);
+                        Assert.IsFalse(string.IsNullOrEmpty(owner.SettingDialog.AutoNewInstallMinAudioHealthWarning));
                     }
                     else { Assert.AreEqual(input.Before, before, input.Path + " initial Binding"); }
                     Assert.AreNotEqual(input.Expected, input.Before, input.Path);
@@ -1367,6 +1375,9 @@ public sealed class SettingDialogCategoryPersistenceTests
                     AssertSavedState(TestSettingsFactory.OpenSettings(config));
                     AssertCategoryRuntime(owner, input.Path);
                 }
+                // 有効値を選び直した後は、二つの閾値とも範囲外警告が消えます。
+                Assert.AreEqual(string.Empty, owner.SettingDialog.InstallDestinationAutoApplyMinAudioHealthWarning);
+                Assert.AreEqual(string.Empty, owner.SettingDialog.AutoNewInstallMinAudioHealthWarning);
                 window.CloseForOwnerShutdown();
                 foreach ((string Category, string Path, object Before, object Expected) input in inputs) { AssertCategoryRuntime(owner, input.Path); }
                 Settings fresh = TestSettingsFactory.OpenSettings(config);
@@ -1489,6 +1500,8 @@ public sealed class SettingDialogCategoryPersistenceTests
             case "LR2BackupNum": Assert.AreEqual(5, composition.StartupSettingsProvider().LR2BackupNum); break;
             case "InstallDestinationAutoApplyMinAudioHealth":
                 Assert.AreEqual(97, composition.BmsLibraryOptionsProvider().InstallDestinationAutoApplyMinAudioHealth); break;
+            case "AutoNewInstallMinAudioHealth":
+                Assert.AreEqual(95, composition.BmsLibraryOptionsProvider().AutoNewInstallMinAudioHealth); break;
             case "KeepInstallablePackagesPending":
             case "RequireCompleteUsedResourcesForAutoInstall":
             case "AutoApplyAmbiguousInstallDestination":
@@ -1524,6 +1537,7 @@ public sealed class SettingDialogCategoryPersistenceTests
             "EncoderAmplifier" => (double)settings.EncoderAmplifier,
             "LR2BackupNum" => settings.LR2BackupNum,
             "InstallDestinationAutoApplyMinAudioHealth" => settings.InstallDestinationAutoApplyMinAudioHealth,
+            "AutoNewInstallMinAudioHealth" => settings.AutoNewInstallMinAudioHealth,
             "KeepInstallablePackagesPending" => settings.KeepInstallablePackagesPending,
             "RequireCompleteUsedResourcesForAutoInstall" => settings.RequireCompleteUsedResourcesForAutoInstall,
             "AutoApplyAmbiguousInstallDestination" => settings.AutoApplyAmbiguousInstallDestination,

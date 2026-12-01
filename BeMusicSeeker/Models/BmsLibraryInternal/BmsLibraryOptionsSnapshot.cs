@@ -54,6 +54,9 @@ internal sealed record BmsLibraryOptionsSnapshot
     /// <summary>同じ取り込み操作の分類に使う全使用リソースの必須設定です。</summary>
     public bool RequireCompleteUsedResourcesForAutoInstall { get; init; }
 
+    /// <summary>自動新規インストールに各譜面が必要とする同梱分の最低音源充足率を、操作開始時の値で固定します。許可範囲は90～100で、範囲外は分類側で自動新規導入を許可しません。</summary>
+    public int AutoNewInstallMinAudioHealth { get; init; } = 99;
+
     public bool AutoApplyAmbiguousInstallDestination { get; init; }
 
     /// <summary>取り込み後の自動推定に続く導入の有効性を、取り込み開始時の設定で固定します。</summary>
@@ -171,6 +174,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             RequireCompleteUsedResourcesForAutoInstall = settings.RequireCompleteUsedResourcesForAutoInstall,
             AutoApplyAmbiguousInstallDestination = settings.AutoApplyAmbiguousInstallDestination,
             AutoInstallAfterAutomaticEstimation = settings.AutoInstallAfterAutomaticEstimation,
+            AutoNewInstallMinAudioHealth = settings.AutoNewInstallMinAudioHealth,
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
             EstimateOfflineScoreRanking = settings.EstimateOfflineScoreRanking,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
