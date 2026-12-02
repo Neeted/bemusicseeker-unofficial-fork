@@ -309,7 +309,12 @@ public sealed class LR2SongDBExtended : LR2SongDB
             }
         }
 
-        public double? level { get; set; }
+        /// <summary>表のLEVELを有限値として保持し、外部JSONや旧DBの非有限値は未設定として読みます。</summary>
+        public double? level
+        {
+            get;
+            set => field = value is double number && double.IsFinite(number) ? number : null;
+        }
 
         public virtual string title
         {

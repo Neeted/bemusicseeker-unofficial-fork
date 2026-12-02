@@ -66,7 +66,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
         Action<Uri, Exception> reportLookupFailure = null)
     {
-        chartMd5 = (chartMd5 ?? string.Empty).ToLowerInvariant();
+        chartMd5 ??= string.Empty;
         if (providerId == Urls)
         {
             var results = new List<PlaylistExternalPackageLookupResult>();
@@ -74,7 +74,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
             AddTableUrlCandidate(results, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff);
             return results.AsReadOnly();
         }
-        if (GetLookupHost(providerId) == null || !PlaylistCollectionJson.IsChartMd5(chartMd5))
+        if (GetLookupHost(providerId) == null || chartMd5.Length != 32)
         {
             return [];
         }

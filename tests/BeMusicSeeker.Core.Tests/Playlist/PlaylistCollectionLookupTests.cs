@@ -37,9 +37,13 @@ public sealed class PlaylistCollectionLookupTests
             """));
 
         IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await Service(http).LookupCandidatesAsync(
-            "GingerRush", ChartMd5.ToUpperInvariant(), null, null, CancellationToken.None);
+            "GingerRush", new BMSTableEntry { md5 = ChartMd5.ToUpperInvariant() }.md5, null, null, CancellationToken.None);
 
         CollectionAssert.AreEqual(new[] { "https://gingerrush.com/api/v1/files/package/" + ChartMd5 }, http.Requests);
+        // 明細setterが従来受理する末尾LFは固定ホストへの32桁の照会対象に含めない。
+        var legacyEntry = new BMSTableEntry { md5 = ChartMd5 + "\n" };
+        Assert.IsEmpty(await Service(http).LookupCandidatesAsync("GingerRush", legacyEntry.md5, null, null, CancellationToken.None));
+        Assert.HasCount(1, http.Requests);
         Assert.HasCount(1, candidates);
         PlaylistExternalPackageLookupResult package = candidates[0];
         Assert.AreEqual("GingerRush", package.ProviderId);

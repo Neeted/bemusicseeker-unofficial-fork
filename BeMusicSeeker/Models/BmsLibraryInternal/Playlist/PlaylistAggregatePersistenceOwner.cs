@@ -973,12 +973,11 @@ internal sealed class PlaylistAggregatePersistenceOwner
 
     /// <summary>一属性 draft を現在値から準備し、DB 確定後に同じ entry・header・版・差分を揃えます。</summary>
     /// <param name="entry">生存する表の同じ entry 参照。</param>
-    /// <param name="propertyName">Level、Url、Url_diff、comment、memo のいずれか。</param>
-    /// <param name="text">未保存の入力値。</param>
+    /// <param name="draft">対象の属性と、保存候補へ適用する解析済みの編集値。</param>
     /// <param name="chart">ローカル表の hash 補完に使う捕捉済み所持譜面。外部同期表では使いません。</param>
     /// <param name="register">同じ writer 内で確定結果を配送キューへ登録する処理。外部 callback を呼びません。</param>
     /// <param name="acquireCollectionReadGuard">現行表の生存を保存区間だけ保護する依存。</param>
-    internal PlaylistEntryCommitReceipt CommitEntry(BMSTableEntry entry, string propertyName, string text,
+    internal PlaylistEntryCommitReceipt CommitEntry(BMSTableEntry entry, BMSTableEntry.EditDraft draft,
         ChartFile chart, Action<PlaylistEntryCommitReceipt> register,
         Func<IDisposable> acquireCollectionReadGuard)
     {
@@ -999,7 +998,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
                     {
                         throw new InvalidOperationException(BeMusicSeeker.Properties.Resources.Warn_PlaylistMutationStale);
                     }
-                    if (table.is_external_sync && propertyName != nameof(BMSTableEntry.memo))
+                    if (table.is_external_sync && draft.PropertyName != nameof(BMSTableEntry.memo))
                     {
                         throw new InvalidOperationException("External playlist entries only accept memo edits.");
                     }
@@ -1008,10 +1007,13 @@ internal sealed class PlaylistAggregatePersistenceOwner
                     BMSTableEntry candidate = entry.CreatePlaylistReloadSnapshot();
                     entryMutationWorkObserver?.OnCandidateCaptured();
                     candidate.parent = table;
-                    candidate.ApplyEditDraft(propertyName, text);
+                    draft.ApplyTo(candidate);
                     if (!table.is_external_sync)
                     {
-                        if (chart != null) { candidate.ApplyPlaylistHashesFromChart(chart); }
+                        if (chart != null && (entry.md5 != null || !table.ContainsActiveMd5(entry.folder, chart.Md5)))
+                        {
+                            candidate.ApplyPlaylistHashesFromChart(chart);
+                        }
                         candidate.MaterializeEffectiveUrlsIntoPersistedValues();
                     }
                     candidate.NormalizeForPlaylistPersistence();
@@ -1565,8 +1567,8 @@ internal sealed class PlaylistAggregatePersistenceOwner
         }
         var comparableRow = new ComparablePlaylistEntryRow
         {
-            Md5 = NormalizeHash(entry.md5),
-            Sha256 = NormalizeHash(entry.sha256),
+            Md5 = entry.md5?.Trim(),
+            Sha256 = entry.sha256?.Trim(),
             Level = NormalizeLevel(entry.level),
             Title = NormalizeText(entry.title),
             Artist = NormalizeText(entry.artist),

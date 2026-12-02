@@ -1656,7 +1656,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </ul>
 <h3 id="playlist-detail">Playlist Detail</h3>
 <p><img alt="Playlist Detail" src="img/一覧_プレイリスト詳細.PNG"/></p>
-<p>Inspect owned and unowned charts in the playlist. Unowned charts appear as <code>[NO SONG]</code>. See <a href="#context-menu">Context Menu</a> for playback and external pages, and <a href="#downloading-main-packages-and-additional-charts">Downloading Main Packages and Additional Charts</a> for obtaining files.</p>
+<p>Inspect owned and unowned charts in the playlist. If the same chart is listed more than once in a folder, the playlist uses the comment and URL from the first row. Unowned charts appear as <code>[NO SONG]</code>. See <a href="#context-menu">Context Menu</a> for playback and external pages, and <a href="#downloading-main-packages-and-additional-charts">Downloading Main Packages and Additional Charts</a> for obtaining files.</p>
 <h4 id="playlist-operations-and-export">Playlist Operations and Export</h4>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>Override Level</code> changes saved library values. Deleting a playlist also deletes related custom folder output. <a href="#playlist-backup-and-restore">Back up</a> any data you need before proceeding.</p></div>
 <p>Right-click the playlist itself to use these operations.</p>
@@ -1671,7 +1671,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </ul>
 <h4 id="creating-and-editing-local-playlists">Creating and Editing Local Playlists</h4>
 <p>Right-click the playlist tree root and select <code>Create new</code>. With external sync OFF, drag chart rows onto the playlist itself or a folder to add them. Play-log rows corresponding to owned charts can also be added.</p>
-<p>Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. <code>Remove entry</code> removes a row from the playlist.</p>
+<p>Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. If the destination folder already contains the chart, it keeps its existing comment and the source comment is discarded. <code>Remove entry</code> removes a row from the playlist.</p>
 <p>Edit folder names in the tree. Confirming a blank name or a name containing only whitespace combines its charts into the single <code>No folder name</code> group. This group disappears from the tree when its last chart is moved or removed. Previously saved whitespace-only names remain unchanged.</p>
 <p>Adding charts to the root of a folder-based playlist selects a suitable existing named folder and creates one if necessary. To add charts to <code>No folder name</code>, drop them onto that folder explicitly.</p>
 <h3 id="downloading-main-packages-and-additional-charts">Downloading Main Packages and Additional Charts</h3>

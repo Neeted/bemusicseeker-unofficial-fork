@@ -1415,6 +1415,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             missingFile = missingFile with { Md5 = missingMd5 };
             missingFile = missingFile with { Title = "Missing", RawTitle = "Missing" };
             ChartFile otherBms = file with { Path = Path.Combine(tempDirectory, "other.bms"), Md5 = new string('c', 32), Level = 5, LevelText = "5" };
+            ChartFile negative = otherBms with { Path = Path.Combine(tempDirectory, "negative.bms"), Md5 = new string('e', 32) };
             ChartFile bmson = ChartTestValues.Empty(ChartFileKind.Bmson) with
             {
                 Path = Path.Combine(tempDirectory, "other.bmson"),
@@ -1431,6 +1432,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             {
                 setup.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(file), typeof(LR2SongDB.song));
                 setup.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(otherBms), typeof(LR2SongDB.song));
+                setup.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(negative), typeof(LR2SongDB.song));
                 setup.Execute("DELETE FROM song WHERE path = ?;", missingPath);
                 expectedSong = JObject.FromObject(setup.Table<LR2SongDB.song>().Single(row => row.path == chartPath));
                 expectedSong["level"] = 12;
@@ -1439,14 +1441,16 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             }
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings)
             {
-                BmsCharts = [file, missingFile, otherBms],
+                BmsCharts = [file, missingFile, otherBms, negative],
                 BmsonCharts = [bmson]
             };
             var table = new BMSTable
             {
                 entries =
                 [
-                    CreateEntryWithLevel(file.Md5, 12),
+                    new BMSTableEntry { md5 = file.Md5, level = 12.75 },
+                    new BMSTableEntry { md5 = otherBms.Md5, level = int.MaxValue + 0.5 },
+                    new BMSTableEntry { md5 = negative.Md5, level = -1.5 },
                     CreateEntryWithLevel(missingMd5, 11),
                     CreateEntryWithLevel(bmson.Md5, 14)
                 ]
@@ -1469,6 +1473,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                 Assert.AreEqual("keep-tag", row.tag);
                 Assert.IsTrue(JToken.DeepEquals(expectedSong, JObject.FromObject(row)), "対象BMSのlevel以外の全song列を保持します。");
                 Assert.IsTrue(JToken.DeepEquals(expectedOther, JObject.FromObject(verify.Table<LR2SongDB.song>().Single(candidate => candidate.path == otherBms.Path))));
+                Assert.AreEqual(0, verify.Table<LR2SongDB.song>().Single(candidate => candidate.path == negative.Path).level);
                 Assert.IsTrue(JToken.DeepEquals(expectedBmson, JObject.FromObject(verify.Table<LR2SongDBExtended.bmson_song>().Single())));
                 Assert.AreEqual(0, verify.Table<LR2SongDB.song>().Count(candidate => candidate.path == missingPath));
             }
@@ -1548,6 +1553,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                 Assert.AreEqual("639029198450000001", songDb.ExecuteScalar<string>("SELECT adddate FROM playlist_entry;"));
                 songDb.Execute("INSERT INTO playlist_entry (playlist_id, md5, title, level, adddate, is_removed) VALUES (10, ?, 'removed', 'invalid', 'invalid', 'True');", new string('b', 32));
                 songDb.Execute("INSERT INTO playlist_entry (playlist_id, title, is_removed) VALUES (NULL, 'orphan', 0), (2147483648, 'overflow', 0), (-2147483649, 'underflow', 0), (10.5, 'real-id', 0), ('invalid', 'invalid-id', 0);");
+                songDb.Execute("INSERT INTO playlist_entry (playlist_id, title, folder, level, memo) VALUES (11, 'upper', 'X', 1e309, 'plus'), (11, 'lower', 'Y', -1e309, 'minus'), (11, 'finite', 'Z', -1.25, 'finite');");
                 Assert.AreEqual("real", songDb.ExecuteScalar<string>("SELECT typeof(playlist_id) FROM playlist_entry WHERE title = 'real-id';"));
                 Assert.AreEqual("text", songDb.ExecuteScalar<string>("SELECT typeof(is_removed) FROM playlist_entry WHERE title = 'removed';"));
             }
@@ -1556,7 +1562,12 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             PlaylistEntriesHydrationLoadResult result = repository.LoadStartupPlaylistEntries();
             DateTime after = DateTime.Now;
 
-            Assert.AreEqual(2, result.RowCount);
+            Assert.AreEqual(5, result.RowCount);
+            var expectedLevels = new (string, string, double?, string)[] { ("upper", "X", null, "plus"), ("lower", "Y", null, "minus"), ("finite", "Z", -1.25, "finite") };
+            foreach (IEnumerable<BMSTableEntry>? loaded in new[] { result.Entries.Where(entry => entry.playlist_id == 11), repository.LoadPersistedPlaylistEntries(11, true) })
+            {
+                CollectionAssert.AreEquivalent(expectedLevels, loaded.Select(entry => (entry.title, entry.folder, entry.level, entry.memo)).ToArray());
+            }
             BMSTableEntry active = result.Entries.Single(entry => entry.title == "001");
             Assert.IsFalse(active.is_removed);
             Assert.AreEqual(BitConverter.DoubleToInt64Bits(Math.BitIncrement(1.5)), BitConverter.DoubleToInt64Bits(active.level ?? double.NaN));
@@ -1571,7 +1582,8 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             Assert.IsTrue(removed.adddate >= before && removed.adddate <= after, "無効ticksでは従来のconstructor日時を保持します。");
             Assert.IsTrue(result.ReadOnly);
             using LR2SongDBExtended verify = databaseScope.OpenSongReadOnly(songDbPath);
-            Assert.AreEqual(7, verify.ExecuteScalar<int>("SELECT COUNT(*) FROM playlist_entry;"));
+            Assert.AreEqual(10, verify.ExecuteScalar<int>("SELECT COUNT(*) FROM playlist_entry;"));
+            Assert.AreEqual(3, verify.ExecuteScalar<int>("SELECT COUNT(*) FROM playlist_entry WHERE playlist_id = 11 AND typeof(level) = 'real' AND ((title = 'upper' AND level = 1e309) OR (title = 'lower' AND level = -1e309) OR (title = 'finite' AND level = -1.25));"));
             Assert.AreEqual("text|invalid|True", verify.ExecuteScalar<string>("SELECT typeof(adddate) || '|' || adddate || '|' || is_removed FROM playlist_entry WHERE title = 'removed';"));
         }
         finally
@@ -1626,6 +1638,9 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
             }
 
             string[] names = multiple ? ["한글", "한국어"] : ["한글"];
+            string sha256 = new string('d', 64);
+            string firstParent = new string('e', 32);
+            string secondParent = new string('c', 32);
             BMSTable[] candidates = names.Select((name, index) =>
             {
                 var table = new BMSTable();
@@ -1635,12 +1650,24 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                     ["md5"] = new string((char)('a' + index), 32),
                     ["title"] = "곡" + index,
                     ["artist"] = "Artist",
+                    ["org_md5"] = firstParent.ToUpperInvariant(),
                     ["level"] = "1"
+                }, new JObject
+                {
+                    ["sha256"] = sha256.ToUpperInvariant(),
+                    ["title"] = "SHA",
+                    ["org_md5s"] = new JArray(secondParent.ToUpperInvariant(), firstParent.ToUpperInvariant()),
+                    ["level"] = "2"
                 }).ToString());
                 Assert.IsTrue(string.IsNullOrWhiteSpace(table.Output_dir), "明示出力名を代入せず、実名から自然に空になる入力を使います。");
                 return table;
             }).ToArray();
-            string[] expectedData = candidates.Select(table => table.DataToJson()).ToArray();
+            string[] expectedData = candidates.Select(table => new JArray(table.entries.Select(entry =>
+            {
+                BMSTableEntry copy = entry.CreatePlaylistReloadSnapshot();
+                copy.parent = table;
+                return copy.ToJsonObject();
+            })).ToString()).ToArray();
             async Task RegisterAsync()
             {
                 if (multiple)
@@ -1672,7 +1699,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                     Assert.AreEqual(candidates.Length + 1, playlist.BMSTables.Count);
                     using LR2SongDBExtended read = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songPath).OpenSongDbReadOnly();
                     Assert.AreEqual(candidates.Length + 1, read.Table<BMSTable>().Count());
-                    Assert.AreEqual(candidates.Length, read.Table<BMSTableEntry>().Count());
+                    Assert.AreEqual(2 * candidates.Length, read.Table<BMSTableEntry>().Count());
                     for (int index = 0; index < candidates.Length; index++)
                     {
                         int? playlistId = candidates[index].playlist_id;
@@ -1687,13 +1714,25 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                         var header = JObject.Parse(visible.HeaderToJson());
                         Assert.AreEqual(names[index], header.Value<string>("name"));
                         Assert.AreEqual("ASCII", header.Value<string>("tag"));
-                        Assert.IsTrue(JToken.DeepEquals(JArray.Parse(expectedData[index]), JArray.Parse(visible.DataToJson())));
-                        BMSTableEntry savedEntry = read.Table<BMSTableEntry>().Single(entry => entry.playlist_id == playlistId);
-                        Assert.AreEqual(new string((char)('a' + index), 32), savedEntry.md5);
-                        Assert.AreEqual("곡" + index, savedEntry.title);
-                        Assert.AreEqual("Artist", savedEntry.artist);
-                        Assert.AreEqual(visible.entries.Single().folder, savedEntry.folder);
-                        Assert.AreEqual(visible.entries.Single().level, savedEntry.level);
+                        var persisted = read.Table<LR2SongDBExtended.playlist_entry>().Where(entry => entry.playlist_id == playlistId).ToList();
+                        string md5 = new string((char)('a' + index), 32);
+                        foreach (IEnumerable<LR2SongDBExtended.playlist_entry> rows in new IEnumerable<LR2SongDBExtended.playlist_entry>[] { persisted, visible.entries })
+                        {
+                            LR2SongDBExtended.playlist_entry md5Row = rows.Single(entry => entry.md5 == md5);
+                            Assert.IsNull(md5Row.sha256);
+                            Assert.AreEqual("곡" + index, md5Row.title);
+                            Assert.AreEqual("Artist", md5Row.artist);
+                            CollectionAssert.AreEqual(new[] { firstParent }, JArray.Parse(md5Row.org_md5).Values<string>().ToArray());
+                            LR2SongDBExtended.playlist_entry shaRow = rows.Single(entry => entry.sha256 == sha256);
+                            Assert.IsNull(shaRow.md5);
+                            CollectionAssert.AreEqual(new[] { secondParent, firstParent }, JArray.Parse(shaRow.org_md5).Values<string>().ToArray());
+                        }
+                        LR2SongDBExtended.playlist_entry savedEntry = persisted.Single(entry => entry.md5 == md5);
+                        BMSTableEntry visibleEntry = visible.entries.Single(entry => entry.md5 == md5);
+                        Assert.AreEqual(visibleEntry.folder, savedEntry.folder);
+                        Assert.AreEqual(visibleEntry.level, savedEntry.level);
+                        var actualData = JArray.Parse(visible.DataToJson());
+                        Assert.IsTrue(JToken.DeepEquals(JArray.Parse(expectedData[index]), actualData), $"Expected {expectedData[index]}, actual {actualData}");
                     }
                 }
                 AssertRegisteredTables();

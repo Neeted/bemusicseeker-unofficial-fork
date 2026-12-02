@@ -9987,10 +9987,10 @@ public partial class BMSLibrary : ObservableObject
     /// </summary>
     /// <param name="file">更新対象の LR2 song row。</param>
     /// <param name="entryLevel">playlist entry 側の level。</param>
-    /// <returns>更新後の BMS storage row。入力が不完全な場合は null。</returns>
+    /// <returns>更新後の BMS storage row。入力が不完全、または元のLEVELがInt32の上限を超える場合は null。</returns>
     private static ChartFile ApplyPlaylistEntryLevel(ChartFile file, double? entryLevel)
     {
-        if (file == null || !entryLevel.HasValue)
+        if (file == null || !entryLevel.HasValue || entryLevel.Value > int.MaxValue)
         {
             return null;
         }

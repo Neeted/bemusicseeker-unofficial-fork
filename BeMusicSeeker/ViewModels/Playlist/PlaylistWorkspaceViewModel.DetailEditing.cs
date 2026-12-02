@@ -85,15 +85,16 @@ public sealed partial class PlaylistWorkspaceViewModel
                     return;
                 }
                 string propertyName = request.Context.PropertyName;
+                BMSTableEntry.EditDraft draft = new(propertyName, request.Text);
                 if ((propertyName == nameof(PlaylistDetailRow.Url) || propertyName == nameof(PlaylistDetailRow.Url_diff))
-                    && !BMSTableEntry.TryParseEditedUrl(request.Text, out _))
+                    && !draft.IsValid)
                 {
                     return;
                 }
                 lock (detailEntryDeliveryLock)
                 { if (detailEntryDelivery.IsCompleted) { detailEntryDelivery = Task.CompletedTask; } }
                 saveAttempted = true;
-                await Task.Run(() => CommitRow(playlistRow, propertyName, request.Text, authority)).ConfigureAwait(true);
+                await Task.Run(() => CommitRow(playlistRow, draft, authority)).ConfigureAwait(true);
             }
             catch (Exception failure) { primaryFailure = ExceptionDispatchInfo.Capture(failure); }
             finally
@@ -151,7 +152,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         finally { detailEditCompletionInProgress = false; }
     }
 
-    private async Task CommitRow(PlaylistDetailRow playlistRow, string propertyName, string text, LibraryFileMutationCapability capability)
+    private async Task CommitRow(PlaylistDetailRow playlistRow, BMSTableEntry.EditDraft draft, LibraryFileMutationCapability capability)
     {
         BMSPlaylist playlistStore = getPlaylistStore()
             ?? throw new InvalidOperationException("Playlist persistence is not available.");
@@ -162,14 +163,14 @@ public sealed partial class PlaylistWorkspaceViewModel
             using PlaylistOperationNotificationOwner.OperationNotificationSession notificationSession = playlistStore.OperationNotificationOwner.BeginSession();
             try
             {
-                if (propertyName == nameof(PlaylistDetailRow.Level) && !BMSTableEntry.TryParseEditedLevel(text, out _))
+                if (draft.PropertyName == nameof(PlaylistDetailRow.Level) && !draft.IsValid)
                 {
                     playlistStore.OperationNotificationOwner.QueueWarning(PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(nameof(BeMusicSeeker.Properties.Resources.Error_PlaylistEntryLevelFormat)));
                 }
                 else
                 {
                     PlaylistEntryCommitReceipt receipt = playlistStore.CommitBMSTableEntry(
-                        playlistRow.Entry, propertyName, text, capability, playlistRow.Chart);
+                        playlistRow.Entry, draft, capability, playlistRow.Chart);
                     BMSTable changed = receipt.Table;
                     committed = true;
                     if (changed != null)

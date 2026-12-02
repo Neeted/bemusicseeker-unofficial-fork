@@ -1065,23 +1065,28 @@ public sealed class PlaylistUrlCompletionTests
             BMSTable table = CreateTable(4005, "ShaToBothTable");
             string sha256 = "4545454545454545454545454545454545454545454545454545454545454545";
             TestablePlaylistEntry entry = CreateShaOnlyEntry(sha256, "BmsonSong", "old");
-            table.entries = [entry];
-            workspace = CreateSavedDetailWorkspace(tempDbPath, table, out playlist, out library);
             ChartFile chart = ChartTestValues.Empty(ChartFileKind.Bmson) with
             {
                 Path = Path.Combine(Path.GetDirectoryName(tempDbPath)!, "song.bmson"),
                 Md5 = "abababababababababababababababab",
                 Sha256 = sha256
             };
+            table.entries = [entry,
+                new BMSTableEntry { md5 = chart.Md5, folder = "Other", title = "Other" },
+                new BMSTableEntry { md5 = chart.Md5, folder = entry.folder, title = "History", is_removed = true }];
+            workspace = CreateSavedDetailWorkspace(tempDbPath, table, out playlist, out library);
 
             await SaveDetailMemoAsync(workspace, entry, "new", chart);
 
             using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), tempDbPath).OpenSongDbReadOnly();
             List<BMSTableEntry> rows = [.. db.Table<BMSTableEntry>().Where(row => row.playlist_id == table.playlist_id)];
-            Assert.AreEqual(1, rows.Count);
-            Assert.AreEqual(chart.Md5, rows[0].md5);
-            Assert.AreEqual(sha256, rows[0].sha256);
-            Assert.AreEqual("new", rows[0].memo);
+            Assert.AreEqual(3, rows.Count);
+            Assert.IsTrue(rows.Any(row => row.folder == "Other" && !row.is_removed && row.md5 == chart.Md5));
+            Assert.IsTrue(rows.Any(row => row.folder == entry.folder && row.is_removed && row.md5 == chart.Md5));
+            BMSTableEntry edited = rows.Single(row => row.folder == entry.folder && !row.is_removed);
+            Assert.AreEqual(chart.Md5, edited.md5);
+            Assert.AreEqual(sha256, edited.sha256);
+            Assert.AreEqual("new", edited.memo);
         }
         finally
         {

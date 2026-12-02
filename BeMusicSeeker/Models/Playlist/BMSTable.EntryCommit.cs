@@ -69,6 +69,11 @@ public partial class BMSTable
     /// <summary>正本内の同じ entry 参照だけを判定します。hash・path で別項目へ読み替えません。</summary>
     internal bool ContainsEntry(BMSTableEntry entry) => entry != null && entryOrder.ContainsKey(entry);
 
+    /// <summary>所持ハッシュを補う前に、同じフォルダでそのMD5を使う生存所属を確認します。</summary>
+    internal bool ContainsActiveMd5(string folder, string md5) => md5 != null
+        && entriesByIdentity.TryGetValue((folder, md5), out HashSet<BMSTableEntry> matches)
+        && matches.Any(entry => !entry.is_removed && entry.md5 == md5);
+
     /// <summary>生存 entry の値と表の版を同じ reader 区間で捕捉します。</summary>
     /// <remarks>entry は管理主体が更新するため、変更不能な入力が必要な読取り側は entry の参照を区間外で直接読んで版と組み合わせません。</remarks>
     internal PlaylistEntryReadSnapshot CaptureEntryReadSnapshot(BMSTableEntry entry)
@@ -246,7 +251,7 @@ public partial class BMSTable
 
     /// <summary>削除とフォルダ別追加の候補を writer 内で準備します。明示追加は同じ所属キーの削除履歴を今回入力へ置換し、生存重複の既存値を優先します。空フォルダ保持の対象には空白名も含み、live 値・所属・日時・版は変更しません。</summary>
     /// <param name="preserveEmptyFoldersAfterRemoval">削除・移動元の非空フォルダを空になっても保持するか。改名・統合では元フォルダを残さないためfalseとします。</param>
-    /// <param name="replaceRemovedDestinations">明示追加ではtrue。フォルダ改名・統合だけfalseとし、既存の順序による衝突規則を維持します。</param>
+    /// <param name="replaceRemovedDestinations">明示追加ではtrue。フォルダ改名・統合だけfalseとし、宛先に生存行があればそのコメントを保持します。</param>
     internal EntryMutation PrepareEntryMutation(IReadOnlyCollection<BMSTableEntry> removals,
         IReadOnlyList<(BMSTableEntry Entry, string Folder)> additions,
         IPlaylistEntryMutationWorkObserver observer = null, bool preserveEmptyFoldersAfterRemoval = true,
@@ -290,7 +295,7 @@ public partial class BMSTable
             {
                 foreach (BMSTableEntry existing in destination.Where(item => !removed.Contains(item)))
                 {
-                    if (entryOrder[existing] < entryOrder[entry]) { Remove(entry, preserveEmptyFolder: false); return; }
+                    if (!existing.is_removed || entry.is_removed) { Remove(entry, preserveEmptyFolder: false); return; }
                     Remove(existing, preserveEmptyFolder: false);
                 }
             }

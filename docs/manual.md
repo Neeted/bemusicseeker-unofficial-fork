@@ -827,7 +827,7 @@ The external-data initialization section reloads the external playlist URL regar
 
 ![Playlist Detail](img/一覧_プレイリスト詳細.PNG)
 
-Inspect owned and unowned charts in the playlist. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
+Inspect owned and unowned charts in the playlist. If the same chart is listed more than once in a folder, the playlist uses the comment and URL from the first row. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
 
 #### Playlist Operations and Export
 
@@ -848,7 +848,7 @@ Right-click the playlist itself to use these operations.
 
 Right-click the playlist tree root and select `Create new`. With external sync OFF, drag chart rows onto the playlist itself or a folder to add them. Play-log rows corresponding to owned charts can also be added.
 
-Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. `Remove entry` removes a row from the playlist.
+Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. If the destination folder already contains the chart, it keeps its existing comment and the source comment is discarded. `Remove entry` removes a row from the playlist.
 
 Edit folder names in the tree. Confirming a blank name or a name containing only whitespace combines its charts into the single `No folder name` group. This group disappears from the tree when its last chart is moved or removed. Previously saved whitespace-only names remain unchanged.
 

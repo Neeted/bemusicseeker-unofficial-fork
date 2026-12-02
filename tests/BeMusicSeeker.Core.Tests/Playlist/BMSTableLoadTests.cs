@@ -197,8 +197,9 @@ public sealed class BMSTableLoadTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
             var table = new BMSTable { compat_prefix = "P" };
-            table.LoadDataJSON("[{\"title\":\"number\",\"level\":1.5},{\"title\":\"exponent\",\"level\":1e2},{\"title\":\"decorated\",\"level\":\"★-1.5\"},{\"title\":\"multiple\",\"level\":\"1 and 2\"},{\"title\":\"none\",\"level\":\"???\"},{\"title\":\"priority\",\"org_level\":2.5,\"level\":\"★99\",\"folder\":\"Original\"},{\"title\":\"null priority\",\"org_level\":null,\"level\":\"★99\"}]");
+            table.LoadDataJSON("[{\"title\":\"number\",\"level\":1.5},{\"title\":\"exponent\",\"level\":1e2},{\"title\":\"overflow\",\"level\":1e309},{\"title\":\"overflow original\",\"org_level\":-1e309,\"folder\":\"Original group\"},{\"title\":\"decorated\",\"level\":\"★-1.5\"},{\"title\":\"multiple\",\"level\":\"1 and 2\"},{\"title\":\"none\",\"level\":\"???\"},{\"title\":\"priority\",\"org_level\":2.5,\"level\":\"★99\",\"folder\":\"Original\"},{\"title\":\"null priority\",\"org_level\":null,\"level\":\"★99\"}]");
             (string, double?, string)[] expected = new[] { ("number", (double?)1.5, "P1.5"), ("exponent", (double?)100, "P100"),
+                ("overflow", (double?)null, "PInfinity"), ("overflow original", (double?)null, "Original group"),
                 ("decorated", (double?)-1.5, "P★-1.5"), ("multiple", (double?)null, "P1 and 2"),
                 ("none", (double?)null, "P???"), ("priority", (double?)2.5, "Original"), ("null priority", (double?)null, "P★99") };
             foreach ((string title, double? level, string folder) in expected)
@@ -207,8 +208,30 @@ public sealed class BMSTableLoadTests
                 Assert.AreEqual(level, entry.level, title);
                 Assert.AreEqual(folder, entry.folder, title);
             }
+            var reloaded = new BMSTable();
+            reloaded.LoadDataJSON(new JArray(table.entries.Select(entry => entry.ToJsonObject())).ToString());
+            CollectionAssert.AreEqual(table.entries.Select(entry => (entry.title, entry.folder, entry.level)).ToArray(),
+                reloaded.entries.Select(entry => (entry.title, entry.folder, entry.level)).ToArray());
         }
         finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    /// <summary>NG発狂のlevel 6に実在する同じMD5の二行を代表値で読み、先頭のコメントとURLの組、別所属・別キーの行を保持します。</summary>
+    [TestMethod]
+    public void LoadDataJson_DuplicateMembershipKeepsFirstCommentAndUrl()
+    {
+        const string hash = "fb05cc2e1da34361d75d001590360667";
+        var table = new BMSTable { compat_prefix = "" };
+        table.LoadDataJSON($$"""
+            [{"level":"6","md5":"{{hash}}","title":"Master of GENOCIDE [ANOTHER7]","comment":"first","url":"https://example.test/first"},
+             {"level":"6","md5":"{{hash}}","title":"Master of GENOCIDE [ANOTHER7]","comment":"乱打 ★6","url":"https://example.test/second"},
+             {"level":"7","md5":"{{hash}}","title":"Other folder"},
+             {"level":"6","title":"Other chart"}]
+            """);
+        CollectionAssert.AreEqual(new[] { ("6", "Master of GENOCIDE [ANOTHER7]"), ("7", "Other folder"), ("6", "Other chart") },
+            table.entries.Select(entry => (entry.folder, entry.title)).ToArray());
+        Assert.AreEqual("first", table.entries[0].comment);
+        Assert.AreEqual("https://example.test/first", table.entries[0].url);
     }
 
     /// <summary>公開集合を標準の可変interfaceへキャストして構成変更しても、確定行の参照・順・所属と派生状態は変化しません。行値の編集は引き続き同じ対象へ反映します。</summary>
