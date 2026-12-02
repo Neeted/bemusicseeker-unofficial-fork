@@ -174,6 +174,7 @@ public partial class BMSLibrary
     /// <param name="beforePhysicalMutation">実scopeのP取得後に待つ再生停止。交差Busyだけでは開始しません。</param>
     /// <param name="retainPlaylistLease">追加Pを全worker・入力回収終端まで所有する外側。省略時は本Taskが所有します。</param>
     /// <param name="fullySelectedDirectories">コピー前の全項目選択事実。nullの場合だけ元入力から捕捉します。</param>
+    /// <param name="collection">自動収集が所有する照合済みの有限入力。通常導入は元パスから発見します。</param>
     /// <returns>確定済み登録・導入と実失敗、Busy未処理の部分結果。取消も全開始Taskと回収終端を待って返します。</returns>
     internal async Task<PackageInstallCommandResult> InstallChartPackagesAutoWithProgressAsync(
         IEnumerable<string> installPaths,
@@ -182,16 +183,28 @@ public partial class BMSLibrary
         LibraryOperationNotices notices,
         bool reportAtTerminal = false, LibraryFileMutationCapability capability = null,
         Func<Task> beforePhysicalMutation = null, Action<LibraryFileMutationLease> retainPlaylistLease = null,
-        IReadOnlySet<string> fullySelectedDirectories = null)
+        IReadOnlySet<string> fullySelectedDirectories = null, PlaylistCollectionInstallBatch collection = null)
     {
         ArgumentNullException.ThrowIfNull(notices);
         using LibraryFileMutationLease admission = lr2SynchronizationOwner.TryBeginMutation(nameof(InstallChartPackagesAutoWithProgressAsync), capability: capability);
         if (admission == null) { throw new InvalidOperationException(Resources.Warn_LibraryOperationBusy); }
         using LibraryFileMutationCapability authority = admission.CreateMutationCapability();
         BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+        if (collection != null)
+        {
+            options = options with
+            {
+                RequireCompleteUsedResourcesForAutoInstall = collection.Policy.RequireCompleteUsedResourcesForAutoInstall,
+                AutoNewInstallMinAudioHealth = collection.Policy.AutoNewInstallMinAudioHealth,
+                InstallDestinationAutoApplyMinAudioHealth = collection.Policy.InstallDestinationAutoApplyMinAudioHealth,
+                AutoApplyAmbiguousInstallDestination = collection.Policy.AutoApplyAmbiguousInstallDestination,
+                KeepInstallablePackagesPending = false,
+                AutoInstallAfterAutomaticEstimation = true
+            };
+        }
         string[] paths = installPaths == null ? null : [.. installPaths];
         AutoInstallWorkflowResult workflow = null;
-        List<string> ownedInputPaths = paths == null ? [] : [.. paths];
+        List<string> ownedInputPaths = paths == null || collection != null ? [] : [.. paths];
         bool inputsTransferred = false;
         LibraryFileMutationLease playlistLease = null;
         LibraryFileMutationCapability playlistCapability = null;
@@ -206,7 +219,7 @@ public partial class BMSLibrary
         async Task<PackageInstallCommandResult> ExecuteWorkflowAsync()
         {
             ArgumentNullException.ThrowIfNull(progressWriter);
-            if (paths == null || paths.Any(path => !LongPathFileSystem.EntryExists(path)))
+            if (paths == null || (collection == null && paths.Any(path => !LongPathFileSystem.EntryExists(path))))
             {
                 notices.Add(new OperationDialogMessage(Resources.Warn_InstallAbortedFilesNotFound, Resources.MessageBoxTitle_Warning, MessageBoxButton.OK, MessageBoxImage.Hand, MessageBoxResult.OK));
                 return new PackageInstallCommandResult([], null);
@@ -218,7 +231,12 @@ public partial class BMSLibrary
                 {
                     AutoInstallWorkflowResult preparation = null;
                     Exception failure = null;
-                    try { preparation = PrepareAutoInstallWorkflow(paths, token, progressWriter, notices, options, ownedInputPaths.Add, fullySelectedDirectories); }
+                    try
+                    {
+                        preparation = collection == null
+                            ? PrepareAutoInstallWorkflow(paths, token, progressWriter, notices, options, ownedInputPaths.Add, fullySelectedDirectories)
+                            : PrepareCollectionInstallWorkflow(collection, options, token);
+                    }
                     catch (Exception exception) { failure = exception; }
                     return (preparation, failure);
                 }).ConfigureAwait(false);
@@ -229,6 +247,7 @@ public partial class BMSLibrary
                 }
                 workflow = prepared;
                 workflowFailures.AddRange(workflow.DiscoveryFailures);
+                if (collection != null && workflow.DiscoveredPackages.Count == 0) { return new([], null); }
                 token.ThrowIfCancellationRequested();
                 IReadOnlyList<string> searchRoots = GetAvailableSearchRoots(options);
                 bool canInstall = !options.KeepInstallablePackagesPending && searchRoots.Count > 0

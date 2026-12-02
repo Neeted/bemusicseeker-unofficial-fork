@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
+
+namespace BeMusicSeeker.Models;
+
+public partial class BMSLibrary
+{
+    private static readonly char[] collectionInvalidFileNameChars = Path.GetInvalidFileNameChars();
+
+    /// <summary>セッション開始時の新規認定と自動確定の条件を捕捉します。ライブラリの所持・配置は導入の受付時に取得します。</summary>
+    internal PlaylistCollectionInstallPolicy CaptureCollectionInstallPolicy()
+    {
+        BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+        return new(options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth,
+            options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination);
+    }
+
+    /// <summary>収集要求が所有するファイルを一度だけ展開し、実MD5と開始時の設定での新規導入候補を確定します。新しい管理領域を作るたびに所有者へ渡します。</summary>
+    internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy)
+    {
+        token.ThrowIfCancellationRequested();
+        var notices = new LibraryOperationNotices();
+        List<string> paths = packageInstallService.ExpandInstallSourcesWithProgress([path], fileMutationService,
+            targetOnlyFileMutationOptions, null, notices, CollectionInspectionProgress.Instance, token, retainInput);
+        token.ThrowIfCancellationRequested();
+        if (notices.Snapshot().FirstOrDefault() is OperationDialogMessage notice) { throw new InvalidDataException(notice.MessageBoxText); }
+        List<ChartPackage> packages = [];
+        foreach (string expanded in paths)
+        {
+            if (LongPathFileSystem.DirectoryExists(expanded))
+            {
+                Dictionary<PackageChartEntry, ChartResourceReference> previews = [];
+                ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews);
+                token.ThrowIfCancellationRequested();
+                if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
+                foreach (ChartPackage package in discovery.Packages)
+                {
+                    if (BmsLibraryPackageInstallService.IsSingleWorkDirectCharts(package.ChartEntries))
+                    {
+                        packages.Add(string.Equals(package.path, expanded, StringComparison.OrdinalIgnoreCase) ? package
+                            : PrepareCollectionWork(package.ChartEntries, package, expanded, previews, retainInput, token));
+                    }
+                    else
+                    {
+                        foreach (IGrouping<(string Title, string Artist), PackageChartEntry> work in package.ChartEntries.GroupBy(entry =>
+                        {
+                            (string title, string artist, string chartPath) = PackageInstallEstimationSnapshotBuilder.ProjectMetadataRecord(entry.Chart);
+                            return InstallEstimationMetadataNormalizer.BuildPairKey(title, artist) ?? (chartPath, string.Empty);
+                        }))
+                        {
+                            packages.Add(PrepareCollectionWork(work, null, expanded, previews, retainInput, token));
+                        }
+                    }
+                }
+            }
+            else if (ChartFileKindResolver.IsSupportedChartFilePath(expanded))
+            {
+                string root = TempDirectoryPublisher.Get("collection-chart");
+                retainInput(root);
+                string copy = Path.Combine(root, Path.GetFileName(expanded));
+                File.Move(expanded, copy);
+                var entry = PackageChartEntry.FromPath(copy, out _, out Exception failure);
+                if (failure != null) { throw failure; }
+                if (entry != null) { packages.Add(BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(copy, false, [entry])); }
+            }
+        }
+        var classified = new AutoInstallWorkflowResult();
+        BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),
+            policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth);
+        return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth);
+    }
+
+    // 一作品として発見したディレクトリは添付物ごと保持する。混載の作品は譜面と参照資源だけを切り出す。
+    private static ChartPackage PrepareCollectionWork(IEnumerable<PackageChartEntry> charts, ChartPackage original, string extractionRoot,
+        IReadOnlyDictionary<PackageChartEntry, ChartResourceReference> previews, Action<string> retainInput, CancellationToken token)
+    {
+        string wholeDirectory = original != null && PendingPackageScopeObservation.IsDirectoryPackage(original) ? original.path : null;
+        string common = wholeDirectory ?? Path.GetDirectoryName(charts.First().Chart.Path);
+        HashSet<string> resources = new(StringComparer.OrdinalIgnoreCase);
+        foreach (PackageChartEntry entry in charts)
+        {
+            token.ThrowIfCancellationRequested();
+            string directory = Path.GetDirectoryName(entry.Chart.Path);
+            IncludeDirectory(directory);
+            // 発見時の全定義にはbmsonのpreview_musicも原文で含まれる。BMS/PMSのPREVIEWはそのときの付帯値を使う。
+            IEnumerable<ChartResourceReference> members = entry.Chart.Resources;
+            if (previews.TryGetValue(entry, out ChartResourceReference preview)) { members = members.Append(preview); }
+            foreach (ChartResourceReference reference in members)
+            {
+                if (wholeDirectory != null && reference.Status != ChartResourcePathNormalizationStatus.ParentTraversalUnsupported) { continue; }
+                foreach ((string resource, string ancestor) in FindCollectionResources(reference, directory, extractionRoot))
+                {
+                    if (wholeDirectory == null || !LongPathFileSystem.IsSameOrDescendantDirectoryPath(resource, wholeDirectory)) { resources.Add(resource); }
+                    if (!string.Equals(ancestor, directory, StringComparison.OrdinalIgnoreCase)) { IncludeDirectory(ancestor); }
+                }
+            }
+        }
+        if (original != null && resources.Count == 0 && (wholeDirectory == null || string.Equals(common, wholeDirectory, StringComparison.OrdinalIgnoreCase)))
+        { return original; }
+
+        string root = TempDirectoryPublisher.Get("collection-work");
+        retainInput(root);
+        if (wholeDirectory != null) { LongPathFileSystem.CopyDirectory(wholeDirectory, Target(wholeDirectory), overwrite: false); }
+        foreach (string resource in resources) { CopyMember(resource); }
+        List<PackageChartEntry> entries = [];
+        foreach (PackageChartEntry entry in charts)
+        {
+            token.ThrowIfCancellationRequested();
+            string source = entry.Chart.Path;
+            if (wholeDirectory == null) { CopyMember(source); }
+            var copy = PackageChartEntry.FromPath(Target(source), out _, out Exception failure);
+            if (failure != null) { throw failure; }
+            entries.Add(copy);
+        }
+        return BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(root, false, entries);
+
+        void IncludeDirectory(string directory)
+        {
+            while (!LongPathFileSystem.IsSameOrDescendantDirectoryPath(directory, common)) { common = Path.GetDirectoryName(common); }
+        }
+
+        string Target(string source) => Path.Combine(root, Path.GetRelativePath(common, source));
+
+        void CopyMember(string source)
+        {
+            token.ThrowIfCancellationRequested();
+            string target = Target(source);
+            LongPathFileSystem.CreateDirectory(Path.GetDirectoryName(target));
+            LongPathFileSystem.CopyFile(source, target, overwrite: false);
+        }
+    }
+
+    // 展開入口が再解析ポイントを拒否した私有ツリー内でだけ原文を辿る。親参照の通常の非照合・自動導入禁止は変更しない。
+    private static IEnumerable<(string Resource, string Ancestor)> FindCollectionResources(ChartResourceReference reference, string directory, string extractionRoot)
+    {
+        if (reference.Classification != ChartResourceClassification.Matchable && reference.Status != ChartResourcePathNormalizationStatus.ParentTraversalUnsupported)
+        { yield break; }
+        string raw = reference.RawPath.Trim();
+        if (Path.IsPathRooted(raw) || raw.Contains(':')) { yield break; }
+        string[] parts = raw.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string ancestor = directory;
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            string part = parts[i];
+            if (part == ".") { continue; }
+            if (part == "..")
+            {
+                if (string.Equals(directory, extractionRoot, StringComparison.OrdinalIgnoreCase)) { yield break; }
+                if (string.Equals(directory, ancestor, StringComparison.OrdinalIgnoreCase)) { ancestor = Path.GetDirectoryName(directory); }
+                directory = Path.GetDirectoryName(directory);
+            }
+            else
+            {
+                if (part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(collectionInvalidFileNameChars) >= 0) { yield break; }
+                directory = Path.Combine(directory, part);
+            }
+        }
+        string stem = Path.GetFileNameWithoutExtension(parts[^1]);
+        if (stem.IndexOfAny(collectionInvalidFileNameChars) >= 0) { yield break; }
+        string key = Path.Combine(directory, stem);
+        string[] extensions = reference.Kind switch
+        {
+            ChartResourceKind.Audio => ChartResourceExtensions.AudioExtensions,
+            ChartResourceKind.Image => ChartResourceExtensions.ImageExtensions,
+            ChartResourceKind.Movie => ChartResourceExtensions.MovieExtensions,
+            _ => []
+        };
+        foreach (string extension in extensions)
+        {
+            string resource = key + extension;
+            if (LongPathFileSystem.FileExists(resource)) { yield return (resource, ancestor); }
+        }
+    }
+
+    private sealed class CollectionInspectionProgress : IPackageInstallProgressWriter
+    {
+        internal static readonly CollectionInspectionProgress Instance = new();
+        public void TryWrite(PackageInstallProgressUpdate update) { }
+    }
+
+    // 受付中の所持・配置と収集開始時の判定条件で、収集した有限の候補だけを通常の一括取り込みに渡す。
+    private AutoInstallWorkflowResult PrepareCollectionInstallWorkflow(PlaylistCollectionInstallBatch batch, BmsLibraryOptionsSnapshot options, CancellationToken token)
+    {
+        var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options };
+        using (rwlockBMSFilesInitializedAll.GetReaderGuard())
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        using (rwlockBMSFiles.GetReaderGuard())
+        {
+            workflow.InstalledChartLookup = CreateInstalledChartLookupSnapshotUnsafe();
+            workflow.PendingPackageSnapshot = [.. ChartPackagesPending];
+        }
+        batch.AlreadyOwned.UnionWith(batch.Choices.Select(c => c.Md5).Where(workflow.InstalledChartLookup.ContainsPrimaryHash));
+        PlaylistCollectionInstallChoice[] choices = batch.Choices.Where(c => !batch.AlreadyOwned.Contains(c.Md5) && c.Chart.Md5s.Contains(c.Md5)).ToArray();
+        HashSet<ChartPackage> pending = [.. workflow.PendingPackageSnapshot];
+        IReadOnlyList<string> libraryRoots = lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots;
+        List<ChartPackage> candidates = [.. choices.SelectMany(c => c.Chart.FindChartCopies(c.Md5)).Concat(
+            choices.Where(c => c.Body != null).SelectMany(c => c.Body.Packages)).Distinct().Where(p => !pending.Contains(p) && LongPathFileSystem.EntryExists(p.path)
+                && !libraryRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(p.path, root)))];
+        BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, candidates, null, workflow.InstalledChartLookup,
+            options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth, reuseInspectedSource: true);
+        var newCandidates = workflow.AutoInstallCandidates.ToHashSet();
+        var pendingCandidates = workflow.PendingPackagesToAdd.ToHashSet();
+        (PlaylistCollectionInstallChoice Choice, ChartPackage Chart)[] resolved = choices.Select(choice =>
+        {
+            IEnumerable<ChartPackage> copies = choice.Chart.FindChartCopies(choice.Md5);
+            ChartPackage chart = copies.FirstOrDefault(newCandidates.Contains) ?? copies.FirstOrDefault(pendingCandidates.Contains) ?? copies.First();
+            return (Choice: choice, Chart: chart);
+        }).ToArray();
+        // ネットワーク待ちや先行する別バッチで当該差分の導入先が揃っていれば、取得済みでも追加本体は導入しない。
+        HashSet<ChartPackage> estimated = [];
+        if (batch.KeepUnresolved)
+        {
+            var withBody = resolved.Where(item => item.Choice.Body != null).Select(item => item.Chart).ToHashSet();
+            var differences = workflow.PendingPackagesToAdd.Where(withBody.Contains).ToList();
+            if (differences.Count != 0) { estimated = FindCollectionDestinations(differences, options, token); }
+        }
+        HashSet<ChartPackage> selected = [];
+        foreach ((PlaylistCollectionInstallChoice choice, ChartPackage chart) in resolved)
+        {
+            token.ThrowIfCancellationRequested();
+            if (pending.Contains(chart)) { continue; }
+            ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
+                : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth);
+            if (body != null) { selected.Add(body); }
+            ChartPackage target = body != null && body.ChartEntries.Any(e => string.Equals(e.Chart.Md5, choice.Md5, StringComparison.OrdinalIgnoreCase))
+                ? body : chart;
+            selected.Add(target);
+            batch.SelectedCharts.Add((choice.Md5, target));
+        }
+        workflow.AutoInstallCandidates.RemoveAll(p => !selected.Contains(p));
+        workflow.PendingPackagesToAdd.RemoveAll(p => !selected.Contains(p));
+        if (!batch.KeepUnresolved && workflow.PendingPackagesToAdd.Count != 0)
+        {
+            HashSet<ChartPackage> ready = FindCollectionDestinations(workflow.PendingPackagesToAdd, options, token);
+            workflow.PendingPackagesToAdd.RemoveAll(p => !ready.Contains(p));
+        }
+        workflow.DiscoveredPackages.AddRange(workflow.AutoInstallCandidates.Concat(workflow.PendingPackagesToAdd));
+        workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(p => p.path)];
+        batch.InstallInputPaths = workflow.ExpandedInstallPaths;
+        return workflow;
+    }
+
+    // 追加の本体が要るかを、未登録の入力で通常と同じ自動推定条件から判定する。確認用のDSTを保留正本へ公開しない。
+    private HashSet<ChartPackage> FindCollectionDestinations(List<ChartPackage> packages, BmsLibraryOptionsSnapshot options, CancellationToken token)
+    {
+        PendingInstallEstimatePreparationResult preparation = PrepareAutomaticPendingEstimatePackagesUnsafe(packages, options);
+        PendingInstallEstimateEvaluationContext context = CreatePendingInstallEstimateEvaluationContextUnsafe(options);
+        var ready = new HashSet<ChartPackage>();
+        Parallel.ForEach(preparation.BatchSourceSnapshot.PackageStates,
+            new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = ResolvePendingInstallEstimateParallelPackageDegree(options.PendingInstallEstimateMaxParallelPackages) },
+            state =>
+            {
+                var request = new PendingInstallEstimateEvaluationRequest
+                {
+                    Package = state.Package,
+                    AlreadyInstalledEntries = [.. state.AlreadyInstalledEntries],
+                    TargetEntries = [.. state.TargetEntries],
+                    CandidatePolicy = InstallEstimationCandidatePolicy.RelatedOnly,
+                    EstimateMode = state.EstimateMode,
+                    BatchState = state
+                };
+                PendingInstallEstimateEvaluationResult result = EvaluatePendingInstallEstimateRequestCore(request, context, InstallEstimationExecutionPolicy.ForManualBatch(), token, evaluateDetached: true);
+                if (result.OutcomeKind == PendingInstallEstimateEvaluationOutcomeKind.EstimatedResult && result.EstimationData.Result?.ShouldAutoApplyDestination == true)
+                { lock (ready) { ready.Add(state.Package); } }
+            });
+        return ready;
+    }
+
+    /// <summary>この要求が登録した未所持の保留と、実終端で所持する選択MD5だけを返します。</summary>
+    internal (HashSet<string> Owned, HashSet<string> Pending) ReadCollectionInstallState(PlaylistCollectionInstallBatch batch)
+    {
+        OwnedChartHashIndexVersionedSnapshot lookup = GetOwnedChartHashIndexSnapshot();
+        var owned = batch.Choices.Select(c => c.Md5).Where(lookup.ContainsMd5).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        {
+            var requested = batch.SelectedCharts.Select(target => target.Package).ToHashSet();
+            requested.IntersectWith(ChartPackagesPending);
+            foreach ((string md5, ChartPackage package) in batch.SelectedCharts)
+            {
+                if (!owned.Contains(md5) && requested.Contains(package)) { pending.Add(md5); }
+            }
+        }
+        return (owned, pending);
+    }
+
+    /// <summary>この収集要求が所有した残存入力だけを回収し、保留が使用する範囲と復旧候補のファイルを保持します。</summary>
+    internal void ReleaseCollectionInputs(IEnumerable<string> roots, IReadOnlyCollection<string> recoveryPaths)
+    {
+        List<string> retained = [.. recoveryPaths];
+        retained.AddRange(lr2SearchRootSnapshotOwner.CaptureForUpdate(CurrentOptionsSnapshot).RequestedRoots);
+        using (rwlockPendingInstallCharts.GetReaderGuard()) { retained.AddRange(ChartPackagesPending.Concat(ChartPackagesInstalled).Select(p => p.path)); }
+        var ancestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var protectedPaths = retained.Where(p => !string.IsNullOrWhiteSpace(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string retainedPath in protectedPaths)
+        {
+            for (string p = Path.GetDirectoryName(retainedPath); !string.IsNullOrEmpty(p) && ancestors.Add(p); p = Path.GetDirectoryName(p)) { }
+        }
+        List<Exception> failures = [];
+        foreach (string path in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!TempDirectoryPublisher.IsManagedPath(path) || !LongPathFileSystem.EntryExists(path)) { continue; }
+            string ancestor = path;
+            while (ancestor != null && !protectedPaths.Contains(ancestor)) { ancestor = Path.GetDirectoryName(ancestor); }
+            if (ancestor == null) { Release(path); }
+        }
+        if (failures.Count != 0) { throw new AggregateException(failures); }
+        void Release(string path)
+        {
+            if (protectedPaths.Contains(path)) { return; }
+            if (!ancestors.Contains(path)) { CleanupManagedInstallSources([path], "playlist_collection", (_, failure) => failures.Add(failure)); return; }
+            foreach (string item in LongPathFileSystem.EnumerateFileSystemEntries(path, "*", SearchOption.TopDirectoryOnly)) { Release(item); }
+        }
+    }
+}

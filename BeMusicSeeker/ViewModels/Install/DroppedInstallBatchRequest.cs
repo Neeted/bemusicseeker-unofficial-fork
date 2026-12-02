@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using BeMusicSeeker.Models;
+
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
@@ -40,6 +42,9 @@ internal sealed class DroppedInstallBatchRequest
 
     /// <summary>コピー前に全項目選択と捕捉した親directoryです。nullは未捕捉、空集合は捕捉済みです。</summary>
     internal IReadOnlySet<string> FullySelectedDirectories { get; }
+
+    /// <summary>取得済み選択譜面だけを処理する場合の実入力と結果です。通常のドロップにはありません。</summary>
+    internal PlaylistCollectionInstallBatch Collection { get; init; }
 
     internal int PathCount => Paths.Length;
 

@@ -152,7 +152,7 @@ internal sealed record PackageInstallBatchTerminal(Guid BatchId, long Generation
 /// パッケージ導入の全入口を所有し、一要求の受付、ライブラリ世代、
 /// 入力確保・回収と実処理の終端、完了・失敗通知の順序を管理します。
 /// </summary>
-internal sealed class PackageInstallWorkflowOwner
+internal sealed partial class PackageInstallWorkflowOwner
 {
     private readonly object syncRoot = new();
 
@@ -357,7 +357,7 @@ internal sealed class PackageInstallWorkflowOwner
 
     /// <summary>入力確保から引渡しまで共通受付を保持し、世代切替時も未引渡し入力の回収を追跡します。</summary>
     private DroppedInstallIngressAcquisitionResult AcquireAndTryEnqueue(
-        Func<DroppedInstallIngressAcquisitionResult> acquire)
+        Func<DroppedInstallIngressAcquisitionResult> acquire, BMSLibrary expectedLibrary = null, Action<Task> captureTerminal = null)
     {
         QueueProcessorContext queue = null;
         DropInstallQueueProcessor.EnqueueTransition transition = null;
@@ -369,6 +369,7 @@ internal sealed class PackageInstallWorkflowOwner
             if (Volatile.Read(ref shutdownState) == 0
                 && candidate.AcceptingAdmissions
                 && candidate.Library != null
+                && (expectedLibrary == null || ReferenceEquals(expectedLibrary, candidate.Library))
                 && candidate.OperationLease == null
                 && chartFileOperations.TryEnter(out IDisposable operationLease))
             {
@@ -392,6 +393,7 @@ internal sealed class PackageInstallWorkflowOwner
                     if (Volatile.Read(ref shutdownState) == 0 && queue.AcceptingAdmissions)
                     {
                         transition = queue.Processor.TryEnqueueCore(acquisition.Request);
+                        if (transition.Accepted) { captureTerminal?.Invoke(queue.Processor.WaitForIdleAsync()); }
                     }
                 }
             }
@@ -513,9 +515,28 @@ internal sealed class PackageInstallWorkflowOwner
             return;
         }
 
+        using CancellationTokenSource linkedCancellation = request.Collection == null ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(token, request.Collection.Token);
+        token = linkedCancellation?.Token ?? token;
         var progressWriter = new PackageInstallProgressWriter(this, context);
-        (PackageInstallCommandResult commandResult, Exception terminalFailure) = await ExecuteInstallBatchAsync(
-            context, currentGeneration, currentLibrary, request, token, progressWriter, context.OperationLease, lease => context.PlaylistLease = lease).ConfigureAwait(false);
+        PackageInstallCommandResult commandResult;
+        Exception terminalFailure;
+        try
+        {
+            (commandResult, terminalFailure) = await ExecuteInstallBatchAsync(context, currentGeneration, currentLibrary, request,
+                token, progressWriter, context.OperationLease, lease => context.PlaylistLease = lease).ConfigureAwait(false);
+            if (request.Collection != null)
+            {
+                request.Collection.CommandResult = commandResult;
+                request.Collection.Failure = terminalFailure;
+                request.Collection.TerminalState = currentLibrary.ReadCollectionInstallState(request.Collection);
+            }
+        }
+        catch (Exception failure)
+        {
+            if (request.Collection != null) { request.Collection.Failure = failure; }
+            throw;
+        }
         // 既存通知の空集合判定と、実処理が結果を生成したかの観測を分けます。
         PackageInstallCommandResult actualResult = commandResult;
         commandResult ??= new PackageInstallCommandResult([], null);
@@ -612,9 +633,12 @@ internal sealed class PackageInstallWorkflowOwner
                 }
                 else
                 {
-                    Task<PackageInstallCommandResult> installation = mutationPort.InstallUnderAdmissionAsync(
-                        library, normalizedInstallPaths, token, progressWriter, notices, capability,
-                        playback.StopPlaybackForMutationAsync, retainPlaylistLease, request.FullySelectedDirectories);
+                    Task<PackageInstallCommandResult> installation = request.Collection == null
+                        ? mutationPort.InstallUnderAdmissionAsync(library, normalizedInstallPaths, token, progressWriter, notices, capability,
+                            playback.StopPlaybackForMutationAsync, retainPlaylistLease, request.FullySelectedDirectories)
+                        : library.InstallChartPackagesAutoWithProgressAsync(normalizedInstallPaths, token, progressWriter, notices,
+                            reportAtTerminal: true, capability: capability, beforePhysicalMutation: playback.StopPlaybackForMutationAsync,
+                            retainPlaylistLease: retainPlaylistLease, collection: request.Collection);
                     commandResult = await installation.ConfigureAwait(false)
                         ?? throw new InvalidOperationException("Package install mutation returned no result.");
                     failures.AddRange(commandResult.WorkflowFailures.Concat(commandResult.InputCleanupFailures.Select(failure => failure.Failure))

@@ -3578,14 +3578,14 @@ public partial class BMSLibrary : ObservableObject
         return result;
     }
 
-    private PendingInstallEstimateEvaluationResult EvaluatePendingInstallEstimateRequestCore(PendingInstallEstimateEvaluationRequest request, PendingInstallEstimateEvaluationContext evaluationContext, InstallEstimationExecutionPolicy executionPolicy, CancellationToken token)
+    private PendingInstallEstimateEvaluationResult EvaluatePendingInstallEstimateRequestCore(PendingInstallEstimateEvaluationRequest request, PendingInstallEstimateEvaluationContext evaluationContext, InstallEstimationExecutionPolicy executionPolicy, CancellationToken token, bool evaluateDetached = false)
     {
         var result = new PendingInstallEstimateEvaluationResult
         {
             Request = request,
             OutcomeKind = PendingInstallEstimateEvaluationOutcomeKind.NoOp
         };
-        if (token.IsCancellationRequested || request == null || request.Package == null || !request.WasPendingAtPreparation)
+        if (token.IsCancellationRequested || request == null || request.Package == null || (!request.WasPendingAtPreparation && !evaluateDetached))
         {
             result.OutcomeKind = PendingInstallEstimateEvaluationOutcomeKind.NotEvaluated;
             return result;

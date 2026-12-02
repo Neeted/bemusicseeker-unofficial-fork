@@ -634,9 +634,11 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 直下譜面を単体化した場合も子を探索し、ディレクトリ全体を一パッケージとした場合は包含済みの子を重複発見しません。
     /// </summary>
     /// <param name="sourceScopes">要求内で取得済みのsource属性がある場合はentry分類へ共用します。非sourceの通常探索は従来どおりです。</param>
+    /// <param name="previews">収集が作品の相対配置を保つ場合だけ、発見時に解析したBMS/PMSのPREVIEWを要求内で受け取ります。</param>
     internal ChartPackageDiscoveryResult SearchChartPackagesRecursivelyWithMetadata(string dirfullpath, bool recursive = false,
-        IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null)
-        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes);
+        IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, CancellationToken token = default,
+        IDictionary<PackageChartEntry, ChartResourceReference> previews = null)
+        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, previews: previews);
 
     /// <summary>
     /// 一度の探索でscope・完全性・既知entryを共有し、子ディレクトリは常に再帰して発見します。直下に譜面があるディレクトリは、次の順に最初に当たった規則で分けます。
@@ -650,7 +652,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
     /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
     /// </remarks>
-    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null)
+    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, IDictionary<PackageChartEntry, ChartResourceReference> previews = null)
     {
         observedEntries ??= [];
         var result = new ChartPackageDiscoveryResult { ObservedEntries = observedEntries, SourceDirectory = directory };
@@ -691,6 +693,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 if (failure != null) { result.Failures.Add(failure); }
             }
             if (entry == null) { result.IsComplete = false; continue; }
+            if (previews != null && preview.HasValue) { previews.Add(entry, preview.Value); }
             directCharts.Add(entry);
             observedEntries.Add(entry);
             hasResources = hasResources || HasExistingPackageChartResources(entry) || HasExistingPreviewResource(entry, preview);
@@ -704,7 +707,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         var children = new List<ChartPackageDiscoveryResult>();
         foreach (string child in directories)
         {
-            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource);
+            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, previews: previews);
             children.Add(discovered);
             result.IsComplete &= discovered.IsComplete;
             result.ContainsCharts |= discovered.ContainsCharts;
@@ -739,7 +742,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 別曲を一式にすると推定・導入が一つの導入先へ混ざって誤導入になるため、参照名の共通率や類似度ではなく完全一致だけで同じ作品と判断します。
     /// 単位は発見時に確定し、推定の後に組み替えません。
     /// </remarks>
-    private static bool IsSingleWorkDirectCharts(IReadOnlyList<PackageChartEntry> directCharts)
+    internal static bool IsSingleWorkDirectCharts(IReadOnlyList<PackageChartEntry> directCharts)
     {
         if (directCharts.Count == 1) { return true; }
         (string Title, string Artist)? shared = null;
@@ -905,7 +908,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         return warningEntryCount;
     }
 
-    private static ChartPackage CreatePackageWithKnownCharts(string packagePath, bool deleteParent, IEnumerable<PackageChartEntry> knownChartEntries)
+    /// <summary>読取り済みの譜面を、一度確定した物理範囲へまとめます。</summary>
+    internal static ChartPackage CreatePackageWithKnownCharts(string packagePath, bool deleteParent, IEnumerable<PackageChartEntry> knownChartEntries)
     {
         string canonicalPackagePath = LongPathFileSystem.TryNormalizePhysicalScopePath(
             packagePath,
@@ -2803,82 +2807,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                 && !normalizedSources.Contains(package)));
         }
 
-        var classificationStopwatch = Stopwatch.StartNew();
-        var installedCheckStopwatch = Stopwatch.StartNew();
-        Dictionary<ChartPackage, bool> pendingByPackage = [];
-        IPrimaryHashLookup installedHashes = installedChartLookup ?? EmptyPrimaryHashLookup.Instance;
-        foreach (ChartPackage pkg in discoveredPackages)
-        {
-            bool hasInstalledChart = false;
-            foreach (PackageChartEntry entry in pkg.ChartEntries)
-            {
-                ChartFile chart = entry?.Chart;
-                string lookupKey = ChartLookupKey.GetPrimaryHash(chart);
-                if ((!string.IsNullOrWhiteSpace(lookupKey) && installedHashes.ContainsPrimaryHash(lookupKey))
-                    || (isInstalledChart != null && isInstalledChart(chart)))
-                {
-                    ApplyAlreadyInstalledWarning([entry]);
-                    hasInstalledChart = true;
-                }
-            }
-            pendingByPackage[pkg] = hasInstalledChart;
-        }
-        installedCheckStopwatch.Stop();
-        result.InstalledCheckMs = installedCheckStopwatch.ElapsedMilliseconds;
-
-        var warningClassificationStopwatch = Stopwatch.StartNew();
-        DirectoryResourceLookupCache retainedDestinationCache = null;
-        foreach (ChartPackage pkg in discoveredPackages)
-        {
-            bool isSingleFilePackage = !PendingPackageScopeObservation.IsDirectoryPackage(pkg);
-            CaptureResourceBearingNestedCharts(pkg);
-            foreach (PackageChartEntry entry in pkg.ChartEntries)
-            {
-                if (isSingleFilePackage && !HasAlreadyInstalledWarning(entry))
-                {
-                    bool isBmson = entry.Chart?.Kind == ChartFileKind.Bmson;
-                    entry.ClearWarningsByCategory(ChartWarningCategory.PackageLayout);
-                    entry.SetWarning(isBmson ? ChartWarningKind.SingleBmsonFile : ChartWarningKind.SingleBmsFile);
-                    pendingByPackage[pkg] = true;
-                }
-            }
-            foreach (PackageChartEntry entry in pkg.ChartEntries)
-            {
-                ApplyPendingResourceHealthProjection(entry, out ResourceHealthMaintenanceSnapshot health);
-                entry.InitializeOriginalResourceHealth(entry.Chart.ResourceHealthMaintenanceSnapshot);
-                if (entry.ResourceSnapshot.HasUnsupportedParentTraversalReference || !MeetsAutoNewInstallAudioThreshold(health, autoNewInstallMinAudioHealth) || (requireCompleteUsedResourcesForAutoInstall && !HasCompleteNonAudioUsedResources(health)))
-                {
-                    pendingByPackage[pkg] = true;
-                }
-            }
-            if (pkg.ChartEntries.Any(entry => !string.IsNullOrWhiteSpace(entry.Chart.InstallDestination)
-                || entry.Chart.InstallDestinationSuggestions.Count > 0))
-            {
-                // 同一単位で保った指定先の現在評価は、旧配置投影のコピーではなく通常の配置評価で作ります。
-                RefreshPendingResourceHealth(pkg.ChartEntries, pkg, retainedDestinationCache ??= new DirectoryResourceLookupCache());
-            }
-        }
-        warningClassificationStopwatch.Stop();
-        result.WarningClassificationMs = warningClassificationStopwatch.ElapsedMilliseconds;
-        foreach (ChartPackage discoveredPackage in discoveredPackages)
-        {
-            bool isPending = pendingByPackage.TryGetValue(discoveredPackage, out bool pendingValue) && pendingValue;
-            if (ApplyNestedChartFileWarnings(discoveredPackage))
-            {
-                isPending = true;
-            }
-
-            if (isPending || result.RegistrationOnlyPackages.Contains(discoveredPackage))
-            {
-                result.PendingPackagesToAdd.Add(discoveredPackage);
-            }
-            else
-            {
-                result.AutoInstallCandidates.Add(discoveredPackage);
-            }
-        }
-        classificationStopwatch.Stop();
-        result.ClassificationMs = classificationStopwatch.ElapsedMilliseconds;
+        ClassifyInstallPackages(result, discoveredPackages, isInstalledChart, installedChartLookup,
+            requireCompleteUsedResourcesForAutoInstall, autoNewInstallMinAudioHealth);
         totalStopwatch.Stop();
         result.TotalMs = totalStopwatch.ElapsedMilliseconds;
         return result;
@@ -2922,6 +2852,95 @@ internal sealed partial class BmsLibraryPackageInstallService
         => !string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(directory)
             && (string.Equals(path, directory, StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>発見済み作品を新規導入候補と要推定の保留候補に分類します。既存保留の整理や入力の再探索は行いません。</summary>
+    internal static void ClassifyInstallPackages(AutoInstallWorkflowResult result, List<ChartPackage> discoveredPackages,
+        Func<ChartFile, bool> isInstalledChart, IPrimaryHashLookup installedChartLookup, bool requireCompleteUsedResourcesForAutoInstall,
+        int autoNewInstallMinAudioHealth, bool reuseInspectedSource = false)
+    {
+        var classificationStopwatch = Stopwatch.StartNew();
+        var installedCheckStopwatch = Stopwatch.StartNew();
+        Dictionary<ChartPackage, bool> pendingByPackage = [];
+        IPrimaryHashLookup installedHashes = installedChartLookup ?? EmptyPrimaryHashLookup.Instance;
+        foreach (ChartPackage pkg in discoveredPackages)
+        {
+            bool hasInstalledChart = false;
+            foreach (PackageChartEntry entry in pkg.ChartEntries)
+            {
+                if (reuseInspectedSource) { entry.ClearWarningsByCategory(ChartWarningCategory.InstalledState); }
+                ChartFile chart = entry?.Chart;
+                string lookupKey = ChartLookupKey.GetPrimaryHash(chart);
+                if ((!string.IsNullOrWhiteSpace(lookupKey) && installedHashes.ContainsPrimaryHash(lookupKey))
+                    || (isInstalledChart != null && isInstalledChart(chart)))
+                {
+                    ApplyAlreadyInstalledWarning([entry]);
+                    hasInstalledChart = true;
+                }
+            }
+            pendingByPackage[pkg] = hasInstalledChart;
+        }
+        installedCheckStopwatch.Stop();
+        result.InstalledCheckMs = installedCheckStopwatch.ElapsedMilliseconds;
+
+        var warningClassificationStopwatch = Stopwatch.StartNew();
+        DirectoryResourceLookupCache retainedDestinationCache = null;
+        foreach (ChartPackage pkg in discoveredPackages)
+        {
+            bool isSingleFilePackage = !PendingPackageScopeObservation.IsDirectoryPackage(pkg);
+            if (!reuseInspectedSource) { CaptureResourceBearingNestedCharts(pkg); }
+            foreach (PackageChartEntry entry in pkg.ChartEntries)
+            {
+                if (isSingleFilePackage && !HasAlreadyInstalledWarning(entry))
+                {
+                    bool isBmson = entry.Chart?.Kind == ChartFileKind.Bmson;
+                    entry.ClearWarningsByCategory(ChartWarningCategory.PackageLayout);
+                    entry.SetWarning(isBmson ? ChartWarningKind.SingleBmsonFile : ChartWarningKind.SingleBmsFile);
+                    pendingByPackage[pkg] = true;
+                }
+            }
+            foreach (PackageChartEntry entry in pkg.ChartEntries)
+            {
+                ResourceHealthMaintenanceSnapshot health;
+                if (reuseInspectedSource) { health = entry.GetOriginalResourceHealth(); }
+                else
+                {
+                    ApplyPendingResourceHealthProjection(entry, out health);
+                    entry.InitializeOriginalResourceHealth(entry.Chart.ResourceHealthMaintenanceSnapshot);
+                }
+                if (entry.ResourceSnapshot.HasUnsupportedParentTraversalReference || !MeetsAutoNewInstallAudioThreshold(health, autoNewInstallMinAudioHealth) || (requireCompleteUsedResourcesForAutoInstall && !HasCompleteNonAudioUsedResources(health)))
+                {
+                    pendingByPackage[pkg] = true;
+                }
+            }
+            if (pkg.ChartEntries.Any(entry => !string.IsNullOrWhiteSpace(entry.Chart.InstallDestination)
+                || entry.Chart.InstallDestinationSuggestions.Count > 0))
+            {
+                // 同一単位で保った指定先の現在評価は、旧配置投影のコピーではなく通常の配置評価で作ります。
+                RefreshPendingResourceHealth(pkg.ChartEntries, pkg, retainedDestinationCache ??= new DirectoryResourceLookupCache());
+            }
+        }
+        warningClassificationStopwatch.Stop();
+        result.WarningClassificationMs = warningClassificationStopwatch.ElapsedMilliseconds;
+        foreach (ChartPackage discoveredPackage in discoveredPackages)
+        {
+            bool isPending = pendingByPackage.TryGetValue(discoveredPackage, out bool pendingValue) && pendingValue;
+            if (ApplyNestedChartFileWarnings(discoveredPackage))
+            {
+                isPending = true;
+            }
+
+            if (isPending || result.RegistrationOnlyPackages.Contains(discoveredPackage))
+            {
+                result.PendingPackagesToAdd.Add(discoveredPackage);
+            }
+            else
+            {
+                result.AutoInstallCandidates.Add(discoveredPackage);
+            }
+        }
+        classificationStopwatch.Stop();
+        result.ClassificationMs = classificationStopwatch.ElapsedMilliseconds;
+    }
 
     /// <summary>既存保留・登録ルートの除外後、実際に全譜面を捕捉した親がある子だけを同じ要求から除きます。取得済み非空出力だけを受け、属性を再取得せず入力順と親の通常分類を維持します。</summary>
     private static void RemovePackagesContainedInDiscoveredDirectories(List<ChartPackage> packages)
