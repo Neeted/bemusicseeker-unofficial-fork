@@ -8,7 +8,11 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 internal static class BmsonJsonParser
 {
-    /// <summary>旧キーを原文上で現代名へ揃え、基本値・詳細値へ同じ数値字句と旧形式の固定resolutionを渡します。</summary>
+    /// <summary>旧キーと互換数値を解決し、基本値・詳細値が共通で使うBMSONデータを返します。</summary>
+    /// <remarks>
+    /// 戻り値のinfo、bga、各配列（チャンネルのnotesを含む）と正規化対象の文字列は非nullで、resolutionは正値です。
+    /// 配列要素、BGAヘッダー名・ID、レベルの欠落は各利用側の規則で扱います。
+    /// </remarks>
     public static BmsonDocument Parse(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -83,9 +87,7 @@ internal static class BmsonJsonParser
         string infoJson = FindLastTopLevelPropertyValue(json, "info");
         if (!string.IsNullOrEmpty(infoJson) && document.Info != null)
         {
-            string initBpmText = FindLastObjectPropertyValue(infoJson, "init_bpm");
-            document.Info.InitBpmText = NormalizeCanonicalJavaNumberText(initBpmText);
-            if (TryParseRawJavaDouble(initBpmText, out double initBpm))
+            if (TryParseRawJavaDouble(FindLastObjectPropertyValue(infoJson, "init_bpm"), out double initBpm))
             {
                 document.Info.InitBpm = initBpm;
             }
@@ -105,7 +107,6 @@ internal static class BmsonJsonParser
                 {
                     throw new JsonSerializationException("bmson bpm_events must not contain null.");
                 }
-                document.BpmEvents[index].BpmText = NormalizeCanonicalJavaNumberText(bpmTexts[index]);
                 if (TryParseRawJavaDouble(bpmTexts[index], out double bpm))
                 {
                     document.BpmEvents[index].Bpm = bpm;
@@ -331,37 +332,6 @@ internal static class BmsonJsonParser
             }
         }
         return found;
-    }
-
-    private static string NormalizeCanonicalJavaNumberText(string text)
-    {
-        text = UnquoteJsonString(text)?.Trim();
-        if (string.IsNullOrEmpty(text) || text.IndexOf('e') >= 0 || text.IndexOf('E') >= 0 || text[0] == '+')
-        {
-            return null;
-        }
-        if (JavaDoubleParserJdk17.TryParseDouble(text, out double doubleValue)
-            && Math.Abs(doubleValue) >= 10000000.0)
-        {
-            return null;
-        }
-        int decimalIndex = text.IndexOf('.');
-        if (decimalIndex < 0)
-        {
-            return null;
-        }
-        string fractional = text.Substring(decimalIndex + 1);
-        if (fractional.Length == 0)
-        {
-            return null;
-        }
-        if (fractional.IndexOf("999999999999", StringComparison.Ordinal) >= 0)
-        {
-            return null;
-        }
-        return fractional.Length > 1 && fractional.EndsWith("0", StringComparison.Ordinal)
-            ? null
-            : text;
     }
 
     private static string UnquoteJsonString(string text)
@@ -707,9 +677,6 @@ internal sealed class BmsonInfo
     [JsonProperty("ln_type")]
     public int LnType { get; set; }
 
-    [JsonIgnore]
-    public string InitBpmText { get; set; }
-
     public void Normalize()
     {
         Title ??= string.Empty;
@@ -727,6 +694,16 @@ internal sealed class BmsonInfo
         {
             Resolution = 240;
         }
+    }
+
+    /// <summary>正規化済みの副題と譜面名から、基本情報と詳細解析で使う副題を組み立てます。</summary>
+    internal string ComposeSubtitle()
+    {
+        if (string.IsNullOrWhiteSpace(ChartName))
+        {
+            return Subtitle;
+        }
+        return string.IsNullOrWhiteSpace(Subtitle) ? "[" + ChartName + "]" : Subtitle + " [" + ChartName + "]";
     }
 }
 
@@ -800,9 +777,6 @@ internal sealed class BmsonBpmEvent
 
     [JsonProperty("bpm")]
     public double Bpm { get; set; }
-
-    [JsonIgnore]
-    public string BpmText { get; set; }
 }
 
 internal sealed class BmsonStopEvent

@@ -70,8 +70,8 @@ internal sealed partial class PlaylistExternalPackageLookupService
         if (providerId == Urls)
         {
             var results = new List<PlaylistExternalPackageLookupResult>();
-            AddCandidate(results, Urls, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body);
-            AddCandidate(results, Urls, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff);
+            AddTableUrlCandidate(results, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body);
+            AddTableUrlCandidate(results, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff);
             return results.AsReadOnly();
         }
         if (GetLookupHost(providerId) == null || !PlaylistCollectionJson.IsChartMd5(chartMd5))
@@ -200,7 +200,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             if (role != PlaylistPackageCandidateRole.Additional && PlaylistCollectionJson.TryResolveHttpUri(null, url, out Uri uri))
             {
-                AddCandidate(results, BmsSearch, chartMd5, uri, role);
+                results.Add(new PlaylistExternalPackageLookupResult(BmsSearch, chartMd5, uri, role: role));
             }
         }
     }
@@ -216,11 +216,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
         var results = new List<PlaylistExternalPackageLookupResult>();
         if (PlaylistCollectionJson.TryResolveHttpUri(null, chart["body_url"], out Uri bodyUrl))
         {
-            AddCandidate(results, Lr2Ir, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body);
+            results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, bodyUrl, role: PlaylistPackageCandidateRole.Body));
         }
         if (PlaylistCollectionJson.TryResolveHttpUri(null, chart["diff_url"], out Uri diffUrl))
         {
-            AddCandidate(results, Lr2Ir, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff);
+            results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, diffUrl, role: PlaylistPackageCandidateRole.Diff));
         }
         return results.AsReadOnly();
     }
@@ -228,11 +228,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
     private static bool MatchesWhenPresent(JToken digest, string chartMd5)
         => digest == null || string.Equals(PlaylistCollectionJson.ReadString(digest), chartMd5, StringComparison.OrdinalIgnoreCase);
 
-    private static void AddCandidate(List<PlaylistExternalPackageLookupResult> results, string providerId, string chartMd5, Uri uri, PlaylistPackageCandidateRole role)
+    private static void AddTableUrlCandidate(List<PlaylistExternalPackageLookupResult> results, string chartMd5, Uri uri, PlaylistPackageCandidateRole role)
     {
         if (PlaylistCollectionJson.IsHttpUri(uri))
         {
-            results.Add(new PlaylistExternalPackageLookupResult(providerId, chartMd5, uri, role: role));
+            results.Add(new PlaylistExternalPackageLookupResult(Urls, chartMd5, uri, role: role));
         }
     }
 

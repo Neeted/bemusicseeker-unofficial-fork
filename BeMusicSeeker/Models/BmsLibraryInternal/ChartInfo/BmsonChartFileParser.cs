@@ -17,19 +17,20 @@ internal static class BmsonChartFileParser
         ArgumentNullException.ThrowIfNull(snapshot);
         string json = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetString(snapshot.Bytes);
         BmsonDocument root = BmsonJsonParser.Parse(json);
-        BmsonInfo info = root?.Info ?? new BmsonInfo();
+        BmsonInfo info = root.Info;
         var references = new List<ChartResourceReference>();
         string banner = ExtractComponentPath(info.BannerImage, references, ChartResourceKind.Image, ChartResourceUsage.Banner, details: details, source: "info.banner_image");
         string backbmp = ExtractComponentPath(info.BackImage, references, ChartResourceKind.Image, ChartResourceUsage.Backbmp, details: details, source: "info.back_image");
         string stagefile = ExtractComponentPath(info.EyecatchImage, references, ChartResourceKind.Image, ChartResourceUsage.Stagefile, details: details, source: "info.eyecatch_image");
-        string preview = string.IsNullOrEmpty(info.PreviewMusic) ? string.Empty : ExtractComponentPath(info.PreviewMusic, references, ChartResourceKind.Audio, details: details, source: "info.preview_music");
+        string preview = info.PreviewMusic.Length == 0 ? string.Empty : ExtractComponentPath(info.PreviewMusic, references, ChartResourceKind.Audio, details: details, source: "info.preview_music");
         foreach ((string Name, bool HasNotes, string Source) channel in EnumerateAudioChannels(root, details != null))
         {
             ExtractComponentPath(channel.Name, references, ChartResourceKind.Audio, isUsed: channel.HasNotes, details: details, source: channel.Source);
         }
-        var usedBgaIds = new HashSet<int>((root?.Bga?.BgaEvents ?? []).Concat(root?.Bga?.LayerEvents ?? [])
-            .Concat(root?.Bga?.PoorEvents ?? []).Where(note => note?.Id.HasValue == true).Select(note => note.Id.Value));
-        BmsonBgaHeader[] headers = root?.Bga?.BgaHeader ?? [];
+        BmsonBga bga = root.Bga;
+        var usedBgaIds = new HashSet<int>(bga.BgaEvents.Concat(bga.LayerEvents)
+            .Concat(bga.PoorEvents).Where(note => note?.Id.HasValue == true).Select(note => note.Id.Value));
+        BmsonBgaHeader[] headers = bga.BgaHeader;
         for (int index = 0; index < headers.Length; index++)
         {
             BmsonBgaHeader header = headers[index];
@@ -48,36 +49,37 @@ internal static class BmsonChartFileParser
             details.UndefinedReferences.AddRange(usedBgaIds.Where(id => !definedBgaIds.Contains(id)).OrderBy(id => id)
                 .Select(id => new ChartResourceReferenceNumber("bga_header", id.ToString(CultureInfo.InvariantCulture))));
         }
-        string subtitle = ComposeSubtitle(info.Subtitle, info.ChartName);
-        string title = string.IsNullOrWhiteSpace(subtitle) ? info.Title ?? string.Empty
+        string subtitle = info.ComposeSubtitle();
+        string title = string.IsNullOrWhiteSpace(subtitle) ? info.Title
             : string.IsNullOrWhiteSpace(info.Title) ? subtitle : info.Title + " " + subtitle;
+        string subartist = string.Join(",", info.Subartists.Where(item => !string.IsNullOrWhiteSpace(item)));
         return new ChartFile(ChartFileKind.Bmson, snapshot.Path, snapshot.Md5, snapshot.Sha256,
-            title, info.Title ?? string.Empty, ComposeArtist(info.Artist, info.Subartists), info.Genre,
+            title, info.Title, ComposeArtist(info.Artist, subartist), info.Genre,
             Path.GetFileName(Path.GetDirectoryName(snapshot.Path)), string.Empty,
             info.Level?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, info.Level,
             ResolvePlaylistMode(info.ModeHint), null,
             subtitle: subtitle, resources: references.ToImmutableList(),
             stagefile: stagefile, backbmp: backbmp, banner: banner)
         {
-            RawSubtitle = info.Subtitle ?? string.Empty,
-            RawArtist = info.Artist ?? string.Empty,
-            Subartist = string.Join(",", (info.Subartists ?? []).Where(item => !string.IsNullOrWhiteSpace(item))),
-            ChartName = info.ChartName ?? string.Empty,
-            ModeHint = info.ModeHint ?? string.Empty,
+            RawSubtitle = info.Subtitle,
+            RawArtist = info.Artist,
+            Subartist = subartist,
+            ChartName = info.ChartName,
+            ModeHint = info.ModeHint,
             PreviewMusic = preview,
             LastWriteTimeUtc = snapshot.LastWriteTimeUtc
         };
     }
     private static IEnumerable<(string Name, bool HasNotes, string Source)> EnumerateAudioChannels(BmsonDocument document, bool includeSources)
     {
-        return (document?.SoundChannels ?? []).Select((channel, index) => (Channel: channel, Index: index))
-            .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes?.Length > 0,
+        return document.SoundChannels.Select((channel, index) => (Channel: channel, Index: index))
+            .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes.Length > 0,
                 includeSources ? $"sound_channels[{item.Index}]" : null))
-            .Concat((document?.KeyChannels ?? []).Select((channel, index) => (Channel: channel, Index: index))
-                .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes?.Length > 0,
+            .Concat(document.KeyChannels.Select((channel, index) => (Channel: channel, Index: index))
+                .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes.Length > 0,
                     includeSources ? $"key_channels[{item.Index}]" : null)))
-            .Concat((document?.MineChannels ?? []).Select((channel, index) => (Channel: channel, Index: index))
-                .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes?.Length > 0,
+            .Concat(document.MineChannels.Select((channel, index) => (Channel: channel, Index: index))
+                .Where(item => item.Channel != null).Select(item => (item.Channel.Name, item.Channel.Notes.Length > 0,
                     includeSources ? $"mine_channels[{item.Index}]" : null)));
     }
 
@@ -102,34 +104,13 @@ internal static class BmsonChartFileParser
         return saved.IsValid ? saved.NormalizedPath : string.Empty;
     }
 
-    private static string ComposeSubtitle(string subtitle, string chartName)
+    private static string ComposeArtist(string artist, string subartist)
     {
-        string safeSubtitle = subtitle ?? string.Empty;
-        string safeChartName = chartName ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(safeChartName))
+        if (string.IsNullOrWhiteSpace(artist))
         {
-            return safeSubtitle;
+            return subartist;
         }
-        if (string.IsNullOrWhiteSpace(safeSubtitle))
-        {
-            return "[" + safeChartName + "]";
-        }
-        return safeSubtitle + " [" + safeChartName + "]";
-    }
-
-    private static string ComposeArtist(string artist, IReadOnlyList<string> subartists)
-    {
-        string safeArtist = artist ?? string.Empty;
-        string safeSubartists = string.Join(",", (subartists ?? []).Where(item => !string.IsNullOrWhiteSpace(item)));
-        if (string.IsNullOrWhiteSpace(safeArtist))
-        {
-            return safeSubartists;
-        }
-        if (string.IsNullOrWhiteSpace(safeSubartists))
-        {
-            return safeArtist;
-        }
-        return safeArtist + " " + safeSubartists;
+        return subartist.Length == 0 ? artist : artist + " " + subartist;
     }
 
     internal static int? ResolvePlaylistMode(string modeHint)

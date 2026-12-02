@@ -244,11 +244,7 @@ internal static class PlaylistUrlCompletionSupport
         {
             return null;
         }
-        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri resolvedUri) || !resolvedUri.IsAbsoluteUri)
-        {
-            return null;
-        }
-        return resolvedUri;
+        return Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri resolvedUri) ? resolvedUri : null;
     }
 }
 

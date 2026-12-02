@@ -10,7 +10,7 @@ public sealed partial class PlayHistoryWorkflowOwner
 {
     private readonly ObservableCollection<PlayHistoryDisplayTargetItem> displayTargets = [];
 
-    private readonly List<PlayHistoryDisplayTargetSet> displayTargetSets = [];
+    private IReadOnlyList<PlayHistoryDisplayTargetSet> displayTargetSets = [];
 
     private PlayHistoryDisplayTargetItem selectedDisplayTarget;
 
@@ -74,14 +74,13 @@ public sealed partial class PlayHistoryWorkflowOwner
         preferredDisplayTargetIdentity = NormalizeDisplayTargetIdentity(identity);
     }
 
+    /// <summary>設定の読込みで確定したプリセットを引き取り、表示候補に反映します。</summary>
     internal void ReplaceDisplayTargetSets(
-        IEnumerable<PlayHistoryDisplayTargetSet> targetSets,
+        IReadOnlyList<PlayHistoryDisplayTargetSet> targetSets,
         IEnumerable<BMSTable> tables,
         bool queueRefreshWhenSelectionChanges)
     {
-        displayTargetSets.Clear();
-        displayTargetSets.AddRange(PlayHistoryDisplayTargetSetStore.Deserialize(
-            PlayHistoryDisplayTargetSetStore.Serialize(targetSets)));
+        displayTargetSets = targetSets;
         ReplaceDisplayTargetCatalog(tables, queueRefreshWhenSelectionChanges);
     }
 

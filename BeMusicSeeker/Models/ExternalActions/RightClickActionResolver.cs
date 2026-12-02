@@ -198,13 +198,11 @@ internal static class RightClickActionResolver
         {
             foreach (RightClickProgramActionDefinition action in settings.ProgramActions)
             {
-                if (action == null || !action.Enabled
-                    || !Path.IsPathFullyQualified(action.ExecutablePath)
-                    || !ExternalProgramArgumentTemplate.TryParse(action.ArgumentTemplate, out ExternalProgramArgumentTemplate template, out _))
+                if (!action.Enabled)
                 {
                     continue;
                 }
-                programActions.Add(new ResolvedRightClickProgramAction(action, template.Expand(input.LocalFilePath)));
+                programActions.Add(new ResolvedRightClickProgramAction(action, action.ParsedArgumentTemplate.Expand(input.LocalFilePath)));
             }
         }
 

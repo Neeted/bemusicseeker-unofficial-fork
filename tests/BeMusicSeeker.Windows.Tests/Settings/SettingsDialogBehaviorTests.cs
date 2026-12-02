@@ -1389,11 +1389,12 @@ public sealed class SettingsDialogBehaviorTests
             using var directory = new TemporaryDirectory(CaseWorkspace, "rightclick-record-order");
             Settings values = OpenPersistedSettings(directory.Path);
             string path = Path.Combine(directory.Path, "user.config");
+            Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
             var initial = new RightClickActionSettings(
                 [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
                  new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                [new RightClickProgramActionDefinition("program-a", "A", Path.Combine(directory.Path, "tool.exe"), "{filePath}", true),
-                 new RightClickProgramActionDefinition("program-b", "B", Path.Combine(directory.Path, "tool.exe"), "{filePath}", true)]);
+                [new RightClickProgramActionDefinition("program-a", "A", Path.Combine(directory.Path, "tool.exe"), template, true),
+                 new RightClickProgramActionDefinition("program-b", "B", Path.Combine(directory.Path, "tool.exe"), template, true)]);
             Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
             values.RightClickActionsJson = json;
             values.Save();
@@ -1636,11 +1637,12 @@ public sealed class SettingsDialogBehaviorTests
             string tool = Path.Combine(directory.Path, "tool.exe");
             if (operation != "defaults-already-default")
             {
+                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
                 var initial = new RightClickActionSettings(
                     [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
                      new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                    [new RightClickProgramActionDefinition("program-a", "PA", tool, "{filePath}", true),
-                     new RightClickProgramActionDefinition("program-b", "PB", tool, "{filePath}", true)]);
+                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
                 Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
                 values.RightClickActionsJson = json;
                 values.Save();

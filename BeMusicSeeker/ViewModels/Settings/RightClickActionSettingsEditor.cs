@@ -310,7 +310,7 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
         foreach (RightClickProgramActionEditorRow action in programActions)
         {
             if (action.TryGetValidationError(
-                out RightClickProgramActionValidationErrorKind validationErrorKind))
+                out RightClickProgramActionValidationErrorKind validationErrorKind, out ExternalProgramArgumentTemplate template))
             {
                 SelectedProgramAction = action;
                 error = RightClickProgramActionEditorRow.GetValidationMessage(validationErrorKind);
@@ -322,7 +322,7 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
                 action.Id,
                 action.Name,
                 action.ExecutablePath,
-                action.ArgumentTemplate,
+                template,
                 action.Enabled));
         }
 
@@ -776,7 +776,7 @@ public sealed class RightClickProgramActionEditorRow : ViewModel
 
     /// <summary>引数テンプレート欄の検証メッセージを取得します。</summary>
     public string ArgumentTemplateValidationMessage => GetValidationMessage(
-        RightClickProgramActionValidator.ValidateArgumentTemplate(ArgumentTemplate));
+        RightClickProgramActionValidator.ParseArgumentTemplate(ArgumentTemplate, out _));
 
     /// <summary>引数テンプレート欄の検証状態を取得します。</summary>
     public string ArgumentTemplateValidationStatus => string.IsNullOrEmpty(ArgumentTemplateValidationMessage)
@@ -813,10 +813,11 @@ public sealed class RightClickProgramActionEditorRow : ViewModel
     }
 
     /// <summary>
-    /// 保存時に表示する最初の欄別検証原因を、入力欄と同じ検証規則で取得します。
+    /// 保存時に表示する最初の欄別検証原因と、成功時は定義へ引き渡す引数テンプレートを取得します。
     /// </summary>
-    internal bool TryGetValidationError(out RightClickProgramActionValidationErrorKind errorKind)
+    internal bool TryGetValidationError(out RightClickProgramActionValidationErrorKind errorKind, out ExternalProgramArgumentTemplate template)
     {
+        template = null;
         errorKind = RightClickProgramActionValidator.ValidateName(Name);
         if (errorKind != RightClickProgramActionValidationErrorKind.None)
         {
@@ -829,7 +830,7 @@ public sealed class RightClickProgramActionEditorRow : ViewModel
             return true;
         }
 
-        errorKind = RightClickProgramActionValidator.ValidateArgumentTemplate(ArgumentTemplate);
+        errorKind = RightClickProgramActionValidator.ParseArgumentTemplate(ArgumentTemplate, out template);
         return errorKind != RightClickProgramActionValidationErrorKind.None;
     }
 
