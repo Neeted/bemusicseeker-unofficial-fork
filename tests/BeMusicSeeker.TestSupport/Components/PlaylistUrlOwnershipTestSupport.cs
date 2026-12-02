@@ -122,14 +122,27 @@ internal static class PlaylistUrlOwnershipTestSupport
             this.temporaryDirectory = temporaryDirectory;
         }
 
-        internal List<Uri> RequestedUris { get; } = [];
+        private readonly object requestsSync = new();
+        private readonly List<Uri> requestedUris = [];
+        private readonly List<TimeSpan> headerTimeouts = [];
+        private int openWriteCount;
+        private int getTemporaryDirectoryCount;
+        private int deleteCount;
+
+        internal List<Uri> RequestedUris
+        {
+            get { lock (requestsSync) { return [.. requestedUris]; } }
+        }
 
         /// <summary>各要求へ渡されたヘッダー待ちの期限です。<see cref="RequestedUris"/> と同じ順に記録します。</summary>
-        internal List<TimeSpan> HeaderTimeouts { get; } = [];
+        internal List<TimeSpan> HeaderTimeouts
+        {
+            get { lock (requestsSync) { return [.. headerTimeouts]; } }
+        }
 
-        internal int OpenWriteCount { get; private set; }
+        internal int OpenWriteCount => Volatile.Read(ref openWriteCount);
 
-        internal int GetTemporaryDirectoryCount { get; private set; }
+        internal int GetTemporaryDirectoryCount => Volatile.Read(ref getTemporaryDirectoryCount);
 
         internal Exception? TransportException { get; set; }
 
@@ -137,7 +150,7 @@ internal static class PlaylistUrlOwnershipTestSupport
 
         internal Exception? DeleteFailure { get; set; }
 
-        internal int DeleteCount { get; private set; }
+        internal int DeleteCount => Volatile.Read(ref deleteCount);
 
         internal Action? BeforeDelete { get; set; }
 
@@ -149,8 +162,11 @@ internal static class PlaylistUrlOwnershipTestSupport
         public Task<AppHttpResponse> OpenReadAsync(Uri uri, TimeSpan headerTimeout, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RequestedUris.Add(uri);
-            HeaderTimeouts.Add(headerTimeout);
+            lock (requestsSync)
+            {
+                requestedUris.Add(uri);
+                headerTimeouts.Add(headerTimeout);
+            }
             if (TransportException is not null)
             {
                 throw TransportException;
@@ -168,13 +184,13 @@ internal static class PlaylistUrlOwnershipTestSupport
 
         public string GetTemporaryDirectory()
         {
-            GetTemporaryDirectoryCount++;
+            Interlocked.Increment(ref getTemporaryDirectoryCount);
             return temporaryDirectory;
         }
 
         public FileStream OpenWrite(string path, FileMode mode, FileAccess access, FileShare share)
         {
-            OpenWriteCount++;
+            Interlocked.Increment(ref openWriteCount);
             return new FileStream(path, mode, access, share);
         }
 
@@ -182,7 +198,7 @@ internal static class PlaylistUrlOwnershipTestSupport
 
         public void DeleteFile(string path)
         {
-            DeleteCount++;
+            Interlocked.Increment(ref deleteCount);
             BeforeDelete?.Invoke();
             if (DeleteFailure != null) { throw DeleteFailure; }
             File.Delete(path);

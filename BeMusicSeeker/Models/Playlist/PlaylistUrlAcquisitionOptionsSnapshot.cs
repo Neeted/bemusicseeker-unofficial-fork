@@ -21,6 +21,9 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
     /// <summary>ヘッダー待ちと、本文の一回の読取りごとの無受信を切る期間です。</summary>
     internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(Settings.UrlDownloadIdleTimeoutSecondsRange.Default);
 
+    /// <summary>選択した本体・差分URLの一括取り込みに適用する並列数です。</summary>
+    internal int ManualImportConcurrency { get; init; } = Settings.PlaylistUrlImportConcurrencyRange.Default;
+
     /// <summary>BMS自動収集全体に適用する並列数です。</summary>
     internal int CollectionConcurrency { get; init; } = Settings.BmsCollectionConcurrencyRange.Default;
 
@@ -42,6 +45,7 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
             AutoInstall = settings.AutoInstall,
             MaxFileSizeBytes = settings.UrlDownloadMaxFileSizeMiB * BytesPerMiB,
             IdleTimeout = TimeSpan.FromSeconds(settings.UrlDownloadIdleTimeoutSeconds),
+            ManualImportConcurrency = settings.PlaylistUrlImportConcurrency,
             CollectionConcurrency = settings.BmsCollectionConcurrency,
             EnabledCollectionSources = BmsCollectionSource.EnabledIds(settings.BmsCollectionSources)
         };

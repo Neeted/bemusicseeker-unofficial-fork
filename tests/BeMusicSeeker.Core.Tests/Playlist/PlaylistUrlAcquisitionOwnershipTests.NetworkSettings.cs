@@ -13,11 +13,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
     private const long Mebibyte = 1024L * 1024L;
 
-    private static PlaylistUrlAcquisitionOptionsSnapshot CreateFileOptions(int limitMiB, int idleSeconds = 30)
+    private static PlaylistUrlAcquisitionOptionsSnapshot CreateFileOptions(int limitMiB, int idleSeconds = 30, int concurrency = 5)
         => PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(TestSettingsFactory.CreateIsolatedSettings(values =>
         {
             values.UrlDownloadMaxFileSizeMiB = limitMiB;
             values.UrlDownloadIdleTimeoutSeconds = idleSeconds;
+            values.PlaylistUrlImportConcurrency = concurrency;
         }));
 
     /// <summary>宣言長を持たない本文は、本文を持たない宣言長だけの応答（巨大な上限の確認用）も作れるようにします。</summary>
@@ -199,7 +200,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             recording.AddResponse(first, () => CreateDeclaredResponse(first, 1024, [1, 2, 3]));
             recording.AddResponse(second, () => CreateDeclaredResponse(second, 2 * Mebibyte, [4, 5, 6]));
             gateway = new HoldFirstGateway(recording);
-            PlaylistUrlAcquisitionOptionsSnapshot current = CreateFileOptions(limitMiB: 1, idleSeconds: 7);
+            PlaylistUrlAcquisitionOptionsSnapshot current = CreateFileOptions(limitMiB: 1, idleSeconds: 7, concurrency: 1);
             var installed = new List<string>();
             workspace = CreateWorkspace(databaseScope, action => action(),
                 () => current,

@@ -25,6 +25,12 @@
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_seconds, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_playlist_url_import_concurrency_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_playlist_url_import_concurrency_description, Mode=OneWay}" ValidationMessage="{Binding PlaylistUrlImportConcurrencyField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding PlaylistUrlImportConcurrencyField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding PlaylistUrlImportConcurrencyField}" EditorAutomationId="NetworkPlaylistUrlImportConcurrency" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableRequestTimeoutSecondsField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableRequestTimeoutSecondsField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
             <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableRequestTimeoutSecondsField}" EditorAutomationId="NetworkExternalTableRequestTimeout" />

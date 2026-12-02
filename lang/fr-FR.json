@@ -1667,6 +1667,8 @@
   "Network_unit_mib": "Mio",
   "Network_collection_sources_label": "Sources de collecte automatique de BMS",
   "Network_collection_sources_description": "Cochez les sources à utiliser et réglez leur priorité avec les boutons haut et bas. Les sources en haut sont prioritaires.",
+  "Network_playlist_url_import_concurrency_label": "Nombre de tâches simultanées pour l’importation des URL principales et de différences",
+  "Network_playlist_url_import_concurrency_description": "Nombre maximal de téléchargements et de vérifications de paquets simultanés lors de l’importation des URL principales ou de différences sélectionnées.",
   "Network_collection_concurrency_label": "Nombre de tâches simultanées pour la collecte automatique de BMS",
   "Network_collection_concurrency_description": "Nombre d’éléments traités en même temps lors de la collecte automatique de BMS.",
   "Network_collection_concurrency_unit": "éléments",

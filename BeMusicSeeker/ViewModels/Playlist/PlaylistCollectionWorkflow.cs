@@ -33,7 +33,7 @@ internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Resu
 /// <summary>並行する作業を表示へ渡す、順序付きのスナップショットです。</summary>
 internal sealed record PlaylistCollectionProgress(long Revision, int Completed, IReadOnlyList<PlaylistCollectionActivity> Activities);
 
-/// <summary>取得・実照合と導入を、対象MD5ごとに二段階で進める一回の収集です。</summary>
+/// <summary>URLの取得と実照合を共有し、手動取込みまたは自動収集を一回実行します。</summary>
 internal sealed partial class PlaylistCollectionWorkflow(
     PlaylistUrlAcquisitionWorkflow transfer,
     PlaylistExternalPackageLookupService providers,
@@ -45,7 +45,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private const int MaxLinksPerPagePath = 64;
 
     private enum Outcome { Unfinished, AlreadyOwned, Installed, Pending, Missing, Canceled }
-    private enum Stage { NotStarted, ChartSearch, ChartReady, BodySearch, BodyReady, Deferred, Done }
+    private enum Stage { NotStarted, ManualSearch, ChartSearch, ChartReady, BodySearch, BodyReady, Deferred, Done }
 
     private sealed class Target(PlaylistCollectionTarget input, int index)
     {
@@ -91,38 +91,57 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private IReadOnlyDictionary<string, Target> selected;
     private bool busy;
 
-    /// <summary>選択されたURLとそこから案内された同じ役割の候補から、利用できる取得物を一つ選びます。</summary>
-    internal async Task<PlaylistManualUrlResult> FindManualAsync(PlaylistManualUrlTarget input, CancellationToken cancellationToken)
+    /// <summary>指定URLと同じ役割の候補を探索し、全実作業の終了後に選択順の結果を返します。取消までに確定しなかった要求の結果はnullです。</summary>
+    internal async Task<IReadOnlyList<PlaylistManualUrlResult>> RunManualAsync(
+        IReadOnlyList<PlaylistManualUrlTarget> inputs, CancellationToken cancellationToken)
     {
-        token = cancellationToken;
-        token.ThrowIfCancellationRequested();
-        if (!PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(input.Url))
-        {
-            return new(PlaylistUrlDownloadResultKind.Failed, UnsupportedScheme: true);
-        }
-
-        var target = new Target(new PlaylistCollectionTarget(input.Md5, []), 0);
-        var search = new CandidateSearch(target) { Manual = input };
+        var results = new PlaylistManualUrlResult[inputs.Count];
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        token = stop.Token;
         try
         {
-            Offer[] offers = [new(input.Url, input.Role, PlaylistCollectionDocumentKind.Download, "Urls")];
-            foreach (Task work in SearchGroup(search, offers, [], MaxPageDepth))
-            {
-                await work.ConfigureAwait(false);
-            }
-            if (target.Chart is ChartMatch match)
-            {
-                return new(PlaylistUrlDownloadResultKind.Downloaded, new(match.Artifact, match.FileName));
-            }
-            token.ThrowIfCancellationRequested();
-            if (search.BlockedBySizeLimit) { return new(PlaylistUrlDownloadResultKind.BlockedBySizeLimit); }
-            return new(search.Failed || search.UnsupportedScheme ? PlaylistUrlDownloadResultKind.Failed : PlaylistUrlDownloadResultKind.BrowserFallback,
-                UnsupportedScheme: search.UnsupportedScheme);
+            await SearchAndApplyAsync(EnumerateSearches(), options.ManualImportConcurrency, stop).ConfigureAwait(false);
         }
-        finally
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            running.Clear();
+            // 取消を伝えた実作業の終了を待った後、既に確定した結果を返します。
         }
+        return results;
+
+        IEnumerable<SearchItem> EnumerateSearches()
+        {
+            for (int index = 0; index < inputs.Count; index++)
+            {
+                PlaylistManualUrlTarget input = inputs[index];
+                var target = new Target(new PlaylistCollectionTarget(input.Md5, []), index) { Stage = Stage.ManualSearch };
+                yield return new SearchItem(target, Stage.ManualSearch, FindManual(target, input, results).GetEnumerator());
+            }
+        }
+    }
+
+    private IEnumerable<Task> FindManual(Target target, PlaylistManualUrlTarget input, PlaylistManualUrlResult[] results)
+    {
+        var search = new CandidateSearch(target) { Manual = input };
+        if (PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(input.Url))
+        {
+            Offer[] offers = [new(input.Url, input.Role, PlaylistCollectionDocumentKind.Download, "Urls")];
+            foreach (Task work in SearchGroup(search, offers, [], MaxPageDepth)) { yield return work; }
+        }
+        else { search.UnsupportedScheme = true; }
+
+        if (target.Chart is ChartMatch match)
+        {
+            results[target.Index] = new(PlaylistUrlDownloadResultKind.Downloaded, new(match.Artifact, match.FileName));
+        }
+        else
+        {
+            if (token.IsCancellationRequested) { yield break; }
+            PlaylistUrlDownloadResultKind kind = search.BlockedBySizeLimit ? PlaylistUrlDownloadResultKind.BlockedBySizeLimit
+                : search.Failed || search.UnsupportedScheme ? PlaylistUrlDownloadResultKind.Failed
+                : PlaylistUrlDownloadResultKind.BrowserFallback;
+            results[target.Index] = new(kind, UnsupportedScheme: kind != PlaylistUrlDownloadResultKind.BlockedBySizeLimit && search.UnsupportedScheme);
+        }
+        PublishProgress(() => completed++);
     }
 
     /// <summary>手動取得で使った原本のうち、検査セッションへ移していない原本を回収します。</summary>
@@ -138,7 +157,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         Exception operationFailure = null;
         try
         {
-            await SearchAndApplyAsync(targets, stop).ConfigureAwait(false);
+            await SearchAndApplyAsync(EnumerateChartSearches(targets), options.CollectionConcurrency, stop).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || busy)
         {

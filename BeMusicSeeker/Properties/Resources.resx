@@ -4901,6 +4901,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_collection_sources_description" xml:space="preserve">
     <value>使う収集元にチェックを入れ、上下のボタンで優先順を変更します。上の行ほど優先されます。</value>
   </data>
+  <data name="Network_playlist_url_import_concurrency_label" xml:space="preserve">
+    <value>本体・差分URL取り込みの並列数</value>
+  </data>
+  <data name="Network_playlist_url_import_concurrency_description" xml:space="preserve">
+    <value>選択した本体URLまたは差分URLの取り込みで、ダウンロードと配布物の確認を同時に行う件数の上限です。</value>
+  </data>
   <data name="Network_collection_concurrency_label" xml:space="preserve">
     <value>BMS自動収集の並列数</value>
   </data>

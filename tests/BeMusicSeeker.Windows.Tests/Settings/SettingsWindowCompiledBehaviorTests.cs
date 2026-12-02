@@ -1736,10 +1736,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     "NetworkExternalTableRequestTimeout",
                     "NetworkExternalTableHtmlLimit",
                     "NetworkExternalTableJsonLimit",
-                    "NetworkBmsCollectionConcurrency"
+                    "NetworkBmsCollectionConcurrency",
+                    "NetworkPlaylistUrlImportConcurrency"
                 ];
                 TextBox[] boxes = [.. ids.Select(id => FindNetworkEditor(page, id))];
-                int[] inputs = [5, 2048, 45, 900, 3, 200, 6];
+                int[] inputs = [5, 2048, 45, 900, 3, 200, 6, 8];
                 for (int index = 0; index < boxes.Length; index++)
                 {
                     boxes[index].Text = inputs[index].ToString(CultureInfo.InvariantCulture);
@@ -1753,6 +1754,17 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(3, values.ExternalTableHtmlLimitMiB);
                 Assert.AreEqual(200, values.ExternalTableJsonLimitMiB);
                 Assert.AreEqual(6, values.BmsCollectionConcurrency);
+                Assert.AreEqual(8, values.PlaylistUrlImportConcurrency);
+
+                TextBox manual = boxes[7];
+                Assert.AreEqual(Resources.Network_playlist_url_import_concurrency_label, AutomationProperties.GetName(manual));
+                Assert.AreEqual(string.Empty, FindNearestSettingsField(manual).ValidationStatus);
+                manual.Text = "17";
+                CommitWithEnter(manual);
+                Materialize(window);
+                Assert.AreEqual("Error", FindNearestSettingsField(manual).ValidationStatus);
+                Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 16), FindNearestSettingsField(manual).ValidationMessage);
+                Assert.AreEqual(8, values.PlaylistUrlImportConcurrency);
 
                 boxes[2].Text = "4";
                 CommitWithEnter(boxes[2]);
@@ -1782,10 +1794,10 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
-    /// 実BAMLの7欄で上下操作が表示中の値を1だけ変え、保存に接続することを確認します。
+    /// 実BAMLの通信欄で上下操作が表示中の値を1だけ変え、保存に接続することを確認します。
     /// 並列数の保存に失敗した場合は直前の確定値を表示して既存の窓口へ通知し、次の操作で保存できます。
     /// 範囲端・無効文字列での増減、無効入力と警告の混同、フォーカス外のホイールの横取りを検出します。
-    /// 7欄とも通常のテキスト欄と同じ高さで、増減ボタンが欄の枠の内側に上下に収まり、文字の表示領域がボタンの左で終わることも確認します。
+    /// 通信欄はいずれも通常のテキスト欄と同じ高さで、増減ボタンが欄の枠の内側に上下に収まり、文字の表示領域がボタンの左で終わることも確認します。
     /// ボタンで欄が高くなる誤り、ボタンが欄の外へ出る誤り、テキスト欄に覆われて押せない誤り、数字がボタンに隠れる誤りを検出します。
     /// </summary>
     /// <remarks>フォーカス外は実際のWPF入力経路、フォーカス中は同じ入力アダプターのフォーカス入力を使います。共通ホストではOSフォーカスを取得しません。</remarks>
@@ -1806,7 +1818,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Materialize(window);
                 var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
                 SettingsIntegerInput[] inputs = FindLogicalDescendants<SettingsIntegerInput>(page).ToArray();
-                Assert.AreEqual(7, inputs.Length);
                 foreach (SettingsIntegerInput input in inputs)
                 {
                     AssertSpinnerButtonsFitInsideEditor(input);
@@ -1828,6 +1839,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(11, saved.ExternalTableHtmlLimitMiB);
                 Assert.AreEqual(11, saved.ExternalTableJsonLimitMiB);
                 Assert.AreEqual(11, saved.BmsCollectionConcurrency);
+                Assert.AreEqual(11, saved.PlaylistUrlImportConcurrency);
 
                 SettingsIntegerInput spinner = inputs.Single(input => input.EditorAutomationId == "NetworkBmsCollectionConcurrency");
                 TextBox collection = GetSpinnerEditor(spinner);

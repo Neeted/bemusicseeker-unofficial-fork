@@ -1674,7 +1674,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsNotNull(capturedBytes);
             CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, capturedBytes[0]);
             CollectionAssert.AreEqual(new byte[] { 4, 5, 6 }, capturedBytes[1]);
-            CollectionAssert.AreEqual(new[] { "/Song.zip", "/song.zip" }, server.RequestTargets);
+            CollectionAssert.AreEquivalent(new[] { "/Song.zip", "/song.zip" }, server.RequestTargets);
             await (server.Completion).WaitAsync(httpOperation.Token);
             Assert.IsTrue(((IList<string>)capturedPaths).IsReadOnly);
             for (int index = 0; index < capturedPaths.Count; index++)
@@ -1752,7 +1752,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             bool responsesDisposedAtHandoff = false;
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope,
                 action => action(),
-                () => new PlaylistUrlAcquisitionOptionsSnapshot(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot { ManualImportConcurrency = 1 },
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
                 paths =>
                 {
@@ -2179,7 +2179,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         PlaylistExternalPackageLookupService? externalLookupService = null,
         Func<Task>? installCompletion = null, Action<BMSPlaylist>? captureStore = null,
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
-        Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null)
+        Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
+        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope, modelUiScheduler: new TestUiScheduler(() => null));
@@ -2228,7 +2229,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             () => { },
             _ => { },
             (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall,
-            playlistManualInstallSessionFactory: (_ => new ManualUrlInspectionFake(transfer)));
+            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
     }
@@ -2283,7 +2284,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 CollectionAssert.AreEqual(contents[1], File.ReadAllBytes(results[1].FilePath));
             }
             Assert.AreEqual(duplicate ? 1 : 2, gateway.OpenWriteCount);
-            CollectionAssert.AreEqual(expectedRequests, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
+            CollectionAssert.AreEquivalent(expectedRequests, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
         }
         finally { Directory.Delete(root, recursive: true); }
     }

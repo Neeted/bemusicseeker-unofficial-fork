@@ -46,6 +46,7 @@ internal sealed partial class PlaylistCollectionWorkflow
 
     private Activity BeginActivity(PlaylistCollectionStage stage, string source, string displayName, long? total = null)
     {
+        if (selected == null || reportProgress == null) { return null; }
         string key = Interlocked.Increment(ref activitySequence).ToString(CultureInfo.InvariantCulture);
         var activity = new Activity(this, new PlaylistCollectionActivity(key, stage, source, displayName, 0, total));
         PublishProgress(() => activities.Add(key, activity.Value));

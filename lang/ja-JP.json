@@ -1667,6 +1667,8 @@
   "Network_unit_mib": "MiB",
   "Network_collection_sources_label": "BMS自動収集の収集元",
   "Network_collection_sources_description": "使う収集元にチェックを入れ、上下のボタンで優先順を変更します。上の行ほど優先されます。",
+  "Network_playlist_url_import_concurrency_label": "本体・差分URL取り込みの並列数",
+  "Network_playlist_url_import_concurrency_description": "選択した本体URLまたは差分URLの取り込みで、ダウンロードと配布物の確認を同時に行う件数の上限です。",
   "Network_collection_concurrency_label": "BMS自動収集の並列数",
   "Network_collection_concurrency_description": "BMS自動収集で同時に処理する件数です。",
   "Network_collection_concurrency_unit": "件",

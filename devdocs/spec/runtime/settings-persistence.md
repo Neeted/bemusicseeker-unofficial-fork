@@ -108,7 +108,7 @@ LR2連携は、XMLの差分保存、必要な設定項目の保存、その回�
 
 正規化の保存に失敗しても、元のファイルを破壊せず、読み込めた値を正規化して利用します。通常起動のバージョン記録を、過去の段階ごとの移行手順として再実行しません。カスタムフォルダの再出力も過去のバージョンではなく、現在の出力欠落や内容変更で判断します。
 
-通信設定の7値（`ExternalTableSyncMaxConcurrency`、`UrlDownloadMaxFileSizeMiB`、`UrlDownloadIdleTimeoutSeconds`、`ExternalTableRequestTimeoutSeconds`、`ExternalTableHtmlLimitMiB`、`ExternalTableJsonLimitMiB`、`BmsCollectionConcurrency`）は正の整数で保存し、ファイルまたはキーがない場合と、範囲外・整数以外の保存値は読込み時に既定値になります。下限・上限ちょうどは保持し、他の設定キーと未知キーは保持して、起動失敗やファイル全体の初期化にしません。範囲と既定値は[通信設定](settings.md#通信設定)を正本とします。
+通信設定の整数値（`ExternalTableSyncMaxConcurrency`、`UrlDownloadMaxFileSizeMiB`、`UrlDownloadIdleTimeoutSeconds`、`PlaylistUrlImportConcurrency`、`ExternalTableRequestTimeoutSeconds`、`ExternalTableHtmlLimitMiB`、`ExternalTableJsonLimitMiB`、`BmsCollectionConcurrency`）は正の整数で保存し、ファイルまたはキーがない場合と、範囲外・整数以外の保存値は読込み時に既定値になります。下限・上限ちょうどは保持し、他の設定キーと未知キーは保持して、起動失敗やファイル全体の初期化にしません。範囲と既定値は[通信設定](settings.md#通信設定)を正本とします。
 
 `BmsCollectionSources` は収集元の識別子（`GingerRush`、`Konmai`、`Urls`、`BmsSearch`、`Lr2Ir`）を優先順にカンマで区切り、無効な値に `-` を付けます。キー欠損時の値は `GingerRush,-Konmai,Urls,BmsSearch,Lr2Ir` です。キーがある場合は認識できる最初の指定を収集元ごとに採用し、指定のない収集元を無効のまま初期の相対順で末尾に補います。空値や全無効の指定は、全ての収集元を無効として読み込みます。
 

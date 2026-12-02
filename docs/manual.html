@@ -1268,6 +1268,12 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 <tr>
 <td>Network</td>
+<td>Main and diff URL import concurrency</td>
+<td>5 items</td>
+<td>Maximum number of simultaneous downloads and package inspections when importing selected main or diff URLs. Enter <code>1</code> to <code>16</code>.</td>
+</tr>
+<tr>
+<td>Network</td>
 <td>External table fetch time limit</td>
 <td>300 seconds</td>
 <td>Time allowed for each HTML, header, or data request of an external table, from sending the request until the whole body is read. Enter <code>10</code> to <code>3600</code>.</td>
@@ -1696,7 +1702,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>Candidates are found by comparing the <code>TITLE</code> and <code>ARTIST</code> written in the playlist with those of the charts you own. After notation differences such as difficulty names and chart authors are removed, a folder becomes a candidate when it contains a chart whose title matches and whose artist matches or is close. Rows whose playlist entry has no artist are compared by title only.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Base candidates are an estimate. An unowned chart has no file on your computer, so the only information available is the playlist's <code>TITLE</code> and <code>ARTIST</code>. A candidate may be missing even though you own the main package, and a different work with the same title may be listed. Loosening the conditions reduces misses but adds wrong candidates, so the current conditions are a balance between the two. Before installing an additional chart, open the folder from <code>Base candidates</code> and check it.</p><p>Preparing data that records the correct main package for each chart hash is another possible approach, but it cannot cover newly released charts, so there are no plans to adopt it.</p></div>
 <h4 id="importing-multiple-urls">Importing Multiple URLs</h4>
-<p>Select several rows and choose <code>Import selected main URLs</code> / <code>Import selected diff URLs</code> from the context menu. After confirmation, duplicate URLs are removed, downloads run in order, and automatic installation is attempted regardless of the single-download setting. Cancel through the progress display; files downloaded before cancellation still proceed to installation. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.</p>
+<p>Select several rows and choose <code>Import selected main URLs</code> / <code>Import selected diff URLs</code> from the context menu. After confirmation, downloads and package inspections run concurrently using <code>Main and diff URL import concurrency</code> under <code>Advanced</code> → <code>Network</code>. Each accepted package is sent for automatic installation once, in selection order, regardless of the single-download setting. Cancel through the progress display. Packages already accepted for installation proceed as one batch. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.</p>
 <p>Supported charts are <code>.bme</code>, <code>.bms</code>, <code>.bml</code>, <code>.pms</code>, and <code>.bmson</code>; archives are <code>.zip</code>, <code>.7z</code>, <code>.rar</code>, and <code>.lzh</code>. By default, automatic downloads are limited to <code>512 MiB</code> per file. You can change the limit and the wait time under <code>Advanced</code> → <code>Network</code> (see <a href="#advanced-settings-reference">Advanced Settings Reference</a>). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, <code>venue.bmssearch.net</code>, and <code>bmssearch.net/bmses</code>. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and <a href="#installation-steps">install by drag and drop</a>.</p>
 <p>See <a href="#where-are-downloaded-files-and-temporary-extraction-files-stored">Temporary Download Storage</a> for download and extraction locations.</p>
 <h4 id="automatically-collecting-charts">Automatically Collecting Charts</h4>

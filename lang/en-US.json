@@ -1667,6 +1667,8 @@
   "Network_unit_mib": "MiB",
   "Network_collection_sources_label": "Automatic BMS collection sources",
   "Network_collection_sources_description": "Check the sources to use and use the up and down buttons to change their priority. Sources at the top have higher priority.",
+  "Network_playlist_url_import_concurrency_label": "Main and diff URL import concurrency",
+  "Network_playlist_url_import_concurrency_description": "Maximum number of simultaneous downloads and package inspections when importing selected main or diff URLs.",
   "Network_collection_concurrency_label": "Automatic BMS collection concurrency",
   "Network_collection_concurrency_description": "How many items automatic BMS collection processes at the same time.",
   "Network_collection_concurrency_unit": "items",

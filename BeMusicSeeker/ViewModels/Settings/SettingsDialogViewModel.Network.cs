@@ -14,6 +14,7 @@ public partial class SettingsDialogViewModel
     private SettingsIntegerField externalTableSyncMaxConcurrencyField;
     private SettingsIntegerField urlDownloadMaxFileSizeMiBField;
     private SettingsIntegerField urlDownloadIdleTimeoutSecondsField;
+    private SettingsIntegerField playlistUrlImportConcurrencyField;
     private SettingsIntegerField externalTableRequestTimeoutSecondsField;
     private SettingsIntegerField externalTableHtmlLimitMiBField;
     private SettingsIntegerField externalTableJsonLimitMiBField;
@@ -31,6 +32,10 @@ public partial class SettingsDialogViewModel
     /// <summary>ファイル取得の応答待ち・無受信時間（秒）の入力欄です。</summary>
     public SettingsIntegerField UrlDownloadIdleTimeoutSecondsField => urlDownloadIdleTimeoutSecondsField ??= CreateNetworkField(
         nameof(Settings.UrlDownloadIdleTimeoutSeconds), Settings.UrlDownloadIdleTimeoutSecondsRange, () => ApplicationSettings.UrlDownloadIdleTimeoutSeconds);
+
+    /// <summary>本体・差分URL取り込みの並列数の入力欄です。</summary>
+    public SettingsIntegerField PlaylistUrlImportConcurrencyField => playlistUrlImportConcurrencyField ??= CreateNetworkField(
+        nameof(Settings.PlaylistUrlImportConcurrency), Settings.PlaylistUrlImportConcurrencyRange, () => ApplicationSettings.PlaylistUrlImportConcurrency);
 
     /// <summary>外部難度表の取得期限（秒）の入力欄です。</summary>
     public SettingsIntegerField ExternalTableRequestTimeoutSecondsField => externalTableRequestTimeoutSecondsField ??= CreateNetworkField(
@@ -102,7 +107,7 @@ public partial class SettingsDialogViewModel
     private IEnumerable<SettingsIntegerField> CreatedNetworkFields =>
         new[]
         {
-            externalTableSyncMaxConcurrencyField, urlDownloadMaxFileSizeMiBField, urlDownloadIdleTimeoutSecondsField,
+            externalTableSyncMaxConcurrencyField, urlDownloadMaxFileSizeMiBField, urlDownloadIdleTimeoutSecondsField, playlistUrlImportConcurrencyField,
             externalTableRequestTimeoutSecondsField, externalTableHtmlLimitMiBField, externalTableJsonLimitMiBField,
             bmsCollectionConcurrencyField
         }.OfType<SettingsIntegerField>();

@@ -393,25 +393,21 @@ public sealed partial class PlaylistWorkspaceViewModel
         var accepted = new HashSet<PlaylistCollectionArtifact>();
         int browserFallback = 0, blocked = 0, duplicate = 0, failed = 0, canceled = 0;
         bool unsupportedScheme = false;
+        string displayName = targets.Count == 1 ? targets[0].Url.ToString() : string.Empty;
         IPlaylistManualInstallSession install = playlistManualInstallSessionFactory?.Invoke(getPlaylistLibrary())
             ?? throw new InvalidOperationException("Playlist URL install session is not composed.");
-        var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, null, install, options, null);
         DroppedInstallBatchRequest request = null;
         Exception operationFailure = null;
+        var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, null, install, options,
+            progress => UpdatePlaylistUrlDownloadStatus(true, targets.Count, progress.Completed, displayName,
+                progress.Completed < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload));
         try
         {
-            for (int index = 0; index < targets.Count; index++)
+            UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, displayName, true, PlaylistUrlAcquisitionKind.UrlDownload);
+            IReadOnlyList<PlaylistManualUrlResult> results = await Task.Run(() => workflow.RunManualAsync(targets, cancellation.Token)).ConfigureAwait(false);
+            foreach (PlaylistManualUrlResult result in results)
             {
-                PlaylistManualUrlTarget target = targets[index];
-                string displayName = target.Url.ToString();
-                UpdatePlaylistUrlDownloadStatus(true, targets.Count, index, displayName, true, PlaylistUrlAcquisitionKind.UrlDownload);
-                PlaylistManualUrlResult result;
-                try { result = await workflow.FindManualAsync(target, cancellation.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-                {
-                    canceled = targets.Count - index;
-                    break;
-                }
+                if (result == null) { canceled++; continue; }
                 unsupportedScheme |= result.UnsupportedScheme;
                 switch (result.Kind)
                 {
@@ -423,7 +419,6 @@ public sealed partial class PlaylistWorkspaceViewModel
                     case PlaylistUrlDownloadResultKind.Failed: failed++; break;
                     default: browserFallback++; break;
                 }
-                UpdatePlaylistUrlDownloadStatus(true, targets.Count, index + 1, displayName, index + 1 < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload);
             }
             if (downloads.Count > 0)
             {

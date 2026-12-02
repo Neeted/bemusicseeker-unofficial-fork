@@ -1962,6 +1962,9 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>ファイル取得の応答待ち・無受信時間（秒）の範囲です。</summary>
     internal static readonly IntegerRange UrlDownloadIdleTimeoutSecondsRange = new(5, 600, 30);
 
+    /// <summary>本体・差分URL取り込みの並列数の範囲です。</summary>
+    internal static readonly IntegerRange PlaylistUrlImportConcurrencyRange = new(1, 16, 5);
+
     /// <summary>外部難度表の取得期限（秒）の範囲です。</summary>
     internal static readonly IntegerRange ExternalTableRequestTimeoutSecondsRange = new(10, 3600, 300);
 
@@ -2024,6 +2027,16 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(UrlDownloadIdleTimeoutSeconds)] = UrlDownloadIdleTimeoutSecondsRange.Normalize(value);
     }
 
+    /// <summary>本体・差分URL取り込みで共有する並列数です。欠損や無効な保存値は既定の5になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("5")]
+    public int PlaylistUrlImportConcurrency
+    {
+        get => (int)this[nameof(PlaylistUrlImportConcurrency)];
+        set => this[nameof(PlaylistUrlImportConcurrency)] = PlaylistUrlImportConcurrencyRange.Normalize(value);
+    }
+
     /// <summary>外部難度表の取得期限（秒）です。旧設定での欠如と範囲外の保存値は既定の300になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -2082,6 +2095,7 @@ internal sealed class Settings : ApplicationSettingsBase
         NormalizeIntegerSetting(settings, nameof(ExternalTableSyncMaxConcurrency), ExternalTableSyncMaxConcurrencyRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadMaxFileSizeMiB), UrlDownloadMaxFileSizeMiBRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadIdleTimeoutSeconds), UrlDownloadIdleTimeoutSecondsRange);
+        NormalizeIntegerSetting(settings, nameof(PlaylistUrlImportConcurrency), PlaylistUrlImportConcurrencyRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableRequestTimeoutSeconds), ExternalTableRequestTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableHtmlLimitMiB), ExternalTableHtmlLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableJsonLimitMiB), ExternalTableJsonLimitMiBRange);

@@ -1667,6 +1667,8 @@
   "Network_unit_mib": "MiB",
   "Network_collection_sources_label": "BMS 자동 수집 출처",
   "Network_collection_sources_description": "사용할 출처를 선택하고 위아래 버튼으로 우선순위를 변경하세요. 위에 있는 출처를 우선합니다.",
+  "Network_playlist_url_import_concurrency_label": "메인·차분 URL 가져오기 병렬 작업 수",
+  "Network_playlist_url_import_concurrency_description": "선택한 메인 또는 차분 URL을 가져올 때 동시에 다운로드하고 패키지를 검사하는 작업 수의 상한입니다.",
   "Network_collection_concurrency_label": "BMS 자동 수집 병렬 작업 수",
   "Network_collection_concurrency_description": "BMS 자동 수집이 동시에 처리할 항목 수입니다.",
   "Network_collection_concurrency_unit": "개",

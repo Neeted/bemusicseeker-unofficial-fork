@@ -23,11 +23,20 @@ internal sealed partial class PlaylistCollectionWorkflow
         internal bool IsCurrent => Target.Stage == Stage;
     }
 
-    // 共有結果を待つ対象と、実行中の作業を別に数えます。導入に入ると開始済みの通信は独立して進みます。
-    private async Task SearchAndApplyAsync(IReadOnlyList<Target> targets, CancellationTokenSource stop)
+    private IEnumerable<SearchItem> EnumerateChartSearches(IReadOnlyList<Target> targets)
     {
-        int next = 0;
-        int limit = Math.Clamp(options.CollectionConcurrency, 1, 16);
+        foreach (Target target in targets)
+        {
+            if (target.Stage != Stage.NotStarted) { continue; }
+            target.Stage = Stage.ChartSearch;
+            yield return new SearchItem(target, Stage.ChartSearch, FindChart(target).GetEnumerator());
+        }
+    }
+
+    // 共有結果を待つ対象と、実行中の作業を別に数えます。自動収集の導入中も開始済みの通信は進みます。
+    private async Task SearchAndApplyAsync(IEnumerable<SearchItem> searches, int limit, CancellationTokenSource stop)
+    {
+        using IEnumerator<SearchItem> next = searches.GetEnumerator();
         var ready = new Queue<SearchItem>();
         var waiting = new Dictionary<Task, List<SearchItem>>();
         var chartReady = new Queue<Target>();
@@ -71,12 +80,9 @@ internal sealed partial class PlaylistCollectionWorkflow
                     Advance(current, ready, waiting, chartReady, bodyReady, deferred);
                     continue;
                 }
-                if (running.Count < limit && next < targets.Count)
+                if (running.Count < limit && next.MoveNext())
                 {
-                    Target target = targets[next++];
-                    if (target.Stage != Stage.NotStarted) { continue; }
-                    target.Stage = Stage.ChartSearch;
-                    Advance(new SearchItem(target, Stage.ChartSearch, FindChart(target).GetEnumerator()), ready, waiting, chartReady, bodyReady, deferred);
+                    Advance(next.Current, ready, waiting, chartReady, bodyReady, deferred);
                     continue;
                 }
                 if (running.Count == 0 && waiting.Count == 0)
@@ -140,7 +146,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             if (current.IsCurrent)
             {
                 Target target = current.Target;
-                if (target.Outcome == Outcome.AlreadyOwned || target.Chart == null)
+                if (current.Stage == Stage.ManualSearch || target.Outcome == Outcome.AlreadyOwned || target.Chart == null)
                 {
                     target.Stage = Stage.Done;
                 }

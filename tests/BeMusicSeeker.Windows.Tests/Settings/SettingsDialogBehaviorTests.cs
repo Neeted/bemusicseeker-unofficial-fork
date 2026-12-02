@@ -2307,7 +2307,7 @@ public sealed class SettingsDialogBehaviorTests
         => (int)typeof(Settings).GetProperty(name)!.GetValue(settings)!;
 
     /// <summary>
-    /// 条件：通信設定の7欄それぞれで、下限・上限ちょうど・前後に空白を付けた値と、空・空白だけ・整数以外・範囲外（下限-1・上限+1・0・負数）・int64を超える桁を入力する。
+    /// 条件：通信設定の各整数欄で、下限・上限ちょうど・前後に空白を付けた値と、空・空白だけ・整数以外・範囲外（下限-1・上限+1・0・負数）・int64を超える桁を入力する。
     /// 期待結果：有効な値は項目ごとに即時保存し、新しく作った読取り口と確定値の両方で読み直しても同じになる。無効な値は保存せず例外も出さず、直前の保存値は両方の読取り口で変わらない。入力文字列は残り、欄は下限・上限を埋め込んだ文言のErrorになり、有効な値の確定でエラーが消える。
     /// 検出する誤り：範囲外の丸め、空・整数以外の保存、無効入力による保存値の巻き戻し、入力文字列の消去、上限・下限の取り違え、欄ごとの範囲の混同。
     /// </summary>
@@ -2315,6 +2315,7 @@ public sealed class SettingsDialogBehaviorTests
     [DataRow("ExternalTableSyncMaxConcurrency", 32, 1, 64)]
     [DataRow("UrlDownloadMaxFileSizeMiB", 512, 1, 16384)]
     [DataRow("UrlDownloadIdleTimeoutSeconds", 30, 5, 600)]
+    [DataRow("PlaylistUrlImportConcurrency", 5, 1, 16)]
     [DataRow("ExternalTableRequestTimeoutSeconds", 300, 10, 3600)]
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]

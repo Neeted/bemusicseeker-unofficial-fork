@@ -3828,11 +3828,15 @@ public class Resources
     public static string Network_collection_sources_label => ResourceManager.GetString("Network_collection_sources_label", resourceCulture);
     /// <summary>収集元の選択と優先順の説明です。</summary>
     public static string Network_collection_sources_description => ResourceManager.GetString("Network_collection_sources_description", resourceCulture);
+    /// <summary>本体・差分URL取り込みの並列数の項目名です。</summary>
+    public static string Network_playlist_url_import_concurrency_label => ResourceManager.GetString("Network_playlist_url_import_concurrency_label", resourceCulture);
+    /// <summary>本体・差分URL取り込みで使う並列数の説明です。</summary>
+    public static string Network_playlist_url_import_concurrency_description => ResourceManager.GetString("Network_playlist_url_import_concurrency_description", resourceCulture);
     /// <summary>BMS自動収集の並列数の項目名です。</summary>
     public static string Network_collection_concurrency_label => ResourceManager.GetString("Network_collection_concurrency_label", resourceCulture);
     /// <summary>BMS自動収集の並列数の説明です。</summary>
     public static string Network_collection_concurrency_description => ResourceManager.GetString("Network_collection_concurrency_description", resourceCulture);
-    /// <summary>BMS自動収集の並列数の入力欄に添える件数の単位です。</summary>
+    /// <summary>本体・差分URL取り込みとBMS自動収集の並列数の入力欄に添える件数の単位です。</summary>
     public static string Network_collection_concurrency_unit => ResourceManager.GetString("Network_collection_concurrency_unit", resourceCulture);
     /// <summary>サーバー負荷を理由にBMS自動収集の並列数を5以下に勧める警告です。</summary>
     public static string Network_collection_concurrency_warning => ResourceManager.GetString("Network_collection_concurrency_warning", resourceCulture);

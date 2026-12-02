@@ -1667,6 +1667,8 @@
   "Network_unit_mib": "MiB",
   "Network_collection_sources_label": "BMS 自動收集來源",
   "Network_collection_sources_description": "勾選要使用的來源，再用上下按鈕調整順序。排在上方的來源優先。",
+  "Network_playlist_url_import_concurrency_label": "主要 URL 與差分 URL 匯入並行數",
+  "Network_playlist_url_import_concurrency_description": "匯入所選主要 URL 或差分 URL 時，同時下載與檢查資源套件的工作數上限。",
   "Network_collection_concurrency_label": "BMS 自動收集並行數",
   "Network_collection_concurrency_description": "BMS 自動收集同時處理的項目數。",
   "Network_collection_concurrency_unit": "項",

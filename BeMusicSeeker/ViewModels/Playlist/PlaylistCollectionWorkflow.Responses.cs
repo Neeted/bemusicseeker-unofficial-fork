@@ -123,7 +123,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     }
                     if (!ReferenceEquals(promise, shared)) { return hop with { Content = shared.Task }; }
                     owner = promise;
-                    activity.Change(PlaylistCollectionStage.Download, info.FileName ?? final.Host + final.AbsolutePath, total: response.BodyLength);
+                    activity?.Change(PlaylistCollectionStage.Download, info.FileName ?? final.Host + final.AbsolutePath, total: response.BodyLength);
                     token.ThrowIfCancellationRequested();
                     if (canStage)
                     {
@@ -165,7 +165,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         long limit = readPage ? PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes : options.MaxFileSizeBytes;
         long fileSize = 0;
         string path = await transfer.SaveCollectionFileAsync(response, info.FileName ?? Guid.NewGuid().ToString("N"), limit, options.IdleTimeout, token,
-            received => { fileSize = received; activity.ReportBytes(received, length); }).ConfigureAwait(false);
+            received => { fileSize = received; activity?.ReportBytes(received, length); }).ConfigureAwait(false);
         if (path == null)
         {
             BodyUse? later = readPage && limit < options.MaxFileSizeBytes ? BodyUse.Download

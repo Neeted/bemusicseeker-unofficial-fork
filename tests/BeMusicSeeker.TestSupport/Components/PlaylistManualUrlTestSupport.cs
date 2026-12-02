@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
 
@@ -6,7 +7,7 @@ namespace BeMusicSeeker.TestSupport.Components;
 /// <summary>通信・保存・受付を検証するケースで、アーカイブ検査の結果だけを置き換えます。</summary>
 internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow transfer) : IPlaylistManualInstallSession
 {
-    private readonly HashSet<string> owned = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> owned = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<PlaylistCollectionArtifact> InspectAsync(string downloadedFilePath, CancellationToken token)
         => ReadInput(downloadedFilePath, token);
@@ -24,7 +25,7 @@ internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow tra
 
     private Task<PlaylistCollectionArtifact> ReadInput(string path, CancellationToken token)
     {
-        owned.Add(path);
+        owned.TryAdd(path, 0);
         token.ThrowIfCancellationRequested();
         var chart = new ChartFile(ChartFileKind.Bms, "chart.bms", new string('a', 32), sha256: null,
             title: "Song", rawTitle: "Song", artist: "Artist", genre: null, folder: null, tag: null,
@@ -37,14 +38,14 @@ internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow tra
     public DroppedInstallBatchRequest CreateInstallRequest(IReadOnlyList<PlaylistManualDownload> downloads, Action<string, Exception> reportCleanupFailure)
     {
         string[] paths = [.. downloads.Select(download => download.Artifact.InstallSource)];
-        foreach (string path in paths) { owned.Remove(path); }
+        foreach (string path in paths) { owned.TryRemove(path, out _); }
         return new DroppedInstallBatchRequest(paths, downloads.Select(download => download.FileName), paths,
             transfer.ReclaimStagedFile, reportCleanupFailure);
     }
 
     public void Dispose()
     {
-        foreach (string path in owned) { transfer.ReclaimStagedFile(path); }
+        foreach (string path in owned.Keys) { transfer.ReclaimStagedFile(path); }
     }
 }
 
@@ -82,9 +83,11 @@ internal static class PlaylistManualUrlTestSupport
         Exception? operationFailure = null;
         try
         {
-            foreach (Uri uri in uris)
+            IReadOnlyList<PlaylistManualUrlResult> downloads = await workflow.RunManualAsync(
+                [.. uris.Select(uri => Input(uri, false))], cancellationToken).ConfigureAwait(false);
+            foreach (PlaylistManualUrlResult result in downloads)
             {
-                PlaylistManualUrlResult result = await workflow.FindManualAsync(Input(uri, false), cancellationToken).ConfigureAwait(false);
+                if (result == null) { throw new OperationCanceledException(cancellationToken); }
                 if (result.Download is not { } download)
                 {
                     results.Add(new(result.Kind, IsUnsupportedScheme: result.UnsupportedScheme));
