@@ -1,0 +1,1393 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Text;
+using System.Windows;
+using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.TestSupport.Wpf;
+using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
+using Ribbit.Net;
+using static BeMusicSeeker.TestSupport.Components.PlaylistUrlOwnershipTestSupport;
+
+namespace BeMusicSeeker.Tests;
+
+public sealed partial class PlaylistUrlAcquisitionOwnershipTests
+{
+    private static readonly string[] CollectionMd5s = [.. "abcdef".Select(value => new string(value, 32))];
+
+    /// <summary>表の有効MD5を優先し、有効な解決MD5へ補完し、重複行のURLの組を選択順に保ちます。確認辞退は通信と導入を開始しません。</summary>
+    [TestMethod]
+    public async Task CollectionSelection_SnapshotsRowPairsAndConfirmsBeforeSideEffects()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        object[] rows =
+        [
+            CollectionRow(a.ToUpperInvariant(), "https://origin.invalid/body-A.zip", "https://origin.invalid/diff-A.zip", b),
+            CollectionRow(string.Empty, "https://origin.invalid/body-B.zip", null, b),
+            CollectionRow(a, "https://origin.invalid/body-2.zip", "https://origin.invalid/diff-2.zip"),
+            CollectionRow(BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER, "https://origin.invalid/empty.zip"),
+            CollectionRow(string.Empty)
+        ];
+        List<PlaylistCollectionTarget> targets = PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargets(rows);
+        CollectionAssert.AreEqual(new[] { a, b }, targets.Select(target => target.Md5).ToArray());
+        CollectionAssert.AreEqual(new[]
+        {
+            ("https://origin.invalid/body-A.zip", "https://origin.invalid/diff-A.zip"),
+            ("https://origin.invalid/body-2.zip", "https://origin.invalid/diff-2.zip")
+        }, targets[0].Rows.Select(row => (row.Body.AbsoluteUri, row.Diff.AbsoluteUri)).ToArray());
+
+        int openedSessions = 0;
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("確認前に通信しました。"));
+        var dialogs = new RecordingPlaylistUrlDialogService { ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel) };
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            optionsProvider: () => throw new AssertFailedException("辞退した操作が設定を読みました。"),
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            dialogService: dialogs, collectionInstall: _ => { openedSessions++; throw new AssertFailedException(); });
+        await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(1, dialogs.Confirmations.Count);
+        Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, 2), dialogs.Confirmations[0].MessageBoxText);
+        Assert.AreEqual(Resources.Warn_SelectedPlaylistExternalPackageLookup, dialogs.Confirmations[0].WarningMessageBoxText);
+        Assert.IsEmpty(dialogs.Messages);
+        Assert.IsEmpty(gateway.Requests);
+        Assert.AreEqual(0, openedSessions);
+    }
+
+    /// <summary>Gingerの同梱情報は一度だけ展開した実体に接続し、実MD5の無い行は未実行のGinger照会へ戻ります。所持済みへの送信も止めます。</summary>
+    [TestMethod]
+    public async Task CollectionGingerHints_UseActualMd5sAndRetryTheUnqueriedSourceOnly()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], owned = CollectionMd5s[3];
+        const string shared = "https://files.invalid/Multiple.zip";
+        const string next = "https://files.invalid/Next.zip";
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsoluteUri == shared ? "ab" : "c")));
+        var api = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.Segments[^1] switch
+        {
+            var md5 when md5 == a => "{\"downloadURL\":\"" + shared + "\",\"songs\":[{\"md5\":\"" + b + "\"},{\"md5\":\"" + c + "\"}]}",
+            var md5 when md5 == c => "{\"downloadURL\":\"" + next + "\"}",
+            _ => throw new AssertFailedException("不要な照会 " + uri)
+        }));
+        var install = new CollectionInstall { Owned = [owned] };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "GingerRush", "Urls"), api);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(new[] { a, b, c, owned }.Select(md5 => CollectionRow(md5))).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { a, c }, api.Requests.Select(uri => uri.Segments[^1]).ToArray());
+        CollectionAssert.AreEqual(new[] { shared, next }, gateway.Requests.Select(item => item.Uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(new[] { "ab", "c" }, install.Inspections.ToArray());
+        CollectionAssert.AreEqual(new[] { a, b, c }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        Assert.IsTrue(install.Disposed);
+        Assert.AreEqual(CollectionSummary(4, 1, 3, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>転送後に一致する実体の本文は一回だけ消費し、共有待ちでは次行を開始できます。pathのcaseと開始時並列・期限を保持し、親子表示は終端で消えます。</summary>
+    [TestMethod]
+    public async Task CollectionRedirectAliases_ShareTransferredBytesAndFreeTheNextSlot()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
+        Uri final = new("https://files.invalid/Shared.zip?Name=P");
+        Uri caseDistinct = new("https://files.invalid/shared.zip?Name=P");
+        var first = new StagedBodyStream();
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            if (uri == caseDistinct)
+            {
+                third.TrySetResult();
+                return CollectionResponse(uri, "cc");
+            }
+            if (uri.AbsolutePath == "/one.zip")
+            {
+                return CollectionResponse(uri, first, final);
+            }
+            second.TrySetResult();
+            await releaseSecond.Task;
+            return CollectionResponse(uri, new UnexpectedCollectionReadStream(), final);
+        });
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes == "  " ? "ab" : "c", installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistUrlAcquisitionOptionsSnapshot options = CollectionOptions(2, "Urls");
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => options);
+        var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        hub.AttachPlaylistProgressSources(workspace, action => action(), () => false);
+        var progress = new ConcurrentQueue<PlaylistUrlDownloadStatusSnapshot>();
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Enqueue(status);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://redirect.invalid/one.zip"), CollectionRow(b, "https://redirect.invalid/two.zip"),
+             CollectionRow(c, caseDistinct.AbsoluteUri)]);
+        try
+        {
+            await AwaitCollectionSignalAsync(first.Started[0].Task, operation, "collection.shared-body");
+            await AwaitCollectionSignalAsync(second.Task, operation, "collection.second-header");
+            Assert.IsFalse(third.Task.IsCompleted, "並列2枠が実作業中は次の要求を送信しません。");
+            Assert.IsTrue(progress.Last().Activities.Any(item => item.DisplayName.EndsWith("/two.zip", StringComparison.Ordinal)));
+            options = new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 1,
+                EnabledCollectionSources = [],
+                IdleTimeout = TimeSpan.FromSeconds(50),
+                MaxFileSizeBytes = 1
+            };
+            releaseSecond.TrySetResult();
+            await AwaitCollectionSignalAsync(third.Task, operation, "collection.next-free-slot");
+            Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsTrue(hub.PlaylistCollectionRows.Any(row => row.ParentKey == "url"));
+            Assert.AreEqual(1, progress.Last().Activities.Count(item => item.DisplayName == "Shared.zip"));
+            first.Release[0].TrySetResult(2);
+            first.Release[1].TrySetResult(0);
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.AreEqual(3, gateway.Requests.Count);
+            Assert.IsTrue(gateway.Requests.All(item => item.Timeout == TimeSpan.FromSeconds(20)));
+            Assert.AreEqual(2, gateway.Writes);
+            CollectionAssert.AreEquivalent(new[] { "  ", "cc" }, install.Inspections.ToArray());
+            PlaylistCollectionInstallChoice[] choices = [.. install.Applies.SelectMany(batch => batch.Choices)];
+            CollectionAssert.AreEquivalent(new[] { a, b, c }, choices.Select(choice => choice.Md5).ToArray());
+            Assert.AreSame(choices.Single(choice => choice.Md5 == a).Chart, choices.Single(choice => choice.Md5 == b).Chart);
+            Assert.IsFalse(hub.HasRows);
+            Assert.IsEmpty(hub.PlaylistCollectionRows);
+            Assert.IsFalse(progress.Last().IsActive);
+            Assert.IsEmpty(progress.Last().Activities);
+
+            // 次の操作はUrlsを有効に戻し、変更済みの1バイト上限と50秒の応答待ちを使います。
+            options = new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 1,
+                EnabledCollectionSources = ["Urls"],
+                MaxFileSizeBytes = options.MaxFileSizeBytes,
+                IdleTimeout = options.IdleTimeout
+            };
+            await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(c, caseDistinct.AbsoluteUri)])
+                .WaitAsync(TestContext.CancellationToken);
+            Assert.AreEqual(4, gateway.Requests.Count);
+            Assert.AreEqual(TimeSpan.FromSeconds(50), gateway.Requests.Last().Timeout);
+            Assert.AreEqual(2, gateway.Writes);
+            Assert.AreEqual(2, install.Inspections.Count);
+            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Last().MessageBoxText);
+        }
+        finally
+        {
+            releaseSecond.TrySetResult();
+            first.Release[0].TrySetResult(2);
+            first.Release[1].TrySetResult(0);
+            first.Terminal.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>429/503の最終応答ホストへの新規要求を止め、同じcaseの失敗の再試行を省き、別ホスト・別caseの候補に続行します。</summary>
+    [TestMethod]
+    [DataRow(429)]
+    [DataRow(503)]
+    public async Task CollectionOverloadedHost_StopsNewRequestsOnlyForThatHost(int statusCode)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], d = CollectionMd5s[3];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => uri.Host switch
+        {
+            "proxy.invalid" => throw new AppHttpRequestException((HttpStatusCode)statusCode, new Uri("https://rate.invalid/final.zip")),
+            "rate.invalid" => throw new AssertFailedException("抑止済みホストへ要求しました。"),
+            _ when uri.AbsolutePath == "/Case.zip" => throw new HttpRequestException("候補を取得できません。"),
+            _ => Task.FromResult(CollectionResponse(uri, "b"))
+        });
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://proxy.invalid/redirect.zip"),
+             CollectionRow(b, "https://rate.invalid/next.zip"), CollectionRow(b, "https://files.invalid/case.zip"),
+             CollectionRow(c, "https://files.invalid/Case.zip"), CollectionRow(d, "https://files.invalid/Case.zip#different")]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "https://proxy.invalid/redirect.zip", "https://files.invalid/case.zip", "https://files.invalid/Case.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(b, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(4, 0, 1, 0, 3, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>同じ最終URI・宣言長でも、HTML応答で選択した表の譜面と、別の入口のバイナリ応答の譜面をどちらの順でも取得します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionRedirects_DistinguishHtmlAndFileRepresentations(bool fileFirst)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        Uri final = new("https://cdn.invalid/download");
+        string author = "<meta name='bmstable' content='header'>";
+        var htmlReads = new List<long>();
+        var fileReads = new List<long>();
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            if (uri.Host == "entrance.invalid")
+            {
+                bool html = uri.AbsolutePath == "/author";
+                byte[] bytes = Encoding.UTF8.GetBytes(html ? author : new string('b', author.Length));
+                var message = new HttpResponseMessage { RequestMessage = new HttpRequestMessage(HttpMethod.Get, final), Content = new ByteArrayContent(bytes) };
+                message.Content.Headers.ContentType = new(html ? "text/html" : "application/octet-stream");
+                return Task.FromResult(new AppHttpResponse(uri, message, new ObservedCollectionStream(bytes, (html ? htmlReads : fileReads).Add)));
+            }
+            return Task.FromResult(uri.AbsolutePath switch
+            {
+                "/header" => CollectionTextResponse(uri, "{\"data_url\":\"list\"}", "application/json"),
+                "/list" => CollectionTextResponse(uri, "[{\"md5\":\"" + a + "\",\"url\":\"a.zip\"}]", "application/json"),
+                "/a.zip" => CollectionResponse(uri, "a"),
+                _ => throw new AssertFailedException(uri.ToString())
+            });
+        });
+        var install = new CollectionInstall { Inspect = content => CollectionArtifact(content == "a" ? "a" : "b", true) };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        object page = CollectionRow(a, "https://entrance.invalid/author");
+        object file = CollectionRow(b, "https://entrance.invalid/archive.zip");
+        await workspace.RunPlaylistExternalPackageLookupAsync(fileFirst ? [file, page] : [page, file])
+            .WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual((long)author.Length, htmlReads.Sum());
+        Assert.AreEqual((long)author.Length, fileReads.Sum());
+        CollectionAssert.AreEquivalent(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>通常のURLと明示の表データが同じoctet-streamを指す両方の順序で、対象行を解決します。保存名がある完読済み実体は一度だけ受け取り、保存名のない通常候補は本文に触れません。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task CollectionTableData_SharesTheBodyAcrossDocumentAndDownloadUses(bool documentFirst, bool named)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], missing = CollectionMd5s[2];
+        string dataPath = named ? "/data.zip" : "/data";
+        string table = "[{\"md5\":\"" + a + "\",\"url\":\"a.zip\"}]";
+        int dataRequests = 0;
+        var reads = new List<long>();
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            if (uri.AbsolutePath == dataPath)
+            {
+                dataRequests++;
+                if (!named && !documentFirst && dataRequests == 1)
+                {
+                    return Task.FromResult(CollectionResponse(uri, new UnexpectedCollectionReadStream(), uri));
+                }
+                byte[] bytes = Encoding.UTF8.GetBytes(table);
+                return Task.FromResult(CollectionResponse(uri, new ObservedCollectionStream(bytes, reads.Add), uri, bytes.Length, "application/octet-stream"));
+            }
+            return Task.FromResult(uri.AbsolutePath switch
+            {
+                "/author" => CollectionTextResponse(uri, "<meta name='bmstable' content='header'>", "text/html"),
+                "/header" => CollectionTextResponse(uri, "{\"data_url\":\"" + dataPath + "\"}", "application/json"),
+                "/a.zip" => CollectionResponse(uri, "a"),
+                _ => throw new AssertFailedException(uri.ToString())
+            });
+        });
+        var install = new CollectionInstall { Inspect = content => CollectionArtifact(content == "a" ? "a" : "", installable: true) };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        object author = CollectionRow(a, "https://table.invalid/author");
+        object direct = CollectionRow(missing, "https://table.invalid" + dataPath);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(documentFirst ? [author, direct] : [direct, author])
+            .WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(named || documentFirst ? 1 : 2, dataRequests);
+        CollectionAssert.AreEqual(new[] { (long)Encoding.UTF8.GetByteCount(table) }, reads);
+        Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*", SearchOption.AllDirectories));
+        Assert.AreEqual(named ? 1 : 0, install.Inspections.Count(body => body == table));
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>文書の2 MiB上限とファイルの上限を独立に適用します。宣言長で拒否した本文は読まず、未知長を打ち切った後も、同じ通常ページを再試行せず、有効な別用途では実体を完読・採用します。</summary>
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(false, true, true)]
+    public async Task CollectionBodyLimits_LeaveTheOtherUseAvailable(bool declaredLength, bool documentFirst, bool ordinaryPage)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        string table = "[{\"md5\":\"" + a + "\",\"url\":\"chart.zip\"}]";
+        // 誤った表参照は大きな書庫を先取りせず、反対の順序では上限ちょうどの表を取り出せます。
+        byte[] body = documentFirst ? new byte[2 * Mebibyte + 8192] : Encoding.UTF8.GetBytes(table.PadRight((int)(2 * Mebibyte)));
+        long fileLimit = documentFirst ? body.LongLength : Mebibyte;
+        var completedReads = new List<long>();
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            if (uri.AbsolutePath is "/shared.zip" or "/plain")
+            {
+                var stream = new ObservedCollectionStream(body, completedReads.Add);
+                Uri final = ordinaryPage ? new Uri("https://files.invalid/download") : uri;
+                return Task.FromResult(CollectionResponse(uri, stream, final, declaredLength ? body.Length : null, ordinaryPage ? "text/plain" : null));
+            }
+            return Task.FromResult(uri.AbsolutePath switch
+            {
+                "/author" => CollectionTextResponse(uri, "<meta name='bmstable' content='header'>", "text/html"),
+                "/header" => CollectionTextResponse(uri, "{\"data_url\":\"shared.zip\"}", "application/json"),
+                "/chart.zip" => CollectionResponse(uri, "a"),
+                _ => throw new AssertFailedException(uri.ToString())
+            });
+        });
+        var install = new CollectionInstall
+        {
+            Inspect = content => CollectionArtifact(
+            content == "a" || (documentFirst && content.Length == body.Length) ? "a" : "", installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { CollectionConcurrency = 1, EnabledCollectionSources = ["Urls"], MaxFileSizeBytes = fileLimit });
+        object author = CollectionRow(a, ordinaryPage ? "https://files.invalid/plain" : "https://files.invalid/author");
+        object direct = CollectionRow(a, "https://files.invalid/shared.zip");
+        await workspace.RunPlaylistExternalPackageLookupAsync(documentFirst ? [author, direct] : [direct, author])
+            .WaitAsync(TestContext.CancellationToken);
+
+        long firstLimit = documentFirst ? 2 * Mebibyte : fileLimit;
+        CollectionAssert.AreEqual(new[] { declaredLength ? 0L : firstLimit + 1, body.LongLength }, completedReads);
+        Assert.AreEqual(1, install.Inspections.Count);
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    private sealed class ObservedCollectionStream(byte[] bytes, Action<long> closed) : MemoryStream(bytes, writable: false)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && CanRead) { closed(Position); }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>差分がある行では既存導入先を先に評価し、未確定の選択MD5だけが関連本体を実照合します。別表行のURLや不一致本体の導入を検出します。</summary>
+    [TestMethod]
+    public async Task CollectionTableLinks_TryDifferenceBeforeRelatedBodyAndUseMatchingRow()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/table.html" => CollectionTextResponse(uri, "<html><head><meta name=\"bmstable\" content=\"header.json\"></head></html>", "text/html"),
+            "/header.json" => CollectionTextResponse(uri, "{\"data_url\":\"data.json\"}", "application/json"),
+            "/data.json" => CollectionTextResponse(uri, "[{\"md5\":\"" + a + "\",\"url\":\"mismatch.zip\",\"url_diff\":\"a.zip\"},"
+                + "{\"md5\":\"" + a + "\",\"url\":\"body.zip\"},{\"md5\":\"" + b + "\",\"url\":\"unused.zip\",\"url_diff\":\"b.zip\"},"
+                + "{\"md5\":\"" + c + "\",\"url\":\"unrelated.zip\"}]", "application/json"),
+            "/a.zip" => CollectionResponse(uri, "a"),
+            "/b.zip" => CollectionResponse(uri, "b"),
+            "/mismatch.zip" => CollectionResponse(uri, "c"),
+            "/body.zip" => CollectionResponse(uri, "A"),
+            _ => throw new AssertFailedException("不要な配布リンク " + uri)
+        }));
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: bytes != "a"),
+            Apply = (choices, keep, _) =>
+            {
+                if (!keep)
+                {
+                    Assert.IsTrue(choices.All(choice => choice.Body == null));
+                    if (choices.Any(choice => choice.Md5 == a))
+                    {
+                        Assert.IsFalse(gateway.Requests.Any(item => item.Uri.AbsolutePath is "/body.zip" or "/mismatch.zip"));
+                    }
+                    return Task.FromResult(CollectionInstallResult(owned: choices.Where(choice => choice.Md5 == b).Select(choice => choice.Md5).ToArray()));
+                }
+                Assert.AreEqual(a, choices.Single().Md5);
+                Assert.IsNotNull(choices[0].Body);
+                Assert.AreNotSame(choices[0].Chart, choices[0].Body);
+                return Task.FromResult(CollectionInstallResult(owned: [a]));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(2, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://table.invalid/table.html"),
+            CollectionRow(b, "https://table.invalid/table.html#same")]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEquivalent(new[] { a, b }, install.Applies.Where(batch => !batch.KeepUnresolved).SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        Assert.AreEqual(1, install.Applies.Count(batch => batch.KeepUnresolved));
+        CollectionAssert.AreEquivalent(new[] { "/table.html", "/header.json", "/data.json", "/a.zip", "/b.zip", "/mismatch.zip", "/body.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>取消は実導入の終端まで待ち、確定した導入・保留を保って未取得・未処理を別計上します。同時に導入が失敗した場合は確定件数と失敗を両方返します。競合拒否は警告一回、予約なしで終えます。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public async Task CollectionApplyTerminal_KeepsFactsAndAvoidsReplayingBusy(bool busy, bool failed)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], missing = CollectionMd5s[3], owned = CollectionMd5s[4];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var install = new CollectionInstall
+        {
+            Owned = [owned],
+            Inspect = bytes => CollectionArtifact(bytes, installable: bytes == "a"),
+            Apply = async (choices, keep, _) =>
+            {
+                if (busy) { return CollectionInstallResult(busy: true); }
+                if (!keep) { return CollectionInstallResult(owned: choices.Where(choice => choice.Md5 == a).Select(choice => choice.Md5).ToArray()); }
+                CollectionAssert.AreEqual(new[] { b, c }, choices.Select(choice => choice.Md5).ToArray());
+                Assert.IsTrue(choices.All(choice => choice.Body == null));
+                entered.TrySetResult();
+                await release.Task;
+                return CollectionInstallResult(pending: [b]) with { Failed = failed };
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        var progress = new ConcurrentQueue<PlaylistUrlDownloadStatusSnapshot>();
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Enqueue(status);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(owned), CollectionRow(missing), CollectionRow(a, "https://files.invalid/a.zip"),
+             CollectionRow(b, "https://files.invalid/b.zip"), CollectionRow(c, "https://files.invalid/c.zip")]);
+        try
+        {
+            if (!busy)
+            {
+                await AwaitCollectionSignalAsync(entered.Task, operation, "collection.install-started");
+                workspace.CancelPlaylistUrlDownload();
+                Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+                Assert.IsTrue(progress.Last().IsActive);
+                Assert.IsFalse(progress.Last().CanCancel);
+                Assert.AreEqual(PlaylistCollectionStage.Install, progress.Last().Activities.Single().Stage);
+                Assert.IsEmpty(dialogs.Messages);
+                release.TrySetResult();
+            }
+            if (failed) { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(TestContext.CancellationToken)); }
+            else { await operation.WaitAsync(TestContext.CancellationToken); }
+            Assert.IsTrue(install.Disposed);
+            Assert.IsTrue(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.AreEqual(busy ? 1 : 4, install.Applies.Count);
+            Assert.AreEqual(busy ? 1 : 0, dialogs.Messages.Count(message => message.Icon == MessageBoxImage.Warning));
+            Assert.AreEqual(busy ? CollectionSummary(5, 1, 0, 0, 4, 0) : CollectionSummary(5, 1, 1, 1, 1, 1), dialogs.Messages.Last().MessageBoxText);
+            Assert.IsFalse(progress.Last().IsActive);
+            Assert.IsEmpty(progress.Last().Activities);
+        }
+        finally
+        {
+            release.TrySetResult();
+            try { await operation; }
+            catch (InvalidOperationException) when (failed) { }
+        }
+    }
+
+    /// <summary>本文の取消を観測しても読取りの実終端と途中ファイルの回収を待ち、次の要求・検査・導入へ進みません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionCancellation_StopsBeforeApplyAndJoinsTheBody(bool shutdown)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var first = new StagedBodyStream();
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+            Task.FromResult(CollectionResponse(uri, first, uri)));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        object[] rows = [CollectionRow(CollectionMd5s[0], "https://files.invalid/first.zip"),
+            CollectionRow(CollectionMd5s[1], "https://files.invalid/next.zip")];
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(rows);
+        try
+        {
+            await AwaitCollectionSignalAsync(first.Started[0].Task, operation, "collection.cancel-started");
+            if (shutdown) { workspace.RequestPlaylistUrlShutdown(); }
+            else { workspace.CancelPlaylistUrlDownload(); }
+            await AwaitCollectionSignalAsync(first.Cancelled.Task, operation, "collection.cancel-observed");
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.AreEqual(1, gateway.Requests.Count);
+            Assert.IsEmpty(install.Inspections);
+            Assert.IsEmpty(install.Applies);
+            Assert.IsFalse(install.Disposed);
+            first.Terminal.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(first.IsDisposed);
+            Assert.IsTrue(install.Disposed);
+            Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+            if (shutdown)
+            {
+                await workspace.RunPlaylistExternalPackageLookupAsync(rows);
+                Assert.IsEmpty(dialogs.Messages);
+                Assert.AreEqual(1, dialogs.Confirmations.Count);
+            }
+            else
+            {
+                Assert.AreEqual(CollectionSummary(2, 0, 0, 0, 0, 2), dialogs.Messages.Single().MessageBoxText);
+            }
+        }
+        finally
+        {
+            first.Release[0].TrySetResult(0);
+            first.Terminal.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>差分候補が失敗した行の本体が実MD5を持てば初段へ渡し、採択差分の未確定時には別選択行や下位有効元の関連本体まで探索します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionRelatedBodies_TrySameGroupThenContinueAcrossRowsAndSources(bool fromLowerSource)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/a-diff.zip" => CollectionResponse(uri, "a"),
+            "/b-diff.zip" => CollectionResponse(uri, "c"),
+            "/b-body.zip" => CollectionResponse(uri, "b"),
+            "/row-body.zip" => CollectionResponse(uri, fromLowerSource ? "c" : "A"),
+            "/api-body.zip" when fromLowerSource => CollectionResponse(uri, "A"),
+            _ => throw new AssertFailedException("対象差分の未確定後に無関係な候補を取得しました " + uri)
+        }));
+        var api = new CollectionLookupHttp((uri, _) =>
+        {
+            Assert.IsTrue(fromLowerSource);
+            Assert.AreEqual(a, uri.Segments[^1]);
+            return Task.FromResult("{\"chart\":{\"md5\":\"" + a + "\",\"body_url\":\"https://files.invalid/api-body.zip\","
+                + "\"diff_url\":\"https://files.invalid/ignore.zip\"}}");
+        });
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: bytes != "a"),
+            Apply = (choices, keep, _) =>
+            {
+                if (!keep)
+                {
+                    Assert.IsTrue(choices.All(choice => choice.Body == null));
+                    if (choices.Any(choice => choice.Md5 == a))
+                    {
+                        Assert.IsFalse(gateway.Requests.Any(item => item.Uri.AbsolutePath == "/row-body.zip"));
+                        Assert.IsEmpty(api.Requests);
+                    }
+                    return Task.FromResult(CollectionInstallResult(owned: choices.Where(choice => choice.Md5 == b).Select(choice => choice.Md5).ToArray()));
+                }
+                Assert.AreEqual(a, choices.Single().Md5);
+                Assert.IsNotNull(choices[0].Body);
+                Assert.AreNotSame(choices[0].Chart, choices[0].Body);
+                return Task.FromResult(CollectionInstallResult(owned: [a]));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls", "Lr2Ir"), api);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, null, "https://files.invalid/a-diff.zip"),
+             CollectionRow(a, "https://files.invalid/row-body.zip", "https://files.invalid/ignore.zip"),
+             CollectionRow(b, "https://files.invalid/b-body.zip", "https://files.invalid/b-diff.zip")]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEquivalent(new[] { a, b }, install.Applies.Where(batch => !batch.KeepUnresolved).SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        Assert.AreEqual(1, install.Applies.Count(batch => batch.KeepUnresolved));
+        string[] expected = fromLowerSource
+            ? ["/a-diff.zip", "/b-diff.zip", "/b-body.zip", "/row-body.zip", "/api-body.zip"]
+            : ["/a-diff.zip", "/b-diff.zip", "/b-body.zip", "/row-body.zip"];
+        string[] requested = [.. gateway.Requests.Select(item => item.Uri.AbsolutePath)];
+        CollectionAssert.AreEquivalent(expected, requested);
+        Assert.IsTrue(Array.IndexOf(requested, "/b-diff.zip") < Array.IndexOf(requested, "/b-body.zip"));
+        Assert.IsTrue(Array.IndexOf(requested, "/a-diff.zip") < Array.IndexOf(requested, "/row-body.zip"));
+        Assert.AreEqual(fromLowerSource ? 1 : 0, api.Requests.Count);
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>一つのMD5に多数の選択行がある場合、ページ分岐を抑える上限で後続の明示URLや別取得元を失う誤りを検出します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionSelectedUrls_DoNotExhaustLaterRowsOrAnotherSource(bool fromLowerSource)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => uri.AbsolutePath == "/valid.zip"
+            ? Task.FromResult(CollectionResponse(uri, "a"))
+            : throw new HttpRequestException("File unavailable", null, HttpStatusCode.NotFound));
+        var api = new CollectionLookupHttp((uri, _) =>
+        {
+            Assert.IsTrue(fromLowerSource);
+            return Task.FromResult("{\"chart\":{\"body_url\":\"https://files.invalid/valid.zip\"}}");
+        });
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls", "Lr2Ir"), api);
+        var rows = Enumerable.Range(0, 65).Select(index => CollectionRow(a, "https://files.invalid/entry-" + index + ".zip")).ToList();
+        if (!fromLowerSource) { rows.Add(CollectionRow(a, "https://files.invalid/valid.zip")); }
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(66, gateway.Requests.Count);
+        Assert.AreEqual("/valid.zip", gateway.Requests.Last().Uri.AbsolutePath);
+        Assert.AreEqual(fromLowerSource ? 1 : 0, api.Requests.Count);
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>名前を判定できなかった入口と同じ最終URLでも、別の要求の保存名で実体が確定することを確認します。</summary>
+    [TestMethod]
+    public async Task CollectionUnnamedEntrance_DoesNotPoisonTheFinalArtifact()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        Uri final = new("https://files.invalid/download");
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+            Task.FromResult(CollectionResponse(uri, uri.AbsolutePath == "/name"
+                ? new UnexpectedCollectionReadStream() : new MemoryStream(Encoding.ASCII.GetBytes("a")), final)));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://redirect.invalid/name"),
+             CollectionRow(a, "https://redirect.invalid/fallback.zip")]).WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(2, gateway.Requests.Count);
+        Assert.AreEqual(1, gateway.Writes);
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>部分確定後の導入失敗と回収失敗を上位へ返し、所持・保留の確定件数も利用者へ届けます。</summary>
+    [TestMethod]
+    [DataRow("apply")]
+    [DataRow("cleanup")]
+    [DataRow("both")]
+    public async Task CollectionFailure_ReportsConfirmedFactsAndReturnsEveryFailure(string failure)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+            Task.FromResult(CollectionResponse(uri, "ab")));
+        var cleanupFailure = new IOException("Collection input cleanup failed.");
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: false),
+            DisposeFailure = failure == "apply" ? null : cleanupFailure,
+            Apply = (_, keepUnresolved, _) =>
+            {
+                if (failure == "cleanup" && !keepUnresolved)
+                {
+                    return Task.FromResult(CollectionInstallResult(owned: [a]));
+                }
+                return Task.FromResult(CollectionInstallResult(owned: keepUnresolved ? [] : [a], pending: [b]) with { Failed = failure != "cleanup" });
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://files.invalid/a.zip"), CollectionRow(b, "https://files.invalid/b.zip")]);
+        switch (failure)
+        {
+            case "apply":
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation);
+                break;
+            case "cleanup":
+                Assert.AreSame(cleanupFailure, await Assert.ThrowsExactlyAsync<IOException>(() => operation));
+                break;
+            default:
+                AggregateException combined = await Assert.ThrowsExactlyAsync<AggregateException>(() => operation);
+                Assert.IsTrue(combined.Flatten().InnerExceptions.Contains(cleanupFailure));
+                Assert.IsTrue(combined.Flatten().InnerExceptions.Any(error => error is InvalidOperationException));
+                break;
+        }
+
+        Assert.IsTrue(install.Disposed);
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 1, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>索引応答の2 MiB上限は通常の候補失敗とし、次の有効元から実MD5を照合して導入します。</summary>
+    [TestMethod]
+    public async Task CollectionOversizedMetadata_ContinuesToTheNextSource()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        const string download = "https://files.invalid/konmai.zip";
+        using var handler = new CollectionMetaResponseHandler(uri => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(uri.Host == "gingerrush.com"
+                ? new string(' ', 2 * 1024 * 1024 + 1)
+                : "{\"result\":\"success\",\"data\":{\"song_url\":\"" + download + "\"}}", Encoding.UTF8, "application/json")
+        });
+        var meta = new AppPlaylistExternalPackageLookupHttpClient(new AppHttpClient(handler, 1000, TimeProvider.System));
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, "a")));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "GingerRush", "Konmai"), meta);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a)]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "gingerrush.com", "bms.alvorna.com" }, handler.Requests.Select(uri => uri.Host).ToArray());
+        Assert.AreEqual(download, gateway.Requests.Single().Uri.AbsoluteUri);
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>先行の片方が止まっていても空き枠で後続を開始し、その後続が通信中のまま先行と実同梱の選択譜面をまとめて確定します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionReadyBatch_InstallsCompanionsWhileAnotherResponseIsPending(bool companionStarted)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], d = CollectionMd5s[3];
+        string already = CollectionMd5s[4], addedElsewhere = CollectionMd5s[5];
+        var gate = new ChartFileOperationSynchronizer();
+        Dictionary<string, (TaskCompletionSource Started, TaskCompletionSource Release)> pending = new[] { "/a.zip", "/b.zip", "/c.zip" }.ToDictionary(path => path,
+            _ => (Started: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                Release: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)));
+        var aApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var externallyOwned = new ConcurrentDictionary<string, byte>();
+        externallyOwned.TryAdd(already, 0);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            Assert.IsTrue(gate.TryEnter(out IDisposable lease), "通信の開始に導入権限を保持しません。");
+            lease.Dispose();
+            (TaskCompletionSource Started, TaskCompletionSource Release) gatePair = pending[uri.AbsolutePath];
+            gatePair.Started.TrySetResult();
+            await gatePair.Release.Task;
+            return CollectionResponse(uri, uri.AbsolutePath switch
+            {
+                "/a.zip" => companionStarted ? "acd" : "ad",
+                "/b.zip" => "b",
+                _ => "b"
+            });
+        });
+        var submitted = new ConcurrentQueue<string[]>();
+        var install = new CollectionInstall
+        {
+            CurrentOwned = md5 => externallyOwned.ContainsKey(md5),
+            Apply = (choices, keep, _) =>
+            {
+                Assert.IsFalse(keep);
+                Assert.IsTrue(gate.TryEnter(out IDisposable lease));
+                string[] md5s;
+                using (lease)
+                {
+                    md5s = choices.Select(choice => choice.Md5).ToArray();
+                    submitted.Enqueue(md5s);
+                    if (md5s.Contains(a))
+                    {
+                        CollectionAssert.AreEqual(companionStarted ? new[] { a, c, d } : new[] { a, d }, md5s);
+                        Assert.IsFalse(pending["/c.zip"].Release.Task.IsCompleted);
+                        Assert.AreSame(choices[0].Chart, choices[1].Chart);
+                    }
+                }
+                if (md5s.Contains(a))
+                {
+                    // 別操作による所持を、空いた実受付から公開します。
+                    Assert.IsTrue(gate.TryEnter(out IDisposable other));
+                    using (other) { externallyOwned.TryAdd(addedElsewhere, 0); }
+                    aApplied.TrySetResult();
+                }
+                return Task.FromResult(CollectionInstallResult(owned: md5s));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(2, "Urls"));
+        object[] rows = [CollectionRow(a, "https://files.invalid/a.zip"), CollectionRow(b, "https://files.invalid/b.zip"),
+            CollectionRow(c, "https://files.invalid/c.zip"), CollectionRow(d, "https://files.invalid/d.zip"),
+            CollectionRow(already, "https://files.invalid/already.zip"), CollectionRow(addedElsewhere, "https://files.invalid/other.zip")];
+        if (companionStarted) { rows = [.. rows, CollectionRow(c, "https://files.invalid/second-c.zip")]; }
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(rows);
+        try
+        {
+            await AwaitCollectionSignalAsync(pending["/a.zip"].Started.Task, operation, "collection.batch-a");
+            await AwaitCollectionSignalAsync(pending["/b.zip"].Started.Task, operation, "collection.batch-b");
+            Assert.IsFalse(pending["/c.zip"].Started.Task.IsCompleted);
+            pending["/b.zip"].Release.TrySetResult();
+            await AwaitCollectionSignalAsync(pending["/c.zip"].Started.Task, operation, "collection.batch-c");
+            pending["/a.zip"].Release.TrySetResult();
+            await AwaitCollectionSignalAsync(aApplied.Task, operation, "collection.batch-applied");
+            Assert.IsTrue(gate.TryEnter(out IDisposable released), "開始済み通信の終端前でも導入権限を解放します。");
+            released.Dispose();
+            Assert.IsFalse(operation.IsCompleted);
+            pending["/c.zip"].Release.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip", "/c.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+            CollectionAssert.AreEqual(companionStarted ? new[] { b, a, c, d } : new[] { b, a, d }, submitted.SelectMany(md5s => md5s).ToArray());
+            Assert.AreEqual(companionStarted ? CollectionSummary(6, 2, 4, 0, 0, 0) : CollectionSummary(6, 2, 3, 0, 1, 0),
+                dialogs.Messages.Single().MessageBoxText);
+        }
+        finally
+        {
+            foreach ((TaskCompletionSource Started, TaskCompletionSource Release) entry in pending.Values) { entry.Release.TrySetResult(); }
+            await operation;
+        }
+    }
+
+    /// <summary>後続の導入確定と最終適用の間で取消した要求、および最終の競合拒否は先行確定結果を保ち、未確定差分を勝手に登録しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionDeferredApply_StopsOnCancellationOrFinalBusy(bool busy)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
+        bool terminalB = false;
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: bytes == "b"),
+            Apply = (choices, keep, _) =>
+            {
+                if (keep)
+                {
+                    Assert.IsTrue(busy);
+                    Assert.IsTrue(terminalB, "後続Bの確定前に最終受付を行いません。");
+                    Assert.AreEqual(a, choices.Single().Md5);
+                    return Task.FromResult(CollectionInstallResult(busy: true));
+                }
+                if (choices.Single().Md5 == b)
+                {
+                    terminalB = true;
+                    return Task.FromResult(CollectionInstallResult(owned: [b]));
+                }
+                return Task.FromResult(CollectionInstallResult());
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        if (!busy)
+        {
+            workspace.PlaylistUrlDownloadStatusChanged += (_, status) =>
+            {
+                if (terminalB && status.CanCancel && status.CompletedCount == 1
+                    && status.Activities.All(item => item.Stage != PlaylistCollectionStage.Install))
+                {
+                    workspace.CancelPlaylistUrlDownload();
+                }
+            };
+        }
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://files.invalid/a.zip"),
+            CollectionRow(b, "https://files.invalid/b.zip")]).WaitAsync(TestContext.CancellationToken);
+
+        Assert.IsTrue(terminalB);
+        Assert.IsTrue(install.Disposed);
+        Assert.AreEqual(busy ? 1 : 0, install.Applies.Count(batch => batch.KeepUnresolved));
+        Assert.AreEqual(busy ? 1 : 0, dialogs.Messages.Count(message => message.Icon == MessageBoxImage.Warning));
+        Assert.AreEqual(busy ? CollectionSummary(2, 0, 1, 0, 1, 0) : CollectionSummary(2, 0, 1, 0, 0, 1),
+            dialogs.Messages.Last().MessageBoxText);
+        CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+    }
+
+    /// <summary>BMS SEARCHの作品照会が転送後429でも、取得済みの適合差分を導入し、過負荷の実ホストだけを後続から除きます。</summary>
+    [TestMethod]
+    public async Task CollectionPartialLookup_UsesTheDifferenceAndStopsTheRedirectedHost()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        const string blocked = "https://paused.invalid";
+        var http = new CollectionLookupHttp((uri, _) => uri.AbsolutePath switch
+        {
+            var path when path.EndsWith(a, StringComparison.Ordinal) => Task.FromResult(
+                "{\"file\":{\"hashMd5\":\"" + a + "\"},\"bms\":{\"id\":\"first\"},"
+                + "\"downloads\":[{\"url\":\"https://diff.invalid/a.zip\"}]}"),
+            "/v1/bmses/first" => throw new AppHttpRequestException(HttpStatusCode.TooManyRequests, new Uri(blocked + "/metadata")),
+            var path when path.EndsWith(b, StringComparison.Ordinal) => Task.FromResult(
+                "{\"downloads\":[{\"url\":\"" + blocked + "/ignored.zip\"},{\"url\":\"https://other.invalid/b.zip\"}]}"),
+            _ => throw new AssertFailedException("想定外のメタ照会 " + uri)
+        });
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            "https://diff.invalid/a.zip" => CollectionResponse(uri, "a"),
+            "https://other.invalid/b.zip" => CollectionResponse(uri, "b"),
+            _ => throw new AssertFailedException("想定外の配布物取得 " + uri)
+        }));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var diagnostics = new ConcurrentQueue<string>();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "BmsSearch"),
+            http, diagnostics.Enqueue);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a), CollectionRow(b)]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/v1/patterns/" + a, "/v1/bmses/first", "/v1/patterns/" + b },
+            http.Requests.Select(uri => uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { "diff.invalid", "other.invalid" }, gateway.Requests.Select(entry => entry.Uri.Host).ToArray());
+        CollectionAssert.AreEqual(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(item => item.Md5).ToArray());
+        Assert.IsTrue(install.Applies.All(batch => !batch.KeepUnresolved));
+        Assert.IsTrue(diagnostics.Any(message => message.Contains("paused_host host=paused.invalid", StringComparison.Ordinal)));
+        Assert.IsTrue(diagnostics.Any(message => message.Contains("candidate_failed source=BmsSearch", StringComparison.Ordinal)));
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>初段で実際に登録済みの保留を返された場合はその件数を保持し、本体を探さず再提出しません。</summary>
+    [TestMethod]
+    public async Task CollectionExistingPendingReceipt_DoesNotSearchOrApplyAgain()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => uri.AbsolutePath == "/a-diff.zip"
+            ? Task.FromResult(CollectionResponse(uri, "a"))
+            : throw new AssertFailedException("すでに登録済みの保留を再探索しました。"));
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: false),
+            Apply = (_, keep, _) =>
+            {
+                Assert.IsFalse(keep);
+                return Task.FromResult(CollectionInstallResult(pending: [a]));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls", "Konmai"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://files.invalid/ignore-body.zip", "https://files.invalid/a-diff.zip")]).WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual("/a-diff.zip", gateway.Requests.Single().Uri.AbsolutePath);
+        Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 1, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>索引の救援Packageでは実MD5を含む新規導入可能な作品だけを渡します。明示Bodyは音源による補完を維持します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionPackageBody_RequiresSelectedMd5InTheInstallableWork(bool explicitBody)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        ChartPackage difference = CreateCollectionAudioPackage(files.RootDirectory, "diff", md5, hasSound: false);
+        ChartPackage nonInstallableCopy = CreateCollectionAudioPackage(files.RootDirectory, "copy", md5, hasSound: false);
+        ChartPackage unrelated = CreateCollectionAudioPackage(files.RootDirectory, "unrelated", CollectionMd5s[1], hasSound: true);
+        ChartPackage actual = CreateCollectionAudioPackage(files.RootDirectory, "actual", md5, hasSound: true);
+        var chart = new PlaylistCollectionArtifact([difference], new HashSet<ChartPackage>(), 100);
+        var mixed = new PlaylistCollectionArtifact([nonInstallableCopy, unrelated], new HashSet<ChartPackage> { unrelated }, 100);
+        var matched = new PlaylistCollectionArtifact([actual], new HashSet<ChartPackage> { actual }, 100);
+        Assert.IsTrue(mixed.MatchesBody(chart, md5), "音源だけを照合すると混成パッケージの別作品が一致する入力を使います。");
+
+        var http = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.Host switch
+        {
+            "gingerrush.com" => "{\"downloadURL\":\"https://files.invalid/mixed.zip\"}",
+            "bms.alvorna.com" when !explicitBody => "{\"result\":\"success\",\"data\":{\"song_url\":\"https://files.invalid/matched.zip\"}}",
+            "lr2ir.com" when explicitBody => "{\"chart\":{\"body_url\":\"https://files.invalid/matched.zip\"}}",
+            _ => throw new AssertFailedException("不要なメタ照会 " + uri)
+        }));
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath)));
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => bytes switch
+            {
+                "/diff.zip" => chart,
+                "/mixed.zip" => mixed,
+                "/matched.zip" => explicitBody ? mixed : matched,
+                _ => throw new AssertFailedException("不要な検査 " + bytes)
+            },
+            Apply = (choices, keep, _) =>
+            {
+                PlaylistCollectionInstallChoice choice = choices.Single();
+                if (!keep)
+                {
+                    Assert.IsNull(choice.Body);
+                    Assert.IsEmpty(http.Requests);
+                    return Task.FromResult(CollectionInstallResult());
+                }
+                Assert.AreSame(explicitBody ? mixed : matched, choice.Body);
+                Assert.AreEqual(!explicitBody, choice.BodyRequiresSelectedMd5);
+                return Task.FromResult(CollectionInstallResult(owned: [md5]));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => CollectionOptions(1, "Urls", "GingerRush", explicitBody ? "Lr2Ir" : "Konmai"), http);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, null, "https://files.invalid/diff.zip")])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/diff.zip", "/mixed.zip", "/matched.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(2, install.Applies.Count);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>検査の内部故障と途中ファイルの回収不良は通常の候補失敗へ変換せず、次の配布物を開始しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionInspectFailure_StopsBeforeTheNextCandidate(bool cleanup)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        var inspectionError = new InvalidDataException("Unexpected collection inspection failure.");
+        var cleanupError = new IOException("Collection input cleanup failure.");
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            Assert.AreEqual("/first.zip", uri.AbsolutePath);
+            return Task.FromResult(cleanup
+                ? CollectionResponse(uri, new MemoryStream([1, 2, 3]), uri)
+                : CollectionResponse(uri, "a"));
+        })
+        { DeleteFailure = cleanup ? cleanupError : null };
+        var install = new CollectionInstall { Inspect = _ => throw inspectionError };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { CollectionConcurrency = 1, EnabledCollectionSources = ["Urls"], MaxFileSizeBytes = 2 });
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, "https://files.invalid/first.zip"),
+            CollectionRow(md5, "https://files.invalid/next.zip")]);
+        if (cleanup)
+        {
+            AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => operation);
+            Assert.IsTrue(failure.Flatten().InnerExceptions.Contains(cleanupError));
+            Assert.IsEmpty(install.Inspections);
+        }
+        else
+        {
+            Assert.AreSame(inspectionError, await Assert.ThrowsExactlyAsync<InvalidDataException>(() => operation));
+            Assert.AreEqual("a", install.Inspections.Single());
+        }
+        Assert.IsTrue(install.Disposed);
+        Assert.IsEmpty(install.Applies);
+        Assert.AreEqual(1, gateway.Requests.Count);
+        Assert.IsEmpty(dialogs.Messages);
+    }
+
+    /// <summary>最初の索引書庫から拾った同梱差分にも、同じ書庫・後続書庫双方の本体照合で索引の役割を保持します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionFirstIndexPackage_KeepsItsRoleForBothSelectedCharts(bool selectedBodyInFirst)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        ChartPackage diffA = CreateCollectionAudioPackage(files.RootDirectory, "diff-a", a, false);
+        ChartPackage diffB = CreateCollectionAudioPackage(files.RootDirectory, "diff-b", b, false);
+        ChartPackage unrelated = CreateCollectionAudioPackage(files.RootDirectory, "other", CollectionMd5s[2], true);
+        ChartPackage bodyA = CreateCollectionAudioPackage(files.RootDirectory, "body-a", a, true);
+        ChartPackage bodyB = CreateCollectionAudioPackage(files.RootDirectory, "body-b", b, true);
+        var matched = new PlaylistCollectionArtifact([bodyA, bodyB], new HashSet<ChartPackage> { bodyA, bodyB }, 100);
+        var mixed = new PlaylistCollectionArtifact([diffA, diffB, unrelated], new HashSet<ChartPackage> { unrelated }, 100);
+        PlaylistCollectionArtifact first = selectedBodyInFirst ? matched : mixed;
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath)));
+        var lookup = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.Host switch
+        {
+            "gingerrush.com" => "{\"downloadURL\":\"https://files.invalid/first.zip\"}",
+            "bms.alvorna.com" => "{\"result\":\"success\",\"data\":{\"song_url\":\"https://files.invalid/next.zip\"}}",
+            _ => throw new AssertFailedException("不要なメタ照会 " + uri)
+        }));
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => bytes == "/first.zip" ? first : matched,
+            Apply = (choices, keep, _) =>
+            {
+                if (!keep)
+                {
+                    CollectionAssert.AreEqual(new[] { a, b }, choices.Select(choice => choice.Md5).ToArray());
+                    Assert.IsTrue(choices.All(choice => choice.Chart == first && choice.Body == null));
+                    return Task.FromResult(CollectionInstallResult());
+                }
+                Assert.IsTrue(choices.All(choice => choice.Body == matched && choice.BodyRequiresSelectedMd5));
+                return Task.FromResult(CollectionInstallResult(owned: choices.Select(choice => choice.Md5).ToArray()));
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => CollectionOptions(1, "GingerRush", "Konmai"), lookup);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a), CollectionRow(b)]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(selectedBodyInFirst ? new[] { "/first.zip" } : new[] { "/first.zip", "/next.zip" },
+            install.Inspections.ToArray());
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>先に深さを使い切った共有ページを、同一開始の短い枝と別の開始行から本文を再受信せず再評価します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionPageDepth_AllowsAShallowerPathToAReceivedPage(bool sameRoot)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string origin = "https://www.mediafire.com";
+        string a = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            if (uri.AbsolutePath == "/selected.zip") { return Task.FromResult(CollectionResponse(uri, "a")); }
+            string[] links = uri.AbsolutePath switch
+            {
+                "/root" => sameRoot ? ["/one", "/shared"] : ["/one"],
+                "/one" => ["/two"],
+                "/two" => ["/three"],
+                "/three" => ["/shared"],
+                "/shared" => ["https://download1.mediafire.com/selected.zip"],
+                _ => throw new AssertFailedException("不要な配布候補 " + uri)
+            };
+            string html = string.Concat(links.Select(path => $"<a class='popsok' href='{path}'>Download</a>"));
+            return Task.FromResult(CollectionTextResponse(uri, html, "text/html"));
+        });
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        object[] rows = sameRoot ? [CollectionRow(a, origin + "/root")] : [CollectionRow(a, origin + "/root"), CollectionRow(a, origin + "/shared")];
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/root", "/one", "/two", "/three", "/shared", "/selected.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    private static ChartPackage CreateCollectionAudioPackage(string root, string name, string md5, bool hasSound)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+        string chartPath = Path.Combine(folder, "chart.bms");
+        File.WriteAllBytes(chartPath, [1]);
+        if (hasSound) { File.WriteAllBytes(Path.Combine(folder, "tone.wav"), [2]); }
+        ChartFile file = CollectionChart(md5) with
+        {
+            Path = chartPath,
+            Resources = ImmutableList.Create(ChartResourceReference.Parse("tone.wav", ChartResourceKind.Audio))
+        };
+        ChartPackage package = ChartPackageTestExtensions.CreatePackage(file);
+        package.path = folder;
+        return package;
+    }
+
+    /// <summary>本体の同梱選択を確定した後の取消・内部失敗でも、受理結果の実績を保持して後続取得を始めません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionAdoptedBody_ReportsIncidentalOwnershipAtAnInterruptedTerminal(bool cancel)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], unselected = CollectionMd5s[3];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/diff.zip" => CollectionResponse(uri, "a"),
+            "/body.zip" => CollectionResponse(uri, "abd"),
+            _ => throw new AssertFailedException("確定済みの譜面または終端後の譜面を取得しました。")
+        }));
+        Action? cancelOperation = null;
+        var install = new CollectionInstall
+        {
+            Inspect = text => CollectionArtifact(text, installable: text != "a"),
+            Apply = (choices, keep, _) =>
+            {
+                Assert.AreEqual(a, choices.Single().Md5);
+                if (!keep) { return Task.FromResult(CollectionInstallResult()); }
+                Assert.IsNotNull(choices[0].Body);
+                if (cancel) { cancelOperation?.Invoke(); }
+                return Task.FromResult(CollectionInstallResult(owned: [a]) with
+                {
+                    NewlyOwnedPackageMd5s = new HashSet<string>([a, b, unselected]),
+                    Failed = !cancel
+                });
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => CollectionOptions(1, "Urls"));
+        cancelOperation = workspace.CancelPlaylistUrlDownload;
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(a, "https://files.invalid/body.zip", "https://files.invalid/diff.zip"),
+             CollectionRow(b, "https://files.invalid/individual-b.zip"), CollectionRow(c, "https://files.invalid/next.zip")]);
+        if (cancel) { await operation.WaitAsync(TestContext.CancellationToken); }
+        else { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation).WaitAsync(TestContext.CancellationToken); }
+
+        CollectionAssert.AreEqual(new[] { "/diff.zip", "/body.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(2, install.Applies.Count);
+        Assert.IsTrue(install.Disposed);
+        Assert.AreEqual(CollectionSummary(3, 0, 2, 0, cancel ? 0 : 1, cancel ? 1 : 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    private PlaylistWorkspaceViewModel CreateCollectionWorkspace(CollectionGateway gateway, CollectionInstall install,
+        RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options,
+        IPlaylistExternalPackageLookupHttpClient? http = null, Action<string>? log = null)
+        => CreateWorkspace(databaseScope, action => action(), optionsProvider: options,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { })),
+            installSink: _ => throw new AssertFailedException("手動取得の導入入口を通りました。"),
+            browserSink: _ => throw new AssertFailedException("収集がブラウザーを開きました。"),
+            dialogService: dialogs,
+            externalLookupService: new PlaylistExternalPackageLookupService(http ?? new CollectionLookupHttp((_, _) => throw new AssertFailedException("無効な外部照会元"))),
+            collectionInstall: _ => install);
+
+    private static PlaylistUrlAcquisitionOptionsSnapshot CollectionOptions(int concurrency, params string[] sources)
+        => new() { CollectionConcurrency = concurrency, EnabledCollectionSources = sources, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 };
+
+    private static object CollectionRow(string md5, string? body = null, string? diff = null, string? resolved = null)
+        => new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, body, diff),
+            resolved == null ? null : CollectionChart(resolved)).CreateViewRow();
+
+    private static ChartFile CollectionChart(string md5)
+        => new(ChartFileKind.Bms, md5 + ".bms", md5: md5, sha256: null, title: "Title", rawTitle: "Title",
+            artist: "Artist", genre: "seeker", folder: "Charts", tag: null, levelText: null, level: null, mode: null, chartInfo: null);
+
+    private static PlaylistCollectionArtifact CollectionArtifact(string content, bool installable)
+    {
+        ChartPackage package = ChartPackageTestExtensions.CreatePackage(content.Select(value => CollectionChart(new string(char.ToLowerInvariant(value), 32))));
+        return new PlaylistCollectionArtifact([package], installable ? new HashSet<ChartPackage> { package } : new HashSet<ChartPackage>(), 100);
+    }
+
+    private static PlaylistCollectionInstallResult CollectionInstallResult(string[]? owned = null, string[]? pending = null, bool busy = false)
+        => new(new HashSet<string>(owned ?? []), new HashSet<string>(), new HashSet<string>(pending ?? []), busy, false);
+
+    private static string CollectionSummary(int total, int owned, int installed, int pending, int missing, int canceled)
+        => string.Format(Resources.Msg_PlaylistCollectionResult, total, owned, installed, pending, missing, canceled);
+
+    private static AppHttpResponse CollectionResponse(Uri request, string text)
+        => CollectionTextResponse(request, text, "application/zip");
+
+    private static AppHttpResponse CollectionTextResponse(Uri request, string text, string contentType)
+        => CreateHttpResponse(request, Encoding.UTF8.GetBytes(text), contentType);
+
+    private static AppHttpResponse CollectionResponse(Uri request, Stream stream, Uri final, long? length = null, string? mediaType = null)
+    {
+        var response = new HttpResponseMessage
+        {
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, final),
+            Content = new UnknownCollectionContent()
+        };
+        response.Content.Headers.ContentLength = length;
+        if (mediaType != null) { response.Content.Headers.ContentType = new(mediaType); }
+        return new AppHttpResponse(request, response, stream);
+    }
+
+    private async Task AwaitCollectionSignalAsync(Task signal, Task operation, string description)
+    {
+        await TestUiDispatcherHost.AwaitNotificationAsync(signal, operation, description)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+    }
+
+    private sealed class UnknownCollectionContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => throw new NotSupportedException();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class UnexpectedCollectionReadStream : MemoryStream
+    {
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => throw new AssertFailedException("同じ最終応答の本文を二重に読みました。");
+    }
+
+    private sealed class CollectionGateway(string root, Func<Uri, CancellationToken, Task<AppHttpResponse>> open,
+        AppPlaylistUrlDownloadGateway? http = null) : IPlaylistUrlDownloadGateway
+    {
+        private int writes;
+        internal Exception? DeleteFailure { get; init; }
+        internal int Writes => writes;
+        internal ConcurrentQueue<(Uri Uri, TimeSpan Timeout)> Requests { get; } = new();
+
+        public Task<AppHttpResponse> OpenReadAsync(Uri uri, TimeSpan timeout, CancellationToken token)
+        {
+            Requests.Enqueue((uri, timeout));
+            return open(uri, token);
+        }
+
+        public async Task<AppHttpResponse?> OpenCollectionReadAsync(Uri uri, TimeSpan timeout, Func<Uri, bool> canRequest, CancellationToken token)
+        {
+            if (http != null) { return await http.OpenCollectionReadAsync(uri, timeout, canRequest, token); }
+            return canRequest(uri) ? await OpenReadAsync(uri, timeout, token) : null;
+        }
+
+        public string GetTemporaryDirectory() => Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N"))).FullName;
+
+        public FileStream OpenWrite(string path, FileMode mode, FileAccess access, FileShare share)
+        {
+            Interlocked.Increment(ref writes);
+            return new FileStream(path, mode, access, share);
+        }
+
+        public bool FileExists(string path) => File.Exists(path);
+        public void DeleteFile(string path)
+        {
+            if (DeleteFailure != null) { throw DeleteFailure; }
+            File.Delete(path);
+        }
+    }
+
+    private sealed class CollectionMetaResponseHandler(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        internal ConcurrentQueue<Uri> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Uri uri = request.RequestUri ?? throw new AssertFailedException("URIのない照会です。");
+            Requests.Enqueue(uri);
+            HttpResponseMessage response = respond(uri);
+            response.RequestMessage = request;
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class CollectionLookupHttp(Func<Uri, CancellationToken, Task<string>> read) : IPlaylistExternalPackageLookupHttpClient
+    {
+        internal ConcurrentQueue<Uri> Requests { get; } = new();
+        public async Task<string?> GetStringAsync(Uri uri, CancellationToken token, Func<Uri, bool>? canRequest = null)
+        {
+            if (canRequest?.Invoke(uri) == false) { return null; }
+            Requests.Enqueue(uri);
+            return await read(uri, token);
+        }
+    }
+
+    private sealed class CollectionInstall : IPlaylistCollectionInstallSession
+    {
+        private readonly ConcurrentBag<string> inputs = new();
+        internal bool Disposed { get; private set; }
+        internal Exception? DisposeFailure { get; init; }
+        internal string[] Owned { get; init; } = [];
+        internal Func<string, bool> CurrentOwned { get; init; } = _ => false;
+        internal ConcurrentQueue<string> Inspections { get; } = new();
+        internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
+        internal Func<string, PlaylistCollectionArtifact> Inspect { get; init; } = content => CollectionArtifact(content, installable: true);
+        internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, bool, CancellationToken, Task<PlaylistCollectionInstallResult>> Apply { get; init; }
+            = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Select(choice => choice.Md5).ToArray()));
+
+        public bool IsOwned(string md5) => Owned.Contains(md5) || CurrentOwned(md5);
+
+        public Task<PlaylistCollectionArtifact> InspectAsync(string downloadedFilePath, CancellationToken token)
+        {
+            inputs.Add(downloadedFilePath);
+            return InspectBorrowedAsync(downloadedFilePath, Path.GetFileName(downloadedFilePath), token);
+        }
+
+        public Task<PlaylistCollectionArtifact> InspectBorrowedAsync(string physicalPath, string effectiveFileName, CancellationToken token,
+            IReadOnlyCollection<PlaylistCollectionArtifact>? previouslyOpenedArchives = null)
+        {
+            string content = File.ReadAllText(physicalPath);
+            Inspections.Enqueue(content);
+            return Task.FromResult(Inspect(content));
+        }
+
+        public Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token)
+        {
+            Applies.Add((keepUnresolved, choices));
+            return Apply(choices, keepUnresolved, token);
+        }
+
+        public void Dispose()
+        {
+            foreach (string path in inputs) { File.Delete(path); }
+            Disposed = true;
+            if (DisposeFailure != null) { throw DisposeFailure; }
+        }
+    }
+}

@@ -67,8 +67,8 @@ internal sealed partial class BmsLibraryPackageInstallService
 {
     private sealed class RequiredArchiveMetadataRestoreException : Exception
     {
-        public RequiredArchiveMetadataRestoreException(string restoredPath, string detailMessage)
-            : base(detailMessage)
+        public RequiredArchiveMetadataRestoreException(string restoredPath, string detailMessage, Exception cause = null)
+            : base(detailMessage, cause)
         {
             RestoredPath = restoredPath;
         }
@@ -1092,6 +1092,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 診断先の通常故障は採否を変えず、捕捉したOOMは即時終了します。
     /// </summary>
     /// <param name="observeCreatedInput">作成直後・展開開始前に管理展開先を渡します。外側が準備途中の取消・例外でもその寿命を所有します。</param>
+    /// <param name="inspection">単一の収集入力を検査するときの所有と再利用の条件です。書庫の拒否を結果から除き、I/Oや内部の故障は呼出元へ渡します。</param>
     internal List<string> ExpandInstallSourcesWithProgress(
         IEnumerable<string> installPaths,
         IFileMutationService fileMutationService,
@@ -1100,7 +1101,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         LibraryOperationNotices notices,
         IPackageInstallProgressWriter progressWriter,
         CancellationToken token,
-        Action<string> observeCreatedInput = null)
+        Action<string> observeCreatedInput = null, PlaylistCollectionArchiveInspection inspection = null)
     {
         ArgumentNullException.ThrowIfNull(progressWriter);
         // 純粋な診断だけを局所化し、正常入力の採否や元の準備失敗を変えません。
@@ -1118,7 +1119,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         // 書庫名の通常ディレクトリを除き、進捗の総数と各入力の処理に同じ分類を使います。
         (string Path, bool IsArchive)[] installSources = [.. (installPaths ?? [])
             .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => (path, archiveExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            .Select(path => (path, archiveExtensions.Any(ext => (inspection?.BorrowedFileName ?? path).EndsWith(ext, StringComparison.OrdinalIgnoreCase))
                 && !LongPathFileSystem.DirectoryExists(path)))];
         int archiveSourceTotal = installSources.Count(source => source.IsArchive);
         int archiveSourceIndex = 0;
@@ -1145,11 +1146,17 @@ internal sealed partial class BmsLibraryPackageInstallService
                         installPath,
                         archiveSourceIndex,
                         archiveSourceTotal));
-                    extractedTempDirectoryPath = TempDirectoryPublisher.Get();
-                    observeCreatedInput?.Invoke(extractedTempDirectoryPath);
-                    logPreparation("auto_install extract_start path=" + installPath + " destination=" + extractedTempDirectoryPath);
+                    string CreateExtractionRoot()
+                    {
+                        extractedTempDirectoryPath = TempDirectoryPublisher.Get();
+                        observeCreatedInput?.Invoke(extractedTempDirectoryPath);
+                        logPreparation("auto_install extract_start path=" + installPath + " destination=" + extractedTempDirectoryPath);
+                        return extractedTempDirectoryPath;
+                    }
+                    if (inspection?.BorrowedFileName == null) { CreateExtractionRoot(); }
                     var extractStopwatch = Stopwatch.StartNew();
-                    List<ArchiveEntryMetadata> archiveEntries = SevenZipArchiveExtractor.ExtractArchiveEntries(installPath, extractedTempDirectoryPath);
+                    List<ArchiveEntryMetadata> archiveEntries = SevenZipArchiveExtractor.ExtractArchiveEntries(installPath, () => extractedTempDirectoryPath ?? CreateExtractionRoot(), inspection);
+                    if (archiveEntries == null) { continue; } // 書庫の拒否または既成立結果の再利用では、新しい展開先を返さない。
                     extractStopwatch.Stop();
                     logPreparation("auto_install extract_done path=" + installPath + " destination=" + extractedTempDirectoryPath + " entries=" + archiveEntries.Count + " elapsedMs=" + extractStopwatch.ElapsedMilliseconds);
                     foreach (ArchiveEntryMetadata entry in archiveEntries)
@@ -1190,10 +1197,13 @@ internal sealed partial class BmsLibraryPackageInstallService
                                 Environment.FailFast("アーカイブの必須更新日時復元中にメモリが不足しました。", exception);
                                 throw;
                             }
+                            catch (OperationCanceledException cancellation) when (inspection != null && token.IsCancellationRequested
+                                && cancellation.CancellationToken == token && cancellation.InnerException == null)
+                            { throw; }
                             catch (Exception lastWriteTimeRestoreException)
                             {
                                 logPreparation("auto_install metadata_restore_required_failed archive=" + installPath + " path=" + fullPath + " error=" + lastWriteTimeRestoreException.Message);
-                                throw new RequiredArchiveMetadataRestoreException(fullPath, lastWriteTimeRestoreException.Message);
+                                throw new RequiredArchiveMetadataRestoreException(fullPath, lastWriteTimeRestoreException.Message, lastWriteTimeRestoreException);
                             }
                         }
                         else if (isDirectory && entry.LastWriteTime > DateTime.MinValue)
@@ -1257,6 +1267,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                     }
                     expandedPaths.Add(extractedTempDirectoryPath);
                     extractedTempDirectoryPath = null;
+                    if (inspection?.BorrowedFileName != null) { continue; }
                     TempDirectoryPublisher.TryDeleteManagedPath(
                         installPath,
                         logPreparation,
@@ -1278,8 +1289,13 @@ internal sealed partial class BmsLibraryPackageInstallService
             catch (RequiredArchiveMetadataRestoreException metadataRestoreException)
             {
                 DeleteExtractedTemporaryDirectory(extractedTempDirectoryPath, fileMutationService, targetOnlyFileMutationOptions, logPreparation);
+                string detail = string.Format(Resources.Warn_ArchiveTimestampRestoreFailed, installPath, metadataRestoreException.RestoredPath, metadataRestoreException.Message);
+                if (inspection != null)
+                {
+                    throw new InvalidDataException(detail, metadataRestoreException);
+                }
                 notices.Add(new BMSLibrary.OperationDialogMessage(
-                    string.Format(Resources.Warn_ArchiveTimestampRestoreFailed, installPath, metadataRestoreException.RestoredPath, metadataRestoreException.Message),
+                    detail,
                     Resources.MessageBoxTitle_Warning,
                     MessageBoxButton.OK,
                     MessageBoxImage.Exclamation,
@@ -1288,6 +1304,10 @@ internal sealed partial class BmsLibraryPackageInstallService
             catch (Exception ex)
             {
                 DeleteExtractedTemporaryDirectory(extractedTempDirectoryPath, fileMutationService, targetOnlyFileMutationOptions, logPreparation);
+                if (inspection != null)
+                {
+                    throw;
+                }
                 sourceStopwatch.Stop();
                 logPreparation("auto_install extract_failed path=" + installPath + " elapsedMs=" + sourceStopwatch.ElapsedMilliseconds + " error=" + ex.Message);
                 notices.Add(new BMSLibrary.OperationDialogMessage(

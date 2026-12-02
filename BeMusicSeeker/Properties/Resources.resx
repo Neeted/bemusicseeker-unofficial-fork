@@ -2431,19 +2431,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue" xml:space="preserve">
     <value>インストール処理が実行中のため、譜面の自動収集を開始できません。完了またはキャンセル後に再実行してください。</value>
   </data>
-  <data name="Msg_SelectedPlaylistExternalPackageLookupResult" xml:space="preserve">
-    <value>外部 API 入手先検索結果
-
-対象 MD5: {0}
-ダウンロード成功: {1}
-入手先なし: {2}
-スキップ(成功済み URL): {3}
-スキップ(失敗済み URL): {4}
-スキップ(サイズ上限): {5}
-スキップ(非対応): {6}
-失敗: {7}
-キャンセルにより未処理: {8}</value>
-  </data>
   <data name="Warn_ElevatedProcessDragDropLimited" xml:space="preserve">
     <value>BeMusicSeeker が管理者権限で起動しています。
 

@@ -515,6 +515,7 @@ internal sealed partial class PackageInstallWorkflowOwner
             return;
         }
 
+        CancellationToken queueToken = token;
         using CancellationTokenSource linkedCancellation = request.Collection == null ? null
             : CancellationTokenSource.CreateLinkedTokenSource(token, request.Collection.Token);
         token = linkedCancellation?.Token ?? token;
@@ -527,9 +528,21 @@ internal sealed partial class PackageInstallWorkflowOwner
                 token, progressWriter, context.OperationLease, lease => context.PlaylistLease = lease).ConfigureAwait(false);
             if (request.Collection != null)
             {
+                if (!queueToken.IsCancellationRequested && IsCurrentGeneration(currentGeneration, currentLibrary)
+                    && IsOnlyCollectionCancellation(request.Collection, token, commandResult, terminalFailure))
+                {
+                    request.Collection.CancelledBeforeExecutionByCaller = commandResult == null;
+                    terminalFailure = null;
+                    // 収集元の取消で残った未処理分は警告にせず、両段階の実receiptと公開済みパッケージを通知へ引き継ぐ。
+                    if (commandResult != null)
+                    {
+                        commandResult = new PackageInstallCommandResult(commandResult.RegisteredPackages, commandResult.SessionReceipt,
+                            estimatedInstallReceipt: commandResult.EstimatedInstallReceipt);
+                    }
+                }
                 request.Collection.CommandResult = commandResult;
                 request.Collection.Failure = terminalFailure;
-                request.Collection.TerminalState = currentLibrary.ReadCollectionInstallState(request.Collection);
+                request.Collection.TerminalState = currentLibrary.ReadCollectionInstallState(request.Collection, atExecutionTerminal: commandResult != null);
             }
         }
         catch (Exception failure)
@@ -687,7 +700,7 @@ internal sealed partial class PackageInstallWorkflowOwner
         try { await library.CompleteAcceptedDuplicateDataAsync(capability).ConfigureAwait(false); }
         catch (Exception failure) { failures.Add(ExceptionDispatchInfo.Capture(failure)); }
 
-        if (failures.Count > 0 && commandResult != null)
+        if (failures.Count > 0 && (commandResult != null || request.Collection != null))
         {
             terminalFailure = failures.Count == 1 ? failures[0].SourceException
                 : new AggregateException(failures.Select(failure => failure.SourceException));

@@ -76,6 +76,24 @@ internal sealed class PlaylistCollectionPage
     }
 }
 
+/// <summary>一応答から解決できた用途ごとのページです。同じ文書を複数の譜面で使う間は、本文を解放して解析結果を共有します。</summary>
+internal sealed record PlaylistCollectionPages(PlaylistCollectionPage Download, PlaylistCollectionPage TableHeader,
+    PlaylistCollectionPage TableData, PlaylistCollectionPage VenueManifest)
+{
+    /// <summary>参照元が指定した用途の候補だけを、対象譜面と継承した役割で取得します。</summary>
+    internal IReadOnlyList<PlaylistCollectionPageLink> GetLinks(PlaylistCollectionDocumentKind kind, string md5, PlaylistPackageCandidateRole role)
+    {
+        PlaylistCollectionPage page = kind switch
+        {
+            PlaylistCollectionDocumentKind.TableHeader => TableHeader,
+            PlaylistCollectionDocumentKind.TableData => TableData,
+            PlaylistCollectionDocumentKind.VenueManifest => VenueManifest,
+            _ => Download
+        };
+        return page?.GetLinks(md5, role) ?? [];
+    }
+}
+
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
     /// <summary>応答を収集候補の解決用本文として読むかどうかを決めます。</summary>
@@ -95,6 +113,18 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             && !IsDownloadAndInstallCandidateFileName(ResolveDownloadedArchiveFileName(requestedUri, response));
     }
 
+    /// <summary>収集の一応答を各用途へ解決します。JSONの構文解析と表の索引作成は一回で、ファイルとして受信した本文は明示されたJSONの用途だけを持ちます。</summary>
+    internal static PlaylistCollectionPages ParseCollectionPages(Uri uri, string text, bool allowDownloadPage)
+    {
+        JToken json = PlaylistCollectionJson.Parse(text);
+        var obj = json as JObject;
+        return new PlaylistCollectionPages(
+            allowDownloadPage && (json == null || IsDownloadSourcePageUri(uri)) ? ParseCollectionDownloadPage(uri, text, json) : null,
+            obj?["data_url"] == null ? null : ParseCollectionTableHeader(uri, obj),
+            json is JArray rows ? ParseCollectionTableData(uri, rows) : null,
+            obj?["resources"] == null ? null : ParseCollectionVenueManifest(uri, obj));
+    }
+
     /// <summary>単体URL取得と共通のページ解析器を使い、収集向けの候補を抽出します。</summary>
     internal static PlaylistCollectionPage ParseCollectionPage(Uri responseUri, string text, PlaylistCollectionDocumentKind kind)
     {
@@ -104,14 +134,14 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         return kind switch
         {
-            PlaylistCollectionDocumentKind.TableHeader => ParseCollectionTableHeader(responseUri, text),
-            PlaylistCollectionDocumentKind.TableData => ParseCollectionTableData(responseUri, text),
-            PlaylistCollectionDocumentKind.VenueManifest => ParseCollectionVenueManifest(responseUri, text),
+            PlaylistCollectionDocumentKind.TableHeader => ParseCollectionTableHeader(responseUri, PlaylistCollectionJson.Parse(text)),
+            PlaylistCollectionDocumentKind.TableData => ParseCollectionTableData(responseUri, PlaylistCollectionJson.Parse(text)),
+            PlaylistCollectionDocumentKind.VenueManifest => ParseCollectionVenueManifest(responseUri, PlaylistCollectionJson.Parse(text)),
             _ => ParseCollectionDownloadPage(responseUri, text)
         };
     }
 
-    private static PlaylistCollectionPage ParseCollectionDownloadPage(Uri responseUri, string text)
+    private static PlaylistCollectionPage ParseCollectionDownloadPage(Uri responseUri, string text, JToken json = null)
     {
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
         XDocument document = TryParseDownloadPage(text);
@@ -119,7 +149,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return new PlaylistCollectionPage(links);
         }
-        if (ResolveSharedDownloadPageLinks(responseUri, document, collectAll: true) is { } shared)
+        if (ResolveSharedDownloadPageLinks(responseUri, document, collectAll: true, json) is { } shared)
         {
             links.AddRange(shared.links.Select(uri => (uri, shared.role, PlaylistCollectionDocumentKind.Download)));
             if (IsVenueBmsSearchUri(responseUri))
@@ -145,10 +175,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return new PlaylistCollectionPage(links.AsReadOnly());
     }
 
-    private static PlaylistCollectionPage ParseCollectionTableHeader(Uri responseUri, string text)
+    private static PlaylistCollectionPage ParseCollectionTableHeader(Uri responseUri, JToken json)
     {
         IReadOnlyList<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)> links = [];
-        if (PlaylistCollectionJson.Parse(text) is JObject header
+        if (json is JObject header
             && PlaylistCollectionJson.TryResolveHttpUri(responseUri, header["data_url"], out Uri dataUri))
         {
             links = [(dataUri, null, PlaylistCollectionDocumentKind.TableData)];
@@ -156,10 +186,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return new PlaylistCollectionPage(links);
     }
 
-    private static PlaylistCollectionPage ParseCollectionTableData(Uri responseUri, string text)
+    private static PlaylistCollectionPage ParseCollectionTableData(Uri responseUri, JToken json)
     {
         var index = new Dictionary<string, List<PlaylistCollectionPageLink>>(StringComparer.OrdinalIgnoreCase);
-        if (PlaylistCollectionJson.Parse(text) is JArray rows)
+        if (json is JArray rows)
         {
             foreach (JObject row in rows.OfType<JObject>())
             {
@@ -196,10 +226,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
     }
 
-    private static PlaylistCollectionPage ParseCollectionVenueManifest(Uri responseUri, string text)
+    private static PlaylistCollectionPage ParseCollectionVenueManifest(Uri responseUri, JToken json)
     {
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
-        if (PlaylistCollectionJson.Parse(text) is JObject manifest
+        if (json is JObject manifest
             && manifest["version"] is { Type: JTokenType.Integer } version && version.ToString() == "1"
             && manifest["resources"] is JArray resources)
         {

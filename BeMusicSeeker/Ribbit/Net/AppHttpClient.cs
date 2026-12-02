@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -56,6 +58,9 @@ internal sealed class AppHttpResponse : IDisposable
     /// </summary>
     internal long? ContentLength { get; }
 
+    /// <summary>本文の読み取り進捗に対応する全長です。収集で元の応答を伸張するときは実長が分かるまで未設定です。</summary>
+    internal long? BodyLength { get; }
+
     /// <summary>
     /// HTTP レスポンスヘッダーです。
     /// </summary>
@@ -87,7 +92,9 @@ internal sealed class AppHttpResponse : IDisposable
     /// <param name="requestUri">元の要求 URI。</param>
     /// <param name="httpResponseMessage">保持する応答メッセージ。</param>
     /// <param name="responseStream">保持する応答ストリーム。</param>
-    internal AppHttpResponse(Uri requestUri, HttpResponseMessage httpResponseMessage, Stream responseStream)
+    /// <param name="finalUri">応答が要求を保持していない場合に使う、最後に送信したURI。</param>
+    /// <param name="decompressing">元のヘッダーを保持し、本文だけを伸張する場合はtrue。</param>
+    internal AppHttpResponse(Uri requestUri, HttpResponseMessage httpResponseMessage, Stream responseStream, Uri finalUri = null, bool decompressing = false)
     {
         if (httpResponseMessage == null)
         {
@@ -95,11 +102,12 @@ internal sealed class AppHttpResponse : IDisposable
         }
 
         RequestUri = requestUri ?? throw new ArgumentNullException(nameof(requestUri));
-        ResponseUri = httpResponseMessage.RequestMessage?.RequestUri ?? requestUri;
+        ResponseUri = httpResponseMessage.RequestMessage?.RequestUri ?? finalUri ?? requestUri;
         StatusCode = httpResponseMessage.StatusCode;
         Headers = httpResponseMessage.Headers;
         ContentHeaders = httpResponseMessage.Content?.Headers;
         ContentLength = httpResponseMessage.Content?.Headers?.ContentLength;
+        BodyLength = decompressing ? null : ContentLength;
         ResponseStream = responseStream ?? throw new ArgumentNullException(nameof(responseStream));
         this.httpResponseMessage = httpResponseMessage;
     }
@@ -121,6 +129,7 @@ internal sealed class AppHttpResponse : IDisposable
         Headers = null;
         ContentHeaders = null;
         ContentLength = responseStream.CanSeek ? responseStream.Length : null;
+        BodyLength = ContentLength;
         ResponseStream = responseStream;
     }
 
@@ -149,7 +158,7 @@ internal sealed class AppHttpResponse : IDisposable
 /// アプリ全体で共有する同期ラッパー付き HTTP クライアントです。
 /// 内部では <see cref="HttpClient"/> を使い、既存の同期呼び出し経路から段階移行しやすい API を提供します。
 /// </summary>
-internal sealed class AppHttpClient
+internal sealed partial class AppHttpClient
 {
     /// <summary>
     /// 既定のタイムアウト時間（ミリ秒）です。
@@ -165,6 +174,9 @@ internal sealed class AppHttpClient
     /// 標準設定を使う共有インスタンスです。
     /// </summary>
     internal static AppHttpClient Shared { get; } = new AppHttpClient(DefaultTimeoutMs);
+
+    /// <summary>転送と本文の伸張を収集側で扱い、実応答のヘッダーを保持します。索引と配布物で同じ接続を再利用します。</summary>
+    internal static AppHttpClient SharedCollection { get; } = new AppHttpClient(DefaultTimeoutMs, collection: true);
 
     /// <summary>
     /// このインスタンスが内部で使う <see cref="HttpClient"/> です。
@@ -188,9 +200,14 @@ internal sealed class AppHttpClient
     /// 指定タイムアウトで HTTP クライアントを初期化します。
     /// </summary>
     /// <param name="requestTimeoutMs">期限を指定しない要求へ使う既定の期限（ミリ秒）。</param>
-    private AppHttpClient(int requestTimeoutMs)
+    /// <param name="collection">収集が転送と伸張を扱う場合はtrue。</param>
+    private AppHttpClient(int requestTimeoutMs, bool collection = false)
         : this(
-            new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate },
+            new HttpClientHandler
+            {
+                AutomaticDecompression = collection ? DecompressionMethods.None : DecompressionMethods.GZip | DecompressionMethods.Deflate,
+                AllowAutoRedirect = !collection
+            },
             requestTimeoutMs,
             TimeProvider.System)
     {
@@ -581,6 +598,87 @@ internal sealed class AppHttpClient
         }
     }
 
+    /// <summary>自動転送なしの接続でHTTP(S)を開き、最初と転送先の各送信を同じ判定とヘッダー期限に従わせます。</summary>
+    /// <returns>最終応答。送信不可・許容外の転送では <see langword="null"/>。</returns>
+    internal async Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout,
+        Func<Uri, bool> canRequest, CancellationToken cancellationToken)
+    {
+        const int maxRedirects = 50;
+        Uri current = uri;
+        HttpResponseMessage response;
+        using (var deadline = new RequestDeadline(timeProvider, ResolveTimeout(headerTimeout), cancellationToken))
+        {
+            int redirects = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsCollectionTransportUri(current) || canRequest?.Invoke(current) == false) { return null; }
+
+                response = await SendAsync(HttpMethod.Get, current, null, CollectionHeaders, deadline, throwOnNonSuccess: false).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode) { break; }
+                Uri actualUri = response.RequestMessage?.RequestUri ?? current;
+                if (IsCollectionRedirect(response.StatusCode) && response.Headers.Location is Uri location)
+                {
+                    Uri target = null;
+                    bool canFollow = redirects < maxRedirects
+                        && Uri.TryCreate(actualUri, location, out target)
+                        && IsCollectionTransportUri(target)
+                        && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
+                    if (!canFollow) { LogRequestFailure("GET", current, response, "collection_redirect_rejected", null); }
+                    ReleaseCollectionResponse(response);
+                    if (!canFollow) { return null; }
+
+                    redirects++;
+                    current = target;
+                    continue;
+                }
+
+                LogRequestFailure("GET", current, response, null, null);
+                var failure = new AppHttpRequestException(response.StatusCode, actualUri);
+                ReleaseCollectionResponse(response, failure);
+                throw failure;
+            }
+        }
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            // 自動伸張で失われる元の宣言長・符号化を保ち、従来どおり最外層だけを本文の読取り時に伸張します。
+            Stream body = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant() switch
+            {
+                "gzip" => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
+                "deflate" => new CollectionDeflateStream(stream),
+                _ => stream
+            };
+            return new AppHttpResponse(uri, response, body, current, decompressing: body != stream);
+        }
+        catch (Exception failure)
+        {
+            ReleaseCollectionResponse(response, failure);
+            throw;
+        }
+    }
+
+    private static readonly Dictionary<string, string> CollectionHeaders = new() { ["Accept-Encoding"] = "gzip, deflate" };
+
+    private static bool IsCollectionTransportUri(Uri uri)
+        => uri is { IsAbsoluteUri: true, Scheme: "http" or "https" };
+
+    private static bool IsCollectionRedirect(HttpStatusCode status)
+        => (int)status is 300 or 301 or 302 or 303 or 307 or 308;
+
+    private static void ReleaseCollectionResponse(HttpResponseMessage response, Exception operationFailure = null)
+    {
+        try { response.Dispose(); }
+        catch (Exception cleanupFailure)
+        {
+            const string message = "Playlist collection HTTP response could not be released.";
+            throw operationFailure == null
+                ? new AggregateException(message, cleanupFailure)
+                : new AggregateException(message, operationFailure, cleanupFailure);
+        }
+    }
+
     /// <summary>
     /// リクエストを送信し、成功レスポンスだけを返します。
     /// </summary>
@@ -631,6 +729,7 @@ internal sealed class AppHttpClient
         HttpResponseMessage httpResponseMessage;
         try
         {
+            deadline.Token.ThrowIfCancellationRequested();
             httpResponseMessage = await httpClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (deadline.TimedOut)

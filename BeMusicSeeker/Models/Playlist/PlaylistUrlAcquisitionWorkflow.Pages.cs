@@ -56,7 +56,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     // 専用の配布ページであれば候補が空でも結果を返します。対象外のURIだけが一般の作者ページです。
-    private static (IReadOnlyList<Uri> links, bool unsupportedScheme, PlaylistPackageCandidateRole? role)? ResolveSharedDownloadPageLinks(Uri pageUri, XDocument document, bool collectAll)
+    private static (IReadOnlyList<Uri> links, bool unsupportedScheme, PlaylistPackageCandidateRole? role)? ResolveSharedDownloadPageLinks(Uri pageUri, XDocument document, bool collectAll, JToken json = null)
     {
         if (IsGoogleDriveHost(pageUri))
         {
@@ -83,7 +83,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         else if (IsVenueBmsSearchUri(pageUri) || IsBmsSearchInfoUri(pageUri))
         {
-            (candidates, role, explicitDistribution) = StructuredDownloadCandidates(pageUri, document, collectAll);
+            (candidates, role, explicitDistribution) = StructuredDownloadCandidates(pageUri, document, collectAll, json);
         }
         else
         {
@@ -271,9 +271,9 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return result;
     }
 
-    private static (IEnumerable<string> links, PlaylistPackageCandidateRole? role, bool explicitDistribution) StructuredDownloadCandidates(Uri pageUri, XDocument document, bool forCollection)
+    private static (IEnumerable<string> links, PlaylistPackageCandidateRole? role, bool explicitDistribution) StructuredDownloadCandidates(Uri pageUri, XDocument document, bool forCollection, JToken json)
     {
-        var objects = ReadEmbeddedDocuments(document).SelectMany(JsonObjects).ToList();
+        var objects = (json == null ? ReadEmbeddedDocuments(document).SelectMany(JsonObjects) : JsonObjects(json)).ToList();
         string[] segments = pageUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         bool venue = IsVenueBmsSearchUri(pageUri);
         var selected = new List<string>();

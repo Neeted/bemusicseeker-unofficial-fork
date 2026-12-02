@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using SevenZipExtractor;
 
 namespace BeMusicSeeker.Models;
 
@@ -15,11 +16,12 @@ internal sealed class PlaylistCollectionArtifact
     private readonly int destinationAudioThreshold;
 
     /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。</summary>
-    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold)
+    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null)
     {
         Packages = packages;
         this.installable = installable;
         this.destinationAudioThreshold = destinationAudioThreshold;
+        OpenedArchiveFormat = openedArchiveFormat;
         byMd5 = packages.SelectMany(package => package.ChartEntries.Select(entry => (entry.Chart.Md5, Package: package)))
             .ToLookup(item => item.Md5, item => item.Package, StringComparer.OrdinalIgnoreCase);
         Md5s = byMd5.Select(group => group.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -27,6 +29,12 @@ internal sealed class PlaylistCollectionArtifact
 
     /// <summary>取得物の実バイトから読んだMD5集合です。</summary>
     internal IReadOnlySet<string> Md5s { get; }
+
+    /// <summary>実際に書庫を開き、展開と発見を完了した形式です。譜面を含まない正常な書庫にも設定します。</summary>
+    internal SevenZipFormat? OpenedArchiveFormat { get; }
+
+    /// <summary>同じ原本を別名で調べる際に再利用できる、成立済みの書庫かを示します。</summary>
+    internal bool IsOpenedArchive => OpenedArchiveFormat.HasValue;
 
     /// <summary>一度だけ発見した独立の物理範囲です。</summary>
     internal IReadOnlyList<ChartPackage> Packages { get; }
@@ -37,15 +45,15 @@ internal sealed class PlaylistCollectionArtifact
     /// <summary>取得物の事前照合では、検査時に通常新規導入可能だったコピーを優先します。</summary>
     internal ChartPackage FindChart(string md5) => byMd5[md5].FirstOrDefault(installable.Contains) ?? byMd5[md5].FirstOrDefault();
 
-    /// <summary>同じ譜面を含む本体か、対象差分に不足する音源を実相対配置で補える一意な本体かを確認します。</summary>
-    internal bool MatchesBody(PlaylistCollectionArtifact chart, string md5) =>
-        chart?.FindChart(md5) is ChartPackage diff && FindBody(diff, md5, installable, destinationAudioThreshold) != null;
+    /// <summary>同じ実MD5を含む新規可能作品を確認します。選択MD5が必須でない本体は、不足音源を実相対配置で補える一意な作品も採用します。</summary>
+    internal bool MatchesBody(PlaylistCollectionArtifact chart, string md5, bool requireSelectedMd5 = false) =>
+        chart?.FindChart(md5) is ChartPackage diff && FindBody(diff, md5, installable, destinationAudioThreshold, requireSelectedMd5) != null;
 
-    /// <summary>一作品で対象譜面を含むか、配置後に要求音源を補えることを現在の新規候補と設定で確認します。</summary>
-    internal ChartPackage FindBody(ChartPackage diff, string md5, IReadOnlySet<ChartPackage> candidates, int threshold)
+    /// <summary>現在の新規候補から選択MD5を含む本体を選びます。選択MD5が必須でないときは配置後の音源充足も確認します。</summary>
+    internal ChartPackage FindBody(ChartPackage diff, string md5, IReadOnlySet<ChartPackage> candidates, int threshold, bool requireSelectedMd5)
     {
         ChartPackage exact = byMd5[md5].FirstOrDefault(candidates.Contains);
-        if (exact != null) { return exact; }
+        if (exact != null || requireSelectedMd5) { return exact; }
         PackageChartEntry selected = diff.ChartEntries.FirstOrDefault(entry => string.Equals(entry.Chart.Md5, md5, StringComparison.OrdinalIgnoreCase));
         if (selected == null) { return null; }
         PackageInstallSurfaceSnapshot source = diff.GetOrBuildInstallEstimationSurfaceSnapshot(out _);
@@ -72,8 +80,28 @@ internal sealed class PlaylistCollectionArtifact
     }
 }
 
-/// <summary>選択MD5を含む実取得物と、必要なら追加取得した本体候補です。</summary>
-internal sealed record PlaylistCollectionInstallChoice(string Md5, PlaylistCollectionArtifact Chart, PlaylistCollectionArtifact Body = null);
+/// <summary>一入力の検査中だけ、借用名と同じ原本の既成立結果を展開処理に渡し、実デコーダによる採用結果を受け取ります。</summary>
+internal sealed class PlaylistCollectionArchiveInspection(string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives)
+{
+    /// <summary>借用原本に適用するファイル名です。所有を受けた入力では実ファイル名を使用します。</summary>
+    internal string BorrowedFileName { get; } = borrowedFileName;
+
+    /// <summary>新たに展開した書庫の実デコーダです。</summary>
+    internal SevenZipFormat? OpenedFormat { get; set; }
+
+    /// <summary>同じ原本・実デコーダの展開済み結果です。</summary>
+    internal PlaylistCollectionArtifact ReusedArchive { get; private set; }
+
+    /// <summary>今回の実デコーダによる展開を既に完了した原本だけ、その結果を再利用します。</summary>
+    internal bool TryReuse(SevenZipFormat format)
+    {
+        ReusedArchive = previouslyOpenedArchives?.FirstOrDefault(artifact => artifact?.OpenedArchiveFormat == format);
+        return ReusedArchive != null;
+    }
+}
+
+/// <summary>選択MD5を含む実取得物と追加本体候補です。本体にも同じMD5が必須かを導入受付まで渡します。</summary>
+internal sealed record PlaylistCollectionInstallChoice(string Md5, PlaylistCollectionArtifact Chart, PlaylistCollectionArtifact Body = null, bool BodyRequiresSelectedMd5 = false);
 
 /// <summary>一回の収集で、新規導入の認定と導入先の自動確定に使う開始時の設定です。</summary>
 internal sealed record PlaylistCollectionInstallPolicy(bool RequireCompleteUsedResourcesForAutoInstall, int AutoNewInstallMinAudioHealth,
@@ -96,10 +124,16 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal List<(string Md5, ChartPackage Package)> SelectedCharts { get; } = [];
     /// <summary>追加本体も含めて今回の導入または保留登録へ渡した元パスです。確定後の公開失敗や手動復旧時に、必要な入力を保護します。</summary>
     internal IReadOnlyList<string> InstallInputPaths { get; set; } = [];
+    /// <summary>導入・保留登録へ渡した作品内の開始時未所持MD5です。実行終端で所持できたものに絞り、その集合を結果へ渡します。</summary>
+    internal HashSet<string> NewPackageMd5Candidates { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>実行と後始末を含む処理から返った結果です。</summary>
     internal PackageInstallCommandResult CommandResult { get; set; }
-    /// <summary>キューの変更受付を解放する直前の選択MD5の所持・保留集合です。</summary>
-    internal (HashSet<string> Owned, HashSet<string> Pending)? TerminalState { get; set; }
+    /// <summary>実行前に収集元の取消だけを観測して終えた受付です。キュー自身の取消や世代交代と区別します。</summary>
+    internal bool CancelledBeforeExecutionByCaller { get; set; }
+    /// <summary>今回の書込みに必要な追加の受付権限が拒否された事実です。未処理対象に収集取消の残りも含まれる場合に拒否を保持します。</summary>
+    internal bool WriteAdmissionRefused { get; set; }
+    /// <summary>変更受付を解放する直前の選択MD5の所持・保留と、同梱譜面を含むこの受付の新規所持です。</summary>
+    internal (HashSet<string> Owned, HashSet<string> Pending, IReadOnlySet<string> NewlyOwnedPackageMd5s)? TerminalState { get; set; }
     /// <summary>完了までに発生した実処理の故障です。</summary>
     internal Exception Failure { get; set; }
 }

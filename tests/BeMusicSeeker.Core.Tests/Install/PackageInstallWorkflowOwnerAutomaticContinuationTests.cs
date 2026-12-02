@@ -15,6 +15,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     [TestMethod]
     [DataRow("busy")]
     [DataRow("cancelBefore")]
+    [DataRow("callerCancelAccepted")]
     [DataRow("cancelAccepted")]
     [DataRow("replaceLibrary")]
     public async Task PlaylistCollection_UnstartedApplyReportsItsTerminal(string stop)
@@ -36,13 +37,15 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 input = chart.FindChart(md5).path;
                 if (stop == "busy") { Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out held)); }
                 if (stop == "cancelBefore") { cancelled.Cancel(); }
+                if (stop == "callerCancelAccepted") { fixture.Owner.BatchStarted += _ => cancelled.Cancel(); }
                 if (stop == "cancelAccepted") { fixture.Owner.BatchStarted += _ => fixture.Owner.CancelAll(); }
                 if (stop == "replaceLibrary") { fixture.Owner.BatchStarted += _ => fixture.Owner.DetachLibrary(); }
                 PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart)], false, cancelled.Token);
                 Assert.AreEqual(stop == "busy", result.Busy);
-                Assert.AreEqual(stop != "busy", result.Failed);
+                Assert.AreEqual(stop is "cancelAccepted" or "replaceLibrary", result.Failed);
                 Assert.AreEqual(0, result.Owned.Count);
                 Assert.AreEqual(0, result.Pending.Count);
+                Assert.AreEqual(0, result.NewlyOwnedPackageMd5s.Count);
                 Assert.IsTrue(File.Exists(input));
             }
             Assert.IsFalse(File.Exists(input));
@@ -54,16 +57,19 @@ public sealed partial class PackageInstallWorkflowOwnerTests
 
     /// <summary>Pの競合または再生停止失敗で、事前に登録済みの今回差分を所持に数えず、受付解放と要求の破棄後も実入力とDB行を保持します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PlaylistCollection_FailedEstimatedWriteRetainsCommittedInput(bool playlistBusy)
+    [DataRow("playlistBusy")]
+    [DataRow("playlistBusyAndCancelled")]
+    [DataRow("playbackFailure")]
+    [DataRow("unrelatedPlaybackCancellation")]
+    public async Task PlaylistCollection_FailedEstimatedWriteRetainsCommittedInput(string stop)
     {
         var scope = new ApplicationDatabaseScope();
         await using var fixture = new AutomaticContinuationFixture(scope, false, false, holdPlayback: true);
         await fixture.InitializeAsync();
         string root = TempDirectoryPublisher.Get("collection-fixture");
-        string? pending = null;
+        var expectedInputs = new Dictionary<string, byte[]>();
         IDisposable? held = null;
+        using var cancellation = new CancellationTokenSource();
         try
         {
             string path = Path.Combine(root, "target.bms");
@@ -74,30 +80,61 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             {
                 PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
                 string input = chart.FindChart(md5).path;
-                if (playlistBusy)
+                expectedInputs.Add(input, bytes);
+                var choices = new List<PlaylistCollectionInstallChoice> { new(md5, chart) };
+                if (stop == "playlistBusyAndCancelled")
+                {
+                    string independentPath = Path.Combine(root, "independent.bms");
+                    byte[] independent = Encoding.ASCII.GetBytes(CreateValidBmsText("Song") + "#GENRE independent\n");
+                    File.WriteAllBytes(independentPath, independent);
+                    string independentMd5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(independent));
+                    PlaylistCollectionArtifact second = await session.InspectAsync(independentPath, default);
+                    expectedInputs.Add(second.FindChart(independentMd5).path, independent);
+                    choices.Add(new(independentMd5, second));
+                }
+                if (stop is "playlistBusy" or "playlistBusyAndCancelled")
                 {
                     fixture.Options = fixture.CreateOptions(false, false, lr2: true, managed: Path.GetDirectoryName(input));
                     Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out held));
-                    fixture.ReleasePlayback.SetResult();
+                    if (stop == "playlistBusy") { fixture.ReleasePlayback.SetResult(); }
                 }
-                else { fixture.ReleasePlayback.SetException(new IOException("collection-playback-stop")); }
-                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart)], true, default);
+                else if (stop == "playbackFailure") { fixture.ReleasePlayback.SetException(new IOException("collection-playback-stop")); }
+                Task<PlaylistCollectionInstallResult> applying = session.ApplyAsync(choices, true, cancellation.Token);
+                if (stop is "unrelatedPlaybackCancellation" or "playlistBusyAndCancelled")
+                {
+                    Assert.AreSame(fixture.PlaybackEntered.Task, await Task.WhenAny(fixture.PlaybackEntered.Task, applying));
+                    cancellation.Cancel();
+                    if (stop == "playlistBusyAndCancelled")
+                    {
+                        // 先頭はP拒否済み、独立した後続も取消で未処理になる。末尾同期のPは空けて二つの中断理由を識別する。
+                        held?.Dispose();
+                        held = null;
+                        fixture.ReleasePlayback.SetResult();
+                    }
+                    else { fixture.ReleasePlayback.SetException(new OperationCanceledException("collection-playback-stop", new CancellationToken(true))); }
+                }
+                PlaylistCollectionInstallResult result = await applying;
                 Assert.IsTrue(result.Failed);
                 Assert.AreEqual(0, result.Owned.Count);
-                CollectionAssert.AreEquivalent(new[] { md5 }, result.Pending.ToArray());
-                pending = fixture.Library.ChartPackagesPending.Single().path;
-                Assert.AreEqual(input, pending);
+                CollectionAssert.AreEquivalent(choices.Select(choice => choice.Md5).ToArray(), result.Pending.ToArray());
+                CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), fixture.Library.ChartPackagesPending.Select(p => p.path).ToArray());
+                if (stop == "playlistBusyAndCancelled")
+                {
+                    Assert.IsNotNull(fixture.Result);
+                    Assert.IsFalse(fixture.Result.SynchronizationIncomplete);
+                    CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), fixture.Result.UnprocessedPackages.Select(p => p.path).ToArray());
+                }
             }
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "target.bms")));
-            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(pending));
             using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
-            Assert.AreEqual(pending, db.Table<LR2SongDBExtended.install>().Single().path);
+            CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), db.Table<LR2SongDBExtended.install>().ToList().Select(row => row.path).ToArray());
+            foreach ((string pending, byte[] expected) in expectedInputs) { CollectionAssert.AreEqual(expected, File.ReadAllBytes(pending)); }
         }
         finally
         {
             held?.Dispose();
-            if (pending != null) { TempDirectoryPublisher.TryDeleteManagedPath(Path.GetDirectoryName(pending)); }
+            foreach (string pending in expectedInputs.Keys) { TempDirectoryPublisher.TryDeleteManagedPath(Path.GetDirectoryName(pending)); }
             TempDirectoryPublisher.TryDeleteManagedPath(root);
         }
     }

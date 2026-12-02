@@ -116,7 +116,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [TestMethod]
     [DataRow("single")]
     [DataRow("bulk")]
-    [DataRow("external")]
     public async Task WorkspaceEntries_ApplyOperationStartLimitsAndNextOperationUsesNewValues(string entry)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -126,7 +125,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         try
         {
             Uri uri = new("https://example.invalid/package.zip");
-            const string md5 = "11111111111111111111111111111111";
             var gateway = new RecordingPlaylistUrlDownloadGateway(root);
             gateway.AddResponse(uri, () => CreateDeclaredResponse(uri, Mebibyte + 1, [1, 2, 3]));
             PlaylistUrlAcquisitionOptionsSnapshot current = CreateFileOptions(limitMiB: 1, idleSeconds: 7);
@@ -135,8 +133,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 () => current,
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
                 installSink: paths => { installs += paths.Count; return true; }, browserSink: _ => browsers++,
-                dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([new BatchHandoffLookupProvider(new Dictionary<string, Uri> { [md5] = uri })]));
+                dialogService: new RecordingPlaylistUrlDialogService());
             current = new PlaylistUrlAcquisitionOptionsSnapshot
             {
                 AutoInstall = true,
@@ -148,8 +145,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Task Run() => entry switch
             {
                 "single" => workspace.RunSinglePlaylistUrlAsync(uri),
-                "bulk" => workspace.RunPlaylistUrlBatchAsync([uri], isDiffUrl: false),
-                _ => workspace.RunPlaylistExternalPackageLookupAsync([CreatePlaylistExternalPackageRow(md5)])
+                _ => workspace.RunPlaylistUrlBatchAsync([uri], isDiffUrl: false)
             };
 
             await Run();
@@ -181,15 +177,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>一括・外部APIの進行中に設定を変えても、同じ操作の2件目は開始時の1ファイル上限と応答待ちを使い、次の操作から新しい値を使います。</summary>
+    /// <summary>一括取得の進行中に設定を変えても、同じ操作の2件目は開始時の1ファイル上限と応答待ちを使い、次の操作から新しい値を使います。</summary>
     /// <remarks>
     /// 1件目の応答を保留している間に上限を1 MiBから4 MiBへ、応答待ちを7秒から9秒へ変えます。2件目（宣言長2 MiB）は開始時の1 MiBで拒否され、
     /// 次の操作で取得されます。要求ごとに設定を読み直す誤りを検出します。
     /// </remarks>
     [TestMethod]
-    [DataRow("bulk")]
-    [DataRow("external")]
-    public async Task WorkspaceBatch_PendingFirstItemKeepsStartValuesForSecondItem(string entry)
+    public async Task WorkspaceBatch_PendingFirstItemKeepsStartValuesForSecondItem()
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
@@ -201,7 +195,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             Uri first = new("https://example.invalid/first.zip");
             Uri second = new("https://example.invalid/second.zip");
-            string[] md5s = ["11111111111111111111111111111111", "22222222222222222222222222222222"];
             var recording = new RecordingPlaylistUrlDownloadGateway(root);
             recording.AddResponse(first, () => CreateDeclaredResponse(first, 1024, [1, 2, 3]));
             recording.AddResponse(second, () => CreateDeclaredResponse(second, 2 * Mebibyte, [4, 5, 6]));
@@ -212,13 +205,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 () => current,
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
                 installSink: paths => { installed.AddRange(paths.Select(path => Path.GetFileName(path)!)); return true; }, browserSink: _ => { },
-                dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([new BatchHandoffLookupProvider(
-                    new Dictionary<string, Uri> { [md5s[0]] = first, [md5s[1]] = second })]));
+                dialogService: new RecordingPlaylistUrlDialogService());
 
-            operation = entry == "bulk"
-                ? workspace.RunPlaylistUrlBatchAsync([first, second], isDiffUrl: false)
-                : workspace.RunPlaylistExternalPackageLookupAsync(md5s.Select(CreatePlaylistExternalPackageRow));
+            operation = workspace.RunPlaylistUrlBatchAsync([first, second], isDiffUrl: false);
             await gateway.FirstStarted.Task.WaitAsync(TestContext.CancellationToken);
             current = CreateFileOptions(limitMiB: 4, idleSeconds: 9);
             gateway.ReleaseFirst.TrySetResult();
@@ -228,9 +217,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(new[] { TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(7) }, recording.HeaderTimeouts);
 
             installed.Clear();
-            operation = entry == "bulk"
-                ? workspace.RunPlaylistUrlBatchAsync([second], isDiffUrl: false)
-                : workspace.RunPlaylistExternalPackageLookupAsync([CreatePlaylistExternalPackageRow(md5s[1])]);
+            operation = workspace.RunPlaylistUrlBatchAsync([second], isDiffUrl: false);
             await operation.WaitAsync(TestContext.CancellationToken);
             CollectionAssert.AreEqual(new[] { "second.zip" }, installed, "次の操作は新しい4 MiB上限を使います。");
             Assert.AreEqual(TimeSpan.FromSeconds(9), recording.HeaderTimeouts[^1]);

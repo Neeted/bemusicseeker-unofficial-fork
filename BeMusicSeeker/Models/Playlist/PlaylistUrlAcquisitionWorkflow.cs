@@ -74,13 +74,17 @@ internal interface IPlaylistUrlDownloadGateway
 {
     /// <summary>応答ヘッダーを <paramref name="headerTimeout"/> まで待ち、本文は期限で切らずに開きます。</summary>
     Task<AppHttpResponse> OpenReadAsync(Uri uri, TimeSpan headerTimeout, CancellationToken cancellationToken);
+
+    /// <summary>収集の各HTTP送信前に転送先を含めて許可を調べます。HTTPの転送を扱わない実装は入口だけを調べます。</summary>
+    Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest, CancellationToken cancellationToken)
+        => canRequest(uri) ? OpenReadAsync(uri, headerTimeout, cancellationToken) : Task.FromResult<AppHttpResponse>(null);
     string GetTemporaryDirectory();
     FileStream OpenWrite(string path, FileMode mode, FileAccess access, FileShare share);
     bool FileExists(string path);
     void DeleteFile(string path);
 }
 
-internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient) : IPlaylistUrlDownloadGateway
+internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient, AppHttpClient collectionHttpClient = null) : IPlaylistUrlDownloadGateway
 {
     /// <summary>アプリ共通のHTTPクライアントで取得するgatewayを構成します。</summary>
     internal AppPlaylistUrlDownloadGateway()
@@ -92,6 +96,10 @@ internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient) : 
     {
         return httpClient.OpenReadAsync(uri, headerTimeout, cancellationToken);
     }
+
+    /// <summary>共通URL取得とは独立した接続で、転送先への送信可否も検査します。</summary>
+    public Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest, CancellationToken cancellationToken)
+        => (collectionHttpClient ?? AppHttpClient.SharedCollection).OpenCollectionReadAsync(uri, headerTimeout, canRequest, cancellationToken);
 
     public string GetTemporaryDirectory()
     {
@@ -116,7 +124,8 @@ internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient) : 
 
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
-    private const int SharedDownloadPageResolverMaxBytes = 2097152;
+    /// <summary>共有ページと明示された収集文書を解決する宣言長・実受信量の上限です。</summary>
+    internal const int SharedDownloadPageResolverMaxBytes = 2097152;
 
     private static readonly string[] DownloadAndInstallArchiveExtensions = [".zip", ".7z", ".rar", ".lzh"];
 
@@ -927,7 +936,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return uriSet.Add(builder.Uri.AbsoluteUri);
     }
 
-    private async Task<bool> TryCopyStreamToFileWithLimitAsync(Stream source, string destinationPath, long maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default)
+    private async Task<bool> TryCopyStreamToFileWithLimitAsync(Stream source, string destinationPath, long maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default, Action<long> received = null)
     {
         byte[] buffer = new byte[81920];
         long totalBytes = 0;
@@ -942,12 +951,23 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    int count = await ReadBodyAsync(source, buffer, buffer.Length, idleTimeout, cancellationToken).ConfigureAwait(false);
+                    int count;
+                    try
+                    {
+                        // 収集の打切りは別用途のために再取得できるため、上限を超える確認は1バイトに留めます。
+                        int readSize = received == null ? buffer.Length : (int)Math.Min(buffer.Length - 1, maxBytes - totalBytes) + 1;
+                        count = await ReadBodyAsync(source, buffer, readSize, idleTimeout, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (IOException failure) when (received != null)
+                    {
+                        throw new CollectionContentReadException(failure);
+                    }
                     if (count <= 0) { break; }
                     cancellationToken.ThrowIfCancellationRequested();
                     totalBytes += count;
                     if (totalBytes > maxBytes) { return false; }
                     await fileStream.WriteAsync(buffer, 0, count, cancellationToken).ConfigureAwait(false);
+                    received?.Invoke(totalBytes);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -978,32 +998,32 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     /// <summary>Content-Dispositionを優先し、対応名の最終応答URI、Location、要求URIの順に保存名を求めます。</summary>
+    private readonly record struct DownloadName(string Value, string Disposition = null, string Location = null, bool FromRequest = false);
+
     private static string ResolveDownloadedArchiveFileName(Uri requestedUri, AppHttpResponse response)
+        => ResolveDownloadName(requestedUri, response).Value;
+
+    private static DownloadName ResolveDownloadName(Uri requestedUri, AppHttpResponse response)
     {
         if (TryResolveRawContentDispositionFileName(response?.ContentHeaders, out string rawFileName))
         {
-            return rawFileName;
+            return new(rawFileName, Disposition: rawFileName);
         }
         ContentDispositionHeaderValue contentDisposition = response?.ContentHeaders?.ContentDisposition;
         string fileName = contentDisposition?.FileNameStar ?? contentDisposition?.FileName;
         if (!string.IsNullOrWhiteSpace(fileName))
         {
-            return NormalizeDownloadedFileName(fileName);
+            fileName = NormalizeDownloadedFileName(fileName);
+            return new(fileName, Disposition: fileName);
         }
         fileName = GetFileNameFromUri(response.ResponseUri);
-        if (IsDownloadAndInstallCandidateFileName(fileName))
+        if (IsDownloadAndInstallCandidateFileName(fileName)) { return new(fileName); }
+        if (response.Headers?.Location is Uri location && Uri.TryCreate(response.ResponseUri, location, out Uri absoluteLocation))
         {
-            return fileName;
+            fileName = GetFileNameFromUri(absoluteLocation);
+            if (IsDownloadAndInstallCandidateFileName(fileName)) { return new(fileName, Location: fileName); }
         }
-        if (response.Headers?.Location != null)
-        {
-            fileName = GetFileNameFromUri(response.Headers.Location);
-            if (IsDownloadAndInstallCandidateFileName(fileName))
-            {
-                return fileName;
-            }
-        }
-        return GetFileNameFromUri(requestedUri);
+        return new(GetFileNameFromUri(requestedUri), FromRequest: true);
     }
 
     internal static string ResolveContentDispositionFileName(string contentDisposition)

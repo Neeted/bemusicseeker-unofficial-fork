@@ -848,7 +848,6 @@
   "Warn_SelectedPlaylistExternalPackageLookup": "外部 API から得られる入手先は正規の入手手段とは言えない可能性があります。\n再配布が許諾されていない可能性があるため、できるだけ正規の入手先を探してください。\nこの処理では、選択した譜面の MD5 を外部 API へ送信します。",
   "Warn_SelectedPlaylistExternalPackageLookupNoTargets": "選択範囲に自動収集に使える MD5 を持つ譜面がありません。",
   "Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue": "インストール処理が実行中のため、譜面の自動収集を開始できません。完了またはキャンセル後に再実行してください。",
-  "Msg_SelectedPlaylistExternalPackageLookupResult": "外部 API 入手先検索結果\n\n対象 MD5: {0}\nダウンロード成功: {1}\n入手先なし: {2}\nスキップ(成功済み URL): {3}\nスキップ(失敗済み URL): {4}\nスキップ(サイズ上限): {5}\nスキップ(非対応): {6}\n失敗: {7}\nキャンセルにより未処理: {8}",
   "Warn_ElevatedProcessDragDropLimited": "BeMusicSeeker が管理者権限で起動しています。\n\n通常権限のエクスプローラーからファイルやフォルダをドラッグ＆ドロップできない場合があります。\nドラッグ＆ドロップで楽曲を追加する場合は、BeMusicSeeker を通常起動してください。",
   "Warn_PendingPackageNotFound": "選択した譜面が保留パッケージに見つかりませんでした。",
   "Warn_PlaylistMutationStale": "表示中のプレイリスト対象が更新されたか、既に削除されています。\n現在の対象を選択してから再実行してください。",

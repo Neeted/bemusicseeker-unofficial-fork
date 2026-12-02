@@ -1321,11 +1321,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>実取得（URL・外部パッケージ探索）からhubへ種別ごとの書式の進捗行を届け、取消受付後は再取消を不可にして書式を保ち、取得終端で行を除去します。進捗購読の接続漏れ・取消後の書式の取り違え・終端行の残留を検出します。</summary>
+    /// <summary>実URL取得からhubへ取得用の書式の進捗行を届け、取消受付後は再取消を不可にして書式を保ち、取得終端で行を除去します。進捗購読の接続漏れ・取消後の書式の取り違え・終端行の残留を検出します。</summary>
     [TestMethod]
-    [DataRow(false)] // URL取得は URL 取得の書式を使います。
-    [DataRow(true)] // 外部パッケージ探索は探索の書式を使います。
-    public async Task PlaylistUrlProgressAttachedHubPublishesActiveCancelAndTerminalStates(bool lookup)
+    public async Task PlaylistUrlProgressAttachedHubPublishesActiveCancelAndTerminalStates()
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string temporaryDirectory = Path.Combine(
@@ -1334,7 +1332,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temporaryDirectory);
         var gateway = new BlockingPlaylistUrlDownloadGateway(temporaryDirectory);
-        var lookupProvider = new BlockingLookupProvider();
         Task? acquisition = null;
         try
         {
@@ -1346,17 +1343,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope,
                 action => action(),
                 acquisitionWorkflow: acquisitionWorkflow,
-                dialogService: dialogs,
-                externalLookupService: lookup ? new PlaylistExternalPackageLookupService([lookupProvider]) : null);
+                dialogService: dialogs);
             var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
             hub.AttachPlaylistProgressSources(workspace, action => action(), () => false);
             string expectedLabel = string.Format(
-                lookup ? Resources.Playlist_external_package_lookup_progress_label_format : Resources.Playlist_url_download_progress_label_format, 0, 1);
+                Resources.Playlist_url_download_progress_label_format, 0, 1);
 
-            acquisition = lookup
-                ? workspace.RunPlaylistExternalPackageLookupAsync([CreatePlaylistExternalPackageRow("11111111111111111111111111111111")])
-                : workspace.RunPlaylistUrlBatchAsync([new Uri("https://example.invalid/running.zip")], isDiffUrl: false);
-            await TestUiDispatcherHost.AwaitNotificationAsync(lookup ? lookupProvider.Started.Task : gateway.ReadStarted.Task, acquisition, "url-acquisition.read-started");
+            acquisition = workspace.RunPlaylistUrlBatchAsync([new Uri("https://example.invalid/running.zip")], isDiffUrl: false);
+            await TestUiDispatcherHost.AwaitNotificationAsync(gateway.ReadStarted.Task, acquisition, "url-acquisition.read-started");
 
             Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
             Assert.IsTrue(hub.Rows.Single(row => row.Key == "url").CanCancel);
@@ -1368,7 +1362,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             gateway.Response.TrySetResult(new AppHttpResponse(
                 new Uri("https://example.invalid/running.zip"),
                 new MemoryStream([1, 2, 3], writable: false)));
-            lookupProvider.Result.TrySetResult(null);
             await acquisition;
 
             Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"));
@@ -1377,7 +1370,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally
         {
             gateway.Response.TrySetCanceled();
-            lookupProvider.Result.TrySetCanceled();
             try
             {
                 if (acquisition != null)
@@ -1392,27 +1384,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     Directory.Delete(temporaryDirectory, recursive: true);
                 }
             }
-        }
-    }
-
-    /// <summary>探索の開始と応答を試験側で制御し、取消を観測するproviderです。</summary>
-    private sealed class BlockingLookupProvider : IPlaylistExternalPackageLookupProvider
-    {
-        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal TaskCompletionSource<PlaylistExternalPackageLookupResult?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public string ProviderId => "blocking-test";
-
-        public async Task<PlaylistExternalPackageLookupResult> LookupAsync(string chartMd5, CancellationToken cancellationToken)
-        {
-            Started.TrySetResult();
-            // 取消の継続を呼出し元スレッドへ戻さないよう非同期に再開させます。本ケースは取消時の同期継続という既存事象を対象にしません。
-            var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using CancellationTokenRegistration registration = cancellationToken.Register(() => canceled.TrySetResult());
-            await Task.WhenAny(Result.Task, canceled.Task);
-            cancellationToken.ThrowIfCancellationRequested();
-            return (await Result.Task)!;
         }
     }
 
@@ -1757,11 +1728,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
 
 
-    /// <summary>通常/API双方でquery値のcaseだけ違う二本文を保存し、二件目の応答解放中の取消でも実終端後に一回渡します。三件目の開始、本文喪失、早すぎる引渡しを検出します。</summary>
+    /// <summary>通常URLでquery値のcaseだけ違う二本文を保存し、二件目の応答解放中の取消でも実終端後に一回渡します。三件目の開始、本文喪失、早すぎる引渡しを検出します。</summary>
     [TestMethod]
-    [DataRow("api")]
-    [DataRow("url")]
-    public async Task DownloadedPackages_CancellationDuringResponseDisposalHandsOffCompletedDownloadsOnce(string ingress)
+    public async Task DownloadedPackages_CancellationDuringResponseDisposalHandsOffCompletedDownloadsOnce()
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
@@ -1769,7 +1738,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var disposeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposeRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? acquisition = null;
-        string[] md5s = ["11111111111111111111111111111111", "22222222222222222222222222222222", "33333333333333333333333333333333"];
         Uri[] uris = [new("https://example.invalid/package.zip?token=Song"), new("https://example.invalid/package.zip?token=song"), new("https://example.invalid/third.zip")];
         byte[] firstBytes = [1, 2, 3];
         byte[] secondBytes = [4, 5, 6];
@@ -1777,7 +1745,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var secondStream = new DisposalGatedDownloadStream(secondBytes, disposeEntered, disposeRelease.Task);
         try
         {
-            var provider = new BatchHandoffLookupProvider(md5s.Zip(uris).ToDictionary(pair => pair.First, pair => pair.Second));
             var gateway = new RecordingPlaylistUrlDownloadGateway(root);
             gateway.AddResponse(uris[0], () => CreateNamedStreamResponse(uris[0], firstStream, "first.zip"));
             gateway.AddResponse(uris[1], () => CreateNamedStreamResponse(uris[1], secondStream, "second.zip"));
@@ -1798,12 +1765,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     responsesDisposedAtHandoff = firstStream.WasDisposed && secondStream.WasDisposed;
                     return true;
                 },
-                dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([provider]));
+                dialogService: new RecordingPlaylistUrlDialogService());
 
-            acquisition = Task.Run(() => ingress == "api"
-                ? workspace.RunPlaylistExternalPackageLookupAsync(md5s.Select(CreatePlaylistExternalPackageRow))
-                : workspace.RunPlaylistUrlBatchAsync(uris, isDiffUrl: false));
+            acquisition = Task.Run(() => workspace.RunPlaylistUrlBatchAsync(uris, isDiffUrl: false));
             Task reached = await Task.WhenAny(disposeEntered.Task, acquisition);
             if (reached == acquisition) { await acquisition; }
             Assert.AreSame(disposeEntered.Task, reached);
@@ -1815,7 +1779,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
             Assert.IsFalse(acquisition.IsCompleted, "開始済みの応答解放が終わるまで取得操作を保持します。");
             Assert.AreEqual(0, handoffs);
-            CollectionAssert.AreEqual(ingress == "api" ? md5s.Take(2).ToArray() : [], provider.RequestedMd5s);
             disposeRelease.TrySetResult();
             await acquisition;
 
@@ -1828,7 +1791,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(secondBytes, capturedBytes[1]);
             Assert.IsTrue(responsesDisposedAtHandoff);
             Assert.IsTrue(secondStream.WasDisposed);
-            CollectionAssert.AreEqual(ingress == "api" ? md5s.Take(2).ToArray() : [], provider.RequestedMd5s);
             CollectionAssert.AreEqual(uris.Take(2).ToArray(), gateway.RequestedUris);
             Assert.IsTrue(capturedPaths.All(File.Exists), "受理後の入力は導入側へ寿命を移します。");
             Assert.AreEqual(2, Directory.GetFiles(root).Length);
@@ -1857,7 +1819,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("single")]
     [DataRow("url")]
     [DataRow("diff")]
-    [DataRow("api")]
     public async Task DownloadedPackages_BusyHandoffWarnsWithoutFallbackOrReplay(string ingress)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -1915,14 +1876,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 },
                 browserSink: _ => browserCount++,
                 treeExpansionSink: () => expansionCount++,
-                dialogService: dialogs,
-                externalLookupService: new PlaylistExternalPackageLookupService([new HandoffLookupProvider(first)]));
-            if (ingress == "api")
-            {
-                await workspace.RunPlaylistExternalPackageLookupAsync(
-                    [CreatePlaylistExternalPackageRow("11111111111111111111111111111111")]);
-            }
-            else if (ingress == "single")
+                dialogService: dialogs);
+            if (ingress == "single")
             {
                 await workspace.RunSinglePlaylistUrlAsync(first);
             }
@@ -2195,15 +2150,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>取得先を固定し、外部API検索ownerの実引渡し経路を通すprovider。</summary>
-    private sealed class HandoffLookupProvider(Uri downloadUri) : IPlaylistExternalPackageLookupProvider
-    {
-        public string ProviderId => "handoff-test";
-
-        public Task<PlaylistExternalPackageLookupResult> LookupAsync(string chartMd5, CancellationToken cancellationToken)
-            => Task.FromResult(new PlaylistExternalPackageLookupResult(ProviderId, chartMd5, downloadUri));
-    }
-
     // 保存成功後の通常の応答解放を止め、外からの取消要求と実終端の順序を固定します。
     private sealed class DisposalGatedDownloadStream(byte[] content, TaskCompletionSource? entered = null, Task? release = null)
         : MemoryStream(content, writable: false)
@@ -2235,7 +2181,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<Action, Task>? presentationScheduler = null,
         PlaylistExternalPackageLookupService? externalLookupService = null,
         Func<Task>? installCompletion = null, Action<BMSPlaylist>? captureStore = null,
-        Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null)
+        Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
+        Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope, modelUiScheduler: new TestUiScheduler(() => null));
@@ -2282,7 +2229,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             () => false,
             () => { },
             _ => { },
-            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion);
+            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall);
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
     }
@@ -2397,49 +2344,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(new[] { page.AbsoluteUri, file.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
             CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, File.ReadAllBytes(result.FilePath));
             Assert.AreEqual(1, gateway.OpenWriteCount);
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
-    /// <summary>workspace所有の失敗集合は同実体の再取得を止め、別MD5から得たcase別候補を塞ぎません。実workflow/FSと一回sinkで成功本文を確認します。</summary>
-    [TestMethod]
-    public async Task ExternalPackageLookup_FailedUrlSuppressesOnlySameCaseFile()
-    {
-        using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        Uri failed = new("https://example.invalid/Song.zip");
-        Uri same = new("HTTPS://EXAMPLE.INVALID/Song.zip#again");
-        Uri success = new("https://example.invalid/song.zip");
-        string[] md5s = ["11111111111111111111111111111111", "22222222222222222222222222222222", "33333333333333333333333333333333"];
-        try
-        {
-            var gateway = new RecordingPlaylistUrlDownloadGateway(root);
-            gateway.AddResponse(failed, () => throw new HttpRequestException("first candidate failed"));
-            gateway.AddResponse(success, () => CreateHttpResponse(success, [7, 8, 9], "application/zip"));
-            var provider = new BatchHandoffLookupProvider(md5s.Zip(new[] { failed, same, success }).ToDictionary(pair => pair.First, pair => pair.Second));
-            int handoffs = 0;
-            IReadOnlyList<string>? capturedPaths = null;
-            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(), () => new PlaylistUrlAcquisitionOptionsSnapshot(),
-                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), paths =>
-                {
-                    handoffs++;
-                    capturedPaths = paths;
-                    Assert.AreEqual(1, paths.Count);
-                    CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, File.ReadAllBytes(paths[0]));
-                    return true;
-                }, dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([provider]));
-
-            await workspace.RunPlaylistExternalPackageLookupAsync(md5s.Select(CreatePlaylistExternalPackageRow));
-
-            CollectionAssert.AreEqual(md5s, provider.RequestedMd5s);
-            CollectionAssert.AreEqual(new[] { failed.AbsoluteUri, success.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
-            Assert.AreEqual(1, handoffs);
-            Assert.IsNotNull(capturedPaths);
-            CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, File.ReadAllBytes(capturedPaths[0]));
-            Assert.AreEqual(1, gateway.OpenWriteCount);
-            Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

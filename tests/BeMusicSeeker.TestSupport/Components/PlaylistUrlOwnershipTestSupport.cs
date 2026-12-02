@@ -190,20 +190,6 @@ internal static class PlaylistUrlOwnershipTestSupport
     }
 
 
-    /// <remarks>CoreとWindowsで同じ取得候補・行入力を共用し、順序・default・応答内容を維持します。</remarks>
-    internal sealed class BatchHandoffLookupProvider(IReadOnlyDictionary<string, Uri> downloadUris) : IPlaylistExternalPackageLookupProvider
-    {
-        public string ProviderId => "batch-handoff-test";
-
-        internal List<string> RequestedMd5s { get; } = [];
-
-        public Task<PlaylistExternalPackageLookupResult> LookupAsync(string chartMd5, CancellationToken cancellationToken)
-        {
-            RequestedMd5s.Add(chartMd5);
-            return Task.FromResult(new PlaylistExternalPackageLookupResult(ProviderId, chartMd5, downloadUris[chartMd5]));
-        }
-    }
-
 
 
     /// <remarks>CoreとWindowsで同じ取得候補・行入力を共用し、順序・default・応答内容を維持します。</remarks>

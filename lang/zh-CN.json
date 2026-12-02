@@ -848,7 +848,6 @@
   "Warn_SelectedPlaylistExternalPackageLookup": "外部 API 返回的来源可能不是官方获取方式。\n再分发可能未被允许，请尽量寻找官方来源。\n此处理会将选中谱面的 MD5 发送到外部 API。",
   "Warn_SelectedPlaylistExternalPackageLookupNoTargets": "所选谱面中没有可用于自动收集的 MD5。",
   "Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue": "安装期间无法开始自动收集谱面。请在安装完成或取消后重试。",
-  "Msg_SelectedPlaylistExternalPackageLookupResult": "外部 API 来源查找结果\n\n目标 MD5: {0}\n下载成功: {1}\n没有来源: {2}\n跳过(已下载 URL): {3}\n跳过(失败 URL): {4}\n跳过(大小上限): {5}\n跳过(不支持): {6}\n失败: {7}\n因取消未处理: {8}",
   "Warn_ElevatedProcessDragDropLimited": "BeMusicSeeker 正在以管理员权限运行。\n\nWindows 可能会阻止从普通权限的资源管理器窗口拖放文件或文件夹。\n如果要通过拖放添加歌曲，请以普通方式启动 BeMusicSeeker。",
   "Warn_PendingPackageNotFound": "在已保留的包中未找到所选谱面。",
   "Warn_PlaylistMutationStale": "显示的播放列表目标已过时或已被删除。\n请选择当前目标后重试。",

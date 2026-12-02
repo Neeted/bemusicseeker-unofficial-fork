@@ -1895,9 +1895,6 @@ public class Resources
     public static string Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue", resourceCulture);
 
 
-    public static string Msg_SelectedPlaylistExternalPackageLookupResult => ResourceManager.GetString("Msg_SelectedPlaylistExternalPackageLookupResult", resourceCulture);
-
-
     public static string Warn_ElevatedProcessDragDropLimited => ResourceManager.GetString("Warn_ElevatedProcessDragDropLimited", resourceCulture);
 
 

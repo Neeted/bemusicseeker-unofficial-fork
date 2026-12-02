@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -27,7 +28,7 @@ internal enum PlaylistPackageCandidateRole
 internal sealed partial class PlaylistExternalPackageLookupService
 {
     private const string GingerRush = "GingerRush";
-    private const string Konmai = KonmaiPlaylistExternalPackageLookupProvider.ProviderIdValue;
+    private const string Konmai = "Konmai";
     private const string Urls = "Urls";
     private const string BmsSearch = "BmsSearch";
     private const string Lr2Ir = "Lr2Ir";
@@ -50,11 +51,17 @@ internal sealed partial class PlaylistExternalPackageLookupService
     /// <param name="bodyUrl">行が示す本体 URL。なければ <see langword="null"/>。</param>
     /// <param name="diffUrl">行が示す差分 URL。なければ <see langword="null"/>。</param>
     /// <param name="cancellationToken">照会と本文取得の取消。</param>
-    /// <param name="canRequest">各照会の直前に次の送信を許可するか判定する関数。</param>
+    /// <param name="canRequest">最初と転送先を含む各送信URIを許可するか判定する関数。</param>
+    /// <param name="reportLookupFailure">
+    /// BMS SEARCH の差分候補を保持して、続く作品照会の要求 URI と元の例外を通知する関数。
+    /// 通知対象は 404 以外の HTTP エラー、本文の読み取り・上限による失敗、利用者未取消の期限切れです。
+    /// 通知先を省略した場合や差分候補がない場合は、これらの例外を呼出し元へ伝えます。
+    /// </param>
     /// <returns>取得済みの候補。取得元が未定義、未掲載、または応答から配布URLを読み取れなければ空。</returns>
-    /// <exception cref="HttpRequestException">配布なしを示す 404 以外の HTTP エラー。</exception>
+    /// <exception cref="HttpRequestException">404 以外の HTTP エラー。差分候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
     internal async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupCandidatesAsync(
-        string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<bool> canRequest = null)
+        string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
+        Action<Uri, Exception> reportLookupFailure = null)
     {
         chartMd5 = (chartMd5 ?? string.Empty).ToLowerInvariant();
         if (providerId == Urls)
@@ -76,10 +83,10 @@ internal sealed partial class PlaylistExternalPackageLookupService
                 json = await RequestAsync(BuildLookupUri(GingerRush, "/api/v1/files/package/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
                 return ParseGinger(GingerRush, chartMd5, json) is { } ginger ? [ginger] : [];
             case Konmai:
-                json = await RequestAsync(KonmaiPlaylistExternalPackageLookupProvider.BuildRequestUri(chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
+                json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
                 return ParseKonmai(chartMd5, json) is { } konmai ? [konmai] : [];
             case BmsSearch:
-                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken).ConfigureAwait(false);
+                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure).ConfigureAwait(false);
             case Lr2Ir:
                 json = await RequestAsync(BuildLookupUri(Lr2Ir, "/api/charts/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
                 return ParseLr2Ir(chartMd5, json);
@@ -148,7 +155,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
     }
 
     private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupBmsSearchAsync(
-        string chartMd5, Func<bool> canRequest, CancellationToken cancellationToken)
+        string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken, Action<Uri, Exception> reportLookupFailure)
     {
         Uri patternUri = BuildLookupUri(BmsSearch, "/v1/patterns/" + chartMd5);
         string json = await RequestAsync(patternUri, canRequest, cancellationToken).ConfigureAwait(false);
@@ -158,19 +165,23 @@ internal sealed partial class PlaylistExternalPackageLookupService
             return [];
         }
 
-        var results = new List<PlaylistExternalPackageLookupResult>();
+        var diffs = new List<PlaylistExternalPackageLookupResult>();
+        AddBmsSearchDownloads(diffs, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff);
         if (pattern["bms"] is JObject bms && ReadWorkId(bms["id"]) is { Length: > 0 } id && id is not ("." or ".."))
         {
             Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
-            string workJson = await RequestAsync(workUri, canRequest, cancellationToken).ConfigureAwait(false);
+            Action<Uri, Exception> reportWorkFailure = diffs.Count > 0 ? reportLookupFailure : null;
+            string workJson = await RequestAsync(workUri, canRequest, cancellationToken, reportWorkFailure).ConfigureAwait(false);
             if (PlaylistCollectionJson.Parse(workJson) is JObject work
                 && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
             {
+                var results = new List<PlaylistExternalPackageLookupResult>();
                 AddBmsSearchDownloads(results, chartMd5, work["downloads"], PlaylistPackageCandidateRole.Body);
+                results.AddRange(diffs);
+                return results.AsReadOnly();
             }
         }
-        AddBmsSearchDownloads(results, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff);
-        return results.AsReadOnly();
+        return diffs.AsReadOnly();
     }
 
     private static string ReadWorkId(JToken token) => token?.Type switch
@@ -228,19 +239,35 @@ internal sealed partial class PlaylistExternalPackageLookupService
 
     private static Uri BuildLookupUri(string providerId, string path) => new("https://" + GetLookupHost(providerId) + path);
 
-    private async Task<string> RequestAsync(Uri uri, Func<bool> canRequest, CancellationToken cancellationToken)
+    private async Task<string> RequestAsync(Uri uri, Func<Uri, bool> canRequest, CancellationToken cancellationToken,
+        Action<Uri, Exception> reportLookupFailure = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (canRequest?.Invoke() == false)
+        Exception admissionFailure = null;
+        bool MaySend(Uri destination)
+        {
+            try { return canRequest?.Invoke(destination) != false; }
+            catch (Exception failure)
+            {
+                // 判定側の故障は送信元が返した失敗と別に扱い、元の原因を保持します。
+                admissionFailure = failure;
+                throw;
+            }
+        }
+
+        try
+        {
+            return await lookupHttpClient.GetStringAsync(uri, cancellationToken, MaySend).ConfigureAwait(false);
+        }
+        catch (HttpRequestException error) when (!ReferenceEquals(error, admissionFailure) && error.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
         }
-        try
+        catch (Exception error) when (!ReferenceEquals(error, admissionFailure) && reportLookupFailure != null
+            && !cancellationToken.IsCancellationRequested
+            && error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
-            return await lookupHttpClient.GetStringAsync(uri, cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound)
-        {
+            reportLookupFailure(uri, error);
             return null;
         }
     }

@@ -51,6 +51,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             Assert.IsFalse(first.Failed, fixture.Failure?.Exception.ToString());
             Assert.AreEqual(0, first.Owned.Count);
             Assert.AreEqual(0, first.Pending.Count);
+            Assert.AreEqual(0, first.NewlyOwnedPackageMd5s.Count);
             CollectionAssert.AreEqual(new[] { previous }, fixture.Library.ChartPackagesPending.ToArray());
             var timestamps = new Dictionary<string, int>();
             fixture.Files.BeforeTimestamp = path =>
@@ -73,6 +74,8 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 }
             }
             PlaylistCollectionArtifact body = await session.InspectAsync(archivePath, default);
+            Assert.IsTrue(body.IsOpenedArchive);
+            Assert.IsFalse(File.Exists(archivePath));
             for (int i = 0; i < choices.Count; i++)
             {
                 Assert.IsTrue(body.MatchesBody(choices[i].Chart, choices[i].Md5));
@@ -82,9 +85,14 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             if (cancelAfterBody) { fixture.Observer.Applied = cancellation.Cancel; }
             PlaylistCollectionInstallResult last = await session.ApplyAsync(choices, true, cancellation.Token);
             Assert.IsFalse(last.Busy);
-            Assert.AreEqual(cancelAfterBody, last.Failed, fixture.Failure?.Exception.ToString());
+            Assert.IsFalse(last.Failed, fixture.Failure?.Exception.ToString());
+            string[] expectedNew = cancelAfterBody ? expectedBytes.Keys.Except(choices.Select(choice => choice.Md5)).ToArray() : expectedBytes.Keys.ToArray();
+            CollectionAssert.AreEquivalent(expectedNew, last.NewlyOwnedPackageMd5s.ToArray());
             if (cancelAfterBody)
             {
+                Assert.IsNull(fixture.Failure);
+                Assert.IsNotNull(fixture.Result);
+                Assert.IsNull(FileDbMutationReport.CreatePackageInstall("collection-cancel", fixture.Result));
                 Assert.AreEqual(0, last.Owned.Count);
                 CollectionAssert.AreEquivalent(choices.Select(c => c.Md5).ToArray(), last.Pending.ToArray());
                 using LR2SongDBExtended cancelledDb = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
@@ -183,10 +191,12 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         }
     }
 
-    /// <summary>取得済みの本体が不足音源を満たしても、最終受付で既存DSTに導入できるならその本体を追加せず、実差分だけを導入します。</summary>
+    /// <summary>取得済みの本体が不足音源を満たしても、既存DSTに導入できる実差分だけを導入します。同梱譜面は受付前に未所持だったものだけを新規所持として返します。</summary>
     [TestMethod]
     [DoNotParallelize]
-    public async Task PlaylistCollection_RechecksCurrentDestinationBeforeInstallingDownloadedBody()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PlaylistCollection_RechecksCurrentDestinationBeforeInstallingDownloadedBody(bool bundled)
     {
         await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
         await fixture.InitializeAsync();
@@ -194,9 +204,19 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         try
         {
             using IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library);
-            string path = Path.Combine(root, "diff.bms");
             byte[] diff = Chart("Song", "sound.wav", "diff");
-            File.WriteAllBytes(path, diff);
+            byte[] companion = Chart("Song", "sound.wav", "companion");
+            string path = Path.Combine(root, bundled ? "patch.zip" : "diff.bms");
+            if (bundled)
+            {
+                byte[] owned = File.ReadAllBytes(Path.Combine(fixture.Destination, "owned.bms"));
+                Assert.IsTrue(session.IsOwned(Hash(owned)));
+                using ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create);
+                Put(zip, "owned.bms", owned);
+                Put(zip, "diff.bms", diff);
+                Put(zip, "companion.bms", companion);
+            }
+            else { File.WriteAllBytes(path, diff); }
             PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
             string archive = Path.Combine(root, "body.zip");
             byte[] other = Chart("Downloaded body", "sound.wav", "base");
@@ -211,9 +231,11 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart, body)], true, default);
             Assert.IsFalse(result.Failed, fixture.Failure?.Exception.ToString());
             Assert.IsTrue(result.Owned.Contains(md5));
+            CollectionAssert.AreEquivalent(bundled ? new[] { md5, Hash(companion) } : new[] { md5 }, result.NewlyOwnedPackageMd5s.ToArray());
             Assert.IsFalse(session.IsOwned(Hash(other)));
             Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
             CollectionAssert.AreEqual(diff, File.ReadAllBytes(Path.Combine(fixture.Destination, "diff.bms")));
+            if (bundled) { CollectionAssert.AreEqual(companion, File.ReadAllBytes(Path.Combine(fixture.Destination, "companion.bms"))); }
         }
         finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
     }
@@ -350,9 +372,10 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
 
     /// <summary>DB確定前後の故障でも、先行確定・所持・未公開保留に必要な実体を保持し、検査だけの別書庫と対象外の同梱作品を収集終了時に回収します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PlaylistCollection_FailedFinalBatchPreservesDurabilityAndRecoveryInputs(bool afterCommit)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task PlaylistCollection_FailedFinalBatchPreservesDurabilityAndRecoveryInputs(bool afterCommit, bool cancelDuringCopy)
     {
         var scope = new ApplicationDatabaseScope();
         await using var fixture = new AutomaticContinuationFixture(scope, false, false);
@@ -416,7 +439,10 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     $"CREATE TRIGGER fail_collection_batch BEFORE INSERT ON {table} WHEN NEW.path = '{installedBody.Replace("'", "''")}' "
                     + (afterCommit ? "AND NEW.wav_files_existing = 1 " : "")
                     + $"BEGIN SELECT RAISE(ABORT, '{cause}'); END;"));
-                terminal = await session.ApplyAsync([new(bodyMd5, input), new(patchMd5, input)], true, default);
+                using var cancellation = new CancellationTokenSource();
+                if (cancelDuringCopy) { fixture.Files.BeforeCopy = _ => cancellation.Cancel(); }
+                terminal = await session.ApplyAsync([new(bodyMd5, input), new(patchMd5, input)], true, cancellation.Token);
+                Assert.AreEqual(cancelDuringCopy, cancellation.IsCancellationRequested);
             }
             Assert.IsTrue(terminal.Failed, fixture.Failure?.Exception.ToString());
             Assert.IsFalse(terminal.Busy);
@@ -428,6 +454,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             StringAssert.Contains(receipt.PrimaryFailure.ToString(), cause);
             Assert.AreEqual(0, terminal.AlreadyOwned.Count);
             CollectionAssert.AreEquivalent(afterCommit ? new[] { bodyMd5 } : Array.Empty<string>(), terminal.Owned.ToArray());
+            CollectionAssert.AreEquivalent(afterCommit ? new[] { bodyMd5 } : Array.Empty<string>(), terminal.NewlyOwnedPackageMd5s.ToArray());
             Assert.AreEqual(0, terminal.Pending.Count);
             Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
             Assert.IsFalse(Directory.Exists(unusedArchiveRoot));
@@ -463,11 +490,156 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
     }
 
+    /// <summary>収集は壊れたZIP、署名不明RAR、危険なエントリを含むZIPを譜面ゼロとし、読取り排他は故障として返します。終了後に管理元を回収し、譜面や保留を登録しません。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow("broken.zip")]
+    [DataRow("unknown.rar")]
+    [DataRow("truncated-rar5.rar")]
+    [DataRow("unsafe.zip")]
+    [DataRow("locked.zip")]
+    public async Task PlaylistCollection_DistinguishesRejectedArchiveFromReadFailure(string name)
+    {
+        var scope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(scope, false, false);
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        try
+        {
+            byte[] target = Chart("Target", "target.wav", "selected");
+            string md5 = Hash(target);
+            string path = Path.Combine(root, name);
+            if (name is "unsafe.zip" or "locked.zip")
+            {
+                using ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create);
+                Put(zip, "target.bms", target);
+                Put(zip, "target.wav", [1]);
+                if (name == "unsafe.zip") { Put(zip, "../outside.wav", [2]); }
+            }
+            else if (name == "truncated-rar5.rar") { File.WriteAllBytes(path, File.ReadAllBytes(GetArchiveFixturePath("fixture.rar"))[..8]); }
+            else { File.WriteAllBytes(path, [1, 2, 3]); }
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
+            {
+                if (name == "locked.zip")
+                {
+                    using FileStream locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                    await Assert.ThrowsExactlyAsync<IOException>(() => session.InspectAsync(path, default));
+                }
+                else
+                {
+                    PlaylistCollectionArtifact input = await session.InspectAsync(path, default);
+                    Assert.IsFalse(input.IsOpenedArchive);
+                    Assert.AreEqual(0, input.Md5s.Count);
+                    Assert.AreEqual(0, input.Packages.Count);
+                    PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, input)], true, default);
+                    Assert.IsFalse(result.Failed);
+                    Assert.AreEqual(0, result.Owned.Count);
+                    Assert.AreEqual(0, result.Pending.Count);
+                }
+                Assert.IsFalse(session.IsOwned(md5));
+            }
+            Assert.IsFalse(File.Exists(path));
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(0, db.Table<LR2SongDB.song>().Count(row => row.hash == md5));
+            Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+    }
+
+    /// <summary>同じ借用原本を異なる形式で開き、選ばれた実デコーダが一致する場合だけ既成立の書庫を再利用します。正常な譜面ゼロ書庫と入力拒否を区別します。</summary>
+    [TestMethod]
+    [DataRow("auto-first")]
+    [DataRow("empty")]
+    [DataRow("prefixed")]
+    public async Task PlaylistCollection_BorrowedArchiveReusesOnlyItsEffectiveDecoder(string layout)
+    {
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        try
+        {
+            string raw = Path.Combine(root, "response.raw");
+            byte[] target = Chart("Song", "sound.wav", "borrowed");
+            using (ZipArchive zip = ZipFile.Open(raw, ZipArchiveMode.Create))
+            {
+                Put(zip, "sound.wav", [7]);
+                if (layout != "empty") { Put(zip, "target.bms", target); }
+            }
+            if (layout == "prefixed")
+            {
+                File.WriteAllBytes(raw, [.. Enumerable.Repeat((byte)0x42, 64), .. File.ReadAllBytes(raw)]);
+            }
+            byte[] original = File.ReadAllBytes(raw);
+            int extractions = 0;
+            string? extracted = null;
+            fixture.Files.BeforeTimestamp = path =>
+            {
+                if (Path.GetFileName(path) == "sound.wav") { extractions++; extracted = Path.GetDirectoryName(path); }
+            };
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
+            {
+                PlaylistCollectionArtifact wrong = await session.InspectBorrowedAsync(raw, "wrong.7z", default);
+                Assert.IsFalse(wrong.IsOpenedArchive);
+                Assert.AreEqual(0, wrong.Md5s.Count);
+                PlaylistCollectionArtifact opened = await session.InspectBorrowedAsync(raw, layout == "auto-first" ? "first.rar" : "first.zip", default);
+                Assert.IsTrue(opened.IsOpenedArchive);
+                CollectionAssert.AreEquivalent(layout == "empty" ? Array.Empty<string>() : new[] { Hash(target) }, opened.Md5s.ToArray());
+                Assert.AreSame(opened, await session.InspectBorrowedAsync(raw, "alias.zip", default, [opened]));
+                PlaylistCollectionArtifact rar = await session.InspectBorrowedAsync(raw, "alias.rar", default, [opened]);
+                if (layout == "prefixed") { Assert.IsFalse(rar.IsOpenedArchive); Assert.AreEqual(0, rar.Md5s.Count); }
+                else { Assert.AreSame(opened, rar); }
+                Assert.IsFalse((await session.InspectBorrowedAsync(raw, "still-wrong.7z", default, [opened])).IsOpenedArchive);
+                Assert.AreEqual(1, extractions);
+            }
+            Assert.IsNotNull(extracted);
+            Assert.IsFalse(Directory.Exists(extracted));
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(raw));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+    }
+
+    /// <summary>借用する単体譜面は実効名で私有コピーを導入し、元のバイトを収集元へ残します。</summary>
+    [TestMethod]
+    public async Task PlaylistCollection_BorrowedChartInstallsItsNamedCopy()
+    {
+        var scope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(scope, false, false);
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        try
+        {
+            string raw = Path.Combine(root, "response.raw");
+            byte[] target = Chart("Song", "sound.wav", "borrowed");
+            File.WriteAllBytes(raw, target);
+            string md5 = Hash(target);
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
+            {
+                foreach (string name in new[] { "../escaped.bms", "NUL.bms", "unsupported.txt" })
+                {
+                    Assert.AreEqual(0, (await session.InspectBorrowedAsync(raw, name, default)).Md5s.Count);
+                }
+                PlaylistCollectionArtifact chart = await session.InspectBorrowedAsync(raw, "accepted.bms", default);
+                Assert.IsFalse(chart.IsOpenedArchive);
+                Assert.AreEqual("accepted.bms", Path.GetFileName(chart.FindChart(md5).path));
+                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart)], true, default);
+                Assert.IsFalse(result.Failed, fixture.Failure?.Exception.ToString());
+                CollectionAssert.AreEquivalent(new[] { md5 }, result.Owned.ToArray());
+            }
+            string installed = Path.Combine(fixture.Destination, "accepted.bms");
+            CollectionAssert.AreEqual(target, File.ReadAllBytes(installed));
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.IsNotNull(db.Find<LR2SongDB.song>(installed));
+            CollectionAssert.AreEqual(target, File.ReadAllBytes(raw));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+    }
+
     /// <summary>展開途中の取消または必須日時の復元失敗でも、実際の展開先と譲受元を終了時に回収し、ライブラリ登録を始めません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PlaylistCollection_FailedInspectionReleasesItsManagedInputs(bool cancel)
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task PlaylistCollection_FailedInspectionReleasesItsManagedInputs(bool cancel, bool fail)
     {
         await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
         await fixture.InitializeAsync();
@@ -483,12 +655,17 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             {
                 expanded = Path.GetDirectoryName(path);
                 if (cancel) { cancellation.Cancel(); }
-                else { throw new IOException("collection-timestamp"); }
+                if (fail) { throw new IOException("collection-timestamp"); }
             };
             using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
             {
-                if (cancel) { await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => session.InspectAsync(archive, cancellation.Token)); }
-                else { await Assert.ThrowsExactlyAsync<InvalidDataException>(() => session.InspectAsync(archive, cancellation.Token)); }
+                if (fail)
+                {
+                    InvalidDataException failure = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => session.InspectAsync(archive, cancellation.Token));
+                    Assert.IsInstanceOfType<IOException>(failure.GetBaseException());
+                    Assert.AreEqual("collection-timestamp", failure.GetBaseException().Message);
+                }
+                else { await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => session.InspectAsync(archive, cancellation.Token)); }
             }
             Assert.IsNotNull(expanded);
             Assert.IsFalse(Directory.Exists(expanded));
@@ -572,6 +749,8 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 Assert.AreEqual(failBodyCopy, result.Failed, fixture.Failure?.Exception.ToString());
                 Assert.IsFalse(result.Busy);
                 Assert.AreEqual(0, result.AlreadyOwned.Count);
+                string otherMd5 = Hash(Chart("Target", other + ".wav", other));
+                CollectionAssert.AreEquivalent(failBodyCopy ? Array.Empty<string>() : new[] { md5, otherMd5 }, result.NewlyOwnedPackageMd5s.ToArray());
                 CollectionAssert.AreEquivalent(failBodyCopy ? Array.Empty<string>() : new[] { md5 }, result.Owned.ToArray());
                 CollectionAssert.AreEquivalent(failBodyCopy ? new[] { md5 } : Array.Empty<string>(), result.Pending.ToArray());
                 Assert.AreEqual(!failBodyCopy, session.IsOwned(md5));
@@ -579,11 +758,11 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 if (failBodyCopy)
                 {
                     // 直前に保留した作品の別難易度を次の要求で選んでも、受付前の取消でその保留を再計上しない。
-                    string otherMd5 = Hash(Chart("Target", other + ".wav", other));
                     PlaylistCollectionInstallResult cancelled = await session.ApplyAsync([new(otherMd5, copies)], true, new CancellationToken(canceled: true));
-                    Assert.IsTrue(cancelled.Failed);
+                    Assert.IsFalse(cancelled.Failed);
                     Assert.IsFalse(cancelled.Busy);
                     Assert.AreEqual(0, cancelled.Pending.Count);
+                    Assert.AreEqual(0, cancelled.NewlyOwnedPackageMd5s.Count);
                 }
             }
             using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
@@ -605,6 +784,97 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             CollectionAssert.AreEqual(target, File.ReadAllBytes(Path.Combine(directory, "target.bms")));
             CollectionAssert.AreEqual(sounds[other], File.ReadAllBytes(Path.Combine(directory, "target.wav")));
             CollectionAssert.AreEqual(Chart("Target", other + ".wav", other), File.ReadAllBytes(Path.Combine(directory, "companion.bms")));
+        }
+        finally
+        {
+            if (patchRoot != null) { TempDirectoryPublisher.TryDeleteManagedPath(patchRoot); }
+            TempDirectoryPublisher.TryDeleteManagedPath(root);
+        }
+    }
+
+    /// <summary>選択MD5必須の本体はその譜面を含む新規可能作品だけを導入します。同梱難易度が検査前・検査後に所持済みとなれば、音源を補える別作品を導入せず差分を保留します。</summary>
+    [TestMethod]
+    [DataRow("eligible")]
+    [DataRow("owned-before-inspection")]
+    [DataRow("owned-after-inspection")]
+    public async Task PlaylistCollection_RequiresSelectedMd5InInstallableBody(string timing)
+    {
+        var scope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(scope, false, false);
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        string? patchRoot = null;
+        try
+        {
+            byte[] target = Chart("Target", "target.wav", "selected");
+            byte[] companion = Chart("Target", "companion.wav", "companion");
+            byte[] other = Chart("Other", "target.wav", "supplement");
+            string md5 = Hash(target);
+            string otherMd5 = Hash(other);
+            string patchSource;
+            bool eligible = timing == "eligible";
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
+            {
+                string patch = Path.Combine(root, "patch.bms");
+                File.WriteAllBytes(patch, target);
+                PlaylistCollectionArtifact diff = await session.InspectAsync(patch, default);
+                patchSource = diff.FindChart(md5).path;
+                patchRoot = Path.GetDirectoryName(patchSource);
+                if (timing == "owned-before-inspection") { await InstallCompanionAsync(); }
+                string archive = Path.Combine(root, "body.zip");
+                using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+                {
+                    Put(zip, "Rescue/target.bms", target);
+                    Put(zip, "Rescue/target.wav", [1, 2]);
+                    Put(zip, "Rescue/companion.bms", companion);
+                    Put(zip, "Rescue/companion.wav", [2]);
+                    Put(zip, "Other/other.bms", other);
+                    Put(zip, "Other/target.wav", [3, 4]);
+                }
+                PlaylistCollectionArtifact body = await session.InspectAsync(archive, default);
+                Assert.IsTrue(body.MatchesBody(diff, md5));
+                Assert.AreEqual(timing != "owned-before-inspection", body.MatchesBody(diff, md5, requireSelectedMd5: true));
+                if (timing == "owned-after-inspection") { await InstallCompanionAsync(); }
+                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, diff, body, BodyRequiresSelectedMd5: true)], true, default);
+                Assert.IsFalse(result.Failed, fixture.Failure?.Exception.ToString());
+                CollectionAssert.AreEquivalent(eligible ? new[] { md5 } : Array.Empty<string>(), result.Owned.ToArray());
+                CollectionAssert.AreEquivalent(eligible ? Array.Empty<string>() : new[] { md5 }, result.Pending.ToArray());
+                Assert.IsFalse(session.IsOwned(otherMd5));
+                Assert.IsTrue(session.IsOwned(Hash(companion)));
+
+                async Task InstallCompanionAsync()
+                {
+                    string previous = Path.Combine(root, "previous.zip");
+                    using (ZipArchive zip = ZipFile.Open(previous, ZipArchiveMode.Create))
+                    {
+                        Put(zip, "prior.bms", companion);
+                        Put(zip, "companion.wav", [2]);
+                    }
+                    PlaylistCollectionArtifact earlier = await session.InspectAsync(previous, default);
+                    PlaylistCollectionInstallResult seeded = await session.ApplyAsync([new(Hash(companion), earlier)], false, default);
+                    Assert.IsTrue(seeded.Owned.Contains(Hash(companion)), fixture.Failure?.Exception.ToString());
+                    Assert.IsFalse(session.IsOwned(md5));
+                }
+            }
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(0, db.Table<LR2SongDB.song>().Count(row => row.hash == otherMd5));
+            Assert.IsFalse(Directory.Exists(Path.Combine(fixture.LibraryRoot, "Other")));
+            string directory = Path.Combine(fixture.LibraryRoot, "Target");
+            if (eligible)
+            {
+                string installed = Path.Combine(directory, "target.bms");
+                CollectionAssert.AreEqual(target, File.ReadAllBytes(installed));
+                CollectionAssert.AreEqual(new byte[] { 1, 2 }, File.ReadAllBytes(Path.Combine(directory, "target.wav")));
+                Assert.AreEqual(md5, db.Find<LR2SongDB.song>(installed)?.hash);
+                Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
+            }
+            else
+            {
+                CollectionAssert.AreEqual(companion, File.ReadAllBytes(Path.Combine(directory, "prior.bms")));
+                Assert.AreEqual(0, db.Table<LR2SongDB.song>().Count(row => row.hash == md5));
+                Assert.AreEqual(patchSource, db.Table<LR2SongDBExtended.install>().Single().path);
+                CollectionAssert.AreEqual(target, File.ReadAllBytes(patchSource));
+            }
         }
         finally
         {

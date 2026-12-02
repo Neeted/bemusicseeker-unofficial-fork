@@ -265,6 +265,7 @@ public partial class BMSLibrary
                             ? [package.path, destination, System.IO.Path.GetDirectoryName(package.path)] : [package.path, destination];
                         if (!TryEnterManagedOutputMutation(scope, true, out LibraryFileMutationLease acquired, combinedAuthority ?? authority, options))
                         {
+                            if (collection != null) { collection.WriteAdmissionRefused = true; }
                             workflow.BusyPackages.Add(package);
                             continue;
                         }
@@ -336,6 +337,7 @@ public partial class BMSLibrary
                         if (!TryEnterManagedOutputMutation(physicalPaths, true, out LibraryFileMutationLease acquired,
                             combinedAuthority ?? authority, options))
                         {
+                            if (collection != null) { collection.WriteAdmissionRefused = true; }
                             unprocessedPackages.Add(package);
                             continue;
                         }

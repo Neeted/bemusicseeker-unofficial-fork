@@ -848,7 +848,6 @@
   "Warn_SelectedPlaylistExternalPackageLookup": "Sources returned by external APIs may not be official acquisition methods.\nRedistribution may not be permitted, so please look for official sources whenever possible.\nThis operation sends the selected chart MD5 values to external APIs.",
   "Warn_SelectedPlaylistExternalPackageLookupNoTargets": "None of the selected charts have an MD5 that can be used for automatic collection.",
   "Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue": "Chart collection cannot start while installation is in progress. Try again after the installation finishes or is canceled.",
-  "Msg_SelectedPlaylistExternalPackageLookupResult": "External API source lookup result\n\nTarget MD5s: {0}\nDownloaded: {1}\nNo source: {2}\nSkipped (downloaded URL): {3}\nSkipped (failed URL): {4}\nSkipped (size limit): {5}\nSkipped (unsupported): {6}\nFailed: {7}\nUnprocessed due to cancellation: {8}",
   "Warn_ElevatedProcessDragDropLimited": "BeMusicSeeker is running with administrator privileges.\n\nWindows may block file and folder drag-and-drop from a normal Explorer window.\nStart BeMusicSeeker normally when adding songs by drag-and-drop.",
   "Warn_PendingPackageNotFound": "The selected chart was not found in the pending packages.",
   "Warn_PlaylistMutationStale": "The playlist target shown is stale or has already been removed.\nSelect the current target and try again.",

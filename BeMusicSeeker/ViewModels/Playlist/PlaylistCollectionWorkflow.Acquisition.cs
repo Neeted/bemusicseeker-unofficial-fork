@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using BeMusicSeeker.Models;
+using Ribbit.Net;
+
+namespace BeMusicSeeker.ViewModels;
+
+internal sealed partial class PlaylistCollectionWorkflow
+{
+    private CancellationToken token;
+    private readonly HashSet<Task> running = [];
+    private readonly ConcurrentDictionary<string, byte> stoppedHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record SearchItem(Target Target, Stage Stage, IEnumerator<Task> Steps)
+    {
+        internal bool IsCurrent => Target.Stage == Stage;
+    }
+
+    // 共有結果を待つ対象と、実行中の作業を別に数えます。導入に入ると開始済みの通信は独立して進みます。
+    private async Task SearchAndApplyAsync(IReadOnlyList<Target> targets, CancellationTokenSource stop)
+    {
+        int next = 0;
+        int limit = Math.Clamp(options.CollectionConcurrency, 1, 16);
+        var ready = new Queue<SearchItem>();
+        var waiting = new Dictionary<Task, List<SearchItem>>();
+        var chartReady = new Queue<Target>();
+        var bodyReady = new Queue<Target>();
+        var deferred = new HashSet<Target>();
+        try
+        {
+            while (true)
+            {
+                foreach (Task work in running.Where(task => task.IsCompleted).ToArray())
+                {
+                    running.Remove(work);
+                    await work.ConfigureAwait(false);
+                }
+                foreach (Task work in waiting.Keys.Where(task => task.IsCompleted).ToArray())
+                {
+                    foreach (SearchItem waiter in waiting[work]) { ready.Enqueue(waiter); }
+                    waiting.Remove(work);
+                }
+
+                if (busy && !token.IsCancellationRequested) { await stop.CancelAsync().ConfigureAwait(false); }
+                if (token.IsCancellationRequested)
+                {
+                    if (running.Count == 0) { return; }
+                    await Task.WhenAny(running).ConfigureAwait(false);
+                    continue;
+                }
+
+                // 既に再開できる探索は続け、件数が揃うか、次の新規探索・通信待ちに入る前に準備済みを適用します。
+                bool shouldApply = ready.Count == 0 || running.Count >= limit
+                    || chartReady.Count >= limit || bodyReady.Count >= limit;
+                if (shouldApply && (chartReady.Count > 0 || bodyReady.Count > 0))
+                {
+                    if (chartReady.Count > 0) { await ApplyReadyAsync(chartReady, Stage.ChartReady, limit, ready).ConfigureAwait(false); }
+                    else { await ApplyReadyAsync(bodyReady, Stage.BodyReady, limit, ready).ConfigureAwait(false); }
+                    continue;
+                }
+
+                if (running.Count < limit && ready.TryDequeue(out SearchItem current))
+                {
+                    Advance(current, ready, waiting, chartReady, bodyReady, deferred);
+                    continue;
+                }
+                if (running.Count < limit && next < targets.Count)
+                {
+                    Target target = targets[next++];
+                    if (target.Stage != Stage.NotStarted) { continue; }
+                    target.Stage = Stage.ChartSearch;
+                    Advance(new SearchItem(target, Stage.ChartSearch, FindChart(target).GetEnumerator()), ready, waiting, chartReady, bodyReady, deferred);
+                    continue;
+                }
+                if (running.Count == 0 && waiting.Count == 0)
+                {
+                    // 後続の新規導入で増えた導入先を使い、この回で本体なしだった入力だけを一括で取り直します。
+                    if (deferred.Count > 0)
+                    {
+                        await ApplyReadyAsync(new Queue<Target>(deferred), Stage.Deferred, deferred.Count, ready).ConfigureAwait(false);
+                    }
+                    return;
+                }
+                await Task.WhenAny(running.Concat(waiting.Keys)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception failure)
+        {
+            var failures = new List<Exception>();
+            try { await stop.CancelAsync().ConfigureAwait(false); }
+            catch (Exception cancellationFailure) { failures.Add(cancellationFailure); }
+            var joined = Task.WhenAll(running);
+            try { await joined.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (joined.IsCanceled) { }
+            catch (Exception) when (joined.Exception is AggregateException errors) { failures.AddRange(errors.InnerExceptions); }
+            if (failures.Count > 0)
+            {
+                failures.Insert(0, failure);
+                throw new AggregateException(failures);
+            }
+            throw;
+        }
+        finally
+        {
+            foreach (SearchItem item in ready) { item.Steps.Dispose(); }
+            foreach (List<SearchItem> items in waiting.Values)
+            {
+                foreach (SearchItem item in items) { item.Steps.Dispose(); }
+            }
+            running.Clear();
+        }
+    }
+
+    private static void Advance(SearchItem current, Queue<SearchItem> ready, Dictionary<Task, List<SearchItem>> waiting,
+        Queue<Target> chartReady, Queue<Target> bodyReady, HashSet<Target> deferred)
+    {
+        try
+        {
+            if (current.IsCurrent && current.Steps.MoveNext())
+            {
+                Task work = current.Steps.Current;
+                if (work.IsCompleted) { ready.Enqueue(current); }
+                else
+                {
+                    if (!waiting.TryGetValue(work, out List<SearchItem> items))
+                    {
+                        waiting.Add(work, items = []);
+                    }
+                    items.Add(current);
+                }
+                return;
+            }
+            if (current.IsCurrent)
+            {
+                Target target = current.Target;
+                if (target.Outcome == Outcome.AlreadyOwned || target.Chart == null)
+                {
+                    target.Stage = Stage.Done;
+                }
+                else if (current.Stage == Stage.ChartSearch)
+                {
+                    target.Stage = Stage.ChartReady;
+                    chartReady.Enqueue(target);
+                }
+                else if (target.Body == null)
+                {
+                    target.Stage = Stage.Deferred;
+                    deferred.Add(target);
+                }
+                else
+                {
+                    target.Stage = Stage.BodyReady;
+                    bodyReady.Enqueue(target);
+                }
+            }
+        }
+        catch
+        {
+            current.Steps.Dispose();
+            throw;
+        }
+        current.Steps.Dispose();
+    }
+
+    private Task<T> StartWork<T>(Func<Task<T>> start)
+    {
+        Task<T> task = start();
+        running.Add(task);
+        return task;
+    }
+
+    private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupAsync(
+        string source, Target target, PlaylistCollectionRowUrls row)
+    {
+        string host = PlaylistExternalPackageLookupService.GetLookupHost(source);
+        bool MaySend(Uri destination)
+        {
+            try
+            {
+                return target.Stage is (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
+                    && CanSendTo(destination) && !install.IsOwned(target.Md5);
+            }
+            catch (Exception failure) { throw new InvalidOperationException("Playlist collection lookup could not check send permission.", failure); }
+        }
+        if (StopSearching(target) || (host != null && stoppedHosts.ContainsKey(host))) { return []; }
+        using Activity activity = host == null ? null : BeginActivity(PlaylistCollectionStage.Lookup, source, target.Md5);
+        try
+        {
+            return await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
+                (uri, failure) => RecordCandidateFailure(failure, uri.Host, source)).ConfigureAwait(false);
+        }
+        catch (Exception failure) when (IsCandidateFailure(failure))
+        {
+            RecordCandidateFailure(failure, host, source);
+            return [];
+        }
+    }
+
+    private bool CanSendTo(Uri destination)
+        => !token.IsCancellationRequested && !stoppedHosts.ContainsKey(destination.IdnHost);
+
+    private bool IsCandidateFailure(Exception failure)
+        => failure is HttpRequestException or IOException or InvalidDataException or FormatException
+            || (failure is OperationCanceledException && !token.IsCancellationRequested);
+
+    private void RecordCandidateFailure(Exception failure, string host, string source)
+    {
+        if (failure is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) { return; }
+        if (failure is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable })
+        {
+            StopHost((failure as AppHttpRequestException)?.ResponseUri?.IdnHost ?? host);
+        }
+        transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + Environment.NewLine + failure);
+    }
+
+    private void StopHost(string host)
+    {
+        if (!string.IsNullOrEmpty(host))
+        {
+            stoppedHosts.TryAdd(host, 0);
+            transfer.LogDownload("playlist_collection paused_host host=" + host);
+        }
+    }
+}

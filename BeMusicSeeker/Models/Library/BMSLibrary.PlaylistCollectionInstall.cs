@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,15 +22,22 @@ public partial class BMSLibrary
             options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination);
     }
 
-    /// <summary>収集要求が所有するファイルを一度だけ展開し、実MD5と開始時の設定での新規導入候補を確定します。新しい管理領域を作るたびに所有者へ渡します。</summary>
-    internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy)
+    /// <summary>管理ファイルから実MD5と新規導入候補を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
+    internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy,
+        string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives)
     {
         token.ThrowIfCancellationRequested();
-        var notices = new LibraryOperationNotices();
+        if (borrowedFileName != null && (borrowedFileName.IndexOfAny(collectionInvalidFileNameChars) >= 0
+            || System.Text.RegularExpressions.Regex.IsMatch(borrowedFileName, @"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)))
+        {
+            return new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth);
+        }
+        var inspection = new PlaylistCollectionArchiveInspection(borrowedFileName, previouslyOpenedArchives);
         List<string> paths = packageInstallService.ExpandInstallSourcesWithProgress([path], fileMutationService,
-            targetOnlyFileMutationOptions, null, notices, CollectionInspectionProgress.Instance, token, retainInput);
+            targetOnlyFileMutationOptions, null, null, CollectionInspectionProgress.Instance, token, retainInput, inspection);
         token.ThrowIfCancellationRequested();
-        if (notices.Snapshot().FirstOrDefault() is OperationDialogMessage notice) { throw new InvalidDataException(notice.MessageBoxText); }
+        if (inspection.ReusedArchive != null) { return inspection.ReusedArchive; }
         List<ChartPackage> packages = [];
         foreach (string expanded in paths)
         {
@@ -59,12 +67,13 @@ public partial class BMSLibrary
                     }
                 }
             }
-            else if (ChartFileKindResolver.IsSupportedChartFilePath(expanded))
+            else if (ChartFileKindResolver.IsSupportedChartFilePath(borrowedFileName ?? expanded))
             {
                 string root = TempDirectoryPublisher.Get("collection-chart");
                 retainInput(root);
-                string copy = Path.Combine(root, Path.GetFileName(expanded));
-                File.Move(expanded, copy);
+                string copy = Path.Combine(root, borrowedFileName ?? Path.GetFileName(expanded));
+                if (borrowedFileName == null) { File.Move(expanded, copy); }
+                else { File.Copy(expanded, copy); }
                 var entry = PackageChartEntry.FromPath(copy, out _, out Exception failure);
                 if (failure != null) { throw failure; }
                 if (entry != null) { packages.Add(BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(copy, false, [entry])); }
@@ -73,7 +82,7 @@ public partial class BMSLibrary
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),
             policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth);
-        return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth);
+        return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth, inspection.OpenedFormat);
     }
 
     // 一作品として発見したディレクトリは添付物ごと保持する。混載の作品は譜面と参照資源だけを切り出す。
@@ -226,7 +235,7 @@ public partial class BMSLibrary
             token.ThrowIfCancellationRequested();
             if (pending.Contains(chart)) { continue; }
             ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
-                : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth);
+                : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth, choice.BodyRequiresSelectedMd5);
             if (body != null) { selected.Add(body); }
             ChartPackage target = body != null && body.ChartEntries.Any(e => string.Equals(e.Chart.Md5, choice.Md5, StringComparison.OrdinalIgnoreCase))
                 ? body : chart;
@@ -243,6 +252,8 @@ public partial class BMSLibrary
         workflow.DiscoveredPackages.AddRange(workflow.AutoInstallCandidates.Concat(workflow.PendingPackagesToAdd));
         workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(p => p.path)];
         batch.InstallInputPaths = workflow.ExpandedInstallPaths;
+        batch.NewPackageMd5Candidates.UnionWith(workflow.DiscoveredPackages.SelectMany(p => p.ChartEntries)
+            .Select(entry => entry.Chart.Md5).Where(md5 => !string.IsNullOrEmpty(md5) && !workflow.InstalledChartLookup.ContainsPrimaryHash(md5)));
         return workflow;
     }
 
@@ -272,8 +283,9 @@ public partial class BMSLibrary
         return ready;
     }
 
-    /// <summary>この要求が登録した未所持の保留と、実終端で所持する選択MD5だけを返します。</summary>
-    internal (HashSet<string> Owned, HashSet<string> Pending) ReadCollectionInstallState(PlaylistCollectionInstallBatch batch)
+    /// <summary>選択MD5の現在の所持と今回登録した保留を返します。実行した変更受付の終端では、同じ所持索引で参加作品の新規所持も確定します。</summary>
+    internal (HashSet<string> Owned, HashSet<string> Pending, IReadOnlySet<string> NewlyOwnedPackageMd5s) ReadCollectionInstallState(
+        PlaylistCollectionInstallBatch batch, bool atExecutionTerminal = false)
     {
         OwnedChartHashIndexVersionedSnapshot lookup = GetOwnedChartHashIndexSnapshot();
         var owned = batch.Choices.Select(c => c.Md5).Where(lookup.ContainsMd5).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -287,7 +299,13 @@ public partial class BMSLibrary
                 if (!owned.Contains(md5) && requested.Contains(package)) { pending.Add(md5); }
             }
         }
-        return (owned, pending);
+        IReadOnlySet<string> newlyOwned = FrozenSet<string>.Empty;
+        if (atExecutionTerminal)
+        {
+            batch.NewPackageMd5Candidates.RemoveWhere(md5 => !lookup.ContainsMd5(md5));
+            newlyOwned = batch.NewPackageMd5Candidates;
+        }
+        return (owned, pending, newlyOwned);
     }
 
     /// <summary>この収集要求が所有した残存入力だけを回収し、保留が使用する範囲と復旧候補のファイルを保持します。</summary>

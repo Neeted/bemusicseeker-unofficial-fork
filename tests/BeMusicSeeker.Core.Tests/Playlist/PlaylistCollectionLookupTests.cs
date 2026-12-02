@@ -14,6 +14,9 @@ public sealed class PlaylistCollectionLookupTests
     private const string ChartMd5 = "f8dcdfe070630bbb365323c662561a1a";
     private const string OtherMd5 = "1b183408863bfc8df81ae0c64e784c2b";
     private const string PatternUrl = "https://api.bmssearch.net/v1/patterns/" + ChartMd5;
+    private const string WorkUrl = "https://api.bmssearch.net/v1/bmses/song";
+    private const string DiffUrl = "https://author.example/diff";
+    private const string PatternWithDiff = """{"bms":{"id":"song"},"downloads":[{"url":"https://author.example/diff"}]}""";
 
     /// <summary>段階を制御するHTTP要求の待機に、テスト実行側の取消を伝えます。</summary>
     public required TestContext TestContext { get; set; }
@@ -74,7 +77,7 @@ public sealed class PlaylistCollectionLookupTests
 
         AssertCandidates(await service.LookupCandidatesAsync("Konmai", ChartMd5, body, diff, CancellationToken.None),
             (PlaylistPackageCandidateRole.Package, "https://www.mediafire.com/file/abc/file"));
-        AssertCandidates(await service.LookupCandidatesAsync("Urls", ChartMd5, body, diff, CancellationToken.None, () => false),
+        AssertCandidates(await service.LookupCandidatesAsync("Urls", ChartMd5, body, diff, CancellationToken.None, _ => false),
             (PlaylistPackageCandidateRole.Body, body.AbsoluteUri), (PlaylistPackageCandidateRole.Diff, diff.AbsoluteUri));
         AssertCandidates(await service.LookupCandidatesAsync("Urls", ChartMd5, new Uri("file:///C:/archive.zip"), diff, CancellationToken.None),
             (PlaylistPackageCandidateRole.Diff, diff.AbsoluteUri));
@@ -140,22 +143,24 @@ public sealed class PlaylistCollectionLookupTests
         CollectionAssert.AreEqual(new[] { PatternUrl }, http.Requests);
     }
 
-    /// <summary>混雑による送信抑止を明示要求ごとに確認し、patternの取得を済ませた場合は差分だけ返します。</summary>
+    /// <summary>各明示要求の送信抑止では失敗通知がなく、patternの取得を済ませた場合は差分だけ返します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task BmsSearch_RequestGatePreservesAlreadyReadDiff(bool allowPattern)
     {
         bool allowed = allowPattern;
+        int reports = 0;
         using var http = new FixedHttpHandler(_ =>
         {
             allowed = false;
-            return Json("""{"bms":{"id":"song"},"downloads":[{"url":"https://author.example/diff"}]}""");
+            return Json(PatternWithDiff);
         });
 
         IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await Service(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None, () => allowed);
+            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None, _ => allowed, (_, _) => reports++);
 
+        Assert.AreEqual(0, reports);
         if (allowPattern)
         {
             CollectionAssert.AreEqual(new[] { PatternUrl }, http.Requests);
@@ -191,17 +196,122 @@ public sealed class PlaylistCollectionLookupTests
         CollectionAssert.AreEqual(new[] { "https://lr2ir.com/api/charts/" + ChartMd5 }, http.Requests);
     }
 
-    /// <summary>BMS SEARCHの作品応答だけが404でも、pattern応答の差分を保持します。</summary>
+    /// <summary>BMS SEARCHの作品応答が404の場合は失敗通知せず、pattern応答の差分を保持します。</summary>
     [TestMethod]
     public async Task BmsSearch_MissingWorkPreservesDiff()
     {
         using var http = new FixedHttpHandler(uri => uri.AbsoluteUri == PatternUrl
-            ? Json("""{"bms":{"id":"song"},"downloads":[{"url":"https://author.example/diff"}]}""")
+            ? Json(PatternWithDiff)
             : new HttpResponseMessage(HttpStatusCode.NotFound));
+        int reports = 0;
 
-        AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None),
-            (PlaylistPackageCandidateRole.Diff, "https://author.example/diff"));
-        CollectionAssert.AreEqual(new[] { PatternUrl, "https://api.bmssearch.net/v1/bmses/song" }, http.Requests);
+        AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
+            reportLookupFailure: (_, _) => reports++), (PlaylistPackageCandidateRole.Diff, DiffUrl));
+        Assert.AreEqual(0, reports);
+        CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
+    }
+
+    /// <summary>有効な差分の取得後に作品照会が通常失敗した場合、元の例外と要求先を一回通知し、差分だけを返します。</summary>
+    [TestMethod]
+    [DataRow("http")]
+    [DataRow("read")]
+    [DataRow("limit")]
+    [DataRow("deadline")]
+    public async Task BmsSearch_ReportsWorkFailureAndKeepsDiff(string failureKind)
+    {
+        Exception workFailure = failureKind switch
+        {
+            "http" => new AppHttpRequestException(HttpStatusCode.TooManyRequests, new Uri("https://busy.example/work")),
+            "read" => new IOException("作品応答の読み取り失敗"),
+            "limit" => new InvalidDataException("メタ本文の上限"),
+            "deadline" => new TaskCanceledException("作品照会の期限", new TimeoutException()),
+            _ => throw new AssertFailedException(failureKind)
+        };
+        var http = new WorkFailureHttpClient(PatternWithDiff, () => workFailure);
+        var reports = new List<(Uri Uri, Exception Error)>();
+
+        IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await new PlaylistExternalPackageLookupService(http)
+            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
+                reportLookupFailure: (uri, error) => reports.Add((uri, error)));
+
+        CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
+        Assert.HasCount(1, reports);
+        Assert.AreEqual(WorkUrl, reports[0].Uri.AbsoluteUri);
+        Assert.AreSame(workFailure, reports[0].Error);
+        AssertCandidates(candidates, (PlaylistPackageCandidateRole.Diff, DiffUrl));
+    }
+
+    /// <summary>通知先省略、有効な差分なし、利用者取消、内部故障では作品照会の元の例外を伝え、部分失敗を通知しません。</summary>
+    [TestMethod]
+    [DataRow("no-callback")]
+    [DataRow("invalid-diff")]
+    [DataRow("caller-cancellation")]
+    [DataRow("internal")]
+    public async Task BmsSearch_PropagatesWorkFailureWithoutPartialResult(string scenario)
+    {
+        using var caller = new CancellationTokenSource();
+        Exception workFailure = scenario switch
+        {
+            "caller-cancellation" => new OperationCanceledException("利用者取消", caller.Token),
+            "internal" => new InvalidOperationException("内部故障"),
+            _ => new HttpRequestException("作品照会の混雑", null, HttpStatusCode.TooManyRequests)
+        };
+        string pattern = scenario == "invalid-diff"
+            ? """{"bms":{"id":"song"},"downloads":[{"url":"ftp://author.example/diff"}]}"""
+            : PatternWithDiff;
+        var http = new WorkFailureHttpClient(pattern, () =>
+        {
+            if (scenario == "caller-cancellation")
+            {
+                caller.Cancel();
+            }
+            return workFailure;
+        });
+        int reports = 0;
+        Action<Uri, Exception>? reportFailure = scenario == "no-callback" ? null : (_, _) => reports++;
+
+        Exception observed = await Assert.ThrowsAsync<Exception>(() => new PlaylistExternalPackageLookupService(http)
+            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, caller.Token, reportLookupFailure: reportFailure));
+
+        Assert.AreSame(workFailure, observed);
+        Assert.AreEqual(0, reports);
+        CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
+    }
+
+    /// <summary>送信可否の判定や部分失敗の通知自体が失敗したときは、その例外を通信失敗に置き換えず伝えます。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task BmsSearch_PropagatesGateAndReportFailures(bool failRequestGate)
+    {
+        var boundaryFailure = new IOException("照会の外側の故障");
+        var workFailure = new HttpRequestException("作品照会の混雑", null, HttpStatusCode.TooManyRequests);
+        var http = new WorkFailureHttpClient(PatternWithDiff, () => workFailure);
+        int gateCalls = 0;
+        int reports = 0;
+
+        IOException observed = await Assert.ThrowsExactlyAsync<IOException>(() => new PlaylistExternalPackageLookupService(http)
+            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
+                _ =>
+                {
+                    gateCalls++;
+                    if (failRequestGate && gateCalls == 2)
+                    {
+                        throw boundaryFailure;
+                    }
+                    return true;
+                },
+                (_, error) =>
+                {
+                    reports++;
+                    Assert.AreSame(workFailure, error);
+                    throw boundaryFailure;
+                }));
+
+        Assert.AreSame(boundaryFailure, observed);
+        Assert.AreEqual(2, gateCalls);
+        Assert.AreEqual(failRequestGate ? 0 : 1, reports);
+        CollectionAssert.AreEqual(failRequestGate ? new[] { PatternUrl } : new[] { PatternUrl, WorkUrl }, http.Requests);
     }
 
     /// <summary>LR2IRでMD5付きとMD5省略の対象応答を扱い、別譜面の本文を排除します。</summary>
@@ -328,39 +438,6 @@ public sealed class PlaylistCollectionLookupTests
         Assert.HasCount(1, http.Requests);
     }
 
-    /// <summary>Gingerのメタ応答が上限を超えても旧入口はKonmaiへ進み、対応ファイルの取得結果を返します。</summary>
-    [TestMethod]
-    public async Task LegacyLookup_OversizedGingerResponseContinuesToKonmai()
-    {
-        const string packageUrl = "https://author.example/konmai-package.7z";
-        using var http = new FixedHttpHandler(uri => uri.Host == "gingerrush.com"
-            ? Json(new string(' ', 2 * 1024 * 1024 + 1))
-            : Json($$"""{"result":"success","data":{"song_url":"{{packageUrl}}"} }"""));
-        var attemptedUrls = new List<string>();
-        const string savedPath = "C:\\temp\\konmai-package.7z";
-
-        PlaylistExternalPackageWorkflowResult result = await Service(http).DownloadFirstAvailablePackageAsync(
-            ChartMd5,
-            (candidate, _) =>
-            {
-                attemptedUrls.Add(candidate.DownloadUri.AbsoluteUri);
-                return Task.FromResult(PlaylistExternalPackageDownloadAttempt.Downloaded(savedPath, candidate.DownloadUri.AbsoluteUri));
-            },
-            new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal),
-            PlaylistUrlAcquisitionWorkflow.CreatePlaylistUrlDownloadKey,
-            _ => { });
-
-        CollectionAssert.AreEqual(new[]
-        {
-            "https://gingerrush.com/download/package/" + ChartMd5,
-            "https://bms.alvorna.com/api/hash?md5=" + ChartMd5
-        }, http.Requests);
-        CollectionAssert.AreEqual(new[] { packageUrl }, attemptedUrls);
-        Assert.AreEqual(PlaylistExternalPackageWorkflowResultKind.Downloaded, result.Kind);
-        Assert.AreEqual(savedPath, result.FilePath);
-    }
-
     /// <summary>各メタ取得先の固定ホストを返し、行URLや未定義の識別子にホストを割り当てません。</summary>
     [TestMethod]
     [DataRow("GingerRush", "gingerrush.com")]
@@ -404,6 +481,23 @@ public sealed class PlaylistCollectionLookupTests
                 throw;
             }
             return 0;
+        }
+    }
+
+    private sealed class WorkFailureHttpClient(string pattern, Func<Exception> failWork) : IPlaylistExternalPackageLookupHttpClient
+    {
+        internal List<string> Requests { get; } = [];
+
+        public Task<string?> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool>? canRequest = null)
+        {
+            if (canRequest?.Invoke(uri) == false) { return Task.FromResult<string?>(null); }
+            Requests.Add(uri.AbsoluteUri);
+            if (uri.AbsoluteUri == PatternUrl)
+            {
+                return Task.FromResult<string?>(pattern);
+            }
+            Assert.AreEqual(WorkUrl, uri.AbsoluteUri);
+            return Task.FromException<string?>(failWork());
         }
     }
 
