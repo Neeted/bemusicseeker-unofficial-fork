@@ -1,6 +1,8 @@
 using System.Text;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.ViewModels;
 using Newtonsoft.Json;
 using Ribbit.Net;
 using static BeMusicSeeker.TestSupport.Components.PlaylistUrlOwnershipTestSupport;
@@ -27,7 +29,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Uri page = new(condition.StartsWith("venue", StringComparison.Ordinal) || condition == "flight"
             ? "https://venue.bmssearch.net/test/30" : condition == "search" ? "https://bmssearch.net/bmses/current"
             : "https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
-        Uri archive = new("https://files.example.test/body.zip");
+        Uri archive = condition == "flight" ? new Uri(page, "body.zip") : new Uri("https://files.example.test/body.zip");
         string folder = "https://drive.google.com/drive/folders/unresolved";
         string unrelated = "<a href='mailto:author@example.test'>mail</a><a href='javascript:void(0)'>other</a>";
         string html = condition switch
@@ -58,7 +60,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     downloadLinks = new[] {
                     new { type = "ADDITIONAL", downloadURL = "https://files.example.test/bga.zip" },
                     new { type = "CORE", downloadURL = folder },
-                    new { type = condition == "venue-none" ? "ADDITIONAL" : "CORE", downloadURL = archive.ToString() }
+                    new { type = condition == "venue-none" ? "ADDITIONAL" : "CORE", downloadURL = condition == "flight" ? "body.zip" : archive.ToString() }
                 }
                 },
                 other = new { number = 31, exhibition = new { alias = "test" }, downloadLinks = new[] { new { type = "CORE", downloadURL = "https://files.example.test/other.zip" } } }
@@ -73,7 +75,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             }
             html += "<a href='https://files.example.test/bga.zip'>additional</a><a href='https://files.example.test/event.zip'>package</a>";
         }
-        html = "<html><head>" + (condition == "shiftjis" ? "<meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>" : "")
+        html = "<html><head>" + (condition switch
+        {
+            "shiftjis" => "<meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>",
+            "flight" => "<base href='https://files.example.test/decoy/'>",
+            _ => ""
+        })
             + "</head><body>" + unrelated + html + "</body></html>";
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
         byte[] bytes = condition == "shiftjis" ? Encoding.GetEncoding("shift_jis").GetBytes(html) : Encoding.UTF8.GetBytes(html);
@@ -121,29 +128,57 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         if (hasHttpArchive) { CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath)); }
     }
 
-    /// <summary>競合するBOM・HTTP・metaの宣言と既定UTF8を、日本語の本体ミラー説明だけで選ばれる配布候補から判別します。</summary>
+    /// <summary>競合するBOM・HTTP・本物と偽のmeta、4 KiB境界の完結有無を、日本語の本体ミラーだけで選ばれる実要求から区別します。</summary>
     [TestMethod]
     [DataRow("bom")]
+    [DataRow("utf32")]
     [DataRow("http")]
     [DataRow("meta")]
     [DataRow("default")]
+    [DataRow("cdata")]
+    [DataRow("title")]
+    [DataRow("partial-meta")]
+    [DataRow("last-complete-meta")]
     public async Task DownloadCandidate_DecodingPrioritySelectsJapaneseBodyMirror(string condition)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         Uri page = new("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
         Uri archive = new("https://files.example.test/body.zip");
-        string meta = condition == "http" ? "<meta charset='UTF-8'>" : condition == "meta" ? "<meta charset='Shift_JIS'>" : "";
-        string html = "<html><head>" + meta + "</head><body><table><tr><th>DownloadAddress</th><td>"
+        const string head = "<html><head>";
+        string meta = condition switch
+        {
+            "http" => "<meta charset='UTF-8'>",
+            "meta" => "<meta charset='Shift_JIS'>",
+            "cdata" => "<svg><![CDATA[<meta charset=Shift_JIS>]]></svg><meta charset=UTF-8>",
+            "title" => "<title><meta charset=Shift_JIS></title><meta charset=UTF-8>",
+            _ => ""
+        };
+        if (condition is "partial-meta" or "last-complete-meta")
+        {
+            const string partial = "<meta charset=Shift_JIS title=\"unused>";
+            const string complete = "<meta charset=Shift_JIS>";
+            string boundary = condition == "partial-meta" ? partial : complete;
+            meta = new string(' ', 4096 - head.Length - boundary.Length) + boundary;
+            if (condition == "partial-meta")
+            {
+                meta += "continued\">";
+            }
+        }
+        string html = head + meta + "</head><body><table><tr><th>DownloadAddress</th><td>"
             + "<a href='https://drive.google.com/drive/folders/unresolved'>original</a><br>本体ミラー <a href='" + archive + "'>download</a>"
             + "</td></tr></table></body></html>";
-        byte[] bytes = condition is "http" or "meta" ? Encoding.GetEncoding("shift_jis").GetBytes(html) : Encoding.UTF8.GetBytes(html);
+        byte[] bytes = condition is "http" or "meta" or "last-complete-meta" ? Encoding.GetEncoding("shift_jis").GetBytes(html) : Encoding.UTF8.GetBytes(html);
         if (condition == "bom") { bytes = [0xef, 0xbb, 0xbf, .. bytes]; }
+        if (condition == "utf32") { bytes = [.. Encoding.UTF32.Preamble, .. Encoding.UTF32.GetBytes(html)]; }
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
         gateway.AddResponse(page, () =>
         {
             AppHttpResponse response = CreateHttpResponse(page, bytes, "text/html");
-            if (condition is "bom" or "http") { (response.ContentHeaders.ContentType ?? throw new AssertFailedException()).CharSet = "Shift_JIS"; }
+            if (condition is "bom" or "http" or "utf32")
+            {
+                (response.ContentHeaders.ContentType ?? throw new AssertFailedException()).CharSet = condition == "utf32" ? "utf-16" : "Shift_JIS";
+            }
             return response;
         });
         byte[] body = [9, 4, 2];
@@ -153,6 +188,180 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
         CollectionAssert.AreEqual(new[] { page, archive }, gateway.RequestedUris.ToArray());
         Assert.AreEqual(1, gateway.OpenWriteCount); CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
+    }
+
+    /// <summary>4 KiB境界で後続タグが途切れても先に完結したmetaを使い、全文が途切れた場合だけ取得結果を破棄します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DownloadCandidate_UsesCompletePrefixMetaAndRejectsAnUnterminatedFullPage(bool complete)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        var archive = new Uri("https://files.example.test/body.zip");
+        string html = BoundaryTruncatedManbowPage(archive, complete);
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        gateway.AddResponse(page, () => CreateHttpResponse(page, Encoding.GetEncoding("shift_jis").GetBytes(html), "text/html"));
+        byte[] body = [9, 4, 2];
+        gateway.AddResponse(archive, () => CreateHttpResponse(archive, body, "application/octet-stream"));
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
+
+        Assert.AreEqual(complete ? PlaylistUrlDownloadResultKind.Downloaded : PlaylistUrlDownloadResultKind.BrowserFallback, result.Kind);
+        CollectionAssert.AreEqual(complete ? new[] { page, archive } : new[] { page }, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(complete ? 1 : 0, gateway.OpenWriteCount);
+        if (complete)
+        {
+            CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
+        }
+    }
+
+    private static string BoundaryTruncatedManbowPage(Uri archive, bool complete)
+    {
+        string prefix = """
+            <html><head><!-- <meta charset="utf-8"> --><script>const demo = '<meta charset="utf-8">';</script>
+            <meta HTTP-EQUIV='Content-Type' content='text/html; charset="Shift_JIS"'></head><body>
+            <table><tr><th>DownloadAddress</th><td><a href="https://drive.google.com/drive/mobile/folders/no?id=skip">本体</a><br>
+            """;
+        prefix += "本体ミラー <a href='" + archive.AbsoluteUri + "'>download</a></td></tr></table>";
+        const string cut = "<a title=\"unfinished";
+        int pad = 4096 - Encoding.GetEncoding("shift_jis").GetByteCount(prefix + cut);
+        return prefix + new string(' ', pad) + cut + (complete ? "\">complete</a></body></html>" : "");
+    }
+
+    /// <summary>venueとBMS SEARCHの純JSONをBOM・有効なUTF-8・必要時のHTTP charsetで読み、最終URIを基準に日本語の相対リンクを要求して実体を保存します。</summary>
+    [TestMethod]
+    [DataRow(false, "utf8")]
+    [DataRow(true, "utf8")]
+    [DataRow(true, "shiftjis")]
+    [DataRow(false, "bom")]
+    [DataRow(false, "utf16")]
+    public async Task DownloadCandidate_PureJsonUsesFinalUriAndPreservesLiteralValues(bool venue, string encoding)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri(venue ? "https://venue.bmssearch.net/source/7" : "https://bmssearch.net/bmses/source");
+        var final = new Uri(venue ? "https://venue.bmssearch.net/work/42/" : "https://bmssearch.net/bmses/final/");
+        const string link = "配布.zip?from=entry&copy=1";
+        const string note = "<meta charset=Shift_JIS> 日本語";
+        var archive = new Uri(final, link);
+        string json = venue
+            ? JsonConvert.SerializeObject(new { number = 42, exhibition = new { alias = "work" }, note, downloadLinks = new[] { new { type = "CORE", downloadURL = link } } })
+            : JsonConvert.SerializeObject(new { id = "final", note, downloads = new[] { new { url = link } } });
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        gateway.AddResponse(page, () => CreateJsonEncodingResponse(page, final, "/* コメント */" + json, encoding));
+        byte[] body = [1, 3, 5, 7];
+        gateway.AddResponse(archive, () => CreateHttpResponse(archive, body, "application/zip", "attachment; filename=actual.zip"));
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
+
+        Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri, archive.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
+    }
+
+    private static AppHttpResponse CreateJsonEncodingResponse(Uri uri, Uri final, string json, string encoding, string contentType = "application/json")
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        byte[] body = encoding switch
+        {
+            "utf8" => Encoding.UTF8.GetBytes(json),
+            "shiftjis" => Encoding.GetEncoding("shift_jis").GetBytes(json),
+            "bom" => [.. Encoding.UTF32.Preamble, .. Encoding.UTF32.GetBytes(json)],
+            "utf16" => Encoding.Unicode.GetBytes(json),
+            _ => throw new AssertFailedException("未知のテスト入力 " + encoding)
+        };
+        AppHttpResponse response = CreateHttpResponse(uri, body, contentType, responseUri: final);
+        (response.ContentHeaders.ContentType ?? throw new AssertFailedException()).CharSet = encoding == "utf16" ? "utf-16" : "Shift_JIS";
+        return response;
+    }
+
+    /// <summary>共有ページ型のURLでもバイナリの添付実体は保存し、同じ添付名が付いたHTMLは保存しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DownloadCandidate_KnownSharedAddressUsesExplicitFileResponseOnly(bool html)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://www.mediafire.com/file/A1/package.zip/file");
+        var final = new Uri("https://www.mediafire.com/file/A1/landing");
+        byte[] body = html ? "<html><body>Not a package</body></html>"u8.ToArray() : [0x50, 0x4b, 0x03, 0x04, 5];
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        gateway.AddResponse(page, () => CreateHttpResponse(page, body, html ? "text/html" : "application/zip", "attachment; filename=actual.zip", responseUri: final));
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
+
+        Assert.AreEqual(html ? PlaylistUrlDownloadResultKind.BrowserFallback : PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        CollectionAssert.AreEqual(new[] { page }, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(html ? 0 : 1, gateway.OpenWriteCount);
+        if (!html)
+        {
+            Assert.AreEqual("actual.zip", Path.GetFileName(result.FilePath));
+            CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
+        }
+    }
+
+    /// <summary>取得開始前の判定はURIのパスだけを使用し、クエリ値やフラグメントの見かけの拡張子では判定しません。</summary>
+    [TestMethod]
+    [DataRow("https://author.example/index.html?download=body.zip#run", true)]
+    [DataRow("https://author.example/folder/?download=body.zip", true)]
+    [DataRow("https://author.example/body.zip?download=index.html#dir/", false)]
+    public async Task DownloadCandidate_ClassifiesInitialAddressByPath(string address, bool browser)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var uri = new Uri(address);
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        byte[] body = [9, 8, 7];
+        gateway.AddResponse(uri, () => CreateHttpResponse(uri, body, "application/zip"));
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(uri);
+
+        Assert.AreEqual(browser ? PlaylistUrlDownloadResultKind.BrowserFallback : PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        CollectionAssert.AreEqual(browser ? Array.Empty<Uri>() : new[] { uri }, gateway.RequestedUris.ToArray());
+        if (!browser)
+        {
+            CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
+        }
+    }
+    /// <summary>確定できない共有ページを単体では元URLで開き、一括ではブラウザー対象だけに集計します。未終端HTMLとコメントだけの応答のどちらも導入へ渡しません。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task WorkspaceUnresolvedSharedPage_UsesExistingBrowserFallback(bool bulk, bool commentOnly)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1#original");
+        var final = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=2&event=1");
+        var partial = new Uri("https://files.example.test/partial.zip");
+        byte[] body = commentOnly ? "<!-- maintenance -->"u8.ToArray()
+            : Encoding.GetEncoding("shift_jis").GetBytes(BoundaryTruncatedManbowPage(partial, complete: false));
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        gateway.AddResponse(page, () => CreateHttpResponse(page, body, "text/html", responseUri: final));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var browser = new List<Uri>();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = true, ScanBmsFilesOnStartup = true },
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: _ => throw new AssertFailedException("不完全なページを導入しました。"),
+            browserSink: browser.Add, dialogService: dialogs);
+
+        if (bulk)
+        {
+            await workspace.RunPlaylistUrlBatchAsync([page], isDiffUrl: false);
+            string expected = string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, 1, 0, 1, 0, 0, 0, 0);
+            Assert.AreEqual(expected, dialogs.Messages.Single().MessageBoxText);
+        }
+        else
+        {
+            await workspace.RunSinglePlaylistUrlAsync(page);
+        }
+
+        CollectionAssert.AreEqual(bulk ? Array.Empty<string>() : new[] { page.AbsoluteUri }, browser.Select(uri => uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(0, gateway.OpenWriteCount);
     }
 
 }

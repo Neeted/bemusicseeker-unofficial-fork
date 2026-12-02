@@ -8,12 +8,17 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class ExternalPlaylistContentReaderTests
 {
-    /// <summary>BOM、空白、先頭文字を別readに分けても種別を維持し、BOMと空白を含むexactを許可し+1を拒否します。</summary>
+    /// <summary>BOM、空白、先頭文字とコメントの区切りを別readに分けても種別を維持し、BOMと空白を含むexactを許可し+1を拒否します。</summary>
     [TestMethod]
     [DataRow("\ufeff \n{}", true)]
     [DataRow("\ufeff \n[]", true)]
     [DataRow("\ufeff <html>", false)]
     [DataRow("            {}", true)]
+    [DataRow("\ufeff  /* 注記 */{}", true)]
+    [DataRow("      // note\n{}", true)]
+    [DataRow("      /tables/<meta>", false)]
+    [DataRow("      /", false)]
+    [DataRow("/", false)]
     public async Task SplitPrefix_CountsAllBytesAndEnforcesExactBound(string text, bool isJson)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text);
@@ -28,10 +33,12 @@ public sealed class ExternalPlaylistContentReaderTests
         Assert.AreEqual(bytes.Length + 1, excess.BytesRead);
     }
 
-    /// <summary>種別未判定の間はHTMLとJSONの上限の大きい方（この行ではJSON）まで読み、長い空白後のHTML判定では累積量を戻さず次のreadを始めません。</summary>
+    /// <summary>種別未判定の間はHTMLとJSONの上限の大きい方（この行ではJSON）まで読み、長い空白やスラッシュの後にHTMLと確定した時点で、次のreadを始めず累積量を検査します。</summary>
     [TestMethod]
     [DataRow("                     ", 13)]
     [DataRow("      <meta>", 7)]
+    [DataRow("      /tables/", 8)]
+    [DataRow("      / *", 8)]
     public async Task UnknownOrHtmlPrefix_StopsAtApplicableCumulativeBound(string text, int readBytes)
     {
         using var source = new ChunkStream(Encoding.UTF8.GetBytes(text), 1);
@@ -50,6 +57,10 @@ public sealed class ExternalPlaylistContentReaderTests
     [DataRow("      {", false, 7)]
     [DataRow("  <         ", true, 12)]
     [DataRow("  <          ", false, 13)]
+    [DataRow("      /*{}*/", false, 8)]
+    [DataRow("      //\n{}", false, 8)]
+    [DataRow("           /", true, 12)]
+    [DataRow("            /", false, 13)]
     public async Task UnknownKind_WithLargerHtmlLimit_UsesLargerBoundUntilDetermined(string text, bool accepted, int readBytes)
     {
         using var source = new ChunkStream(Encoding.UTF8.GetBytes(text), 1);

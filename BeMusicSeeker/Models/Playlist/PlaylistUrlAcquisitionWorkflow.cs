@@ -406,15 +406,23 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             return false;
         }
         return IsHtmlContentType(response)
-            || IsDownloadSourcePageUri(requestedUri)
-            || IsDownloadSourcePageUri(responseUri)
-            || IsKnownDownloadLandingPageResponseUri(requestedUri)
-            || IsKnownDownloadLandingPageResponseUri(responseUri);
+            || (IsDownloadSourcePageUri(requestedUri) || IsDownloadSourcePageUri(responseUri)
+                || IsMediaFireLandingPageUri(requestedUri) || IsMediaFireLandingPageUri(responseUri))
+                && !IsExplicitFileResponse(requestedUri, response);
     }
 
-    private static bool IsKnownDownloadLandingPageResponseUri(Uri uri)
+    private static bool IsExplicitFileResponse(Uri requestedUri, AppHttpResponse response)
     {
-        return IsMediaFireLandingPageUri(uri);
+        HttpContentHeaders headers = response?.ContentHeaders;
+        string mediaType = headers?.ContentType?.MediaType?.ToLowerInvariant();
+        if (mediaType is not ("application/octet-stream" or "binary/octet-stream" or "application/zip"
+            or "application/x-zip" or "application/x-zip-compressed" or "application/x-7z-compressed" or "application/vnd.rar"
+            or "application/x-rar" or "application/x-rar-compressed" or "application/x-lzh" or "application/x-lzh-compressed")
+            || !string.Equals(headers.ContentDisposition?.DispositionType, "attachment", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return IsDownloadAndInstallCandidateFileName(ResolveDownloadName(requestedUri, response).Disposition);
     }
 
     private static bool IsHtmlContentType(AppHttpResponse response)
@@ -493,14 +501,18 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return true;
         }
+        if (IsGoogleDriveFolderLink(uri))
+        {
+            return true;
+        }
         if (IsSharedDownloadPageResolutionCandidate(uri))
         {
             return false;
         }
-        string urlText = uri.ToString();
-        return urlText.EndsWith("/", StringComparison.OrdinalIgnoreCase)
-            || urlText.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)
-            || urlText.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
+        string path = uri.AbsolutePath;
+        return path.EndsWith("/", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsDownloadAndInstallCandidateFileName(string fileName)
@@ -614,6 +626,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     private static string ExtractGoogleDriveFileId(Uri uri)
     {
+        if (IsGoogleDriveFolderLink(uri))
+        {
+            return null;
+        }
         string[] segments = uri.AbsolutePath.Split(['/'], StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i + 2 < segments.Length; i++)
         {
@@ -688,7 +704,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     /// <summary>配布候補の同じ選択結果から対応する取得先だけを返します。</summary>
-    internal static Uri ResolveSharedDownloadPageUri(Uri pageUri, string html) => ResolveSharedDownloadPage(pageUri, html).resolvedUri;
+    internal static Uri ResolveSharedDownloadPageUri(Uri pageUri, string text) => ResolveSharedDownloadPage(pageUri, text).resolvedUri;
 
     private static bool IsGoogleDriveHost(Uri uri)
     {
@@ -741,7 +757,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             return false;
         }
         string decodedHref = href.Trim();
-        if (!Uri.TryCreate(pageUri, decodedHref, out Uri candidate) || !IsHttpOrHttps(candidate))
+        if (!Uri.TryCreate(pageUri, decodedHref, out Uri candidate) || !IsHttpOrHttps(candidate) || IsGoogleDriveFolderLink(candidate))
         {
             return false;
         }
@@ -838,7 +854,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 return null;
             }
         }
-        return DecodeDownloadPage(memoryStream.ToArray(), charSet);
+        return PlaylistHtmlDocument.DecodeDownloadDocument(memoryStream.GetBuffer().AsSpan(0, (int)memoryStream.Length), charSet);
     }
 
     // 無受信の期限は一回の実読取りだけに適用する。ヘッダー待ちの期限や書込み・解析、次の読取りへ時計を持ち越さない。

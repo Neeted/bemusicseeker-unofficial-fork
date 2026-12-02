@@ -12,7 +12,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     /// <summary>収集用の要求URIを作ります。異なる共有ページの確認クエリは別々に送ります。</summary>
     internal static Uri NormalizeCollectionRequest(Uri uri)
     {
-        if (uri == null || !uri.IsAbsoluteUri || !IsHttpOrHttps(uri)) { return null; }
+        if (uri == null || !uri.IsAbsoluteUri || !IsHttpOrHttps(uri) || IsGoogleDriveFolderLink(uri)) { return null; }
         return new UriBuilder(NormalizeDownloadUri(uri)) { Fragment = string.Empty }.Uri;
     }
 
@@ -61,21 +61,38 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     {
         try
         {
-            if (readText) { return DecodeDownloadPage(File.ReadAllBytes(path), charset); }
-            using var reader = new StreamReader(path, TryPageEncoding(charset) ?? Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            while (reader.Peek() >= 0 && char.IsWhiteSpace((char)reader.Peek())) { reader.Read(); }
-            // Json.NETが許容するコメントで始まる文書も従来通り解析へ渡します。
-            return reader.Peek() switch
+            if (!readText)
             {
-                '{' or '[' or '/' => reader.ReadToEnd(),
-                '<' => DecodeDownloadPage(File.ReadAllBytes(path), charset),
-                _ => null
-            };
+                using FileStream source = File.OpenRead(path);
+                Span<byte> prefix = stackalloc byte[4];
+                int prefixLength = source.ReadAtLeast(prefix, prefix.Length, false);
+                (Encoding bomEncoding, int preambleLength) = PlaylistHtmlDocument.GetBom(prefix[..prefixLength]);
+                Encoding charsetEncoding = bomEncoding == null ? PlaylistHtmlDocument.GetEncoding(charset) : null;
+                if (!MayReadCollectionFileDocument(source, bomEncoding ?? Encoding.UTF8, preambleLength)
+                    && (charsetEncoding == null || charsetEncoding.CodePage == Encoding.UTF8.CodePage
+                        || !MayReadCollectionFileDocument(source, charsetEncoding, preambleLength)))
+                {
+                    return null;
+                }
+            }
+            return PlaylistHtmlDocument.DecodeDownloadDocument(File.ReadAllBytes(path), charset);
         }
         catch (IOException failure)
         {
             throw new InvalidOperationException("Playlist collection input could not be read from staging.", failure);
         }
+    }
+
+    private static bool MayReadCollectionFileDocument(Stream source, Encoding encoding, int preambleLength)
+    {
+        source.Position = preambleLength;
+        using var reader = new StreamReader(source, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        while (reader.Peek() >= 0 && char.IsWhiteSpace((char)reader.Peek()))
+        {
+            reader.Read();
+        }
+        // スラッシュはJSONコメントとHTML断片の両方で使われるため、本文を読んで種別を判定します。
+        return reader.Peek() is '<' or '{' or '[' or '/';
     }
 
     /// <summary>実体を独立の一時領域に保存し、上限・無受信・途中回収は手動URL取得と同じ境界で扱います。</summary>

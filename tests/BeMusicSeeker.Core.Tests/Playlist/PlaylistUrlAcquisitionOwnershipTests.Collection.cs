@@ -1211,6 +1211,178 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(3, 0, 2, 0, cancel ? 0 : 1, cancel ? 1 : 0), dialogs.Messages.Single().MessageBoxText);
     }
 
+
+    /// <summary>未終端HTMLとコメントだけの配布ページを未解決にし、先行アンカーを要求せず次候補と後続譜面を取得します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionUnresolvedPage_SkipsPartialLinksAndContinues(bool commentOnly)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        var partial = new Uri("https://files.invalid/partial.zip");
+        const string next = "https://files.invalid/next.zip";
+        const string otherChart = "https://files.invalid/other.zip";
+        byte[] body = commentOnly ? "<!-- maintenance -->"u8.ToArray()
+            : Encoding.GetEncoding("shift_jis").GetBytes(BoundaryTruncatedManbowPage(partial, complete: false));
+        var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            var value when value == page.AbsoluteUri => CreateHttpResponse(uri, body, "text/html"),
+            next => CollectionResponse(uri, "a"),
+            otherChart => CollectionResponse(uri, "b"),
+            _ => throw new AssertFailedException("不完全なリンクを要求しました " + uri)
+        }));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, page.AbsoluteUri), CollectionRow(a, next), CollectionRow(b, otherChart)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri, next, otherChart }, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(new[] { "a", "b" }, install.Inspections.ToArray());
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+    }
+
+    /// <summary>既知の共有URLを実応答で振り分け、バイナリ添付だけを同じ保存名とバイト列で収集の実体検査に渡します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionKnownSharedAddress_StagesBinaryAttachmentOnly(bool html)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://www.mediafire.com/file/ID/landing.zip/file");
+        var final = new Uri("https://www.mediafire.com/file/ID/finished");
+        byte[] body = html ? "<html><body>Missing</body></html>"u8.ToArray() : [0x50, 0x4b, 0x03, 0x04, 0x80, 0xff];
+        var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(
+            CreateHttpResponse(uri, body, html ? "text/html" : "application/zip", "attachment; filename=actual.zip", responseUri: final)));
+        var install = new CollectionInstall
+        {
+            ObserveInput = (path, name) =>
+            {
+                Assert.IsFalse(html);
+                Assert.AreEqual("actual.zip", name);
+                CollectionAssert.AreEqual(body, File.ReadAllBytes(path));
+            },
+            Inspect = _ => CollectionArtifact("a", installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], page.AbsoluteUri)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri }, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(html ? 0 : 1, gateway.Writes);
+        Assert.AreEqual(html ? 0 : 1, install.Inspections.Count);
+        Assert.AreEqual(CollectionSummary(1, 0, html ? 0 : 1, 0, html ? 1 : 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+    }
+
+    /// <summary>表の明示文書と取得物から共有する純JSONでは、コメント・日本語・実体参照に見える値を保持し、各最終URIを基準にします。</summary>
+    [TestMethod]
+    [DataRow(false, "utf8")]
+    [DataRow(true, "utf8")]
+    [DataRow(true, "shiftjis")]
+    [DataRow(true, "bom")]
+    public async Task CollectionTableJson_PreservesLiteralValuesInDocumentAndSavedFile(bool sharedFileFirst, string encoding)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0];
+        var author = new Uri("https://files.invalid/site/table");
+        var header = new Uri("https://files.invalid/final/ref/header");
+        var finalHeader = new Uri("https://files.invalid/table/key/current");
+        var data = new Uri("https://files.invalid/table/data/rows.zip");
+        var finalData = new Uri("https://files.invalid/releases/current/index.zip");
+        var archive = new Uri(finalData, "配布.zip?from=entry&copy=1");
+        byte[] chartBody = [0x61, 0x80, 0xff];
+        var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            var value when value == author.AbsoluteUri => CreateHttpResponse(uri,
+                "/tables/<base href='../ref/'><meta content='header' name='BmSTable'>"u8.ToArray(), "text/html",
+                responseUri: new Uri("https://files.invalid/final/page/index")),
+            var value when value == header.AbsoluteUri => CreateHttpResponse(uri,
+                """{"note":"<meta charset=Shift_JIS> 日本語","data_url":"../data/rows.zip"}"""u8.ToArray(), "application/json", responseUri: finalHeader),
+            var value when value == data.AbsoluteUri => CreateJsonEncodingResponse(uri, finalData,
+                "/* コメント */ [{\"md5\":\"" + a + "\",\"title\":\"<meta charset=Shift_JIS> 日本語\",\"url\":\"配布.zip?from=entry&copy=1\"}]",
+                encoding, "application/octet-stream"),
+            var value when value == archive.AbsoluteUri => CreateHttpResponse(uri, chartBody, "application/zip"),
+            _ => throw new AssertFailedException("誤った相対参照 " + uri)
+        }));
+        var install = new CollectionInstall
+        {
+            ObserveInput = (path, name) =>
+            {
+                if (name.StartsWith("配布", StringComparison.Ordinal))
+                {
+                    CollectionAssert.AreEqual(chartBody, File.ReadAllBytes(path));
+                }
+            },
+            Inspect = content => CollectionArtifact(content.StartsWith("a", StringComparison.Ordinal) ? "a" : "", installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        object authorRow = CollectionRow(a, author.AbsoluteUri);
+        object fileRow = CollectionRow(a, data.AbsoluteUri);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(sharedFileFirst ? [fileRow, authorRow] : [authorRow])
+            .WaitAsync(TestContext.CancellationToken);
+
+        string[] requestOrder = sharedFileFirst
+            ? [data.AbsoluteUri, author.AbsoluteUri, header.AbsoluteUri, archive.AbsoluteUri]
+            : [author.AbsoluteUri, header.AbsoluteUri, data.AbsoluteUri, archive.AbsoluteUri];
+        CollectionAssert.AreEqual(requestOrder, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+    }
+
+    /// <summary>共有ページの純JSONを保存せずに読み、BOMとUTF-8を優先し、実Shift_JISの応答も最終URI基準の同じ配布ファイルへ解決します。</summary>
+    [TestMethod]
+    [DataRow("utf8")]
+    [DataRow("shiftjis")]
+    [DataRow("bom")]
+    public async Task CollectionStructuredJson_DecodesDirectPageBeforeStagingTheArchive(string encoding)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://venue.bmssearch.net/source/7");
+        var final = new Uri("https://venue.bmssearch.net/work/42/");
+        var archive = new Uri(final, "配布.zip?from=entry&copy=1");
+        const string json = """
+            /* コメント */ {"number":42,"exhibition":{"alias":"work"},"note":"<meta charset=Shift_JIS> 日本語",
+            "downloadLinks":[{"type":"CORE","downloadURL":"配布.zip?from=entry&copy=1"}]}
+            """;
+        byte[] payload = [0x61, 0x80, 0xff];
+        var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            var address when address == page.AbsoluteUri => CreateJsonEncodingResponse(uri, final, json, encoding),
+            var address when address == archive.AbsoluteUri => CreateHttpResponse(uri, payload, "application/zip"),
+            _ => throw new AssertFailedException("誤った配布先 " + uri)
+        }));
+        var install = new CollectionInstall
+        {
+            ObserveInput = (path, name) =>
+            {
+                Assert.AreEqual("配布.zip", name);
+                CollectionAssert.AreEqual(payload, File.ReadAllBytes(path));
+            },
+            Inspect = _ => CollectionArtifact("a", installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], page.AbsoluteUri)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri, archive.AbsoluteUri }, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(1, gateway.Writes);
+        Assert.AreEqual(1, install.Inspections.Count);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+    }
+
     private PlaylistWorkspaceViewModel CreateCollectionWorkspace(CollectionGateway gateway, CollectionInstall install,
         RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options,
         IPlaylistExternalPackageLookupHttpClient? http = null, Action<string>? log = null)
@@ -1357,6 +1529,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         internal Func<string, bool> CurrentOwned { get; init; } = _ => false;
         internal ConcurrentQueue<string> Inspections { get; } = new();
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
+        internal Action<string, string>? ObserveInput { get; init; }
         internal Func<string, PlaylistCollectionArtifact> Inspect { get; init; } = content => CollectionArtifact(content, installable: true);
         internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, bool, CancellationToken, Task<PlaylistCollectionInstallResult>> Apply { get; init; }
             = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Select(choice => choice.Md5).ToArray()));
@@ -1372,6 +1545,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         public Task<PlaylistCollectionArtifact> InspectBorrowedAsync(string physicalPath, string effectiveFileName, CancellationToken token,
             IReadOnlyCollection<PlaylistCollectionArtifact>? previouslyOpenedArchives = null)
         {
+            ObserveInput?.Invoke(physicalPath, effectiveFileName);
             string content = File.ReadAllText(physicalPath);
             Inspections.Enqueue(content);
             return Task.FromResult(Inspect(content));

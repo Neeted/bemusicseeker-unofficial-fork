@@ -125,7 +125,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
         }
     }
 
-    /// <summary>取得済みHTMLから通常の相対header/dataを保持して各一回だけ取得し、解析の再取得・別表採用・外部DTD通信を検出します。</summary>
+    /// <summary>取得済みShift_JISのHTMLから通常の相対header/dataを保持して各一回だけ取得し、解析の再取得・別表採用・外部DTD通信を検出します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
     public async Task LoadExternalTableAsync_UsesFetchedHtmlWithoutParserNetworkRequests()
@@ -149,14 +149,17 @@ public sealed partial class BmsPlaylistExternalLoadTests
             parserNetworkServer = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, Encoding.UTF8.GetBytes(parserFallbackHtml)));
 
             Uri pageUri = new(parserNetworkServer.Address, "pages/start.html");
-            Uri headerUri = new(parserNetworkServer.Address, "headers/main.json");
+            const string rawHeader = "../headers/表の定義.json?group=a&copy=1";
+            Uri headerUri = new(pageUri, rawHeader);
             Uri dataUri = new(parserNetworkServer.Address, "data/rows.json");
             Uri alternateHeaderUri = new(parserNetworkServer.Address, "headers/alternate.json");
             Uri alternateDataUri = new(parserNetworkServer.Address, "data/alternate.json");
             Uri externalDtdUri = new(parserNetworkServer.Address, "doctype/table.dtd");
 
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             string pageHtml = "<!DOCTYPE html SYSTEM \"" + externalDtdUri.AbsoluteUri + "\">"
-                + "<html><head><meta content=\"../headers/main.json\" name=\"bmstable\"></head>"
+                + "<html><head><META ChArSeT='Shift_JIS'>"
+                + "<META CoNtEnT='../headers/表の定義.json?group=a&amp;copy=1' NaMe=BMSTABLE></head>"
                 + "<body>table A</body></html>";
             var responses = new Dictionary<Uri, string>
             {
@@ -166,7 +169,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
                 [alternateHeaderUri] = "{\"name\":\"Table B\",\"symbol\":\"B\",\"data_url\":\"../data/alternate.json\"}",
                 [alternateDataUri] = "[{\"md5\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"title\":\"Song B\",\"artist\":\"Artist B\",\"level\":\"2\"}]"
             };
-            handler = new RecordedExternalTableHttpMessageHandler(responses);
+            handler = new RecordedExternalTableHttpMessageHandler(responses, pageUri);
             transport = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
             var appHttpClient = new AppHttpClient(transport, TimeProvider.System);
             var recommendedTableOwner = new PlaylistRecommendedTableOwner(
@@ -189,7 +192,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
             Assert.AreEqual("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", table.entries.Single().md5);
             Assert.AreEqual("Song A", table.entries.Single().title);
             Assert.AreEqual(pageUri, table.Page_url);
-            Assert.AreEqual("../headers/main.json", table.Header_url.OriginalString);
+            Assert.AreEqual(rawHeader, table.Header_url.OriginalString);
             Assert.AreEqual("../data/rows.json", table.Data_url.OriginalString);
             Assert.AreEqual(headerUri, table.GetAbsoluteHeaderUrl());
             Assert.AreEqual(dataUri, table.GetAbsoluteDataUrl());
@@ -312,10 +315,13 @@ public sealed partial class BmsPlaylistExternalLoadTests
         }
     }
 
-    /// <summary>dataの実転送先を公開基準にして相対entryを読み、取得済み表の実登録・別readonly DB・新readerでも同じ参照と元同期元を保ちます。</summary>
+    /// <summary>HTMLでは実metaと最初のbaseでヘッダーを取得し、元ページと参照を登録・DB再読込みで確認します。
+    /// dataの実転送先を公開基準にして相対entryを読み、取得済み表の実登録・別readonly DB・新readerでも同じ参照と元同期元を保ちます。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
-    public async Task RegistrateExternalTableAsync_RedirectedDataPreservesReferencesAfterDatabaseReload()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RegistrateExternalTableAsync_RedirectedDataPreservesReferencesAfterDatabaseReload(bool htmlPage)
     {
         var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var httpServers = new List<SingleRequestHttpServer>();
@@ -355,14 +361,39 @@ public sealed partial class BmsPlaylistExternalLoadTests
             Uri finalData = new(final.Address, "published/current/rows.json");
             SingleRequestHttpServer redirect = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, [], responseStatusCode: HttpStatusCode.Redirect,
                 additionalResponseHeaders: "Location: " + finalData.AbsoluteUri + "\r\n"));
-            SingleRequestHttpServer header = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, Encoding.UTF8.GetBytes(
-                "{\"name\":\"Data redirect\",\"symbol\":\"D\",\"data_url\":\"" + new Uri(redirect.Address, "old/rows.json").AbsoluteUri + "\"}")));
+            string json = "{\"name\":\"Data redirect\",\"symbol\":\"D\",\"data_url\":\""
+                + new Uri(redirect.Address, "old/rows.json").AbsoluteUri + "\"}";
+            string headerPath = htmlPage ? "/published/表の定義.json?group=a&copy=1" : "/definitions/header.json";
+            string headerTarget = new Uri(new Uri("http://localhost"), headerPath).PathAndQuery;
+            const string pagePath = "/definitions/index.html";
+            SingleRequestHttpServer header;
+            if (htmlPage)
+            {
+                const string html = """
+                    <html><head>
+                      <!-- <meta name="bmstable" content="wrong-comment.json"> -->
+                      <div name="bmstable" content="wrong-element.json"></div>
+                      <META ChArSeT='UTF-8'>
+                      <base target="_blank"><base href="../published/"><base href="/wrong/">
+                      <META CoNtEnT='表の定義.json?group=a&amp;copy=1' NaMe=BMSTABLE>
+                    </head></html>
+                    """;
+                header = OwnHttpServer(SingleRequestHttpServer.StartFiniteResponses(httpOperation.Token, [
+                    new(pagePath, Encoding.UTF8.GetBytes(html)),
+                    new(headerTarget, Encoding.UTF8.GetBytes(json))
+                ]));
+            }
+            else
+            {
+                header = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, Encoding.UTF8.GetBytes(json)));
+            }
             string songPath = CreateTempSongDbPath(databaseScope, directory);
             playlist = new TestBmsPlaylist(databaseScope, songPath, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false }, uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = new ObservableCollection<BMSTable>() };
             OwnStartupWork(playlist, nameof(playlist));
-            Uri originalHeader = new(header.Address, "definitions/header.json");
-            Task<BMSTable> loading = playlist.ExternalSyncOwner.LoadExternalTableAsync(originalHeader, cancellationToken: cancellation.Token);
+            Uri storedHeader = new(header.Address, headerPath);
+            Uri? originalPage = htmlPage ? new Uri(header.Address, pagePath) : null;
+            Task<BMSTable> loading = playlist.ExternalSyncOwner.LoadExternalTableAsync(originalPage ?? storedHeader, cancellationToken: cancellation.Token);
             operation = loading;
             BMSTable loaded = await SingleRequestHttpServer.AwaitOperationAsync(loading, httpRequests, httpOperation.Token);
             Uri expectedUrl = new(final.Address, "published/packages/song.zip?Token=A");
@@ -372,13 +403,14 @@ public sealed partial class BmsPlaylistExternalLoadTests
             operation = registration;
             BMSTable registered = await SingleRequestHttpServer.AwaitOperationAsync(registration, httpRequests, httpOperation.Token);
             Assert.AreSame(registered, playlist.BMSTables.Single());
-            Assert.IsNull(registered.Page_url);
-            Assert.AreEqual(originalHeader, registered.Header_url);
+            Assert.AreEqual(originalPage, registered.Page_url);
+            Assert.AreEqual(storedHeader, registered.Header_url);
             AssertRedirectedEntries(registered, finalData, expectedUrl, expectedDiff);
             using (LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songPath).OpenSongDbReadOnly())
             {
                 BMSTable persisted = db.Table<BMSTable>().Single();
-                Assert.AreEqual(originalHeader, persisted.Header_url);
+                Assert.AreEqual(originalPage, persisted.Page_url);
+                Assert.AreEqual(storedHeader, persisted.Header_url);
                 Assert.AreEqual(finalData, persisted.GetAbsoluteDataUrl());
                 LR2SongDBExtended.playlist_entry entry = db.Table<LR2SongDBExtended.playlist_entry>().Single();
                 Assert.AreEqual(expectedUrl, new Uri(entry.url));
@@ -390,10 +422,10 @@ public sealed partial class BmsPlaylistExternalLoadTests
             await SingleRequestHttpServer.AwaitOperationAsync(operation, httpRequests, httpOperation.Token);
             BMSTable hydrated = reader.BMSTables.Single();
             reader.EnsurePlaylistEntriesLoaded(hydrated, "redirect-data-test");
-            Assert.IsNull(hydrated.Page_url);
-            Assert.AreEqual(originalHeader, hydrated.Header_url);
+            Assert.AreEqual(originalPage, hydrated.Page_url);
+            Assert.AreEqual(storedHeader, hydrated.Header_url);
             AssertRedirectedEntries(hydrated, finalData, expectedUrl, expectedDiff);
-            CollectionAssert.AreEqual(new[] { "/definitions/header.json" }, header.RequestTargets);
+            CollectionAssert.AreEqual(htmlPage ? new[] { pagePath, headerTarget } : new[] { headerTarget }, header.RequestTargets);
             CollectionAssert.AreEqual(new[] { "/old/rows.json" }, redirect.RequestTargets);
             CollectionAssert.AreEqual(new[] { "/published/current/rows.json" }, final.RequestTargets);
             await (Task.WhenAll(header.Completion, redirect.Completion, final.Completion)).WaitAsync(httpOperation.Token);
@@ -553,10 +585,12 @@ public sealed partial class BmsPlaylistExternalLoadTests
         Assert.AreEqual("/share/data/score.json", uncDataUri.AbsolutePath);
     }
 
-    /// <summary>ヘッダー参照のないHTMLは専用例外として同期入口へ返し、JSONと誤認した成功や失敗の置換を防ぎます。</summary>
+    /// <summary>ヘッダー参照のないHTMLやコメントだけの応答は、同期入口からヘッダー未検出の専用例外を返します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
-    public void LoadExternalTable_HtmlWithoutHeaderMeta_ThrowsHeaderUriNotFound()
+    [DataRow("<html><head><title>No header</title></head><body>moved</body></html>")]
+    [DataRow("<!-- maintenance -->")]
+    public void LoadExternalTable_HtmlWithoutHeaderMeta_ThrowsHeaderUriNotFound(string html)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string tempDirectory = Path.Combine(migrationWorkspace.RootDirectory, "BmsPlaylistExternalLoadTests", Guid.NewGuid().ToString("N"));
@@ -564,7 +598,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
         try
         {
             string htmlPath = Path.Combine(tempDirectory, "table.html");
-            File.WriteAllText(htmlPath, "<html><head><title>No header</title></head><body>moved</body></html>", Encoding.UTF8);
+            File.WriteAllText(htmlPath, html, Encoding.UTF8);
 
             string songDbPath = CreateTempSongDbPath(databaseScope, tempDirectory);
             var playlist = new TestBmsPlaylist(databaseScope, songDbPath, lr2PlaylistFolderSynchronization: new TestLr2PlaylistFolderSynchronizationPort(databaseScope, songDbPath), uiScheduler: new TestUiScheduler(() => null), settings: testSettings);
@@ -580,10 +614,12 @@ public sealed partial class BmsPlaylistExternalLoadTests
         }
     }
 
-    /// <summary>閉じタグ欠損とmeta属性順の違いを受理し、HTMLから相対ヘッダーを取得して表の名称・記号・行を復元します。</summary>
+    /// <summary>閉じタグの省略や先頭にパス文字列のあるHTML断片から実metaを読み、textarea内のbaseやmetaを使わず表を復元します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
-    public void LoadExternalTable_UnclosedHtmlWithReorderedMetaAttributes_LoadsSuccessfully()
+    [DataRow("<html><head><meta content=\"header.json\" name=\"bmstable\"><title>unfinished")]
+    [DataRow("/tables/<textarea><base href='missing/'><meta name='bmstable' content='ignored.json'></textarea><meta content='header.json' name='bmstable'>")]
+    public void LoadExternalTable_WithRealHeaderMeta_LoadsSuccessfully(string html)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string tempDirectory = Path.Combine(migrationWorkspace.RootDirectory, "BmsPlaylistExternalLoadTests", Guid.NewGuid().ToString("N"));
@@ -593,10 +629,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
             string htmlPath = Path.Combine(tempDirectory, "table.html");
             string headerJsonPath = Path.Combine(tempDirectory, "header.json");
             string scoreJsonPath = Path.Combine(tempDirectory, "score.json");
-            File.WriteAllText(
-                htmlPath,
-                "<html><head><meta content=\"header.json\" name=\"bmstable\"><title>unfinished",
-                Encoding.UTF8);
+            File.WriteAllText(htmlPath, html, Encoding.UTF8);
             File.WriteAllBytes(headerJsonPath, CreateUtf8BomBytes(
                 "{\"name\":\"UnclosedHtml\",\"symbol\":\"U\",\"data_url\":\"./score.json\"}"));
             File.WriteAllBytes(scoreJsonPath, CreateUtf8BomBytes(
@@ -607,6 +640,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
 
             BMSTable table = playlist.ExternalSyncOwner.LoadExternalTable(new Uri(htmlPath));
 
+            Assert.AreEqual(new Uri(headerJsonPath), table.GetAbsoluteHeaderUrl());
             Assert.AreEqual("UnclosedHtml", table.name);
             Assert.AreEqual("U", table.symbol);
             Assert.AreEqual(1, table.entries.Count);
@@ -1060,12 +1094,14 @@ public sealed partial class BmsPlaylistExternalLoadTests
     private sealed class RecordedExternalTableHttpMessageHandler : HttpMessageHandler
     {
         private readonly IReadOnlyDictionary<Uri, string> responses;
+        private readonly Uri htmlPage;
         private readonly List<Uri> requestUris = [];
 
-        /// <summary>要求先ごとの合成応答を設定し、アプリ側の取得を記録します。</summary>
-        internal RecordedExternalTableHttpMessageHandler(IReadOnlyDictionary<Uri, string> responses)
+        /// <summary>要求先ごとの合成応答を設定し、HTMLページだけShift_JISの本文をcharsetなしで返します。</summary>
+        internal RecordedExternalTableHttpMessageHandler(IReadOnlyDictionary<Uri, string> responses, Uri htmlPage)
         {
             this.responses = responses ?? throw new ArgumentNullException(nameof(responses));
+            this.htmlPage = htmlPage;
         }
 
         /// <summary>アプリのHTTP経路が取得したURIの記録です。</summary>
@@ -1087,10 +1123,17 @@ public sealed partial class BmsPlaylistExternalLoadTests
             {
                 throw new HttpRequestException("Unexpected external table request: " + requestUri);
             }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            HttpContent content;
+            if (requestUri == htmlPage)
             {
-                Content = new StringContent(responseBody, Encoding.UTF8, "application/json")
-            });
+                content = new ByteArrayContent(Encoding.GetEncoding("shift_jis").GetBytes(responseBody));
+                content.Headers.ContentType = new("text/html");
+            }
+            else
+            {
+                content = new StringContent(responseBody, Encoding.UTF8, "application/json");
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }
     }
 

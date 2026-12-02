@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Newtonsoft.Json.Linq;
 using Ribbit.Net;
+using static BeMusicSeeker.Models.PlaylistHtmlDocument;
 
 namespace BeMusicSeeker.Models;
 
@@ -137,35 +138,31 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             PlaylistCollectionDocumentKind.TableHeader => ParseCollectionTableHeader(responseUri, PlaylistCollectionJson.Parse(text)),
             PlaylistCollectionDocumentKind.TableData => ParseCollectionTableData(responseUri, PlaylistCollectionJson.Parse(text)),
             PlaylistCollectionDocumentKind.VenueManifest => ParseCollectionVenueManifest(responseUri, PlaylistCollectionJson.Parse(text)),
-            _ => ParseCollectionDownloadPage(responseUri, text)
+            _ => ParseCollectionDownloadPage(responseUri, text, PlaylistCollectionJson.Parse(text))
         };
     }
 
-    private static PlaylistCollectionPage ParseCollectionDownloadPage(Uri responseUri, string text, JToken json = null)
+    private static PlaylistCollectionPage ParseCollectionDownloadPage(Uri responseUri, string text, JToken json)
     {
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
-        XDocument document = TryParseDownloadPage(text);
-        if (document == null)
-        {
-            return new PlaylistCollectionPage(links);
-        }
-        if (ResolveSharedDownloadPageLinks(responseUri, document, collectAll: true, json) is { } shared)
+        XDocument document = ParsePageHtml(text, json);
+        Uri referenceBase = GetReferenceBase(document, responseUri);
+        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, collectAll: true, json) is { } shared)
         {
             links.AddRange(shared.links.Select(uri => (uri, shared.role, PlaylistCollectionDocumentKind.Download)));
-            if (IsVenueBmsSearchUri(responseUri))
+            if (document != null && IsVenueBmsSearchUri(responseUri))
             {
-                foreach (Uri manifestUri in FindVenueManifestUris(responseUri, document))
+                foreach (Uri manifestUri in FindVenueManifestUris(responseUri, referenceBase, document))
                 {
                     links.Add((manifestUri, null, PlaylistCollectionDocumentKind.VenueManifest));
                 }
             }
         }
-        else
+        else if (document != null)
         {
-            foreach (XElement meta in document.Descendants().Where(element => Tag(element, "meta")
-                && string.Equals(Attribute(element, "name")?.Trim(), "bmstable", StringComparison.OrdinalIgnoreCase)))
+            foreach (string content in ReadTableHeaderReferences(document))
             {
-                if (PlaylistCollectionJson.TryResolveHttpUri(responseUri, Attribute(meta, "content"), out Uri headerUri))
+                if (PlaylistCollectionJson.TryResolveHttpUri(referenceBase, content, out Uri headerUri))
                 {
                     links.Add((headerUri, null, PlaylistCollectionDocumentKind.TableHeader));
                     break;
@@ -210,14 +207,14 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return new PlaylistCollectionPage(index);
     }
 
-    private static IEnumerable<Uri> FindVenueManifestUris(Uri pageUri, XDocument document)
+    private static IEnumerable<Uri> FindVenueManifestUris(Uri pageUri, Uri referenceBase, XDocument document)
     {
         string manifestPath = pageUri.AbsolutePath.TrimEnd('/') + "/manifest";
-        foreach (XElement link in document.Descendants().Where(element => Tag(element, "a")))
+        foreach (XElement link in FindElements(document, "a"))
         {
             if (Uri.TryCreate(Attribute(link, "href")?.Trim(), UriKind.Absolute, out Uri binder)
                 && binder is { Scheme: "bndlr", Host: "manifest", AbsolutePath: "/bms", UserInfo.Length: 0, IsDefaultPort: true }
-                && PlaylistCollectionJson.TryResolveHttpUri(pageUri, GetQueryParameter(binder, "url"), out Uri manifestUri)
+                && PlaylistCollectionJson.TryResolveHttpUri(referenceBase, GetQueryParameter(binder, "url"), out Uri manifestUri)
                 && manifestUri is { Scheme: "https", Host: "venue.bmssearch.net", IsDefaultPort: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 }
                 && manifestUri.AbsolutePath == manifestPath)
             {

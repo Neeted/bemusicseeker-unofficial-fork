@@ -276,7 +276,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
 /// <summary>外部提供元と配布ページで使う、取得済み JSON の値と参照を読み取ります。</summary>
 internal static class PlaylistCollectionJson
 {
-    /// <summary>JSON 本文を解析し、空または構文不正なら <see langword="null"/> を返します。</summary>
+    /// <summary>Json.NETが受理するコメントを読み飛ばして本文を解析し、空または構文不正なら <see langword="null"/> を返します。</summary>
     internal static JToken Parse(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -285,7 +285,7 @@ internal static class PlaylistCollectionJson
         }
         try
         {
-            return JToken.Parse(json);
+            return JToken.Parse(json, new JsonLoadSettings { CommentHandling = CommentHandling.Ignore });
         }
         catch (JsonException)
         {

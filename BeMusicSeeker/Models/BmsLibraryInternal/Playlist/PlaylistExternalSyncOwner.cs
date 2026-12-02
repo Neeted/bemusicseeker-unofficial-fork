@@ -1,16 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using Ribbit.Net;
-using Sgml;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -222,11 +218,15 @@ internal sealed class PlaylistExternalSyncOwner
             else
             {
                 responsePageUri = responseUri;
-                if (!TryResolveHeaderUri(input, responsePageUri, out headerUri))
+                XDocument document = PlaylistHtmlDocument.Parse(input);
+                string headerReference = document == null ? null : PlaylistHtmlDocument.ReadTableHeaderReferences(document).FirstOrDefault();
+                if (headerReference == null)
                 {
                     throw new PlaylistHeaderUriNotFoundException(originalPageUri);
                 }
-                resolvedHeaderUri = !headerUri.IsAbsoluteUri ? new Uri(responsePageUri, headerUri) : headerUri;
+                headerUri = new Uri(headerReference, UriKind.RelativeOrAbsolute);
+                Uri referenceBase = PlaylistHtmlDocument.GetReferenceBase(document, responsePageUri);
+                resolvedHeaderUri = headerUri.IsAbsoluteUri ? headerUri : new Uri(referenceBase, headerUri);
                 (headerJson, _, responseHeaderUri) = await GetExternalContentAsync(resolvedHeaderUri, options, cancellationToken).ConfigureAwait(false);
             }
 
@@ -237,7 +237,7 @@ internal sealed class PlaylistExternalSyncOwner
             }
             bmsTable.LoadHeaderJSON(headerJson, datePolicy, pageUri, headerUri, preserveLoadedCompatPrefix: baseTable != null,
                 logDateWarning: logWarning, dateContext: "operation=" + operation + " source=" + FormatUriForLog(originalPageUri) + " uri=" + FormatUriForLog(responseHeaderUri));
-            // 元pageは次の同期元として保ち、転送で意味が変わった相対headerだけを材料化する。
+            // 元pageは次の同期元として保ち、転送やbaseで参照先が変わる相対headerだけを材料化する。
             if (!Uri.Equals(bmsTable.GetAbsoluteHeaderUrl(), resolvedHeaderUri))
             {
                 bmsTable.Header_url = resolvedHeaderUri;
@@ -312,7 +312,8 @@ internal sealed class PlaylistExternalSyncOwner
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline?.Token ?? CancellationToken.None);
         using AppHttpResponse response = await httpClient.OpenReadAsync(uri, Timeout.InfiniteTimeSpan, cancellation.Token).ConfigureAwait(false);
         (string text, bool isJson) = await ExternalPlaylistContentReader.ReadAsync(
-            response.ResponseStream, detectKind, options.HtmlLimitBytes, options.JsonLimitBytes, cancellation.Token).ConfigureAwait(false);
+            response.ResponseStream, detectKind, options.HtmlLimitBytes, options.JsonLimitBytes, cancellation.Token,
+            response.ContentHeaders?.ContentType?.CharSet).ConfigureAwait(false);
         return (text, isJson, response.ResponseUri);
     }
 
@@ -1525,58 +1526,6 @@ internal sealed class PlaylistExternalSyncOwner
         internal IReadOnlyList<BMSTable> RegisteredTables { get; init; } = [];
 
         internal IReadOnlyList<BMSTable> MigratedCustomFolderTables { get; init; } = [];
-    }
-
-    private static bool TryResolveHeaderUri(string input, Uri pageUri, out Uri headerUri)
-    {
-        headerUri = null;
-        if (string.IsNullOrWhiteSpace(input) || pageUri == null)
-        {
-            return false;
-        }
-
-        var errorLog = new StringBuilder();
-        try
-        {
-            XDocument document;
-            // 取得済み本文だけを解析し、parserへの通信委譲でHTTP ownerの期限・取消しを迂回させない。
-            using (var reader = new SgmlReader
-            {
-                InputStream = new StringReader(input),
-                IgnoreDtd = true,
-                ErrorLog = new StringWriter(errorLog)
-            })
-            {
-                document = XDocument.Load(reader);
-            }
-
-            XNamespace ns = document.Root.Name.Namespace;
-            string value = (from item in document.Descendants(ns + "meta")
-                            let name = item.Attribute("name")
-                            let content = item.Attribute("content")
-                            where name != null && content != null
-                                && name.Value == "bmstable"
-                                && !string.IsNullOrWhiteSpace(content.Value)
-                            select content.Value).FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                headerUri = new Uri(value, UriKind.RelativeOrAbsolute);
-                return true;
-            }
-        }
-        catch
-        {
-        }
-
-        Match match = new Regex(
-            "name\\s*=\\s*\"bmstable\"[^<>]*content\\s*=\\s*\"([^?\"<>]+)[\"?<>]",
-            RegexOptions.IgnoreCase).Match(input);
-        if (!match.Success || string.IsNullOrWhiteSpace(match.Groups[1].Value))
-        {
-            return false;
-        }
-        headerUri = new Uri(match.Groups[1].Value, UriKind.RelativeOrAbsolute);
-        return true;
     }
 
     private static string FormatUriForLog(Uri uri)

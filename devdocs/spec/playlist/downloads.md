@@ -68,7 +68,7 @@ APIや行に明示されたHTTP(S)の候補は拡張子で限定せず、配布�
 
 ### ファイル判定と上限
 
-対応譜面は `.bme`、`.bms`、`.bml`、`.pms`、`.bmson`、アーカイブは `.zip`、`.7z`、`.rar`、`.lzh` です。保存名は `Content-Disposition` を最優先とし、その指定がなければ、対応する名前を持つ最終応答のURI、最終応答のURIを基準に解決した `Location`、要求URIの順に求めます。元URLのクエリの有無で優先を変えません。最終応答のURIの名前が無効なら `Location`、`Location` の名前も無効なら要求URIの名前を使います。取得済み応答の候補だけを使い、名前を得るための追加通信や拡張子の推測は行いません。既知の共有ページでは末尾の拡張子よりページ解決を優先します。HTML型の応答をアーカイブとして保存しません。
+対応譜面は `.bme`、`.bms`、`.bml`、`.pms`、`.bmson`、アーカイブは `.zip`、`.7z`、`.rar`、`.lzh` です。保存名は `Content-Disposition` を最優先とし、その指定がなければ、対応する名前を持つ最終応答のURI、最終応答のURIを基準に解決した `Location`、要求URIの順に求めます。元URLのクエリの有無で優先を変えません。最終応答のURIの名前が無効なら `Location`、`Location` の名前も無効なら要求URIの名前を使います。取得済み応答の候補だけを使い、名前を得るための追加通信や拡張子の推測は行いません。取得前に見る末尾と拡張子はURLのパスだけで判定します。既知の共有URLも、バイナリのメディア型と対応するattachment名が揃った応答は保存へ渡します。それ以外の既知の共有ページではページの解決を優先します。HTML型の応答をアーカイブとして保存しません。
 
 `Content-Length=0` は要ブラウザー、宣言長または実コピー量が1ファイル上限（既定512 MiB、設定で1〜16384 MiB）を超えた場合はサイズ上限です。宣言長と実コピー量はそれぞれ独立に判定し、どちらも上限ちょうどは許可します。宣言長で拒否する場合は書込みを始めず、拒否した取得物は残しません。共有ページのHTML解析は、1ファイル上限と独立に2 MiBまでで、宣言長が2 MiB以下ならその上限が小さくても解決します。`filename*` をRFC 5987として優先し、`filename` がUTF-8をLatin-1として読んだ文字化けなら復元します。URIの名前はパーセント復号します。
 
@@ -89,27 +89,29 @@ Driveのキーは一度復号した値をクエリ値として符号化し、繰
 
 通常一括・外部API一括の成功済み集合、外部APIの失敗済み集合、共有ページの循環、venueの非CORE除外に同じ大小文字の意味を使います。先行失敗はcaseが異なる別実体を塞がず、同じ失敗実体は操作内で再取得しません。循環にはfragmentを除いたURI全体を使い、確認フォーム等に必要なquery遷移を保ちます。成功・失敗・非CORE除外には共有ファイルID等の実体キーを使います。比較のための通信・再試行・操作をまたぐキャッシュは追加しません。
 
-取得済みのHTMLとJSONは、構造として解析します。文字コードは、BOM、有効なHTTPの `charset`、本文先頭の `meta`、UTF-8の順に決めます。不明な `charset` は `meta` へ進み、`http-equiv` のShift-JISも扱います。属性とJSON文字列は一回だけ復号し、解析器に通信を委ねません。
+取得済みのHTMLとJSONは、構造として解析します。HTMLの文字コードはBOM、有効なHTTPの `charset`、先頭4096バイト内で完結した実際の `meta` の `charset` または `http-equiv`、UTF-8の順に決めます。コメントや途切れた宣言は文字コードの指定に使いません。純JSONはJSONとして直接読み、HTMLの文字コード宣言や実体参照を解釈しません。配布・収集の純JSONはBOM、有効なUTF-8の順で優先し、UTF-8で読めない場合だけ有効なHTTP charsetを使います。HTMLとJSONのどちらも解析器に通信を委ねません。コメントだけで文書要素のない応答や全文を解析できないHTMLは、先行リンクを使わず、単体取得は元URLのブラウザー代替、一括取得は要ブラウザー、収集は次候補への継続として扱います。
+
+HTMLのリンク・フォーム・meta・baseは実要素だけを読み、textareaなどのテキスト要素内は参照元にしません。相対参照は、最終応答URIに対する最初のhref付き `base` の解決結果を基準にします。その `base` が不正なら文書URIを使います。純JSONとHTMLに埋め込まれたJSONの相対参照には、本文を取得した最終応答URIを使います。
 
 当該作品の配布候補とそのscheme検査は同じ集合を使います。無関係な `mailto` や `javascript` を理由に、取得や元ページへのブラウザー代替を拒否しません。通常のURL取得では、本体候補が非HTTPだけなら入力エラーとし、非HTTPへ要求しません。対応候補を選んで通信を開始した後は別候補へ再試行しません。外部取得元からの収集では、同じ配布構造が示す複数のHTTP(S)ミラーを掲載順に候補とします。
 
 | HTMLの取得元 | 解決方法と制限 |
 | --- | --- |
-| Google Drive / usercontent | `download-form` のGETフォームとhidden入力。actionはDrive系ホストのHTTP(S)だけ。 |
-| MediaFire | `downloadButton` または `popsok` のリンク。MediaFire自身またはそのサブドメインだけ。 |
-| `manbow.nothing.sh/event.cgi` | 大小文字・空白を正規化したDownloadAddress見出しの隣接配布セル。通常URL取得は先頭のリンクと後続の明示本体ミラーのうち、従来の解決条件に合う先頭候補を使う。省略タグでも次項目へ探索を広げない。 |
+| Google Drive / usercontent | `download-form` のGETフォームと有効な名前付きhidden入力。actionはDrive系ホストのHTTP(S)だけ。 |
+| MediaFire | MediaFire自身またはそのサブドメイン向けの `id=downloadButton` と、クラス名に `popsok` を持つリンク。手動取得では有効なIDのリンクを優先し、収集では両方を掲載順に採用する。 |
+| `manbow.nothing.sh/event.cgi` | 大小文字・空白を正規化したDownloadAddress見出しの隣接配布セル。通常URL取得は、追加物も含めた先頭の実リンクと後続の明示本体ミラーのうち、従来の解決条件に合う先頭候補を使う。省略タグでも次項目へ探索を広げない。 |
 | `venue.bmssearch.net` の末尾が数値の作品ページ | 埋込みの `type: CORE` の `downloadURL` またはリンク。イベント全体の `packages` を除き、リンク経由でも復活させない。 |
 | `bmssearch.net/bmses/` | 埋込みの `downloads[].url` またはリンク。 |
 
 通常のURL取得では後二者の解決先を直接アーカイブまたは既知の共有ページに限定し、他の作品・会場ページへ再帰しません。再帰は最大4段、フラグメントを除いたURIで循環を止めます。解決先にも同じURI・サイズ・ファイル判定を適用します。
 
-収集ではvenue・BMS SEARCHの当該作品の明示配布欄に加え、ManbowのDownloadAddress欄の本体・明示ミラーも、拡張子やホストを問わずHTTP(S)候補とします。Manbowでは取得先の `href` を持つアンカーをリンクとして扱います。リンク本文と同じ行の説明から追加BGA・差分（英語では単語 `DIFF`）などを除き、残った先頭の本体と後続の明示本体ミラーを掲載順に選びます。リンクの直前にある説明はそのリンクに、行末にある後置の説明は直前のリンクに適用します。同じ行の二つのリンクに挟まれた説明は後ろのリンクに属します。差分候補からこのページに到達しても解決先は本体とし、パッケージ候補から到達した場合は対象譜面の実照合を要するパッケージの役割を保ちます。Driveのフォルダは候補から外します。識別子なしの旧埋込みや旧anchorには従来の解決先条件を適用します。
+収集ではvenue・BMS SEARCHの当該作品の明示配布欄に加え、ManbowのDownloadAddress欄の本体・明示ミラーも、拡張子やホストを問わずHTTP(S)候補とします。Manbowでは取得先の `href` を持つアンカーをリンクとして扱います。リンク本文と同じ行の説明から追加BGA・差分（英語では単語 `DIFF`）などを除き、残った先頭の本体と後続の明示本体ミラーを掲載順に選びます。BGA同梱・反映済み・全部入りは本体の説明として扱います。リンクの直前にある説明はそのリンクに、行末にある後置の説明は直前のリンクに適用します。同じ行の二つのリンクに挟まれた説明は後ろのリンクに属します。差分候補からこのページに到達しても解決先は本体とし、パッケージ候補から到達した場合は対象譜面の実照合を要するパッケージの役割を保ちます。Driveのフォルダは `id` や `resourcekey` が付いていてもファイルURLへ変換せず、候補から外します。識別子なしの旧埋込みや旧anchorには従来の解決先条件を適用します。
 
 Driveフォルダ、JavaScript操作、CAPTCHA、ログイン、同意フォーム、ブラウザーの取得イベントが必要な配布元は自動解決しません。埋込み解析は現在の形式に依存し、形式変更を成功と推定しません。
 
-venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE、BMS SEARCHはURLの作品IDに一致しdownloads[].urlを持つ完全データを使います。同ID省略形・relatedLinks・別作品・イベントpackagesは除きます。当該配布構造が読めたら除外物をanchorで復活させません。収集では、BMS SEARCHの作品IDとタイトルを持つ省略形だけがある場合も、関連リンクや任意のanchorを配布候補に加えません。既知Next文字列を文書順に連結し、通常JSONレコードだけを読み、I/HL等や汎用Flight参照解決は扱いません。純JSONとHTMLの埋込みJSONはそれぞれ一度だけ読み、配布候補の掲載順を保ちます。識別子なしの旧埋込みとanchorだけの既存入力は維持します。
+venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE、BMS SEARCHはURLの作品IDに一致しdownloads[].urlを持つ完全データを使います。同ID省略形・relatedLinks・別作品・イベントpackagesは除きます。両入口でvenueのイベントパッケージとBMS SEARCHの別IDの完全データを、同じ配布先がanchorにあっても除外します。収集では、BMS SEARCHの作品IDとタイトルを持つ省略形だけがある場合も、関連リンクや任意のanchorを配布候補に加えません。既知Next文字列を文書順に連結し、通常JSONレコードだけを読み、I/HL等や汎用Flight参照解決は扱いません。純JSONとHTMLの埋込みJSONはそれぞれ一度だけ読み、配布候補の掲載順を保ちます。識別子なしの旧埋込みとanchorだけの既存入力は維持します。
 
-既知の作品・共有ページでは、そのページ専用の配布構造から候補を取得します。それ以外の一般HTMLでは、作者が明示した `meta[name=bmstable]` の `content` を難度表ヘッダーとして読みます。`data_url` の指す表を一度解析してMD5で索引化し、対象MD5に一致する行の `url` を本体、`url_diff` を差分とします。HTML、ヘッダー、表データの各段で、相対参照はその応答の最終URIから解決します。作者HTMLの任意リンクは候補にしません。
+既知の作品・共有ページでは、そのページ専用の配布構造から候補を取得します。それ以外の一般HTMLでは、作者が明示した `meta[name=bmstable]` の `content` を難度表ヘッダーとして読みます。`data_url` の指す表を一度解析してMD5で索引化し、対象MD5に一致する行の `url` を本体、`url_diff` を差分とします。HTMLの相対参照はその最終応答URIと有効な `base`、ヘッダーと表データの相対参照はそれぞれの最終応答URIから解決します。作者HTMLの任意リンクは候補にしません。
 
 venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ作品に対応するvenueのマニフェストだけを読みます。v1の `resources` のうち `type=core` は本体、`type=diff` は差分として、応答の最終URIから `url` を解決します。作品識別情報があるvenueとBMS SEARCHのページでは、別作品や紐付けのないanchorを採用しません。作品の配布構造が示す本体・差分の役割を使います。パッケージ候補から作品ページとマニフェストを解決する場合は、対象譜面が含まれることを作品の一致だけから判断できないため、パッケージの役割を維持します。対象MD5に一致した難度表の行では行が示す本体・差分の役割を使います。
 
@@ -121,7 +123,7 @@ venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ�
 
 ### 外部表の転送と相対参照
 
-外部難度表は、取得したHTMLの実最終URIから相対headerを、headerの実最終URIから相対dataを、dataの実最終URIから相対entry本体・差分を解決します。各文書の論理取得回数を維持し、参照先の確認のための追加通信、HTMLの再帰探索、拡張子推測は行いません。
+外部難度表は、取得したHTMLの最終URIと有効な `base` から相対headerを、headerの実最終URIから相対dataを、dataの実最終URIから相対entry本体・差分を解決します。各文書の論理取得回数を維持し、参照先の確認のための追加通信、HTMLの再帰探索、拡張子推測は行いません。
 
 利用者の同期元と保存後の参照の扱いは[外部取得と公開の境界](storage-and-export.md#外部取得と公開の境界)に従います。必要BMTにも実data基準を渡し、変更回の生成と次回の同入力省略は[BMTの管理台帳](bmt-export.md#管理台帳と未変更判定)に従います。取得済み本文だけを解析し、HTTP転送があっても以下の本文上限、要求期限、取消と応答解放、失敗時の旧表保持を維持します。
 
@@ -129,7 +131,7 @@ venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ�
 
 外部難度表はHTMLを設定のHTML上限（既定10 MiB、1〜512 MiB）、header・data JSONを設定のJSON上限（既定100 MiB、1〜512 MiB）まで、文字列化・解析前に実展開済み本文バイト数で制限します。上限ちょうどは許可し、1バイト超過を拒否します。`Content-Length`、MIME、拡張子を根拠に上限を変えません。HTTP圧縮の展開後とローカル入力に同じ上限を適用します。
 
-初回はBOMと既存の空白を除く先頭`{`または`[`をJSON候補、それ以外をHTMLとします。BOM・空白は累積量に含め、種別不明中はHTML上限とJSON上限の大きい方まで読みます。確定した時点で、それまでの累積量を該当する種別の上限と比較します（既定では、10 MiB超の空白後にJSONが始まれば100 MiB以内で許可し、HTMLと確定した場合は10 MiBと比較します）。HTML上限とJSON上限の大小関係は制約しません。JSON候補の不正入力をHTMLのmeta探索へ戻しません。取得失敗した対象の値・hash・更新日時・ローカル編集を保持し、独立した成功対象は反映します。URL導入の共有ページHTML 2 MiB・1ファイル上限とは別の制限です。
+初回はBOMと空白を除く先頭`{`、`[`または連続した `//`・`/*` で始まるコメントをJSON候補、それ以外をHTMLとします。BOM・空白は累積量に含め、種別不明中はHTML上限とJSON上限の大きい方まで読みます。確定した時点で、それまでの累積量を該当する種別の上限と比較します（既定では、10 MiB超の空白後にJSONが始まれば100 MiB以内で許可し、HTMLと確定した場合は10 MiBと比較します）。HTML上限とJSON上限の大小関係は制約しません。JSON候補の不正入力をHTMLのmeta探索へ戻しません。取得失敗した対象の値・hash・更新日時・ローカル編集を保持し、独立した成功対象は反映します。URL導入の共有ページHTML 2 MiB・1ファイル上限とは別の制限です。
 
 ### 外部表の通信期限
 
@@ -183,6 +185,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 作品の配布構造に一致する候補の採用 | `PlaylistUrlAcquisitionWorkflow` | `PlaylistUrlAcquisitionOwnershipTests.DownloadCandidate_SelectsOnlyCurrentWorkDistribution` と既存の共有ページのケース。 |
 | 収集候補の取得元・役割・対象照合とHTTPの失敗 | `PlaylistExternalPackageLookupService.LookupCandidatesAsync`、`AppPlaylistExternalPackageLookupHttpClient.GetStringAsync` | [`PlaylistCollectionLookupTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionLookupTests.cs) は取得元ごとの照会先、対象・役割、送信抑止、応答コードとメタ本文上限を確認する。手動時計と保留中の本文を使い、総期限と利用者取消の区別、読取り終端と応答解放を確認する。 |
 | 収集向けの共有ページ、作者表、venueマニフェスト | `PlaylistCollectionPage`、`PlaylistUrlAcquisitionWorkflow.ShouldReadCollectionPage` / `ParseCollectionPages` | [`PlaylistCollectionPageTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionPageTests.cs) は対象作品、複数ミラー、最終URIからの相対参照、MD5索引、候補役割、本文判定とPixeldrain正規化を確認する。 |
+| HTML復号と全文失敗、純JSON、添付応答 | `PlaylistHtmlDocument`、`PlaylistUrlAcquisitionWorkflow` | [手動取得のCoreテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Distribution.cs)は、4 KiB境界と全文不完結を要求先・保存バイトで区別し、単体と一括のブラウザー代替、最終URI基準の純JSON、添付HTMLの除外を確認する。[収集のCoreテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs)は、先行リンクを要求せず次候補と別譜面を続けること、共有ファイルと明示文書からの純JSON、添付の保存バイトと実体検査への受渡しを確認する。 |
 | 外部応答からの配布候補 | [PlaylistExternalPackageLookupService](../../../BeMusicSeeker/Models/Playlist/PlaylistExternalPackageLookupService.cs) | [PlaylistExternalPackageLookupServiceTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistExternalPackageLookupServiceTests.cs) |
 | 選択と確認、実MD5、URL・実体共有、並列枠、ホスト停止、段階適用 | [PlaylistCollectionWorkflow](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、[取得応答の共有](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.Responses.cs)、PlaylistWorkspaceViewModel.PlaylistUrlAcquisition | [PlaylistUrlAcquisitionOwnershipTests.Collection](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs) は選択行から実取得と表示処理を通し、HTTPと導入結果を制御して確認する。通常候補と表データを両方の順序で参照し、名前・サイズ上限による未完読と完読した実体の共有、深さ上限に達した既読ページへの浅い経路、取消と導入失敗の併存を確認する。CollectionRedirects_DistinguishHtmlAndFileRepresentations は、同じ最終URI・宣言長で異なるHTMLとバイナリを双方の順序で確認する。 |
 | 収集のHTTP転送、過負荷ホストの停止、応答寿命 | [AppHttpClient](../../../BeMusicSeeker/Ribbit/Net/AppHttpClient.cs)、PlaylistCollectionWorkflow | [PlaylistUrlAcquisitionOwnershipTests.CollectionHttp](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.CollectionHttp.cs) は索引と配布取得の双方向の停止、同梱取得後に継続する作品照会、転送上限、2xxの相対Location、取消と共通期限を確認する。圧縮応答は本番クライアントのループバック通信で3形式を読み、圧縮前後の長さの上限と応答の共有単位も確認する。手動URLの実転送は SingleRedirectedPackage_UsesFinalNameAndInstallSinkBeforeTreeExpansionPresentation が分担する。 |
@@ -200,7 +203,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 要求ごとの期限（既定・明示の併走・ストリーム系） | `AppHttpClient` | `AppHttpClientTests.DefaultDeadline_*`、`ExplicitDeadline_*`、`StreamingRequests_*` |
 | 外部表の取得期限と同時取得数 | `PlaylistExternalSyncOwner`、`PlaylistExternalNetworkOptionsSnapshot` | `BmsPlaylistExternalLoadTests.ExternalRequest_TotalDeadline*`（10秒・3600秒、HTML・header・data）、`BmsPlaylistExternalReloadTests.ExternalTableFetch_*`（登録・再読込み、1と3、進行中は開始時の値） |
 | 無受信期限・単発取消・全取得Taskの終了回収 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `PlaylistUrlAcquisitionOwnershipTests.BodyDeadline_ResetsOnDataAndJoinsCancelledRead`、`BodyDeadline_DoesNotLimitLocalWrite`、`SingleBodyCancellation_JoinsIoBeforeRemovingProgressAndNeverFallsBack`、`WindowClose_JoinsEarlierCleanupAndLaterBodyIndependently`、`SingleBodyCancellation_DisconnectsRealPeerBeforeFixtureDisposal`、`BrowserFallback_DeferredPresentationObservesShutdown` |
-| HTMLの再取得なし・通常の相対表現保持 | [`PlaylistExternalSyncOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistExternalSyncOwner.cs) | `BmsPlaylistExternalLoadTests.LoadExternalTableAsync_UsesFetchedHtmlWithoutParserNetworkRequests` はraw相対header/data、取得集合と回数、別表・外部DTDの未取得を確認する。BOM・ローカル入力、drive/file/UNC解決は同クラスの既存ケースが分担する。 |
+| HTMLの再取得なし・通常の相対表現保持 | [`PlaylistExternalSyncOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistExternalSyncOwner.cs) | `BmsPlaylistExternalLoadTests.LoadExternalTableAsync_UsesFetchedHtmlWithoutParserNetworkRequests` はShift_JISのHTMLから日本語とqueryを含むraw相対header/data、取得集合と回数、別表・外部DTDの未取得を確認する。BOM・ローカル入力、drive/file/UNC解決は同クラスの既存ケースが分担する。 |
 | 実転送後の相対header/data/entryと同期元保持 | `PlaylistExternalSyncOwner.LoadExternalTableAsync` | [`BmsPlaylistExternalLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLoadTests.cs) の `LoadExternalTableAsync_RedirectedPageResolvesRelativeHeaderAndData`、`LoadExternalTableAsync_RedirectedDirectHeaderPreservesSourceAndResolvesData` はslash付きページ・直接headerの実HTTP転送から要求pathと回数、既知のentry本体・差分を照合する。data転送の登録・DB読戻しは[保存仕様](storage-and-export.md#実装とテストの対応)へ分担する。 |
 | 転送先本文の取消と応答解放 | `PlaylistExternalSyncOwner.GetExternalContentAsync` | `BmsPlaylistExternalLoadTests.LoadExternalTableAsync_RedirectedBodyCancellationDisposesResponse` は実本文prefix到達後に取り消し、取得Taskの取消終端とfixture解放前のpeer切断を確認する。上限は `ExternalPlaylistContentReaderTests` と、[`BmsPlaylistExternalLimitTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLimitTests.cs)、全対象の寿命・確定済み結果保持は `BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_PartialCancellationRetainsConfirmedReferenceUntilAllTasksEnd` が分担する。 |
 | 補完元の通常失敗・内部故障と退役 | `BMSPlaylist.UrlCompletion` | `PlaylistUrlCompletionTests.BMSPlaylist_UrlCompletionDistinguishesUnavailableSourceFromInternalFailure` は旧補完と次の明示要求、`BMSPlaylist_UrlCompletionUsesInjectedOptionsAndRetiredResultDoesNotApply` は停止token、取消終端と旧行への適用拒否を確認する。 |
