@@ -5213,13 +5213,22 @@ public partial class BMSPlaylist : ObservableObject
         string normalOutputBaseDirectory,
         string rootOutputBaseDirectory,
         string serializedAdditionalOutputBaseDirectories)
+        => GetCustomFolderOutputDirectory(bmsTable, normalOutputBaseDirectory, rootOutputBaseDirectory,
+            CustomFolderOutputBaseRegistry.ReadAdditionalEntries(serializedAdditionalOutputBaseDirectories));
+
+    /// <summary>捕捉した登録一覧を使い、ROOT・通常・追加先の規則に従って表の出力先を返します。</summary>
+    internal static string GetCustomFolderOutputDirectory(
+        BMSTable bmsTable,
+        string normalOutputBaseDirectory,
+        string rootOutputBaseDirectory,
+        IEnumerable<CustomFolderOutputBaseEntry> additionalOutputBases)
     {
         string outputBaseDirectory = bmsTable.is_root_folder
             ? rootOutputBaseDirectory
             : CustomFolderOutputBaseRegistry.ResolveNormalOutputBaseDirectory(
                 bmsTable.custom_folder_output_base_name,
                 normalOutputBaseDirectory,
-                serializedAdditionalOutputBaseDirectories);
+                additionalOutputBases);
         if (!bmsTable.is_root_folder && !string.IsNullOrWhiteSpace(bmsTable.custom_folder_output_base_name) && outputBaseDirectory == null) { return null; }
         return Path.Combine(outputBaseDirectory, bmsTable.Output_dir);
     }

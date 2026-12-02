@@ -43,9 +43,10 @@ internal sealed class Lr2ManagedPlaylistOutputScopeOwner
                 return new Lr2SongDbSyncAppManagedOutputScope([], [], [], isComplete: true);
             }
 
+            IReadOnlyList<CustomFolderOutputBaseEntry> additionalOutputBases = CustomFolderOutputBaseRegistry.CreateAdditionalEntries(options.LR2CustomFolderAdditionalOutputBaseDirs);
             foreach (BMSTable table in songDb.Table<BMSTable>())
             {
-                string outputDirectory = ResolveManagedPlaylistOutputDirectory(table, options);
+                string outputDirectory = ResolveManagedPlaylistOutputDirectory(table, options, additionalOutputBases);
                 if (!string.IsNullOrWhiteSpace(outputDirectory))
                 {
                     directories.Add(outputDirectory);
@@ -66,7 +67,8 @@ internal sealed class Lr2ManagedPlaylistOutputScopeOwner
 
     private static string ResolveManagedPlaylistOutputDirectory(
         BMSTable table,
-        BmsLibraryOptionsSnapshot options)
+        BmsLibraryOptionsSnapshot options,
+        IReadOnlyList<CustomFolderOutputBaseEntry> additionalOutputBases)
     {
         if (table == null || options == null)
         {
@@ -94,7 +96,7 @@ internal sealed class Lr2ManagedPlaylistOutputScopeOwner
                 table,
                 options.LR2CustomFolderOutputBaseDir,
                 options.LR2CustomFolderOutputBaseDirRootType,
-                CustomFolderOutputBaseRegistry.SerializeBaseDirectories(options.LR2CustomFolderAdditionalOutputBaseDirs)));
+                additionalOutputBases));
         }
         catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
         {

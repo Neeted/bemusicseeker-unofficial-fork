@@ -79,13 +79,28 @@ internal static class CustomFolderOutputBaseRegistry
         string savedBaseName,
         string defaultBaseDirectory,
         string serializedAdditionalBaseDirectories)
+        => ResolveNormalOutputBaseDirectory(savedBaseName, defaultBaseDirectory,
+            ReadAdditionalEntries(serializedAdditionalBaseDirectories));
+
+    /// <summary>保存名が追加先を参照するときだけ、設定の登録一覧を読み取ります。</summary>
+    internal static IEnumerable<CustomFolderOutputBaseEntry> ReadAdditionalEntries(string serialized)
     {
-        TryResolveNormalOutputBaseDirectory(
-            savedBaseName,
-            defaultBaseDirectory,
-            serializedAdditionalBaseDirectories,
-            out string outputBaseDirectory);
-        return outputBaseDirectory;
+        foreach (CustomFolderOutputBaseEntry entry in CreateAdditionalEntries(DeserializeBaseDirectories(serialized)))
+        {
+            yield return entry;
+        }
+    }
+
+    /// <summary>保存名が空なら既定先、追加名なら登録順で最初に一致するパスを返します。</summary>
+    internal static string ResolveNormalOutputBaseDirectory(
+        string savedBaseName,
+        string defaultBaseDirectory,
+        IEnumerable<CustomFolderOutputBaseEntry> additionalEntries)
+    {
+        string name = NormalizeBaseName(savedBaseName);
+        return string.IsNullOrWhiteSpace(name)
+            ? defaultBaseDirectory
+            : additionalEntries.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))?.Path;
     }
 
     internal static bool TryResolveNormalOutputBaseDirectory(
@@ -94,24 +109,8 @@ internal static class CustomFolderOutputBaseRegistry
         string serializedAdditionalBaseDirectories,
         out string outputBaseDirectory)
     {
-        outputBaseDirectory = null;
-        string normalizedSavedName = NormalizeBaseName(savedBaseName);
-        if (string.IsNullOrWhiteSpace(normalizedSavedName))
-        {
-            outputBaseDirectory = defaultBaseDirectory;
-            return !string.IsNullOrWhiteSpace(outputBaseDirectory);
-        }
-
-        CustomFolderOutputBaseEntry entry = CreateAdditionalEntries(
-                DeserializeBaseDirectories(serializedAdditionalBaseDirectories))
-            .FirstOrDefault(item => string.Equals(item.Name, normalizedSavedName, StringComparison.OrdinalIgnoreCase));
-        if (!string.IsNullOrWhiteSpace(entry?.Path))
-        {
-            outputBaseDirectory = entry.Path;
-            return true;
-        }
-
-        return false;
+        outputBaseDirectory = ResolveNormalOutputBaseDirectory(savedBaseName, defaultBaseDirectory, serializedAdditionalBaseDirectories);
+        return !string.IsNullOrWhiteSpace(outputBaseDirectory);
     }
 
     /// <summary>追加先の保存名は未登録でも表示へ残し、空名だけを通常先の表示名として扱います。</summary>
