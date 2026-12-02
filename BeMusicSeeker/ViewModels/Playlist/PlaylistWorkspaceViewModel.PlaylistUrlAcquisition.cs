@@ -330,10 +330,11 @@ public sealed partial class PlaylistWorkspaceViewModel
         });
     }
 
+    /// <summary>固定済みの選択行URLを確認し、一つの取り込み操作として実行します。</summary>
     internal Task RunPlaylistUrlBatchAsync(IReadOnlyList<PlaylistManualUrlTarget> targets, bool isDiffUrl)
         => TrackPlaylistUrlTask(() => RunPlaylistUrlBatchCoreAsync(targets, isDiffUrl));
 
-    private async Task RunPlaylistUrlBatchCoreAsync(IReadOnlyList<PlaylistManualUrlTarget> targets, bool isDiffUrl)
+    private async Task RunPlaylistUrlBatchCoreAsync(IReadOnlyList<PlaylistManualUrlTarget> targets, bool isDiffUrl, string scope = null)
     {
         if (IsPlaylistUrlDownloadRunning)
         {
@@ -356,7 +357,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         if (!await ConfirmPlaylistUrlAcquisitionAsync(
             targets.Count,
             isDiffUrl,
-            PlaylistUrlAcquisitionConfirmationKind.SelectedUrls))
+            PlaylistUrlAcquisitionConfirmationKind.SelectedUrls,
+            scope))
         {
             return;
         }
@@ -446,7 +448,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         return new(request, cleanupFailures, browserFallback, blocked, duplicate, failed, canceled, unsupportedScheme);
     }
 
-    private async Task RunPlaylistCollectionAsync(IReadOnlyList<PlaylistCollectionTarget> targets)
+    private async Task RunPlaylistCollectionAsync(IReadOnlyList<PlaylistCollectionTarget> targets, string scope = null)
     {
         if (IsPlaylistUrlDownloadRunning) { return; }
         if (targets.Count == 0)
@@ -455,7 +457,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             return;
         }
         if (!await ConfirmPlaylistUrlAcquisitionAsync(targets.Count, isDiffUrl: false,
-            PlaylistUrlAcquisitionConfirmationKind.ExternalPackages).ConfigureAwait(true))
+            PlaylistUrlAcquisitionConfirmationKind.ExternalPackages, scope).ConfigureAwait(true))
         {
             return;
         }
@@ -646,16 +648,17 @@ public sealed partial class PlaylistWorkspaceViewModel
     private async Task<bool> ConfirmPlaylistUrlAcquisitionAsync(
         int targetCount,
         bool isDiffUrl,
-        PlaylistUrlAcquisitionConfirmationKind kind)
+        PlaylistUrlAcquisitionConfirmationKind kind,
+        string scope)
     {
         string message;
-        string warningMessage = null;
+        scope ??= BeMusicSeeker.Properties.Resources.Playlist_acquisition_scope_selected_rows;
         if (kind == PlaylistUrlAcquisitionConfirmationKind.ExternalPackages)
         {
             message = string.Format(
                 BeMusicSeeker.Properties.Resources.Confirm_SelectedPlaylistExternalPackageLookup,
-                targetCount);
-            warningMessage = BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistExternalPackageLookup;
+                targetCount,
+                scope);
         }
         else
         {
@@ -665,17 +668,15 @@ public sealed partial class PlaylistWorkspaceViewModel
             message = string.Format(
                 BeMusicSeeker.Properties.Resources.Confirm_SelectedPlaylistUrlDownload,
                 targetCount,
-                urlKind);
-            if (targetCount >= PlaylistUrlDownloadLargeSelectionWarningThreshold)
-            {
-                warningMessage = string.Format(
-                    BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadLargeSelection,
-                    PlaylistUrlDownloadLargeSelectionWarningThreshold);
-            }
+                urlKind,
+                scope);
         }
 
-        CancellationToken confirmationToken = kind == PlaylistUrlAcquisitionConfirmationKind.ExternalPackages
-            ? playlistUrlShutdownCancellation.Token : default;
+        string warningMessage = targetCount >= PlaylistUrlDownloadLargeSelectionWarningThreshold
+            ? string.Format(BeMusicSeeker.Properties.Resources.Warn_PlaylistAcquisitionLargeSelection,
+                PlaylistUrlDownloadLargeSelectionWarningThreshold)
+            : null;
+        CancellationToken confirmationToken = playlistUrlShutdownCancellation.Token;
         UiDialogResult result = await playlistWorkspaceDialogService.ConfirmAsync(
             UiConfirmationRequest.CreateDefault(
                 message,

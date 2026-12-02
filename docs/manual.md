@@ -882,6 +882,8 @@ Candidates are found by comparing the `TITLE` and `ARTIST` written in the playli
 
 #### Importing Multiple URLs
 
+To import additional charts from a whole table, select its `[NO SONG]` node in the playlist tree and click `Import unowned additional charts` above the list. The same command is available when you right-click a table in the tree. In the summary, select several tables and use the command to process them together. After confirmation, BeMusicSeeker imports unowned charts with a valid `URL2` across the target tables, regardless of filters or selected chart rows. A chart can be included without an MD5 or a `BASE` candidate.
+
 Select several rows and choose `Import selected main URLs` / `Import selected diff URLs` from the context menu. After confirmation, downloads and package inspections run concurrently using `Main and diff URL import concurrency` under `Advanced` → `Network`. Each accepted package is sent for automatic installation once, in selection order, regardless of the single-download setting. Cancel through the progress display. Packages already accepted for installation proceed as one batch. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.
 
 Supported charts are `.bme`, `.bms`, `.bml`, `.pms`, and `.bmson`; archives are `.zip`, `.7z`, `.rar`, and `.lzh`. By default, automatic downloads are limited to `512 MiB` per file. You can change the limit and the wait time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, `venue.bmssearch.net`, and `bmssearch.net/bmses`. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and [install by drag and drop](#installation-steps).
@@ -891,9 +893,11 @@ See [Temporary Download Storage](#where-are-downloaded-files-and-temporary-extra
 #### Automatically Collecting Charts
 
 > [!CAUTION]
-> Queries send the selected chart's MD5 to external APIs. Candidates may not be official sources, and redistribution may not be authorized. Prefer the author's official distribution and read the confirmation shown each time before proceeding.
+> Prefer the author's official distribution source.
 
 In playlist detail, select the charts, right-click, and choose `Automatically collect selected charts`. Charts with the same MD5 count once. BeMusicSeeker looks for charts you do not own, installs main packages in new folders, and adds additional charts to their folders when it can determine the destination. If it finds a missing main package, it installs that package and checks the destination for the additional chart again. You can review packages with an unresolved destination in Pending.
+
+To collect charts from a whole table, select its `[NO SONG]` node and click `Automatically collect unowned charts` above the list. You can also right-click a table in the tree, or select several tables in the summary and run the command on them together. BeMusicSeeker looks for unowned charts with a valid MD5 across the target tables, regardless of list filters.
 
 The status bar shows how many charts have been processed and which sources are being searched, files are downloading, or packages are being checked or installed. Use Cancel on the parent row to stop collection. The result shows how many charts you already owned, were installed this time, remain pending, could not be obtained, or were left unprocessed by cancellation.
 

@@ -188,7 +188,7 @@ public sealed class CustomTableCellEditEndedEventArgs : EventArgs
     public bool Commit { get; }
 }
 
-internal sealed class CustomTableContextMenuContext
+internal class CustomTableContextMenuContext
 {
     internal CustomTableContextMenuContext(object row, int rowIndex)
     {

@@ -28,11 +28,19 @@ URLセルクリックは行と列を捕捉します。`AutoInstall` が有効で
 
 有効行が2行以上の右クリックは「選択中の本体URLを取り込む」「選択中の差分URLを取り込む」となり、開始時の行を固定し、選んだ列だけを使います。空・非絶対URI・非プレイリスト行を除き、URL、対象MD5、取得目的が同じ要求をまとめます。重複除去後が1件でも複数行の確認・一括取得として扱います。複数の要求で同じ実体を採用した場合は、一回だけ通常導入へ渡します。
 
-開始前に確認し、50件以上では一時領域の空き容量と取得・展開時間、本体が大きくなりやすい点を追加警告します。開始時に[本体・差分URL取り込みの並列数](../runtime/settings.md#通信設定)を固定します。ダウンロード・展開・実譜面の検査は、自動収集と共通の実作業枠でその上限まで並行し、同じ取得物の共有を待つだけの要求は枠を使いません。進捗に完了した要求数を表示します。取消後は新しいURLを開始せず、進行中の接続・HTML読取り・保存・検査にも取消を渡し、開始済みの実作業が終わるまで待ちます。
+開始前に対象範囲、URLの件数、通常導入への引渡しと要ブラウザーのスキップを確認します。50件以上では一時領域の空き容量と所要時間を追加で案内します。開始時に[本体・差分URL取り込みの並列数](../runtime/settings.md#通信設定)を固定します。ダウンロード・展開・実譜面の検査は、自動収集と共通の実作業枠でその上限まで並行し、同じ取得物の共有を待つだけの要求は枠を使いません。進捗に完了した要求数を表示します。取消後は新しいURLを開始せず、進行中の接続・HTML読取り・保存・検査にも取消を渡し、開始済みの実作業が終わるまで待ちます。
 
 採用した取得物を初出の選択順で一回の通常導入受付へまとめて渡します。取消時は取消までに採用が確定した分を渡し、結果を確定していない要求を取消未処理に数えます。採用した展開ディレクトリ全体または実効名の単体譜面を引き渡し、書庫を再展開しません。表示には配布名を使い、通常導入の設定と作品の扱いを適用します。一括取得ではブラウザーを開かず、採用できた配布物、要ブラウザー、取消未処理などを件数で示します。導入拒否の警告と導入の確定結果は取得結果と区別します。
 
 引渡し後の入力の寿命は[導入後の入力の寿命](../library/drop-install.md#導入後の入力の寿命)と[一時ファイル](../core/managed-temp-files.md)を参照します。
+
+### 表の未所持譜面の一括取得
+
+特殊ノード `[NO SONG]` の詳細上部に「未所持譜面を自動収集」と「未所持差分を取り込む」を表示します。実名が `[NO SONG]` の通常フォルダではこの操作欄を表示しません。プレイリストツリーの表メニューとサマリーの行メニューにも、「ランプビューアで開く」の直下に同じ項目を並べます。詳細は所属する表、ツリーは右クリックした表、サマリーは右クリック時に選択した表すべてが対象です。行選択、スクロール、検索、表示フィルター、鍵盤数に関わらず対象の表全体を調べます。
+
+サマリーではメニューを開いた時点の選択表を保持します。操作が始まると表名を保持し、確認を出す前に選択表だけの明細を必要に応じて読み込み、明細・所持・補完済み有効URLから候補を固定します。表示行を作らず、詳細と同じ所持判定で所持済み、削除履歴、空フォルダ用のダミーを除きます。自動収集は未所持明細の32文字のASCII十六進数に完全一致するMD5を表横断で一件にまとめ、URLのない対象も含めます。同じMD5の行ごとに本体・差分URLの対応を保ちます。差分の取り込みは有効な絶対HTTP(S)のURL2だけを既存の一括取得で使います。MD5が空または無効な行、本体候補がない行も対象になり、1件でも確認して取得します。
+
+候補がなければ案内だけを表示し、通信を始めません。対象表を解決できない場合や明細の読取りが失敗した場合は、取得へ進まず操作の失敗として通知します。終了要求では、受理済みの明細読取りが実終端に達するまで待ち、後続の確認や取得は始めません。1表の確認には表名、複数表には表数と、確定した譜面数またはURL件数を表示します。確認・取得進捗・集約結果は一操作につき一つです。
 
 ### 取得目的と候補の試行
 
@@ -48,7 +56,7 @@ HTTP 404、ヘッダー待ちや無受信の期限切れ、読めない書庫、
 
 自動収集は、開始時の選択行から表の有効なMD5、なければ解決した譜面の有効なMD5を使います。32桁の16進数を使い、空フォルダ用の仮MD5を除きます。大小文字を無視して一意にし、初出の選択順と各行の本体URL・差分URLの組を保持します。対象がなければ警告し、同じ取得機能の実行中は新規開始を受け付けません。
 
-開始前に、照会先へMD5を送信すること、再配布許諾が不明な場合があること、作者・正規配布元を優先すべきこと、一時容量と所要時間、必要に応じて保留画面から統合することを確認します。辞退時は取得・導入を始めません。開始した操作は、設定の有効取得元・優先順・並列数・1ファイル上限・応答待ち時間を終了まで使います。既定の順序はGinger Rush、Konmai、行のURL、BMS SEARCH、LR2IRです。有効な取得元だけを選択項目ごとにこの優先順で試します。
+開始前に対象範囲と譜面数、本体の新規導入、差分の追加、導入先不明の取得物の保留、正規配布元を優先する案内を表示します。50件以上では一時領域の空き容量と所要時間を追加で案内します。辞退時は取得・導入を始めません。開始した操作は、設定の有効取得元・優先順・並列数・1ファイル上限・応答待ち時間を終了まで使います。既定の順序はGinger Rush、Konmai、行のURL、BMS SEARCH、LR2IRです。有効な取得元だけを選択項目ごとにこの優先順で試します。
 
 `PlaylistExternalPackageLookupService.LookupCandidatesAsync` は、指定した取得元について、対象譜面の候補URLとその役割を返します。共通のページ解析は、その候補の応答から作品の配布リンクや難度表を解決します。取得元が本体または差分を指定したときは、その役割の候補に絞ってからページの件数上限を適用します。
 
@@ -186,6 +194,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 単体右クリックの元URL配送と取得なし | `PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `PlaylistUrlAcquisitionOwnershipTests.ContextMenuSingleUrl_*` は本体・差分、自動導入ON/OFF、元の共有URL、UI配送一回、取得・保存・導入等の無作用、空・不正入力、配送待機を確認する。起動・配送の例外伝播は `BrowserFallbackSinkExceptionIsNotSuppressed` / `BrowserFallbackPresentationFailureIsPropagatedThroughAwaitableScheduler` でセルクリックと分担する。 |
 | 複数行の重複除去と取得中抑止、セルクリックの維持 | 同上 | `ContextMenuDuplicateRows_ConfirmsAndImportsOnceWithoutBrowser` は同じURLの別二行で確認前未取得・一回取得と引渡しを確認する。既存の取消・入力所有権・二取得物の集約は維持する。`PlaylistUrlContextMenuAvailability_DisablesActionsWhileDownloading` は通信待機中の単体右クリックも抑止し、`WorkspaceSizeLimitDoesNotBrowserFallback` は宣言サイズ超過を小さい応答で確認する。 |
 | 実メニューの表示とセル・右クリックの別配送 | `MainWindowPlaylistWorkspaceTerminals`、`MainWindow` | `MainWindowPlaylistWorkspaceWpfTests.PlaylistUrlBulkImport_IsOwnedByWorkspaceAndShellForwarded` は通常・未所持の実メニューの表示・Click、単体・複数行の固定行と列区分、選択外行、セルの別入口への配送を確認する。辞書整合は `LocalizationResourceParityTests`、取得用URL正規化は `MainWindowContextMenuResourceTests` に分担する。 |
+| 表の未所持譜面の選定、確認・取得の共通化 | `PlaylistWorkspaceViewModel.UnownedAcquisition`、`PlaylistContextMenuTargetResolver`、`MainWindow` | `PlaylistUrlAcquisitionOwnershipTests` の `Unowned*` で選択表限定の遅延ロード、所持・明細・有効URLの固定と一件からの差分導入、重複MD5の収集、空の扱い、対象表解決・読取り失敗時の部分実行の防止と終了時の読取りの合流を確認する。`PlaylistAcquisitionConfirmation_WarnsAtFiftyTargets` は確認文と注意の境界、`MainWindowPlaylistWorkspaceWpfTests.PlaylistUnownedActions_UseSpecialNodeAndContextTableScopes` は表示と3入口の接続を確認する。 |
 | 3入口の取得順と配布物、URL1/2の実譜面照合 | [PlaylistCollectionWorkflow](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、PlaylistWorkspaceViewModel.PlaylistUrlAcquisition | [WindowsのURL取得テスト](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) は SameWorkDistribution_UsesTheSameGetOrderAndRealPayload で追加BGAを除き、本体の404から正常ミラーへ進む3入口のGET順、実ZIPの譜面と音源を確認する。作者表では先頭の64差分に本体の候補枠を使わないことも確認する。ManualColumn_UsesOnlyItsRoleAndChecksRealChartBytes は期限切れ・破損書庫・異なる実MD5、MD5なし、依存本体、取消、選択外の列を試さないことを確認する。ManualBatch_SameUrlAndDifferentMd5ReuseFirstArchiveThenTryNextMirror は同じ元URLで異なるMD5を残し、一回の通常導入へ渡すことを確認する。 |
 | 進捗・結果・診断の失敗、通常通信と内部故障、未引渡し入力の回収 | PlaylistWorkspaceViewModel.PlaylistUrlAcquisition、PlaylistUrlAcquisitionWorkflow | PlaylistUrlAcquisitionOwnershipTests の単体・一括引渡し、結果表示失敗後の次要求、DownloadFailureReclaimsUnpublishedInputAndPreservesUnresolvedCleanup。収集の実終端と結果分類は下記のケースへ分担する。 |
 | URI境界・共有ページ・サイズ・保存 | [`PlaylistUrlAcquisitionWorkflow`](../../../BeMusicSeeker/Models/Playlist/PlaylistUrlAcquisitionWorkflow.cs) | [`PlaylistUrlAcquisitionOwnershipTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) / [`PlaylistUrlAcquisitionOwnershipTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) |

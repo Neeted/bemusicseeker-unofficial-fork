@@ -52,8 +52,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(1, dialogs.Confirmations.Count);
-        Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, 2), dialogs.Confirmations[0].MessageBoxText);
-        Assert.AreEqual(Resources.Warn_SelectedPlaylistExternalPackageLookup, dialogs.Confirmations[0].WarningMessageBoxText);
+        Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup,
+            2, Resources.Playlist_acquisition_scope_selected_rows), dialogs.Confirmations[0].MessageBoxText);
+        Assert.IsTrue(string.IsNullOrEmpty(dialogs.Confirmations[0].WarningMessageBoxText));
         Assert.IsEmpty(dialogs.Messages);
         Assert.IsEmpty(gateway.Requests);
         Assert.AreEqual(0, openedSessions);

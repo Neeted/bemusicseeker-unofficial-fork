@@ -2368,17 +2368,35 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Confirm_NormalInstallTitle" xml:space="preserve">
     <value>新規としてインストール</value>
   </data>
+  <data name="Playlist_collect_unowned" xml:space="preserve">
+    <value>未所持譜面を自動収集</value>
+  </data>
+  <data name="Playlist_import_unowned_diffs" xml:space="preserve">
+    <value>未所持差分を取り込む</value>
+  </data>
+  <data name="Playlist_acquisition_scope_selected_rows" xml:space="preserve">
+    <value>選択した譜面</value>
+  </data>
+  <data name="Playlist_acquisition_scope_table" xml:space="preserve">
+    <value>表「{0}」</value>
+  </data>
+  <data name="Playlist_acquisition_scope_tables" xml:space="preserve">
+    <value>選択した {0} 表</value>
+  </data>
   <data name="Confirm_SelectedPlaylistUrlDownload" xml:space="preserve">
-    <value>{1} の対象 URL {0} 件をダウンロードし、対応ファイルのみインストール処理へ渡します。
-ブラウザで開く必要がある URL は開かずにスキップします。
+    <value>対象：{2}
+{1} の対象 URL {0} 件を取得します。対応するファイルは通常の導入処理に渡し、ブラウザーで開く必要がある URL はスキップします。
 
 続行しますか？</value>
   </data>
-  <data name="Warn_SelectedPlaylistUrlDownloadLargeSelection" xml:space="preserve">
-    <value>対象 URL が {0} 件以上あります。
-ダウンロードしたファイルとアーカイブの解凍用一時ファイルは Windows の一時領域 (通常は C ドライブ) に作成されるため、空き容量に注意してください。
-ダウンロードや解凍処理に時間がかかる場合があります。
-特に本体 URL の取り込みではファイルサイズが大きくなりやすいため注意してください。</value>
+  <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
+    <value>対象：{1}
+対象譜面 {0} 件から未所持の譜面を探します。本体は新規導入し、差分は導入先へ追加します。導入先が不明な取得物は保留します。入手には作者の正規配布元を優先してください。
+
+続行しますか？</value>
+  </data>
+  <data name="Warn_PlaylistAcquisitionLargeSelection" xml:space="preserve">
+    <value>対象が {0} 件以上あります。ダウンロードと解凍に使う一時領域の空き容量に注意してください。処理に時間がかかる場合があります。</value>
   </data>
   <data name="Msg_SelectedPlaylistUrlDownloadResult" xml:space="preserve">
     <value>プレイリスト URL 取り込み結果
@@ -2412,18 +2430,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_LibraryOperationBusy" xml:space="preserve">
     <value>別のライブラリ操作が実行中のため、操作を開始できません。
 完了後にもう一度実行してください。</value>
-  </data>
-  <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
-    <value>選択した譜面 {0} 件のうち、未所持の譜面を探してダウンロードします。本体は新規導入し、差分は導入先を自動で確定できた場合にそのフォルダへ追加します。導入先が確定しない場合は保留になります。
-
-ダウンロードと解凍に Windows の一時領域（通常は C ドライブ）を使います。空き容量を確認してください。取得や解凍に時間がかかる場合があります。
-
-続行しますか？</value>
-  </data>
-  <data name="Warn_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
-    <value>外部 API から得られる入手先は正規の入手手段とは言えない可能性があります。
-再配布が許諾されていない可能性があるため、できるだけ正規の入手先を探してください。
-この処理では、選択した譜面の MD5 を外部 API へ送信します。</value>
   </data>
   <data name="Warn_SelectedPlaylistExternalPackageLookupNoTargets" xml:space="preserve">
     <value>選択範囲に自動収集に使える MD5 を持つ譜面がありません。</value>

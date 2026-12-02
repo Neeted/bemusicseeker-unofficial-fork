@@ -1854,10 +1854,25 @@ public class Resources
     public static string Confirm_NormalInstallTitle => ResourceManager.GetString("Confirm_NormalInstallTitle", resourceCulture);
 
 
+    public static string Playlist_collect_unowned => ResourceManager.GetString("Playlist_collect_unowned", resourceCulture);
+
+
+    public static string Playlist_import_unowned_diffs => ResourceManager.GetString("Playlist_import_unowned_diffs", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_selected_rows => ResourceManager.GetString("Playlist_acquisition_scope_selected_rows", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_table => ResourceManager.GetString("Playlist_acquisition_scope_table", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_tables => ResourceManager.GetString("Playlist_acquisition_scope_tables", resourceCulture);
+
+
+    public static string Warn_PlaylistAcquisitionLargeSelection => ResourceManager.GetString("Warn_PlaylistAcquisitionLargeSelection", resourceCulture);
+
+
     public static string Confirm_SelectedPlaylistUrlDownload => ResourceManager.GetString("Confirm_SelectedPlaylistUrlDownload", resourceCulture);
-
-
-    public static string Warn_SelectedPlaylistUrlDownloadLargeSelection => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadLargeSelection", resourceCulture);
 
 
     public static string Msg_SelectedPlaylistUrlDownloadResult => ResourceManager.GetString("Msg_SelectedPlaylistUrlDownloadResult", resourceCulture);
@@ -1884,9 +1899,6 @@ public class Resources
 
 
     public static string Confirm_SelectedPlaylistExternalPackageLookup => ResourceManager.GetString("Confirm_SelectedPlaylistExternalPackageLookup", resourceCulture);
-
-
-    public static string Warn_SelectedPlaylistExternalPackageLookup => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookup", resourceCulture);
 
 
     public static string Warn_SelectedPlaylistExternalPackageLookupNoTargets => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupNoTargets", resourceCulture);

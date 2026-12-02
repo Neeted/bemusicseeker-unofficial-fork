@@ -2180,7 +2180,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<Task>? installCompletion = null, Action<BMSPlaylist>? captureStore = null,
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
         Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
-        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null)
+        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null,
+        Func<BMSLibrary>? libraryProvider = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope, modelUiScheduler: new TestUiScheduler(() => null));
@@ -2217,7 +2218,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             PlaylistWorkspaceFixturePorts.KeywordSearchFavoritesSettingsStore,
             () => ownedPlaylistStore.Store,
             PlaylistWorkspaceFixturePorts.PlaylistPropertySaveService,
-            () => null!,
+            libraryProvider ?? (() => null!),
             () => null!,
             _ => { },
             new ObservableCollection<BMSTable>(),

@@ -2126,13 +2126,19 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         contextMenu.IsOpen = true;
     }
 
+    private sealed class PlaylistSummaryContextMenuContext(PlaylistSummaryRow row, int rowIndex, BMSTable[] selectedTables)
+        : CustomTableContextMenuContext(row, rowIndex)
+    {
+        internal IReadOnlyList<BMSTable> SelectedTables { get; } = Array.AsReadOnly(selectedTables);
+    }
+
     private void customTablePlaylistSummary_RowContextMenuRequested(object sender, CustomTableRowRequestedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("custom_table_playlist_summary_context_menu"))
         {
             return;
         }
-        if (e.Row is not PlaylistSummaryRow)
+        if (e.Row is not PlaylistSummaryRow row)
         {
             return;
         }
@@ -2148,11 +2154,12 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             {
                 if (item.Name == "playlistSummaryContextMenuOpenPage")
                 {
-                    item.IsEnabled = viewModel.PlaylistWorkspace.CanOpenPlaylistSummaryRowPage(e.Row as PlaylistSummaryRow);
+                    item.IsEnabled = viewModel.PlaylistWorkspace.CanOpenPlaylistSummaryRowPage(row);
                 }
             }
         }
-        contextMenu.Tag = new CustomTableContextMenuContext(e.Row, e.RowIndex);
+        contextMenu.Tag = new PlaylistSummaryContextMenuContext(row, e.RowIndex,
+            getSelectedPlaylistSummaryRows(row).Select(selected => selected.TableRef).ToArray());
         contextMenu.PlacementTarget = customTablePlaylistSummary;
         contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
         contextMenu.IsOpen = true;
@@ -4071,6 +4078,54 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         catch (Exception exception)
         {
             await NotifyMainWindowOperationFailureAsync(exception, "playlistSummaryContextMenuOpenLampViewerClick");
+        }
+    }
+
+    private async void currentPlaylistUnownedAcquisitionClick(object sender, RoutedEventArgs e)
+    {
+        if (base.DataContext is MainWindowViewModel viewModel)
+        {
+            e.Handled = true;
+            await RunMainWindowPlaylistUnownedAcquisitionAsync(() => viewModel.PlaylistWorkspace
+                .RunCurrentUnownedPlaylistAcquisitionAsync(ReferenceEquals(sender, playlistCollectUnownedButton)));
+        }
+    }
+
+    private async void treePlaylistUnownedAcquisitionClick(object sender, RoutedEventArgs e)
+    {
+        if (base.DataContext is MainWindowViewModel viewModel
+            && ResolvePlaylistTableFromMenuItem(sender) is BMSTable table)
+        {
+            e.Handled = true;
+            await RunMainWindowPlaylistUnownedAcquisitionAsync(() => viewModel.PlaylistWorkspace
+                .RunUnownedPlaylistAcquisitionAsync([table], sender is MenuItem { Name: "treePlaylistCollectUnowned" }));
+        }
+    }
+
+    private async void summaryPlaylistUnownedAcquisitionClick(object sender, RoutedEventArgs e)
+    {
+        if (base.DataContext is MainWindowViewModel viewModel
+            && GetOwningContextMenu(sender)?.Tag is PlaylistSummaryContextMenuContext context)
+        {
+            e.Handled = true;
+            await RunMainWindowPlaylistUnownedAcquisitionAsync(() => viewModel.PlaylistWorkspace
+                .RunUnownedPlaylistAcquisitionAsync(context.SelectedTables,
+                    sender is MenuItem { Name: "summaryPlaylistCollectUnowned" }));
+        }
+    }
+
+    private async Task RunMainWindowPlaylistUnownedAcquisitionAsync(Func<Task> run)
+    {
+        try
+        {
+            await run();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, nameof(RunMainWindowPlaylistUnownedAcquisitionAsync));
         }
     }
 

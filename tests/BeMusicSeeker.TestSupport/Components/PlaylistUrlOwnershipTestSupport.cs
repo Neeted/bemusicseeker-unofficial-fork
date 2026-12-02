@@ -68,6 +68,9 @@ internal static class PlaylistUrlOwnershipTestSupport
 
         internal Action<UiMessageRequest>? MessageObserver { get; set; }
 
+        /// <summary>確認を記録した時点を、回答前の状態を検査するテストへ通知します。</summary>
+        internal Action<UiConfirmationRequest>? ConfirmationObserver { get; set; }
+
         public Task<UiDialogResult> ShowMessageAsync(
             UiMessageRequest request,
             CancellationToken cancellationToken = default)
@@ -82,6 +85,7 @@ internal static class PlaylistUrlOwnershipTestSupport
             CancellationToken cancellationToken = default)
         {
             Confirmations.Add(request);
+            ConfirmationObserver?.Invoke(request);
             return PendingConfirmation?.Task
                 ?? Task.FromResult(ConfirmationResult);
         }
