@@ -6382,7 +6382,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     {
         TaskCompletionSource<object?> singleCompletion = NewCompletion();
         TaskCompletionSource<object?> bulkCompletion = NewCompletion();
-        var singleUrls = new List<Uri>();
+        var singleCells = new List<(object Row, bool IsDiff)>();
         var availabilityCalls = new List<(object Context, IReadOnlyList<object> Rows)>();
         var bulkCalls = new List<(IReadOnlyList<object> Rows, bool IsDiff)>();
         var externalLookupCalls = new List<IReadOnlyList<object>>();
@@ -6400,9 +6400,9 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             "https://example.invalid/main-second.zip",
             "https://example.invalid/diff-second.zip");
         MainWindowPlaylistUrlAcquisitionTerminal urlAcquisition = new(
-            url =>
+            (row, isDiff) =>
             {
-                singleUrls.Add(url);
+                singleCells.Add((row, isDiff));
                 return singleCompletion.Task;
             },
             (rows, isDiff) =>
@@ -6512,7 +6512,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                                     Assert.AreEqual(previousCalls + 1, bulkCalls.Count);
                                     Assert.AreEqual(isDiff, bulkCalls[^1].IsDiff);
                                     CollectionAssert.AreEqual(new object[] { context }, bulkCalls[^1].Rows.ToArray());
-                                    Assert.AreEqual(0, singleUrls.Count, "単体右クリックをセルクリックの入口へ配送しません。");
+                                    Assert.AreEqual(0, singleCells.Count, "単体右クリックをセルクリックの入口へ配送しません。");
                                 }
                             }
                         }
@@ -6539,27 +6539,21 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         expansionEventSource.Publish();
                         Assert.AreEqual(1, expansionCalls);
 
-                        table.ItemsSource = new List<object> { firstRow };
+                        table.ItemsSource = new List<object> { firstRow, secondRow };
                         table.SelectRowsByPredicate(_ => true);
                         table.Width = 120d;
-                        table.Height = 80d;
+                        table.Height = 140d;
                         table.HeaderHeight = 0d;
                         table.RowHeight = 60d;
                         table.Columns =
                         [
-                            new CustomTableColumn(
-                                "Url1",
-                                "URL1",
-                                layout: null,
-                                fallbackOrder: 0,
-                                sortMemberPath: null,
-                                alignment: TextAlignment.Center,
-                                textSelector: _ => "download",
-                                minWidth: 40,
-                                maxWidth: 40,
-                                canResize: false,
-                                cellKind: CustomTableCellKind.DownloadIcon)
+                            UrlColumn("Url1", 0),
+                            UrlColumn("Url2", 1)
                         ];
+                        static CustomTableColumn UrlColumn(string id, int order) =>
+                            new(id, id, layout: null, fallbackOrder: order, sortMemberPath: null,
+                                alignment: TextAlignment.Center, textSelector: _ => "download",
+                                minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.DownloadIcon);
                         MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
                         table.Measure(new Size(table.Width, table.Height));
                         table.Arrange(new Rect(0d, 0d, table.Width, table.Height));
@@ -6579,8 +6573,15 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         var actionSubscriber = actionField.GetValue(table) as Delegate;
                         Assert.IsNotNull(actionSubscriber);
                         actionSubscriber.DynamicInvoke(table, new CustomTableCellActionRequestedEventArgs(hit));
-                        Assert.AreEqual(1, singleUrls.Count);
-                        Assert.AreEqual(firstRow.Url, singleUrls[0]);
+                        Assert.AreEqual(1, singleCells.Count);
+                        Assert.AreEqual(((object)firstRow, false), singleCells[0]);
+
+                        CustomTableHitTestResult diffHit = table.HitTestTable(new Point(60d, 90d));
+                        Assert.AreEqual(CustomTableHitKind.Cell, diffHit.Kind);
+                        Assert.AreSame(secondRow, diffHit.Row);
+                        Assert.AreEqual("Url2", diffHit.Column?.Id);
+                        actionSubscriber.DynamicInvoke(table, new CustomTableCellActionRequestedEventArgs(diffHit));
+                        CollectionAssert.AreEqual(new (object, bool)[] { (firstRow, false), (secondRow, true) }, singleCells);
                         Assert.IsFalse(singleCompletion.Task.IsCompleted);
                         singleCompletion.SetResult(null);
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(singleCompletion.Task, "compiled-single-url-terminal");
@@ -7405,7 +7406,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             tableLevelOverwrite ?? new MainWindowPlaylistTableLevelOverwriteTerminal(_ => Task.CompletedTask),
             tableRemoval ?? new MainWindowPlaylistTableRemovalTerminal((_, _) => Task.CompletedTask),
             urlAcquisition ?? new MainWindowPlaylistUrlAcquisitionTerminal(
-                (_) => Task.CompletedTask,
+                (_, _) => Task.CompletedTask,
                 (_, _) => Task.CompletedTask,
                 (_) => Task.CompletedTask,
                 (_, _) => new PlaylistUrlContextMenuAvailability(

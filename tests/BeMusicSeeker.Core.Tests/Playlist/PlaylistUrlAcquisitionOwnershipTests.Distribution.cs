@@ -1,6 +1,7 @@
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
 using Newtonsoft.Json;
@@ -126,6 +127,37 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(hasHttpArchive ? 1 : 0, gateway.OpenWriteCount);
         CollectionAssert.AreEqual(hasHttpArchive ? new[] { page, archive } : new[] { page }, gateway.RequestedUris.ToArray());
         if (hasHttpArchive) { CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath)); }
+    }
+
+    /// <summary>BMS SEARCHの旧埋込みで追加素材だけが指定されても、その別表記のアンカーには要求を送りません。パスの大小文字が異なる別配布物は取得できます。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DownloadCandidate_LegacyBmsSearchDoesNotReuseAdditionalArchiveAnchor(bool hasBody)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        Uri page = new("https://bmssearch.net/bmses/current");
+        Uri additional = new("https://files.example.test/bga.zip");
+        Uri body = new("https://files.example.test/BGA.zip");
+        const string distribution = """
+            <script type="application/json">
+            {"downloads":[{"name":"追加BGA","url":"https://files.example.test/bga.zip#json"}]}
+            </script>
+            <a href="HTTPS://FILES.EXAMPLE.TEST/bga.zip#anchor">Download</a>
+            """;
+        string html = distribution + (hasBody ? $"<a href='{body}'>Download</a>" : "");
+        byte[] bytes = [2, 3, 5];
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
+        gateway.AddResponse(page, () => CreateHttpResponse(page, Encoding.UTF8.GetBytes(html), "text/html"));
+        gateway.AddResponse(additional, () => CreateHttpResponse(additional, [1], "application/zip"));
+        gateway.AddResponse(body, () => CreateHttpResponse(body, bytes, "application/zip"));
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
+
+        CollectionAssert.AreEqual(hasBody ? new[] { page, body } : new[] { page }, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(hasBody ? PlaylistUrlDownloadResultKind.Downloaded : PlaylistUrlDownloadResultKind.BrowserFallback, result.Kind);
+        Assert.AreEqual(hasBody ? 1 : 0, gateway.OpenWriteCount);
+        if (hasBody) { CollectionAssert.AreEqual(bytes, File.ReadAllBytes(result.FilePath)); }
     }
 
     /// <summary>競合するBOM・HTTP・本物と偽のmeta、4 KiB境界の完結有無を、日本語の本体ミラーだけで選ばれる実要求から区別します。</summary>
@@ -301,23 +333,25 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>取得開始前の判定はURIのパスだけを使用し、クエリ値やフラグメントの見かけの拡張子では判定しません。</summary>
+    /// <summary>ファイル名を応答URIのパスから判定し、クエリ値やフラグメントの見かけの拡張子では採用しません。</summary>
     [TestMethod]
     [DataRow("https://author.example/index.html?download=body.zip#run", true)]
+    [DataRow("https://author.example/index.htm?download=body.zip", true)]
     [DataRow("https://author.example/folder/?download=body.zip", true)]
     [DataRow("https://author.example/body.zip?download=index.html#dir/", false)]
     public async Task DownloadCandidate_ClassifiesInitialAddressByPath(string address, bool browser)
     {
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var uri = new Uri(address);
+        Uri requested = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(uri);
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
         byte[] body = [9, 8, 7];
-        gateway.AddResponse(uri, () => CreateHttpResponse(uri, body, "application/zip"));
+        gateway.AddResponse(requested, () => CreateHttpResponse(requested, body, "application/zip"));
 
         PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(uri);
 
         Assert.AreEqual(browser ? PlaylistUrlDownloadResultKind.BrowserFallback : PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
-        CollectionAssert.AreEqual(browser ? Array.Empty<Uri>() : new[] { uri }, gateway.RequestedUris.ToArray());
+        CollectionAssert.AreEqual(new[] { requested }, gateway.RequestedUris.ToArray());
         if (!browser)
         {
             CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
@@ -334,12 +368,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var page = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1#original");
+        Uri requested = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(page);
         var final = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=2&event=1");
         var partial = new Uri("https://files.example.test/partial.zip");
         byte[] body = commentOnly ? "<!-- maintenance -->"u8.ToArray()
             : Encoding.GetEncoding("shift_jis").GetBytes(BoundaryTruncatedManbowPage(partial, complete: false));
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
-        gateway.AddResponse(page, () => CreateHttpResponse(page, body, "text/html", responseUri: final));
+        gateway.AddResponse(requested, () => CreateHttpResponse(requested, body, "text/html", responseUri: final));
         var dialogs = new RecordingPlaylistUrlDialogService();
         var browser = new List<Uri>();
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
@@ -360,7 +395,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
 
         CollectionAssert.AreEqual(bulk ? Array.Empty<string>() : new[] { page.AbsoluteUri }, browser.Select(uri => uri.AbsoluteUri).ToArray());
-        CollectionAssert.AreEqual(new[] { page.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(new[] { requested.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
         Assert.AreEqual(0, gateway.OpenWriteCount);
     }
 

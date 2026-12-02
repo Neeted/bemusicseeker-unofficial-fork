@@ -85,18 +85,25 @@ public sealed class PlaylistCollectionLookupTests
         CollectionAssert.AreEqual(new[] { "https://bms.alvorna.com/api/hash?md5=" + ChartMd5 }, http.Requests);
     }
 
-    /// <summary>BMS SEARCHで指定した作品の配布と対象差分を区別し、照会IDのエスケープと関連リンクの排除を確認します。</summary>
+    /// <summary>BMS SEARCHで譜面・作品の明示役割と既定を区別し、追加素材とそのミラーを除きます。IDのエスケープと対象外リンクの排除も確認します。</summary>
     [TestMethod]
     public async Task BmsSearch_CollectsOnlyPatternAndSelectedWorkDownloads()
     {
         using var http = new FixedHttpHandler(uri => uri.AbsoluteUri == PatternUrl
             ? Json($$"""
                 {"file":{"hashMd5":"{{ChartMd5.ToUpperInvariant()}}"},"bms":{"id":"a/b space"},
-                 "downloads":[{"url":"https://author.example/diff"},{"url":"ftp://author.example/other.zip"}],
+                  "downloads":[{"type":"ADDITIONAL","url":"https://author.example/pattern-bga.zip"},
+                              {"name":"ミラー","url":"https://author.example/pattern-bga-mirror.zip"},
+                              {"type":"CORE","url":"https://author.example/pattern-body"},
+                              {"name":"Mirror","url":"https://author.example/pattern-body-mirror"},
+                              {"url":"https://author.example/diff"},{"url":"ftp://author.example/other.zip"}],
                  "relatedLinks":[{"url":"https://author.example/other-pattern.zip"}]}
                 """)
             : Json("""
-                {"id":"a/b space","downloads":[{"url":"https://author.example/body"},{"url":"https://mirror.example/body"}],
+                {"id":"a/b space","downloads":[{"name":"追加BGA","url":"https://author.example/work-bga.zip"},
+                                             {"name":"Mirror","url":"https://author.example/work-bga-mirror.zip"},
+                                             {"url":"https://author.example/body"},{"url":"https://mirror.example/body"},
+                                             {"name":"差分ミラー","url":"https://mirror.example/diff"}],
                  "relatedLinks":[{"url":"https://author.example/unrelated.zip"}],
                  "event":{"downloads":[{"url":"https://author.example/event.zip"}]}}
                 """));
@@ -104,6 +111,9 @@ public sealed class PlaylistCollectionLookupTests
         AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None),
             (PlaylistPackageCandidateRole.Body, "https://author.example/body"),
             (PlaylistPackageCandidateRole.Body, "https://mirror.example/body"),
+            (PlaylistPackageCandidateRole.Diff, "https://mirror.example/diff"),
+            (PlaylistPackageCandidateRole.Body, "https://author.example/pattern-body"),
+            (PlaylistPackageCandidateRole.Body, "https://author.example/pattern-body-mirror"),
             (PlaylistPackageCandidateRole.Diff, "https://author.example/diff"));
         CollectionAssert.AreEqual(new[] { PatternUrl, "https://api.bmssearch.net/v1/bmses/a%2Fb%20space" }, http.Requests);
     }

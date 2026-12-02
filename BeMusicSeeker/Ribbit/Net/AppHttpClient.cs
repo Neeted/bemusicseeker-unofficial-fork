@@ -32,6 +32,9 @@ internal sealed class AppHttpRequestException : HttpRequestException
     internal Uri ResponseUri { get; }
 }
 
+/// <summary>配布URLのHTTP転送がHTTP(S)以外を指定した場合の拒否です。</summary>
+internal sealed class UnsupportedCollectionRedirectException() : HttpRequestException("Playlist distribution redirected to an unsupported URI scheme.");
+
 /// <summary>
 /// メタデータ付きの HTTP 応答ストリームを表します。
 /// 応答メッセージとストリームの寿命をまとめて管理し、呼び出し側は <see cref="IDisposable"/> として扱えます。
@@ -620,12 +623,14 @@ internal sealed partial class AppHttpClient
                 if (IsCollectionRedirect(response.StatusCode) && response.Headers.Location is Uri location)
                 {
                     Uri target = null;
-                    bool canFollow = redirects < maxRedirects
-                        && Uri.TryCreate(actualUri, location, out target)
-                        && IsCollectionTransportUri(target)
+                    bool resolved = Uri.TryCreate(actualUri, location, out target);
+                    bool unsupported = resolved && !IsCollectionTransportUri(target);
+                    bool canFollow = redirects < maxRedirects && resolved && !unsupported
                         && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
                     if (!canFollow) { LogRequestFailure("GET", current, response, "collection_redirect_rejected", null); }
-                    ReleaseCollectionResponse(response);
+                    UnsupportedCollectionRedirectException rejected = unsupported ? new UnsupportedCollectionRedirectException() : null;
+                    ReleaseCollectionResponse(response, rejected);
+                    if (rejected != null) { throw rejected; }
                     if (!canFollow) { return null; }
 
                     redirects++;

@@ -16,16 +16,24 @@ internal sealed class PlaylistCollectionArtifact
     private readonly int destinationAudioThreshold;
 
     /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。</summary>
-    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null)
+    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null, string installSource = null, string installSourceRoot = null)
     {
         Packages = packages;
         this.installable = installable;
         this.destinationAudioThreshold = destinationAudioThreshold;
         OpenedArchiveFormat = openedArchiveFormat;
+        InstallSource = installSource;
+        InstallSourceRoot = installSourceRoot;
         byMd5 = packages.SelectMany(package => package.ChartEntries.Select(entry => (entry.Chart.Md5, Package: package)))
             .ToLookup(item => item.Md5, item => item.Package, StringComparer.OrdinalIgnoreCase);
         Md5s = byMd5.Select(group => group.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>通常導入へ渡す全作品の展開ディレクトリまたは実名の単体譜面です。</summary>
+    internal string InstallSource { get; }
+
+    /// <summary>通常導入の受付に回収責任を移す展開ディレクトリまたは単体譜面の私有ディレクトリです。</summary>
+    internal string InstallSourceRoot { get; }
 
     /// <summary>取得物の実バイトから読んだMD5集合です。</summary>
     internal IReadOnlySet<string> Md5s { get; }

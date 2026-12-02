@@ -33,7 +33,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
     }
 
-    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null)
+    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null, bool BlockedBySizeLimit = false)
     {
         // この原本を指す検査は実行中も同じスケジューラーで管理し、別名の待ちには並列枠を使いません。
         internal Dictionary<string, Task<PlaylistCollectionArtifact>> Inspections { get; set; }
@@ -42,13 +42,14 @@ internal sealed partial class PlaylistCollectionWorkflow
         internal HashSet<PlaylistCollectionArtifact> OpenedArchives { get; set; }
     }
 
-    private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content);
+    private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content,
+        bool UnsupportedScheme = false, bool BlockedBySizeLimit = false);
 
-    private Task<Hop> GetHop(Uri uri, Offer offer, string md5, bool reopen)
+    private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen)
     {
         (string AbsoluteUri, bool reopen) key = (uri.AbsoluteUri, reopen);
         if (requests.TryGetValue(key, out Task<Hop> result)) { return result; }
-        if (!CanSendTo(uri) || install.IsOwned(md5)) { return Task.FromResult<Hop>(null); }
+        if (!CanSendTo(uri) || StopSearching(target)) { return Task.FromResult<Hop>(null); }
         result = StartWork(() => FetchHopAsync(uri, offer));
         requests.Add(key, result);
         return result;
@@ -74,7 +75,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     if (final == null || !final.IsAbsoluteUri || !PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(final))
                     {
                         transfer.LogDownload("playlist_collection unsupported_response_uri source=" + uri.Host);
-                        return null;
+                        return new Hop(final, null, false, false, null, UnsupportedScheme: true);
                     }
                     if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                     {
@@ -104,7 +105,11 @@ internal sealed partial class PlaylistCollectionWorkflow
                         BodyUse? later = readPage && canStage && acceptedName != null ? BodyUse.Download
                             : !readPage && pageAllowed ? BodyUse.Document : null;
                         transfer.LogDownload("playlist_collection unsupported_response host=" + final.Host);
-                        return hop with { Content = Task.FromResult(new Payload(ReopenFor: later)) };
+                        return hop with
+                        {
+                            Content = Task.FromResult(new Payload(ReopenFor: later)),
+                            BlockedBySizeLimit = readPage ? !pageAllowed : length > options.MaxFileSizeBytes
+                        };
                     }
 
                     var key = Representation.From(response, info);
@@ -127,7 +132,8 @@ internal sealed partial class PlaylistCollectionWorkflow
                     else
                     {
                         string text = await transfer.ReadCollectionPageAsync(response, options, token).ConfigureAwait(false);
-                        payload = text == null ? null : new Payload(Page: PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(final, text, true));
+                        payload = text == null ? new Payload(BlockedBySizeLimit: true)
+                            : new Payload(Page: PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(final, text, true));
                         if (text == null) { transfer.LogDownload("playlist_collection page_blocked host=" + final.Host); }
                     }
                 }
@@ -139,6 +145,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             }
             owner.SetResult(payload);
             return hop with { Content = owner.Task };
+        }
+        catch (UnsupportedCollectionRedirectException failure)
+        {
+            RecordCandidateFailure(failure, uri.Host, offer.Source);
+            return new Hop(null, null, false, false, null, UnsupportedScheme: true);
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
@@ -159,19 +170,20 @@ internal sealed partial class PlaylistCollectionWorkflow
         {
             BodyUse? later = readPage && limit < options.MaxFileSizeBytes ? BodyUse.Download
                 : !readPage && pageAllowed && limit < PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes ? BodyUse.Document : null;
-            return new Payload(ReopenFor: later);
+            return new Payload(ReopenFor: later, BlockedBySizeLimit: true);
         }
         stagedFiles.TryAdd(path, 0);
         // 導入が単体譜面を移動する前に、小さい実体の文書用途を確定します。
         string text = pageAllowed && fileSize <= PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes
             ? PlaylistUrlAcquisitionWorkflow.ReadCollectionFilePage(path, response.ContentHeaders?.ContentType?.CharSet, info.ReadText) : null;
-        if (fileSize > options.MaxFileSizeBytes)
+        bool blockedBySize = fileSize > options.MaxFileSizeBytes;
+        if (blockedBySize)
         {
             stagedFiles.TryRemove(path, out _);
             await transfer.ReclaimStagedFilesAsync([path]).ConfigureAwait(false);
             path = null;
         }
-        return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true));
+        return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true), BlockedBySizeLimit: blockedBySize);
     }
 
     private async Task<PlaylistCollectionArtifact> InspectPayloadAsync(Payload payload, Hop hop, string source)
@@ -188,7 +200,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         else
         {
             // 要求URIに依存する保存名では、次に別の形式で参照する間も同じ原本を保持します。
-            if (ChartFileKindResolver.IsSupportedChartFilePath(hop.FileName))
+            if (selected != null && ChartFileKindResolver.IsSupportedChartFilePath(hop.FileName))
             {
                 // 単体入力には他譜面に足す音源がありません。選択外の実MD5なら譜面用のコピーを省けます。
                 if (payload.ChartMd5 == null)

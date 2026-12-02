@@ -857,6 +857,8 @@ Adding charts to the root of a folder-based playlist selects a suitable existing
 
 Open main-package and additional-chart URLs from the `URL1` / `URL2` columns. [URL completion](#url1url2-completion) may fill empty URLs. To automatically retrieve and install files by clicking a single URL cell, turn ON `Try automatic download and installation when clicking the URL1/URL2 columns` under `Install` and `Scan BMS files and component files at startup` under `Advanced settings` → `Initialization`. If either is OFF, clicking opens the URL in a browser. The single-row `Open main URL in browser` / `Open diff URL in browser` context-menu commands open a browser. You can also cancel a single automatic download from its progress display.
 
+Automatic retrieval from a URL cell, multi-row URL imports, and automatic collection try a work's main package or additional-chart files and their mirrors in the same order. They skip extras such as optional BGA files and try the next mirror when a link is broken or an archive cannot be read. For URL2, the downloaded chart is checked against the expected MD5 when available. Manual imports use the selected URL and the distribution links it provides. Automatic collection can proceed to the next enabled source.
+
 #### Checking Base Candidates
 
 For an unowned chart, BeMusicSeeker tells you in two places when it estimates that you already have the song's main folder. Use this to spot rows where you only need the additional chart.

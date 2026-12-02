@@ -1,25 +1,33 @@
 using System;
 using System.Collections.Generic;
+using BeMusicSeeker.Models;
 
 namespace BeMusicSeeker.ViewModels;
 
 internal static class PlaylistContextMenuTargetResolver
 {
-    internal static List<Uri> BuildPlaylistUrlTargets(IEnumerable<object> rows, bool isDiffUrl)
+    /// <summary>行と選択列から、元URLと照合に必要な条件を捕捉します。</summary>
+    internal static PlaylistManualUrlTarget CaptureManualUrlTarget(object row, bool isDiffUrl)
     {
-        var targets = new List<Uri>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        Uri diff = GridRowResolver.GetUrlDiff(row);
+        Uri url = isDiffUrl ? diff : GridRowResolver.GetUrl(row);
+        return url is { IsAbsoluteUri: true } ? new PlaylistManualUrlTarget(
+            url, GridRowResolver.GetPlaylistExternalPackageLookupMd5(row),
+            isDiffUrl ? PlaylistPackageCandidateRole.Diff : PlaylistPackageCandidateRole.Body,
+            !isDiffUrl && diff is { IsAbsoluteUri: true } && PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(diff)) : null;
+    }
+
+    /// <summary>URL、目的、実MD5が同じ要求だけをまとめ、有効行の選択順を保持します。</summary>
+    internal static List<PlaylistManualUrlTarget> BuildPlaylistUrlTargets(IEnumerable<object> rows, bool isDiffUrl)
+    {
+        var targets = new List<PlaylistManualUrlTarget>();
+        var seen = new HashSet<(string Url, string Md5, PlaylistPackageCandidateRole Role, bool IsDependency)>();
         foreach (object row in rows ?? [])
         {
-            Uri url = isDiffUrl ? GridRowResolver.GetUrlDiff(row) : GridRowResolver.GetUrl(row);
-            if (url == null || !url.IsAbsoluteUri)
+            PlaylistManualUrlTarget input = CaptureManualUrlTarget(row, isDiffUrl);
+            if (input != null && seen.Add((input.Url.AbsoluteUri, input.Md5, input.Role, input.IsDependency)))
             {
-                continue;
-            }
-            string key = url.ToString();
-            if (seen.Add(key))
-            {
-                targets.Add(url);
+                targets.Add(input);
             }
         }
         return targets;

@@ -416,8 +416,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(2, "Urls"));
 
-        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://table.invalid/table.html"),
-            CollectionRow(b, "https://table.invalid/table.html#same")]).WaitAsync(TestContext.CancellationToken);
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, diff: "https://table.invalid/table.html"),
+            CollectionRow(b, diff: "https://table.invalid/table.html#same")]).WaitAsync(TestContext.CancellationToken);
 
         CollectionAssert.AreEquivalent(new[] { a, b }, install.Applies.Where(batch => !batch.KeepUnresolved).SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
         Assert.AreEqual(1, install.Applies.Count(batch => batch.KeepUnresolved));
@@ -889,6 +889,44 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(busy ? CollectionSummary(2, 0, 1, 0, 1, 0) : CollectionSummary(2, 0, 1, 0, 0, 1),
             dialogs.Messages.Last().MessageBoxText);
         CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+    }
+
+    /// <summary>BMS SEARCHの譜面と作品に先頭掲載された追加素材は、対象譜面を含む場合も要求せず、目的に合う差分または本体を採用します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionBmsSearch_SkipsAdditionalDownloadsBeforeAdoptingSelectedChart(bool hasDiff)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        string diff = hasDiff ? """,{"url":"https://diff.invalid/target.zip"}""" : "";
+        var http = new CollectionLookupHttp((uri, _) => uri.AbsolutePath switch
+        {
+            var path when path == "/v1/patterns/" + md5 => Task.FromResult($$"""
+                {"bms":{"id":"song"},"downloads":[{"url":"https://extra.invalid/pattern.zip","type":"ADDITIONAL"}{{diff}}]}
+                """),
+            "/v1/bmses/song" => Task.FromResult("""
+                {"id":"song","downloads":[{"url":"https://extra.invalid/work.zip","name":"追加BGA"},{"url":"https://body.invalid/target.zip"}]}
+                """),
+            _ => throw new AssertFailedException("想定外のメタ照会 " + uri)
+        });
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.Host switch
+        {
+            "extra.invalid" => "A",
+            "body.invalid" or "diff.invalid" => "a",
+            _ => throw new AssertFailedException("想定外の配布物取得 " + uri)
+        })));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "BmsSearch"), http);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5)]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/v1/patterns/" + md5, "/v1/bmses/song" }, http.Requests.Select(uri => uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { hasDiff ? "diff.invalid" : "body.invalid" }, gateway.Requests.Select(request => request.Uri.Host).ToArray());
+        CollectionAssert.AreEqual(new[] { "a" }, install.Inspections.ToArray());
+        Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>BMS SEARCHの作品照会が転送後429でも、取得済みの適合差分を導入し、過負荷の実ホストだけを後続から除きます。</summary>

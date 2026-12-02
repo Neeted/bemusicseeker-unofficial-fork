@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,53 +20,6 @@ internal enum PlaylistUrlDownloadResultKind
     BlockedBySizeLimit,
     Duplicate,
     Failed
-}
-
-internal sealed class PlaylistUrlDownloadResult
-{
-    private PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind kind, string filePath = null, string downloadKey = null, bool isUnsupportedScheme = false)
-    {
-        Kind = kind;
-        FilePath = filePath ?? string.Empty;
-        DownloadKey = downloadKey ?? string.Empty;
-        IsUnsupportedScheme = isUnsupportedScheme;
-    }
-
-    internal PlaylistUrlDownloadResultKind Kind { get; }
-
-    internal string FilePath { get; }
-
-    internal string DownloadKey { get; }
-
-    /// <summary>
-    /// Gets whether a failed acquisition was caused by a URI scheme rejected at an ingress boundary.
-    /// </summary>
-    internal bool IsUnsupportedScheme { get; }
-
-    internal static PlaylistUrlDownloadResult Downloaded(string filePath, string downloadKey)
-    {
-        return new PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind.Downloaded, filePath, downloadKey);
-    }
-
-    internal static PlaylistUrlDownloadResult BrowserFallback(string downloadKey = null)
-    {
-        return new PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind.BrowserFallback, downloadKey: downloadKey);
-    }
-
-    internal static PlaylistUrlDownloadResult BlockedBySizeLimit(string downloadKey = null)
-    {
-        return new PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind.BlockedBySizeLimit, downloadKey: downloadKey);
-    }
-
-    internal static PlaylistUrlDownloadResult Duplicate(string downloadKey)
-    {
-        return new PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind.Duplicate, downloadKey: downloadKey);
-    }
-
-    internal static PlaylistUrlDownloadResult Failed(string downloadKey = null, bool isUnsupportedScheme = false)
-    {
-        return new PlaylistUrlDownloadResult(PlaylistUrlDownloadResultKind.Failed, downloadKey: downloadKey, isUnsupportedScheme: isUnsupportedScheme);
-    }
 }
 
 internal interface IPlaylistUrlDownloadGateway
@@ -136,9 +88,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     private static readonly Regex odriveRegex = new("https?://onedrive\\.live\\.com/redir\\?(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
 
-    /// <summary>設定を渡さない取得が使う、設定が未保存の既定値です。</summary>
-    private static readonly PlaylistUrlAcquisitionOptionsSnapshot DefaultOptions = new();
-
     private readonly IPlaylistUrlDownloadGateway _downloadGateway;
 
     private readonly Action<string> log;
@@ -181,223 +130,11 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
     }
 
-    internal bool IsStagedFileReady(string path)
-    {
-        return !string.IsNullOrWhiteSpace(path) && _downloadGateway.FileExists(path);
-    }
-
     /// <summary>scheme/hostの表記とfragmentを正規化し、path/queryと共有file IDの大小文字を保持する実体キーを返します。</summary>
     internal static string CreatePlaylistUrlDownloadKey(Uri uri)
     {
         return CreateDownloadKeyCore(uri);
     }
-    /// <summary>通常の通信・入力失敗を取得結果へ変換し、内部故障と未解決の回収は呼出元へ返します。</summary>
-    /// <param name="options">この取得が使う1ファイル上限と応答待ち・無受信時間。操作の開始時に捕捉した値を渡し、省略時は既定値です。</param>
-    internal async Task<PlaylistUrlDownloadResult> DownloadCandidateAsync(Uri uri, HashSet<string> downloadedKeys = null, bool allowSharedPageResolution = true, CancellationToken cancellationToken = default, PlaylistUrlAcquisitionOptionsSnapshot options = null)
-    {
-        options ??= DefaultOptions;
-        if (uri == null || !uri.IsAbsoluteUri)
-        {
-            return PlaylistUrlDownloadResult.BrowserFallback();
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!IsHttpOrHttps(uri))
-        {
-            LogDownload("playlist_url_download rejected_unsupported_scheme source=" + uri);
-            return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(uri), isUnsupportedScheme: true);
-        }
-        Uri normalizedUri = NormalizeDownloadUri(uri);
-        if (!IsHttpOrHttps(normalizedUri))
-        {
-            LogDownload("playlist_url_download rejected_unsupported_scheme source=" + uri + " normalized=" + normalizedUri);
-            return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(normalizedUri), isUnsupportedScheme: true);
-        }
-        if (IsBrowserFallbackDownloadUri(normalizedUri))
-        {
-            return PlaylistUrlDownloadResult.BrowserFallback(CreatePlaylistUrlDownloadKey(normalizedUri));
-        }
-        string tempDirectory = _downloadGateway.GetTemporaryDirectory();
-        PlaylistUrlDownloadResult result = null;
-        try
-        {
-            AppHttpResponse response = await _downloadGateway.OpenReadAsync(normalizedUri, options.IdleTimeout, cancellationToken).ConfigureAwait(false);
-            result = await DownloadPlaylistUrlResponseCandidateAsync(normalizedUri, response, tempDirectory,
-                allowSharedPageResolution ? 4 : 0, new HashSet<string>(StringComparer.Ordinal),
-                downloadedKeys, options, cancellationToken).ConfigureAwait(false);
-            // 再帰元を含む全応答の解放後だけ、次候補が使う成功済みキーを確定します。
-            if (result.Kind == PlaylistUrlDownloadResultKind.Downloaded && !string.IsNullOrWhiteSpace(result.DownloadKey))
-            {
-                downloadedKeys?.Add(result.DownloadKey);
-            }
-            return result;
-        }
-        catch (Exception failure)
-        {
-            if (result?.Kind == PlaylistUrlDownloadResultKind.Downloaded)
-            {
-                try { await ReclaimStagedFilesAsync([result.FilePath]).ConfigureAwait(false); }
-                catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
-            }
-            if (failure is OperationCanceledException && cancellationToken.IsCancellationRequested) { throw; }
-            if (failure is not (HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or FormatException)) { throw; }
-            LogDownload("playlist_url_download failed source=" + uri + " normalized=" + normalizedUri + Environment.NewLine + failure);
-            return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(normalizedUri));
-        }
-    }
-
-    // 応答の破棄が失敗した場合も、呼出元へ渡せなかった取得物を所有者が回収します。
-    private async Task<PlaylistUrlDownloadResult> DownloadPlaylistUrlResponseCandidateAsync(Uri requestedUri, AppHttpResponse response, string tempDirectory, int remainingSharedPageResolutionDepth, HashSet<string> resolvedPageUris, HashSet<string> downloadedKeys, PlaylistUrlAcquisitionOptionsSnapshot options, CancellationToken cancellationToken)
-    {
-        PlaylistUrlDownloadResult result = null;
-        Exception operationFailure = null;
-        try
-        {
-            try
-            {
-                result = await DownloadPlaylistUrlResponseCandidateCoreAsync(requestedUri, response, tempDirectory,
-                    remainingSharedPageResolutionDepth, resolvedPageUris, downloadedKeys, options, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception failure)
-            {
-                operationFailure = failure;
-                throw;
-            }
-            finally
-            {
-                try { response?.Dispose(); }
-                catch (Exception cleanupFailure)
-                {
-                    if (operationFailure == null) { throw; }
-                    // 応答の解放失敗で、先行する内部故障や未解決のファイル回収を上書きしません。
-                    throw new AggregateException(operationFailure, cleanupFailure);
-                }
-            }
-            return result;
-        }
-        catch (Exception failure)
-        {
-            if (result?.Kind == PlaylistUrlDownloadResultKind.Downloaded)
-            {
-                try { await ReclaimStagedFilesAsync([result.FilePath]).ConfigureAwait(false); }
-                catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
-            }
-            throw;
-        }
-    }
-
-    private async Task<PlaylistUrlDownloadResult> DownloadPlaylistUrlResponseCandidateCoreAsync(Uri requestedUri, AppHttpResponse response, string tempDirectory, int remainingSharedPageResolutionDepth, HashSet<string> resolvedPageUris, HashSet<string> downloadedKeys, PlaylistUrlAcquisitionOptionsSnapshot options, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        Uri responseUri = response?.ResponseUri;
-        if (!IsHttpOrHttps(requestedUri) || !IsHttpOrHttps(responseUri))
-        {
-            LogDownload("playlist_url_download rejected_unsupported_response_scheme requested=" + requestedUri + " response=" + (responseUri?.ToString() ?? string.Empty));
-            return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(responseUri ?? requestedUri), isUnsupportedScheme: true);
-        }
-        AddUriWithoutFragment(resolvedPageUris, requestedUri);
-        AddUriWithoutFragment(resolvedPageUris, responseUri);
-        if (response.ContentLength.HasValue)
-        {
-            if (response.ContentLength.Value == 0L)
-            {
-                return PlaylistUrlDownloadResult.BrowserFallback(CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri));
-            }
-            // 共有ページのHTMLは解析用の別上限で読むため、2 MiB以下の宣言長なら1ファイル上限で先に拒否しない。
-            // 実体と判明した場合は、書込み前に同じ宣言長の判定を行う。
-            if (response.ContentLength.Value > options.MaxFileSizeBytes && !MayBeSharedDownloadPage(requestedUri, response))
-            {
-                LogDownload("playlist_url_download blocked_size_limit source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " contentLength=" + response.ContentLength.Value + " limitBytes=" + options.MaxFileSizeBytes);
-                return PlaylistUrlDownloadResult.BlockedBySizeLimit(CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri));
-            }
-        }
-        if (remainingSharedPageResolutionDepth > 0 && ShouldResolveSharedDownloadPageBeforeFileName(requestedUri, response))
-        {
-            (Uri resolvedUri, bool unsupportedScheme) resolution = await TryResolveSharedDownloadPageUriAsync(requestedUri, response, options, cancellationToken).ConfigureAwait(false);
-            if (resolution.unsupportedScheme)
-            {
-                LogDownload("playlist_url_download rejected_unsupported_recursive_scheme source=" + requestedUri + " response=" + responseUri);
-                return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(responseUri ?? requestedUri), isUnsupportedScheme: true);
-            }
-            Uri resolvedUri = resolution.resolvedUri;
-            if (resolvedUri != null && AddUriWithoutFragment(resolvedPageUris, resolvedUri))
-            {
-                string resolvedDownloadKey = CreatePlaylistUrlDownloadKey(resolvedUri);
-                if (!string.IsNullOrWhiteSpace(resolvedDownloadKey) && downloadedKeys != null && downloadedKeys.Contains(resolvedDownloadKey))
-                {
-                    LogDownload("playlist_url_download duplicate source=" + requestedUri + " resolved=" + resolvedUri + " key=" + resolvedDownloadKey);
-                    return PlaylistUrlDownloadResult.Duplicate(resolvedDownloadKey);
-                }
-                LogDownload("playlist_url_download resolved source=" + requestedUri + " resolved=" + resolvedUri + " depth=" + remainingSharedPageResolutionDepth);
-                AppHttpResponse resolvedResponse = await _downloadGateway.OpenReadAsync(resolvedUri, options.IdleTimeout, cancellationToken).ConfigureAwait(false);
-                return await DownloadPlaylistUrlResponseCandidateAsync(resolvedUri, resolvedResponse, tempDirectory, remainingSharedPageResolutionDepth - 1, resolvedPageUris, downloadedKeys, options, cancellationToken).ConfigureAwait(false);
-            }
-            LogDownload("playlist_url_download unresolved_shared_page source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " contentType=" + GetContentTypeLogValue(response));
-            return PlaylistUrlDownloadResult.BrowserFallback(CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri));
-        }
-        string fileName = ResolveDownloadedArchiveFileName(requestedUri, response);
-        if (IsHtmlContentType(response))
-        {
-            LogDownload("playlist_url_download skipped_html source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " fileName=" + fileName);
-            return PlaylistUrlDownloadResult.BrowserFallback(CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri));
-        }
-        if (!IsDownloadAndInstallCandidateFileName(fileName))
-        {
-            (Uri resolvedUri, bool unsupportedScheme) resolution = remainingSharedPageResolutionDepth > 0
-                ? await TryResolveSharedDownloadPageUriAsync(requestedUri, response, options, cancellationToken).ConfigureAwait(false)
-                : (null, false);
-            if (resolution.unsupportedScheme)
-            {
-                LogDownload("playlist_url_download rejected_unsupported_recursive_scheme source=" + requestedUri + " response=" + responseUri);
-                return PlaylistUrlDownloadResult.Failed(CreatePlaylistUrlDownloadKey(responseUri ?? requestedUri), isUnsupportedScheme: true);
-            }
-            Uri resolvedUri = resolution.resolvedUri;
-            if (resolvedUri != null && AddUriWithoutFragment(resolvedPageUris, resolvedUri))
-            {
-                string resolvedDownloadKey = CreatePlaylistUrlDownloadKey(resolvedUri);
-                if (!string.IsNullOrWhiteSpace(resolvedDownloadKey) && downloadedKeys != null && downloadedKeys.Contains(resolvedDownloadKey))
-                {
-                    LogDownload("playlist_url_download duplicate source=" + requestedUri + " resolved=" + resolvedUri + " key=" + resolvedDownloadKey);
-                    return PlaylistUrlDownloadResult.Duplicate(resolvedDownloadKey);
-                }
-                LogDownload("playlist_url_download resolved source=" + requestedUri + " resolved=" + resolvedUri + " depth=" + remainingSharedPageResolutionDepth);
-                AppHttpResponse resolvedResponse = await _downloadGateway.OpenReadAsync(resolvedUri, options.IdleTimeout, cancellationToken).ConfigureAwait(false);
-                return await DownloadPlaylistUrlResponseCandidateAsync(resolvedUri, resolvedResponse, tempDirectory, remainingSharedPageResolutionDepth - 1, resolvedPageUris, downloadedKeys, options, cancellationToken).ConfigureAwait(false);
-            }
-            LogDownload("playlist_url_download skipped_unsupported source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " fileName=" + fileName + " contentType=" + GetContentTypeLogValue(response));
-            return PlaylistUrlDownloadResult.BrowserFallback(CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri));
-        }
-        string downloadKey = CreatePlaylistUrlDownloadKey(response?.ResponseUri ?? requestedUri);
-        if (!string.IsNullOrWhiteSpace(downloadKey) && downloadedKeys != null)
-        {
-            if (downloadedKeys.Contains(downloadKey))
-            {
-                LogDownload("playlist_url_download duplicate source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " key=" + downloadKey);
-                return PlaylistUrlDownloadResult.Duplicate(downloadKey);
-            }
-        }
-        if (response.ContentLength > options.MaxFileSizeBytes)
-        {
-            // 共有ページの可能性で先送りした宣言長の判定です。書込みを始める前に拒否します。
-            LogDownload("playlist_url_download blocked_size_limit source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " contentLength=" + response.ContentLength.Value + " limitBytes=" + options.MaxFileSizeBytes);
-            return PlaylistUrlDownloadResult.BlockedBySizeLimit(downloadKey);
-        }
-        string filePath = Path.Combine(tempDirectory, fileName);
-        if (!await TryCopyStreamToFileWithLimitAsync(response.ResponseStream, filePath, options.MaxFileSizeBytes, options.IdleTimeout, cancellationToken).ConfigureAwait(false))
-        {
-            LogDownload("playlist_url_download blocked_size_limit source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " file=" + fileName + " limitBytes=" + options.MaxFileSizeBytes);
-            return PlaylistUrlDownloadResult.BlockedBySizeLimit(downloadKey);
-        }
-        LogDownload("playlist_url_download downloaded source=" + requestedUri + " response=" + (response?.ResponseUri?.ToString() ?? string.Empty) + " key=" + (downloadKey ?? string.Empty) + " file=" + fileName + " contentType=" + GetContentTypeLogValue(response));
-        return PlaylistUrlDownloadResult.Downloaded(filePath, downloadKey);
-    }
-
-    /// <summary>共有ページの解決対象として読める大きさ（2 MiB以下）の応答かを返します。</summary>
-    private static bool MayBeSharedDownloadPage(Uri requestedUri, AppHttpResponse response)
-    {
-        return response?.ContentLength <= SharedDownloadPageResolverMaxBytes
-            && (IsSharedDownloadPageResolutionCandidate(requestedUri) || IsSharedDownloadPageResolutionCandidate(response.ResponseUri));
-    }
-
     private static bool ShouldResolveSharedDownloadPageBeforeFileName(Uri requestedUri, AppHttpResponse response)
     {
         Uri responseUri = response?.ResponseUri;
@@ -433,12 +170,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 || mediaType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string GetContentTypeLogValue(AppHttpResponse response)
-    {
-        return response?.ContentHeaders?.ContentType?.ToString() ?? string.Empty;
-    }
-
-    /// <summary>取得診断の失敗を、取得済み入力や導入引渡しの成否へ戻しません。</summary>
     internal void LogDownload(string message)
     {
         try { log(message); }
@@ -493,26 +224,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             return Uri.UnescapeDataString(segments[segments.Length - 2]);
         }
         return null;
-    }
-
-    internal static bool IsBrowserFallbackDownloadUri(Uri uri)
-    {
-        if (uri == null || !uri.IsAbsoluteUri)
-        {
-            return true;
-        }
-        if (IsGoogleDriveFolderLink(uri))
-        {
-            return true;
-        }
-        if (IsSharedDownloadPageResolutionCandidate(uri))
-        {
-            return false;
-        }
-        string path = uri.AbsolutePath;
-        return path.EndsWith("/", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsDownloadAndInstallCandidateFileName(string fileName)
@@ -643,30 +354,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return string.IsNullOrWhiteSpace(fileId) ? null : fileId;
     }
 
-    private async Task<(Uri resolvedUri, bool unsupportedScheme)> TryResolveSharedDownloadPageUriAsync(Uri requestedUri, AppHttpResponse response, PlaylistUrlAcquisitionOptionsSnapshot options, CancellationToken cancellationToken = default)
-    {
-        if (!IsSharedDownloadPageResolutionCandidate(requestedUri) && !IsSharedDownloadPageResolutionCandidate(response?.ResponseUri))
-        {
-            return (null, false);
-        }
-        if (response?.ContentLength > SharedDownloadPageResolverMaxBytes)
-        {
-            return (null, false);
-        }
-        string html = await ReadTextWithLimitAsync(response?.ResponseStream, response?.ContentHeaders?.ContentType?.CharSet, SharedDownloadPageResolverMaxBytes, options.IdleTimeout, cancellationToken).ConfigureAwait(false);
-        if (html == null)
-        {
-            return (null, false);
-        }
-        (Uri resolvedUri, bool unsupportedScheme) result = ResolveSharedDownloadPage(response.ResponseUri ?? requestedUri, html);
-        return result.resolvedUri != null && IsSameUriWithoutFragment(result.resolvedUri, requestedUri) ? (null, false) : result;
-    }
-
-    /// <summary>
-    /// Determines whether a URL acquisition hop is permitted to use the HTTP transport.
-    /// </summary>
-    /// <param name="uri">The URI to validate.</param>
-    /// <returns><see langword="true"/> when <paramref name="uri"/> uses HTTP or HTTPS.</returns>
     internal static bool IsHttpOrHttpsUri(Uri uri)
     {
         return IsHttpOrHttps(uri);
@@ -704,8 +391,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     /// <summary>配布候補の同じ選択結果から対応する取得先だけを返します。</summary>
-    internal static Uri ResolveSharedDownloadPageUri(Uri pageUri, string text) => ResolveSharedDownloadPage(pageUri, text).resolvedUri;
-
     private static bool IsGoogleDriveHost(Uri uri)
     {
         if (uri == null)
@@ -749,7 +434,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return segments.Length >= 2 && int.TryParse(segments[segments.Length - 1], NumberStyles.None, CultureInfo.InvariantCulture, out _);
     }
 
-    private static bool TryCreateResolvableDownloadUri(Uri pageUri, string href, bool allowDownloadSourcePageUri, out Uri resolvedUri)
+    private static bool TryCreateResolvableDownloadUri(Uri pageUri, string href, out Uri resolvedUri)
     {
         resolvedUri = null;
         if (pageUri == null || string.IsNullOrWhiteSpace(href))
@@ -762,7 +447,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             return false;
         }
         Uri normalizedCandidate = NormalizeDownloadUri(candidate);
-        if (!IsResolvableDownloadUri(normalizedCandidate, allowDownloadSourcePageUri))
+        if (!IsResolvableDownloadUri(normalizedCandidate))
         {
             return false;
         }
@@ -770,7 +455,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return true;
     }
 
-    private static bool IsResolvableDownloadUri(Uri uri, bool allowDownloadSourcePageUri)
+    private static bool IsResolvableDownloadUri(Uri uri)
     {
         if (uri == null || !uri.IsAbsoluteUri || !IsHttpOrHttps(uri))
         {
@@ -803,7 +488,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return true;
         }
-        return allowDownloadSourcePageUri && IsDownloadSourcePageUri(uri);
+        return false;
     }
 
     private static bool IsKnownDownloadLandingPageUri(Uri uri)
@@ -929,27 +614,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         var builder = new UriBuilder(uri);
         builder.Query = string.Join("&", (parameters ?? []).Select(parameter => Uri.EscapeDataString(parameter.Key ?? string.Empty) + "=" + Uri.EscapeDataString(parameter.Value ?? string.Empty)));
         return builder.Uri;
-    }
-
-    private static bool IsSameUriWithoutFragment(Uri first, Uri second)
-    {
-        if (first == null || second == null)
-        {
-            return false;
-        }
-        var firstBuilder = new UriBuilder(first) { Fragment = string.Empty };
-        var secondBuilder = new UriBuilder(second) { Fragment = string.Empty };
-        return string.Equals(firstBuilder.Uri.AbsoluteUri, secondBuilder.Uri.AbsoluteUri, StringComparison.Ordinal);
-    }
-
-    private static bool AddUriWithoutFragment(HashSet<string> uriSet, Uri uri)
-    {
-        if (uriSet == null || uri == null)
-        {
-            return false;
-        }
-        var builder = new UriBuilder(uri) { Fragment = string.Empty };
-        return uriSet.Add(builder.Uri.AbsoluteUri);
     }
 
     private async Task<bool> TryCopyStreamToFileWithLimitAsync(Stream source, string destinationPath, long maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default, Action<long> received = null)

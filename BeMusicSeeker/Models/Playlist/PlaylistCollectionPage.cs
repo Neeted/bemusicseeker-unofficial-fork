@@ -36,12 +36,19 @@ internal sealed class PlaylistCollectionPage
 {
     private readonly IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> pageLinks;
     private readonly IReadOnlyDictionary<string, List<PlaylistCollectionPageLink>> tableLinks;
+    private readonly IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles;
 
     /// <summary>明示された役割を使い、役割の指定がなければ親候補から継ぐ参照を保持します。</summary>
-    internal PlaylistCollectionPage(IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> links)
+    internal PlaylistCollectionPage(IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> links, IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = null)
     {
         pageLinks = links;
+        this.unsupportedRoles = unsupportedRoles;
     }
+
+    /// <summary>選択した役割について、配布欄に禁止スキームの候補しかなかったかを返します。</summary>
+    internal bool HasOnlyUnsupportedSchemes(PlaylistPackageCandidateRole role) =>
+        unsupportedRoles?.Any(rejected => (rejected ?? role) == role) == true
+        && !pageLinks.Any(link => (link.Role ?? role) == role);
 
     /// <summary>一度の解析で作成した MD5 索引を保持します。</summary>
     internal PlaylistCollectionPage(IReadOnlyDictionary<string, List<PlaylistCollectionPageLink>> links)
@@ -145,11 +152,13 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     private static PlaylistCollectionPage ParseCollectionDownloadPage(Uri responseUri, string text, JToken json)
     {
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
+        IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = [];
         XDocument document = ParsePageHtml(text, json);
         Uri referenceBase = GetReferenceBase(document, responseUri);
-        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, collectAll: true, json) is { } shared)
+        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json) is { } shared)
         {
-            links.AddRange(shared.links.Select(uri => (uri, shared.role, PlaylistCollectionDocumentKind.Download)));
+            links.AddRange(shared.links.Select(link => (link.Uri, link.Role, PlaylistCollectionDocumentKind.Download)));
+            unsupportedRoles = shared.rejectedRoles;
             if (document != null && IsVenueBmsSearchUri(responseUri))
             {
                 foreach (Uri manifestUri in FindVenueManifestUris(responseUri, referenceBase, document))
@@ -169,7 +178,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 }
             }
         }
-        return new PlaylistCollectionPage(links.AsReadOnly());
+        return new PlaylistCollectionPage(links.AsReadOnly(), unsupportedRoles);
     }
 
     private static PlaylistCollectionPage ParseCollectionTableHeader(Uri responseUri, JToken json)

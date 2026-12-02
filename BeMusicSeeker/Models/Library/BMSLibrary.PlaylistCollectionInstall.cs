@@ -24,7 +24,7 @@ public partial class BMSLibrary
 
     /// <summary>管理ファイルから実MD5と新規導入候補を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
     internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy,
-        string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives)
+        string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives, bool keepWholeInput = false)
     {
         token.ThrowIfCancellationRequested();
         if (borrowedFileName != null && (borrowedFileName.IndexOfAny(collectionInvalidFileNameChars) >= 0
@@ -39,6 +39,7 @@ public partial class BMSLibrary
         token.ThrowIfCancellationRequested();
         if (inspection.ReusedArchive != null) { return inspection.ReusedArchive; }
         List<ChartPackage> packages = [];
+        string source = null, sourceRoot = null;
         foreach (string expanded in paths)
         {
             if (LongPathFileSystem.DirectoryExists(expanded))
@@ -47,6 +48,12 @@ public partial class BMSLibrary
                 ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews);
                 token.ThrowIfCancellationRequested();
                 if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
+                if (keepWholeInput)
+                {
+                    source = sourceRoot = expanded;
+                    packages.AddRange(discovery.Packages);
+                    continue;
+                }
                 foreach (ChartPackage package in discovery.Packages)
                 {
                     if (BmsLibraryPackageInstallService.IsSingleWorkDirectCharts(package.ChartEntries))
@@ -76,8 +83,17 @@ public partial class BMSLibrary
                 else { File.Copy(expanded, copy); }
                 var entry = PackageChartEntry.FromPath(copy, out _, out Exception failure);
                 if (failure != null) { throw failure; }
-                if (entry != null) { packages.Add(BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(copy, false, [entry])); }
+                if (entry != null)
+                {
+                    packages.Add(BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(copy, false, [entry]));
+                    if (keepWholeInput) { (source, sourceRoot) = (copy, root); }
+                }
             }
+        }
+        if (keepWholeInput)
+        {
+            return new(packages, new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth,
+                inspection.OpenedFormat, source, sourceRoot);
         }
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),

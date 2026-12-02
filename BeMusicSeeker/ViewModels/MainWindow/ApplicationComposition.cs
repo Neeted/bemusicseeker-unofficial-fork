@@ -337,7 +337,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         Func<Action, Task> playlistRestoreUiApplyScheduler,
         Func<bool> playlistRestoreUiThreadCheck,
         Func<Task> playlistUrlInstallCompletionProvider,
-        Func<BMSLibrary, IPlaylistCollectionInstallSession> playlistCollectionInstallSessionFactory = null)
+        Func<BMSLibrary, IPlaylistCollectionInstallSession> playlistCollectionInstallSessionFactory = null,
+        Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null)
     {
         var playlistPropertySaveService = new PlaylistPropertySaveService(
             tablesProvider,
@@ -388,7 +389,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             PlaylistWorkspaceDialogService,
             PlaylistOperationAdmission,
             playlistUrlInstallCompletionProvider,
-            playlistCollectionInstallSessionFactory);
+            playlistCollectionInstallSessionFactory,
+            playlistManualInstallSessionFactory);
         return playlistWorkspace;
     }
 

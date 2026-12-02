@@ -2248,22 +2248,18 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        if (base.DataContext is MainWindowViewModel viewModel)
+        if (base.DataContext is MainWindowViewModel)
         {
-            Uri url = isUrlDiff ? GridRowResolver.GetUrlDiff(e.Row) : GridRowResolver.GetUrl(e.Row);
-            if (url != null && url.IsAbsoluteUri)
+            try
             {
-                try
-                {
-                    await playlistWorkspaceTerminals.UrlAcquisition.RunSinglePlaylistUrlAsync(url);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (Exception exception)
-                {
-                    await NotifyMainWindowOperationFailureAsync(exception, "customTableView_CellActionRequested");
-                }
+                await playlistWorkspaceTerminals.UrlAcquisition.RunSinglePlaylistUrlAsync(e.Row, isUrlDiff);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                await NotifyMainWindowOperationFailureAsync(exception, "customTableView_CellActionRequested");
             }
         }
     }

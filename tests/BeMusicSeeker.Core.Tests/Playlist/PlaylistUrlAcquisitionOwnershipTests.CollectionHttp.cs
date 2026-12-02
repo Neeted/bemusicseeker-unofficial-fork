@@ -147,10 +147,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     {
         using var handler = new CollectionHttpHandler((_, _) => Task.FromResult(WireRedirect(location, HttpStatusCode.Found)));
         var client = new AppHttpClient(handler, 1000, TimeProvider.System);
-        using AppHttpResponse response = await client.OpenCollectionReadAsync(new Uri("https://source.invalid/start"),
+        Task<AppHttpResponse> request = client.OpenCollectionReadAsync(new Uri("https://source.invalid/start"),
             TimeSpan.FromSeconds(2), _ => true, TestContext.CancellationToken);
-
-        Assert.IsNull(response);
+        if (location.StartsWith("ftp:", StringComparison.Ordinal))
+        {
+            await Assert.ThrowsExactlyAsync<UnsupportedCollectionRedirectException>(() => request);
+        }
+        else
+        {
+            using AppHttpResponse response = await request;
+            Assert.IsNull(response);
+        }
         Assert.AreEqual(expectedRequests, handler.Requests.Count);
         Assert.IsTrue(handler.Requests.All(uri => uri.Host == "source.invalid"));
     }

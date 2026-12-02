@@ -2315,7 +2315,8 @@ public partial class MainWindowViewModel : ViewModel,
             ApplyMainChartListPresentationActionAsync,
             () => uiScheduler.CanExecuteInline,
             () => PackageInstallWorkflow.WaitForIdleAsync(),
-            library => PackageInstallWorkflow.CreatePlaylistCollectionSession(library));
+            library => PackageInstallWorkflow.CreatePlaylistCollectionSession(library),
+            library => PackageInstallWorkflow.CreatePlaylistManualInstallSession(library));
         PlaylistWorkspace.ProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;
         PlaylistWorkspace.RequestProgressReporter = startupBackgroundTaskScheduler.ReportRequestProgress;
         PlaylistWorkspace.PlaylistReferenceApplyWorkflow.ProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;

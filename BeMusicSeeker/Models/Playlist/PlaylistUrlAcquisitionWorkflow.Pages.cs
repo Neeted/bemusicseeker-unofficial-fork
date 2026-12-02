@@ -13,26 +13,12 @@ namespace BeMusicSeeker.Models;
 
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
-    // 通常のURL取得では先頭の解決結果と従来の非HTTP判定を使います。
-    private static (Uri resolvedUri, bool unsupportedScheme) ResolveSharedDownloadPage(Uri pageUri, string text)
-    {
-        if (pageUri == null)
-        {
-            return (null, false);
-        }
-        JToken json = IsVenueBmsSearchUri(pageUri) || IsBmsSearchInfoUri(pageUri) ? PlaylistCollectionJson.Parse(text) : null;
-        XDocument document = ParsePageHtml(text, json);
-        Uri referenceBase = GetReferenceBase(document, pageUri);
-        (IReadOnlyList<Uri> links, bool unsupportedScheme, PlaylistPackageCandidateRole? role)? resolved = ResolveSharedDownloadPageLinks(pageUri, referenceBase, document, collectAll: false, json);
-        return (resolved?.links.FirstOrDefault(), resolved?.unsupportedScheme ?? false);
-    }
-
     private static XDocument ParsePageHtml(string text, JToken json)
         => json != null || StartsLikeJson(text) ? null : Parse(text);
 
     // 専用の配布ページであれば候補が空でも結果を返します。対象外のURIだけが一般の作者ページです。
-    private static (IReadOnlyList<Uri> links, bool unsupportedScheme, PlaylistPackageCandidateRole? role)? ResolveSharedDownloadPageLinks(
-        Uri pageUri, Uri referenceBase, XDocument document, bool collectAll, JToken json)
+    private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejectedRoles)? ResolveSharedDownloadPageLinks(
+        Uri pageUri, Uri referenceBase, XDocument document, JToken json)
     {
         if (document == null && (json == null || !IsVenueBmsSearchUri(pageUri) && !IsBmsSearchInfoUri(pageUri)))
         {
@@ -40,42 +26,44 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         if (IsGoogleDriveFolderLink(pageUri))
         {
-            return ([], false, null);
+            return ([], []);
         }
         if (IsGoogleDriveHost(pageUri))
         {
             (Uri resolvedUri, bool unsupportedScheme) = ResolveDriveForm(pageUri, referenceBase, document);
-            return (resolvedUri == null ? [] : [resolvedUri], unsupportedScheme, null);
+            return (resolvedUri == null ? [] : [(resolvedUri, null)], unsupportedScheme ? [null] : []);
         }
         if (IsExactHostOrSubdomain(pageUri.Host, "mediafire.com"))
         {
-            return ResolveMediaFireLinks(referenceBase, document, collectAll);
+            (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme) mediaFire = ResolveMediaFireLinks(referenceBase, document);
+            return (mediaFire.links, mediaFire.unsupportedScheme ? [null] : []);
         }
 
-        IEnumerable<string> candidates;
+        IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> candidates;
         Uri candidateBase;
-        PlaylistPackageCandidateRole? role;
-        bool manbow = IsManbowDownloadPageUri(pageUri);
         bool explicitDistribution;
-        if (manbow)
+        if (IsManbowDownloadPageUri(pageUri))
         {
-            candidates = ManbowCandidates(document, collectAll);
+            candidates = ManbowCandidates(document);
             candidateBase = referenceBase;
-            role = PlaylistPackageCandidateRole.Body;
             explicitDistribution = true;
         }
         else if (IsVenueBmsSearchUri(pageUri) || IsBmsSearchInfoUri(pageUri))
         {
-            (candidates, candidateBase, role, explicitDistribution) = StructuredDownloadCandidates(pageUri, referenceBase, document, collectAll, json);
+            (IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> links, Uri candidateBase, bool explicitDistribution) structured = StructuredDownloadCandidates(pageUri, referenceBase, document, json);
+            candidates = structured.links;
+            candidateBase = structured.candidateBase;
+            explicitDistribution = structured.explicitDistribution;
         }
         else
         {
             return null;
         }
 
-        var links = new List<Uri>();
-        bool nonHttp = false, http = false;
-        foreach (string textUri in candidates)
+        var links = new List<(Uri, PlaylistPackageCandidateRole?)>();
+        var rejected = new HashSet<PlaylistPackageCandidateRole?>();
+        var supported = new HashSet<PlaylistPackageCandidateRole?>();
+        foreach ((string textUri, PlaylistPackageCandidateRole? role) in candidates)
         {
             if (string.IsNullOrWhiteSpace(textUri) || !Uri.TryCreate(candidateBase, textUri.Trim(), out Uri candidate))
             {
@@ -83,36 +71,32 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             }
             if (!IsHttpOrHttps(candidate))
             {
-                nonHttp = true;
+                rejected.Add(role);
                 continue;
             }
-            http = true;
+            supported.Add(role);
             if (IsGoogleDriveFolderLink(candidate))
             {
                 continue;
             }
-            if (collectAll && explicitDistribution)
+            if (explicitDistribution)
             {
                 // 作品の配布欄が示したURLは、拡張子や配布ページかどうかを取得応答で判定します。
-                links.Add(NormalizeDownloadUri(candidate));
+                links.Add((NormalizeDownloadUri(candidate), role));
             }
-            else if (TryCreateResolvableDownloadUri(candidateBase, textUri, manbow, out Uri resolved))
+            else if (TryCreateResolvableDownloadUri(candidateBase, textUri, out Uri resolved))
             {
-                links.Add(resolved);
-            }
-            if (!collectAll && links.Count > 0)
-            {
-                break;
+                links.Add((resolved, role));
             }
         }
-        return (links, nonHttp && !http, role);
+        rejected.ExceptWith(supported);
+        return (links, [.. rejected]);
     }
 
-    private static (IReadOnlyList<Uri> links, bool unsupportedScheme, PlaylistPackageCandidateRole? role) ResolveMediaFireLinks(
-        Uri referenceBase, XDocument document, bool collectAll)
+    private static (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme) ResolveMediaFireLinks(
+        Uri referenceBase, XDocument document)
     {
-        var links = new List<Uri>();
-        Uri preferred = null;
+        var links = new List<(Uri Uri, bool Button)>();
         bool nonHttp = false, http = false;
         foreach (XElement anchor in FindElements(document, "a"))
         {
@@ -133,21 +117,12 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 continue;
             }
             http = true;
-            if (!IsExactHostOrSubdomain(candidate.Host, "mediafire.com"))
+            if (IsExactHostOrSubdomain(candidate.Host, "mediafire.com"))
             {
-                continue;
-            }
-            links.Add(candidate);
-            if (isButton)
-            {
-                preferred ??= candidate;
+                links.Add((candidate, isButton));
             }
         }
-        if (!collectAll && links.Count > 0)
-        {
-            return ([preferred ?? links[0]], false, null);
-        }
-        return (links, nonHttp && !http, null);
+        return ([.. links.OrderByDescending(link => link.Button).Select(link => (link.Uri, (PlaylistPackageCandidateRole?)null))], nonHttp && !http);
     }
 
     private static bool IsGoogleDriveFolderLink(Uri uri)
@@ -185,40 +160,60 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return (BuildUriWithQuery(action, query), false);
     }
 
-    private static IEnumerable<string> ManbowCandidates(XDocument document, bool forCollection)
+    private static IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> ManbowCandidates(XDocument document)
     {
         XElement heading = document.Descendants().FirstOrDefault(element => (Tag(element, "th") || Tag(element, "td")) && IsPageElement(element)
             && string.Concat(element.Value.Where(character => !char.IsWhiteSpace(character))).Equals("DownloadAddress", StringComparison.OrdinalIgnoreCase));
         XElement cell = heading?.ElementsAfterSelf().FirstOrDefault();
         if (cell == null || !Tag(cell, "td")) { yield break; }
-        bool first = true;
+
+        var primary = new HashSet<PlaylistPackageCandidateRole>();
+        PlaylistPackageCandidateRole? sourceRole = null;
         foreach (XElement anchor in FindElements(cell, "a"))
         {
             string href = Attribute(anchor, "href");
-            if (string.IsNullOrWhiteSpace(href))
-            {
-                continue;
-            }
-            string context = $"{ManbowInlineLabel(anchor, preceding: true)} {anchor.Value} {ManbowInlineLabel(anchor, preceding: false)}";
-            bool mirror = context.Contains("mirror", StringComparison.OrdinalIgnoreCase) || context.Contains("ミラー", StringComparison.Ordinal);
-            string packageLabel = Regex.Replace(context, @"BGA\s*(?:同梱|反映済み|全部入り)", "", RegexOptions.IgnoreCase);
-            bool additional = Regex.IsMatch(packageLabel, @"BGA|追加|差分|高画質|高解像|additional|\bDIFF\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            // 通常URL取得では先頭の実リンクが指す配布物を使い、収集では追加物を除いた先頭の本体から選びます。
-            if (additional && (forCollection || !first))
-            {
-                continue;
-            }
-            if (first || mirror)
-            {
-                yield return href;
-            }
-            first = false;
+            if (string.IsNullOrWhiteSpace(href)) { continue; }
+            (PlaylistPackageCandidateRole? labelRole, bool mirror) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole);
+            PlaylistPackageCandidateRole role = labelRole ?? PlaylistPackageCandidateRole.Body;
+            if (role == PlaylistPackageCandidateRole.Additional) { continue; }
+            if (primary.Add(role) || mirror) { yield return (href, role); }
         }
     }
 
+    private static string DistributionAnchorLabel(XElement anchor)
+        => $"{DistributionInlineLabel(anchor, preceding: true)} {anchor.Value} {DistributionInlineLabel(anchor, preceding: false)}";
+
+    // 役割未指定の配布元はnullに戻し、ページまたはAPIの既定を使います。役割指定付きのミラーは次のミラーの配布元になりません。
+    private static (PlaylistPackageCandidateRole? Role, bool Mirror) ReadDistributionRole(string label,
+        ref PlaylistPackageCandidateRole? sourceRole, PlaylistPackageCandidateRole? explicitRole = null)
+    {
+        bool mirror = label.Contains("mirror", StringComparison.OrdinalIgnoreCase) || label.Contains("ミラー", StringComparison.Ordinal);
+        PlaylistPackageCandidateRole? role = explicitRole ?? ClassifyDistributionLabel(label) ?? (mirror ? sourceRole : null);
+        if (!mirror) { sourceRole = role; }
+        return (role, mirror);
+    }
+
+    private static PlaylistPackageCandidateRole? ClassifyDistributionLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) { return null; }
+        string packageLabel = Regex.Replace(label, @"BGA\s*(?:同梱|反映済み|全部入り)", "", RegexOptions.IgnoreCase);
+        if (Regex.IsMatch(packageLabel, @"BGA|追加素材|追加音源|高画質|高解像|additional", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            return PlaylistPackageCandidateRole.Additional;
+        }
+        if (Regex.IsMatch(packageLabel, @"差分|\bDIFF\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            return PlaylistPackageCandidateRole.Diff;
+        }
+        if (Regex.IsMatch(packageLabel, @"本体|\b(?:core|main|body)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            return PlaylistPackageCandidateRole.Body;
+        }
+        return packageLabel.Contains("追加", StringComparison.Ordinal) ? PlaylistPackageCandidateRole.Additional : null;
+    }
+
     // 同じ行でアンカーに挟まれた説明は次のリンクに属します。行末の説明だけが直前のリンクに掛かります。
-    private static string ManbowInlineLabel(XElement anchor, bool preceding)
+    private static string DistributionInlineLabel(XElement anchor, bool preceding)
     {
         static bool Inline(XElement element) => Tag(element, "a") ? string.IsNullOrWhiteSpace(Attribute(element, "href"))
             : element.Name.LocalName.ToLowerInvariant() is not
@@ -295,12 +290,28 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return result;
     }
 
-    private static (IEnumerable<string> links, Uri candidateBase, PlaylistPackageCandidateRole? role, bool explicitDistribution) StructuredDownloadCandidates(Uri pageUri, Uri referenceBase, XDocument document, bool forCollection, JToken json)
+    private static (IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> links, Uri candidateBase, bool explicitDistribution)
+        StructuredDownloadCandidates(Uri pageUri, Uri referenceBase, XDocument document, JToken json)
     {
         var objects = (json == null ? ReadEmbeddedDocuments(document).SelectMany(JsonObjects) : JsonObjects(json)).ToList();
         string[] segments = pageUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         bool venue = IsVenueBmsSearchUri(pageUri);
-        var selected = new List<string>();
+        var selected = new List<(string Url, PlaylistPackageCandidateRole? Role)>();
+        void AddWorkDownloads(JToken downloads, HashSet<string> excluded = null)
+        {
+            foreach ((string url, PlaylistPackageCandidateRole role) in ReadBmsSearchDownloads(downloads, PlaylistPackageCandidateRole.Body))
+            {
+                if (role != PlaylistPackageCandidateRole.Additional)
+                {
+                    selected.Add((url, role));
+                }
+                else if (excluded != null && TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved))
+                {
+                    excluded.Add(CreatePlaylistUrlDownloadKey(resolved));
+                }
+            }
+        }
+
         bool identified = false;
         if (venue)
         {
@@ -309,31 +320,35 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 if (item["downloadLinks"] is not JArray links || item["exhibition"] is not JObject exhibition
                     || PlaylistCollectionJson.ReadString(exhibition["alias"]) != segments[^2] || item["number"]?.ToString() != segments[^1]) { continue; }
                 identified = true;
-                selected.AddRange(links.OfType<JObject>().Where(link => string.Equals(PlaylistCollectionJson.ReadString(link["type"]), "CORE", StringComparison.OrdinalIgnoreCase) && !IsVenueEventPackage(link))
-                    .Select(link => PlaylistCollectionJson.ReadString(link["downloadURL"])).Where(url => url != null));
+                foreach (JObject link in links.OfType<JObject>().Where(link => !IsVenueEventPackage(link)))
+                {
+                    switch (PlaylistCollectionJson.ReadString(link["type"])?.ToUpperInvariant())
+                    {
+                        case "CORE":
+                            selected.Add((PlaylistCollectionJson.ReadString(link["downloadURL"]), PlaylistPackageCandidateRole.Body));
+                            break;
+                        case "DIFF":
+                            selected.Add((PlaylistCollectionJson.ReadString(link["downloadURL"]), PlaylistPackageCandidateRole.Diff));
+                            break;
+                    }
+                }
             }
         }
         else
         {
             foreach (JObject item in objects)
             {
-                if (item["id"]?.ToString() != segments[^1] || item["downloads"] is not JArray downloads) { continue; }
-                // 同IDの省略形は配布候補を持つ完全データの代わりにしません。
-                if (!HasPublishedDownloads(downloads)) { continue; }
+                if (item["id"]?.ToString() != segments[^1] || !HasPublishedDownloads(item["downloads"])) { continue; }
                 identified = true;
-                selected.AddRange(downloads.OfType<JObject>().Select(link => PlaylistCollectionJson.ReadString(link["url"])).Where(url => url != null));
+                AddWorkDownloads(item["downloads"]);
             }
         }
-        // サイトのJSON参照は純JSONと埋込みのどちらも、HTMLのbaseに左右されず実応答URIで解決します。
-        if (identified) { return (selected, pageUri, PlaylistPackageCandidateRole.Body, true); }
-        // 識別情報を持たない旧埋込み入力は既存契約として残します。別作品の構造化データはここへ降ろしません。
+        // JSON内の参照はHTMLのbaseに左右されず、実応答URIで解決します。
+        if (identified) { return (selected, pageUri, true); }
+        // 識別情報を持たない旧埋込み入力を扱います。別作品のデータへは移りません。
         bool hasIdentifiedWorks = objects.Any(item => venue ? item["number"] != null && item["exhibition"] is JObject
-            : item["id"] != null && (HasPublishedDownloads(item["downloads"]) || forCollection
-                && (item["downloads"] is JArray || item["title"]?.Type == JTokenType.String)));
-        if (hasIdentifiedWorks && (forCollection || !venue))
-        {
-            return ([], pageUri, null, false);
-        }
+            : item["id"] != null && (item["downloads"] is JArray || item["title"]?.Type == JTokenType.String));
+        if (hasIdentifiedWorks) { return ([], pageUri, false); }
         var excluded = new HashSet<string>(StringComparer.Ordinal);
         foreach (JObject item in objects)
         {
@@ -341,17 +356,44 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             {
                 string url = (string)item["downloadURL"];
                 bool core = string.Equals(PlaylistCollectionJson.ReadString(item["type"]), "CORE", StringComparison.OrdinalIgnoreCase);
-                bool eventPackage = IsVenueEventPackage(item);
-                if (core && !hasIdentifiedWorks && !eventPackage) { selected.Add(url); }
+                if (core && !IsVenueEventPackage(item)) { selected.Add((url, PlaylistPackageCandidateRole.Body)); }
                 else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
             }
-            if (!venue && !hasIdentifiedWorks && item["downloads"] is JArray downloads)
-            { selected.AddRange(downloads.OfType<JObject>().Select(link => PlaylistCollectionJson.ReadString(link["url"])).Where(url => url != null)); }
+            if (!venue) { AddWorkDownloads(item["downloads"], excluded); }
         }
-        if (selected.Count > 0) { return (selected, pageUri, PlaylistPackageCandidateRole.Body, false); }
-        IEnumerable<string> anchors = document == null ? [] : FindElements(document, "a").Select(element => Attribute(element, "href"))
-            .Where(url => TryCreateLegacyAnchorCandidate(referenceBase, url, out Uri resolved) && !excluded.Contains(CreatePlaylistUrlDownloadKey(resolved)));
-        return (anchors, referenceBase, null, false);
+        if (selected.Count > 0) { return (selected, pageUri, false); }
+        return (LegacyAnchorCandidates(), referenceBase, false);
+
+        IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> LegacyAnchorCandidates()
+        {
+            if (document == null) { yield break; }
+            PlaylistPackageCandidateRole? sourceRole = null;
+            foreach (XElement anchor in FindElements(document, "a"))
+            {
+                string href = Attribute(anchor, "href");
+                if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved)) { continue; }
+                PlaylistPackageCandidateRole? excludedRole = excluded.Contains(CreatePlaylistUrlDownloadKey(resolved)) ? PlaylistPackageCandidateRole.Additional : null;
+                (PlaylistPackageCandidateRole? role, bool _) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole, excludedRole);
+                if (role != PlaylistPackageCandidateRole.Additional) { yield return (href, role); }
+            }
+        }
+    }
+
+    /// <summary>BMS SEARCHのAPIと作品ページが共有する配布欄を読み、ミラーには配布元の役割を、未分類の配布元には上位データの役割を使います。</summary>
+    /// <remarks>追加素材の役割も返します。旧HTMLで同じ取得先を指すアンカーにも除外を適用できます。</remarks>
+    internal static IEnumerable<(string Url, PlaylistPackageCandidateRole Role)> ReadBmsSearchDownloads(JToken downloads, PlaylistPackageCandidateRole inheritedRole)
+    {
+        if (downloads is not JArray entries) { yield break; }
+        PlaylistPackageCandidateRole? sourceRole = null;
+        foreach (JObject link in entries.OfType<JObject>())
+        {
+            string url = PlaylistCollectionJson.ReadString(link["url"]);
+            if (string.IsNullOrWhiteSpace(url)) { continue; }
+            string type = PlaylistCollectionJson.ReadString(link["type"]);
+            string name = PlaylistCollectionJson.ReadString(link["name"]);
+            (PlaylistPackageCandidateRole? role, bool _) = ReadDistributionRole($"{type} {name}", ref sourceRole, ClassifyDistributionLabel(type));
+            yield return (url, role ?? inheritedRole);
+        }
     }
 
     private static bool HasPublishedDownloads(JToken value)
@@ -362,7 +404,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     private static bool TryCreateLegacyAnchorCandidate(Uri pageUri, string href, out Uri candidate)
     {
-        if (TryCreateResolvableDownloadUri(pageUri, href, false, out candidate)) { return true; }
+        if (TryCreateResolvableDownloadUri(pageUri, href, out candidate)) { return true; }
         // 旧anchor互換でも配布ファイルという形は要求します。作者連絡・画面操作リンクを候補へ広げません。
         if (!Uri.TryCreate(pageUri, href?.Trim(), out candidate) || IsHttpOrHttps(candidate)
             || candidate.Scheme is "mailto" or "javascript") { return false; }

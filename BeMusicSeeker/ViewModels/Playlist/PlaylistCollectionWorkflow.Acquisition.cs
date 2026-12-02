@@ -185,7 +185,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             try
             {
                 return target.Stage is (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
-                    && CanSendTo(destination) && !install.IsOwned(target.Md5);
+                    && CanSendTo(destination) && !CollectionInstall.IsOwned(target.Md5);
             }
             catch (Exception failure) { throw new InvalidOperationException("Playlist collection lookup could not check send permission.", failure); }
         }

@@ -60,7 +60,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<Action, Task>? presentationScheduler = null,
         Func<Task>? installCompletion = null, Action<BMSPlaylist>? captureStore = null,
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
-        BMSLibrary? library = null, Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null)
+        BMSLibrary? library = null, Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
+        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null, PlaylistExternalPackageLookupService? externalLookup = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope);
@@ -73,6 +74,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 return Task.CompletedTask;
             });
         Action actualTreeExpansionSink = treeExpansionSink ?? PlaylistWorkspaceTestPorts.PlaylistUrlInstallTreeExpansionSink;
+        PlaylistUrlAcquisitionWorkflow transfer = acquisitionWorkflow ?? PlaylistWorkspaceFixturePorts.CreateUrlAcquisitionWorkflow();
         var workspace = new PlaylistWorkspaceViewModel(
             dispatch,
             new MainChartListViewModel(action => action()),
@@ -81,8 +83,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             _ => { },
             _ => { },
             () => new CustomFolderOutputSettingsSnapshot(),
-            acquisitionWorkflow ?? PlaylistWorkspaceFixturePorts.CreateUrlAcquisitionWorkflow(),
-            PlaylistWorkspaceFixturePorts.CreateExternalPackageLookupService(),
+            transfer,
+            externalLookup ?? PlaylistWorkspaceFixturePorts.CreateExternalPackageLookupService(),
             optionsProvider ?? PlaylistWorkspaceFixturePorts.UrlAcquisitionOptionsProvider,
             ownedInstallSink ?? (installSink == null ? PlaylistWorkspaceFixturePorts.PlaylistUrlInstallSink : request => installSink(Array.AsReadOnly(request.Paths))),
             browserSink ?? PlaylistWorkspaceFixturePorts.PlaylistUrlBrowserOpenSink,
@@ -107,7 +109,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             () => false,
             () => { },
             _ => { },
-            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall);
+            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall,
+            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
     }
@@ -561,9 +564,278 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         public void Dispose() => session.Dispose();
     }
 
+    /// <summary>セル、一括、自動収集のURL1は、先頭の追加BGAとそのミラー、難度表の別役割のURLを除き、404の本体の次に同じ正常ミラーを導入します。</summary>
+    /// <remarks>LR2IR・BMS SEARCHが難度表を本体として示す場合も、先頭の64件の差分を候補に数えません。旧BMS SEARCHのリンクはMD5なしでも役割を判別します。</remarks>
+    [TestMethod]
+    [DataRow("cell", "Manbow")]
+    [DataRow("bulk", "Manbow")]
+    [DataRow("collection", "Manbow")]
+    [DataRow("cell", "table")]
+    [DataRow("bulk", "table")]
+    [DataRow("collection", "table")]
+    [DataRow("Lr2Ir", "table")]
+    [DataRow("BmsSearch", "table")]
+    [DataRow("cell", "legacy")]
+    [DoNotParallelize]
+    public async Task SameWorkDistribution_UsesTheSameGetOrderAndRealPayload(string ingress, string distribution)
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, true, false);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string staging = TempDirectoryPublisher.Get("url-manbow");
+        try
+        {
+            Uri page = new(distribution switch
+            {
+                "table" => "https://author.invalid/table.html",
+                "legacy" => "https://bmssearch.net/bmses/42",
+                _ => "https://manbow.nothing.sh/event/event.cgi?action=More_def&num=42&event=1"
+            });
+            Uri header = new("https://author.invalid/header.json");
+            Uri data = new("https://author.invalid/data.json");
+            Uri additional = new("https://files.invalid/additional.zip");
+            Uri additionalMirror = new("https://files.invalid/additional-mirror.zip");
+            Uri missing = new("https://files.invalid/main.zip");
+            Uri mirror = new("https://files.invalid/mirror.zip");
+            Uri later = new("https://files.invalid/later.zip");
+            string html = distribution == "legacy" ? $"""
+                <a href="{additional}">Download</a>（追加BGA）<br>
+                <a href="{additionalMirror}">ミラー</a><br>
+                <a href="{later}">差分</a><br>
+                <a href="{missing}">本体</a><br>
+                <a href="{mirror}">ミラー</a><br>
+                <a href="/bmses/other">他の作品</a>
+                """ : $"""
+                <table><tr><th>Download Address</th><td>
+                <a href="{additional}">追加BGA</a><br>
+                <a href="{additionalMirror}">ミラー</a><br>
+                <a href="{missing}">本体</a><br>
+                <a href="{mirror}">本体ミラー</a><br>
+                <a href="{later}">本体ミラー 2</a>
+                </td></tr></table>
+                """;
+            byte[] chart = Encoding.ASCII.GetBytes("#TITLE Mirror Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 mirror.wav\n#00111:01\n");
+            byte[] audio = [3, 14, 15, 92];
+            string md5 = Convert.ToHexStringLower(MD5.HashData(chart));
+            byte[] archive = CollectionZip(("Mirror Song/mirror-only.bms", chart), ("Mirror Song/mirror.wav", audio));
+            byte[] laterArchive = CollectionZip(("Mirror Song/later-only.bms", chart), ("Mirror Song/mirror.wav", [42]));
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            void AddPage(Uri uri, string content, string mediaType) => gateway.AddResponse(uri, () => new AppHttpResponse(uri,
+                new HttpResponseMessage { Content = new StringContent(content, Encoding.UTF8, mediaType) },
+                new MemoryStream(Encoding.UTF8.GetBytes(content))));
+            if (distribution == "table")
+            {
+                var entries = new List<object>();
+                for (int index = 0; index < 64; index++)
+                {
+                    entries.Add(new { md5, url_diff = $"https://files.invalid/diff-{index}.zip" });
+                }
+                entries.AddRange(new[] { missing, mirror, later }.Select(uri => new { md5, url = uri.AbsoluteUri }));
+                AddPage(page, "<meta name='bmstable' content='header.json'>", "text/html");
+                AddPage(header, """{"data_url":"data.json"}""", "application/json");
+                AddPage(data, System.Text.Json.JsonSerializer.Serialize(entries), "application/json");
+            }
+            else
+            {
+                AddPage(page, html, "text/html");
+                byte[] additionalArchive = CollectionZip(("Mirror Song/bga-only.bms", chart), ("Mirror Song/mirror.wav", [17]));
+                gateway.AddResponse(additional, () => new AppHttpResponse(additional, new MemoryStream(additionalArchive)));
+                gateway.AddResponse(additionalMirror, () => new AppHttpResponse(additionalMirror, new MemoryStream(additionalArchive)));
+            }
+            gateway.AddResponse(missing, () => throw new HttpRequestException("Main link is missing.", null, System.Net.HttpStatusCode.NotFound));
+            gateway.AddResponse(mirror, () => new AppHttpResponse(mirror, new MemoryStream(archive)));
+            gateway.AddResponse(later, () => new AppHttpResponse(later, new MemoryStream(laterArchive)));
+            using var metadata = new StagedResponseHandler();
+            void AddMetadata(string uri, object response) =>
+                metadata.Stage(new Uri(uri), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(response), holdBody: false, contentType: "application/json");
+            if (ingress == "Lr2Ir")
+            {
+                AddMetadata("https://lr2ir.com/api/charts/" + md5, new { chart = new { md5, body_url = page.AbsoluteUri } });
+            }
+            if (ingress == "BmsSearch")
+            {
+                AddMetadata("https://api.bmssearch.net/v1/patterns/" + md5, new { bms = new { id = "work" } });
+                AddMetadata("https://api.bmssearch.net/v1/bmses/work", new { id = "work", downloads = new[] { new { url = page.AbsoluteUri } } });
+            }
+            metadata.ReleaseAll();
+            var dialogs = new RecordingPlaylistUrlDialogService();
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot
+                {
+                    AutoInstall = true,
+                    ScanBmsFilesOnStartup = true,
+                    EnabledCollectionSources = [ingress is "Lr2Ir" or "BmsSearch" ? ingress : "Urls"],
+                    CollectionConcurrency = 1
+                },
+                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+                ownedInstallSink: fixture.Owner.TryEnqueue,
+                browserSink: _ => Assert.Fail("取得成功はブラウザーを開きません。"),
+                dialogService: dialogs, installCompletion: fixture.Owner.WaitForIdleAsync, library: fixture.Library,
+                collectionInstall: fixture.Owner.CreatePlaylistCollectionSession, manualInstall: fixture.Owner.CreatePlaylistManualInstallSession,
+                externalLookup: new PlaylistExternalPackageLookupService(new AppPlaylistExternalPackageLookupHttpClient(new AppHttpClient(metadata, 10000, TimeProvider.System))));
+            PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(distribution == "legacy" ? string.Empty : md5, page.AbsoluteUri), resolvedChart: null).CreateViewRow();
+            PlaylistDetailRow duplicate = new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, page.AbsoluteUri), resolvedChart: null).CreateViewRow();
+
+            if (ingress == "cell") { await workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false); }
+            else if (ingress == "bulk") { await workspace.RunPlaylistUrlActionAsync([row, duplicate], isDiffUrl: false); }
+            else { await workspace.RunPlaylistExternalPackageLookupAsync([row]); }
+
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            Assert.IsFalse(metadata.RequestStarted.Task.IsCompleted, "未登録のメタ照会が発生しました。");
+            CollectionAssert.AreEqual(distribution == "table" ? new[] { page, header, data, missing, mirror } : new[] { page, missing, mirror }, gateway.RequestedUris);
+            string installed = Directory.GetFiles(fixture.LibraryRoot, "mirror-only.bms", SearchOption.AllDirectories).Single();
+            CollectionAssert.AreEqual(chart, File.ReadAllBytes(installed));
+            CollectionAssert.AreEqual(audio, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(installed)!, "mirror.wav")));
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5));
+            Assert.IsEmpty(Directory.GetFiles(fixture.LibraryRoot, "later-only.bms", SearchOption.AllDirectories));
+        }
+        finally { Directory.Delete(staging, recursive: true); }
+    }
+
+    /// <summary>列の指定をページの役割に反映し、差分の失敗を次の同じ役割の候補へ進めます。依存本体とMD5のないURLは実譜面があれば受理します。</summary>
+    [TestMethod]
+    [DataRow("diff-known")]
+    [DataRow("diff-unknown")]
+    [DataRow("body-known")]
+    [DataRow("body-unknown")]
+    [DataRow("dependency")]
+    [DataRow("cancel")]
+    [DoNotParallelize]
+    public async Task ManualColumn_UsesOnlyItsRoleAndChecksRealChartBytes(string purpose)
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, true, false);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string staging = TempDirectoryPublisher.Get("url-purpose");
+        try
+        {
+            bool cancel = purpose == "cancel";
+            bool diff = cancel || purpose.StartsWith("diff-", StringComparison.Ordinal);
+            bool known = !purpose.EndsWith("-unknown", StringComparison.Ordinal);
+            bool dependency = purpose == "dependency";
+            string label = diff ? "差分" : "本体";
+            Uri page = new("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=52&event=1");
+            Uri sibling = new("https://files.invalid/sibling.zip");
+            Uri wrongRole = new("https://files.invalid/other-role.zip");
+            Uri expired = new("https://files.invalid/timeout.zip");
+            Uri broken = new("https://files.invalid/broken.zip");
+            Uri wrong = new("https://files.invalid/wrong-md5.zip");
+            Uri correct = new("https://files.invalid/correct.zip");
+            string html = $"""
+                <table><tr><th>Download Address</th><td>
+                <a href="{wrongRole}">{(diff ? "本体" : "差分")}</a><br>
+                <a href="{expired}">{label}</a><br>
+                <a href="{broken}">{label}ミラー</a><br>
+                <a href="{wrong}">{label}ミラー</a><br>
+                <a href="{correct}">{label}ミラー</a>
+                </td></tr></table>
+                """;
+            byte[] wanted = Encoding.ASCII.GetBytes("#TITLE Valid Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 tone.wav\n#00111:01\n");
+            byte[] other = Encoding.ASCII.GetBytes("#TITLE Other Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 2\n#WAV01 tone.wav\n#00111:01\n");
+            string? md5 = known ? Convert.ToHexStringLower(MD5.HashData(wanted)) : null;
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            gateway.AddResponse(page, () => new AppHttpResponse(page,
+                new HttpResponseMessage { Content = new StringContent(html, Encoding.UTF8, "text/html") },
+                new MemoryStream(Encoding.UTF8.GetBytes(html))));
+
+            void AddFile(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes)));
+            AddFile(broken, [1, 2, 3]);
+            AddFile(wrong, CollectionZip(("Other Song/other.bms", other), ("Other Song/tone.wav", [1])));
+            AddFile(correct, CollectionZip(("Valid Song/wanted.bms", wanted), ("Valid Song/tone.wav", [2])));
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot
+                {
+                    AutoInstall = true,
+                    ScanBmsFilesOnStartup = true,
+                    EnabledCollectionSources = ["GingerRush", "Urls"],
+                    CollectionConcurrency = 1
+                },
+                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+                ownedInstallSink: fixture.Owner.TryEnqueue,
+                browserSink: _ => Assert.Fail("候補が残っている間はブラウザーを起動しません。"),
+                dialogService: new RecordingPlaylistUrlDialogService(), installCompletion: fixture.Owner.WaitForIdleAsync,
+                library: fixture.Library, manualInstall: fixture.Owner.CreatePlaylistManualInstallSession);
+            PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(md5 ?? string.Empty,
+                diff ? sibling.AbsoluteUri : page.AbsoluteUri, diff ? page.AbsoluteUri : dependency ? sibling.AbsoluteUri : null),
+                resolvedChart: null).CreateViewRow();
+
+            gateway.AddResponse(expired, () =>
+            {
+                if (cancel) { workspace.CancelPlaylistUrlDownload(); }
+                throw new OperationCanceledException("Header deadline reached.");
+            });
+
+            if (cancel)
+            {
+                await Assert.ThrowsAsync<OperationCanceledException>(() => workspace.RunSinglePlaylistUrlAsync(row, diff));
+                CollectionAssert.AreEqual(new[] { page, expired }, gateway.RequestedUris);
+                Assert.IsEmpty(Directory.GetFiles(fixture.LibraryRoot, "wanted.bms", SearchOption.AllDirectories));
+                Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+                return;
+            }
+            await workspace.RunSinglePlaylistUrlAsync(row, diff);
+
+            bool exact = known && !dependency;
+            CollectionAssert.AreEqual(exact ? new[] { page, expired, broken, wrong, correct } : new[] { page, expired, broken, wrong },
+                gateway.RequestedUris);
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            string adopted = Directory.GetFiles(fixture.LibraryRoot, exact ? "wanted.bms" : "other.bms", SearchOption.AllDirectories).Single();
+            CollectionAssert.AreEqual(exact ? wanted : other, File.ReadAllBytes(adopted));
+        }
+        finally { Directory.Delete(staging, recursive: true); }
+    }
+
+    /// <summary>一括で同じURLを選んだ異なるMD5をそれぞれ照合し、先の一致が後の譜面のミラー探索を省略させないことを確認します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task ManualBatch_SameUrlAndDifferentMd5ReuseFirstArchiveThenTryNextMirror()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, true, false);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string staging = TempDirectoryPublisher.Get("url-multiple-md5");
+        try
+        {
+            Uri page = new("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=62&event=1");
+            Uri primary = new("https://files.invalid/primary.zip");
+            Uri mirror = new("https://files.invalid/mirror.zip");
+            string html = $"<table><tr><th>Download Address</th><td><a href='{primary}'>本体</a><br><a href='{mirror}'>本体ミラー</a></td></tr></table>";
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            gateway.AddResponse(page, () => new AppHttpResponse(page,
+                new HttpResponseMessage { Content = new StringContent(html, Encoding.UTF8, "text/html") },
+                new MemoryStream(Encoding.UTF8.GetBytes(html))));
+            PlaylistDetailRow AddWork(Uri uri, string title, byte sound)
+            {
+                byte[] chart = Encoding.ASCII.GetBytes("#TITLE " + title + "\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 tone.wav\n#00111:01\n");
+                byte[] bytes = CollectionZip(($"{title}/{title}.bms", chart), ($"{title}/tone.wav", [sound]));
+                gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes)));
+                return new PlaylistDetailSourceRow(CreatePlaylistEntry(Convert.ToHexStringLower(MD5.HashData(chart)), page.AbsoluteUri), null).CreateViewRow();
+            }
+            PlaylistDetailRow a = AddWork(primary, "First", 2);
+            PlaylistDetailRow b = AddWork(mirror, "Second", 7);
+            int installRequests = 0;
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = true, ScanBmsFilesOnStartup = true },
+                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+                ownedInstallSink: request => { installRequests++; return fixture.Owner.TryEnqueue(request); },
+                dialogService: new RecordingPlaylistUrlDialogService(), installCompletion: fixture.Owner.WaitForIdleAsync,
+                library: fixture.Library, manualInstall: fixture.Owner.CreatePlaylistManualInstallSession);
+
+            await workspace.RunPlaylistUrlActionAsync([a, b], isDiffUrl: false);
+
+            CollectionAssert.AreEqual(new[] { page, primary, mirror }, gateway.RequestedUris);
+            Assert.AreEqual(2, gateway.OpenWriteCount);
+            Assert.AreEqual(1, installRequests);
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(GridRowResolver.GetPlaylistExternalPackageLookupMd5(a)));
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(GridRowResolver.GetPlaylistExternalPackageLookupMd5(b)));
+        }
+        finally { Directory.Delete(staging, recursive: true); }
+    }
+
     /// <summary>単体・一括の実取得と実導入・推定を通し、保留の正本、DB行、bytesを取得終端後も保ち、後の明示導入を成立させます。</summary>
     /// <remarks>HTTP応答だけを固定します。空TITLEによる実推定の保留を必須とし、推定結果を注入しません。管理sessionの初期化を共有するため非並列です。
-    /// 取得先の直下へ事前にpreview.oggを置き、同梱資源（規則1）で取得物を一式1件にします。空TITLEの譜面だけでは規則5で単体に分かれるためです。</remarks>
+    /// ZIPのpreview.oggを同梱資源に使い、空TITLEの譜面を一式1件として扱います。</remarks>
     [TestMethod]
     [DataRow("single")]
     [DataRow("url")]
@@ -577,29 +849,28 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         string staging = TempDirectoryPublisher.Get("url-pending");
         try
         {
-            // 取得物は取得先の直下へ保存されるため、直下のpreview音声が同梱資源として一式の根拠になります。
-            File.WriteAllBytes(Path.Combine(staging, "preview.ogg"), [9]);
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
-            Uri[] uris = [new("https://example.invalid/first.bms"), new("https://example.invalid/second.bms")];
-            byte[][] contents = [.. Enumerable.Range(0, 2).Select(index => Encoding.ASCII.GetBytes(
+            Uri uri = new("https://example.invalid/pending.zip");
+            string[] names = ["first.bms", "second.bms"];
+            int expectedCount = ingress == "single" ? 1 : 2;
+            byte[][] contents = [.. Enumerable.Range(0, expectedCount).Select(index => Encoding.ASCII.GetBytes(
                 "#TITLE\n#ARTIST\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 sound.wav\n#00111:01\n#GENRE distinct-" + index + "\n"))];
-            for (int index = 0; index < uris.Length; index++)
-            {
-                int captured = index;
-                gateway.AddResponse(uris[index], () => new AppHttpResponse(uris[captured], new MemoryStream(contents[captured], writable: false)));
-            }
+            byte[] archive = CollectionZip([("preview.ogg", new byte[] { 9 }), .. names.Take(expectedCount).Select((name, index) => (name, contents[index]))]);
+            gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(archive, writable: false)));
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { ScanBmsFilesOnStartup = true, AutoInstall = true },
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
                 ownedInstallSink: fixture.Owner.TryEnqueue,
                 dialogService: new RecordingPlaylistUrlDialogService(),
-                installCompletion: fixture.Owner.WaitForIdleAsync);
-            if (ingress == "single") { await workspace.RunSinglePlaylistUrlAsync(uris[0]); }
-            else { await workspace.RunPlaylistUrlActionAsync(uris.Select(uri => CreatePlaylistUrlRow(uri.AbsoluteUri, null)), false); }
+                installCompletion: fixture.Owner.WaitForIdleAsync, library: fixture.Library,
+                manualInstall: fixture.Owner.CreatePlaylistManualInstallSession);
+            object row = CreatePlaylistUrlRow(uri.AbsoluteUri, null);
+            if (ingress == "single") { await workspace.RunSinglePlaylistUrlAsync(row, false); }
+            else { await workspace.RunPlaylistUrlActionAsync([row, CreatePlaylistUrlRow(uri.AbsoluteUri, null)], false); }
             await fixture.Owner.WaitForIdleAsync();
 
             Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
-            int expectedCount = ingress == "single" ? 1 : 2;
+            CollectionAssert.AreEqual(new[] { uri }, gateway.RequestedUris);
             ChartPackage[] pending = [.. fixture.Library.ChartPackagesPending];
             Assert.AreEqual(1, pending.Length, "同じ取得先の単体譜面は一つのパッケージとして保留します。");
             Assert.AreEqual(expectedCount, pending.Sum(package => package.ChartEntries.Count));
@@ -625,13 +896,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.AreEqual(1, fixture.Library.ChartPackagesInstalled.Count);
             using (LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly())
             {
-                foreach (Uri uri in uris.Take(expectedCount))
+                foreach (string name in names.Take(expectedCount))
                 {
-                    string destination = Path.Combine(fixture.Destination, Path.GetFileName(uri.AbsolutePath));
+                    string destination = Path.Combine(fixture.Destination, name);
                     Assert.IsTrue(File.Exists(destination));
                     Assert.IsNotNull(db.Find<LR2SongDB.song>(destination));
                     Assert.IsTrue(fixture.Library.BmsCharts.Any(chart => string.Equals(chart.Path, destination, StringComparison.OrdinalIgnoreCase)));
-                    int index = Array.IndexOf(uris, uri);
+                    int index = Array.IndexOf(names, name);
                     CollectionAssert.AreEqual(contents[index], File.ReadAllBytes(destination));
                 }
             }

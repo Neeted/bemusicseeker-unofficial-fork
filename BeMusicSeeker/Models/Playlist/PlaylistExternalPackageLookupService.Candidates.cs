@@ -22,7 +22,10 @@ internal enum PlaylistPackageCandidateRole
     Body,
 
     /// <summary>対象譜面の差分です。</summary>
-    Diff
+    Diff,
+
+    /// <summary>単独の追加素材です。</summary>
+    Additional
 }
 
 internal sealed partial class PlaylistExternalPackageLookupService
@@ -53,12 +56,12 @@ internal sealed partial class PlaylistExternalPackageLookupService
     /// <param name="cancellationToken">照会と本文取得の取消。</param>
     /// <param name="canRequest">最初と転送先を含む各送信URIを許可するか判定する関数。</param>
     /// <param name="reportLookupFailure">
-    /// BMS SEARCH の差分候補を保持して、続く作品照会の要求 URI と元の例外を通知する関数。
+    /// BMS SEARCH の譜面応答から得た候補を保持して、続く作品照会の要求 URI と元の例外を通知する関数。
     /// 通知対象は 404 以外の HTTP エラー、本文の読み取り・上限による失敗、利用者未取消の期限切れです。
-    /// 通知先を省略した場合や差分候補がない場合は、これらの例外を呼出し元へ伝えます。
+    /// 通知先を省略した場合や譜面応答から得た候補がない場合は、これらの例外を呼出し元へ伝えます。
     /// </param>
     /// <returns>取得済みの候補。取得元が未定義、未掲載、または応答から配布URLを読み取れなければ空。</returns>
-    /// <exception cref="HttpRequestException">404 以外の HTTP エラー。差分候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
+    /// <exception cref="HttpRequestException">404 以外の HTTP エラー。譜面応答の候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
     internal async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupCandidatesAsync(
         string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
         Action<Uri, Exception> reportLookupFailure = null)
@@ -165,23 +168,23 @@ internal sealed partial class PlaylistExternalPackageLookupService
             return [];
         }
 
-        var diffs = new List<PlaylistExternalPackageLookupResult>();
-        AddBmsSearchDownloads(diffs, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff);
+        var patternCandidates = new List<PlaylistExternalPackageLookupResult>();
+        AddBmsSearchDownloads(patternCandidates, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff);
         if (pattern["bms"] is JObject bms && ReadWorkId(bms["id"]) is { Length: > 0 } id && id is not ("." or ".."))
         {
             Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
-            Action<Uri, Exception> reportWorkFailure = diffs.Count > 0 ? reportLookupFailure : null;
+            Action<Uri, Exception> reportWorkFailure = patternCandidates.Count > 0 ? reportLookupFailure : null;
             string workJson = await RequestAsync(workUri, canRequest, cancellationToken, reportWorkFailure).ConfigureAwait(false);
             if (PlaylistCollectionJson.Parse(workJson) is JObject work
                 && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
             {
                 var results = new List<PlaylistExternalPackageLookupResult>();
                 AddBmsSearchDownloads(results, chartMd5, work["downloads"], PlaylistPackageCandidateRole.Body);
-                results.AddRange(diffs);
+                results.AddRange(patternCandidates);
                 return results.AsReadOnly();
             }
         }
-        return diffs.AsReadOnly();
+        return patternCandidates.AsReadOnly();
     }
 
     private static string ReadWorkId(JToken token) => token?.Type switch
@@ -191,15 +194,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
         _ => null
     };
 
-    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, string chartMd5, JToken downloads, PlaylistPackageCandidateRole role)
+    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, string chartMd5, JToken downloads, PlaylistPackageCandidateRole inheritedRole)
     {
-        if (downloads is not JArray entries)
+        foreach ((string url, PlaylistPackageCandidateRole role) in PlaylistUrlAcquisitionWorkflow.ReadBmsSearchDownloads(downloads, inheritedRole))
         {
-            return;
-        }
-        foreach (JObject link in entries.OfType<JObject>())
-        {
-            if (PlaylistCollectionJson.TryResolveHttpUri(null, link["url"], out Uri uri))
+            if (role != PlaylistPackageCandidateRole.Additional && PlaylistCollectionJson.TryResolveHttpUri(null, url, out Uri uri))
             {
                 AddCandidate(results, BmsSearch, chartMd5, uri, role);
             }

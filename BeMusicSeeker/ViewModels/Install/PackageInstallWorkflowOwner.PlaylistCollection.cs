@@ -11,17 +11,30 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>一回の収集が所有する展開済み入力を、実受付の終端まで共有します。</summary>
-internal interface IPlaylistCollectionInstallSession : IDisposable
+/// <summary>一回のURL取得で実譜面を検査し、展開済み入力を所有します。</summary>
+internal interface IPlaylistUrlInputInspection : IDisposable
 {
-    /// <summary>次の問い合わせ前に、ライブラリの現在の所持MD5を確認します。</summary>
-    bool IsOwned(string md5);
     /// <summary>呼出時に管理ファイルの所有を受け取り、実譜面を探します。異なる取得物は並列に確認できます。</summary>
     Task<PlaylistCollectionArtifact> InspectAsync(string downloadedFilePath, CancellationToken token);
     /// <summary>不変の管理原本を借用し、実効ファイル名で検査します。単体譜面は選択MD5と一致したものだけを呼出元が渡します。</summary>
     /// <remarks>同じセッション・原本で先に成立した書庫を渡すと、実デコーダの一致した結果を再利用します。原本の回収は呼出元が担います。</remarks>
     Task<PlaylistCollectionArtifact> InspectBorrowedAsync(string physicalPath, string effectiveFileName, CancellationToken token,
         IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives = null);
+}
+
+/// <summary>展開済みの全作品を通常導入へ渡します。</summary>
+internal interface IPlaylistManualInstallSession : IPlaylistUrlInputInspection
+{
+    /// <summary>採用した展開済み入力の所有を受付要求に移します。</summary>
+    DroppedInstallBatchRequest CreateInstallRequest(IReadOnlyList<PlaylistManualDownload> downloads, Action<string, Exception> reportCleanupFailure);
+}
+
+/// <summary>実照合した対象譜面を自動収集の受付に渡します。</summary>
+internal interface IPlaylistCollectionInstallSession : IPlaylistUrlInputInspection
+{
+    /// <summary>次の問い合わせ前に、ライブラリの現在の所持MD5を確認します。</summary>
+    bool IsOwned(string md5);
+
     /// <summary>この段階の全作品を一括で処理します。未確定のまま保持するか最終保留へ登録するかを指定します。</summary>
     Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token);
 }
@@ -38,6 +51,10 @@ internal sealed partial class PackageInstallWorkflowOwner
     /// <summary>新規認定・自動確定の条件を捕捉し、取得と導入の間で私有入力を保持するセッションを作成します。ネットワーク処理中に変更権限は取得しません。</summary>
     internal IPlaylistCollectionInstallSession CreatePlaylistCollectionSession(BMSLibrary library) =>
         new CollectionSession(this, library ?? throw new ArgumentNullException(nameof(library)));
+
+    /// <summary>取得物全体を通常導入へ引き渡すための検査セッションを開始します。</summary>
+    internal IPlaylistManualInstallSession CreatePlaylistManualInstallSession(BMSLibrary library) =>
+        new CollectionSession(this, library ?? throw new ArgumentNullException(nameof(library)), keepWholeInput: true);
 
     // 同じ変更受付のtokenを渡した処理の取消だけを区別する。再生停止・同期・回収等が独自に中断した事実は残す。
     private static bool IsOnlyCollectionCancellation(PlaylistCollectionInstallBatch batch, CancellationToken executionToken,
@@ -59,10 +76,11 @@ internal sealed partial class PackageInstallWorkflowOwner
         };
     }
 
-    private sealed class CollectionSession(PackageInstallWorkflowOwner owner, BMSLibrary library) : IPlaylistCollectionInstallSession
+    private sealed class CollectionSession(PackageInstallWorkflowOwner owner, BMSLibrary library, bool keepWholeInput = false)
+        : IPlaylistCollectionInstallSession, IPlaylistManualInstallSession
     {
         private readonly PlaylistCollectionInstallPolicy policy = library.CaptureCollectionInstallPolicy();
-        private readonly ConcurrentBag<string> inputs = [];
+        private readonly ConcurrentDictionary<string, byte> inputs = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> recovery = new(StringComparer.OrdinalIgnoreCase);
         public bool IsOwned(string md5) => library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5);
 
@@ -81,8 +99,25 @@ internal sealed partial class PackageInstallWorkflowOwner
         {
             if (!TempDirectoryPublisher.IsManagedPath(path)) { throw new ArgumentException(nameof(path)); }
             if (!File.Exists(path)) { throw new FileNotFoundException(null, path); }
-            if (borrowedFileName == null) { inputs.Add(path); }
-            return Task.Run(() => library.InspectCollectionFile(path, inputs.Add, token, policy, borrowedFileName, previouslyOpenedArchives));
+            if (borrowedFileName == null) { Retain(path); }
+            return Task.Run(() => library.InspectCollectionFile(path, Retain, token, policy, borrowedFileName, previouslyOpenedArchives, keepWholeInput));
+        }
+
+        private void Retain(string path) => inputs.TryAdd(path, 0);
+
+        public DroppedInstallBatchRequest CreateInstallRequest(IReadOnlyList<PlaylistManualDownload> downloads, Action<string, Exception> reportCleanupFailure)
+        {
+            string[] paths = [.. downloads.Select(download => download.Artifact.InstallSource)];
+            string[] roots = [.. downloads.Select(download => download.Artifact.InstallSourceRoot).Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (roots.Any(root => !inputs.ContainsKey(root))) { throw new InvalidOperationException("Playlist URL input is not owned by this session."); }
+            var request = new DroppedInstallBatchRequest(paths, downloads.Select(download => download.FileName), roots, ReclaimInput, reportCleanupFailure);
+            foreach (string root in roots) { inputs.TryRemove(root, out _); }
+            return request;
+        }
+
+        private static void ReclaimInput(string path)
+        {
+            TempDirectoryPublisher.TryDeleteManagedPath(path, logWarning: (_, failure) => throw failure);
         }
 
         public async Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token)
@@ -121,6 +156,6 @@ internal sealed partial class PackageInstallWorkflowOwner
             return new(owned, batch.AlreadyOwned, pending, busy, failed) { NewlyOwnedPackageMd5s = newlyOwnedPackageMd5s };
         }
 
-        public void Dispose() => library.ReleaseCollectionInputs(inputs, recovery);
+        public void Dispose() => library.ReleaseCollectionInputs(inputs.Keys, recovery);
     }
 }

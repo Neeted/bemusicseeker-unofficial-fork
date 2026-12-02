@@ -20,6 +20,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     // 通知先は任意の処理を行えるため、状態の書き換えと配送を別の境界にします。
     private void PublishProgress(Action update, bool throttle = false)
     {
+        if (reportProgress == null) { return; }
         PlaylistCollectionProgress progress;
         lock (progressSync)
         {
