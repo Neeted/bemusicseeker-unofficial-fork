@@ -45,30 +45,63 @@
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_label, Mode=OneWay}"
                                 Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_description, Mode=OneWay}">
-          <ItemsControl ItemsSource="{Binding CollectionSources, Mode=OneWay}" AutomationProperties.AutomationId="NetworkCollectionSources">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Grid Margin="0,0,0,4" HorizontalAlignment="Left" MinWidth="250">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <CheckBox x:Name="SourceEnabled" Content="{Binding DisplayName, Mode=OneWay}"
-                            IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="{Binding Id, StringFormat=CollectionSource{0}}" />
-                  <Button x:Name="SourceUp" Grid.Column="1" Content="↑" Click="MoveCollectionSourceUp" IsEnabled="{Binding CanMoveUp, Mode=OneWay}"
-                          Style="{StaticResource SettingsIconButtonStyle}" AutomationProperties.LabeledBy="{Binding ElementName=SourceEnabled}"
-                          AutomationProperties.AutomationId="{Binding Id, StringFormat=CollectionSource{0}Up}"
-                          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}" />
-                  <Button x:Name="SourceDown" Grid.Column="2" Margin="4,0,0,0" Content="↓" Click="MoveCollectionSourceDown" IsEnabled="{Binding CanMoveDown, Mode=OneWay}"
-                          Style="{StaticResource SettingsIconButtonStyle}" AutomationProperties.LabeledBy="{Binding ElementName=SourceEnabled}"
-                          AutomationProperties.AutomationId="{Binding Id, StringFormat=CollectionSource{0}Down}"
-                          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}" />
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="collectionSourceList" ItemsSource="{Binding CollectionSources, Mode=OneWay}" SelectionMode="Single"
+                     ButtonBase.Click="OnCollectionSourceCheckClicked" PreviewKeyDown="OnCollectionSourceListPreviewKeyDown"
+                     AutomationProperties.AutomationId="NetworkCollectionSources"
+                     AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_label, Mode=OneWay}">
+              <!-- 行数は固定で全行を常に表示します。内側にScrollViewerを置かず、一覧の上のホイールをページのスクロールへ渡します。 -->
+              <ListBox.Template>
+                <ControlTemplate TargetType="{x:Type ListBox}">
+                  <Border x:Name="ListChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                    <ItemsPresenter />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter TargetName="ListChrome" Property="Opacity" Value="0.55" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ListBox.Template>
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource SettingsListBoxItemStyle}">
+                  <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName, Mode=OneWay}" />
+                </Style>
+              </ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal">
+                    <!-- 名前のクリックを行の選択だけにするため、名前はチェックボックスの外に置きます。キー操作は行が受けます。 -->
+                    <CheckBox x:Name="SourceEnabled" Focusable="False"
+                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="{Binding Id, StringFormat=CollectionSource{0}}"
+                              AutomationProperties.Name="{Binding DisplayName, Mode=OneWay}" />
+                    <TextBlock x:Name="SourceName" Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding DisplayName, Mode=OneWay}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+              <Button x:Name="collectionSourceMoveUp" MinWidth="40" Click="MoveCollectionSourceUp"
+                      IsEnabled="{Binding SelectedItem.CanMoveUp, ElementName=collectionSourceList, Mode=OneWay, FallbackValue=False}"
+                      AutomationProperties.AutomationId="NetworkCollectionSourceMoveUp"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}"
+                      ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}">
+                <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 4 L 4 0 L 8 4 Z" />
+              </Button>
+              <Button x:Name="collectionSourceMoveDown" Margin="0,8,0,0" MinWidth="40" Click="MoveCollectionSourceDown"
+                      IsEnabled="{Binding SelectedItem.CanMoveDown, ElementName=collectionSourceList, Mode=OneWay, FallbackValue=False}"
+                      AutomationProperties.AutomationId="NetworkCollectionSourceMoveDown"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}"
+                      ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}">
+                <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 0 L 4 4 L 8 0 Z" />
+              </Button>
+            </StackPanel>
+          </Grid>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_label, Mode=OneWay}"
                                 Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_description, Mode=OneWay}"

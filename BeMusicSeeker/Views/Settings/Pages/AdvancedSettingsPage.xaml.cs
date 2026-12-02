@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using BeMusicSeeker.ViewModels;
 
 namespace BeMusicSeeker.Views.Settings.Pages;
@@ -24,16 +25,57 @@ public partial class AdvancedSettingsPage : UserControl
             ?? throw new InvalidOperationException("Advanced settings page is not hosted by SettingsWindow.");
     }
 
-    private void MoveCollectionSourceUp(object sender, RoutedEventArgs e) => MoveCollectionSource(sender, up: true);
+    private void MoveCollectionSourceUp(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: true);
 
-    private void MoveCollectionSourceDown(object sender, RoutedEventArgs e) => MoveCollectionSource(sender, up: false);
+    private void MoveCollectionSourceDown(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: false);
 
-    private void MoveCollectionSource(object sender, bool up)
+    /// <summary>選択中の収集元を一つ移し、続けて同じ行を動かせる選択とフォーカスを保ちます。</summary>
+    private void MoveSelectedCollectionSource(Button pressed, bool up)
     {
-        if (sender is Button { DataContext: SettingsDialogViewModel.CollectionSourceRow row }
-            && DataContext is SettingsDialogViewModel settings)
+        if (collectionSourceList.SelectedItem is not SettingsDialogViewModel.CollectionSourceRow row
+            || DataContext is not SettingsDialogViewModel settings)
         {
-            settings.MoveCollectionSource(row, up);
+            return;
+        }
+
+        settings.MoveCollectionSource(row, up);
+        if (!pressed.IsEnabled)
+        {
+            // 端に達して押したボタンが無効になると、キーボードフォーカスの行き先がなくなるため、動かした行へ移します。
+            FocusCollectionSourceRow(row);
+        }
+    }
+
+    /// <summary>チェックボックスはクリックを自分で処理して行を選択しないため、チェックした行をここで選択します。</summary>
+    private void OnCollectionSourceCheckClicked(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is CheckBox { DataContext: SettingsDialogViewModel.CollectionSourceRow row })
+        {
+            collectionSourceList.SelectedItem = row;
+            FocusCollectionSourceRow(row);
+        }
+    }
+
+    /// <summary>行にフォーカスがあるときのSpaceを、その行の有効性の切替えとして扱います。</summary>
+    private void OnCollectionSourceListPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && e.KeyboardDevice.Modifiers == ModifierKeys.None
+            && e.OriginalSource is ListBoxItem { DataContext: SettingsDialogViewModel.CollectionSourceRow row })
+        {
+            row.IsEnabled = !row.IsEnabled;
+            collectionSourceList.SelectedItem = row;
+            e.Handled = true;
+        }
+    }
+
+    private void FocusCollectionSourceRow(SettingsDialogViewModel.CollectionSourceRow row)
+    {
+        // 並べ替えの直後は行の表示要素が作り直されるため、配置を済ませてから取得します。
+        collectionSourceList.UpdateLayout();
+        if (collectionSourceList.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem item)
+        {
+            FocusManager.SetFocusedElement(FocusManager.GetFocusScope(item), item);
+            item.Focus();
         }
     }
 

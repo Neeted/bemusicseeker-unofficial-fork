@@ -1785,6 +1785,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
     /// 実BAMLの7欄で上下操作が表示中の値を1だけ変え、保存に接続することを確認します。
     /// 並列数の保存に失敗した場合は直前の確定値を表示して既存の窓口へ通知し、次の操作で保存できます。
     /// 範囲端・無効文字列での増減、無効入力と警告の混同、フォーカス外のホイールの横取りを検出します。
+    /// 7欄とも通常のテキスト欄と同じ高さで、増減ボタンが欄の枠の内側に上下に収まり、文字の表示領域がボタンの左で終わることも確認します。
+    /// ボタンで欄が高くなる誤り、ボタンが欄の外へ出る誤り、テキスト欄に覆われて押せない誤り、数字がボタンに隠れる誤りを検出します。
     /// </summary>
     /// <remarks>フォーカス外は実際のWPF入力経路、フォーカス中は同じ入力アダプターのフォーカス入力を使います。共通ホストではOSフォーカスを取得しません。</remarks>
     [TestMethod]
@@ -1805,6 +1807,10 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
                 SettingsIntegerInput[] inputs = FindLogicalDescendants<SettingsIntegerInput>(page).ToArray();
                 Assert.AreEqual(7, inputs.Length);
+                foreach (SettingsIntegerInput input in inputs)
+                {
+                    AssertSpinnerButtonsFitInsideEditor(input);
+                }
                 foreach (SettingsIntegerInput input in inputs)
                 {
                     TextBox editor = GetSpinnerEditor(input);
@@ -1911,18 +1917,24 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
-    /// 実BAMLの収集元欄で、無効行の上下移動とチェック操作が画面の各行と新しい読取り口に反映されることを確認します。
+    /// 実BAMLの収集元一覧で、保存済みの順と有効性を表示し、選択した行を右の上下ボタンで一つずつ移して収集元の項目だけを保存することを確認します。
+    /// 上下ボタンは未選択・先頭・末尾で無効になり、移動後も同じ行を選択します。端に達して押したボタンが無効になると、フォーカスは動かした行へ移ります。
+    /// チェックのクリックと行でのSpaceは有効性を1回だけ切り替えて保存し、クリックした行を選択します。
     /// 保存失敗は既存の通知窓口へ渡し、行の順序とチェック表示を直前の確定値に保ちます。
-    /// 無効行の移動を失う誤り、保存前の表示更新、並列数への波及を検出します。
+    /// 無効行の移動を失う誤り、選択の喪失、別の行の移動、保存前の表示更新、並列数への波及、切替えの重複を検出します。
     /// </summary>
-    /// <remarks>閉じて開き直した設定の全無効と操作スナップショットはCoreが担当し、ここでは編集中の実テンプレートと保存の接続を確認します。</remarks>
+    /// <remarks>
+    /// 閉じて開き直した設定の全無効と操作スナップショットはCoreが担当し、ここでは編集中の実テンプレートと保存の接続を確認します。
+    /// 共通ホストではOSフォーカスを取得しないため、フォーカスの移動は論理フォーカスで確認します。
+    /// </remarks>
     [TestMethod]
-    public void AdvancedPageCollectionSourceControlsPersistTogglesAndMoveDisabledRows()
+    public void AdvancedPageCollectionSourceListMovesSelectedRowAndPersistsToggles()
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             using var files = new SettingsFiles();
             Settings values = TestSettingsFactory.OpenSettings(files.Path);
+            values.Commit((nameof(Settings.BmsCollectionSources), "Urls,-GingerRush,Konmai,-BmsSearch,Lr2Ir"));
             var failures = new List<Exception>();
             using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
             var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
@@ -1932,47 +1944,157 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
                 Materialize(window);
                 var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
-                ItemsControl sourceList = FindLogicalDescendants<ItemsControl>(page)
-                    .Single(list => AutomationProperties.GetAutomationId(list) == "NetworkCollectionSources");
+                ListBox sourceList = FindCollectionSourceList(page);
+                Button moveUp = FindCollectionSourceMoveButton(page, "NetworkCollectionSourceMoveUp");
+                Button moveDown = FindCollectionSourceMoveButton(page, "NetworkCollectionSourceMoveDown");
 
-                CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
-                CheckBox konmai = GetSourceControl<CheckBox>(sourceList, 1, "SourceEnabled");
-                Assert.AreEqual(false, konmai.IsChecked);
-                ClickButton(GetSourceControl<Button>(sourceList, 1, "SourceUp"));
-                Materialize(window);
-                CollectionAssert.AreEqual(new[] { "Konmai", "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
-                Assert.AreEqual(false, GetSourceControl<CheckBox>(sourceList, 0, "SourceEnabled").IsChecked);
-                Assert.AreEqual("-Konmai,GingerRush,Urls,BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                CollectionAssert.AreEqual(new[] { "Urls", "GingerRush", "Konmai", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                CollectionAssert.AreEqual(new bool?[] { true, false, true, false, true },
+                    Enumerable.Range(0, 5).Select(index => GetSourceCheckBox(sourceList, index).IsChecked).ToArray());
+                Assert.AreEqual(SelectionMode.Single, sourceList.SelectionMode);
 
-                konmai = GetSourceControl<CheckBox>(sourceList, 0, "SourceEnabled");
-                Assert.IsFalse(GetSourceControl<Button>(sourceList, 0, "SourceUp").IsEnabled);
-                Assert.IsTrue(GetSourceControl<Button>(sourceList, 0, "SourceDown").IsEnabled);
-                var toggle = (IToggleProvider)new CheckBoxAutomationPeer(konmai).GetPattern(PatternInterface.Toggle);
-                toggle.Toggle();
+                Assert.IsNull(sourceList.SelectedItem, "開いた直後は未選択です。");
+                AssertMoveAvailability(moveUp, moveDown, up: false, down: false, "未選択");
+                SelectSourceRow(window, sourceList, 0);
+                AssertMoveAvailability(moveUp, moveDown, up: false, down: true, "先頭");
+                SelectSourceRow(window, sourceList, 2);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: true, "中間");
+                SelectSourceRow(window, sourceList, 4);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: false, "末尾");
+
+                // 無効な行を先頭へ移します。押した「上へ」が無効になるため、フォーカスは動かした行へ移ります。
+                object gingerRush = sourceList.Items[1];
+                SelectSourceRow(window, sourceList, 1);
+                SetLogicalFocus(moveUp);
+                ClickButton(moveUp);
                 Materialize(window);
-                Assert.AreEqual(true, konmai.IsChecked);
-                ClickButton(GetSourceControl<Button>(sourceList, 0, "SourceDown"));
+                CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "Konmai", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                Assert.AreSame(gingerRush, sourceList.SelectedItem, "移動後も同じ行を選択します。");
+                Assert.AreEqual(false, GetSourceCheckBox(sourceList, 0).IsChecked);
+                Assert.AreEqual("-GingerRush,Urls,Konmai,-BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                AssertMoveAvailability(moveUp, moveDown, up: false, down: true, "先頭へ移動後");
+                AssertLogicalFocusWithin(GetSourceRow(sourceList, 0), "先頭に達した行");
+
+                // 続けて「下へ」を2回押します。ボタンが有効な間は、フォーカスは押したボタンに残ります。
+                SetLogicalFocus(moveDown);
+                ClickButton(moveDown);
+                ClickButton(moveDown);
                 Materialize(window);
-                CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "GingerRush", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                Assert.AreSame(gingerRush, sourceList.SelectedItem);
+                Assert.AreSame(moveDown, FocusManager.GetFocusedElement(FocusManager.GetFocusScope(moveDown)), "有効なままのボタンにフォーカスを残します。");
+                Assert.AreEqual("Urls,Konmai,-GingerRush,-BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+
+                // 末尾の一つ前から「下へ」で末尾に達すると、フォーカスは動かした行へ移ります。
+                object bmsSearch = sourceList.Items[3];
+                SelectSourceRow(window, sourceList, 3);
+                SetLogicalFocus(moveDown);
+                ClickButton(moveDown);
+                Materialize(window);
+                CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "GingerRush", "Lr2Ir", "BmsSearch" }, GetDisplayedSourceIds(sourceList));
+                Assert.AreSame(bmsSearch, sourceList.SelectedItem);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: false, "末尾へ移動後");
+                AssertLogicalFocusWithin(GetSourceRow(sourceList, 4), "末尾に達した行");
+
+                // 選択していない行のチェックをクリックすると、有効性を切り替えて保存し、その行を選択します。
+                object konmai = sourceList.Items[1];
+                ClickSourceCheckBox(GetSourceCheckBox(sourceList, 1));
+                Materialize(window);
+                Assert.AreEqual(false, GetSourceCheckBox(sourceList, 1).IsChecked);
+                Assert.AreSame(konmai, sourceList.SelectedItem, "チェックした行を選択します。");
+                Assert.AreEqual("Urls,-Konmai,-GingerRush,Lr2Ir,-BmsSearch", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+
+                // 行へのSpaceは有効性を1回だけ切り替えます。
+                PressSpaceOnSourceRow(GetSourceRow(sourceList, 2));
+                Materialize(window);
+                Assert.AreEqual(true, GetSourceCheckBox(sourceList, 2).IsChecked);
                 Settings saved = TestSettingsFactory.OpenSettings(files.Path);
-                Assert.AreEqual("GingerRush,Konmai,Urls,BmsSearch,Lr2Ir", saved.BmsCollectionSources);
-                Assert.AreEqual(5, saved.BmsCollectionConcurrency);
+                Assert.AreEqual("Urls,-Konmai,GingerRush,Lr2Ir,-BmsSearch", saved.BmsCollectionSources);
+                Assert.AreEqual(5, saved.BmsCollectionConcurrency, "収集元の操作は並列数を保存しません。");
                 Assert.AreEqual(0, failures.Count);
 
-                konmai = GetSourceControl<CheckBox>(sourceList, 1, "SourceEnabled");
-                toggle = (IToggleProvider)new CheckBoxAutomationPeer(konmai).GetPattern(PatternInterface.Toggle);
                 using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    toggle.Toggle();
+                    ClickSourceCheckBox(GetSourceCheckBox(sourceList, 0));
                     Materialize(window);
-                    Assert.AreEqual(true, konmai.IsChecked, "保存失敗後も直前のチェック状態を表示します。");
-                    ClickButton(GetSourceControl<Button>(sourceList, 1, "SourceUp"));
+                    Assert.AreEqual(true, GetSourceCheckBox(sourceList, 0).IsChecked, "保存失敗後も直前のチェック状態を表示します。");
+                    SelectSourceRow(window, sourceList, 1);
+                    ClickButton(moveUp);
                     Materialize(window);
-                    CollectionAssert.AreEqual(new[] { "GingerRush", "Konmai", "Urls", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
+                    CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "GingerRush", "Lr2Ir", "BmsSearch" }, GetDisplayedSourceIds(sourceList));
                 }
                 Assert.AreEqual(2, failures.Count);
                 Assert.IsTrue(failures.All(failure => failure is PortableSettingsException));
                 Assert.AreEqual(saved.BmsCollectionSources, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+            }
+        });
+    }
+
+    /// <summary>
+    /// 実BAMLの収集元一覧で、5行すべてが一覧の枠内に見え、一覧の上のホイールがページ本文のスクロールへ渡ることを確認します。
+    /// 収集元名の位置はチェックボックスの外で行の中に届き、一覧・チェックボックス・上下ボタンは契約の自動化識別子と自動化名を持ちます。
+    /// 一覧の内部スクロールによるホイールの横取り、名前のクリックで有効性が変わる構成、識別子と自動化名の取り違えを検出します。
+    /// </summary>
+    /// <remarks>名前のクリックによる行の選択はWPFの標準の挙動に任せ、ここでは入力の到達先だけを確認します。</remarks>
+    [TestMethod]
+    public void AdvancedPageCollectionSourceListShowsAllRowsAndPassesWheelToPage()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var files = new SettingsFiles();
+            Settings values = TestSettingsFactory.OpenSettings(files.Path);
+            using var harness = SettingsDialogHarness.Create(values);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
+                Materialize(window);
+                var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
+                ListBox sourceList = FindCollectionSourceList(page);
+                Assert.AreEqual(Resources.RightClick_move_up,
+                    AutomationProperties.GetName(FindCollectionSourceMoveButton(page, "NetworkCollectionSourceMoveUp")));
+                Assert.AreEqual(Resources.RightClick_move_down,
+                    AutomationProperties.GetName(FindCollectionSourceMoveButton(page, "NetworkCollectionSourceMoveDown")));
+
+                var listBounds = new Rect(sourceList.RenderSize);
+                for (int index = 0; index < 5; index++)
+                {
+                    var row = (SettingsDialogViewModel.CollectionSourceRow)sourceList.Items[index];
+                    ListBoxItem container = GetSourceRow(sourceList, index);
+                    CheckBox check = GetSourceCheckBox(sourceList, index);
+                    // チェックボックスは内容が空でも既定の表示要素を持つため、収集元名は行テンプレートの名前で特定します。
+                    TextBlock name = SettingsWindowTestFixture.FindDescendants<TextBlock>(container).Single(text => text.Name == "SourceName");
+                    Assert.IsTrue(listBounds.Contains(BoundsIn(container, sourceList)), $"{row.Id}: 行が一覧の枠内に見えます。");
+                    Assert.AreEqual("CollectionSource" + row.Id, AutomationProperties.GetAutomationId(check));
+                    Assert.AreEqual(row.DisplayName, AutomationProperties.GetName(check));
+                    Assert.AreEqual(row.DisplayName, name.Text);
+
+                    Rect nameBounds = BoundsIn(name, container);
+                    var hit = container.InputHitTest(new Point(nameBounds.Left + nameBounds.Width / 2d, nameBounds.Top + nameBounds.Height / 2d)) as DependencyObject;
+                    Assert.IsTrue(IsSelfOrVisualDescendantOf(hit, container), $"{row.Id}: 名前の位置は行に届きます。");
+                    Assert.IsFalse(IsSelfOrVisualDescendantOf(hit, check), $"{row.Id}: 名前の位置はチェックボックスに届きません。");
+                }
+
+                ScrollViewer body = SettingsTabs.Body(window);
+                body.ScrollToTop();
+                Materialize(window);
+                ListBoxItem wheelSource = GetSourceRow(sourceList, 2);
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
+                {
+                    RoutedEvent = Mouse.PreviewMouseWheelEvent,
+                    Source = wheelSource
+                };
+                wheelSource.RaiseEvent(wheel);
+                Assert.IsFalse(wheel.Handled, "一覧はホイールを先取りしません。");
+                wheel.RoutedEvent = Mouse.MouseWheelEvent;
+                wheelSource.RaiseEvent(wheel);
+                Materialize(window);
+                Assert.IsTrue(body.VerticalOffset > 0, "一覧の上のホイール入力で本文がスクロールします。");
             }
             finally
             {
@@ -1990,10 +2112,101 @@ public sealed class SettingsWindowCompiledBehaviorTests
     private static string[] GetDisplayedSourceIds(ItemsControl list)
         => list.Items.Cast<SettingsDialogViewModel.CollectionSourceRow>().Select(row => row.Id).ToArray();
 
-    private static T GetSourceControl<T>(ItemsControl list, int index, string templateName) where T : FrameworkElement
+    private static ListBox FindCollectionSourceList(AdvancedSettingsPage page)
+        => FindLogicalDescendants<ListBox>(page).Single(list => AutomationProperties.GetAutomationId(list) == "NetworkCollectionSources");
+
+    private static Button FindCollectionSourceMoveButton(AdvancedSettingsPage page, string automationId)
+        => FindLogicalDescendants<Button>(page).Single(button => AutomationProperties.GetAutomationId(button) == automationId);
+
+    private static ListBoxItem GetSourceRow(ListBox list, int index)
+        => (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(index);
+
+    private static CheckBox GetSourceCheckBox(ListBox list, int index)
+        => SettingsWindowTestFixture.FindDescendants<CheckBox>(GetSourceRow(list, index)).Single();
+
+    private static void SelectSourceRow(SettingsWindow window, ListBox list, int index)
     {
-        var container = (ContentPresenter)list.ItemContainerGenerator.ContainerFromIndex(index);
-        return (T)list.ItemTemplate.FindName(templateName, container);
+        list.SelectedItem = list.Items[index];
+        Materialize(window);
+    }
+
+    private static void AssertMoveAvailability(Button moveUp, Button moveDown, bool up, bool down, string condition)
+    {
+        Assert.AreEqual(up, moveUp.IsEnabled, condition + ": 上へ");
+        Assert.AreEqual(down, moveDown.IsEnabled, condition + ": 下へ");
+    }
+
+    /// <summary>実クリックと同じく、チェック状態の反転とClickをそれぞれ1回発生させます。UIAのToggleはClickを発生させません。</summary>
+    private static void ClickSourceCheckBox(CheckBox check)
+    {
+        ((IToggleProvider)new CheckBoxAutomationPeer(check).GetPattern(PatternInterface.Toggle)).Toggle();
+        check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, check));
+    }
+
+    /// <summary>行の要素へ修飾キーなしのSpaceを送ります。先行イベントで処理されなければ通常のKeyDownも送ります。</summary>
+    private static void PressSpaceOnSourceRow(ListBoxItem row)
+    {
+        var space = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(row)!, 0, Key.Space)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            Source = row
+        };
+        row.RaiseEvent(space);
+        if (!space.Handled)
+        {
+            space.RoutedEvent = Keyboard.KeyDownEvent;
+            row.RaiseEvent(space);
+        }
+    }
+
+    private static void SetLogicalFocus(UIElement element)
+        => FocusManager.SetFocusedElement(FocusManager.GetFocusScope(element), element);
+
+    private static void AssertLogicalFocusWithin(FrameworkElement expected, string condition)
+    {
+        var focused = FocusManager.GetFocusedElement(FocusManager.GetFocusScope(expected)) as DependencyObject;
+        Assert.IsTrue(IsSelfOrVisualDescendantOf(focused, expected), condition + "へ論理フォーカスが移ります。");
+    }
+
+    /// <summary>整数入力欄が通常のテキスト欄と同じ高さで、増減ボタンを欄の枠の内側に収めていることを表明します。</summary>
+    private static void AssertSpinnerButtonsFitInsideEditor(SettingsIntegerInput input)
+    {
+        string id = input.EditorAutomationId;
+        TextBox editor = GetSpinnerEditor(input);
+        var increase = (Button)input.FindName("IncreaseButton");
+        var decrease = (Button)input.FindName("DecreaseButton");
+        Assert.AreEqual(32d, input.ActualHeight, 0.5, id + ": 通常のテキスト欄と同じ高さです。");
+        Assert.AreEqual(input.ActualHeight, editor.ActualHeight, 0.5, id);
+        Assert.AreEqual(input.ActualWidth, editor.ActualWidth, 0.5, id + ": 欄の外に列を作りません。");
+
+        var editorBounds = new Rect(editor.RenderSize);
+        Rect increaseBounds = BoundsIn(increase, editor);
+        Rect decreaseBounds = BoundsIn(decrease, editor);
+        Assert.IsTrue(editorBounds.Contains(increaseBounds) && editorBounds.Contains(decreaseBounds), id + ": 増減ボタンは欄の内側に収まります。");
+        Assert.IsTrue(increaseBounds.Bottom <= decreaseBounds.Top + 0.5, id + ": 増加が上、減少が下に並びます。");
+        foreach (Button button in new[] { increase, decrease })
+        {
+            Rect bounds = BoundsIn(button, input);
+            var hit = input.InputHitTest(new Point(bounds.Left + bounds.Width / 2d, bounds.Top + bounds.Height / 2d)) as DependencyObject;
+            Assert.IsTrue(IsSelfOrVisualDescendantOf(hit, button), id + ": ボタンの中心の入力はそのボタンに届きます。");
+            Assert.IsFalse(button.Focusable, id + ": ボタンはテキスト欄のフォーカスを奪いません。");
+        }
+
+        ScrollContentPresenter textArea = SettingsWindowTestFixture.FindDescendants<ScrollContentPresenter>(editor).Single();
+        Assert.IsTrue(BoundsIn(textArea, editor).Right <= Math.Min(increaseBounds.Left, decreaseBounds.Left) + 0.5,
+            id + ": 文字の表示領域はボタンの左で終わります。");
+    }
+
+    private static Rect BoundsIn(FrameworkElement element, Visual relativeTo)
+        => element.TransformToVisual(relativeTo).TransformBounds(new Rect(element.RenderSize));
+
+    private static bool IsSelfOrVisualDescendantOf(DependencyObject? element, DependencyObject ancestor)
+    {
+        for (DependencyObject? current = element; current != null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor)) { return true; }
+        }
+        return false;
     }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));

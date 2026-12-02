@@ -5,22 +5,25 @@
              xmlns:vm="clr-namespace:BeMusicSeeker.ViewModels"
              x:Name="Input" Focusable="False" IsTabStop="False" PreviewMouseWheel="OnPreviewWheel">
   <Grid>
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="*" />
-      <ColumnDefinition Width="Auto" />
-    </Grid.ColumnDefinitions>
+    <!-- 右の内側余白は、枠内に重ねる増減ボタンの幅20と枠側の余白2を数字が避けるための値です。 -->
     <TextBox x:Name="Editor"
              Style="{DynamicResource SettingsValidatedTextBoxStyle}"
+             Padding="8,3,24,3"
              VerticalContentAlignment="Center"
              Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
              AutomationProperties.AutomationId="{Binding EditorAutomationId, ElementName=Input}"
              AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource AncestorType={x:Type settings:SettingsField}}}"
              PreviewKeyDown="OnEditorPreviewKeyDown" />
-    <StackPanel Grid.Column="1">
-      <Button x:Name="IncreaseButton" Content="▲" Click="OnIncrease" Style="{DynamicResource SettingsIntegerSpinButtonStyle}"
-              AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_increase, Mode=OneWay}" />
-      <Button x:Name="DecreaseButton" Content="▼" Click="OnDecrease" Style="{DynamicResource SettingsIntegerSpinButtonStyle}"
-              AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_decrease, Mode=OneWay}" />
-    </StackPanel>
+    <!-- テキスト欄の高さを2段で分け合い、欄を高くしません。余白2は幅2のフォーカス枠の内側に収めるための値です。 -->
+    <UniformGrid Rows="2" Columns="1" Width="20" Margin="2" HorizontalAlignment="Right">
+      <Button x:Name="IncreaseButton" Click="OnIncrease" Style="{DynamicResource SettingsIntegerSpinButtonStyle}"
+              AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_increase, Mode=OneWay}">
+        <Path Width="8" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 4 L 4 0 L 8 4 Z" />
+      </Button>
+      <Button x:Name="DecreaseButton" Click="OnDecrease" Style="{DynamicResource SettingsIntegerSpinButtonStyle}"
+              AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_decrease, Mode=OneWay}">
+        <Path Width="8" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 0 L 4 4 L 8 0 Z" />
+      </Button>
+    </UniformGrid>
   </Grid>
 </UserControl>
