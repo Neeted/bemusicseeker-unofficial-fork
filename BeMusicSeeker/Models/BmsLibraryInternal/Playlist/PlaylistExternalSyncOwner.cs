@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Xml.Linq;
+using AngleSharp.Html.Dom;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using Ribbit.Net;
@@ -218,7 +218,7 @@ internal sealed class PlaylistExternalSyncOwner
             else
             {
                 responsePageUri = responseUri;
-                XDocument document = PlaylistHtmlDocument.Parse(input);
+                using IHtmlDocument document = PlaylistHtmlDocument.Parse(input);
                 string headerReference = document == null ? null : PlaylistHtmlDocument.ReadTableHeaderReferences(document).FirstOrDefault();
                 if (headerReference == null)
                 {

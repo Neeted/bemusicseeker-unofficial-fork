@@ -419,7 +419,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 "<form id=\"download-form\" method=\"get\" action=\"file:///C:/secret.zip\"><input type=\"hidden\" name=\"id\" value=\"abc123\"></form>"),
             (
                 new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1"),
-                "<Th>DownLoadAddress</Th><td><a href=\"file:///C:/secret.zip\">Download</a></td>"),
+                "<table><tr><Th>DownLoadAddress</Th><td><a href=\"file:///C:/secret.zip\">Download</a></td></tr></table>"),
             (
                 new Uri("https://venue.bmssearch.net/freebattle/30"),
                 "<script>self.__next_f.push([1,\"2c:{\\\"downloadURL\\\":\\\"file:///C:/secret.zip\\\",\\\"type\\\":\\\"CORE\\\"}\"])</script>"),

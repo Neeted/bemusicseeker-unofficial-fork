@@ -52,7 +52,7 @@ public sealed class ManagedDependencyOutputPolicyTests
         JsonElement depsTarget = depsDocument.RootElement.GetProperty("targets").GetProperty(runtimeTargetName);
         foreach (string packageId in new[]
         {
-            "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
+            "AngleSharp", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
             "ManagedBass.Enc", "ManagedBass.Asio", "ManagedBass.Wasapi"
         })
         {
@@ -73,7 +73,7 @@ public sealed class ManagedDependencyOutputPolicyTests
             "Newtonsoft.Json.dll",
             "NLog.dll",
             "SevenZipExtractor.dll",
-            "SgmlReaderDll.dll",
+            "AngleSharp.dll",
             "ManagedBass.dll",
             "ManagedBass.Mix.dll",
             "ManagedBass.Fx.dll",
@@ -155,7 +155,6 @@ public sealed class ManagedDependencyOutputPolicyTests
             "Newtonsoft.Json must be supplied by the SDK package output, not a tracked HintPath binary.");
         Assert.IsFalse(
             File.Exists(Path.Combine(repositoryRoot, "libs", "IniLibrary.dll")) ||
-            File.Exists(Path.Combine(repositoryRoot, "libs", "SgmlReaderDll.dll")) ||
             File.Exists(Path.Combine(repositoryRoot, "libs", "System.Collections.Immutable.dll")),
             "Legacy helper binaries must be supplied by the package/runtime graph or removed, not tracked beside the SDK project.");
 

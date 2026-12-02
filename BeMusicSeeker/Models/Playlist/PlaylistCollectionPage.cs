@@ -2,7 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
+using AngleSharp.Dom;
+using AngleSharp.Html.Dom;
 using Newtonsoft.Json.Linq;
 using Ribbit.Net;
 using static BeMusicSeeker.Models.PlaylistHtmlDocument;
@@ -153,7 +154,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     {
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
         IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = [];
-        XDocument document = ParsePageHtml(text, json);
+        using IHtmlDocument document = ParsePageHtml(text, json);
         Uri referenceBase = GetReferenceBase(document, responseUri);
         if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json) is { } shared)
         {
@@ -216,12 +217,12 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return new PlaylistCollectionPage(index);
     }
 
-    private static IEnumerable<Uri> FindVenueManifestUris(Uri pageUri, Uri referenceBase, XDocument document)
+    private static IEnumerable<Uri> FindVenueManifestUris(Uri pageUri, Uri referenceBase, IHtmlDocument document)
     {
         string manifestPath = pageUri.AbsolutePath.TrimEnd('/') + "/manifest";
-        foreach (XElement link in FindElements(document, "a"))
+        foreach (IElement link in FindElements(document, "a"))
         {
-            if (Uri.TryCreate(Attribute(link, "href")?.Trim(), UriKind.Absolute, out Uri binder)
+            if (Uri.TryCreate(link.GetAttribute("href")?.Trim(), UriKind.Absolute, out Uri binder)
                 && binder is { Scheme: "bndlr", Host: "manifest", AbsolutePath: "/bms", UserInfo.Length: 0, IsDefaultPort: true }
                 && PlaylistCollectionJson.TryResolveHttpUri(referenceBase, GetQueryParameter(binder, "url"), out Uri manifestUri)
                 && manifestUri is { Scheme: "https", Host: "venue.bmssearch.net", IsDefaultPort: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 }

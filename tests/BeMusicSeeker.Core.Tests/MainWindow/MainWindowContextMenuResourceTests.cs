@@ -619,7 +619,7 @@ public sealed class MainWindowContextMenuResourceTests
             """;
         const string manbowHtml = """
             <html><body>
-            <Th>DownLoadAddress</Th><td><a href="https://example.invalid/body.zip">Download</a></td>
+            <table><tr><Th>DownLoadAddress</Th><td><a href="https://example.invalid/body.zip">Download</a></td></tr></table>
             </body></html>
             """;
         const string venueHtml = """
@@ -685,7 +685,7 @@ public sealed class MainWindowContextMenuResourceTests
             """;
         const string manbowUnsafeSchemeHtml = """
             <html><body>
-            <Th>DownLoadAddress</Th><td><a href="file:///C:/secret.zip">Download</a></td>
+            <table><tr><Th>DownLoadAddress</Th><td><a href="file:///C:/secret.zip">Download</a></td></tr></table>
             </body></html>
             """;
         const string venueUnsafeHostHtml = """

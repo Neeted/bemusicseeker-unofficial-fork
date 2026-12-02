@@ -125,7 +125,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
         }
     }
 
-    /// <summary>取得済みShift_JISのHTMLから通常の相対header/dataを保持して各一回だけ取得し、解析の再取得・別表採用・外部DTD通信を検出します。</summary>
+    /// <summary>取得済みShift_JISのHTMLから通常の相対header/dataを保持して各一回だけ取得し、解析の再取得・別表採用・外部副資源通信を検出します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
     public async Task LoadExternalTableAsync_UsesFetchedHtmlWithoutParserNetworkRequests()
@@ -160,7 +160,8 @@ public sealed partial class BmsPlaylistExternalLoadTests
             string pageHtml = "<!DOCTYPE html SYSTEM \"" + externalDtdUri.AbsoluteUri + "\">"
                 + "<html><head><META ChArSeT='Shift_JIS'>"
                 + "<META CoNtEnT='../headers/表の定義.json?group=a&amp;copy=1' NaMe=BMSTABLE></head>"
-                + "<body>table A</body></html>";
+                + "<body><img src='" + externalDtdUri.AbsoluteUri + "'>"
+                + "<script src='" + externalDtdUri.AbsoluteUri + "'></script>table A</body></html>";
             var responses = new Dictionary<Uri, string>
             {
                 [pageUri] = pageHtml,
@@ -315,7 +316,7 @@ public sealed partial class BmsPlaylistExternalLoadTests
         }
     }
 
-    /// <summary>HTMLでは実metaと最初のbaseでヘッダーを取得し、元ページと参照を登録・DB再読込みで確認します。
+    /// <summary>Atharnal由来の本文に続く記法を含むHTMLでも、実metaと後置baseからヘッダーを取得できます。
     /// dataの実転送先を公開基準にして相対entryを読み、取得済み表の実登録・別readonly DB・新readerでも同じ参照と元同期元を保ちます。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
@@ -372,11 +373,15 @@ public sealed partial class BmsPlaylistExternalLoadTests
                 const string html = """
                     <html><head>
                       <!-- <meta name="bmstable" content="wrong-comment.json"> -->
-                      <div name="bmstable" content="wrong-element.json"></div>
                       <META ChArSeT='UTF-8'>
-                      <base target="_blank"><base href="../published/"><base href="/wrong/">
                       <META CoNtEnT='表の定義.json?group=a&amp;copy=1' NaMe=BMSTABLE>
-                    </head></html>
+                      <base target="_blank"><base href="../published/"><base href="/wrong/">
+                    </head><body>
+                      <div name="bmstable" content="wrong-element.json"></div>
+                      <?/* 표 시작 */?>
+                      <table id="table_int"><tr><td>Atharnal</td></tr></table>
+                      <?/* 표 끝 */?>
+                    </body></html>
                     """;
                 header = OwnHttpServer(SingleRequestHttpServer.StartFiniteResponses(httpOperation.Token, [
                     new(pagePath, Encoding.UTF8.GetBytes(html)),

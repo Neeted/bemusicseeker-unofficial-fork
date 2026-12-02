@@ -565,7 +565,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
     /// <summary>セル、一括、自動収集のURL1は、先頭の追加BGAとそのミラー、難度表の別役割のURLを除き、404の本体の次に同じ正常ミラーを導入します。</summary>
-    /// <remarks>LR2IR・BMS SEARCHが難度表を本体として示す場合も、先頭の64件の差分を候補に数えません。旧BMS SEARCHのリンクはMD5なしでも役割を判別します。</remarks>
+    /// <remarks>Atharnal由来のHTMLから表を解決します。LR2IR・BMS SEARCHが難度表を本体として示す場合も、先頭の64件の差分を候補に数えません。旧BMS SEARCHのリンクはMD5なしでも役割を判別します。</remarks>
     [TestMethod]
     [DataRow("cell", "Manbow")]
     [DataRow("bulk", "Manbow")]
@@ -631,7 +631,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     entries.Add(new { md5, url_diff = $"https://files.invalid/diff-{index}.zip" });
                 }
                 entries.AddRange(new[] { missing, mirror, later }.Select(uri => new { md5, url = uri.AbsoluteUri }));
-                AddPage(page, "<meta name='bmstable' content='header.json'>", "text/html");
+                AddPage(page, """
+                    <!DOCTYPE html>
+                    <html><head><meta name="bmstable" content="./header.json"></head><body>
+                    <?/* 표 시작 */?>
+                    <table id="table_int"><tr><td>Atharnal</td></tr></table>
+                    <?/* 표 끝 */?>
+                    </body></html>
+                    """, "text/html");
                 AddPage(header, """{"data_url":"data.json"}""", "application/json");
                 AddPage(data, System.Text.Json.JsonSerializer.Serialize(entries), "application/json");
             }

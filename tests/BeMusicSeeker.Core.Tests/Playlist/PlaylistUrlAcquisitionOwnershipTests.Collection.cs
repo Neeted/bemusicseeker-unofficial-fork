@@ -1250,7 +1250,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
 
-    /// <summary>未終端HTMLとコメントだけの配布ページを未解決にし、先行アンカーを要求せず次候補と後続譜面を取得します。</summary>
+    /// <summary>hrefが未終端のHTMLとコメントだけの配布ページを未解決にし、未完のURLを要求せず次候補と後続譜面を取得します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -1263,7 +1263,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         const string next = "https://files.invalid/next.zip";
         const string otherChart = "https://files.invalid/other.zip";
         byte[] body = commentOnly ? "<!-- maintenance -->"u8.ToArray()
-            : Encoding.GetEncoding("shift_jis").GetBytes(BoundaryTruncatedManbowPage(partial, complete: false));
+            : Encoding.UTF8.GetBytes(UnfinishedManbowLink(partial));
         var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
         {
             var value when value == page.AbsoluteUri => CreateHttpResponse(uri, body, "text/html"),
@@ -1320,7 +1320,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(install.Disposed);
     }
 
-    /// <summary>表の明示文書と取得物から共有する純JSONでは、コメント・日本語・実体参照に見える値を保持し、各最終URIを基準にします。</summary>
+    /// <summary>表の明示文書と取得物から共有する純JSONでは、日本語・実体参照に見える値を保持し、各最終URIを基準にします。</summary>
     [TestMethod]
     [DataRow(false, "utf8")]
     [DataRow(true, "utf8")]
@@ -1335,7 +1335,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var finalHeader = new Uri("https://files.invalid/table/key/current");
         var data = new Uri("https://files.invalid/table/data/rows.zip");
         var finalData = new Uri("https://files.invalid/releases/current/index.zip");
-        var archive = new Uri(finalData, "配布.zip?from=entry&copy=1");
+        var archive = new Uri(finalData, "配布.zip?from=entry&copy=1&raw=&copy;<meta>");
         byte[] chartBody = [0x61, 0x80, 0xff];
         var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
         {
@@ -1345,7 +1345,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             var value when value == header.AbsoluteUri => CreateHttpResponse(uri,
                 """{"note":"<meta charset=Shift_JIS> 日本語","data_url":"../data/rows.zip"}"""u8.ToArray(), "application/json", responseUri: finalHeader),
             var value when value == data.AbsoluteUri => CreateJsonEncodingResponse(uri, finalData,
-                "/* コメント */ [{\"md5\":\"" + a + "\",\"title\":\"<meta charset=Shift_JIS> 日本語\",\"url\":\"配布.zip?from=entry&copy=1\"}]",
+                "[{\"md5\":\"" + a + "\",\"title\":\"<meta charset=Shift_JIS> 日本語\",\"url\":\"配布.zip?from=entry&copy=1&raw=&copy;<meta>\"}]",
                 encoding, "application/octet-stream"),
             var value when value == archive.AbsoluteUri => CreateHttpResponse(uri, chartBody, "application/zip"),
             _ => throw new AssertFailedException("誤った相対参照 " + uri)
@@ -1377,7 +1377,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(install.Disposed);
     }
 
-    /// <summary>共有ページの純JSONを保存せずに読み、BOMとUTF-8を優先し、実Shift_JISの応答も最終URI基準の同じ配布ファイルへ解決します。</summary>
+    /// <summary>共有ページの純JSONを保存せずに読み、UTF-8 BOMや宣言されたShift_JISの応答も最終URI基準の同じ配布ファイルへ解決します。</summary>
     [TestMethod]
     [DataRow("utf8")]
     [DataRow("shiftjis")]
@@ -1387,10 +1387,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var page = new Uri("https://venue.bmssearch.net/source/7");
         var final = new Uri("https://venue.bmssearch.net/work/42/");
-        var archive = new Uri(final, "配布.zip?from=entry&copy=1");
+        var archive = new Uri(final, "配布.zip?from=entry&copy=1&raw=&copy;<meta>");
         const string json = """
-            /* コメント */ {"number":42,"exhibition":{"alias":"work"},"note":"<meta charset=Shift_JIS> 日本語",
-            "downloadLinks":[{"type":"CORE","downloadURL":"配布.zip?from=entry&copy=1"}]}
+            {"number":42,"exhibition":{"alias":"work"},"note":"<meta charset=Shift_JIS> 日本語",
+            "downloadLinks":[{"type":"CORE","downloadURL":"配布.zip?from=entry&copy=1&raw=&copy;<meta>"}]}
             """;
         byte[] payload = [0x61, 0x80, 0xff];
         var gateway = new CollectionGateway(owned.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch

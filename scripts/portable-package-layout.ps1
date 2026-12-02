@@ -100,6 +100,7 @@ function Get-PortableForbiddenPaths {
         "libs/NLog.dll",
         "libs/NLog.WindowsEventLog.dll",
         "libs/QuickConverter.dll",
+        "libs/AngleSharp.dll",
         "libs/SgmlReaderDll.dll",
         "libs/SevenZipExtractor.dll",
         "libs/OggVorbis.NET64.dll",

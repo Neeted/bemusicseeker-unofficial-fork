@@ -84,6 +84,7 @@ internal static partial class Program
         "libs/OggVorbis.NET64.dll",
         "libs/QuickConverter.dll",
         "libs/SgmlReaderDll.dll",
+        "SgmlReaderDll.dll",
         "libs/SevenZipExtractor.dll",
         "libs/System.Collections.Immutable.dll",
         "libs/System.Resources.Extensions.dll",

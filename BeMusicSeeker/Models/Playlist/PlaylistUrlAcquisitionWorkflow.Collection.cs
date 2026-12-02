@@ -67,10 +67,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 Span<byte> prefix = stackalloc byte[4];
                 int prefixLength = source.ReadAtLeast(prefix, prefix.Length, false);
                 (Encoding bomEncoding, int preambleLength) = PlaylistHtmlDocument.GetBom(prefix[..prefixLength]);
-                Encoding charsetEncoding = bomEncoding == null ? PlaylistHtmlDocument.GetEncoding(charset) : null;
-                if (!MayReadCollectionFileDocument(source, bomEncoding ?? Encoding.UTF8, preambleLength)
-                    && (charsetEncoding == null || charsetEncoding.CodePage == Encoding.UTF8.CodePage
-                        || !MayReadCollectionFileDocument(source, charsetEncoding, preambleLength)))
+                Encoding encoding = bomEncoding ?? PlaylistHtmlDocument.GetEncoding(charset) ?? Encoding.UTF8;
+                if (!MayReadCollectionFileDocument(source, encoding, preambleLength))
                 {
                     return null;
                 }
@@ -91,7 +89,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             reader.Read();
         }
-        // スラッシュはJSONコメントとHTML断片の両方で使われるため、本文を読んで種別を判定します。
         return reader.Peek() is '<' or '{' or '[' or '/';
     }
 

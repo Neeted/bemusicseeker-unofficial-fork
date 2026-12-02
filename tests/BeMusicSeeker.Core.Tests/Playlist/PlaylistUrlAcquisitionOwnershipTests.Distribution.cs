@@ -166,6 +166,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("utf32")]
     [DataRow("http")]
     [DataRow("meta")]
+    [DataRow("leading-text")]
     [DataRow("default")]
     [DataRow("cdata")]
     [DataRow("title")]
@@ -181,7 +182,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         string meta = condition switch
         {
             "http" => "<meta charset='UTF-8'>",
-            "meta" => "<meta charset='Shift_JIS'>",
+            "meta" or "leading-text" => "<meta charset='Shift_JIS'>",
             "cdata" => "<svg><![CDATA[<meta charset=Shift_JIS>]]></svg><meta charset=UTF-8>",
             "title" => "<title><meta charset=Shift_JIS></title><meta charset=UTF-8>",
             _ => ""
@@ -197,10 +198,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 meta += "continued\">";
             }
         }
-        string html = head + meta + "</head><body><table><tr><th>DownloadAddress</th><td>"
+        string leadingText = condition == "leading-text" ? "Work details" : "";
+        string html = leadingText + head + meta + "</head><body><table><tr><th>DownloadAddress</th><td>"
             + "<a href='https://drive.google.com/drive/folders/unresolved'>original</a><br>本体ミラー <a href='" + archive + "'>download</a>"
             + "</td></tr></table></body></html>";
-        byte[] bytes = condition is "http" or "meta" or "last-complete-meta" ? Encoding.GetEncoding("shift_jis").GetBytes(html) : Encoding.UTF8.GetBytes(html);
+        byte[] bytes = condition is "http" or "meta" or "leading-text" or "last-complete-meta" ? Encoding.GetEncoding("shift_jis").GetBytes(html) : Encoding.UTF8.GetBytes(html);
         if (condition == "bom") { bytes = [0xef, 0xbb, 0xbf, .. bytes]; }
         if (condition == "utf32") { bytes = [.. Encoding.UTF32.Preamble, .. Encoding.UTF32.GetBytes(html)]; }
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
@@ -222,11 +224,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(1, gateway.OpenWriteCount); CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
     }
 
-    /// <summary>4 KiB境界で後続タグが途切れても先に完結したmetaを使い、全文が途切れた場合だけ取得結果を破棄します。</summary>
+    /// <summary>後続タグが4 KiB境界や応答末尾で途切れても、先に完結したmetaと本体候補に従って保存します。</summary>
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task DownloadCandidate_UsesCompletePrefixMetaAndRejectsAnUnterminatedFullPage(bool complete)
+    public async Task DownloadCandidate_UsesCompletePrefixMetaAndKeepsCompletedCandidate(bool complete)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -240,13 +242,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
         PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
 
-        Assert.AreEqual(complete ? PlaylistUrlDownloadResultKind.Downloaded : PlaylistUrlDownloadResultKind.BrowserFallback, result.Kind);
-        CollectionAssert.AreEqual(complete ? new[] { page, archive } : new[] { page }, gateway.RequestedUris.ToArray());
-        Assert.AreEqual(complete ? 1 : 0, gateway.OpenWriteCount);
-        if (complete)
-        {
-            CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
-        }
+        Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        CollectionAssert.AreEqual(new[] { page, archive }, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(1, gateway.OpenWriteCount);
+        CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
     }
 
     private static string BoundaryTruncatedManbowPage(Uri archive, bool complete)
@@ -262,26 +261,30 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         return prefix + new string(' ', pad) + cut + (complete ? "\">complete</a></body></html>" : "");
     }
 
-    /// <summary>venueとBMS SEARCHの純JSONをBOM・有効なUTF-8・必要時のHTTP charsetで読み、最終URIを基準に日本語の相対リンクを要求して実体を保存します。</summary>
+    private static string UnfinishedManbowLink(Uri archive)
+        => $"""<table><tr><th>Download Address</th><td>本体 <a href="{archive}""";
+
+    /// <summary>venueとBMS SEARCHの純JSONをBOM・HTTP charset・既定のUTF-8で読み、リンク値の文字参照やタグのような記号を維持して最終URIから解決します。</summary>
     [TestMethod]
     [DataRow(false, "utf8")]
     [DataRow(true, "utf8")]
     [DataRow(true, "shiftjis")]
     [DataRow(false, "bom")]
-    [DataRow(false, "utf16")]
+    [DataRow(false, "declared")]
     public async Task DownloadCandidate_PureJsonUsesFinalUriAndPreservesLiteralValues(bool venue, string encoding)
     {
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var page = new Uri(venue ? "https://venue.bmssearch.net/source/7" : "https://bmssearch.net/bmses/source");
         var final = new Uri(venue ? "https://venue.bmssearch.net/work/42/" : "https://bmssearch.net/bmses/final/");
-        const string link = "配布.zip?from=entry&copy=1";
-        const string note = "<meta charset=Shift_JIS> 日本語";
+        string name = encoding == "declared" ? "Ã©" : "配布";
+        string link = name + ".zip?from=entry&copy=1&raw=&copy;<meta>";
+        string note = "<meta charset=Shift_JIS>" + (encoding == "declared" ? "" : " 日本語");
         var archive = new Uri(final, link);
         string json = venue
             ? JsonConvert.SerializeObject(new { number = 42, exhibition = new { alias = "work" }, note, downloadLinks = new[] { new { type = "CORE", downloadURL = link } } })
             : JsonConvert.SerializeObject(new { id = "final", note, downloads = new[] { new { url = link } } });
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
-        gateway.AddResponse(page, () => CreateJsonEncodingResponse(page, final, "/* コメント */" + json, encoding));
+        gateway.AddResponse(page, () => CreateJsonEncodingResponse(page, final, json, encoding));
         byte[] body = [1, 3, 5, 7];
         gateway.AddResponse(archive, () => CreateHttpResponse(archive, body, "application/zip", "attachment; filename=actual.zip"));
 
@@ -299,12 +302,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             "utf8" => Encoding.UTF8.GetBytes(json),
             "shiftjis" => Encoding.GetEncoding("shift_jis").GetBytes(json),
-            "bom" => [.. Encoding.UTF32.Preamble, .. Encoding.UTF32.GetBytes(json)],
-            "utf16" => Encoding.Unicode.GetBytes(json),
+            "bom" => [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(json)],
+            "declared" => Encoding.GetEncoding("windows-1252").GetBytes(json),
             _ => throw new AssertFailedException("未知のテスト入力 " + encoding)
         };
         AppHttpResponse response = CreateHttpResponse(uri, body, contentType, responseUri: final);
-        (response.ContentHeaders.ContentType ?? throw new AssertFailedException()).CharSet = encoding == "utf16" ? "utf-16" : "Shift_JIS";
+        (response.ContentHeaders.ContentType ?? throw new AssertFailedException()).CharSet = encoding switch
+        {
+            "bom" or "shiftjis" => "Shift_JIS",
+            "declared" => "windows-1252",
+            _ => null
+        };
         return response;
     }
 
@@ -357,7 +365,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
         }
     }
-    /// <summary>確定できない共有ページを単体では元URLで開き、一括ではブラウザー対象だけに集計します。未終端HTMLとコメントだけの応答のどちらも導入へ渡しません。</summary>
+    /// <summary>確定できない共有ページを単体では元URLで開き、一括ではブラウザー対象だけに集計します。hrefが未終端のHTMLとコメントだけの応答のどちらも導入へ渡しません。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
@@ -372,7 +380,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var final = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=2&event=1");
         var partial = new Uri("https://files.example.test/partial.zip");
         byte[] body = commentOnly ? "<!-- maintenance -->"u8.ToArray()
-            : Encoding.GetEncoding("shift_jis").GetBytes(BoundaryTruncatedManbowPage(partial, complete: false));
+            : Encoding.UTF8.GetBytes(UnfinishedManbowLink(partial));
         var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory);
         gateway.AddResponse(requested, () => CreateHttpResponse(requested, body, "text/html", responseUri: final));
         var dialogs = new RecordingPlaylistUrlDialogService();
