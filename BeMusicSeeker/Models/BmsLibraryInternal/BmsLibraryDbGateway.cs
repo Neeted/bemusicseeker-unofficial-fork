@@ -2724,9 +2724,7 @@ internal sealed class BmsLibraryDbGateway(
             + " ORDER BY lower(trim(d.md5)) COLLATE NOCASE ASC, lower(trim(d.sha256)) COLLATE NOCASE ASC;");
         songDb.Execute(
             "INSERT OR IGNORE INTO temp.chart_info_metadata_import_digest_source (md5, sha256) "
-            + "SELECT md5, sha256 FROM temp.chart_info_metadata_import_info WHERE "
-            + ValidMd5Condition("md5")
-            + " AND " + ValidSha256Condition("sha256")
+            + "SELECT md5, sha256 FROM temp.chart_info_metadata_import_info"
             + " ORDER BY md5 COLLATE NOCASE ASC, sha256 COLLATE NOCASE ASC;");
         songDb.Execute(
             "CREATE TEMP TABLE chart_info_metadata_import_digest_to_import AS "

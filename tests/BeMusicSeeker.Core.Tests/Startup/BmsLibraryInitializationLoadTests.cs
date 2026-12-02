@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -63,6 +64,54 @@ public sealed class BmsLibraryInitializationLoadTests
             Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(relativeFolder),
                 System.Text.Json.JsonSerializer.Serialize(verify.Table<LR2SongDB.folder>().Single()));
         });
+    }
+
+    /// <summary>旧版が任意タグのないBMSを保存した行は、起動時に正しい親CRCを補い、元のNULLを含む他の全列を保持する。</summary>
+    [TestMethod]
+    [DataRow(false, DisplayName = "単独動作のraw読込み")]
+    [DataRow(true, DisplayName = "標準配置のLR2連携のORM読込み")]
+    public void LoadSongTable_RepairsOnlyFolderAndParentForLegacySong(bool lr2Mode)
+    {
+        Action<Action<string, string>> withSongDb = lr2Mode ? WithTemporaryLr2SongDb : WithTemporaryStandaloneSongDb;
+        withSongDb((root, songDbPath) =>
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(root, "Songs")).FullName;
+            string chartPath = Path.Combine(directory, "legacy.bms");
+            byte[] content = Encoding.ASCII.GetBytes("#PLAYER 1\r\n#00118:01\r\n");
+            File.WriteAllBytes(chartPath, content);
+            string md5 = Convert.ToHexStringLower(MD5.HashData(content));
+            string[] expected;
+            using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songDbPath))
+            {
+                db.CreateTable<LR2SongDB.song>();
+                db.CreateTable<LR2SongDB.folder>();
+                // 公開v1.2.1.0の差分走査は、解析で値が付いた列だけを持つsongを直接保存した。
+                db.InsertOrReplace(new LR2SongDB.song { path = chartPath, hash = md5, mode = 7 });
+                Assert.AreEqual(1, db.ExecuteScalar<int>("SELECT COUNT(*) FROM song WHERE mode = 7 AND level IS NULL AND difficulty IS NULL"
+                    + " AND judge IS NULL AND exlevel IS NULL AND folder IS NULL AND parent IS NULL;"));
+                expected = ReadOtherColumns(db);
+            }
+
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(!lr2Mode, true, true), songDbPath);
+            SongTableLoadResult result = new BmsLibraryInitializationService().LoadSongTable(gateway,
+                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = lr2Mode, LR2RootPath = lr2Mode ? root : string.Empty },
+                null, null, ex => ex.Message);
+
+            Assert.AreEqual(lr2Mode ? "sqlite_net" : "raw_string", result.SongMaterializeMode);
+            Assert.AreEqual(chartPath, result.LoadedFiles.Single().Path);
+            using LR2SongDBExtended saved = gateway.OpenSongDbReadOnly();
+            Assert.AreEqual(Lr2StoredPathReference.Compute(ToFolderPath(directory)), saved.ExecuteScalar<string>("SELECT folder FROM song;"));
+            Assert.AreEqual(Lr2StoredPathReference.Compute(ToFolderPath(root)), saved.ExecuteScalar<string>("SELECT parent FROM song;"));
+            CollectionAssert.AreEqual(expected, ReadOtherColumns(saved));
+        });
+
+        static string[] ReadOtherColumns(LR2SongDBExtended db)
+        {
+            string columns = string.Join(", ", db.GetTableInfo("song").Select(column => column.Name)
+                .Where(name => name is not ("folder" or "parent")).Select(name => $"quote([{name}])"));
+            var command = (LR2SongDBExtended.SQLiteCommandExtended)db.CreateCommand($"SELECT {columns} FROM song;");
+            return command.GetRawValuesAsString().Single();
+        }
     }
 
     /// <summary>

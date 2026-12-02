@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -376,47 +377,46 @@ public sealed class ChartInfoMetadataSchemaExportImportTests
         });
     }
 
-    /// <summary>取り込んだdigest対応を通常songロードへ接続し、所持譜面のSHAと対応表へ保存値が渡らない誤りを検出する。</summary>
-    /// <remarks>実SQLiteのschema・保存行・出力を観測し、モデル内の値だけでは検出できない保存互換を確認する。</remarks>
+    /// <summary>標準配置のLR2相対譜面を絶対化しても、配布bundleから投入した実譜面のMD5とSHAの対応をDBと起動時の返却値で保持する。</summary>
     [TestMethod]
     public void ImportChartInfoMetadataBundle_ImportedDigestMapIsAppliedByLoadSongTable()
     {
-
-        WithTemporarySongDb(delegate (string tempRootPath, string songDbPath)
+        BmsLibraryInitializationTestSupport.WithTemporaryLr2SongDb((root, songDbPath) =>
         {
-            string md5 = new('a', 32);
-            string sha = new('1', 64);
-            string chartPath = Path.Combine(tempRootPath, "Songs", "chart.bms");
+            string relativePath = Path.Combine("Songs", "chart.bms");
+            string chartPath = Path.Combine(root, relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(chartPath)!);
-            File.WriteAllText(chartPath, "#PLAYER 1", Encoding.ASCII);
-            string bundlePath = CreateChartInfoMetadataBundle(databaseScope,
-                tempRootPath,
+            byte[] content = Encoding.ASCII.GetBytes("#PLAYER 1\r\n#00118:01\r\n");
+            File.WriteAllBytes(chartPath, content);
+            string md5 = Convert.ToHexStringLower(MD5.HashData(content));
+            string sha = Convert.ToHexStringLower(SHA256.HashData(content));
+            string bundlePath = CreateChartInfoMetadataBundle(databaseScope, root,
                 [CreateChartInfoRow(sha, md5, BmsLibraryDbGateway.CurrentChartInfoParserVersion)]);
-            using (LR2SongDBExtended songDb = databaseScope.OpenSongWrite(songDbPath))
+            using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songDbPath))
             {
-                songDb.CreateTable<LR2SongDB.song>();
-                songDb.CreateTable<LR2SongDBExtended.maintenance>();
-                ChartFile song = ChartTestValues.Empty() with
-                {
-                    Path = chartPath,
-                    Folder = "Songs"
-                };
-                song = song with { Md5 = md5 };
-                songDb.InsertOrReplace(ChartTestValues.CreateBmsStorageRow(song, string.Empty), typeof(LR2SongDB.song));
+                db.CreateTable<LR2SongDB.song>();
+                db.CreateTable<LR2SongDB.folder>();
+                db.Insert(new LR2SongDB.song { path = relativePath, hash = md5, mode = 7 });
             }
 
-            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).ImportChartInfoMetadataBundle(bundlePath, ChartFileContentReader.ComputeSha256(bundlePath));
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
+            gateway.ImportChartInfoMetadataBundle(bundlePath, ChartFileContentReader.ComputeSha256(bundlePath));
+            using (LR2SongDBExtended imported = gateway.OpenSongDbReadOnly())
+            {
+                Assert.AreEqual(sha, imported.ExecuteScalar<string>("SELECT sha256 FROM chart_digest_map WHERE md5 = ?;", md5));
+                Assert.AreEqual(relativePath, imported.ExecuteScalar<string>("SELECT path FROM song;"));
+            }
 
-            SongTableLoadResult result = new BmsLibraryInitializationService().LoadSongTable(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new BmsLibraryOptionsSnapshot(),
-                null,
-                null,
-                ex => ex.Message);
+            SongTableLoadResult result = new BmsLibraryInitializationService().LoadSongTable(gateway,
+                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root }, null, null, ex => ex.Message);
 
-            Assert.AreEqual(1, result.LoadedFiles.Count);
-            Assert.AreEqual(sha, result.LoadedFiles[0].Sha256);
+            ChartFile loaded = result.LoadedFiles.Single();
+            Assert.AreEqual((chartPath, md5, sha), (loaded.Path, loaded.Md5, loaded.Sha256));
             Assert.AreEqual(sha, result.ChartDigestMap[md5]);
+            using LR2SongDBExtended saved = gateway.OpenSongDbReadOnly();
+            Assert.AreEqual(0, saved.ExecuteScalar<int>("SELECT COUNT(*) FROM song WHERE path = ?;", relativePath));
+            Assert.AreEqual(md5, saved.ExecuteScalar<string>("SELECT hash FROM song WHERE path = ?;", chartPath));
+            Assert.AreEqual(sha, saved.ExecuteScalar<string>("SELECT sha256 FROM chart_digest_map WHERE md5 = ?;", md5));
         });
     }
 

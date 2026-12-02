@@ -9383,29 +9383,14 @@ public partial class BMSLibrary : ObservableObject
         {
             using (rwlockBMSFiles.GetReaderGuard())
             {
-                foreach (ChartFile file in BmsCharts ?? [])
+                foreach (ChartFile file in (BmsCharts ?? []).Concat(BmsonCharts ?? []))
                 {
-                    if (file == null
-                        || string.IsNullOrWhiteSpace(file.Path)
-                        || string.IsNullOrWhiteSpace(file.Md5)
-                        || !LR2SongDB.md5HashRegex.IsMatch(file.Md5)
-                        || !string.Equals(DirectoryExt.GetDirectoryNameSimple(file.Path), directoryPath, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrWhiteSpace(file?.Path)
+                        && string.Equals(DirectoryExt.GetDirectoryNameSimple(file.Path), directoryPath, StringComparison.OrdinalIgnoreCase)
+                        && file.Md5 != null && LR2SongDB.md5HashRegex.IsMatch(file.Md5))
                     {
-                        continue;
+                        md5s.Add(file.Md5);
                     }
-                    md5s.Add(file.Md5);
-                }
-                foreach (ChartFile song in BmsonCharts ?? [])
-                {
-                    if (song == null
-                        || string.IsNullOrWhiteSpace(song.Path)
-                        || string.IsNullOrWhiteSpace(song.Md5)
-                        || !LR2SongDB.md5HashRegex.IsMatch(song.Md5)
-                        || !string.Equals(DirectoryExt.GetDirectoryNameSimple(song.Path), directoryPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                    md5s.Add(song.Md5);
                 }
             }
         }

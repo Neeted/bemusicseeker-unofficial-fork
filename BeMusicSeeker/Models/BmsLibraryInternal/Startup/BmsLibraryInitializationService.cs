@@ -807,11 +807,8 @@ internal sealed class BmsLibraryInitializationService
                 {
                     continue;
                 }
-                if (!string.IsNullOrWhiteSpace(item.hash) && result.ChartDigestMap.TryGetValue(item.hash, out string sha256))
-                {
-                    item.sha256 = sha256;
-                }
-                result.LoadedFiles.Add(ChartSongStorageMapping.FromBmsRow(item, result.ChartDigestMap.GetValueOrDefault(item.hash)));
+                string sha256 = item.hash == null ? null : result.ChartDigestMap.GetValueOrDefault(item.hash);
+                result.LoadedFiles.Add(ChartSongStorageMapping.FromBmsRow(item, sha256));
             }
         }
         stopwatchChartDigestApply.Stop();
@@ -2240,7 +2237,7 @@ internal sealed class BmsLibraryInitializationService
         songDb.BeginTransaction();
         foreach (LR2SongDB.song updatedSong in updatedSongs)
         {
-            Lr2SongDbWriter.UpsertGeneratedSong(songDb, updatedSong);
+            UpdateSongFolderAndParent(songDb, updatedSong);
         }
         var stopwatchCommit = Stopwatch.StartNew();
         songDb.Commit();
@@ -2248,6 +2245,12 @@ internal sealed class BmsLibraryInitializationService
         result.CommitMs = stopwatchCommit.ElapsedMilliseconds;
         stopwatchDbWrite.Stop();
         result.DbWriteMs = stopwatchDbWrite.ElapsedMilliseconds;
+    }
+
+    private static void UpdateSongFolderAndParent(LR2SongDBExtended songDb, LR2SongDB.song song)
+    {
+        songDb.Execute("UPDATE song SET folder = ?, parent = ? WHERE path COLLATE BINARY = ?;",
+            song.folder, song.parent, song.path);
     }
 
     private static void NormalizeSongTable(
@@ -2261,7 +2264,7 @@ internal sealed class BmsLibraryInitializationService
         DateTime generatedAtUtc)
     {
         int unixtime = (DateTime.Now + new TimeSpan(30, 0, 0, 0)).ToUnixtime();
-        List<LR2SongDB.song> updatedSongs = [];
+        List<(LR2SongDB.song Song, bool CrcOnly)> updatedSongs = [];
         var stopwatchSongNormalizeLoop = Stopwatch.StartNew();
         foreach (LR2SongDB.song song in loadedSongs)
         {
@@ -2279,12 +2282,13 @@ internal sealed class BmsLibraryInitializationService
                 {
                     if (Lr2SongFolderParentNormalizer.ApplyExpected(song, lr2RootPath, fixRelativePath: true))
                     {
-                        if (Path.IsPathRooted(song.path))
+                        bool pathChanged = !string.Equals(song.path, originalPath, StringComparison.Ordinal);
+                        if (pathChanged)
                         {
                             result.DeletedSongPaths.Add(originalPath);
                             result.RelativePathFixedCount++;
                         }
-                        updatedSongs.Add(song);
+                        updatedSongs.Add((song, CrcOnly: !pathChanged));
                         result.CrcRecalculatedCount++;
                     }
                     continue;
@@ -2294,21 +2298,21 @@ internal sealed class BmsLibraryInitializationService
                     song.adddate = null;
                     song.date = null;
                     result.LeapYearDetected = true;
-                    updatedSongs.Add(song);
+                    updatedSongs.Add((song, CrcOnly: false));
                     continue;
                 }
                 if (Lr2SongFolderParentNormalizer.IsLikelyCrcHex(song.folder) && Lr2SongFolderParentNormalizer.IsLikelyCrcHex(song.parent))
                 {
                     if (Lr2SongFolderParentNormalizer.ApplyIfMissingOrInvalid(song))
                     {
-                        updatedSongs.Add(song);
+                        updatedSongs.Add((song, CrcOnly: true));
                     }
                     result.CrcSkippedCount++;
                     continue;
                 }
                 if (Lr2SongFolderParentNormalizer.ApplyExpected(song, lr2RootPath, fixRelativePath: false))
                 {
-                    updatedSongs.Add(song);
+                    updatedSongs.Add((song, CrcOnly: true));
                 }
                 result.CrcRecalculatedCount++;
             }
@@ -2391,16 +2395,25 @@ internal sealed class BmsLibraryInitializationService
         {
             var stopwatchDbWrite = Stopwatch.StartNew();
             songDb.BeginTransaction();
+            List<string> deletedHashes = [];
             foreach (string deletedSongPath in result.DeletedSongPaths)
             {
-                string deletedHash = songDb.ExecuteScalar<string>("SELECT hash FROM song WHERE path = " + BmsLibraryDbGateway.SqlQuote(deletedSongPath) + " LIMIT 1;");
+                deletedHashes.Add(songDb.ExecuteScalar<string>("SELECT hash FROM song WHERE path = ? LIMIT 1;", deletedSongPath));
                 songDb.Delete<LR2SongDB.song>(deletedSongPath);
-                BmsLibraryDbGateway.DeleteChartDigestIfOrphaned(songDb, deletedHash);
             }
-            foreach (LR2SongDB.song updatedSong in updatedSongs)
+            foreach ((LR2SongDB.song song, bool crcOnly) in updatedSongs)
             {
-                Lr2SongDbWriter.UpsertGeneratedSong(songDb, updatedSong);
+                if (crcOnly)
+                {
+                    UpdateSongFolderAndParent(songDb, song);
+                }
+                else
+                {
+                    Lr2SongDbWriter.UpsertGeneratedSong(songDb, song);
+                }
             }
+            // 元の相対パスを退役させた譜面も、絶対パスの保存後にMD5の所有行を判定します。
+            BmsLibraryDbGateway.DeleteChartDigestsIfOrphaned(songDb, deletedHashes);
             foreach (string deletedFolderPath in result.DeletedFolderPaths)
             {
                 songDb.Delete<LR2SongDB.folder>(deletedFolderPath);
