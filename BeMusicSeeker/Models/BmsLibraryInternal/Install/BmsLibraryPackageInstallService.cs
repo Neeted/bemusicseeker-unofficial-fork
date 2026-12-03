@@ -1104,12 +1104,12 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <summary>
     /// 実在ディレクトリは名前によらず通常入力とし、対応拡張子の書庫を管理一時領域へ展開します。
     /// 書庫だけの進捗番号・総数を通知し、正常な管理元アーカイブだけを消費します。
+    /// 通常導入では書庫の拒否理由と、判明しているエントリ名を警告します。
     /// 展開失敗と必須日時復元失敗は対象を除外して診断し、独立した入力の処理を続けます。
     /// 診断先の通常故障は採否を変えず、捕捉したOOMは即時終了します。
     /// </summary>
     /// <param name="observeCreatedInput">作成直後・展開開始前に管理展開先を渡します。外側が準備途中の取消・例外でもその寿命を所有します。</param>
     /// <param name="inspection">単一の収集入力を検査するときの所有と再利用の条件です。拒否した書庫は私有展開先を回収し、I/Oや内部の故障は呼出元へ渡します。</param>
-    /// <summary>導入元を展開し、必須のファイル更新日時を復元します。入力に起因する書庫の拒否は通常導入の警告か収集の検査結果へ渡します。</summary>
     internal List<string> ExpandInstallSourcesWithProgress(
         IEnumerable<string> installPaths,
         IFileMutationService fileMutationService,
@@ -1318,11 +1318,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
                 sourceStopwatch.Stop();
                 logPreparation("auto_install extract_failed path=" + installPath + " elapsedMs=" + sourceStopwatch.ElapsedMilliseconds + " error=" + ex.Message);
-                string detail = ex is ArchiveInputRejectedException inputFailure
-                    ? inputFailure.Reason == PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime
-                        ? Resources.Warn_ArchiveLastWriteTimeMissingDetail
-                        : inputFailure.EntryName ?? Resources.LibraryDirectoryPreflightCauseInvalidPath
-                    : ex.Message;
+                string detail = ex is ArchiveInputRejectedException rejection ? FormatArchiveRejection(rejection) : ex.Message;
                 notices.Add(new BMSLibrary.OperationDialogMessage(
                     string.Format(Resources.Warn_ArchiveExtractFailed, installPath, detail),
                     Resources.MessageBoxTitle_Warning,
@@ -1336,6 +1332,21 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
         }
         return expandedPaths;
+    }
+
+    private static string FormatArchiveRejection(ArchiveInputRejectedException rejection)
+    {
+        string reason = rejection.Reason switch
+        {
+            PlaylistCollectionEmptyReason.EncryptedArchiveEntry => Resources.Warn_ArchiveEncryptedDetail,
+            PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch => Resources.Warn_ArchiveEntrySizeMismatchDetail,
+            PlaylistCollectionEmptyReason.InvalidArchiveEntryName => Resources.Warn_ArchiveInvalidEntryNameDetail,
+            PlaylistCollectionEmptyReason.UnsafeArchivePath => Resources.Warn_ArchiveUnsafePathDetail,
+            PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime => Resources.Warn_ArchiveLastWriteTimeMissingDetail,
+            _ => throw new UnreachableException($"通常導入に未対応の書庫拒否理由です: {rejection.Reason}")
+        };
+        return string.IsNullOrWhiteSpace(rejection.EntryName) ? reason
+            : string.Format(Resources.Warn_ArchiveDetailWithEntryName, reason, rejection.EntryName);
     }
 
     /// <summary>

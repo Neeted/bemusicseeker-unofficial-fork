@@ -2492,6 +2492,21 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_ArchiveLastWriteTimeMissingDetail" xml:space="preserve">
     <value>アーカイブ内ファイルに更新日時が記録されていません。</value>
   </data>
+  <data name="Warn_ArchiveEncryptedDetail" xml:space="preserve">
+    <value>パスワード付きの書庫は展開できません。</value>
+  </data>
+  <data name="Warn_ArchiveEntrySizeMismatchDetail" xml:space="preserve">
+    <value>展開したファイルのサイズが、書庫の記録と一致しません。書庫が壊れている可能性があります。</value>
+  </data>
+  <data name="Warn_ArchiveInvalidEntryNameDetail" xml:space="preserve">
+    <value>Windows で使用できない名前のファイルが含まれています。</value>
+  </data>
+  <data name="Warn_ArchiveUnsafePathDetail" xml:space="preserve">
+    <value>展開先の外を指すパスが含まれています。</value>
+  </data>
+  <data name="Warn_ArchiveDetailWithEntryName" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
   <data name="Warn_ArchiveBundledSevenZipMissingDetail" xml:space="preserve">
     <value>同梱のアーカイブ展開ライブラリが見つかりません。</value>
   </data>

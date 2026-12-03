@@ -5,6 +5,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -1551,7 +1552,45 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         });
     }
 
-    /// <summary>借用元を他者が排他保持して読取りIOが失敗しても、そのprivate展開先だけを回収し、独立した正常ZIPのbytes・必須日時と進捗を保持します。</summary>
+    /// <summary>通常導入で拒否した名前と理由を警告し、エントリ名が空白だけなら無効名の理由だけを表示します。</summary>
+    [TestMethod]
+    [DataRow("bad?.wav")]
+    [DataRow("C:outside.wav")]
+    [DataRow("   ")]
+    [DoNotParallelize]
+    public void ExpandInstallSources_ReportsRejectedArchivePathWithAvailableEntryName(string entryName)
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string path = Path.Combine(root, "rejected.zip");
+            using (ZipArchive archive = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                using Stream content = archive.CreateEntry(entryName).Open();
+                content.WriteByte(1);
+            }
+            var notices = new LibraryOperationNotices();
+            List<string> roots = [];
+            try
+            {
+                List<string> expanded = new BmsLibraryPackageInstallService().ExpandInstallSourcesWithProgress(
+                    [path], new RealFileMutationService(), new FileMutationOptions(ReadOnlyNormalizationScope.TargetOnly),
+                    null, notices, new RecordingPackageInstallProgressWriter(), CancellationToken.None, roots.Add);
+
+                string detail = entryName switch
+                {
+                    "bad?.wav" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveInvalidEntryNameDetail, entryName),
+                    "C:outside.wav" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveUnsafePathDetail, entryName),
+                    "   " => Resources.Warn_ArchiveInvalidEntryNameDetail,
+                    _ => throw new AssertFailedException(entryName)
+                };
+                Assert.IsEmpty(expanded);
+                Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, path, detail), notices.Snapshot().Single().MessageBoxText);
+            }
+            finally { CleanupCreatedExpansionPaths(roots); }
+        });
+    }
+
+    /// <summary>借用元を他者が排他保持して読取りIOが失敗しても、元の故障を警告し、独立した正常ZIPの内容・必須日時と進捗を保持します。</summary>
     /// <remarks>テスト自身が排他Streamを所有し、解除後の借用元bytesと排他再読取りを確認します。当該展開先だけを回収し、native系列の非並列条件を維持します。</remarks>
     [TestMethod]
     [DoNotParallelize]
@@ -1570,8 +1609,13 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             try
             {
                 List<string> expanded;
+                string readFailureDetail;
                 using (FileStream blockedSource = File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
+                    readFailureDetail = Assert.ThrowsExactly<IOException>(() =>
+                    {
+                        using FileStream read = File.OpenRead(blocked);
+                    }).Message;
                     expanded = new BmsLibraryPackageInstallService().ExpandInstallSourcesWithProgress(
                         [blocked, normal], new RealFileMutationService(),
                         new FileMutationOptions(ReadOnlyNormalizationScope.TargetOnly), null, notices, progress,
@@ -1596,8 +1640,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 using FileStream blockedReopened = File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.None);
                 using FileStream normalReopened = File.Open(normal, FileMode.Open, FileAccess.Read, FileShare.None);
                 Assert.AreEqual(2, progress.SourceProcessedCount);
-                Assert.AreEqual(1, notices.Snapshot().Count);
-                StringAssert.Contains(notices.Snapshot().Single().MessageBoxText, blocked);
+                Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, blocked, readFailureDetail), notices.Snapshot().Single().MessageBoxText);
             }
             finally { CleanupCreatedExpansionPaths(roots); }
         });

@@ -5,6 +5,7 @@ using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.Tests;
 
@@ -296,10 +297,11 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         finally { await owner.WaitForIdleAsync(); }
     }
 
-    /// <summary>更新日時が欠けた7z、暗号化ZIP、展開先の容量不足は、通常ドロップで対象と原因を受付解放後に一度通知し、元書庫を保持して独立入力だけを導入します。</summary>
+    /// <summary>通常ドロップは暗号化、日時欠落、サイズ不一致の実エントリ名と理由、または容量不足の原因を一度通知し、独立入力だけを導入します。</summary>
     [TestMethod]
     [DataRow("collection-encrypted.zip")]
     [DataRow("collection-missing-mtime.7z")]
+    [DataRow("collection-truncated-body.zip")]
     [DataRow("collection-insufficient-disk-space.zip")]
     [DoNotParallelize]
     public async Task ProductionDrop_ReportsArchiveFailureAndInstallsTheIndependentInput(string fileName)
@@ -328,12 +330,17 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             string detail = fileName switch
             {
-                "collection-missing-mtime.7z" => Resources.Warn_ArchiveLastWriteTimeMissingDetail,
+                "collection-encrypted.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveEncryptedDetail, "a.bms"),
+                "collection-missing-mtime.7z" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveLastWriteTimeMissingDetail, "a.bms"),
+                "collection-truncated-body.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveEntrySizeMismatchDetail, "a.wav"),
                 "collection-insufficient-disk-space.zip" => Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail,
-                _ => "a.bms"
+                _ => throw new AssertFailedException(fileName)
             };
-            Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, rejected, detail),
-                fixture.Dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(0, fixture.Dialogs.ModelMessages);
+            UiMessageRequest warning = fixture.Dialogs.Messages.Single();
+            Assert.AreEqual(Resources.MessageBoxTitle_Warning, warning.Caption);
+            Assert.AreEqual(System.Windows.MessageBoxImage.Exclamation, warning.Icon);
+            Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, rejected, detail), warning.MessageBoxText);
             CollectionAssert.AreEqual(original, File.ReadAllBytes(rejected));
             ChartFile chart = fixture.Library.BmsCharts.Single();
             Assert.AreEqual("Normal", chart.Title);

@@ -2155,6 +2155,21 @@ public class Resources
 
     public static string Warn_ArchiveLastWriteTimeMissingDetail => ResourceManager.GetString("Warn_ArchiveLastWriteTimeMissingDetail", resourceCulture);
 
+    /// <summary>暗号化されたエントリを含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveEncryptedDetail => ResourceManager.GetString("Warn_ArchiveEncryptedDetail", resourceCulture);
+
+    /// <summary>書庫の宣言と実際のサイズが一致しない場合の拒否理由です。</summary>
+    public static string Warn_ArchiveEntrySizeMismatchDetail => ResourceManager.GetString("Warn_ArchiveEntrySizeMismatchDetail", resourceCulture);
+
+    /// <summary>Windows で使えない名前を含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveInvalidEntryNameDetail => ResourceManager.GetString("Warn_ArchiveInvalidEntryNameDetail", resourceCulture);
+
+    /// <summary>展開先の外を指すパスを含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveUnsafePathDetail => ResourceManager.GetString("Warn_ArchiveUnsafePathDetail", resourceCulture);
+
+    /// <summary>書庫の拒否理由に対象のエントリ名を添える書式です。</summary>
+    public static string Warn_ArchiveDetailWithEntryName => ResourceManager.GetString("Warn_ArchiveDetailWithEntryName", resourceCulture);
+
 
     public static string Warn_ArchiveBundledSevenZipMissingDetail => ResourceManager.GetString("Warn_ArchiveBundledSevenZipMissingDetail", resourceCulture);
     public static string Warn_ArchiveExtractionDiskSpaceInsufficientDetail => ResourceManager.GetString("Warn_ArchiveExtractionDiskSpaceInsufficientDetail", resourceCulture);
