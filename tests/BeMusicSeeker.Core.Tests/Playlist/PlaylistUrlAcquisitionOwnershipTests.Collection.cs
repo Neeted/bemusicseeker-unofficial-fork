@@ -1960,14 +1960,16 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
     private PlaylistWorkspaceViewModel CreateCollectionWorkspace(CollectionGateway gateway, CollectionInstall install,
         RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options,
-        IPlaylistExternalPackageLookupHttpClient? http = null, Action<string>? log = null)
+        IPlaylistExternalPackageLookupHttpClient? http = null, Action<string>? log = null,
+        Func<IPlaylistHtmlAnalysisSession>? htmlAnalysisFactory = null)
         => CreateWorkspace(databaseScope, action => action(), optionsProvider: options,
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { })),
             installSink: _ => throw new AssertFailedException("手動取得の導入入口を通りました。"),
             browserSink: _ => throw new AssertFailedException("収集がブラウザーを開きました。"),
             dialogService: dialogs,
             externalLookupService: new PlaylistExternalPackageLookupService(http ?? new CollectionLookupHttp((_, _) => throw new AssertFailedException("無効な外部照会元"))),
-            collectionInstall: _ => install);
+            collectionInstall: _ => install,
+            htmlAnalysisFactory: htmlAnalysisFactory);
 
     private static PlaylistUrlAcquisitionOptionsSnapshot CollectionOptions(int concurrency, params string[] sources)
         => new() { CollectionConcurrency = concurrency, EnabledCollectionSources = sources, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 };

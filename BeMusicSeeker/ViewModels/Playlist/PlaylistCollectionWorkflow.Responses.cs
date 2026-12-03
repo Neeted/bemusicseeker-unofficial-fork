@@ -13,6 +13,8 @@ namespace BeMusicSeeker.ViewModels;
 
 internal sealed partial class PlaylistCollectionWorkflow
 {
+    private static readonly PlaylistCollectionPages EmptyDownloadPage = new(new PlaylistCollectionPage([]), null, null, null);
+
     private readonly Dictionary<(string Uri, bool Reopen), Task<Hop>> requests = [];
     private readonly Dictionary<Task<Hop>, string> downloadRequests = [];
     private readonly ConcurrentDictionary<(Representation Response, bool Reopen), TaskCompletionSource<Payload>> payloads = new();
@@ -156,8 +158,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     else
                     {
                         string text = await transfer.ReadCollectionPageAsync(response, options, token).ConfigureAwait(false);
-                        payload = text == null ? new Payload()
-                            : new Payload(Page: PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(final, text, true));
+                        payload = new Payload(Page: await ParseResponsePageAsync(final, text).ConfigureAwait(false));
                         if (text == null) { transfer.LogDownload("playlist_collection page_blocked host=" + final.Host); }
                     }
                 }
@@ -210,7 +211,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         stagedFiles.TryAdd(path, 0);
         // 導入が単体譜面を移動する前に、小さい実体の文書用途を確定します。
         string text = pageAllowed && fileSize <= options.MaxPageSizeBytes
-            ? PlaylistUrlAcquisitionWorkflow.ReadCollectionFilePage(path, response.ContentHeaders?.ContentType?.CharSet, info.ReadText) : null;
+            ? PlaylistUrlAcquisitionWorkflow.ReadCollectionFilePage(path, response.ContentHeaders?.ContentType?.CharSet) : null;
         bool fileSizeExceeded = fileSize > options.MaxFileSizeBytes;
         if (fileSizeExceeded)
         {
@@ -218,8 +219,35 @@ internal sealed partial class PlaylistCollectionWorkflow
             await transfer.ReclaimStagedFilesAsync([path]).ConfigureAwait(false);
             path = null;
         }
-        return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true),
-            FileSizeExceeded: fileSizeExceeded);
+        PlaylistCollectionPages page;
+        try { page = await ParseResponsePageAsync(response.ResponseUri, text).ConfigureAwait(false); }
+        catch (OperationCanceledException failure) when (selected != null && path != null && IsCancellation(failure, token))
+        {
+            // 利用者取消でも完読済み実体を最終受付へ渡せるようにします。終了要求は最終受付で判定します。
+            page = null;
+        }
+        return new Payload(path, page, FileSizeExceeded: fileSizeExceeded);
+    }
+
+    private async Task<PlaylistCollectionPages> ParseResponsePageAsync(Uri uri, string text)
+    {
+        if (text == null) { return null; }
+        if (string.IsNullOrWhiteSpace(text)) { return EmptyDownloadPage; }
+        if (PlaylistCollectionJson.Parse(text) is { } json)
+        {
+            return PlaylistUrlAcquisitionWorkflow.ParseCollectionJsonPages(uri, json);
+        }
+        if (PlaylistHtmlDocument.StartsLikeJson(text)) { return EmptyDownloadPage; }
+
+        token.ThrowIfCancellationRequested();
+        PlaylistHtmlAnalysisResult analysis = await htmlAnalysis.Value.ParseAsync(uri, text, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (analysis.Page == null)
+        {
+            transfer.LogDownload(FormattableString.Invariant($"playlist_collection html_parse_timeout host={uri.IdnHost} elapsed_ms={analysis.Elapsed.TotalMilliseconds:0}"));
+            return EmptyDownloadPage;
+        }
+        return new PlaylistCollectionPages(analysis.Page, null, null, null);
     }
 
     // 同じ書庫形式は名前が異なっても一度検査します。単体譜面は実効名で検査します。

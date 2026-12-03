@@ -24,7 +24,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     /// <summary>入口が解決できる保存名とページ用途、および応答だけで決まる実体キー・名前の根拠です。</summary>
     internal sealed record CollectionResponseInfo(string Key, string FileName, bool DownloadPage, bool MayHaveFile,
-        bool StableName, string DispositionName, string LocationName, bool ReadText);
+        bool StableName, string DispositionName, string LocationName);
 
     /// <summary>手動取得と共通の保存名規則を使い、開始URI固有の候補と共有できる応答の情報を分けます。</summary>
     internal static CollectionResponseInfo DescribeCollectionResponse(Uri requested, AppHttpResponse response)
@@ -47,7 +47,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         string key = useFileKey ? CreatePlaylistUrlDownloadKey(final) : finalKey;
         bool stableName = !name.FromRequest && (name.Disposition != null || name.Location != null || key == finalKey);
         return new(key, fileName, downloadPage, !finalPage && (fileName != null || !stableName),
-            stableName, name.Disposition, name.Location, downloadPage || textMedia);
+            stableName, name.Disposition, name.Location);
     }
 
     /// <summary>宣言長の検査を済ませた収集用文書を受け取り、実受信量が上限を超えた場合は本文を返しません。</summary>
@@ -55,24 +55,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         => ReadTextWithLimitAsync(response.ResponseStream, response.ContentHeaders?.ContentType?.CharSet,
             options.MaxPageSizeBytes, options.IdleTimeout, token);
 
-    /// <summary>管理入力を導入に渡す前に、文書になり得る小さい本文を読みます。書庫のバイナリは先頭の判定で読み終えます。</summary>
-    internal static string ReadCollectionFilePage(string path, string charset, bool readText)
+    /// <summary>保存した管理入力の先頭を調べ、文書になり得る本文だけを読みます。</summary>
+    internal static string ReadCollectionFilePage(string path, string charset)
     {
         try
         {
-            if (!readText)
-            {
-                using FileStream source = File.OpenRead(path);
-                Span<byte> prefix = stackalloc byte[4];
-                int prefixLength = source.ReadAtLeast(prefix, prefix.Length, false);
-                (Encoding bomEncoding, int preambleLength) = PlaylistHtmlDocument.GetBom(prefix[..prefixLength]);
-                Encoding encoding = bomEncoding ?? PlaylistHtmlDocument.GetEncoding(charset) ?? Encoding.UTF8;
-                if (!MayReadCollectionFileDocument(source, encoding, preambleLength))
-                {
-                    return null;
-                }
-            }
-            return PlaylistHtmlDocument.DecodeDownloadDocument(File.ReadAllBytes(path), charset);
+            using FileStream source = File.OpenRead(path);
+            Span<byte> prefix = stackalloc byte[4];
+            int prefixLength = source.ReadAtLeast(prefix, prefix.Length, false);
+            (Encoding bomEncoding, int preambleLength) = PlaylistHtmlDocument.GetBom(prefix[..prefixLength]);
+            Encoding encoding = bomEncoding ?? PlaylistHtmlDocument.GetEncoding(charset) ?? Encoding.UTF8;
+            return MayReadCollectionFileDocument(source, encoding, preambleLength)
+                ? PlaylistHtmlDocument.DecodeDownloadDocument(File.ReadAllBytes(path), charset)
+                : null;
         }
         catch (IOException failure)
         {

@@ -14,9 +14,6 @@ namespace BeMusicSeeker.Models;
 
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
-    private static IHtmlDocument ParsePageHtml(string text, JToken json)
-        => json != null || StartsLikeJson(text) ? null : Parse(text);
-
     // 専用の配布ページであれば候補が空でも結果を返します。対象外のURIだけが一般の作者ページです。
     private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejectedRoles,
         IReadOnlyList<PlaylistPackageCandidateRole?> manualRejectedRoles)? ResolveSharedDownloadPageLinks(

@@ -51,6 +51,8 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
 
     private readonly PlaylistUrlAcquisitionWorkflow playlistUrlAcquisitionWorkflow;
 
+    private readonly Func<IPlaylistHtmlAnalysisSession> htmlAnalysisFactory;
+
     private readonly PlaylistExternalPackageLookupService playlistExternalPackageLookupService;
 
     private readonly IMainChartColumnSettingsStore playlistSummaryColumnSettingsStore;
@@ -132,6 +134,7 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
     /// <param name="playlistWorkspaceDialogService">プレイリスト作業領域の確認と通知を表示する窓口。null は許されません。</param>
     /// <param name="playlistManualInstallSessionFactory">選択したURLの取得物を検査し、全作品を通常導入へ渡すセッションの生成元です。</param>
     /// <param name="playlistCollectionAdmission">収集の事前検査と、L・連携時のPを所有するセッションの実受付を行います。</param>
+    /// <param name="htmlAnalysisFactory">URL取得操作でHTMLを初めて解析するときに専用セッションを生成します。</param>
     internal PlaylistWorkspaceViewModel(
         Action<Action> dispatchPresentation,
         MainChartListViewModel mainChartList,
@@ -175,8 +178,10 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
         Func<Task> playlistUrlInstallCompletionProvider = null,
         Func<BMSLibrary, bool, PlaylistCollectionAdmission> playlistCollectionAdmission = null,
-        Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null)
+        Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null,
+        Func<IPlaylistHtmlAnalysisSession> htmlAnalysisFactory = null)
     {
+        this.htmlAnalysisFactory = htmlAnalysisFactory;
         this.playlistOperationAdmission = playlistOperationAdmission;
         this.playlistCollectionAdmission = playlistCollectionAdmission;
         this.playlistManualInstallSessionFactory = playlistManualInstallSessionFactory;

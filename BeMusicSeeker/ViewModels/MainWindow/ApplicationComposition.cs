@@ -390,7 +390,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             PlaylistOperationAdmission,
             playlistUrlInstallCompletionProvider,
             playlistCollectionAdmission,
-            playlistManualInstallSessionFactory);
+            playlistManualInstallSessionFactory,
+            htmlAnalysisFactory: () => new PlaylistHtmlAnalysisSession(applicationPathSnapshot.ExecutablePath));
         return playlistWorkspace;
     }
 

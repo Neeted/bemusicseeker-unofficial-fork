@@ -117,6 +117,8 @@ APIや行に明示されたHTTP(S)の候補は拡張子で限定せず、配布�
 
 `Content-Length=0` は要ブラウザーです。配布物として保存する応答の宣言長または実コピー量が1ファイル上限（既定512 MiB、設定で1〜16384 MiB）を超えた場合はサイズ上限です。宣言長と実コピー量はそれぞれ独立に判定し、どちらも上限ちょうどは許可します。宣言長で拒否する場合は書込みを始めず、拒否した取得物は残しません。配布ページの解析上限（既定10 MiB、設定で1〜512 MiB）は、1ファイル上限と独立です。宣言長と伸張後の実受信量がともに解析上限以内なら文書を解析します。どちらかが超過した文書からは候補を採らず、単体取得は元URLをブラウザーで開き、一括取得は要ブラウザーに数え、自動収集は次候補へ進みます。`filename*` をRFC 5987として優先し、`filename` がUTF-8をLatin-1として読んだ文字化けなら復元します。URIの名前はパーセント復号します。
 
+配布物として保存した応答を文書としても調べる場合は、媒体型にかかわらず、BOMと先頭の空白を除いた最初の文字が `<`、`{`、`[`、`/` のいずれかであることを確認します。`text/plain` で届いたBMSやZIPも、配布物としての検査・引渡しに使えます。ページとして直接受信する本文には、この先頭条件を適用しません。
+
 ### URL正規化と共有ページ
 
 | 対象 | 処理 |
@@ -161,6 +163,14 @@ venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE・DIFF・ADD
 既知の作品・共有ページでは、そのページ専用の配布構造から候補を取得します。それ以外の一般HTMLでは、作者が明示した `meta[name=bmstable]` の `content` を難度表ヘッダーとして読みます。`data_url` の指す表を一度解析してMD5で索引化し、対象MD5に一致する行の `url` を本体、`url_diff` を差分とします。HTMLの相対参照はその最終応答URIと有効な `base`、ヘッダーと表データの相対参照はそれぞれの最終応答URIから解決します。作者HTMLの任意リンクは候補にしません。
 
 venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ作品に対応するvenueのマニフェストだけを読みます。v1の `resources` のうち `type=core` は本体、`type=diff` は差分として、応答の最終URIから `url` を解決します。作品識別情報があるvenueとBMS SEARCHのページでは、別作品や紐付けのないanchorを採用しません。作品の配布構造が示す本体・差分の役割を使います。パッケージや追加素材から作品ページとマニフェストを解決する場合は、掲載された作品の一致だけでは対象譜面を特定できないため、各配布候補をパッケージと同じ条件で照合します。対象MD5に一致した難度表の行では行が示す本体・差分の役割を使います。
+
+### 配布ページHTMLの解析時間
+
+手動のURL取込みと自動収集では、取得した配布ページのHTMLから候補を読み取るときに解析用の子プロセスを起動します。同じ操作中は空いた子を次の文書で再利用し、並行する解析数は操作の取得並列数を上限とします。同じ応答を複数の入口が待っている場合も解析結果を共有します。
+
+一文書あたりの上限は10秒です。DOMの構築を始めてから、候補の抽出とDOMの破棄を終えるまでを計ります。通信、先頭4096バイトによる文字コード判定、子の起動、親子間の本文と結果の転送は、この時間に含めません。純JSONの読取りと外部難度表の同期には、それぞれの既存の上限を適用します。
+
+解析が10秒を超えたら、その子を停止して回収し、応答のホスト名と解析時間を記録します。その文書は候補なしとして扱い、収集は次の候補へ進みます。手動取込みで候補を使い切れば、単体は元URLをブラウザーで開き、一括は要ブラウザーに数えます。利用者の取消・アプリ終了では実行中の解析を止め、その操作が使った子プロセスと通信の終了を確認して受付を解放します。文書解析時点で既に完読した配布物は、収集の取消・終了時の引渡し規則に従います。子の起動、通信、異常終了や回収の故障は操作の失敗として報告します。
 
 ### URL本文の無受信期限と終了
 
@@ -268,6 +278,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 自動収集の取消後の最終受付と表示 | [収集ワークフロー](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、[取得の入口](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistUrlAcquisition.cs) | [Coreの収集テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs) の CollectionDeferredApply は本体探索中・先行適用待ちの取得済み譜面と対象外の完読分を部分受信から区別し、最終受付一回・結果と入力回収・終了や故障時の停止を確認する。 利用者取消から最終受付に進んだ後の終了要求は、先行確定を保ち、実適用と入力回収の完了まで待つことを確認する。CollectionApplyTerminal は通常の最終受付の取消無効、終了要求での実作業の停止と合流、導入失敗時の確定件数と親子の進捗の終端を確認する。 CollectionCancellation_ReusesAnInspectionForACompletedResponse は保存済み応答の解放中と検査中の取消で、検査の合流と一回の受渡しを確認する。[WindowsのCollectionCanceledTable](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) は表の入口で、取消後に完読済み書庫を実DB・保留ファイルへ確定して一時原本を回収する。 |
 | 自動収集の結果と失敗通知 | [収集ワークフロー](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、[取得の入口](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistUrlAcquisition.cs) | [Coreの結果表示テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.CollectionResults.cs) は、取得元をまたぐ未取得理由の優先順、明示された配布欄の未対応URL、同じ応答で通信に失敗した各対象の計数、確定内容による要約の種別、独立した回収故障でも未取得だけの確定結果と導入失敗をそれぞれ要約に残すことを確認する。[HTTP転送のテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.CollectionHttp.cs)は、索引・表・マニフェストと配布候補の転送拒否を、同じURIの共用時も用途ごとに区別する。[導入・回収の終端](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs)では、導入失敗の後の停止と独立した回収故障の伝達、検査・一時ファイル回収の故障で確定結果がない場合の要約省略を確認する。[Coreの受付テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Unowned.cs)では、再生停止の故障で元の原因を返して要約を省き、停止待ちの利用者取消だけなら全件取消の要約を表示することを確認する。[Windowsの実導入テスト](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs)の `CollectionResults_ReportsRealInstallFailureOnce` は、実導入の故障報告が一回で、要約にも導入失敗が残ることを確認する。 |
 | 開始後の入力保持と導入の実終端 | `PlaylistWorkspaceViewModel.PlaylistUrlAcquisition`、`PackageInstallWorkflowOwner` | `DownloadedInput_HoldsStagingUntilActualInstallTerminalWhilePlaylistIsBusy` はP中の読取り取得、実ownerの導入中の可読性と取得Taskの待機、通常／故障終端後の入力保持を確認する。適用前の管理入力回収と適用後の保全は[導入側の検証](../library/drop-install.md#実装とテストの対応)に分担する。 |
+| 保存済み配布物の文書判定、HTML解析の期限・取消 | [応答の受信と解析結果の共有](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.Responses.cs)、[解析セッション](../../../BeMusicSeeker/Models/Playlist/PlaylistHtmlAnalysisSession.cs) | [Coreの取得テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.HtmlAnalysis.cs)で、保存済み応答の先頭判定、次候補・単発ブラウザー代替、取消時の完読済み配布物の扱いを確認する。[Windowsの解析プロセステスト](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistHtmlAnalysisProcessTests.cs)で、文書ごとの期限、操作中の子の再利用、実プロセスと通信の回収を確認する。 |
 | 単一期限・本文取消・接続解放 | [`AppHttpClient`](../../../BeMusicSeeker/Ribbit/Net/AppHttpClient.cs) | [`AppHttpClientTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/AppHttpClientTests.cs) |
 | 実HTTP fixtureの有限要求不足時の回収 | [`SingleRequestHttpServer`](../../../tests/BeMusicSeeker.TestSupport/Components/SingleRequestHttpServer.cs) | `AppHttpClientTests.FiniteServer_DisposeReclaimsUnrequestedResponse` は一要求だけで後続acceptを残し、Dispose後の実serverTask終端を確認する。有限二要求の正常系は上記の二本文引渡し代表、既定一接続の応答・本文停止・peer切断は既存HTTP/URL期限ケースへ分担する。 |
 | 外部表の本文上限、先頭判定、失敗対象保持 | `ExternalPlaylistContentReader`、`PlaylistExternalSyncOwner` | `ExternalPlaylistContentReaderTests`（HTML上限が大きい行を含む）、`BmsPlaylistExternalLimitTests` はローカル入力の設定上限・大小逆転・gzip展開後、`PlaylistExternalFailureBoundaryTests` |

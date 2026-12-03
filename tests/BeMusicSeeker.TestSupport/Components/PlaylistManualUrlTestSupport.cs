@@ -50,6 +50,18 @@ internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow tra
     }
 }
 
+/// <summary>通信や探索のテストで、製品と同じ候補抽出をプロセスや時計から分離します。</summary>
+internal sealed class InProcessPlaylistHtmlAnalysisSession : IPlaylistHtmlAnalysisSession
+{
+    public Task<PlaylistHtmlAnalysisResult> ParseAsync(Uri uri, string text, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(new PlaylistHtmlAnalysisResult(PlaylistUrlAcquisitionWorkflow.ParseDownloadHtmlPage(uri, text), TimeSpan.Zero));
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
 /// <summary>行を作ることが目的でないテストのURL入力と、通常の取得境界を使う検証補助です。</summary>
 internal static class PlaylistManualUrlTestSupport
 {
@@ -78,7 +90,8 @@ internal static class PlaylistManualUrlTestSupport
         IReadOnlyList<Uri> uris, CancellationToken cancellationToken = default, PlaylistUrlAcquisitionOptionsSnapshot? options = null)
     {
         using var inspect = new ManualUrlInspectionFake(transfer);
-        var workflow = new PlaylistCollectionWorkflow(transfer, null, inspect, options ?? new(), null);
+        var workflow = new PlaylistCollectionWorkflow(transfer, null, inspect, options ?? new(), null,
+            () => new InProcessPlaylistHtmlAnalysisSession());
         var accepted = new HashSet<PlaylistCollectionArtifact>();
         var results = new List<PlaylistUrlDownloadResult>();
         Exception? operationFailure = null;
