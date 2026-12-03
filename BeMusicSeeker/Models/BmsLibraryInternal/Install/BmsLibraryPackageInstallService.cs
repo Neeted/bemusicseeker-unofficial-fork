@@ -1108,7 +1108,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 診断先の通常故障は採否を変えず、捕捉したOOMは即時終了します。
     /// </summary>
     /// <param name="observeCreatedInput">作成直後・展開開始前に管理展開先を渡します。外側が準備途中の取消・例外でもその寿命を所有します。</param>
-    /// <param name="inspection">単一の収集入力を検査するときの所有と再利用の条件です。書庫の拒否を結果から除き、I/Oや内部の故障は呼出元へ渡します。</param>
+    /// <param name="inspection">単一の収集入力を検査するときの所有と再利用の条件です。拒否した書庫は私有展開先を回収し、I/Oや内部の故障は呼出元へ渡します。</param>
     /// <summary>導入元を展開し、必須のファイル更新日時を復元します。入力に起因する書庫の拒否は通常導入の警告か収集の検査結果へ渡します。</summary>
     internal List<string> ExpandInstallSourcesWithProgress(
         IEnumerable<string> installPaths,
@@ -1306,6 +1306,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             catch (ArchiveInputRejectedException rejection) when (inspection != null)
             {
+                DeleteExtractedTemporaryDirectory(extractedTempDirectoryPath, fileMutationService, targetOnlyFileMutationOptions, logPreparation);
                 inspection.Rejection = rejection.Reason;
             }
             catch (Exception ex)

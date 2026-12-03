@@ -194,7 +194,8 @@ public partial class BMSLibrary
         if (reference.Classification != ChartResourceClassification.Matchable && reference.Status != ChartResourcePathNormalizationStatus.ParentTraversalUnsupported)
         { yield break; }
         string raw = reference.RawPath.Trim();
-        if (Path.IsPathRooted(raw) || raw.Contains(':')) { yield break; }
+        if (Path.IsPathFullyQualified(raw) || raw.Contains(':')) { yield break; }
+        // 単独の先頭区切りを取り除き、他の相対参照と同じ展開先の境界内で辿る。
         string[] parts = raw.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         string ancestor = directory;
         for (int i = 0; i < parts.Length - 1; i++)
@@ -328,9 +329,7 @@ public partial class BMSLibrary
             hashes.Add(package, unowned);
             duplicates.UnionWith(unowned.Where(hash => !seen.Add(hash)));
         }
-        HashSet<ChartPackage> ready = FindCollectionDestinations(sources.PackageStates.Where(state =>
-            hashes[state.Package].Overlaps(duplicates) && !HasInstalledDestinationResolveFailed(state)
-            && !HasSourceSurfaceScanLimitExceeded(state) && !state.SkipAutomaticEstimation), options, token);
+        HashSet<ChartPackage> ready = FindCollectionDestinations(sources.PackageStates.Where(state => hashes[state.Package].Overlaps(duplicates)), options, token);
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (ChartPackage package in packages.OrderByDescending(ready.Contains))
         {
@@ -367,11 +366,11 @@ public partial class BMSLibrary
         }
     }
 
-    // 追加の本体が要るかを、未登録の入力で通常と同じ自動推定条件から判定する。確認用のDSTを保留正本へ公開しない。
+    // 追加の本体が要るかを、未登録の入力で通常と同じ自動推定条件から判定する。推定状態は保留登録後に確定する。
     private HashSet<ChartPackage> FindCollectionDestinations(List<ChartPackage> packages, BmsLibraryOptionsSnapshot options, CancellationToken token)
     {
-        PendingInstallEstimatePreparationResult preparation = PrepareAutomaticPendingEstimatePackagesUnsafe(packages, options);
-        return FindCollectionDestinations(preparation.BatchSourceSnapshot.PackageStates, options, token);
+        PendingEstimateSourceBatchSnapshot sources = PrepareAutomaticPendingEstimateSourcesUnsafe(packages, options);
+        return FindCollectionDestinations(sources.PackageStates, options, token);
     }
 
     private HashSet<ChartPackage> FindCollectionDestinations(IEnumerable<PendingEstimateSourceBatchPackageState> states,
@@ -379,7 +378,8 @@ public partial class BMSLibrary
     {
         PendingInstallEstimateEvaluationContext context = CreatePendingInstallEstimateEvaluationContextUnsafe(options);
         var ready = new HashSet<ChartPackage>();
-        Parallel.ForEach(states,
+        Parallel.ForEach(states.Where(state => !HasInstalledDestinationResolveFailed(state)
+                && !HasSourceSurfaceScanLimitExceeded(state) && !state.SkipAutomaticEstimation),
             new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = ResolvePendingInstallEstimateParallelPackageDegree(options.PendingInstallEstimateMaxParallelPackages) },
             state =>
             {

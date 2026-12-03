@@ -660,7 +660,13 @@ public partial class BMSLibrary
                         });
                 }
 
-                LibraryMutationSessionReceipt sessionReceipt = mutationSession.Commit();
+                // 本体のDB保存が失敗すると、同じ受付での物理成功を前提にした重複除外も成立しません。
+                // 重複を選別する前の入力から保留候補と未配置の作品を回収し、実際に配置した作品は物理変更側の回収先に従います。
+                IEnumerable<string> pendingInputs = workflow.IsFinalCollectionBatch && deferredInstalledPackages.Count > 0
+                    ? workflow.PendingPackagesToAdd.Concat(workflow.AutoInstallCandidates.Except(deferredInstalledPackages))
+                        .Select(package => package.path)
+                    : null;
+                LibraryMutationSessionReceipt sessionReceipt = mutationSession.Commit(pendingInputs);
                 applyResult.SessionReceipt = sessionReceipt;
                 autoInstallSessionReceipt = sessionReceipt;
                 LogInstallPerformance("auto_install_apply pendingAdd=" + applyResult.PendingPackagesToAdd.Count + " pendingRemove=" + applyResult.PendingPackagesToRemove.Count + " autoInstalled=" + applyResult.AutoInstalledPackages.Count + " autoFailed=" + applyResult.AutoInstallFailures.Count + " installMs=" + applyResult.InstallMs + " applyMs=" + applyResult.ApplyMs + " totalMs=" + applyResult.TotalMs);
