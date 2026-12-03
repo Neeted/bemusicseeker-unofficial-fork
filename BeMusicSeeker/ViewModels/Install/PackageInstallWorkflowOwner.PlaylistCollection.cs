@@ -234,15 +234,17 @@ internal sealed partial class PackageInstallWorkflowOwner
                         : null,
                     messages => owner.DeferInstallNotices(generation, Library, messages, DeferNotification)).ConfigureAwait(false);
 
-                if (IsOnlyCollectionCancellation(token, command, failure))
+                recovery.UnionWith(batch.DeferredPendingRecoveryPaths);
+                bool cancelled = IsOnlyCollectionCancellation(token, command, failure);
+                if (cancelled) { failure = null; }
+                if ((cancelled && command != null) || batch.DeferredPendingRecoveryPaths.Count > 0)
                 {
-                    failure = null;
-                    // 取消の未処理分を除き、確定した各receiptと公開済みパッケージを通知へ引き継ぐ。
-                    if (command != null)
-                    {
-                        command = new PackageInstallCommandResult(command.RegisteredPackages, command.SessionReceipt,
-                            estimatedInstallReceipt: command.EstimatedInstallReceipt, collectionPendingReceipt: command.CollectionPendingReceipt);
-                    }
+                    // 取消による未処理分は故障報告から除き、確定した各receiptと復旧用入力は引き継ぐ。
+                    command = new PackageInstallCommandResult(command?.RegisteredPackages, command?.SessionReceipt,
+                        cancelled ? null : command?.EstimationFailure, command?.EstimatedInstallReceipt,
+                        cancelled ? null : command?.UnprocessedPackages, cancelled ? null : command?.WorkflowFailures,
+                        cancelled ? null : command?.InputCleanupFailures, command?.CollectionPendingReceipt,
+                        batch.DeferredPendingRecoveryPaths);
                 }
                 if (command != null)
                 {
@@ -294,6 +296,7 @@ internal sealed partial class PackageInstallWorkflowOwner
                 operationCapability.Dispose();
                 playlistLease?.Dispose();
                 operationLease.Dispose();
+                FileDbMutationReport.LogCollectionRecoveryPaths(recovery);
                 foreach ((Action Notification, Exception Failure, int NoticeCount) terminal in terminalNotifications)
                 {
                     owner.DispatchInstallTerminal(generation, Library, terminal);

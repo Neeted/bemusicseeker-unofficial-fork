@@ -18,7 +18,12 @@ internal static class PackageInstallComponentTestSupport
     internal sealed class AutomaticContinuationObserver : IInstallEstimationExecutionObserver
     {
         internal ConcurrentQueue<string> PreparedPaths { get; } = new();
-        public void ObservePreparation(InstallEstimationPreparationObservation observation) => PreparedPaths.Enqueue(observation.PackagePath);
+        public void ObservePreparation(InstallEstimationPreparationObservation observation)
+        {
+            PreparedPaths.Enqueue(observation.PackagePath);
+            Preparing?.Invoke(observation.PackagePath);
+        }
+        internal Action<string>? Preparing { get; set; }
         internal Action? Applied { get; set; }
         public IDisposable BeginWorkItem(InstallEstimationWorkItemObservation observation) => new EmptyScope();
         public void ObserveProgress(InstallEstimationProgressObservation observation) { }

@@ -33,13 +33,14 @@ internal static class FileDbMutationReport
         if (command == null) { return null; }
         LibraryMutationSessionReceipt[] sessions = command.SessionReceipts.ToArray();
         if (sessions.Length == 1 && command.UnprocessedPackages.Count == 0
-            && command.WorkflowFailures.Count == 0 && command.InputCleanupFailures.Count == 0)
+            && command.WorkflowFailures.Count == 0 && command.InputCleanupFailures.Count == 0
+            && command.CollectionPendingRecoveryPaths.Count == 0)
         { return Create(operation, command.SessionReceipt, failure ?? command.EstimationFailure, culture); }
         string Localized(string key) => Resources.ResourceManager.GetString(key, culture ?? Resources.Culture);
         string Format(string key, params object[] values) => string.Format(culture ?? CultureInfo.CurrentCulture, Localized(key), values);
         bool hasError = command.HasRequiredFailure || failure != null;
         if (!hasError && !command.CompletedWithCleanupFailure && command.DestinationTypeConflicts.Count == 0
-            && command.UnprocessedPackages.Count == 0) { return null; }
+            && command.UnprocessedPackages.Count == 0 && command.CollectionPendingRecoveryPaths.Count == 0) { return null; }
         List<string> lines =
         [
             Format(nameof(Resources.FileDbMutationReport_Operation), Limit(operation, 240)),
@@ -68,9 +69,11 @@ internal static class FileDbMutationReport
             .Distinct();
         foreach (Exception error in errors.Take(5))
         { lines.Add(Format(nameof(Resources.FileDbMutationReport_Error), Limit(error.Message, 300))); }
-        string[] paths = sessions.OrderByDescending(session => session.HasRequiredFailure || session.CleanupFailure != null)
-            .SelectMany(session => session.CandidatePaths).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(3).Select(path => Limit(path, 240)).ToArray();
+        bool HasSessionFailure(LibraryMutationSessionReceipt session) => session.HasRequiredFailure || session.CleanupFailure != null;
+        string[] paths = sessions.Where(HasSessionFailure).SelectMany(session => session.CandidatePaths)
+            .Concat(command.CollectionPendingRecoveryPaths)
+            .Concat(sessions.Where(session => !HasSessionFailure(session)).SelectMany(session => session.CandidatePaths))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(3).Select(path => Limit(path, 240)).ToArray();
         if (paths.Length > 0) { lines.Add(Localized(nameof(Resources.FileDbMutationReport_CandidatePaths))); lines.AddRange(paths); }
         string body = Limit(string.Join(Environment.NewLine, lines), MaximumMessageLength - 1026)
             + Environment.NewLine + Limit(Localized(nameof(Resources.FileDbMutationReport_Guidance)), 1024);
@@ -117,6 +120,15 @@ internal static class FileDbMutationReport
             UiDialogRoute.ThrowIfNotShown(await dialogs.ShowMessageAsync(request).ConfigureAwait(false), "Package install report");
         }
         catch (Exception exception) { LogNotificationFailure(exception); }
+    }
+
+    /// <summary>収集の受付解放後、終了中などで通知できない場合も、保持した復旧先の全件を記録します。</summary>
+    internal static void LogCollectionRecoveryPaths(IEnumerable<string> paths)
+    {
+        foreach (string path in paths)
+        {
+            LogBestEffort(() => NLogWrapper.FileLogger?.Warn("playlist_collection_recovery_candidate path=" + path));
+        }
     }
 
     /// <summary>

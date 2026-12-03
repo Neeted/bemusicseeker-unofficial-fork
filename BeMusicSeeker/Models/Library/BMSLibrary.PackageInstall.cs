@@ -221,6 +221,7 @@ public partial class BMSLibrary
         List<PackageInstallInputCleanupFailure> inputCleanupFailures = [];
         List<ChartPackage> unprocessedPackages = [];
         bool playbackStopped = false;
+        bool collectionPendingResolved = false;
         async Task<PackageInstallCommandResult> ExecuteWorkflowAsync()
         {
             ArgumentNullException.ThrowIfNull(progressWriter);
@@ -319,11 +320,17 @@ public partial class BMSLibrary
                 && workflowFailures.Count == 0 && !token.IsCancellationRequested)
             {
                 AutoInstallWorkflowResult registration = await Task.Run(() => PrepareCollectionPendingBatch(competing, options, token)).ConfigureAwait(false);
+                // 比較が完了し、所持または先行保留で全譜面をカバーできた場合は追加登録が不要です。
+                collectionPendingResolved = registration.PendingPackagesToAdd.Count == 0;
                 if (registration.DiscoveredPackages.Count > 0)
                 {
                     PackageInstallCommandResult command = await ApplyRegistrationAsync(registration).ConfigureAwait(false);
+                    LibraryMutationSessionReceipt pendingReceipt = ReferenceEquals(command.SessionReceipt, LibraryMutationSessionReceipt.Empty)
+                        ? null : command.SessionReceipt;
+                    // この段には新規配置がなく、予定した保留の一括保存と必須反映が済んだ場合だけ回収できます。
+                    collectionPendingResolved |= pendingReceipt is { DurableCommit: true, HasRequiredFailure: false };
                     operationResult = new PackageInstallCommandResult(operationResult.RegisteredPackages.Concat(command.RegisteredPackages),
-                        operationResult.SessionReceipt, command.EstimationFailure, collectionPendingReceipt: command.SessionReceipt);
+                        operationResult.SessionReceipt, command.EstimationFailure, collectionPendingReceipt: pendingReceipt);
                 }
             }
             if (estimateRequest != null && !operationResult.HasRequiredFailure)
@@ -414,6 +421,10 @@ public partial class BMSLibrary
         catch (Exception exception) { workflowFailures.Add(exception); }
         finally
         {
+            if (!collectionPendingResolved && collection != null && workflow?.CollectionPendingAfterPlacement is { } overlooked)
+            {
+                collection.DeferredPendingRecoveryPaths = [.. overlooked.Candidates.Select(package => package.path)];
+            }
             try
             {
                 List<string> untransferredPaths = [.. ownedInputPaths.Where(path => TempDirectoryPublisher.IsManagedPath(path)

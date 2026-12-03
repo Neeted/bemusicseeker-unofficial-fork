@@ -218,12 +218,14 @@ internal sealed class PackageInstallCommandResult
         IEnumerable<ChartPackage> unprocessedPackages = null,
         IEnumerable<Exception> workflowFailures = null,
         IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null,
-        LibraryMutationSessionReceipt collectionPendingReceipt = null)
+        LibraryMutationSessionReceipt collectionPendingReceipt = null,
+        IEnumerable<string> collectionPendingRecoveryPaths = null)
     {
         EstimationFailure = estimationFailure;
         RegisteredPackages = Array.AsReadOnly([.. (registeredPackages ?? []).Where(package => package != null).Distinct()]);
         SessionReceipt = sessionReceipt ?? LibraryMutationSessionReceipt.Empty;
         CollectionPendingReceipt = collectionPendingReceipt;
+        CollectionPendingRecoveryPaths = Array.AsReadOnly([.. (collectionPendingRecoveryPaths ?? []).Distinct(StringComparer.OrdinalIgnoreCase)]);
         EstimatedInstallReceipt = estimatedInstallReceipt;
         UnprocessedPackages = Array.AsReadOnly([.. (unprocessedPackages ?? []).Distinct()]);
         WorkflowFailures = Array.AsReadOnly([.. (workflowFailures ?? []).Where(failure => failure != null)]);
@@ -238,8 +240,10 @@ internal sealed class PackageInstallCommandResult
     internal IReadOnlyList<ChartPackage> RegisteredPackages { get; }
     /// <summary>取り込み初段の確定事実です。</summary>
     internal LibraryMutationSessionReceipt SessionReceipt { get; }
-    /// <summary>新規配置後に比較した自動収集の保留登録です。通常経路ではnullです。</summary>
+    /// <summary>新規配置後に比較した自動収集の保留登録の確定事実です。セッション未開始時はnullです。</summary>
     internal LibraryMutationSessionReceipt CollectionPendingReceipt { get; }
+    /// <summary>配置後の保留登録が未確定のため、復旧用に保持した選別前の収集入力です。</summary>
+    internal IReadOnlyList<string> CollectionPendingRecoveryPaths { get; }
     /// <summary>推定後の導入バッチの確定事実です。未開始時はnullです。</summary>
     internal LibraryMutationSessionReceipt EstimatedInstallReceipt { get; }
     /// <summary>Busyまたは取消により後段で開始しなかった有限対象です。</summary>
@@ -270,7 +274,8 @@ internal sealed class PackageInstallCommandResult
     internal bool ManualRecoveryRequired => SessionReceipts.Any(receipt => receipt.ManualRecoveryRequired);
     /// <summary>確定成功した段階の元の後片付けに失敗したかどうか。</summary>
     internal bool CompletedWithCleanupFailure => SessionReceipts.Any(receipt => receipt.CompletedWithCleanupFailure);
-    /// <summary>両段階の確認・回復候補を重複なく保持します。</summary>
+    /// <summary>各段階の確認・回復候補と収集の復旧用入力を重複なく保持します。</summary>
     internal IReadOnlyList<string> RecoveryPaths => SessionReceipts.SelectMany(receipt => receipt.CandidatePaths)
+        .Concat(CollectionPendingRecoveryPaths)
         .Concat(InputCleanupFailures.Select(failure => failure.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }

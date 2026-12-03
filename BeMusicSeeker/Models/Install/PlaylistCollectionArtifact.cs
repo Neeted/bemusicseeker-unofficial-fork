@@ -171,6 +171,8 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal IReadOnlyList<ChartPackage> ParticipatingPackages { get; set; } = [];
     /// <summary>追加本体も含めて今回の導入または保留登録へ渡した元パスです。確定後の公開失敗や手動復旧時に、必要な入力を保護します。</summary>
     internal IReadOnlyList<string> InstallInputPaths { get; set; } = [];
+    /// <summary>配置後の保留登録が未確定の場合に回収から除く、比較に渡した全候補の実入力です。追加登録が不要と確定した場合は空です。</summary>
+    internal IReadOnlyList<string> DeferredPendingRecoveryPaths { get; set; } = [];
     /// <summary>導入・保留登録へ渡した作品内の開始時未所持MD5です。実行終端で所持できたものに絞り、その集合を結果へ渡します。</summary>
     internal HashSet<string> NewPackageMd5Candidates { get; } = new(StringComparer.OrdinalIgnoreCase);
 }

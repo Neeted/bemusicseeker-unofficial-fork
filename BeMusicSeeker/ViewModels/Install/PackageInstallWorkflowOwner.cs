@@ -561,7 +561,8 @@ internal sealed partial class PackageInstallWorkflowOwner
             && !commandResult.HasRequiredFailure
             && commandResult.DestinationTypeConflicts.Count == 0
             && !commandResult.CompletedWithCleanupFailure
-            && commandResult.UnprocessedPackages.Count == 0)
+            && commandResult.UnprocessedPackages.Count == 0
+            && commandResult.CollectionPendingRecoveryPaths.Count == 0)
         {
             return;
         }
