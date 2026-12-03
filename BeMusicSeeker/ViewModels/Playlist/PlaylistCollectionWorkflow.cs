@@ -106,6 +106,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal Dictionary<(string Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind), int> Depths { get; } = [];
     }
 
+    private sealed record DeferredOffers(IEnumerable<Offer> Offers, PagePath Page, int PageDepth, string[] Ancestors);
+
     private sealed record LookupRequest(string Source, PlaylistCollectionRowUrls Row);
 
     private sealed record Offer(Uri Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, string Source);
@@ -267,7 +269,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 searchedGingerHints = true;
                 if (gingerHints.TryGetValue(target.Md5, out List<Offer> hints))
                 {
-                    foreach (Task work in SearchRoots(search, hints.ToArray(), bodyOnly: false)) { yield return work; }
+                    foreach (Task work in SearchRoots(search, hints.ToArray(), bodyOnly: false, deferAdditional: false)) { yield return work; }
                     if (target.Chart != null || StopSearching(target)) { yield break; }
                 }
             }
@@ -353,7 +355,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         var search = new CandidateSearch(target);
         if (target.ObservedUnsupportedBody) { target.RecordRejection(Rejection.UnsupportedScheme); }
         Offer[] known = [.. target.Chart.BodyStarts.Concat(target.ObservedBodyStarts).Distinct()];
-        foreach (Task work in SearchRoots(search, known, bodyOnly: true)) { yield return work; }
+        foreach (Task work in SearchRoots(search, known, bodyOnly: true, deferAdditional: false)) { yield return work; }
         if (target.Body != null || StopSearching(target)) { yield break; }
 
         foreach (LookupRequest request in EnumerateLookups(target))
@@ -381,7 +383,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         _ => 1
     };
 
-    private IEnumerable<Task> SearchRoots(CandidateSearch search, IReadOnlyList<Offer> roots, bool bodyOnly)
+    private IEnumerable<Task> SearchRoots(CandidateSearch search, IReadOnlyList<Offer> roots, bool bodyOnly, bool deferAdditional = true)
     {
         Offer[] relatedBodies = [];
         if (!bodyOnly && search.Manual == null)
@@ -389,27 +391,62 @@ internal sealed partial class PlaylistCollectionWorkflow(
             relatedBodies = [.. roots.Where(offer => IsBodyCandidate(offer.Role))];
             search.Target.ObservedBodyStarts.AddRange(relatedBodies);
         }
-        foreach (Offer offer in roots.OrderBy(offer => CandidatePriority(offer.Role)))
+        // 既知の本体開始点とGingerのヒントは照会単位を持たず、従来どおり根ごとに最後までたどります。
+        List<DeferredOffers> deferred = deferAdditional ? [] : null;
+        IEnumerable<Offer> first = roots.Where(offer => deferred == null || offer.Role != PlaylistPackageCandidateRole.Additional)
+            .OrderBy(offer => CandidatePriority(offer.Role));
+        foreach (Task work in SearchRootOffers(first, deferred)) { yield return work; }
+        if (deferred == null || SearchFinished(search.Target, bodyOnly)) { yield break; }
+
+        foreach (DeferredOffers group in deferred)
         {
-            PagePath page;
-            if (bodyOnly)
+            // 元の枝が解かれた後も、要求URIと転送後URIの両方を祖先として循環を判定します。
+            search.Path.UnionWith(group.Ancestors);
+            try
             {
-                if (!IsBodyCandidate(offer.Role)) { continue; }
-                page = new PagePath();
+                foreach (Offer offer in group.Offers)
+                {
+                    foreach (Task work in SearchOffer(search, offer, relatedBodies, group.PageDepth, bodyOnly, group.Page, deferred: null))
+                    {
+                        yield return work;
+                    }
+                    if (SearchFinished(search.Target, bodyOnly)) { yield break; }
+                    if (group.Page.Remaining == 0) { break; }
+                }
             }
-            else
+            finally { search.Path.Clear(); }
+        }
+
+        IEnumerable<Offer> additional = roots.Where(offer => offer.Role == PlaylistPackageCandidateRole.Additional);
+        foreach (Task work in SearchRootOffers(additional, null)) { yield return work; }
+
+        IEnumerable<Task> SearchRootOffers(IEnumerable<Offer> offers, List<DeferredOffers> deferredOffers)
+        {
+            foreach (Offer offer in offers)
             {
-                string root = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(offer.Uri)?.AbsoluteUri;
-                if (root == null) { continue; }
-                if (!search.RootPaths.TryGetValue(root, out page)) { search.RootPaths.Add(root, page = new PagePath()); }
+                PagePath page;
+                if (bodyOnly)
+                {
+                    if (!IsBodyCandidate(offer.Role)) { continue; }
+                    page = new PagePath();
+                }
+                else
+                {
+                    string root = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(offer.Uri)?.AbsoluteUri;
+                    if (root == null) { continue; }
+                    if (!search.RootPaths.TryGetValue(root, out page)) { search.RootPaths.Add(root, page = new PagePath()); }
+                }
+                foreach (Task work in SearchOffer(search, offer, relatedBodies, MaxPageDepth, bodyOnly, page, deferredOffers)) { yield return work; }
+                if (SearchFinished(search.Target, bodyOnly)) { yield break; }
             }
-            foreach (Task work in SearchOffer(search, offer, relatedBodies, MaxPageDepth, bodyOnly, page)) { yield return work; }
-            if ((bodyOnly ? search.Target.Body != null : search.Target.Chart != null) || StopSearching(search.Target)) { yield break; }
         }
     }
 
+    private bool SearchFinished(Target target, bool bodyOnly)
+        => (bodyOnly ? target.Body != null : target.Chart != null) || StopSearching(target);
+
     private IEnumerable<Task> SearchOffer(CandidateSearch search, Offer offer, IReadOnlyList<Offer> relatedBodies,
-        int pageDepth, bool bodyOnly, PagePath page)
+        int pageDepth, bool bodyOnly, PagePath page, List<DeferredOffers> deferred)
     {
         Target target = search.Target;
         if (StopSearching(target) || (pageDepth < MaxPageDepth && page.Remaining == 0)) { yield break; }
@@ -562,12 +599,24 @@ internal sealed partial class PlaylistCollectionWorkflow(
                     search.UnsupportedScheme |= pages.Download?.HasOnlyUnsupportedSchemes(offer.Role) == true;
                 }
                 pageLinks ??= pages.GetLinks(offer.Kind, target.Md5, offer.Role);
-                IEnumerable<Offer> children = pageLinks.Where(link => EligibleRole(link.Role))
-                    .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source));
-                foreach (Offer child in children.OrderBy(child => CandidatePriority(child.Role)))
+                IEnumerable<PlaylistCollectionPageLink> children = pageLinks.Where(link => EligibleRole(link.Role));
+                foreach (PlaylistCollectionPageLink link in children
+                    .Where(link => deferred == null || link.Role != PlaylistPackageCandidateRole.Additional)
+                    .OrderBy(link => CandidatePriority(link.Role)))
                 {
-                    foreach (Task work in SearchOffer(search, child, relatedBodies, pageDepth - 1, bodyOnly, page)) { yield return work; }
-                    if ((bodyOnly ? target.Body != null : target.Chart != null) || StopSearching(target) || page.Remaining == 0) { yield break; }
+                    var child = new Offer(link.Uri, link.Role, link.Kind, offer.Source);
+                    foreach (Task work in SearchOffer(search, child, relatedBodies, pageDepth - 1, bodyOnly, page, deferred)) { yield return work; }
+                    if (SearchFinished(target, bodyOnly) || page.Remaining == 0) { yield break; }
+                }
+                if (deferred != null)
+                {
+                    IEnumerable<PlaylistCollectionPageLink> additional = children.Where(link => link.Role == PlaylistPackageCandidateRole.Additional);
+                    if (additional.Any())
+                    {
+                        // 候補をまだ数えず、再開する枝が元の枠と残り段数を引き継ぎます。
+                        deferred.Add(new DeferredOffers(additional.Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source)),
+                            page, pageDepth - 1, [.. search.Path]));
+                    }
                 }
             }
             finally

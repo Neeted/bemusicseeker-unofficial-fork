@@ -343,48 +343,104 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         var excluded = new HashSet<string>(StringComparer.Ordinal);
         foreach (JObject item in objects)
         {
-            if (venue && item["downloadURL"]?.Type == JTokenType.String)
+            if (!venue)
             {
-                string url = (string)item["downloadURL"];
-                bool core = string.Equals(PlaylistCollectionJson.ReadString(item["type"]), "CORE", StringComparison.OrdinalIgnoreCase);
-                if (core && !IsVenueEventPackage(item)) { selected.Add((url, PlaylistPackageCandidateRole.Body)); }
-                else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
+                AddWorkDownloads(item["downloads"]);
+                continue;
             }
-            if (!venue) { AddWorkDownloads(item["downloads"]); }
+            if (item["downloadURL"]?.Type != JTokenType.String) { continue; }
+
+            string url = (string)item["downloadURL"];
+            PlaylistPackageCandidateRole? role = IsVenueEventPackage(item) ? null
+                : PlaylistCollectionJson.ReadString(item["type"])?.ToUpperInvariant() switch
+                {
+                    "CORE" => PlaylistPackageCandidateRole.Body,
+                    "ADDITIONAL" => PlaylistPackageCandidateRole.Additional,
+                    _ => null,
+                };
+            if (role.HasValue) { selected.Add((url, role)); }
+            else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
         }
-        if (selected.Any(link => link.Role != PlaylistPackageCandidateRole.Additional)) { return (selected, pageUri, false); }
-        return (LegacyCandidates(), referenceBase, false);
+        if (!venue && selected.Any(link => link.Role != PlaylistPackageCandidateRole.Additional)) { return (selected, pageUri, false); }
+
+        bool hasLegacyCore = venue && selected.Any(link => link.Role == PlaylistPackageCandidateRole.Body);
+        var previews = new HashSet<string>(StringComparer.Ordinal);
+        if (venue)
+        {
+            foreach (JObject work in objects.Select(item => item["bms"]).OfType<JObject>())
+            {
+                if (TryCreateLegacyAnchorCandidate(pageUri, PlaylistCollectionJson.ReadString(work["previewUrl"]), out Uri preview))
+                {
+                    previews.Add(CreatePlaylistUrlDownloadKey(preview));
+                }
+            }
+        }
+        IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> legacy = LegacyCandidates();
+        return (venue ? legacy.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional) : legacy, referenceBase, false);
 
         IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> LegacyCandidates()
         {
-            // 旧埋込みに追加素材しかないときも、アンカーに載った通常配布物を先に試せるよう両方を残します。
-            var embeddedKeys = new HashSet<string>(StringComparer.Ordinal);
-            var embeddedRequests = new HashSet<string>(StringComparer.Ordinal);
-            bool NewRequest(Uri resolved) => NormalizeCollectionRequest(resolved) is not Uri request || embeddedRequests.Add(request.AbsoluteUri);
-            foreach ((string url, PlaylistPackageCandidateRole? role) in selected)
+            var embeddedRoles = new Dictionary<string, PlaylistPackageCandidateRole?>(StringComparer.Ordinal);
+            var embeddedRequests = new Dictionary<string, PlaylistPackageCandidateRole?>(StringComparer.Ordinal);
+            var anchorRequests = new HashSet<(string Request, PlaylistPackageCandidateRole? Role)>();
+            foreach ((string url, PlaylistPackageCandidateRole? role) in selected.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional))
             {
-                if (!TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { continue; }
-                embeddedKeys.Add(CreatePlaylistUrlDownloadKey(resolved));
-                if (NewRequest(resolved)) { yield return (resolved.AbsoluteUri, role); }
+                if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved))
+                {
+                    string key = CreatePlaylistUrlDownloadKey(resolved);
+                    if (role == PlaylistPackageCandidateRole.Additional && previews.Contains(key))
+                    {
+                        excluded.Add(key);
+                        continue;
+                    }
+                    string request = NormalizeCollectionRequest(resolved)?.AbsoluteUri;
+                    if (request != null && !embeddedRequests.TryAdd(request, role)) { continue; }
+
+                    if (!embeddedRoles.TryAdd(key, role) && embeddedRoles[key] != role) { embeddedRoles[key] = null; }
+                    yield return (resolved.AbsoluteUri, role);
+                }
+                else if (hasLegacyCore && role == PlaylistPackageCandidateRole.Body
+                    && !string.IsNullOrWhiteSpace(url) && Uri.TryCreate(pageUri, url.Trim(), out resolved))
+                {
+                    // 旧COREはアンカーの候補条件に当てはまらないURLも、従来どおりスキームの判定対象にします。
+                    yield return (resolved.AbsoluteUri, role);
+                }
             }
             if (document == null) { yield break; }
+
             PlaylistPackageCandidateRole? sourceRole = null;
             bool excludedSource = false;
+            bool embeddedSource = false;
             foreach (IElement anchor in FindElements(document, "a"))
             {
                 string href = anchor.GetAttribute("href");
-                if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved)) { continue; }
-                string key = CreatePlaylistUrlDownloadKey(resolved);
-                bool excludedLink = excluded.Contains(key);
-                bool embedded = embeddedKeys.Contains(key);
-                (PlaylistPackageCandidateRole? role, bool mirror) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole,
-                    excludedLink || embedded ? PlaylistPackageCandidateRole.Additional : null);
-                if (!mirror) { excludedSource = excludedLink; }
-                if (!excludedLink && !(mirror && excludedSource && role == PlaylistPackageCandidateRole.Additional)
-                    && (!embedded || NewRequest(resolved)))
+                if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved))
                 {
-                    yield return (href, role);
+                    if (hasLegacyCore && !string.IsNullOrWhiteSpace(href)) { embeddedSource = false; }
+                    continue;
                 }
+                string key = CreatePlaylistUrlDownloadKey(resolved);
+                bool preview = previews.Contains(key);
+                bool excludedLink = excluded.Contains(key) || (hasLegacyCore && preview);
+                string request = NormalizeCollectionRequest(resolved)?.AbsoluteUri;
+                PlaylistPackageCandidateRole? embeddedRole = (request == null ? null : embeddedRequests.GetValueOrDefault(request))
+                    ?? embeddedRoles.GetValueOrDefault(key);
+                string label = DistributionAnchorLabel(anchor);
+                (PlaylistPackageCandidateRole? role, bool mirror) = ReadDistributionRole(label, ref sourceRole,
+                    excludedLink ? PlaylistPackageCandidateRole.Additional : embeddedRole);
+                if (!mirror)
+                {
+                    excludedSource = excludedLink;
+                    embeddedSource = embeddedRole.HasValue && !excludedLink;
+                }
+                if (excludedLink || mirror && role == PlaylistPackageCandidateRole.Additional
+                    && (excludedSource || embeddedSource && preview)) { continue; }
+                // 埋込み本体があるページでは、従来の配布範囲に結び付けられるアンカーだけを残します。
+                if (hasLegacyCore && !embeddedRole.HasValue
+                    && (!mirror || !embeddedSource || ClassifyDistributionLabel(label).HasValue)) { continue; }
+                // 独立アンカーが同じURIに異なる役割を示す場合は、役割ごとの照合条件を残します。
+                if ((!venue && !embeddedRole.HasValue) || request == null
+                    || !embeddedRequests.ContainsKey(request) && anchorRequests.Add((request, role))) { yield return (href, role); }
             }
         }
     }

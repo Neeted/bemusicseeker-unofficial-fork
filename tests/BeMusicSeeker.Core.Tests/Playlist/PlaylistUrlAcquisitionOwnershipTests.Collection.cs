@@ -102,6 +102,51 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(4, 1, 3, 0, 0, 0, extraInstalled: 1), dialogs.Messages.Single().MessageBoxText);
     }
 
+    /// <summary>二つの実照会から集めたGingerのヒントは根ごとにたどり、先行ヒント内の追加素材から第三の譜面を採用します。</summary>
+    [TestMethod]
+    public async Task CollectionGingerHints_KeepsTheOrderOfAccumulatedRoots()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
+        var api = new CollectionLookupHttp((uri, _) =>
+        {
+            string root = uri.Segments[^1] switch
+            {
+                var md5 when md5 == a => "first",
+                var md5 when md5 == b => "second",
+                _ => throw new AssertFailedException("不要な照会 " + uri)
+            };
+            return Task.FromResult($$"""{"downloadURL":"{{work + root}}","songs":[{"md5":"{{c}}"}]}""");
+        });
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/first" => CollectionWorkResponse(uri, [("CORE", file + "a.zip"), ("ADDITIONAL", file + "early-c.zip")]),
+            "/bmses/second" => CollectionWorkResponse(uri, [("CORE", file + "b.zip"), ("CORE", file + "late-c.zip")]),
+            "/a.zip" => CollectionResponse(uri, "a"),
+            "/b.zip" => CollectionResponse(uri, "b"),
+            "/early-c.zip" or "/late-c.zip" => CollectionResponse(uri, "c"),
+            _ => throw new AssertFailedException("不要な取得 " + uri)
+        }));
+        PlaylistCollectionArtifact matched = CollectionArtifact("c", installable: true);
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => bytes == "c" ? matched : CollectionArtifact(bytes, installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "GingerRush"), api);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a), CollectionRow(b), CollectionRow(c)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { a, b }, api.Requests.Select(uri => uri.Segments[^1]).ToArray());
+        CollectionAssert.AreEqual(new[] { "/bmses/first", "/a.zip", "/bmses/second", "/b.zip", "/early-c.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreSame(matched, install.Applies.SelectMany(batch => batch.Choices).Single(choice => choice.Md5 == c).Chart);
+        Assert.AreEqual(CollectionSummary(3, 0, 3, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>転送後に一致する実体の本文は一回だけ消費し、共有待ちでは次行を開始できます。pathのcaseと開始時並列・期限を保持し、親子表示は終端で消えます。</summary>
     [TestMethod]
     public async Task CollectionRedirectAliases_ShareTransferredBytesAndFreeTheNextSlot()
@@ -1206,6 +1251,45 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
+    /// <summary>同じ行の差分ページに載る追加素材は、後続の通常本体が不成立の場合だけ掲載順に取得して実MD5を照合します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CollectionUrls_TriesNormalBodyBeforeAdditionalLinksFromTheDifferencePage(bool bodyMatches)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string page = "https://bmssearch.net/bmses/song";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/song" => CollectionWorkResponse(uri,
+                [("ADDITIONAL", file + "first.zip"), ("ADDITIONAL", file + "second.zip")]),
+            "/normal.zip" => CollectionResponse(uri, bodyMatches ? "a" : "b"),
+            "/first.zip" => CollectionResponse(uri, "c"),
+            "/second.zip" => CollectionResponse(uri, "a"),
+            _ => throw new AssertFailedException("不要な取得 " + uri)
+        }));
+        PlaylistCollectionArtifact matched = CollectionArtifact("a", installable: true);
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => bytes == "a" ? matched : CollectionArtifact(bytes, installable: true)
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, body: file + "normal.zip", diff: page)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        string[] expectedPaths = bodyMatches ? ["/bmses/song", "/normal.zip"] : ["/bmses/song", "/normal.zip", "/first.zip", "/second.zip"];
+        CollectionAssert.AreEqual(expectedPaths, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(bodyMatches ? new[] { "a" } : new[] { "b", "c", "a" }, install.Inspections.ToArray());
+        PlaylistCollectionInstallChoice choice = install.Applies.Single().Choices.Single();
+        Assert.AreEqual(md5, choice.Md5);
+        Assert.AreSame(matched, choice.Chart);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>BMS SEARCHの作品照会が転送後429でも適合差分を導入し、過負荷の実ホストだけを停止します。診断は失敗した照会の対象・取得元・実ホスト・状態を1行で示します。</summary>
     [TestMethod]
     public async Task CollectionPartialLookup_UsesTheDifferenceAndStopsTheRedirectedHost()
@@ -1583,6 +1667,86 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         CollectionAssert.AreEquivalent(expected, requests);
         Assert.AreEqual(chosen, requests[^1]);
         AssertCollectionBodyChoice(install, md5, chart, body, usedAdditional);
+    }
+
+    /// <summary>観測済み本体を複数行からまとめた場合、譜面を採用した行の根の追加素材を先に照合し、成立したら別行の既知候補へ要求しません。</summary>
+    [TestMethod]
+    public async Task CollectionBodySearch_KeepsTheOrderOfStartsObservedOnDifferentRows()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/earlier" => CollectionWorkResponse(uri, [("CORE", file + "body-b.zip")]),
+            "/bmses/body-a" => CollectionWorkResponse(uri, [("ADDITIONAL", file + "extra-a.zip")]),
+            "/chart.zip" or "/extra-a.zip" or "/body-b.zip" => CollectionResponse(uri, uri.AbsolutePath),
+            _ => throw new AssertFailedException("不要な取得 " + uri)
+        }));
+        PlaylistCollectionArtifact chart = CollectionArtifact("a", installable: false);
+        PlaylistCollectionArtifact bodyA = CollectionArtifact("a", installable: true);
+        PlaylistCollectionArtifact bodyB = CollectionArtifact("a", installable: true);
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => bytes switch
+            {
+                "/chart.zip" => chart,
+                "/extra-a.zip" => bodyA,
+                _ => bodyB
+            },
+            Apply = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Where(choice => choice.Body != null).Select(choice => choice.Md5).ToArray()))
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(md5, diff: work + "earlier"), CollectionRow(md5, body: work + "body-a", diff: file + "chart.zip")])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/bmses/earlier", "/chart.zip", "/bmses/body-a", "/extra-a.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        AssertCollectionBodyChoice(install, md5, chart, bodyA, requireSelectedMd5: true);
+    }
+
+    /// <summary>後段で初めて行った照会の中では、別の通常本体を先に試し、保留した追加素材は元の開始点に残り枠があるときだけ照合します。</summary>
+    [TestMethod]
+    [DataRow(31)]
+    [DataRow(32)]
+    public async Task CollectionBodySearch_DefersAdditionalWithinTheNewLookupBudget(int rightCount)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        bool usedAdditional = rightCount == 31;
+        var api = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.AbsolutePath == "/v1/patterns/" + md5
+            ? $$"""{"downloads":[{"type":"CORE","url":"{{work}}first"},{"type":"CORE","url":"{{file}}independent.zip"}]}"""
+            : throw new AssertFailedException("不要な照会 " + uri)));
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/first" => CollectionWorkResponse(uri, [("CORE", work + "left"), ("CORE", work + "right")]),
+            "/bmses/left" => CollectionWorkResponse(uri, [("ADDITIONAL", file + "extra.zip"),
+                .. Enumerable.Range(0, 30).Select(i => ("CORE", file + $"left-{i}.zip"))]),
+            "/bmses/right" => CollectionWorkResponse(uri, [("CORE", file + "left-0.zip"),
+                .. Enumerable.Range(0, rightCount).Select(i => ("CORE", file + $"right-{i}.zip"))]),
+            "/chart.zip" or "/extra.zip" => CollectionResponse(uri, uri.AbsolutePath),
+            _ => throw new HttpRequestException("missing", null, HttpStatusCode.NotFound)
+        }));
+        (CollectionInstall install, PlaylistCollectionArtifact chart, PlaylistCollectionArtifact body) = CreateCollectionBodySearchInstall("/extra.zip");
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls", "BmsSearch"), api);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: file + "chart.zip")])
+            .WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual("/v1/patterns/" + md5, api.Requests.Single().AbsolutePath);
+        string[] expected = ["/chart.zip", "/bmses/first", "/bmses/left",
+            .. Enumerable.Range(0, 30).Select(i => $"/left-{i}.zip"), "/bmses/right",
+            .. Enumerable.Range(0, rightCount).Select(i => $"/right-{i}.zip"), "/independent.zip",
+            .. (usedAdditional ? new[] { "/extra.zip" } : [])];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        AssertCollectionBodyChoice(install, md5, chart, usedAdditional ? body : null, usedAdditional);
     }
 
     /// <summary>差分の深さ4で解析した候補を本体の深さ0とし、その先の深さ4の本体だけを選択します。</summary>

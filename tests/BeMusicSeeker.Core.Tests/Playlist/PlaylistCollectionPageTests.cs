@@ -228,6 +228,144 @@ public sealed class PlaylistCollectionPageTests
                 PlaylistCollectionDocumentKind.Download));
     }
 
+    /// <summary>venueの旧埋込みで本体と明示追加素材の配布元・ミラーを区別します。
+    /// 同一要求は一件、同じDrive実体の別キーは別候補とし、埋込み本体があるときは未対応種別と無関係なアンカーを採用しません。</summary>
+    [TestMethod]
+    public void LegacyVenue_CollectsCoreAndExplicitAdditionalWithTheirMirrors()
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string html = """
+            <html><body>
+              <script type="application/json">
+                {"bms":{"downloadLinks":[
+                  {"type":"ADDITIONAL","downloadURL":"https://drive.google.com/file/d/extra/view?resourcekey=First"},
+                  {"type":"CORE","downloadURL":"song.7z"},
+                  {"type":"PACKAGE","downloadURL":"package.zip"},
+                  {"type":"BGA","downloadURL":"bga.zip"},
+                  {"type":"$undefined","downloadURL":"unknown.zip"},
+                  {"downloadURL":"missing.zip"}],
+                  "previewUrl":"https://drive.google.com/file/d/preview/view?resourcekey=Video"},
+                 "event":{"packages":[
+                  {"type":"CORE","downloadURL":"event.zip"},
+                  {"type":"ADDITIONAL","downloadURL":"event-extra.zip"}]}}
+              </script>
+              <a href="song.7z#duplicate">Download</a><br>
+              <a href="https://drive.usercontent.google.com/download?id=preview&amp;resourcekey=Video&amp;export=download">Mirror</a><br>
+              <a href="unpublished-bga.zip">BGA Mirror</a><br>
+              <a href="song-mirror.7z">Mirror</a><br>
+              <a href="https://drive.usercontent.google.com/download?id=extra&amp;resourcekey=First&amp;export=download">Download</a><br>
+              <a href="extra-mirror.zip">Mirror</a><br>
+              <a href="https://drive.usercontent.google.com/download?id=extra&amp;resourcekey=Second&amp;export=download">Download</a><br>
+              <a href="event.zip">Event</a><br>
+              <a href="event-mirror.zip">Mirror</a><br>
+              <a href="event-extra.zip">Event extras</a><br>
+              <a href="package.zip">Package</a><br>
+              <a href="bga.zip">BGA</a><br>
+              <a href="unknown.zip">Unknown</a><br>
+              <a href="missing.zip">Unmarked</a><br>
+              <a href="unrelated.zip">Download</a><br>
+              <a href="unrelated-mirror.zip">Mirror</a>
+            </body></html>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://venue.bmssearch.net/entry/17/song.7z", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/song-mirror.7z", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://drive.usercontent.google.com/download?id=extra&resourcekey=First&export=download", PlaylistPackageCandidateRole.Additional,
+                PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/extra-mirror.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
+            ("https://drive.usercontent.google.com/download?id=extra&resourcekey=Second&export=download", PlaylistPackageCandidateRole.Additional,
+                PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>同じDrive IDの本体と追加素材が異なるキーで明示されている場合、アンカーは一致する要求の役割を次のミラーへ伝えます。</summary>
+    [TestMethod]
+    public void LegacyVenue_UsesTheRoleOfTheExactDriveRequestForEachMirror()
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string html = """
+            <script type="application/json">
+              {"bms":{"downloadLinks":[
+                {"type":"CORE","downloadURL":"https://drive.google.com/file/d/shared/view?resourcekey=Body"},
+                {"type":"ADDITIONAL","downloadURL":"https://drive.google.com/file/d/shared/view?resourcekey=Extra"}]}}
+            </script>
+            <a href="https://drive.usercontent.google.com/download?id=shared&amp;resourcekey=Extra&amp;export=download">Download</a><br>
+            <a href="extra-mirror.zip">Mirror</a><br>
+            <a href="https://drive.usercontent.google.com/download?id=shared&amp;resourcekey=Body&amp;export=download">Download</a><br>
+            <a href="body-mirror.zip">Mirror</a>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://drive.usercontent.google.com/download?id=shared&resourcekey=Body&export=download", PlaylistPackageCandidateRole.Body,
+                PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/body-mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://drive.usercontent.google.com/download?id=shared&resourcekey=Extra&export=download", PlaylistPackageCandidateRole.Additional,
+                PlaylistCollectionDocumentKind.Download),
+            ("https://venue.bmssearch.net/entry/17/extra-mirror.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>venueの旧埋込みに追加素材だけがあるとき、明示プレビューを追加素材やそのミラーとして新たに採用しません。
+    /// 同じプレビューURIでも従来の独立した通常配布アンカーは残し、追加素材より先に試します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void LegacyVenue_AdditionalWithoutCoreKeepsTheNormalAnchorFirst(bool previewIsAdditional)
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        string embeddedPreview = previewIsAdditional ? """,{"type":"ADDITIONAL","downloadURL":"preview.zip"}""" : "";
+        string independentPreview = previewIsAdditional ? "" : """<a href="preview.zip">Download</a>""";
+        string html = $$$"""
+            <script type="application/json">
+              {"bms":{"previewUrl":"preview.zip","downloadLinks":[{"type":"ADDITIONAL","downloadURL":"extra.zip"}{{{embeddedPreview}}}]}}
+            </script>
+            <a href="extra.zip">Download</a><br>
+            <a href="preview.zip">Mirror</a><br>
+            <a href="extra-mirror.zip">Mirror</a><br>
+            <a href="body.zip">Download</a><br>
+            {{{independentPreview}}}
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        PlaylistCollectionDocumentKind download = PlaylistCollectionDocumentKind.Download;
+        List<(string, PlaylistPackageCandidateRole, PlaylistCollectionDocumentKind)> expected =
+        [
+            ("https://venue.bmssearch.net/entry/17/body.zip", PlaylistPackageCandidateRole.Body, download),
+        ];
+        if (!previewIsAdditional)
+        {
+            expected.Add(("https://venue.bmssearch.net/entry/17/preview.zip", PlaylistPackageCandidateRole.Body, download));
+        }
+        expected.Add(("https://venue.bmssearch.net/entry/17/extra.zip", PlaylistPackageCandidateRole.Additional, download));
+        expected.Add(("https://venue.bmssearch.net/entry/17/extra-mirror.zip", PlaylistPackageCandidateRole.Additional, download));
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body, [.. expected]);
+    }
+
+    /// <summary>旧venueの独立した一般アンカーが同じURIに本体とBGAを掲載した場合、掲載順によらず両方の役割を保ち、同じ役割の重複を除きます。</summary>
+    [TestMethod]
+    [DataRow("本体", "BGA")]
+    [DataRow("BGA", "本体")]
+    public void LegacyVenue_IndependentAnchorsRetainDifferentRolesForTheSameRequest(string first, string second)
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string archive = "https://files.invalid/archive.zip";
+        string html = $"""
+            <a href="{archive}">{first}</a><br>
+            <a href="{archive}">{second}</a><br>
+            <a href="{archive}">{first}</a>
+            """;
+
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            (archive, PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            (archive, PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download));
+    }
+
     /// <summary>識別子のない既知共有ページの旧リンクとMediaFireの同一提供元のミラーを収集でき、外部リンクや共有ページ上の難度表メタは除外します。</summary>
     [TestMethod]
     public void KnownPages_KeepBoundedLegacyLinksAndMediaFireMirrors()

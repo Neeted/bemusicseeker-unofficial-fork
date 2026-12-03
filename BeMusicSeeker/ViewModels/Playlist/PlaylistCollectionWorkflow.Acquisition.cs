@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -265,8 +266,27 @@ internal sealed partial class PlaylistCollectionWorkflow
             StopHost(host);
         }
         string target = PlaylistCollectionJson.IsChartMd5(md5) ? " md5=" + md5 : string.Empty;
-        string cause = status is { } code && (int)code is not (>= 200 and < 300) ? " status=" + ((int)code).ToString(CultureInfo.InvariantCulture)
-            : " exception=" + failure.GetType().Name;
+        string cause;
+        if (status is { } code && (int)code is not (>= 200 and < 300))
+        {
+            cause = " status=" + ((int)code).ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            cause = " exception=" + failure.GetType().Name;
+            if (failure is HttpRequestException requestFailure)
+            {
+                cause += " http_error=" + requestFailure.HttpRequestError;
+            }
+            for (Exception inner = failure.InnerException; inner != null; inner = inner.InnerException)
+            {
+                if (inner is SocketException socketFailure)
+                {
+                    cause += " socket_error=" + socketFailure.SocketErrorCode;
+                    break;
+                }
+            }
+        }
         transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + target + cause);
         return Rejection.Unavailable;
     }

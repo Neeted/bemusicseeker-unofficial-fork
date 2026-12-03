@@ -1890,9 +1890,6 @@ public class Resources
     public static string Warn_SelectedPlaylistUrlDownloadNoTargets => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadNoTargets", resourceCulture);
 
 
-    public static string Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue", resourceCulture);
-
-
 
 
     public static string Warn_DropInstallUnsupportedFormat => ResourceManager.GetString("Warn_DropInstallUnsupportedFormat", resourceCulture);
@@ -1927,9 +1924,6 @@ public class Resources
 
     /// <summary>有効MD5がなく自動収集から除外した明細数を表示します。</summary>
     public static string Msg_PlaylistCollectionExcludedRows => ResourceManager.GetString("Msg_PlaylistCollectionExcludedRows", resourceCulture);
-
-
-    public static string Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue", resourceCulture);
 
 
     public static string Warn_ElevatedProcessDragDropLimited => ResourceManager.GetString("Warn_ElevatedProcessDragDropLimited", resourceCulture);

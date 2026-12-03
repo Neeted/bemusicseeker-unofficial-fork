@@ -102,7 +102,6 @@ public sealed partial class PlaylistWorkspaceViewModel
     private enum PlaylistUrlAcquisitionNotificationKind
     {
         SelectedUrlsNoTargets,
-        SelectedUrlsBlockedByInstallQueue,
         ExternalPackagesNoTargets,
         UnownedDiffsNoTargets,
         UnownedExternalPackagesNoTargets,
@@ -848,8 +847,6 @@ public sealed partial class PlaylistWorkspaceViewModel
             {
                 PlaylistUrlAcquisitionNotificationKind.SelectedUrlsNoTargets
                     => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadNoTargets,
-                PlaylistUrlAcquisitionNotificationKind.SelectedUrlsBlockedByInstallQueue
-                    => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue,
                 PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoTargets
                     => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistExternalPackageLookupNoTargets,
                 PlaylistUrlAcquisitionNotificationKind.UnownedDiffsNoTargets

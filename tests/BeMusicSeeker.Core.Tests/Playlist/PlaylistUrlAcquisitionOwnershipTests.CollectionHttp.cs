@@ -118,6 +118,65 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0, stoppedHost: "quota.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
+    /// <summary>候補取得の名前解決・接続拒否・TLS・本文I/Oを既存の要求識別と安全な列挙値で区別します。
+    /// URLと例外本文を記録せず、失敗候補の後に配布物を採用します。</summary>
+    [TestMethod]
+    public async Task CollectionHttp_LogsTransportErrorCodesAndTriesTheNextCandidate()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        Uri[] candidates =
+        [
+            new("https://dns.invalid/private/dns.zip?ticket=dns-secret"),
+            new("https://connect.invalid/private/connect.zip?ticket=connect-secret"),
+            new("https://tls.invalid/private/tls.zip?ticket=tls-secret"),
+            new("https://body.invalid/private/body.zip?ticket=body-secret"),
+            new("https://mirror.invalid/song.zip"),
+        ];
+        HttpResponseMessage BodyWithInterruptedRead()
+        {
+            var stream = new CollectionHttpBodyWithSecondRead(_ => Task.FromException(new IOException("body message secret",
+                new IOException("inner body message secret", new SocketException((int)SocketError.ConnectionReset)))));
+            var content = new StreamContent(stream);
+            content.Headers.ContentType = new("application/zip");
+            content.Headers.ContentLength = 2;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }
+
+        using var handler = new CollectionHttpHandler((uri, _) => uri.IdnHost switch
+        {
+            "dns.invalid" => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.NameResolutionError,
+                "dns message secret", new SocketException((int)SocketError.HostNotFound))),
+            "connect.invalid" => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError,
+                "connect message secret", new SocketException((int)SocketError.ConnectionRefused))),
+            "tls.invalid" => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.SecureConnectionError,
+                "tls message secret", new IOException("inner TLS message secret"))),
+            "body.invalid" => Task.FromResult(BodyWithInterruptedRead()),
+            "mirror.invalid" => Task.FromResult(WireResponse("a")),
+            _ => throw new AssertFailedException("送信すべきでない通信が開始されました " + uri)
+        });
+        var diagnostics = new ConcurrentQueue<string>();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "Urls"), diagnostics.Enqueue);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(candidates.Select(uri => CollectionRow(md5, uri.AbsoluteUri)).ToArray())
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(candidates, handler.Requests.ToArray());
+        const string prefix = "playlist_collection candidate_failed source=Urls host=";
+        CollectionAssert.AreEqual(new[]
+        {
+            prefix + "dns.invalid md5=" + md5 + " exception=HttpRequestException http_error=NameResolutionError socket_error=HostNotFound",
+            prefix + "connect.invalid md5=" + md5 + " exception=HttpRequestException http_error=ConnectionError socket_error=ConnectionRefused",
+            prefix + "tls.invalid md5=" + md5 + " exception=HttpRequestException http_error=SecureConnectionError",
+            prefix + "body.invalid md5=" + md5 + " exception=CollectionContentReadException socket_error=ConnectionReset",
+        }, diagnostics.Where(message => message.StartsWith("playlist_collection candidate_failed", StringComparison.Ordinal)).ToArray());
+        Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>認める転送コードは相対Locationを実応答URIに対して解決し、同じ判定を各GETへ渡します。</summary>
     [TestMethod]
     [DataRow(300)]
@@ -350,7 +409,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 return WireResponse("不使用");
             }
 
-            var content = new StreamContent(new CollectionCanceledHttpBody(WaitForCanceledTransportAsync, releaseFailure));
+            var content = new StreamContent(new CollectionHttpBodyWithSecondRead(WaitForCanceledTransportAsync, releaseFailure));
             content.Headers.ContentType = new(lookup ? "application/json" : "application/zip");
             content.Headers.ContentLength = 2;
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
@@ -405,7 +464,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
     // HttpClientが取消された読取りをI/O原因付きで完了させる境界を再現します。
-    private sealed class CollectionCanceledHttpBody(Func<CancellationToken, Task> wait, IOException? cleanupFailure)
+    private sealed class CollectionHttpBodyWithSecondRead(Func<CancellationToken, Task> read, IOException? cleanupFailure = null)
         : MemoryStream(new byte[] { (byte)'a' }, writable: false)
     {
         private bool started;
@@ -419,7 +478,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 buffer.Span[0] = (byte)'a';
                 return 1;
             }
-            await wait(cancellationToken);
+            await read(cancellationToken);
             return 0;
         }
 

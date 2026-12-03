@@ -2494,9 +2494,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>venue非COREのhost/fragment別表記を除外したまま、caseだけ違う通常anchorの本体を保存します。非CORE要求の復活と別本体の巻込みを検出します。</summary>
+    /// <summary>旧venueのPACKAGEと同じ取得キーを持つアンカーは除外し、パスの大小文字だけが異なる通常アンカーから本体を保存します。</summary>
     [TestMethod]
-    public async Task DownloadCandidate_NonCoreExclusionPreservesCaseDistinctAnchor()
+    public async Task DownloadCandidate_LegacyVenuePackageExclusionPreservesCaseDistinctAnchor()
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
