@@ -83,8 +83,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal volatile Stage Stage;
         internal HashSet<LookupRequest> ReadLookups { get; } = [];
         internal Dictionary<LookupRequest, Task<LookupResult>> PendingLookups { get; set; }
-        internal List<Offer> ObservedRoots { get; } = [];
-        internal Dictionary<(string Root, string Uri, PlaylistCollectionDocumentKind Kind), (string FinalUri, PlaylistCollectionPages Pages)> ReadDifferencePages { get; } = [];
+        internal List<Offer> ObservedBodyStarts { get; } = [];
+        internal Dictionary<string, PlaylistCollectionPages> RedirectedDifferencePages { get; } = new(StringComparer.Ordinal);
+        internal bool ObservedUnsupportedBody { get; set; }
+        internal bool ObservedUnsupportedDifference { get; set; }
     }
 
     private sealed class CandidateSearch(Target target)
@@ -98,45 +100,17 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal Dictionary<string, PagePath> RootPaths { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed class PagePath(string root)
+    private sealed class PagePath
     {
-        internal string Root => root;
         internal int Remaining { get; set; } = MaxLinksPerPagePath;
         internal Dictionary<(string Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind), int> Depths { get; } = [];
-        /// <summary>同じ親の既読差分を一度ずつ調べ、残りの深さで要求・転送先の祖先へ戻らず本体候補に届くかを判定します。</summary>
-        internal bool CanReachBody(CandidateSearch search, string address, PlaylistCollectionDocumentKind kind, int depth,
-            HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)> siblings, CancellationToken token)
-        {
-            token.ThrowIfCancellationRequested();
-            if (depth == 0 || !search.Target.ReadDifferencePages.TryGetValue((Root, address, kind), out (string FinalUri, PlaylistCollectionPages Pages) document)
-                || !siblings.Add((address, kind)) || search.Path.Contains(document.FinalUri) || !search.Path.Add(address)) { return false; }
-            search.Path.Add(document.FinalUri);
-            try
-            {
-                // 残り段数と祖先はこの親の間だけ共通です。未読の差分は集合に入れません。
-                var children = new HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)>();
-                foreach (PlaylistCollectionPageLink link in document.Pages.GetLinks(kind, search.Target.Md5, PlaylistPackageCandidateRole.Diff))
-                {
-                    token.ThrowIfCancellationRequested();
-                    string child = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(link.Uri)?.AbsoluteUri;
-                    if (child != null && !search.Path.Contains(child)
-                        && (link.Role != PlaylistPackageCandidateRole.Diff || CanReachBody(search, child, link.Kind, depth - 1, children, token))) { return true; }
-                }
-                return false;
-            }
-            finally
-            {
-                search.Path.Remove(address);
-                search.Path.Remove(document.FinalUri);
-            }
-        }
     }
 
     private sealed record LookupRequest(string Source, PlaylistCollectionRowUrls Row);
 
     private sealed record Offer(Uri Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, string Source);
 
-    private sealed record ChartMatch(PlaylistCollectionArtifact Artifact, PlaylistPackageCandidateRole Role, IReadOnlyList<Offer> Roots, string FileName = null);
+    private sealed record ChartMatch(PlaylistCollectionArtifact Artifact, PlaylistPackageCandidateRole Role, IReadOnlyList<Offer> BodyStarts, string FileName = null);
 
     private IPlaylistCollectionInstallSession CollectionInstall => (IPlaylistCollectionInstallSession)install;
 
@@ -258,7 +232,12 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 SetOutcome(target, searchCancellation.IsCancellationRequested ? Outcome.Canceled : Outcome.Missing);
             }
-            if (target.Outcome == Outcome.Missing) { missing[(int)target.Rejection]++; }
+            if (target.Outcome == Outcome.Missing)
+            {
+                // 後続の同梱譜面で解決することもあるため、差分だけの未対応は最終結果で判定します。
+                if (target.Chart == null && target.ObservedUnsupportedDifference) { target.RecordRejection(Rejection.UnsupportedScheme); }
+                missing[(int)target.Rejection]++;
+            }
         }
         PublishProgress(() => completed = targets.Length);
         var result = new PlaylistCollectionResult(targets.Length,
@@ -372,7 +351,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         }
 
         var search = new CandidateSearch(target);
-        Offer[] known = [.. target.Chart.Roots.Concat(target.ObservedRoots).Distinct()];
+        if (target.ObservedUnsupportedBody) { target.RecordRejection(Rejection.UnsupportedScheme); }
+        Offer[] known = [.. target.Chart.BodyStarts.Concat(target.ObservedBodyStarts).Distinct()];
         foreach (Task work in SearchRoots(search, known, bodyOnly: true)) { yield return work; }
         if (target.Body != null || StopSearching(target)) { yield break; }
 
@@ -392,29 +372,44 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private static bool RequiresSelectedMd5ForBody(PlaylistPackageCandidateRole role)
         => role is PlaylistPackageCandidateRole.Package or PlaylistPackageCandidateRole.Additional;
 
-    private static int CandidatePriority(PlaylistPackageCandidateRole role, bool bodyOnly) => role switch
+    private static bool IsBodyCandidate(PlaylistPackageCandidateRole role) => role != PlaylistPackageCandidateRole.Diff;
+
+    private static int CandidatePriority(PlaylistPackageCandidateRole role) => role switch
     {
-        PlaylistPackageCandidateRole.Diff => bodyOnly ? 1 : 0,
+        PlaylistPackageCandidateRole.Diff => 0,
         PlaylistPackageCandidateRole.Additional => 2,
-        _ => bodyOnly ? 0 : 1
+        _ => 1
     };
 
     private IEnumerable<Task> SearchRoots(CandidateSearch search, IReadOnlyList<Offer> roots, bool bodyOnly)
     {
-        HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)> differences = bodyOnly ? [] : null;
-        if (!bodyOnly && search.Manual == null) { search.Target.ObservedRoots.AddRange(roots); }
-        foreach (Offer offer in roots.OrderBy(offer => CandidatePriority(offer.Role, bodyOnly)))
+        Offer[] relatedBodies = [];
+        if (!bodyOnly && search.Manual == null)
         {
-            string root = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(offer.Uri)?.AbsoluteUri;
-            if (root == null) { continue; }
-            if (!search.RootPaths.TryGetValue(root, out PagePath page)) { search.RootPaths.Add(root, page = new PagePath(root)); }
-            foreach (Task work in SearchOffer(search, offer, roots, MaxPageDepth, bodyOnly, page, differences)) { yield return work; }
+            relatedBodies = [.. roots.Where(offer => IsBodyCandidate(offer.Role))];
+            search.Target.ObservedBodyStarts.AddRange(relatedBodies);
+        }
+        foreach (Offer offer in roots.OrderBy(offer => CandidatePriority(offer.Role)))
+        {
+            PagePath page;
+            if (bodyOnly)
+            {
+                if (!IsBodyCandidate(offer.Role)) { continue; }
+                page = new PagePath();
+            }
+            else
+            {
+                string root = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(offer.Uri)?.AbsoluteUri;
+                if (root == null) { continue; }
+                if (!search.RootPaths.TryGetValue(root, out page)) { search.RootPaths.Add(root, page = new PagePath()); }
+            }
+            foreach (Task work in SearchOffer(search, offer, relatedBodies, MaxPageDepth, bodyOnly, page)) { yield return work; }
             if ((bodyOnly ? search.Target.Body != null : search.Target.Chart != null) || StopSearching(search.Target)) { yield break; }
         }
     }
 
-    private IEnumerable<Task> SearchOffer(CandidateSearch search, Offer offer, IReadOnlyList<Offer> roots,
-        int pageDepth, bool bodyOnly, PagePath page, HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)> siblingDifferences)
+    private IEnumerable<Task> SearchOffer(CandidateSearch search, Offer offer, IReadOnlyList<Offer> relatedBodies,
+        int pageDepth, bool bodyOnly, PagePath page)
     {
         Target target = search.Target;
         if (StopSearching(target) || (pageDepth < MaxPageDepth && page.Remaining == 0)) { yield break; }
@@ -422,15 +417,21 @@ internal sealed partial class PlaylistCollectionWorkflow(
         if (uri == null || search.Path.Contains(uri.AbsoluteUri)) { yield break; }
         (string AbsoluteUri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind) key = (uri.AbsoluteUri, offer.Role, offer.Kind);
         if (page.Depths.TryGetValue(key, out int visitedDepth) && visitedDepth >= pageDepth) { yield break; }
-        if (bodyOnly && offer.Role == PlaylistPackageCandidateRole.Diff && !page.CanReachBody(search, uri.AbsoluteUri, offer.Kind, pageDepth, siblingDifferences, token)) { yield break; }
         page.Depths[key] = pageDepth;
         if (pageDepth < MaxPageDepth) { page.Remaining--; }
         search.Path.Add(uri.AbsoluteUri);
 
-        string finalPageKey = null;
         try
         {
             bool document = offer.Kind != PlaylistCollectionDocumentKind.Download;
+            // 候補URIへの要求には固有の応答と保存名があります。転送された差分ページの再利用は、直接の要求がないときに限ります。
+            if (bodyOnly && !requests.ContainsKey((uri.AbsoluteUri, false))
+                && target.RedirectedDifferencePages.TryGetValue(uri.AbsoluteUri, out PlaylistCollectionPages read)
+                && read.GetPage(offer.Kind) != null)
+            {
+                foreach (Task work in SearchPage(uri, read)) { yield return work; }
+                yield break;
+            }
             Hop hop;
             Payload payload;
             for (bool reopen = false; ; reopen = true)
@@ -495,7 +496,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 }
                 else if (search.Manual is { Md5: null } or { IsDependency: true } ? artifact.Md5s.Count > 0 : artifact.Md5s.Contains(target.Md5))
                 {
-                    target.Chart = new ChartMatch(artifact, offer.Role, roots, hop.FileName);
+                    target.Chart = new ChartMatch(artifact, offer.Role, relatedBodies, hop.FileName);
                 }
                 else
                 {
@@ -505,48 +506,74 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 yield break;
             }
             if ((!document && !hop.DownloadPage) || payload?.Page == null) { yield break; }
+            bool useAsDownloadPage = hop.DownloadPage && payload.File == null && !payload.FileSizeExceeded;
+            foreach (Task work in SearchPage(hop.ResponseUri, payload.Page, useAsDownloadPage)) { yield return work; }
+        }
+        finally { search.Path.Remove(uri.AbsoluteUri); }
+
+        IEnumerable<Task> SearchPage(Uri responseUri, PlaylistCollectionPages pages, bool useAsDownloadPage = false)
+        {
             bool observeDifference = !bodyOnly && search.Manual == null && offer.Role == PlaylistPackageCandidateRole.Diff;
             if (pageDepth == 0 && !observeDifference) { yield break; }
 
-            string finalUri = new UriBuilder(hop.ResponseUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
+            string finalUri = new UriBuilder(responseUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
+            bool redirected = finalUri != uri.AbsoluteUri;
+            IReadOnlyList<PlaylistCollectionPageLink> pageLinks = null;
             if (observeDifference)
             {
-                // 深さや循環でこの枝が終わっても、別の枝は同じ受信済みページへ到達できます。
-                target.ReadDifferencePages.TryAdd((page.Root, uri.AbsoluteUri, offer.Kind), (finalUri, payload.Page));
-            }
-            if (finalUri != uri.AbsoluteUri)
-            {
-                if (!search.Path.Add(finalUri)) { yield break; }
-                finalPageKey = finalUri;
-            }
-            if (pageDepth == 0 || page.Remaining == 0) { yield break; }
-            bool EligibleRole(PlaylistPackageCandidateRole role) => bodyOnly ? role != PlaylistPackageCandidateRole.Diff
-                : RequiresSelectedMd5ForBody(offer.Role) || role == offer.Role || role == PlaylistPackageCandidateRole.Additional;
-            if (search.Manual == null)
-            {
-                if (payload.Page.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, EligibleRole))
+                // 差分の経路が深さの上限で終わるときも、解析できた本体候補は独立した開始点になります。
+                if (redirected)
                 {
-                    target.RecordRejection(Rejection.UnsupportedScheme);
+                    // 同じ転送先でも入口によってHTMLと表などの応答が異なるため、用途ごとに最初の解析結果を保持します。
+                    PlaylistCollectionPages previous = target.RedirectedDifferencePages.GetValueOrDefault(finalUri);
+                    target.RedirectedDifferencePages[finalUri] = new(
+                        previous?.Download ?? (useAsDownloadPage ? pages.Download : null),
+                        previous?.TableHeader ?? pages.TableHeader,
+                        previous?.TableData ?? pages.TableData,
+                        previous?.VenueManifest ?? pages.VenueManifest);
+                }
+                pageLinks = pages.GetLinks(offer.Kind, target.Md5, offer.Role);
+                target.ObservedUnsupportedBody |= pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, IsBodyCandidate);
+                foreach (PlaylistCollectionPageLink link in pageLinks.Where(link => IsBodyCandidate(link.Role))
+                    .OrderBy(link => CandidatePriority(link.Role)).Take(MaxLinksPerPagePath))
+                {
+                    target.ObservedBodyStarts.Add(new Offer(link.Uri, link.Role, link.Kind, offer.Source));
                 }
             }
-            else if (!document)
+            if (redirected && !search.Path.Add(finalUri)) { yield break; }
+            try
             {
-                search.UnsupportedScheme |= payload.Page.Download?.HasOnlyUnsupportedSchemes(offer.Role) == true;
+                if (pageDepth == 0 || page.Remaining == 0) { yield break; }
+                bool EligibleRole(PlaylistPackageCandidateRole role) => bodyOnly ? IsBodyCandidate(role)
+                    : RequiresSelectedMd5ForBody(offer.Role) || role == offer.Role || role == PlaylistPackageCandidateRole.Additional;
+                if (search.Manual == null)
+                {
+                    if (pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, EligibleRole))
+                    {
+                        if (!bodyOnly && !pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, role => IsBodyCandidate(role) && EligibleRole(role)))
+                        {
+                            target.ObservedUnsupportedDifference = true;
+                        }
+                        else { target.RecordRejection(Rejection.UnsupportedScheme); }
+                    }
+                }
+                else if (offer.Kind == PlaylistCollectionDocumentKind.Download)
+                {
+                    search.UnsupportedScheme |= pages.Download?.HasOnlyUnsupportedSchemes(offer.Role) == true;
+                }
+                pageLinks ??= pages.GetLinks(offer.Kind, target.Md5, offer.Role);
+                IEnumerable<Offer> children = pageLinks.Where(link => EligibleRole(link.Role))
+                    .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source));
+                foreach (Offer child in children.OrderBy(child => CandidatePriority(child.Role)))
+                {
+                    foreach (Task work in SearchOffer(search, child, relatedBodies, pageDepth - 1, bodyOnly, page)) { yield return work; }
+                    if ((bodyOnly ? target.Body != null : target.Chart != null) || StopSearching(target) || page.Remaining == 0) { yield break; }
+                }
             }
-            IReadOnlyList<PlaylistCollectionPageLink> pageLinks = payload.Page.GetLinks(offer.Kind, target.Md5, offer.Role);
-            IEnumerable<Offer> children = pageLinks.Where(link => bodyOnly || EligibleRole(link.Role))
-                .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source));
-            HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)> childDifferences = bodyOnly ? [] : null;
-            foreach (Offer child in children.OrderBy(child => CandidatePriority(child.Role, bodyOnly)))
+            finally
             {
-                foreach (Task work in SearchOffer(search, child, roots, pageDepth - 1, bodyOnly, page, childDifferences)) { yield return work; }
-                if ((bodyOnly ? target.Body != null : target.Chart != null) || StopSearching(target) || page.Remaining == 0) { yield break; }
+                if (redirected) { search.Path.Remove(finalUri); }
             }
-        }
-        finally
-        {
-            search.Path.Remove(uri.AbsoluteUri);
-            if (finalPageKey != null) { search.Path.Remove(finalPageKey); }
         }
     }
 
