@@ -2495,6 +2495,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_ArchiveBundledSevenZipMissingDetail" xml:space="preserve">
     <value>同梱のアーカイブ展開ライブラリが見つかりません。</value>
   </data>
+  <data name="Warn_ArchiveExtractionDiskSpaceInsufficientDetail" xml:space="preserve">
+    <value>アーカイブの展開先に十分な空き容量がありません。</value>
+  </data>
   <data name="Error_BmsFolderMergeFailed" xml:space="preserve">
     <value>BMSフォルダのマージ中にエラーが発生したため中断しました。
 移動元と移動先のパスに正常にアクセスできるか確認してください。

@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "L’installation a été interrompue, car la date de dernière modification d’un fichier de l’archive n’a pas pu être restaurée.\nArchive : {0}\nCible : {1}\nDétails : {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "L’entrée d’archive ne contient pas de date de dernière modification.",
   "Warn_ArchiveBundledSevenZipMissingDetail": "La bibliothèque d’extraction d’archives incluse est introuvable.",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "L’espace libre est insuffisant dans le dossier de destination de l’extraction.",
   "Msg_confirm_lr2_song_db_sync_data_resync": "Reconstruire toutes les informations générées des tables folder / song. Les niveaux reprendront les valeurs définies dans les partitions. Resynchroniser ?",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "Fermez LR2 avant de continuer.\nCette opération ajoute ou répare les tables et les déclencheurs du journal de jeu dans la base de scores du joueur.\nLes tables score / player existantes ne seront pas modifiées.\nSauvegardez d’abord la base de scores si nécessaire.\n\nContinuer ?",
   "Msg_success_lr2_play_history_schema_install_or_repair": "Le schéma du journal de jeu LR2 a été mis à jour. Les parties seront enregistrées à partir de maintenant.",

@@ -296,12 +296,13 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         finally { await owner.WaitForIdleAsync(); }
     }
 
-    /// <summary>ファイルの更新日時が欠けた7zや暗号化ZIPは通常ドロップで展開不能を一度通知し、元書庫を保持して独立した入力だけを導入します。</summary>
+    /// <summary>更新日時が欠けた7z、暗号化ZIP、展開先の容量不足は、通常ドロップで対象と原因を受付解放後に一度通知し、元書庫を保持して独立入力だけを導入します。</summary>
     [TestMethod]
     [DataRow("collection-encrypted.zip")]
     [DataRow("collection-missing-mtime.7z")]
+    [DataRow("collection-insufficient-disk-space.zip")]
     [DoNotParallelize]
-    public async Task ProductionDrop_RejectsUnreadableArchiveAndInstallsTheIndependentInput(string fileName)
+    public async Task ProductionDrop_ReportsArchiveFailureAndInstallsTheIndependentInput(string fileName)
     {
         using var fixture = new ManagedArchiveInstallFixture();
         await fixture.InitializeAsync();
@@ -309,6 +310,8 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         byte[] original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", fileName));
         File.WriteAllBytes(rejected, original);
         string normal = fixture.CreateInput("borrowed", "Normal");
+        bool notifiedWhileActive = false;
+        fixture.Dialogs.OnMessage = () => notifiedWhileActive |= fixture.Library.OperationAdmission.IsActive;
         var owner = new PackageInstallWorkflowOwner(fixture.Dialogs, fixture.Library.OperationAdmission,
             new ChartMutationActivityOwner(), new BmsLibraryPackageInstallMutationPort(),
             new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
@@ -321,8 +324,14 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             await owner.WaitForIdleAsync();
 
             Assert.IsNull(failure);
-            string detail = fileName.EndsWith(".7z", StringComparison.Ordinal)
-                ? Resources.Warn_ArchiveLastWriteTimeMissingDetail : "a.bms";
+            Assert.IsFalse(notifiedWhileActive);
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            string detail = fileName switch
+            {
+                "collection-missing-mtime.7z" => Resources.Warn_ArchiveLastWriteTimeMissingDetail,
+                "collection-insufficient-disk-space.zip" => Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail,
+                _ => "a.bms"
+            };
             Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, rejected, detail),
                 fixture.Dialogs.Messages.Single().MessageBoxText);
             CollectionAssert.AreEqual(original, File.ReadAllBytes(rejected));

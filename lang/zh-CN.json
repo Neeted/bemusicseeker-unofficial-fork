@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "由于无法恢复归档内文件的最后写入时间，安装已中止。\n归档: {0}\n目标: {1}\n详细信息: {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "归档条目中未记录最后写入时间。",
   "Warn_ArchiveBundledSevenZipMissingDetail": "找不到随附的归档解压库。",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "归档解压目标位置的可用空间不足。",
   "Msg_confirm_lr2_song_db_sync_data_resync": "将重新生成 folder / song 表中的全部生成信息。等级将恢复为谱面中定义的值。是否重新同步？",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "请先关闭 LR2 再继续。\n将在玩家成绩数据库中添加或修复游玩日志用的表和触发器。\n不会更改现有的 score / player 表。\n如有需要，请先备份成绩数据库。\n\n要继续吗？",
   "Msg_success_lr2_play_history_schema_install_or_repair": "已更新 LR2 游玩日志架构。安装后的游玩将开始记录。",

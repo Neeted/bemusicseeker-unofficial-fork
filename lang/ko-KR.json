@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "아카이브 내 파일의 마지막 수정 시간을 복원할 수 없어 설치를 중단했습니다.\n아카이브: {0}\n대상: {1}\n상세: {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "아카이브 항목에 마지막 수정 시간이 기록되어 있지 않습니다.",
   "Warn_ArchiveBundledSevenZipMissingDetail": "동봉된 아카이브 압축 해제 라이브러리를 찾을 수 없습니다.",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "아카이브를 풀 대상 위치에 여유 공간이 부족합니다.",
   "Msg_confirm_lr2_song_db_sync_data_resync": "folder / song 테이블의 생성 정보를 모두 다시 만듭니다. 레벨은 채보에 정의된 값으로 돌아갑니다. 다시 동기화하시겠습니까?",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "계속하기 전에 LR2를 종료해 주세요.\n플레이어별 스코어 DB에 플레이 로그용 테이블과 트리거를 추가하거나 복구합니다.\n기존 score / player 테이블은 변경하지 않습니다.\n필요하면 먼저 스코어 DB를 백업하세요.\n\n계속하시겠습니까?",
   "Msg_success_lr2_play_history_schema_install_or_repair": "LR2 플레이 로그 스키마를 업데이트했습니다. 설치 후의 플레이부터 기록됩니다.",

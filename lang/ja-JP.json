@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "アーカイブ内ファイルの更新日時を復元できなかったため、インストールを中止しました。\nアーカイブ: {0}\n対象: {1}\n詳細: {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "アーカイブ内ファイルに更新日時が記録されていません。",
   "Warn_ArchiveBundledSevenZipMissingDetail": "同梱のアーカイブ展開ライブラリが見つかりません。",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "アーカイブの展開先に十分な空き容量がありません。",
   "Msg_confirm_lr2_song_db_sync_data_resync": "folder / songテーブルの生成情報を全件作り直します。レベルは譜面由来の値に戻ります。再同期しますか？",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "LR2 を終了してから実行してください。\nプレイヤー別スコアDBにプレイログ用のテーブルとトリガーを追加または修復します。\n既存の score / player テーブルは変更しません。\n必要に応じてスコアDBを事前にバックアップしてください。\n\n続行しますか？",
   "Msg_success_lr2_play_history_schema_install_or_repair": "LR2 プレイログスキーマを更新しました。導入後のプレイから記録が始まります。",

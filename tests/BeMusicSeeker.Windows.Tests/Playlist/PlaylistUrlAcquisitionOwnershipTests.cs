@@ -548,6 +548,60 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>実書庫の展開に必要な容量が不足すると、次の候補を取得・導入せず、入出力故障で終端して管理入力と受付を解放します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CollectionInsufficientDiskSpace_StopsBeforeTheNextActualArchive()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        string[] ownedBefore = fixture.Library.BmsCharts.Select(owned => owned.Path).ToArray();
+        const string firstName = "collection-insufficient-disk-space.zip";
+        Uri first = new("https://files.invalid/" + firstName);
+        Uri next = new("https://files.invalid/valid.zip");
+        byte[] firstArchive = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", firstName));
+        byte[] chart = CollectionChartBytes("Usable Collection", "tone.wav", 4);
+        byte[] nextArchive = CollectionZip(("valid.bms", chart), ("tone.wav", [8]));
+        string md5 = Convert.ToHexStringLower(MD5.HashData(chart));
+        var reclaimedExtractionRoots = new List<(string Path, bool HadOutput)>();
+        fixture.Files.BeforeDeleteDirectory = path => reclaimedExtractionRoots.Add((path, Directory.EnumerateFileSystemEntries(path).Any()));
+        string staging = TempDirectoryPublisher.Get("collection-disk-space-test");
+        try
+        {
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            gateway.AddResponse(first, () => new AppHttpResponse(first, new MemoryStream(firstArchive, writable: false)));
+            gateway.AddResponse(next, () => new AppHttpResponse(next, new MemoryStream(nextArchive, writable: false)));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
+            var dialogs = new RecordingPlaylistUrlDialogService();
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
+                library: fixture.Library, collectionInstall: _ => session);
+
+            IOException failure = await Assert.ThrowsExactlyAsync<IOException>(() => workspace.RunPlaylistExternalPackageLookupAsync(
+                [CollectionDiffRow(md5, first), CollectionDiffRow(md5, next)]).WaitAsync(TestContext.CancellationToken));
+            await fixture.Owner.WaitForIdleAsync();
+
+            Assert.AreEqual(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail, failure.Message);
+            CollectionAssert.AreEqual(new[] { first }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { firstName }, session.InspectionNames);
+            Assert.IsEmpty(session.Applies);
+            CollectionAssert.AreEquivalent(ownedBefore, fixture.Library.BmsCharts.Select(owned => owned.Path).ToArray());
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+            using LR2SongDBExtended database = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.IsFalse(database.Table<LR2SongDB.song>().Any(row => row.hash == md5));
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
+            (string extractionRoot, bool hadOutput) = reclaimedExtractionRoots.Single();
+            Assert.IsFalse(hadOutput);
+            Assert.IsFalse(Directory.Exists(extractionRoot));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
+    }
+
     /// <summary>URL取込みと自動収集は同じ場所の不正BMSONだけを除き、正常譜面と添付物を導入します。長い配布名の正常ZIPも実物を導入します。</summary>
     [TestMethod]
     [DataRow(false, false)]

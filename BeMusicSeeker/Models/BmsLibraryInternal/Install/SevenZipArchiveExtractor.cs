@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
@@ -24,6 +26,8 @@ internal sealed class ArchiveInputRejectedException(PlaylistCollectionEmptyReaso
 internal static class SevenZipArchiveExtractor
 {
     private const string NativeArchitectureDirectoryName = "x64";
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorPathNotFound = 3;
     private static readonly char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
     private static readonly Regex reservedDeviceName = new(@"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -48,15 +52,21 @@ internal static class SevenZipArchiveExtractor
         => ExtractArchiveEntriesWithBundledLibrary(archivePath, () => extractedTempDirectoryPath, null, requireLastWriteTime: false);
 
     /// <summary>導入用に展開し、ファイルの更新日時を要求します。借用入力は実効名からデコーダを選び、検査済みの原本を再利用する場合はnullを返します。</summary>
-    internal static List<ArchiveEntryMetadata> ExtractArchiveEntriesForInstall(string archivePath, Func<string> getExtractionRoot, PlaylistCollectionArchiveInspection inspection)
-        => ExtractArchiveEntriesWithBundledLibrary(archivePath, getExtractionRoot, inspection, requireLastWriteTime: true);
+    /// <param name="archivePath">借用する書庫の実パスです。</param>
+    /// <param name="getExtractionRoot">展開する場合に宛先を取得します。</param>
+    /// <param name="inspection">収集で同じ原本を再利用する条件です。</param>
+    /// <param name="getAvailableBytes">展開先で書込みに使える空きを取得します。省略時はWindowsに照会します。</param>
+    internal static List<ArchiveEntryMetadata> ExtractArchiveEntriesForInstall(string archivePath, Func<string> getExtractionRoot,
+        PlaylistCollectionArchiveInspection inspection, Func<string, ulong> getAvailableBytes = null)
+        => ExtractArchiveEntriesWithBundledLibrary(archivePath, getExtractionRoot, inspection, requireLastWriteTime: true, getAvailableBytes);
 
     private static List<ArchiveEntryMetadata> ExtractArchiveEntriesWithBundledLibrary(string archivePath, Func<string> getExtractionRoot,
-        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime)
+        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime, Func<string, ulong> getAvailableBytes = null)
     {
         try
         {
-            return ExtractArchiveEntries(archivePath, ResolveBundledSevenZipLibraryPath(), getExtractionRoot, inspection, requireLastWriteTime);
+            return ExtractArchiveEntries(archivePath, ResolveBundledSevenZipLibraryPath(), getExtractionRoot, inspection, requireLastWriteTime,
+                getAvailableBytes);
         }
         catch (OutOfMemoryException exception)
         {
@@ -72,10 +82,11 @@ internal static class SevenZipArchiveExtractor
         => ExtractArchiveEntries(archivePath, nativeLibraryPath, () => extractedTempDirectoryPath, null, requireLastWriteTime: false);
 
     private static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, string nativeLibraryPath, Func<string> getExtractionRoot,
-        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime)
+        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime, Func<string, ulong> getAvailableBytes = null)
     {
         try
         {
+            getAvailableBytes ??= GetAvailableBytes;
             List<ArchiveEntryMetadata> archiveEntries = [];
             // native生成より先に入力を所有し、書庫生成・解放の失敗でも外側の通常解放へ進みます。
             using (FileStream source = File.OpenRead(archivePath))
@@ -116,20 +127,40 @@ internal static class SevenZipArchiveExtractor
                     }
                     string extractedTempDirectoryPath = getExtractionRoot();
                     Dictionary<Entry, string> destinations = ResolveArchiveDestinations(entries, extractedTempDirectoryPath);
+                    UInt128 requiredBytes = GetRequiredBytes(entries, destinations);
+                    if (requiredBytes > 0 && requiredBytes > getAvailableBytes(extractedTempDirectoryPath))
+                    { throw new IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail); }
+
+                    var filesSelectedForExtraction = new HashSet<Entry>();
                     archiveFile.Extract(entry =>
                     {
                         string destination = destinations[entry];
                         // 既存の上書き禁止を保ち、検査済みの絶対宛先だけをnativeへ渡します。
-                        return entry.IsFolder || !File.Exists(destination) ? destination : null;
+                        if (!entry.IsFolder)
+                        {
+                            if (File.Exists(destination)) { return null; }
+                            filesSelectedForExtraction.Add(entry);
+                        }
+                        return destination;
                     }, null);
                     CheckExtractedReparsePoints(extractedTempDirectoryPath);
 
                     foreach (Entry entry in entries)
                     {
                         string destination = destinations[entry];
-                        // メタデータ取得は消失やアクセス拒否を例外で伝え、実在ファイルのサイズ不一致だけを入力として拒否します。
-                        if (!entry.IsFolder && (ulong)LongPathFileSystem.GetFileMetadata(destination).Length != entry.Size)
-                        { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, entry.FileName); }
+                        if (!entry.IsFolder)
+                        {
+                            // メタデータ取得は消失やアクセス拒否を例外で伝えます。
+                            ulong actualSize = (ulong)LongPathFileSystem.GetFileMetadata(destination).Length;
+                            if (actualSize != entry.Size)
+                            {
+                                // 同梱ライブラリが展開中の書込み故障を返さず、途中のファイルが残る場合があります。
+                                if (actualSize < entry.Size && filesSelectedForExtraction.Contains(entry)
+                                    && entry.Size - actualSize > getAvailableBytes(Path.GetDirectoryName(destination)))
+                                { throw new IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail); }
+                                throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, entry.FileName);
+                            }
+                        }
                         archiveEntries.Add(new ArchiveEntryMetadata
                         {
                             FileName = Path.GetRelativePath(extractedTempDirectoryPath, destination),
@@ -160,6 +191,45 @@ internal static class SevenZipArchiveExtractor
             throw new InvalidDataException(rejection.Message, rejection);
         }
     }
+
+    private static UInt128 GetRequiredBytes(IEnumerable<Entry> entries, Dictionary<Entry, string> destinations)
+    {
+        UInt128 bytes = 0;
+        var countedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Entry entry in entries)
+        {
+            if (entry.IsFolder) { continue; }
+            string destination = destinations[entry];
+            if (countedPaths.Add(destination) && !File.Exists(destination)) { bytes += entry.Size; }
+        }
+        return bytes;
+    }
+
+    private static ulong GetAvailableBytes(string directoryPath)
+    {
+        string directory = Path.GetFullPath(directoryPath);
+        while (true)
+        {
+            // UNCの共有ルートには末尾の区切りが必要です。ユーザーのクォータを反映した空きを受け取ります。
+            string extendedPath = LongPathFileSystem.ToExtendedPath(directory);
+            if (!Path.EndsInDirectorySeparator(extendedPath)) { extendedPath += Path.DirectorySeparatorChar; }
+            if (GetDiskFreeSpaceEx(extendedPath, out ulong availableBytes, IntPtr.Zero, IntPtr.Zero)) { return availableBytes; }
+
+            int errorCode = Marshal.GetLastWin32Error();
+            // 展開先がまだ無い場合は、作成せずに同じボリューム上の直近の既存親を照会します。
+            string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
+            if (parent == null || errorCode is not (ErrorFileNotFound or ErrorPathNotFound))
+            {
+                var error = new Win32Exception(errorCode);
+                throw new IOException(error.Message, error);
+            }
+            directory = parent;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(string directoryPath, out ulong availableBytes, IntPtr totalBytes, IntPtr totalFreeBytes);
 
     private static void CheckExtractedReparsePoints(string extractedTempDirectoryPath)
     {

@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "Installation was aborted because the last write time could not be restored for a file inside the archive.\nArchive: {0}\nTarget: {1}\nDetails: {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "The archive entry does not contain a last write time.",
   "Warn_ArchiveBundledSevenZipMissingDetail": "The bundled archive extraction library could not be found.",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "There is not enough free space at the archive extraction destination.",
   "Msg_confirm_lr2_song_db_sync_data_resync": "Rebuild all generated information in the folder / song tables. Levels will return to the values defined in the charts. Resync now?",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "Close LR2 before continuing.\nThis will add or repair play-log tables and triggers in the player score DB.\nExisting score/player tables will not be changed.\nBack up the score DB first if needed.\n\nContinue?",
   "Msg_success_lr2_play_history_schema_install_or_repair": "Updated the LR2 play-log schema. Plays will be recorded from now on.",

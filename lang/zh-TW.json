@@ -918,6 +918,7 @@
   "Warn_ArchiveTimestampRestoreFailed": "由於無法還原封存檔內檔案的最後寫入時間，已中止安裝。\n封存檔: {0}\n目標: {1}\n詳細資訊: {2}",
   "Warn_ArchiveLastWriteTimeMissingDetail": "封存檔項目中沒有記錄最後寫入時間。",
   "Warn_ArchiveBundledSevenZipMissingDetail": "找不到隨附的封存檔解壓縮程式庫。",
+  "Warn_ArchiveExtractionDiskSpaceInsufficientDetail": "封存檔解壓縮目的地的可用空間不足。",
   "Msg_confirm_lr2_song_db_sync_data_resync": "將重新產生 folder / song 資料表中的全部產生資訊。等級將恢復為譜面中定義的值。是否重新同步？",
   "Msg_confirm_lr2_play_history_schema_install_or_repair": "請先關閉 LR2 再繼續。\n將在玩家成績資料庫中新增或修復遊玩紀錄用的資料表與觸發程序。\n不會變更既有的 score / player 資料表。\n如有需要，請先備份成績資料庫。\n\n要繼續嗎？",
   "Msg_success_lr2_play_history_schema_install_or_repair": "已更新 LR2 遊玩紀錄結構描述。安裝後的遊玩將開始記錄。",

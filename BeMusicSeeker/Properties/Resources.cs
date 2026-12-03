@@ -2157,6 +2157,7 @@ public class Resources
 
 
     public static string Warn_ArchiveBundledSevenZipMissingDetail => ResourceManager.GetString("Warn_ArchiveBundledSevenZipMissingDetail", resourceCulture);
+    public static string Warn_ArchiveExtractionDiskSpaceInsufficientDetail => ResourceManager.GetString("Warn_ArchiveExtractionDiskSpaceInsufficientDetail", resourceCulture);
     public static string SettingValidation_SectionMessageFormat => ResourceManager.GetString("SettingValidation_SectionMessageFormat", resourceCulture);
 
     public static string Error_InvalidTableListUri => ResourceManager.GetString("Error_InvalidTableListUri", resourceCulture);
