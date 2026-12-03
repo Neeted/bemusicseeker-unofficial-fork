@@ -77,7 +77,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(handler.Requests.Any(uri => uri.Host == "mirror.invalid"));
         Assert.IsTrue(diagnostics.Any(message => message.Contains("paused_host host=quota.invalid", StringComparison.Ordinal)));
         CollectionAssert.AreEquivalent(new[] { a, b, c }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
-        Assert.AreEqual(CollectionSummary(3, 0, 3, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(3, 0, 3, 0, 0, 0, stoppedHost: "quota.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>配布物の実503ホストへのメタ転送を抑止し、残りの異なる取得元を利用できます。</summary>
@@ -109,7 +109,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(handler.Requests.Any(uri => uri.Host == "api.bmssearch.net"));
         Assert.IsTrue(handler.Requests.Any(uri => uri.Host == "lr2ir.com"));
         CollectionAssert.AreEqual(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
-        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0, stoppedHost: "quota.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>認める転送コードは相対Locationを実応答URIに対して解決し、同じ判定を各GETへ渡します。</summary>
@@ -162,6 +162,82 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
         Assert.AreEqual(expectedRequests, handler.Requests.Count);
         Assert.IsTrue(handler.Requests.All(uri => uri.Host == "source.invalid"));
+    }
+
+    /// <summary>非HTTP(S)への転送を送信せず、索引の応答なら照会失敗、配布候補なら未対応方式と表示します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionHttp_UnsupportedRedirectDistinguishesIndexAndDistribution(bool index)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        Uri original = new(index ? "https://gingerrush.com/api/v1/files/package/" + md5 : "https://files.invalid/work.zip");
+        using var handler = new CollectionHttpHandler((uri, _) =>
+        {
+            Assert.AreEqual(original, uri);
+            return Task.FromResult(WireRedirect("ftp://other.invalid/work.zip", HttpStatusCode.Found));
+        });
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, index ? "GingerRush" : "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, index ? null : original.AbsoluteUri)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(original, handler.Requests.Single());
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, reasons: index ? (0, 0, 1, 0, 0) : (0, 0, 0, 0, 1)),
+            dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+    }
+
+    /// <summary>別譜面の配布候補と明示文書が一つの転送拒否を共有しても、先着用途にかかわらず理由を用途ごとに判定します。</summary>
+    [TestMethod]
+    [DataRow("header", true)]
+    [DataRow("header", false)]
+    [DataRow("data", true)]
+    [DataRow("data", false)]
+    [DataRow("manifest", true)]
+    [DataRow("manifest", false)]
+    public async Task CollectionHttp_SharedUnsupportedRedirectDistinguishesEachDocumentFromDistribution(string kind, bool documentFirst)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        bool manifest = kind == "manifest";
+        Uri page = new(manifest ? "https://venue.bmssearch.net/entry/17" : "https://pages.invalid/author");
+        Uri shared = new(manifest ? "https://venue.bmssearch.net/entry/17/manifest" : "https://pages.invalid/shared");
+        Uri header = new("https://pages.invalid/header");
+        Uri wrong = new("https://files.invalid/wrong.zip");
+        using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri switch
+        {
+            _ when uri == shared => WireRedirect("ftp://other.invalid/work.zip", HttpStatusCode.Found),
+            _ when uri == header => WireResponse("""{"data_url":"/shared"}""", "application/json"),
+            _ when uri == wrong => WireResponse("f"),
+            _ when uri == page && manifest => WireResponse(
+                """<a href="bndlr://manifest/bms?url=https%3A%2F%2Fvenue.bmssearch.net%2Fentry%2F17%2Fmanifest">manifest</a>""", "text/html"),
+            _ when uri == page => WireResponse(kind == "header" ? """<meta name="bmstable" content="/shared">"""
+                : """<meta name="bmstable" content="/header">""", "text/html"),
+            _ => throw new AssertFailedException("許可されていない転送先 " + uri)
+        }));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "Urls"));
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        object documentRow = CollectionRow(a, page.AbsoluteUri), wrongRow = CollectionRow(a, wrong.AbsoluteUri);
+        object downloadRow = CollectionRow(b, shared.AbsoluteUri);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync(documentFirst ? [documentRow, wrongRow, downloadRow] : [downloadRow, documentRow, wrongRow])
+            .WaitAsync(TestContext.CancellationToken);
+
+        Uri[] documentRequests = kind == "data" ? [page, header] : [page];
+        Uri[] expected = documentFirst ? [.. documentRequests, shared, wrong] : [shared, .. documentRequests, wrong];
+        CollectionAssert.AreEqual(expected, handler.Requests.ToArray());
+        // 文書側の内容不一致を加えて、二つの理由が単に入れ替わった場合も検出します。
+        Assert.AreEqual(CollectionSummary(2, 0, 0, 0, 2, 0, reasons: (0, 0, 1, 0, 1)), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual("f", install.Inspections.Single());
+        Assert.IsTrue(install.Disposed);
+        Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
     }
 
     /// <summary>ヘッダー期限を転送の途中で更新せず、利用者取消と区別して開始済み送信の終端まで待ちます。</summary>
@@ -594,7 +670,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             .WaitAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(exceeds ? 0 : 1, install.Inspections.Count);
-        Assert.AreEqual(CollectionSummary(1, 0, exceeds ? 0 : 1, 0, exceeds ? 1 : 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(1, 0, exceeds ? 0 : 1, 0, exceeds ? 1 : 0, 0, reasons: (0, 1, 0, 0, 0)), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>同一最終URIでも、元の圧縮長または符号化だけが違う別応答の実譜面を両方評価します。</summary>

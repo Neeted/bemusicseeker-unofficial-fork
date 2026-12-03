@@ -190,7 +190,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.AreEqual(TimeSpan.FromSeconds(50), gateway.Requests.Last().Timeout);
             Assert.AreEqual(2, gateway.Writes);
             Assert.AreEqual(2, install.Inspections.Count);
-            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Last().MessageBoxText);
+            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, reasons: (0, 1, 0, 0, 0)), dialogs.Messages.Last().MessageBoxText);
         }
         finally
         {
@@ -229,7 +229,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         CollectionAssert.AreEqual(new[] { "https://proxy.invalid/redirect.zip", "https://files.invalid/case.zip", "https://files.invalid/Case.zip" },
             gateway.Requests.Select(item => item.Uri.AbsoluteUri).ToArray());
         Assert.AreEqual(b, install.Applies.Single().Choices.Single().Md5);
-        Assert.AreEqual(CollectionSummary(4, 0, 1, 0, 3, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(4, 0, 1, 0, 3, 0, reasons: (0, 0, 3, 0, 0), stoppedHost: "rate.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>同じ最終URI・宣言長でも、HTML応答で選択した表の譜面と、別の入口のバイナリ応答の譜面をどちらの順でも取得します。</summary>
@@ -324,7 +324,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*", SearchOption.AllDirectories));
         Assert.AreEqual(named ? 1 : 0, install.Inspections.Count(body => body == table));
         Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
-        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 1, 0, reasons: named ? (0, 0, 0, 1, 0) : (1, 0, 0, 0, 0)), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>設定した文書の3 MiB上限とファイルの上限を独立に適用します。宣言長で拒否した本文は読まず、未知長を打ち切った後も、同じ通常ページを再試行せず、有効な別用途では実体を完読・採用します。</summary>
@@ -447,19 +447,19 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>通常の最終導入では利用者取消を無効にし、終了要求は実導入と入力回収を待ちます。導入故障は終了要求と重なっても元の故障を返します。</summary>
+    /// <summary>最終導入では利用者取消を無効にし、終了要求は実導入と入力回収を待ちます。導入側が報告する失敗は、終了要求がなければ確定件数とともに要約に含めます。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task CollectionApplyTerminal_KeepsFactsAndOriginalFailure(bool shutdown, bool failed)
+    public async Task CollectionApplyTerminal_KeepsFactsAndReportsInstallFailure(bool shutdown, bool failed)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], missing = CollectionMd5s[3], owned = CollectionMd5s[4];
         string extraInstalled = CollectionMd5s[5], extraPending = new string('1', 32);
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
-        Exception originalFailure = new IOException("collection-install-test");
+        var reportedFailure = new IOException("collection-install-test");
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -482,8 +482,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult());
                 entered.TrySetResult(token);
                 await release.Task;
-                if (shutdown && failed) { originalFailure = new OperationCanceledException("collection-install-test", token); }
-                return CollectionInstallResult(pending: [b]) with { Failure = failed ? originalFailure : null, PendingPackageMd5s = new HashSet<string> { b, extraPending } };
+                Exception? failure = failed ? shutdown ? new OperationCanceledException("collection-install-test", token) : reportedFailure : null;
+                return CollectionInstallResult(pending: [b]) with { Failure = failure, PendingPackageMd5s = new HashSet<string> { b, extraPending } };
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
@@ -524,26 +524,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(install.Disposed);
             Assert.IsEmpty(dialogs.Messages);
             release.TrySetResult();
-            if (shutdown && failed)
-            {
-                OperationCanceledException failure = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
-                    () => operation.WaitAsync(TestContext.CancellationToken));
-                Assert.AreSame(originalFailure, failure);
-                Assert.IsTrue(operation.IsFaulted);
-            }
-            else if (failed)
-            {
-                Assert.AreSame(originalFailure, await Assert.ThrowsExactlyAsync<IOException>(
-                    () => operation.WaitAsync(TestContext.CancellationToken)));
-            }
-            else { await operation.WaitAsync(TestContext.CancellationToken); }
+            await operation.WaitAsync(TestContext.CancellationToken);
             Assert.IsTrue(install.Disposed);
             Assert.IsTrue(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
             Assert.AreEqual(4, install.Applies.Count);
             if (shutdown) { Assert.IsEmpty(dialogs.Messages); }
             else
             {
-                Assert.AreEqual(CollectionSummary(5, 1, 1, 1, 2, 0, extraInstalled: 1, extraPending: 1),
+                Assert.AreEqual(CollectionSummary(5, 1, 1, 1, failed ? 1 : 2, 0, extraInstalled: 1, extraPending: 1,
+                    reasons: (1, 0, 0, failed ? 0 : 1, 0), installFailed: failed),
                     dialogs.Messages.Single().MessageBoxText);
             }
             Assert.IsFalse(progress.Last().IsActive);
@@ -554,8 +543,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally
         {
             release.TrySetResult();
-            try { await operation; }
-            catch (Exception error) when (ReferenceEquals(error, originalFailure)) { }
+            await operation;
         }
     }
 
@@ -820,12 +808,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>部分確定後の導入失敗と回収失敗を上位へ返し、所持・保留の確定件数も利用者へ届けます。</summary>
+    /// <summary>部分確定後は導入側が報告する失敗を要約に含め、上位には独立した回収故障だけを返します。導入・保留の確定件数はどの場合も利用者に届けます。</summary>
     [TestMethod]
     [DataRow("apply")]
     [DataRow("cleanup")]
     [DataRow("both")]
-    public async Task CollectionFailure_ReportsConfirmedFactsAndReturnsEveryFailure(string failure)
+    public async Task CollectionFailure_ReportsConfirmedFactsAndOnlyPropagatesIndependentFailure(string failure)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1];
@@ -850,23 +838,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(a, "https://files.invalid/a.zip"), CollectionRow(b, "https://files.invalid/b.zip")]);
-        switch (failure)
-        {
-            case "apply":
-                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation);
-                break;
-            case "cleanup":
-                Assert.AreSame(cleanupFailure, await Assert.ThrowsExactlyAsync<IOException>(() => operation));
-                break;
-            default:
-                AggregateException combined = await Assert.ThrowsExactlyAsync<AggregateException>(() => operation);
-                Assert.IsTrue(combined.Flatten().InnerExceptions.Contains(cleanupFailure));
-                Assert.IsTrue(combined.Flatten().InnerExceptions.Any(error => error is InvalidOperationException));
-                break;
-        }
+        if (failure == "apply") { await operation; }
+        else { Assert.AreSame(cleanupFailure, await Assert.ThrowsExactlyAsync<IOException>(() => operation)); }
 
         Assert.IsTrue(install.Disposed);
-        Assert.AreEqual(CollectionSummary(2, 0, 1, 1, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 1, 0, 0, installFailed: failure != "cleanup"), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(MessageBoxImage.Information, dialogs.Messages.Single().Icon);
     }
 
     /// <summary>配布ページの上限を3 MiBに上げても索引の2 MiB上限は保ち、有効な候補を含む超過索引を拒否して次の取得元で導入します。</summary>
@@ -994,7 +972,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
             CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip", "/c.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
             CollectionAssert.AreEqual(companionStarted ? new[] { b, a, c, d } : new[] { b, a, d }, submitted.SelectMany(md5s => md5s).ToArray());
-            Assert.AreEqual(companionStarted ? CollectionSummary(6, 2, 4, 0, 0, 0, extraInstalled: 1) : CollectionSummary(6, 2, 3, 0, 1, 0, extraInstalled: 1),
+            Assert.AreEqual(companionStarted ? CollectionSummary(6, 2, 4, 0, 0, 0, extraInstalled: 1) : CollectionSummary(6, 2, 3, 0, 1, 0, extraInstalled: 1, reasons: (0, 0, 0, 1, 0)),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -1009,6 +987,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("cancel")]
     [DataRow("cancel-then-shutdown")]
     [DataRow("failure")]
+    [DataRow("fault")]
     [DataRow("shutdown")]
     public async Task CollectionDeferredApply_UsesAcquiredInputsAfterCancellation(string terminal)
     {
@@ -1069,6 +1048,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     early.TrySetResult(token);
                     await releaseEarly.Task;
                     if (terminal == "failure") { return CollectionInstallResult() with { Failure = original }; }
+                    if (terminal == "fault") { throw original; }
                 }
                 return CollectionInstallResult();
             },
@@ -1145,7 +1125,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 Assert.IsEmpty(dialogs.Messages);
                 releaseCleanup.Set();
             }
-            if (terminal == "failure")
+            if (terminal == "fault")
             {
                 Assert.AreSame(original, await Assert.ThrowsExactlyAsync<IOException>(() => operation).WaitAsync(TestContext.CancellationToken));
             }
@@ -1161,6 +1141,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (terminal == "cancel")
             {
                 Assert.AreEqual(CollectionSummary(5, 0, 2, 1, 1, 1, extraInstalled: 1), dialogs.Messages.Single().MessageBoxText);
+            }
+            else if (terminal is "failure" or "fault")
+            {
+                Assert.AreEqual(CollectionSummary(5, 0, 1, 0, 1, 0, installFailed: terminal == "failure"),
+                    dialogs.Messages.Single().MessageBoxText);
             }
             if (terminal == "shutdown" || finalShutdown) { Assert.IsEmpty(dialogs.Messages); }
         }
@@ -1259,7 +1244,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(install.Applies.All(batch => !batch.KeepUnresolved));
         Assert.IsTrue(diagnostics.Any(message => message.Contains("paused_host host=paused.invalid", StringComparison.Ordinal)));
         Assert.IsTrue(diagnostics.Any(message => message.Contains("candidate_failed source=BmsSearch", StringComparison.Ordinal)));
-        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0, stoppedHost: "paused.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>初段で実際に登録済みの保留を返された場合はその件数を保持し、本体を探さず再提出しません。</summary>
@@ -1406,7 +1391,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(install.Disposed);
         Assert.IsEmpty(install.Applies);
         Assert.AreEqual(1, gateway.Requests.Count);
-        Assert.IsEmpty(dialogs.Messages);
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
     }
 
     /// <summary>最初の索引書庫から拾った同梱差分にも、同じ書庫・後続書庫双方の本体照合で索引の役割を保持します。</summary>
@@ -1485,7 +1471,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         string[] expected = [page.AbsolutePath, .. Enumerable.Range(0, normalCount).Select(i => $"/{i}.zip"), .. new[] { "/large.zip", "/target.zip" }.Take(64 - normalCount)];
         CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
         CollectionAssert.AreEqual(normalCount == 62 ? new[] { "a" } : Array.Empty<string>(), install.Inspections.ToArray());
-        Assert.AreEqual(normalCount == 62 ? CollectionSummary(1, 0, 1, 0, 0, 0) : CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(normalCount == 62 ? CollectionSummary(1, 0, 1, 0, 0, 0)
+            : CollectionSummary(1, 0, 0, 0, 1, 0, reasons: normalCount == 63 ? (0, 1, 0, 0, 0) : (1, 0, 0, 0, 0)), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>先に深さを使い切った共有ページを、同一開始の短い枝と別の開始行から本文を再受信せず再評価します。追加素材の経路にも同じ深さ上限を適用します。</summary>
@@ -1761,15 +1748,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(a, "https://files.invalid/body.zip", "https://files.invalid/diff.zip"),
              CollectionRow(b, "https://files.invalid/individual-b.zip"), CollectionRow(c, "https://files.invalid/next.zip")]);
-        if (cancel) { await operation.WaitAsync(TestContext.CancellationToken); }
-        else { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation).WaitAsync(TestContext.CancellationToken); }
+        await operation.WaitAsync(TestContext.CancellationToken);
 
         CollectionAssert.AreEqual(new[] { "/diff.zip", "/body.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
         Assert.AreEqual(2, install.Applies.Count);
         Assert.IsTrue(install.Disposed);
         string summary = pending
-            ? CollectionSummary(3, 0, 0, 2, cancel ? 0 : 1, cancel ? 1 : 0, extraPending: 1)
-            : CollectionSummary(3, 0, 2, 0, cancel ? 0 : 1, cancel ? 1 : 0, extraInstalled: 1);
+            ? CollectionSummary(3, 0, 0, 2, 0, cancel ? 1 : 0, extraPending: 1, installFailed: !cancel)
+            : CollectionSummary(3, 0, 2, 0, 0, cancel ? 1 : 0, extraInstalled: 1, installFailed: !cancel);
         Assert.AreEqual(summary, dialogs.Messages.Single().MessageBoxText);
     }
 
@@ -1977,8 +1963,24 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         => new(new HashSet<string>(owned ?? []), new HashSet<string>(), new HashSet<string>(pending ?? []));
 
     private static string CollectionSummary(int total, int owned, int installed, int pending, int missing, int canceled,
-        int extraInstalled = 0, int extraPending = 0)
-        => string.Format(Resources.Msg_PlaylistCollectionResult, total, owned, installed, pending, missing, canceled, extraInstalled, extraPending);
+        int extraInstalled = 0, int extraPending = 0, (int NoCandidate, int SizeLimit, int Unavailable, int Content, int Unsupported)? reasons = null,
+        string? stoppedHost = null, bool installFailed = false)
+    {
+        var lines = new List<string> { string.Format(Resources.Msg_PlaylistCollectionResultCounts, total, owned, installed, pending, missing, canceled) };
+        if (extraInstalled > 0 || extraPending > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultAdditional, extraInstalled, extraPending));
+        }
+        if (missing > 0)
+        {
+            (int NoCandidate, int SizeLimit, int Unavailable, int Content, int Unsupported) expected = reasons ?? (missing, 0, 0, 0, 0);
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultMissing,
+                expected.NoCandidate, expected.SizeLimit, expected.Unavailable, expected.Content, expected.Unsupported));
+        }
+        if (stoppedHost != null) { lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultStoppedHosts, stoppedHost)); }
+        if (installFailed) { lines.Add(Resources.Msg_PlaylistCollectionResultInstallFailed); }
+        return string.Join(Environment.NewLine, lines);
+    }
 
     private static AppHttpResponse CollectionResponse(Uri request, string text)
         => CollectionTextResponse(request, text, "application/zip");

@@ -914,7 +914,9 @@ To collect charts from a whole table, select its `[NO SONG]` node and click `Aut
 
 Both commands also install unowned charts from the packages downloaded during the search, grouped by work. This includes works outside the selected rows or tables. Charts with an unresolved destination stay in Pending. Requests are limited to finding the target charts.
 
-The status bar shows how many charts have been processed and which sources are being searched, files are downloading, or packages are being checked or installed. Use Cancel on the parent row to stop collection. The result shows how many target charts you already owned, were installed this time, remain pending, could not be obtained, or were left unprocessed by cancellation. It also shows how many other charts were installed or left pending.
+The status bar shows how many charts have been processed and which searches, downloads, checks, and installations are in progress. Use Cancel on the parent row to stop searching. Collection then installs the packages already downloaded or places them in Pending.
+
+The result shows how many target charts you already owned, were installed, were placed in Pending, could not be obtained, or were left unprocessed by cancellation. It also shows any charts outside the selection that were installed or placed in Pending. The breakdown for missing charts shows whether there were no candidates, a file exceeded the size limit, a source was paused or a request failed, a package could not be extracted or did not contain the chart, or only unsupported URLs were available. Paused sources are listed by host name.
 
 ### Playlist Lamp Viewer
 

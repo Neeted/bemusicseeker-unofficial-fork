@@ -1430,18 +1430,21 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Playlist_collection_download_unknown" xml:space="preserve">
     <value>受信中　{0:0.0} MiB</value>
   </data>
-  <data name="Msg_PlaylistCollectionResult" xml:space="preserve">
-    <value>譜面の自動収集結果
-
-対象譜面：{0}
-所持済み：{1}
-今回導入：{2}
-保留：{3}
-未取得：{4}
-キャンセルにより未処理：{5}
-
-対象外の追加導入：{6}
-対象外の追加保留：{7}</value>
+  <data name="Msg_PlaylistCollectionResultCounts" xml:space="preserve">
+    <value>自動収集が完了しました。（対象 {0} 件）
+所持済み {1} / 導入 {2} / 保留 {3} / 未取得 {4} / 取消 {5}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultAdditional" xml:space="preserve">
+    <value>選択外の作品: 導入 {0} / 保留 {1}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultMissing" xml:space="preserve">
+    <value>未取得の内訳: 候補なし {0} / サイズ上限 {1} / 取得元の停止・通信失敗 {2} / 内容が一致しない・展開できない {3} / 未対応のURL {4}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultStoppedHosts" xml:space="preserve">
+    <value>停止した取得元: {0}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultInstallFailed" xml:space="preserve">
+    <value>導入に失敗した作品があります。</value>
   </data>
   <data name="Playlist_sync_progress_label_format" xml:space="preserve">
     <value>プレイリストの同期 {0}/{1}</value>

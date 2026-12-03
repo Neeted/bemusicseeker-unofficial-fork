@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -23,9 +22,17 @@ internal sealed record PlaylistManualUrlResult(PlaylistUrlDownloadResultKind Kin
 /// <summary>選択順に一意にした譜面と、選択行ごとの取得元です。</summary>
 internal sealed record PlaylistCollectionTarget(string Md5, IReadOnlyList<PlaylistCollectionRowUrls> Rows);
 
-/// <summary>収集の確定結果です。保留・未取得と、取消により未処理の譜面を区別します。</summary>
+/// <summary>未取得の譜面を、対象ごとに一つの理由へ集計した結果です。</summary>
+internal readonly record struct PlaylistCollectionMissingBreakdown(int NoCandidate, int SizeLimit, int Unavailable, int Content, int UnsupportedScheme)
+{
+    /// <summary>理由を確定した未取得の譜面数です。</summary>
+    internal int Total => NoCandidate + SizeLimit + Unavailable + Content + UnsupportedScheme;
+}
+
+/// <summary>譜面の確定件数、停止したホスト、導入側が報告する失敗の有無です。</summary>
 internal sealed record PlaylistCollectionResult(int Total, int AlreadyOwned, int Installed, int Pending,
-    int Missing, int Canceled, int AdditionalInstalled = 0, int AdditionalPending = 0);
+    int Canceled, int AdditionalInstalled, int AdditionalPending, PlaylistCollectionMissingBreakdown Missing,
+    IReadOnlyList<string> StoppedHosts, bool InstallFailed);
 
 /// <summary>確定した件数と、処理や回収が完了できなかった原因を、終端で独立して通知します。</summary>
 internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Result, Exception Failure);
@@ -44,8 +51,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private const int MaxPageDepth = 4;
     private const int MaxLinksPerPagePath = 64;
 
-    private Exception installFailure;
+    private bool installFailed;
 
+    // 値が大きい理由を優先します。候補なしは他の理由が記録されなかった場合に使います。
+    private enum Rejection { NoCandidate, UnsupportedScheme, Content, Unavailable, SizeLimit }
     private enum Outcome { Unfinished, AlreadyOwned, Installed, Pending, Missing, Canceled }
     private enum Stage { NotStarted, ManualSearch, ChartSearch, ChartReady, BodySearch, BodyReady, Deferred, Done }
 
@@ -55,6 +64,12 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal string Md5 => input.Md5;
         internal IReadOnlyList<PlaylistCollectionRowUrls> Rows => input.Rows;
         internal Outcome Outcome { get; set; }
+        internal Rejection Rejection { get; private set; }
+
+        internal void RecordRejection(Rejection reason)
+        {
+            if (reason > Rejection) { Rejection = reason; }
+        }
         // 同梱作品の保留が確定した後も、対象自身の探索と導入は続けます。
         internal bool HasConfirmedPending { get; set; }
         internal ChartMatch Chart { get; set; }
@@ -62,7 +77,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal bool BodyRequiresSelectedMd5 { get; set; }
         internal volatile Stage Stage;
         internal HashSet<LookupRequest> ReadLookups { get; } = [];
-        internal Dictionary<LookupRequest, Task<IReadOnlyList<PlaylistExternalPackageLookupResult>>> PendingLookups { get; set; }
+        internal Dictionary<LookupRequest, Task<LookupResult>> PendingLookups { get; set; }
         internal List<Offer> ObservedRoots { get; } = [];
         internal Dictionary<(string Root, string Uri, PlaylistCollectionDocumentKind Kind), (string FinalUri, PlaylistCollectionPages Pages)> ReadDifferencePages { get; } = [];
     }
@@ -197,6 +212,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         using var shutdownStop = CancellationTokenSource.CreateLinkedTokenSource(shutdownCancellation);
         shutdownToken = shutdownStop.Token;
         Exception operationFailure = null;
+        bool completedProcessing = false;
         try
         {
             try
@@ -207,8 +223,12 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 // 探索で送った取消は、開始済み作業の合流後にだけ最終受付へ進めます。
             }
-            shutdownToken.ThrowIfCancellationRequested();
-            await FinalizeAcquiredAsync(targets).ConfigureAwait(false);
+            if (!installFailed)
+            {
+                shutdownToken.ThrowIfCancellationRequested();
+                await FinalizeAcquiredAsync(targets).ConfigureAwait(false);
+                completedProcessing = !installFailed;
+            }
         }
         catch (OperationCanceledException failure) when (IsCancellation(failure, shutdownToken)) { }
         catch (Exception failure) { operationFailure = failure; }
@@ -222,31 +242,34 @@ internal sealed partial class PlaylistCollectionWorkflow(
             }
         }
 
+        int[] missing = new int[(int)Rejection.SizeLimit + 1];
         foreach (Target target in targets)
         {
             if (target.HasConfirmedPending && target.Outcome is (Outcome.Unfinished or Outcome.Missing))
             {
                 SetOutcome(target, Outcome.Pending);
             }
-            else if (target.Outcome == Outcome.Unfinished)
+            else if (target.Outcome == Outcome.Unfinished && completedProcessing)
             {
                 SetOutcome(target, searchCancellation.IsCancellationRequested ? Outcome.Canceled : Outcome.Missing);
             }
+            if (target.Outcome == Outcome.Missing) { missing[(int)target.Rejection]++; }
         }
         PublishProgress(() => completed = targets.Length);
         var result = new PlaylistCollectionResult(targets.Length,
             targets.Count(target => target.Outcome == Outcome.AlreadyOwned),
             targets.Count(target => target.Outcome == Outcome.Installed),
             targets.Count(target => target.Outcome == Outcome.Pending),
-            targets.Count(target => target.Outcome == Outcome.Missing),
             targets.Count(target => target.Outcome == Outcome.Canceled),
-            additionalInstalled.Count, additionalPending.Count);
+            additionalInstalled.Count, additionalPending.Count,
+            new(missing[(int)Rejection.NoCandidate], missing[(int)Rejection.SizeLimit], missing[(int)Rejection.Unavailable],
+                missing[(int)Rejection.Content], missing[(int)Rejection.UnsupportedScheme]),
+            Array.AsReadOnly(stoppedHosts.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray()), installFailed);
         return new PlaylistCollectionExecution(result, operationFailure);
     }
 
-    private bool IsCancellation(OperationCanceledException failure, CancellationToken expected) =>
-        expected.IsCancellationRequested && failure.CancellationToken == expected
-        && failure.InnerException == null && !ReferenceEquals(failure, installFailure);
+    private static bool IsCancellation(OperationCanceledException failure, CancellationToken expected) =>
+        expected.IsCancellationRequested && failure.CancellationToken == expected && failure.InnerException == null;
 
     private IEnumerable<Task> FindChart(Target target)
     {
@@ -265,7 +288,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 }
             }
             if (target.ReadLookups.Contains(request)) { continue; }
-            Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> lookup = GetLookup(target, request);
+            Task<LookupResult> lookup = GetLookup(target, request);
             yield return lookup;
             if (StopSearching(target)) { yield break; }
             IReadOnlyList<PlaylistExternalPackageLookupResult> results = ReadLookup(target, request, lookup);
@@ -292,10 +315,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
         }
     }
 
-    private Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> GetLookup(Target target, LookupRequest request)
+    private Task<LookupResult> GetLookup(Target target, LookupRequest request)
     {
         target.PendingLookups ??= [];
-        if (target.PendingLookups.TryGetValue(request, out Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> lookup))
+        if (target.PendingLookups.TryGetValue(request, out Task<LookupResult> lookup))
         {
             return lookup;
         }
@@ -304,12 +327,13 @@ internal sealed partial class PlaylistCollectionWorkflow(
         return lookup;
     }
 
-    private static IReadOnlyList<PlaylistExternalPackageLookupResult> ReadLookup(Target target, LookupRequest request,
-        Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> lookup)
+    private static IReadOnlyList<PlaylistExternalPackageLookupResult> ReadLookup(Target target, LookupRequest request, Task<LookupResult> lookup)
     {
         target.PendingLookups.Remove(request);
         target.ReadLookups.Add(request);
-        return lookup.GetAwaiter().GetResult();
+        LookupResult result = lookup.GetAwaiter().GetResult();
+        target.RecordRejection(result.Rejection);
+        return result.Candidates;
     }
 
     private static Offer[] CreateOffers(string source, IReadOnlyList<PlaylistExternalPackageLookupResult> results)
@@ -351,7 +375,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         {
             if (StopSearching(target)) { yield break; }
             if (target.ReadLookups.Contains(request)) { continue; }
-            Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> lookup = GetLookup(target, request);
+            Task<LookupResult> lookup = GetLookup(target, request);
             yield return lookup;
             if (StopSearching(target)) { yield break; }
             Offer[] offers = CreateOffers(request.Source, ReadLookup(target, request, lookup));
@@ -410,16 +434,32 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 yield return request;
                 if (StopSearching(target)) { yield break; }
                 hop = request.GetAwaiter().GetResult();
-                if (hop == null) { search.Failed = true; yield break; }
-                search.UnsupportedScheme |= hop.UnsupportedScheme;
+                if (hop == null)
+                {
+                    // 手動取込みでは、応答なしを従来の取得失敗として数えます。
+                    search.Failed = true;
+                    yield break;
+                }
+                // 共有する要求結果は転送拒否を保持し、明示された文書の読取りでは照会失敗として数えます。
+                target.RecordRejection(document && hop.Rejection == Rejection.UnsupportedScheme ? Rejection.Unavailable : hop.Rejection);
+                search.UnsupportedScheme |= hop.Rejection == Rejection.UnsupportedScheme;
+                search.Failed |= hop.Rejection == Rejection.Unavailable;
                 if (hop.Content == null) { yield break; }
                 yield return hop.Content;
                 if (StopSearching(target)) { yield break; }
                 payload = hop.Content.GetAwaiter().GetResult();
                 if (reopen || payload?.ReopenFor != (document || hop.DownloadPage ? BodyUse.Document : BodyUse.Download)) { break; }
             }
-            search.BlockedBySizeLimit |= !document && hop.FileName != null
-                && (hop.DeclaredFileSizeExceeded || payload?.FileSizeExceeded == true);
+            if (!document && hop.FileName != null && (hop.DeclaredFileSizeExceeded || payload?.FileSizeExceeded == true))
+            {
+                search.BlockedBySizeLimit = true;
+                target.RecordRejection(Rejection.SizeLimit);
+            }
+            if (payload?.TransportFailed == true)
+            {
+                search.Failed = true;
+                target.RecordRejection(Rejection.Unavailable);
+            }
             if (!document && hop.FileName != null && payload?.File != null)
             {
                 string nameKey = GetInspectionKey(hop);
@@ -432,7 +472,12 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 yield return inspection;
                 if (StopSearching(target)) { yield break; }
                 PlaylistCollectionArtifact artifact = inspection.GetAwaiter().GetResult();
-                if (artifact == null) { search.Failed = true; yield break; }
+                if (artifact == null)
+                {
+                    search.Failed = true;
+                    target.RecordRejection(Rejection.Content);
+                    yield break;
+                }
                 if (bodyOnly)
                 {
                     bool requireSelectedMd5 = RequiresSelectedMd5ForBody(offer.Role);
@@ -441,12 +486,17 @@ internal sealed partial class PlaylistCollectionWorkflow(
                         target.Body = artifact;
                         target.BodyRequiresSelectedMd5 = requireSelectedMd5;
                     }
+                    else { target.RecordRejection(Rejection.Content); }
                 }
                 else if (search.Manual is { Md5: null } or { IsDependency: true } ? artifact.Md5s.Count > 0 : artifact.Md5s.Contains(target.Md5))
                 {
                     target.Chart = new ChartMatch(artifact, offer.Role, roots, hop.FileName);
                 }
-                else { search.Failed = true; }
+                else
+                {
+                    search.Failed = true;
+                    target.RecordRejection(Rejection.Content);
+                }
                 yield break;
             }
             if ((!document && !hop.DownloadPage) || payload?.Page == null) { yield break; }
@@ -465,13 +515,22 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 finalPageKey = finalUri;
             }
             if (pageDepth == 0 || page.Remaining == 0) { yield break; }
-            if (!document && search.Manual != null)
+            bool EligibleRole(PlaylistPackageCandidateRole role) => bodyOnly ? role != PlaylistPackageCandidateRole.Diff
+                : RequiresSelectedMd5ForBody(offer.Role) || role == offer.Role || role == PlaylistPackageCandidateRole.Additional;
+            if (search.Manual == null)
+            {
+                if (payload.Page.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, EligibleRole))
+                {
+                    target.RecordRejection(Rejection.UnsupportedScheme);
+                }
+            }
+            else if (!document)
             {
                 search.UnsupportedScheme |= payload.Page.Download?.HasOnlyUnsupportedSchemes(offer.Role) == true;
             }
             IReadOnlyList<PlaylistCollectionPageLink> pageLinks = payload.Page.GetLinks(offer.Kind, target.Md5, offer.Role);
-            IEnumerable<Offer> children = pageLinks.Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source))
-                .Where(child => bodyOnly || RequiresSelectedMd5ForBody(offer.Role) || child.Role == offer.Role || child.Role == PlaylistPackageCandidateRole.Additional);
+            IEnumerable<Offer> children = pageLinks.Where(link => bodyOnly || EligibleRole(link.Role))
+                .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source));
             HashSet<(string Uri, PlaylistCollectionDocumentKind Kind)> childDifferences = bodyOnly ? [] : null;
             foreach (Offer child in children.OrderBy(child => CandidatePriority(child.Role, bodyOnly)))
             {
@@ -524,6 +583,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         PlaylistCollectionInstallChoice[] choices = [.. chosen.Select(target => new PlaylistCollectionInstallChoice(
             target.Md5, target.Chart.Artifact, target.Body, target.BodyRequiresSelectedMd5))];
         PlaylistCollectionInstallResult result = await CollectionInstall.ApplyAsync(choices, keepUnresolved, applyToken, acquired).ConfigureAwait(false);
+        installFailed = result.Failure != null;
         foreach (Target target in chosen)
         {
             if (result.AlreadyOwned.Contains(target.Md5)) { SetOutcome(target, Outcome.AlreadyOwned); }
@@ -532,8 +592,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 bool isPending = result.Pending.Contains(target.Md5);
                 if (isPending) { SetOutcome(target, Outcome.Pending); }
-                else if (applyToken.IsCancellationRequested) { continue; }
-                else if (!keepUnresolved && result.Failure == null)
+                else if (applyToken.IsCancellationRequested || result.Failure != null) { continue; }
+                else if (!keepUnresolved)
                 {
                     target.Stage = Stage.BodySearch;
                     ready.Enqueue(new SearchItem(target, Stage.BodySearch, FindBody(target).GetEnumerator()));
@@ -571,11 +631,6 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 target.HasConfirmedPending = true;
             }
-        }
-        if (result.Failure != null)
-        {
-            installFailure = result.Failure;
-            ExceptionDispatchInfo.Throw(installFailure);
         }
     }
 

@@ -71,6 +71,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                 {
                     if (chartReady.Count > 0) { await ApplyReadyAsync(chartReady, Stage.ChartReady, limit, ready).ConfigureAwait(false); }
                     else { await ApplyReadyAsync(bodyReady, Stage.BodyReady, limit, ready).ConfigureAwait(false); }
+                    if (installFailed) { await stop.CancelAsync().ConfigureAwait(false); }
                     continue;
                 }
 
@@ -172,53 +173,65 @@ internal sealed partial class PlaylistCollectionWorkflow
         return task;
     }
 
-    private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupAsync(
-        string source, Target target, PlaylistCollectionRowUrls row)
+    private sealed record LookupResult(IReadOnlyList<PlaylistExternalPackageLookupResult> Candidates, Rejection Rejection = Rejection.NoCandidate);
+
+    private async Task<LookupResult> LookupAsync(string source, Target target, PlaylistCollectionRowUrls row)
     {
         string host = PlaylistExternalPackageLookupService.GetLookupHost(source);
+        Rejection rejection = Rejection.NoCandidate;
+        void RecordRejection(Rejection reason)
+        {
+            if (reason > rejection) { rejection = reason; }
+        }
         bool MaySend(Uri destination)
         {
             try
             {
-                return target.Stage is (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
-                    && CanSendTo(destination) && !CollectionInstall.IsOwned(target.Md5);
+                if (target.Stage is not (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
+                    || token.IsCancellationRequested) { return false; }
+                if (!IsHostStopped(destination)) { return !CollectionInstall.IsOwned(target.Md5); }
+                RecordRejection(Rejection.Unavailable);
+                return false;
             }
             catch (Exception failure) { throw new InvalidOperationException("Playlist collection lookup could not check send permission.", failure); }
         }
-        if (StopSearching(target) || (host != null && stoppedHosts.ContainsKey(host))) { return []; }
+        if (StopSearching(target)) { return new([]); }
+        if (host != null && stoppedHosts.ContainsKey(host)) { return new([], Rejection.Unavailable); }
         using Activity activity = host == null ? null : BeginActivity(PlaylistCollectionStage.Lookup, source, target.Md5);
         try
         {
-            return await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
-                (uri, failure) => RecordCandidateFailure(failure, uri.Host, source)).ConfigureAwait(false);
+            IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
+                (uri, failure) => RecordRejection(RecordCandidateFailure(failure, uri.Host, source)),
+                () => RecordRejection(Rejection.UnsupportedScheme)).ConfigureAwait(false);
+            return new(candidates, rejection);
         }
         catch (OperationCanceledException failure) when (PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
         {
             // 取得元照会の送信と読取りは連結tokenを使います。応答解放の失敗は集約例外で伝わります。
-            return [];
+            return new([], rejection);
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
-            RecordCandidateFailure(failure, host, source);
-            return [];
+            RecordRejection(RecordCandidateFailure(failure, host, source));
+            return new([], rejection);
         }
     }
 
-    private bool CanSendTo(Uri destination)
-        => !token.IsCancellationRequested && !stoppedHosts.ContainsKey(destination.IdnHost);
+    private bool IsHostStopped(Uri destination) => stoppedHosts.ContainsKey(destination.IdnHost);
 
     private bool IsCandidateFailure(Exception failure)
         => failure is HttpRequestException or IOException or InvalidDataException or FormatException
             || (failure is OperationCanceledException && !token.IsCancellationRequested);
 
-    private void RecordCandidateFailure(Exception failure, string host, string source)
+    private Rejection RecordCandidateFailure(Exception failure, string host, string source)
     {
-        if (failure is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) { return; }
+        if (failure is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) { return Rejection.NoCandidate; }
         if (failure is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable })
         {
             StopHost((failure as AppHttpRequestException)?.ResponseUri?.IdnHost ?? host);
         }
         transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + Environment.NewLine + failure);
+        return Rejection.Unavailable;
     }
 
     private void StopHost(string host)

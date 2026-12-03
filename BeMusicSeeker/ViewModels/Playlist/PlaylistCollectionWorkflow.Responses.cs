@@ -36,7 +36,8 @@ internal sealed partial class PlaylistCollectionWorkflow
     }
 
     // 共有する受信結果には実受信量の判定を持たせ、保存名と宣言長の判定は要求ごとのHopに持たせます。
-    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null, bool FileSizeExceeded = false)
+    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null,
+        bool FileSizeExceeded = false, bool TransportFailed = false)
     {
         // この原本を指す検査は実行中も同じスケジューラーで管理し、別名の待ちには並列枠を使いません。
         internal Dictionary<string, Task<PlaylistCollectionArtifact>> Inspections { get; set; }
@@ -45,14 +46,18 @@ internal sealed partial class PlaylistCollectionWorkflow
     }
 
     private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content,
-        bool UnsupportedScheme = false, bool DeclaredFileSizeExceeded = false);
+        Rejection Rejection = Rejection.NoCandidate, bool DeclaredFileSizeExceeded = false)
+    {
+        internal static Hop Rejected(Rejection reason) => new(null, null, false, false, null, reason);
+    }
 
     private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen)
     {
         (string AbsoluteUri, bool reopen) key = (uri.AbsoluteUri, reopen);
         if (!requests.TryGetValue(key, out Task<Hop> result))
         {
-            if (!CanSendTo(uri) || StopSearching(target)) { return Task.FromResult<Hop>(null); }
+            if (StopSearching(target)) { return Task.FromResult<Hop>(null); }
+            if (IsHostStopped(uri)) { return Task.FromResult(Hop.Rejected(Rejection.Unavailable)); }
             result = StartWork(() => FetchHopAsync(uri, offer));
             requests.Add(key, result);
         }
@@ -66,6 +71,14 @@ internal sealed partial class PlaylistCollectionWorkflow
     private async Task<Hop> FetchHopAsync(Uri uri, Offer offer)
     {
         TaskCompletionSource<Payload> owner = null;
+        bool blockedByStoppedHost = false;
+        bool CanSendTo(Uri destination)
+        {
+            if (token.IsCancellationRequested) { return false; }
+            blockedByStoppedHost = IsHostStopped(destination);
+            return !blockedByStoppedHost;
+        }
+
         using Activity activity = BeginActivity(PlaylistCollectionStage.Download, offer.Source, uri.Host + uri.AbsolutePath);
         Uri final;
         Payload payload;
@@ -80,7 +93,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 return null;
             }
-            if (response == null) { return null; }
+            if (response == null) { return blockedByStoppedHost ? Hop.Rejected(Rejection.Unavailable) : null; }
             using (var scope = new CollectionResponseScope(response))
             {
                 try
@@ -89,18 +102,19 @@ internal sealed partial class PlaylistCollectionWorkflow
                     if (final == null || !final.IsAbsoluteUri || !PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(final))
                     {
                         transfer.LogDownload("playlist_collection unsupported_response_uri source=" + uri.Host);
-                        return new Hop(final, null, false, false, null, UnsupportedScheme: true);
+                        return Hop.Rejected(Rejection.UnsupportedScheme);
                     }
                     if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                     {
                         StopHost(final.IdnHost);
-                        return null;
+                        return Hop.Rejected(Rejection.Unavailable);
                     }
                     if ((int)response.StatusCode >= 400)
                     {
                         if (response.StatusCode != HttpStatusCode.NotFound)
                         {
                             transfer.LogDownload("playlist_collection response_failure host=" + final.Host + " status=" + (int)response.StatusCode);
+                            return Hop.Rejected(Rejection.Unavailable);
                         }
                         return null;
                     }
@@ -160,7 +174,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         catch (UnsupportedCollectionRedirectException failure)
         {
             RecordCandidateFailure(failure, uri.Host, offer.Source);
-            return new Hop(null, null, false, false, null, UnsupportedScheme: true);
+            return Hop.Rejected(Rejection.UnsupportedScheme);
         }
         catch (OperationCanceledException failure) when (selected != null && token.IsCancellationRequested
             && failure.CancellationToken == token && failure.InnerException == null)
@@ -170,8 +184,10 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
-            RecordCandidateFailure(failure, uri.Host, offer.Source);
-            return null;
+            Rejection reason = RecordCandidateFailure(failure, uri.Host, offer.Source);
+            // 別の入口が既に同じ応答を待っていても、受信の失敗を共有します。
+            if (reason == Rejection.Unavailable) { owner?.TrySetResult(new Payload(TransportFailed: true)); }
+            return reason == Rejection.NoCandidate ? null : Hop.Rejected(reason);
         }
         finally { owner?.TrySetResult(null); }
     }

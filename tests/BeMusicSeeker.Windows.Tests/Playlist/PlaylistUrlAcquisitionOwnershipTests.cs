@@ -4,9 +4,11 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
@@ -213,7 +215,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 fixture.Database).OpenSongDbReadOnly();
             Assert.AreEqual(installedX, database.Table<LR2SongDB.song>().Single(row => row.hash == x).path);
             Assert.AreEqual(installedY, database.Table<LR2SongDB.song>().Single(row => row.hash == y).path);
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 2, 0),
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 2, 0),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -291,7 +294,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsEmpty(fixture.Library.ChartPackagesPending);
             CollectionAssert.AreEqual(a, File.ReadAllBytes(Directory.GetFiles(fixture.LibraryRoot, "fallback.bms", SearchOption.AllDirectories).Single()));
             CollectionAssert.AreEqual(b, File.ReadAllBytes(Directory.GetFiles(fixture.LibraryRoot, "archive.bms", SearchOption.AllDirectories).Single()));
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
         }
         finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
@@ -445,8 +448,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             using LR2SongDBExtended database = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
                 fixture.Database).OpenSongDbReadOnly();
             Assert.AreEqual(installedB, database.Table<LR2SongDB.song>().Single(row => row.hash == b).path);
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult,
-                2, alreadyOwned ? 1 : 0, alreadyOwned ? 1 : 2, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts,
+                2, alreadyOwned ? 1 : 0, alreadyOwned ? 1 : 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
         }
         finally
         {
@@ -535,7 +538,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.AreEqual(installed, row.path);
             Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
             Assert.AreEqual(0, Directory.EnumerateFileSystemEntries(staging).Count());
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 1, 0, 1, 0, 0, 0),
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 1, 0, 1, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultMissing, 0, 0, 0, 1, 0),
                 messages.Messages.Single().MessageBoxText);
         }
         finally
@@ -719,7 +723,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 fixture.Database).OpenSongDbReadOnly();
             CollectionAssert.AreEquivalent(new[] { previous.path, pending.path, pendingExtra.path }, after.Table<LR2SongDBExtended.install>().Select(item => item.path).ToArray());
             Assert.AreEqual(installedExtraDiff, after.Table<LR2SongDB.song>().Single(row => row.hash == extraDiff).path);
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 3, 0, 2, 1, 0, 0, 2, 1),
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 3, 0, 2, 1, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 2, 1),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -807,7 +812,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(db.Table<LR2SongDB.song>().Any(row => row.hash == diffMd5));
             Assert.AreEqual(pending.path, db.Table<LR2SongDBExtended.install>().Single().path);
             Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 1, 0, 0, 1, 0, 0, 1, 0),
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 1, 0, 0, 1, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 1, 0),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -843,6 +849,71 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             }
         }
         return output.ToArray();
+    }
+
+    /// <summary>実導入の後続コピーの失敗を、既存の導入側が一度だけ報告します。収集は確定済みの導入・保留と導入失敗を表示して終わります。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CollectionResults_ReportsRealInstallFailureOnce()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        string ownedChart = BmsLibraryInitializationTestSupport.CreateValidBmsText("Song");
+        byte[] good = Encoding.ASCII.GetBytes(ownedChart + "#GENRE success\n");
+        byte[] bad = Encoding.ASCII.GetBytes(ownedChart + "#GENRE failure\n");
+        string goodMd5 = Convert.ToHexStringLower(MD5.HashData(good)), badMd5 = Convert.ToHexStringLower(MD5.HashData(bad));
+        Uri goodUri = new("https://files.invalid/success.bms"), badUri = new("https://files.invalid/failed.bms");
+        Uri nextUri = new("https://files.invalid/unused.bms");
+        var failure = new IOException("collection test failed copy");
+        int failedCopies = 0;
+        fixture.Files.BeforeCopy = source =>
+        {
+            if (!string.Equals(Path.GetFileName(source), "failed.bms", StringComparison.OrdinalIgnoreCase)) { return; }
+            failedCopies++;
+            throw failure;
+        };
+        var reportedFailures = new List<PackageInstallCommandResult>();
+        fixture.Owner.CompletionPublished += receipt =>
+        {
+            if (receipt.CommandResult.HasRequiredFailure) { reportedFailures.Add(receipt.CommandResult); }
+        };
+        fixture.Owner.FailurePublished += report => reportedFailures.Add(report.CommandResult);
+        string staging = TempDirectoryPublisher.Get("collection-result-failure-test");
+        try
+        {
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            gateway.AddResponse(goodUri, () => new AppHttpResponse(goodUri, new MemoryStream(good, writable: false)));
+            gateway.AddResponse(badUri, () => new AppHttpResponse(badUri, new MemoryStream(bad, writable: false)));
+            var dialogs = new RecordingPlaylistUrlDialogService();
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
+                library: fixture.Library, collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+
+            await workspace.RunPlaylistExternalPackageLookupAsync([CollectionDiffRow(goodMd5, goodUri), CollectionDiffRow(badMd5, badUri),
+                CollectionDiffRow(new string('f', 32), nextUri)]).WaitAsync(TestContext.CancellationToken);
+            await fixture.Owner.WaitForIdleAsync();
+
+            Assert.AreEqual(1, failedCopies);
+            Assert.HasCount(1, reportedFailures);
+            Assert.IsTrue(reportedFailures.Single().HasRequiredFailure);
+            CollectionAssert.AreEqual(new[] { goodUri, badUri }, gateway.RequestedUris);
+            UiMessageRequest message = dialogs.Messages.Single();
+            Assert.AreEqual(MessageBoxImage.Information, message.Icon);
+            Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 3, 0, 1, 1, 0, 0) + Environment.NewLine
+                + Resources.Msg_PlaylistCollectionResultInstallFailed, message.MessageBoxText);
+            string installed = Path.Combine(fixture.Destination, "success.bms");
+            CollectionAssert.AreEqual(good, File.ReadAllBytes(installed));
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(goodMd5, db.Find<LR2SongDB.song>(installed)?.hash);
+            Assert.IsFalse(db.Table<LR2SongDB.song>().Any(row => row.hash == badMd5));
+            string pending = db.Table<LR2SongDBExtended.install>().Single().path;
+            CollectionAssert.AreEqual(bad, File.ReadAllBytes(pending));
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
 
     /// <summary>複数回の実導入と通信待ちの間、先行のDB局所反映とL/Pの保持を確認します。後着の導入・試聴、ドロップ進捗と全体同期は開始せず、終了は開始済みのコピーと入力回収を待ちます。</summary>
@@ -966,7 +1037,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (shutdown) { Assert.IsEmpty(dialogs.Messages); }
             else
             {
-                Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 0, 0),
+                Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0),
                     dialogs.Messages.Single().MessageBoxText);
             }
             using LR2SongDBExtended finalDb = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),

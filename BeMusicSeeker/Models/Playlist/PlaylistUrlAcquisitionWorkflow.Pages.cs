@@ -18,7 +18,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         => json != null || StartsLikeJson(text) ? null : Parse(text);
 
     // 専用の配布ページであれば候補が空でも結果を返します。対象外のURIだけが一般の作者ページです。
-    private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejectedRoles)? ResolveSharedDownloadPageLinks(
+    private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejectedRoles,
+        IReadOnlyList<PlaylistPackageCandidateRole?> manualRejectedRoles)? ResolveSharedDownloadPageLinks(
         Uri pageUri, Uri referenceBase, IHtmlDocument document, JToken json)
     {
         if (document == null && (json == null || !IsVenueBmsSearchUri(pageUri) && !IsBmsSearchInfoUri(pageUri)))
@@ -27,17 +28,18 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         if (IsGoogleDriveFolderLink(pageUri))
         {
-            return ([], []);
+            return ([], [], []);
         }
         if (IsGoogleDriveHost(pageUri))
         {
             (Uri resolvedUri, bool unsupportedScheme) = ResolveDriveForm(pageUri, referenceBase, document);
-            return (resolvedUri == null ? [] : [(resolvedUri, null)], unsupportedScheme ? [null] : []);
+            IReadOnlyList<PlaylistPackageCandidateRole?> rejectedForm = unsupportedScheme ? [null] : [];
+            return (resolvedUri == null ? [] : [(resolvedUri, null)], rejectedForm, rejectedForm);
         }
         if (IsExactHostOrSubdomain(pageUri.Host, "mediafire.com"))
         {
-            (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme) mediaFire = ResolveMediaFireLinks(referenceBase, document);
-            return (mediaFire.links, mediaFire.unsupportedScheme ? [null] : []);
+            (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme, bool onlyUnsupportedScheme) mediaFire = ResolveMediaFireLinks(referenceBase, document);
+            return (mediaFire.links, mediaFire.unsupportedScheme ? [null] : [], mediaFire.onlyUnsupportedScheme ? [null] : []);
         }
 
         IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> candidates;
@@ -90,11 +92,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 links.Add((resolved, role));
             }
         }
-        rejected.ExceptWith(supported);
-        return (links, [.. rejected]);
+        return (links, [.. rejected], [.. rejected.Where(role => !supported.Contains(role))]);
     }
 
-    private static (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme) ResolveMediaFireLinks(
+    private static (IReadOnlyList<(Uri, PlaylistPackageCandidateRole?)> links, bool unsupportedScheme, bool onlyUnsupportedScheme) ResolveMediaFireLinks(
         Uri referenceBase, IHtmlDocument document)
     {
         var links = new List<(Uri Uri, bool Button)>();
@@ -123,7 +124,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 links.Add((candidate, isButton));
             }
         }
-        return ([.. links.OrderByDescending(link => link.Button).Select(link => (link.Uri, (PlaylistPackageCandidateRole?)null))], nonHttp && !http);
+        return ([.. links.OrderByDescending(link => link.Button).Select(link => (link.Uri, (PlaylistPackageCandidateRole?)null))], nonHttp, nonHttp && !http);
     }
 
     private static bool IsGoogleDriveFolderLink(Uri uri)

@@ -680,8 +680,20 @@ public class Resources
     /// <summary>収集の転送で総量が不明な場合に、受信量を MiB で示します。</summary>
     public static string Playlist_collection_download_unknown => ResourceManager.GetString("Playlist_collection_download_unknown", resourceCulture);
 
-    /// <summary>対象譜面の内訳と、対象外の追加導入・追加保留の件数です。</summary>
-    public static string Msg_PlaylistCollectionResult => ResourceManager.GetString("Msg_PlaylistCollectionResult", resourceCulture);
+    /// <summary>自動収集の対象譜面数と、所持済み・導入・保留・未取得・取消の件数です。</summary>
+    public static string Msg_PlaylistCollectionResultCounts => ResourceManager.GetString("Msg_PlaylistCollectionResultCounts", resourceCulture);
+
+    /// <summary>自動収集で選択外の作品に確定した件数です。</summary>
+    public static string Msg_PlaylistCollectionResultAdditional => ResourceManager.GetString("Msg_PlaylistCollectionResultAdditional", resourceCulture);
+
+    /// <summary>自動収集で未取得となった譜面の内訳です。</summary>
+    public static string Msg_PlaylistCollectionResultMissing => ResourceManager.GetString("Msg_PlaylistCollectionResultMissing", resourceCulture);
+
+    /// <summary>自動収集中に停止した取得元の一覧です。</summary>
+    public static string Msg_PlaylistCollectionResultStoppedHosts => ResourceManager.GetString("Msg_PlaylistCollectionResultStoppedHosts", resourceCulture);
+
+    /// <summary>自動収集中に作品の導入に失敗したことを示します。</summary>
+    public static string Msg_PlaylistCollectionResultInstallFailed => ResourceManager.GetString("Msg_PlaylistCollectionResultInstallFailed", resourceCulture);
 
     public static string Playlist_sync_progress_label_format => ResourceManager.GetString("Playlist_sync_progress_label_format", resourceCulture);
 

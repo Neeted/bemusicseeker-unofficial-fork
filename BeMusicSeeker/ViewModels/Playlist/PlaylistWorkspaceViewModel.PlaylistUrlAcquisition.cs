@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.ViewModels;
@@ -555,17 +556,37 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
         if (!playlistUrlShutdownCancellation.IsCancellationRequested && execution.Result is PlaylistCollectionResult result)
         {
-            if (execution.Failure == null || result.AlreadyOwned + result.Installed + result.Pending + result.Canceled
-                + result.AdditionalInstalled + result.AdditionalPending > 0)
-            {
-                await ShowPlaylistUrlAcquisitionSummaryAsync(string.Format(
-                    BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult,
-                    result.Total, result.AlreadyOwned, result.Installed, result.Pending, result.Missing, result.Canceled,
-                    result.AdditionalInstalled, result.AdditionalPending),
-                    true).ConfigureAwait(true);
-            }
+            await ShowPlaylistCollectionSummaryAsync(result).ConfigureAwait(true);
         }
         if (execution.Failure != null) { ExceptionDispatchInfo.Throw(execution.Failure); }
+    }
+
+    private Task ShowPlaylistCollectionSummaryAsync(PlaylistCollectionResult result)
+    {
+        PlaylistCollectionMissingBreakdown missing = result.Missing;
+        var lines = new List<string>
+        {
+            string.Format(Resources.Msg_PlaylistCollectionResultCounts,
+                result.Total, result.AlreadyOwned, result.Installed, result.Pending, missing.Total, result.Canceled)
+        };
+        int additional = result.AdditionalInstalled + result.AdditionalPending;
+        if (additional > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultAdditional, result.AdditionalInstalled, result.AdditionalPending));
+        }
+        if (missing.Total > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultMissing,
+                missing.NoCandidate, missing.SizeLimit, missing.Unavailable, missing.Content, missing.UnsupportedScheme));
+        }
+        if (result.StoppedHosts.Count > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultStoppedHosts, string.Join(", ", result.StoppedHosts)));
+        }
+        if (result.InstallFailed) { lines.Add(Resources.Msg_PlaylistCollectionResultInstallFailed); }
+
+        bool hasSuccess = result.AlreadyOwned + result.Installed + result.Pending + additional > 0;
+        return ShowPlaylistUrlAcquisitionSummaryAsync(string.Join(Environment.NewLine, lines), hasSuccess);
     }
 
     private Task<bool> CanConfirmPlaylistCollectionAsync(BMSLibrary library)
@@ -602,7 +623,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                 }
                 else if (cancellation.IsCancellationRequested)
                 {
-                    execution = new(new PlaylistCollectionResult(targets.Count, 0, 0, 0, 0, targets.Count), null);
+                    execution = new(new PlaylistCollectionResult(targets.Count, 0, 0, 0, targets.Count, 0, 0, default, [], false), null);
                 }
             }
         }
@@ -615,6 +636,10 @@ public sealed partial class PlaylistWorkspaceViewModel
                 ? cleanupFailure
                 : new AggregateException(execution.Failure, cleanupFailure);
             execution = execution with { Failure = failure };
+        }
+        if (execution.Failure != null && execution.Result == null && cancellation != null)
+        {
+            execution = execution with { Result = new(targets.Count, 0, 0, 0, 0, 0, 0, default, [], false) };
         }
         return execution;
     }

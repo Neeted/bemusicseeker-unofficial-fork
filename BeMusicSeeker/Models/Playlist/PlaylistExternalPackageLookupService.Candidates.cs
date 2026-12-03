@@ -60,18 +60,19 @@ internal sealed partial class PlaylistExternalPackageLookupService
     /// 通知対象は 404 以外の HTTP エラー、本文の読み取り・上限による失敗、利用者未取消の期限切れです。
     /// 通知先を省略した場合や譜面応答から得た候補がない場合は、これらの例外を呼出し元へ伝えます。
     /// </param>
+    /// <param name="reportUnsupportedScheme">対象譜面の配布欄にHTTP(S)以外の絶対URIがあるときに通知します。</param>
     /// <returns>取得済みの候補。取得元が未定義、未掲載、または応答から配布URLを読み取れなければ空。</returns>
     /// <exception cref="HttpRequestException">404 以外の HTTP エラー。譜面応答の候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
     internal async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupCandidatesAsync(
         string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
-        Action<Uri, Exception> reportLookupFailure = null)
+        Action<Uri, Exception> reportLookupFailure = null, Action reportUnsupportedScheme = null)
     {
         chartMd5 ??= string.Empty;
         if (providerId == Urls)
         {
             var results = new List<PlaylistExternalPackageLookupResult>();
-            AddTableUrlCandidate(results, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body);
-            AddTableUrlCandidate(results, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff);
+            AddRowCandidate(results, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
+            AddRowCandidate(results, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
             return results.AsReadOnly();
         }
         if (GetLookupHost(providerId) == null || chartMd5.Length != 32)
@@ -84,26 +85,24 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             case GingerRush:
                 json = await RequestAsync(BuildLookupUri(GingerRush, "/api/v1/files/package/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
-                return ParseGinger(GingerRush, chartMd5, json) is { } ginger ? [ginger] : [];
+                return ParseGinger(GingerRush, chartMd5, json, reportUnsupportedScheme) is { } ginger ? [ginger] : [];
             case Konmai:
                 json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
-                return ParseKonmai(chartMd5, json) is { } konmai ? [konmai] : [];
+                return ParseKonmai(chartMd5, json, reportUnsupportedScheme) is { } konmai ? [konmai] : [];
             case BmsSearch:
-                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure).ConfigureAwait(false);
+                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure, reportUnsupportedScheme).ConfigureAwait(false);
             case Lr2Ir:
                 json = await RequestAsync(BuildLookupUri(Lr2Ir, "/api/charts/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
-                return ParseLr2Ir(chartMd5, json);
+                return ParseLr2Ir(chartMd5, json, reportUnsupportedScheme);
             default:
                 return [];
         }
     }
 
-    /// <summary>Gingerの配布URLと正規化済みの同梱譜面情報を解析します。</summary>
-    internal static PlaylistExternalPackageLookupResult ParseGinger(string providerId, string chartMd5, string json)
+    /// <summary>Gingerの配布URLと同梱譜面を解析し、有効な配布欄の未対応スキームを通知します。</summary>
+    internal static PlaylistExternalPackageLookupResult ParseGinger(string providerId, string chartMd5, string json, Action reportUnsupportedScheme = null)
     {
-        if (PlaylistCollectionJson.Parse(json) is not JObject root
-            || IsGingerDistributionStopped(root["banned"])
-            || !PlaylistCollectionJson.TryResolveHttpUri(null, root["downloadURL"], out Uri downloadUri))
+        if (PlaylistCollectionJson.Parse(json) is not JObject root || IsGingerDistributionStopped(root["banned"]))
         {
             return null;
         }
@@ -118,6 +117,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
             fileSize = bytes;
         }
 
+        if (!TryReadDistributionUri(PlaylistCollectionJson.ReadString(root["downloadURL"]), reportUnsupportedScheme, out Uri downloadUri))
+        {
+            return null;
+        }
+
         string[] includedMd5s = root["songs"] is JArray songs
             ? songs.OfType<JObject>().Select(song => PlaylistCollectionJson.ReadString(song["md5"]))
                 .Where(PlaylistCollectionJson.IsChartMd5).Select(md5 => md5.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray()
@@ -126,13 +130,13 @@ internal sealed partial class PlaylistExternalPackageLookupService
             PlaylistCollectionJson.ReadString(root["fileName"]), fileSize, includedMd5s: includedMd5s);
     }
 
-    /// <summary>Konmaiの成功応答から本体パッケージの配布URLを解析します。</summary>
-    internal static PlaylistExternalPackageLookupResult ParseKonmai(string chartMd5, string json)
+    /// <summary>Konmaiの成功応答から本体の配布URLを解析し、有効な配布欄の未対応スキームを通知します。</summary>
+    internal static PlaylistExternalPackageLookupResult ParseKonmai(string chartMd5, string json, Action reportUnsupportedScheme = null)
     {
         if (PlaylistCollectionJson.Parse(json) is not JObject root
             || !string.Equals(PlaylistCollectionJson.ReadString(root["result"]), "success", StringComparison.OrdinalIgnoreCase)
             || root["data"] is not JObject data
-            || !PlaylistCollectionJson.TryResolveHttpUri(null, data["song_url"], out Uri downloadUri))
+            || !TryReadDistributionUri(PlaylistCollectionJson.ReadString(data["song_url"]), reportUnsupportedScheme, out Uri downloadUri))
         {
             return null;
         }
@@ -158,7 +162,8 @@ internal sealed partial class PlaylistExternalPackageLookupService
     }
 
     private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupBmsSearchAsync(
-        string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken, Action<Uri, Exception> reportLookupFailure)
+        string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken, Action<Uri, Exception> reportLookupFailure,
+        Action reportUnsupportedScheme)
     {
         Uri patternUri = BuildLookupUri(BmsSearch, "/v1/patterns/" + chartMd5);
         string json = await RequestAsync(patternUri, canRequest, cancellationToken).ConfigureAwait(false);
@@ -169,7 +174,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         }
 
         var patternCandidates = new List<PlaylistExternalPackageLookupResult>();
-        AddBmsSearchDownloads(patternCandidates, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff);
+        AddBmsSearchDownloads(patternCandidates, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
         if (pattern["bms"] is JObject bms && ReadWorkId(bms["id"]) is { Length: > 0 } id && id is not ("." or ".."))
         {
             Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
@@ -179,7 +184,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
                 && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
             {
                 var results = new List<PlaylistExternalPackageLookupResult>();
-                AddBmsSearchDownloads(results, chartMd5, work["downloads"], PlaylistPackageCandidateRole.Body);
+                AddBmsSearchDownloads(results, chartMd5, work["downloads"], PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
                 results.AddRange(patternCandidates);
                 return results.AsReadOnly();
             }
@@ -194,18 +199,19 @@ internal sealed partial class PlaylistExternalPackageLookupService
         _ => null
     };
 
-    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, string chartMd5, JToken downloads, PlaylistPackageCandidateRole inheritedRole)
+    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, string chartMd5, JToken downloads,
+        PlaylistPackageCandidateRole inheritedRole, Action reportUnsupportedScheme)
     {
         foreach ((string url, PlaylistPackageCandidateRole role) in PlaylistUrlAcquisitionWorkflow.ReadBmsSearchDownloads(downloads, inheritedRole))
         {
-            if (PlaylistCollectionJson.TryResolveHttpUri(null, url, out Uri uri))
+            if (TryReadDistributionUri(url, reportUnsupportedScheme, out Uri uri))
             {
                 results.Add(new PlaylistExternalPackageLookupResult(BmsSearch, chartMd5, uri, role: role));
             }
         }
     }
 
-    private static IReadOnlyList<PlaylistExternalPackageLookupResult> ParseLr2Ir(string chartMd5, string json)
+    private static IReadOnlyList<PlaylistExternalPackageLookupResult> ParseLr2Ir(string chartMd5, string json, Action reportUnsupportedScheme)
     {
         if (PlaylistCollectionJson.Parse(json) is not JObject root || root["chart"] is not JObject chart
             || !MatchesWhenPresent(chart["md5"], chartMd5))
@@ -214,11 +220,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
         }
 
         var results = new List<PlaylistExternalPackageLookupResult>();
-        if (PlaylistCollectionJson.TryResolveHttpUri(null, chart["body_url"], out Uri bodyUrl))
+        if (TryReadDistributionUri(PlaylistCollectionJson.ReadString(chart["body_url"]), reportUnsupportedScheme, out Uri bodyUrl))
         {
             results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, bodyUrl, role: PlaylistPackageCandidateRole.Body));
         }
-        if (PlaylistCollectionJson.TryResolveHttpUri(null, chart["diff_url"], out Uri diffUrl))
+        if (TryReadDistributionUri(PlaylistCollectionJson.ReadString(chart["diff_url"]), reportUnsupportedScheme, out Uri diffUrl))
         {
             results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, diffUrl, role: PlaylistPackageCandidateRole.Diff));
         }
@@ -228,12 +234,21 @@ internal sealed partial class PlaylistExternalPackageLookupService
     private static bool MatchesWhenPresent(JToken digest, string chartMd5)
         => digest == null || string.Equals(PlaylistCollectionJson.ReadString(digest), chartMd5, StringComparison.OrdinalIgnoreCase);
 
-    private static void AddTableUrlCandidate(List<PlaylistExternalPackageLookupResult> results, string chartMd5, Uri uri, PlaylistPackageCandidateRole role)
+    private static void AddRowCandidate(List<PlaylistExternalPackageLookupResult> results, string chartMd5, Uri uri,
+        PlaylistPackageCandidateRole role, Action reportUnsupportedScheme)
     {
         if (PlaylistCollectionJson.IsHttpUri(uri))
         {
             results.Add(new PlaylistExternalPackageLookupResult(Urls, chartMd5, uri, role: role));
         }
+        else if (uri is { IsAbsoluteUri: true }) { reportUnsupportedScheme?.Invoke(); }
+    }
+
+    private static bool TryReadDistributionUri(string url, Action reportUnsupportedScheme, out Uri uri)
+    {
+        if (PlaylistCollectionJson.TryResolveHttpUri(null, url, out uri)) { return true; }
+        if (uri is { IsAbsoluteUri: true }) { reportUnsupportedScheme?.Invoke(); }
+        return false;
     }
 
     private static Uri BuildLookupUri(string providerId, string path) => new("https://" + GetLookupHost(providerId) + path);
@@ -301,11 +316,12 @@ internal static class PlaylistCollectionJson
     /// <summary>絶対 HTTP(S) URI かどうかを確認します。</summary>
     internal static bool IsHttpUri(Uri uri) => uri is { IsAbsoluteUri: true, Scheme: "http" or "https" };
 
-    /// <summary>JSON 文字列の URL を HTTP(S) で解決します。基準 URI があれば相対参照も扱います。</summary>
+    /// <summary>JSONの文字列値を解決し、HTTP(S)の場合に成功を返します。他のスキームでも、解決したURIは返します。</summary>
     internal static bool TryResolveHttpUri(Uri baseUri, JToken token, out Uri uri)
         => TryResolveHttpUri(baseUri, ReadString(token), out uri);
 
-    /// <summary>明示リンクを HTTP(S) で解決します。基準 URI があれば相対参照も扱います。</summary>
+    /// <summary>明示リンクを解決し、HTTP(S)の場合に成功を返します。基準URIがあれば相対参照も扱います。</summary>
+    /// <remarks>HTTP(S)以外の解決結果も、呼出し側で未対応方式を識別できるように <paramref name="uri"/> に残します。</remarks>
     internal static bool TryResolveHttpUri(Uri baseUri, string text, out Uri uri)
     {
         uri = null;

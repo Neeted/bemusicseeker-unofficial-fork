@@ -685,7 +685,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>入口の再生停止が失敗した場合は通信と導入を始めず、その故障を保持します。利用者の取消と同時でも別の取消例外を通常終了へ変換しません。</summary>
+    /// <summary>収集受理後の再生停止が失敗すると通信と導入を始めず、確定なしの警告要約と元の故障を返します。利用者取消と別の取消例外が重なっても同じ結果を保ちます。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -718,7 +718,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
             Assert.IsEmpty(gateway.Requests);
-            Assert.IsEmpty(dialogs.Messages);
+            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
             Assert.AreEqual(1, fixture.Playback.StopCount);
         }
         finally
