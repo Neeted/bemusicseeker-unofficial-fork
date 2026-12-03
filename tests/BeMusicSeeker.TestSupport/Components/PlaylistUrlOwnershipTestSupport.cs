@@ -68,6 +68,9 @@ internal static class PlaylistUrlOwnershipTestSupport
 
         internal Action<UiMessageRequest>? MessageObserver { get; set; }
 
+        /// <summary>通知ごとに応答Taskを指定し、応答までの動作を検証します。</summary>
+        internal Func<UiMessageRequest, Task<UiDialogResult>>? MessageResponse { get; set; }
+
         /// <summary>確認を記録した時点を、回答前の状態を検査するテストへ通知します。</summary>
         internal Action<UiConfirmationRequest>? ConfirmationObserver { get; set; }
 
@@ -77,7 +80,7 @@ internal static class PlaylistUrlOwnershipTestSupport
         {
             Messages.Add(request);
             MessageObserver?.Invoke(request);
-            return Task.FromResult(MessageResult);
+            return MessageResponse?.Invoke(request) ?? Task.FromResult(MessageResult);
         }
 
         public Task<UiDialogResult> ConfirmAsync(

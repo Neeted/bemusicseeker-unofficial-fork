@@ -2065,6 +2065,109 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>手動取得は導入完了の待機と結果通知の終端まで後着セルを拒否します。警告の重複を抑え、警告の応答を保留したまま先行取得が終わり、次のセルが実取得できます。</summary>
+    [TestMethod]
+    public async Task ManualAcquisition_CellBusyWarningDoesNotHoldAcquisitionAfterInstallAndSummary()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var installWaitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishInstall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var warningShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var summaryShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dismissWarning = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dismissSummary = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ok = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK);
+        var dialogs = new RecordingPlaylistUrlDialogService
+        {
+            MessageResponse = request =>
+            {
+                if (request.MessageBoxText == Resources.Warn_LibraryOperationBusy)
+                {
+                    warningShown.TrySetResult();
+                    return dismissWarning.Task;
+                }
+                summaryShown.TrySetResult();
+                return dismissSummary.Task;
+            }
+        };
+        Uri firstUri = new("https://example.invalid/first.bms");
+        Uri nextUri = new("https://example.invalid/next.bms");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(firstUri, () => new AppHttpResponse(firstUri, new MemoryStream([1, 2, 3], writable: false)));
+        gateway.AddResponse(nextUri, () => new AppHttpResponse(nextUri, new MemoryStream([4, 5, 6], writable: false)));
+        var browser = new List<Uri>();
+        var handedOffPaths = new List<string>();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { ScanBmsFilesOnStartup = true, AutoInstall = true },
+            new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            ownedInstallSink: request => { handedOffPaths.Add(request.Paths.Single()); return true; },
+            installCompletion: () => { installWaitStarted.TrySetResult(); return finishInstall.Task; },
+            dialogService: dialogs, browserSink: browser.Add);
+        object row = CollectionRow(string.Empty, nextUri.AbsoluteUri);
+        Task first = workspace.RunPlaylistUrlBatchAsync([firstUri], isDiffUrl: false);
+        var operations = new List<Task> { first };
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(installWaitStarted.Task, first, "manual URL install wait");
+            Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.IsFalse(first.IsCompleted);
+            Task warning = ClickCell();
+            await TestUiDispatcherHost.AwaitNotificationAsync(warningShown.Task, warning, "cell busy warning");
+            Assert.IsFalse(warning.IsCompleted);
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 1);
+
+            await ClickCell().WaitAsync(TestContext.CancellationToken);
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 1);
+            AssertFirstIsStillTheOnlyAcquisition();
+
+            finishInstall.TrySetResult();
+            await TestUiDispatcherHost.AwaitNotificationAsync(summaryShown.Task, first, "manual URL result");
+            Assert.IsFalse(first.IsCompleted);
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.HasCount(2, dialogs.Messages);
+            Assert.AreEqual(string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, 1, 1, 0, 0, 0, 0, 0),
+                dialogs.Messages[1].MessageBoxText);
+            await ClickCell().WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(2, dialogs.Messages);
+            AssertFirstIsStillTheOnlyAcquisition();
+
+            dismissSummary.TrySetResult(ok);
+            await first.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.IsFalse(warning.IsCompleted);
+            await ClickCell().WaitAsync(TestContext.CancellationToken);
+            Assert.IsFalse(warning.IsCompleted);
+            CollectionAssert.AreEqual(new[] { firstUri, nextUri }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { "first.bms", "next.bms" }, handedOffPaths.Select(Path.GetFileName).ToArray());
+            Assert.HasCount(1, dialogs.Confirmations);
+            Assert.HasCount(2, dialogs.Messages);
+            Assert.IsEmpty(browser);
+        }
+        finally
+        {
+            finishInstall.TrySetResult();
+            dismissSummary.TrySetResult(ok);
+            dismissWarning.TrySetResult(ok);
+            await Task.WhenAll(operations);
+        }
+
+        Task ClickCell()
+        {
+            Task click = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(click);
+            return click;
+        }
+
+        void AssertFirstIsStillTheOnlyAcquisition()
+        {
+            CollectionAssert.AreEqual(new[] { firstUri }, gateway.RequestedUris);
+            Assert.HasCount(1, handedOffPaths);
+            Assert.HasCount(1, dialogs.Confirmations);
+            Assert.IsEmpty(browser);
+        }
+    }
+
     /// <summary>URLが作った所有要求を実queueへ挿入し、worker開始前の取消・世代退役で入力回収と実idleを待ちます。所有情報の付与漏れと早いidleを検出します。</summary>
     [TestMethod]
     [DataRow(false)]

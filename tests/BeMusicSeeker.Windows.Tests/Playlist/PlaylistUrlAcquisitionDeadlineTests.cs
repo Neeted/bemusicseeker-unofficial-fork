@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
 using Ribbit.Net;
 using static BeMusicSeeker.TestSupport.Components.PlaylistUrlOwnershipTestSupport;
 
@@ -120,7 +123,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>先行取得の進捗が消えても未受理入力の回収中は後着取得を抑止します。単体ブラウザー配送は行え、Closeは先行の実終端まで待ちます。</summary>
+    /// <summary>未受理入力の回収中は後着セルの実取得を拒否して一回警告します。Closeは受付を閉じて新しい案内を抑止し、先行の実回収まで待ちます。</summary>
     [TestMethod]
     public async Task WindowClose_JoinsEarlierCleanupAndDisallowsLaterAcquisition()
     {
@@ -142,10 +145,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         gateway.AddResponse(firstUri, () => new AppHttpResponse(firstUri, new MemoryStream([1, 2, 3], writable: false)));
         var browser = new List<Uri>();
         bool autoInstall = true;
+        var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
             () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = autoInstall, ScanBmsFilesOnStartup = true },
             new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), ownedInstallSink: _ => false,
-            browserSink: browser.Add, dialogService: new RecordingPlaylistUrlDialogService());
+            browserSink: browser.Add, dialogService: dialogs);
         PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(new string('a', 32), secondUri.AbsoluteUri),
             resolvedChart: null).CreateViewRow();
         ShellShutdownWorkflowOwner owner = ShellShutdownTestSupport.CreateDirectOwner(viewModel, playlistWorkspace: workspace);
@@ -158,7 +162,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
             Task second = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
             operations.Add(second);
-            Assert.IsTrue(second.IsCompletedSuccessfully);
+            await second.WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(2, dialogs.Messages);
+            Assert.AreEqual(Resources.Warn_PackageInstallUnavailable, dialogs.Messages[0].MessageBoxText);
+            UiMessageRequest warning = dialogs.Messages[1];
+            Assert.AreEqual(Resources.Warn_LibraryOperationBusy, warning.MessageBoxText);
+            Assert.AreEqual(MessageBoxImage.Exclamation, warning.Icon);
+            Assert.AreEqual(Resources.Warning, warning.Caption);
             Assert.IsEmpty(browser);
 
             PlaylistUrlContextMenuAvailability availability = workspace.CapturePlaylistUrlContextMenuAvailability(row, [row]);
@@ -172,11 +182,23 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await Task.WhenAll(rightClick, cell).WaitAsync(TestContext.CancellationToken);
             CollectionAssert.AreEqual(new[] { secondUri, secondUri }, browser);
             CollectionAssert.AreEqual(new[] { firstUri }, gateway.RequestedUris);
+            Assert.HasCount(2, dialogs.Messages);
 
             Task close = owner.RequestWindowCloseAsync();
             operations.Add(close);
             Assert.IsFalse(first.IsCompleted);
             Assert.IsFalse(close.IsCompleted);
+            autoInstall = true;
+            Task closingAcquisition = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            autoInstall = false;
+            Task closingBrowser = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(closingAcquisition);
+            operations.Add(closingBrowser);
+            await Task.WhenAll(closingAcquisition, closingBrowser).WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(2, dialogs.Messages);
+            CollectionAssert.AreEqual(new[] { firstUri }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { secondUri, secondUri }, browser);
+
             releaseCleanup.TrySetResult();
             await first.WaitAsync(TestContext.CancellationToken);
             await close.WaitAsync(TestContext.CancellationToken);
@@ -195,6 +217,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 Directory.Delete(root, true);
             }
         }
+
     }
 
 }

@@ -134,6 +134,8 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private bool playlistUrlAcquisitionAccepted;
 
+    private bool playlistUrlCellBusyNoticeShowing;
+
     private CancellationTokenSource playlistUrlAcquisitionCancellation;
 
     private readonly CancellationTokenSource playlistUrlShutdownCancellation = new();
@@ -161,23 +163,42 @@ public sealed partial class PlaylistWorkspaceViewModel
         lock (playlistUrlAcquisitionSync) { return Task.WhenAll(playlistUrlTasks); }
     }
 
-    private Task TrackPlaylistUrlTask(Func<Task> operation, bool isAcquisition = true, bool isCollection = false)
+    private Task TrackPlaylistUrlTask(
+        Func<Task> operation, bool isAcquisition = true, bool isCollection = false, bool warnIfBusy = false)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource completion = null;
         lock (playlistUrlAcquisitionSync)
         {
-            if (playlistUrlShutdownCancellation.IsCancellationRequested
-                || (isAcquisition
-                    ? playlistUrlAcquisitionAccepted
-                    : playlistUrlAcquisitionCancellation != null))
+            if (playlistUrlShutdownCancellation.IsCancellationRequested) { return Task.CompletedTask; }
+            bool busy = isAcquisition ? playlistUrlAcquisitionAccepted : playlistUrlAcquisitionCancellation != null;
+            if (busy)
             {
-                return Task.CompletedTask;
+                if (!warnIfBusy || playlistUrlCellBusyNoticeShowing) { return Task.CompletedTask; }
+                playlistUrlCellBusyNoticeShowing = true;
             }
-            if (isAcquisition) { playlistUrlAcquisitionAccepted = true; }
-            playlistUrlTasks.Add(completion.Task);
+            else
+            {
+                completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (isAcquisition) { playlistUrlAcquisitionAccepted = true; }
+                playlistUrlTasks.Add(completion.Task);
+            }
         }
+        if (completion == null) { return ShowPlaylistUrlCellBusyNoticeAsync(); }
         _ = CompletePlaylistUrlTaskAsync(operation, completion, isAcquisition, isCollection);
         return completion.Task;
+    }
+
+    private async Task ShowPlaylistUrlCellBusyNoticeAsync()
+    {
+        try
+        {
+            await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.CollectionBusy,
+                cancellationToken: playlistUrlShutdownCancellation.Token).ConfigureAwait(true);
+        }
+        finally
+        {
+            lock (playlistUrlAcquisitionSync) { playlistUrlCellBusyNoticeShowing = false; }
+        }
     }
 
     private async Task CompletePlaylistUrlTaskAsync(Func<Task> operation, TaskCompletionSource completion, bool isAcquisition, bool isCollection)
@@ -330,7 +351,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             canFindExternalPackage);
     }
 
-    /// <summary>クリックした行と列を受け取り、設定に応じて実取得またはブラウザー配送の受付後にURLを読みます。</summary>
+    /// <summary>セルの受付後にURLを読みます。競合で受付できない場合は警告を一回表示します。</summary>
     internal Task RunSinglePlaylistUrlAsync(object row, bool isDiffUrl)
         => RunSinglePlaylistUrlAsync(() => PlaylistContextMenuTargetResolver.CaptureManualUrlTarget(row, isDiffUrl));
 
@@ -340,7 +361,6 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private Task RunSinglePlaylistUrlAsync(Func<PlaylistManualUrlTarget> capture)
     {
-        if (!CanOpenPlaylistUrlInBrowser) { return Task.CompletedTask; }
         PlaylistUrlAcquisitionOptionsSnapshot options = GetPlaylistUrlAcquisitionOptions();
         return TrackPlaylistUrlTask(() =>
         {
@@ -348,7 +368,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             return options.ShouldAutoInstall
                 ? RunSinglePlaylistUrlCoreAsync(input, options)
                 : OpenPlaylistUrlInBrowserAsync(input?.Url);
-        }, isAcquisition: options.ShouldAutoInstall);
+        }, isAcquisition: options.ShouldAutoInstall, warnIfBusy: true);
     }
 
     private async Task RunSinglePlaylistUrlCoreAsync(PlaylistManualUrlTarget input, PlaylistUrlAcquisitionOptionsSnapshot options)
@@ -820,7 +840,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             : message;
 
     private async Task ShowPlaylistUrlAcquisitionNotificationAsync(
-        PlaylistUrlAcquisitionNotificationKind kind, int excludedRows = 0)
+        PlaylistUrlAcquisitionNotificationKind kind, int excludedRows = 0, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -847,10 +867,13 @@ public sealed partial class PlaylistWorkspaceViewModel
             UiDialogResult result = await playlistWorkspaceDialogService.ShowMessageAsync(
                 UiMessageRequest.CreateWarning(
                     message,
-                    BeMusicSeeker.Properties.Resources.Warning))
+                    BeMusicSeeker.Properties.Resources.Warning), cancellationToken)
                 .ConfigureAwait(true);
             ThrowIfPlaylistUrlDialogNotShown(result, "Playlist URL acquisition notification");
         }
+        catch (OperationCanceledException failure) when (cancellationToken.IsCancellationRequested
+            && failure.CancellationToken == cancellationToken)
+        { }
         catch (Exception failure)
         {
             TryLogPlaylistDropSecondaryFailure(failure, "playlist_url_acquisition_notification_failed");

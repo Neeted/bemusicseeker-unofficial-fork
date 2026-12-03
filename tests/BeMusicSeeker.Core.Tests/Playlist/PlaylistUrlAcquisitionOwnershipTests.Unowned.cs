@@ -387,7 +387,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsEmpty(gateway.Requests);
     }
 
-    /// <summary>表を読んでいる間と確認の回答前に後着の実取得を抑止し、辞退後は別の表を取得できます。単体のブラウザー配送は確認中も可能です。</summary>
+    /// <summary>表の読取りと確認の間は後着の実取得を抑止し、セルの拒否だけを警告します。進捗のない確認中は、単体を警告なしでブラウザーへ配送できます。</summary>
     [TestMethod]
     public async Task UnownedAcquisition_RejectsOtherRequestsDuringReadAndConfirmation()
     {
@@ -428,12 +428,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(reading, firstOperation, "unowned-acquisition-reading");
             Assert.IsFalse(first.ArePlaylistEntriesLoaded);
-            AssertOtherAcquisitionsWereRejected();
+            await AssertOtherAcquisitionsWereRejectedAsync();
             Assert.IsEmpty(dialogs.Confirmations);
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 1);
 
             releaseRead.Set();
             await TestUiDispatcherHost.AwaitNotificationAsync(shown.Task, firstOperation, "unowned-acquisition-confirming");
-            AssertOtherAcquisitionsWereRejected();
+            await AssertOtherAcquisitionsWereRejectedAsync();
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 2);
             PlaylistUrlContextMenuAvailability single = workspace.CapturePlaylistUrlContextMenuAvailability(row, [row]);
             Assert.IsTrue(single.CanOpenUrl);
             Assert.IsTrue(single.CanOpenDiffUrl);
@@ -447,7 +449,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: true).WaitAsync(TestContext.CancellationToken);
             CollectionAssert.AreEqual(new[] { browserUrl, browserUrl }, browser);
             Assert.HasCount(1, dialogs.Confirmations);
-            Assert.IsEmpty(dialogs.Messages);
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 2);
             Assert.IsEmpty(gateway.Requests);
 
             decision.SetResult(decline);
@@ -465,7 +467,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await Task.WhenAll(operations);
         }
 
-        void AssertOtherAcquisitionsWereRejected()
+        async Task AssertOtherAcquisitionsWereRejectedAsync()
         {
             Task[] rejected =
             [
@@ -475,14 +477,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false)
             ];
             operations.AddRange(rejected);
-            Assert.IsTrue(rejected.All(request => request.IsCompletedSuccessfully));
+            await Task.WhenAll(rejected).WaitAsync(TestContext.CancellationToken);
+            Assert.IsEmpty(browser);
             Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
             Assert.IsFalse(later.ArePlaylistEntriesLoaded);
             Assert.IsEmpty(gateway.Requests);
         }
     }
 
-    /// <summary>通信中と利用者取消後の本体読取りの合流前は後着の表取得を拒否し、実終端後にだけ再開します。</summary>
+    /// <summary>本文の読取り中と取消後の合流前は後着の表取得とブラウザー配送を抑止します。セルだけに警告が届き、実終端後に取得受付が復帰します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -509,14 +512,16 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(body.Started[0].Task, operation, "unowned-acquisition-body");
-            AssertOtherRequestsWereRejected();
+            await AssertOtherRequestsWereRejectedAsync();
+            PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 1);
             if (cancel)
             {
                 workspace.CancelPlaylistUrlDownload();
                 await TestUiDispatcherHost.AwaitNotificationAsync(body.Cancelled.Task, operation, "unowned-acquisition-cancel");
                 Assert.IsFalse(operation.IsCompleted);
                 Assert.IsFalse(body.IsDisposed);
-                AssertOtherRequestsWereRejected();
+                await AssertOtherRequestsWereRejectedAsync();
+                PlaylistBusyNoticeAssertions.AssertOnlyBusyWarnings(dialogs.Messages, 2);
                 body.Terminal.SetResult();
             }
             else
@@ -541,7 +546,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await Task.WhenAll(operations);
         }
 
-        void AssertOtherRequestsWereRejected()
+        async Task AssertOtherRequestsWereRejectedAsync()
         {
             Task nextTable = workspace.RunUnownedPlaylistAcquisitionAsync([later], collectAutomatically: false);
             object row = CollectionRow(CollectionMd5s[1], "https://example.invalid/browser.bms");
@@ -550,9 +555,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             operations.Add(nextTable);
             operations.Add(openBrowser);
             operations.Add(cellBrowser);
-            Assert.IsTrue(nextTable.IsCompletedSuccessfully);
-            Assert.IsTrue(openBrowser.IsCompletedSuccessfully);
-            Assert.IsTrue(cellBrowser.IsCompletedSuccessfully);
+            await Task.WhenAll(nextTable, openBrowser, cellBrowser).WaitAsync(TestContext.CancellationToken);
             Assert.IsEmpty(browser);
             Assert.IsFalse(later.ArePlaylistEntriesLoaded);
             Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
