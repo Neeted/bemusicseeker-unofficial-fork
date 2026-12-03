@@ -683,7 +683,7 @@ public class Resources
     /// <summary>収集の転送で総量が不明な場合に、受信量を MiB で示します。</summary>
     public static string Playlist_collection_download_unknown => ResourceManager.GetString("Playlist_collection_download_unknown", resourceCulture);
 
-    /// <summary>対象譜面数と所持済み・今回導入・保留・未取得・取消による未処理の内訳です。</summary>
+    /// <summary>対象譜面の内訳と、対象外の追加導入・追加保留の件数です。</summary>
     public static string Msg_PlaylistCollectionResult => ResourceManager.GetString("Msg_PlaylistCollectionResult", resourceCulture);
 
     public static string Playlist_sync_progress_label_format => ResourceManager.GetString("Playlist_sync_progress_label_format", resourceCulture);

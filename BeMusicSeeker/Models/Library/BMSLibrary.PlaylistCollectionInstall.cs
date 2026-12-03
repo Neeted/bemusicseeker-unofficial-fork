@@ -212,20 +212,23 @@ public partial class BMSLibrary
     // 受付中の所持・配置と収集開始時の判定条件で、収集した有限の候補だけを通常の一括取り込みに渡す。
     private AutoInstallWorkflowResult PrepareCollectionInstallWorkflow(PlaylistCollectionInstallBatch batch, BmsLibraryOptionsSnapshot options, CancellationToken token)
     {
-        var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options };
-        using (rwlockBMSFilesInitializedAll.GetReaderGuard())
-        using (rwlockPendingInstallCharts.GetReaderGuard())
-        using (rwlockBMSFiles.GetReaderGuard())
-        {
-            workflow.InstalledChartLookup = CreateInstalledChartLookupSnapshotUnsafe();
-            workflow.PendingPackageSnapshot = [.. ChartPackagesPending];
-        }
+        var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options, IsFinalCollectionBatch = batch.Acquired != null };
+        CaptureCollectionInstallState(workflow);
         batch.AlreadyOwned.UnionWith(batch.Choices.Select(c => c.Md5).Where(workflow.InstalledChartLookup.ContainsPrimaryHash));
         PlaylistCollectionInstallChoice[] choices = batch.Choices.Where(c => !batch.AlreadyOwned.Contains(c.Md5) && c.Chart.Md5s.Contains(c.Md5)).ToArray();
         HashSet<ChartPackage> pending = [.. workflow.PendingPackageSnapshot];
         IReadOnlyList<string> libraryRoots = lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots;
-        List<ChartPackage> candidates = [.. choices.SelectMany(c => c.Chart.FindChartCopies(c.Md5)).Concat(
-            choices.Where(c => c.Body != null).SelectMany(c => c.Body.Packages)).Distinct().Where(p => !pending.Contains(p) && LongPathFileSystem.EntryExists(p.path)
+        ChartPackage[] acquired = batch.Acquired?.SelectMany(artifact => artifact.Packages).Distinct().ToArray() ?? [];
+        bool HasUnownedCharts(ChartPackage package) =>
+            package.ChartEntries.Any(entry => !workflow.InstalledChartLookup.ContainsPrimaryHash(entry.Chart.Md5));
+        workflow.PendingPackagesToReestimate.AddRange(acquired.Where(p => pending.Contains(p)
+            && LongPathFileSystem.EntryExists(p.path) && HasUnownedCharts(p)));
+        List<ChartPackage> candidates = [.. choices.SelectMany(c => c.Chart.FindChartCopies(c.Md5))
+            .Concat(choices.Where(c => c.Body != null).SelectMany(c => c.Body.Packages))
+            .Concat(acquired).Distinct()
+            .Where(p => !pending.Contains(p)
+                && (!workflow.IsFinalCollectionBatch || HasUnownedCharts(p))
+                && LongPathFileSystem.EntryExists(p.path)
                 && !libraryRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(p.path, root)))];
         BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, candidates, null, workflow.InstalledChartLookup,
             options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth, reuseInspectedSource: true);
@@ -258,28 +261,98 @@ public partial class BMSLibrary
             selected.Add(target);
             batch.SelectedCharts.Add((choice.Md5, target));
         }
-        workflow.AutoInstallCandidates.RemoveAll(p => !selected.Contains(p));
-        workflow.PendingPackagesToAdd.RemoveAll(p => !selected.Contains(p));
+        if (!workflow.IsFinalCollectionBatch)
+        {
+            workflow.AutoInstallCandidates.RemoveAll(p => !selected.Contains(p));
+            workflow.PendingPackagesToAdd.RemoveAll(p => !selected.Contains(p));
+        }
         if (!batch.KeepUnresolved && workflow.PendingPackagesToAdd.Count != 0)
         {
             HashSet<ChartPackage> ready = FindCollectionDestinations(workflow.PendingPackagesToAdd, options, token);
             workflow.PendingPackagesToAdd.RemoveAll(p => !ready.Contains(p));
         }
-        workflow.DiscoveredPackages.AddRange(workflow.AutoInstallCandidates.Concat(workflow.PendingPackagesToAdd));
+        workflow.DiscoveredPackages.AddRange(workflow.AutoInstallCandidates.Concat(workflow.PendingPackagesToAdd)
+            .Concat(workflow.PendingPackagesToReestimate));
         workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(p => p.path)];
         batch.InstallInputPaths = workflow.ExpandedInstallPaths;
+        batch.ParticipatingPackages = workflow.DiscoveredPackages;
         batch.NewPackageMd5Candidates.UnionWith(workflow.DiscoveredPackages.SelectMany(p => p.ChartEntries)
             .Select(entry => entry.Chart.Md5).Where(md5 => !string.IsNullOrEmpty(md5) && !workflow.InstalledChartLookup.ContainsPrimaryHash(md5)));
         return workflow;
+    }
+
+    private AutoInstallWorkflowResult PrepareCollectionPendingBatch(PlaylistCollectionPendingBatch batch, BmsLibraryOptionsSnapshot options, CancellationToken token)
+    {
+        // 配置確定後の通常推定入力から、同じMD5を増やす別コピーだけを比較します。
+        PendingEstimateSourceBatchSnapshot sources = PrepareAutomaticPendingEstimateSourcesUnsafe([.. batch.EstimateTargets], options);
+        var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options, PreparedEstimateSources = sources };
+        CaptureCollectionInstallState(workflow);
+        var candidates = batch.Candidates.ToHashSet();
+        ChartPackage[] registered = [.. batch.EstimateTargets.Where(package => !candidates.Contains(package))];
+        ChartPackage[] packages = [.. registered, .. batch.Candidates];
+        var hashes = new Dictionary<ChartPackage, HashSet<string>>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ChartPackage package in packages)
+        {
+            var unowned = package.ChartEntries.Select(entry => entry.Chart.Md5)
+                .Where(hash => !string.IsNullOrEmpty(hash) && !workflow.InstalledChartLookup.ContainsPrimaryHash(hash))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            hashes.Add(package, unowned);
+            duplicates.UnionWith(unowned.Where(hash => !seen.Add(hash)));
+        }
+        HashSet<ChartPackage> ready = FindCollectionDestinations(sources.PackageStates.Where(state =>
+            hashes[state.Package].Overlaps(duplicates) && !HasInstalledDestinationResolveFailed(state)
+            && !HasSourceSurfaceScanLimitExceeded(state) && !state.SkipAutomaticEstimation), options, token);
+        var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ChartPackage package in packages.OrderByDescending(ready.Contains))
+        {
+            if (candidates.Contains(package))
+            {
+                if (BmsLibraryPackageInstallService.AddDistinctHashes(hashes[package], covered))
+                {
+                    workflow.PendingPackagesToAdd.Add(package);
+                }
+            }
+            else
+            {
+                covered.UnionWith(hashes[package]);
+                workflow.PendingPackagesToReestimate.Add(package);
+            }
+        }
+        workflow.DiscoveredPackages.AddRange(workflow.PendingPackagesToAdd.Concat(workflow.PendingPackagesToReestimate));
+        workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(package => package.path)];
+        var included = workflow.DiscoveredPackages.ToHashSet();
+        var estimateTargets = batch.EstimateTargets.ToHashSet();
+        sources.PackageStates.RemoveAll(state => !included.Contains(state.Package));
+        workflow.RegistrationOnlyPackages.UnionWith(workflow.PendingPackagesToAdd.Where(package => !estimateTargets.Contains(package)));
+        return workflow;
+    }
+
+    private void CaptureCollectionInstallState(AutoInstallWorkflowResult workflow)
+    {
+        using (rwlockBMSFilesInitializedAll.GetReaderGuard())
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        using (rwlockBMSFiles.GetReaderGuard())
+        {
+            workflow.InstalledChartLookup = CreateInstalledChartLookupSnapshotUnsafe();
+            workflow.PendingPackageSnapshot = [.. ChartPackagesPending];
+        }
     }
 
     // 追加の本体が要るかを、未登録の入力で通常と同じ自動推定条件から判定する。確認用のDSTを保留正本へ公開しない。
     private HashSet<ChartPackage> FindCollectionDestinations(List<ChartPackage> packages, BmsLibraryOptionsSnapshot options, CancellationToken token)
     {
         PendingInstallEstimatePreparationResult preparation = PrepareAutomaticPendingEstimatePackagesUnsafe(packages, options);
+        return FindCollectionDestinations(preparation.BatchSourceSnapshot.PackageStates, options, token);
+    }
+
+    private HashSet<ChartPackage> FindCollectionDestinations(IEnumerable<PendingEstimateSourceBatchPackageState> states,
+        BmsLibraryOptionsSnapshot options, CancellationToken token)
+    {
         PendingInstallEstimateEvaluationContext context = CreatePendingInstallEstimateEvaluationContextUnsafe(options);
         var ready = new HashSet<ChartPackage>();
-        Parallel.ForEach(preparation.BatchSourceSnapshot.PackageStates,
+        Parallel.ForEach(states,
             new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = ResolvePendingInstallEstimateParallelPackageDegree(options.PendingInstallEstimateMaxParallelPackages) },
             state =>
             {
@@ -299,21 +372,24 @@ public partial class BMSLibrary
         return ready;
     }
 
-    /// <summary>選択MD5の現在の所持と今回登録した保留を返します。実行した変更受付の終端では、同じ所持索引で参加作品の新規所持も確定します。</summary>
-    internal (HashSet<string> Owned, HashSet<string> Pending, IReadOnlySet<string> NewlyOwnedPackageMd5s) ReadCollectionInstallState(
+    /// <summary>選択MD5の現在の所持と今回登録した保留を返します。変更受付の終端では、同じ所持索引で参加作品の新規所持も確定します。</summary>
+    internal PlaylistCollectionInstallState ReadCollectionInstallState(
         PlaylistCollectionInstallBatch batch, bool atExecutionTerminal = false)
     {
         OwnedChartHashIndexVersionedSnapshot lookup = GetOwnedChartHashIndexSnapshot();
         var owned = batch.Choices.Select(c => c.Md5).Where(lookup.ContainsMd5).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pendingPackageMd5s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (rwlockPendingInstallCharts.GetReaderGuard())
         {
-            var requested = batch.SelectedCharts.Select(target => target.Package).ToHashSet();
+            var requested = batch.ParticipatingPackages.ToHashSet();
             requested.IntersectWith(ChartPackagesPending);
             foreach ((string md5, ChartPackage package) in batch.SelectedCharts)
             {
                 if (!owned.Contains(md5) && requested.Contains(package)) { pending.Add(md5); }
             }
+            pendingPackageMd5s.UnionWith(requested.SelectMany(package => package.ChartEntries)
+                .Select(entry => entry.Chart.Md5).Where(md5 => !string.IsNullOrEmpty(md5) && !lookup.ContainsMd5(md5)));
         }
         IReadOnlySet<string> newlyOwned = FrozenSet<string>.Empty;
         if (atExecutionTerminal)
@@ -321,7 +397,7 @@ public partial class BMSLibrary
             batch.NewPackageMd5Candidates.RemoveWhere(md5 => !lookup.ContainsMd5(md5));
             newlyOwned = batch.NewPackageMd5Candidates;
         }
-        return (owned, pending, newlyOwned);
+        return new(owned, pending, newlyOwned, pendingPackageMd5s);
     }
 
     /// <summary>この収集要求が所有した残存入力だけを回収し、保留が使用する範囲と復旧候補のファイルを保持します。</summary>

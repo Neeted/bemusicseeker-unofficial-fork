@@ -116,35 +116,49 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
 
-    /// <summary>並列1で実ZIPから同梱の選択A/Bを一回で取得・実導入し、誤った表のdata_urlで先に完読したZIPを、後続の配布ページから一度だけ検査し、別作品とBの個別要求を除きます。全体自動導入OFFでも配置と所持を確定します。</summary>
+    /// <summary>選択と実MD5が不一致のZIPからも独立作品を導入し、全所持作品と同じMD5だけの別コピーを除きます。文書で先に完読した別ZIPから実一致する選択譜面を導入し、個別の追加GETを省きます。</summary>
     [TestMethod]
     [DoNotParallelize]
     public async Task CollectionSelectedRows_InstallTheActualSelectedChartsFromOneArchive()
     {
-        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
-        await fixture.InitializeAsync();
         byte[] chartA = Encoding.ASCII.GetBytes("#TITLE Collection Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 unique.wav\n#00111:01\n");
         byte[] chartB = Encoding.ASCII.GetBytes("#TITLE Collection Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 2\n#WAV01 unique.wav\n#00111:01\n");
         byte[] unrelated = Encoding.ASCII.GetBytes("#TITLE Other Work\n#ARTIST Test\n#BPM 121\n#PLAYLEVEL 3\n#WAV01 secondary.wav\n#00111:01\n");
+        byte[] mismatched = CollectionChartBytes("Mismatched Candidate", "mismatch.wav", 4);
+        byte[] alreadyOwned = CollectionChartBytes("Already Owned Work", "owned.wav", 5);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false,
+            ownedSongs: [("Owned", Encoding.ASCII.GetString(alreadyOwned), ["owned.wav"])]);
+        await fixture.InitializeAsync();
         string a = Convert.ToHexStringLower(MD5.HashData(chartA));
         string b = Convert.ToHexStringLower(MD5.HashData(chartB));
         string x = Convert.ToHexStringLower(MD5.HashData(unrelated));
+        string y = Convert.ToHexStringLower(MD5.HashData(mismatched));
+        string owned = Convert.ToHexStringLower(MD5.HashData(alreadyOwned));
         byte[] bytes = CollectionZip(
             ("Collection Song/picked-a.bms", chartA),
             ("Collection Song/picked-b.bms", chartB),
             ("Collection Song/unique.wav", [1]),
-            ("Other Work/unrelated.bms", unrelated),
+            ("Other Work/redundant-copy.bms", unrelated),
             ("Other Work/secondary.wav", [2]));
+        byte[] mismatchedZip = CollectionZip(
+            ("Mismatched Candidate/mismatched.bms", mismatched),
+            ("Mismatched Candidate/mismatch.wav", [3]),
+            ("Other Work/unrelated.bms", unrelated),
+            ("Other Work/secondary.wav", [2]),
+            ("All Owned/owned-copy.bms", alreadyOwned),
+            ("All Owned/owned.wav", [4]));
         string staging = TempDirectoryPublisher.Get("collection-integration-test");
         try
         {
             Uri uri = new("https://download.mediafire.com/files/collection.zip");
+            Uri mismatch = new("https://files.invalid/mismatch.zip");
             Uri author = new("https://table.invalid/author");
             Uri header = new("https://table.invalid/header");
             Uri distribution = new("https://www.mediafire.com/file/test/collection");
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
             var reads = new List<long>();
             gateway.AddResponse(uri, () => new AppHttpResponse(uri, new CollectionResponseBody(bytes, reads.Add)));
+            gateway.AddResponse(mismatch, () => new AppHttpResponse(mismatch, new MemoryStream(mismatchedZip, writable: false)));
             void AddPage(Uri page, string text, string mediaType)
             {
                 gateway.AddResponse(page, () => new AppHttpResponse(page,
@@ -164,27 +178,40 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(a));
             Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(b));
             PlaylistDetailRow authorRow = new PlaylistDetailSourceRow(CreatePlaylistEntry(a, author.AbsoluteUri), resolvedChart: null).CreateViewRow();
+            PlaylistDetailRow mismatchRow = new PlaylistDetailSourceRow(CreatePlaylistEntry(a, mismatch.AbsoluteUri), resolvedChart: null).CreateViewRow();
             PlaylistDetailRow rowA = new PlaylistDetailSourceRow(CreatePlaylistEntry(a, distribution.AbsoluteUri), resolvedChart: null).CreateViewRow();
             PlaylistDetailRow rowB = new PlaylistDetailSourceRow(CreatePlaylistEntry(b, "https://files.invalid/not-required.zip"), resolvedChart: null).CreateViewRow();
 
-            await workspace.RunPlaylistExternalPackageLookupAsync([authorRow, rowA, rowB]);
+            await workspace.RunPlaylistExternalPackageLookupAsync([mismatchRow, authorRow, rowA, rowB]).WaitAsync(TestContext.CancellationToken);
             await fixture.Owner.WaitForIdleAsync();
 
             Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
             Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(a));
             Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(b));
-            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(x));
-            CollectionAssert.AreEqual(new[] { author, header, uri, distribution }, gateway.RequestedUris);
-            CollectionAssert.AreEqual(new[] { "collection.zip" }, session.InspectionNames);
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(x));
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(y));
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(owned));
+            CollectionAssert.AreEqual(new[] { mismatch, author, header, uri, distribution }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { "mismatch.zip", "collection.zip" }, session.InspectionNames);
             CollectionAssert.AreEqual(new[] { bytes.LongLength }, reads);
             string installedA = Directory.GetFiles(fixture.LibraryRoot, "picked-a.bms", SearchOption.AllDirectories).Single();
             string installedB = Directory.GetFiles(fixture.LibraryRoot, "picked-b.bms", SearchOption.AllDirectories).Single();
             CollectionAssert.AreEqual(chartA, File.ReadAllBytes(installedA));
             CollectionAssert.AreEqual(chartB, File.ReadAllBytes(installedB));
             CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(installedA)!, "unique.wav")));
-            Assert.IsEmpty(Directory.GetFiles(fixture.LibraryRoot, "unrelated.bms", SearchOption.AllDirectories));
+            string installedX = Directory.GetFiles(fixture.LibraryRoot, "*.bms", SearchOption.AllDirectories)
+                .Single(path => Path.GetFileName(path) is "unrelated.bms" or "redundant-copy.bms");
+            string installedY = Directory.GetFiles(fixture.LibraryRoot, "mismatched.bms", SearchOption.AllDirectories).Single();
+            CollectionAssert.AreEqual(unrelated, File.ReadAllBytes(installedX));
+            CollectionAssert.AreEqual(mismatched, File.ReadAllBytes(installedY));
+            Assert.IsEmpty(Directory.GetFiles(fixture.LibraryRoot, "owned-copy.bms", SearchOption.AllDirectories));
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
             Assert.IsFalse(File.Exists(Path.Combine(staging, "collection.zip")));
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0),
+            using LR2SongDBExtended database = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(installedX, database.Table<LR2SongDB.song>().Single(row => row.hash == x).path);
+            Assert.AreEqual(installedY, database.Table<LR2SongDB.song>().Single(row => row.hash == y).path);
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 2, 0),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -258,9 +285,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.AreEqual(1, session.InspectionNames.Count(name => name == "right.zip"));
             Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5A));
             Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5B));
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(Convert.ToHexStringLower(MD5.HashData(archive))));
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
             CollectionAssert.AreEqual(a, File.ReadAllBytes(Directory.GetFiles(fixture.LibraryRoot, "fallback.bms", SearchOption.AllDirectories).Single()));
             CollectionAssert.AreEqual(b, File.ReadAllBytes(Directory.GetFiles(fixture.LibraryRoot, "archive.bms", SearchOption.AllDirectories).Single()));
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
         }
         finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
@@ -339,7 +368,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 fixture.Database).OpenSongDbReadOnly();
             Assert.AreEqual(installedB, database.Table<LR2SongDB.song>().Single(row => row.hash == b).path);
             Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult,
-                2, alreadyOwned ? 1 : 0, alreadyOwned ? 1 : 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+                2, alreadyOwned ? 1 : 0, alreadyOwned ? 1 : 2, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
         }
         finally
         {
@@ -385,7 +414,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5));
             string installed = Directory.GetFiles(fixture.LibraryRoot, "valid.bms", SearchOption.AllDirectories).Single();
             CollectionAssert.AreEqual(chart, File.ReadAllBytes(installed));
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 1, 0, 1, 0, 0, 0),
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 1, 0, 1, 0, 0, 0, 0, 0),
                 messages.Messages.Single().MessageBoxText);
         }
         finally
@@ -394,7 +423,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>別対象の実導入で導入先が成立する差分は終端まで私有入力に保持し、最後に元の実体で一括再推定します。無関係な既存保留はそのままです。</summary>
+    /// <summary>後続の選択本体と最終受付の追加本体から差分を推定します。配置後に初めて導入可能なコピーを選び、未確定の追加譜面と開始前の保留は実DBに残します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public async Task CollectionDeferredDifferences_UseTheLaterInstalledDestinationBeforeCreatingPendingInputs()
@@ -410,9 +439,16 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         byte[] chartA = CollectionChartBytes("Collection Song", "new-audio.wav", 1);
         byte[] chartB = CollectionChartBytes("Collection Song", "new-audio.wav", 3);
         byte[] chartD = CollectionChartBytes("Unavailable", "never-present.wav", 2);
+        byte[] additionalBody = CollectionChartBytes("Additional Work", "additional.wav", 1);
+        byte[] additionalDiff = Encoding.ASCII.GetBytes("#TITLE Additional Work\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 2\n"
+            + "#WAV01 additional.wav\n#WAV02 additional-fix.wav\n#00111:0102\n");
+        byte[] additionalPending = CollectionChartBytes("Unresolved Extra", "unavailable.wav", 4);
         string a = Convert.ToHexStringLower(MD5.HashData(chartA));
         string b = Convert.ToHexStringLower(MD5.HashData(chartB));
         string d = Convert.ToHexStringLower(MD5.HashData(chartD));
+        string extraMain = Convert.ToHexStringLower(MD5.HashData(additionalBody));
+        string extraDiff = Convert.ToHexStringLower(MD5.HashData(additionalDiff));
+        string extraPending = Convert.ToHexStringLower(MD5.HashData(additionalPending));
         Uri uriA = new("https://files.invalid/a.zip");
         Uri uriD = new("https://files.invalid/d.zip");
         Uri uriB = new("https://files.invalid/b.zip");
@@ -420,9 +456,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
         foreach ((Uri, byte[]) archive in new[]
         {
-            (uriA, CollectionZip(("Collection Song/late-a.bms", chartA))),
-            (uriD, CollectionZip(("Unavailable/unplaced-d.bms", chartD))),
-            (uriB, CollectionZip(("Collection Song/song-b.bms", chartB), ("Collection Song/new-audio.wav", new byte[] { 9 })))
+            (uriA, CollectionZip(("Collection Song/late-a.bms", chartA), ("Additional Work/extra-diff.bms", additionalDiff))),
+            (uriD, CollectionZip(("Unavailable/unplaced-d.bms", chartD), ("Unresolved Extra/extra-pending.bms", additionalPending),
+                ("Additional Work/extra-complete.bms", additionalDiff), ("Additional Work/additional-fix.wav", [6]))),
+            (uriB, CollectionZip(("Collection Song/song-b.bms", chartB), ("Collection Song/new-audio.wav", [9]),
+                ("Additional Work/extra-body.bms", additionalBody), ("Additional Work/additional.wav", [7])))
         })
         {
             gateway.AddResponse(archive.Item1, () => new AppHttpResponse(archive.Item1, new MemoryStream(archive.Item2, writable: false)));
@@ -468,14 +506,27 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(chartA, File.ReadAllBytes(installedA.Path));
             CollectionAssert.AreEqual(chartB, File.ReadAllBytes(installedB.Path));
             Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(d));
-            ChartPackage pending = fixture.Library.ChartPackagesPending.Single(package => package != previous);
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(extraMain));
+            Assert.IsTrue(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(extraDiff));
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(extraPending));
+            string installedExtraDiff = Directory.GetFiles(fixture.LibraryRoot, "extra-complete.bms", SearchOption.AllDirectories).Single();
+            string installedExtraBody = Directory.GetFiles(fixture.LibraryRoot, "extra-body.bms", SearchOption.AllDirectories).Single();
+            Assert.AreEqual(Path.GetDirectoryName(installedExtraBody), Path.GetDirectoryName(installedExtraDiff));
+            CollectionAssert.AreEqual(additionalDiff, File.ReadAllBytes(installedExtraDiff));
+            CollectionAssert.AreEqual(additionalBody, File.ReadAllBytes(installedExtraBody));
+            CollectionAssert.AreEqual(new byte[] { 6 }, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(installedExtraDiff)!, "additional-fix.wav")));
+            Assert.IsEmpty(Directory.GetFiles(fixture.LibraryRoot, "extra-diff.bms", SearchOption.AllDirectories));
+            ChartPackage pending = fixture.Library.ChartPackagesPending.Single(package => package.ChartEntries.Any(entry => entry.Chart.Md5 == d));
+            ChartPackage pendingExtra = fixture.Library.ChartPackagesPending.Single(package => package.ChartEntries.Any(entry => entry.Chart.Md5 == extraPending));
+            CollectionAssert.AreEqual(additionalPending, File.ReadAllBytes(pendingExtra.ChartEntries.Single().Chart.Path));
             Assert.AreEqual(d, pending.ChartEntries.Single().Chart.Md5);
             CollectionAssert.AreEqual(chartD, File.ReadAllBytes(pending.ChartEntries.Single().Chart.Path));
             Assert.AreEqual(previousDestination, previous.ChartEntries.Single().Chart.InstallDestination);
             using LR2SongDBExtended after = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
                 fixture.Database).OpenSongDbReadOnly();
-            CollectionAssert.AreEquivalent(new[] { previous.path, pending.path }, after.Table<LR2SongDBExtended.install>().Select(item => item.path).ToArray());
-            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 3, 0, 2, 1, 0, 0),
+            CollectionAssert.AreEquivalent(new[] { previous.path, pending.path, pendingExtra.path }, after.Table<LR2SongDBExtended.install>().Select(item => item.path).ToArray());
+            Assert.AreEqual(installedExtraDiff, after.Table<LR2SongDB.song>().Single(row => row.hash == extraDiff).path);
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 3, 0, 2, 1, 0, 0, 2, 1),
                 dialogs.Messages.Single().MessageBoxText);
         }
         finally
@@ -555,10 +606,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
 
         public Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices,
-            bool keepUnresolved, CancellationToken token)
+            bool keepUnresolved, CancellationToken token, IReadOnlyCollection<PlaylistCollectionArtifact>? acquired = null)
         {
-            Applies.Add((keepUnresolved, choices));
-            return session.ApplyAsync(choices, keepUnresolved, token);
+            if (choices.Count > 0) { Applies.Add((keepUnresolved, choices)); }
+            return session.ApplyAsync(choices, keepUnresolved, token, acquired);
         }
 
         public void Dispose() => session.Dispose();

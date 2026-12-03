@@ -115,21 +115,30 @@ internal sealed record PlaylistCollectionInstallChoice(string Md5, PlaylistColle
 internal sealed record PlaylistCollectionInstallPolicy(bool RequireCompleteUsedResourcesForAutoInstall, int AutoNewInstallMinAudioHealth,
     int InstallDestinationAutoApplyMinAudioHealth, bool AutoApplyAmbiguousInstallDestination);
 
+/// <summary>変更受付の終端で観測した選択譜面と参加作品の所持・保留です。</summary>
+internal sealed record PlaylistCollectionInstallState(HashSet<string> Owned, HashSet<string> Pending,
+    IReadOnlySet<string> NewlyOwnedPackageMd5s, IReadOnlySet<string> PendingPackageMd5s);
+
 /// <summary>一回の受付に限った入力と終端事実です。世代変更や通知配送によらず呼出元へ確定結果を渡します。</summary>
-internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token, PlaylistCollectionInstallPolicy policy)
+internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
+    PlaylistCollectionInstallPolicy policy, IReadOnlyCollection<PlaylistCollectionArtifact> acquired)
 {
     /// <summary>取得物の照合から最終推定まで共有する、この収集の判定設定です。</summary>
     internal PlaylistCollectionInstallPolicy Policy { get; } = policy;
     /// <summary>同じ要求で照合した選択項目です。</summary>
     internal IReadOnlyList<PlaylistCollectionInstallChoice> Choices { get; } = choices;
-    /// <summary>全候補の試行を終え、未確定差分を通常の保留に登録する段階かを表します。</summary>
+    /// <summary>未確定差分を通常の保留に登録する段階かを表します。</summary>
     internal bool KeepUnresolved { get; } = keepUnresolved;
+    /// <summary>すべての探索が完了した時点の取得物です。段階的な選択導入の受付ではnullです。</summary>
+    internal IReadOnlyCollection<PlaylistCollectionArtifact> Acquired { get; } = acquired;
     /// <summary>この要求だけの取消です。</summary>
     internal CancellationToken Token { get; } = token;
     /// <summary>受付中に所持済みと確認した選択MD5です。</summary>
     internal HashSet<string> AlreadyOwned { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>今回の受付で選んだ、対象MD5の実譜面を含む作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
     internal List<(string Md5, ChartPackage Package)> SelectedCharts { get; } = [];
+    /// <summary>今回の受付で処理した作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
+    internal IReadOnlyList<ChartPackage> ParticipatingPackages { get; set; } = [];
     /// <summary>追加本体も含めて今回の導入または保留登録へ渡した元パスです。確定後の公開失敗や手動復旧時に、必要な入力を保護します。</summary>
     internal IReadOnlyList<string> InstallInputPaths { get; set; } = [];
     /// <summary>導入・保留登録へ渡した作品内の開始時未所持MD5です。実行終端で所持できたものに絞り、その集合を結果へ渡します。</summary>
@@ -141,7 +150,7 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     /// <summary>今回の書込みに必要な追加の受付権限が拒否された事実です。未処理対象に収集取消の残りも含まれる場合に拒否を保持します。</summary>
     internal bool WriteAdmissionRefused { get; set; }
     /// <summary>変更受付を解放する直前の選択MD5の所持・保留と、同梱譜面を含むこの受付の新規所持です。</summary>
-    internal (HashSet<string> Owned, HashSet<string> Pending, IReadOnlySet<string> NewlyOwnedPackageMd5s)? TerminalState { get; set; }
+    internal PlaylistCollectionInstallState TerminalState { get; set; }
     /// <summary>完了までに発生した実処理の故障です。</summary>
     internal Exception Failure { get; set; }
 }

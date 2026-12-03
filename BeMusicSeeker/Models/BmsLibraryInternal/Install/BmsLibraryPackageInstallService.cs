@@ -3023,7 +3023,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <summary>
     /// auto-install 候補を一つの operation-scoped mutation session へ逐次追加します。
     /// 後続候補の重複判定には、この session で実際に physical success した chart のみを使用します。
-    /// 推定候補は初期分類で保留となった対象に限定し、新規導入候補の保留登録では広げません。
+    /// 推定候補は初期分類で保留となった対象です。自動収集の最終受付では、本体の新規配置で既所持混在となった作品も推定します。
     /// </summary>
     /// <param name="workflow">副作用なしに構築済みの auto-install workflow。</param>
     /// <param name="keepInstallablePackagesPending">install 可能 package を pending に残すか。</param>
@@ -3061,11 +3061,12 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         List<ChartPackage> pendingPackagesToAdd = [.. workflow.PendingPackagesToAdd.Where(package => package != null)];
         List<ChartPackage> candidates = [.. workflow.AutoInstallCandidates.Where(package => package != null)];
+        List<ChartPackage> estimateTargets = [.. pendingPackagesToAdd.Where(package => !workflow.RegistrationOnlyPackages.Contains(package))];
+        var successfulHashes = new PrimaryHashGuardLookup(EmptyPrimaryHashLookup.Instance);
         if (candidates.Count > 0)
         {
             if (!keepInstallablePackagesPending && canAutoInstallImmediately)
             {
-                var successfulHashes = new PrimaryHashGuardLookup(EmptyPrimaryHashLookup.Instance);
                 for (int candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++)
                 {
                     if (token.IsCancellationRequested)
@@ -3085,6 +3086,12 @@ internal sealed partial class BmsLibraryPackageInstallService
                             .Where(successfulHashes.ContainsPrimaryHash)];
                         if (duplicateHashes.Count > 0)
                         {
+                            if (workflow.IsFinalCollectionBatch)
+                            {
+                                if (duplicateHashes.Count == packageHashes.Count) { continue; }
+                                // 固有譜面の残る作品は、新規配置後に通常の既所持混在として推定します。
+                                if (!workflow.BusyPackages.Contains(package)) { estimateTargets.Add(package); }
+                            }
                             ApplyAlreadyInstalledWarning(GetEntriesMatchedByPrimaryHashes(
                                 package.ChartEntries,
                                 successfulHashes,
@@ -3176,15 +3183,67 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
         }
         var applyStopwatch = Stopwatch.StartNew();
+        if (workflow.IsFinalCollectionBatch)
+        {
+            PrepareCollectionPendingAfterPlacement(workflow, result, pendingPackagesToAdd, estimateTargets, successfulHashes, token);
+        }
+        else
+        {
+            result.EstimateTargets.AddRange(workflow.PendingPackagesToReestimate);
+        }
         result.PendingPackagesToAdd.AddRange(pendingPackagesToAdd);
         result.InstallRowsToUpsert.AddRange(pendingPackagesToAdd.Where(package => !string.IsNullOrWhiteSpace(package.path)));
-        result.EstimateTargets.AddRange(workflow.PendingPackagesToAdd.Where(package => package != null
-            && !workflow.RegistrationOnlyPackages.Contains(package) && pendingPackagesToAdd.Contains(package)));
+        var added = pendingPackagesToAdd.ToHashSet();
+        result.EstimateTargets.AddRange(estimateTargets.Where(added.Contains));
         applyStopwatch.Stop();
         result.ApplyMs = applyStopwatch.ElapsedMilliseconds;
         totalStopwatch.Stop();
         result.TotalMs = totalStopwatch.ElapsedMilliseconds;
         return result;
+    }
+
+    private static void PrepareCollectionPendingAfterPlacement(AutoInstallWorkflowResult workflow, AutoInstallApplyResult result,
+        List<ChartPackage> packagesToAdd, List<ChartPackage> estimateTargets, IPrimaryHashLookup successfulHashes, CancellationToken token)
+    {
+        var hashesByPackage = new Dictionary<ChartPackage, HashSet<string>>();
+        foreach (ChartPackage package in packagesToAdd.Concat(workflow.PendingPackagesToReestimate))
+        {
+            hashesByPackage.Add(package, package.ChartEntries.Select(entry => entry.Chart.Md5)
+                .Where(hash => !string.IsNullOrEmpty(hash) && !workflow.InstalledChartLookup.ContainsPrimaryHash(hash) && !successfulHashes.ContainsPrimaryHash(hash))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+        }
+        packagesToAdd.RemoveAll(package => hashesByPackage[package].Count == 0);
+        ChartPackage[] registered = [.. workflow.PendingPackagesToReestimate.Where(package => hashesByPackage[package].Count > 0)];
+
+        var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hasAlternatives = false;
+        foreach (ChartPackage package in registered) { covered.UnionWith(hashesByPackage[package]); }
+        foreach (ChartPackage package in packagesToAdd)
+        {
+            hasAlternatives |= hashesByPackage[package].Overlaps(covered);
+            covered.UnionWith(hashesByPackage[package]);
+        }
+        if (hasAlternatives && !token.IsCancellationRequested && result.AutoInstallFailures.Count == 0)
+        {
+            // 通常推定が参照する所持と資源は確定後に揃います。競合候補を登録する前に比較します。
+            var estimable = estimateTargets.ToHashSet();
+            workflow.CollectionPendingAfterPlacement = new([.. packagesToAdd], [.. registered, .. packagesToAdd.Where(estimable.Contains)]);
+            packagesToAdd.Clear();
+            return;
+        }
+
+        covered.Clear();
+        foreach (ChartPackage package in registered) { covered.UnionWith(hashesByPackage[package]); }
+        packagesToAdd.RemoveAll(package => !AddDistinctHashes(hashesByPackage[package], covered));
+        result.EstimateTargets.AddRange(registered);
+    }
+
+    /// <summary>登録候補の未所持譜面を一意に数え、少なくとも一件増えた場合に採用します。</summary>
+    internal static bool AddDistinctHashes(IEnumerable<string> hashes, HashSet<string> covered)
+    {
+        int before = covered.Count;
+        covered.UnionWith(hashes);
+        return covered.Count > before;
     }
 
     public PendingPackageMutationDelta BuildPendingPackageMutationDelta(IEnumerable<ChartPackage> pendingPackages, IEnumerable<ChartPackage> packagesToRemove = null, IEnumerable<string> chartPathsToRemove = null, bool clearAll = false)

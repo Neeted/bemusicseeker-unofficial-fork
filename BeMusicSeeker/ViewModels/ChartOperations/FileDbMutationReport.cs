@@ -26,13 +26,13 @@ internal static class FileDbMutationReport
     private const int ConflictErrorLimit = 160;
     private const int ConflictGuidanceLimit = 512;
 
-    /// <summary>取り込みの二つの確定境界と未実行対象、複数の終端原因を一回の表示へ集約します。</summary>
+    /// <summary>取り込みの確定境界と未実行対象、複数の終端原因を一回の表示へ集約します。</summary>
     internal static UiMessageRequest CreatePackageInstall(string operation, PackageInstallCommandResult command,
         Exception failure = null, CultureInfo culture = null)
     {
         if (command == null) { return null; }
         LibraryMutationSessionReceipt[] sessions = command.SessionReceipts.ToArray();
-        if (command.EstimatedInstallReceipt == null && command.UnprocessedPackages.Count == 0
+        if (sessions.Length == 1 && command.UnprocessedPackages.Count == 0
             && !command.SynchronizationIncomplete && command.WorkflowFailures.Count == 0 && command.InputCleanupFailures.Count == 0)
         { return Create(operation, command.SessionReceipt, failure ?? command.EstimationFailure, culture); }
         string Localized(string key) => Resources.ResourceManager.GetString(key, culture ?? Resources.Culture);
@@ -87,6 +87,8 @@ internal static class FileDbMutationReport
             UiMessageRequest request = CreatePackageInstall(operation, command, failure);
             if (request == null) { return; }
             LogSessionDetails(operation, command.SessionReceipt, stage: "import");
+            if (command.CollectionPendingReceipt != null)
+            { LogSessionDetails(operation, command.CollectionPendingReceipt, stage: "collection_pending"); }
             if (command.EstimatedInstallReceipt != null)
             { LogSessionDetails(operation, command.EstimatedInstallReceipt, stage: "estimated_install"); }
             foreach (Exception workflowFailure in command.WorkflowFailures)

@@ -899,7 +899,9 @@ In playlist detail, select the charts, right-click, and choose `Automatically co
 
 To collect charts from a whole table, select its `[NO SONG]` node and click `Automatically collect unowned charts` above the list. You can also right-click a table in the tree, or select several tables in the summary and run the command on them together. BeMusicSeeker looks for unowned charts with a valid MD5 across the target tables, regardless of list filters.
 
-The status bar shows how many charts have been processed and which sources are being searched, files are downloading, or packages are being checked or installed. Use Cancel on the parent row to stop collection. The result shows how many charts you already owned, were installed this time, remain pending, could not be obtained, or were left unprocessed by cancellation.
+Both commands also install unowned charts from the packages downloaded during the search, grouped by work. This includes works outside the selected rows or tables. Charts with an unresolved destination stay in Pending. Requests are limited to finding the target charts.
+
+The status bar shows how many charts have been processed and which sources are being searched, files are downloading, or packages are being checked or installed. Use Cancel on the parent row to stop collection. The result shows how many target charts you already owned, were installed this time, remain pending, could not be obtained, or were left unprocessed by cancellation. It also shows how many other charts were installed or left pending.
 
 ### Playlist Lamp Viewer
 

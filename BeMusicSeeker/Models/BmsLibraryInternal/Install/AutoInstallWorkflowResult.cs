@@ -32,6 +32,18 @@ internal sealed class AutoInstallWorkflowResult
 
     public List<ChartPackage> PendingPackagesToAdd { get; } = [];
 
+    /// <summary>収集の最終受付では、新たな未所持が残る作品だけを保留に加えます。</summary>
+    internal bool IsFinalCollectionBatch { get; init; }
+
+    /// <summary>この収集の先行段階で登録済みであり、最終受付の新規配置後に再推定する作品です。</summary>
+    internal List<ChartPackage> PendingPackagesToReestimate { get; } = [];
+
+    /// <summary>同じ実MD5を含む保留候補があり、配置確定後に一括で比較・登録する入力です。</summary>
+    internal PlaylistCollectionPendingBatch CollectionPendingAfterPlacement { get; set; }
+
+    /// <summary>取得物の候補比較に使った推定入力を同じ受付の登録後に再利用します。</summary>
+    internal PendingEstimateSourceBatchSnapshot PreparedEstimateSources { get; init; }
+
     public List<ChartPackage> AutoInstallCandidates { get; } = [];
 
     public long DiscoveryMs { get; set; }
@@ -44,3 +56,7 @@ internal sealed class AutoInstallWorkflowResult
 
     public long TotalMs { get; set; }
 }
+
+/// <summary>配置確定後に選ぶ保留候補と、そのうち通常推定を試せる作品です。推定対象は先行段階で登録した作品も含みます。</summary>
+internal sealed record PlaylistCollectionPendingBatch(IReadOnlyList<ChartPackage> Candidates,
+    IReadOnlyList<ChartPackage> EstimateTargets);

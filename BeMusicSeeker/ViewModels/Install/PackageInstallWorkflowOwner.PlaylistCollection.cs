@@ -16,7 +16,7 @@ internal interface IPlaylistUrlInputInspection : IDisposable
 {
     /// <summary>呼出時に管理ファイルの所有を受け取り、実譜面を探します。異なる取得物は並列に確認できます。</summary>
     Task<PlaylistCollectionArtifact> InspectAsync(string downloadedFilePath, CancellationToken token);
-    /// <summary>不変の管理原本を借用し、実効ファイル名で検査します。単体譜面は選択MD5と一致したものだけを呼出元が渡します。</summary>
+    /// <summary>不変の管理原本を借用し、実効ファイル名で検査します。</summary>
     /// <remarks>同じセッション・原本で先に成立した書庫を渡すと、実デコーダの一致した結果を再利用します。原本の回収は呼出元が担います。</remarks>
     Task<PlaylistCollectionArtifact> InspectBorrowedAsync(string physicalPath, string effectiveFileName, CancellationToken token,
         IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives = null);
@@ -35,8 +35,9 @@ internal interface IPlaylistCollectionInstallSession : IPlaylistUrlInputInspecti
     /// <summary>次の問い合わせ前に、ライブラリの現在の所持MD5を確認します。</summary>
     bool IsOwned(string md5);
 
-    /// <summary>この段階の全作品を一括で処理します。未確定のまま保持するか最終保留へ登録するかを指定します。</summary>
-    Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token);
+    /// <summary>選択譜面を段階ごとに処理します。収集の最終受付では取得済みの全配布物も渡します。</summary>
+    Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
+        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null);
 }
 
 /// <summary>受付時点の既所持、実終端で所持する選択MD5、今回登録され現存する未所持の保留、および段階の失敗です。</summary>
@@ -44,6 +45,8 @@ internal sealed record PlaylistCollectionInstallResult(IReadOnlySet<string> Owne
 {
     /// <summary>この受付に参加した作品のうち、同梱譜面も含めて実終端までに新たに所持した実MD5です。</summary>
     internal IReadOnlySet<string> NewlyOwnedPackageMd5s { get; init; } = FrozenSet<string>.Empty;
+    /// <summary>この受付に参加した作品のうち、同梱譜面も含めて実終端に保留されている未所持の実MD5です。</summary>
+    internal IReadOnlySet<string> PendingPackageMd5s { get; init; } = FrozenSet<string>.Empty;
 }
 
 internal sealed partial class PackageInstallWorkflowOwner
@@ -120,11 +123,13 @@ internal sealed partial class PackageInstallWorkflowOwner
             TempDirectoryPublisher.TryDeleteManagedPath(path, logWarning: (_, failure) => throw failure);
         }
 
-        public async Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token)
+        public async Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
+            IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null)
         {
-            var batch = new PlaylistCollectionInstallBatch(choices.ToArray(), keepUnresolved, token, policy);
+            var batch = new PlaylistCollectionInstallBatch(choices.ToArray(), keepUnresolved, token, policy, acquired);
             // キューには照合済みの入力を示す。複数の実コピーの採否は、変更受付の内側で所持を確認して決める。
             var request = new DroppedInstallBatchRequest(batch.Choices.SelectMany(c => c.Chart.FindChartCopies(c.Md5))
+                .Concat(acquired?.SelectMany(artifact => artifact.Packages) ?? [])
                 .Select(p => p.path).Distinct(StringComparer.OrdinalIgnoreCase))
             { Collection = batch };
             Task terminal = Task.CompletedTask;
@@ -147,13 +152,15 @@ internal sealed partial class PackageInstallWorkflowOwner
                     { recovery.UnionWith(batch.InstallInputPaths); }
                 }
             }
-            (HashSet<string> owned, HashSet<string> pending, IReadOnlySet<string> newlyOwnedPackageMd5s) = batch.TerminalState ?? library.ReadCollectionInstallState(batch);
+            PlaylistCollectionInstallState state = batch.TerminalState ?? library.ReadCollectionInstallState(batch);
+            HashSet<string> owned = state.Owned;
             if (command == null) { batch.AlreadyOwned.UnionWith(owned); }
             // キューの取消・世代差替えでもidleへ戻る。収集元による実行前の取消だけを通常の終端にする。
             bool stoppedBeforeExecution = request.PathCount > 0 && !busy && command == null && !cancelledBeforeAdmission && !batch.CancelledBeforeExecutionByCaller;
             bool failed = stoppedBeforeExecution || batch.WriteAdmissionRefused || batch.Failure != null || command?.HasRequiredFailure == true || command?.CompletedWithCleanupFailure == true
                 || command?.DestinationTypeConflicts.Count > 0 || command?.UnprocessedPackages.Count > 0;
-            return new(owned, batch.AlreadyOwned, pending, busy, failed) { NewlyOwnedPackageMd5s = newlyOwnedPackageMd5s };
+            return new(owned, batch.AlreadyOwned, state.Pending, busy, failed)
+            { NewlyOwnedPackageMd5s = state.NewlyOwnedPackageMd5s, PendingPackageMd5s = state.PendingPackageMd5s };
         }
 
         public void Dispose() => library.ReleaseCollectionInputs(inputs.Keys, recovery);

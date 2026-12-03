@@ -87,10 +87,10 @@ internal sealed partial class PlaylistCollectionWorkflow
                 }
                 if (running.Count == 0 && waiting.Count == 0)
                 {
-                    // 後続の新規導入で増えた導入先を使い、この回で本体なしだった入力だけを一括で取り直します。
-                    if (deferred.Count > 0)
+                    if (selected != null)
                     {
-                        await ApplyReadyAsync(new Queue<Target>(deferred), Stage.Deferred, deferred.Count, ready).ConfigureAwait(false);
+                        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = await InspectAcquiredPackagesAsync().ConfigureAwait(false);
+                        await ApplyReadyAsync(new Queue<Target>(deferred), Stage.Deferred, deferred.Count, ready, acquired).ConfigureAwait(false);
                     }
                     return;
                 }

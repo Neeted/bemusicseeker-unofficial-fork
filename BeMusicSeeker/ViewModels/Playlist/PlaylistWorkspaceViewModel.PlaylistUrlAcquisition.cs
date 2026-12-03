@@ -484,11 +484,13 @@ public sealed partial class PlaylistWorkspaceViewModel
             {
                 await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.InstallUnavailable).ConfigureAwait(true);
             }
-            if (execution.Failure == null || result.AlreadyOwned + result.Installed + result.Pending + result.Canceled > 0)
+            if (execution.Failure == null || result.AlreadyOwned + result.Installed + result.Pending + result.Canceled
+                + result.AdditionalInstalled + result.AdditionalPending > 0)
             {
                 await ShowPlaylistUrlAcquisitionSummaryAsync(string.Format(
                     BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult,
-                    result.Total, result.AlreadyOwned, result.Installed, result.Pending, result.Missing, result.Canceled),
+                    result.Total, result.AlreadyOwned, result.Installed, result.Pending, result.Missing, result.Canceled,
+                    result.AdditionalInstalled, result.AdditionalPending),
                     true).ConfigureAwait(true);
             }
         }

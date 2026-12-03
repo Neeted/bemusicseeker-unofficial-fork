@@ -2,11 +2,14 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
+using Newtonsoft.Json;
 using Ribbit.Net;
 
 namespace BeMusicSeeker.ViewModels;
@@ -14,6 +17,7 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed partial class PlaylistCollectionWorkflow
 {
     private readonly Dictionary<(string Uri, bool Reopen), Task<Hop>> requests = [];
+    private readonly Dictionary<Task<Hop>, string> downloadRequests = [];
     private readonly ConcurrentDictionary<(Representation Response, bool Reopen), TaskCompletionSource<Payload>> payloads = new();
     private readonly ConcurrentDictionary<string, byte> stagedFiles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -38,7 +42,6 @@ internal sealed partial class PlaylistCollectionWorkflow
         // この原本を指す検査は実行中も同じスケジューラーで管理し、別名の待ちには並列枠を使いません。
         internal Dictionary<string, Task<PlaylistCollectionArtifact>> Inspections { get; set; }
         internal Task<PlaylistCollectionArtifact> LastInspection { get; set; }
-        internal string ChartMd5 { get; set; }
         internal HashSet<PlaylistCollectionArtifact> OpenedArchives { get; set; }
     }
 
@@ -48,10 +51,16 @@ internal sealed partial class PlaylistCollectionWorkflow
     private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen)
     {
         (string AbsoluteUri, bool reopen) key = (uri.AbsoluteUri, reopen);
-        if (requests.TryGetValue(key, out Task<Hop> result)) { return result; }
-        if (!CanSendTo(uri) || StopSearching(target)) { return Task.FromResult<Hop>(null); }
-        result = StartWork(() => FetchHopAsync(uri, offer));
-        requests.Add(key, result);
+        if (!requests.TryGetValue(key, out Task<Hop> result))
+        {
+            if (!CanSendTo(uri) || StopSearching(target)) { return Task.FromResult<Hop>(null); }
+            result = StartWork(() => FetchHopAsync(uri, offer));
+            requests.Add(key, result);
+        }
+        if (selected != null && offer.Kind == PlaylistCollectionDocumentKind.Download)
+        {
+            downloadRequests.TryAdd(result, offer.Source);
+        }
         return result;
     }
 
@@ -186,33 +195,90 @@ internal sealed partial class PlaylistCollectionWorkflow
         return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true), BlockedBySizeLimit: blockedBySize);
     }
 
-    private async Task<PlaylistCollectionArtifact> InspectPayloadAsync(Payload payload, Hop hop, string source)
+    // 同じ書庫形式は名前が異なっても一度検査します。単体譜面は実効名で検査します。
+    private static string GetInspectionKey(Hop hop) =>
+        ChartFileKindResolver.IsSupportedChartFilePath(hop.FileName) ? hop.FileName : Path.GetExtension(hop.FileName);
+
+    private Task<PlaylistCollectionArtifact> GetInspection(Payload payload, Hop hop, string source, bool additional = false)
+    {
+        string key = GetInspectionKey(hop);
+        payload.Inspections ??= new(StringComparer.OrdinalIgnoreCase);
+        if (payload.Inspections.TryGetValue(key, out Task<PlaylistCollectionArtifact> existing)) { return existing; }
+        Task<PlaylistCollectionArtifact> inspection = InspectPayloadAsync(payload, hop, source, additional);
+        if (!additional) { running.Add(inspection); }
+        payload.Inspections.Add(key, inspection);
+        payload.LastInspection = inspection;
+        return inspection;
+    }
+
+    // 正常に完読した配布物だけを対象にし、終了した探索の待ち手にも依存しません。
+    private async Task<IReadOnlyCollection<PlaylistCollectionArtifact>> InspectAcquiredPackagesAsync()
+    {
+        var byPayload = new Dictionary<Payload, List<(Hop Hop, string Source)>>(ReferenceEqualityComparer.Instance);
+        foreach ((Task<Hop> request, string source) in downloadRequests)
+        {
+            if (!request.IsCompletedSuccessfully || request.Result is not { FileName: not null, Content.IsCompletedSuccessfully: true } hop
+                || hop.Content.Result is not { File: not null } payload) { continue; }
+            if (!byPayload.TryGetValue(payload, out List<(Hop Hop, string Source)> aliases))
+            {
+                byPayload.Add(payload, aliases = []);
+            }
+            aliases.Add((hop, source));
+        }
+
+        var artifacts = new HashSet<PlaylistCollectionArtifact>(ReferenceEqualityComparer.Instance);
+        foreach ((Payload payload, List<(Hop Hop, string Source)> aliases) in byPayload)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach ((Hop hop, string source) in aliases.Where(alias => !ChartFileKindResolver.IsSupportedChartFilePath(alias.Hop.FileName)))
+            {
+                PlaylistCollectionArtifact artifact = await GetInspection(payload, hop, source, additional: true).ConfigureAwait(false);
+                if (artifact != null) { artifacts.Add(artifact); }
+            }
+            if (payload.OpenedArchives is { Count: > 0 }) { continue; }
+            foreach ((Hop hop, string source) in aliases.Where(alias => ChartFileKindResolver.IsSupportedChartFilePath(alias.Hop.FileName)))
+            {
+                PlaylistCollectionArtifact artifact = await GetInspection(payload, hop, source, additional: true).ConfigureAwait(false);
+                if (artifact == null) { continue; }
+                artifacts.Add(artifact);
+                break;
+            }
+        }
+        return artifacts;
+    }
+
+    private async Task<PlaylistCollectionArtifact> InspectPayloadAsync(Payload payload, Hop hop, string source, bool additional)
     {
         token.ThrowIfCancellationRequested();
         using Activity activity = BeginActivity(PlaylistCollectionStage.Estimate, source, hop.FileName);
         token.ThrowIfCancellationRequested();
         PlaylistCollectionArtifact artifact;
-        if (hop.IsStableName)
+        try
         {
-            stagedFiles.TryRemove(payload.File, out _);
-            artifact = await install.InspectAsync(payload.File, token).ConfigureAwait(false);
-        }
-        else
-        {
-            // 要求URIに依存する保存名では、次に別の形式で参照する間も同じ原本を保持します。
-            if (selected != null && ChartFileKindResolver.IsSupportedChartFilePath(hop.FileName))
+            if (hop.IsStableName)
             {
-                // 単体入力には他譜面に足す音源がありません。選択外の実MD5なら譜面用のコピーを省けます。
-                if (payload.ChartMd5 == null)
-                {
-                    using FileStream file = File.OpenRead(payload.File);
-                    payload.ChartMd5 = Convert.ToHexStringLower(await MD5.HashDataAsync(file, token).ConfigureAwait(false));
-                }
-                if (!selected.ContainsKey(payload.ChartMd5)) { return null; }
+                stagedFiles.TryRemove(payload.File, out _);
+                artifact = await install.InspectAsync(payload.File, token).ConfigureAwait(false);
             }
-            artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, token, payload.OpenedArchives).ConfigureAwait(false);
-            if (artifact?.IsOpenedArchive == true) { (payload.OpenedArchives ??= []).Add(artifact); }
+            else
+            {
+                // 要求URIに依存する保存名では、次に別の形式で参照する間も同じ原本を保持します。
+                artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, token, payload.OpenedArchives).ConfigureAwait(false);
+            }
         }
+        catch (JsonException failure) when (selected != null && (additional || !hop.IsStableName)
+            && ChartFileKindResolver.IsBmsonFilePath(hop.FileName) && BmsonJsonParser.IsInputFailure(failure))
+        {
+            if (!additional)
+            {
+                // 選択外の借用単体が従来は未解析だった場合だけ、内容不良を候補外とします。
+                using FileStream file = File.OpenRead(payload.File);
+                string md5 = Convert.ToHexStringLower(await MD5.HashDataAsync(file, token).ConfigureAwait(false));
+                if (selected.ContainsKey(md5)) { throw; }
+            }
+            artifact = null;
+        }
+        if (artifact?.IsOpenedArchive == true) { (payload.OpenedArchives ??= []).Add(artifact); }
         if (artifact?.Packages.Count > 0) { return artifact; }
         transfer.LogDownload("playlist_collection no_inspectable_input host=" + hop.ResponseUri.Host + " file=" + PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName));
         return null;

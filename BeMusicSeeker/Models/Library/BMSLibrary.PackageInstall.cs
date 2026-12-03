@@ -291,12 +291,12 @@ public partial class BMSLibrary
                 { await beforePhysicalMutation().ConfigureAwait(false); playbackStopped = true; }
             }
             PendingInstallEstimateBatchRequest estimateRequest = null;
-            operationResult = await Task.Run(() =>
+            Task<PackageInstallCommandResult> ApplyRegistrationAsync(AutoInstallWorkflowResult stage) => Task.Run(() =>
             {
                 PackageInstallCommandResult committedResult = null;
                 try
                 {
-                    PackageInstallCommandResult command = InstallChartPackagesAutoCore(workflow, token, progressWriter, notices,
+                    PackageInstallCommandResult command = InstallChartPackagesAutoCore(stage, token, progressWriter, notices,
                         out estimateRequest, reportAtTerminal, combinedAuthority ?? authority,
                         committed => committedResult = committed, () => inputsTransferred = true);
                     return new PackageInstallCommandResult(command.RegisteredPackages, command.SessionReceipt,
@@ -309,7 +309,19 @@ public partial class BMSLibrary
                     return new PackageInstallCommandResult(committedResult?.RegisteredPackages ?? [],
                         committedResult?.SessionReceipt);
                 }
-            }).ConfigureAwait(false);
+            });
+            operationResult = await ApplyRegistrationAsync(workflow).ConfigureAwait(false);
+            if (workflow.CollectionPendingAfterPlacement is { } competing && !operationResult.HasRequiredFailure
+                && workflowFailures.Count == 0 && !token.IsCancellationRequested)
+            {
+                AutoInstallWorkflowResult registration = await Task.Run(() => PrepareCollectionPendingBatch(competing, options, token)).ConfigureAwait(false);
+                if (registration.DiscoveredPackages.Count > 0)
+                {
+                    PackageInstallCommandResult command = await ApplyRegistrationAsync(registration).ConfigureAwait(false);
+                    operationResult = new PackageInstallCommandResult(operationResult.RegisteredPackages.Concat(command.RegisteredPackages),
+                        operationResult.SessionReceipt, command.EstimationFailure, collectionPendingReceipt: command.SessionReceipt);
+                }
+            }
             if (estimateRequest != null && !operationResult.HasRequiredFailure)
             {
                 IReadOnlyList<ChartPackage> candidates = [];
@@ -322,7 +334,7 @@ public partial class BMSLibrary
                     return (targets, failure);
                 }).ConfigureAwait(false);
                 operationResult = new PackageInstallCommandResult(operationResult.RegisteredPackages, operationResult.SessionReceipt,
-                    estimationFailure);
+                    estimationFailure, collectionPendingReceipt: operationResult.CollectionPendingReceipt);
                 if (options.AutoInstallAfterAutomaticEstimation && estimationFailure == null && token.IsCancellationRequested)
                 { unprocessedPackages.AddRange(candidates); }
                 if (options.AutoInstallAfterAutomaticEstimation && estimationFailure == null && !token.IsCancellationRequested)
@@ -379,7 +391,7 @@ public partial class BMSLibrary
                                     operationResult = new PackageInstallCommandResult(operationResult.RegisteredPackages.Concat(
                                         committed.HasDurableCommit && !committed.SessionReceipt.HasDurableFinalizationFailure
                                             ? committed.DeferredInstalledPackages : []), operationResult.SessionReceipt,
-                                        operationResult.EstimationFailure, committed.SessionReceipt);
+                                        operationResult.EstimationFailure, committed.SessionReceipt, collectionPendingReceipt: operationResult.CollectionPendingReceipt);
                                 });
                         }).ConfigureAwait(false);
                         unprocessedPackages.AddRange(installed.UnprocessedPackages);
@@ -447,7 +459,8 @@ public partial class BMSLibrary
         }
         return new PackageInstallCommandResult(operationResult.RegisteredPackages, operationResult.SessionReceipt,
             operationResult.EstimationFailure,
-            operationResult.EstimatedInstallReceipt, unprocessedPackages, workflowFailures, synchronizationIncomplete, inputCleanupFailures);
+            operationResult.EstimatedInstallReceipt, unprocessedPackages, workflowFailures, synchronizationIncomplete, inputCleanupFailures,
+            operationResult.CollectionPendingReceipt);
     }
 
     /// <summary>元の全項目選択を親directory入力へまとめてから、同じ受理Lで書庫展開と候補・索引の一回準備を行います。正常展開した管理元書庫だけを消費し、導入・停止は行わず短いモデル保護を解放して返します。</summary>
@@ -690,7 +703,9 @@ public partial class BMSLibrary
                         sessionReceipt);
                 }
 
-                PendingInstallEstimatePreparationResult estimatePreparation = PrepareAutomaticPendingEstimatePackagesUnsafe(applyResult.EstimateTargets, options);
+                PendingInstallEstimatePreparationResult estimatePreparation = workflow.PreparedEstimateSources is { } prepared
+                    ? CommitPendingEstimatePreparationUnsafe(prepared)
+                    : PrepareAutomaticPendingEstimatePackagesUnsafe(applyResult.EstimateTargets, options);
                 pendingPackagesToEstimate = estimatePreparation.EstimablePackages;
                 deferredPendingEstimatePackages = estimatePreparation.DeferredPackages;
                 pendingBatchSourceSnapshot = estimatePreparation.BatchSourceSnapshot;

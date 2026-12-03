@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,7 +24,7 @@ internal sealed record PlaylistCollectionTarget(string Md5, IReadOnlyList<Playli
 
 /// <summary>収集の確定結果です。保留・未取得と、取消により未処理の譜面を区別します。</summary>
 internal sealed record PlaylistCollectionResult(int Total, int AlreadyOwned, int Installed, int Pending,
-    int Missing, int Canceled, bool Busy);
+    int Missing, int Canceled, bool Busy, int AdditionalInstalled = 0, int AdditionalPending = 0);
 
 /// <summary>確定した件数と、処理や回収が完了できなかった原因を、終端で独立して通知します。</summary>
 internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Result, Exception Failure);
@@ -53,6 +52,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         internal string Md5 => input.Md5;
         internal IReadOnlyList<PlaylistCollectionRowUrls> Rows => input.Rows;
         internal Outcome Outcome { get; set; }
+        // 同梱作品の保留が確定した後も、対象自身の探索と導入は続けます。
+        internal bool HasConfirmedPending { get; set; }
         internal ChartMatch Chart { get; set; }
         internal PlaylistCollectionArtifact Body { get; set; }
         internal bool BodyRequiresSelectedMd5 { get; set; }
@@ -87,6 +88,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private IPlaylistCollectionInstallSession CollectionInstall => (IPlaylistCollectionInstallSession)install;
 
     private readonly Dictionary<string, List<Offer>> gingerHints = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> additionalInstalled = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> additionalPending = new(StringComparer.OrdinalIgnoreCase);
 
     private IReadOnlyDictionary<string, Target> selected;
     private bool busy;
@@ -176,7 +179,11 @@ internal sealed partial class PlaylistCollectionWorkflow(
 
         foreach (Target target in targets)
         {
-            if (target.Outcome == Outcome.Unfinished)
+            if (target.HasConfirmedPending && target.Outcome is (Outcome.Unfinished or Outcome.Missing))
+            {
+                SetOutcome(target, Outcome.Pending);
+            }
+            else if (target.Outcome == Outcome.Unfinished)
             {
                 SetOutcome(target, cancellationToken.IsCancellationRequested ? Outcome.Canceled : Outcome.Missing);
             }
@@ -188,7 +195,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             targets.Count(target => target.Outcome == Outcome.Pending),
             targets.Count(target => target.Outcome == Outcome.Missing),
             targets.Count(target => target.Outcome == Outcome.Canceled),
-            busy);
+            busy, additionalInstalled.Count, additionalPending.Count);
         return new PlaylistCollectionExecution(result, operationFailure);
     }
 
@@ -366,22 +373,13 @@ internal sealed partial class PlaylistCollectionWorkflow(
             search.BlockedBySizeLimit |= payload?.BlockedBySizeLimit == true;
             if (!document && hop.FileName != null && payload?.File != null)
             {
-                // 同じ書庫形式は名前が異なっても一度検査します。単体の譜面には採用された保存名を使います。
-                string nameKey = ChartFileKindResolver.IsSupportedChartFilePath(hop.FileName) ? hop.FileName : Path.GetExtension(hop.FileName);
-                payload.Inspections ??= new(StringComparer.OrdinalIgnoreCase);
-                Task<PlaylistCollectionArtifact> inspection;
-                while (!payload.Inspections.TryGetValue(nameKey, out inspection))
+                string nameKey = GetInspectionKey(hop);
+                while (payload.Inspections?.ContainsKey(nameKey) != true && payload.LastInspection is { IsCompleted: false } pending)
                 {
-                    if (payload.LastInspection is { IsCompleted: false } pending)
-                    {
-                        yield return pending;
-                        if (StopSearching(target)) { yield break; }
-                        continue;
-                    }
-                    inspection = StartWork(() => InspectPayloadAsync(payload, hop, offer.Source));
-                    payload.Inspections.Add(nameKey, inspection);
-                    payload.LastInspection = inspection;
+                    yield return pending;
+                    if (StopSearching(target)) { yield break; }
                 }
+                Task<PlaylistCollectionArtifact> inspection = GetInspection(payload, hop, offer.Source);
                 yield return inspection;
                 if (StopSearching(target)) { yield break; }
                 PlaylistCollectionArtifact artifact = inspection.GetAwaiter().GetResult();
@@ -448,7 +446,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         }
     }
 
-    private async Task ApplyReadyAsync(Queue<Target> prepared, Stage expected, int limit, Queue<SearchItem> ready)
+    private async Task ApplyReadyAsync(Queue<Target> prepared, Stage expected, int limit, Queue<SearchItem> ready,
+        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null)
     {
         var chosen = new List<Target>();
         bool keepUnresolved = expected != Stage.ChartReady;
@@ -458,7 +457,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             if (StopSearching(target)) { target.Stage = Stage.Done; }
             else { chosen.Add(target); }
         }
-        if (chosen.Count == 0 || token.IsCancellationRequested) { return; }
+        if ((chosen.Count == 0 && acquired?.Count is not > 0) || token.IsCancellationRequested) { return; }
 
         if (!keepUnresolved) { IncludeCompanionCharts(chosen); }
         chosen.Sort((first, second) => first.Index.CompareTo(second.Index));
@@ -467,7 +466,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
 
         using Activity activity = BeginActivity(PlaylistCollectionStage.Install, null, null);
         if (token.IsCancellationRequested) { return; }
-        PlaylistCollectionInstallResult result = await CollectionInstall.ApplyAsync(choices, keepUnresolved, token).ConfigureAwait(false);
+        PlaylistCollectionInstallResult result = await CollectionInstall.ApplyAsync(choices, keepUnresolved, token, acquired).ConfigureAwait(false);
         foreach (Target target in chosen)
         {
             if (result.AlreadyOwned.Contains(target.Md5)) { SetOutcome(target, Outcome.AlreadyOwned); }
@@ -492,11 +491,30 @@ internal sealed partial class PlaylistCollectionWorkflow(
         // 採用した本体の実導入で、Applyの明示入力に無い選択譜面も所持が確定することがあります。
         foreach (string md5 in result.NewlyOwnedPackageMd5s)
         {
-            if (selected.TryGetValue(md5, out Target target)
-                && target.Outcome is not (Outcome.AlreadyOwned or Outcome.Installed))
+            if (!selected.TryGetValue(md5, out Target target))
+            {
+                additionalInstalled.Add(md5);
+                additionalPending.Remove(md5);
+            }
+            else if (target.Outcome is not (Outcome.AlreadyOwned or Outcome.Installed))
             {
                 target.Stage = Stage.Done;
                 SetOutcome(target, Outcome.Installed);
+            }
+        }
+        if (acquired != null && !result.Busy && !result.Failed && !token.IsCancellationRequested)
+        {
+            additionalPending.Clear();
+        }
+        foreach (string md5 in result.PendingPackageMd5s)
+        {
+            if (!selected.TryGetValue(md5, out Target target))
+            {
+                if (!additionalInstalled.Contains(md5)) { additionalPending.Add(md5); }
+            }
+            else
+            {
+                target.HasConfirmedPending = true;
             }
         }
         busy = result.Busy;

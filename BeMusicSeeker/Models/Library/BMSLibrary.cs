@@ -4067,24 +4067,9 @@ public partial class BMSLibrary : ObservableObject
         }
 
         const string sourceLogValue = "auto_install";
-        BmsLibraryInstallEstimationService installEstimationService = CreateInstallEstimationService(options);
         {
             PendingEstimateSourceBatchSnapshot candidateSnapshot =
-                BuildAutomaticPendingEstimateSourceBatchSnapshotUnsafe(
-                    packageList,
-                    installEstimationService,
-                    options);
-
-            foreach (PendingEstimateSourceBatchPackageState state in candidateSnapshot.PackageStates)
-            {
-                if (HasInstalledDestinationResolveFailed(state)
-                    || HasSourceSurfaceScanLimitExceeded(state))
-                {
-                    continue;
-                }
-
-                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state, options.AutoNewInstallMinAudioHealth);
-            }
+                PrepareAutomaticPendingEstimateSourcesUnsafe(packageList, options);
 
             PendingInstallEstimatePreparationResult result = CommitPendingEstimatePreparationUnsafe(candidateSnapshot);
             LogInstallPerformance("pending_estimate_source_batch_build source=" + sourceLogValue
@@ -4107,6 +4092,21 @@ public partial class BMSLibrary : ObservableObject
                 + " elapsedMs=" + result.BatchSourceSnapshot.PrefilterMs);
             return result;
         }
+    }
+
+    // 候補の段階では推定入力だけを捕捉し、保留の警告や導入先は確定処理まで変更しません。
+    private PendingEstimateSourceBatchSnapshot PrepareAutomaticPendingEstimateSourcesUnsafe(List<ChartPackage> packages, BmsLibraryOptionsSnapshot options)
+    {
+        PendingEstimateSourceBatchSnapshot snapshot =
+            BuildAutomaticPendingEstimateSourceBatchSnapshotUnsafe(packages, CreateInstallEstimationService(options), options);
+        foreach (PendingEstimateSourceBatchPackageState state in snapshot.PackageStates)
+        {
+            if (!HasInstalledDestinationResolveFailed(state) && !HasSourceSurfaceScanLimitExceeded(state))
+            {
+                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state, options.AutoNewInstallMinAudioHealth);
+            }
+        }
+        return snapshot;
     }
 
     private PendingInstallEstimatePreparationResult CommitPendingEstimatePreparationUnsafe(

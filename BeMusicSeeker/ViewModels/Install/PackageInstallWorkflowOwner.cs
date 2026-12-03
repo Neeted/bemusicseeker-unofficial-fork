@@ -533,11 +533,11 @@ internal sealed partial class PackageInstallWorkflowOwner
                 {
                     request.Collection.CancelledBeforeExecutionByCaller = commandResult == null;
                     terminalFailure = null;
-                    // 収集元の取消で残った未処理分は警告にせず、両段階の実receiptと公開済みパッケージを通知へ引き継ぐ。
+                    // 収集元の取消で残った未処理分は警告にせず、確定した実receiptと公開済みパッケージを通知へ引き継ぐ。
                     if (commandResult != null)
                     {
                         commandResult = new PackageInstallCommandResult(commandResult.RegisteredPackages, commandResult.SessionReceipt,
-                            estimatedInstallReceipt: commandResult.EstimatedInstallReceipt);
+                            estimatedInstallReceipt: commandResult.EstimatedInstallReceipt, collectionPendingReceipt: commandResult.CollectionPendingReceipt);
                     }
                 }
                 request.Collection.CommandResult = commandResult;

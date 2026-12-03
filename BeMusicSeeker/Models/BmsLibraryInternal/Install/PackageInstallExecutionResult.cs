@@ -218,11 +218,13 @@ internal sealed class PackageInstallCommandResult
         IEnumerable<ChartPackage> unprocessedPackages = null,
         IEnumerable<Exception> workflowFailures = null,
         bool synchronizationIncomplete = false,
-        IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null)
+        IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null,
+        LibraryMutationSessionReceipt collectionPendingReceipt = null)
     {
         EstimationFailure = estimationFailure;
         RegisteredPackages = Array.AsReadOnly([.. (registeredPackages ?? []).Where(package => package != null).Distinct()]);
         SessionReceipt = sessionReceipt ?? LibraryMutationSessionReceipt.Empty;
+        CollectionPendingReceipt = collectionPendingReceipt;
         EstimatedInstallReceipt = estimatedInstallReceipt;
         UnprocessedPackages = Array.AsReadOnly([.. (unprocessedPackages ?? []).Distinct()]);
         WorkflowFailures = Array.AsReadOnly([.. (workflowFailures ?? []).Where(failure => failure != null)]);
@@ -238,6 +240,8 @@ internal sealed class PackageInstallCommandResult
     internal IReadOnlyList<ChartPackage> RegisteredPackages { get; }
     /// <summary>取り込み初段の確定事実です。</summary>
     internal LibraryMutationSessionReceipt SessionReceipt { get; }
+    /// <summary>新規配置後に比較した自動収集の保留登録です。通常経路ではnullです。</summary>
+    internal LibraryMutationSessionReceipt CollectionPendingReceipt { get; }
     /// <summary>推定後の導入バッチの確定事実です。未開始時はnullです。</summary>
     internal LibraryMutationSessionReceipt EstimatedInstallReceipt { get; }
     /// <summary>Busyまたは取消により後段で開始しなかった有限対象です。</summary>
@@ -246,9 +250,16 @@ internal sealed class PackageInstallCommandResult
     internal bool SynchronizationIncomplete { get; }
     /// <summary>未引渡し管理入力の回収失敗を、セッション内の元パッケージ片付けと区別して保持します。</summary>
     internal IReadOnlyList<PackageInstallInputCleanupFailure> InputCleanupFailures { get; }
-    /// <summary>一操作の二つの確定境界を統合せず列挙します。</summary>
-    internal IEnumerable<LibraryMutationSessionReceipt> SessionReceipts => EstimatedInstallReceipt == null
-        ? [SessionReceipt] : [SessionReceipt, EstimatedInstallReceipt];
+    /// <summary>一操作の確定境界を実施順に列挙します。</summary>
+    internal IEnumerable<LibraryMutationSessionReceipt> SessionReceipts
+    {
+        get
+        {
+            yield return SessionReceipt;
+            if (CollectionPendingReceipt != null) { yield return CollectionPendingReceipt; }
+            if (EstimatedInstallReceipt != null) { yield return EstimatedInstallReceipt; }
+        }
+    }
     /// <summary>両段階で検出した宛先型衝突です。</summary>
     internal IReadOnlyList<FileDbMutationDestinationTypeConflict> DestinationTypeConflicts =>
         SessionReceipts.SelectMany(receipt => receipt.DestinationTypeConflicts).ToArray();
