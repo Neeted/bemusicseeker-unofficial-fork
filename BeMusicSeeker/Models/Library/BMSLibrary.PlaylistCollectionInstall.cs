@@ -22,7 +22,7 @@ public partial class BMSLibrary
             options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination);
     }
 
-    /// <summary>管理ファイルから実MD5と新規導入候補を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
+    /// <summary>管理ファイルから実MD5と新規導入候補、入力不良で除外した譜面の集計を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
     internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy,
         string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives, bool keepWholeInput = false)
     {
@@ -49,7 +49,8 @@ public partial class BMSLibrary
                 emptyReason: rejection, rejectedArchiveFormat: inspection.ArchiveFormat, rejectedArchiveEntriesOpened: inspection.EntriesOpened);
         }
         List<ChartPackage> packages = [];
-        bool invalidChartFound = false;
+        int excludedChartCount = 0;
+        List<string> excludedArchiveChartPaths = null;
         string source = null, sourceRoot = null;
         foreach (string expanded in paths)
         {
@@ -59,9 +60,16 @@ public partial class BMSLibrary
                 ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews,
                     onInvalidChart: invalidPath =>
                     {
-                        invalidChartFound = true;
+                        excludedChartCount++;
                         // 今回作った展開先だけから除き、通常導入で再探索される際にも正常な譜面と添付物を使います。
-                        if (inspection.ArchiveFormat.HasValue) { LongPathFileSystem.DeleteFile(invalidPath); }
+                        if (inspection.ArchiveFormat.HasValue)
+                        {
+                            if (excludedChartCount <= 3)
+                            {
+                                (excludedArchiveChartPaths ??= []).Add(Path.GetRelativePath(expanded, invalidPath));
+                            }
+                            LongPathFileSystem.DeleteFile(invalidPath);
+                        }
                     });
                 token.ThrowIfCancellationRequested();
                 if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
@@ -102,7 +110,7 @@ public partial class BMSLibrary
                 if (failure != null)
                 {
                     if (BmsLibraryPackageInstallService.IsCollectionChartInputFailure(copy, failure))
-                    { return Empty(PlaylistCollectionEmptyReason.InvalidChart); }
+                    { return Empty(PlaylistCollectionEmptyReason.InvalidChart, excludedChartCount: 1); }
                     throw failure;
                 }
                 if (entry != null)
@@ -112,20 +120,22 @@ public partial class BMSLibrary
                 }
             }
         }
-        PlaylistCollectionEmptyReason emptyReason = invalidChartFound ? PlaylistCollectionEmptyReason.InvalidChart : PlaylistCollectionEmptyReason.NoReadableCharts;
+        PlaylistCollectionEmptyReason emptyReason = excludedChartCount > 0 ? PlaylistCollectionEmptyReason.InvalidChart : PlaylistCollectionEmptyReason.NoReadableCharts;
         if (keepWholeInput)
         {
             return new(packages, new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth,
-                inspection.ArchiveFormat, source, sourceRoot, emptyReason);
+                inspection.ArchiveFormat, source, sourceRoot, emptyReason,
+                excludedChartCount: excludedChartCount, excludedArchiveChartPaths: excludedArchiveChartPaths);
         }
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),
             policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth);
         return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth,
-            inspection.ArchiveFormat, emptyReason: emptyReason);
+            inspection.ArchiveFormat, emptyReason: emptyReason,
+            excludedChartCount: excludedChartCount, excludedArchiveChartPaths: excludedArchiveChartPaths);
 
-        PlaylistCollectionArtifact Empty(PlaylistCollectionEmptyReason reason)
-            => new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth, emptyReason: reason);
+        PlaylistCollectionArtifact Empty(PlaylistCollectionEmptyReason reason, int excludedChartCount = 0)
+            => new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth, emptyReason: reason, excludedChartCount: excludedChartCount);
     }
 
     // 一作品として発見したディレクトリは添付物ごと保持する。混載の作品は譜面と参照資源だけを切り出す。

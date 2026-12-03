@@ -30,10 +30,10 @@ internal sealed class PlaylistCollectionArtifact
     private readonly IReadOnlySet<ChartPackage> installable;
     private readonly int destinationAudioThreshold;
 
-    /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。</summary>
+    /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。入力不良で除外した譜面の集計も診断用に保持します。</summary>
     internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null, string installSource = null, string installSourceRoot = null,
         PlaylistCollectionEmptyReason emptyReason = PlaylistCollectionEmptyReason.NoReadableCharts, SevenZipFormat? rejectedArchiveFormat = null,
-        bool rejectedArchiveEntriesOpened = false)
+        bool rejectedArchiveEntriesOpened = false, int excludedChartCount = 0, IReadOnlyList<string> excludedArchiveChartPaths = null)
     {
         Packages = packages;
         this.installable = installable;
@@ -42,6 +42,8 @@ internal sealed class PlaylistCollectionArtifact
         HasOpenedArchiveEntries = IsOpenedArchive || rejectedArchiveEntriesOpened;
         InspectedArchiveFormat = openedArchiveFormat ?? rejectedArchiveFormat;
         EmptyReason = packages.Count == 0 ? emptyReason : null;
+        ExcludedChartCount = excludedChartCount;
+        ExcludedArchiveChartPaths = excludedArchiveChartPaths ?? [];
         InstallSource = installSource;
         InstallSourceRoot = installSourceRoot;
         byMd5 = packages.SelectMany(package => package.ChartEntries.Select(entry => (entry.Chart.Md5, Package: package)))
@@ -69,6 +71,12 @@ internal sealed class PlaylistCollectionArtifact
 
     /// <summary>空結果を同じ実体の検査で共有し、最初の検査だけで診断するための理由です。</summary>
     internal PlaylistCollectionEmptyReason? EmptyReason { get; }
+
+    /// <summary>入力不良のため発見対象から除外した譜面の総数です。</summary>
+    internal int ExcludedChartCount { get; }
+
+    /// <summary>除外した譜面のうち発見順で先頭3件までの書庫内相対パスです。単体譜面の除外では空です。</summary>
+    internal IReadOnlyList<string> ExcludedArchiveChartPaths { get; }
 
     /// <summary>一度だけ発見した独立の物理範囲です。</summary>
     internal IReadOnlyList<ChartPackage> Packages { get; }

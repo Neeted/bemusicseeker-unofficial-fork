@@ -458,7 +458,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
     /// <summary>同じ失敗入力を異なる選択MD5で一回だけ検査し、次の正常ZIPだけを実照合して登録します。</summary>
-    /// <remarks>HTTP応答以外は実保存・同梱7z・実解析・通常の収集受付・SQLiteを通します。診断は実URLの公開部分・実効名・入力に由来する理由を持ちます。</remarks>
+    /// <remarks>HTTP応答以外は実保存・同梱7z・実解析・通常の収集受付・SQLiteを通します。譜面の全除外時は、空結果と除外の両方を診断します。</remarks>
     [TestMethod]
     [DataRow("unreadable.zip", "UnreadableArchive")]
     [DataRow("invalid-name.zip", "InvalidArchiveEntryName")]
@@ -520,6 +520,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
             await workspace.RunPlaylistExternalPackageLookupAsync([MakeRow(md5, bad.AbsoluteUri), MakeRow(otherMd5, bad.AbsoluteUri + "#same"),
                 MakeRow(md5, good.AbsoluteUri)]).WaitAsync(TestContext.CancellationToken);
+            await fixture.Owner.WaitForIdleAsync();
 
             CollectionAssert.AreEqual(new[] { bad, good }, gateway.RequestedUris);
             CollectionAssert.AreEqual(new[] { badFile, "valid.zip" }, session.InspectionNames);
@@ -527,6 +528,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string diagnostic = diagnostics.Single(message => message.Contains("no_inspectable_input", StringComparison.Ordinal));
             Assert.AreEqual("playlist_collection no_inspectable_input url=https://files.invalid" + responsePath
                 + " file=" + badFile + " reason=" + reason, diagnostic);
+            string[] exclusions = [.. diagnostics.Where(message => message.StartsWith("playlist_collection invalid_chart_excluded ", StringComparison.Ordinal))];
+            if (reason == "InvalidChart")
+            {
+                string paths = badInput == "invalid-only.zip" ? " archive_paths=" + Path.Combine("Rejected", "bad.bmson") : string.Empty;
+                Assert.AreEqual("playlist_collection invalid_chart_excluded url=https://files.invalid" + responsePath
+                    + " file=" + badFile + " count=1" + paths, exclusions.Single());
+            }
+            else { Assert.IsEmpty(exclusions); }
             string installed = fixture.Library.BmsCharts.Single(owned => !ownedBefore.Contains(owned.Path)).Path;
             Assert.AreEqual("valid.bms", Path.GetFileName(installed));
             CollectionAssert.AreEqual(chart, File.ReadAllBytes(installed));
@@ -602,7 +611,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
 
-    /// <summary>URL取込みと自動収集は同じ場所の不正BMSONだけを除き、正常譜面と添付物を導入します。長い配布名の正常ZIPも実物を導入します。</summary>
+    /// <summary>URL取込みと自動収集は混載ZIPの正常譜面と添付物を導入し、不正譜面の総数と発見順の先頭3パスを診断します。長い配布名の正常ZIPでは除外診断がありません。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
@@ -618,7 +627,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         byte[] audio = [8, 9];
         byte[] extra = [2, 5];
         List<(string, byte[])> entries = [("Work/valid.bms", chart), ("Work/tone.wav", audio), ("Work/note.txt", extra)];
-        if (!longName) { entries.Add(("Work/invalid.bmson", Encoding.UTF8.GetBytes("{ invalid bmson!"))); }
+        if (!longName)
+        {
+            byte[] invalid = Encoding.UTF8.GetBytes("{ invalid bmson!");
+            // 各階層に1件ずつ置き、ZIPの格納順や同階層の列挙順に依存せず発見順を確認します。
+            entries.Add(("Work/child/deeper/last/fourth.bmson", invalid));
+            entries.Add(("Work/child/deeper/third.bmson", invalid));
+            entries.Add(("Work/child/second.bmson", invalid));
+            entries.Add(("Work/invalid.bmson", invalid));
+        }
         byte[] archive = CollectionZip([.. entries]);
         string md5 = Convert.ToHexStringLower(MD5.HashData(chart));
         string fileName = longName ? new string('w', 300) + ".zip" : "work.zip";
@@ -626,17 +643,19 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         try
         {
             Uri uri = new("https://files.invalid/work.zip");
+            Uri final = new("https://reader:credential@cdn.invalid:8443/distribution%20asset?test-token=secret#private");
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
             gateway.AddResponse(uri, () =>
             {
                 var response = new HttpResponseMessage { Content = new ByteArrayContent(archive) };
                 response.Content.Headers.ContentDisposition = new("attachment") { FileName = fileName };
-                return new AppHttpResponse(uri, response, new MemoryStream(archive, writable: false));
+                return new AppHttpResponse(uri, response, new MemoryStream(archive, writable: false), finalUri: final);
             });
             RecordingCollectionSession? session = null;
+            var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], AutoInstall = true, ScanBmsFilesOnStartup = true },
-                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: new RecordingPlaylistUrlDialogService(),
+                new PlaylistUrlAcquisitionWorkflow(gateway, diagnostics.Enqueue), dialogService: new RecordingPlaylistUrlDialogService(),
                 ownedInstallSink: fixture.Owner.TryEnqueue, installCompletion: fixture.Owner.WaitForIdleAsync,
                 library: fixture.Library, collectionInstall: library => session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(library).Session),
                 manualInstall: fixture.Owner.CreatePlaylistManualInstallSession);
@@ -653,6 +672,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
             Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
             CollectionAssert.AreEqual(new[] { uri }, gateway.RequestedUris);
+            string[] exclusions = [.. diagnostics.Where(message => message.StartsWith("playlist_collection invalid_chart_excluded ", StringComparison.Ordinal))];
+            if (longName) { Assert.IsEmpty(exclusions); }
+            else
+            {
+                string paths = string.Join(" | ", Path.Combine("Work", "invalid.bmson"), Path.Combine("Work", "child", "second.bmson"),
+                    Path.Combine("Work", "child", "deeper", "third.bmson"));
+                Assert.AreEqual("playlist_collection invalid_chart_excluded url=https://cdn.invalid/distribution%20asset file=work.zip count=4 archive_paths=" + paths,
+                    exclusions.Single());
+            }
             ChartFile installed = fixture.Library.BmsCharts.Single(owned => !ownedBefore.Contains(owned.Path));
             Assert.AreEqual(md5, installed.Md5);
             Assert.AreEqual("valid.bms", Path.GetFileName(installed.Path));
@@ -660,7 +688,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(chart, File.ReadAllBytes(installed.Path));
             CollectionAssert.AreEqual(audio, File.ReadAllBytes(Path.Combine(destination, "tone.wav")));
             CollectionAssert.AreEqual(extra, File.ReadAllBytes(Path.Combine(destination, "note.txt")));
-            Assert.IsFalse(File.Exists(Path.Combine(destination, "invalid.bmson")));
+            Assert.IsEmpty(Directory.GetFiles(destination, "*.bmson", SearchOption.AllDirectories));
             Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
             Assert.AreEqual(0, fixture.Library.BmsonCharts.Count);
             using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
@@ -672,6 +700,60 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             TempDirectoryPublisher.TryDeleteManagedPath(staging);
         }
+    }
+
+    /// <summary>同じ不正単体を二つの実効名で検査しても除外診断は受信ごとに一回です。同じ実応答URLとバイト列でも別受信は個別に診断します。</summary>
+    /// <remarks>実保存と実解析を通し、書庫名の空結果の後でも、最初に除外した単体名と件数を記録することを確認します。</remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CollectionInvalidChartAliases_LogOncePerPhysicalResponse()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        byte[] original = Encoding.UTF8.GetBytes("{ invalid bmson!");
+        string md5 = Convert.ToHexStringLower(MD5.HashData(original));
+        string staging = TempDirectoryPublisher.Get("collection-invalid-alias-test");
+        try
+        {
+            Uri final = new("https://reader:credential@cdn.invalid:8443/download?test-token=secret#private");
+            Uri[] entrances = [new("https://files.invalid/first.zip"), new("https://files.invalid/first.bmson"),
+                new("https://files.invalid/second.bmson"), new("https://other.invalid/first.bmson")];
+            var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+            var reads = new System.Collections.Concurrent.ConcurrentQueue<long>();
+            foreach (Uri entrance in entrances)
+            {
+                gateway.AddResponse(entrance, () =>
+                {
+                    var response = new HttpResponseMessage { Content = new ByteArrayContent(original) };
+                    response.Content.Headers.ContentType = new("application/octet-stream");
+                    response.Headers.ETag = new(entrance == entrances[^1] ? "\"separate\"" : "\"shared\"");
+                    return new AppHttpResponse(entrance, response, new CollectionResponseBody(original, reads.Enqueue), finalUri: final);
+                });
+            }
+            var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
+            PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+                () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+                new PlaylistUrlAcquisitionWorkflow(gateway, diagnostics.Enqueue), dialogService: new RecordingPlaylistUrlDialogService(),
+                library: fixture.Library, collectionInstall: _ => session);
+            PlaylistDetailRow[] rows = [.. entrances.Select(uri => new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, uri.AbsoluteUri),
+                resolvedChart: null).CreateViewRow())];
+
+            await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
+            await fixture.Owner.WaitForIdleAsync();
+
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            CollectionAssert.AreEqual(entrances, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { "first.zip", "first.bmson", "second.bmson", "first.bmson" }, session.InspectionNames);
+            CollectionAssert.AreEqual(new[] { original.LongLength, 0L, 0L, original.LongLength }, reads.ToArray());
+            string[] exclusions = [.. diagnostics.Where(message => message.StartsWith("playlist_collection invalid_chart_excluded ", StringComparison.Ordinal))];
+            const string expected = "playlist_collection invalid_chart_excluded url=https://cdn.invalid/download file=first.bmson count=1";
+            CollectionAssert.AreEqual(new[] { expected, expected }, exclusions);
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5));
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+            Assert.IsEmpty(Directory.GetFileSystemEntries(staging));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
 
     /// <summary>後続の選択本体と最終受付の追加本体から差分を推定します。配置後に初めて導入可能なコピーを選び、未確定の追加譜面と開始前の保留は実DBに残します。</summary>

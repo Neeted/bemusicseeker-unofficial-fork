@@ -42,6 +42,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         internal Dictionary<string, Task<PlaylistCollectionArtifact>> Inspections { get; set; }
         internal Task<PlaylistCollectionArtifact> LastInspection { get; set; }
         internal HashSet<PlaylistCollectionArtifact> InspectedArchives { get; set; }
+        // 別名の検査は直列で行うため、除外の有無が確定してから原本単位で一度だけ診断できます。
+        internal bool InvalidChartsLogged { get; set; }
     }
 
     private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content,
@@ -292,6 +294,16 @@ internal sealed partial class PlaylistCollectionWorkflow
             artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, inspectionToken, payload.InspectedArchives).ConfigureAwait(false);
         }
 
+        if (artifact is { ExcludedChartCount: > 0 } && !payload.InvalidChartsLogged)
+        {
+            payload.InvalidChartsLogged = true;
+            string uri = hop.ResponseUri.GetComponents(UriComponents.Scheme | UriComponents.Host | UriComponents.Path, UriFormat.UriEscaped);
+            string archivePaths = artifact.ExcludedArchiveChartPaths.Count == 0 ? string.Empty
+                : " archive_paths=" + string.Join(" | ", artifact.ExcludedArchiveChartPaths.Select(PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue));
+            transfer.LogDownload("playlist_collection invalid_chart_excluded url=" + uri
+                + " file=" + PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName)
+                + " count=" + artifact.ExcludedChartCount + archivePaths);
+        }
         bool firstInspection = artifact?.InspectedArchiveFormat == null || (payload.InspectedArchives ??= []).Add(artifact);
         if (artifact?.Packages.Count > 0) { return artifact; }
         if (firstInspection)
