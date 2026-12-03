@@ -2,7 +2,6 @@ using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using SevenZipExtractor;
 
@@ -153,7 +152,7 @@ internal sealed record PlaylistCollectionInstallState(HashSet<string> Owned, Has
     IReadOnlySet<string> NewlyOwnedPackageMd5s, IReadOnlySet<string> PendingPackageMd5s);
 
 /// <summary>一回の受付に限った入力と終端事実です。世代変更や通知配送によらず呼出元へ確定結果を渡します。</summary>
-internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
+internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved,
     PlaylistCollectionInstallPolicy policy, IReadOnlyCollection<PlaylistCollectionArtifact> acquired)
 {
     /// <summary>取得物の照合から最終推定まで共有する、この収集の判定設定です。</summary>
@@ -164,8 +163,6 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal bool KeepUnresolved { get; } = keepUnresolved;
     /// <summary>すべての探索が完了した時点の取得物です。段階的な選択導入の受付ではnullです。</summary>
     internal IReadOnlyCollection<PlaylistCollectionArtifact> Acquired { get; } = acquired;
-    /// <summary>この要求だけの取消です。</summary>
-    internal CancellationToken Token { get; } = token;
     /// <summary>受付中に所持済みと確認した選択MD5です。</summary>
     internal HashSet<string> AlreadyOwned { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>今回の受付で選んだ、対象MD5の実譜面を含む作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
@@ -176,14 +173,4 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal IReadOnlyList<string> InstallInputPaths { get; set; } = [];
     /// <summary>導入・保留登録へ渡した作品内の開始時未所持MD5です。実行終端で所持できたものに絞り、その集合を結果へ渡します。</summary>
     internal HashSet<string> NewPackageMd5Candidates { get; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>実行と後始末を含む処理から返った結果です。</summary>
-    internal PackageInstallCommandResult CommandResult { get; set; }
-    /// <summary>実行前に収集元の取消だけを観測して終えた受付です。キュー自身の取消や世代交代と区別します。</summary>
-    internal bool CancelledBeforeExecutionByCaller { get; set; }
-    /// <summary>今回の書込みに必要な追加の受付権限が拒否された事実です。未処理対象に収集取消の残りも含まれる場合に拒否を保持します。</summary>
-    internal bool WriteAdmissionRefused { get; set; }
-    /// <summary>変更受付を解放する直前の選択MD5の所持・保留と、同梱譜面を含むこの受付の新規所持です。</summary>
-    internal PlaylistCollectionInstallState TerminalState { get; set; }
-    /// <summary>完了までに発生した実処理の故障です。</summary>
-    internal Exception Failure { get; set; }
 }

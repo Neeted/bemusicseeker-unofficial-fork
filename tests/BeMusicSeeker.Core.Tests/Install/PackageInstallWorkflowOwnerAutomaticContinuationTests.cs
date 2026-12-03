@@ -11,131 +11,42 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PackageInstallWorkflowOwnerTests
 {
-    /// <summary>受付拒否・実行前の取消・世代交代では導入せずに実終端を返します。終了時に当該単体の入力だけを回収します。</summary>
+    /// <summary>取得済みの入力があっても、取消・ライブラリ切替後には新しい適用を開始せず、セッション終端で管理入力を回収します。</summary>
     [TestMethod]
-    [DataRow("busy")]
-    [DataRow("cancelBefore")]
-    [DataRow("callerCancelAccepted")]
-    [DataRow("cancelAccepted")]
-    [DataRow("replaceLibrary")]
-    public async Task PlaylistCollection_UnstartedApplyReportsItsTerminal(string stop)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PlaylistCollection_UnstartedApplyReleasesItsInput(bool detach)
     {
         await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
         await fixture.InitializeAsync();
         using var cancelled = new CancellationTokenSource();
         string root = TempDirectoryPublisher.Get("collection-fixture");
-        IDisposable? held = null;
         try
         {
             string path = Path.Combine(root, "target.bms");
             File.WriteAllText(path, CreateValidBmsText("Song") + "#GENRE target\n", Encoding.ASCII);
             string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(File.ReadAllBytes(path)));
             string input;
-            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session)
             {
                 PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
                 input = chart.FindChart(md5).path;
-                if (stop == "busy") { Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out held)); }
-                if (stop == "cancelBefore") { cancelled.Cancel(); }
-                if (stop == "callerCancelAccepted") { fixture.Owner.BatchStarted += _ => cancelled.Cancel(); }
-                if (stop == "cancelAccepted") { fixture.Owner.BatchStarted += _ => fixture.Owner.CancelAll(); }
-                if (stop == "replaceLibrary") { fixture.Owner.BatchStarted += _ => fixture.Owner.DetachLibrary(); }
+                if (detach) { fixture.Owner.DetachLibrary(); }
+                else { cancelled.Cancel(); }
                 PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart)], false, cancelled.Token);
-                Assert.AreEqual(stop == "busy", result.Busy);
-                Assert.AreEqual(stop is "cancelAccepted" or "replaceLibrary", result.Failed);
-                Assert.AreEqual(0, result.Owned.Count);
-                Assert.AreEqual(0, result.Pending.Count);
-                Assert.AreEqual(0, result.NewlyOwnedPackageMd5s.Count);
+                Assert.IsNull(result.Failure);
+                Assert.IsEmpty(result.Owned);
+                Assert.IsEmpty(result.Pending);
+                Assert.IsEmpty(result.NewlyOwnedPackageMd5s);
                 Assert.IsTrue(File.Exists(input));
+                Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
             }
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(File.Exists(input));
             Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
             Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "target.bms")));
         }
-        finally { held?.Dispose(); TempDirectoryPublisher.TryDeleteManagedPath(root); }
-    }
-
-    /// <summary>Pの競合または再生停止失敗で、事前に登録済みの今回差分を所持に数えず、受付解放と要求の破棄後も実入力とDB行を保持します。</summary>
-    [TestMethod]
-    [DataRow("playlistBusy")]
-    [DataRow("playlistBusyAndCancelled")]
-    [DataRow("playbackFailure")]
-    [DataRow("unrelatedPlaybackCancellation")]
-    public async Task PlaylistCollection_FailedEstimatedWriteRetainsCommittedInput(string stop)
-    {
-        var scope = new ApplicationDatabaseScope();
-        await using var fixture = new AutomaticContinuationFixture(scope, false, false, holdPlayback: true);
-        await fixture.InitializeAsync();
-        string root = TempDirectoryPublisher.Get("collection-fixture");
-        var expectedInputs = new Dictionary<string, byte[]>();
-        IDisposable? held = null;
-        using var cancellation = new CancellationTokenSource();
-        try
-        {
-            string path = Path.Combine(root, "target.bms");
-            byte[] bytes = Encoding.ASCII.GetBytes(CreateValidBmsText("Song") + "#GENRE target\n");
-            File.WriteAllBytes(path, bytes);
-            string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
-            using (IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library))
-            {
-                PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
-                string input = chart.FindChart(md5).path;
-                expectedInputs.Add(input, bytes);
-                var choices = new List<PlaylistCollectionInstallChoice> { new(md5, chart) };
-                if (stop == "playlistBusyAndCancelled")
-                {
-                    string independentPath = Path.Combine(root, "independent.bms");
-                    byte[] independent = Encoding.ASCII.GetBytes(CreateValidBmsText("Song") + "#GENRE independent\n");
-                    File.WriteAllBytes(independentPath, independent);
-                    string independentMd5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(independent));
-                    PlaylistCollectionArtifact second = await session.InspectAsync(independentPath, default);
-                    expectedInputs.Add(second.FindChart(independentMd5).path, independent);
-                    choices.Add(new(independentMd5, second));
-                }
-                if (stop is "playlistBusy" or "playlistBusyAndCancelled")
-                {
-                    fixture.Options = fixture.CreateOptions(false, false, lr2: true, managed: Path.GetDirectoryName(input));
-                    Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out held));
-                    if (stop == "playlistBusy") { fixture.ReleasePlayback.SetResult(); }
-                }
-                else if (stop == "playbackFailure") { fixture.ReleasePlayback.SetException(new IOException("collection-playback-stop")); }
-                Task<PlaylistCollectionInstallResult> applying = session.ApplyAsync(choices, true, cancellation.Token);
-                if (stop is "unrelatedPlaybackCancellation" or "playlistBusyAndCancelled")
-                {
-                    Assert.AreSame(fixture.PlaybackEntered.Task, await Task.WhenAny(fixture.PlaybackEntered.Task, applying));
-                    cancellation.Cancel();
-                    if (stop == "playlistBusyAndCancelled")
-                    {
-                        // 先頭はP拒否済みで、独立した後続も取消で未処理になります。
-                        held?.Dispose();
-                        held = null;
-                        fixture.ReleasePlayback.SetResult();
-                    }
-                    else { fixture.ReleasePlayback.SetException(new OperationCanceledException("collection-playback-stop", new CancellationToken(true))); }
-                }
-                PlaylistCollectionInstallResult result = await applying;
-                Assert.IsTrue(result.Failed);
-                Assert.AreEqual(0, result.Owned.Count);
-                CollectionAssert.AreEquivalent(choices.Select(choice => choice.Md5).ToArray(), result.Pending.ToArray());
-                CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), fixture.Library.ChartPackagesPending.Select(p => p.path).ToArray());
-                if (stop == "playlistBusyAndCancelled")
-                {
-                    Assert.IsNotNull(fixture.Result);
-                    CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), fixture.Result.UnprocessedPackages.Select(p => p.path).ToArray());
-                }
-            }
-            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
-            Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "target.bms")));
-            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
-            CollectionAssert.AreEquivalent(expectedInputs.Keys.ToArray(), db.Table<LR2SongDBExtended.install>().ToList().Select(row => row.path).ToArray());
-            foreach ((string pending, byte[] expected) in expectedInputs) { CollectionAssert.AreEqual(expected, File.ReadAllBytes(pending)); }
-        }
-        finally
-        {
-            held?.Dispose();
-            foreach (string pending in expectedInputs.Keys) { TempDirectoryPublisher.TryDeleteManagedPath(Path.GetDirectoryName(pending)); }
-            TempDirectoryPublisher.TryDeleteManagedPath(root);
-        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
     }
 
     /// <summary>共有の展開領域を回収するとき、実セッションの復旧候補として渡した子だけを変更せず保持し、それ以外の取得物を回収します。</summary>
@@ -182,11 +93,11 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             byte[] input = Encoding.ASCII.GetBytes(CreateValidBmsText("Song") + "#GENRE collected\n");
             File.WriteAllBytes(path, input);
             string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(input));
-            using IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library);
+            using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
             PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
             var choice = new PlaylistCollectionInstallChoice(md5, chart);
             PlaylistCollectionInstallResult first = await session.ApplyAsync([choice], false, default);
-            Assert.IsFalse(first.Failed, fixture.Failure?.Exception.ToString());
+            Assert.IsNull(first.Failure, first.Failure?.ToString());
             Assert.AreEqual(0, first.AlreadyOwned.Count);
             CollectionAssert.AreEquivalent(new[] { md5 }, first.Owned.ToArray());
             Assert.AreEqual(0, first.Pending.Count);
@@ -195,7 +106,8 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             PlaylistCollectionInstallResult repeated = await session.ApplyAsync([choice], false, default);
             CollectionAssert.AreEquivalent(new[] { md5 }, repeated.AlreadyOwned.ToArray());
             Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
-            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
             Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
             Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncCompletedVersion);
 
@@ -236,7 +148,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             foreach (string song in songs)
             {
                 bool next = song == "Following";
-                using IPlaylistCollectionInstallSession session = fixture.Owner.CreatePlaylistCollectionSession(fixture.Library);
+                using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
                 byte[] bytes = Encoding.ASCII.GetBytes(CreateValidBmsText(song).Replace("sound.wav", song + ".wav") + "#GENRE patch\n");
                 string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
                 string patch = Path.Combine(root, "patch.bms");
@@ -247,8 +159,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 fixture.Options = fixture.Options with { AutoApplyAmbiguousInstallDestination = false };
                 var choice = new PlaylistCollectionInstallChoice(md5, input);
                 PlaylistCollectionInstallResult first = await session.ApplyAsync([choice], false, default);
-                Assert.IsFalse(first.Failed, fixture.Failure?.Exception.ToString());
-                Assert.IsFalse(first.Busy);
+                Assert.IsNull(first.Failure, first.Failure?.ToString());
                 Assert.AreEqual(0, first.Pending.Count);
                 Assert.AreEqual(!next, session.IsOwned(md5));
                 CollectionAssert.AreEquivalent(next ? Array.Empty<string>() : new[] { md5 }, first.Owned.ToArray());
@@ -256,8 +167,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 if (next)
                 {
                     PlaylistCollectionInstallResult last = await session.ApplyAsync([choice], true, default);
-                    Assert.IsFalse(last.Failed, fixture.Failure?.Exception.ToString());
-                    Assert.IsFalse(last.Busy);
+                    Assert.IsNull(last.Failure, last.Failure?.ToString());
                     CollectionAssert.AreEquivalent(new[] { md5 }, last.Pending.ToArray());
                     Assert.AreEqual(0, last.Owned.Count);
                     ChartFile pending = fixture.Library.ChartPackagesPending.Single().ChartEntries.Single().Chart;

@@ -204,6 +204,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         BMSPlaylist store = null!;
         BMSLibrary library = null!;
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            collectionAdmission: AdmitCollectionConfirmation,
             captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
             optionsProvider: () => throw new AssertFailedException("無効なMD5で取得を始めました。"));
         library = CreateUnownedAcquisitionLibrary();
@@ -333,9 +334,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     {
         var dialogs = new RecordingPlaylistUrlDialogService();
         BMSPlaylist store = null!;
+        BMSLibrary library = null!;
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
-            captureStore: value => store = value, dialogService: dialogs,
+            collectionAdmission: AdmitCollectionConfirmation,
+            captureStore: value => store = value, dialogService: dialogs, libraryProvider: () => library,
             optionsProvider: () => throw new AssertFailedException("空の操作が取得を始めました。"));
+        library = CreateUnownedAcquisitionLibrary();
         BMSTable table = RegisterUnownedAcquisitionTable(store, 61, "Empty", [], persistAndUnload: false);
         var progress = new List<PlaylistUrlDownloadStatusSnapshot>();
         workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Add(status);
@@ -364,6 +368,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("辞退した操作が通信しました。"));
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(), dialogService: dialogs,
+            collectionAdmission: AdmitCollectionConfirmation,
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
             optionsProvider: () => CollectionOptions(1, "Urls"));
         object[] rows = [.. Enumerable.Range(1, count).Select(index =>
@@ -403,6 +408,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         BMSLibrary library = null!;
         bool autoInstall = true;
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            collectionAdmission: AdmitCollectionConfirmation,
             captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), browserSink: browser.Add,
             optionsProvider: () => new() { AutoInstall = autoInstall, ScanBmsFilesOnStartup = true });
@@ -572,6 +578,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         BMSLibrary library = null!;
         PlaylistUrlAcquisitionOptionsSnapshot options = CollectionOptions(1);
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            collectionAdmission: AdmitCollectionConfirmation,
             captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => options,
             externalLookupService: new PlaylistExternalPackageLookupService(api));
@@ -600,6 +607,173 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             : workspace.RunPlaylistExternalPackageLookupAsync([row]);
     }
 
+    /// <summary>選択行・表の両入口で、開始前のLと確認中に先着したL/Pは副作用なしの一度の警告にします。</summary>
+    [TestMethod]
+    [DataRow(false, "before-L")]
+    [DataRow(true, "before-L")]
+    [DataRow(false, "after-L")]
+    [DataRow(true, "after-L")]
+    [DataRow(false, "after-P")]
+    [DataRow(true, "after-P")]
+    [DataRow(false, "closed")]
+    [DataRow(true, "detached")]
+    public async Task CollectionAdmission_RejectsCompetingRequestsAtTheEntry(bool tableScope, string condition)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(false, false, lr2: true);
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("受付拒否で通信しました。"));
+        var confirmation = new TaskCompletionSource<UiConfirmationRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogs = new RecordingPlaylistUrlDialogService { ConfirmationObserver = request => confirmation.TrySetResult(request), PendingConfirmation = decision };
+        BMSPlaylist store = null!;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            captureStore: value => store = value, libraryProvider: () => fixture.Library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => CollectionOptions(1, "Urls"),
+            collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+        const string diff = "https://diff.invalid/target.bms";
+        string md5 = CollectionMd5s[0];
+        BMSTable table = RegisterUnownedAcquisitionTable(store, 97, "Candidate",
+            [CreatePlaylistEntry(md5, diffUrl: diff)], persistAndUnload: false);
+        int activeProgress = 0;
+        int dropEvents = 0;
+        workspace.PlaylistUrlDownloadStatusChanged += (_, progress) => { if (progress.IsActive) { Interlocked.Increment(ref activeProgress); } };
+        fixture.Owner.BatchStarted += _ => Interlocked.Increment(ref dropEvents);
+        ChartFileOperationSynchronizer libraryAdmission = fixture.Library.OperationAdmission;
+        ChartFileOperationSynchronizer playlistAdmission = fixture.Library.Lr2Synchronization.PlaylistOperationAdmission;
+        IDisposable? blocker = null;
+        Task operation = Task.CompletedTask;
+        bool duringConfirmation = condition is "after-L" or "after-P";
+        try
+        {
+            if (condition == "before-L") { Assert.IsTrue(libraryAdmission.TryEnter(out blocker)); }
+            if (condition == "closed") { libraryAdmission.CloseAdmission(); }
+            if (condition == "detached") { fixture.Owner.DetachLibrary(); }
+            operation = tableScope
+                ? workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically: true)
+                : workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: diff)]);
+            if (duringConfirmation)
+            {
+                await AwaitCollectionSignalAsync(confirmation.Task, operation, "collection.confirmed-admission");
+                Assert.IsFalse(libraryAdmission.IsActive);
+                Assert.IsFalse(playlistAdmission.IsActive);
+                Assert.IsTrue((condition == "after-P" ? playlistAdmission : libraryAdmission).TryEnter(out blocker));
+                decision.SetResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK));
+            }
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(duringConfirmation ? 1 : 0, dialogs.Confirmations);
+            if (condition is "closed" or "detached") { Assert.IsEmpty(dialogs.Messages); }
+            else { Assert.AreEqual(Resources.Warn_LibraryOperationBusy, dialogs.Messages.Single().MessageBoxText); }
+            Assert.AreEqual(condition is "before-L" or "after-L", libraryAdmission.IsActive);
+            Assert.AreEqual(condition == "after-P", playlistAdmission.IsActive);
+            blocker?.Dispose();
+            blocker = null;
+            await workspace.WaitForPlaylistUrlIdleAsync().WaitAsync(TestContext.CancellationToken);
+            Assert.IsEmpty(gateway.Requests);
+            Assert.AreEqual(0, fixture.Playback.StopCount);
+            Assert.AreEqual(0, activeProgress);
+            Assert.AreEqual(0, dropEvents);
+            Assert.IsFalse(libraryAdmission.IsActive);
+            Assert.IsFalse(playlistAdmission.IsActive);
+        }
+        finally
+        {
+            decision.TrySetResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel));
+            blocker?.Dispose();
+            await operation;
+        }
+    }
+
+    /// <summary>入口の再生停止が失敗した場合は通信と導入を始めず、その故障を保持します。利用者の取消と同時でも別の取消例外を通常終了へ変換しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionAdmission_ReportsOriginalPlaybackStopFailureAfterRelease(bool unrelatedCancellation)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false, holdPlayback: true);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(false, false, lr2: true);
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("再生停止前に通信しました。"));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            libraryProvider: () => fixture.Library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => CollectionOptions(1, "Urls"),
+            collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+        Exception original = unrelatedCancellation
+            ? new OperationCanceledException("collection-playback-stop", new CancellationToken(true))
+            : new IOException("collection-playback-stop");
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], diff: "https://diff.invalid/target.bms")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(fixture.PlaybackEntered.Task, operation, "collection.playback-stop");
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            if (unrelatedCancellation) { workspace.CancelPlaylistUrlDownload(); }
+            fixture.ReleasePlayback.SetException(original);
+            Exception failure = await Assert.ThrowsAsync<Exception>(() => operation.WaitAsync(TestContext.CancellationToken));
+            Assert.AreSame(original, failure);
+            Assert.IsTrue(operation.IsFaulted);
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            Assert.IsEmpty(gateway.Requests);
+            Assert.IsEmpty(dialogs.Messages);
+            Assert.AreEqual(1, fixture.Playback.StopCount);
+        }
+        finally
+        {
+            fixture.ReleasePlayback.TrySetResult();
+            try { await operation; }
+            catch (Exception error) when (ReferenceEquals(error, original)) { }
+        }
+    }
+
+    /// <summary>表から固定した候補の所持を確認後に再判定し、非LR2の収集では別のPが使用中でもLだけで開始します。</summary>
+    [TestMethod]
+    public async Task CollectionAdmission_RechecksOwnershipAndLeavesPlaylistAdmissionAloneOutsideLr2()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("確認後の所持済み譜面を通信しました。"));
+        var confirmation = new TaskCompletionSource<UiConfirmationRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogs = new RecordingPlaylistUrlDialogService { ConfirmationObserver = request => confirmation.TrySetResult(request), PendingConfirmation = decision };
+        BMSPlaylist store = null!;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            captureStore: value => store = value, libraryProvider: () => fixture.Library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => CollectionOptions(1, "Urls"),
+            collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+        string md5 = CollectionMd5s[0];
+        BMSTable table = RegisterUnownedAcquisitionTable(store, 98, "Candidate",
+            [CreatePlaylistEntry(md5, diffUrl: "https://diff.invalid/target.bms")], persistAndUnload: false);
+        ChartFileOperationSynchronizer playlistAdmission = fixture.Library.Lr2Synchronization.PlaylistOperationAdmission;
+        Assert.IsTrue(playlistAdmission.TryEnter(out IDisposable playlistLease));
+        using (playlistLease)
+        {
+            Task operation = workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically: true);
+            try
+            {
+                await AwaitCollectionSignalAsync(confirmation.Task, operation, "collection.ownership-confirmation");
+                fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts, CollectionChart(md5)];
+                table.entries = [.. table.entries, CreatePlaylistEntry(CollectionMd5s[1], diffUrl: "https://diff.invalid/late.bms")];
+                decision.SetResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK));
+                await operation.WaitAsync(TestContext.CancellationToken);
+                Assert.AreEqual(CollectionSummary(1, 1, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+                Assert.IsEmpty(gateway.Requests);
+                Assert.AreEqual(1, fixture.Playback.StopCount);
+                Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+                Assert.IsTrue(playlistAdmission.IsActive);
+            }
+            finally
+            {
+                decision.TrySetResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel));
+                await operation;
+            }
+        }
+    }
+
     /// <summary>選択した明細がすべて無効MD5でも、手動URLは従来どおりブラウザー配送と一括確認の対象に残ります。</summary>
     [TestMethod]
     public void UnownedCollection_InvalidSelectedRowsDisableOnlyAutomaticCollection()
@@ -619,6 +793,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(multiple.CanOpenDiffUrl);
         Assert.IsEmpty(dialogs.Confirmations);
     }
+
+    // この継ぎ目を使うケースは、対象検査や確認で操作を終える。
+    private static PlaylistCollectionAdmission AdmitCollectionConfirmation(BMSLibrary _, bool checkOnly)
+        => checkOnly ? new(PlaylistCollectionAdmissionStatus.Ready)
+            : throw new AssertFailedException("確認なしで収集を受け付けました。");
 
     private BMSLibrary CreateUnownedAcquisitionLibrary()
         => new TestBmsLibrary(databaseScope, ownedPlaylistStores[^1].SongDbPath, null, null, null,

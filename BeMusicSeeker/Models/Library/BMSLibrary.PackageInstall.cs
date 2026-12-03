@@ -174,7 +174,7 @@ public partial class BMSLibrary
     /// <param name="beforePhysicalMutation">実scopeのP取得後に待つ再生停止。交差Busyだけでは開始しません。</param>
     /// <param name="retainPlaylistLease">追加Pを全worker・入力回収終端まで所有する外側。省略時は本Taskが所有します。</param>
     /// <param name="fullySelectedDirectories">コピー前の全項目選択事実。nullの場合だけ元入力から捕捉します。</param>
-    /// <param name="collection">自動収集が所有する照合済みの有限入力。通常導入は元パスから発見します。</param>
+    /// <param name="collection">自動収集がLと連携時のPを保持して渡す照合済み入力。段階の進捗は収集元が表示します。</param>
     /// <returns>確定済み登録・導入と実失敗、Busy未処理の部分結果。取消も全開始Taskと回収終端を待って返します。</returns>
     internal async Task<PackageInstallCommandResult> InstallChartPackagesAutoWithProgressAsync(
         IEnumerable<string> installPaths,
@@ -192,6 +192,12 @@ public partial class BMSLibrary
         BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
         if (collection != null)
         {
+            if (options.OperationModeLR2DB)
+            {
+                (authority.PlaylistCapability ?? throw new InvalidOperationException("Playlist collection requires playlist admission."))
+                    .Validate(Lr2Synchronization.PlaylistOperationAdmission);
+            }
+            progressWriter ??= CollectionInspectionProgress.Instance;
             options = options with
             {
                 RequireCompleteUsedResourcesForAutoInstall = collection.Policy.RequireCompleteUsedResourcesForAutoInstall,
@@ -264,7 +270,6 @@ public partial class BMSLibrary
                             ? [package.path, destination, System.IO.Path.GetDirectoryName(package.path)] : [package.path, destination];
                         if (!TryEnterManagedOutputMutation(scope, true, out LibraryFileMutationLease acquired, combinedAuthority ?? authority, options))
                         {
-                            if (collection != null) { collection.WriteAdmissionRefused = true; }
                             workflow.BusyPackages.Add(package);
                             continue;
                         }
@@ -348,7 +353,6 @@ public partial class BMSLibrary
                         if (!TryEnterManagedOutputMutation(physicalPaths, true, out LibraryFileMutationLease acquired,
                             combinedAuthority ?? authority, options))
                         {
-                            if (collection != null) { collection.WriteAdmissionRefused = true; }
                             unprocessedPackages.Add(package);
                             continue;
                         }

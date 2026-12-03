@@ -57,7 +57,6 @@ internal sealed partial class PlaylistCollectionWorkflow
                     waiting.Remove(work);
                 }
 
-                if (busy && !token.IsCancellationRequested) { await stop.CancelAsync().ConfigureAwait(false); }
                 if (token.IsCancellationRequested)
                 {
                     if (running.Count == 0) { return; }

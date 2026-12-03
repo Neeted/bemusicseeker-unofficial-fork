@@ -61,7 +61,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<Task>? installCompletion = null, Action<BMSPlaylist>? captureStore = null,
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
         BMSLibrary? library = null, Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
-        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null, PlaylistExternalPackageLookupService? externalLookup = null)
+        Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null, PlaylistExternalPackageLookupService? externalLookup = null,
+        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope);
@@ -109,7 +110,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             () => false,
             () => { },
             _ => { },
-            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall,
+            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionAdmission: collectionAdmission ?? (collectionInstall == null ? null
+                : (activeLibrary, checkOnly) => new(PlaylistCollectionAdmissionStatus.Ready, checkOnly ? null : collectionInstall(activeLibrary))),
             playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
@@ -167,7 +169,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             AddPage(author, "<meta name='bmstable' content='header'>", "text/html");
             AddPage(header, "{\"data_url\":\"" + uri.AbsoluteUri + "\"}", "application/json");
             AddPage(distribution, "<a id='downloadButton' href='" + uri.AbsoluteUri + "'>Download</a>", "text/html");
-            var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             var dialogs = new RecordingPlaylistUrlDialogService();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
@@ -262,7 +264,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Add(alternative, alternative, fallback, "application/zip");
             Add(author, author, Encoding.UTF8.GetBytes("<meta name='bmstable' content='header'>"), "text/html");
             Add(header, header, Encoding.UTF8.GetBytes("{\"data_url\":\"data\"}"), "application/json");
-            var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             var dialogs = new RecordingPlaylistUrlDialogService();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
@@ -331,7 +333,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 });
             }
             gateway.AddResponse(alternative, () => new AppHttpResponse(alternative, new MemoryStream(fallback, writable: false)));
-            var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: new RecordingPlaylistUrlDialogService(),
@@ -407,7 +409,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
             gateway.AddResponse(difference, () => new AppHttpResponse(difference, new MemoryStream(archiveA, writable: false)));
             gateway.AddResponse(body, () => new AppHttpResponse(body, new MemoryStream(archiveB, writable: false)));
-            var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             var dialogs = new RecordingPlaylistUrlDialogService();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
@@ -503,7 +505,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 return new AppHttpResponse(badResponse, response, new MemoryStream(badBody));
             });
             gateway.AddResponse(good, () => new AppHttpResponse(good, new MemoryStream(zip, writable: false)));
-            var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+            var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             var messages = new RecordingPlaylistUrlDialogService();
             var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
@@ -578,7 +580,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], AutoInstall = true, ScanBmsFilesOnStartup = true },
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: new RecordingPlaylistUrlDialogService(),
                 ownedInstallSink: fixture.Owner.TryEnqueue, installCompletion: fixture.Owner.WaitForIdleAsync,
-                library: fixture.Library, collectionInstall: library => session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(library)),
+                library: fixture.Library, collectionInstall: library => session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(library).Session),
                 manualInstall: fixture.Owner.CreatePlaylistManualInstallSession);
             PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, uri.AbsoluteUri), resolvedChart: null).CreateViewRow();
 
@@ -657,7 +659,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             gateway.AddResponse(archive.Item1, () => new AppHttpResponse(archive.Item1, new MemoryStream(archive.Item2, writable: false)));
         }
         var held = new HoldCollectionResponseGateway(gateway, uriB);
-        var session = new RecordingCollectionSession(fixture.Owner.CreatePlaylistCollectionSession(fixture.Library));
+        var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
             () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
@@ -755,6 +757,151 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         return output.ToArray();
     }
 
+    /// <summary>複数回の実導入と通信待ちの間、先行のDB局所反映とL/Pの保持を確認します。後着の導入・試聴、ドロップ進捗と全体同期は開始せず、終了は開始済みのコピーと入力回収を待ちます。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionSession_HoldsAdmissionThroughTransfersAndInstallTerminal(bool shutdown)
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false, holdPlayback: true);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(false, false, lr2: true);
+        const string runId = "before-collection";
+        var before = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, fixture.Database, db =>
+            Lr2SongDbSyncStatusService.MarkIncomplete(db, runId, 1, 2, "shutdown", "previous run", before));
+
+        string ownedChart = BmsLibraryInitializationTestSupport.CreateValidBmsText("Song");
+        byte[] a = Encoding.ASCII.GetBytes(ownedChart + "#GENRE first\n");
+        byte[] b = Encoding.ASCII.GetBytes(ownedChart + "#GENRE second\n");
+        string md5A = Convert.ToHexStringLower(MD5.HashData(a));
+        string md5B = Convert.ToHexStringLower(MD5.HashData(b));
+        Uri uriA = new("https://files.invalid/first.bms"), uriB = new("https://files.invalid/second.bms");
+        string staging = TempDirectoryPublisher.Get("collection-admission-test");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        gateway.AddResponse(uriA, () => new AppHttpResponse(uriA, new MemoryStream(a, writable: false)));
+        gateway.AddResponse(uriB, () => new AppHttpResponse(uriB, new MemoryStream(b, writable: false)));
+        var held = new HoldCollectionResponseGateway(gateway, uriB);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        ChartFileOperationSynchronizer libraryAdmission = fixture.Library.OperationAdmission;
+        ChartFileOperationSynchronizer playlistAdmission = fixture.Library.Lr2Synchronization.PlaylistOperationAdmission;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+            new PlaylistUrlAcquisitionWorkflow(held, _ => { }), dialogService: dialogs,
+            library: fixture.Library, collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        workspace.PlaylistUrlDownloadStatusChanged += (_, progress) => hub.UpdatePlaylistUrlDownloadStatus(progress);
+        var player = new FakeBmsPlayer();
+        var playbackDialogs = new PlaybackPanelTestSupport.FakePlaybackDialogService();
+        var chartRows = new MainChartListViewModel { Rows = new List<object> { fixture.Library.BmsCharts.First() } };
+        var panel = new PlaybackPanelViewModel(player, new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
+            new MainChartListPlaybackQueue(chartRows), new PlaybackPanelTestSupport.InMemoryPlaybackSettingsStore(),
+            playbackDialogs, _ => throw new AssertFailedException("先着収集の試聴が開始されました。"), libraryAdmission);
+        var copying = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCopy = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var terminals = new List<PackageInstallCommandResult>();
+        int queueStarts = 0, queueTerminals = 0, queueActiveStatuses = 0;
+        bool terminalsAfterRelease = true;
+        fixture.Owner.BatchStarted += _ => Interlocked.Increment(ref queueStarts);
+        fixture.Owner.BatchTerminated += _ => Interlocked.Increment(ref queueTerminals);
+        fixture.Owner.StatusChanged += status => { if (status.IsActive) { Interlocked.Increment(ref queueActiveStatuses); } };
+        fixture.Owner.CompletionPublished += terminal => ObserveTerminal(terminal.CommandResult);
+        fixture.Owner.FailurePublished += terminal => ObserveTerminal(terminal.CommandResult);
+        void ObserveTerminal(PackageInstallCommandResult result)
+        {
+            terminalsAfterRelease &= !libraryAdmission.IsActive && !playlistAdmission.IsActive && !Directory.EnumerateFileSystemEntries(staging).Any();
+            terminals.Add(result);
+        }
+        fixture.Files.BeforeCopy = source =>
+        {
+            if (!string.Equals(Path.GetFileName(source), "second.bms", StringComparison.OrdinalIgnoreCase)) { return; }
+            copying.TrySetResult(source);
+            releaseCopy.Task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+        };
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionDiffRow(md5A, uriA), CollectionDiffRow(md5B, uriB)]);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(fixture.PlaybackEntered.Task, operation, "collection.entry-playback-stop")
+                .WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(libraryAdmission.IsActive);
+            Assert.IsTrue(playlistAdmission.IsActive);
+            Assert.IsEmpty(gateway.RequestedUris);
+            fixture.ReleasePlayback.SetResult();
+
+            await TestUiDispatcherHost.AwaitNotificationAsync(held.Started.Task, operation, "collection.later-transfer")
+                .WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(libraryAdmission.IsActive);
+            Assert.IsTrue(playlistAdmission.IsActive);
+            Assert.IsFalse(fixture.Owner.Enqueue([fixture.WriteInput("Rejected", "rejected.bms", "late")]));
+            await panel.StartAtIndex(0).WaitAsync(TestContext.CancellationToken);
+            Assert.AreEqual(1, playbackDialogs.LibraryOperationBusyNotificationCount);
+            Assert.IsNull(panel.NowPlayingChart);
+            Assert.IsEmpty(terminals);
+
+            string first = Path.Combine(fixture.Destination, "first.bms");
+            using (LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly())
+            {
+                Assert.AreEqual(md5A, db.Find<LR2SongDB.song>(first)?.hash);
+                Assert.IsTrue(db.Table<LR2SongDB.folder>().ToList()
+                    .Any(row => Path.TrimEndingDirectorySeparator(row.path) == fixture.Destination));
+            }
+            CollectionAssert.AreEqual(a, File.ReadAllBytes(first));
+            held.Release.SetResult();
+            await TestUiDispatcherHost.AwaitNotificationAsync(copying.Task, operation, "collection.second-install")
+                .WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(File.Exists(await copying.Task));
+            Assert.IsTrue(libraryAdmission.IsActive);
+            Assert.IsTrue(playlistAdmission.IsActive);
+            Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsTrue(hub.PlaylistCollectionRows.Any(row => row.ParentKey == "url" && row.Label == BeMusicSeeker.Properties.Resources.Playlist_collection_install));
+            Assert.IsEmpty(terminals);
+            if (shutdown) { workspace.RequestPlaylistUrlShutdown(); }
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            releaseCopy.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsFalse(libraryAdmission.IsActive);
+            Assert.IsFalse(playlistAdmission.IsActive);
+            Assert.IsTrue(terminalsAfterRelease);
+            Assert.IsTrue(terminals.Any(terminal => terminal?.HasDurableCommit == true));
+            Assert.AreEqual(0, queueStarts);
+            Assert.AreEqual(0, queueActiveStatuses);
+            Assert.AreEqual(0, queueTerminals);
+            Assert.AreEqual(1, fixture.Playback.StopCount);
+            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
+            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncCompletedVersion);
+            Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsEmpty(hub.PlaylistCollectionRows);
+            Assert.IsFalse(fixture.Library.BmsCharts.Any(chart => Path.GetFileName(chart.Path) == "rejected.bms"));
+            if (shutdown) { Assert.IsEmpty(dialogs.Messages); }
+            else
+            {
+                Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 2, 0, 2, 0, 0, 0, 0, 0),
+                    dialogs.Messages.Single().MessageBoxText);
+            }
+            using LR2SongDBExtended finalDb = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(md5A, finalDb.Find<LR2SongDB.song>(first)?.hash);
+            if (!shutdown) { Assert.AreEqual(md5B, finalDb.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, "second.bms"))?.hash); }
+            Assert.AreEqual(runId, finalDb.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName).run_id);
+        }
+        finally
+        {
+            fixture.ReleasePlayback.TrySetResult();
+            held.Release.TrySetResult();
+            releaseCopy.TrySetResult();
+            try { await operation; }
+            finally
+            {
+                panel.BeginShutdown();
+                await panel.CloseForShutdown();
+                TempDirectoryPublisher.TryDeleteManagedPath(staging);
+            }
+        }
+    }
+
     private sealed class HoldCollectionResponseGateway(IPlaylistUrlDownloadGateway gateway, Uri heldUri) : IPlaylistUrlDownloadGateway
     {
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -780,6 +927,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     {
         internal List<string> InspectionNames { get; } = [];
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
+
+        public Task<bool> PrepareAsync(CancellationToken token) => session.PrepareAsync(token);
 
         public bool IsOwned(string md5) => session.IsOwned(md5);
 
@@ -920,7 +1069,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 ownedInstallSink: fixture.Owner.TryEnqueue,
                 browserSink: _ => Assert.Fail("取得成功はブラウザーを開きません。"),
                 dialogService: dialogs, installCompletion: fixture.Owner.WaitForIdleAsync, library: fixture.Library,
-                collectionInstall: fixture.Owner.CreatePlaylistCollectionSession, manualInstall: fixture.Owner.CreatePlaylistManualInstallSession,
+                collectionAdmission: fixture.Owner.AdmitPlaylistCollection, manualInstall: fixture.Owner.CreatePlaylistManualInstallSession,
                 externalLookup: new PlaylistExternalPackageLookupService(new AppPlaylistExternalPackageLookupHttpClient(new AppHttpClient(metadata, 10000, TimeProvider.System))));
             PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(distribution == "legacy" ? string.Empty : md5, page.AbsoluteUri), resolvedChart: null).CreateViewRow();
             PlaylistDetailRow duplicate = new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, page.AbsoluteUri), resolvedChart: null).CreateViewRow();

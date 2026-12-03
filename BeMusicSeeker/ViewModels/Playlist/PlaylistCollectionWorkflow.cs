@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -24,7 +25,7 @@ internal sealed record PlaylistCollectionTarget(string Md5, IReadOnlyList<Playli
 
 /// <summary>収集の確定結果です。保留・未取得と、取消により未処理の譜面を区別します。</summary>
 internal sealed record PlaylistCollectionResult(int Total, int AlreadyOwned, int Installed, int Pending,
-    int Missing, int Canceled, bool Busy, int AdditionalInstalled = 0, int AdditionalPending = 0);
+    int Missing, int Canceled, int AdditionalInstalled = 0, int AdditionalPending = 0);
 
 /// <summary>確定した件数と、処理や回収が完了できなかった原因を、終端で独立して通知します。</summary>
 internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Result, Exception Failure);
@@ -42,6 +43,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
 {
     private const int MaxPageDepth = 4;
     private const int MaxLinksPerPagePath = 64;
+
+    private Exception installFailure;
 
     private enum Outcome { Unfinished, AlreadyOwned, Installed, Pending, Missing, Canceled }
     private enum Stage { NotStarted, ManualSearch, ChartSearch, ChartReady, BodySearch, BodyReady, Deferred, Done }
@@ -122,7 +125,6 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private readonly HashSet<string> additionalPending = new(StringComparer.OrdinalIgnoreCase);
 
     private IReadOnlyDictionary<string, Target> selected;
-    private bool busy;
 
     /// <summary>指定URLと同じ役割の候補を探索し、全実作業の終了後に選択順の結果を返します。取消までに確定しなかった要求の結果はnullです。</summary>
     internal async Task<IReadOnlyList<PlaylistManualUrlResult>> RunManualAsync(
@@ -192,7 +194,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         {
             await SearchAndApplyAsync(EnumerateChartSearches(targets), options.CollectionConcurrency, stop).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || busy)
+        catch (OperationCanceledException failure) when (cancellationToken.IsCancellationRequested
+            && !ReferenceEquals(failure, installFailure) && failure.InnerException == null)
         {
             // 開始済み作業の合流と、各Applyが返した確定事実は上記の境界で扱います。
         }
@@ -225,7 +228,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             targets.Count(target => target.Outcome == Outcome.Pending),
             targets.Count(target => target.Outcome == Outcome.Missing),
             targets.Count(target => target.Outcome == Outcome.Canceled),
-            busy, additionalInstalled.Count, additionalPending.Count);
+            additionalInstalled.Count, additionalPending.Count);
         return new PlaylistCollectionExecution(result, operationFailure);
     }
 
@@ -496,7 +499,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 bool isPending = result.Pending.Contains(target.Md5);
                 if (isPending) { SetOutcome(target, Outcome.Pending); }
-                if (!isPending && !keepUnresolved && !result.Busy && !result.Failed && !token.IsCancellationRequested)
+                if (!isPending && !keepUnresolved && result.Failure == null && !token.IsCancellationRequested)
                 {
                     target.Stage = Stage.BodySearch;
                     ready.Enqueue(new SearchItem(target, Stage.BodySearch, FindBody(target).GetEnumerator()));
@@ -523,7 +526,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 SetOutcome(target, Outcome.Installed);
             }
         }
-        if (acquired != null && !result.Busy && !result.Failed && !token.IsCancellationRequested)
+        if (acquired != null && result.Failure == null && !token.IsCancellationRequested)
         {
             additionalPending.Clear();
         }
@@ -538,8 +541,11 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 target.HasConfirmedPending = true;
             }
         }
-        busy = result.Busy;
-        if (result.Failed) { throw new InvalidOperationException("Playlist collection install failed."); }
+        if (result.Failure != null)
+        {
+            installFailure = result.Failure;
+            ExceptionDispatchInfo.Throw(installFailure);
+        }
     }
 
     private void IncludeCompanionCharts(List<Target> chosen)

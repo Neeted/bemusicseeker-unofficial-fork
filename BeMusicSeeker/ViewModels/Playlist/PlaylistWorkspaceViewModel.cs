@@ -131,7 +131,7 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
     /// <param name="keywordSearchFavoritesSettingsStore">The explicit normal/summary Favorites settings boundary.</param>
     /// <param name="playlistWorkspaceDialogService">プレイリスト作業領域の確認と通知を表示する窓口。null は許されません。</param>
     /// <param name="playlistManualInstallSessionFactory">選択したURLの取得物を検査し、全作品を通常導入へ渡すセッションの生成元です。</param>
-    /// <param name="playlistCollectionInstallSessionFactory">収集操作が取得内容を検査し、対象だけを導入するセッションの生成元です。</param>
+    /// <param name="playlistCollectionAdmission">収集の事前検査と、L・連携時のPを所有するセッションの実受付を行います。</param>
     internal PlaylistWorkspaceViewModel(
         Action<Action> dispatchPresentation,
         MainChartListViewModel mainChartList,
@@ -174,11 +174,11 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         IUiDialogService playlistWorkspaceDialogService,
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
         Func<Task> playlistUrlInstallCompletionProvider = null,
-        Func<BMSLibrary, IPlaylistCollectionInstallSession> playlistCollectionInstallSessionFactory = null,
+        Func<BMSLibrary, bool, PlaylistCollectionAdmission> playlistCollectionAdmission = null,
         Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null)
     {
         this.playlistOperationAdmission = playlistOperationAdmission;
-        this.playlistCollectionInstallSessionFactory = playlistCollectionInstallSessionFactory;
+        this.playlistCollectionAdmission = playlistCollectionAdmission;
         this.playlistManualInstallSessionFactory = playlistManualInstallSessionFactory;
         this.playlistUrlInstallCompletionProvider = playlistUrlInstallCompletionProvider ?? (() => Task.CompletedTask);
         this.dispatchPresentation = dispatchPresentation ?? throw new ArgumentNullException(nameof(dispatchPresentation));

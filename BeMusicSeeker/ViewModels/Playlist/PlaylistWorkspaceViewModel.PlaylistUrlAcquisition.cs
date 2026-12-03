@@ -106,7 +106,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         UnownedDiffsNoTargets,
         UnownedExternalPackagesNoTargets,
         ExternalPackagesNoSources,
-        InstallUnavailable
+        InstallUnavailable,
+        CollectionBusy
     }
 
     private readonly object playlistUrlAcquisitionSync = new();
@@ -118,7 +119,7 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private readonly Action<Uri> playlistUrlBrowserOpenSink;
 
-    private readonly Func<BMSLibrary, IPlaylistCollectionInstallSession> playlistCollectionInstallSessionFactory;
+    private readonly Func<BMSLibrary, bool, PlaylistCollectionAdmission> playlistCollectionAdmission;
 
     private readonly Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory;
 
@@ -157,7 +158,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         lock (playlistUrlAcquisitionSync) { return Task.WhenAll(playlistUrlTasks); }
     }
 
-    private Task TrackPlaylistUrlTask(Func<Task> operation, bool isAcquisition = true)
+    private Task TrackPlaylistUrlTask(Func<Task> operation, bool isAcquisition = true, bool isCollection = false)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (playlistUrlAcquisitionSync)
@@ -172,11 +173,11 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (isAcquisition) { playlistUrlAcquisitionAccepted = true; }
             playlistUrlTasks.Add(completion.Task);
         }
-        _ = CompletePlaylistUrlTaskAsync(operation, completion, isAcquisition);
+        _ = CompletePlaylistUrlTaskAsync(operation, completion, isAcquisition, isCollection);
         return completion.Task;
     }
 
-    private async Task CompletePlaylistUrlTaskAsync(Func<Task> operation, TaskCompletionSource completion, bool isAcquisition)
+    private async Task CompletePlaylistUrlTaskAsync(Func<Task> operation, TaskCompletionSource completion, bool isAcquisition, bool isCollection)
     {
         try
         {
@@ -192,7 +193,9 @@ public sealed partial class PlaylistWorkspaceViewModel
             }
             completion.TrySetResult();
         }
-        catch (OperationCanceledException exception) { completion.TrySetCanceled(exception.CancellationToken); }
+        // 収集本体は自分の取消を結果に計上する。別のtokenによる実故障は取消Taskへ変換しない。
+        catch (OperationCanceledException exception) when (!isCollection || exception.CancellationToken == playlistUrlShutdownCancellation.Token)
+        { completion.TrySetCanceled(exception.CancellationToken); }
         catch (Exception exception) { completion.TrySetException(exception); }
         finally { lock (playlistUrlAcquisitionSync) { playlistUrlTasks.Remove(completion.Task); } }
     }
@@ -273,11 +276,13 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     /// <summary>実取得の受付後に選択行のMD5とURLを固定し、確認後に収集から導入・回収の終端まで待ちます。</summary>
     internal Task RunPlaylistExternalPackageLookupAsync(IEnumerable<object> rows)
-        => TrackPlaylistUrlTask(() =>
+        => TrackPlaylistUrlTask(async () =>
         {
+            BMSLibrary library = getPlaylistLibrary();
+            if (!await CanConfirmPlaylistCollectionAsync(library).ConfigureAwait(true)) { return; }
             (List<PlaylistCollectionTarget> targets, int excludedRows) = PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargets(rows);
-            return RunPlaylistCollectionAsync(targets, excludedRows);
-        });
+            await RunPlaylistCollectionAsync(targets, excludedRows, library).ConfigureAwait(true);
+        }, isCollection: true);
 
     /// <summary>選択行の取得と単体ブラウザー配送を、現在の受付状態と候補から判定します。</summary>
     internal PlaylistUrlContextMenuAvailability CapturePlaylistUrlContextMenuAvailability(
@@ -500,7 +505,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         return new(request, cleanupFailures, browserFallback, blocked, duplicate, failed, canceled, unsupportedScheme);
     }
 
-    private async Task RunPlaylistCollectionAsync(IReadOnlyList<PlaylistCollectionTarget> targets, int excludedRows, string scope = null)
+    private async Task RunPlaylistCollectionAsync(IReadOnlyList<PlaylistCollectionTarget> targets, int excludedRows,
+        BMSLibrary library, string scope = null)
     {
         if (targets.Count == 0)
         {
@@ -527,27 +533,26 @@ public sealed partial class PlaylistWorkspaceViewModel
             return;
         }
 
+        if (playlistUrlShutdownCancellation.IsCancellationRequested) { return; }
+        PlaylistCollectionAdmission admission = AdmitPlaylistCollection(library, checkOnly: false);
+        if (!await AcceptPlaylistCollectionStatusAsync(admission.Status).ConfigureAwait(true)) { return; }
+
+        IPlaylistCollectionInstallSession install = admission.Session
+            ?? throw new InvalidOperationException("Playlist collection admission returned no session.");
         using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(targets.Count,
             string.Empty, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
-        if (cancellation == null) { return; }
         PlaylistCollectionExecution execution;
         try
         {
-            UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, string.Empty, true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
-            BMSLibrary library = getPlaylistLibrary();
-            execution = await Task.Run(() => RunPlaylistCollectionWithSessionAsync(targets, options, library, cancellation))
+            execution = await Task.Run(() => RunPlaylistCollectionWithSessionAsync(targets, options, install, cancellation))
                 .ConfigureAwait(true);
         }
         finally
         {
-            EndPlaylistUrlAcquisition(cancellation);
+            if (cancellation != null) { EndPlaylistUrlAcquisition(cancellation); }
         }
         if (!playlistUrlShutdownCancellation.IsCancellationRequested && execution.Result is PlaylistCollectionResult result)
         {
-            if (result.Busy)
-            {
-                await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.InstallUnavailable).ConfigureAwait(true);
-            }
             if (execution.Failure == null || result.AlreadyOwned + result.Installed + result.Pending + result.Canceled
                 + result.AdditionalInstalled + result.AdditionalPending > 0)
             {
@@ -561,21 +566,43 @@ public sealed partial class PlaylistWorkspaceViewModel
         if (execution.Failure != null) { ExceptionDispatchInfo.Throw(execution.Failure); }
     }
 
-    private async Task<PlaylistCollectionExecution> RunPlaylistCollectionWithSessionAsync(IReadOnlyList<PlaylistCollectionTarget> targets,
-        PlaylistUrlAcquisitionOptionsSnapshot options, BMSLibrary library, CancellationTokenSource cancellation)
+    private Task<bool> CanConfirmPlaylistCollectionAsync(BMSLibrary library)
+        => AcceptPlaylistCollectionStatusAsync(AdmitPlaylistCollection(library, checkOnly: true).Status);
+
+    private PlaylistCollectionAdmission AdmitPlaylistCollection(BMSLibrary library, bool checkOnly)
+        => playlistCollectionAdmission?.Invoke(library, checkOnly) ?? (library == null
+            ? new(PlaylistCollectionAdmissionStatus.Unavailable)
+            : throw new InvalidOperationException("Playlist collection install session is not composed."));
+
+    private async Task<bool> AcceptPlaylistCollectionStatusAsync(PlaylistCollectionAdmissionStatus status)
     {
-        if (cancellation.IsCancellationRequested)
+        if (status == PlaylistCollectionAdmissionStatus.Busy && !playlistUrlShutdownCancellation.IsCancellationRequested)
         {
-            return new PlaylistCollectionExecution(new PlaylistCollectionResult(targets.Count, 0, 0, 0, 0, targets.Count, false), null);
+            await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.CollectionBusy).ConfigureAwait(true);
         }
-        IPlaylistCollectionInstallSession install = playlistCollectionInstallSessionFactory?.Invoke(library)
-            ?? throw new InvalidOperationException("Playlist collection install session is not composed.");
-        PlaylistCollectionExecution execution;
+        return status == PlaylistCollectionAdmissionStatus.Ready;
+    }
+
+    private async Task<PlaylistCollectionExecution> RunPlaylistCollectionWithSessionAsync(IReadOnlyList<PlaylistCollectionTarget> targets,
+        PlaylistUrlAcquisitionOptionsSnapshot options, IPlaylistCollectionInstallSession install, CancellationTokenSource cancellation)
+    {
+        var execution = new PlaylistCollectionExecution(null, null);
         try
         {
-            var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
-                install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress));
-            execution = await workflow.RunAsync(targets, cancellation.Token).ConfigureAwait(false);
+            if (cancellation != null)
+            {
+                UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, string.Empty, true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+                if (await install.PrepareAsync(cancellation.Token).ConfigureAwait(false))
+                {
+                    var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
+                        install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress));
+                    execution = await workflow.RunAsync(targets, cancellation.Token).ConfigureAwait(false);
+                }
+                else if (cancellation.IsCancellationRequested)
+                {
+                    execution = new(new PlaylistCollectionResult(targets.Count, 0, 0, 0, 0, targets.Count), null);
+                }
+            }
         }
         catch (Exception failure) { execution = new PlaylistCollectionExecution(null, failure); }
 
@@ -781,6 +808,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                     => BeMusicSeeker.Properties.Resources.Warn_PlaylistCollectionNoSources,
                 PlaylistUrlAcquisitionNotificationKind.InstallUnavailable
                     => BeMusicSeeker.Properties.Resources.Warn_PackageInstallUnavailable,
+                PlaylistUrlAcquisitionNotificationKind.CollectionBusy
+                    => BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy,
                 _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
             };
             UiDialogResult result = await playlistWorkspaceDialogService.ShowMessageAsync(

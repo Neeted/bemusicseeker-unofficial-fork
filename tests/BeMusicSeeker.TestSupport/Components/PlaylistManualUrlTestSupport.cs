@@ -5,7 +5,7 @@ using BeMusicSeeker.ViewModels;
 namespace BeMusicSeeker.TestSupport.Components;
 
 /// <summary>通信・保存・受付を検証するケースで、アーカイブ検査の結果だけを置き換えます。</summary>
-internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow transfer) : IPlaylistManualInstallSession
+internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow transfer, Action? inspect = null) : IPlaylistManualInstallSession
 {
     private readonly ConcurrentDictionary<string, byte> owned = new(StringComparer.OrdinalIgnoreCase);
 
@@ -27,6 +27,7 @@ internal sealed class ManualUrlInspectionFake(PlaylistUrlAcquisitionWorkflow tra
     {
         owned.TryAdd(path, 0);
         token.ThrowIfCancellationRequested();
+        inspect?.Invoke();
         var chart = new ChartFile(ChartFileKind.Bms, "chart.bms", new string('a', 32), sha256: null,
             title: "Song", rawTitle: "Song", artist: "Artist", genre: null, folder: null, tag: null,
             levelText: null, level: null, mode: null, chartInfo: null);

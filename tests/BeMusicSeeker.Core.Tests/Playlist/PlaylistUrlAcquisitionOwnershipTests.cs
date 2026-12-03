@@ -1925,6 +1925,68 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>手動の二件取込みは通信中と検査中にも他操作がLを取得でき、確定した入力を一回で通常の導入へ渡します。</summary>
+    [TestMethod]
+    public async Task ManualUrlBatch_KeepsLibraryAdmissionFreeUntilSingleHandoff()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        ChartFileOperationSynchronizer admission = fixture.Library.OperationAdmission;
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string first = "https://files.invalid/first.bms";
+        const string second = "https://files.invalid/second.bms";
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            if (uri.AbsoluteUri == first)
+            {
+                requested.TrySetResult();
+                await release.Task.WaitAsync(TestContext.CancellationToken);
+            }
+            return CollectionResponse(uri, "#TITLE Song\n#BPM 120\n#00111:01\n#GENRE " + uri.AbsolutePath);
+        });
+        var transfer = new PlaylistUrlAcquisitionWorkflow(gateway, _ => { });
+        int inspections = 0, handoffs = 0, batches = 0;
+        fixture.Owner.BatchStarted += _ => Interlocked.Increment(ref batches);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(), dialogService: dialogs,
+            optionsProvider: () => new PlaylistUrlAcquisitionOptionsSnapshot { ScanBmsFilesOnStartup = true, AutoInstall = true, ManualImportConcurrency = 1 },
+            acquisitionWorkflow: transfer, libraryProvider: () => fixture.Library,
+            manualInstall: _ => new ManualUrlInspectionFake(transfer, () =>
+            {
+                Assert.IsTrue(admission.TryEnter(out IDisposable inspectionLease));
+                inspectionLease.Dispose();
+                Interlocked.Increment(ref inspections);
+            }),
+            ownedInstallSink: request =>
+            {
+                CollectionAssert.AreEquivalent(new[] { "first.bms", "second.bms" }, request.OriginalPaths);
+                Interlocked.Increment(ref handoffs);
+                return fixture.Owner.TryEnqueue(request);
+            },
+            installCompletion: fixture.Owner.WaitForIdleAsync);
+        Task operation = workspace.RunPlaylistUrlActionAsync([CollectionRow(CollectionMd5s[0], first), CollectionRow(CollectionMd5s[0], second)], false);
+        try
+        {
+            await AwaitCollectionSignalAsync(requested.Task, operation, "manual-url-transfer");
+            Assert.IsTrue(admission.TryEnter(out IDisposable networkLease));
+            networkLease.Dispose();
+            Assert.AreEqual(0, handoffs);
+            release.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.AreEqual(2, inspections);
+            Assert.AreEqual(1, handoffs);
+            Assert.AreEqual(1, batches);
+            Assert.IsFalse(admission.IsActive);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await operation;
+        }
+    }
+
     /// <summary>実導入ownerへの一回引渡しと入力使用終端を通し、P中の読取り取得と開始後のstaging保持を確認します。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -2181,7 +2243,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
         Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
         Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null,
-        Func<BMSLibrary>? libraryProvider = null)
+        Func<BMSLibrary>? libraryProvider = null,
+        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope, modelUiScheduler: new TestUiScheduler(() => null));
@@ -2229,7 +2292,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             () => false,
             () => { },
             _ => { },
-            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionInstallSessionFactory: collectionInstall,
+            (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionAdmission: collectionAdmission ?? (collectionInstall == null ? null
+                : (library, checkOnly) => new(PlaylistCollectionAdmissionStatus.Ready, checkOnly ? null : collectionInstall(library))),
             playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;

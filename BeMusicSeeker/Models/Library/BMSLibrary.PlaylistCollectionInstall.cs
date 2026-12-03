@@ -231,6 +231,10 @@ public partial class BMSLibrary
         }
     }
 
+    /// <summary>自動収集がLの取得後に確保するPの受付です。LR2連携時には物理パスが決まる前から保持します。</summary>
+    internal ChartFileOperationSynchronizer GetCollectionPlaylistAdmission()
+        => UseLR2 ? Lr2Synchronization.PlaylistOperationAdmission : null;
+
     private sealed class CollectionInspectionProgress : IPackageInstallProgressWriter
     {
         internal static readonly CollectionInspectionProgress Instance = new();

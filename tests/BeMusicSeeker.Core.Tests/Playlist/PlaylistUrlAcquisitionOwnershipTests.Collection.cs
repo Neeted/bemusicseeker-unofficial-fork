@@ -447,17 +447,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>取消は実導入の終端まで待ち、確定した導入・保留を保って未取得・未処理を別計上します。同時に導入が失敗した場合は確定件数と失敗を両方返します。競合拒否は警告一回、予約なしで終えます。</summary>
+    /// <summary>取消は実導入の終端まで待ち、確定した導入・保留を保って未取得・未処理を別計上します。同時に導入が失敗した場合は確定件数と元の失敗を両方返します。</summary>
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(false, true)]
-    [DataRow(true, false)]
-    public async Task CollectionApplyTerminal_KeepsFactsAndAvoidsReplayingBusy(bool busy, bool failed)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionApplyTerminal_KeepsFactsAndOriginalFailure(bool failed)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], missing = CollectionMd5s[3], owned = CollectionMd5s[4];
         string extraInstalled = CollectionMd5s[5], extraPending = new string('1', 32);
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
+        var originalFailure = new IOException("collection-install-test");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var install = new CollectionInstall
@@ -466,7 +466,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Inspect = bytes => CollectionArtifact(bytes switch { "a" => "af", "b" => "b1", _ => bytes }, installable: bytes == "a"),
             Apply = async (choices, keep, _) =>
             {
-                if (busy) { return CollectionInstallResult(busy: true); }
                 if (!keep)
                 {
                     return choices.Any(choice => choice.Md5 == a)
@@ -477,7 +476,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 Assert.IsTrue(choices.All(choice => choice.Body == null));
                 entered.TrySetResult();
                 await release.Task;
-                return CollectionInstallResult(pending: [b]) with { Failed = failed, PendingPackageMd5s = new HashSet<string> { b, extraPending } };
+                return CollectionInstallResult(pending: [b]) with { Failure = failed ? originalFailure : null, PendingPackageMd5s = new HashSet<string> { b, extraPending } };
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
@@ -489,25 +488,25 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
              CollectionRow(b, "https://files.invalid/b.zip"), CollectionRow(c, "https://files.invalid/c.zip")]);
         try
         {
-            if (!busy)
+            await AwaitCollectionSignalAsync(entered.Task, operation, "collection.install-started");
+            workspace.CancelPlaylistUrlDownload();
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsTrue(progress.Last().IsActive);
+            Assert.IsFalse(progress.Last().CanCancel);
+            Assert.AreEqual(PlaylistCollectionStage.Install, progress.Last().Activities.Single().Stage);
+            Assert.IsEmpty(dialogs.Messages);
+            release.TrySetResult();
+            if (failed)
             {
-                await AwaitCollectionSignalAsync(entered.Task, operation, "collection.install-started");
-                workspace.CancelPlaylistUrlDownload();
-                Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
-                Assert.IsTrue(progress.Last().IsActive);
-                Assert.IsFalse(progress.Last().CanCancel);
-                Assert.AreEqual(PlaylistCollectionStage.Install, progress.Last().Activities.Single().Stage);
-                Assert.IsEmpty(dialogs.Messages);
-                release.TrySetResult();
+                IOException failure = await Assert.ThrowsExactlyAsync<IOException>(() => operation.WaitAsync(TestContext.CancellationToken));
+                Assert.AreSame(originalFailure, failure);
             }
-            if (failed) { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(TestContext.CancellationToken)); }
             else { await operation.WaitAsync(TestContext.CancellationToken); }
             Assert.IsTrue(install.Disposed);
             Assert.IsTrue(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
-            Assert.AreEqual(busy ? 1 : 4, install.Applies.Count);
-            Assert.AreEqual(busy ? 1 : 0, dialogs.Messages.Count(message => message.Icon == MessageBoxImage.Warning));
-            Assert.AreEqual(busy ? CollectionSummary(5, 1, 0, 0, 4, 0) : CollectionSummary(5, 1, 1, 1, 1, 1, extraInstalled: 1, extraPending: 1),
-                dialogs.Messages.Last().MessageBoxText);
+            Assert.AreEqual(4, install.Applies.Count);
+            Assert.AreEqual(CollectionSummary(5, 1, 1, 1, 1, 1, extraInstalled: 1, extraPending: 1),
+                dialogs.Messages.Single().MessageBoxText);
             Assert.IsFalse(progress.Last().IsActive);
             Assert.IsEmpty(progress.Last().Activities);
         }
@@ -515,7 +514,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             release.TrySetResult();
             try { await operation; }
-            catch (InvalidOperationException) when (failed) { }
+            catch (IOException error) when (ReferenceEquals(error, originalFailure)) { }
         }
     }
 
@@ -714,7 +713,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 {
                     return Task.FromResult(CollectionInstallResult(owned: [a]));
                 }
-                return Task.FromResult(CollectionInstallResult(owned: keepUnresolved ? [] : [a], pending: [b]) with { Failed = failure != "cleanup" });
+                return Task.FromResult(CollectionInstallResult(owned: keepUnresolved ? [] : [a], pending: [b]) with { Failure = failure != "cleanup" ? new InvalidOperationException("Playlist collection install failed.") : null });
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
@@ -876,11 +875,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>後続の導入確定と最終適用の間で取消した要求、および最終の競合拒否は先行確定結果を保ち、未確定差分を勝手に登録しません。</summary>
+    /// <summary>後続の導入確定と最終適用の間で取消した要求は先行確定結果を保ち、未確定差分を勝手に登録しません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionDeferredApply_StopsOnCancellationOrFinalBusy(bool busy)
+    public async Task CollectionDeferredApply_StopsOnCancellationBetweenStages()
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1];
@@ -891,13 +888,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Inspect = bytes => CollectionArtifact(bytes, installable: bytes == "b"),
             Apply = (choices, keep, _) =>
             {
-                if (keep)
-                {
-                    Assert.IsTrue(busy);
-                    Assert.IsTrue(terminalB, "後続Bの確定前に最終受付を行いません。");
-                    Assert.AreEqual(a, choices.Single().Md5);
-                    return Task.FromResult(CollectionInstallResult(busy: true));
-                }
+                Assert.IsFalse(keep, "取消後に最終適用を開始しません。");
                 if (choices.Single().Md5 == b)
                 {
                     terminalB = true;
@@ -908,27 +899,22 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
-        if (!busy)
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) =>
         {
-            workspace.PlaylistUrlDownloadStatusChanged += (_, status) =>
+            if (terminalB && status.CanCancel && status.CompletedCount == 1
+                && status.Activities.All(item => item.Stage != PlaylistCollectionStage.Install))
             {
-                if (terminalB && status.CanCancel && status.CompletedCount == 1
-                    && status.Activities.All(item => item.Stage != PlaylistCollectionStage.Install))
-                {
-                    workspace.CancelPlaylistUrlDownload();
-                }
-            };
-        }
+                workspace.CancelPlaylistUrlDownload();
+            }
+        };
 
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://files.invalid/a.zip"),
             CollectionRow(b, "https://files.invalid/b.zip")]).WaitAsync(TestContext.CancellationToken);
 
         Assert.IsTrue(terminalB);
         Assert.IsTrue(install.Disposed);
-        Assert.AreEqual(busy ? 1 : 0, install.Applies.Count(batch => batch.KeepUnresolved));
-        Assert.AreEqual(busy ? 1 : 0, dialogs.Messages.Count(message => message.Icon == MessageBoxImage.Warning));
-        Assert.AreEqual(busy ? CollectionSummary(2, 0, 1, 0, 1, 0) : CollectionSummary(2, 0, 1, 0, 0, 1),
-            dialogs.Messages.Last().MessageBoxText);
+        Assert.IsFalse(install.Applies.Any(batch => batch.KeepUnresolved));
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 0, 1), dialogs.Messages.Single().MessageBoxText);
         CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
     }
 
@@ -1500,7 +1486,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 PlaylistCollectionInstallResult result = pending
                     ? CollectionInstallResult(pending: [a]) with { PendingPackageMd5s = packageMd5s }
                     : CollectionInstallResult(owned: [a]) with { NewlyOwnedPackageMd5s = packageMd5s };
-                return Task.FromResult(result with { Failed = !cancel });
+                return Task.FromResult(result with { Failure = cancel ? null : new InvalidOperationException("Playlist collection install failed.") });
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
@@ -1722,8 +1708,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         return new PlaylistCollectionArtifact([package], installable ? new HashSet<ChartPackage> { package } : new HashSet<ChartPackage>(), 100);
     }
 
-    private static PlaylistCollectionInstallResult CollectionInstallResult(string[]? owned = null, string[]? pending = null, bool busy = false)
-        => new(new HashSet<string>(owned ?? []), new HashSet<string>(), new HashSet<string>(pending ?? []), busy, false);
+    private static PlaylistCollectionInstallResult CollectionInstallResult(string[]? owned = null, string[]? pending = null)
+        => new(new HashSet<string>(owned ?? []), new HashSet<string>(), new HashSet<string>(pending ?? []));
 
     private static string CollectionSummary(int total, int owned, int installed, int pending, int missing, int canceled,
         int extraInstalled = 0, int extraPending = 0)
@@ -1846,6 +1832,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, bool, CancellationToken, Task<PlaylistCollectionInstallResult>> Apply { get; init; }
             = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Select(choice => choice.Md5).ToArray()));
         internal Func<IReadOnlyCollection<PlaylistCollectionArtifact>, PlaylistCollectionInstallResult>? ApplyAcquired { get; init; }
+
+        public Task<bool> PrepareAsync(CancellationToken token) => Task.FromResult(!token.IsCancellationRequested);
 
         public bool IsOwned(string md5) => Owned.Contains(md5) || CurrentOwned(md5);
 

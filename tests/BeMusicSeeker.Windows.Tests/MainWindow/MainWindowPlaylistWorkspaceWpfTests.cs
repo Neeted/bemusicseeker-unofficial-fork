@@ -6794,6 +6794,163 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             });
     }
 
+    /// <summary>選択行の自動収集で取消例外を持つ失敗Taskはエラーを一回表示し、取消Taskは案内しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void PlaylistSelectedCollection_ShowsFaultedCancellationException(bool canceled)
+    {
+        var dialogs = new RecordingPlaylistWorkspaceDialogService();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var token = new CancellationToken(canceled: true);
+        MainWindowPlaylistUrlAcquisitionTerminal acquisition = new(
+            (_, _) => throw new AssertFailedException("セル取得の入口を通りました。"),
+            (_, _) => throw new AssertFailedException("手動取込みの入口を通りました。"),
+            _ => completion.Task,
+            (_, _) => new PlaylistUrlContextMenuAvailability(true, false, true, true, true));
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                Task click = Task.CompletedTask;
+                try
+                {
+                    PlaylistDetailRow row = CreatePlaylistUrlRow(new BMSTable { name = "Collection" }, new string('a', 32),
+                        "https://body.invalid/work.zip", "https://diff.invalid/chart.bms");
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    table.ItemsSource = new List<object> { row };
+                    table.SelectRowsByPredicate(_ => true);
+                    viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                    menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                    OpenContextMenu(menu);
+
+                    MenuItem item = FindMenuItem(menu, "tableContextMenuItemFindExternalPackage");
+                    RoutedEventArgs? args = null;
+                    click = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => args = RaiseMenuClick(item));
+                    Assert.IsTrue(args is { Handled: true });
+                    Assert.IsFalse(click.IsCompleted);
+                    if (canceled) { completion.SetCanceled(token); }
+                    else { completion.SetException(new OperationCanceledException("collection unexpected cancellation", token)); }
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(click, "playlist-selected-collection-event");
+
+                    Assert.HasCount(canceled ? 0 : 1, dialogs.MessageRequests);
+                    if (!canceled)
+                    {
+                        UiMessageRequest request = dialogs.MessageRequests.Single();
+                        Assert.AreEqual(Resources.Msg_error_unexpected, request.MessageBoxText);
+                        Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
+                        Assert.AreSame(window, request.Owner);
+                    }
+                }
+                finally
+                {
+                    completion.TrySetResult();
+                    try { TestUiDispatcherHost.AwaitTaskOnDispatcher(click, "playlist-selected-collection-cleanup"); }
+                    finally { menu.IsOpen = false; }
+                }
+            },
+            playlistWorkspaceTerminals: CreateTerminals(urlAcquisition: acquisition),
+            playlistWorkspaceDialogService: dialogs);
+    }
+
+    /// <summary>ツリーの表から自動収集し、ワークスペースが返す取消例外の故障は一回表示し、明細読取り中の終了取消は案内しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void PlaylistTableCollection_ShowsFaultedCancellationException(bool shutdown)
+    {
+        TestUiDispatcherHost.RunWindowTest(windowTest =>
+        {
+            var messages = new List<UiMessageRequest>();
+            int optionReads = 0;
+            var failure = new OperationCanceledException("table collection unexpected cancellation", new CancellationToken(canceled: true));
+            ActualMainWindowFixture fixture = CreateActualMainWindowFixture(windowTest,
+                messagePresenter: (_, request) =>
+                {
+                    messages.Add(request);
+                    return new ThemedMessageBoxResponse(MessageBoxResult.OK, closedWithoutSelection: false);
+                },
+                acquisitionOptionsProvider: () =>
+                {
+                    optionReads++;
+                    throw failure;
+                });
+            var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var menu = (ContextMenu)fixture.Window.FindResource("treeViewPlaylistTableContextMenu");
+            PlaylistWorkspaceViewModel workspace = fixture.ViewModel.PlaylistWorkspace;
+            BMSTable table = fixture.Table;
+            Task click = Task.CompletedTask;
+            void OnLoadChanged(object? _, PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName == nameof(BMSTable.PlaylistEntriesLoadState)
+                    && table.PlaylistEntriesLoadState == PlaylistEntriesLoadState.Loading)
+                {
+                    readStarted.TrySetResult();
+                    releaseRead.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+                }
+            }
+
+            try
+            {
+                table.entries = [new BMSTableEntry
+                {
+                    md5 = new string('a', 32),
+                    title = "Collection target",
+                    Url_diff = new Uri("https://diff.invalid/chart.bms")
+                }];
+                if (shutdown)
+                {
+                    fixture.Playlist.CommitBMSTableWithEntriesToDB(table);
+                    table.MarkEntriesNotLoaded();
+                }
+                menu.PlacementTarget = new TreeViewItem { DataContext = table };
+                menu.DataContext = table;
+                OpenContextMenu(menu);
+                MenuItem item = FindMenuItem(menu, "treePlaylistCollectUnowned");
+                if (shutdown) { table.PropertyChanged += OnLoadChanged; }
+
+                RoutedEventArgs? args = null;
+                click = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => args = RaiseMenuClick(item));
+                Assert.IsTrue(args is { Handled: true });
+                if (shutdown)
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(readStarted.Task, "playlist-table-collection-read");
+                    Assert.IsFalse(click.IsCompleted);
+                    workspace.RequestPlaylistUrlShutdown();
+                    releaseRead.SetResult();
+                }
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(click, "playlist-table-collection-event");
+
+                Assert.AreEqual(shutdown ? 0 : 1, optionReads);
+                Assert.HasCount(shutdown ? 0 : 1, messages);
+                if (!shutdown)
+                {
+                    UiMessageRequest request = messages.Single();
+                    Assert.AreEqual(Resources.Msg_error_unexpected, request.MessageBoxText);
+                    Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
+                    Assert.AreSame(fixture.Window, request.Owner);
+                }
+            }
+            finally
+            {
+                table.PropertyChanged -= OnLoadChanged;
+                releaseRead.TrySetResult();
+                menu.IsOpen = false;
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(click, "playlist-table-collection-cleanup");
+                }
+                finally
+                {
+                    try { TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForPlaylistUrlIdleAsync(), "playlist-table-collection-idle"); }
+                    finally { fixture.Close(); }
+                }
+            }
+        });
+    }
+
     /// <summary>特殊ノードとツリーは所属表または右クリック表を渡します。サマリーの両操作は右クリック時の選択を保ち、次の右クリックで新しい選択を捕捉します。両ボタンと四つのメニュー項目は確認中に無効となり、辞退後に再び有効になります。</summary>
     [TestMethod]
     public void PlaylistUnownedActions_UseSpecialNodeAndContextTableScopes()
@@ -8030,7 +8187,8 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
         Func<BeatorajaBmtOptionsSnapshot>? bmtOptionsProvider = null,
         bool withScoreDatabase = false,
         MainWindowPlaylistWorkspaceTerminals? playlistWorkspaceTerminals = null,
-        FileDbReportRecordingDialogs? commonDialogs = null)
+        FileDbReportRecordingDialogs? commonDialogs = null,
+        Func<PlaylistUrlAcquisitionOptionsSnapshot>? acquisitionOptionsProvider = null)
     {
         string root = Path.Combine(
             CaseWorkspace.RootDirectory,
@@ -8074,6 +8232,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(applicationPath),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             dialogService: commonDialogs ?? UndeclaredDialogs.Create(),
+            playlistUrlAcquisitionOptionsProvider: acquisitionOptionsProvider,
             playlistWorkspaceDialogService: actualRouteDialogService);
         StartupLibraryConstructionTestSupport.CreateSongDatabase(composition.DatabaseScope, songDbPath);
         PlaylistPersistenceRepository.EnsureSchema(composition.DatabaseScope, songDbPath);

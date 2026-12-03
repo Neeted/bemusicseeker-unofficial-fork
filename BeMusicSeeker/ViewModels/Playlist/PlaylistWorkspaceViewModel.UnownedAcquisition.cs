@@ -26,13 +26,17 @@ public sealed partial class PlaylistWorkspaceViewModel
     internal Task RunUnownedPlaylistAcquisitionAsync(IEnumerable<BMSTable> tables, bool collectAutomatically)
         => TrackPlaylistUrlTask(async () =>
         {
+            BMSLibrary library = getPlaylistLibrary();
+            if (collectAutomatically && (library == null || !await CanConfirmPlaylistCollectionAsync(library).ConfigureAwait(true)))
+            {
+                return;
+            }
             BMSPlaylist store = GetPlaylistStore();
             List<BMSTable> activeTables = ResolveCurrentPlaylistTables(store, tables.ToArray())
                 ?? throw new InvalidOperationException(Resources.Msg_invalid_setting);
             string scope = activeTables.Count == 1
                 ? string.Format(Resources.Playlist_acquisition_scope_table, activeTables[0].name)
                 : string.Format(Resources.Playlist_acquisition_scope_tables, activeTables.Count);
-            BMSLibrary library = getPlaylistLibrary();
             CancellationToken token = playlistUrlShutdownCancellation.Token;
             if (collectAutomatically)
             {
@@ -40,7 +44,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                     PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargetsFromSnapshot(
                         CaptureUnownedPlaylistRows(activeTables, store, library, token)), token).ConfigureAwait(true);
                 token.ThrowIfCancellationRequested();
-                await RunPlaylistCollectionAsync(targets, excludedRows, scope).ConfigureAwait(true);
+                await RunPlaylistCollectionAsync(targets, excludedRows, library, scope).ConfigureAwait(true);
             }
             else
             {
@@ -50,7 +54,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                 token.ThrowIfCancellationRequested();
                 await RunPlaylistUrlBatchCoreAsync(targets, isDiffUrl: true, scope).ConfigureAwait(true);
             }
-        });
+        }, isCollection: collectAutomatically);
 
     private static List<PlaylistUrlTargetRow> CaptureUnownedPlaylistRows(
         IReadOnlyList<BMSTable> tables, BMSPlaylist store, BMSLibrary library, CancellationToken token)

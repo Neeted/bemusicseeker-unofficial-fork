@@ -4114,18 +4114,23 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
-    private async Task RunMainWindowPlaylistUnownedAcquisitionAsync(Func<Task> run)
+    private Task RunMainWindowPlaylistUnownedAcquisitionAsync(Func<Task> run)
+        => RunMainWindowPlaylistAcquisitionAsync(run, nameof(RunMainWindowPlaylistUnownedAcquisitionAsync));
+
+    private async Task RunMainWindowPlaylistAcquisitionAsync(Func<Task> run, string routeName)
     {
+        Task operation = null;
         try
         {
-            await run();
+            operation = run();
+            await operation;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (operation?.IsCanceled == true)
         {
         }
         catch (Exception exception)
         {
-            await NotifyMainWindowOperationFailureAsync(exception, nameof(RunMainWindowPlaylistUnownedAcquisitionAsync));
+            await NotifyMainWindowOperationFailureAsync(exception, routeName);
         }
     }
 
@@ -7557,18 +7562,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        try
-        {
-            await playlistWorkspaceTerminals.UrlAcquisition
-                .RunExternalPackageLookupAsync(GetEffectiveContextMenuRows(contextRow));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception exception)
-        {
-            await NotifyMainWindowOperationFailureAsync(exception, "tableContextMenuItemFindExternalPackageClick");
-        }
+        await RunMainWindowPlaylistAcquisitionAsync(
+            () => playlistWorkspaceTerminals.UrlAcquisition.RunExternalPackageLookupAsync(GetEffectiveContextMenuRows(contextRow)),
+            nameof(tableContextMenuItemFindExternalPackageClick));
     }
 
     private List<object> GetEffectiveContextMenuRows(object contextRow)
