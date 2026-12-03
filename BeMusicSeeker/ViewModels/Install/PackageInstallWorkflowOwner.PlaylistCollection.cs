@@ -59,13 +59,13 @@ internal sealed partial class PackageInstallWorkflowOwner
     internal IPlaylistManualInstallSession CreatePlaylistManualInstallSession(BMSLibrary library) =>
         new CollectionSession(this, library ?? throw new ArgumentNullException(nameof(library)), keepWholeInput: true);
 
-    // 同じ変更受付のtokenを渡した処理の取消だけを区別する。再生停止・同期・回収等が独自に中断した事実は残す。
+    // 同じ変更受付のtokenを渡した処理の取消だけを区別する。再生停止・回収等が独自に中断した事実は残す。
     private static bool IsOnlyCollectionCancellation(PlaylistCollectionInstallBatch batch, CancellationToken executionToken,
         PackageInstallCommandResult command, Exception failure)
     {
         if (!batch.Token.IsCancellationRequested || !executionToken.IsCancellationRequested || batch.WriteAdmissionRefused
             || (failure != null && !IsExecutionCancellation(failure))) { return false; }
-        return command == null || (!command.SynchronizationIncomplete && command.InputCleanupFailures.Count == 0
+        return command == null || (command.InputCleanupFailures.Count == 0
             && command.SessionReceipts.All(receipt => !receipt.HasRequiredFailure && receipt.CleanupFailure == null
                 && !receipt.HasUnrestoredExistingDestination && receipt.DestinationTypeConflicts.Count == 0)
             && (command.EstimationFailure == null || IsExecutionCancellation(command.EstimationFailure))

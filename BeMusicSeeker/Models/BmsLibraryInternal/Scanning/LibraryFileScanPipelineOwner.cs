@@ -260,16 +260,17 @@ internal sealed class LibraryFileScanPipelineOwner
     }
 
     /// <summary>
-    /// 準備済み走査の完全性を確認し、全開始子Taskとcleanupを回収して今回の変更不能LR2入力を返します。
+    /// 準備済み走査の完全性を確認し、開始した子Taskの回収と後片付けを行い、局所反映の結果を返します。
     /// 通常の取得失敗とBMS root再検査失敗は警告して非反映にし、出力base・保存・必須反映の失敗は伝播します。
     /// 呼出元の生存する共通権限を借用し、元失敗をcleanupの副次障害で隠しません。
     /// </summary>
+    /// <param name="captureLr2SongDbSyncInput">起動時の全体同期へ同じ走査面とDB確定済みBMSパスを渡します。</param>
     internal Lr2FolderFileDiffPreparationResult ApplyActiveFileScan(
         long generation,
         bool trackLibraryFileCheckProgress,
         InstallDestinationCleanupSnapshot installDestinationCleanupSnapshot,
         Action<Action> postLeaseEffectObserver = null, LibraryFileMutationCapability capability = null,
-        Lr2FolderTableSnapshot folderTableSnapshot = null, DateTime? generatedAtUtc = null)
+        Lr2FolderTableSnapshot folderTableSnapshot = null, DateTime? generatedAtUtc = null, bool captureLr2SongDbSyncInput = false)
     {
         if (installDestinationCleanupSnapshot == null)
         {
@@ -328,7 +329,7 @@ internal sealed class LibraryFileScanPipelineOwner
                 {
                     bmsRootRegistrations?.SaveRootChanges(scan.RegistrationInput, confirmedOptions);
                     registrationAdopted = true;
-                }, generatedAtUtc, scan.RegistrationInput.Lr2Input?.RegisteredRoots, scan.SearchRoots?.Roots);
+                }, generatedAtUtc, scan.RegistrationInput.Lr2Input?.RegisteredRoots, scan.SearchRoots?.Roots, captureLr2SongDbSyncInput);
             if (!registrationAdopted)
             {
                 return result.WithFileCheckResult(result.FileCheckResult,
@@ -601,6 +602,7 @@ internal sealed class LibraryFileScanPipelineOwner
     /// 公開効果は任意observerへ渡し、準備の二次失敗で元の保存・解析・公開失敗を隠しません。
     /// </summary>
     /// <param name="previousRootDirectories">先行補正前の登録root。同所の旧表記だけを外部folderの追加読取りへ渡し、変更対象は現在rootのままにします。</param>
+    /// <param name="captureLr2SongDbSyncInput">起動時の全体同期へ同じ走査面とDB確定済みBMSパスを渡します。</param>
     internal Lr2FolderFileDiffPreparationResult ApplyFileScanDiff(
         BmsLibraryOptionsSnapshot options,
         List<string> bmsDirectories,
@@ -610,7 +612,7 @@ internal sealed class LibraryFileScanPipelineOwner
         string reason,
         InstallDestinationCleanupSnapshot installDestinationCleanupSnapshot,
         Action<Action> postLeaseEffectObserver = null, LibraryFileMutationCapability capability = null, Action<LibraryScanWarning> warningObserver = null, Action saveConfirmedRoots = null, DateTime? generatedAtUtc = null,
-        IReadOnlyList<string> previousRootDirectories = null, IReadOnlyList<string> effectiveSearchRoots = null)
+        IReadOnlyList<string> previousRootDirectories = null, IReadOnlyList<string> effectiveSearchRoots = null, bool captureLr2SongDbSyncInput = false)
     {
         if (installDestinationCleanupSnapshot == null)
         {
@@ -820,7 +822,8 @@ internal sealed class LibraryFileScanPipelineOwner
                     { throw new InvalidOperationException(BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy); }
                     return playlistLease;
                 },
-                rootFileEnumerator: rootFileEnumerator, generatedAtUtc: generatedAtUtc, effectiveSearchRoots: effectiveSearchRoots ?? bmsDirectories);
+                rootFileEnumerator: rootFileEnumerator, generatedAtUtc: generatedAtUtc, effectiveSearchRoots: effectiveSearchRoots ?? bmsDirectories,
+                captureLr2SongDbSyncInput: captureLr2SongDbSyncInput);
             if (fileCheckResult.EmptyScanWithExistingDbSkipped || fileCheckResult.ApplicationOutcome == FileScanApplicationOutcome.AppliedWithProtectedRows)
             {
                 string skipReason = string.IsNullOrWhiteSpace(fileCheckResult.EmptyScanWithExistingDbSkipReason)
@@ -901,9 +904,17 @@ internal sealed class LibraryFileScanPipelineOwner
                         reason)),
                 "catalog_residual");
             bool fullyApplied = fileCheckResult.ApplicationOutcome == FileScanApplicationOutcome.Applied;
-            Lr2SongDbSyncScanSurfaceSnapshot scanSurface = fullyApplied
-                ? lr2Synchronization.CreateLr2SongDbSyncScanSurface(options, bmsDirectories, fileCheckResult) : null;
-            var synchronizationInput = new LibraryFileInitializationResult(scanSurface, fileCheckResult.CommittedLr2SongDbSyncBmsPaths, options)
+            Lr2SongDbSyncScanSurfaceSnapshot scanSurface = null;
+            if (fullyApplied)
+            {
+                if (captureLr2SongDbSyncInput)
+                {
+                    scanSurface = lr2Synchronization.CreateLr2SongDbSyncScanSurface(options, bmsDirectories, fileCheckResult);
+                }
+                lr2Synchronization.UpdateAppManagedCustomFolderOutputPhysicalSurface(options, fileCheckResult);
+            }
+            var synchronizationInput = new LibraryFileInitializationResult(
+                scanSurface, fileCheckResult.CommittedLr2SongDbSyncBmsPaths.Count > 0 ? fileCheckResult.CommittedLr2SongDbSyncBmsPaths : null, options)
             {
                 CatalogFullyApplied = fullyApplied && !fileCheckResult.Lr2NormalFolderSyncFailed,
                 SkipLr2Synchronization = fileCheckResult.ApplicationOutcome == FileScanApplicationOutcome.AppliedWithProtectedRows

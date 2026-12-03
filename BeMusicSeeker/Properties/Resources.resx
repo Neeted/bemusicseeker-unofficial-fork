@@ -3992,9 +3992,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="PackageInstallReport_Unprocessed" xml:space="preserve">
     <value>自動インストール未実行: {0} 件</value>
   </data>
-  <data name="PackageInstallReport_SynchronizationIncomplete" xml:space="preserve">
-    <value>LR2との同期が完了していません。</value>
-  </data>
   <data name="PackageInstallReport_InputCleanupFailure" xml:space="preserve">
     <value>取り込み用一時入力の回収に失敗: {0}</value>
   </data>

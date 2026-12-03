@@ -5116,7 +5116,7 @@ public partial class BMSLibrary : ObservableObject
                             Lr2FolderFileDiffPreparationResult scanPreparation = ApplyInitializationFilesAndScores(
                                 songTblFileCheck, fileScanGeneration, isStartup ? "initialize" : "full_reinitialize",
                                 mutationCapability, originatingRequest, initializationPostLeaseEffects.Add,
-                                initialSongTableLoadResult?.FolderTableSnapshot, now);
+                                initialSongTableLoadResult?.FolderTableSnapshot, now, captureLr2SongDbSyncInput: isStartup);
                             synchronizationInput = scanPreparation?.SynchronizationInput ?? new(options: options);
                             if (scanPreparation?.Request != null)
                             {
@@ -5570,13 +5570,13 @@ public partial class BMSLibrary : ObservableObject
     /// <summary>先行走査の実結果を確定し、保存済み譜面情報に必要なdigestとスコア投影を直接完了します。</summary>
     private Lr2FolderFileDiffPreparationResult ApplyInitializationFilesAndScores(bool scanRequired, long fileScanGeneration,
         string reason, LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest, Action<Action> postLeaseEffectObserver,
-        Lr2FolderTableSnapshot folderTableSnapshot, DateTime generatedAtUtc)
+        Lr2FolderTableSnapshot folderTableSnapshot, DateTime generatedAtUtc, bool captureLr2SongDbSyncInput)
     {
         Lr2FolderFileDiffPreparationResult preparation = null;
         if (scanRequired)
         {
             preparation = libraryFileScanPipelineOwner.ApplyActiveFileScan(fileScanGeneration, true,
-                installDestinationStateOwner.CreateCleanupSnapshot(), postLeaseEffectObserver, capability, folderTableSnapshot, generatedAtUtc);
+                installDestinationStateOwner.CreateCleanupSnapshot(), postLeaseEffectObserver, capability, folderTableSnapshot, generatedAtUtc, captureLr2SongDbSyncInput);
         }
         else
         {

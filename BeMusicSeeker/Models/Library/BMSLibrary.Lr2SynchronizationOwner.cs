@@ -1237,7 +1237,7 @@ public partial class BMSLibrary
             };
         }
 
-        /// <summary>今回の走査面を型付き結果として返します。管理出力の読取りキャッシュだけを更新します。</summary>
+        /// <summary>起動時の全体同期へ、この操作で捕捉した走査面を渡します。</summary>
         internal Lr2SongDbSyncScanSurfaceSnapshot CreateLr2SongDbSyncScanSurface(
             BmsLibraryOptionsSnapshot options, IEnumerable<string> rootDirectories, SongTableFileCheckResult result)
         {
@@ -1257,15 +1257,21 @@ public partial class BMSLibrary
                     result.Lr2ScanLr2FolderFileDiscoveryComplete, out _, scope.Directories)
                     : BMSLibrary.CreateIncompleteLr2FolderCandidateSnapshot();
             }
+            return new(roots, result.Lr2ScanNormalFolderDirectoryPaths, result.Lr2ScanDirectoryEntries,
+                result.Lr2ScanNormalFolderDirectoryEntries, result.Lr2ScanFolderInfoFilePaths, result.Lr2ScanFolderInfoFileEntries,
+                result.Lr2ScanTextFileDirectories, result.Lr2ScanLr2FolderDiscoveryDirectories, candidates.Paths,
+                candidates.EntriesByPath, candidates.DiscoveryComplete);
+        }
+
+        /// <summary>全体同期の有無にかかわらず、完全適用した走査による管理出力の物理面を保持します。</summary>
+        internal void UpdateAppManagedCustomFolderOutputPhysicalSurface(BmsLibraryOptionsSnapshot options, SongTableFileCheckResult result)
+        {
+            if (options?.OperationModeLR2DB != true || result?.Lr2ScanSurfaceAvailable != true) { return; }
             lock (ScanSurfaceGate)
             {
                 AppManagedCustomFolderOutputPhysicalSurface = new(result.Lr2ScanAppManagedCustomFolderOutputFileEntries,
                     result.Lr2ScanAppManagedCustomFolderOutputDiscoveryComplete);
             }
-            return new(roots, result.Lr2ScanNormalFolderDirectoryPaths, result.Lr2ScanDirectoryEntries,
-                result.Lr2ScanNormalFolderDirectoryEntries, result.Lr2ScanFolderInfoFilePaths, result.Lr2ScanFolderInfoFileEntries,
-                result.Lr2ScanTextFileDirectories, result.Lr2ScanLr2FolderDiscoveryDirectories, candidates.Paths,
-                candidates.EntriesByPath, candidates.DiscoveryComplete);
         }
 
         internal bool IsShutdownRequested => runtime.IsShutdownRequested;

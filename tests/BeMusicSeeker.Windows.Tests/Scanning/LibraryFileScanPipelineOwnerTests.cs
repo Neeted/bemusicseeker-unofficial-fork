@@ -158,7 +158,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
         }
     }
 
-    /// <summary>同じ実ファイルを再走査した差分なし要求では再解析の進捗と変更確定を行わず、保存済み所持versionを進めないことを確認します。</summary>
+    /// <summary>日常走査では全体同期入力を採らずに変更を確定します。同じ実ファイルの再走査では再解析や所持版の更新を行いません。</summary>
     /// <remarks>実走査の管理主体を保存・所持owner・通知callbackへ接続し、管理主体の入口から終端までの受渡しを観測します。</remarks>
     [TestMethod]
     public void ApplyActiveFileScan_NoDiffPropagatesFailureWithoutReturningInputWithoutAdvancingVersion()
@@ -182,6 +182,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
             LibraryFileScanPipelineOwner owner = CreateOwner(callbacks, lr2ModeEnabled: true, chartFileScanner: chartFileScanner);
             BmsLibraryOptionsSnapshot options = new() { OperationModeLR2DB = true };
             int initialCatalogRevision = callbacks.CatalogOwnedCollectionOwner.CatalogRevision;
+            callbacks.Lr2Synchronization.AppManagedCustomFolderOutputPhysicalSurface = CustomFolderOutputPhysicalSurface.Empty;
 
             long firstGeneration = owner.BeginFileScanRequest(options, [directoryPath], "test_initial_commit");
             Lr2FolderFileDiffPreparationResult first = owner.ApplyActiveFileScan(
@@ -193,7 +194,10 @@ public sealed class LibraryFileScanPipelineOwnerTests
             Assert.AreEqual(1, first.FileCheckResult.BmsAddedTargetCount);
             Assert.AreEqual(1, first.FileCheckResult.DbCommitBmsChangedCount);
             Assert.IsTrue(callbacks.ParseProgress.Any(progress => progress.Total == 1 && progress.Processed == 1));
-            Assert.IsTrue(first.SynchronizationInput.CommittedBmsPaths.Contains(bmsPath));
+            Assert.IsNull(first.SynchronizationInput.ScanSurface);
+            Assert.IsEmpty(first.SynchronizationInput.CommittedBmsPaths);
+            Assert.IsFalse(callbacks.Lr2Synchronization.GetCurrentAppManagedCustomFolderOutputPhysicalSurface().DiscoveryComplete,
+                "管理出力の物理面は更新し、この走査で取得しなかった管理出力を完全な空面として扱いません。");
             int committedCatalogRevision = callbacks.CatalogOwnedCollectionOwner.CatalogRevision;
             Assert.AreEqual(initialCatalogRevision + 1, committedCatalogRevision);
 
@@ -273,9 +277,12 @@ public sealed class LibraryFileScanPipelineOwnerTests
             Lr2FolderFileDiffPreparationResult first = owner.ApplyActiveFileScan(
                 firstGeneration,
                 trackLibraryFileCheckProgress: true,
-                installDestinationCleanupSnapshot: InstallDestinationCleanupSnapshot.Empty, folderTableSnapshot: CaptureNormalOperationSnapshot(directoryPath));
+                installDestinationCleanupSnapshot: InstallDestinationCleanupSnapshot.Empty, folderTableSnapshot: CaptureNormalOperationSnapshot(directoryPath),
+                captureLr2SongDbSyncInput: true);
             Assert.IsTrue(first.FileCheckResult.HasDbDiff);
+            Assert.IsNotNull(first.SynchronizationInput.ScanSurface);
             Assert.IsTrue(first.SynchronizationInput.CommittedBmsPaths.Contains(bmsPath));
+            CustomFolderOutputPhysicalSurface appliedPhysicalSurface = callbacks.Lr2Synchronization.GetCurrentAppManagedCustomFolderOutputPhysicalSurface();
             int committedCatalogRevision = callbacks.CatalogOwnedCollectionOwner.CatalogRevision;
             Assert.AreEqual(initialCatalogRevision + 1, committedCatalogRevision);
 
@@ -285,12 +292,13 @@ public sealed class LibraryFileScanPipelineOwnerTests
             Lr2FolderTableSnapshot snapshot = new BmsLibraryInitializationService().LoadFolderTableSnapshot(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(directoryPath, "song.db")), options);
             apply = Task.Run(() => owner.ApplyActiveFileScan(generation, true, InstallDestinationCleanupSnapshot.Empty,
-                folderTableSnapshot: snapshot));
+                folderTableSnapshot: snapshot, captureLr2SongDbSyncInput: true));
             Lr2FolderFileDiffPreparationResult skipped = await apply;
             Assert.IsFalse(skipped.FileCheckResult.HasDbDiff);
             Assert.AreSame(options, skipped.SynchronizationInput.Options);
             Assert.IsNull(skipped.SynchronizationInput.ScanSurface);
             Assert.AreEqual(0, skipped.SynchronizationInput.CommittedBmsPaths.Count);
+            Assert.AreSame(appliedPhysicalSurface, callbacks.Lr2Synchronization.GetCurrentAppManagedCustomFolderOutputPhysicalSurface());
             Assert.AreEqual(prefetchThrows ? 1 : 2, scanner.ScanCount, "失敗した同じ要求を再走査しません。");
             Assert.AreEqual(1, callbacks.IncompleteWarningCount);
             StringAssert.Contains(callbacks.LastIncompleteWarningReason, prefetchThrows ? "test_prefetch_failed" : incompleteScan.ErrorReason);
@@ -401,7 +409,8 @@ public sealed class LibraryFileScanPipelineOwnerTests
                 generation, true, InstallDestinationCleanupSnapshot.Empty, folderTableSnapshot: CaptureNormalOperationSnapshot(directoryPath));
             generation = 0;
             Assert.IsTrue(first.FileCheckResult.HasDbDiff);
-            Assert.IsTrue(first.SynchronizationInput.CommittedBmsPaths.Contains(committedPath));
+            Assert.IsNull(first.SynchronizationInput.ScanSurface);
+            Assert.IsEmpty(first.SynchronizationInput.CommittedBmsPaths);
             CatalogChartCollectionSnapshot committedCatalog = callbacks.CatalogOwnedCollectionOwner.CaptureSnapshot();
             Assert.AreEqual(1, committedCatalog.BmsRows.Count);
             FileScanCatalogReplacementEvent committedReplacement = callbacks.LastCatalogReplacement;

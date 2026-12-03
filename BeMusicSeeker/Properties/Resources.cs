@@ -407,9 +407,6 @@ public class Resources
     /// <summary>後段の自動導入候補のうち、競合・取消で未開始となった件数を表示します。</summary>
     public static string PackageInstallReport_Unprocessed => ResourceManager.GetString("PackageInstallReport_Unprocessed", resourceCulture);
 
-    /// <summary>既存の整合条件により必要なLR2同期を実行できなかったことを表示します。</summary>
-    public static string PackageInstallReport_SynchronizationIncomplete => ResourceManager.GetString("PackageInstallReport_SynchronizationIncomplete", resourceCulture);
-
     /// <summary>取り込み用一時入力の回収失敗を、削除できなかった対象パスとともに表示します。</summary>
     public static string PackageInstallReport_InputCleanupFailure => ResourceManager.GetString("PackageInstallReport_InputCleanupFailure", resourceCulture);
 

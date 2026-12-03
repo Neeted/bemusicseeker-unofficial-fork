@@ -43,6 +43,7 @@ internal sealed class FileScanParseCommitOwner
     /// 0件保護した実検索範囲内の行は削除差分へ含めません。
     /// post-parseの最初の原因はqueue閉鎖前に保持し、後続出力の失敗で置換せず、既存のcollector終端Flushを維持します。
     /// </summary>
+    /// <param name="captureLr2SongDbSyncInput">起動時の全体同期で再読取りを省略できるDB確定済みBMSパスを集めます。</param>
     internal void ApplyFileDiff(
         BmsLibraryDbGateway dbGateway,
         BmsLibraryOptionsSnapshot options,
@@ -57,7 +58,8 @@ internal sealed class FileScanParseCommitOwner
         Action<string> logInstallPerformanceWarn,
         Action<IReadOnlyList<BeMusicSeeker.Models.ChartDetails>> inlineChartInfoRowsCommitted,
         bool protectExistingBmsRowsFromLr2SongDbSyncMigration,
-        Action<SongTableFileCheckResult> catalogProjectionApplied, IReadOnlyList<string> protectedSearchRoots = null)
+        Action<SongTableFileCheckResult> catalogProjectionApplied, IReadOnlyList<string> protectedSearchRoots = null,
+        bool captureLr2SongDbSyncInput = false)
     {
         var stopwatchDiff = Stopwatch.StartNew();
         var stopwatchCurrentIndex = Stopwatch.StartNew();
@@ -231,7 +233,7 @@ internal sealed class FileScanParseCommitOwner
             inlineMaintenanceLookupContext,
             movedBmsSourcesByMd5,
             movedBmsUserColumnsByDeletedPath,
-            commitContext);
+            commitContext, captureLr2SongDbSyncInput);
         result.NewFileParseMs = pipelineResult.BmsParseMs;
         result.BmsParseMs = result.NewFileParseMs;
         result.BmsonParseMs = pipelineResult.BmsonParseMs;
@@ -300,7 +302,7 @@ internal sealed class FileScanParseCommitOwner
         ResourceHealthLookupContext inlineMaintenanceLookupContext,
         Dictionary<string, Queue<ChartFile>> movedBmsSourcesByMd5,
         IReadOnlyDictionary<string, Lr2SongUserColumns> movedBmsUserColumnsByDeletedPath,
-        FileDiffStreamingCommitContext commitContext)
+        FileDiffStreamingCommitContext commitContext, bool captureLr2SongDbSyncInput)
     {
         var pipelineResult = new FileDiffParsePipelineResult();
         if (parseTargetCount <= 0)
@@ -417,7 +419,7 @@ internal sealed class FileScanParseCommitOwner
                             logInstallPerformanceWarn,
                             inlineMaintenanceLookupContext,
                             currentChartInfoRowsBySha256,
-                            ReportPostParsePreparedProgress);
+                            ReportPostParsePreparedProgress, captureLr2SongDbSyncInput);
                         AddWithWait(postParseResultQueue, postParseResult, ref postParseOutputWaitTicks, pipelineException);
                     }
                 }
@@ -976,7 +978,8 @@ internal sealed class FileScanParseCommitOwner
         Action<string> logInstallPerformanceWarn,
         ResourceHealthLookupContext inlineMaintenanceLookupContext,
         IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentChartInfoRowsBySha256,
-        Action<string> reportPostParsePreparedProgress)
+        Action<string> reportPostParsePreparedProgress,
+        bool captureLr2SongDbSyncInput)
     {
         var postResult = new FileDiffPostParseResult(sequence);
         FileDiffPostParseItemMetrics metrics = postResult.Metrics;
@@ -1099,7 +1102,10 @@ internal sealed class FileScanParseCommitOwner
                         if (bmsMaintenanceResults != null && i < bmsMaintenanceResults.Length && bmsMaintenanceResults[i]?.Succeeded == true)
                         {
                             commitChunk.AddMaintenanceInfoRow(candidate.File.ResourceHealthMaintenanceSnapshot);
-                            commitChunk.AddLr2SongDbSyncEligibleBmsPath(candidate.File.Path);
+                            if (captureLr2SongDbSyncInput)
+                            {
+                                commitChunk.AddLr2SongDbSyncEligibleBmsPath(candidate.File.Path);
+                            }
                         }
                         // 新規scanの保存基本modeは捕捉本文の解析値を保ち、詳細投影の既存9列だけを補います。
                         ChartDetails details = ResolveAppliedChartInfo(candidate, appliedChartInfoByPath);
@@ -1982,7 +1988,7 @@ internal sealed class FileScanParseCommitOwner
             foreach (ChartFile file in chunk.AddedBmsFiles)
             {
                 pendingChunk.AddAddedBmsFile(file);
-                if (chunk.Lr2SongDbSyncEligibleBmsPaths.Contains(file?.Path, StringComparer.OrdinalIgnoreCase))
+                if (chunk.ContainsLr2SongDbSyncEligibleBmsPath(file?.Path))
                 {
                     pendingChunk.AddLr2SongDbSyncEligibleBmsPath(file.Path);
                 }
@@ -2001,7 +2007,7 @@ internal sealed class FileScanParseCommitOwner
                 if (update != null)
                 {
                     pendingChunk.AddUpdatedBmsMetadata(update.Path, update.Date, update.TextFlag);
-                    if (chunk.Lr2SongDbSyncEligibleBmsPaths.Contains(update.Path, StringComparer.OrdinalIgnoreCase))
+                    if (chunk.ContainsLr2SongDbSyncEligibleBmsPath(update.Path))
                     {
                         pendingChunk.AddLr2SongDbSyncEligibleBmsPath(update.Path);
                     }

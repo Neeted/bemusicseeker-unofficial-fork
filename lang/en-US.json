@@ -36,7 +36,6 @@
   "AudioDeviceListRefreshFailed": "Could not refresh the audio device list. Retained devices and the current selection are shown.",
   "PackageInstallReport_InputCleanupFailure": "Failed to clean up temporary import input: {0}",
   "PackageInstallReport_Unprocessed": "Automatic installations not started: {0}",
-  "PackageInstallReport_SynchronizationIncomplete": "Synchronization with LR2 is incomplete.",
   "Details_auto_install_after_automatic_estimation": "Install automatically when estimation after import determines a destination",
   "Details_auto_install_after_automatic_estimation_description": "After adding packages to pending, install without confirmation those whose destination is determined by that automatic estimation. Manual estimation is excluded. Other settings control overwriting and source package deletion.",
   "Warning_InstallEstimationUnrelated": "Candidate {0} has no confirmed relation to this work. The destination will not be set automatically.",

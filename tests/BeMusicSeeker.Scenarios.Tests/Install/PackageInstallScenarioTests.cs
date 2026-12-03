@@ -127,7 +127,6 @@ public sealed class PackageInstallScenarioTests
         Assert.IsNull(result.Failure, result.Failure?.StackTrace);
         Assert.IsNotNull(result.Result);
         Assert.IsFalse(result.Result.HasRequiredFailure);
-        Assert.IsFalse(result.Result.SynchronizationIncomplete);
         Assert.AreEqual(0, result.Result.UnprocessedPackageCount);
         Assert.AreEqual(0, result.Result.Failures.Length);
         AssertReceipt(result.Result.Initial);

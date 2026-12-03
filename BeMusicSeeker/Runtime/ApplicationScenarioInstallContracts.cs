@@ -40,7 +40,7 @@ internal sealed record ScenarioPackageChart(ScenarioChart Chart, string? Destina
     ImmutableArray<string> Suggestions, ImmutableArray<string> WarningKinds);
 /// <summary>元の導入要求結果から値を写します。正常Taskや確定だけを成功へ読み替えません。</summary>
 internal sealed record ScenarioInstallResult(ScenarioMutationReceipt Initial, ScenarioMutationReceipt? Estimated,
-    bool HasRequiredFailure, bool SynchronizationIncomplete, int UnprocessedPackageCount,
+    bool HasRequiredFailure, int UnprocessedPackageCount,
     ImmutableArray<ScenarioFailure> Failures);
 /// <summary>手動導入の既存結果をそのまま伝え、受付拒否と失敗を区別します。</summary>
 internal sealed record ScenarioPendingMutation(bool Succeeded, bool HasInstallRefusal, ScenarioFailure? Failure,

@@ -146,7 +146,7 @@ internal sealed partial class ApplicationScenarioControl
 
     private static ScenarioInstallResult? CaptureInstall(PackageInstallCommandResult? result) => result is null ? null : new(
         CaptureMutation(result.SessionReceipt) ?? throw new InvalidDataException("The install result has no initial receipt."),
-        CaptureMutation(result.EstimatedInstallReceipt), result.HasRequiredFailure, result.SynchronizationIncomplete,
+        CaptureMutation(result.EstimatedInstallReceipt), result.HasRequiredFailure,
         result.UnprocessedPackages.Count,
         [.. result.WorkflowFailures.Concat(result.InputCleanupFailures.Select(failure => failure.Failure))
             .Concat(result.EstimationFailure is null ? [] : new[] { result.EstimationFailure }).Select(ScenarioFailure.FromException)]);

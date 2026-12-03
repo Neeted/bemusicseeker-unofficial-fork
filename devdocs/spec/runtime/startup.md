@@ -12,7 +12,7 @@
 
 | 用語 | 意味 |
 | --- | --- |
-| 必須初期化 | 通常起動・初回の明示開始・全再初期化で、操作解禁より前に終端させる処理。ローカル準備、保存済みデータの反映、必要な出力、必要なLR2同期、後片付けを含む。 |
+| 必須初期化 | 通常起動・初回の明示開始・全再初期化で、操作解禁より前に終端させる処理。ローカル準備、保存済みデータの反映、必要な出力と後片付け、および起動時に必要なLR2全体同期を含む。 |
 | 親操作 | 必須初期化や再読込みで、L＋Pを保持して処理全体を所有する操作。内部の継続はこの生存中の権限を借用する。 |
 | 必須UI | 親操作の受付を解放した後に、UIスレッドで行う必須の一覧・保留・参照の表示反映と、実際の再生ホストの接続。 |
 | 操作解禁 | 必須初期化と必須UIが成立し、初回完了・初期化成功を公開して、通常入力を受け付けること。 |
@@ -159,12 +159,12 @@ manifestはJSONオブジェクトで、未知のフィールドと重複した�
 
 #### 必須初期化の流れ
 
-通常起動、初回の明示開始、全再初期化（All）は、同じ必須初期化と完了境界を使います。
+通常起動、初回の明示開始、全再初期化（All）は、必須のローカル処理と完了境界を共有します。起動時に環境設定が必要な場合、設定確定後に初めてライブラリを開く処理を起動の続きとして扱います。
 
 1. 登録先・設定・DB構造・修復可否・終了の事前判断を終えてから、親がL＋Pを一度取得します。設定から開始した場合は、呼出元の生存中の権限を借用します。
 2. 独立したファイル走査・DB読込みと、保存済みプレイリストの見出し読込みを並列に進めます。正本の変更は、明示した依存順で確定します。
 3. 並行読取りの両方の実終端で合流し、保留パッケージの全体復元（[保留復元の失敗時選択](#保留復元の失敗時選択)）と、出力ルートの登録修復を行います。出力ルートの登録修復は、同じプレイリストの管理主体で確定します。
-4. 必要な譜面情報・ハッシュ・保存済みスコアが利用可能になってから、保存済み項目・カスタムフォルダの修復・BMTを直接待ち、必要なLR2全体同期の実終端へ進みます。
+4. 必要な譜面情報・ハッシュ・保存済みスコアが利用可能になってから、保存済み項目・カスタムフォルダの修復・BMTを直接待ちます。起動時に必要なLR2全体同期は、その実終端まで待ちます。
 5. 開始済みの全Taskと後片付けを回収してから、親のL＋Pを解放します。
 6. 必須UIの実Taskを終えます。
 7. 初回完了・初期化成功を公開し、通常入力を解禁します。
@@ -179,18 +179,20 @@ flowchart TB
     Headers --> Join
     Join --> Pending["保留全復元／未確定失敗の明示選択"]
     Pending --> Outputs["必要情報を準備、保存済み項目・修復・BMTを完了"]
-    Outputs --> Lr2["保存済みCompletedで必要判定し、LR2全体同期を直接待つ"]
+    Outputs --> Startup{"起動時のライブラリ初期化"}
+    Startup -->|はい| Lr2["LR2連携時に必要な全体同期を直接待つ"]
+    Startup -->|いいえ| Release
     Lr2 --> Release["全開始Taskと後片付けを回収しL＋P解放"]
     Release --> Ui["必須UI反映・実ホスト接続のTask終端"]
     Ui --> Operable["初回完了・初期化成功を公開し、操作解禁"]
     Operable --> Followup["追加処理の登録を閉鎖して開始、外部同期は通常のP"]
 ```
 
-LR2全体同期が必要な場合は、修復と同じ生成・検証経路で完全な入力を一度だけ準備し、その回の結果を同期へ渡します。部分修復を、完全な入力の証明へ読み替えません。全体同期が不要な場合や単独動作でも、必要な修復とBMTは行い、不要なLR2の段階を待ちません。外部同期は保存済みの表を使った必須起動の後に行い、ネットワークの待機を操作解禁の条件にしません。
+起動でLR2全体同期が必要な場合は、修復と同じ生成・検証経路で完全な入力を一度だけ準備し、その回の結果を同期へ渡します。部分修復を、完全な入力の証明へ読み替えません。全体同期が不要な起動、単独動作、稼働中の全再初期化も、必要な修復とBMTを行います。全再初期化では全体同期の準備・要否判定・実行を行いません。外部同期は保存済みの表を使った必須起動の後に行い、ネットワークの待機を操作解禁の条件にしません。
 
 #### 本体と終端処理の分担
 
-必須初期化の本体は、構成・プレイヤーの置換・ローカル準備・必要なLR2・後片付けの実Taskを待ち、その回に捕捉した設定、既存の操作トークン、元の失敗を局所結果として返します。本体は、初回完了・成功のプロパティ・操作解禁・追加処理の登録完了を公開しません。これらは、親の受付を解放した後の終端処理が局所結果から行います。
+必須初期化の本体は、構成・プレイヤーの置換・ローカル準備・起動時に必要なLR2全体同期・後片付けの実Taskを待ち、その回に捕捉した設定、既存の操作トークン、元の失敗を局所結果として返します。本体は、初回完了・成功のプロパティ・操作解禁・追加処理の登録完了を公開しません。これらは、親の受付を解放した後の終端処理が局所結果から行います。
 
 設定からの借用では、外側の実際のL＋Pも解放してから、同じ非同期の終端処理を待ちます。共有の保留設定や、別の完了フラグは持ちません。
 
@@ -618,8 +620,8 @@ DB確定前の読取り・DBの失敗は `PendingPackageRestoreException` が元
 
 | 操作 | 行うこと | 行わないこと |
 | --- | --- | --- |
-| `FullReinitialize` | DBとファイルから目録を再構築し、必要な補完を行う | 実行中のモードの切替、補助メタデータの再取込み |
-| `ReloadFileDiff` | メモリーの目録と新しい走査を比較し、追加・更新・削除、索引、参照を反映する | 楽曲DB全体の再読込み |
+| `FullReinitialize` | DBとファイルから目録を再構築し、必要な補完と出力を行う | 実行中のモードの切替、補助メタデータの再取込み、LR2楽曲DBの全体同期 |
+| `ReloadFileDiff` | メモリーの目録と新しい走査を比較し、追加・更新・削除、索引、参照を反映する | 楽曲DB全体の再読込み、LR2楽曲DBの全体同期 |
 | `ReloadTables` | 見出し、項目、参照を読み直し、その後に外部同期を行う | スコア・順位の読込み |
 | `ScoreOnly` | 保存済みスコアの取得元、スナップショット、投影と必要な表示。IR・順位は後続 | プレイリストの見出し・項目・外部同期の再読込み、URL補完の予約 |
 
@@ -635,36 +637,36 @@ DB確定前の読取り・DBの失敗は `PendingPackageRestoreException` が元
 
 - 存在確認前の確定登録と、管理出力の除外規則から最終の実検索範囲を捕捉します。通常の出力は含め、追加・ROOTの出力は除きます。重複・大文字小文字・親子の包含は、既存の物理パスの比較で扱います。
 - 完全な0件で範囲外の保存行だけなら、正常な空のカタログを確定します。
-- 範囲内と範囲外が混在すれば、範囲外の行だけを解除し、範囲内の行とその資源索引を保持します。この部分解除では警告と全体の未収束を維持し、完全なLR2同期は見送ります。
+- 範囲内と範囲外が混在すれば、範囲外の行だけを解除し、範囲内の行とその資源索引を保持します。この部分解除では警告とカタログの未収束を維持します。起動では全体同期を見送ります。
 - 不完全な走査は、範囲外の解除も含めて全て反映しません。
 
 解除は、最新の確定範囲と現在・保存済みの行から毎回導きます。保存後の失敗では設定や保留の再評価を巻き戻さず、同値の再確定、明示的な再読込み、次回起動で回復できます。変更履歴や二重のカタログは保存しません。空のカタログは譜面の登録・所持が空であることを表し、LR2の旧い範囲外のフォルダのキャッシュを全て削除する保証ではありません。実際のカスタムフォルダや `folderinfo` を物理的な削除として扱わず、全体同期の所有境界と保存署名の定義も変えません。
 
 #### ファイル変更の受付を開く条件
 
-ファイル変更の受付を開く収束の事実は、完全なDB・カタログ・所持／重複／資源の索引、必須のLR2、プレイリストの参照、必要な一覧・ツリーの反映が、実終端で成功した後に公開します。
+ファイル変更の受付を開く収束の事実は、DB・カタログ・所持／重複／資源の索引と必要な局所反映が確定し、プレイリストの参照、必要な一覧・ツリーの反映が実終端で成功した後に公開します。LR2連携で起動する場合は、全体同期の受付の成立と、実際の `Completed`（保存済みの `Completed` による正規の省略を含む）も必要です。
 
-- 設定の保存だけ、部分解除、失敗・取消・競合による見送りでは公開しません。LR2を使わない正常な省略は成功に含めます。
+- 設定の保存だけ、部分解除、不完全な走査、必須処理の失敗・取消・競合による見送りでは未収束を維持します。
 - 同期的なモデル単独の入口は自身の必須終端を終え、借用の入口は同じ結果を外側へ返します。
-- 起動・再初期化で必要なLR2だけの失敗を捕捉した場合も、未収束を維持します。通常フォルダの同期だけが失敗した場合も未収束とし、その後の全体同期が成功しても次の再読込みまで開きません。
-- 完全なLR2同期の見送りは、保護付きの部分解除に限ります。不完全な走査・保護だけの見送り・検索ルート0件・登録の未採用では、保存済みの同期状態に基づく必須の同期を試みます。
+- 通常フォルダの同期に失敗した場合は、起動時の全体同期が後から成功しても次の再読込みまで受付を開きません。
+- 全体同期の要否判定を省く起動時の走査結果は、保護付きの部分解除です。不完全な走査・保護だけの見送り・検索ルート0件・登録の未採用では、保存済みの同期状態に基づいて判断します。
 
 #### 差分と表の再読込み
 
-通常の差分と手動の差分は、同じ[譜面の読込み](../library/chart-file-reading.md)を使います。LR2フォルダの準備済みの反映がある場合は、保存の成功後に差分の完了を進め、表示の排出の順序に依存させません。反映の失敗で、成功の完了を進めません。詳細は[進捗](progress.md#lr2フォルダの確認と反映)に従います。
+通常の差分と手動の差分は、同じ[譜面の読込み](../library/chart-file-reading.md)を使います。LR2フォルダの準備済みの反映がある場合は、保存の成功後に差分の完了を進め、表示の排出の順序に依存させません。採用済みの通常出力基点の表記が変わった場合は、保護付きの部分解除でも、同じLとPで必要なLR2の出力を局所反映します。反映に失敗した場合は未収束を維持します。詳細は[進捗](progress.md#lr2フォルダの確認と反映)に従います。
 
 表の再読込みでは、自動の対象を外部同期がONかつ絶対URIの表に絞ります。単体・選択範囲の手動の再読込みは、外部同期の設定によらず選択を対象とし、並列数を制限した共通処理を使います。失敗は個別の画面を乱発せず、ログと一覧の状態へ集約します。項目の反映コールバックまで完了してから外部同期へ進みます。
 
 ### 利用者が起こす入力再読込みの受付
 
-起動の全体同期・条件付きの差分同期・任意の外部同期の開始判定と必須の継続は[競合ポリシー](../core/operation-concurrency-policy.md)に従います。スケジューラーへの登録だけから `Completed` を強制せず、実施済みの差分と参照の更新の事実を保持します。
+起動の全体同期・任意の外部同期の開始判定と、受理済みの再読込みの必須継続は[競合ポリシー](../core/operation-concurrency-policy.md)に従います。差分と参照の更新は、実際に確定した結果を保持します。
 
 #### 受付と保持
 
 ライブラリツリーの差分再読込み・再初期化は、共通の論理的な受付を待たずに取得します。推定・変更・受理済みの背景入力の更新中はBusyで拒否し、再生の停止・モデルの変更を始めません。受理後は、既存の試聴停止の排他で、準備と受理済みの次曲の実終端を待ち、入力の変更・必須の反映・後片付けまで同じ受付を保持します。
 
 - 設定の適用からの差分再読込みは、設定側が所有する受付の内部の継続として実行します。
-- 再初期化も、その回の型付き結果で必要な出力・LR2の実終端を待ちます。差分再読込みは既存の変更範囲を保ち、その回の結果をLR2へ直接渡します。
+- 再初期化はその回の型付き結果で、必要な修復・出力の実終端を待ちます。差分再読込みは変更範囲の局所反映後に、同じ要求の参照更新の実終端を待ちます。
 
 全再初期化は、終了・初期化状態の確認の後、修復候補を読み取る前に、既存のL＋Pの実行可否を確認します。Busyなら確認・設定の保存・修復を始めず、既存の通知で戻ります。確認中は予約せず、回答後に待たずに実際の受付を行い、Pの取得に失敗した場合は取得済みのLを解放します。修復候補は再操作のたびに捕捉し、「いいえ」では消費しません。
 
@@ -702,7 +704,7 @@ DB確定前の読取り・DBの失敗は `PendingPackageRestoreException` が元
 | 保留復元全体の完成・DB先行一括確定・alias先着・Reset | `BmsLibraryInitializationService.LoadInstallTable`、`PackageLifecycleOwner.ReloadInstallTableWithoutPublishing`、`BMSLibrary.RestorePendingPackagesUnderAdmissionAsync` | [`BmsLibraryInitializationInstallTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryPendingNormalizationStartupTests.cs) の `Initialize_RestoresPendingWithoutAutomaticEstimationAndAllowsManualEstimation` が公開初期化・自動推定なし・後の手動推定を、`LoadInstallTable_SoleNonCanonicalSurvivorConvergesDatabaseBeforePendingPublication` が先頭のbool・生のキー・後続の通常追加を確認する。同じクラスの `ReloadInstallTable_IncompleteRestoreKeepsAllRowsAndExistingCollections`、`ReloadInstallTable_InvalidStoredPathKeepsEveryRowAndExistingCollection`、`ReloadInstallTable_NormalizationDatabaseFailureKeepsRowsAndStopsBeforePublication`、`ReloadInstallTable_CommittedPublicationFailureIsNotRestoreFailure` と、[`BmsLibraryInitializationInstallTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryPendingNormalizationStartupTests.cs) の `ResetPendingPackages_ChangesOnlyInstallAfterAtomicSuccess` が、全体の失敗・巻戻し・元の入力と他の表・確定後の公開失敗を分担する。Resetの実際の管理入力はWindows moduleが専有する一時セッションで作り、ケースの管理ルートの回収後にmoduleがセッションを終端する。Coreの `PendingRestoreStage_AwaitsRequiredPublicationBeforeReadiness` は実際の借用したファイル準備の後の通知待ちと、DB・モデルの読取りの解放をRestore・Resetで、`PendingRestoreStage_PropagatesPublicationFailureAfterCommit` は必須通知の故障・拒否による通常の失敗を確認する。`ResourceBearingNestedRestoreTests` は全定義の判定と導入の拒否を確認する。 |
 | 未設定LR2のモード保存後も必須不足で利用開始を停止 | [モード保存と明示開始](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[`MainWindowViewModel.InitializeAsync`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | `SettingDialogEnvironmentConfirmationTests.UnconfiguredLr2ModeSave_ExplicitStartAndFreshStartupRequireSettings` は初回・非初回修復での実保存、実明示開始と同じ保存物を読む新compositionの通常起動を通し、設定案内、profile非公開、モデル工場・DB・出力未開始をWindowなしで確認する。既存の無効パス条件表と空root・有効個別パス互換は `SettingDialogEditCompletionTests.InitializeAsync_InvalidLr2SettingsUseSettingsGuidanceAndPreserveFiles`（Windows）等へ分担する。 |
 | 確定readerと不変起動入力 | [`StartupSettingsSnapshot`](../../../BeMusicSeeker/ViewModels/Startup/StartupSettingsSnapshot.cs)、[`ApplicationComposition`](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs) | `StartupLibraryProfileTests` / `StartupSettingsSnapshotTests` が起動入力と実Library/Playlistの接続を、`SettingDialogEditCompletionTests.BmsConfirmation_CompletesRealFileDiffBeforeClosing`（Windows）が公開後の実差分走査を確認する。 |
-| 初回設定からのLR2正本引継ぎと再初期化 | [`StartupLibraryConstructionOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryConstructionOwner.cs)、[`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`SettingDialogLr2OwnerTests.Lr2InitialSettingsSaveIsInheritedByFirstLibraryConstruction`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogLr2OwnerTests.cs) が未構築時の保存から初回開始を、[`SettingDialogEditCompletionTests.BmsConfirmation_CompletesRealFileDiffBeforeClosing`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) が実LR2profileの保存・DB・表示と次差分・全再初期化を確認する。 |
+| 初回設定からのLR2正本引継ぎと全体同期 | [`StartupLibraryConstructionOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryConstructionOwner.cs)、[`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`SettingDialogLr2OwnerTests.Lr2InitialSettingsSaveIsInheritedByFirstLibraryConstruction`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogLr2OwnerTests.cs) は、初回の環境不足で実行記録を保持し、設定確定による初回開始で保存した検索ルートを引き継ぎ、新しい実行の `Completed` が保存されることを確認する。 |
 | ソート準備範囲のReload後捕捉と次回起動からの適用 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`MainWindowViewModelStartupProgressTests.StartupSortCachePriority_CapturesAfterReloadAndSurvivesFullReinitialization`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewModelStartupProgressTests.cs) はReload前3/後0を実起動後warmupへ通し、保存3→同ownerの全体再初期化0→新構成3と実際の78件の順序準備を確認する。設定捕捉から`MainWindowViewModel`・実際の対象選定・準備処理への接続を対象とし、保守との本番順序は保証しない。既存の受付窓口で保守要求を実スケジューラーへの登録前に保持し、準備処理の観測後・失敗時の `finally`に一度だけ元スケジューラーへ渡して実処理も回収する。 |
 | 準備なしと不正値の任意warmup終端 | [`StartupPostInitializationWarmupOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupPostInitializationWarmupOwner.cs)、[`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | [`StartupPostInitializationWarmupOwnerTests.SelectedPriority_ConnectsActualDescriptorAndSortStage`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupPostInitializationWarmupOwnerTests.cs) は実事前生成対象の選定とsort段階を接続し、0でも他4段階・Completed、-1/4でFailed・virtual_order・元例外・実行権の終端を確認する。`MainWindowViewModelStartupProgressTests.StartupSortCachePriority_InvalidValueFailsOnlyOptionalWarmup`（Windows）は-1/4で実必須起動の成功・操作解禁後に同じFailed結果と実行権の終端へ接続することを確認する（先行maintenance_hydrationは同じ受付窓口での保留を使う）。既存系列が取消・重複・shutdownとscheduler世代を担う。 |
 | 正常DB読取り後の走査失敗と利用開始 | [`LibraryFileScanPipelineOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/LibraryFileScanPipelineOwner.cs)、`MainWindowViewModel.InitializeAsync` | [`MainWindowViewModelStartupProgressTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewModelStartupProgressTests.cs) の `StartupScan_NewPortableDatabaseFailureWarnsAndStartsWithSavedEmptyCatalog` と `StartupScan_RootDeletedAfterDatabaseReadWarnsAndKeepsSavedCatalog` は、実標準構成・空／非空DB、DB読取り後のルート消失、未採用候補の不在、必須終端での警告と利用開始、受理済み起動後保守の実終端後の次受付を確認する。初期の必須検査・DB読取り・保存失敗の既存回帰は維持する。 |
@@ -714,7 +716,10 @@ DB確定前の読取り・DBの失敗は `PendingPackageRestoreException` が元
 | 閏年候補の限定読取、選択、対象再検証、部分成功と受付外通知 | [`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs)、[`BMSLibrary`](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs)、[`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | [`BmsLibraryInitializationInstallTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationInstallTests.cs)と[`BmsLibraryInitializationLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationLoadTests.cs): folderだけの小DB・未作成DB・非対象日時、実FS/保存列、Yes/No/取消、mtime・行差替え、部分失敗、公開初期化と通知再入を確認。LoadTestsの `LeapYearFolderRepair_PreservesEachApprovedRawKeyWithOnePhysicalMutation` は同所a/Aの両承認・片方承認・行変更・行削除・物理変更失敗をraw保存値と実日時変更一回で確認する。[`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs)の`LeapYearRepair_ActualInitializationEntriesConfirmBeforeBothAdmissionsAndNotifyAfterTermination`: 実compositionの初回の明示開始・通常起動・ツリー再初期化で受付外確認、同じLとP内の実修復、解放後通知、Busy副作用なし・無予約・次の明示要求、確認Task保持中の終了による未開始、修復通知中の終了での成功の保持と再表示なしを確認。設定画面の閉鎖は、初回の明示開始だけが確認の後に一回要求して最初の書込み（閏年フォルダの修復）の時点で要求済みであり、受付の拒否と確認中の他操作の先着、通常起動・ツリー再初期化では要求しないことも確認する。[`SettingDialogEditCompletionTests.LeapYearPreparation_ShutdownDistinguishesClosingAndPreservesActualDialogFailure`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Settings/SettingDialogEditCompletionTests.cs)で終了専用の画面結果と元の表示障害・原因を区別する。 |
 | 必須hydrationと任意補完の候補要約の分離 | [`CatalogChartInfoOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogChartInfoOwner.cs) | [`ChartInfoInlineHydrationTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoInlineHydrationTests.cs)の`RequiredHydration_DefersCandidateSummaryAndBackfillWithOriginalRequest`: 実DB・生産側ownerで候補要約を保持しても必須データの反映と終端を保ち、後続の実補完・同一発生元・開始/終端識別・終了が先着した場合の見送りを確認。[`StartupBackgroundTaskSchedulerOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupBackgroundTaskSchedulerOwnerTests.cs)は補完を保持しても必須idleが成立する後続分類と、未開始補完の終了時破棄・必須処理のdrainを確認。 |
 | 設定保存後の初期化失敗と、初回開始の閉鎖後の再表示 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs) | [`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitializeAsync_ConstructionFailurePresentsAfterBothAdmissionsAndProgressCleanup`（通常起動・型付き入口）: 構成の実処理失敗の通知が一回で、通知の時点でLとPが解放済み・処理中でなく・UI抑止が解除され・再試行できる失敗であること、通知に元原因が含まれ、型付き入口は元原因と `OperationFailed` を返して設定不足へ読み替えないこと、設定画面の閉鎖・再表示を要求しないことを確認する。設定からの初回開始は、`InitialEnvironmentStart_FailureAfterCloseNotifiesOnceThenReopensForRetry`（閉鎖後の失敗の通知一回・再表示の順序・再試行、閉鎖自体の失敗）、`InitialEnvironmentStart_ClosesOnlyAfterConfirmationsAndBeforeWrites`（確認後・書込み前の閉鎖、取消・保留復元の終了）、`LeapYearRepair_ActualInitializationEntriesConfirmBeforeBothAdmissionsAndNotifyAfterTermination`（入口ごとの閉鎖の有無）と、[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowInitialEnvironmentStartTests.cs) の `MainWindow_InitialEnvironmentStartClosesBeforeInitializationAndReopensAfterFailureNotice`（実Windowの閉鎖と再表示）が確認する。 |
-| 必須手続き、管理領域差分、両受付の実終端、ローカル／LR2単独失敗、設定借用と次入力 | [`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | [`StartupRequiredInitializationTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupRequiredInitializationTests.cs)。小規模の実DB/FS・実モデル・制御可能ゲートで保存済み出力と両受付の寿命を確認。IRと順位は固有前提を持つ後続として扱い、停止中schedulerを必須終端の根拠にせず、全体同期省略後の修復・BMT、単独動作のSHA-256出力、ヘッダー失敗時の開始済みファイルTask回収、保存済みスコアの実取消・後段中止と全終端の要求識別を確認する。LR2実行前境界の失敗も元例外・実DBのFailed・通知一回を保ち、実LR2終了取消はIncompleteを一回残して例外伝播・全Task終端後の両受付解放を確認する。 |
+| 起動の必須手続き、管理領域差分、両受付の実終端、ローカル／LR2単独失敗 | [`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | [`StartupRequiredInitializationTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupRequiredInitializationTests.cs)。小規模の実DB/FS・実モデル・制御可能ゲートで保存済み出力と両受付の寿命を確認。IRと順位は固有前提を持つ後続として扱い、停止中schedulerを必須終端の根拠にせず、全体同期省略後の修復・BMT、単独動作のSHA-256出力、ヘッダー失敗時の開始済みファイルTask回収、保存済みスコアの実取消・後段中止と全終端の要求識別を確認する。LR2実行前境界の失敗も元例外・実DBのFailed・通知一回を保ち、実LR2終了取消はIncompleteを一回残して例外伝播・全Task終端後の両受付解放を確認する。 |
+| 設定からの起動と稼働中の再初期化 | [`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | [`StartupRequiredInitializationTests.Reinitialize_AfterBorrowedStartupAppliesLocalChangesWithoutRestartingLr2`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupRequiredInitializationTests.cs) は設定の親LとPを借りた起動後、保存状態が `Incomplete` の実DBで稼働中の再初期化を行う。譜面・フォルダ・カスタムフォルダ修復・BMT・参照、正本の収束と両受付の解放、全体同期用の走査入力の不在と要求・実行記録の不変を確認する。 |
+| 稼働中の検索ルート確定と再初期化の実際の入口 | [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs)、[`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`SettingDialogLr2OwnerTests.Lr2DailySettingsRootAndReinitializeApplyLocalChangesWithIncompleteRun`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogLr2OwnerTests.cs) は、実DBの `Incomplete` を残したまま検索ルート確定と再初期化を行い、両受付中の走査、追加・変更した譜面、通常と管理フォルダ、参照、出力修復、受付解放、全体同期の要求と実行記録の不変を確認する。設定の実保存・表示・次差分は [`SettingDialogEditCompletionTests.BmsConfirmation_CompletesRealFileDiffBeforeClosing`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) が分担する。 |
+| 差分の局所出力・参照の順序と収束の条件 | [`FileDiffReloadWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/FileDiffReloadWorkflowOwner.cs) | [`FileDiffReloadWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/FileDiffReloadWorkflowOwnerTests.cs) の `ReloadAsync_AwaitsLocalOutputThenReferencesWithAcceptedRequest` は、同じ権限で差分・局所出力・参照の順に実終端を待つことを確認する。`ReloadAsync_PartialResultReflectsConfirmedOutputChangeAndKeepsConvergenceClosed` は、部分解除での基点表記の変更の有無による局所出力と未収束を確認する。各境界の失敗・取消は同系列、実DBと実参照は[LR2楽曲DBの対応表](../integration/lr2-song-db.md#実装とテストの対応)の並行テストが分担する。 |
 | LR2失敗結果の本番表示と終了時の初回完了・解禁中止 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`MainWindowViewModelStartupProgressTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewModelStartupProgressTests.cs) の `StartupRequiredResult_ActualMainWindowConsumerProjectsLr2FailureWithoutAnotherSnapshotStore`: 実DBの失敗を本番の型付き結果消費から既存LR2行の診断へ表示する。[`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitializeLibrary_ShutdownRetainsFirstStartupAndDoesNotUnlockOrQueueExternalWork`（通常起動・借用した受付で呼ぶ型付き入口・設定からの初回開始）: 構築の途中の実終了要求で、どの入口も初回の状態を保持し、操作解禁と外部同期を始めず、終了Taskと受付の実終端を待つ。型付き入口は `ShutdownRequested` を返す。設定画面の閉鎖を要求するのは設定からの初回開始だけで、どの入口も通知・設定の失敗通知・再表示を出さない。[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の `MainWindowCloseDuringRequiredStartupBmtCancellationJoinsAndDoesNotPresentLateFailure`: 実WPF終了がBMT取消の終端を待ち、起動完了・通常失敗表示へ変換せず、遅い失敗画面を開かない。 |
 | モード別の構築、検索先、作成・適用の失敗 | [`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | [`StartupLibraryProfileTests`](../../../tests/BeMusicSeeker.Windows.Tests/Startup/StartupLibraryProfileTests.cs)、[`StartupLibraryFailureContractTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupLibraryFailureContractTests.cs) / [`StartupLibraryFailureContractTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/StartupLibraryFailureContractTests.cs)、[`StartupLibraryInitializationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupLibraryInitializationWorkflowOwnerTests.cs) |
 | LR2設定の未設定・読取不能・構造不正、その他の必須設定不備 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`LR2Config`](../../../BeMusicSeeker/Models/LR2/LR2Config.cs) | [`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitializeAsync_InvalidLr2SettingsUseSettingsGuidanceAndPreserveFiles`、`InitializeLibrary_SettingsValidationFailureRoutesGuidanceByCaller`: 初回・通常起動と設定からの明示開始での設定案内の分担、警告の `Msg_init_settings_check` と一覧順の「ページ名: 理由」の行、開いた設定画面の一覧、UI抑止解除、保存パス・XML・DBの保持、保存・初期化の中止。`InvalidLr2Settings_OptionalWarningFailureRetainsSettingsOutcomeAndGuidance`は通常起動・型付き終端・初回明示開始の警告Task失敗と`Failed`結果でも設定修復の分類と案内・元XML/DB・未構築・受付解放を維持することを確認する。 |

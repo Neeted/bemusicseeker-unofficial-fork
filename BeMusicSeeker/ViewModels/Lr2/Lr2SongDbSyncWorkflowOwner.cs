@@ -5,68 +5,6 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>
-/// Describes the outcome of a typed LR2 song DB synchronization queue request.
-/// </summary>
-internal enum Lr2SongDbSyncQueueStatus
-{
-    /// <summary>
-    /// The synchronization request was accepted by the LR2 runtime.
-    /// </summary>
-    Queued,
-
-    /// <summary>
-    /// The normal no-op path was selected because LR2 mode or the library was unavailable.
-    /// </summary>
-    SkippedUnavailable,
-
-    /// <summary>LまたはPが競合し、準備前に見送った要求。予約や自動再実行を行いません。</summary>
-    SkippedCompeting,
-
-    /// <summary>今回の差分が保護付き部分解除のため、完全な生成面を持たない全体同期を見送ります。</summary>
-    SkippedIncompleteFileScan
-}
-
-/// <summary>
-/// Immutable result for one LR2 queue handoff after a file-diff reload.
-/// </summary>
-internal sealed class Lr2SongDbSyncQueueResult
-{
-    /// <summary>
-    /// Initializes a queue result with the exact file-diff request and disposition.
-    /// </summary>
-    /// <param name="request">The request whose reason and operation token were queued.</param>
-    /// <param name="status">The queue disposition.</param>
-    internal Lr2SongDbSyncQueueResult(
-        FileDiffReloadRequest request,
-        Lr2SongDbSyncQueueStatus status)
-    {
-        Request = request ?? throw new ArgumentNullException(nameof(request));
-        Status = status;
-    }
-
-    /// <summary>
-    /// Gets the exact file-diff request associated with this result.
-    /// </summary>
-    internal FileDiffReloadRequest Request { get; }
-
-    /// <summary>
-    /// Gets the queue disposition.
-    /// </summary>
-    internal Lr2SongDbSyncQueueStatus Status { get; }
-
-    /// <summary>
-    /// Gets whether the request was submitted to the LR2 runtime.
-    /// </summary>
-    internal bool WasQueued => Status == Lr2SongDbSyncQueueStatus.Queued;
-
-    /// <summary>
-    /// Gets whether the request was explicitly skipped because its runtime was unavailable.
-    /// </summary>
-    internal bool WasSkippedUnavailable =>
-        Status == Lr2SongDbSyncQueueStatus.SkippedUnavailable;
-}
-
 /// <summary>設定の手動再同期の受付結果です。L/Pの使用中による拒否を、終了・モード外などの不成立と区別します。</summary>
 internal enum Lr2SongDbSyncManualResyncResult
 {
@@ -91,7 +29,7 @@ internal interface ILr2SongDbSyncWorkflowRuntime
     /// <param name="capability">受理済み必須継続の生存権限。nullは新しい要求です。</param>
     /// <param name="acceptedBackground">外側起動登録の識別。新しい全体同期は背景登録でも競合時に待ちません。</param>
     /// <param name="admissionResult">実L/P取得と最終検査後の受付結果を準備前に通知する窓口。保存済みCompletedの正常省略もtrueです。</param>
-    /// <returns>受理した要求は実終端後にtrue。保存済みCompletedの正常省略もtrueで、実行不成立・開始競合・未接続はfalseです。元失敗と取消を伝播します。</returns>
+    /// <returns>受付後の実終端がCompleted（保存済みCompletedによる正常省略を含む）ならtrueです。元失敗と取消を伝播します。</returns>
     Task<bool> QueueAsync(
         string reason,
         bool force,
@@ -155,23 +93,6 @@ internal sealed class BmsLr2SongDbSyncWorkflowRuntime : ILr2SongDbSyncWorkflowRu
             return false;
         }
 
-        // 保存済みCompletedの省略より前に、今回確認した表記差だけを同じL/Pで完了します。
-        // 起動から完全な準備面が来る場合と、自然に全体同期が必要な場合は既存の全体生成へ委ねます。
-        if (initializationResult?.NormalOutputBasePathChange is { } pathChange
-            && preparedSurface == null && !force)
-        {
-            BmsLibraryOptionsSnapshot operationOptions = optionsSnapshot ?? initializationResult.Options
-                ?? library.Lr2Synchronization.CurrentOptionsSnapshot;
-            if (!library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(
-                true, DateTime.UtcNow).IsNeeded)
-            {
-                BMSPlaylist playlists = playlistProvider()
-                    ?? throw new InvalidOperationException("LR2 playlist preparation is unavailable.");
-                await Task.Run(() => playlists.SynchronizeNormalOutputBasePathChangeAsync(pathChange, reason,
-                    playlistCapability ?? capability?.PlaylistCapability, playlists.GetCustomFolderOutputSettings())).ConfigureAwait(false);
-            }
-        }
-
         Func<LibraryFileMutationLease, BmsLibraryOptionsSnapshot, Lr2SongDbSyncPreparedDataSurface> prepareWithLease = null;
         CustomFolderOutputSettingsSnapshot outputSettings = null;
         Action<LibraryFileMutationCapability> capturePreparationInputs = null;
@@ -191,12 +112,13 @@ internal sealed class BmsLr2SongDbSyncWorkflowRuntime : ILr2SongDbSyncWorkflowRu
                     includeBuiltinGeneratedData, options, outputSettings, playlistAuthority);
         }
         bool admitted = false;
-        await library.QueueLr2SongDbSyncAsync(
+        Lr2SongDbSyncStatusSnapshot terminal = await library.QueueLr2SongDbSyncAsync(
             reason,
             force,
             prepareWithLease,
             initializationResult, capability, acceptedBackground, capturePreparationInputs: capturePreparationInputs, playlistCapability: playlistCapability, optionsSnapshot: optionsSnapshot, admissionResult: result => { admitted = result; admissionResult?.Invoke(result); }, preparedSurface: preparedSurface, originatingRequest: originatingRequest).ConfigureAwait(false);
-        return admitted;
+        // 終了でworkerの開始を見送る場合も受付の後片付けでCompletedの通知を出します。
+        return admitted && terminal.Status == Lr2SongDbSyncStatusKind.Completed && terminal.Stage != "shutdown_skipped";
     }
 
     /// <summary>呼出元の生存中の共通権限で生成面を準備し、保存前の入力結果を返します。</summary>
@@ -305,25 +227,8 @@ internal sealed class Lr2SongDbSyncWorkflowOwner
         return await runtime.QueueManualResyncAsync("setting_dialog_manual_resync", admissionResult).ConfigureAwait(false);
     }
 
-    /// <summary>受理済み差分の共通権限でLR2の実終端を待ち、失敗時は後段へ進みません。</summary>
-    internal async Task<Lr2SongDbSyncQueueResult> QueueAfterReloadFileDiffAsync(FileDiffReloadRequest request,
-        LibraryFileMutationCapability capability = null, LibraryFileInitializationResult initializationResult = null)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (initializationResult?.SkipLr2Synchronization == true)
-        {
-            return new Lr2SongDbSyncQueueResult(request, Lr2SongDbSyncQueueStatus.SkippedIncompleteFileScan);
-        }
-        if (!CanRun())
-        {
-            return new Lr2SongDbSyncQueueResult(request, Lr2SongDbSyncQueueStatus.SkippedUnavailable);
-        }
-        bool admitted = await QueueCoreAsync(request.Reason, force: false, initializationResult: initializationResult, capability: capability, originatingRequest: request.ProgressRequest).ConfigureAwait(false);
-        return new Lr2SongDbSyncQueueResult(request, admitted ? Lr2SongDbSyncQueueStatus.Queued : Lr2SongDbSyncQueueStatus.SkippedCompeting);
-    }
-
-    /// <summary>ローカル確定後の必要同期を同じL/Pで直接待ちます。準備済みの完全な生成面を再出力しません。</summary>
-    internal Task<bool> SynchronizeRequiredAsync(string reason, LibraryFileInitializationResult initializationResult,
+    /// <summary>起動のローカル確定後、同じL/Pで全体同期の実完了を待ちます。準備済みの生成面を再出力しません。</summary>
+    internal Task<bool> SynchronizeAtStartupAsync(string reason, LibraryFileInitializationResult initializationResult,
         Lr2SongDbSyncPreparedDataSurface preparedSurface, LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest = null, BmsLibraryOptionsSnapshot optionsSnapshot = null)
         => CanRun() ? runtime.QueueAsync(reason, false, initializationResult: initializationResult,
             capability: capability, preparedSurface: preparedSurface, originatingRequest: originatingRequest, optionsSnapshot: optionsSnapshot) : Task.FromResult(false);
@@ -335,11 +240,6 @@ internal sealed class Lr2SongDbSyncWorkflowOwner
         if (!CanRun()) { return Task.CompletedTask; }
         return runtime.SyncExternalFolderRowsForCustomFolderOutputBaseChangeAsync(reason, capability, playlistCapability);
     }
-
-    private Task<bool> QueueCoreAsync(string reason, bool force, LibraryFileInitializationResult initializationResult = null,
-        LibraryFileMutationCapability capability = null, bool acceptedBackground = false, OperationProgressRequest originatingRequest = null)
-        => runtime.QueueAsync(reason, force, prepareGeneratedData: true,
-            initializationResult: initializationResult, capability: capability, acceptedBackground: acceptedBackground, originatingRequest: originatingRequest);
 
     private bool CanRun()
     {

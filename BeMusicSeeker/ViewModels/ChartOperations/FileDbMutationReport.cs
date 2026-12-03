@@ -33,7 +33,7 @@ internal static class FileDbMutationReport
         if (command == null) { return null; }
         LibraryMutationSessionReceipt[] sessions = command.SessionReceipts.ToArray();
         if (sessions.Length == 1 && command.UnprocessedPackages.Count == 0
-            && !command.SynchronizationIncomplete && command.WorkflowFailures.Count == 0 && command.InputCleanupFailures.Count == 0)
+            && command.WorkflowFailures.Count == 0 && command.InputCleanupFailures.Count == 0)
         { return Create(operation, command.SessionReceipt, failure ?? command.EstimationFailure, culture); }
         string Localized(string key) => Resources.ResourceManager.GetString(key, culture ?? Resources.Culture);
         string Format(string key, params object[] values) => string.Format(culture ?? CultureInfo.CurrentCulture, Localized(key), values);
@@ -54,7 +54,6 @@ internal static class FileDbMutationReport
         ];
         if (command.UnprocessedPackages.Count > 0)
         { lines.Add(Format(nameof(Resources.PackageInstallReport_Unprocessed), command.UnprocessedPackages.Count)); }
-        if (command.SynchronizationIncomplete) { lines.Add(Localized(nameof(Resources.PackageInstallReport_SynchronizationIncomplete))); }
         foreach (PackageInstallInputCleanupFailure cleanup in command.InputCleanupFailures.Take(3))
         { lines.Add(Format(nameof(Resources.PackageInstallReport_InputCleanupFailure), Limit(cleanup.Path, 240))); }
         foreach (LibraryMutationSessionReceipt session in sessions.Where(session => session.DestinationTypeConflicts.Count > 0))
@@ -112,7 +111,7 @@ internal static class FileDbMutationReport
                     "package_install_unprocessed operation=" + operation + " path=" + package.path));
             }
             LogBestEffort(() => NLogWrapper.FileLogger?.Warn(failure,
-                "package_install_report operation=" + operation + " synchronizationIncomplete=" + command.SynchronizationIncomplete
+                "package_install_report operation=" + operation
                 + " workflowFailures=" + command.WorkflowFailures.Count + " inputCleanupFailures=" + command.InputCleanupFailures.Count
                 + " unprocessed=" + command.UnprocessedPackages.Count));
             UiDialogRoute.ThrowIfNotShown(await dialogs.ShowMessageAsync(request).ConfigureAwait(false), "Package install report");

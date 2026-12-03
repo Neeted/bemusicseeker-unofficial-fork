@@ -1033,6 +1033,7 @@ internal sealed class BmsLibraryInitializationService
     /// <param name="folderTableSnapshot">LR2全登録走査では必須の同操作の全folder面。比較・生成・保存計画で共有し、旧行を再取得しません。</param>
     /// <param name="generatedAtUtc">同じ初期化から渡す新folderキーのUTC生成時刻。省略時は呼出時刻です。</param>
     /// <param name="effectiveSearchRoots">存在確認で欠落させない最終実検索範囲。0件時も範囲外の保存行だけは解除します。</param>
+    /// <param name="captureLr2SongDbSyncInput">起動時の全体同期へ、ファイルの再読取りを省略できるDB確定済みBMSパスを集めます。</param>
     public SongTableFileCheckResult ApplyFileScanDiff(
         BmsLibraryDbGateway dbGateway,
         EverythingNative everythingNative,
@@ -1061,7 +1062,8 @@ internal sealed class BmsLibraryInitializationService
         Func<Lr2NormalFolderSyncScope, IReadOnlyCollection<string>, IDisposable> enterNormalFolderMutation = null,
         IRootFileEnumerator rootFileEnumerator = null,
         DateTime? generatedAtUtc = null,
-        IReadOnlyList<string> effectiveSearchRoots = null)
+        IReadOnlyList<string> effectiveSearchRoots = null,
+        bool captureLr2SongDbSyncInput = false)
     {
         var result = new SongTableFileCheckResult();
         var stopwatchScan = Stopwatch.StartNew();
@@ -1228,7 +1230,8 @@ internal sealed class BmsLibraryInitializationService
             logInstallPerformanceWarn,
             inlineChartInfoRowsCommitted,
             protectExistingBmsRowsFromLr2SongDbSyncMigration,
-            catalogProjectionApplied, result.ProtectedSearchRoots);
+            catalogProjectionApplied, result.ProtectedSearchRoots,
+            captureLr2SongDbSyncInput: captureLr2SongDbSyncInput && options?.OperationModeLR2DB == true && result.Lr2ScanSurfaceAvailable);
 
         Lr2NormalFolderSyncScope normalScope = Lr2NormalFolderSyncScopeBuilder.CreateForFileDiff(
             lr2NormalFolderSyncRootDirectories, result.Lr2ScanNormalFolderDirectoryPaths);

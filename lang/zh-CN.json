@@ -36,7 +36,6 @@
   "AudioDeviceListRefreshFailed": "无法更新音频设备列表。当前显示保留的设备和当前选择。",
   "PackageInstallReport_InputCleanupFailure": "清理导入用临时输入失败：{0}",
   "PackageInstallReport_Unprocessed": "未执行的自动安装：{0} 个",
-  "PackageInstallReport_SynchronizationIncomplete": "与 LR2 的同步尚未完成。",
   "Details_auto_install_after_automatic_estimation": "导入后自动推定确定安装目标时，自动安装",
   "Details_auto_install_after_automatic_estimation_description": "加入待处理列表后，对本次自动推定中确定了安装目标的项目无需确认直接安装。手动推定不在此列。覆盖与原始包删除遵循其他设置。",
   "Warning_InstallEstimationUnrelated": "无法确认候选 {0} 与此作品的相关性。不会自动设置安装位置。",

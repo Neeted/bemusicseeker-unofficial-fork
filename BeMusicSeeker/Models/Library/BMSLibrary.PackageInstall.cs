@@ -214,7 +214,6 @@ public partial class BMSLibrary
         List<Exception> workflowFailures = [];
         List<PackageInstallInputCleanupFailure> inputCleanupFailures = [];
         List<ChartPackage> unprocessedPackages = [];
-        bool synchronizationIncomplete = false;
         bool playbackStopped = false;
         async Task<PackageInstallCommandResult> ExecuteWorkflowAsync()
         {
@@ -411,26 +410,6 @@ public partial class BMSLibrary
         catch (Exception exception) { workflowFailures.Add(exception); }
         finally
         {
-            // 先行段階の実失敗・取消があっても、安全に同期できる確定分は同じ受付で一回だけ反映します。
-            if (options.OperationModeLR2DB && operationResult.HasDurableCommit)
-            {
-                bool safeToSynchronize = catalogFileMutationAdmissionOwner.IsConverged
-                    && operationResult.SessionReceipts.All(receipt => !receipt.HasDurableFinalizationFailure
-                        && !receipt.ManualRecoveryRequired && !receipt.HasUnrestoredExistingDestination
-                        && receipt.ApplyFailure == null);
-                if (!safeToSynchronize) { synchronizationIncomplete = true; }
-                else
-                {
-                    try
-                    {
-                        bool accepted = false;
-                        await QueueLr2SongDbSyncAsync("package_install", capability: combinedAuthority ?? authority,
-                            optionsSnapshot: options, admissionResult: value => accepted = value).ConfigureAwait(false);
-                        synchronizationIncomplete = !accepted;
-                    }
-                    catch (Exception failure) { workflowFailures.Add(failure); synchronizationIncomplete = true; }
-                }
-            }
             try
             {
                 List<string> untransferredPaths = [.. ownedInputPaths.Where(path => TempDirectoryPublisher.IsManagedPath(path)
@@ -459,7 +438,7 @@ public partial class BMSLibrary
         }
         return new PackageInstallCommandResult(operationResult.RegisteredPackages, operationResult.SessionReceipt,
             operationResult.EstimationFailure,
-            operationResult.EstimatedInstallReceipt, unprocessedPackages, workflowFailures, synchronizationIncomplete, inputCleanupFailures,
+            operationResult.EstimatedInstallReceipt, unprocessedPackages, workflowFailures, inputCleanupFailures,
             operationResult.CollectionPendingReceipt);
     }
 

@@ -167,7 +167,7 @@ internal sealed class SettingsDialogHarness : IDisposable
             if (ReloadFileDiffWorkflowOwner != null)
             {
                 await ReloadFileDiffWorkflowOwner.ReloadAsync(
-                    new FileDiffReloadRequest("SettingsDialog.SearchRoot", 0L, searchRoots: searchRoots));
+                    new FileDiffReloadRequest("SettingsDialog.SearchRoot", searchRoots: searchRoots));
                 return new(StartupInitializationOutcome.Succeeded);
             }
             await (ReloadFileDiffHandler?.Invoke() ?? Task.CompletedTask);

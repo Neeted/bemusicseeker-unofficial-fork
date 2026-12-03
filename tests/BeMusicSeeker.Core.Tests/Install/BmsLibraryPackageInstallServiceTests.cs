@@ -4850,7 +4850,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     string.Join(Environment.NewLine, result.SessionReceipts.Select(receipt =>
                         $"PhysicalFailure={receipt.PhysicalFailure}; ApplyFailure={receipt.ApplyFailure}; FinalizationFailure={receipt.FinalizationFailure}"
                         + Environment.NewLine + string.Join(Environment.NewLine, receipt.ItemFailures.Select(failure => $"Target={failure.Target}; Failure={failure.Failure}"))))
-                    + $"{Environment.NewLine}EstimationFailure={result.EstimationFailure}; SynchronizationIncomplete={result.SynchronizationIncomplete}"
+                    + $"{Environment.NewLine}EstimationFailure={result.EstimationFailure}"
                     + Environment.NewLine + string.Join(Environment.NewLine, result.WorkflowFailures)
                     + Environment.NewLine + string.Join(Environment.NewLine, result.InputCleanupFailures.Select(failure => $"Path={failure.Path}; Failure={failure.Failure}")));
                 Assert.AreEqual(0, library.BmsCharts.Count);

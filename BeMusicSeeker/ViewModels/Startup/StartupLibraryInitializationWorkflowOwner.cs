@@ -318,22 +318,53 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         LibraryFileInitializationResult fileResult = await filesTask.ConfigureAwait(false);
         if (await RestorePendingPackagesAsync(library, capability, fileResult.Options, dialogs, isShutdownRequested).ConfigureAwait(false))
         { return new(fileResult, null, ExitRequested: true); }
-        return await CompleteRequiredAsync(library, playlist, lr2Workflow, fileResult,
-            await headersTask.ConfigureAwait(false), capability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection).ConfigureAwait(false);
+        if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
+        BmsLibraryOptionsSnapshot options = fileResult.Options ?? library.Lr2Synchronization.CurrentOptionsSnapshot;
+        bool canSynchronize = options.OperationModeLR2DB && !fileResult.SkipLr2Synchronization;
+        bool prepareAllCustomFolders = canSynchronize
+            && library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(true, DateTime.UtcNow).IsNeeded;
+        (RequiredChartInfoHydrationResult chartInfo, PlaylistStartupOutputsResult outputs) =
+            await CompleteRequiredLocalAsync(library, playlist, fileResult, await headersTask.ConfigureAwait(false),
+                prepareAllCustomFolders, capability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection).ConfigureAwait(false);
+
+        Exception lr2Failure = null;
+        bool convergenceReady = fileResult.CatalogFullyApplied && !options.OperationModeLR2DB;
+        if (canSynchronize)
+        {
+            try
+            {
+                bool synchronized = await lr2Workflow.SynchronizeAtStartupAsync("required_initialization", fileResult,
+                    outputs.PreparedSurface, capability, originatingRequest, options).ConfigureAwait(false);
+                convergenceReady = fileResult.CatalogFullyApplied && synchronized;
+            }
+            catch (OperationCanceledException) when (library.IsShutdownRequested) { throw; }
+            catch (Exception failure)
+            {
+                library.Lr2Synchronization.RecordLr2SongDbSyncFailure(string.Empty,
+                    library.Lr2SongDbSyncRequestedVersion, failure, "failed");
+                lr2Failure = failure;
+                Task.FromException(failure).ObserveFault("RequiredStartupLr2Sync");
+            }
+        }
+        if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
+        return new(fileResult, lr2Failure, chartInfo, CatalogConvergenceReady: convergenceReady, StoppedOutputs: outputs.StoppedOutputs);
     }
 
-    /// <summary>再初期化の既存のファイル更新範囲を保ち、今回の結果で必要出力と同期を完了します。</summary>
+    /// <summary>稼働中の再初期化でファイル更新と必須の局所出力・参照・ChartInfoを完了します。</summary>
     /// <param name="isShutdownRequested">既存Shellの終了受付も含め、選択の前後で確認する寿命。</param>
     /// <param name="dialogs">保留復元の未確定失敗に限り明示選択を待つ画面窓口。</param>
     /// <param name="scoreNotificationObserver">親の局所結果への単純受渡し。採用は本体で完了し、返された純通知は実親L/P解放後に実行します。</param>
     internal async Task<StartupRequiredInitializationResult> ReinitializeAsync(BMSLibrary library, BMSPlaylist playlist,
-        Lr2SongDbSyncWorkflowOwner lr2Workflow, LibraryFileMutationCapability capability, IUiDialogService dialogs, OperationProgressRequest originatingRequest = null,
+        LibraryFileMutationCapability capability, IUiDialogService dialogs, OperationProgressRequest originatingRequest = null,
         LeapYearFolderRepairApproval leapYearRepairApproval = null, Action<LeapYearFolderRepairNotification> repairNotificationObserver = null, Action<LibraryScanWarning> warningObserver = null, Action<ScoreAdoptionNotification> scoreNotificationObserver = null, Func<bool> isShutdownRequested = null)
     {
         LibraryFileInitializationResult result = await Task.Run(() => library.ReinitializeUnderAdmission(capability, originatingRequest, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver)).ConfigureAwait(false);
         if (await RestorePendingPackagesAsync(library, capability, result.Options, dialogs, isShutdownRequested).ConfigureAwait(false))
         { return new(result, null, ExitRequested: true); }
-        return await CompleteRequiredAsync(library, playlist, lr2Workflow, result, false, capability, originatingRequest).ConfigureAwait(false);
+        (RequiredChartInfoHydrationResult chartInfo, PlaylistStartupOutputsResult outputs) =
+            await CompleteRequiredLocalAsync(library, playlist, result, verifyRows: false,
+                prepareAllCustomFolders: false, capability, originatingRequest).ConfigureAwait(false);
+        return new(result, null, chartInfo, CatalogConvergenceReady: result.CatalogFullyApplied, StoppedOutputs: outputs.StoppedOutputs);
     }
 
     /// <summary>保留全復元だけを再試行し、未確定失敗に対する明示選択を同じ親L/P内で待ちます。モデルの保護は各APIの終端で解放済みです。</summary>
@@ -383,42 +414,22 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         }
     }
 
-    private async Task<StartupRequiredInitializationResult> CompleteRequiredAsync(BMSLibrary library, BMSPlaylist playlist,
-        Lr2SongDbSyncWorkflowOwner lr2Workflow, LibraryFileInitializationResult fileResult, bool verifyRows,
+    private static async Task<(RequiredChartInfoHydrationResult ChartInfo, PlaylistStartupOutputsResult Outputs)> CompleteRequiredLocalAsync(
+        BMSLibrary library, BMSPlaylist playlist, LibraryFileInitializationResult fileResult, bool verifyRows, bool prepareAllCustomFolders,
         LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest, CustomFolderOutputSettingsSnapshot customFolderSettings = null, bool forceBeatorajaBmtProjection = false)
     {
         if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
-        BmsLibraryOptionsSnapshot options = fileResult.Options ?? library.Lr2Synchronization.CurrentOptionsSnapshot;
-        bool syncNeeded = !fileResult.SkipLr2Synchronization && options.OperationModeLR2DB && library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(
-            true, DateTime.UtcNow).IsNeeded;
         if (fileResult.NormalOutputBasePathChange is { } pathChange)
         {
             customFolderSettings = (customFolderSettings ?? playlist.GetCustomFolderOutputSettings()).WithDirectoryPaths(
                 path => BmsLibraryOptionsSnapshot.ApplyConfirmedRootPrefixes(path, [pathChange.Previous], [pathChange.Current]));
         }
         RequiredChartInfoHydrationResult chartInfo = await Task.Run(() => library.EnsureRequiredStartupData(capability, originatingRequest)).ConfigureAwait(false);
-        PlaylistStartupOutputsResult outputs = await playlist.CompleteStartupOutputsAsync(verifyRows, syncNeeded,
+        PlaylistStartupOutputsResult outputs = await playlist.CompleteStartupOutputsAsync(verifyRows, prepareAllCustomFolders,
             capability.PlaylistCapability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection,
             fileResult.NormalOutputBasePathChange).ConfigureAwait(false);
-        Lr2SongDbSyncPreparedDataSurface prepared = outputs.PreparedSurface;
-        Exception lr2Failure = null;
-        bool convergenceReady = false;
-        try
-        {
-            bool synchronized = !fileResult.SkipLr2Synchronization
-                && await lr2Workflow.SynchronizeRequiredAsync("required_initialization", fileResult, prepared, capability, originatingRequest, options).ConfigureAwait(false);
-            convergenceReady = fileResult.CatalogFullyApplied && (!options.OperationModeLR2DB || synchronized);
-        }
-        catch (OperationCanceledException) when (library.IsShutdownRequested) { throw; }
-        catch (Exception failure)
-        {
-            library.Lr2Synchronization.RecordLr2SongDbSyncFailure(string.Empty,
-                library.Lr2SongDbSyncRequestedVersion, failure, "failed");
-            lr2Failure = failure;
-            Task.FromException(failure).ObserveFault("RequiredStartupLr2Sync");
-        }
         if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
-        return new(fileResult, lr2Failure, chartInfo, CatalogConvergenceReady: convergenceReady, StoppedOutputs: outputs.StoppedOutputs);
+        return (chartInfo, outputs);
     }
 
     /// <summary>
@@ -490,7 +501,7 @@ internal sealed class StartupRequiredOperationLease : IDisposable
 }
 
 /// <summary>ローカル成功・LR2単独失敗と、親受付解放後に引き渡す明示終了選択を区別します。ローカル失敗は例外で伝播します。</summary>
-/// <param name="CatalogConvergenceReady">正本・索引・必須LR2と参照の終端が成功し、必須UIの成功後に受付へ公開できる事実です。</param>
+/// <param name="CatalogConvergenceReady">正本・索引と今回の必須処理が成功し、必須UIの成功後に受付へ公開できる事実です。LR2起動では全体同期の実完了または完了済みの確認も必要です。</param>
 /// <param name="ExitRequested">保留復元の選択で明示した終了です。通常成功と出力・後続の開始より前に、親受付解放後の既存Closeへ渡します。</param>
 /// <param name="StoppedOutputs">必須出力が止めた表（衝突した表、未登録の追加基点を使う表）の不変の事実です。受付の保持中は通知せず、受付の解放後に一件ずつ通知します。</param>
 internal sealed record StartupRequiredInitializationResult(LibraryFileInitializationResult FileResult, Exception Lr2Failure,

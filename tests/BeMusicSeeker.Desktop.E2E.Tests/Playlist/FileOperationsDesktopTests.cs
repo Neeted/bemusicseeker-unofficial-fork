@@ -305,7 +305,6 @@ public sealed class FileOperationsDesktopTests
             Assert.IsNull(install.Failure);
             ScenarioInstallResult result = install.Result ?? throw new AssertFailedException("実導入結果がありません。");
             Assert.IsFalse(result.HasRequiredFailure);
-            Assert.IsFalse(result.SynchronizationIncomplete);
             Assert.AreEqual(0, result.UnprocessedPackageCount);
             Assert.AreEqual(0, result.Failures.Length);
             Assert.IsTrue(result.Initial.DurableCommit);

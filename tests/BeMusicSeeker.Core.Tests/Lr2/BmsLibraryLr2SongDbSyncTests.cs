@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
+using BeMusicSeeker.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -1090,17 +1091,15 @@ public sealed class BmsLibraryLr2SongDbSyncTests
     }
 
     /// <summary>
-    /// 確定済み取込み入力を同期へ渡し、準備中に譜面と定義FSが変わっても旧タイトル・作者を保存して後発定義を混入させない。
+    /// 起動時に確定した走査入力を全体同期へ渡し、準備中に譜面と定義ファイルが変わっても確定済みのタイトル・作者を保持し、後発定義を混入させません。
     /// </summary>
     /// <remarks>実SQLiteと管理主体を接続して保存結果または保存前の拒否を確認する。局所portだけではDB反映との順序を判定できない。全件除外でも不完全folderと完了保存DB故障は非成功を保つ。</remarks>
     [TestMethod]
     [DataRow("completed")]
     [DataRow("incomplete_folder")]
     [DataRow("completed_status_failure")]
-    public async Task ReloadFileDiff_PassesCommittedInputAfterCapturedSurfaceFilesystemChanges(string outcome)
+    public async Task InitializeStartup_PassesCommittedInputAfterCapturedSurfaceFilesystemChanges(string outcome)
     {
-        LibraryFileInitializationResult? initializationInput = null;
-        Lr2SongDbSyncPreparedDataSurface? preparedInput = null;
         using var scope = TestDatabaseScope.Create();
         try
         {
@@ -1115,7 +1114,8 @@ public sealed class BmsLibraryLr2SongDbSyncTests
 
             BmsLibraryOptionsSnapshot options = new()
             {
-                OperationModeLR2DB = true
+                OperationModeLR2DB = true,
+                ScanBmsFilesOnStartup = true
             };
             IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
                 [chartPath],
@@ -1124,8 +1124,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                     [rootDirectory] = []
                 },
                 [rootDirectory]);
-            // Keep any accidental fresh LR2 folder enumeration fail-closed;
-            // the explicit complete surface below is the captured production input.
             var library = new TestBmsLibrary(scope.DatabaseScope,
                 scope.SongDbPath,
                 getLR2Config: null,
@@ -1133,56 +1131,27 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
                 applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
-                chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings), uiScheduler: new TestUiScheduler(() => null))
+                chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
+                uiScheduler: new TestUiScheduler(() => null),
+                rootFileEnumerator: new FastRootFileEnumerator())
             {
-
-                BmsCharts = []
+                StartupBackgroundTaskScheduler = (_, _, _, _) => false
             };
             var synchronizationOwner =
                 (BMSLibrary.Lr2SynchronizationOwner)library.Lr2Synchronization;
-            int initialCatalogRevision = library.CatalogRevision;
-            int observedNotificationVersion = 0;
-            bool mutationLeaseWasAvailable = false;
-            System.ComponentModel.PropertyChangedEventHandler notificationObserver = (_, args) =>
-            {
-                if (!string.Equals(
-                        args.PropertyName,
-                        nameof(BMSLibrary.CatalogRevision),
-                        StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                observedNotificationVersion = library.CatalogRevision;
-                using LibraryFileMutationLease reentryLease = synchronizationOwner.TryBeginMutation(
-                    "test_reload_committed_receipt_post_lease_reentry");
-                mutationLeaseWasAvailable |= reentryLease != null;
-            };
-            LibraryFileInitializationResult fileResult;
-            library.PropertyChanged += notificationObserver;
-            try
-            {
-                fileResult = library.ReloadFileDiff(null);
-            }
-            finally
-            {
-                library.PropertyChanged -= notificationObserver;
-            }
-
-            Assert.AreEqual(initialCatalogRevision + 1, library.CatalogRevision);
-            Assert.AreEqual(library.CatalogRevision, observedNotificationVersion);
-            Assert.IsTrue(mutationLeaseWasAvailable);
-
-            // The native LR2 grouped scan is intentionally unavailable in this fixture.
-            // Replace that incomplete physical result with the existing typed immutable
-            // capture path so the queued coordinator must reuse this explicit surface.
-            SongTableFileCheckResult scanSurface = CreateCompleteLr2ScanSurface(
-                [rootDirectory], [rootDirectory], [], [rootDirectory]);
-            scanSurface.Lr2ScanLr2FolderFileDiscoveryComplete = outcome != "incomplete_folder";
-            initializationInput = new(InvokeCaptureLr2SongDbSyncScanSurface(
-                library, options, [rootDirectory], scanSurface));
-            fileResult = new(initializationInput.ScanSurface, fileResult.CommittedBmsPaths);
+            LibraryFileInitializationResult fileResult = library.InitializeStartup([], null, PerformanceInteraction.Start("test_startup_committed_receipt"));
+            Assert.IsNotNull(fileResult.ScanSurface);
+            Assert.IsTrue(fileResult.ScanSurface.Lr2FolderFileDiscoveryComplete);
             Assert.IsTrue(fileResult.CommittedBmsPaths.Contains(chartPath));
+            if (outcome == "incomplete_folder")
+            {
+                // 不完全なfolder面でも譜面の確定通知だけから同期を完了させないことを確認します。
+                SongTableFileCheckResult incompleteSurface = CreateCompleteLr2ScanSurface(
+                    [rootDirectory], [rootDirectory], [], [rootDirectory]);
+                incompleteSurface.Lr2ScanLr2FolderFileDiscoveryComplete = false;
+                fileResult = new(InvokeCaptureLr2SongDbSyncScanSurface(
+                    library, options, [rootDirectory], incompleteSurface), fileResult.CommittedBmsPaths, fileResult.Options);
+            }
             if (outcome == "completed_status_failure")
             {
                 BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(library.DatabaseScope, scope.SongDbPath, setup =>
@@ -1204,10 +1173,10 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             var preparationEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var releasePreparation = new ManualResetEventSlim();
             Task<Lr2SongDbSyncStatusSnapshot> queuedOperation = library.QueueLr2SongDbSyncAsync(
-                "test_reload_committed_receipt", force: false,
+                "test_startup_committed_receipt", force: false,
                 prepareGeneratedData: (_, _) =>
                 { preparationEntered.TrySetResult(); releasePreparation.Wait(); return Lr2SongDbSyncPreparedDataSurface.Empty; },
-                initializationResult: fileResult, preparedSurface: preparedInput);
+                initializationResult: fileResult);
             string postCaptureFolderDirectory = Path.Combine(rootDirectory, "post-capture");
             string postCaptureFolderPath = Path.Combine(postCaptureFolderDirectory, "late.lr2folder");
             try

@@ -2451,8 +2451,9 @@ public partial class MainWindowViewModel : ViewModel,
                 LogInitStage("file_diff_reload_call", "ReloadFileDiff");
                 return files.ReloadFileDiff(request.Capability, request.WarningObserver, request.SearchRoots);
             }),
-            Lr2SongDbSyncWorkflow,
-            _ => tables.ApplyRequiredLibraryReferencesAsync());
+            (request, pathChange) => Task.Run(() => tables.SynchronizeNormalOutputBasePathChangeAsync(
+                pathChange, request.Reason, request.Capability.PlaylistCapability)),
+            () => tables.ApplyRequiredLibraryReferencesAsync());
         PendingPackages = childComposition.PendingPackageWorkflow;
         PendingPackages.WorkflowChanged += PendingPackageWorkflowChanged;
         PlayHistory.ConfigureDisplayTargetPersistence(identity => playHistoryDisplaySettingsStore.SelectedDisplayTargetIdentity = identity);
@@ -3219,10 +3220,10 @@ public partial class MainWindowViewModel : ViewModel,
         StartupInitializationResult operationResult;
         try
         {
-            FileDiffReloadWorkflowResult result = await FileDiffReloadWorkflow.ReloadAsync(new("ReloadFileDiff", operationToken, capability,
-                new(startupBackgroundTaskScheduler.CurrentGeneration, operationToken, "reload_file_diff", operationToken), warning => scanWarnings.TryAdd(warning.Kind, warning), searchRoots)).LoggingAndPropagate("ReloadFileDiff");
+            LibraryFileInitializationResult result = await FileDiffReloadWorkflow.ReloadAsync(new("ReloadFileDiff", capability,
+                warning => scanWarnings.TryAdd(warning.Kind, warning), searchRoots)).LoggingAndPropagate("ReloadFileDiff");
             operationResult = new(StartupInitializationOutcome.Succeeded, GetStartupSettingsSnapshot(), operationToken,
-                RequiredResult: new(result.FileResult, null, CatalogConvergenceReady: result.CatalogConvergenceReady), OperationKind: StartupProgressOperationKind.ReloadFileDiff, BackupNotifications: CaptureNotifications());
+                RequiredResult: new(result, null, CatalogConvergenceReady: result.CatalogFullyApplied), OperationKind: StartupProgressOperationKind.ReloadFileDiff, BackupNotifications: CaptureNotifications());
         }
         catch (Exception failure) { operationResult = CreateLimitedInitializationFailure(operationToken, StartupProgressOperationKind.ReloadFileDiff, failure) with { BackupNotifications = CaptureNotifications() }; }
         finally { EndUiUpdateSuppression(scheduleFlush: false); _semaphore.Release(); }
@@ -3248,7 +3249,7 @@ public partial class MainWindowViewModel : ViewModel,
         }, "FullReinitialize", requiresPlaylist: true);
     }
 
-    /// <summary>既存組の保存データ・全差分・出力と必要LR2を親受付内で終え、選択した段階の変更不能な結果を返します。</summary>
+    /// <summary>既存組の保存データ・全差分・必須出力を親受付内で終え、選択した段階の変更不能な結果を返します。</summary>
     private async Task<StartupInitializationResult> ReinitializeLibraryUnderAdmissionAsync(LibraryFileMutationCapability capability, LeapYearFolderRepairApproval approval,
         Action<LeapYearFolderRepairNotification> repairNotificationObserver)
     {
@@ -3265,14 +3266,13 @@ public partial class MainWindowViewModel : ViewModel,
         {
             BeginUiUpdateSuppression(UiRefreshChannel.LibraryMainView | UiRefreshChannel.LibraryFolderTree | UiRefreshChannel.InstallTree
                 | UiRefreshChannel.PlaylistTree | UiRefreshChannel.DuplicateTree);
-            StartupRequiredInitializationResult required = await startupLibraryInitializationWorkflowOwner.ReinitializeAsync(files, tables, Lr2SongDbSyncWorkflow, capability, FileDbMutationDialogs,
+            StartupRequiredInitializationResult required = await startupLibraryInitializationWorkflowOwner.ReinitializeAsync(files, tables, capability, FileDbMutationDialogs,
                 new(startupBackgroundTaskScheduler.CurrentGeneration, operationToken, "reinitialize", operationToken), approval, repairNotificationObserver, warning => scanWarnings.TryAdd(warning.Kind, warning), notification => scoreNotification = notification, () => IsRequiredInitializationShutdownRequested);
             if (required.ExitRequested)
             {
                 return new(StartupInitializationOutcome.ExitRequested, GetStartupSettingsSnapshot(), operationToken,
                     RequiredResult: required, OperationKind: StartupProgressOperationKind.FullReinitialize, ScoreNotification: scoreNotification);
             }
-            if (required.Lr2Failure != null) { UpdateLr2SongDbSyncRuntimeStatus(files.GetLr2SongDbSyncStatusSnapshot()); }
             startupReadyDataReached = true;
             operationResult = new(StartupInitializationOutcome.Succeeded, GetStartupSettingsSnapshot(), operationToken,
                 RequiredResult: required, OperationKind: StartupProgressOperationKind.FullReinitialize, BackupNotifications: CaptureNotifications(), ScoreNotification: scoreNotification);
