@@ -3814,6 +3814,10 @@ public class Resources
     public static string Network_url_download_max_file_size_label => ResourceManager.GetString("Network_url_download_max_file_size_label", resourceCulture);
     /// <summary>譜面・アーカイブの1ファイル上限の説明です。</summary>
     public static string Network_url_download_max_file_size_description => ResourceManager.GetString("Network_url_download_max_file_size_description", resourceCulture);
+    /// <summary>配布ページの解析上限の項目名です。</summary>
+    public static string Network_url_download_page_limit_label => ResourceManager.GetString("Network_url_download_page_limit_label", resourceCulture);
+    /// <summary>配布ページの解析上限の説明です。</summary>
+    public static string Network_url_download_page_limit_description => ResourceManager.GetString("Network_url_download_page_limit_description", resourceCulture);
     /// <summary>ファイル取得の待ち時間の項目名です。</summary>
     public static string Network_url_download_idle_timeout_label => ResourceManager.GetString("Network_url_download_idle_timeout_label", resourceCulture);
     /// <summary>ファイル取得の待ち時間の説明です。</summary>

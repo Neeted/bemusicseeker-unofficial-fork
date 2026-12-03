@@ -18,6 +18,9 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
     /// <summary>譜面・アーカイブ1ファイルの上限（バイト）です。宣言長と実受信量を、それぞれこの値と比べます。</summary>
     internal long MaxFileSizeBytes { get; init; } = Settings.UrlDownloadMaxFileSizeMiBRange.Default * BytesPerMiB;
 
+    /// <summary>配布リンクを探す1文書の上限（バイト）です。宣言長と伸張後の実受信量を、それぞれこの値と比べます。</summary>
+    internal int MaxPageSizeBytes { get; init; } = Settings.UrlDownloadPageLimitMiBRange.Default * (int)BytesPerMiB;
+
     /// <summary>ヘッダー待ちと、本文の一回の読取りごとの無受信を切る期間です。</summary>
     internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(Settings.UrlDownloadIdleTimeoutSecondsRange.Default);
 
@@ -44,6 +47,7 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
             ScanBmsFilesOnStartup = settings.ScanBmsFilesOnStartup,
             AutoInstall = settings.AutoInstall,
             MaxFileSizeBytes = settings.UrlDownloadMaxFileSizeMiB * BytesPerMiB,
+            MaxPageSizeBytes = settings.UrlDownloadPageLimitMiB * (int)BytesPerMiB,
             IdleTimeout = TimeSpan.FromSeconds(settings.UrlDownloadIdleTimeoutSeconds),
             ManualImportConcurrency = settings.PlaylistUrlImportConcurrency,
             CollectionConcurrency = settings.BmsCollectionConcurrency,

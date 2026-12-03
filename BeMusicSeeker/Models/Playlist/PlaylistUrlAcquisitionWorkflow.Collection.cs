@@ -49,12 +49,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             stableName, name.Disposition, name.Location, downloadPage || textMedia);
     }
 
-    /// <summary>上限以内の収集用文書の本文を受け取ります。</summary>
+    /// <summary>宣言長の検査を済ませた収集用文書を受け取り、実受信量が上限を超えた場合は本文を返しません。</summary>
     internal Task<string> ReadCollectionPageAsync(AppHttpResponse response, PlaylistUrlAcquisitionOptionsSnapshot options, CancellationToken token)
-        => response.ContentLength > SharedDownloadPageResolverMaxBytes
-            ? Task.FromResult<string>(null)
-            : ReadTextWithLimitAsync(response.ResponseStream, response.ContentHeaders?.ContentType?.CharSet,
-                SharedDownloadPageResolverMaxBytes, options.IdleTimeout, token);
+        => ReadTextWithLimitAsync(response.ResponseStream, response.ContentHeaders?.ContentType?.CharSet,
+            options.MaxPageSizeBytes, options.IdleTimeout, token);
 
     /// <summary>管理入力を導入に渡す前に、文書になり得る小さい本文を読みます。書庫のバイナリは先頭の判定で読み終えます。</summary>
     internal static string ReadCollectionFilePage(string path, string charset, bool readText)
@@ -109,7 +107,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             throw new InvalidOperationException("Playlist collection input could not be staged.", failure);
         }
-        LogDownload("playlist_collection blocked_size_limit host=" + response.ResponseUri.Host);
         return null;
     }
 

@@ -1658,6 +1658,8 @@
   "Network_external_table_sync_max_concurrency_description": "外部難度表を登録・再読込みするときに、同時に取得する表の数です。大きいほど速くなる場合がありますが、接続先と回線への負荷が増えます。",
   "Network_url_download_max_file_size_label": "譜面・アーカイブの1ファイルの上限",
   "Network_url_download_max_file_size_description": "URLから取得する譜面や配布アーカイブ1ファイルの大きさの上限です。超えるファイルは取得しません。",
+  "Network_url_download_page_limit_label": "配布ページの解析上限",
+  "Network_url_download_page_limit_description": "譜面URLの取込みとBMS自動収集で、配布リンクを探すために読み込む1ページの上限です。",
   "Network_url_download_idle_timeout_label": "ファイル取得の待ち時間",
   "Network_url_download_idle_timeout_description": "応答が始まるまでと、受信が途切れてから待つ時間です。この時間を過ぎると、そのファイルの取得は失敗します。",
   "Network_external_table_request_timeout_label": "外部難度表の取得期限",

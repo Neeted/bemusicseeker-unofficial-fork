@@ -363,14 +363,14 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 hop = request.GetAwaiter().GetResult();
                 if (hop == null) { search.Failed = true; yield break; }
                 search.UnsupportedScheme |= hop.UnsupportedScheme;
-                search.BlockedBySizeLimit |= hop.BlockedBySizeLimit;
                 if (hop.Content == null) { yield break; }
                 yield return hop.Content;
                 if (StopSearching(target)) { yield break; }
                 payload = hop.Content.GetAwaiter().GetResult();
                 if (reopen || payload?.ReopenFor != (document || hop.DownloadPage ? BodyUse.Document : BodyUse.Download)) { break; }
             }
-            search.BlockedBySizeLimit |= payload?.BlockedBySizeLimit == true;
+            search.BlockedBySizeLimit |= !document && hop.FileName != null
+                && (hop.DeclaredFileSizeExceeded || payload?.FileSizeExceeded == true);
             if (!document && hop.FileName != null && payload?.File != null)
             {
                 string nameKey = GetInspectionKey(hop);

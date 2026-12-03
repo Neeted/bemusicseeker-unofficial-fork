@@ -323,7 +323,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>文書の2 MiB上限とファイルの上限を独立に適用します。宣言長で拒否した本文は読まず、未知長を打ち切った後も、同じ通常ページを再試行せず、有効な別用途では実体を完読・採用します。</summary>
+    /// <summary>設定した文書の3 MiB上限とファイルの上限を独立に適用します。宣言長で拒否した本文は読まず、未知長を打ち切った後も、同じ通常ページを再試行せず、有効な別用途では実体を完読・採用します。</summary>
     [TestMethod]
     [DataRow(false, false, false)]
     [DataRow(false, true, false)]
@@ -335,8 +335,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0];
         string table = "[{\"md5\":\"" + a + "\",\"url\":\"chart.zip\"}]";
+        const int pageLimit = 3 * (int)Mebibyte;
         // 誤った表参照は大きな書庫を先取りせず、反対の順序では上限ちょうどの表を取り出せます。
-        byte[] body = documentFirst ? new byte[2 * Mebibyte + 8192] : Encoding.UTF8.GetBytes(table.PadRight((int)(2 * Mebibyte)));
+        byte[] body = documentFirst ? new byte[pageLimit + 8192] : Encoding.UTF8.GetBytes(table.PadRight(pageLimit));
         long fileLimit = documentFirst ? body.LongLength : Mebibyte;
         var completedReads = new List<long>();
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
@@ -362,13 +363,19 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
-            () => new PlaylistUrlAcquisitionOptionsSnapshot { CollectionConcurrency = 1, EnabledCollectionSources = ["Urls"], MaxFileSizeBytes = fileLimit });
+            () => new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 1,
+                EnabledCollectionSources = ["Urls"],
+                MaxFileSizeBytes = fileLimit,
+                MaxPageSizeBytes = pageLimit
+            });
         object author = CollectionRow(a, ordinaryPage ? "https://files.invalid/plain" : "https://files.invalid/author");
         object direct = CollectionRow(a, "https://files.invalid/shared.zip");
         await workspace.RunPlaylistExternalPackageLookupAsync(documentFirst ? [author, direct] : [direct, author])
             .WaitAsync(TestContext.CancellationToken);
 
-        long firstLimit = documentFirst ? 2 * Mebibyte : fileLimit;
+        long firstLimit = documentFirst ? pageLimit : fileLimit;
         CollectionAssert.AreEqual(new[] { declaredLength ? 0L : firstLimit + 1, body.LongLength }, completedReads);
         Assert.AreEqual(1, install.Inspections.Count);
         Assert.AreEqual(a, install.Applies.Single().Choices.Single().Md5);
@@ -730,24 +737,31 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 1, 1, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>索引応答の2 MiB上限は通常の候補失敗とし、次の有効元から実MD5を照合して導入します。</summary>
+    /// <summary>配布ページの上限を3 MiBに上げても索引の2 MiB上限は保ち、有効な候補を含む超過索引を拒否して次の取得元で導入します。</summary>
     [TestMethod]
     public async Task CollectionOversizedMetadata_ContinuesToTheNextSource()
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0];
         const string download = "https://files.invalid/konmai.zip";
+        const string tooLarge = """{"downloadURL":"https://files.invalid/gingerrush.zip"}""";
         using var handler = new CollectionMetaResponseHandler(uri => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(uri.Host == "gingerrush.com"
-                ? new string(' ', 2 * 1024 * 1024 + 1)
+                ? tooLarge.PadRight((int)(2 * Mebibyte + 1))
                 : "{\"result\":\"success\",\"data\":{\"song_url\":\"" + download + "\"}}", Encoding.UTF8, "application/json")
         });
         var meta = new AppPlaylistExternalPackageLookupHttpClient(new AppHttpClient(handler, 1000, TimeProvider.System));
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, "a")));
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
-        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "GingerRush", "Konmai"), meta);
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 1,
+                EnabledCollectionSources = ["GingerRush", "Konmai"],
+                MaxPageSizeBytes = 3 * (int)Mebibyte
+            }, meta);
 
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a)]).WaitAsync(TestContext.CancellationToken);
 

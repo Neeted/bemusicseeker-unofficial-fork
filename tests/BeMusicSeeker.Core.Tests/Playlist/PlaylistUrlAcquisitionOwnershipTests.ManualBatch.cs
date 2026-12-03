@@ -215,8 +215,35 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    private static string ManualSummary(int total, int accepted, int duplicate = 0, int failed = 0, int canceled = 0)
-        => string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, total, accepted, 0, 0, duplicate, failed, canceled);
+    /// <summary>同じ最終応答を指す二つのURLでは、有効な保存名を持つ方だけをサイズ上限に数え、保存できない別名を要ブラウザーに数えます。</summary>
+    [TestMethod]
+    public async Task ManualBatch_FileSizeLimitAppliesOnlyToTheAliasWithASupportedFileName()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        Uri named = new("https://example.invalid/download.zip");
+        Uri unnamed = new("https://example.invalid/download");
+        Uri final = new("https://cdn.invalid/object");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(named, () => CreateDeclaredResponse(named, Mebibyte + 1, [1], "application/octet-stream", final));
+        gateway.AddResponse(unnamed, () => CreateDeclaredResponse(unnamed, Mebibyte + 1, [1], "application/octet-stream", final));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { ManualImportConcurrency = 1, MaxFileSizeBytes = Mebibyte },
+            new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: _ => throw new AssertFailedException("採用できない応答を導入へ渡しました。"),
+            browserSink: _ => throw new AssertFailedException("一括取り込みがブラウザーを開きました。"),
+            dialogService: dialogs);
+
+        await workspace.RunPlaylistUrlBatchAsync([named, unnamed], isDiffUrl: false);
+
+        CollectionAssert.AreEqual(new[] { named, unnamed }, gateway.RequestedUris);
+        Assert.AreEqual(0, gateway.OpenWriteCount);
+        Assert.AreEqual(ManualSummary(2, 0, browser: 1, blocked: 1), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    private static string ManualSummary(int total, int accepted, int duplicate = 0, int failed = 0, int canceled = 0,
+        int browser = 0, int blocked = 0)
+        => string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, total, accepted, browser, blocked, duplicate, failed, canceled);
 
     private static TaskCompletionSource NewBatchSignal()
         => new(TaskCreationOptions.RunContinuationsAsynchronously);

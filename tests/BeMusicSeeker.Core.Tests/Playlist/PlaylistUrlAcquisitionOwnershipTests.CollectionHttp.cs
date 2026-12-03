@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
@@ -364,6 +365,84 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             operation.Cancel();
             await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, requests, server);
+        }
+    }
+
+    /// <summary>収集ではHTML・難度表ヘッダー・表データ・作品マニフェストに同じ文書上限を適用し、超過時には先頭の候補を追わず次の候補を導入します。</summary>
+    /// <remarks>HTMLはgzipの実受信量、JSONは宣言長なし・短い宣言長・超過宣言長も通し、文書種別や転送形式による上限の漏れを検出します。</remarks>
+    [TestMethod]
+    [DataRow("/table.html", 0, null, true)]
+    [DataRow("/table.html", 1, null, false)]
+    [DataRow("/header.json", 0, 0, true)]
+    [DataRow("/header.json", 1, null, false)]
+    [DataRow("/data.json", 0, null, true)]
+    [DataRow("/data.json", 1, -1, false)]
+    [DataRow("/entry/17/manifest", 0, -1, true)]
+    [DataRow("/entry/17/manifest", 0, 1, false)]
+    public async Task CollectionPageLimits_UseTheSameBoundForAllDocuments(string limitedPath, int bodyOffset, int? declaredOffset, bool accepted)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var settingsFiles = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(settingsFiles.Path);
+        settings.UrlDownloadPageLimitMiB = 1;
+        settings.UrlDownloadMaxFileSizeMiB = 2;
+        settings.ExternalTableHtmlLimitMiB = 2;
+        settings.ExternalTableJsonLimitMiB = 2;
+        settings.BmsCollectionConcurrency = 1;
+        settings.BmsCollectionSources = "Urls";
+
+        const int limit = (int)Mebibyte;
+        const string preferred = "https://files.invalid/preferred.zip";
+        const string fallback = "https://files.invalid/fallback.zip";
+        const string manifestPath = "/entry/17/manifest";
+        bool isManifest = limitedPath == manifestPath;
+        string entry = isManifest ? "https://venue.bmssearch.net/entry/17" : "https://table.invalid/table.html";
+        string md5 = CollectionMd5s[0];
+        using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/table.html" => DocumentResponse(uri, "<meta name='bmstable' content='header.json'>", "text/html"),
+            "/header.json" => DocumentResponse(uri, """{"data_url":"data.json"}""", "application/json"),
+            "/data.json" => DocumentResponse(uri, $$"""[{"md5":"{{md5}}","url":"{{preferred}}"}]""", "application/json"),
+            "/entry/17" => WireResponse(
+                "<a href='bndlr://manifest/bms?url=https%3A%2F%2Fvenue.bmssearch.net%2Fentry%2F17%2Fmanifest'>manifest</a>", "text/html"),
+            manifestPath => DocumentResponse(uri, $$"""{"version":1,"resources":[{"type":"core","url":"{{preferred}}"}]}""", "application/json"),
+            "/preferred.zip" => WireResponse("a"),
+            "/fallback.zip" => WireResponse("A"),
+            _ => throw new AssertFailedException("想定外の取得先です " + uri)
+        }));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, entry), CollectionRow(md5, fallback)]);
+
+        string[] documentPaths = isManifest ? ["/entry/17", manifestPath] : ["/table.html", "/header.json", "/data.json"];
+        int documentCount = accepted ? documentPaths.Length : Array.IndexOf(documentPaths, limitedPath) + 1;
+        string[] expectedRequests = [.. documentPaths.Take(documentCount), accepted ? "/preferred.zip" : "/fallback.zip"];
+        CollectionAssert.AreEqual(expectedRequests, handler.Requests.Select(uri => uri.AbsolutePath).ToArray());
+        Assert.AreEqual(accepted ? "a" : "A", install.Inspections.Single());
+        Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(install.Disposed);
+
+        HttpResponseMessage DocumentResponse(Uri uri, string document, string mediaType)
+        {
+            if (uri.AbsolutePath != limitedPath) { return WireResponse(document, mediaType); }
+            byte[] plain = Encoding.UTF8.GetBytes(document.PadRight(limit + bodyOffset));
+            HttpContent content;
+            if (mediaType == "text/html")
+            {
+                content = new ByteArrayContent(CompressCollectionBody(plain, "gzip"));
+                content.Headers.ContentEncoding.Add("gzip");
+            }
+            else
+            {
+                content = new StreamContent(new NonSeekableMemoryStream(plain));
+                content.Headers.ContentLength = limit + declaredOffset;
+            }
+            content.Headers.ContentType = new(mediaType);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
     }
 

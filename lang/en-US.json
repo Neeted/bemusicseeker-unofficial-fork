@@ -1658,6 +1658,8 @@
   "Network_external_table_sync_max_concurrency_description": "How many external difficulty tables are fetched at the same time when registering or reloading. Higher values can be faster but put more load on the servers and your connection.",
   "Network_url_download_max_file_size_label": "Maximum size per chart or archive file",
   "Network_url_download_max_file_size_description": "Upper limit for one chart or archive file downloaded from a URL. Larger files are not downloaded.",
+  "Network_url_download_page_limit_label": "Distribution page size limit",
+  "Network_url_download_page_limit_description": "Maximum size of each page read to find distribution links during chart URL imports and automatic BMS collection.",
   "Network_url_download_idle_timeout_label": "Download wait time",
   "Network_url_download_idle_timeout_description": "How long to wait for a response to start, and for more data after the transfer stalls. A file that exceeds this time fails to download.",
   "Network_external_table_request_timeout_label": "External table fetch time limit",

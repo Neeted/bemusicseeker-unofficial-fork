@@ -13,6 +13,7 @@ public partial class SettingsDialogViewModel
 {
     private SettingsIntegerField externalTableSyncMaxConcurrencyField;
     private SettingsIntegerField urlDownloadMaxFileSizeMiBField;
+    private SettingsIntegerField urlDownloadPageLimitMiBField;
     private SettingsIntegerField urlDownloadIdleTimeoutSecondsField;
     private SettingsIntegerField playlistUrlImportConcurrencyField;
     private SettingsIntegerField externalTableRequestTimeoutSecondsField;
@@ -28,6 +29,10 @@ public partial class SettingsDialogViewModel
     /// <summary>譜面・アーカイブの1ファイル上限（MiB）の入力欄です。</summary>
     public SettingsIntegerField UrlDownloadMaxFileSizeMiBField => urlDownloadMaxFileSizeMiBField ??= CreateNetworkField(
         nameof(Settings.UrlDownloadMaxFileSizeMiB), Settings.UrlDownloadMaxFileSizeMiBRange, () => ApplicationSettings.UrlDownloadMaxFileSizeMiB);
+
+    /// <summary>配布リンクの探索に読み込む1ページの上限（MiB）の入力欄です。</summary>
+    public SettingsIntegerField UrlDownloadPageLimitMiBField => urlDownloadPageLimitMiBField ??= CreateNetworkField(
+        nameof(Settings.UrlDownloadPageLimitMiB), Settings.UrlDownloadPageLimitMiBRange, () => ApplicationSettings.UrlDownloadPageLimitMiB);
 
     /// <summary>ファイル取得の応答待ち・無受信時間（秒）の入力欄です。</summary>
     public SettingsIntegerField UrlDownloadIdleTimeoutSecondsField => urlDownloadIdleTimeoutSecondsField ??= CreateNetworkField(
@@ -107,7 +112,8 @@ public partial class SettingsDialogViewModel
     private IEnumerable<SettingsIntegerField> CreatedNetworkFields =>
         new[]
         {
-            externalTableSyncMaxConcurrencyField, urlDownloadMaxFileSizeMiBField, urlDownloadIdleTimeoutSecondsField, playlistUrlImportConcurrencyField,
+            externalTableSyncMaxConcurrencyField, urlDownloadMaxFileSizeMiBField, urlDownloadPageLimitMiBField,
+            urlDownloadIdleTimeoutSecondsField, playlistUrlImportConcurrencyField,
             externalTableRequestTimeoutSecondsField, externalTableHtmlLimitMiBField, externalTableJsonLimitMiBField,
             bmsCollectionConcurrencyField
         }.OfType<SettingsIntegerField>();

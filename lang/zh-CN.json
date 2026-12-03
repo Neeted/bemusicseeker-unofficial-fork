@@ -1658,6 +1658,8 @@
   "Network_external_table_sync_max_concurrency_description": "注册或重新读取外部难度表时，同时获取的表的数量。数值越大可能越快，但会增加服务器和网络的负担。",
   "Network_url_download_max_file_size_label": "谱面·压缩包单个文件的大小上限",
   "Network_url_download_max_file_size_description": "从 URL 获取的谱面或发布压缩包单个文件的大小上限。超过上限的文件不会被获取。",
+  "Network_url_download_page_limit_label": "发布页面解析上限",
+  "Network_url_download_page_limit_description": "通过 URL 导入谱面或自动收集 BMS 时，为查找发布链接而读取的单个页面的大小上限。",
   "Network_url_download_idle_timeout_label": "文件获取的等待时间",
   "Network_url_download_idle_timeout_description": "等待响应开始的时间，以及接收中断后继续等待的时间。超过该时间，该文件的获取将失败。",
   "Network_external_table_request_timeout_label": "外部难度表的获取期限",

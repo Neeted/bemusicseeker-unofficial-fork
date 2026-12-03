@@ -2316,6 +2316,7 @@ public sealed class SettingsDialogBehaviorTests
     [TestMethod]
     [DataRow("ExternalTableSyncMaxConcurrency", 32, 1, 64)]
     [DataRow("UrlDownloadMaxFileSizeMiB", 512, 1, 16384)]
+    [DataRow("UrlDownloadPageLimitMiB", 10, 1, 512)]
     [DataRow("UrlDownloadIdleTimeoutSeconds", 30, 5, 600)]
     [DataRow("PlaylistUrlImportConcurrency", 5, 1, 16)]
     [DataRow("ExternalTableRequestTimeoutSeconds", 300, 10, 3600)]
@@ -2370,7 +2371,7 @@ public sealed class SettingsDialogBehaviorTests
     }
 
     /// <summary>
-    /// 条件：HTML上限512とJSON上限1の大小を逆にした組を保存し、その後に一つの欄へ無効な入力をしてから別の欄へ有効な値を入力する。続けて設定画面を表示し直す。
+    /// 条件：外部表のHTML上限512とJSON上限1を保存し、ファイル取得の待ち時間と配布ページ上限に無効な値を入力してから別の欄を保存する。続けて設定画面を表示し直す。
     /// 期待結果：大小関係は制約されず両方保存できる。ある欄の入力エラーは別の欄の保存を妨げず、表示し直すと全欄が保存値を表示してエラーが消える。
     /// 検出する誤り：HTML上限とJSON上限の大小関係の検査、欄をまたぐエラーの波及、表示し直しでのエラーの残存。
     /// </summary>
@@ -2392,11 +2393,13 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(1, saved.ExternalTableJsonLimitMiB);
 
             dialog.UrlDownloadIdleTimeoutSecondsField.Text = "4";
+            dialog.UrlDownloadPageLimitMiBField.Text = "513";
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             dialog.ExternalTableRequestTimeoutSecondsField.Text = "3600";
             Assert.AreEqual(3600, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "ExternalTableRequestTimeoutSeconds"), "別の欄の入力エラーは保存を妨げません。");
             Assert.AreEqual(string.Empty, dialog.ExternalTableRequestTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus, "エラーは別の欄の確定で消えません。");
+            Assert.AreEqual("Error", dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
             Assert.AreEqual(30, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "UrlDownloadIdleTimeoutSeconds"));
 
             dialog.SetPresentationActive(false);
@@ -2404,6 +2407,8 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual("30", dialog.UrlDownloadIdleTimeoutSecondsField.Text, "表示し直すと保存値を表示します。");
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationMessage);
+            Assert.AreEqual("10", dialog.UrlDownloadPageLimitMiBField.Text);
+            Assert.AreEqual(string.Empty, dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
             dialog.SetPresentationActive(false);
             return Task.CompletedTask;
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));

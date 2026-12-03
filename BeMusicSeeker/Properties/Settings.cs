@@ -1959,6 +1959,9 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>譜面・アーカイブ1ファイルの上限（MiB）の範囲です。</summary>
     internal static readonly IntegerRange UrlDownloadMaxFileSizeMiBRange = new(1, 16384, 512);
 
+    /// <summary>配布リンクの探索に読み込む1ページの上限（MiB）の範囲です。</summary>
+    internal static readonly IntegerRange UrlDownloadPageLimitMiBRange = new(1, 512, 10);
+
     /// <summary>ファイル取得の応答待ち・無受信時間（秒）の範囲です。</summary>
     internal static readonly IntegerRange UrlDownloadIdleTimeoutSecondsRange = new(5, 600, 30);
 
@@ -2015,6 +2018,16 @@ internal sealed class Settings : ApplicationSettingsBase
     {
         get => UrlDownloadMaxFileSizeMiBRange.Normalize((int)this[nameof(UrlDownloadMaxFileSizeMiB)]);
         set => this[nameof(UrlDownloadMaxFileSizeMiB)] = UrlDownloadMaxFileSizeMiBRange.Normalize(value);
+    }
+
+    /// <summary>配布リンクの探索に読み込む1ページの上限（MiB）です。キーの欠損や不正値は既定の10になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("10")]
+    public int UrlDownloadPageLimitMiB
+    {
+        get => UrlDownloadPageLimitMiBRange.Normalize((int)this[nameof(UrlDownloadPageLimitMiB)]);
+        set => this[nameof(UrlDownloadPageLimitMiB)] = UrlDownloadPageLimitMiBRange.Normalize(value);
     }
 
     /// <summary>譜面・アーカイブ取得の応答待ち・無受信時間（秒）です。旧設定での欠如と範囲外の保存値は既定の30になります。</summary>
@@ -2094,6 +2107,7 @@ internal sealed class Settings : ApplicationSettingsBase
         NormalizeDoubleSetting(settings, "CustomTableHeaderHeight", MinCustomTableHeaderHeight, MaxCustomTableHeaderHeight, DefaultCustomTableHeaderHeight);
         NormalizeIntegerSetting(settings, nameof(ExternalTableSyncMaxConcurrency), ExternalTableSyncMaxConcurrencyRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadMaxFileSizeMiB), UrlDownloadMaxFileSizeMiBRange);
+        NormalizeIntegerSetting(settings, nameof(UrlDownloadPageLimitMiB), UrlDownloadPageLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadIdleTimeoutSeconds), UrlDownloadIdleTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(PlaylistUrlImportConcurrency), PlaylistUrlImportConcurrencyRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableRequestTimeoutSeconds), ExternalTableRequestTimeoutSecondsRange);

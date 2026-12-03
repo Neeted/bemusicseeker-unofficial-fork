@@ -157,7 +157,7 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(string.Empty, fresh.CustomTableFontFamily);
     }
 
-    /// <summary>ファイルなしと旧ファイルの個別キー欠損で互換既定を利用し、確認設定や音声設定が未初期化になる誤りを検出します。</summary>
+    /// <summary>ファイルなしと旧ファイルの個別キー欠損で互換既定を利用し、確認・音声・通信設定が未初期化になる誤りを検出します。</summary>
     [TestMethod]
     public void MissingFileAndIndividualKeyUseDefaults()
     {
@@ -186,6 +186,7 @@ public sealed class PortableSettingsPersistenceTests
     {
         Assert.AreEqual(32, settings.ExternalTableSyncMaxConcurrency, condition);
         Assert.AreEqual(512, settings.UrlDownloadMaxFileSizeMiB, condition);
+        Assert.AreEqual(10, settings.UrlDownloadPageLimitMiB, condition);
         Assert.AreEqual(30, settings.UrlDownloadIdleTimeoutSeconds, condition);
         Assert.AreEqual(5, settings.PlaylistUrlImportConcurrency, condition);
         Assert.AreEqual(300, settings.ExternalTableRequestTimeoutSeconds, condition);
@@ -195,6 +196,7 @@ public sealed class PortableSettingsPersistenceTests
         AssertCollectionSources(settings, ("GingerRush", true), ("Konmai", false), ("Urls", true), ("BmsSearch", true), ("Lr2Ir", true));
         foreach (PlaylistUrlAcquisitionOptionsSnapshot snapshot in new[] { new PlaylistUrlAcquisitionOptionsSnapshot(), PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings) })
         {
+            Assert.AreEqual(10 * 1048576, snapshot.MaxPageSizeBytes, condition);
             Assert.AreEqual(5, snapshot.CollectionConcurrency, condition);
             Assert.AreEqual(5, snapshot.ManualImportConcurrency, condition);
             CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, snapshot.EnabledCollectionSources.ToArray(), condition);
@@ -203,12 +205,13 @@ public sealed class PortableSettingsPersistenceTests
 
     /// <summary>通信設定の範囲外・整数以外の保存値は読込み時に既定値になり、下限・上限ちょうどはそのまま保持します。他の設定キーと未知キーは保持し、起動失敗やファイル全体の初期化にしません。</summary>
     /// <remarks>
-    /// 下限-1・上限+1・0・負数・整数以外（abc・1.5・空）・int32とint64を超える桁を、8キーそれぞれの実ファイルと実providerで確認します。
+    /// 下限-1・上限+1・0・負数・整数以外（abc・1.5・空）・int32とint64を超える桁を、各通信設定の実ファイルと実providerで確認します。
     /// 範囲外を上限・下限へ丸める誤りと、不正値で設定全体を読めなくする誤りを検出します。
     /// </remarks>
     [TestMethod]
     [DataRow("ExternalTableSyncMaxConcurrency", 32, 1, 64)]
     [DataRow("UrlDownloadMaxFileSizeMiB", 512, 1, 16384)]
+    [DataRow("UrlDownloadPageLimitMiB", 10, 1, 512)]
     [DataRow("UrlDownloadIdleTimeoutSeconds", 30, 5, 600)]
     [DataRow("PlaylistUrlImportConcurrency", 5, 1, 16)]
     [DataRow("ExternalTableRequestTimeoutSeconds", 300, 10, 3600)]
@@ -239,15 +242,33 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual("retain", XDocument.Load(files.Path).Descendants("setting").Single(e => (string?)e.Attribute("name") == "FutureKey").Element("value")!.Value);
     }
 
-    /// <summary>通信設定6値を既定値と異なる値で実保存し、新しい読取り口と、取得・外部表が操作開始時に使う値（バイト数・TimeSpan・longの上限）を照合します。</summary>
-    /// <remarks>2 GiBを超える1ファイル上限をint計算で桁あふれさせる誤りと、単位の取り違え（MiB・秒）を検出します。</remarks>
+    /// <summary>配布ページ上限の型付き読み書きでは、範囲外の値を既定値にします。読込みの正規化だけでは見つからないアクセサーでの検査漏れを検出します。</summary>
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(513)]
+    public void UrlDownloadPageLimitTypedAccessUsesDefaultForOutOfRangeValues(int invalid)
+    {
+        using var files = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        settings[nameof(Settings.UrlDownloadPageLimitMiB)] = invalid;
+        Assert.AreEqual(10, settings.UrlDownloadPageLimitMiB);
+
+        settings.UrlDownloadPageLimitMiB = invalid;
+        Assert.AreEqual(10, (int)settings[nameof(Settings.UrlDownloadPageLimitMiB)]);
+    }
+
+    /// <summary>旧ファイルへ既定値と異なる通信設定を保存し、新しい読取り口と操作時の単位への変換を確認します。他の設定キーと未知キーも保存後に保持します。</summary>
+    /// <remarks>1ファイル上限の桁あふれ、配布ページ上限の範囲端の欠落、別の本文上限や単位の取り違えを検出します。</remarks>
     [TestMethod]
     public void NetworkSettingsRoundTripAndMapToOperationValues()
     {
         using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config("Lang", "fr-FR").Replace("</BeMusicSeeker",
+            "<setting name=\"FutureKey\" serializeAs=\"String\"><value>retain</value></setting></BeMusicSeeker"));
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
         settings.ExternalTableSyncMaxConcurrency = 5;
         settings.UrlDownloadMaxFileSizeMiB = 2048;
+        settings.UrlDownloadPageLimitMiB = 23;
         settings.UrlDownloadIdleTimeoutSeconds = 45;
         settings.ExternalTableRequestTimeoutSeconds = 900;
         settings.ExternalTableHtmlLimitMiB = 3;
@@ -255,14 +276,19 @@ public sealed class PortableSettingsPersistenceTests
         settings.Save();
 
         Settings loaded = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual("fr-FR", loaded.Lang);
+        Assert.AreEqual("retain", XDocument.Load(files.Path).Descendants("setting")
+            .Single(element => (string?)element.Attribute("name") == "FutureKey").Element("value")?.Value);
         Assert.AreEqual(5, loaded.ExternalTableSyncMaxConcurrency);
         Assert.AreEqual(2048, loaded.UrlDownloadMaxFileSizeMiB);
+        Assert.AreEqual(23, loaded.UrlDownloadPageLimitMiB);
         Assert.AreEqual(45, loaded.UrlDownloadIdleTimeoutSeconds);
         Assert.AreEqual(900, loaded.ExternalTableRequestTimeoutSeconds);
         Assert.AreEqual(3, loaded.ExternalTableHtmlLimitMiB);
         Assert.AreEqual(200, loaded.ExternalTableJsonLimitMiB);
         var acquisition = PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(loaded);
         Assert.AreEqual(2147483648L, acquisition.MaxFileSizeBytes);
+        Assert.AreEqual(23 * 1048576, acquisition.MaxPageSizeBytes);
         Assert.AreEqual(TimeSpan.FromSeconds(45), acquisition.IdleTimeout);
         var external = PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(loaded);
         Assert.AreEqual(5, external.MaxConcurrency);
@@ -270,15 +296,22 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(3 * 1048576, external.HtmlLimitBytes);
         Assert.AreEqual(200 * 1048576, external.JsonLimitBytes);
 
-        // 上限・下限ちょうどもそのまま保存し、1ファイル上限の最大値は long のバイト数で表します。
+        // 上限ちょうどもそのまま保存し、1ファイル上限の最大値は long のバイト数で表します。
         loaded.UrlDownloadMaxFileSizeMiB = 16384;
+        loaded.UrlDownloadPageLimitMiB = 512;
         loaded.ExternalTableJsonLimitMiB = 512;
         loaded.ExternalTableHtmlLimitMiB = 512;
         loaded.Save();
         Settings maximum = TestSettingsFactory.OpenSettings(files.Path);
         Assert.AreEqual(17179869184L, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(maximum).MaxFileSizeBytes);
+        Assert.AreEqual(536870912, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(maximum).MaxPageSizeBytes);
         Assert.AreEqual(536870912, PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(maximum).JsonLimitBytes);
         Assert.AreEqual(536870912, PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(maximum).HtmlLimitBytes);
+
+        maximum.UrlDownloadPageLimitMiB = 1;
+        maximum.Save();
+        Settings minimum = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual(1048576, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(minimum).MaxPageSizeBytes);
     }
 
     /// <summary>

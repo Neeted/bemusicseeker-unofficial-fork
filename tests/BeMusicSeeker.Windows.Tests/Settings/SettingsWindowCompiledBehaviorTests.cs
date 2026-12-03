@@ -1705,8 +1705,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
-    /// 実BAMLの詳細設定ページで、通信の7個のテキスト欄を欄ごとに異なる値でEnterとフォーカス移動に分けて確定し、
-    /// 各値が確定値へ保存されること、1欄の無効な入力でその欄の <see cref="SettingsField"/> がErrorと文言になり入力文字列と保存値が保たれることを確認します。
+    /// 実BAMLの詳細設定ページで、通信の各テキスト欄を欄ごとに異なる値でEnterとフォーカス移動に分けて確定し、
+    /// 各値の保存と無効な入力での検証表示を確認します。配布ページ上限の見出し・説明・入力名が、表示中の言語切替で更新されることも確認します。
     /// </summary>
     /// <remarks>
     /// 欄の特定は既存の自動化識別子で行い、Enterは <c>PreviewKeyDown</c>、フォーカス移動は <c>LostFocus</c> の実イベントをそのTextBoxへ送ります。
@@ -1717,11 +1717,14 @@ public sealed class SettingsWindowCompiledBehaviorTests
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
+            using var files = new SettingsFiles();
+            CultureInfo? previousCulture = Resources.Culture;
             MainWindowViewModel? owner = null;
             SettingsWindow? window = null;
             try
             {
-                Settings values = TestSettingsFactory.CreateIsolatedSettings();
+                ResourceService.Current.ChangeCulture("en-US");
+                Settings values = TestSettingsFactory.OpenSettings(files.Path);
                 owner = MainWindowViewModelTestFactory.Create(values);
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = owner.SettingDialog, PlaybackPanel = owner.PlaybackPanel };
                 scope.ShowAndWaitForContentRendered(window);
@@ -1737,10 +1740,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     "NetworkExternalTableHtmlLimit",
                     "NetworkExternalTableJsonLimit",
                     "NetworkBmsCollectionConcurrency",
-                    "NetworkPlaylistUrlImportConcurrency"
+                    "NetworkPlaylistUrlImportConcurrency",
+                    "NetworkUrlDownloadPageLimit"
                 ];
                 TextBox[] boxes = [.. ids.Select(id => FindNetworkEditor(page, id))];
-                int[] inputs = [5, 2048, 45, 900, 3, 200, 6, 8];
+                int[] inputs = [5, 2048, 45, 900, 3, 200, 6, 8, 23];
                 for (int index = 0; index < boxes.Length; index++)
                 {
                     boxes[index].Text = inputs[index].ToString(CultureInfo.InvariantCulture);
@@ -1755,6 +1759,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(200, values.ExternalTableJsonLimitMiB);
                 Assert.AreEqual(6, values.BmsCollectionConcurrency);
                 Assert.AreEqual(8, values.PlaylistUrlImportConcurrency);
+                Assert.AreEqual(23, values.UrlDownloadPageLimitMiB);
+                Assert.AreEqual(23, TestSettingsFactory.OpenSettings(files.Path).UrlDownloadPageLimitMiB);
 
                 TextBox manual = boxes[7];
                 Assert.AreEqual(Resources.Network_playlist_url_import_concurrency_label, AutomationProperties.GetName(manual));
@@ -1784,11 +1790,50 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(Resources.Network_collection_concurrency_label, AutomationProperties.GetName(collection));
                 Assert.AreEqual(Resources.Network_collection_concurrency_unit, ((StackPanel)collectionField.Content).Children.OfType<TextBlock>().Single().Text);
                 Assert.AreEqual("Error", field.ValidationStatus, "収集の警告は他の欄の入力エラーから独立します。");
+
+                TextBox pageLimit = boxes[8];
+                SettingsField pageLimitField = FindNearestSettingsField(pageLimit);
+                Assert.AreEqual(Resources.Network_url_download_page_limit_label, pageLimitField.Header);
+                Assert.AreEqual(Resources.Network_url_download_page_limit_label, AutomationProperties.GetName(pageLimit));
+                Assert.AreEqual(Resources.Network_url_download_page_limit_description, pageLimitField.Description);
+                Assert.AreEqual(Resources.Network_unit_mib, ((StackPanel)pageLimitField.Content).Children.OfType<TextBlock>().Single().Text);
+                string englishLabel = AutomationProperties.GetName(pageLimit);
+                string englishDescription = pageLimitField.Description;
+                pageLimit.Text = "513";
+                CommitWithFocusLoss(pageLimit);
+                Materialize(window);
+                Assert.AreEqual("Error", pageLimitField.ValidationStatus);
+                Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 512), pageLimitField.ValidationMessage);
+                Assert.AreEqual("513", pageLimit.Text);
+                Assert.AreEqual(23, TestSettingsFactory.OpenSettings(files.Path).UrlDownloadPageLimitMiB);
+
+                ResourceService.Current.ChangeCulture("ja-JP");
+                Materialize(window);
+                Assert.AreEqual(Resources.Network_url_download_page_limit_label, pageLimitField.Header);
+                Assert.AreEqual(Resources.Network_url_download_page_limit_label, AutomationProperties.GetName(pageLimit));
+                Assert.AreEqual(Resources.Network_url_download_page_limit_description, pageLimitField.Description);
+                Assert.AreNotEqual(englishLabel, AutomationProperties.GetName(pageLimit));
+                Assert.AreNotEqual(englishDescription, pageLimitField.Description);
+                Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 512), pageLimitField.ValidationMessage);
             }
             finally
             {
-                window?.CloseForOwnerShutdown();
-                owner?.SettingDialog.Dispose();
+                try
+                {
+                    window?.CloseForOwnerShutdown();
+                }
+                finally
+                {
+                    try
+                    {
+                        owner?.SettingDialog.Dispose();
+                    }
+                    finally
+                    {
+                        if (previousCulture == null) { Resources.Culture = null; }
+                        else { ResourceService.Current.ChangeCulture(previousCulture.Name); }
+                    }
+                }
             }
         });
     }
@@ -1834,6 +1879,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Settings saved = TestSettingsFactory.OpenSettings(files.Path);
                 Assert.AreEqual(11, saved.ExternalTableSyncMaxConcurrency);
                 Assert.AreEqual(11, saved.UrlDownloadMaxFileSizeMiB);
+                Assert.AreEqual(11, saved.UrlDownloadPageLimitMiB);
                 Assert.AreEqual(11, saved.UrlDownloadIdleTimeoutSeconds);
                 Assert.AreEqual(11, saved.ExternalTableRequestTimeoutSeconds);
                 Assert.AreEqual(11, saved.ExternalTableHtmlLimitMiB);

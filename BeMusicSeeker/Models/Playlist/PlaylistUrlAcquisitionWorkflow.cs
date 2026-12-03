@@ -76,9 +76,6 @@ internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient, Ap
 
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
-    /// <summary>共有ページと明示された収集文書を解決する宣言長・実受信量の上限です。</summary>
-    internal const int SharedDownloadPageResolverMaxBytes = 2097152;
-
     private static readonly string[] DownloadAndInstallArchiveExtensions = [".zip", ".7z", ".rar", ".lzh"];
 
     private static readonly Regex dropBoxRegex = new("https?://(?:(?:www|dl)\\.dropbox\\.com|dl\\.dropboxusercontent\\.com)/(sh?)/([^?]*)\\.([^?]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -533,11 +530,12 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         int count;
         while ((count = await ReadBodyAsync(source, buffer, Math.Min(buffer.Length, maxBytes + 1 - (int)memoryStream.Length), idleTimeout, cancellationToken).ConfigureAwait(false)) > 0)
         {
-            await memoryStream.WriteAsync(buffer, 0, count, cancellationToken).ConfigureAwait(false);
-            if (memoryStream.Length > maxBytes)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (memoryStream.Length + count > maxBytes)
             {
                 return null;
             }
+            await memoryStream.WriteAsync(buffer, 0, count, cancellationToken).ConfigureAwait(false);
         }
         return PlaylistHtmlDocument.DecodeDownloadDocument(memoryStream.GetBuffer().AsSpan(0, (int)memoryStream.Length), charSet);
     }

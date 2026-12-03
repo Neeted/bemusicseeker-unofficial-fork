@@ -19,6 +19,12 @@
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_page_limit_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_page_limit_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadPageLimitMiBField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadPageLimitMiBField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadPageLimitMiBField}" EditorAutomationId="NetworkUrlDownloadPageLimit" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_idle_timeout_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_idle_timeout_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadIdleTimeoutSecondsField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadIdleTimeoutSecondsField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
             <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadIdleTimeoutSecondsField}" EditorAutomationId="NetworkUrlDownloadIdleTimeout" />

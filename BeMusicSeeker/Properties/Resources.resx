@@ -4871,6 +4871,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_url_download_max_file_size_description" xml:space="preserve">
     <value>URLから取得する譜面や配布アーカイブ1ファイルの大きさの上限です。超えるファイルは取得しません。</value>
   </data>
+  <data name="Network_url_download_page_limit_label" xml:space="preserve">
+    <value>配布ページの解析上限</value>
+  </data>
+  <data name="Network_url_download_page_limit_description" xml:space="preserve">
+    <value>譜面URLの取込みとBMS自動収集で、配布リンクを探すために読み込む1ページの上限です。</value>
+  </data>
   <data name="Network_url_download_idle_timeout_label" xml:space="preserve">
     <value>ファイル取得の待ち時間</value>
   </data>

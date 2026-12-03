@@ -37,7 +37,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
     }
 
-    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null, bool BlockedBySizeLimit = false)
+    // 共有する受信結果には実受信量の判定を持たせ、保存名と宣言長の判定は要求ごとのHopに持たせます。
+    private sealed record Payload(string File = null, PlaylistCollectionPages Page = null, BodyUse? ReopenFor = null, bool FileSizeExceeded = false)
     {
         // この原本を指す検査は実行中も同じスケジューラーで管理し、別名の待ちには並列枠を使いません。
         internal Dictionary<string, Task<PlaylistCollectionArtifact>> Inspections { get; set; }
@@ -46,7 +47,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     }
 
     private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content,
-        bool UnsupportedScheme = false, bool BlockedBySizeLimit = false);
+        bool UnsupportedScheme = false, bool DeclaredFileSizeExceeded = false);
 
     private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen)
     {
@@ -104,21 +105,18 @@ internal sealed partial class PlaylistCollectionWorkflow
                     bool document = offer.Kind != PlaylistCollectionDocumentKind.Download;
                     bool readPage = document || info.DownloadPage;
                     long? length = response.ContentLength;
-                    bool pageAllowed = !(length > PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes);
-                    bool canStage = info.MayHaveFile && length != 0 && !(length > options.MaxFileSizeBytes);
+                    bool pageAllowed = !(length > options.MaxPageSizeBytes);
+                    bool declaredFileSizeExceeded = length > options.MaxFileSizeBytes;
+                    bool canStage = info.MayHaveFile && length != 0 && !declaredFileSizeExceeded;
                     string acceptedName = info.DownloadPage ? null : info.FileName;
-                    hop = new Hop(final, acceptedName, info.DownloadPage, info.StableName, null);
+                    hop = new Hop(final, acceptedName, info.DownloadPage, info.StableName, null, DeclaredFileSizeExceeded: declaredFileSizeExceeded);
                     if (readPage ? !pageAllowed : !canStage || acceptedName == null)
                     {
                         // 名前・型または宣言長で拒否した入口の結果は、その要求にだけ対応します。
                         BodyUse? later = readPage && canStage && acceptedName != null ? BodyUse.Download
                             : !readPage && pageAllowed ? BodyUse.Document : null;
                         transfer.LogDownload("playlist_collection unsupported_response host=" + final.Host);
-                        return hop with
-                        {
-                            Content = Task.FromResult(new Payload(ReopenFor: later)),
-                            BlockedBySizeLimit = readPage ? !pageAllowed : length > options.MaxFileSizeBytes
-                        };
+                        return hop with { Content = Task.FromResult(new Payload(ReopenFor: later)) };
                     }
 
                     var key = Representation.From(response, info);
@@ -141,7 +139,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     else
                     {
                         string text = await transfer.ReadCollectionPageAsync(response, options, token).ConfigureAwait(false);
-                        payload = text == null ? new Payload(BlockedBySizeLimit: true)
+                        payload = text == null ? new Payload()
                             : new Payload(Page: PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(final, text, true));
                         if (text == null) { transfer.LogDownload("playlist_collection page_blocked host=" + final.Host); }
                     }
@@ -171,28 +169,32 @@ internal sealed partial class PlaylistCollectionWorkflow
     private async Task<Payload> ReceiveFileAsync(AppHttpResponse response, PlaylistUrlAcquisitionWorkflow.CollectionResponseInfo info, bool readPage, bool pageAllowed, Activity activity)
     {
         long? length = response.BodyLength;
-        long limit = readPage ? PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes : options.MaxFileSizeBytes;
+        long limit = readPage ? options.MaxPageSizeBytes : options.MaxFileSizeBytes;
         long fileSize = 0;
         string path = await transfer.SaveCollectionFileAsync(response, info.FileName ?? Guid.NewGuid().ToString("N"), limit, options.IdleTimeout, token,
             received => { fileSize = received; activity?.ReportBytes(received, length); }).ConfigureAwait(false);
         if (path == null)
         {
+            transfer.LogDownload((readPage ? "playlist_collection page_blocked host=" : "playlist_collection blocked_size_limit host=")
+                + response.ResponseUri.Host);
             BodyUse? later = readPage && limit < options.MaxFileSizeBytes ? BodyUse.Download
-                : !readPage && pageAllowed && limit < PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes ? BodyUse.Document : null;
-            return new Payload(ReopenFor: later, BlockedBySizeLimit: true);
+                : !readPage && pageAllowed && limit < options.MaxPageSizeBytes ? BodyUse.Document : null;
+            // 打切り時は受信上限を1バイト超えたことまで分かります。
+            return new Payload(ReopenFor: later, FileSizeExceeded: limit >= options.MaxFileSizeBytes);
         }
         stagedFiles.TryAdd(path, 0);
         // 導入が単体譜面を移動する前に、小さい実体の文書用途を確定します。
-        string text = pageAllowed && fileSize <= PlaylistUrlAcquisitionWorkflow.SharedDownloadPageResolverMaxBytes
+        string text = pageAllowed && fileSize <= options.MaxPageSizeBytes
             ? PlaylistUrlAcquisitionWorkflow.ReadCollectionFilePage(path, response.ContentHeaders?.ContentType?.CharSet, info.ReadText) : null;
-        bool blockedBySize = fileSize > options.MaxFileSizeBytes;
-        if (blockedBySize)
+        bool fileSizeExceeded = fileSize > options.MaxFileSizeBytes;
+        if (fileSizeExceeded)
         {
             stagedFiles.TryRemove(path, out _);
             await transfer.ReclaimStagedFilesAsync([path]).ConfigureAwait(false);
             path = null;
         }
-        return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true), BlockedBySizeLimit: blockedBySize);
+        return new Payload(path, text == null ? null : PlaylistUrlAcquisitionWorkflow.ParseCollectionPages(response.ResponseUri, text, true),
+            FileSizeExceeded: fileSizeExceeded);
     }
 
     // 同じ書庫形式は名前が異なっても一度検査します。単体譜面は実効名で検査します。
