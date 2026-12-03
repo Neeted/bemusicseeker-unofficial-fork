@@ -1380,7 +1380,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>検査の内部故障と途中ファイルの回収不良は通常の候補失敗へ変換せず、次の配布物を開始しません。</summary>
+    /// <summary>検査の内部故障と途中ファイルの回収不良では次の配布物を開始せず、確定結果がなければ要約を表示せずに故障を返します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -1419,8 +1419,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsTrue(install.Disposed);
         Assert.IsEmpty(install.Applies);
         Assert.AreEqual(1, gateway.Requests.Count);
-        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
-        Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
+        Assert.IsEmpty(dialogs.Messages);
     }
 
     /// <summary>最初の索引書庫から拾った同梱差分にも、同じ書庫・後続書庫双方の本体照合で索引の役割を保持します。</summary>

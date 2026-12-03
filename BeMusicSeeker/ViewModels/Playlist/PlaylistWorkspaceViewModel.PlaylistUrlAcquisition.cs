@@ -556,20 +556,26 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
         if (!playlistUrlShutdownCancellation.IsCancellationRequested && execution.Result is PlaylistCollectionResult result)
         {
-            await ShowPlaylistCollectionSummaryAsync(result).ConfigureAwait(true);
+            await ShowPlaylistCollectionSummaryAsync(result, hasOperationFailure: execution.Failure != null).ConfigureAwait(true);
         }
         if (execution.Failure != null) { ExceptionDispatchInfo.Throw(execution.Failure); }
     }
 
-    private Task ShowPlaylistCollectionSummaryAsync(PlaylistCollectionResult result)
+    private Task ShowPlaylistCollectionSummaryAsync(PlaylistCollectionResult result, bool hasOperationFailure)
     {
         PlaylistCollectionMissingBreakdown missing = result.Missing;
+        int additional = result.AdditionalInstalled + result.AdditionalPending;
+        bool hasSuccess = result.AlreadyOwned + result.Installed + result.Pending + additional > 0;
+        if (hasOperationFailure && !hasSuccess && missing.Total == 0 && result.Canceled == 0 && !result.InstallFailed)
+        {
+            return Task.CompletedTask;
+        }
+
         var lines = new List<string>
         {
             string.Format(Resources.Msg_PlaylistCollectionResultCounts,
                 result.Total, result.AlreadyOwned, result.Installed, result.Pending, missing.Total, result.Canceled)
         };
-        int additional = result.AdditionalInstalled + result.AdditionalPending;
         if (additional > 0)
         {
             lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultAdditional, result.AdditionalInstalled, result.AdditionalPending));
@@ -585,7 +591,6 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
         if (result.InstallFailed) { lines.Add(Resources.Msg_PlaylistCollectionResultInstallFailed); }
 
-        bool hasSuccess = result.AlreadyOwned + result.Installed + result.Pending + additional > 0;
         return ShowPlaylistUrlAcquisitionSummaryAsync(string.Join(Environment.NewLine, lines), hasSuccess);
     }
 
@@ -636,10 +641,6 @@ public sealed partial class PlaylistWorkspaceViewModel
                 ? cleanupFailure
                 : new AggregateException(execution.Failure, cleanupFailure);
             execution = execution with { Failure = failure };
-        }
-        if (execution.Failure != null && execution.Result == null && cancellation != null)
-        {
-            execution = execution with { Result = new(targets.Count, 0, 0, 0, 0, 0, 0, default, [], false) };
         }
         return execution;
     }

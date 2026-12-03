@@ -156,6 +156,27 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
     }
 
+    /// <summary>確定した結果が候補なしの未取得だけでも、回収故障では未取得の警告要約を一度表示し、元の故障を返します。</summary>
+    [TestMethod]
+    public async Task CollectionResults_ShowsConfirmedMissingDespiteCleanupFailure()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var cleanup = new IOException("test collection recovery");
+        var install = new CollectionInstall { DisposeFailure = cleanup };
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("配布候補なしで通信しました。"));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0])]);
+
+        Assert.AreSame(cleanup, await Assert.ThrowsExactlyAsync<IOException>(() => operation.WaitAsync(TestContext.CancellationToken)));
+        Assert.IsTrue(install.Disposed);
+        Assert.IsEmpty(gateway.Requests);
+        Assert.HasCount(1, dialogs.Messages);
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, reasons: (1, 0, 0, 0, 0)), dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
+    }
+
     /// <summary>最終URIへ合流した別入口の両方に、受信担当の通信失敗を渡します。手動一括でも同じ受信を一回で終え、両件を失敗と数えます。</summary>
     [TestMethod]
     [DataRow(false)]

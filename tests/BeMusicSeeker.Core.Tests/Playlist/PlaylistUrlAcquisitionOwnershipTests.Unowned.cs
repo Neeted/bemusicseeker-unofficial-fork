@@ -685,7 +685,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>収集受理後の再生停止が失敗すると通信と導入を始めず、確定なしの警告要約と元の故障を返します。利用者取消と別の取消例外が重なっても同じ結果を保ちます。</summary>
+    /// <summary>収集受理後の再生停止が失敗すると通信と導入を始めず、受付を解放して要約を表示せずに元の故障を返します。利用者取消と別の取消例外が重なっても同じ結果を保ちます。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -718,8 +718,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
             Assert.IsEmpty(gateway.Requests);
-            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
-            Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
+            Assert.IsEmpty(dialogs.Messages);
             Assert.AreEqual(1, fixture.Playback.StopCount);
         }
         finally
@@ -727,6 +726,48 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             fixture.ReleasePlayback.TrySetResult();
             try { await operation; }
             catch (Exception error) when (ReferenceEquals(error, original)) { }
+        }
+    }
+
+    /// <summary>再生停止待ちに利用者が取り消し、停止が正常に終わると、通信せずに全対象を取消に数えた要約を一度表示し、受付を解放します。</summary>
+    [TestMethod]
+    public async Task CollectionAdmission_ReportsAllTargetsCanceledDuringPlaybackStop()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false, holdPlayback: true);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(false, false, lr2: true);
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("取り消した収集が通信しました。"));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            libraryProvider: () => fixture.Library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => CollectionOptions(1, "Urls"),
+            collectionAdmission: fixture.Owner.AdmitPlaylistCollection);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], "https://files.invalid/first.zip"),
+             CollectionRow(CollectionMd5s[1], "https://files.invalid/second.zip")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(fixture.PlaybackEntered.Task, operation, "collection.playback-stop-cancel");
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            workspace.CancelPlaylistUrlDownload();
+            fixture.ReleasePlayback.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            await workspace.WaitForPlaylistUrlIdleAsync().WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            Assert.IsEmpty(gateway.Requests);
+            Assert.AreEqual(1, fixture.Playback.StopCount);
+            Assert.HasCount(1, dialogs.Messages);
+            Assert.AreEqual(CollectionSummary(2, 0, 0, 0, 0, 2), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual(MessageBoxImage.Warning, dialogs.Messages.Single().Icon);
+        }
+        finally
+        {
+            fixture.ReleasePlayback.TrySetResult();
+            await operation;
         }
     }
 
