@@ -150,13 +150,12 @@ internal static class SevenZipArchiveExtractor
                         string destination = destinations[entry];
                         if (!entry.IsFolder)
                         {
-                            // メタデータ取得は消失やアクセス拒否を例外で伝えます。
+                            // 消失・アクセス拒否は全ファイルで検出し、実長は内容を書き込んだエントリの宣言と照合します。
                             ulong actualSize = (ulong)LongPathFileSystem.GetFileMetadata(destination).Length;
-                            if (actualSize != entry.Size)
+                            if (actualSize != entry.Size && filesSelectedForExtraction.Contains(entry))
                             {
                                 // 同梱ライブラリが展開中の書込み故障を返さず、途中のファイルが残る場合があります。
-                                if (actualSize < entry.Size && filesSelectedForExtraction.Contains(entry)
-                                    && entry.Size - actualSize > getAvailableBytes(Path.GetDirectoryName(destination)))
+                                if (actualSize < entry.Size && entry.Size - actualSize > getAvailableBytes(Path.GetDirectoryName(destination)))
                                 { throw new IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail); }
                                 throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, entry.FileName);
                             }

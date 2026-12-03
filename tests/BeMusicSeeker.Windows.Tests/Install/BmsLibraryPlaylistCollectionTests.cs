@@ -15,6 +15,66 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class BmsLibraryPackageInstallServiceTests
 {
+    /// <summary>同名と大小文字だけが違う重複を持つ実ZIPを通常導入と収集で受理し、各ファイルは先頭の内容と末尾の更新日時で導入します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DuplicateArchiveEntries_InstallFirstContentsWithLastTimestamp(bool collection)
+    {
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), true, false);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string source = TempDirectoryPublisher.Get("duplicate-archive");
+        try
+        {
+            string archive = Path.Combine(source, "duplicates.zip");
+            byte[] chart = Chart("Duplicate entries", "tone.wav", "first");
+            byte[] sound = [1, 2, 3];
+            var firstTime = new DateTime(2021, 2, 10, 12, 0, 0, DateTimeKind.Local);
+            var lastTime = new DateTime(2020, 1, 10, 12, 0, 0, DateTimeKind.Local);
+            using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                WriteEntry("work.bms", chart, firstTime);
+                WriteEntry("work.bms", Chart("Second entry", "other.wav", "longer content"), lastTime);
+                WriteEntry("tone.wav", sound, firstTime);
+                WriteEntry("TONE.WAV", [4, 5, 6, 7], lastTime);
+
+                void WriteEntry(string name, byte[] bytes, DateTime timestamp)
+                {
+                    ZipArchiveEntry entry = zip.CreateEntry(name);
+                    entry.LastWriteTime = timestamp;
+                    using Stream output = entry.Open();
+                    output.Write(bytes);
+                }
+            }
+
+            string md5 = Hash(chart);
+            if (collection)
+            {
+                using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
+                PlaylistCollectionArtifact input = await session.InspectBorrowedAsync(archive, "duplicates.zip", default);
+                CollectionAssert.AreEquivalent(new[] { md5 }, input.Md5s.ToArray());
+                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, input)], false, default);
+                Assert.IsTrue(result.Owned.Contains(md5), result.Failure?.ToString());
+            }
+            else
+            {
+                Assert.IsTrue(fixture.Owner.AcquireAndTryEnqueueDroppedPaths([archive]).Succeeded);
+                await fixture.Owner.WaitForIdleAsync();
+                Assert.IsNull(fixture.Failure);
+            }
+
+            string chartPath = fixture.Library.BmsCharts.Single(owned => owned.Md5 == md5).Path;
+            string directory = Path.GetDirectoryName(chartPath) ?? throw new AssertFailedException("導入済み譜面のフォルダがありません。");
+            string soundPath = Path.Combine(directory, "tone.wav");
+            CollectionAssert.AreEqual(chart, File.ReadAllBytes(chartPath));
+            CollectionAssert.AreEqual(sound, File.ReadAllBytes(soundPath));
+            Assert.AreEqual(lastTime, File.GetLastWriteTime(chartPath));
+            Assert.AreEqual(lastTime, File.GetLastWriteTime(soundPath));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(source); }
+    }
+
     /// <summary>選択MD5を実書庫で照合し、二つの必要本体を一括導入してから今回の差分だけを再推定します。独立作品、先行保留、設定OFF、実展開の一回性を確認します。</summary>
     [TestMethod]
     [DoNotParallelize]

@@ -109,6 +109,22 @@ public sealed class SevenZipArchiveExtractorTests
         Assert.AreEqual(2, capacityQueries);
     }
 
+    /// <summary>同名の後続ファイルの宣言が実長と一致しても、採用した先頭ファイルが宣言より短ければ内容不良として拒否します。</summary>
+    [TestMethod]
+    public void DuplicateArchiveEntries_RejectShortFirstEntry()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string destination = workspace.GetPath("extracted");
+        // stored形式で、先頭は宣言5バイト・実長3バイト、後続は宣言・実長ともに3バイトです。
+        string input = Path.Combine(AppContext.BaseDirectory, "TestData", "archives", "duplicate-short-first.zip");
+        ArchiveInputRejectedException rejection = Assert.ThrowsExactly<ArchiveInputRejectedException>(() =>
+            SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null, _ => 100));
+
+        Assert.AreEqual(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, rejection.Reason);
+        Assert.AreEqual("a.wav", rejection.EntryName);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(destination, "a.wav")));
+    }
+
     private static void WriteZip(string path, params (string Name, byte[] Content)[] entries)
     {
         using ZipArchive archive = ZipFile.Open(path, ZipArchiveMode.Create);
