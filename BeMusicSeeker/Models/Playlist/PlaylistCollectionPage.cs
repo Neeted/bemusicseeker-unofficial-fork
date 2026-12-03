@@ -46,10 +46,13 @@ internal sealed class PlaylistCollectionPage
         this.unsupportedRoles = unsupportedRoles;
     }
 
-    /// <summary>選択した役割について、配布欄に禁止スキームの候補しかなかったかを返します。</summary>
-    internal bool HasOnlyUnsupportedSchemes(PlaylistPackageCandidateRole role) =>
-        unsupportedRoles?.Any(rejected => (rejected ?? role) == role) == true
-        && !pageLinks.Any(link => (link.Role ?? role) == role);
+    /// <summary>選択した役割と後順位の追加素材について、配布欄に禁止スキームの候補しかなかったかを返します。</summary>
+    internal bool HasOnlyUnsupportedSchemes(PlaylistPackageCandidateRole role)
+    {
+        bool Eligible(PlaylistPackageCandidateRole? candidate) => candidate is null or PlaylistPackageCandidateRole.Additional
+            || candidate == role || role is PlaylistPackageCandidateRole.Additional or PlaylistPackageCandidateRole.Package;
+        return unsupportedRoles?.Any(Eligible) == true && !pageLinks.Any(link => Eligible(link.Role));
+    }
 
     /// <summary>一度の解析で作成した MD5 索引を保持します。</summary>
     internal PlaylistCollectionPage(IReadOnlyDictionary<string, List<PlaylistCollectionPageLink>> links)
@@ -68,8 +71,8 @@ internal sealed class PlaylistCollectionPage
     /// <summary>対象譜面に対応する候補を取得します。難度表では対象 MD5 に一致する行だけを返します。</summary>
     /// <param name="chartMd5">対象譜面の MD5。</param>
     /// <param name="inheritedRole">より具体的な役割をページが示さない場合に継ぐ役割。</param>
-    /// <returns>取得順を保った配布候補。</returns>
-    /// <remarks>作品ページを展開しても対象譜面が特定されたことにはならないため、親候補がパッケージなら役割を維持します。対象MD5に一致した難度表の行では、行が示す本体・差分を使います。</remarks>
+    /// <returns>掲載順の配布候補。</returns>
+    /// <remarks>パッケージと追加素材由来の作品ページでは、通常リンクにもパッケージの照合条件を継ぎ、追加素材のリンクは後順位にできるよう区別します。対象MD5に一致した難度表の行では、行が示す本体・差分を使います。</remarks>
     internal IReadOnlyList<PlaylistCollectionPageLink> GetLinks(string chartMd5, PlaylistPackageCandidateRole inheritedRole)
     {
         if (tableLinks != null)
@@ -80,8 +83,9 @@ internal sealed class PlaylistCollectionPage
         {
             return [];
         }
+        bool package = inheritedRole is PlaylistPackageCandidateRole.Package or PlaylistPackageCandidateRole.Additional;
         return Array.AsReadOnly(pageLinks.Select(link => new PlaylistCollectionPageLink(link.Uri,
-            inheritedRole == PlaylistPackageCandidateRole.Package ? inheritedRole : link.Role ?? inheritedRole, link.Kind)).ToArray());
+            package && link.Role != PlaylistPackageCandidateRole.Additional ? PlaylistPackageCandidateRole.Package : link.Role ?? inheritedRole, link.Kind)).ToArray());
     }
 }
 

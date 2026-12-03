@@ -280,10 +280,14 @@ public sealed class PlaylistCollectionPageTests
         foreach (PlaylistPackageCandidateRole parent in new[] { PlaylistPackageCandidateRole.Body, PlaylistPackageCandidateRole.Diff, PlaylistPackageCandidateRole.Package })
         {
             PlaylistPackageCandidateRole expected = parent == PlaylistPackageCandidateRole.Package ? PlaylistPackageCandidateRole.Package : PlaylistPackageCandidateRole.Body;
-            AssertLinks(page, FirstMd5, parent,
+            List<(string, PlaylistPackageCandidateRole, PlaylistCollectionDocumentKind)> links = [];
+            if (startsWithBga) { links.Add(("https://author.example/bga.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download)); }
+            links.AddRange([
                 ("https://author.example/table", expected, PlaylistCollectionDocumentKind.Download),
                 ("https://manbow.nothing.sh/files/Current", expected, PlaylistCollectionDocumentKind.Download),
-                ("https://mirror.example/current.7z", expected, PlaylistCollectionDocumentKind.Download));
+                ("https://author.example/extra.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
+                ("https://mirror.example/current.7z", expected, PlaylistCollectionDocumentKind.Download)]);
+            AssertLinks(page, FirstMd5, parent, [.. links]);
         }
         Assert.AreEqual(new Uri("https://author.example/table"),
             PlaylistManualUrlTestSupport.FirstBodyLink(uri, html));
@@ -338,7 +342,7 @@ public sealed class PlaylistCollectionPageTests
         Assert.AreEqual(new Uri("https://manbow.nothing.sh/body.zip"), PlaylistManualUrlTestSupport.FirstBodyLink(uri, html));
     }
 
-    /// <summary>Manbowの収集では後置の説明で追加BGAと分かる配布元とそのミラーを除き、本体ミラーを採用します。
+    /// <summary>Manbowの収集では後置の説明で追加BGAと分かる配布元とそのミラーを本体ミラーと区別します。
     /// 同じ行のリンク間の説明は次のリンクに、行末の説明は直前のリンクにだけ適用します。</summary>
     [TestMethod]
     public void Manbow_AssociatesDistributionLabelsWithTheirLinks()
@@ -359,8 +363,11 @@ public sealed class PlaylistCollectionPageTests
 
         var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://manbow.nothing.sh/first-extra.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/first-extra-mirror.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/body.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/diff.zip", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/bga.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/mirror-one.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/mirror-two.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/mirror-three.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
@@ -368,12 +375,14 @@ public sealed class PlaylistCollectionPageTests
     }
 
 
-    /// <summary>配布欄の実ページと同じ形でBGA同梱・反映済み・全部入りを本体とし、追加物は本体ミラーにも加えません。</summary>
+    /// <summary>BGAを含む本体・差分の明示を優先し、BGAだけの配布物は追加素材に分類します。</summary>
     [TestMethod]
-    [DataRow("BGA同梱", "BGA追加差分(5/19 16:00以前にDLされた方向け)")]
-    [DataRow("BMS本体（BGA反映済み）：", "BGA単体：")]
-    [DataRow("[BGA全部入り]", "[beatoraja向け高画質BGA付属]")]
-    public void Manbow_BundledBgaIsPartOfTheBody(string bodyLabel, string extraLabel)
+    [DataRow("BGA同梱", "BGA追加差分(5/19 16:00以前にDLされた方向け)", true)]
+    [DataRow("BMS本体（BGA反映済み）：", "BGA単体：", false)]
+    [DataRow("[BGA全部入り]", "[beatoraja向け高画質BGA付属]", false)]
+    [DataRow("本体（BGA込み）", "BGAのみ", false)]
+    [DataRow("本体+BGA", "高画質BGA", false)]
+    public void Manbow_BundledBgaIsPartOfTheBody(string bodyLabel, string extraLabel, bool difference)
     {
         var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
         string html = $$"""
@@ -388,6 +397,7 @@ public sealed class PlaylistCollectionPageTests
         Assert.AreEqual(new Uri("https://manbow.nothing.sh/body.zip"), PlaylistManualUrlTestSupport.FirstBodyLink(uri, html));
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
             ("https://manbow.nothing.sh/body.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://manbow.nothing.sh/extra.zip", difference ? PlaylistPackageCandidateRole.Diff : PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
             ("https://manbow.nothing.sh/real-mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
     }
 

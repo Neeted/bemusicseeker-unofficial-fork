@@ -941,7 +941,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { Directory.Delete(staging, recursive: true); }
     }
 
-    /// <summary>列の指定をページの役割に反映し、差分の失敗を次の同じ役割の候補へ進めます。依存本体とMD5のないURLは実譜面があれば受理します。</summary>
+    /// <summary>列の指定をページの役割に反映し、後順位の追加素材も実譜面で照合します。依存本体とMD5のないURLは実譜面があれば受理します。</summary>
     [TestMethod]
     [DataRow("diff-known")]
     [DataRow("diff-unknown")]
@@ -963,6 +963,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             bool known = !purpose.EndsWith("-unknown", StringComparison.Ordinal);
             bool dependency = purpose == "dependency";
             string label = diff ? "差分" : "本体";
+            bool additional = purpose is "diff-unknown" or "body-known" or "dependency";
+            string lastLabel = additional ? "追加BGA" : label + "ミラー";
             Uri page = new("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=52&event=1");
             Uri sibling = new("https://files.invalid/sibling.zip");
             Uri wrongRole = new("https://files.invalid/other-role.zip");
@@ -974,9 +976,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 <table><tr><th>Download Address</th><td>
                 <a href="{wrongRole}">{(diff ? "本体" : "差分")}</a><br>
                 <a href="{expired}">{label}</a><br>
-                <a href="{broken}">{label}ミラー</a><br>
-                <a href="{wrong}">{label}ミラー</a><br>
-                <a href="{correct}">{label}ミラー</a>
+                <a href="{broken}">{lastLabel}</a><br>
+                <a href="{wrong}">ミラー</a><br>
+                <a href="{correct}">ミラー</a>
                 </td></tr></table>
                 """;
             byte[] wanted = Encoding.ASCII.GetBytes("#TITLE Valid Song\n#ARTIST Test\n#BPM 120\n#PLAYLEVEL 1\n#WAV01 tone.wav\n#00111:01\n");
@@ -988,7 +990,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 new MemoryStream(Encoding.UTF8.GetBytes(html))));
 
             void AddFile(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes)));
-            AddFile(broken, [1, 2, 3]);
+            AddFile(broken, additional ? CollectionZip(("Movie/bga.dat", [1, 2, 3])) : [1, 2, 3]);
             AddFile(wrong, CollectionZip(("Other Song/other.bms", other), ("Other Song/tone.wav", [1])));
             AddFile(correct, CollectionZip(("Valid Song/wanted.bms", wanted), ("Valid Song/tone.wav", [2])));
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),

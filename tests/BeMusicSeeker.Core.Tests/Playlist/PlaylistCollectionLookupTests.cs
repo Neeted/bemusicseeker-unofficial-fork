@@ -89,7 +89,7 @@ public sealed class PlaylistCollectionLookupTests
         CollectionAssert.AreEqual(new[] { "https://bms.alvorna.com/api/hash?md5=" + ChartMd5 }, http.Requests);
     }
 
-    /// <summary>BMS SEARCHで譜面・作品の明示役割と既定を区別し、追加素材とそのミラーを除きます。IDのエスケープと対象外リンクの排除も確認します。</summary>
+    /// <summary>BMS SEARCHで譜面・作品の明示役割と既定を区別し、追加素材とそのミラーの役割を保ちます。IDのエスケープと対象外リンクの排除も確認します。</summary>
     [TestMethod]
     public async Task BmsSearch_CollectsOnlyPatternAndSelectedWorkDownloads()
     {
@@ -113,9 +113,13 @@ public sealed class PlaylistCollectionLookupTests
                 """));
 
         AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None),
+            (PlaylistPackageCandidateRole.Additional, "https://author.example/work-bga.zip"),
+            (PlaylistPackageCandidateRole.Additional, "https://author.example/work-bga-mirror.zip"),
             (PlaylistPackageCandidateRole.Body, "https://author.example/body"),
             (PlaylistPackageCandidateRole.Body, "https://mirror.example/body"),
             (PlaylistPackageCandidateRole.Diff, "https://mirror.example/diff"),
+            (PlaylistPackageCandidateRole.Additional, "https://author.example/pattern-bga.zip"),
+            (PlaylistPackageCandidateRole.Additional, "https://author.example/pattern-bga-mirror.zip"),
             (PlaylistPackageCandidateRole.Body, "https://author.example/pattern-body"),
             (PlaylistPackageCandidateRole.Body, "https://author.example/pattern-body-mirror"),
             (PlaylistPackageCandidateRole.Diff, "https://author.example/diff"));

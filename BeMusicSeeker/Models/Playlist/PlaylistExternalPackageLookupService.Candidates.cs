@@ -24,7 +24,7 @@ internal enum PlaylistPackageCandidateRole
     /// <summary>対象譜面の差分です。</summary>
     Diff,
 
-    /// <summary>単独の追加素材です。</summary>
+    /// <summary>追加素材として案内された配布物です。通常候補の後でパッケージと同じ条件で照合します。</summary>
     Additional
 }
 
@@ -198,7 +198,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
     {
         foreach ((string url, PlaylistPackageCandidateRole role) in PlaylistUrlAcquisitionWorkflow.ReadBmsSearchDownloads(downloads, inheritedRole))
         {
-            if (role != PlaylistPackageCandidateRole.Additional && PlaylistCollectionJson.TryResolveHttpUri(null, url, out Uri uri))
+            if (PlaylistCollectionJson.TryResolveHttpUri(null, url, out Uri uri))
             {
                 results.Add(new PlaylistExternalPackageLookupResult(BmsSearch, chartMd5, uri, role: role));
             }

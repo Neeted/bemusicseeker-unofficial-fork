@@ -932,11 +932,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
     }
 
-    /// <summary>BMS SEARCHの譜面と作品に先頭掲載された追加素材は、対象譜面を含む場合も要求せず、目的に合う差分または本体を採用します。</summary>
+    /// <summary>BMS SEARCHで差分・本体から対象譜面を探し、通常候補が不成立のときだけ追加素材を照合します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionBmsSearch_SkipsAdditionalDownloadsBeforeAdoptingSelectedChart(bool hasDiff)
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task CollectionBmsSearch_TriesAdditionalAfterNormalCandidates(bool hasDiff, bool bodyMatches)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string md5 = CollectionMd5s[0];
@@ -953,8 +954,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         });
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.Host switch
         {
-            "extra.invalid" => "A",
-            "body.invalid" or "diff.invalid" => "a",
+            "extra.invalid" => uri.AbsolutePath == "/pattern.zip" ? "a" : "c",
+            "body.invalid" => bodyMatches ? "a" : "b",
+            "diff.invalid" => "a",
             _ => throw new AssertFailedException("想定外の配布物取得 " + uri)
         })));
         var install = new CollectionInstall();
@@ -964,8 +966,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5)]).WaitAsync(TestContext.CancellationToken);
 
         CollectionAssert.AreEqual(new[] { "/v1/patterns/" + md5, "/v1/bmses/song" }, http.Requests.Select(uri => uri.AbsolutePath).ToArray());
-        CollectionAssert.AreEqual(new[] { hasDiff ? "diff.invalid" : "body.invalid" }, gateway.Requests.Select(request => request.Uri.Host).ToArray());
-        CollectionAssert.AreEqual(new[] { "a" }, install.Inspections.ToArray());
+        string[] expectedPaths = hasDiff || bodyMatches ? ["/target.zip"] : ["/target.zip", "/work.zip", "/pattern.zip"];
+        CollectionAssert.AreEqual(expectedPaths, gateway.Requests.Select(request => request.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(hasDiff ? "diff.invalid" : "body.invalid", gateway.Requests.First().Uri.Host);
+        CollectionAssert.AreEqual(hasDiff || bodyMatches ? new[] { "a" } : new[] { "b", "c", "a" }, install.Inspections.ToArray());
         Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
@@ -1040,13 +1044,20 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(1, 0, 0, 1, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>索引の救援Packageでは実MD5を含む新規導入可能な作品だけを渡します。明示Bodyは音源による補完を維持します。</summary>
+    /// <summary>索引の作品ページでは最初の不完全な譜面に続く通常配布を追加素材より先に試します。パッケージと追加素材は実MD5を含む新規導入可能な作品、明示本体は不足音源による補完も受け付けます。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionPackageBody_RequiresSelectedMd5InTheInstallableWork(bool explicitBody)
+    [DataRow("package")]
+    [DataRow("package-page")]
+    [DataRow("body")]
+    [DataRow("additional")]
+    [DataRow("additional-page")]
+    public async Task CollectionPackageBody_RequiresSelectedMd5InTheInstallableWork(string source)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        bool explicitBody = source == "body";
+        bool packagePage = source == "package-page";
+        bool page = source is "additional-page" or "package-page";
+        bool sameLookup = source is "additional" or "additional-page";
         string md5 = CollectionMd5s[0];
         ChartPackage difference = CreateCollectionAudioPackage(files.RootDirectory, "diff", md5, hasSound: false);
         ChartPackage nonInstallableCopy = CreateCollectionAudioPackage(files.RootDirectory, "copy", md5, hasSound: false);
@@ -1059,12 +1070,18 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
         var http = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.Host switch
         {
+            "api.bmssearch.net" when page => """{"downloads":[{"type":"ADDITIONAL","url":"https://bmssearch.net/bmses/materials"},{"type":"DIFF","url":"https://files.invalid/diff.zip"}]}""",
+            "api.bmssearch.net" => """{"downloads":[{"type":"ADDITIONAL","url":"https://files.invalid/mixed.zip"},{"type":"ADDITIONAL","url":"https://files.invalid/matched.zip"},{"type":"DIFF","url":"https://files.invalid/diff.zip"}]}""",
+            "gingerrush.com" when packagePage => """{"downloadURL":"https://bmssearch.net/bmses/materials"}""",
             "gingerrush.com" => "{\"downloadURL\":\"https://files.invalid/mixed.zip\"}",
             "bms.alvorna.com" when !explicitBody => "{\"result\":\"success\",\"data\":{\"song_url\":\"https://files.invalid/matched.zip\"}}",
             "lr2ir.com" when explicitBody => "{\"chart\":{\"body_url\":\"https://files.invalid/matched.zip\"}}",
             _ => throw new AssertFailedException("不要なメタ照会 " + uri)
         }));
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath)));
+        string pagePrefix = packagePage ? """{"type":"ADDITIONAL","url":"https://files.invalid/extra.zip"},{"type":"CORE","url":"https://files.invalid/diff.zip"},""" : "";
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.Host == "bmssearch.net"
+            ? CollectionTextResponse(uri, $$"""<script type="application/json">{"id":"materials","downloads":[{{pagePrefix}}{"type":"CORE","url":"https://files.invalid/mixed.zip"},{"type":"CORE","url":"https://files.invalid/matched.zip"}]}</script>""", "text/html")
+            : CollectionResponse(uri, uri.AbsolutePath)));
         var install = new CollectionInstall
         {
             Inspect = bytes => bytes switch
@@ -1080,7 +1097,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 if (!keep)
                 {
                     Assert.IsNull(choice.Body);
-                    Assert.IsEmpty(http.Requests);
+                    Assert.AreEqual(sameLookup || packagePage ? 1 : 0, http.Requests.Count);
                     return Task.FromResult(CollectionInstallResult());
                 }
                 Assert.AreSame(explicitBody ? mixed : matched, choice.Body);
@@ -1090,12 +1107,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
-            () => CollectionOptions(1, "Urls", "GingerRush", explicitBody ? "Lr2Ir" : "Konmai"), http);
+            () => packagePage ? CollectionOptions(1, "GingerRush") : sameLookup ? CollectionOptions(1, "BmsSearch")
+                : CollectionOptions(1, "Urls", "GingerRush", explicitBody ? "Lr2Ir" : "Konmai"), http);
 
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, null, "https://files.invalid/diff.zip")])
             .WaitAsync(TestContext.CancellationToken);
 
-        CollectionAssert.AreEqual(new[] { "/diff.zip", "/mixed.zip", "/matched.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        string[] expected = packagePage ? ["/bmses/materials", "/diff.zip", "/mixed.zip", "/matched.zip"]
+            : page ? ["/diff.zip", "/bmses/materials", "/mixed.zip", "/matched.zip"] : ["/diff.zip", "/mixed.zip", "/matched.zip"];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
         Assert.AreEqual(2, install.Applies.Count);
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
@@ -1191,11 +1211,42 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>先に深さを使い切った共有ページを、同一開始の短い枝と別の開始行から本文を再受信せず再評価します。</summary>
+    /// <summary>通常候補を掲載順で先に試し、64件の残り枠で追加素材も一件ずつ数え、実体のサイズ上限を守ります。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionPageDepth_AllowsAShallowerPathToAReceivedPage(bool sameRoot)
+    [DataRow(62)]
+    [DataRow(63)]
+    [DataRow(64)]
+    public async Task CollectionPage_CountsAdditionalLinksAfterNormalCandidates(int normalCount)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        var page = new Uri("https://bmssearch.net/bmses/current");
+        var downloads = new[] { new { name = "追加素材", url = "https://files.invalid/large.zip" }, new { name = "追加素材", url = "https://files.invalid/target.zip" } }
+            .Concat(Enumerable.Range(0, normalCount).Select(i => new { name = "本体", url = $"https://files.invalid/{i}.zip" }));
+        string html = "<script type='application/json'>" + System.Text.Json.JsonSerializer.Serialize(new { id = "current", downloads }) + "</script>";
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri == page ? CollectionTextResponse(page, html, "text/html")
+            : uri.AbsolutePath == "/large.zip" ? CollectionResponse(uri, "oversized")
+            : uri.AbsolutePath == "/target.zip" ? CollectionResponse(uri, "a")
+            : throw new HttpRequestException("missing", null, HttpStatusCode.NotFound)));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs,
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { CollectionConcurrency = 1, EnabledCollectionSources = ["Urls"], MaxFileSizeBytes = 1 });
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, page.AbsoluteUri)]).WaitAsync(TestContext.CancellationToken);
+
+        string[] expected = [page.AbsolutePath, .. Enumerable.Range(0, normalCount).Select(i => $"/{i}.zip"), .. new[] { "/large.zip", "/target.zip" }.Take(64 - normalCount)];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(normalCount == 62 ? new[] { "a" } : Array.Empty<string>(), install.Inspections.ToArray());
+        Assert.AreEqual(normalCount == 62 ? CollectionSummary(1, 0, 1, 0, 0, 0) : CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>先に深さを使い切った共有ページを、同一開始の短い枝と別の開始行から本文を再受信せず再評価します。追加素材の経路にも同じ深さ上限を適用します。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task CollectionPageDepth_AllowsAShallowerPathToAReceivedPage(bool sameRoot, bool additionalOnly)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         const string origin = "https://www.mediafire.com";
@@ -1203,10 +1254,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
         {
             if (uri.AbsolutePath == "/selected.zip") { return Task.FromResult(CollectionResponse(uri, "a")); }
+            if (uri.Host == "bmssearch.net")
+            {
+                return Task.FromResult(CollectionTextResponse(uri,
+                    """<a href="https://www.mediafire.com/file/id/one.zip">追加BGA</a>""", "text/html"));
+            }
             string[] links = uri.AbsolutePath switch
             {
                 "/root" => sameRoot ? ["/one", "/shared"] : ["/one"],
-                "/one" => ["/two"],
+                "/one" or "/file/id/one.zip" => ["/two"],
                 "/two" => ["/three"],
                 "/three" => ["/shared"],
                 "/shared" => ["https://download1.mediafire.com/selected.zip"],
@@ -1218,14 +1274,185 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var dialogs = new RecordingPlaylistUrlDialogService();
         var install = new CollectionInstall();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
-        object[] rows = sameRoot ? [CollectionRow(a, origin + "/root")] : [CollectionRow(a, origin + "/root"), CollectionRow(a, origin + "/shared")];
+        object[] rows = additionalOnly ? [CollectionRow(a, "https://bmssearch.net/bmses/root")] : sameRoot
+            ? [CollectionRow(a, origin + "/root")] : [CollectionRow(a, origin + "/root"), CollectionRow(a, origin + "/shared")];
 
         await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
 
-        CollectionAssert.AreEqual(new[] { "/root", "/one", "/two", "/three", "/shared", "/selected.zip" },
+        CollectionAssert.AreEqual(additionalOnly ? new[] { "/bmses/root", "/file/id/one.zip", "/two", "/three", "/shared" }
+                : new[] { "/root", "/one", "/two", "/three", "/shared", "/selected.zip" },
             gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.AreEqual(additionalOnly ? CollectionSummary(1, 0, 0, 0, 1, 0) : CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>後段の二つの枝で中継を含む64件目の追加素材を採用します。別枝で試した本体の再掲、初段の不成立差分、別の行の明示本体はこの枠を消費しません。</summary>
+    [TestMethod]
+    [DataRow(31)]
+    [DataRow(32)]
+    public async Task CollectionBodySearch_SharesThePageBudgetAcrossBranches(int rightCount)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/root" => CollectionWorkResponse(uri, [("DIFF", work + "left"), ("DIFF", work + "right")]),
+            "/bmses/left" => CollectionWorkResponse(uri, [("DIFF", file + "failed.zip"),
+                .. Enumerable.Range(0, 30).Select(i => ("CORE", file + $"left-{i}.zip"))]),
+            "/bmses/right" => CollectionWorkResponse(uri, [("ADDITIONAL", file + "extra.zip"), ("DIFF", file + "chart.zip"), ("CORE", file + "left-0.zip"),
+                .. Enumerable.Range(0, rightCount).Select(i => ("CORE", file + $"right-{i}.zip"))]),
+            "/chart.zip" or "/extra.zip" or "/independent.zip" => CollectionResponse(uri, uri.AbsolutePath),
+            _ => throw new HttpRequestException("missing", null, HttpStatusCode.NotFound)
+        }));
+        CollectionInstall install = CreateCollectionBodySearchInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: work + "root"), CollectionRow(md5, file + "independent.zip")])
+            .WaitAsync(TestContext.CancellationToken);
+
+        bool usedAdditional = rightCount == 31;
+        string chosen = usedAdditional ? "/extra.zip" : "/independent.zip";
+        string[] expected = ["/bmses/root", "/bmses/left", "/failed.zip", "/bmses/right", "/chart.zip",
+            .. Enumerable.Range(0, 30).Select(i => $"/left-{i}.zip"), .. Enumerable.Range(0, rightCount).Select(i => $"/right-{i}.zip"), chosen];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { "/chart.zip", chosen }, install.Inspections.ToArray());
+        PlaylistCollectionInstallChoice choice = install.Applies.Single(batch => batch.KeepUnresolved).Choices.Single();
+        Assert.IsNotNull(choice.Body);
+        Assert.AreEqual(usedAdditional, choice.BodyRequiresSelectedMd5);
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
+
+    /// <summary>初段で取得した差分に本体が必要なときも、元の作品ページから深さ4の追加素材を採用し、深さ5へ要求しません。別の浅い枝からの既読ページは再受信せずに使えます。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task CollectionBodySearch_UsesOriginalDepthAndRevisitsShallowerPages(bool deep, bool shorterBranch)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/root";
+        const string shared = "/file/shared/shared.zip";
+        const string media = "https://www.mediafire.com";
+        string md5 = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            if (uri.AbsolutePath is "/chart.zip" or "/body.zip") { return Task.FromResult(CollectionResponse(uri, uri.AbsolutePath)); }
+            if (uri.AbsoluteUri == work)
+            {
+                var links = new List<(string, string)> { ("DIFF", "https://files.invalid/chart.zip"), ("ADDITIONAL", media + "/file/start/start.zip") };
+                if (shorterBranch) { links.Add(("ADDITIONAL", media + shared)); }
+                return Task.FromResult(CollectionWorkResponse(uri, links));
+            }
+            string next = uri.AbsolutePath switch
+            {
+                "/file/start/start.zip" => "/two",
+                "/two" => deep ? "/three" : shared,
+                "/three" => shared,
+                shared => "https://download1.mediafire.com/body.zip",
+                _ => throw new AssertFailedException("不要な本体候補 " + uri)
+            };
+            return Task.FromResult(CollectionTextResponse(uri, $"<a class='popsok' href='{next}'>Download</a>", "text/html"));
+        });
+        CollectionInstall install = CreateCollectionBodySearchInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: work)]).WaitAsync(TestContext.CancellationToken);
+
+        bool found = !deep || shorterBranch;
+        string[] expected = ["/bmses/root", "/chart.zip", "/file/start/start.zip", "/two", .. (deep ? new[] { "/three" } : []),
+            shared, .. (found ? new[] { "/body.zip" } : [])];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        PlaylistCollectionInstallChoice choice = install.Applies.Single(batch => batch.KeepUnresolved).Choices.Single();
+        Assert.AreEqual(found, choice.Body != null);
+        Assert.AreEqual(found ? CollectionSummary(1, 0, 1, 0, 0, 0) : CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>初段の深さ4で受信した差分ページの本体リンクを後段の短い枝から使います。初段だけで転送先が祖先へ戻る場合も、循環しない後段で本体を取得します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionBodySearch_UsesShallowLinkToDifferencePageReadAtDepthLimit(bool redirectsToDeepAncestor)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/root" => CollectionWorkResponse(uri, [("DIFF", work + "one"), ("DIFF", file + "chart.zip"), ("DIFF", work + "shared")]),
+            "/bmses/one" => CollectionWorkResponse(uri, [("DIFF", work + "two")]),
+            "/bmses/two" => CollectionWorkResponse(uri, [("DIFF", work + "three")]),
+            "/bmses/three" => CollectionWorkResponse(uri, [("DIFF", work + "shared")]),
+            "/bmses/shared" => CollectionWorkResponse(uri, [("CORE", file + "body.zip")], redirectsToDeepAncestor ? new Uri(work + "one") : null),
+            "/chart.zip" or "/body.zip" => CollectionResponse(uri, uri.AbsolutePath),
+            _ => throw new AssertFailedException("不要な配布候補 " + uri)
+        }));
+        CollectionInstall install = CreateCollectionBodySearchInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: work + "root")]).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/bmses/root", "/bmses/one", "/bmses/two", "/bmses/three", "/bmses/shared", "/chart.zip", "/body.zip" },
+            gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        Assert.IsNotNull(install.Applies.Single(batch => batch.KeepUnresolved).Choices.Single().Body);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>各段で同じ差分を繰り返し掲載しても、祖先の要求URIまたは転送後URIへ戻る枝は本体探索の中継に数えず、通常本体63件の後で64件目の追加素材を受け付けます。</summary>
+    [TestMethod]
+    [DataRow("start")]
+    [DataRow("root")]
+    [DataRow("loop")]
+    public async Task CollectionBodySearch_SkipsDifferenceRoutesBackToAncestors(string ancestor)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string work = "https://bmssearch.net/bmses/";
+        const string file = "https://files.invalid/";
+        string md5 = CollectionMd5s[0];
+        string[] normal = [.. Enumerable.Range(0, 63).Select(i => $"normal-{i}.zip")];
+        static IEnumerable<(string, string)> RepeatedDifference(string page) =>
+            Enumerable.Range(0, 24).Select(i => ("DIFF", page + "#mirror-" + i));
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            "/bmses/start" => CollectionWorkResponse(uri, [.. RepeatedDifference(work + "branch"), ("DIFF", file + "chart.zip"), ("ADDITIONAL", file + "extra.zip"),
+                .. normal.Select(name => ("CORE", file + name))], new Uri(work + "root")),
+            "/bmses/branch" => CollectionWorkResponse(uri, [.. RepeatedDifference(work + "middle")], new Uri(work + "loop")),
+            "/bmses/middle" => CollectionWorkResponse(uri, [.. RepeatedDifference(work + "end")]),
+            "/bmses/end" => CollectionWorkResponse(uri, [("CORE", work + ancestor)]),
+            "/chart.zip" or "/extra.zip" => CollectionResponse(uri, uri.AbsolutePath),
+            _ => throw new HttpRequestException("missing", null, HttpStatusCode.NotFound)
+        }));
+        CollectionInstall install = CreateCollectionBodySearchInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: work + "start")]).WaitAsync(TestContext.CancellationToken);
+
+        string[] expected = ["/bmses/start", "/bmses/branch", "/bmses/middle", "/bmses/end", "/chart.zip", .. normal.Select(name => "/" + name), "/extra.zip"];
+        CollectionAssert.AreEqual(expected, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { "/chart.zip", "/extra.zip" }, install.Inspections.ToArray());
+        PlaylistCollectionInstallChoice choice = install.Applies.Single(batch => batch.KeepUnresolved).Choices.Single();
+        Assert.IsNotNull(choice.Body);
+        Assert.IsTrue(choice.BodyRequiresSelectedMd5);
+        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    private static AppHttpResponse CollectionWorkResponse(Uri uri, IReadOnlyList<(string Type, string Url)> links, Uri? final = null)
+    {
+        var downloads = links.Select(link => new { type = link.Type, url = link.Url });
+        string json = System.Text.Json.JsonSerializer.Serialize(new { id = (final ?? uri).Segments[^1], downloads });
+        return CreateHttpResponse(uri, Encoding.UTF8.GetBytes($"<script type='application/json'>{json}</script>"), "text/html", responseUri: final);
+    }
+
+    private static CollectionInstall CreateCollectionBodySearchInstall() => new()
+    {
+        Inspect = bytes => CollectionArtifact("a", installable: bytes != "/chart.zip"),
+        Apply = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Where(choice => choice.Body != null).Select(choice => choice.Md5).ToArray()))
+    };
 
     private static ChartPackage CreateCollectionAudioPackage(string root, string name, string md5, bool hasSound)
     {

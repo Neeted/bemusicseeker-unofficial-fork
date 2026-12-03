@@ -176,8 +176,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             if (string.IsNullOrWhiteSpace(href)) { continue; }
             (PlaylistPackageCandidateRole? labelRole, bool mirror) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole);
             PlaylistPackageCandidateRole role = labelRole ?? PlaylistPackageCandidateRole.Body;
-            if (role == PlaylistPackageCandidateRole.Additional) { continue; }
-            if (primary.Add(role) || mirror) { yield return (href, role); }
+            if (role == PlaylistPackageCandidateRole.Additional || primary.Add(role) || mirror) { yield return (href, role); }
         }
     }
 
@@ -198,10 +197,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     {
         if (string.IsNullOrWhiteSpace(label)) { return null; }
         string packageLabel = Regex.Replace(label, @"BGA\s*(?:同梱|反映済み|全部入り)", "", RegexOptions.IgnoreCase);
-        if (Regex.IsMatch(packageLabel, @"BGA|追加素材|追加音源|高画質|高解像|additional", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-        {
-            return PlaylistPackageCandidateRole.Additional;
-        }
         if (Regex.IsMatch(packageLabel, @"差分|\bDIFF\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
             return PlaylistPackageCandidateRole.Diff;
@@ -210,7 +205,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return PlaylistPackageCandidateRole.Body;
         }
-        return packageLabel.Contains("追加", StringComparison.Ordinal) ? PlaylistPackageCandidateRole.Additional : null;
+        return Regex.IsMatch(packageLabel, @"BGA|追加|高画質|高解像|additional", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            ? PlaylistPackageCandidateRole.Additional : null;
     }
 
     // 同じ行でアンカーに挟まれた説明は次のリンクに属します。行末の説明だけが直前のリンクに掛かります。
@@ -298,18 +294,11 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         string[] segments = pageUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         bool venue = IsVenueBmsSearchUri(pageUri);
         var selected = new List<(string Url, PlaylistPackageCandidateRole? Role)>();
-        void AddWorkDownloads(JToken downloads, HashSet<string> excluded = null)
+        void AddWorkDownloads(JToken downloads)
         {
             foreach ((string url, PlaylistPackageCandidateRole role) in ReadBmsSearchDownloads(downloads, PlaylistPackageCandidateRole.Body))
             {
-                if (role != PlaylistPackageCandidateRole.Additional)
-                {
-                    selected.Add((url, role));
-                }
-                else if (excluded != null && TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved))
-                {
-                    excluded.Add(CreatePlaylistUrlDownloadKey(resolved));
-                }
+                selected.Add((url, role));
             }
         }
 
@@ -330,6 +319,9 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                             break;
                         case "DIFF":
                             selected.Add((PlaylistCollectionJson.ReadString(link["downloadURL"]), PlaylistPackageCandidateRole.Diff));
+                            break;
+                        case "ADDITIONAL":
+                            selected.Add((PlaylistCollectionJson.ReadString(link["downloadURL"]), PlaylistPackageCandidateRole.Additional));
                             break;
                     }
                 }
@@ -360,28 +352,46 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 if (core && !IsVenueEventPackage(item)) { selected.Add((url, PlaylistPackageCandidateRole.Body)); }
                 else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
             }
-            if (!venue) { AddWorkDownloads(item["downloads"], excluded); }
+            if (!venue) { AddWorkDownloads(item["downloads"]); }
         }
-        if (selected.Count > 0) { return (selected, pageUri, false); }
-        return (LegacyAnchorCandidates(), referenceBase, false);
+        if (selected.Any(link => link.Role != PlaylistPackageCandidateRole.Additional)) { return (selected, pageUri, false); }
+        return (LegacyCandidates(), referenceBase, false);
 
-        IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> LegacyAnchorCandidates()
+        IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> LegacyCandidates()
         {
+            // 旧埋込みに追加素材しかないときも、アンカーに載った通常配布物を先に試せるよう両方を残します。
+            var embeddedKeys = new HashSet<string>(StringComparer.Ordinal);
+            var embeddedRequests = new HashSet<string>(StringComparer.Ordinal);
+            bool NewRequest(Uri resolved) => NormalizeCollectionRequest(resolved) is not Uri request || embeddedRequests.Add(request.AbsoluteUri);
+            foreach ((string url, PlaylistPackageCandidateRole? role) in selected)
+            {
+                if (!TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { continue; }
+                embeddedKeys.Add(CreatePlaylistUrlDownloadKey(resolved));
+                if (NewRequest(resolved)) { yield return (resolved.AbsoluteUri, role); }
+            }
             if (document == null) { yield break; }
             PlaylistPackageCandidateRole? sourceRole = null;
+            bool excludedSource = false;
             foreach (IElement anchor in FindElements(document, "a"))
             {
                 string href = anchor.GetAttribute("href");
                 if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved)) { continue; }
-                PlaylistPackageCandidateRole? excludedRole = excluded.Contains(CreatePlaylistUrlDownloadKey(resolved)) ? PlaylistPackageCandidateRole.Additional : null;
-                (PlaylistPackageCandidateRole? role, bool _) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole, excludedRole);
-                if (role != PlaylistPackageCandidateRole.Additional) { yield return (href, role); }
+                string key = CreatePlaylistUrlDownloadKey(resolved);
+                bool excludedLink = excluded.Contains(key);
+                bool embedded = embeddedKeys.Contains(key);
+                (PlaylistPackageCandidateRole? role, bool mirror) = ReadDistributionRole(DistributionAnchorLabel(anchor), ref sourceRole,
+                    excludedLink || embedded ? PlaylistPackageCandidateRole.Additional : null);
+                if (!mirror) { excludedSource = excludedLink; }
+                if (!excludedLink && !(mirror && excludedSource && role == PlaylistPackageCandidateRole.Additional)
+                    && (!embedded || NewRequest(resolved)))
+                {
+                    yield return (href, role);
+                }
             }
         }
     }
 
     /// <summary>BMS SEARCHのAPIと作品ページが共有する配布欄を読み、ミラーには配布元の役割を、未分類の配布元には上位データの役割を使います。</summary>
-    /// <remarks>追加素材の役割も返します。旧HTMLで同じ取得先を指すアンカーにも除外を適用できます。</remarks>
     internal static IEnumerable<(string Url, PlaylistPackageCandidateRole Role)> ReadBmsSearchDownloads(JToken downloads, PlaylistPackageCandidateRole inheritedRole)
     {
         if (downloads is not JArray entries) { yield break; }

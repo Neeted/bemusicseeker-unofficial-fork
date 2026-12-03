@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
@@ -12,7 +13,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
-    /// <summary>作品の配布候補だけをURI検査し、無関係リンク・追加物・別作品を除外して一件だけを保存します。未対応HTTPは元ページへ戻し、非HTTP本体だけは要求せず失敗します。</summary>
+    /// <summary>作品の配布候補だけをURI検査し、通常配布物を優先して一件だけを保存します。未対応HTTPは元ページへ戻し、非HTTP本体だけは要求せず失敗します。</summary>
     [TestMethod]
     [DataRow("folder")]
     [DataRow("zip")]
@@ -93,13 +94,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         });
         byte[] body = [1, 2, 3, 4];
         gateway.AddResponse(archive, () => CreateHttpResponse(archive, body, "application/octet-stream"));
+        var additional = new Uri("https://files.example.test/bga.zip");
+        gateway.AddResponse(additional, () => CreateHttpResponse(additional, body, "application/zip"));
         var workflow = new PlaylistUrlAcquisitionWorkflow(gateway, _ => { });
         PlaylistUrlDownloadResult result = await workflow.DownloadCandidateAsync(page);
-        bool success = condition is not "folder" and not "venue-none" and not "nonhttp";
+        bool success = condition is not "folder" and not "nonhttp";
         Assert.AreEqual(success ? PlaylistUrlDownloadResultKind.Downloaded : condition == "nonhttp" ? PlaylistUrlDownloadResultKind.Failed : PlaylistUrlDownloadResultKind.BrowserFallback, result.Kind);
         Assert.AreEqual(condition == "nonhttp", result.IsUnsupportedScheme);
         Assert.AreEqual(success ? 1 : 0, gateway.OpenWriteCount);
-        CollectionAssert.AreEqual(success ? new[] { page, archive } : new[] { page }, gateway.RequestedUris.ToArray());
+        CollectionAssert.AreEqual(success ? new[] { page, condition == "venue-none" ? additional : archive } : new[] { page }, gateway.RequestedUris.ToArray());
         if (success) { CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath)); }
     }
     /// <summary>旧anchorページでも配布archiveだけを検査し、非HTTP本体の失敗と後続HTTP本体の成功を区別します。</summary>
@@ -129,11 +132,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         if (hasHttpArchive) { CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath)); }
     }
 
-    /// <summary>BMS SEARCHの旧埋込みで追加素材だけが指定されても、その別表記のアンカーには要求を送りません。パスの大小文字が異なる別配布物は取得できます。</summary>
+    /// <summary>BMS SEARCHの旧埋込みとアンカーが同じ追加素材を示す場合も、パスの大小文字が異なる通常配布物を先に試します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task DownloadCandidate_LegacyBmsSearchDoesNotReuseAdditionalArchiveAnchor(bool hasBody)
+    public async Task DownloadCandidate_LegacyBmsSearchTriesAdditionalAfterOtherArchives(bool hasBody)
     {
         using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         Uri page = new("https://bmssearch.net/bmses/current");
@@ -154,10 +157,52 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
         PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
 
-        CollectionAssert.AreEqual(hasBody ? new[] { page, body } : new[] { page }, gateway.RequestedUris.ToArray());
-        Assert.AreEqual(hasBody ? PlaylistUrlDownloadResultKind.Downloaded : PlaylistUrlDownloadResultKind.BrowserFallback, result.Kind);
-        Assert.AreEqual(hasBody ? 1 : 0, gateway.OpenWriteCount);
-        if (hasBody) { CollectionAssert.AreEqual(bytes, File.ReadAllBytes(result.FilePath)); }
+        CollectionAssert.AreEqual(new[] { page, hasBody ? body : additional }, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        Assert.AreEqual(1, gateway.OpenWriteCount);
+        CollectionAssert.AreEqual(hasBody ? bytes : new byte[] { 1 }, File.ReadAllBytes(result.FilePath));
+    }
+
+    /// <summary>旧埋込みの追加素材と同じDriveファイルの別resourcekeyを、埋込み・アンカーの両方で保持します。通常配布の後に無効なキーを一度だけ試し、有効なキーの実体を保存します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DownloadCandidate_LegacyBmsSearchTriesDistinctDriveResourceKeys(bool mirrorInAnchor)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var page = new Uri("https://bmssearch.net/bmses/current");
+        var body = new Uri("https://files.example.test/normal.zip");
+        const string share = "https://drive.google.com/file/d/song/view?resourcekey=";
+        var links = new List<object> { new { name = "追加BGA", url = share + "expired" } };
+        if (!mirrorInAnchor) { links.Add(new { name = "ミラー", url = share + "valid" }); }
+        string html = "<script type='application/json'>" + JsonConvert.SerializeObject(new { downloads = links }) + "</script>"
+            + $"<a href='{share}expired#same'>Download</a><br>"
+            + (mirrorInAnchor ? $"<a href='{share}valid'>Download</a><br>" : "")
+            + $"<a href='{body}'>本体</a>";
+        byte[] bytes = [7, 1, 4];
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory)
+        {
+            ResponseFactory = uri =>
+            {
+                if (uri == page) { return CreateHttpResponse(page, Encoding.UTF8.GetBytes(html), "text/html"); }
+                if (uri == body) { throw new HttpRequestException("missing", null, System.Net.HttpStatusCode.NotFound); }
+                Assert.AreEqual("https://drive.usercontent.google.com/download", uri.GetLeftPart(UriPartial.Path));
+                NameValueCollection query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                Assert.AreEqual("song", query["id"]);
+                Assert.AreEqual("download", query["export"]);
+                if (query["resourcekey"] == "expired") { throw new HttpRequestException("expired", null, System.Net.HttpStatusCode.NotFound); }
+                Assert.AreEqual("valid", query["resourcekey"]);
+                return CreateHttpResponse(uri, bytes, "application/zip", "attachment; filename=song.zip");
+            }
+        };
+
+        PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }).DownloadCandidateAsync(page);
+
+        CollectionAssert.AreEqual(new[] { page.AbsoluteUri, body.AbsoluteUri, "expired", "valid" },
+            gateway.RequestedUris.Select(uri => System.Web.HttpUtility.ParseQueryString(uri.Query)["resourcekey"] ?? uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
+        CollectionAssert.AreEqual(bytes, File.ReadAllBytes(result.FilePath));
+        Assert.AreEqual(1, gateway.OpenWriteCount);
     }
 
     /// <summary>競合するBOM・HTTP・本物と偽のmeta、4 KiB境界の完結有無を、日本語の本体ミラーだけで選ばれる実要求から区別します。</summary>
@@ -365,6 +410,49 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(body, File.ReadAllBytes(result.FilePath));
         }
     }
+    /// <summary>63件目の配布ページでFTPしかなければ失敗し、64件目で探索枠が尽きた場合は単体の元URL代替・一括の要ブラウザーになります。</summary>
+    [TestMethod]
+    [DataRow(62, false)]
+    [DataRow(62, true)]
+    [DataRow(63, false)]
+    [DataRow(63, true)]
+    public async Task WorkspaceUnsupportedSchemePage_UsesRemainingCandidateBudget(int emptyCount, bool bulk)
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var original = new Uri("https://bmssearch.net/bmses/root#original");
+        var root = new Uri("https://bmssearch.net/bmses/root");
+        var last = new Uri("https://bmssearch.net/bmses/last");
+        Uri[] children = [.. Enumerable.Range(0, emptyCount).Select(i => new Uri($"https://bmssearch.net/bmses/empty-{i}")), last];
+        var downloads = children.Select(uri => new { type = "CORE", url = uri.AbsoluteUri });
+        string html = "<script type='application/json'>" + JsonConvert.SerializeObject(new { id = "root", downloads }) + "</script>";
+        var gateway = new RecordingPlaylistUrlDownloadGateway(owned.RootDirectory)
+        {
+            ResponseFactory = uri => CreateHttpResponse(uri, Encoding.UTF8.GetBytes(uri == root ? html : uri == last
+                ? "<a href='ftp://files.example.test/body.zip'>本体</a>" : "<html></html>"), "text/html")
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var browser = new List<Uri>();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = true, ScanBmsFilesOnStartup = true },
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: _ => throw new AssertFailedException("未解決の配布ページを導入しました"),
+            browserSink: browser.Add, dialogService: dialogs);
+
+        bool exhausted = emptyCount == 63;
+        if (bulk)
+        {
+            await workspace.RunPlaylistUrlBatchAsync([original], isDiffUrl: false);
+            Assert.AreEqual(string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, 1, 0, exhausted ? 1 : 0, 0, 0, exhausted ? 0 : 1, 0),
+                dialogs.Messages.Single().MessageBoxText);
+        }
+        else { await workspace.RunSinglePlaylistUrlAsync(original); }
+
+        CollectionAssert.AreEqual(!bulk && exhausted ? new[] { original.AbsoluteUri } : Array.Empty<string>(), browser.Select(uri => uri.AbsoluteUri).ToArray());
+        Uri[] expected = [root, .. children];
+        CollectionAssert.AreEqual(expected, gateway.RequestedUris.ToArray());
+        Assert.AreEqual(0, gateway.OpenWriteCount);
+    }
+
     /// <summary>確定できない共有ページを単体では元URLで開き、一括ではブラウザー対象だけに集計します。hrefが未終端のHTMLとコメントだけの応答のどちらも導入へ渡しません。</summary>
     [TestMethod]
     [DataRow(false, false)]
