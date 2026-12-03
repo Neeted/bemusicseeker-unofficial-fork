@@ -52,19 +52,60 @@ internal static class PlaylistContextMenuTargetResolver
         return targets;
     }
 
-    /// <summary>有効MD5の初出順と、選択時点の行ごとの本体・差分URLの対応を固定します。</summary>
-    internal static List<PlaylistCollectionTarget> BuildPlaylistCollectionTargets(IEnumerable<object> rows)
-        => BuildPlaylistCollectionTargetsFromSnapshot((rows ?? []).Select(CaptureRow));
+    /// <summary>明細の有効MD5を優先し、明細に使えるMD5がなければ解決済み譜面のMD5を使います。</summary>
+    internal static string GetCollectionMd5(object row)
+    {
+        BMSTableEntry entry = GridRowResolver.GetPlaylistEntry(row);
+        return IsCollectionEntry(entry) ? GetCollectionMd5(row, entry.md5) : null;
+    }
 
-    /// <summary>固定した明細をMD5でまとめて、明細ごとのURLペアを収集へ渡します。</summary>
-    internal static List<PlaylistCollectionTarget> BuildPlaylistCollectionTargetsFromSnapshot(IEnumerable<PlaylistUrlTargetRow> rows)
+    private static bool IsCollectionEntry(BMSTableEntry entry)
+        => entry != null && entry.md5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER;
+
+    private static string GetCollectionMd5(object row, string entryMd5)
+        => ValidateCollectionMd5(entryMd5) ?? ValidateCollectionMd5(row switch
+        {
+            PlaylistDetailRow detail => detail.OwnedCurrent?.Md5,
+            PlaylistDetailSourceRow source => source.OwnedCurrent?.Md5,
+            _ => null
+        });
+
+    private static string ValidateCollectionMd5(string md5)
+        => md5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER && PlaylistCollectionJson.IsChartMd5(md5) ? md5 : null;
+
+    /// <summary>選択明細をMD5でまとめ、同じ明細の本体・差分URLと、有効MD5がないために除外した明細数を返します。</summary>
+    internal static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) BuildPlaylistCollectionTargets(IEnumerable<object> rows)
+        => GroupCollectionTargets(CaptureCollectionRows(rows ?? []));
+
+    private static IEnumerable<PlaylistUrlTargetRow> CaptureCollectionRows(IEnumerable<object> rows)
+    {
+        foreach (object row in rows)
+        {
+            BMSTableEntry entry = GridRowResolver.GetPlaylistEntry(row);
+            if (IsCollectionEntry(entry))
+            {
+                yield return new(GetCollectionMd5(row, entry.md5), GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row));
+            }
+        }
+    }
+
+    /// <summary>固定した候補明細を有効MD5でまとめ、除外した明細は重複除去前の行単位で数えます。</summary>
+    internal static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) BuildPlaylistCollectionTargetsFromSnapshot(IEnumerable<PlaylistUrlTargetRow> rows)
+        => GroupCollectionTargets(rows.Select(row => row with { Md5 = ValidateCollectionMd5(row.Md5) }));
+
+    private static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) GroupCollectionTargets(IEnumerable<PlaylistUrlTargetRow> rows)
     {
         var targets = new List<PlaylistCollectionTarget>();
         var byMd5 = new Dictionary<string, List<PlaylistCollectionRowUrls>>(StringComparer.OrdinalIgnoreCase);
+        int excludedRows = 0;
         foreach (PlaylistUrlTargetRow row in rows)
         {
             string md5 = row.Md5;
-            if (string.IsNullOrWhiteSpace(md5)) { continue; }
+            if (md5 == null)
+            {
+                excludedRows++;
+                continue;
+            }
             if (!byMd5.TryGetValue(md5, out List<PlaylistCollectionRowUrls> urls))
             {
                 byMd5.Add(md5, urls = []);
@@ -73,6 +114,6 @@ internal static class PlaylistContextMenuTargetResolver
             var pair = new PlaylistCollectionRowUrls(row.Url, row.DiffUrl);
             urls.Add(pair);
         }
-        return targets;
+        return (targets, excludedRows);
     }
 }

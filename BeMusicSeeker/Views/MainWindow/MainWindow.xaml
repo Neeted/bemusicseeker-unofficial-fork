@@ -287,8 +287,8 @@
         <MenuItem Name="treeViewPlaylistTableContextMenuItemReload" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemReloadClick" />
         <MenuItem Name="treeViewPlaylistTableContextMenuItemOpenPageURI" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_page, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemOpenPageURIClick" />
         <MenuItem Name="treeViewPlaylistTableContextMenuItemOpenLampViewer" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_lamp_viewer, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemOpenLampViewerClick" />
-        <MenuItem Name="treePlaylistCollectUnowned" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_collect_unowned, Mode=OneWay}" Click="treePlaylistUnownedAcquisitionClick" />
-        <MenuItem Name="treePlaylistImportUnownedDiffs" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_import_unowned_diffs, Mode=OneWay}" Click="treePlaylistUnownedAcquisitionClick" />
+        <MenuItem Name="treePlaylistCollectUnowned" IsEnabled="{Binding PlaylistWorkspace.CanStartPlaylistUrlAcquisition, Source={StaticResource vm}}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_collect_unowned, Mode=OneWay}" Click="treePlaylistUnownedAcquisitionClick" />
+        <MenuItem Name="treePlaylistImportUnownedDiffs" IsEnabled="{Binding PlaylistWorkspace.CanStartPlaylistUrlAcquisition, Source={StaticResource vm}}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_import_unowned_diffs, Mode=OneWay}" Click="treePlaylistUnownedAcquisitionClick" />
         <Separator />
         <MenuItem Name="treeViewPlaylistTableContextMenuItemOverwriteLevel" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Override_level, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemOverwriteLevelClick" />
         <Separator />
@@ -512,8 +512,8 @@
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="playlistSummaryContextMenuResyncClick" />
         <MenuItem Name="playlistSummaryContextMenuOpenPage" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_page, Mode=OneWay}" Click="playlistSummaryContextMenuOpenPageClick" />
         <MenuItem Name="playlistSummaryContextMenuOpenLampViewer" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_lamp_viewer, Mode=OneWay}" Click="playlistSummaryContextMenuOpenLampViewerClick" />
-        <MenuItem Name="summaryPlaylistCollectUnowned" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_collect_unowned, Mode=OneWay}" Click="summaryPlaylistUnownedAcquisitionClick" />
-        <MenuItem Name="summaryPlaylistImportUnownedDiffs" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_import_unowned_diffs, Mode=OneWay}" Click="summaryPlaylistUnownedAcquisitionClick" />
+        <MenuItem Name="summaryPlaylistCollectUnowned" IsEnabled="{Binding PlaylistWorkspace.CanStartPlaylistUrlAcquisition, Source={StaticResource vm}}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_collect_unowned, Mode=OneWay}" Click="summaryPlaylistUnownedAcquisitionClick" />
+        <MenuItem Name="summaryPlaylistImportUnownedDiffs" IsEnabled="{Binding PlaylistWorkspace.CanStartPlaylistUrlAcquisition, Source={StaticResource vm}}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_import_unowned_diffs, Mode=OneWay}" Click="summaryPlaylistUnownedAcquisitionClick" />
         <Separator />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_summary_apply_current_order_to_bmt_sort, Mode=OneWay}" Click="playlistSummaryContextMenuApplyCurrentOrderToBmtSortClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_summary_move_to_bmt_sort_top, Mode=OneWay}" Click="playlistSummaryContextMenuMoveToBmtSortTopClick" />
@@ -1177,7 +1177,7 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <Border x:Name="playlistUnownedOperationBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
+          <Border x:Name="playlistUnownedOperationBar" IsEnabled="{Binding PlaylistWorkspace.CanStartPlaylistUrlAcquisition}" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
             <Border.Style>
               <Style TargetType="{x:Type Border}">
                 <Setter Property="Visibility" Value="Collapsed" />

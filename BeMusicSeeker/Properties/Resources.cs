@@ -1904,6 +1904,22 @@ public class Resources
     public static string Warn_SelectedPlaylistExternalPackageLookupNoTargets => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupNoTargets", resourceCulture);
 
 
+    /// <summary>対象表に取り込める未所持差分がないことを通知します。</summary>
+    public static string Warn_UnownedPlaylistDiffsNoTargets => ResourceManager.GetString("Warn_UnownedPlaylistDiffsNoTargets", resourceCulture);
+
+
+    /// <summary>対象表に自動収集に使える未所持譜面がないことを通知します。</summary>
+    public static string Warn_UnownedPlaylistCollectionNoTargets => ResourceManager.GetString("Warn_UnownedPlaylistCollectionNoTargets", resourceCulture);
+
+
+    /// <summary>自動収集の取得元がすべて無効であることを通知します。</summary>
+    public static string Warn_PlaylistCollectionNoSources => ResourceManager.GetString("Warn_PlaylistCollectionNoSources", resourceCulture);
+
+
+    /// <summary>有効MD5がなく自動収集から除外した明細数を表示します。</summary>
+    public static string Msg_PlaylistCollectionExcludedRows => ResourceManager.GetString("Msg_PlaylistCollectionExcludedRows", resourceCulture);
+
+
     public static string Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue", resourceCulture);
 
 

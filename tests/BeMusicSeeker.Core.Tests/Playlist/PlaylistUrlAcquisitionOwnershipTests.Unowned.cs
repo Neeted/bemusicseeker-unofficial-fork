@@ -130,7 +130,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>選択した未ロード表だけを読み、表をまたぐMD5の大小文字違いを一件にまとめます。URLなしでも有効MD5を収集します。</summary>
+    /// <summary>選択表だけから候補と除外行数を確定し、表をまたぐ重複MD5をまとめます。確認中の取得元の変更はその取得に影響しません。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -143,20 +143,33 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var api = new CollectionLookupHttp((uri, _) => Task.FromResult("{\"downloadURL\":\"https://files.invalid/"
             + uri.Segments[^1][0] + ".zip\"}"));
         var install = new CollectionInstall();
-        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistUrlAcquisitionOptionsSnapshot options = CollectionOptions(1, "GingerRush");
+        var dialogs = new RecordingPlaylistUrlDialogService
+        {
+            ConfirmationObserver = _ => options = CollectionOptions(1)
+        };
         BMSPlaylist store = null!;
         BMSLibrary library = null!;
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
             captureStore: value => store = value, libraryProvider: () => library, collectionInstall: _ => install,
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
-            optionsProvider: () => CollectionOptions(1, "GingerRush"),
+            optionsProvider: () => options,
             externalLookupService: new PlaylistExternalPackageLookupService(api));
         library = CreateUnownedAcquisitionLibrary();
-        library.BmsCharts = [CollectionChart(c)];
+        string ownedSha = new('2', 64);
+        library.BmsCharts = [new ChartFile(ChartFileKind.Bms, "owned.bms", md5: c, sha256: ownedSha,
+            title: "Owned", rawTitle: "Owned", artist: null, genre: null, folder: "Charts", tag: null,
+            levelText: null, level: null, mode: null, chartInfo: null)];
+        BMSTableEntry ownedWithoutMd5 = CreatePlaylistEntry(string.Empty);
+        ownedWithoutMd5.sha256 = ownedSha;
+        BMSTableEntry removedWithoutMd5 = CreatePlaylistEntry(string.Empty);
+        removedWithoutMd5.sha256 = new string('3', 64);
+        removedWithoutMd5.is_removed = true;
         BMSTableEntry shaOnly = CreatePlaylistEntry(string.Empty);
         shaOnly.sha256 = new string('1', 64);
         BMSTable first = RegisterUnownedAcquisitionTable(store, 51, "First",
-            [CreatePlaylistEntry(a.ToUpperInvariant()), CreatePlaylistEntry(c), shaOnly], persistAndUnload: true);
+            [CreatePlaylistEntry(a.ToUpperInvariant()), CreatePlaylistEntry(c), shaOnly, ownedWithoutMd5,
+             removedWithoutMd5, CreatePlaylistEntry(BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER)], persistAndUnload: true);
         BMSTable second = RegisterUnownedAcquisitionTable(store, 52, "Second",
             [CreatePlaylistEntry(a), CreatePlaylistEntry(b)], persistAndUnload: true);
         BMSTable other = RegisterUnownedAcquisitionTable(store, 53, "Other",
@@ -173,7 +186,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         int count = selectTwo ? 2 : 1;
         string scope = selectTwo ? string.Format(Resources.Playlist_acquisition_scope_tables, 2)
             : string.Format(Resources.Playlist_acquisition_scope_table, "First");
-        Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, count, scope),
+        Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, count, scope)
+            + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionExcludedRows, 1),
             dialogs.Confirmations.Single().MessageBoxText);
         CollectionAssert.AreEqual(selectTwo ? new[] { a, b } : new[] { a }, api.Requests.Select(uri => uri.Segments[^1]).ToArray());
         Assert.AreEqual(CollectionSummary(count, 0, count, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
@@ -199,7 +213,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         await workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically: true).WaitAsync(TestContext.CancellationToken);
 
         Assert.IsEmpty(dialogs.Confirmations);
-        Assert.AreEqual(Resources.Warn_SelectedPlaylistExternalPackageLookupNoTargets, dialogs.Messages.Single().MessageBoxText);
+        Assert.AreEqual(Resources.Warn_UnownedPlaylistCollectionNoTargets + Environment.NewLine
+            + string.Format(Resources.Msg_PlaylistCollectionExcludedRows, 1), dialogs.Messages.Single().MessageBoxText);
     }
 
     /// <summary>取得候補のある先行表を選んでいても、後続表が解決不能または読取り失敗なら操作は確認・取得・導入へ進みません。</summary>
@@ -261,6 +276,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsEmpty(dialogs.Messages);
         Assert.IsEmpty(progress);
         Assert.IsEmpty(gateway.Requests);
+        Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
     }
 
     /// <summary>終了要求は受理済みの表読取りを実終端まで追跡し、取得可能な候補を読んだ後も確認や通信を始めません。</summary>
@@ -321,13 +337,16 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             captureStore: value => store = value, dialogService: dialogs,
             optionsProvider: () => throw new AssertFailedException("空の操作が取得を始めました。"));
         BMSTable table = RegisterUnownedAcquisitionTable(store, 61, "Empty", [], persistAndUnload: false);
-        workspace.PlaylistUrlDownloadStatusChanged += (_, _) => Assert.Fail("空の操作に進捗が発生しました。");
+        var progress = new List<PlaylistUrlDownloadStatusSnapshot>();
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Add(status);
 
         await workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically).WaitAsync(TestContext.CancellationToken);
 
         Assert.IsEmpty(dialogs.Confirmations);
-        Assert.AreEqual(collectAutomatically ? Resources.Warn_SelectedPlaylistExternalPackageLookupNoTargets
-            : Resources.Warn_SelectedPlaylistUrlDownloadNoTargets, dialogs.Messages.Single().MessageBoxText);
+        Assert.IsEmpty(progress);
+        Assert.AreEqual(collectAutomatically ? Resources.Warn_UnownedPlaylistCollectionNoTargets
+            : Resources.Warn_UnownedPlaylistDiffsNoTargets, dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
     }
 
     /// <summary>選択行の両操作で、確定した49件には注意を出さず50件から一時容量と時間の注意を出します。</summary>
@@ -342,8 +361,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel)
         };
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("辞退した操作が通信しました。"));
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(), dialogService: dialogs,
-            optionsProvider: () => throw new AssertFailedException("辞退した操作が取得を始めました。"));
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            optionsProvider: () => CollectionOptions(1, "Urls"));
         object[] rows = [.. Enumerable.Range(1, count).Select(index =>
             CollectionRow(index.ToString("x32"), diff: $"https://diff.invalid/{index}.bms"))];
         await (collectAutomatically ? workspace.RunPlaylistExternalPackageLookupAsync(rows)
@@ -357,6 +379,245 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(count == 50 ? string.Format(Resources.Warn_PlaylistAcquisitionLargeSelection, 50) : string.Empty,
             confirmation.WarningMessageBoxText ?? string.Empty);
         Assert.IsEmpty(dialogs.Messages);
+        Assert.IsEmpty(gateway.Requests);
+    }
+
+    /// <summary>表を読んでいる間と確認の回答前に後着の実取得を抑止し、辞退後は別の表を取得できます。単体のブラウザー配送は確認中も可能です。</summary>
+    [TestMethod]
+    public async Task UnownedAcquisition_RejectsOtherRequestsDuringReadAndConfirmation()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var releaseRead = new ManualResetEventSlim();
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decline = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel);
+        var dialogs = new RecordingPlaylistUrlDialogService
+        {
+            ConfirmationObserver = _ => shown.TrySetResult(),
+            PendingConfirmation = decision,
+            ConfirmationResult = decline
+        };
+        var browser = new List<Uri>();
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("確認中に通信しました。"));
+        BMSPlaylist store = null!;
+        BMSLibrary library = null!;
+        bool autoInstall = true;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), browserSink: browser.Add,
+            optionsProvider: () => new() { AutoInstall = autoInstall, ScanBmsFilesOnStartup = true });
+        library = CreateUnownedAcquisitionLibrary();
+        BMSTable first = RegisterUnownedAcquisitionTable(store, 91, "First",
+            [CreatePlaylistEntry(CollectionMd5s[0], diffUrl: "https://diff.invalid/first.bms")], persistAndUnload: true);
+        BMSTable later = RegisterUnownedAcquisitionTable(store, 92, "Later",
+            [CreatePlaylistEntry(CollectionMd5s[1], diffUrl: "https://diff.invalid/later.bms")], persistAndUnload: true);
+        var browserUrl = new Uri("https://example.invalid/browser.bms");
+        object row = CollectionRow(CollectionMd5s[2], browserUrl.AbsoluteUri, browserUrl.AbsoluteUri);
+        object[] selection = [row, CollectionRow(CollectionMd5s[3], browserUrl.AbsoluteUri, browserUrl.AbsoluteUri)];
+
+        Task reading = PauseUnownedTableLoad(first, releaseRead);
+        Task firstOperation = workspace.RunUnownedPlaylistAcquisitionAsync([first], collectAutomatically: false);
+        var operations = new List<Task> { firstOperation };
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(reading, firstOperation, "unowned-acquisition-reading");
+            Assert.IsFalse(first.ArePlaylistEntriesLoaded);
+            AssertOtherAcquisitionsWereRejected();
+            Assert.IsEmpty(dialogs.Confirmations);
+
+            releaseRead.Set();
+            await TestUiDispatcherHost.AwaitNotificationAsync(shown.Task, firstOperation, "unowned-acquisition-confirming");
+            AssertOtherAcquisitionsWereRejected();
+            PlaylistUrlContextMenuAvailability single = workspace.CapturePlaylistUrlContextMenuAvailability(row, [row]);
+            Assert.IsTrue(single.CanOpenUrl);
+            Assert.IsTrue(single.CanOpenDiffUrl);
+            Assert.IsFalse(single.CanFindExternalPackage);
+            PlaylistUrlContextMenuAvailability multiple = workspace.CapturePlaylistUrlContextMenuAvailability(row, selection);
+            Assert.IsFalse(multiple.CanOpenUrl);
+            Assert.IsFalse(multiple.CanOpenDiffUrl);
+            Assert.IsFalse(multiple.CanFindExternalPackage);
+            await workspace.RunPlaylistUrlActionAsync([row], isDiffUrl: false).WaitAsync(TestContext.CancellationToken);
+            autoInstall = false;
+            await workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: true).WaitAsync(TestContext.CancellationToken);
+            CollectionAssert.AreEqual(new[] { browserUrl, browserUrl }, browser);
+            Assert.HasCount(1, dialogs.Confirmations);
+            Assert.IsEmpty(dialogs.Messages);
+            Assert.IsEmpty(gateway.Requests);
+
+            decision.SetResult(decline);
+            await firstOperation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
+            await workspace.RunUnownedPlaylistAcquisitionAsync([later], collectAutomatically: true).WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(later.ArePlaylistEntriesLoaded);
+            Assert.HasCount(2, dialogs.Confirmations);
+            Assert.IsEmpty(gateway.Requests);
+        }
+        finally
+        {
+            releaseRead.Set();
+            decision.TrySetResult(decline);
+            await Task.WhenAll(operations);
+        }
+
+        void AssertOtherAcquisitionsWereRejected()
+        {
+            Task[] rejected =
+            [
+                workspace.RunUnownedPlaylistAcquisitionAsync([later], collectAutomatically: true),
+                workspace.RunPlaylistExternalPackageLookupAsync(selection),
+                workspace.RunPlaylistUrlActionAsync(selection, isDiffUrl: true),
+                workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false)
+            ];
+            operations.AddRange(rejected);
+            Assert.IsTrue(rejected.All(request => request.IsCompletedSuccessfully));
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.IsFalse(later.ArePlaylistEntriesLoaded);
+            Assert.IsEmpty(gateway.Requests);
+        }
+    }
+
+    /// <summary>通信中と利用者取消後の本体読取りの合流前は後着の表取得を拒否し、実終端後にだけ再開します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnownedAcquisition_RejectsOtherRequestsUntilExecutionJoins(bool cancel)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var body = new StagedBodyStream();
+        var uri = new Uri("https://diff.invalid/active.bms");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(uri, () => new AppHttpResponse(uri, body));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var browser = new List<Uri>();
+        BMSPlaylist store = null!;
+        BMSLibrary library = null!;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), browserSink: browser.Add,
+            optionsProvider: () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = false });
+        library = CreateUnownedAcquisitionLibrary();
+        BMSTable later = RegisterUnownedAcquisitionTable(store, 93, "Later",
+            [CreatePlaylistEntry(CollectionMd5s[0], diffUrl: "https://diff.invalid/later.bms")], persistAndUnload: true);
+        Task operation = workspace.RunPlaylistUrlBatchAsync([uri], isDiffUrl: true);
+        var operations = new List<Task> { operation };
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(body.Started[0].Task, operation, "unowned-acquisition-body");
+            AssertOtherRequestsWereRejected();
+            if (cancel)
+            {
+                workspace.CancelPlaylistUrlDownload();
+                await TestUiDispatcherHost.AwaitNotificationAsync(body.Cancelled.Task, operation, "unowned-acquisition-cancel");
+                Assert.IsFalse(operation.IsCompleted);
+                Assert.IsFalse(body.IsDisposed);
+                AssertOtherRequestsWereRejected();
+                body.Terminal.SetResult();
+            }
+            else
+            {
+                body.Release[0].SetResult(0);
+            }
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(body.IsDisposed);
+            Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
+
+            dialogs.ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel);
+            await workspace.RunUnownedPlaylistAcquisitionAsync([later], collectAutomatically: false).WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(later.ArePlaylistEntriesLoaded);
+            Assert.HasCount(2, dialogs.Confirmations);
+            CollectionAssert.AreEqual(new[] { uri }, gateway.RequestedUris);
+        }
+        finally
+        {
+            dialogs.ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel);
+            body.Terminal.TrySetResult();
+            foreach (TaskCompletionSource<int> release in body.Release) { release.TrySetResult(0); }
+            await Task.WhenAll(operations);
+        }
+
+        void AssertOtherRequestsWereRejected()
+        {
+            Task nextTable = workspace.RunUnownedPlaylistAcquisitionAsync([later], collectAutomatically: false);
+            object row = CollectionRow(CollectionMd5s[1], "https://example.invalid/browser.bms");
+            Task openBrowser = workspace.RunPlaylistUrlActionAsync([row], isDiffUrl: false);
+            Task cellBrowser = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(nextTable);
+            operations.Add(openBrowser);
+            operations.Add(cellBrowser);
+            Assert.IsTrue(nextTable.IsCompletedSuccessfully);
+            Assert.IsTrue(openBrowser.IsCompletedSuccessfully);
+            Assert.IsTrue(cellBrowser.IsCompletedSuccessfully);
+            Assert.IsEmpty(browser);
+            Assert.IsFalse(later.ArePlaylistEntriesLoaded);
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.HasCount(1, dialogs.Confirmations);
+            CollectionAssert.AreEqual(new[] { uri }, gateway.RequestedUris);
+        }
+    }
+
+    /// <summary>収集対象があっても取得元がすべて無効なら、表と選択の両入口で確認や通信を始めず、設定を戻すと再開します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnownedCollection_NoSourcesWarnsBeforeConfirmation(bool useTable)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("取得元なしで通信しました。"));
+        var api = new CollectionLookupHttp((_, _) => throw new AssertFailedException("取得元なしで照会しました。"));
+        var dialogs = new RecordingPlaylistUrlDialogService
+        {
+            ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel)
+        };
+        BMSPlaylist store = null!;
+        BMSLibrary library = null!;
+        PlaylistUrlAcquisitionOptionsSnapshot options = CollectionOptions(1);
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            captureStore: value => store = value, libraryProvider: () => library, dialogService: dialogs,
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), optionsProvider: () => options,
+            externalLookupService: new PlaylistExternalPackageLookupService(api));
+        library = CreateUnownedAcquisitionLibrary();
+        const string diff = "https://diff.invalid/target.bms";
+        BMSTable table = RegisterUnownedAcquisitionTable(store, 94, "Candidate",
+            [CreatePlaylistEntry(CollectionMd5s[0], diffUrl: diff)], persistAndUnload: false);
+        object row = CollectionRow(CollectionMd5s[0], diff: diff);
+
+        await RunCollection().WaitAsync(TestContext.CancellationToken);
+
+        Assert.IsEmpty(dialogs.Confirmations);
+        Assert.AreEqual(Resources.Warn_PlaylistCollectionNoSources, dialogs.Messages.Single().MessageBoxText);
+        Assert.IsEmpty(gateway.Requests);
+        Assert.IsEmpty(api.Requests);
+        Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
+
+        options = CollectionOptions(1, "Urls");
+        await RunCollection().WaitAsync(TestContext.CancellationToken);
+        Assert.HasCount(1, dialogs.Confirmations);
+        Assert.IsEmpty(gateway.Requests);
+        Assert.IsEmpty(api.Requests);
+
+        Task RunCollection() => useTable
+            ? workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically: true)
+            : workspace.RunPlaylistExternalPackageLookupAsync([row]);
+    }
+
+    /// <summary>選択した明細がすべて無効MD5でも、手動URLは従来どおりブラウザー配送と一括確認の対象に残ります。</summary>
+    [TestMethod]
+    public void UnownedCollection_InvalidSelectedRowsDisableOnlyAutomaticCollection()
+    {
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(), dialogService: dialogs);
+        object invalid = new PlaylistDetailSourceRow(LoadEntryWithTrailingLfInMd5(
+            "https://body.invalid/song.zip", "https://diff.invalid/chart.bms"), null).CreateViewRow();
+        object noMd5 = CollectionRow(string.Empty);
+        PlaylistUrlContextMenuAvailability single = workspace.CapturePlaylistUrlContextMenuAvailability(invalid, [invalid]);
+        PlaylistUrlContextMenuAvailability multiple = workspace.CapturePlaylistUrlContextMenuAvailability(invalid, [invalid, noMd5]);
+        Assert.IsFalse(single.CanFindExternalPackage);
+        Assert.IsFalse(multiple.CanFindExternalPackage);
+        Assert.IsTrue(single.CanOpenUrl);
+        Assert.IsTrue(single.CanOpenDiffUrl);
+        Assert.IsTrue(multiple.CanOpenUrl);
+        Assert.IsTrue(multiple.CanOpenDiffUrl);
+        Assert.IsEmpty(dialogs.Confirmations);
     }
 
     private BMSLibrary CreateUnownedAcquisitionLibrary()

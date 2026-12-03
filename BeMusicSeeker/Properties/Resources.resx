@@ -2437,6 +2437,18 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_SelectedPlaylistExternalPackageLookupNoTargets" xml:space="preserve">
     <value>選択範囲に自動収集に使える MD5 を持つ譜面がありません。</value>
   </data>
+  <data name="Warn_UnownedPlaylistDiffsNoTargets" xml:space="preserve">
+    <value>対象の表に取り込める差分 URL を持つ未所持譜面がありません。</value>
+  </data>
+  <data name="Warn_UnownedPlaylistCollectionNoTargets" xml:space="preserve">
+    <value>対象の表に自動収集に使える MD5 を持つ未所持譜面がありません。</value>
+  </data>
+  <data name="Warn_PlaylistCollectionNoSources" xml:space="preserve">
+    <value>自動収集の取得元がすべて無効です。通信設定で取得元を有効にしてください。</value>
+  </data>
+  <data name="Msg_PlaylistCollectionExcludedRows" xml:space="preserve">
+    <value>有効な MD5 がないため、{0} 件の明細を自動収集の対象から外しました。</value>
+  </data>
   <data name="Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue" xml:space="preserve">
     <value>インストール処理が実行中のため、譜面の自動収集を開始できません。完了またはキャンセル後に再実行してください。</value>
   </data>

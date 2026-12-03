@@ -14,6 +14,8 @@
 
 取得は変更不能入力の確保です。導入との受付分離は[競合ポリシー](../core/operation-concurrency-policy.md#音声と独立した読取り)に従います。採用した展開済み入力のパスとその所有情報を一つの導入要求にまとめ、導入の受付へ一度渡します。未受理なら導入不可の警告を一度表示し、導入の予約、ブラウザー代替、自動再試行へは変換しません。取得成功と導入受理・確定を別々に報告します。
 
+セルの自動取込み、複数行のURL取込み、選択行の自動収集、表単位の自動収集・差分取込みは、対象の読取りより前に共通の受付を一件確保します。画面が選んだ行や表の参照はその時点のものを使います。受付は対象の解決・読取り、確認、取得、導入先への引渡し・回収と結果の通知が終わるまで保持し、その間に別の実取得が要求されても対象を読み取らず、確認・通信を始めません。対象なし、取得元なし、確認の辞退、失敗、完了、取消の各経路で実終端に達したら受付を解放します。進捗は取得の実行時に表示します。単体でブラウザーを開く操作は実取得の準備・確認中にも使えます。進捗の対象となる取得の実行中は起動を抑止し、進捗が終了すると利用できます。
+
 アプリが所有する一時保存領域は、未受理のとき要求が一回だけ回収し、取得処理は回収の終端を待ちます。受理した入力の寿命は待ち行列へ移します。導入開始前の取消・世代退役でも、未消費の入力の回収と待ち行列が空になるまでを待ちます。導入開始直前に導入側へ所有権を移し、その後は[導入側の保全・回収規則](../core/managed-temp-files.md#削除の時機)に従います。取得処理の終端では無条件に削除しません。
 
 導入先の推定後も保留に残る単体譜面は、保留理由によらずファイルとその内容を保持し、後の明示的な手動導入に使えます。導入が入力を使い終えることは、保留入力の寿命の終端ではありません。持込み入力や利用者が指定した保存物へは、削除を広げません。
@@ -22,7 +24,7 @@
 
 ### 単体URLと複数行
 
-右クリックの「本体URLをブラウザで開く」「差分URLをブラウザで開く」は、有効行が1行なら指定列の元の絶対HTTP(S) URLをブラウザーで一度開きます。`AutoInstall` に依存せず、取得用の共有URLの正規化、通信、一時保存、導入、確認、取得進捗、ツリー展開は始めません。0行、空・相対・非HTTP(S) URLは無作用です。ブラウザーの起動は既存のUI配送を使ってその終端を待ち、起動・配送の失敗は呼出元の通知経路へ返します。取得中の入口抑止とメニュー可否は維持します。
+右クリックの「本体URLをブラウザで開く」「差分URLをブラウザで開く」は、有効行が1行なら指定列の元の絶対HTTP(S) URLをブラウザーで一度開きます。`AutoInstall` に依存せず、取得用の共有URLの正規化、通信、一時保存、導入、確認、取得進捗、ツリー展開は始めません。0行、空・相対・非HTTP(S) URLは無作用です。ブラウザーの起動は既存のUI配送を使ってその終端を待ち、起動・配送の失敗は呼出元の通知経路へ返します。複数行のURL取込みと選択行の自動収集のメニューは、準備・確認を含む実取得の受付中は無効です。単体でブラウザーを開くメニューは、進捗の対象となる取得の実行中は無効です。
 
 URLセルクリックは行と列を捕捉します。`AutoInstall` が有効で起動時ファイル検査を省略していなければ、自動取得を試みます。自動取得条件を満たさない場合や、候補を使い切って取得できなかった場合は、許可済みHTTP(S)の元URLをブラウザーで開きます。配布物の1ファイル上限超過、禁止スキーム、取消、導入未受理ではブラウザーを開きません。配布ページの解析上限を超えたときの動作は[ファイル判定と上限](#ファイル判定と上限)に従います。
 
@@ -36,11 +38,11 @@ URLセルクリックは行と列を捕捉します。`AutoInstall` が有効で
 
 ### 表の未所持譜面の一括取得
 
-特殊ノード `[NO SONG]` の詳細上部に「未所持譜面を自動収集」と「未所持差分を取り込む」を表示します。実名が `[NO SONG]` の通常フォルダではこの操作欄を表示しません。プレイリストツリーの表メニューとサマリーの行メニューにも、「ランプビューアで開く」の直下に同じ項目を並べます。詳細は所属する表、ツリーは右クリックした表、サマリーは右クリック時に選択した表すべてが対象です。行選択、スクロール、検索、表示フィルター、鍵盤数に関わらず対象の表全体を調べます。
+特殊ノード `[NO SONG]` の詳細上部に「未所持譜面を自動収集」と「未所持差分を取り込む」を表示します。実名が `[NO SONG]` の通常フォルダではこの操作欄を表示しません。プレイリストツリーの表メニューとサマリーの行メニューにも、「ランプビューアで開く」の直下に同じ項目を並べます。詳細は所属する表、ツリーは右クリックした表、サマリーは右クリック時に選択した表すべてが対象です。行選択、スクロール、検索、表示フィルター、鍵盤数に関わらず対象の表全体を調べます。両ボタンとツリー・サマリーの各メニュー項目は、準備・確認を含む実取得の受付中は無効です。
 
 サマリーではメニューを開いた時点の選択表を保持します。操作が始まると表名を保持し、確認を出す前に選択表だけの明細を必要に応じて読み込み、明細・所持・補完済み有効URLから候補を固定します。表示行を作らず、詳細と同じ所持判定で所持済み、削除履歴、空フォルダ用のダミーを除きます。自動収集は未所持明細の32文字のASCII十六進数に完全一致するMD5を表横断で一件にまとめ、URLのない対象も含めます。同じMD5の行ごとに本体・差分URLの対応を保ちます。差分の取り込みは有効な絶対HTTP(S)のURL2だけを既存の一括取得で使います。MD5が空または無効な行、本体候補がない行も対象になり、1件でも確認して取得します。
 
-候補がなければ案内だけを表示し、通信を始めません。対象表を解決できない場合や明細の読取りが失敗した場合は、取得へ進まず操作の失敗として通知します。終了要求では、受理済みの明細読取りが実終端に達するまで待ち、後続の確認や取得は始めません。1表の確認には表名、複数表には表数と、確定した譜面数またはURL件数を表示します。確認・取得進捗・集約結果は一操作につき一つです。
+候補がなければ、自動収集と差分取込みそれぞれの対象表向け警告を表示し、通信を始めません。対象表を解決できない場合や明細の読取りが失敗した場合は、取得へ進まず操作の失敗として通知します。終了要求では、受理済みの明細読取りが実終端に達するまで待ち、後続の確認や取得は始めません。1表の確認には表名、複数表には表数と、確定した譜面数またはURL件数を表示します。確認・取得進捗・集約結果は一操作につき一つです。
 
 ### 取得目的と候補の試行
 
@@ -54,7 +56,9 @@ HTTP 404、ヘッダー待ちや無受信の期限切れ、読めない書庫、
 
 ### 選択したBMSの自動収集
 
-自動収集は、開始時の選択行から表の有効なMD5、なければ解決した譜面の有効なMD5を使います。32桁の16進数を使い、空フォルダ用の仮MD5を除きます。大小文字を無視して一意にし、初出の選択順と各行の本体URL・差分URLの組を保持します。対象がなければ警告し、同じ取得機能の実行中は新規開始を受け付けません。
+自動収集では32桁のASCII十六進数に完全一致するMD5を使います。選択行では明細の有効MD5を優先し、なければ解決した譜面の有効MD5を使います。非明細と空フォルダ用の仮明細を除き、MD5の大小文字を無視して一意にし、初出の順と各行の本体・差分URLの組を保持します。有効MD5がなく対象から外れる候補明細は行単位で数え、1件以上なら確認文に件数を添えます。表単位の自動収集が0件の場合も、対象なしの警告に除外件数を添えます。重複した有効MD5は対象を一件にまとめます。選択に収集対象がなければメニューを無効にします。
+
+自動収集は確認前に取得元の設定を固定し、その設定の取得元がすべて無効なら警告を表示して確認・通信を始めません。
 
 開始前に対象範囲と譜面数、取得した配布物から対象外の作品も導入すること、本体の新規導入、差分の追加、導入先不明の取得物の保留、正規配布元を優先する案内を表示します。50件以上では一時領域の空き容量と所要時間を追加で案内します。辞退時は取得・導入を始めません。開始した操作は、設定の有効取得元・優先順・並列数・1ファイル上限・配布ページの解析上限・応答待ち時間を終了まで使います。既定の順序はGinger Rush、Konmai、行のURL、BMS SEARCH、LR2IRです。有効な取得元だけを選択項目ごとにこの優先順で試します。
 
@@ -145,7 +149,7 @@ venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ�
 
 単発・一括・自動収集のURL取得は、ヘッダー受信まで設定の応答待ち時間（既定30秒、5〜600秒）を使い、共有ページを解決した後の2本目以降の要求にも同じ値を使います。時間切れは通常失敗で、利用者取消にしません。本文は各読取りに同じ秒数の無受信期限を設け、受信するたびに更新し、ヘッダー待ちの期限を持ち越しません。1ファイル上限・配布ページの解析上限・応答待ち時間は操作の開始時の設定値を最後まで使い、設定を変えた後の次の操作から新しい値を使います。総転送時間、ローカル書込み、解析はこの無受信期限に含めません。単発取得も進捗行から取消できます。利用者・終了の取消を通常失敗やブラウザー代替へ変換せず、遅延Dispatcher配送でも取消を再確認します。
 
-手動URLの取得表示と新規取得の抑止は導入引渡し待ちの前に終了し、先行要求の導入待ち中に次の取得を許可します。終了では、その表示状態とは別に、取得開始から導入引渡し・未受理入力の回収までの全処理を取り消して回収します。応答・一時入力・受付は、実際のI/Oと必要な後片付けが終わるまで保持します。
+手動URLの取得表示は導入引渡し待ちの前に終了します。表示終了後は単体でブラウザーを開けます。次の実取得は先行操作の実終端から受け付けます。終了では、その表示状態とは別に、取得開始から導入引渡し・未受理入力の回収までの全処理を取り消して回収します。応答・一時入力・受付は、実際のI/Oと必要な後片付けが終わるまで保持します。
 
 ### 外部表の転送と相対参照
 
@@ -200,7 +204,8 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 単体右クリックの元URL配送と取得なし | `PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `PlaylistUrlAcquisitionOwnershipTests.ContextMenuSingleUrl_*` は本体・差分、自動導入ON/OFF、元の共有URL、UI配送一回、取得・保存・導入等の無作用、空・不正入力、配送待機を確認する。起動・配送の例外伝播は `BrowserFallbackSinkExceptionIsNotSuppressed` / `BrowserFallbackPresentationFailureIsPropagatedThroughAwaitableScheduler` でセルクリックと分担する。 |
 | 複数行の重複除去と取得中抑止、セルクリックの維持 | 同上 | `ContextMenuDuplicateRows_ConfirmsAndImportsOnceWithoutBrowser` は同じURLの別二行で確認前未取得・一回取得と引渡しを確認する。既存の取消・入力所有権・二取得物の集約は維持する。`PlaylistUrlContextMenuAvailability_DisablesActionsWhileDownloading` は通信待機中の単体右クリックも抑止し、`WorkspaceSizeLimitDoesNotBrowserFallback` は宣言サイズ超過を小さい応答で確認する。 |
 | 実メニューの表示とセル・右クリックの別配送 | `MainWindowPlaylistWorkspaceTerminals`、`MainWindow` | `MainWindowPlaylistWorkspaceWpfTests.PlaylistUrlBulkImport_IsOwnedByWorkspaceAndShellForwarded` は通常・未所持の実メニューの表示・Click、単体・複数行の固定行と列区分、選択外行、セルの別入口への配送を確認する。辞書整合は `LocalizationResourceParityTests`、取得用URL正規化は `MainWindowContextMenuResourceTests` に分担する。 |
-| 表の未所持譜面の選定、確認・取得の共通化 | `PlaylistWorkspaceViewModel.UnownedAcquisition`、`PlaylistContextMenuTargetResolver`、`MainWindow` | `PlaylistUrlAcquisitionOwnershipTests` の `Unowned*` で選択表限定の遅延ロード、所持・明細・有効URLの固定と一件からの差分導入、重複MD5の収集、空の扱い、対象表解決・読取り失敗時の部分実行の防止と終了時の読取りの合流を確認する。`PlaylistAcquisitionConfirmation_WarnsAtFiftyTargets` は確認文と注意の境界、`MainWindowPlaylistWorkspaceWpfTests.PlaylistUnownedActions_UseSpecialNodeAndContextTableScopes` は表示と3入口の接続を確認する。 |
+| 表の未所持譜面の選定、確認・取得の共通化 | `PlaylistWorkspaceViewModel.UnownedAcquisition`、`PlaylistContextMenuTargetResolver`、`MainWindow` | `PlaylistUrlAcquisitionOwnershipTests` の `Unowned*` で選択表限定の遅延ロード、所持・明細・有効URLの固定と一件からの差分導入、重複MD5の収集、空の扱い、対象表解決・読取り失敗時の部分実行の防止と終了時の読取りの合流を確認する。`PlaylistAcquisitionConfirmation_WarnsAtFiftyTargets` は確認文と注意の境界、`MainWindowPlaylistWorkspaceWpfTests.PlaylistUnownedActions_UseSpecialNodeAndContextTableScopes` は表示、3入口の接続、両ボタンと四メニュー項目の確認中の無効化と辞退後の再開を確認する。 |
+| 対象読取り前の共通受付、終了時の合流と取得前の案内 | `PlaylistWorkspaceViewModel.PlaylistUrlAcquisition`、`PlaylistWorkspaceViewModel.UnownedAcquisition`、`PlaylistContextMenuTargetResolver` | `UnownedAcquisition_RejectsOtherRequestsDuringReadAndConfirmation` と `UnownedAcquisition_RejectsOtherRequestsUntilExecutionJoins` は後着の表読取り・確認・通信の抑止、ブラウザー配送、辞退・完了・取消後の再開を確認する。確認・結果通知失敗からの再開は `PlaylistUrlCommandGateReleasesAfter*` が確認する。表と選択行の無効MD5は `UnownedCollection_HydratesOnlySelectedTablesAndCombinesMd5s`、`UnownedCollection_RejectsTrailingLfInMd5FromPlaylistJson`、`CollectionSelection_SnapshotsRowPairsAndConfirmsBeforeSideEffects` と `UnownedCollection_InvalidSelectedRowsDisableOnlyAutomaticCollection`、取得元すべて無効の確認前警告は `UnownedCollection_NoSourcesWarnsBeforeConfirmation` で確認する。 |
 | 3入口の取得順と配布物、URL1/2の実譜面照合 | [PlaylistCollectionWorkflow](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、PlaylistWorkspaceViewModel.PlaylistUrlAcquisition | [WindowsのURL取得テスト](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) は SameWorkDistribution_UsesTheSameGetOrderAndRealPayload で追加BGAを除き、本体の404から正常ミラーへ進む3入口のGET順、実ZIPの譜面と音源を確認する。作者表では先頭の64差分に本体の候補枠を使わないことも確認する。ManualColumn_UsesOnlyItsRoleAndChecksRealChartBytes は期限切れ・破損書庫・異なる実MD5、MD5なし、依存本体、取消、選択外の列を試さないことを確認する。ManualBatch_SameUrlAndDifferentMd5ReuseFirstArchiveThenTryNextMirror は同じ元URLで異なるMD5を残し、一回の通常導入へ渡すことを確認する。 |
 | 進捗・結果・診断の失敗、通常通信と内部故障、未引渡し入力の回収 | PlaylistWorkspaceViewModel.PlaylistUrlAcquisition、PlaylistUrlAcquisitionWorkflow | PlaylistUrlAcquisitionOwnershipTests の単体・一括引渡し、結果表示失敗後の次要求、DownloadFailureReclaimsUnpublishedInputAndPreservesUnresolvedCleanup。収集の実終端と結果分類は下記のケースへ分担する。 |
 | URI境界・共有ページ・サイズ・保存 | [`PlaylistUrlAcquisitionWorkflow`](../../../BeMusicSeeker/Models/Playlist/PlaylistUrlAcquisitionWorkflow.cs) | [`PlaylistUrlAcquisitionOwnershipTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) / [`PlaylistUrlAcquisitionOwnershipTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) |
@@ -231,7 +236,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 応答待ち・無受信期限の設定秒数 | `PlaylistUrlAcquisitionWorkflow`、`AppHttpClient.OpenCollectionReadAsync` | `PlaylistUrlAcquisitionDeadlineTests` は本番gatewayと手動時計で5秒・600秒、共有ページ2本目、定期受信後の停止 |
 | 要求ごとの期限（既定・明示の併走・ストリーム系） | `AppHttpClient` | `AppHttpClientTests.DefaultDeadline_*`、`ExplicitDeadline_*`、`StreamingRequests_*` |
 | 外部表の取得期限と同時取得数 | `PlaylistExternalSyncOwner`、`PlaylistExternalNetworkOptionsSnapshot` | `BmsPlaylistExternalLoadTests.ExternalRequest_TotalDeadline*`（10秒・3600秒、HTML・header・data）、`BmsPlaylistExternalReloadTests.ExternalTableFetch_*`（登録・再読込み、1と3、進行中は開始時の値） |
-| 無受信期限・単発取消・全取得Taskの終了回収 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `PlaylistUrlAcquisitionOwnershipTests.BodyDeadline_ResetsOnDataAndJoinsCancelledRead`、`BodyDeadline_DoesNotLimitLocalWrite`、`SingleBodyCancellation_JoinsIoBeforeRemovingProgressAndNeverFallsBack`、`WindowClose_JoinsEarlierCleanupAndLaterBodyIndependently`、`SingleBodyCancellation_DisconnectsRealPeerBeforeFixtureDisposal`、`BrowserFallback_DeferredPresentationObservesShutdown` |
+| 無受信期限・単発取消・全取得Taskの終了回収 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `PlaylistUrlAcquisitionOwnershipTests.BodyDeadline_ResetsOnDataAndJoinsCancelledRead`、`BodyDeadline_DoesNotLimitLocalWrite`、`SingleBodyCancellation_JoinsIoBeforeRemovingProgressAndNeverFallsBack`、`WindowClose_JoinsEarlierCleanupAndDisallowsLaterAcquisition`、`SingleBodyCancellation_DisconnectsRealPeerBeforeFixtureDisposal`、`BrowserFallback_DeferredPresentationObservesShutdown` |
 | HTMLの再取得なし・通常の相対表現保持 | [`PlaylistExternalSyncOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistExternalSyncOwner.cs) | `BmsPlaylistExternalLoadTests.LoadExternalTableAsync_UsesFetchedHtmlWithoutParserNetworkRequests` はShift_JISのHTMLから日本語とqueryを含むraw相対header/data、取得集合と回数、別表・外部DTDの未取得を確認する。BOM・ローカル入力、drive/file/UNC解決は同クラスの既存ケースが分担する。 |
 | 実転送後の相対header/data/entryと同期元保持 | `PlaylistExternalSyncOwner.LoadExternalTableAsync` | [`BmsPlaylistExternalLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLoadTests.cs) の `LoadExternalTableAsync_RedirectedPageResolvesRelativeHeaderAndData`、`LoadExternalTableAsync_RedirectedDirectHeaderPreservesSourceAndResolvesData` はslash付きページ・直接headerの実HTTP転送から要求pathと回数、既知のentry本体・差分を照合する。data転送の登録・DB読戻しは[保存仕様](storage-and-export.md#実装とテストの対応)へ分担する。 |
 | 転送先本文の取消と応答解放 | `PlaylistExternalSyncOwner.GetExternalContentAsync` | `BmsPlaylistExternalLoadTests.LoadExternalTableAsync_RedirectedBodyCancellationDisposesResponse` は実本文prefix到達後に取り消し、取得Taskの取消終端とfixture解放前のpeer切断を確認する。上限は `ExternalPlaylistContentReaderTests` と、[`BmsPlaylistExternalLimitTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLimitTests.cs)、全対象の寿命・確定済み結果保持は `BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_PartialCancellationRetainsConfirmedReferenceUntilAllTasksEnd` が分担する。 |

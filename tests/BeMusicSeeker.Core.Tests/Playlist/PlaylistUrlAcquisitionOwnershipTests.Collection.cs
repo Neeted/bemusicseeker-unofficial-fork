@@ -20,22 +20,25 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
     private static readonly string[] CollectionMd5s = [.. "abcdef".Select(value => new string(value, 32))];
 
-    /// <summary>表の有効MD5を優先し、有効な解決MD5へ補完し、重複行のURLの組を選択順に保ちます。確認辞退は通信と導入を開始しません。</summary>
+    /// <summary>表の有効MD5を優先し、空または無効なMD5を解決済み譜面の有効MD5で補完します。重複行のURLの組を選択順に保ちます。確認辞退は通信と導入を開始しません。</summary>
     [TestMethod]
     public async Task CollectionSelection_SnapshotsRowPairsAndConfirmsBeforeSideEffects()
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
         object[] rows =
         [
             CollectionRow(a.ToUpperInvariant(), "https://origin.invalid/body-A.zip", "https://origin.invalid/diff-A.zip", b),
-            CollectionRow(string.Empty, "https://origin.invalid/body-B.zip", null, b),
+            new PlaylistDetailSourceRow(LoadEntryWithTrailingLfInMd5("https://origin.invalid/body-B.zip"), CollectionChart(b)).CreateViewRow(),
             CollectionRow(a, "https://origin.invalid/body-2.zip", "https://origin.invalid/diff-2.zip"),
+            CollectionRow(string.Empty, "https://origin.invalid/body-C.zip", resolved: c),
             CollectionRow(BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER, "https://origin.invalid/empty.zip"),
-            CollectionRow(string.Empty)
+            CollectionChart(a),
+            CollectionRow(string.Empty),
+            new PlaylistDetailSourceRow(LoadEntryWithTrailingLfInMd5(), null).CreateViewRow()
         ];
-        List<PlaylistCollectionTarget> targets = PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargets(rows);
-        CollectionAssert.AreEqual(new[] { a, b }, targets.Select(target => target.Md5).ToArray());
+        (List<PlaylistCollectionTarget>? targets, int _) = PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargets(rows);
+        CollectionAssert.AreEqual(new[] { a, b, c }, targets.Select(target => target.Md5).ToArray());
         CollectionAssert.AreEqual(new[]
         {
             ("https://origin.invalid/body-A.zip", "https://origin.invalid/diff-A.zip"),
@@ -46,14 +49,15 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("確認前に通信しました。"));
         var dialogs = new RecordingPlaylistUrlDialogService { ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel) };
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
-            optionsProvider: () => throw new AssertFailedException("辞退した操作が設定を読みました。"),
+            optionsProvider: () => CollectionOptions(1, "Urls"),
             acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
             dialogService: dialogs, collectionInstall: _ => { openedSessions++; throw new AssertFailedException(); });
         await workspace.RunPlaylistExternalPackageLookupAsync(rows).WaitAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(1, dialogs.Confirmations.Count);
         Assert.AreEqual(string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup,
-            2, Resources.Playlist_acquisition_scope_selected_rows), dialogs.Confirmations[0].MessageBoxText);
+            3, Resources.Playlist_acquisition_scope_selected_rows) + Environment.NewLine
+            + string.Format(Resources.Msg_PlaylistCollectionExcludedRows, 2), dialogs.Confirmations[0].MessageBoxText);
         Assert.IsTrue(string.IsNullOrEmpty(dialogs.Confirmations[0].WarningMessageBoxText));
         Assert.IsEmpty(dialogs.Messages);
         Assert.IsEmpty(gateway.Requests);

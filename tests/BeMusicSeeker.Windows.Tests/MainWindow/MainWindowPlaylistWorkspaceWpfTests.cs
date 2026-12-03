@@ -6794,16 +6794,19 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             });
     }
 
-    /// <summary>特殊ノードとツリーは所属表または右クリック表を渡します。サマリーの両操作は右クリック時の選択を保ち、次の右クリックで新しい選択を捕捉します。</summary>
+    /// <summary>特殊ノードとツリーは所属表または右クリック表を渡します。サマリーの両操作は右クリック時の選択を保ち、次の右クリックで新しい選択を捕捉します。両ボタンと四つのメニュー項目は確認中に無効となり、辞退後に再び有効になります。</summary>
     [TestMethod]
     public void PlaylistUnownedActions_UseSpecialNodeAndContextTableScopes()
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
         {
             var confirmations = new List<UiConfirmationRequest>();
+            var enabledDuringConfirmation = new List<bool[]>();
+            UIElement[] acquisitionControls = [];
             ActualMainWindowFixture fixture = CreateActualMainWindowFixture(windowTest, messagePresenter: (_, request) =>
             {
                 confirmations.Add(request as UiConfirmationRequest ?? throw new AssertFailedException("確認以外が表示されました。"));
+                enabledDuringConfirmation.Add([.. acquisitionControls.Select(control => control.IsEnabled)]);
                 return new ThemedMessageBoxResponse(MessageBoxResult.Cancel, closedWithoutSelection: false);
             });
             PlaylistWorkspaceViewModel workspace = fixture.ViewModel.PlaylistWorkspace;
@@ -6849,6 +6852,13 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
 
                 var collect = (Button)fixture.Window.FindName("playlistCollectUnownedButton");
                 var importDiffs = (Button)fixture.Window.FindName("playlistImportUnownedDiffsButton");
+                acquisitionControls =
+                [
+                    collect, importDiffs,
+                    FindMenuItem(treeMenu, "treePlaylistCollectUnowned"), FindMenuItem(treeMenu, "treePlaylistImportUnownedDiffs"),
+                    FindMenuItem(summaryMenu, "summaryPlaylistCollectUnowned"), FindMenuItem(summaryMenu, "summaryPlaylistImportUnownedDiffs")
+                ];
+                Assert.IsTrue(acquisitionControls.All(control => control.IsEnabled));
                 Assert.AreEqual(Resources.Playlist_collect_unowned, collect.Content);
                 Assert.AreEqual(Resources.Playlist_import_unowned_diffs, importDiffs.Content);
                 AssertConfirmation(() => RaiseButtonClick(collect),
@@ -6934,8 +6944,11 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(pendingClick, "unowned-action-click");
                 pendingClick = null;
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForPlaylistUrlIdleAsync(), "unowned-action-confirmation");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.HasCount(total, confirmations);
                 Assert.AreEqual(message, confirmations[^1].MessageBoxText);
+                CollectionAssert.AreEqual(new bool[6], enabledDuringConfirmation[^1], "確認中の取得ボタンとメニュー項目");
+                Assert.IsTrue(acquisitionControls.All(control => control.IsEnabled), "辞退後の取得ボタンとメニュー項目");
             }
 
             void AssertMenuConfirmation(ContextMenu menu, string command, string message, int total)
