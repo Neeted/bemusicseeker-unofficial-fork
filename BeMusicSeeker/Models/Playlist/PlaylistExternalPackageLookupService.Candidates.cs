@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -71,8 +70,8 @@ internal sealed partial class PlaylistExternalPackageLookupService
         if (providerId == Urls)
         {
             var results = new List<PlaylistExternalPackageLookupResult>();
-            AddRowCandidate(results, chartMd5, bodyUrl, PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
-            AddRowCandidate(results, chartMd5, diffUrl, PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
+            AddRowCandidate(results, bodyUrl, PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
+            AddRowCandidate(results, diffUrl, PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
             return results.AsReadOnly();
         }
         if (GetLookupHost(providerId) == null || chartMd5.Length != 32)
@@ -85,10 +84,10 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             case GingerRush:
                 json = await RequestAsync(BuildLookupUri(GingerRush, "/api/v1/files/package/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
-                return ParseGinger(GingerRush, chartMd5, json, reportUnsupportedScheme) is { } ginger ? [ginger] : [];
+                return ParseGinger(json, reportUnsupportedScheme) is { } ginger ? [ginger] : [];
             case Konmai:
                 json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
-                return ParseKonmai(chartMd5, json, reportUnsupportedScheme) is { } konmai ? [konmai] : [];
+                return ParseKonmai(json, reportUnsupportedScheme) is { } konmai ? [konmai] : [];
             case BmsSearch:
                 return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure, reportUnsupportedScheme).ConfigureAwait(false);
             case Lr2Ir:
@@ -100,21 +99,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
     }
 
     /// <summary>Gingerの配布URLと同梱譜面を解析し、有効な配布欄の未対応スキームを通知します。</summary>
-    internal static PlaylistExternalPackageLookupResult ParseGinger(string providerId, string chartMd5, string json, Action reportUnsupportedScheme = null)
+    internal static PlaylistExternalPackageLookupResult ParseGinger(string json, Action reportUnsupportedScheme = null)
     {
         if (PlaylistCollectionJson.Parse(json) is not JObject root || IsGingerDistributionStopped(root["banned"]))
         {
             return null;
-        }
-
-        long? fileSize = null;
-        if (root["fileSize"] is { Type: not JTokenType.Null } size)
-        {
-            if (!TryReadGingerFileSize(size, out long bytes))
-            {
-                return null;
-            }
-            fileSize = bytes;
         }
 
         if (!TryReadDistributionUri(PlaylistCollectionJson.ReadString(root["downloadURL"]), reportUnsupportedScheme, out Uri downloadUri))
@@ -126,12 +115,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
             ? songs.OfType<JObject>().Select(song => PlaylistCollectionJson.ReadString(song["md5"]))
                 .Where(PlaylistCollectionJson.IsChartMd5).Select(md5 => md5.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray()
             : [];
-        return new PlaylistExternalPackageLookupResult(providerId, chartMd5, downloadUri,
-            PlaylistCollectionJson.ReadString(root["fileName"]), fileSize, includedMd5s: includedMd5s);
+        return new PlaylistExternalPackageLookupResult(downloadUri, includedMd5s: includedMd5s);
     }
 
-    /// <summary>Konmaiの成功応答から本体の配布URLを解析し、有効な配布欄の未対応スキームを通知します。</summary>
-    internal static PlaylistExternalPackageLookupResult ParseKonmai(string chartMd5, string json, Action reportUnsupportedScheme = null)
+    /// <summary>Konmaiの成功応答からパッケージの配布URLを解析し、有効な配布欄の未対応スキームを通知します。</summary>
+    internal static PlaylistExternalPackageLookupResult ParseKonmai(string json, Action reportUnsupportedScheme = null)
     {
         if (PlaylistCollectionJson.Parse(json) is not JObject root
             || !string.Equals(PlaylistCollectionJson.ReadString(root["result"]), "success", StringComparison.OrdinalIgnoreCase)
@@ -140,14 +128,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             return null;
         }
-        return new PlaylistExternalPackageLookupResult(Konmai, chartMd5, downloadUri, PlaylistCollectionJson.ReadString(data["song_name"]));
-    }
-
-    private static bool TryReadGingerFileSize(JToken size, out long bytes)
-    {
-        bytes = 0;
-        return size.Type is JTokenType.Integer or JTokenType.String
-            && long.TryParse(size.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out bytes);
+        return new PlaylistExternalPackageLookupResult(downloadUri);
     }
 
     private static bool IsGingerDistributionStopped(JToken banned)
@@ -174,7 +155,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         }
 
         var patternCandidates = new List<PlaylistExternalPackageLookupResult>();
-        AddBmsSearchDownloads(patternCandidates, chartMd5, pattern["downloads"], PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
+        AddBmsSearchDownloads(patternCandidates, pattern["downloads"], PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
         if (pattern["bms"] is JObject bms && ReadWorkId(bms["id"]) is { Length: > 0 } id && id is not ("." or ".."))
         {
             Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
@@ -184,7 +165,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
                 && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
             {
                 var results = new List<PlaylistExternalPackageLookupResult>();
-                AddBmsSearchDownloads(results, chartMd5, work["downloads"], PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
+                AddBmsSearchDownloads(results, work["downloads"], PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
                 results.AddRange(patternCandidates);
                 return results.AsReadOnly();
             }
@@ -199,14 +180,14 @@ internal sealed partial class PlaylistExternalPackageLookupService
         _ => null
     };
 
-    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, string chartMd5, JToken downloads,
+    private static void AddBmsSearchDownloads(List<PlaylistExternalPackageLookupResult> results, JToken downloads,
         PlaylistPackageCandidateRole inheritedRole, Action reportUnsupportedScheme)
     {
         foreach ((string url, PlaylistPackageCandidateRole role) in PlaylistUrlAcquisitionWorkflow.ReadBmsSearchDownloads(downloads, inheritedRole))
         {
             if (TryReadDistributionUri(url, reportUnsupportedScheme, out Uri uri))
             {
-                results.Add(new PlaylistExternalPackageLookupResult(BmsSearch, chartMd5, uri, role: role));
+                results.Add(new PlaylistExternalPackageLookupResult(uri, role));
             }
         }
     }
@@ -222,11 +203,11 @@ internal sealed partial class PlaylistExternalPackageLookupService
         var results = new List<PlaylistExternalPackageLookupResult>();
         if (TryReadDistributionUri(PlaylistCollectionJson.ReadString(chart["body_url"]), reportUnsupportedScheme, out Uri bodyUrl))
         {
-            results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, bodyUrl, role: PlaylistPackageCandidateRole.Body));
+            results.Add(new PlaylistExternalPackageLookupResult(bodyUrl, PlaylistPackageCandidateRole.Body));
         }
         if (TryReadDistributionUri(PlaylistCollectionJson.ReadString(chart["diff_url"]), reportUnsupportedScheme, out Uri diffUrl))
         {
-            results.Add(new PlaylistExternalPackageLookupResult(Lr2Ir, chartMd5, diffUrl, role: PlaylistPackageCandidateRole.Diff));
+            results.Add(new PlaylistExternalPackageLookupResult(diffUrl, PlaylistPackageCandidateRole.Diff));
         }
         return results.AsReadOnly();
     }
@@ -234,12 +215,12 @@ internal sealed partial class PlaylistExternalPackageLookupService
     private static bool MatchesWhenPresent(JToken digest, string chartMd5)
         => digest == null || string.Equals(PlaylistCollectionJson.ReadString(digest), chartMd5, StringComparison.OrdinalIgnoreCase);
 
-    private static void AddRowCandidate(List<PlaylistExternalPackageLookupResult> results, string chartMd5, Uri uri,
+    private static void AddRowCandidate(List<PlaylistExternalPackageLookupResult> results, Uri uri,
         PlaylistPackageCandidateRole role, Action reportUnsupportedScheme)
     {
         if (PlaylistCollectionJson.IsHttpUri(uri))
         {
-            results.Add(new PlaylistExternalPackageLookupResult(Urls, chartMd5, uri, role: role));
+            results.Add(new PlaylistExternalPackageLookupResult(uri, role));
         }
         else if (uri is { IsAbsoluteUri: true }) { reportUnsupportedScheme?.Invoke(); }
     }

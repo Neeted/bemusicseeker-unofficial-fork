@@ -1206,7 +1206,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>BMS SEARCHの作品照会が転送後429でも、取得済みの適合差分を導入し、過負荷の実ホストだけを後続から除きます。</summary>
+    /// <summary>BMS SEARCHの作品照会が転送後429でも適合差分を導入し、過負荷の実ホストだけを停止します。診断は失敗した照会の対象・取得元・実ホスト・状態を1行で示します。</summary>
     [TestMethod]
     public async Task CollectionPartialLookup_UsesTheDifferenceAndStopsTheRedirectedHost()
     {
@@ -1243,8 +1243,36 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         CollectionAssert.AreEqual(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(item => item.Md5).ToArray());
         Assert.IsTrue(install.Applies.All(batch => !batch.KeepUnresolved));
         Assert.IsTrue(diagnostics.Any(message => message.Contains("paused_host host=paused.invalid", StringComparison.Ordinal)));
-        Assert.IsTrue(diagnostics.Any(message => message.Contains("candidate_failed source=BmsSearch", StringComparison.Ordinal)));
+        Assert.AreEqual("playlist_collection candidate_failed source=BmsSearch host=paused.invalid md5=" + a + " status=429",
+            diagnostics.Single(message => message.StartsWith("playlist_collection candidate_failed", StringComparison.Ordinal)));
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0, stoppedHost: "paused.invalid"), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>成功応答の本文受信に失敗すると、要求元の譜面・取得元・実応答ホスト・受信例外の型を一行で記録し、URLと例外本文を残しません。</summary>
+    [TestMethod]
+    public async Task CollectionResponseReadFailure_LogsFinalHostAndExceptionType()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string md5 = CollectionMd5s[0];
+        Uri request = new("https://entry.invalid/archive.zip?ticket=request-secret");
+        Uri final = new("https://cdn.invalid/private/archive.zip?key=response-secret");
+        using var stream = new FailingDownloadStream(new IOException("response read secret"), failOnDispose: false);
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+            Task.FromResult(CollectionResponse(uri, stream, final, mediaType: "application/zip")));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var diagnostics = new ConcurrentQueue<string>();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
+            log: diagnostics.Enqueue);
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, request.AbsoluteUri)]).WaitAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(request, gateway.Requests.Single().Uri);
+        Assert.AreEqual("playlist_collection candidate_failed source=Urls host=cdn.invalid md5=" + md5 + " exception=CollectionContentReadException",
+            diagnostics.Single(message => message.StartsWith("playlist_collection candidate_failed", StringComparison.Ordinal)));
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, reasons: (0, 0, 1, 0, 0)), dialogs.Messages.Single().MessageBoxText);
+        Assert.IsTrue(stream.WasDisposed);
+        Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
     }
 
     /// <summary>初段で実際に登録済みの保留を返された場合はその件数を保持し、本体を探さず再提出しません。</summary>

@@ -21,15 +21,15 @@ public sealed class PlaylistCollectionLookupTests
     /// <summary>段階を制御するHTTP要求の待機に、テスト実行側の取消を伝えます。</summary>
     public required TestContext TestContext { get; set; }
 
-    /// <summary>GingerRushの現行エンドポイントを使い、配布URLと正規・一意な同梱MD5だけを返します。</summary>
+    /// <summary>GingerRushの現行エンドポイントを使い、ファイル名とサイズの型にかかわらず配布URL・役割・正規で一意な同梱MD5を返します。</summary>
     [TestMethod]
     public async Task GingerRush_RequestsPackageAndReadsDistinctIncludedCharts()
     {
         using var http = new FixedHttpHandler(_ => Json($$"""
             {
               "downloadURL":"https://author.example/dl",
-              "fileName":"package.7z",
-              "fileSize":15000,
+              "fileName":["package.7z"],
+              "fileSize":{"bytes":15000},
               "banned":0,
               "songs":[{"md5":"{{ChartMd5.ToUpperInvariant()}}"},{"md5":"{{ChartMd5}}"},
                        {"md5":"{{OtherMd5}}"},{"md5":"invalid"},{"md5":12},{"md5":{} },{}]
@@ -46,12 +46,8 @@ public sealed class PlaylistCollectionLookupTests
         Assert.HasCount(1, http.Requests);
         Assert.HasCount(1, candidates);
         PlaylistExternalPackageLookupResult package = candidates[0];
-        Assert.AreEqual("GingerRush", package.ProviderId);
-        Assert.AreEqual(ChartMd5, package.ChartMd5);
         Assert.AreEqual(PlaylistPackageCandidateRole.Package, package.Role);
         Assert.AreEqual("https://author.example/dl", package.DownloadUri.AbsoluteUri);
-        Assert.AreEqual("package.7z", package.FileName);
-        Assert.AreEqual(15000L, package.FileSize);
         CollectionAssert.AreEqual(new[] { ChartMd5, OtherMd5 }, package.IncludedMd5s.ToArray());
     }
 

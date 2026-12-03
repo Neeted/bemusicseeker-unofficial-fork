@@ -80,15 +80,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(3, 0, 3, 0, 0, 0, stoppedHost: "quota.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>配布物の実503ホストへのメタ転送を抑止し、残りの異なる取得元を利用できます。</summary>
+    /// <summary>配布物の転送先の503は失敗した取得の対象・取得元・実ホスト・状態をクエリなしで1行に記録します。同じホストへのメタ転送を抑止して後続取得元を利用します。</summary>
     [TestMethod]
     public async Task CollectionHttp_FileOverloadAlsoStopsMetadataRedirect()
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1];
+        const string failureUrl = "https://quota.invalid/failure.zip?ticket=download-secret";
         using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri.AbsoluteUri switch
         {
-            "https://quota.invalid/failure.zip" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            "https://entry.invalid/a.zip" => WireRedirect(failureUrl, HttpStatusCode.Found),
+            failureUrl => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
             "https://other.invalid/a.zip" => WireResponse("a"),
             "https://api.bmssearch.net/v1/patterns/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                 => WireRedirect("https://quota.invalid/blocked-meta", HttpStatusCode.MovedPermanently),
@@ -99,15 +101,19 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }));
         var dialogs = new RecordingPlaylistUrlDialogService();
         var install = new CollectionInstall();
+        var diagnostics = new ConcurrentQueue<string>();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
-            () => CollectionOptions(1, "Urls", "BmsSearch", "Lr2Ir"));
+            () => CollectionOptions(1, "Urls", "BmsSearch", "Lr2Ir"), diagnostics.Enqueue);
 
-        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/failure.zip"),
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://entry.invalid/a.zip"),
             CollectionRow(a, "https://other.invalid/a.zip"), CollectionRow(b)]).WaitAsync(TestContext.CancellationToken);
 
         Assert.AreEqual("/failure.zip", handler.Requests.Single(uri => uri.Host == "quota.invalid").AbsolutePath);
         Assert.IsTrue(handler.Requests.Any(uri => uri.Host == "api.bmssearch.net"));
         Assert.IsTrue(handler.Requests.Any(uri => uri.Host == "lr2ir.com"));
+        Assert.AreEqual("playlist_collection candidate_failed source=Urls host=quota.invalid md5=" + a + " status=503",
+            diagnostics.Single(message => message.StartsWith("playlist_collection candidate_failed", StringComparison.Ordinal)));
+        Assert.IsTrue(diagnostics.Contains("playlist_collection paused_host host=quota.invalid"));
         CollectionAssert.AreEqual(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0, stoppedHost: "quota.invalid"), dialogs.Messages.Single().MessageBoxText);
     }

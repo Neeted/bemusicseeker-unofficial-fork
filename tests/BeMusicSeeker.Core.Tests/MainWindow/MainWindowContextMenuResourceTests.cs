@@ -556,7 +556,7 @@ public sealed class MainWindowContextMenuResourceTests
         Assert.AreEqual(Settings.DefaultTreeViewWidth, MainWindowViewSettingsPolicy.ResolveTreeViewWidthForSave(0d, double.NaN, 0d));
     }
 
-    /// <summary>Drive四形式を繰り返し正規化しても不透明なresourcekeyとIDを保持し、鍵なし・Dropbox・別hostの互換動作を維持することを確認します。</summary>
+    /// <summary>DriveのIDと不透明なresourcekeyを繰り返し変換しても保持します。DropboxとOneDriveの対応URLを変換し、別ホストのクエリに埋め込まれた同じ形式は保持します。</summary>
     [TestMethod]
     public void PlaylistUrlDownload_NormalizesCloudStorageShareUrls()
     {
@@ -596,6 +596,19 @@ public sealed class MainWindowContextMenuResourceTests
         Assert.AreEqual(
             "https://notdropbox.com/scl/fi/token/package.zip?dl=0",
             PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri("https://notdropbox.com/scl/fi/token/package.zip?dl=0")).ToString());
+        (string Input, string Output)[] legacyShares =
+        [
+            ("https://www.dropbox.com/s/token/package.zip?dl=0", "https://dl.dropboxusercontent.com/s/token/package.zip"),
+            ("https://dl.dropbox.com/sh/token/package.zip?dl=0", "https://dl.dropboxusercontent.com/sh/token/package.zip"),
+            ("https://onedrive.live.com/redir?resid=abc&authkey=xyz", "https://onedrive.live.com/download?resid=abc&authkey=xyz")
+        ];
+        foreach ((string input, string output) in legacyShares)
+        {
+            Assert.AreEqual(output, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri(input)).AbsoluteUri);
+
+            string embedded = "https://example.invalid/redirect/archive?next=" + input + "&label=keep";
+            Assert.AreEqual(embedded, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri(embedded)).AbsoluteUri);
+        }
     }
 
     /// <summary>Drive・MediaFire・イベント/BMS SEARCHのHTMLと埋込データから個別本体を選び全体package・非対応ページ・危険なscheme/偽hostを除くことを確認し、配布先の誤解析を検出します。</summary>

@@ -107,49 +107,21 @@ internal sealed class PlaylistExternalPackageLookupResult
     /// <summary>
     /// 検索結果を作成します。
     /// </summary>
-    /// <param name="providerId">候補を返した provider の識別名。</param>
-    /// <param name="chartMd5">検索対象の譜面 MD5。</param>
     /// <param name="downloadUri">配布物または配布ページを示す HTTP(S) の候補 URL。</param>
-    /// <param name="fileName">API が返したファイル名。未提供の場合は空文字列。</param>
-    /// <param name="fileSize">API が返したファイルサイズ。未提供の場合は <see langword="null"/>。</param>
     /// <param name="role">取得元で示された候補の役割。</param>
     /// <param name="includedMd5s">取得元が示した同梱譜面の MD5。未提供の場合は空。</param>
-    internal PlaylistExternalPackageLookupResult(string providerId, string chartMd5, Uri downloadUri, string fileName = null,
-        long? fileSize = null, PlaylistPackageCandidateRole role = PlaylistPackageCandidateRole.Package, IReadOnlyList<string> includedMd5s = null)
+    internal PlaylistExternalPackageLookupResult(Uri downloadUri,
+        PlaylistPackageCandidateRole role = PlaylistPackageCandidateRole.Package, IReadOnlyList<string> includedMd5s = null)
     {
-        ProviderId = providerId ?? string.Empty;
-        ChartMd5 = chartMd5 ?? string.Empty;
         DownloadUri = downloadUri ?? throw new ArgumentNullException(nameof(downloadUri));
-        FileName = fileName ?? string.Empty;
-        FileSize = fileSize;
         Role = role;
         IncludedMd5s = includedMd5s == null ? [] : Array.AsReadOnly(includedMd5s.ToArray());
     }
 
     /// <summary>
-    /// 候補を返した provider の識別名です。
-    /// </summary>
-    internal string ProviderId { get; }
-
-    /// <summary>
-    /// 検索対象の譜面 MD5 です。
-    /// </summary>
-    internal string ChartMd5 { get; }
-
-    /// <summary>
     /// 配布物または配布ページを示す HTTP(S) の候補 URL です。
     /// </summary>
     internal Uri DownloadUri { get; }
-
-    /// <summary>
-    /// API が返したファイル名です。ダウンロード時の最終ファイル名は HTTP 応答から再解決します。
-    /// </summary>
-    internal string FileName { get; }
-
-    /// <summary>
-    /// API が返したファイルサイズです。信頼境界外の値なので、ダウンロード時のサイズ検査は別途行います。
-    /// </summary>
-    internal long? FileSize { get; }
 
     /// <summary>取得元で示されたパッケージ・本体・差分の役割です。</summary>
     internal PlaylistPackageCandidateRole Role { get; }

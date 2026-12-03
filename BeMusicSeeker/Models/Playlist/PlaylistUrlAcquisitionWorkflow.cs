@@ -79,11 +79,11 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
     private static readonly string[] DownloadAndInstallArchiveExtensions = [".zip", ".7z", ".rar", ".lzh"];
 
-    private static readonly Regex dropBoxRegex = new("https?://(?:(?:www|dl)\\.dropbox\\.com|dl\\.dropboxusercontent\\.com)/(sh?)/([^?]*)\\.([^?]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex dropBoxRegex = new("^https?://(?:(?:www|dl)\\.dropbox\\.com|dl\\.dropboxusercontent\\.com)/(sh?)/([^?]*)\\.([^?]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex gdriveRegex = new("https?://drive\\.google\\.com/(file/d/|open\\?id=)([^/]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex odriveRegex = new("https?://onedrive\\.live\\.com/redir\\?(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex odriveRegex = new("^https?://onedrive\\.live\\.com/redir\\?(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
 
     private readonly IPlaylistUrlDownloadGateway _downloadGateway;
@@ -302,7 +302,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return input;
     }
 
-    /// <summary>対応する共有URLを取得用へ変換し、DriveのresourcekeyやPixeldrainのファイルIDを保持します。</summary>
+    /// <summary>対応する共有URL自体を取得用へ変換し、DriveのresourcekeyやPixeldrainのファイルIDを保持します。</summary>
     internal static Uri NormalizeDownloadUri(Uri uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)

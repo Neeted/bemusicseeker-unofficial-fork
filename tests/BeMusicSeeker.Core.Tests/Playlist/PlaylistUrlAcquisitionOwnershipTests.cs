@@ -896,7 +896,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
     }
 
-    /// <summary>読取り・応答破棄の失敗で未引渡しファイルを回収し、回収不能だけは通常失敗へ変換しません。</summary>
+    /// <summary>本文の読取り失敗だけなら未引渡しファイルを回収し、候補失敗の診断を一行記録して再試行できます。応答の解放や回収に失敗した場合は、操作故障に元の原因を保持します。</summary>
     [TestMethod]
     [DataRow("read", false)]
     [DataRow("read", true)]
@@ -945,7 +945,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 Assert.IsNull(observed);
                 Assert.IsNotNull(result);
                 Assert.AreEqual(PlaylistUrlDownloadResultKind.Failed, result.Kind);
-                Assert.IsTrue(logs.Exists(message => message.Contains(failure.ToString(), StringComparison.Ordinal)));
+                string diagnostic = logs.Single(message => message.StartsWith("playlist_collection candidate_failed", StringComparison.Ordinal));
+                CollectionAssert.AreEquivalent(
+                    new[] { "playlist_collection", "candidate_failed", "source=Urls", "host=example.invalid", "exception=CollectionContentReadException" },
+                    diagnostic.Split(' '));
 
                 gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(new byte[] { 4, 5, 6 })));
                 PlaylistUrlDownloadResult retried = await workflow.DownloadCandidateAsync(uri);

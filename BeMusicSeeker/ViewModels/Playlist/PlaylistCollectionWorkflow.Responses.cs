@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
@@ -58,7 +57,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         {
             if (StopSearching(target)) { return Task.FromResult<Hop>(null); }
             if (IsHostStopped(uri)) { return Task.FromResult(Hop.Rejected(Rejection.Unavailable)); }
-            result = StartWork(() => FetchHopAsync(uri, offer));
+            result = StartWork(() => FetchHopAsync(uri, offer, target.Md5));
             requests.Add(key, result);
         }
         if (selected != null && offer.Kind == PlaylistCollectionDocumentKind.Download)
@@ -68,19 +67,25 @@ internal sealed partial class PlaylistCollectionWorkflow
         return result;
     }
 
-    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer)
+    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5)
     {
         TaskCompletionSource<Payload> owner = null;
         bool blockedByStoppedHost = false;
+        string lastHost = uri.IdnHost;
+        string responseHost = null;
         bool CanSendTo(Uri destination)
         {
             if (token.IsCancellationRequested) { return false; }
             blockedByStoppedHost = IsHostStopped(destination);
-            return !blockedByStoppedHost;
+            if (blockedByStoppedHost) { return false; }
+            lastHost = destination.IdnHost;
+            return true;
         }
 
+        Rejection RecordFailure(Exception failure)
+            => RecordCandidateFailure(md5, offer.Source, responseHost ?? lastHost, failure: failure);
+
         using Activity activity = BeginActivity(PlaylistCollectionStage.Download, offer.Source, uri.Host + uri.AbsolutePath);
-        Uri final;
         Payload payload;
         Hop hop;
         try
@@ -98,25 +103,17 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 try
                 {
-                    final = response.ResponseUri;
-                    if (final == null || !final.IsAbsoluteUri || !PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(final))
+                    Uri final = response.ResponseUri;
+                    responseHost = GetHttpHost(final);
+                    if (responseHost == null)
                     {
                         transfer.LogDownload("playlist_collection unsupported_response_uri source=" + uri.Host);
                         return Hop.Rejected(Rejection.UnsupportedScheme);
                     }
-                    if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-                    {
-                        StopHost(final.IdnHost);
-                        return Hop.Rejected(Rejection.Unavailable);
-                    }
                     if ((int)response.StatusCode >= 400)
                     {
-                        if (response.StatusCode != HttpStatusCode.NotFound)
-                        {
-                            transfer.LogDownload("playlist_collection response_failure host=" + final.Host + " status=" + (int)response.StatusCode);
-                            return Hop.Rejected(Rejection.Unavailable);
-                        }
-                        return null;
+                        Rejection reason = RecordCandidateFailure(md5, offer.Source, responseHost, response.StatusCode);
+                        return reason == Rejection.NoCandidate ? null : Hop.Rejected(reason);
                     }
 
                     PlaylistUrlAcquisitionWorkflow.CollectionResponseInfo info = PlaylistUrlAcquisitionWorkflow.DescribeCollectionResponse(uri, response);
@@ -173,7 +170,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         catch (UnsupportedCollectionRedirectException failure)
         {
-            RecordCandidateFailure(failure, uri.Host, offer.Source);
+            RecordFailure(failure);
             return Hop.Rejected(Rejection.UnsupportedScheme);
         }
         catch (OperationCanceledException failure) when (selected != null && token.IsCancellationRequested
@@ -184,7 +181,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
-            Rejection reason = RecordCandidateFailure(failure, uri.Host, offer.Source);
+            Rejection reason = RecordFailure(failure);
             // 別の入口が既に同じ応答を待っていても、受信の失敗を共有します。
             if (reason == Rejection.Unavailable) { owner?.TrySetResult(new Payload(TransportFailed: true)); }
             return reason == Rejection.NoCandidate ? null : Hop.Rejected(reason);

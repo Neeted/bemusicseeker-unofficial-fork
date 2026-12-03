@@ -257,6 +257,21 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(10, (int)settings[nameof(Settings.UrlDownloadPageLimitMiB)]);
     }
 
+    /// <summary>型付き設定の代入を通らずに入った手動取り込み並列数を取得します。範囲外の値を既定の5にし、両端を保持します。</summary>
+    [TestMethod]
+    [DataRow(0, 5)]
+    [DataRow(17, 5)]
+    [DataRow(1, 1)]
+    [DataRow(16, 16)]
+    public void PlaylistUrlImportConcurrencyTypedReadNormalizesOnlyOutOfRangeValues(int raw, int expected)
+    {
+        using var files = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        settings[nameof(Settings.PlaylistUrlImportConcurrency)] = raw;
+
+        Assert.AreEqual(expected, settings.PlaylistUrlImportConcurrency);
+    }
+
     /// <summary>旧ファイルへ既定値と異なる通信設定を保存し、新しい読取り口と操作時の単位への変換を確認します。他の設定キーと未知キーも保存後に保持します。</summary>
     /// <remarks>1ファイル上限の桁あふれ、配布ページ上限の範囲端の欠落、別の本文上限や単位の取り違えを検出します。</remarks>
     [TestMethod]

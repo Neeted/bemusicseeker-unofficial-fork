@@ -66,7 +66,7 @@ HTTP 404、ヘッダー待ちや無受信の期限切れ、読めない書庫、
 
 | 取得元 | 問合せ先と候補 |
 | --- | --- |
-| GingerRush | `https://gingerrush.com/api/v1/files/package/{md5}` の `downloadURL` をパッケージ候補にする。配布停止の応答は採用しない。`songs[].md5` から32桁の16進MD5だけを正規化し、重複を除いた同梱候補を得る。 |
+| GingerRush | `https://gingerrush.com/api/v1/files/package/{md5}` の `downloadURL` をパッケージ候補にする。配布停止の応答は採用しない。`songs[].md5` から32桁の16進MD5だけを正規化し、重複を除いた同梱候補を得る。名前とサイズは配布物のHTTP応答と実受信量で判定する。 |
 | Konmai | `https://bms.alvorna.com/api/hash?md5={md5}` の成功応答にある `data.song_url` をパッケージ候補にする。 |
 | 行URL | 選択行が示す本体URLと差分URLを、それぞれ本体と差分の候補にする。 |
 | BMS SEARCH | `https://api.bmssearch.net/v1/patterns/{md5}` の `file.hashMd5` があれば対象と照合する。`bms.id` があれば `/v1/bmses/{id}` を照会し、応答の `id` があれば一致を確認する。両応答の `downloads` は作品ページと共通の分類を使う。`type` に明示された役割を優先し、役割指定のない明示ミラーは配布元の役割を継ぐ。未分類の通常リンクは譜面応答なら差分、作品応答なら本体とする。譜面配布が省略されても作品を照会し、作品照会の通常の通信失敗時は取得済みの譜面応答の候補を保持する。関連リンクや別作品は採用しない。 |
@@ -119,11 +119,11 @@ APIや行に明示されたHTTP(S)の候補は拡張子で限定せず、配布�
 | 対象 | 処理 |
 | --- | --- |
 | Driveの `file/d/{id}`、`open?id=`、Docsの `uc?id=` | `drive.usercontent.google.com/download?id={id}&export=download` へ変換する。元URLの `resourcekey` は不透明なクエリ値として保持し、最初の取得要求から渡す。既存downloadにも `export=download` を付け、キーと確認用クエリを保持する。 |
-| Dropbox | `/scl/fi/` に `dl=1` を設定し、旧直リンクは `dl.dropboxusercontent.com` へ変換する。 |
+| Dropbox | `/scl/fi/` に `dl=1` を設定し、対応ホストの旧直リンク `/s/`、`/sh/` は `dl.dropboxusercontent.com` へ変換する。 |
 | OneDrive | `onedrive.live.com/redir` を `download` へ変換する。 |
 | Pixeldrain | `pixeldrain.com` と `www.pixeldrain.com` の共有パス `/u/{id}` を `https://pixeldrain.com/api/file/{id}` へ変換する。ファイルIDの大小文字を保持し、別ホストや複数のパス要素をIDとみなさない。 |
 
-正規化できない場合は元の許可済みURLを使います。
+Dropboxの旧直リンクとOneDriveの変換は、入力URL自体のホストとパスが対応形式の場合に適用します。別ホストのクエリに含まれるURLはそのまま保持します。正規化できない場合は元の許可済みURLを使います。
 
 Driveのキーは一度復号した値をクエリ値として符号化し、繰り返し正規化しても欠落・二重符号化させません。[Googleのresource key仕様](https://developers.google.com/workspace/drive/api/guides/resource-keys)にある、キーが必要なリンク共有ファイルの取得条件を保ちます。キーのないURLへの推測や再試行は追加しません。
 
@@ -209,7 +209,13 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 
 ### 診断と検証境界
 
-`playlist_url_download` と `playlist_external_package_lookup` で解決、対象外、重複、サイズ、保存、失敗、取消を記録します。引渡し後の展開は `auto_install extract_start` / `extract_done` / `extract_failed` に対象、展開先、項目数、経過時間を記録します。
+メタ照会や配布取得で通常の候補失敗として扱う物理要求ごとに、`playlist_collection candidate_failed` を一行記録します。取得元ID、要求を開始した対象譜面の有効なMD5、失敗したホスト、失敗を示す数値のHTTPステータスまたは例外型名を記録します。本文の読取り失敗には例外型名を使います。ホストは有効なHTTP(S)の応答元を優先し、不明なら最後に送信を許可した宛先、送信先を追跡できなければ開始ホストを使います。手動で有効なMD5がない場合はMD5を省略します。行の項目はこれらの識別情報に限り、URL、クエリ、パス、例外メッセージは含めません。
+
+404は候補の欠落として扱います。利用者取消と送信見送りも候補失敗の行を記録しません。同じ通信を待つ各対象には通信結果を反映し、候補失敗の行を重ねません。429・503の後続送信停止は、候補失敗の行と併せて `playlist_collection paused_host` に記録します。
+
+本文受信の失敗に一時入力の回収または応答の解放の故障が重なり操作を停止する場合は、両方の原因を保持し、既存の操作故障として報告します。この場合、個別の候補失敗行の記録は保証しません。
+
+配布応答の用途・上限による拒否や検査できる入力が含まれない場合は `playlist_collection` の対応する診断を記録します。多数の選択に対する案内、取消要求、一時入力の回収失敗は `playlist_url_download` で記録します。引渡し後の展開は `auto_install extract_start` / `extract_done` / `extract_failed` に対象、展開先、項目数、経過時間を記録します。
 
 通信期限のテストは、要求ごとのHTTPクライアントと時計の差替えで、送信・ヘッダー・本文の到達を観測しながら時計を進めます。実時間の競争ではなく、実際の読取りの取消とストリームの解放を確認します。切断の確認は後片付けより先に行い、試験側の接続終了を成功に数えません。共有設定やグローバルな時計は変更しません。
 
@@ -225,6 +231,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 3入口の取得順と配布物、URL1/2の実譜面照合 | [PlaylistCollectionWorkflow](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistCollectionWorkflow.cs)、PlaylistWorkspaceViewModel.PlaylistUrlAcquisition | [WindowsのURL取得テスト](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) は SameWorkDistribution_UsesTheSameGetOrderAndRealPayload で追加BGAを後順位に置き、本体の404から正常ミラーへ進む3入口のGET順、実ZIPの譜面と音源を確認する。作者表では先頭の64差分に本体の候補枠を使わないことも確認する。ManualColumn_UsesOnlyItsRoleAndChecksRealChartBytes は期限切れ・破損書庫・異なる実MD5、譜面のない追加素材、MD5なし、依存本体、取消、選択外の列を試さないことを確認する。ManualBatch_SameUrlAndDifferentMd5ReuseFirstArchiveThenTryNextMirror は同じ元URLで異なるMD5を残し、一回の通常導入へ渡すことを確認する。 |
 | 進捗・結果・診断の失敗、通常通信と内部故障、未引渡し入力の回収 | PlaylistWorkspaceViewModel.PlaylistUrlAcquisition、PlaylistUrlAcquisitionWorkflow | PlaylistUrlAcquisitionOwnershipTests の単体・一括引渡し、結果表示失敗後の次要求、DownloadFailureReclaimsUnpublishedInputAndPreservesUnresolvedCleanup。収集の実終端と結果分類は下記のケースへ分担する。 |
 | URI境界・共有ページ・サイズ・保存 | [`PlaylistUrlAcquisitionWorkflow`](../../../BeMusicSeeker/Models/Playlist/PlaylistUrlAcquisitionWorkflow.cs) | [`PlaylistUrlAcquisitionOwnershipTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) / [`PlaylistUrlAcquisitionOwnershipTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.cs) |
+| Dropbox旧直リンク・OneDrive共有URLの正規化と別ホストのクエリ保持 | `PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri` | `MainWindowContextMenuResourceTests.PlaylistUrlDownload_NormalizesCloudStorageShareUrls` は対応する旧形式の変換と、同じ形式が別ホストのクエリ内にだけ現れる場合のパスとクエリの保持を確認する。 |
 | Content-Dispositionと有効な最終URI・Location・元URIの保存名優先、query非依存 | `PlaylistUrlAcquisitionWorkflow.ResolveDownloadedArchiveFileName` | `DownloadCandidate_ChoosesResponseFileNameAndPreservesExactBytes` は9条件でheader優先、queryなし/あり、有効な元名より最終名の優先、最終名無効時のfallback、HTTP 200のLocation競合と無効名を実保存のbasename・拡張子・完全bytes、一回の取得・書込みで確認する。全対応種別は `DownloadCandidate_SupportedChartAndArchiveNamesWriteExactBasenameExtensionAndBytes`、filename*・文字化け復元は `MainWindowContextMenuResourceTests.PlaylistUrlDownload_ResolvesContentDispositionFileName` が分担する。 |
 | queryなしURLの実HTTP転送から保存・一回の導入引渡し | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `SingleRedirectedPackage_UsesFinalNameAndInstallSinkBeforeTreeExpansionPresentation` は `/download/123`→`/song.zip` の実HTTP→実保存→sinkを通し、各request target一件、最終名・完全bytes、変更不能snapshot、sink→展開、進捗終端、ブラウザーなし、受理後保持を確認する。進捗・診断故障の有無でも同じ結果を保つ。応答解放中の取消と導入の実所有・利用終端は下記の既存ケースへ分担する。 |
 | path caseの二本文の実取得と一回引渡し、通知故障時の保持 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `BulkDownloadedPackages_UsesCopiedInstallSnapshotBeforeTreeExpansionAndSummary` は同じoriginのpath caseだけ違う二URLを実HTTP→実保存→sinkへ通し、request target、別path・別本文、変更不能snapshot、sink→展開→summary、進捗終端、受理後保持を確認する。 |
@@ -233,6 +240,7 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | 循環と非CORE除外でのcase保持 | `PlaylistUrlAcquisitionWorkflow` | `DownloadCandidate_SharedPageDistinguishesCaseAndStopsFragmentCycle` はcase別ページの実保存とfragment循環の早期停止を要求順で区別する。`DownloadCandidate_NonCoreExclusionPreservesCaseDistinctAnchor` は同じ非COREの表記違いを除外し、case別anchorだけを取得・保存する。 |
 | 作品の配布構造に一致する候補の採用 | `PlaylistUrlAcquisitionWorkflow` | `PlaylistUrlAcquisitionOwnershipTests.DownloadCandidate_SelectsOnlyCurrentWorkDistribution` 、CollectionBmsSearch_TriesAdditionalAfterNormalCandidates、DownloadCandidate_LegacyBmsSearchTriesAdditionalAfterOtherArchives は、BMS SEARCHのAPI・旧埋込みでも通常候補の成立後に追加素材へ要求せず、通常候補が不成立なら追加素材を実照合することを確認する。DownloadCandidate_LegacyBmsSearchTriesDistinctDriveResourceKeys は、失効した追加素材の次に有効なキーで取得することを確認する。CollectionPage_CountsAdditionalLinksAfterNormalCandidates と WorkspaceUnsupportedSchemePage_UsesRemainingCandidateBudget は、64件目の追加素材、実体のサイズ上限、探索枠の末端にあるページを手動取込みで元URLへの代替・要ブラウザーにすることを確認する。 |
 | 収集候補の取得元・役割・対象照合とHTTPの失敗 | `PlaylistExternalPackageLookupService.LookupCandidatesAsync`、`AppPlaylistExternalPackageLookupHttpClient.GetStringAsync` | [`PlaylistCollectionLookupTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionLookupTests.cs) は取得元ごとの照会先、対象・役割、送信抑止、応答コードとメタ本文上限を確認する。手動時計と保留中の本文を使い、総期限と利用者取消の区別、読取り終端と応答解放を確認する。 |
+| メタ照会と配布取得の候補失敗診断 | `PlaylistCollectionWorkflow.LookupAsync`、`PlaylistCollectionWorkflow.FetchHopAsync` | `CollectionPartialLookup_UsesTheDifferenceAndStopsTheRedirectedHost` と `CollectionHttp_FileOverloadAlsoStopsMetadataRedirect` は、失敗した通信の対象・取得元・転送後ホストとHTTPステータスを一行で照合し、後続送信の停止と別候補による導入を確認する。`CollectionResponseReadFailure_LogsFinalHostAndExceptionType` は、成功応答の本文読取り失敗を実応答ホストと例外型で識別し、URLと例外本文の省略、応答解放および途中ファイルの回収を確認する。 |
 | 収集向けの共有ページ、作者表、venueマニフェスト | `PlaylistCollectionPage`、`PlaylistUrlAcquisitionWorkflow.ShouldReadCollectionPage` / `ParseCollectionPages` | [`PlaylistCollectionPageTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionPageTests.cs) は対象作品、複数ミラー、最終URIからの相対参照、MD5索引、候補役割、本文判定とPixeldrain正規化を確認する。 |
 | HTML復号と不完全なタグ、純JSON、添付応答 | `PlaylistHtmlDocument`、`PlaylistUrlAcquisitionWorkflow` | [手動取得のCoreテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Distribution.cs)は、4 KiB境界の復号と応答末尾が未完でも使える先行リンクを要求先・保存バイトで確認し、単体と一括のブラウザー代替、最終URI基準の純JSON、添付HTMLの除外を確認する。[収集のCoreテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs)は、未完のリンクを要求せず次候補と別譜面を続けること、共有ファイルと明示文書からの純JSON、添付の保存バイトと実体検査への受渡しを確認する。 |
 | 外部応答からの配布候補 | [PlaylistExternalPackageLookupService](../../../BeMusicSeeker/Models/Playlist/PlaylistExternalPackageLookupService.cs) | [PlaylistExternalPackageLookupServiceTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistExternalPackageLookupServiceTests.cs) |

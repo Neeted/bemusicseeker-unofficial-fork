@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -178,6 +179,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     private async Task<LookupResult> LookupAsync(string source, Target target, PlaylistCollectionRowUrls row)
     {
         string host = PlaylistExternalPackageLookupService.GetLookupHost(source);
+        string lastHost = null;
         Rejection rejection = Rejection.NoCandidate;
         void RecordRejection(Rejection reason)
         {
@@ -189,9 +191,14 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 if (target.Stage is not (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
                     || token.IsCancellationRequested) { return false; }
-                if (!IsHostStopped(destination)) { return !CollectionInstall.IsOwned(target.Md5); }
-                RecordRejection(Rejection.Unavailable);
-                return false;
+                if (IsHostStopped(destination))
+                {
+                    RecordRejection(Rejection.Unavailable);
+                    return false;
+                }
+                if (CollectionInstall.IsOwned(target.Md5)) { return false; }
+                lastHost = destination.IdnHost;
+                return true;
             }
             catch (Exception failure) { throw new InvalidOperationException("Playlist collection lookup could not check send permission.", failure); }
         }
@@ -201,7 +208,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         try
         {
             IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
-                (uri, failure) => RecordRejection(RecordCandidateFailure(failure, uri.Host, source)),
+                (uri, failure) => RecordRejection(RecordCandidateFailure(target.Md5, source, lastHost ?? uri.IdnHost, failure: failure)),
                 () => RecordRejection(Rejection.UnsupportedScheme)).ConfigureAwait(false);
             return new(candidates, rejection);
         }
@@ -212,25 +219,32 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
-            RecordRejection(RecordCandidateFailure(failure, host, source));
+            RecordRejection(RecordCandidateFailure(target.Md5, source, lastHost ?? host, failure: failure));
             return new([], rejection);
         }
     }
 
     private bool IsHostStopped(Uri destination) => stoppedHosts.ContainsKey(destination.IdnHost);
 
+    private static string GetHttpHost(Uri uri) => PlaylistCollectionJson.IsHttpUri(uri) ? uri.IdnHost : null;
+
     private bool IsCandidateFailure(Exception failure)
         => failure is HttpRequestException or IOException or InvalidDataException or FormatException
             || (failure is OperationCanceledException && !token.IsCancellationRequested);
 
-    private Rejection RecordCandidateFailure(Exception failure, string host, string source)
+    private Rejection RecordCandidateFailure(string md5, string source, string host, HttpStatusCode? status = null, Exception failure = null)
     {
-        if (failure is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) { return Rejection.NoCandidate; }
-        if (failure is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable })
+        status = (failure as HttpRequestException)?.StatusCode ?? status;
+        if (status == HttpStatusCode.NotFound) { return Rejection.NoCandidate; }
+        host = GetHttpHost((failure as AppHttpRequestException)?.ResponseUri) ?? host;
+        if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
         {
-            StopHost((failure as AppHttpRequestException)?.ResponseUri?.IdnHost ?? host);
+            StopHost(host);
         }
-        transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + Environment.NewLine + failure);
+        string target = PlaylistCollectionJson.IsChartMd5(md5) ? " md5=" + md5 : string.Empty;
+        string cause = status is { } code && (int)code is not (>= 200 and < 300) ? " status=" + ((int)code).ToString(CultureInfo.InvariantCulture)
+            : " exception=" + failure.GetType().Name;
+        transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + target + cause);
         return Rejection.Unavailable;
     }
 

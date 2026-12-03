@@ -2040,13 +2040,13 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(UrlDownloadIdleTimeoutSeconds)] = UrlDownloadIdleTimeoutSecondsRange.Normalize(value);
     }
 
-    /// <summary>本体・差分URL取り込みで共有する並列数です。欠損や無効な保存値は既定の5になります。</summary>
+    /// <summary>本体・差分URL取り込みで共有する並列数です。型付きの取得・設定では1～16を保持し、範囲外は既定の5になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("5")]
     public int PlaylistUrlImportConcurrency
     {
-        get => (int)this[nameof(PlaylistUrlImportConcurrency)];
+        get => PlaylistUrlImportConcurrencyRange.Normalize((int)this[nameof(PlaylistUrlImportConcurrency)]);
         set => this[nameof(PlaylistUrlImportConcurrency)] = PlaylistUrlImportConcurrencyRange.Normalize(value);
     }
 
