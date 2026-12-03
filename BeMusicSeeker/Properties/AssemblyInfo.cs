@@ -21,3 +21,4 @@ using System.Windows;
 [assembly: InternalsVisibleTo("BeMusicSeeker.Performance.Tests")]
 [assembly: InternalsVisibleTo("BeMusicSeeker.TestSupport")]
 [assembly: InternalsVisibleTo("WindowsProcessProbe")]
+[assembly: InternalsVisibleTo("BeMusicSeeker.ManualImages")]

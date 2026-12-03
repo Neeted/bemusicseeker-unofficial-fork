@@ -148,7 +148,7 @@ In an environment where the traditional BeMusicSeeker is already installed, exis
 
 On first launch, an initial setup dialog with language selection is shown.
 
-![Initial setup](img/初回設定.PNG)
+![Initial setup](img/manual/en/initial-setup.png)
 
 Choose a language, configure the required settings, add BMS directories, and press `Confirm BMS directories`. Then press `Start with this environment` to begin the first scan. Once preparation is complete, the Settings dialog closes and the first scan and other initialization continue in the main window. If initialization fails, the Settings dialog opens again after you close the error message, so you can correct the cause and press `Start with this environment` to retry. In LR2 linked mode, set the LR2 directory on the General page first. While any setting still needs correction, `Start with this environment` is unavailable. Use the entries under `Settings that need attention` at the bottom of the Settings dialog to go to each field and correct it.
 
@@ -183,6 +183,8 @@ Ordinary settings save when you select or check a value. Text fields save on Ent
 
 ### Settings That Need Attention
 
+![Settings that need attention and the corresponding field](img/manual/en/settings-guidance.png)
+
 When a setting required to start using the library has a problem, `Settings that need attention` appears at the bottom of the Settings dialog and lists each problem as "Page: reason". Click an entry, or select it and press Enter or Space, to open that page and bring the field into view. Pages with problems show a `!` mark in the category list, and the reason also appears below the field.
 
 In LR2 linked mode, while the LR2 settings cannot be loaded, the LR2 directory entry is listed first. If the LR2 directory is not set, it reads `Set the LR2 directory.` The playlist output destinations, the install destination, and the entry asking you to add and confirm a BMS directory are not listed until the LR2 settings can be loaded. If no BMS directory is registered, a single entry on the General page's BMS directories field asks you to add a BMS directory, select a new install destination, and confirm.
@@ -191,7 +193,7 @@ Using scores, external images, BMT output, and external players are not saved wh
 
 ### General
 
-![General Settings](img/設定_一般.PNG)
+![General Settings](img/manual/en/settings-general.png)
 
 Configure the language, operating mode, BMS directories, LR2 directory, beatoraja directory, and player to use.
 
@@ -246,7 +248,7 @@ See [Managing beatoraja Difficulty Tables](#managing-beatoraja-difficulty-tables
 
 ### Appearance
 
-![Settings Appearance](img/設定_外観.PNG)
+![Settings Appearance](img/manual/en/settings-appearance.png)
 
 Change settings related to themes and display.
 
@@ -258,7 +260,7 @@ Both settings use fonts installed on Windows. Characters missing from the select
 
 ### Playback
 
-![Playback Settings](img/設定_再生.PNG)
+![Playback Settings](img/manual/en/settings-playback.png)
 
 Select the player used to play charts. The built-in player is for simple audio-only preview playback. When using external players such as uBMplay, BMIIDXView2015, or LR2, specify the executable path.
 
@@ -266,7 +268,7 @@ Even in standalone mode, you can specify LR2body as the playback application. Th
 
 ### Audio
 
-![Audio Settings](img/設定_オーディオ.PNG)
+![Audio Settings](img/manual/en/settings-audio.png)
 
 Configure the internal player's output driver, device, sample rate, format, and volume. Choose `WASAPI (Shared)` (default), `WASAPI (Exclusive)`, or `ASIO`. Selecting a driver and device displays their capabilities. Changing the driver or device resets sample rate and format to Auto; changing the sample rate resets only the format to Auto.
 
@@ -288,7 +290,7 @@ Playback volume can also be adjusted from the panel. Conversion volume uses [Rec
 
 ### Recording
 
-![Recording Settings](img/設定_録音.PNG)
+![Recording Settings](img/manual/en/settings-recording.png)
 
 Configure the format, quality, sample rate, sample format, volume, and filename used by `Convert to audio file`. See [Converting to Audio Files](#converting-to-audio-files) for the operation.
 
@@ -335,7 +337,7 @@ If an output filename already exists, an available numbered filename is used.
 
 ### Playlist Settings
 
-![Playlist Settings](img/設定_プレイリスト.PNG)
+![Playlist Settings](img/manual/en/settings-playlist.png)
 
 Configure custom folder destinations and default folder types, the external table-list URI, URL completion, and play-log display presets.
 
@@ -349,7 +351,7 @@ Click `Add` or `Edit`, enter a preset name, and select several playlists. Use th
 
 ### Install
 
-![Install Settings](img/設定_インストール.PNG)
+![Install Settings](img/manual/en/settings-install.png)
 
 Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, and confirmation messages.
 
@@ -365,7 +367,7 @@ Select a new-install destination from the registered BMS directories and configu
 
 #### Import and new installation
 
-![Install Settings: Import and Estimation](img/設定_インストール_自動処理.PNG)
+![Import and new installation options in Install settings](img/manual/en/settings-install-intake.png)
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -376,7 +378,7 @@ Select a new-install destination from the registered BMS directories and configu
 
 #### Automatic destination estimation
 
-![Install Settings: Automatic Destination Estimation](img/設定_インストール_自動推定.PNG)
+![Install Settings: Automatic Destination Estimation](img/manual/en/settings-install-estimation.png)
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -390,7 +392,7 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 
 #### Overwriting and source package cleanup
 
-![Install Settings: Overwriting and Confirmation](img/設定_インストール_ファイルと確認.PNG)
+![Install Settings: Overwriting and Confirmation](img/manual/en/settings-install-files.png)
 
 > [!CAUTION]
 > Installation moves, overwrites, or deletes actual files. Make a separate copy before proceeding if you want to keep the original distribution. Moved source files are removed even when source package cleanup is OFF.
@@ -410,13 +412,13 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 
 ### Backup
 
-![Backup Settings](img/設定_バックアップ.PNG)
+![Backup Settings](img/manual/en/settings-backup.png)
 
 Back up or restore playlists and configure automatic backups of LR2 files. See [Backup / Uninstall](#backup--uninstall) for operations, destinations, and restoration.
 
 ### Advanced
 
-![Settings Advanced](img/設定_詳細.PNG)
+![Settings Advanced](img/manual/en/settings-advanced.png)
 
 Configure message display, initialization, LR2 integration, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
 
@@ -471,7 +473,7 @@ Both ascending and descending orders are prepared. `Standard` includes every col
 
 ### Right-click settings
 
-![Right-click Settings](img/設定_右クリック設定.PNG)
+![Right-click Settings](img/manual/en/settings-context.png)
 
 Edit `Open web pages` and `Open with a program` entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.
 
@@ -500,7 +502,7 @@ Correct field errors before confirming the selected action. Disabled entries als
 
 ### Automatic Updates
 
-![Automatic Update](img/auto_update_dialog.png)
+![Automatic Update](img/manual/en/update-dialog.png)
 
 When a newer version is found at startup, the automatic update dialog is shown. Pressing `Update` downloads the selected update package, verifies it, closes the app, and lets the updater replace the files. After the update completes, the app restarts automatically.
 
@@ -519,7 +521,9 @@ If automatic update fails, or if you prefer to inspect the release manually, pre
 
 The status bar shows startup progress such as settings and file checks, chart loading, and preparation for install-destination estimation. Chart information completion and playlist, score, and maintenance loading may continue after the application becomes usable.
 
-![Progress Display](img/進捗表示.PNG)
+When you reload the library, the status bar shows the current task. Here it is checking and parsing changes to chart files.
+
+![Status bar showing “Reload file differences” at step 4 of 7](img/manual/en/progress.png)
 
 ### Operations That Cannot Run Together
 
@@ -564,6 +568,8 @@ Reload failures are summarized in the playlist summary `STATUS` column and in th
 
 ## Screen Layout
 
+![Navigation tree and library list in the main window](img/manual/en/overview.png)
+
 The main screen consists of the left sidebar and the list area on the right.
 
 The left sidebar contains trees for the library, playlists, install, maintenance, and so on. The list on the right displays the chart list, playlist detail, playlist summary, pending packages, or maintenance results depending on the selected screen.
@@ -577,7 +583,7 @@ In the library list, you can search, play, and organize registered charts.
 **It has a powerful search syntax. See the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).**
 You can use field specifiers such as `title:`, `artist:`, `playlist:`, and `rate:`, as well as exclusion search, OR, regular expressions, and numeric range searches. Cells with background colors in columns such as `TOTAL` and `DIFFICULTY` indicate that the value was undefined. They can be searched with terms such as `total:undef`.
 
-![Library search example](img/一覧_ライブラリ_検索例.PNG)
+![Library search example](img/manual/en/library-search.png)
 
 Click a column header to sort. Many columns can be displayed, including `TITLE`, `ARTIST`, `PATH`, `LEVEL`, and `CLEAR`. Column visibility and order can be changed from the header context menu.
 
@@ -598,7 +604,7 @@ In lists such as the library, playlist detail, and install / pending views, you 
 
 ### Context Menu
 
-![Library context menu](img/一覧_ライブラリ_コンテキストメニュー.PNG)
+![Library context menu](img/manual/en/library-context.png)
 
 Right-clicking a chart row or playlist row opens operations for the selected row. The items shown vary depending on the current screen and selected row type, such as the normal library, playlist detail, unowned charts, pending, new, or maintenance screens.
 
@@ -665,6 +671,8 @@ Rename BMS-family charts to `.bmx` and PMS-family charts to `.pmx` so they are n
 Choose `Delete file` → `Rename to invalid extension (*.bmx/*.pmx)`. If a same-name file has different contents, or a same-name folder exists, an available numbered name such as `name(1).bmx` is used. Processed charts are removed from the library list or pending package.
 
 ### Checking Chart Properties
+
+![Resource information in chart properties](img/manual/en/chart-properties.png)
 
 Select one chart with a local file and choose `Chart properties` from the list context menu. Charts inside pending packages are supported too. The chart is read from its original file; resources are checked against the configured installation destination, or the first candidate if unset, or the current location if neither exists. Bundled resources that would be installed are included for destinations and candidates. Multiple selections and unowned charts are unavailable.
 
@@ -745,6 +753,8 @@ playlist:"Satellite Sub"
 
 ### Completion, History, and Favorites
 
+![Suggestions, history, and favorites in the search field](img/manual/en/search-suggestions.png)
+
 Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
 For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).
 
@@ -757,6 +767,8 @@ Double-click a chart or press Enter to play it. Select the player in [Playback s
 For external playback, specify the appropriate executable. To open bmson in an external application, use an application that supports it through `Open with default app` or a similar operation.
 
 ### Playback Panel Controls
+
+![Chart playback panel and seek bar](img/manual/en/playback-panel.png)
 
 Panel buttons provide play / pause, stop, previous / next track, and rewind / fast-forward while held. Click or drag the position slider to seek. Buttons on the right change panel size and switch between artwork and player display. Available operations depend on the selected player.
 
@@ -790,7 +802,7 @@ In BeMusicSeeker, installed difficulty tables and custom playlists can be manage
 
 ### Playlist Summary
 
-![Playlist summary](img/一覧_プレイリストサマリー.PNG)
+![Playlist summary](img/manual/en/playlist-summary.png)
 
 The playlist summary lists each playlist's chart count, owned count, unowned count, ownership rate, external sync status, and beatoraja `.bmt` output settings. You can click `NAME`, `PREFIX`, or `SYMBOL` cells to edit them inline; If you show the hidden-by-default `FOLDER NAME` column, you can edit the playlist properties folder name from the list. When the folder name is unset, the playlist-name-derived folder name is shown with a background color indicating that it is actually unset. If you show the hidden-by-default `HEADER` and `DATA` columns, you can open the resolved header and data URIs, including relative URIs resolved from the page/header URI.
 
@@ -825,7 +837,7 @@ The external-data initialization section reloads the external playlist URL regar
 
 ### Playlist Detail
 
-![Playlist Detail](img/一覧_プレイリスト詳細.PNG)
+![Playlist Detail](img/manual/en/playlist-detail.png)
 
 Inspect owned and unowned charts in the playlist. If the same chart is listed more than once in a folder, the playlist uses the comment and URL from the first row. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
 
@@ -905,7 +917,7 @@ The status bar shows how many charts have been processed and which sources are b
 
 ### Playlist Lamp Viewer
 
-![Playlist Lamp Viewer](img/プレイリスト_ランプビューア.PNG)
+![Playlist Lamp Viewer](img/manual/en/playlist-lamps.png)
 
 #### How to Open
 
@@ -972,7 +984,7 @@ With the keep-existing-files option enabled, disabling global output stops autom
 
 Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose `Import playlists`. By default, external table HTML is limited to `10 MiB`; header and chart-data JSON are each limited to `100 MiB`. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)).
 
-![Import playlists](img/プレイリストをインポート.png)
+![Import playlists](img/manual/en/playlist-import.png)
 
 | Tab | How to choose |
 | --- | --- |
@@ -1022,11 +1034,11 @@ Properties such as the playlist name and folder settings are saved in the in-app
 > [!NOTE]
 > The folder prefix is saved as a local setting. Even for externally synced playlists, a folder prefix changed from Properties or the playlist summary is not reset from external data during normal reloads. To restore the external-data default, use `Bulk edit...` in the playlist summary and run `Initialize from external data`.
 
-![Playlist properties general](img/プレイリストプロパティ_一般.PNG)
+![Playlist properties general](img/manual/en/playlist-properties-general.png)
 
 In the `Folder` category, you can set the sort key and ascending / descending order for items inside folders, as well as the order of folders. For externally synced playlists, editing items that conflict with the sync source is restricted. If synchronization replaces a row while you are editing it, saving the old row is rejected. Select the latest row and make the edit again.
 
-![Playlist properties folder](img/プレイリストプロパティ_フォルダ.PNG)
+![Playlist properties folder](img/manual/en/playlist-properties-folder.png)
 
 In the `Custom folder` category, you can set the output folder types, `OUTPUT`, and output names. Save changes with `OK`.
 
@@ -1034,7 +1046,7 @@ Enter a single folder name without a path. Names containing `\` or `/`, absolute
 
 When the entry unit is folder, level-folder output and sorting by level or added date are unavailable.
 
-![Playlist properties custom folder](img/プレイリストプロパティ_カスタムフォルダ.PNG)
+![Playlist properties custom folder](img/manual/en/playlist-properties-custom.png)
 
 ### Custom Folder Output
 
@@ -1167,11 +1179,11 @@ Use [multiple-row selection](#selecting-and-editing-rows) to estimate and instal
 `New` shows packages immediately after installation. Temporary warnings shown before installation are re-evaluated according to the post-installation state.
 For example, a differential chart by itself is typically added to `Pending` with `WAV 0%`, but after successful installation it appears under `New` with `WAV 100%`.
 
-![Install New](img/一覧_インストール_新規.PNG)
+![Install New](img/manual/en/install-new.png)
 
 ### Pending
 
-![Install Pending](img/一覧_インストール_保留.PNG)
+![Install Pending](img/manual/en/install-pending.png)
 
 `Pending` contains packages not yet installed. Check or correct their destination before installation. For pending packages restored at startup, select them and run `Install` → `Estimate install destination` from the context menu. You can also re-estimate using [Install-Destination Estimation](#install-destination-estimation).
 
@@ -1265,7 +1277,7 @@ BMS / PMS / bmson chart files use adjusted names such as `chart_.bms` on same-na
 > [!CAUTION]
 > Permanent package deletion bypasses the Recycle Bin, and resource overwrite can replace existing files. Check the package and destination and keep any files you need before proceeding.
 
-![Install Pending Advanced Features](img/一覧_インストール_保留_高度な機能.PNG)
+![Install Pending Advanced Features](img/manual/en/install-advanced.png)
 
 The pending tree provides advanced cleanup features.
 
@@ -1281,7 +1293,7 @@ The pending tree provides advanced cleanup features.
 
 ### LR2 Compatibility Warnings
 
-![LR2 Compatibility Warnings](img/一覧_LR2互換性警告.PNG)
+![LR2 Compatibility Warnings](img/manual/en/maintenance-lr2.png)
 
 `LR2 compatibility warnings` lists charts that may cause problems during song selection or playback in LR2. LR2 assumes CP932 / Shift_JIS filenames and old path-length limits in many parts of its processing, so BeMusicSeeker checks both the chart-file path itself and resource definitions inside BMS files, such as audio, image, and video references.
 
@@ -1298,7 +1310,7 @@ BeMusicSeeker does not delete these charts; it only visualizes them as warnings.
 
 ### Zero-Note Search
 
-![Zero-Note Search](img/一覧_ゼロノート検索.PNG)
+![Zero-Note Search](img/manual/en/maintenance-zero.png)
 
 Inspect charts parsed as `0 notes`. Run `Check zero-note notation` from the context menu to check the actual file for notation resembling normal or long notes. A WARNING appears when the metadata and file contents disagree.
 
@@ -1306,19 +1318,19 @@ This display alone does not prove a chart is empty. `#RANDOM` / `#IF` branches a
 
 ### Parse Errors
 
-![Chart Metadata Parse Failure](img/一覧_解析エラー.PNG)
+![Chart Metadata Parse Failure](img/manual/en/maintenance-errors.png)
 
 Inspect charts whose metadata parsing failed and read the WARNING details for the cause. To retry after temporary load or similar problems, see [Retrying Metadata Parsing](#retrying-metadata-parsing).
 
 ### Garbled Text Check
 
-![Garbled Text Check](img/一覧_文字化けチェック.PNG)
+![Garbled Text Check](img/manual/en/maintenance-encoding.png)
 
 This view checks charts with character-encoding estimation issues. Manual correction lets you choose from candidates such as Japanese, Korean, and Chinese encodings.
 
 ### Duplicate File Check
 
-![Duplicate File Check](img/一覧_重複ファイルチェック.PNG)
+![Duplicate File Check](img/manual/en/maintenance-duplicates.png)
 
 This view finds files that can be judged as the same chart and lets you inspect duplicate charts together. Both BMS-family files and bmson are compared by MD5 to find duplicate candidates.
 
@@ -1358,7 +1370,7 @@ For failed moves or merges, see [File Moving or Merging Fails](#file-moving-or-m
 
 #### Organize Multiple Groups from Merge Candidates
 
-![Merge candidates](img/一覧_重複ファイルチェック_統合候補一覧.PNG)
+![Merge candidates](img/manual/en/maintenance-merge.png)
 
 > [!CAUTION]
 > `Organize selected groups` moves the files in every folder other than `KEEP` into the `KEEP` folder and deletes the source folders. This cannot be undone. For same-name audio, BGA, and other files with different content, only one remains according to [Smart Overwrite](#smart-overwrite). Review groups whose `STATUS` is `Caution` or `Unchecked` before organizing them.
@@ -1601,7 +1613,7 @@ The check marks, check results, the conditions in the search and exclude boxes, 
 
 ### Resource Shortage Check
 
-![Resource Shortage Check](img/一覧_構成ファイルフルスキャン.PNG)
+![Resource Shortage Check](img/manual/en/maintenance-resources.png)
 
 This view checks missing WAV, BGA, video, image, and similar resources. `Resource shortage check` in the tree lists charts with any missing resource. Its child `Missing audio` lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use `Ignore list` to see them.
 
@@ -1615,7 +1627,7 @@ An explicitly specified invalid auxiliary image path or parent-folder reference 
 
 ## Play Log
 
-![Play Log](img/一覧_プレイログ.PNG)
+![Play Log](img/manual/en/play-history.png)
 
 The `Play Log` tree shows LR2 or beatoraja play history in the main list.
 

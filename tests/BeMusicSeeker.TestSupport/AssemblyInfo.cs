@@ -9,3 +9,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("BeMusicSeeker.Compatibility.Tests")]
 [assembly: InternalsVisibleTo("BeMusicSeeker.Performance.Tests")]
 [assembly: InternalsVisibleTo("WindowsProcessProbe")]
+[assembly: InternalsVisibleTo("BeMusicSeeker.ManualImages")]

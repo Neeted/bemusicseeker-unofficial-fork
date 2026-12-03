@@ -1,0 +1,102 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using BeMusicSeeker.TestSupport.Wpf;
+using BeMusicSeeker.ViewModels;
+
+namespace BeMusicSeeker.ManualImages;
+
+/// <summary>表示中の実画面を 96 DPI の PNG として今回の言語の出力先に保存します。</summary>
+internal sealed partial class ManualCapture(CultureInfo culture, string outputDirectory)
+{
+    /// <summary>見本と製品の表示に共通の撮影言語です。</summary>
+    internal CultureInfo Culture { get; } = culture;
+
+    /// <summary>表示中の本番ビューから、操作・撮影する名前付き要素を取得します。</summary>
+    internal static T Find<T>(FrameworkElement view, string name) where T : FrameworkElement
+        => view.FindName(name) as T ?? throw new InvalidOperationException($"表示部品 {name} が見つかりません。");
+
+    /// <summary>テンプレートやポップアップの中で実際に生成された表示要素を探索します。</summary>
+    internal static IEnumerable<T> VisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) { yield return match; }
+            foreach (T nested in VisualChildren<T>(child)) { yield return nested; }
+        }
+    }
+
+    /// <summary>説明対象の画面状態が成立していない場合に撮影を停止します。</summary>
+    internal static void Require(bool condition, string message)
+    {
+        if (!condition) { throw new InvalidOperationException(message); }
+    }
+
+    /// <summary>実際の表示要素を、その内容が占める範囲で保存します。</summary>
+    internal void Save(string id, FrameworkElement visual) => SaveWithPopups(id, visual);
+
+    /// <summary>別の表示ツリーを持つメニュー等を、背景上の指定位置に重ねて保存します。</summary>
+    internal void SaveWithPopup(string id, FrameworkElement background, FrameworkElement popup, Point anchor)
+        => SaveWithPopups(id, background, (popup, anchor));
+
+    /// <summary>階層メニューの各表示ツリーを背景からの DIP 座標に順に描きます。</summary>
+    internal void SaveWithPopups(string id, FrameworkElement background, params (FrameworkElement Popup, Point Anchor)[] overlays)
+    {
+        Console.WriteLine($"{Culture.Name} {id}");
+        TestUiDispatcherHost.ProcessQueuedPresentation();
+        if (!Equals(ResourceService.Current.DisplayCulture, Culture))
+        {
+            throw new InvalidOperationException($"{id}: 表示言語が {Culture.Name} と一致しません。");
+        }
+        FrameworkElement content = ContentOf(background);
+        var drawing = new DrawingVisual();
+        var bounds = new Rect(content.RenderSize);
+        using (DrawingContext context = drawing.RenderOpen())
+        {
+            context.DrawRectangle(Brushes.White, null, bounds);
+            Paint(context, content, bounds);
+            foreach ((FrameworkElement? popup, Point anchor) in overlays)
+            {
+                FrameworkElement overlay = ContentOf(popup);
+                var overlayBounds = new Rect(anchor, overlay.RenderSize);
+                if (!bounds.Contains(overlayBounds))
+                {
+                    throw new InvalidOperationException($"{id}: ポップアップ {overlayBounds} が撮影範囲 {bounds} に収まりません。");
+                }
+                Paint(context, overlay, overlayBounds);
+            }
+        }
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height),
+            96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(drawing);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = new FileStream(Path.Combine(outputDirectory, $"{id}.png"), FileMode.CreateNew);
+        encoder.Save(file);
+    }
+
+    private static FrameworkElement ContentOf(FrameworkElement element)
+    {
+        // Windows のタイトルバーを除く。WPF が実際に配置したクライアント領域を撮影する。
+        FrameworkElement content = element is Window { Content: FrameworkElement client } ? client : element;
+        content.UpdateLayout();
+        if (!content.IsVisible || content.ActualWidth <= 0 || content.ActualHeight <= 0)
+        {
+            throw new InvalidOperationException($"撮影対象 {content.GetType().Name} が表示されていません。");
+        }
+        return content;
+    }
+
+    private static void Paint(DrawingContext context, FrameworkElement element, Rect destination)
+    {
+        var brush = new VisualBrush(element)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(element.RenderSize),
+            Stretch = Stretch.Fill
+        };
+        context.DrawRectangle(brush, null, destination);
+    }
+}
