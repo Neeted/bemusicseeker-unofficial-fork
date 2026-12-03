@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -545,7 +546,24 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     {
         using var deadline = new CancellationTokenSource(idleTimeout, timeProvider);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        return await source.ReadAsync(buffer, 0, count, cancellation.Token).ConfigureAwait(false);
+        try { return await source.ReadAsync(buffer, 0, count, cancellation.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException failure) when (failure.CancellationToken == cancellation.Token
+            && IsCollectionTransportCancellation(failure, cancellationToken))
+        {
+            // 受信のみを正規化し、一時領域の書込みや回収で起きた故障を呼出元に残します。
+            throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
+    /// <summary>収集を止めたとき、HTTPの待機中に停止した通信を判定します。期限切れや資源解放の故障には使いません。</summary>
+    internal static bool IsCollectionTransportCancellation(OperationCanceledException failure, CancellationToken token)
+    {
+        if (!token.IsCancellationRequested || !failure.CancellationToken.IsCancellationRequested) { return false; }
+
+        // HTTPの期限や送信に使う連結tokenの境界で、取消例外を包み直すことがあります。
+        Exception cause = failure.InnerException;
+        while (cause is OperationCanceledException canceled) { cause = canceled.InnerException; }
+        return cause is null or IOException or SocketException;
     }
 
     private static string GetQueryParameter(Uri uri, string name)

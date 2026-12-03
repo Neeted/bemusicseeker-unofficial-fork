@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using Ribbit.Net;
@@ -72,7 +73,13 @@ internal sealed partial class PlaylistCollectionWorkflow
         try
         {
             token.ThrowIfCancellationRequested();
-            AppHttpResponse response = await transfer.OpenCollectionResponseAsync(uri, options, CanSendTo, token).ConfigureAwait(false);
+            AppHttpResponse response;
+            try { response = await transfer.OpenCollectionResponseAsync(uri, options, CanSendTo, token).ConfigureAwait(false); }
+            catch (OperationCanceledException failure) when (selected != null
+                && PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
+            {
+                return null;
+            }
             if (response == null) { return null; }
             using (var scope = new CollectionResponseScope(response))
             {
@@ -155,6 +162,12 @@ internal sealed partial class PlaylistCollectionWorkflow
             RecordCandidateFailure(failure, uri.Host, offer.Source);
             return new Hop(null, null, false, false, null, UnsupportedScheme: true);
         }
+        catch (OperationCanceledException failure) when (selected != null && token.IsCancellationRequested
+            && failure.CancellationToken == token && failure.InnerException == null)
+        {
+            // 読取りや保存が探索の取消で止まった応答は引渡し対象に入りません。
+            return null;
+        }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
             RecordCandidateFailure(failure, uri.Host, offer.Source);
@@ -228,7 +241,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         var artifacts = new HashSet<PlaylistCollectionArtifact>(ReferenceEqualityComparer.Instance);
         foreach ((Payload payload, List<(Hop Hop, string Source)> aliases) in byPayload)
         {
-            token.ThrowIfCancellationRequested();
+            shutdownToken.ThrowIfCancellationRequested();
             foreach ((Hop hop, string source) in aliases.Where(alias => !ChartFileKindResolver.IsSupportedChartFilePath(alias.Hop.FileName)))
             {
                 PlaylistCollectionArtifact artifact = await GetInspection(payload, hop, source, additional: true).ConfigureAwait(false);
@@ -249,19 +262,21 @@ internal sealed partial class PlaylistCollectionWorkflow
 
     private async Task<PlaylistCollectionArtifact> InspectPayloadAsync(Payload payload, Hop hop, string source)
     {
-        token.ThrowIfCancellationRequested();
+        // 保存を終えた自動収集の原本は、利用者取消後も同じ検査を合流して使います。
+        CancellationToken inspectionToken = selected == null ? token : shutdownToken;
+        inspectionToken.ThrowIfCancellationRequested();
         using Activity activity = BeginActivity(PlaylistCollectionStage.Estimate, source, hop.FileName);
-        token.ThrowIfCancellationRequested();
+        inspectionToken.ThrowIfCancellationRequested();
         PlaylistCollectionArtifact artifact;
         if (hop.IsStableName && string.Equals(Path.GetFileName(payload.File), hop.FileName, StringComparison.Ordinal))
         {
             stagedFiles.TryRemove(payload.File, out _);
-            artifact = await install.InspectAsync(payload.File, token).ConfigureAwait(false);
+            artifact = await install.InspectAsync(payload.File, inspectionToken).ConfigureAwait(false);
         }
         else
         {
             // 物理名を短縮した場合や別の実効名で参照され得る場合は、原本を借用して実効名を検査します。
-            artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, token, payload.InspectedArchives).ConfigureAwait(false);
+            artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, inspectionToken, payload.InspectedArchives).ConfigureAwait(false);
         }
 
         bool firstInspection = artifact?.InspectedArchiveFormat == null || (payload.InspectedArchives ??= []).Add(artifact);

@@ -125,6 +125,8 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private long playlistCollectionProgressRevision;
 
+    private bool playlistCollectionFinalizing;
+
     private IReadOnlyList<PlaylistCollectionActivity> playlistCollectionActivities = [];
 
     internal event Action PlaylistUrlInstallTreeExpansionRequested;
@@ -596,7 +598,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                 {
                     var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
                         install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress));
-                    execution = await workflow.RunAsync(targets, cancellation.Token).ConfigureAwait(false);
+                    execution = await workflow.RunAsync(targets, cancellation.Token, playlistUrlShutdownCancellation.Token).ConfigureAwait(false);
                 }
                 else if (cancellation.IsCancellationRequested)
                 {
@@ -627,20 +629,19 @@ public sealed partial class PlaylistWorkspaceViewModel
             }
             playlistCollectionProgressRevision = progress.Revision;
             playlistCollectionActivities = progress.Activities;
+            playlistCollectionFinalizing = progress.IsFinalizing;
             UpdatePlaylistUrlDownloadStatus(true, playlistUrlAcquisitionTotalCount, progress.Completed,
-                string.Empty, !cancellation.IsCancellationRequested, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+                string.Empty, canCancel: true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
         }
     }
 
+    /// <summary>現在の取得を取り消します。自動収集の最終受付に入った要求には適用しません。</summary>
     internal void CancelPlaylistUrlDownload()
     {
         lock (playlistUrlAcquisitionSync)
         {
             CancellationTokenSource cancellation = playlistUrlAcquisitionCancellation;
-            if (cancellation == null || cancellation.IsCancellationRequested)
-            {
-                return;
-            }
+            if (!CanCancelPlaylistUrlDownload(cancellation)) { return; }
             cancellation.Cancel();
             playlistUrlAcquisitionWorkflow.LogDownload(
                 "playlist_url_download cancel_requested completed="
@@ -659,6 +660,10 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
     }
 
+    // 表示の更新と古い表示から届く操作を、同じロック内の状態で判定します。
+    private bool CanCancelPlaylistUrlDownload(CancellationTokenSource cancellation) =>
+        cancellation?.IsCancellationRequested == false && !playlistCollectionFinalizing;
+
     private CancellationTokenSource BeginPlaylistUrlAcquisition(int totalCount, string currentDisplayName, PlaylistUrlAcquisitionKind kind)
     {
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(playlistUrlShutdownCancellation.Token);
@@ -674,6 +679,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             playlistUrlAcquisitionCurrentDisplayName = currentDisplayName ?? string.Empty;
             playlistUrlAcquisitionKind = kind;
             playlistCollectionProgressRevision = 0;
+            playlistCollectionFinalizing = false;
             playlistCollectionActivities = [];
             playlistUrlAcquisitionCancellation = cancellation;
             return cancellation;
@@ -723,7 +729,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                     totalCount,
                     completedCount,
                     currentDisplayName,
-                    canCancel && playlistUrlAcquisitionCancellation?.IsCancellationRequested == false,
+                    canCancel && CanCancelPlaylistUrlDownload(playlistUrlAcquisitionCancellation),
                     kind,
                     playlistCollectionActivities));
         }

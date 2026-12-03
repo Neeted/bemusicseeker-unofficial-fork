@@ -31,7 +31,7 @@ internal sealed record PlaylistCollectionResult(int Total, int AlreadyOwned, int
 internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Result, Exception Failure);
 
 /// <summary>並行する作業を表示へ渡す、順序付きのスナップショットです。</summary>
-internal sealed record PlaylistCollectionProgress(long Revision, int Completed, IReadOnlyList<PlaylistCollectionActivity> Activities);
+internal sealed record PlaylistCollectionProgress(long Revision, int Completed, IReadOnlyList<PlaylistCollectionActivity> Activities, bool IsFinalizing);
 
 /// <summary>URLの取得と実照合を共有し、手動取込みまたは自動収集を一回実行します。</summary>
 internal sealed partial class PlaylistCollectionWorkflow(
@@ -182,23 +182,35 @@ internal sealed partial class PlaylistCollectionWorkflow(
     /// <summary>手動取得で使った原本のうち、検査セッションへ移していない原本を回収します。</summary>
     internal Task ReclaimManualStagingAsync() => transfer.ReclaimStagedFilesAsync(stagedFiles.Keys.ToArray());
 
-    /// <summary>実行中の取得を合流し、段階ごとに採択した入力だけを導入へ渡します。</summary>
-    internal async Task<PlaylistCollectionExecution> RunAsync(IReadOnlyList<PlaylistCollectionTarget> inputs, CancellationToken cancellationToken)
+    /// <summary>探索を合流し、通常終了と利用者取消のどちらでも取得済みの入力を最終受付へ渡します。</summary>
+    /// <param name="inputs">選択順の収集対象。</param>
+    /// <param name="searchCancellation">利用者取消または終了要求で探索と先行適用を止めます。</param>
+    /// <param name="shutdownCancellation">保存済み入力の検査と最終受付を止める終了要求。</param>
+    internal async Task<PlaylistCollectionExecution> RunAsync(IReadOnlyList<PlaylistCollectionTarget> inputs,
+        CancellationToken searchCancellation, CancellationToken shutdownCancellation)
     {
         Target[] targets = inputs.Select((input, index) => new Target(input, index)).ToArray();
         selected = targets.ToDictionary(target => target.Md5, StringComparer.OrdinalIgnoreCase);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(searchCancellation);
         token = stop.Token;
+        // 受付前の終了取消と、受理済みの検査・導入が返す実故障を同じ例外tokenで扱わないようにします。
+        using var shutdownStop = CancellationTokenSource.CreateLinkedTokenSource(shutdownCancellation);
+        shutdownToken = shutdownStop.Token;
         Exception operationFailure = null;
         try
         {
-            await SearchAndApplyAsync(EnumerateChartSearches(targets), options.CollectionConcurrency, stop).ConfigureAwait(false);
+            try
+            {
+                await SearchAndApplyAsync(EnumerateChartSearches(targets), options.CollectionConcurrency, stop).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException failure) when (searchCancellation.IsCancellationRequested && IsCancellation(failure, token))
+            {
+                // 探索で送った取消は、開始済み作業の合流後にだけ最終受付へ進めます。
+            }
+            shutdownToken.ThrowIfCancellationRequested();
+            await FinalizeAcquiredAsync(targets).ConfigureAwait(false);
         }
-        catch (OperationCanceledException failure) when (cancellationToken.IsCancellationRequested
-            && !ReferenceEquals(failure, installFailure) && failure.InnerException == null)
-        {
-            // 開始済み作業の合流と、各Applyが返した確定事実は上記の境界で扱います。
-        }
+        catch (OperationCanceledException failure) when (IsCancellation(failure, shutdownToken)) { }
         catch (Exception failure) { operationFailure = failure; }
 
         if (!stagedFiles.IsEmpty)
@@ -218,7 +230,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             }
             else if (target.Outcome == Outcome.Unfinished)
             {
-                SetOutcome(target, cancellationToken.IsCancellationRequested ? Outcome.Canceled : Outcome.Missing);
+                SetOutcome(target, searchCancellation.IsCancellationRequested ? Outcome.Canceled : Outcome.Missing);
             }
         }
         PublishProgress(() => completed = targets.Length);
@@ -231,6 +243,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
             additionalInstalled.Count, additionalPending.Count);
         return new PlaylistCollectionExecution(result, operationFailure);
     }
+
+    private bool IsCancellation(OperationCanceledException failure, CancellationToken expected) =>
+        expected.IsCancellationRequested && failure.CancellationToken == expected
+        && failure.InnerException == null && !ReferenceEquals(failure, installFailure);
 
     private IEnumerable<Task> FindChart(Target target)
     {
@@ -470,27 +486,44 @@ internal sealed partial class PlaylistCollectionWorkflow(
         }
     }
 
-    private async Task ApplyReadyAsync(Queue<Target> prepared, Stage expected, int limit, Queue<SearchItem> ready,
-        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null)
+    private async Task ApplyReadyAsync(Queue<Target> prepared, Stage expected, int limit, Queue<SearchItem> ready)
     {
         var chosen = new List<Target>();
         bool keepUnresolved = expected != Stage.ChartReady;
-        while (chosen.Count < limit && prepared.TryDequeue(out Target target))
+        while (chosen.Count < limit && !token.IsCancellationRequested && prepared.TryDequeue(out Target target))
         {
             if (target.Stage != expected) { continue; }
-            if (StopSearching(target)) { target.Stage = Stage.Done; }
+            if (MarkAlreadyOwned(target)) { target.Stage = Stage.Done; }
             else { chosen.Add(target); }
         }
-        if ((chosen.Count == 0 && acquired?.Count is not > 0) || token.IsCancellationRequested) { return; }
+        if (chosen.Count == 0 || token.IsCancellationRequested) { return; }
 
         if (!keepUnresolved) { IncludeCompanionCharts(chosen); }
         chosen.Sort((first, second) => first.Index.CompareTo(second.Index));
+        using Activity activity = BeginActivity(PlaylistCollectionStage.Install, null, null);
+        await ApplyAsync(chosen, keepUnresolved, token, ready).ConfigureAwait(false);
+    }
+
+    private async Task FinalizeAcquiredAsync(Target[] targets)
+    {
+        using Activity activity = BeginActivity(PlaylistCollectionStage.Install, null, null, finalizing: true);
+        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = await InspectAcquiredPackagesAsync().ConfigureAwait(false);
+        var chosen = new List<Target>();
+        foreach (Target target in targets)
+        {
+            shutdownToken.ThrowIfCancellationRequested();
+            if (target.Stage != Stage.Done && target.Chart != null && !MarkAlreadyOwned(target)) { chosen.Add(target); }
+        }
+        await ApplyAsync(chosen, keepUnresolved: true, shutdownToken, acquired: acquired).ConfigureAwait(false);
+    }
+
+    private async Task ApplyAsync(List<Target> chosen, bool keepUnresolved, CancellationToken applyToken, Queue<SearchItem> ready = null,
+        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null)
+    {
+        if ((chosen.Count == 0 && acquired?.Count is not > 0) || applyToken.IsCancellationRequested) { return; }
         PlaylistCollectionInstallChoice[] choices = [.. chosen.Select(target => new PlaylistCollectionInstallChoice(
             target.Md5, target.Chart.Artifact, target.Body, target.BodyRequiresSelectedMd5))];
-
-        using Activity activity = BeginActivity(PlaylistCollectionStage.Install, null, null);
-        if (token.IsCancellationRequested) { return; }
-        PlaylistCollectionInstallResult result = await CollectionInstall.ApplyAsync(choices, keepUnresolved, token, acquired).ConfigureAwait(false);
+        PlaylistCollectionInstallResult result = await CollectionInstall.ApplyAsync(choices, keepUnresolved, applyToken, acquired).ConfigureAwait(false);
         foreach (Target target in chosen)
         {
             if (result.AlreadyOwned.Contains(target.Md5)) { SetOutcome(target, Outcome.AlreadyOwned); }
@@ -499,16 +532,14 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 bool isPending = result.Pending.Contains(target.Md5);
                 if (isPending) { SetOutcome(target, Outcome.Pending); }
-                if (!isPending && !keepUnresolved && result.Failure == null && !token.IsCancellationRequested)
+                else if (applyToken.IsCancellationRequested) { continue; }
+                else if (!keepUnresolved && result.Failure == null)
                 {
                     target.Stage = Stage.BodySearch;
                     ready.Enqueue(new SearchItem(target, Stage.BodySearch, FindBody(target).GetEnumerator()));
                     continue;
                 }
-                else if (!isPending && !token.IsCancellationRequested)
-                {
-                    SetOutcome(target, Outcome.Missing);
-                }
+                else { SetOutcome(target, Outcome.Missing); }
             }
             target.Stage = Stage.Done;
         }
@@ -526,7 +557,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 SetOutcome(target, Outcome.Installed);
             }
         }
-        if (acquired != null && result.Failure == null && !token.IsCancellationRequested)
+        if (acquired != null && result.Failure == null && !applyToken.IsCancellationRequested)
         {
             additionalPending.Clear();
         }
@@ -566,10 +597,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 {
                     continue;
                 }
-                if (StopSearching(target))
+                if (token.IsCancellationRequested) { return; }
+                if (MarkAlreadyOwned(target))
                 {
                     target.Stage = Stage.Done;
-                    if (token.IsCancellationRequested) { return; }
                     continue;
                 }
                 // 所持が未確定の間も、対象自身の探索で新しい要求を開始しないよう予約します。
@@ -582,9 +613,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
         }
     }
 
-    private bool StopSearching(Target target)
+    private bool StopSearching(Target target) => token.IsCancellationRequested || MarkAlreadyOwned(target);
+
+    private bool MarkAlreadyOwned(Target target)
     {
-        if (token.IsCancellationRequested) { return true; }
         if (selected == null || !CollectionInstall.IsOwned(target.Md5)) { return false; }
         SetOutcome(target, Outcome.AlreadyOwned);
         return true;

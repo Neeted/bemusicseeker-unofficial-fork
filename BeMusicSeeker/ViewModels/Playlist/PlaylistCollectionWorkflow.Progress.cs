@@ -16,6 +16,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     private long revision;
     private long publishedAt;
     private int completed;
+    private bool isFinalizing;
 
     // 通知先は任意の処理を行えるため、状態の書き換えと配送を別の境界にします。
     private void PublishProgress(Action update, bool throttle = false)
@@ -28,7 +29,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             long now = Stopwatch.GetTimestamp();
             if (throttle && Stopwatch.GetElapsedTime(publishedAt, now) < TimeSpan.FromMilliseconds(250)) { return; }
             publishedAt = now;
-            progress = new PlaylistCollectionProgress(++revision, completed, activities.Values.ToArray());
+            progress = new PlaylistCollectionProgress(++revision, completed, activities.Values.ToArray(), isFinalizing);
         }
         reportProgress(progress);
     }
@@ -44,12 +45,16 @@ internal sealed partial class PlaylistCollectionWorkflow
 
     private static bool IsCompleted(Outcome outcome) => outcome is not (Outcome.Unfinished or Outcome.Pending);
 
-    private Activity BeginActivity(PlaylistCollectionStage stage, string source, string displayName, long? total = null)
+    private Activity BeginActivity(PlaylistCollectionStage stage, string source, string displayName, long? total = null, bool finalizing = false)
     {
         if (selected == null || reportProgress == null) { return null; }
         string key = Interlocked.Increment(ref activitySequence).ToString(CultureInfo.InvariantCulture);
         var activity = new Activity(this, new PlaylistCollectionActivity(key, stage, source, displayName, 0, total));
-        PublishProgress(() => activities.Add(key, activity.Value));
+        PublishProgress(() =>
+        {
+            isFinalizing |= finalizing;
+            activities.Add(key, activity.Value);
+        });
         return activity;
     }
 

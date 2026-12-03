@@ -447,74 +447,115 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>取消は実導入の終端まで待ち、確定した導入・保留を保って未取得・未処理を別計上します。同時に導入が失敗した場合は確定件数と元の失敗を両方返します。</summary>
+    /// <summary>通常の最終導入では利用者取消を無効にし、終了要求は実導入と入力回収を待ちます。導入故障は終了要求と重なっても元の故障を返します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionApplyTerminal_KeepsFactsAndOriginalFailure(bool failed)
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task CollectionApplyTerminal_KeepsFactsAndOriginalFailure(bool shutdown, bool failed)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], missing = CollectionMd5s[3], owned = CollectionMd5s[4];
         string extraInstalled = CollectionMd5s[5], extraPending = new string('1', 32);
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
-        var originalFailure = new IOException("collection-install-test");
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Exception originalFailure = new IOException("collection-install-test");
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken searchToken = default;
         var install = new CollectionInstall
         {
             Owned = [owned],
             Inspect = bytes => CollectionArtifact(bytes switch { "a" => "af", "b" => "b1", _ => bytes }, installable: bytes == "a"),
-            Apply = async (choices, keep, _) =>
+            Apply = async (choices, keep, token) =>
             {
                 if (!keep)
                 {
+                    searchToken = token;
                     return choices.Any(choice => choice.Md5 == a)
                         ? CollectionInstallResult(owned: [a]) with { NewlyOwnedPackageMd5s = new HashSet<string> { a, extraInstalled } }
                         : CollectionInstallResult();
                 }
                 CollectionAssert.AreEqual(new[] { b, c }, choices.Select(choice => choice.Md5).ToArray());
                 Assert.IsTrue(choices.All(choice => choice.Body == null));
-                entered.TrySetResult();
+                using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult());
+                entered.TrySetResult(token);
                 await release.Task;
+                if (shutdown && failed) { originalFailure = new OperationCanceledException("collection-install-test", token); }
                 return CollectionInstallResult(pending: [b]) with { Failure = failed ? originalFailure : null, PendingPackageMd5s = new HashSet<string> { b, extraPending } };
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
         var progress = new ConcurrentQueue<PlaylistUrlDownloadStatusSnapshot>();
-        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Enqueue(status);
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) =>
+        {
+            hub.UpdatePlaylistUrlDownloadStatus(status);
+            progress.Enqueue(status);
+        };
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(owned), CollectionRow(missing), CollectionRow(a, "https://files.invalid/a.zip"),
              CollectionRow(b, "https://files.invalid/b.zip"), CollectionRow(c, "https://files.invalid/c.zip")]);
         try
         {
-            await AwaitCollectionSignalAsync(entered.Task, operation, "collection.install-started");
+            await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, operation, "collection.install-started")
+                .WaitAsync(TestContext.CancellationToken);
+            CancellationToken finalToken = await entered.Task;
+            Assert.IsTrue(finalToken.CanBeCanceled);
             workspace.CancelPlaylistUrlDownload();
-            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsFalse(searchToken.IsCancellationRequested);
+            Assert.IsFalse(finalToken.IsCancellationRequested);
             Assert.IsTrue(progress.Last().IsActive);
             Assert.IsFalse(progress.Last().CanCancel);
-            Assert.AreEqual(PlaylistCollectionStage.Install, progress.Last().Activities.Single().Stage);
+            Assert.AreEqual(OperationProgressAction.None, hub.Rows.Single(row => row.Key == "url").Action);
+            OperationProgressRow child = hub.PlaylistCollectionRows.Single();
+            Assert.AreEqual(Resources.Playlist_collection_install, child.Label);
+            Assert.AreEqual(OperationProgressAction.None, child.Action);
+            if (shutdown)
+            {
+                workspace.RequestPlaylistUrlShutdown();
+                await TestUiDispatcherHost.AwaitNotificationAsync(canceled.Task, operation, "collection.final-shutdown")
+                    .WaitAsync(TestContext.CancellationToken);
+                Assert.IsTrue(finalToken.IsCancellationRequested);
+            }
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsFalse(install.Disposed);
             Assert.IsEmpty(dialogs.Messages);
             release.TrySetResult();
-            if (failed)
+            if (shutdown && failed)
             {
-                IOException failure = await Assert.ThrowsExactlyAsync<IOException>(() => operation.WaitAsync(TestContext.CancellationToken));
+                OperationCanceledException failure = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+                    () => operation.WaitAsync(TestContext.CancellationToken));
                 Assert.AreSame(originalFailure, failure);
+                Assert.IsTrue(operation.IsFaulted);
+            }
+            else if (failed)
+            {
+                Assert.AreSame(originalFailure, await Assert.ThrowsExactlyAsync<IOException>(
+                    () => operation.WaitAsync(TestContext.CancellationToken)));
             }
             else { await operation.WaitAsync(TestContext.CancellationToken); }
             Assert.IsTrue(install.Disposed);
             Assert.IsTrue(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
             Assert.AreEqual(4, install.Applies.Count);
-            Assert.AreEqual(CollectionSummary(5, 1, 1, 1, 1, 1, extraInstalled: 1, extraPending: 1),
-                dialogs.Messages.Single().MessageBoxText);
+            if (shutdown) { Assert.IsEmpty(dialogs.Messages); }
+            else
+            {
+                Assert.AreEqual(CollectionSummary(5, 1, 1, 1, 2, 0, extraInstalled: 1, extraPending: 1),
+                    dialogs.Messages.Single().MessageBoxText);
+            }
             Assert.IsFalse(progress.Last().IsActive);
             Assert.IsEmpty(progress.Last().Activities);
+            Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsEmpty(hub.PlaylistCollectionRows);
         }
         finally
         {
             release.TrySetResult();
             try { await operation; }
-            catch (IOException error) when (ReferenceEquals(error, originalFailure)) { }
+            catch (Exception error) when (ReferenceEquals(error, originalFailure)) { }
         }
     }
 
@@ -566,6 +607,94 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             first.Release[0].TrySetResult(0);
             first.Terminal.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>保存後の応答解放中や検査中に利用者が取り消しても、実終端を待って完読済み配布物を既存の検査結果で一度だけ最終受付へ渡します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionCancellation_ReusesAnInspectionForACompletedResponse(bool cancelDuringInspection)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var releaseResponse = new ManualResetEventSlim();
+        string selected = CollectionMd5s[0], extra = CollectionMd5s[1];
+        var closingResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inspecting = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseInspection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri,
+            new ObservedCollectionStream(Encoding.UTF8.GetBytes("ab"), _ =>
+            {
+                closingResponse.TrySetResult();
+                releaseResponse.Wait();
+            }), uri, mediaType: "application/zip")));
+        PlaylistCollectionArtifact artifact = CollectionArtifact("ab", installable: true);
+        int finalCalls = 0;
+        var install = new CollectionInstall
+        {
+            InspectWithToken = async (_, token) =>
+            {
+                inspecting.TrySetResult(token);
+                await releaseInspection.Task;
+                token.ThrowIfCancellationRequested();
+                return artifact;
+            },
+            Apply = (_, _, _) => throw new AssertFailedException("探索取消後に先行適用が開始されました。"),
+            ApplyFinal = async (_, acquired, token) =>
+            {
+                Interlocked.Increment(ref finalCalls);
+                Assert.AreSame(artifact, acquired.Single());
+                Assert.AreEqual(await inspecting.Task, token);
+                return CollectionInstallResult() with { NewlyOwnedPackageMd5s = new HashSet<string> { selected, extra } };
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        var progress = new ConcurrentQueue<PlaylistUrlDownloadStatusSnapshot>();
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Enqueue(status);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(selected, "https://files.invalid/completed.zip")]);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(closingResponse.Task, operation, "collection.completed-response-disposal")
+                .WaitAsync(TestContext.CancellationToken);
+            if (cancelDuringInspection)
+            {
+                releaseResponse.Set();
+                await TestUiDispatcherHost.AwaitNotificationAsync(inspecting.Task, operation, "collection.early-inspection")
+                    .WaitAsync(TestContext.CancellationToken);
+            }
+            workspace.CancelPlaylistUrlDownload();
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.AreEqual(0, Volatile.Read(ref finalCalls));
+            releaseResponse.Set();
+            await TestUiDispatcherHost.AwaitNotificationAsync(inspecting.Task, operation, "collection.held-inspection")
+                .WaitAsync(TestContext.CancellationToken);
+            if (!cancelDuringInspection)
+            {
+                PlaylistUrlDownloadStatusSnapshot status = progress.Last();
+                Assert.IsFalse(status.CanCancel);
+                Assert.IsTrue(status.Activities.Any(activity => activity.Stage == PlaylistCollectionStage.Install));
+                workspace.CancelPlaylistUrlDownload();
+            }
+            CancellationToken inspectionToken = await inspecting.Task;
+            Assert.IsTrue(inspectionToken.CanBeCanceled);
+            Assert.IsFalse(inspectionToken.IsCancellationRequested);
+            Assert.IsFalse(install.Disposed);
+            releaseInspection.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.AreEqual(1, finalCalls);
+            CollectionAssert.AreEqual(new[] { "ab" }, install.Inspections.ToArray());
+            Assert.IsTrue(install.Disposed);
+            Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+            Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0, extraInstalled: 1), dialogs.Messages.Single().MessageBoxText);
+        }
+        finally
+        {
+            releaseResponse.Set();
+            releaseInspection.TrySetResult();
             await operation;
         }
     }
@@ -875,47 +1004,179 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>後続の導入確定と最終適用の間で取消した要求は先行確定結果を保ち、未確定差分を勝手に登録しません。</summary>
+    /// <summary>先行適用と部分受信の終端を待ち、本体探索中・適用待ちの差分と完読済みの対象外譜面を最終受付へ一度だけ渡します。終了や先行適用の故障が先なら最終受付を開始せず、最終受付中の終了では適用と回収の実終端まで待って先行確定を保ちます。</summary>
     [TestMethod]
-    public async Task CollectionDeferredApply_StopsOnCancellationBetweenStages()
+    [DataRow("cancel")]
+    [DataRow("cancel-then-shutdown")]
+    [DataRow("failure")]
+    [DataRow("shutdown")]
+    public async Task CollectionDeferredApply_UsesAcquiredInputsAfterCancellation(string terminal)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string a = CollectionMd5s[0], b = CollectionMd5s[1];
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(CollectionResponse(uri, uri.AbsolutePath.Substring(1, 1))));
-        bool terminalB = false;
+        using var body = new StagedBodyStream();
+        using var partial = new StagedBodyStream();
+        using var releaseCleanup = new ManualResetEventSlim();
+        bool finalShutdown = terminal == "cancel-then-shutdown";
+        bool expectsFinal = terminal == "cancel" || finalShutdown;
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], missing = CollectionMd5s[3], extra = CollectionMd5s[4];
+        string prior = CollectionMd5s[5];
+        var priorCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            switch (uri.AbsolutePath)
+            {
+                case "/a.zip": return CollectionResponse(uri, "a");
+                case "/prior.zip": return CollectionResponse(uri, "f");
+                case "/body.zip": return CollectionResponse(uri, body, uri);
+                case "/b.zip":
+                    await releaseB.Task;
+                    return CollectionResponse(uri, "be");
+                case "/partial.zip": return CollectionResponse(uri, partial, uri);
+                default: throw new AssertFailedException("取消後に新しい候補を要求しました。");
+            }
+        });
+        var early = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEarly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var final = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFinal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finalCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var original = new IOException("先行適用の故障");
+        IReadOnlyList<PlaylistCollectionInstallChoice>? beforeCancellation = null;
+        int finalCalls = 0;
         var install = new CollectionInstall
         {
-            Inspect = bytes => CollectionArtifact(bytes, installable: bytes == "b"),
-            Apply = (choices, keep, _) =>
+            CurrentOwned = md5 => md5 == prior && priorCommitted.Task.IsCompleted,
+            Inspect = bytes => CollectionArtifact(bytes, installable: bytes is "be" or "f"),
+            BeforeDispose = finalShutdown ? () =>
             {
-                Assert.IsFalse(keep, "取消後に最終適用を開始しません。");
-                if (choices.Single().Md5 == b)
+                cleanupEntered.TrySetResult();
+                releaseCleanup.Wait();
+            }
+            : null,
+            Apply = async (choices, keep, token) =>
+            {
+                Assert.IsFalse(keep);
+                if (choices.Any(choice => choice.Md5 == prior))
                 {
-                    terminalB = true;
-                    return Task.FromResult(CollectionInstallResult(owned: [b]));
+                    priorCommitted.TrySetResult();
+                    return CollectionInstallResult(owned: [prior]);
                 }
-                return Task.FromResult(CollectionInstallResult());
+                if (choices.Any(choice => choice.Md5 == b))
+                {
+                    beforeCancellation = choices;
+                    early.TrySetResult(token);
+                    await releaseEarly.Task;
+                    if (terminal == "failure") { return CollectionInstallResult() with { Failure = original }; }
+                }
+                return CollectionInstallResult();
+            },
+            ApplyFinal = async (choices, acquired, token) =>
+            {
+                Interlocked.Increment(ref finalCalls);
+                CollectionAssert.AreEqual(new[] { a, b }, choices.Select(choice => choice.Md5).ToArray());
+                Assert.IsTrue(choices.All(choice => choice.Body == null));
+                Assert.AreSame(beforeCancellation!.Single(choice => choice.Md5 == b).Chart, choices[1].Chart);
+                CollectionAssert.AreEquivalent(new[] { a, b, extra, prior }, acquired.SelectMany(artifact => artifact.Md5s).ToArray());
+                using CancellationTokenRegistration registration = token.Register(() => finalCanceled.TrySetResult());
+                final.TrySetResult(token);
+                await releaseFinal.Task;
+                if (token.IsCancellationRequested) { return CollectionInstallResult(); }
+                return CollectionInstallResult(owned: [b], pending: [a]) with { NewlyOwnedPackageMd5s = new HashSet<string> { b, extra } };
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
-        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
-        workspace.PlaylistUrlDownloadStatusChanged += (_, status) =>
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(3, "Urls"));
+        var progress = new ConcurrentQueue<PlaylistUrlDownloadStatusSnapshot>();
+        workspace.PlaylistUrlDownloadStatusChanged += (_, status) => progress.Enqueue(status);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(missing), CollectionRow(prior, "https://files.invalid/prior.zip"), CollectionRow(a, "https://files.invalid/body.zip", "https://files.invalid/a.zip"),
+             CollectionRow(b, diff: "https://files.invalid/b.zip"), CollectionRow(c, "https://files.invalid/partial.zip")]);
+        try
         {
-            if (terminalB && status.CanCancel && status.CompletedCount == 1
-                && status.Activities.All(item => item.Stage != PlaylistCollectionStage.Install))
+            partial.Release[0].TrySetResult(12);
+            await TestUiDispatcherHost.AwaitNotificationAsync(Task.WhenAll(body.Started[0].Task, partial.Started[1].Task, priorCommitted.Task), operation, "collection.prior-body-and-partial")
+                .WaitAsync(TestContext.CancellationToken);
+            releaseB.TrySetResult();
+            await TestUiDispatcherHost.AwaitNotificationAsync(early.Task, operation, "collection.intermediate-apply")
+                .WaitAsync(TestContext.CancellationToken);
+            if (terminal == "shutdown") { workspace.RequestPlaylistUrlShutdown(); }
+            else { workspace.CancelPlaylistUrlDownload(); }
+            Assert.IsTrue((await early.Task).IsCancellationRequested);
+            await TestUiDispatcherHost.AwaitNotificationAsync(Task.WhenAll(body.Cancelled.Task, partial.Cancelled.Task), operation, "collection.transfer-cancel")
+                .WaitAsync(TestContext.CancellationToken);
+            releaseEarly.TrySetResult();
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsFalse(install.Disposed);
+            Assert.AreEqual(0, Volatile.Read(ref finalCalls));
+
+            body.Terminal.TrySetResult();
+            partial.Terminal.TrySetResult();
+            if (expectsFinal)
             {
+                await TestUiDispatcherHost.AwaitNotificationAsync(final.Task, operation, "collection.final-after-cancel")
+                    .WaitAsync(TestContext.CancellationToken);
+                Assert.IsFalse(progress.Last().CanCancel);
+                Assert.IsTrue(progress.Last().Activities.Any(activity => activity.Stage == PlaylistCollectionStage.Install));
                 workspace.CancelPlaylistUrlDownload();
+                CancellationToken finalToken = await final.Task;
+                Assert.IsTrue(finalToken.CanBeCanceled);
+                Assert.IsFalse(finalToken.IsCancellationRequested);
+                Assert.IsTrue(body.IsDisposed && partial.IsDisposed);
+                if (finalShutdown)
+                {
+                    workspace.RequestPlaylistUrlShutdown();
+                    await TestUiDispatcherHost.AwaitNotificationAsync(finalCanceled.Task, operation, "collection.shutdown-after-user-cancel")
+                        .WaitAsync(TestContext.CancellationToken);
+                    Assert.IsTrue(finalToken.IsCancellationRequested);
+                    Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+                    Assert.IsFalse(install.Disposed);
+                }
             }
-        };
+            releaseFinal.TrySetResult();
+            if (finalShutdown)
+            {
+                await TestUiDispatcherHost.AwaitNotificationAsync(cleanupEntered.Task, operation, "collection.shutdown-input-cleanup")
+                    .WaitAsync(TestContext.CancellationToken);
+                Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+                Assert.HasCount(3, Directory.GetFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+                Assert.IsTrue(install.IsOwned(prior));
+                Assert.IsEmpty(dialogs.Messages);
+                releaseCleanup.Set();
+            }
+            if (terminal == "failure")
+            {
+                Assert.AreSame(original, await Assert.ThrowsExactlyAsync<IOException>(() => operation).WaitAsync(TestContext.CancellationToken));
+            }
+            else { await operation.WaitAsync(TestContext.CancellationToken); }
 
-        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://files.invalid/a.zip"),
-            CollectionRow(b, "https://files.invalid/b.zip")]).WaitAsync(TestContext.CancellationToken);
-
-        Assert.IsTrue(terminalB);
-        Assert.IsTrue(install.Disposed);
-        Assert.IsFalse(install.Applies.Any(batch => batch.KeepUnresolved));
-        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 0, 1), dialogs.Messages.Single().MessageBoxText);
-        CollectionAssert.AreEqual(new[] { "/a.zip", "/b.zip" }, gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray());
+            Assert.IsTrue(install.Disposed);
+            Assert.AreEqual(expectsFinal ? 1 : 0, finalCalls);
+            Assert.IsTrue(install.IsOwned(prior));
+            CollectionAssert.AreEquivalent(new[] { "a", "be", "f" }, install.Inspections.ToArray());
+            CollectionAssert.AreEquivalent(new[] { "/a.zip", "/body.zip", "/b.zip", "/partial.zip", "/prior.zip" },
+                gateway.Requests.Select(request => request.Uri.AbsolutePath).ToArray());
+            Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+            if (terminal == "cancel")
+            {
+                Assert.AreEqual(CollectionSummary(5, 0, 2, 1, 1, 1, extraInstalled: 1), dialogs.Messages.Single().MessageBoxText);
+            }
+            if (terminal == "shutdown" || finalShutdown) { Assert.IsEmpty(dialogs.Messages); }
+        }
+        finally
+        {
+            releaseB.TrySetResult();
+            releaseEarly.TrySetResult();
+            releaseFinal.TrySetResult();
+            releaseCleanup.Set();
+            body.Release[0].TrySetResult(0);
+            body.Terminal.TrySetResult();
+            partial.Release[1].TrySetResult(0);
+            partial.Terminal.TrySetResult();
+            try { await operation; }
+            catch (IOException failure) when (ReferenceEquals(failure, original)) { }
+        }
     }
 
     /// <summary>BMS SEARCHで差分・本体から対象譜面を探し、通常候補が不成立のときだけ追加素材を照合します。</summary>
@@ -1476,6 +1737,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var install = new CollectionInstall
         {
             Inspect = text => CollectionArtifact(text, installable: text != "a"),
+            ApplyAcquired = _ => CollectionInstallResult() with
+            {
+                PendingPackageMd5s = pending ? new HashSet<string> { a, b, unselected } : new HashSet<string>()
+            },
             Apply = (choices, keep, _) =>
             {
                 Assert.AreEqual(a, choices.Single().Md5);
@@ -1822,6 +2087,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     {
         private readonly ConcurrentBag<string> inputs = new();
         internal bool Disposed { get; private set; }
+        internal Action? BeforeDispose { get; init; }
         internal Exception? DisposeFailure { get; init; }
         internal string[] Owned { get; init; } = [];
         internal Func<string, bool> CurrentOwned { get; init; } = _ => false;
@@ -1829,9 +2095,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
         internal Action<string, string>? ObserveInput { get; init; }
         internal Func<string, PlaylistCollectionArtifact> Inspect { get; init; } = content => CollectionArtifact(content, installable: true);
+        internal Func<string, CancellationToken, Task<PlaylistCollectionArtifact>>? InspectWithToken { get; init; }
         internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, bool, CancellationToken, Task<PlaylistCollectionInstallResult>> Apply { get; init; }
             = (choices, _, _) => Task.FromResult(CollectionInstallResult(owned: choices.Select(choice => choice.Md5).ToArray()));
         internal Func<IReadOnlyCollection<PlaylistCollectionArtifact>, PlaylistCollectionInstallResult>? ApplyAcquired { get; init; }
+        internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, IReadOnlyCollection<PlaylistCollectionArtifact>, CancellationToken,
+            Task<PlaylistCollectionInstallResult>>? ApplyFinal
+        { get; init; }
 
         public Task<bool> PrepareAsync(CancellationToken token) => Task.FromResult(!token.IsCancellationRequested);
 
@@ -1849,13 +2119,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             ObserveInput?.Invoke(physicalPath, effectiveFileName);
             string content = File.ReadAllText(physicalPath);
             Inspections.Enqueue(content);
-            return Task.FromResult(Inspect(content));
+            return InspectWithToken?.Invoke(content, token) ?? Task.FromResult(Inspect(content));
         }
 
         public Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
             IReadOnlyCollection<PlaylistCollectionArtifact>? acquired = null)
         {
-            if (acquired != null && ApplyAcquired != null) { return Task.FromResult(ApplyAcquired(acquired)); }
+            if (acquired != null)
+            {
+                if (ApplyFinal != null) { return ApplyFinal(choices, acquired, token); }
+                if (ApplyAcquired != null) { return Task.FromResult(ApplyAcquired(acquired)); }
+            }
             if (choices.Count == 0) { return Task.FromResult(CollectionInstallResult()); }
             Applies.Add((keepUnresolved, choices));
             return Apply(choices, keepUnresolved, token);
@@ -1863,6 +2137,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
         public void Dispose()
         {
+            BeforeDispose?.Invoke();
             foreach (string path in inputs) { File.Delete(path); }
             Disposed = true;
             if (DisposeFailure != null) { throw DisposeFailure; }

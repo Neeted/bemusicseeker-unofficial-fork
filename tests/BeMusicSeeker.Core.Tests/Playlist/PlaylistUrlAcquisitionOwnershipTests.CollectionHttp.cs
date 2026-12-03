@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
@@ -228,6 +229,126 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             secondTerminal.TrySetResult();
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, originalFailure, [operation]);
+        }
+    }
+
+    /// <summary>HTTPの連結tokenで取消されたヘッダー・本文・取得元照会が通信I/Oの原因を伴っても、保存済み配布物の最終受付へ進みます。応答解放の故障は取消と重なっても返します。</summary>
+    [TestMethod]
+    [DataRow("headers")]
+    [DataRow("body")]
+    [DataRow("lookup")]
+    [DataRow("dispose")]
+    public async Task CollectionHttp_CanceledTransportUsesTheSavedArchiveUnlessResponseCleanupFails(string stage)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chart = CollectionMd5s[0], extra = CollectionMd5s[1];
+        var transportStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTransport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IOException? releaseFailure = stage == "dispose" ? new IOException("応答解放の故障") : null;
+
+        async Task WaitForCanceledTransportAsync(CancellationToken token)
+        {
+            transportStarted.TrySetResult();
+            try { await releaseTransport.Task.WaitAsync(token); }
+            catch (OperationCanceledException)
+            {
+                throw new TaskCanceledException("HTTPの受信が取り消されました。",
+                    new IOException("通信の読取りが取り消されました。", new SocketException((int)SocketError.OperationAborted)), token);
+            }
+        }
+
+        using var handler = new CollectionHttpHandler(async (uri, token) =>
+        {
+            if (uri.AbsolutePath == "/saved.zip") { return WireResponse("ab"); }
+            bool lookup = stage == "lookup";
+            Assert.AreEqual(lookup ? "/v1/patterns/" + chart : "/late.zip", uri.AbsolutePath);
+            if (stage == "headers")
+            {
+                await WaitForCanceledTransportAsync(token);
+                return WireResponse("不使用");
+            }
+
+            var content = new StreamContent(new CollectionCanceledHttpBody(WaitForCanceledTransportAsync, releaseFailure));
+            content.Headers.ContentType = new(lookup ? "application/json" : "application/zip");
+            content.Headers.ContentLength = 2;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        });
+        int finalCalls = 0;
+        var install = new CollectionInstall
+        {
+            Inspect = bytes => CollectionArtifact(bytes, installable: false),
+            Apply = (_, _, _) => Task.FromResult(CollectionInstallResult()),
+            ApplyFinal = (choices, acquired, _) =>
+            {
+                finalCalls++;
+                Assert.AreEqual(chart, choices.Single().Md5);
+                CollectionAssert.AreEquivalent(new[] { chart, extra }, acquired.Single().Md5s.ToArray());
+                return Task.FromResult(CollectionInstallResult(pending: [chart]) with { NewlyOwnedPackageMd5s = new HashSet<string> { extra } });
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => stage == "lookup" ? CollectionOptions(1, "Urls", "BmsSearch") : CollectionOptions(1, "Urls"));
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(chart, stage == "lookup" ? null : "https://files.invalid/late.zip", "https://files.invalid/saved.zip")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(transportStarted.Task, operation, "collection.http-cancel-stage");
+            CollectionAssert.AreEqual(new[] { "ab" }, install.Inspections.ToArray());
+            workspace.CancelPlaylistUrlDownload();
+            if (releaseFailure == null)
+            {
+                await operation.WaitAsync(TestContext.CancellationToken);
+                Assert.AreEqual(1, finalCalls);
+                Assert.AreEqual(CollectionSummary(1, 0, 0, 1, 0, 0, extraInstalled: 1), dialogs.Messages.Single().MessageBoxText);
+            }
+            else
+            {
+                AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => operation)
+                    .WaitAsync(TestContext.CancellationToken);
+                Assert.IsTrue(failure.Flatten().InnerExceptions.Contains(releaseFailure));
+                Assert.AreEqual(0, finalCalls);
+            }
+            Assert.IsTrue(install.Disposed);
+            Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            releaseTransport.TrySetResult();
+            try { await operation; }
+            catch (AggregateException failure) when (releaseFailure != null && failure.Flatten().InnerExceptions.Contains(releaseFailure)) { }
+        }
+    }
+
+    // HttpClientが取消された読取りをI/O原因付きで完了させる境界を再現します。
+    private sealed class CollectionCanceledHttpBody(Func<CancellationToken, Task> wait, IOException? cleanupFailure)
+        : MemoryStream(new byte[] { (byte)'a' }, writable: false)
+    {
+        private bool started;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!started)
+            {
+                started = true;
+                cancellationToken.ThrowIfCancellationRequested();
+                buffer.Span[0] = (byte)'a';
+                return 1;
+            }
+            await wait(cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        protected override void Dispose(bool disposing)
+        {
+            bool first = disposing && CanRead;
+            base.Dispose(disposing);
+            if (first && cleanupFailure != null) { throw cleanupFailure; }
         }
     }
 

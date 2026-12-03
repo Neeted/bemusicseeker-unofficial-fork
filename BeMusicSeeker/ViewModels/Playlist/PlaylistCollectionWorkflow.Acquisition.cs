@@ -15,6 +15,7 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed partial class PlaylistCollectionWorkflow
 {
     private CancellationToken token;
+    private CancellationToken shutdownToken;
     private readonly HashSet<Task> running = [];
     private readonly ConcurrentDictionary<string, byte> stoppedHosts = new(StringComparer.OrdinalIgnoreCase);
 
@@ -41,7 +42,6 @@ internal sealed partial class PlaylistCollectionWorkflow
         var waiting = new Dictionary<Task, List<SearchItem>>();
         var chartReady = new Queue<Target>();
         var bodyReady = new Queue<Target>();
-        var deferred = new HashSet<Target>();
         try
         {
             while (true)
@@ -76,23 +76,15 @@ internal sealed partial class PlaylistCollectionWorkflow
 
                 if (running.Count < limit && ready.TryDequeue(out SearchItem current))
                 {
-                    Advance(current, ready, waiting, chartReady, bodyReady, deferred);
+                    Advance(current, ready, waiting, chartReady, bodyReady);
                     continue;
                 }
                 if (running.Count < limit && next.MoveNext())
                 {
-                    Advance(next.Current, ready, waiting, chartReady, bodyReady, deferred);
+                    Advance(next.Current, ready, waiting, chartReady, bodyReady);
                     continue;
                 }
-                if (running.Count == 0 && waiting.Count == 0)
-                {
-                    if (selected != null)
-                    {
-                        IReadOnlyCollection<PlaylistCollectionArtifact> acquired = await InspectAcquiredPackagesAsync().ConfigureAwait(false);
-                        await ApplyReadyAsync(new Queue<Target>(deferred), Stage.Deferred, deferred.Count, ready, acquired).ConfigureAwait(false);
-                    }
-                    return;
-                }
+                if (running.Count == 0 && waiting.Count == 0) { return; }
                 await Task.WhenAny(running.Concat(waiting.Keys)).ConfigureAwait(false);
             }
         }
@@ -124,7 +116,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     }
 
     private static void Advance(SearchItem current, Queue<SearchItem> ready, Dictionary<Task, List<SearchItem>> waiting,
-        Queue<Target> chartReady, Queue<Target> bodyReady, HashSet<Target> deferred)
+        Queue<Target> chartReady, Queue<Target> bodyReady)
     {
         try
         {
@@ -157,7 +149,6 @@ internal sealed partial class PlaylistCollectionWorkflow
                 else if (target.Body == null)
                 {
                     target.Stage = Stage.Deferred;
-                    deferred.Add(target);
                 }
                 else
                 {
@@ -200,6 +191,11 @@ internal sealed partial class PlaylistCollectionWorkflow
         {
             return await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
                 (uri, failure) => RecordCandidateFailure(failure, uri.Host, source)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException failure) when (PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
+        {
+            // 取得元照会の送信と読取りは連結tokenを使います。応答解放の失敗は集約例外で伝わります。
+            return [];
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {

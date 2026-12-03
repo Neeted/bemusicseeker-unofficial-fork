@@ -737,6 +737,94 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>表の未所持譜面の自動収集を本体の要求中に取り消すと、実ZIPの差分を保留し、同梱の独立作品を導入して、実DBと管理入力を確定します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CollectionCanceledTable_InstallsAndKeepsCompletedArchiveInputs()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+
+        byte[] diff = CollectionChartBytes("Canceled Difference", "never-present.wav", 2);
+        byte[] extra = CollectionChartBytes("Canceled Additional Work", "present.wav", 1);
+        byte[] archive = CollectionZip(("Difference/diff.bms", diff), ("Additional/additional.bms", extra), ("Additional/present.wav", [7]));
+        string diffMd5 = Convert.ToHexStringLower(MD5.HashData(diff));
+        string extraMd5 = Convert.ToHexStringLower(MD5.HashData(extra));
+        Uri archiveUri = new("https://files.invalid/cancel-diff.zip");
+        Uri bodyUri = new("https://files.invalid/cancel-body.zip");
+        string staging = TempDirectoryPublisher.Get("collection-canceled-test");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        gateway.AddResponse(archiveUri, () => new AppHttpResponse(archiveUri, new MemoryStream(archive, writable: false)));
+        var held = new HoldCollectionResponseGateway(gateway, bodyUri);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        BMSPlaylist store = null!;
+        RecordingCollectionSession? session = null;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+            new PlaylistUrlAcquisitionWorkflow(held, _ => { }), dialogService: dialogs, captureStore: value => store = value,
+            library: fixture.Library, collectionAdmission: (library, checkOnly) =>
+            {
+                PlaylistCollectionAdmission admission = fixture.Owner.AdmitPlaylistCollection(library, checkOnly);
+                if (admission.Session == null) { return admission; }
+                session = new RecordingCollectionSession(admission.Session);
+                return admission with { Session = session };
+            });
+        var table = new BMSTable
+        {
+            playlist_id = 49,
+            name = "Cancel collection",
+            is_bmt_output = false,
+            entries = [CreatePlaylistEntry(diffMd5, bodyUri.AbsoluteUri, diffUrl: archiveUri.AbsoluteUri)]
+        };
+        store.BMSTables.Add(table);
+
+        Task operation = workspace.RunUnownedPlaylistAcquisitionAsync([table], collectAutomatically: true);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(held.Started.Task, operation, "collection.body-requested-before-cancel")
+                .WaitAsync(TestContext.CancellationToken);
+            Assert.IsNotNull(session);
+            Assert.IsFalse(session.Applies.Single().KeepUnresolved);
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(extraMd5));
+            workspace.CancelPlaylistUrlDownload();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            CollectionAssert.AreEqual(new[] { archiveUri }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { "cancel-diff.zip" }, session.InspectionNames);
+            (bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices) final = session.Applies.Single(stage => stage.KeepUnresolved);
+            Assert.AreEqual(diffMd5, final.Choices.Single().Md5);
+            Assert.AreSame(session.Applies[0].Choices.Single().Chart, final.Choices.Single().Chart);
+            ChartFile installed = fixture.Library.BmsCharts.Single(chart => chart.Md5 == extraMd5);
+            ChartPackage pending = fixture.Library.ChartPackagesPending.Single();
+            Assert.AreEqual(diffMd5, pending.ChartEntries.Single().Chart.Md5);
+            CollectionAssert.AreEqual(diff, File.ReadAllBytes(pending.ChartEntries.Single().Chart.Path));
+            CollectionAssert.AreEqual(extra, File.ReadAllBytes(installed.Path));
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(installed.Path, db.Table<LR2SongDB.song>().Single(row => row.hash == extraMd5).path);
+            Assert.IsFalse(db.Table<LR2SongDB.song>().Any(row => row.hash == diffMd5));
+            Assert.AreEqual(pending.path, db.Table<LR2SongDBExtended.install>().Single().path);
+            Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
+            Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionResult, 1, 0, 0, 1, 0, 0, 1, 0),
+                dialogs.Messages.Single().MessageBoxText);
+        }
+        finally
+        {
+            held.Release.TrySetResult();
+            try { await operation; }
+            finally
+            {
+                foreach (ChartPackage package in fixture.Library.ChartPackagesPending)
+                {
+                    TempDirectoryPublisher.TryDeleteManagedPath(Path.GetDirectoryName(package.ChartEntries.Single().Chart.Path));
+                }
+                TempDirectoryPublisher.TryDeleteManagedPath(staging);
+            }
+        }
+    }
+
     private static PlaylistDetailRow CollectionDiffRow(string md5, Uri uri)
         => new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, diffUrl: uri.AbsoluteUri), resolvedChart: null).CreateViewRow();
 
