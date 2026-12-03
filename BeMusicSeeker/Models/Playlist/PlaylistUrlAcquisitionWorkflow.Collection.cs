@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using Ribbit.Net;
 
 namespace BeMusicSeeker.Models;
@@ -90,13 +91,17 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return reader.Peek() is '<' or '{' or '[' or '/';
     }
 
-    /// <summary>実体を独立の一時領域に保存し、上限・無受信・途中回収は手動URL取得と同じ境界で扱います。</summary>
+    /// <summary>実体を独立の一時領域に保存します。長い配布名は拡張子を保つ短い物理名で保存し、実効名は検査側で保持します。</summary>
+    /// <remarks>上限・無受信・途中回収は手動URL取得と同じ境界で扱います。</remarks>
     internal async Task<string> SaveCollectionFileAsync(AppHttpResponse response, string fileName,
         long limit, TimeSpan idleTimeout, CancellationToken token, Action<long> received)
     {
         try
         {
-            string path = Path.Combine(_downloadGateway.GetTemporaryDirectory(), fileName);
+            string physicalName = fileName.Length > SevenZipArchiveExtractor.MaximumWindowsFileNameLength
+                ? "download" + Path.GetExtension(fileName)
+                : fileName;
+            string path = Path.Combine(_downloadGateway.GetTemporaryDirectory(), physicalName);
             if (await TryCopyStreamToFileWithLimitAsync(response.ResponseStream, path, limit,
                 idleTimeout, token, received).ConfigureAwait(false))
             {

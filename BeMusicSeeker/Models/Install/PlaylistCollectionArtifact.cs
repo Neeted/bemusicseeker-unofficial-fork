@@ -8,6 +8,22 @@ using SevenZipExtractor;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>取得物から検査できる譜面が得られなかった、入力に由来する理由です。</summary>
+internal enum PlaylistCollectionEmptyReason
+{
+    NoReadableCharts,
+    InvalidChart,
+    InvalidFileName,
+    FileNameTooLong,
+    UnknownArchiveFormat,
+    UnreadableArchive,
+    UnsafeArchivePath,
+    InvalidArchiveEntryName,
+    EncryptedArchiveEntry,
+    MissingArchiveLastWriteTime,
+    ArchiveEntrySizeMismatch
+}
+
 /// <summary>一つの取得物を一度だけ展開・発見した結果です。実際に読んだ譜面をMD5から参照します。</summary>
 internal sealed class PlaylistCollectionArtifact
 {
@@ -16,12 +32,17 @@ internal sealed class PlaylistCollectionArtifact
     private readonly int destinationAudioThreshold;
 
     /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。</summary>
-    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null, string installSource = null, string installSourceRoot = null)
+    internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null, string installSource = null, string installSourceRoot = null,
+        PlaylistCollectionEmptyReason emptyReason = PlaylistCollectionEmptyReason.NoReadableCharts, SevenZipFormat? rejectedArchiveFormat = null,
+        bool rejectedArchiveEntriesOpened = false)
     {
         Packages = packages;
         this.installable = installable;
         this.destinationAudioThreshold = destinationAudioThreshold;
-        OpenedArchiveFormat = openedArchiveFormat;
+        IsOpenedArchive = openedArchiveFormat.HasValue;
+        HasOpenedArchiveEntries = IsOpenedArchive || rejectedArchiveEntriesOpened;
+        InspectedArchiveFormat = openedArchiveFormat ?? rejectedArchiveFormat;
+        EmptyReason = packages.Count == 0 ? emptyReason : null;
         InstallSource = installSource;
         InstallSourceRoot = installSourceRoot;
         byMd5 = packages.SelectMany(package => package.ChartEntries.Select(entry => (entry.Chart.Md5, Package: package)))
@@ -38,11 +59,17 @@ internal sealed class PlaylistCollectionArtifact
     /// <summary>取得物の実バイトから読んだMD5集合です。</summary>
     internal IReadOnlySet<string> Md5s { get; }
 
-    /// <summary>実際に書庫を開き、展開と発見を完了した形式です。譜面を含まない正常な書庫にも設定します。</summary>
-    internal SevenZipFormat? OpenedArchiveFormat { get; }
+    /// <summary>同じ原本の再検査を省くために、入力固有の拒否も含め実際に選んだデコーダを保持します。</summary>
+    internal SevenZipFormat? InspectedArchiveFormat { get; }
 
-    /// <summary>同じ原本を別名で調べる際に再利用できる、成立済みの書庫かを示します。</summary>
-    internal bool IsOpenedArchive => OpenedArchiveFormat.HasValue;
+    /// <summary>展開と発見を完了した書庫かを示します。譜面のない正常な書庫も含みます。</summary>
+    internal bool IsOpenedArchive { get; }
+
+    /// <summary>書庫のエントリ一覧を読めたことを示します。一覧を読んだ後に入力内容で拒否した書庫も含みます。</summary>
+    internal bool HasOpenedArchiveEntries { get; }
+
+    /// <summary>空結果を同じ実体の検査で共有し、最初の検査だけで診断するための理由です。</summary>
+    internal PlaylistCollectionEmptyReason? EmptyReason { get; }
 
     /// <summary>一度だけ発見した独立の物理範囲です。</summary>
     internal IReadOnlyList<ChartPackage> Packages { get; }
@@ -88,22 +115,28 @@ internal sealed class PlaylistCollectionArtifact
     }
 }
 
-/// <summary>一入力の検査中だけ、借用名と同じ原本の既成立結果を展開処理に渡し、実デコーダによる採用結果を受け取ります。</summary>
+/// <summary>一入力の検査中だけ、借用名と同じ原本の既成立結果を展開処理に渡し、実デコーダによる検査結果を受け取ります。</summary>
 internal sealed class PlaylistCollectionArchiveInspection(string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives)
 {
     /// <summary>借用原本に適用するファイル名です。所有を受けた入力では実ファイル名を使用します。</summary>
     internal string BorrowedFileName { get; } = borrowedFileName;
 
-    /// <summary>新たに展開した書庫の実デコーダです。</summary>
-    internal SevenZipFormat? OpenedFormat { get; set; }
+    /// <summary>新たに検査した書庫の実デコーダです。書庫を開けないときも、形式が確定していれば設定します。</summary>
+    internal SevenZipFormat? ArchiveFormat { get; set; }
 
-    /// <summary>同じ原本・実デコーダの展開済み結果です。</summary>
+    /// <summary>書庫のエントリ一覧を取得し、原本が選択した形式の書庫として開けたことを示します。</summary>
+    internal bool EntriesOpened { get; set; }
+
+    /// <summary>書庫の展開を続けられない原因が入力にある場合に、呼出元へ渡す理由です。</summary>
+    internal PlaylistCollectionEmptyReason? Rejection { get; set; }
+
+    /// <summary>同じ原本・実デコーダの検査済み結果です。</summary>
     internal PlaylistCollectionArtifact ReusedArchive { get; private set; }
 
-    /// <summary>今回の実デコーダによる展開を既に完了した原本だけ、その結果を再利用します。</summary>
+    /// <summary>今回の実デコーダによる検査を既に完了した原本だけ、その結果を再利用します。</summary>
     internal bool TryReuse(SevenZipFormat format)
     {
-        ReusedArchive = previouslyOpenedArchives?.FirstOrDefault(artifact => artifact?.OpenedArchiveFormat == format);
+        ReusedArchive = previouslyOpenedArchives?.FirstOrDefault(artifact => artifact?.InspectedArchiveFormat == format);
         return ReusedArchive != null;
     }
 }

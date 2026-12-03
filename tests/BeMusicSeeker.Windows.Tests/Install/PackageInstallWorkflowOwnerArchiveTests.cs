@@ -1,4 +1,5 @@
 using System.IO;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
@@ -291,6 +292,48 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDb).OpenSongDbReadOnly();
                 Assert.AreEqual(2, db.Table<LR2SongDB.song>().Count());
             }
+        }
+        finally { await owner.WaitForIdleAsync(); }
+    }
+
+    /// <summary>ファイルの更新日時が欠けた7zや暗号化ZIPは通常ドロップで展開不能を一度通知し、元書庫を保持して独立した入力だけを導入します。</summary>
+    [TestMethod]
+    [DataRow("collection-encrypted.zip")]
+    [DataRow("collection-missing-mtime.7z")]
+    [DoNotParallelize]
+    public async Task ProductionDrop_RejectsUnreadableArchiveAndInstallsTheIndependentInput(string fileName)
+    {
+        using var fixture = new ManagedArchiveInstallFixture();
+        await fixture.InitializeAsync();
+        string rejected = Path.Combine(fixture.Root, fileName);
+        byte[] original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", fileName));
+        File.WriteAllBytes(rejected, original);
+        string normal = fixture.CreateInput("borrowed", "Normal");
+        var owner = new PackageInstallWorkflowOwner(fixture.Dialogs, fixture.Library.OperationAdmission,
+            new ChartMutationActivityOwner(), new BmsLibraryPackageInstallMutationPort(),
+            new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
+        owner.AttachLibrary(fixture.Library);
+        PackageInstallFailure? failure = null;
+        owner.FailurePublished += value => failure = value;
+        try
+        {
+            Assert.IsTrue(owner.AcquireAndTryEnqueueDroppedPaths([rejected, normal]).Succeeded);
+            await owner.WaitForIdleAsync();
+
+            Assert.IsNull(failure);
+            string detail = fileName.EndsWith(".7z", StringComparison.Ordinal)
+                ? Resources.Warn_ArchiveLastWriteTimeMissingDetail : "a.bms";
+            Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, rejected, detail),
+                fixture.Dialogs.Messages.Single().MessageBoxText);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(rejected));
+            ChartFile chart = fixture.Library.BmsCharts.Single();
+            Assert.AreEqual("Normal", chart.Title);
+            Assert.IsFalse(Directory.EnumerateFiles(fixture.InstallRoot, "a.*", SearchOption.AllDirectories).Any());
+            Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.SongDb).OpenSongDbReadOnly();
+            Assert.AreEqual(chart.Path, db.Table<LR2SongDB.song>().Single().path);
+            Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
         }
         finally { await owner.WaitForIdleAsync(); }
     }

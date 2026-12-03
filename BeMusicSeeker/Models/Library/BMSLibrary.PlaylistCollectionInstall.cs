@@ -31,21 +31,38 @@ public partial class BMSLibrary
             || System.Text.RegularExpressions.Regex.IsMatch(borrowedFileName, @"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)))
         {
-            return new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth);
+            return Empty(PlaylistCollectionEmptyReason.InvalidFileName);
+        }
+        if (ChartFileKindResolver.IsSupportedChartFilePath(borrowedFileName)
+            && borrowedFileName.Length > SevenZipArchiveExtractor.MaximumWindowsFileNameLength)
+        {
+            return Empty(PlaylistCollectionEmptyReason.FileNameTooLong);
         }
         var inspection = new PlaylistCollectionArchiveInspection(borrowedFileName, previouslyOpenedArchives);
         List<string> paths = packageInstallService.ExpandInstallSourcesWithProgress([path], fileMutationService,
             targetOnlyFileMutationOptions, null, null, CollectionInspectionProgress.Instance, token, retainInput, inspection);
         token.ThrowIfCancellationRequested();
         if (inspection.ReusedArchive != null) { return inspection.ReusedArchive; }
+        if (inspection.Rejection is { } rejection)
+        {
+            return new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth,
+                emptyReason: rejection, rejectedArchiveFormat: inspection.ArchiveFormat, rejectedArchiveEntriesOpened: inspection.EntriesOpened);
+        }
         List<ChartPackage> packages = [];
+        bool invalidChartFound = false;
         string source = null, sourceRoot = null;
         foreach (string expanded in paths)
         {
             if (LongPathFileSystem.DirectoryExists(expanded))
             {
                 Dictionary<PackageChartEntry, ChartResourceReference> previews = [];
-                ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews);
+                ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews,
+                    onInvalidChart: invalidPath =>
+                    {
+                        invalidChartFound = true;
+                        // 今回作った展開先だけから除き、通常導入で再探索される際にも正常な譜面と添付物を使います。
+                        if (inspection.ArchiveFormat.HasValue) { LongPathFileSystem.DeleteFile(invalidPath); }
+                    });
                 token.ThrowIfCancellationRequested();
                 if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
                 if (keepWholeInput)
@@ -82,7 +99,12 @@ public partial class BMSLibrary
                 if (borrowedFileName == null) { File.Move(expanded, copy); }
                 else { File.Copy(expanded, copy); }
                 var entry = PackageChartEntry.FromPath(copy, out _, out Exception failure);
-                if (failure != null) { throw failure; }
+                if (failure != null)
+                {
+                    if (BmsLibraryPackageInstallService.IsCollectionChartInputFailure(copy, failure))
+                    { return Empty(PlaylistCollectionEmptyReason.InvalidChart); }
+                    throw failure;
+                }
                 if (entry != null)
                 {
                     packages.Add(BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(copy, false, [entry]));
@@ -90,15 +112,20 @@ public partial class BMSLibrary
                 }
             }
         }
+        PlaylistCollectionEmptyReason emptyReason = invalidChartFound ? PlaylistCollectionEmptyReason.InvalidChart : PlaylistCollectionEmptyReason.NoReadableCharts;
         if (keepWholeInput)
         {
             return new(packages, new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth,
-                inspection.OpenedFormat, source, sourceRoot);
+                inspection.ArchiveFormat, source, sourceRoot, emptyReason);
         }
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),
             policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth);
-        return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth, inspection.OpenedFormat);
+        return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth,
+            inspection.ArchiveFormat, emptyReason: emptyReason);
+
+        PlaylistCollectionArtifact Empty(PlaylistCollectionEmptyReason reason)
+            => new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth, emptyReason: reason);
     }
 
     // 一作品として発見したディレクトリは添付物ごと保持する。混載の作品は譜面と参照資源だけを切り出す。

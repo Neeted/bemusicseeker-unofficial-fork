@@ -2,15 +2,34 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using SevenZipExtractor;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
+/// <summary>書庫入力自体を拒否し、ローカルI/Oの故障と区別して導入入口へ理由を伝えます。</summary>
+internal sealed class ArchiveInputRejectedException(PlaylistCollectionEmptyReason reason, string entryName = null)
+    : Exception(entryName == null ? reason.ToString() : reason + ": " + entryName)
+{
+    /// <summary>配布物の検査結果へ渡す理由です。</summary>
+    internal PlaylistCollectionEmptyReason Reason { get; } = reason;
+
+    /// <summary>通常導入の警告で対象を識別するエントリ名です。</summary>
+    internal string EntryName { get; } = entryName;
+}
+
 /// <summary>導入とメタデータ取込みに共通の、安全性検査と一括展開を行います。</summary>
 internal static class SevenZipArchiveExtractor
 {
     private const string NativeArchitectureDirectoryName = "x64";
+    private static readonly char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
+    private static readonly Regex reservedDeviceName = new(@"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Windowsの導入先で使用できる一つの名前の最大UTF-16コード単位数です。</summary>
+    internal const int MaximumWindowsFileNameLength = 255;
 
     /// <summary>確定済みの読取り素材配下から同梱のx64展開ライブラリを解決し、未配置なら処理を失敗させます。</summary>
     public static string ResolveBundledSevenZipLibraryPath()
@@ -24,16 +43,20 @@ internal static class SevenZipArchiveExtractor
         throw new FileNotFoundException(Resources.Warn_ArchiveBundledSevenZipMissingDetail, bundledLibraryPath);
     }
 
-    /// <summary>借用元を消費せず同梱ライブラリで展開し、日時復元用のエントリ情報を返します。収集検査では入力自体を拒否した場合だけnullを返します。</summary>
+    /// <summary>導入の日時要件を課さず、同梱ライブラリで借用元を展開します。</summary>
     public static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, string extractedTempDirectoryPath)
-        => ExtractArchiveEntries(archivePath, () => extractedTempDirectoryPath, null);
+        => ExtractArchiveEntriesWithBundledLibrary(archivePath, () => extractedTempDirectoryPath, null, requireLastWriteTime: false);
 
-    /// <summary>実ファイルを開き、借用入力では実効名からデコーダを選びます。同じ原本とデコーダの再利用時は展開先を作成しません。</summary>
-    internal static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, Func<string> getExtractionRoot, PlaylistCollectionArchiveInspection inspection)
+    /// <summary>導入用に展開し、ファイルの更新日時を要求します。借用入力は実効名からデコーダを選び、検査済みの原本を再利用する場合はnullを返します。</summary>
+    internal static List<ArchiveEntryMetadata> ExtractArchiveEntriesForInstall(string archivePath, Func<string> getExtractionRoot, PlaylistCollectionArchiveInspection inspection)
+        => ExtractArchiveEntriesWithBundledLibrary(archivePath, getExtractionRoot, inspection, requireLastWriteTime: true);
+
+    private static List<ArchiveEntryMetadata> ExtractArchiveEntriesWithBundledLibrary(string archivePath, Func<string> getExtractionRoot,
+        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime)
     {
         try
         {
-            return ExtractArchiveEntries(archivePath, ResolveBundledSevenZipLibraryPath(), getExtractionRoot, inspection);
+            return ExtractArchiveEntries(archivePath, ResolveBundledSevenZipLibraryPath(), getExtractionRoot, inspection, requireLastWriteTime);
         }
         catch (OutOfMemoryException exception)
         {
@@ -46,9 +69,10 @@ internal static class SevenZipArchiveExtractor
     /// <remarks>ファイル／ディレクトリ種別は同梱7zが返すEntry.IsFolderに従い、元書庫の属性を再解析して分類し直しません。
     /// 返らないコンストラクター内部のnative資源回収は依存の保証範囲に従います。捕捉したOOMは入力失敗として呼出元へ渡しません。</remarks>
     public static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, string nativeLibraryPath, string extractedTempDirectoryPath)
-        => ExtractArchiveEntries(archivePath, nativeLibraryPath, () => extractedTempDirectoryPath, null);
+        => ExtractArchiveEntries(archivePath, nativeLibraryPath, () => extractedTempDirectoryPath, null, requireLastWriteTime: false);
 
-    private static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, string nativeLibraryPath, Func<string> getExtractionRoot, PlaylistCollectionArchiveInspection inspection)
+    private static List<ArchiveEntryMetadata> ExtractArchiveEntries(string archivePath, string nativeLibraryPath, Func<string> getExtractionRoot,
+        PlaylistCollectionArchiveInspection inspection, bool requireLastWriteTime)
     {
         try
         {
@@ -69,45 +93,52 @@ internal static class SevenZipArchiveExtractor
                 ArchiveFile archiveFile;
                 try { archiveFile = new ArchiveFile(source, format, nativeLibraryPath); }
                 catch (SevenZipException ex) when (inspection != null && format == null && ex.InnerException == null && ex.Message == "Unable to guess format automatically")
-                { return null; }
+                { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnknownArchiveFormat); }
                 using (archiveFile)
                 {
                     // 明示ZIPで開ける原本でもRAR名の署名判定は失敗し得る。依存が今回選んだ形式まで一致して初めて展開を省く。
-                    if (inspection?.TryReuse(archiveFile.Format) == true) { return null; }
+                    if (inspection != null)
+                    {
+                        if (inspection.TryReuse(archiveFile.Format)) { return null; }
+                        inspection.ArchiveFormat = archiveFile.Format;
+                    }
                     IList<Entry> entries;
                     try { entries = archiveFile.Entries; }
                     catch (SevenZipException ex) when (inspection != null && ex.InnerException == null && ex.Message == "Unable to open archive")
-                    { return null; }
+                    { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnreadableArchive); }
+                    if (inspection != null) { inspection.EntriesOpened = true; }
+                    foreach (Entry entry in entries)
+                    {
+                        if (entry.IsEncrypted)
+                        { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.EncryptedArchiveEntry, entry.FileName); }
+                        if (requireLastWriteTime && !entry.IsFolder && entry.LastWriteTime == DateTime.MinValue)
+                        { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime, entry.FileName); }
+                    }
                     string extractedTempDirectoryPath = getExtractionRoot();
-                    string rejected = ResolveArchiveDestinations(entries, extractedTempDirectoryPath, out Dictionary<Entry, string> destinations);
-                    if (rejected == null)
+                    Dictionary<Entry, string> destinations = ResolveArchiveDestinations(entries, extractedTempDirectoryPath);
+                    archiveFile.Extract(entry =>
                     {
-                        archiveFile.Extract(entry =>
-                        {
-                            string destination = destinations[entry];
-                            // 既存の上書き禁止を保ち、検査済みの絶対宛先だけをnativeへ渡します。
-                            return entry.IsFolder || !File.Exists(destination) ? destination : null;
-                        }, null);
-                        rejected = CheckExtractedReparsePoints(extractedTempDirectoryPath);
-                    }
-                    if (rejected != null)
-                    {
-                        if (inspection != null) { return null; }
-                        throw new InvalidDataException(rejected);
-                    }
+                        string destination = destinations[entry];
+                        // 既存の上書き禁止を保ち、検査済みの絶対宛先だけをnativeへ渡します。
+                        return entry.IsFolder || !File.Exists(destination) ? destination : null;
+                    }, null);
+                    CheckExtractedReparsePoints(extractedTempDirectoryPath);
 
-                    foreach (Entry entry in entries ?? [])
+                    foreach (Entry entry in entries)
                     {
+                        string destination = destinations[entry];
+                        // メタデータ取得は消失やアクセス拒否を例外で伝え、実在ファイルのサイズ不一致だけを入力として拒否します。
+                        if (!entry.IsFolder && (ulong)LongPathFileSystem.GetFileMetadata(destination).Length != entry.Size)
+                        { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, entry.FileName); }
                         archiveEntries.Add(new ArchiveEntryMetadata
                         {
-                            FileName = Path.GetRelativePath(extractedTempDirectoryPath, destinations[entry]),
+                            FileName = Path.GetRelativePath(extractedTempDirectoryPath, destination),
                             IsFolder = entry.IsFolder,
                             CreationTime = entry.CreationTime,
                             LastAccessTime = entry.LastAccessTime,
                             LastWriteTime = entry.LastWriteTime
                         });
                     }
-                    if (inspection != null) { inspection.OpenedFormat = archiveFile.Format; }
                 }
             }
 
@@ -124,13 +155,17 @@ internal static class SevenZipArchiveExtractor
             Environment.FailFast("アーカイブ展開ライブラリの初期化中にメモリが不足しました。", exception.InnerException);
             throw;
         }
+        catch (ArchiveInputRejectedException rejection) when (!requireLastWriteTime)
+        {
+            throw new InvalidDataException(rejection.Message, rejection);
+        }
     }
 
-    private static string CheckExtractedReparsePoints(string extractedTempDirectoryPath)
+    private static void CheckExtractedReparsePoints(string extractedTempDirectoryPath)
     {
         if (!Directory.Exists(extractedTempDirectoryPath))
         {
-            return null;
+            return;
         }
 
         var directoriesToVisit = new Stack<string>();
@@ -142,7 +177,8 @@ internal static class SevenZipArchiveExtractor
             {
                 if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    return "Archive extraction produced a reparse point: " + entry.FullName;
+                    throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnsafeArchivePath,
+                        Path.GetRelativePath(extractedTempDirectoryPath, entry.FullName));
                 }
 
                 if (entry is DirectoryInfo)
@@ -151,10 +187,9 @@ internal static class SevenZipArchiveExtractor
                 }
             }
         }
-        return null;
     }
 
-    private static string ResolveArchiveDestinations(IEnumerable<Entry> entries, string extractedTempDirectoryPath, out Dictionary<Entry, string> destinations)
+    private static Dictionary<Entry, string> ResolveArchiveDestinations(IEnumerable<Entry> entries, string extractedTempDirectoryPath)
     {
         if (string.IsNullOrWhiteSpace(extractedTempDirectoryPath))
         {
@@ -162,13 +197,13 @@ internal static class SevenZipArchiveExtractor
         }
 
         string extractionRoot = Path.GetFullPath(extractedTempDirectoryPath);
-        destinations = [];
-        foreach (Entry entry in entries ?? [])
+        var destinations = new Dictionary<Entry, string>();
+        foreach (Entry entry in entries)
         {
             string entryName = entry?.FileName;
             if (string.IsNullOrWhiteSpace(entryName))
             {
-                return "Archive contains an entry without a name.";
+                throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.InvalidArchiveEntryName);
             }
 
             string normalizedEntryName = entryName.Replace('\\', '/');
@@ -178,7 +213,13 @@ internal static class SevenZipArchiveExtractor
                 || normalizedEntryName.Contains(':', StringComparison.Ordinal)
                 || segments.Any(IsWindowsPathTraversalOrAmbiguousSegment))
             {
-                return "Archive entry escapes the extraction directory: " + entryName;
+                throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnsafeArchivePath, entryName);
+            }
+
+            if (segments.Any(segment => segment.Length > MaximumWindowsFileNameLength
+                || segment.IndexOfAny(invalidFileNameChars) >= 0 || reservedDeviceName.IsMatch(segment)))
+            {
+                throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.InvalidArchiveEntryName, entryName);
             }
 
             string fullEntryPath = Path.GetFullPath(Path.Combine(extractionRoot, normalizedEntryName.Replace('/', Path.DirectorySeparatorChar)));
@@ -189,11 +230,11 @@ internal static class SevenZipArchiveExtractor
                 || relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                 || (relativePath == "." && !entry.IsFolder))
             {
-                return "Archive entry escapes the extraction directory: " + entryName;
+                throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnsafeArchivePath, entryName);
             }
             destinations.Add(entry, fullEntryPath);
         }
-        return null;
+        return destinations;
     }
 
     private static bool IsWindowsPathTraversalOrAmbiguousSegment(string segment)

@@ -9,6 +9,7 @@ using System.Threading;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using Microsoft.VisualBasic.FileIO;
+using Newtonsoft.Json;
 using Ribbit.Util.Extensions;
 using MessageBoxButton = BeMusicSeeker.Models.UiDialogButton;
 using MessageBoxImage = BeMusicSeeker.Models.UiDialogIcon;
@@ -635,10 +636,15 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// </summary>
     /// <param name="sourceScopes">要求内で取得済みのsource属性がある場合はentry分類へ共用します。非sourceの通常探索は従来どおりです。</param>
     /// <param name="previews">収集が作品の相対配置を保つ場合だけ、発見時に解析したBMS/PMSのPREVIEWを要求内で受け取ります。</param>
+    /// <param name="onInvalidChart">収集時に限り、入力不良と判定した譜面を発見の対象外にし、そのパスを返します。</param>
     internal ChartPackageDiscoveryResult SearchChartPackagesRecursivelyWithMetadata(string dirfullpath, bool recursive = false,
         IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, CancellationToken token = default,
-        IDictionary<PackageChartEntry, ChartResourceReference> previews = null)
-        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, previews: previews);
+        IDictionary<PackageChartEntry, ChartResourceReference> previews = null, Action<string> onInvalidChart = null)
+        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, previews: previews, onInvalidChart: onInvalidChart);
+
+    /// <summary>収集で除外できる、解析器が譜面の内容に由来すると判定した失敗です。</summary>
+    internal static bool IsCollectionChartInputFailure(string path, Exception failure)
+        => ChartFileKindResolver.IsBmsonFilePath(path) && failure is JsonException jsonFailure && BmsonJsonParser.IsInputFailure(jsonFailure);
 
     /// <summary>
     /// 一度の探索でscope・完全性・既知entryを共有し、子ディレクトリは常に再帰して発見します。直下に譜面があるディレクトリは、次の順に最初に当たった規則で分けます。
@@ -652,7 +658,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
     /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
     /// </remarks>
-    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, IDictionary<PackageChartEntry, ChartResourceReference> previews = null)
+    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, IDictionary<PackageChartEntry, ChartResourceReference> previews = null, Action<string> onInvalidChart = null)
     {
         observedEntries ??= [];
         var result = new ChartPackageDiscoveryResult { ObservedEntries = observedEntries, SourceDirectory = directory };
@@ -682,6 +688,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         var directCharts = new List<PackageChartEntry>();
         var knownByPath = knownDirectCharts?.ToDictionary(entry => entry.Chart.Path, StringComparer.OrdinalIgnoreCase);
         bool hasResources = knownDirectCharts != null || HasAdjacentPreviewAudio(files);
+        bool containsCharts = false;
         foreach (string path in files.Where(ChartFileKindResolver.IsSupportedChartFilePath))
         {
             if (token.IsCancellationRequested) { result.IsComplete = false; result.IncompleteScopes.Add(directory); return result; }
@@ -690,15 +697,24 @@ internal sealed partial class BmsLibraryPackageInstallService
             if (knownByPath == null || !knownByPath.TryGetValue(path, out entry))
             {
                 entry = PackageChartEntry.FromPath(path, out preview, out Exception failure, fixedEncodingSource);
-                if (failure != null) { result.Failures.Add(failure); }
+                if (failure != null)
+                {
+                    if (onInvalidChart != null && IsCollectionChartInputFailure(path, failure))
+                    {
+                        onInvalidChart(path);
+                        continue;
+                    }
+                    result.Failures.Add(failure);
+                }
             }
+            containsCharts = true;
             if (entry == null) { result.IsComplete = false; continue; }
             if (previews != null && preview.HasValue) { previews.Add(entry, preview.Value); }
             directCharts.Add(entry);
             observedEntries.Add(entry);
             hasResources = hasResources || HasExistingPackageChartResources(entry) || HasExistingPreviewResource(entry, preview);
         }
-        result.ContainsCharts = files.Any(ChartFileKindResolver.IsSupportedChartFilePath);
+        result.ContainsCharts = containsCharts;
         // 親資源で一式が決まる枝だけ収集先を共有し、各祖先への子孫entryの平坦コピーと子package生成を避けます。
         List<PackageChartEntry> wholeCharts = enclosingWholeCharts;
         if (wholeCharts != null) { wholeCharts.AddRange(directCharts); }
@@ -707,7 +723,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         var children = new List<ChartPackageDiscoveryResult>();
         foreach (string child in directories)
         {
-            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, previews: previews);
+            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, previews: previews, onInvalidChart: onInvalidChart);
             children.Add(discovered);
             result.IsComplete &= discovered.IsComplete;
             result.ContainsCharts |= discovered.ContainsCharts;
@@ -1093,6 +1109,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// </summary>
     /// <param name="observeCreatedInput">作成直後・展開開始前に管理展開先を渡します。外側が準備途中の取消・例外でもその寿命を所有します。</param>
     /// <param name="inspection">単一の収集入力を検査するときの所有と再利用の条件です。書庫の拒否を結果から除き、I/Oや内部の故障は呼出元へ渡します。</param>
+    /// <summary>導入元を展開し、必須のファイル更新日時を復元します。入力に起因する書庫の拒否は通常導入の警告か収集の検査結果へ渡します。</summary>
     internal List<string> ExpandInstallSourcesWithProgress(
         IEnumerable<string> installPaths,
         IFileMutationService fileMutationService,
@@ -1155,8 +1172,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                     }
                     if (inspection?.BorrowedFileName == null) { CreateExtractionRoot(); }
                     var extractStopwatch = Stopwatch.StartNew();
-                    List<ArchiveEntryMetadata> archiveEntries = SevenZipArchiveExtractor.ExtractArchiveEntries(installPath, () => extractedTempDirectoryPath ?? CreateExtractionRoot(), inspection);
-                    if (archiveEntries == null) { continue; } // 書庫の拒否または既成立結果の再利用では、新しい展開先を返さない。
+                    List<ArchiveEntryMetadata> archiveEntries = SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(installPath, () => extractedTempDirectoryPath ?? CreateExtractionRoot(), inspection);
+                    if (archiveEntries == null) { continue; } // 検査済みの原本を再利用するときは展開先を返さない。
                     extractStopwatch.Stop();
                     logPreparation("auto_install extract_done path=" + installPath + " destination=" + extractedTempDirectoryPath + " entries=" + archiveEntries.Count + " elapsedMs=" + extractStopwatch.ElapsedMilliseconds);
                     foreach (ArchiveEntryMetadata entry in archiveEntries)
@@ -1173,21 +1190,14 @@ internal sealed partial class BmsLibraryPackageInstallService
                             continue;
                         }
 
-                        bool isFile = !entry.IsFolder && LongPathFileSystem.FileExists(fullPath);
-                        bool isDirectory = entry.IsFolder && LongPathFileSystem.DirectoryExists(fullPath);
-                        if (!isFile && !isDirectory)
+                        bool isDirectory = entry.IsFolder;
+                        if (isDirectory && !LongPathFileSystem.DirectoryExists(fullPath))
                         {
                             continue;
                         }
 
-                        if (isFile)
+                        if (!isDirectory)
                         {
-                            if (entry.LastWriteTime <= DateTime.MinValue)
-                            {
-                                logPreparation("auto_install metadata_restore_required_failed archive=" + installPath + " path=" + fullPath + " reason=last_write_time_missing");
-                                throw new RequiredArchiveMetadataRestoreException(fullPath, Resources.Warn_ArchiveLastWriteTimeMissingDetail);
-                            }
-
                             try
                             {
                                 fileMutationService.SetTimestamps(fullPath, false, null, entry.LastWriteTime, targetOnlyFileMutationOptions);
@@ -1206,7 +1216,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                                 throw new RequiredArchiveMetadataRestoreException(fullPath, lastWriteTimeRestoreException.Message, lastWriteTimeRestoreException);
                             }
                         }
-                        else if (isDirectory && entry.LastWriteTime > DateTime.MinValue)
+                        else if (entry.LastWriteTime > DateTime.MinValue)
                         {
                             try
                             {
@@ -1245,14 +1255,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                         {
                             try
                             {
-                                if (isFile)
-                                {
-                                    LongPathFileSystem.SetLastAccessTime(fullPath, isDirectory: false, entry.LastAccessTime);
-                                }
-                                else
-                                {
-                                    LongPathFileSystem.SetLastAccessTime(fullPath, isDirectory: true, entry.LastAccessTime);
-                                }
+                                LongPathFileSystem.SetLastAccessTime(fullPath, isDirectory, entry.LastAccessTime);
                             }
                             catch (OutOfMemoryException exception)
                             {
@@ -1301,6 +1304,10 @@ internal sealed partial class BmsLibraryPackageInstallService
                     MessageBoxImage.Exclamation,
                     MessageBoxResult.OK));
             }
+            catch (ArchiveInputRejectedException rejection) when (inspection != null)
+            {
+                inspection.Rejection = rejection.Reason;
+            }
             catch (Exception ex)
             {
                 DeleteExtractedTemporaryDirectory(extractedTempDirectoryPath, fileMutationService, targetOnlyFileMutationOptions, logPreparation);
@@ -1310,8 +1317,13 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
                 sourceStopwatch.Stop();
                 logPreparation("auto_install extract_failed path=" + installPath + " elapsedMs=" + sourceStopwatch.ElapsedMilliseconds + " error=" + ex.Message);
+                string detail = ex is ArchiveInputRejectedException inputFailure
+                    ? inputFailure.Reason == PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime
+                        ? Resources.Warn_ArchiveLastWriteTimeMissingDetail
+                        : inputFailure.EntryName ?? Resources.LibraryDirectoryPreflightCauseInvalidPath
+                    : ex.Message;
                 notices.Add(new BMSLibrary.OperationDialogMessage(
-                    string.Format(Resources.Warn_ArchiveExtractFailed, installPath, ex.Message),
+                    string.Format(Resources.Warn_ArchiveExtractFailed, installPath, detail),
                     Resources.MessageBoxTitle_Warning,
                     MessageBoxButton.OK,
                     MessageBoxImage.Exclamation,
