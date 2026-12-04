@@ -252,8 +252,8 @@ internal sealed partial class LibraryMutationOwner
 
     /// <summary>登録範囲を消費する要求の拒否理由を、この操作の収集先へ加えます。</summary>
     internal static void AddCannotMoveRegisteredBmsRootNotice(LibraryOperationNotices notices, string sourceDirectory)
-        => AddNotice(notices, string.Format(Resources.Warn_CannotMoveRegisteredBmsRoot, sourceDirectory),
-            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_CannotMoveRegisteredBmsRoot,
+            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation, [sourceDirectory]));
 
     /// <summary>手動・自動改名と受付前判定が共有する名前の正規化です。ファイルシステムへアクセスしません。</summary>
     internal string NormalizeAutoRenameFolderName(string folderName)
@@ -746,32 +746,28 @@ internal sealed partial class LibraryMutationOwner
     }
 
     internal static void AddCannotRenameRootFolderNotice(LibraryOperationNotices notices, string sourceDirectory)
-        => AddNotice(notices, string.Format(Resources.Warn_CannotRenameRootFolder, sourceDirectory),
-            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_CannotRenameRootFolder,
+            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation, [sourceDirectory]));
 
     internal static void AddRenameFolderNotExistsNotice(LibraryOperationNotices notices, string sourceDirectory)
-        => AddNotice(notices, string.Format(Resources.Warn_RenameFolderNotExists, sourceDirectory),
-            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_RenameFolderNotExists,
+            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation, [sourceDirectory]));
 
     internal static void AddMoveDestinationAlreadyExistsNotice(LibraryOperationNotices notices, string sourceDirectory, string destinationDirectory)
-        => AddNotice(notices, string.Format(Resources.Warn_MoveDestAlreadyExists, sourceDirectory, destinationDirectory),
-            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_MoveDestAlreadyExists,
+            Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation, [sourceDirectory, destinationDirectory]));
 
     internal static void AddMoveDestinationRootNotFoundNotice(LibraryOperationNotices notices, string destinationDirectory)
-        => AddNotice(notices, string.Format(Resources.Error_MoveDestRootNotFound, destinationDirectory),
-            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_MoveDestRootNotFound,
+            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [destinationDirectory]));
 
     internal static void AddDriveRootCannotChangeRootNotice(LibraryOperationNotices notices)
         => AddNotice(notices, Resources.Warn_DriveRootCannotChangeRoot,
             Resources.MessageBoxTitle_Confirm, MessageBoxImage.Exclamation);
 
     internal static void AddFolderMoveFailedNotice(LibraryOperationNotices notices, string sourceDirectory, string destinationDirectory, Exception exception)
-        => AddNotice(notices, string.Format(
-                Resources.Error_FolderMoveFailed,
-                sourceDirectory,
-                destinationDirectory,
-                DisplayedExceptionMessage.Format(exception)),
-            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_FolderMoveFailed,
+            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [sourceDirectory, destinationDirectory, DisplayedExceptionMessage.Format(exception)], causeArgument: 2));
 
     /// <summary>確定登録を一回捕捉し、選択自動改名の集約前保護へ渡します。</summary>
     internal List<FolderAutoRenamePlan> BuildAutoRenamePlans(
@@ -1905,14 +1901,9 @@ internal sealed partial class LibraryMutationOwner
                 {
                     continue;
                 }
-                if (failure.IsDirectory)
-                {
-                    AddNotice(notices, string.Format(Resources.Error_FolderOrTrashDeleteFailed, failure.Path, DisplayedExceptionMessage.Format(failure.Exception)), Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
-                }
-                else
-                {
-                    AddNotice(notices, string.Format(Resources.Error_BmsFileDeleteFailed, failure.Path, DisplayedExceptionMessage.Format(failure.Exception)), Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
-                }
+                string format = failure.IsDirectory ? Resources.Error_FolderOrTrashDeleteFailed : Resources.Error_BmsFileDeleteFailed;
+                notices.Add(OperationNoticeGrouping.CreatePathNotice(format, Resources.MessageBoxTitle_Error, MessageBoxImage.Hand,
+                    [failure.Path, DisplayedExceptionMessage.Format(failure.Exception)], causeArgument: 1));
             }
             RemovePendingChartsFromPendingPackagesAndInstallRows(
                 result.ChartPathsToRemove,
@@ -2051,12 +2042,8 @@ internal sealed partial class LibraryMutationOwner
         {
             return;
         }
-        AddNotice(notices, string.Format(
-                Resources.Error_BmsFileMoveFailed,
-                failure.Path,
-                newExt,
-                DisplayedExceptionMessage.Format(failure.Exception)),
-            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
+        notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileMoveFailed,
+            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.Path, newExt, DisplayedExceptionMessage.Format(failure.Exception)], causeArgument: 2));
     }
 
     internal static void AddPendingRenameFailureNotice(LibraryOperationNotices notices, PendingExtensionRenameFailureReport failure)
@@ -2065,17 +2052,12 @@ internal sealed partial class LibraryMutationOwner
         {
             return;
         }
-        string message = failure.Outcome.FailedDuringDelete
-            ? string.Format(
-                Resources.Error_BmsFileDeleteFailed,
-                failure.FilePath,
-                DisplayedExceptionMessage.Format(failure.Outcome.FailureException))
-            : string.Format(
-                Resources.Error_BmsFileMoveFailed,
-                failure.FilePath,
-                failure.Outcome.FinalPath,
-                DisplayedExceptionMessage.Format(failure.Outcome.FailureException));
-        AddNotice(notices, message, Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
+        string cause = DisplayedExceptionMessage.Format(failure.Outcome.FailureException);
+        notices.Add(failure.Outcome.FailedDuringDelete
+            ? OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileDeleteFailed,
+                Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.FilePath, cause], causeArgument: 1)
+            : OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileMoveFailed,
+                Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.FilePath, failure.Outcome.FinalPath, cause], causeArgument: 2));
     }
 
     internal void LogInfo(string info)
@@ -2093,8 +2075,8 @@ internal sealed partial class LibraryMutationOwner
             Resources.MessageBoxTitle_Confirm, MessageBoxImage.Exclamation);
 
     internal static void AddRenameFailedNotice(LibraryOperationNotices notices, FolderAutoRenamePlan plan)
-        => AddNotice(notices, string.Format(Resources.Error_RenameFailed, plan.SourceDirectory, plan.FailureException.Message),
-            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand);
+        => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_RenameFailed,
+            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [plan.SourceDirectory, plan.FailureException.Message], causeArgument: 1));
 
     /// <summary>排他解放後の任意通知を順に公開し、各通知と診断先の失敗後も残る独立した通知を続けます。</summary>
     private void InvokePostLeaseNotificationsBestEffort(IEnumerable<Action> notifications)

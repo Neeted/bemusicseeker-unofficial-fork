@@ -3237,11 +3237,13 @@ public partial class BMSLibrary
                     }
                     if (failure.Outcome.FailedDuringDelete)
                     {
-                        diagnosticEffects.Add(() => notices.Add(CreateErrorNotice(string.Format(Resources.Error_BmsFileDeleteFailed, failure.File.Path, GetDisplayedExceptionMessage(failure.Outcome.FailureException)))));
+                        diagnosticEffects.Add(() => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileDeleteFailed,
+                            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.File.Path, GetDisplayedExceptionMessage(failure.Outcome.FailureException)], causeArgument: 1)));
                     }
                     else
                     {
-                        diagnosticEffects.Add(() => notices.Add(CreateErrorNotice(string.Format(Resources.Error_BmsFileMoveFailed, failure.File.Path, failure.Outcome.FinalPath, GetDisplayedExceptionMessage(failure.Outcome.FailureException)))));
+                        diagnosticEffects.Add(() => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileMoveFailed,
+                            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.File.Path, failure.Outcome.FinalPath, GetDisplayedExceptionMessage(failure.Outcome.FailureException)], causeArgument: 2)));
                     }
                 }
                 libraryMutationOwner.RemovePendingChartsFromPendingPackagesAndInstallRows(
@@ -3340,11 +3342,13 @@ public partial class BMSLibrary
                     diagnosticEffects.Add(() => NLogWrapper.FileLogger?.Warn(failure.Exception, "advanced_pending_cleanup failed path=" + failure.Package.path + " kind=" + (failure.IsDirectory ? "directory" : "file") + " error=" + GetDisplayedExceptionMessage(failure.Exception)));
                     if (failure.IsDirectory)
                     {
-                        diagnosticEffects.Add(() => notices.Add(CreateErrorNotice(string.Format(Resources.Error_FolderOrTrashDeleteFailed, failure.Package.path, GetDisplayedExceptionMessage(failure.Exception)))));
+                        diagnosticEffects.Add(() => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_FolderOrTrashDeleteFailed,
+                            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.Package.path, GetDisplayedExceptionMessage(failure.Exception)], causeArgument: 1)));
                     }
                     else
                     {
-                        diagnosticEffects.Add(() => notices.Add(CreateErrorNotice(string.Format(Resources.Error_BmsFileDeleteFailed, failure.Package.path, GetDisplayedExceptionMessage(failure.Exception)))));
+                        diagnosticEffects.Add(() => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_BmsFileDeleteFailed,
+                            Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [failure.Package.path, GetDisplayedExceptionMessage(failure.Exception)], causeArgument: 1)));
                     }
                 }
                 Action pendingEffect = RemovePendingPackagesFromPendingListAndInstallRows(

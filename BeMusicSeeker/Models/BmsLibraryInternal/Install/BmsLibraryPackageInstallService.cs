@@ -11,9 +11,7 @@ using BeMusicSeeker.Properties;
 using Microsoft.VisualBasic.FileIO;
 using Newtonsoft.Json;
 using Ribbit.Util.Extensions;
-using MessageBoxButton = BeMusicSeeker.Models.UiDialogButton;
 using MessageBoxImage = BeMusicSeeker.Models.UiDialogIcon;
-using MessageBoxResult = BeMusicSeeker.Models.UiDialogDefaultResult;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -1292,17 +1290,14 @@ internal sealed partial class BmsLibraryPackageInstallService
             catch (RequiredArchiveMetadataRestoreException metadataRestoreException)
             {
                 DeleteExtractedTemporaryDirectory(extractedTempDirectoryPath, fileMutationService, targetOnlyFileMutationOptions, logPreparation);
-                string detail = string.Format(Resources.Warn_ArchiveTimestampRestoreFailed, installPath, metadataRestoreException.RestoredPath, metadataRestoreException.Message);
+                BMSLibrary.OperationDialogMessage notice = OperationNoticeGrouping.CreatePathNotice(Resources.Warn_ArchiveTimestampRestoreFailed,
+                    Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation,
+                    [installPath, metadataRestoreException.RestoredPath, metadataRestoreException.Message], causeArgument: 2);
                 if (inspection != null)
                 {
-                    throw new InvalidDataException(detail, metadataRestoreException);
+                    throw new InvalidDataException(notice.MessageBoxText, metadataRestoreException);
                 }
-                notices.Add(new BMSLibrary.OperationDialogMessage(
-                    detail,
-                    Resources.MessageBoxTitle_Warning,
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Exclamation,
-                    MessageBoxResult.OK));
+                notices.Add(notice);
             }
             catch (ArchiveInputRejectedException rejection) when (inspection != null)
             {
@@ -1318,13 +1313,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
                 sourceStopwatch.Stop();
                 logPreparation("auto_install extract_failed path=" + installPath + " elapsedMs=" + sourceStopwatch.ElapsedMilliseconds + " error=" + ex.Message);
-                string detail = ex is ArchiveInputRejectedException rejection ? FormatArchiveRejection(rejection) : ex.Message;
-                notices.Add(new BMSLibrary.OperationDialogMessage(
-                    string.Format(Resources.Warn_ArchiveExtractFailed, installPath, detail),
-                    Resources.MessageBoxTitle_Warning,
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Exclamation,
-                    MessageBoxResult.OK));
+                notices.Add(CreateArchiveFailureNotice(installPath, ex));
             }
             finally
             {
@@ -1332,6 +1321,17 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
         }
         return expandedPaths;
+    }
+
+    /// <summary>展開失敗の対象書庫と、判明している拒否対象のエントリ名を標本にも全文で示します。</summary>
+    internal static BMSLibrary.OperationDialogMessage CreateArchiveFailureNotice(string archive, Exception failure)
+    {
+        // 拒否の詳細は定型の理由と書庫内の対象名です。一般例外だけを自由記述の原因として短くします。
+        return failure is ArchiveInputRejectedException rejection
+            ? OperationNoticeGrouping.CreatePathNotice(Resources.Warn_ArchiveExtractFailed, Resources.MessageBoxTitle_Warning,
+                MessageBoxImage.Exclamation, [archive, FormatArchiveRejection(rejection)])
+            : OperationNoticeGrouping.CreatePathNotice(Resources.Warn_ArchiveExtractFailed, Resources.MessageBoxTitle_Warning,
+                MessageBoxImage.Exclamation, [archive, failure.Message], causeArgument: 1);
     }
 
     private static string FormatArchiveRejection(ArchiveInputRejectedException rejection)
@@ -2024,12 +2024,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                     FileDbMutationReceipt prepareFailureReceipt = preparedCommit.FailureReceipt;
                     if (showMessageBoxOnInstallFail)
                     {
-                        enqueueDiagnosticEffect?.Invoke(() => ShowPackageMutationFailure(
-                            package,
-                            destinationDirectory,
-                            prepareFailureReceipt?.Failure,
-                            notices,
-                            getDisplayedExceptionMessage));
+                        enqueueDiagnosticEffect?.Invoke(() => notices.Add(CreatePackageMutationFailureNotice(
+                            package?.path, destinationDirectory, prepareFailureReceipt?.Failure, getDisplayedExceptionMessage)));
                     }
                     return prepareFailureReceipt;
                 }
@@ -2088,12 +2084,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                 || receipt.TerminalState == FileDbMutationTerminalState.DurableFinalizationFailed)
                 && showMessageBoxOnInstallFail)
             {
-                Action showFailure = () => ShowPackageMutationFailure(
-                    package,
-                    destinationDirectory,
-                    receipt.Failure,
-                    notices,
-                    getDisplayedExceptionMessage);
+                Action showFailure = () => notices.Add(CreatePackageMutationFailureNotice(
+                    package?.path, destinationDirectory, receipt.Failure, getDisplayedExceptionMessage));
                 enqueueDiagnosticEffect?.Invoke(showFailure);
             }
             return receipt;
@@ -2114,12 +2106,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                 exception);
             if (showMessageBoxOnInstallFail)
             {
-                Action showFailure = () => ShowPackageMutationFailure(
-                    package,
-                    string.Empty,
-                    exception,
-                    notices,
-                    getDisplayedExceptionMessage);
+                Action showFailure = () => notices.Add(CreatePackageMutationFailureNotice(
+                    package?.path, string.Empty, exception, getDisplayedExceptionMessage));
                 enqueueDiagnosticEffect?.Invoke(showFailure);
             }
             return failedReceipt;
@@ -2585,24 +2573,11 @@ internal sealed partial class BmsLibraryPackageInstallService
         }
     }
 
-    private static void ShowPackageMutationFailure(
-        ChartPackage package,
-        string destinationDirectory,
-        Exception exception,
-        LibraryOperationNotices notices,
-        Func<Exception, string> getDisplayedExceptionMessage)
-    {
-        notices.Add(new BMSLibrary.OperationDialogMessage(
-            string.Format(
-                Resources.Error_InstallFailed,
-                package?.path,
-                destinationDirectory,
-                getDisplayedExceptionMessage?.Invoke(exception) ?? exception?.Message ?? "Unknown mutation failure."),
-            Resources.MessageBoxTitle_Error,
-            MessageBoxButton.OK,
-            MessageBoxImage.Hand,
-            MessageBoxResult.OK));
-    }
+    /// <summary>導入失敗の案内を作り、複数失敗の標本でもパッケージ元と導入先を全文で示します。</summary>
+    internal static BMSLibrary.OperationDialogMessage CreatePackageMutationFailureNotice(string packagePath, string destinationDirectory,
+        Exception exception, Func<Exception, string> getDisplayedExceptionMessage)
+        => OperationNoticeGrouping.CreatePathNotice(Resources.Error_InstallFailed, Resources.MessageBoxTitle_Error, MessageBoxImage.Hand,
+            [packagePath, destinationDirectory, getDisplayedExceptionMessage?.Invoke(exception) ?? exception?.Message ?? "Unknown mutation failure."], causeArgument: 2);
 
     private static bool TryGetRemainingChartLookupKey(string remainingFilePath, out string lookupKey, out string reason)
     {

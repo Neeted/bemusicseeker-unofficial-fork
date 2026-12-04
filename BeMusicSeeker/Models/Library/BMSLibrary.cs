@@ -4922,8 +4922,8 @@ public partial class BMSLibrary : ObservableObject
         List<OperationDialogMessage> notices = [];
         foreach ((string path, Exception exception) in notification.Failures)
         {
-            notices.Add(new(string.Format(Resources.Error_FailedToChangeDate, DisplayedExceptionMessage.Format(exception)) + Environment.NewLine + path,
-                Resources.MessageBoxTitle_Error, MessageBoxButton.OK, MessageBoxImage.Hand, MessageBoxResult.OK));
+            notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_FailedToChangeDate + Environment.NewLine + "{1}",
+                Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [DisplayedExceptionMessage.Format(exception), path], causeArgument: 0));
         }
         if (notification.ShowWarning)
         {

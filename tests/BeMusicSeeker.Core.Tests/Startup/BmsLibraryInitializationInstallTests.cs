@@ -1348,7 +1348,7 @@ public sealed partial class BmsLibraryInitializationInstallTests
     }
 
     /// <summary>
-    /// 一部と全件の日時修復失敗を区別し、成功対象だけを保存して元対象・原因を両受付解放後に通知する。
+    /// 一部と全件の日時修復失敗を区別し、成功対象だけを保存する。両受付解放後の通知は、長い原因の後でも対象パスの全文を標本に示す。
     /// </summary>
     /// <remarks>実ライブラリの起動入口・DB・物理入力・通知を接続し、処理段階を跨ぐ確定と受付の保証を確認する。</remarks>
     [TestMethod]
@@ -1358,8 +1358,8 @@ public sealed partial class BmsLibraryInitializationInstallTests
     {
         WithTemporaryLr2SongDb((lr2Root, dbPath) =>
         {
-            string first = Path.Combine(lr2Root, "Songs", "First");
-            string second = Path.Combine(lr2Root, "Songs", "Second");
+            string first = Path.Combine(lr2Root, "Songs", "一つ目  First");
+            string second = Path.Combine(lr2Root, "Songs", "二つ目  Second");
             DateTime sentinel = new(2024, 2, 29, 12, 0, 0);
             foreach (string folder in new[] { first, second }) { Directory.CreateDirectory(folder); Directory.SetLastWriteTime(folder, sentinel); }
             using (LR2SongDBExtended db = databaseScope.OpenSongWrite(dbPath))
@@ -1371,7 +1371,7 @@ public sealed partial class BmsLibraryInitializationInstallTests
                     foreach (string folder in new[] { first, second }) { db.Insert(new LR2SongDB.folder { path = folder + Path.DirectorySeparatorChar, type = 1, date = null, adddate = 0, title = folder }); }
                 });
             }
-            var original = new IOException("partial repair failure");
+            var original = new IOException("partial repair failure " + new string('x', 240));
             var dialogs = new RecordingDialogService { ResultToReturn = MessageBoxResult.Yes };
             var mutation = new RecordingFileMutationService();
             var library = new TestBmsLibrary(databaseScope, dbPath, new Lr2ConfigOwner(TestLr2ConfigFactory.CreateLr2Config(lr2Root)), null, mutation, dialogs, new TestUiScheduler(() => null), () => CreateInitializationOptions(lr2Root));
@@ -1399,6 +1399,12 @@ public sealed partial class BmsLibraryInitializationInstallTests
             if (allFail) { Assert.AreEqual(sentinel, Directory.GetLastWriteTime(second)); }
             else { Assert.AreNotEqual(sentinel, Directory.GetLastWriteTime(second)); }
             Assert.IsTrue(dialogs.Posted.Any(message => message.MessageBoxText.Contains(first, StringComparison.Ordinal) && message.MessageBoxText.Contains(original.Message, StringComparison.Ordinal)));
+            if (allFail)
+            {
+                string grouped = OperationNoticeGrouping.Group(dialogs.Posted).Single().MessageBoxText;
+                StringAssert.Contains(grouped, first);
+                StringAssert.Contains(grouped, second);
+            }
             Assert.AreEqual(allFail ? 0 : 1, dialogs.Posted.Count(message => message.MessageBoxText == BeMusicSeeker.Properties.Resources.Warn_LR2LeapYearBugDetected));
             Assert.AreEqual(0, dialogs.Calls.Count(call => call.Button == MessageBoxButton.OK), "OKの通知は同期の表示で要求せず、投函で届ける。");
             using LR2SongDBExtended verify = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), dbPath).OpenSongDbReadOnly();

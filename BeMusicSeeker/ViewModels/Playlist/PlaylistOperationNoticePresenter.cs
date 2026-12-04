@@ -132,18 +132,15 @@ internal sealed class PlaylistOperationNoticePresenter
             try
             {
                 // 本文と見出しは、確定時ではなく依頼の時点の言語で整形します。
-                messages.Add(new BMSLibrary.OperationDialogMessage(
-                    notification.FormatMessage(),
+                messages.Add(notification.Text.CreateNotice(
                     notification.FormatCaption(),
-                    UiDialogButton.OK,
                     notification.Severity switch
                     {
                         PlaylistOperationNotificationOwner.OperationNotificationSeverity.Information => UiDialogIcon.Asterisk,
                         PlaylistOperationNotificationOwner.OperationNotificationSeverity.Warning => UiDialogIcon.Exclamation,
                         PlaylistOperationNotificationOwner.OperationNotificationSeverity.Error => UiDialogIcon.Hand,
                         _ => UiDialogIcon.None,
-                    },
-                    UiDialogDefaultResult.OK));
+                    }));
             }
             catch (Exception exception)
             {

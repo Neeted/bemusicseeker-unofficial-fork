@@ -13,20 +13,17 @@ using Ribbit.Logging;
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
-/// 変更結果の bounded terminal と、model が蓄積した OK-only 情報通知の表示を担当します。
+/// 変更結果の終端報告と、モデルが蓄積した OK だけの情報通知の表示を担当します。
 /// terminal は操作の受付解放後に呼び、情報通知は操作の収集先から受付の解放後に非同期に渡します。
 /// いずれも表示失敗を確定済み mutation の成否へ混ぜません。
 /// </summary>
 internal static class FileDbMutationReport
 {
-    private const int MaximumMessageLength = 4096;
     private const int ConflictOperationLimit = 160;
-    private const int ConflictDetailPathLimit = 72;
-    private const int ConflictRecoveryPathLimit = 96;
     private const int ConflictErrorLimit = 160;
     private const int ConflictGuidanceLimit = 512;
 
-    /// <summary>取り込みの確定境界と未実行対象、複数の終端原因を一回の表示へ集約します。</summary>
+    /// <summary>取り込みの確定境界と未実行対象、複数の終端原因を一回にまとめ、掲載する確認候補と回収対象のパスは全文を示します。</summary>
     internal static UiMessageRequest CreatePackageInstall(string operation, PackageInstallCommandResult command,
         Exception failure = null, CultureInfo culture = null)
     {
@@ -56,7 +53,7 @@ internal static class FileDbMutationReport
         if (command.UnprocessedPackages.Count > 0)
         { lines.Add(Format(nameof(Resources.PackageInstallReport_Unprocessed), command.UnprocessedPackages.Count)); }
         foreach (PackageInstallInputCleanupFailure cleanup in command.InputCleanupFailures.Take(3))
-        { lines.Add(Format(nameof(Resources.PackageInstallReport_InputCleanupFailure), Limit(cleanup.Path, 240))); }
+        { lines.Add(Format(nameof(Resources.PackageInstallReport_InputCleanupFailure), cleanup.Path)); }
         foreach (LibraryMutationSessionReceipt session in sessions.Where(session => session.DestinationTypeConflicts.Count > 0))
         { lines.Add(Create(operation, session, culture: culture).MessageBoxText); }
         IEnumerable<Exception> errors = sessions.SelectMany(session => new[]
@@ -73,10 +70,10 @@ internal static class FileDbMutationReport
         string[] paths = sessions.Where(HasSessionFailure).SelectMany(session => session.CandidatePaths)
             .Concat(command.CollectionPendingRecoveryPaths)
             .Concat(sessions.Where(session => !HasSessionFailure(session)).SelectMany(session => session.CandidatePaths))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(3).Select(path => Limit(path, 240)).ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToArray();
         if (paths.Length > 0) { lines.Add(Localized(nameof(Resources.FileDbMutationReport_CandidatePaths))); lines.AddRange(paths); }
-        string body = Limit(string.Join(Environment.NewLine, lines), MaximumMessageLength - 1026)
-            + Environment.NewLine + Limit(Localized(nameof(Resources.FileDbMutationReport_Guidance)), 1024);
+        lines.Add(Limit(Localized(nameof(Resources.FileDbMutationReport_Guidance)), 1024));
+        string body = string.Join(Environment.NewLine, lines);
         return hasError ? UiMessageRequest.CreateError(body, Localized(nameof(Resources.FileDbMutationReport_Title)))
             : UiMessageRequest.CreateWarning(body, Localized(nameof(Resources.FileDbMutationReport_Title)));
     }
@@ -132,7 +129,7 @@ internal static class FileDbMutationReport
     }
 
     /// <summary>
-    /// 一つの session の confirmed / failed / unprocessed facts から bounded terminal を作成します。
+    /// 一つの変更セッションの成功・失敗・未実行を報告します。掲載する対象・衝突・復旧候補のパスは全文を示します。
     /// 操作別の表示を選択しても per-item durable receipt は生成しません。
     /// </summary>
     /// <param name="operation">Localized operation label.</param>
@@ -208,10 +205,10 @@ internal static class FileDbMutationReport
             {
                 conflictLines.Add(Format(
                     nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Detail),
-                    Limit(detail.Item.Target.SourcePath, ConflictDetailPathLimit),
-                    Limit(detail.Item.Target.DestinationPath, ConflictDetailPathLimit),
-                    Limit(detail.Conflict.SourcePath, ConflictDetailPathLimit),
-                    Limit(detail.Conflict.DestinationPath, ConflictDetailPathLimit),
+                    detail.Item.Target.SourcePath,
+                    detail.Item.Target.DestinationPath,
+                    detail.Conflict.SourcePath,
+                    detail.Conflict.DestinationPath,
                     Localized(detail.Conflict.ExpectedIsDirectory
                         ? nameof(Resources.FileDbMutationReport_Directory)
                         : nameof(Resources.FileDbMutationReport_File)),
@@ -241,7 +238,6 @@ internal static class FileDbMutationReport
                     .Where(path => !string.IsNullOrWhiteSpace(path))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Take(3)
-                    .Select(path => Limit(path, ConflictRecoveryPathLimit))
                     .ToArray();
                 if (recoveryPaths.Length > 0)
                 {
@@ -269,20 +265,12 @@ internal static class FileDbMutationReport
                         Limit(error.Message, ConflictErrorLimit)));
                 }
             }
-            string conflictGuidance = Limit(
+            conflictLines.Add(Limit(
                 Localized(mergeOperation
                     ? nameof(Resources.FileDbMutationReport_DestinationTypeConflict_MergeGuidance)
                     : nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Guidance)),
-                ConflictGuidanceLimit);
-            string conflictBody = string.Join(Environment.NewLine, conflictLines)
-                + Environment.NewLine + conflictGuidance;
-            if (conflictBody.Length > MaximumMessageLength)
-            {
-                conflictBody = Limit(
-                    string.Join(Environment.NewLine, conflictLines),
-                    MaximumMessageLength - Environment.NewLine.Length - conflictGuidance.Length)
-                    + Environment.NewLine + conflictGuidance;
-            }
+                ConflictGuidanceLimit));
+            string conflictBody = string.Join(Environment.NewLine, conflictLines);
             string conflictTitle = Localized(mergeOperation
                 ? nameof(Resources.FileDbMutationReport_DestinationTypeConflict_MergeTitle)
                 : nameof(Resources.FileDbMutationReport_Title));
@@ -321,7 +309,6 @@ internal static class FileDbMutationReport
         string[] paths = session.CandidatePaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Take(3)
-            .Select(path => Limit(path, 240))
             .ToArray();
         if (paths.Length > 0)
         {
@@ -349,9 +336,7 @@ internal static class FileDbMutationReport
                 + Format(nameof(Resources.FileDbMutationReport_Error), Limit(error.Message, 400));
         }
 
-        string guidance = Limit(Localized(nameof(Resources.FileDbMutationReport_Guidance)), 1024);
-        body = Limit(body, MaximumMessageLength - Environment.NewLine.Length - guidance.Length)
-            + Environment.NewLine + guidance;
+        body += Environment.NewLine + Limit(Localized(nameof(Resources.FileDbMutationReport_Guidance)), 1024);
         string title = Localized(nameof(Resources.FileDbMutationReport_Title));
         return hasError ? UiMessageRequest.CreateError(body, title) : UiMessageRequest.CreateWarning(body, title);
     }
@@ -571,7 +556,7 @@ internal static class FileDbMutationReport
         catch { /* Diagnostic sinks are optional too. */ }
     }
 
-    /// <summary>Bounds a displayed field without altering the retained diagnostic facts.</summary>
+    /// <summary>操作名・原因・案内の表示長を制限します。確認に使うパスには適用しません。</summary>
     internal static string Limit(string value, int maximum) =>
         string.IsNullOrEmpty(value) || value.Length <= maximum ? value : value[..(maximum - 1)] + "…";
 

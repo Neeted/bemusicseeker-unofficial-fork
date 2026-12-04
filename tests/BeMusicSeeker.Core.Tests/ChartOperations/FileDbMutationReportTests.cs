@@ -307,31 +307,26 @@ public sealed class FileDbMutationReportTests
         StringAssert.Contains(report.MessageBoxText, @"D:\Recovery\backup");
     }
 
-    /// <summary>六言語の長い操作名・回復候補・各失敗を上限内に縮めて案内を残し、表示の肥大化や回復案内の欠落を検出します。</summary>
+    /// <summary>六言語で失敗元・失敗先と最初の復旧先を全文で示し、長いパスの後も原因の件数・長さと末尾案内を保つ。</summary>
     [TestMethod]
-    public void RendererBoundsCandidatesErrorsAndWholeBodyAcrossLanguages()
+    public void RendererShowsThreeCompleteCandidatesAndBoundedErrorsAcrossLanguages()
     {
-        string[] candidates = Enumerable.Range(0, 7)
-            .Select(index => "candidate-" + index + "-" + new string((char)('a' + index), 600)).ToArray();
-        var session = new LibraryMutationSessionReceipt([Target("confirmed")], durableCommit: true,
+        string[] candidates = Enumerable.Range(0, 5).Select(index => LongPath("確認" + index)).ToArray();
+        var failed = new LibraryMutationSessionTarget(LongPath("失敗元"), LongPath("失敗先"));
+        var session = new LibraryMutationSessionReceipt([Target("confirmed")], durableCommit: true, failedTarget: failed,
             physicalFailure: new IOException("primary-" + new string('x', 800)),
             finalizationFailure: new IOException("finalizer-" + new string('y', 800)),
-            cleanupFailure: new IOException("cleanup-" + new string('z', 800)),
-            recoveryCandidatePaths: candidates);
+            cleanupFailure: new IOException("cleanup-" + new string('z', 800)), recoveryCandidatePaths: candidates);
         foreach (string language in Languages)
         {
             var culture = CultureInfo.GetCultureInfo(language);
             UiMessageRequest report = FileDbMutationReport.Create(new string('o', 5000), session, culture: culture);
-            Assert.IsTrue(report.MessageBoxText.Length <= 4096, language);
-            string[] shownPaths = report.MessageBoxText.Split(Environment.NewLine)
-                .Where(line => line.StartsWith("candidate-", StringComparison.Ordinal)).ToArray();
-            Assert.AreEqual(3, shownPaths.Length);
-            Assert.IsTrue(shownPaths.All(path => path.Length <= 240));
-            foreach (string marker in new[] { "primary-", "finalizer-", "cleanup-" })
+            StringAssert.Contains(report.MessageBoxText, string.Join(Environment.NewLine, failed.SourcePath, failed.DestinationPath, candidates[0]));
+            Assert.IsFalse(report.MessageBoxText.Contains(candidates[1], StringComparison.Ordinal));
+            foreach (Exception cause in new[] { session.PhysicalFailure, session.FinalizationFailure, session.CleanupFailure })
             {
-                string errorLine = report.MessageBoxText.Split(Environment.NewLine)
-                    .Single(line => line.Contains(marker, StringComparison.Ordinal));
-                Assert.IsTrue(errorLine[errorLine.IndexOf(marker, StringComparison.Ordinal)..].Length <= 400);
+                StringAssert.Contains(report.MessageBoxText, cause.Message[..399] + "…");
+                Assert.IsFalse(report.MessageBoxText.Contains(cause.Message[..400], StringComparison.Ordinal));
             }
             StringAssert.EndsWith(report.MessageBoxText,
                 Resources.ResourceManager.GetString(nameof(Resources.FileDbMutationReport_Guidance), culture));
@@ -448,24 +443,141 @@ public sealed class FileDbMutationReportTests
         StringAssert.EndsWith(report.MessageBoxText, Resources.FileDbMutationReport_DestinationTypeConflict_Guidance);
     }
 
-    /// <summary>型衝突・回復候補・複数失敗が長くても六言語で本文上限と末尾案内を保ち、専用表示での切り捨てを検出します。</summary>
+    /// <summary>五件の衝突の四つのパスを各役割に全文表示し、その後の残件数、後片付け、復旧先、原因と案内を六言語で保つ。</summary>
     [TestMethod]
-    public void ConflictReportBoundsWholeBodyAndRetainsGuidanceAcrossLanguages()
+    public void ConflictReportShowsCompletePathsAndFollowingDetailsAcrossLanguages()
     {
-        FileDbMutationDestinationTypeConflict[] conflicts = Enumerable.Range(0, 8).Select(index => new FileDbMutationDestinationTypeConflict(
-            @"C:\" + index + new string('s', 600), @"D:\" + index + new string('d', 600), false, true)).ToArray();
-        LibraryMutationSessionReceipt session = ConflictSession(conflicts, [Target("confirmed")],
-            physicalFailure: new IOException("physical-" + new string('x', 800)),
-            cleanupFailure: new IOException("cleanup-" + new string('y', 800)),
-            recoveryPaths: Enumerable.Range(0, 8).Select(index => "recovery-" + index + new string('r', 600)));
+        FileDbMutationDestinationTypeConflict[] conflicts = [.. Enumerable.Range(0, 7).Select(index =>
+            new FileDbMutationDestinationTypeConflict(LongPath($"元{index}"), LongPath($"宛先{index}"), false, true))];
+        var package = new LibraryMutationSessionTarget(LongPath("パッケージ元"), LongPath("パッケージ先"));
+        var refused = new LibraryMutationSessionItemFailure(package, new FileDbMutationDestinationTypeConflictException(conflicts[0]), conflicts);
+        string[] recovery = [.. Enumerable.Range(0, 4).Select(index => LongPath($"復旧{index}"))];
+        var session = new LibraryMutationSessionReceipt([Target("confirmed")], durableCommit: true,
+            physicalFailure: new IOException("physical-" + new string('x', 800)), cleanupFailure: new IOException("cleanup-" + new string('y', 800)),
+            recoveryCandidatePaths: recovery, itemFailures: [refused], destinationTypeConflicts: conflicts);
         foreach (string language in Languages)
         {
             var culture = CultureInfo.GetCultureInfo(language);
-            UiMessageRequest report = FileDbMutationReport.Create(new string('o', 5000), session, culture: culture);
-            Assert.IsTrue(report.MessageBoxText.Length <= 4096, language);
-            StringAssert.EndsWith(report.MessageBoxText,
-                Resources.ResourceManager.GetString(nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Guidance), culture));
+            string Resource(string key) => Localized(key, culture);
+            UiMessageRequest report = FileDbMutationReport.Create("操作", session, culture: culture);
+            foreach (FileDbMutationDestinationTypeConflict? conflict in conflicts.Take(5))
+            {
+                StringAssert.Contains(report.MessageBoxText, string.Format(Resource(nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Detail)),
+                    package.SourcePath, package.DestinationPath, conflict.SourcePath, conflict.DestinationPath,
+                    Resource(nameof(Resources.FileDbMutationReport_File)), Resource(nameof(Resources.FileDbMutationReport_Directory))));
+            }
+            Assert.IsFalse(report.MessageBoxText.Contains(conflicts[5].DestinationPath, StringComparison.Ordinal));
+            StringAssert.Contains(report.MessageBoxText, string.Format(Resource(nameof(Resources.FileDbMutationReport_DestinationTypeConflict_More)), 2));
+            StringAssert.Contains(report.MessageBoxText, string.Format(Resource(nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Cleanup)), 1));
+            StringAssert.Contains(report.MessageBoxText, string.Join(Environment.NewLine, recovery.Take(3)));
+            Assert.IsFalse(report.MessageBoxText.Contains(recovery[3], StringComparison.Ordinal));
+            foreach (Exception cause in new[] { session.PhysicalFailure, session.CleanupFailure })
+            {
+                StringAssert.Contains(report.MessageBoxText, cause.Message[..159] + "…");
+            }
+            StringAssert.EndsWith(report.MessageBoxText, Resource(nameof(Resources.FileDbMutationReport_DestinationTypeConflict_Guidance)));
         }
+    }
+
+    /// <summary>確定済みの初段と後段の型衝突・物理失敗、入力回収失敗を一件にし、長い詳細の後も失敗側優先の候補と原因の上限を保つ。</summary>
+    [TestMethod]
+    public void PackageInstallReportKeepsSecondStageAndInputCleanupPaths()
+    {
+        var first = new LibraryMutationSessionReceipt([Target("confirmed")], durableCommit: true);
+        var collision = new FileDbMutationDestinationTypeConflict(LongPath("衝突元"), LongPath("衝突先"), false, true);
+        string[] recovery = [.. Enumerable.Range(0, 4).Select(index => LongPath($"後段復旧{index}"))];
+        Exception failure = new IOException(new string('x', 450));
+        LibraryMutationSessionReceipt second = ConflictSession([collision], physicalFailure: failure, recoveryPaths: recovery);
+        PackageInstallInputCleanupFailure[] cleanup = [.. Enumerable.Range(0, 4).Select(index =>
+            new PackageInstallInputCleanupFailure(LongPath($"回収{index}"), new IOException($"cleanup-cause-{index}")))];
+        var command = new PackageInstallCommandResult([], first, estimatedInstallReceipt: second, inputCleanupFailures: cleanup);
+
+        UiMessageRequest report = FileDbMutationReport.CreatePackageInstall("取り込み", command);
+
+        Assert.AreEqual(MessageBoxImage.Error, report.Icon);
+        StringAssert.Contains(report.MessageBoxText, string.Format(Resources.LibraryMutationSessionReport_Counts, 1, 1, 0, 0, 4, 0));
+        foreach (PackageInstallInputCleanupFailure? item in cleanup.Take(3))
+        {
+            StringAssert.Contains(report.MessageBoxText, string.Format(Resources.PackageInstallReport_InputCleanupFailure, item.Path));
+        }
+        Assert.IsFalse(report.MessageBoxText.Contains(cleanup[3].Path, StringComparison.Ordinal));
+        StringAssert.Contains(report.MessageBoxText, collision.DestinationPath);
+        StringAssert.Contains(report.MessageBoxText, string.Join(Environment.NewLine, recovery.Take(3)));
+        Assert.IsFalse(report.MessageBoxText.Contains(recovery[3], StringComparison.Ordinal));
+        StringAssert.Contains(report.MessageBoxText, failure.Message[..299] + "…");
+        Assert.IsFalse(report.MessageBoxText.Contains(failure.Message[..300], StringComparison.Ordinal));
+        StringAssert.Contains(report.MessageBoxText, cleanup[2].Failure.Message);
+        Assert.IsFalse(report.MessageBoxText.Contains(cleanup[3].Failure.Message, StringComparison.Ordinal));
+        StringAssert.EndsWith(report.MessageBoxText, Resources.FileDbMutationReport_Guidance);
+    }
+
+    /// <summary>保留登録に失敗した自動収集では、その段階の候補と復旧用に保持した入力を、確定済みの初段より先に三件まで表示する。</summary>
+    [TestMethod]
+    public void PackageInstallReportPrioritizesCollectionRecoveryPathsAfterFailedStage()
+    {
+        var first = new LibraryMutationSessionReceipt([Target("confirmed")], durableCommit: true);
+        string failed = LongPath("保留登録"), recovery = LongPath("収集元");
+        var pending = new LibraryMutationSessionReceipt([], durableCommit: false,
+            applyFailure: new IOException("pending"), recoveryCandidatePaths: [failed]);
+        var command = new PackageInstallCommandResult([], first, collectionPendingReceipt: pending, collectionPendingRecoveryPaths: [recovery]);
+
+        string body = FileDbMutationReport.CreatePackageInstall("収集", command).MessageBoxText;
+
+        StringAssert.Contains(body, string.Join(Environment.NewLine, failed, recovery, first.ConfirmedTargets[0].SourcePath));
+        Assert.IsFalse(body.Contains(first.ConfirmedTargets[0].DestinationPath, StringComparison.Ordinal));
+        StringAssert.EndsWith(body, Resources.FileDbMutationReport_Guidance);
+    }
+
+    /// <summary>同じ組の移動失敗は入力順に五件まで元と先を全文で示し、原因だけを一行・200文字に収める。</summary>
+    [TestMethod]
+    public async Task OperationMessages_MoveFailuresKeepBothPathsAndBoundOnlyCause()
+    {
+        var notices = new LibraryOperationNotices();
+        string[] sources = [.. Enumerable.Range(0, 6).Select(index => LongPath($"元{index}"))];
+        string[] destinations = [.. Enumerable.Range(0, 6).Select(index => LongPath($"先{index}"))];
+        foreach (int index in Enumerable.Range(0, sources.Length))
+        {
+            LibraryMutationOwner.AddFolderMoveFailedNotice(notices, sources[index], destinations[index], new IOException(new string('x', 550)));
+        }
+        var dialogs = new FileDbReportRecordingDialogs();
+        await FileDbMutationReport.ShowOperationMessagesAsync(dialogs, notices.Snapshot());
+        string body = dialogs.Messages.Single().MessageBoxText;
+        for (int index = 0; index < 5; index++)
+        {
+            StringAssert.Contains(body, sources[index]);
+            StringAssert.Contains(body, destinations[index]);
+        }
+        Assert.IsFalse(body.Contains(sources[5], StringComparison.Ordinal));
+        Assert.IsFalse(body.Contains(new string('x', 201), StringComparison.Ordinal));
+        StringAssert.EndsWith(body, "- ...");
+    }
+
+    /// <summary>複数の導入失敗・展開失敗は書庫・判明したエントリ・元と先のパスを全文で示し、自由文の原因だけを短くする。</summary>
+    [TestMethod]
+    public async Task OperationMessages_InstallAndArchiveFailuresKeepTheirPathFields()
+    {
+        string first = LongPath("一"), second = LongPath("二"), destination = LongPath("導入先"), entry = LongPath("書庫内");
+        var generic = new IOException(new string('e', 600));
+        var dialogs = new FileDbReportRecordingDialogs();
+        await FileDbMutationReport.ShowOperationMessagesAsync(dialogs,
+        [
+            BmsLibraryPackageInstallService.CreatePackageMutationFailureNotice(first, destination, generic, null),
+            BmsLibraryPackageInstallService.CreatePackageMutationFailureNotice(second, destination, generic, null),
+            BmsLibraryPackageInstallService.CreateArchiveFailureNotice(first, generic),
+            BmsLibraryPackageInstallService.CreateArchiveFailureNotice(second,
+                new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnsafeArchivePath, entry))
+        ]);
+
+        Assert.AreEqual(2, dialogs.Messages.Count);
+        foreach (UiMessageRequest report in dialogs.Messages)
+        {
+            StringAssert.Contains(report.MessageBoxText, first);
+            StringAssert.Contains(report.MessageBoxText, second);
+            StringAssert.Contains(report.MessageBoxText, generic.Message[..199] + "…");
+            Assert.IsFalse(report.MessageBoxText.Contains(generic.Message[..200], StringComparison.Ordinal));
+        }
+        StringAssert.Contains(dialogs.Messages[0].MessageBoxText, destination);
+        StringAssert.Contains(dialogs.Messages[1].MessageBoxText, entry);
     }
 
     /// <summary>事前拒否の事実を持たない実行時型衝突はErrorで原因を伝え、単なる警告へ格下げする誤りを検出します。</summary>
@@ -499,6 +611,9 @@ public sealed class FileDbMutationReportTests
     }
 
     private static readonly string[] Languages = ["ja-JP", "en-US", "fr-FR", "ko-KR", "zh-CN", "zh-TW"];
+
+    // 掲載分を合わせると従来の4096文字の本文上限を超え、役割は長い末尾まで見なければ区別できません。
+    private static string LongPath(string suffix) => @"C:\" + string.Concat(Enumerable.Repeat(@"日本語  の階層\", 480)) + suffix + ".bms ";
 
     private static LibraryMutationSessionTarget Target(string name) => new(@"C:\Source\" + name, @"D:\Destination\" + name);
 

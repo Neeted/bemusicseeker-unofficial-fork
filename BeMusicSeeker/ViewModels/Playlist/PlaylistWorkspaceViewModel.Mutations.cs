@@ -875,8 +875,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         foreach (BmtTableExportService.FileOperationFailure failure in failures)
         {
             var notification = new PlaylistOperationNotificationOwner.OperationNotification(
-                PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
-                    nameof(Resources.Beatoraja_bmt_output_failure_format), failure.Path, failure.Cause),
+                PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
+                    nameof(Resources.Beatoraja_bmt_output_failure_format), [failure.Path, failure.Cause], hasCause: true),
                 nameof(Resources.MessageBoxTitle_Warning),
                 PlaylistOperationNotificationOwner.OperationNotificationSeverity.Warning,
                 isBmtOutputFailure: true);
