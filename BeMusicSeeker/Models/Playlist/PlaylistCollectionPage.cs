@@ -42,18 +42,22 @@ internal sealed class PlaylistCollectionPage
     private readonly IReadOnlyDictionary<string, List<PlaylistCollectionPageLink>> tableLinks;
     private readonly IReadOnlyDictionary<string, List<PlaylistPackageCandidateRole>> tableUnsupportedRoles;
 
-    /// <summary>役割を継承する参照と、収集・手動取込みの判定に必要な未対応方式を保持します。</summary>
+    /// <summary>役割を継承する参照、未対応方式、対象の実MD5を照合する探索用の作品関連リンクを保持します。</summary>
     internal PlaylistCollectionPage(IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> links,
         IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = null, IReadOnlyList<PlaylistPackageCandidateRole?> manualUnsupportedRoles = null,
-        PlaylistGeneralDistributionLinks generalDistributionLinks = null)
+        PlaylistGeneralDistributionLinks generalDistributionLinks = null, IReadOnlyList<Uri> relatedLinks = null)
     {
         DownloadLinks = links;
         UnsupportedRoles = unsupportedRoles ?? [];
         ManualUnsupportedRoles = manualUnsupportedRoles ?? [];
         GeneralDistributionLinks = generalDistributionLinks;
+        RelatedLinks = relatedLinks ?? [];
     }
 
     private IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> DownloadLinks { get; } = [];
+
+    /// <summary>BMS SEARCHの公開作品に掲載された関連リンクを、明示配布と区別して掲載順に返します。</summary>
+    internal IReadOnlyList<Uri> RelatedLinks { get; } = [];
 
     private IReadOnlyList<PlaylistPackageCandidateRole?> UnsupportedRoles { get; } = [];
 
@@ -107,7 +111,7 @@ internal sealed class PlaylistCollectionPage
     internal static PlaylistCollectionPage Parse(Uri responseUri, string text, PlaylistCollectionDocumentKind kind)
         => PlaylistUrlAcquisitionWorkflow.ParseCollectionPage(responseUri, text, kind);
 
-    /// <summary>対象譜面に対応する候補を取得します。難度表では対象 MD5 に一致する行だけを返します。</summary>
+    /// <summary>対象譜面に対応する明示配布候補を取得します。難度表では対象 MD5 に一致する行だけを返します。</summary>
     /// <param name="chartMd5">対象譜面の MD5。</param>
     /// <param name="inheritedRole">より具体的な役割をページが示さない場合に継ぐ役割。</param>
     /// <param name="eligibleDeclaredRole">推測からたどった配布元で、継承前の明示役割を絞り込む条件。</param>
@@ -262,7 +266,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         IReadOnlyList<PlaylistPackageCandidateRole?> manualUnsupportedRoles = [];
         PlaylistGeneralDistributionLinks general = null;
         Uri referenceBase = GetReferenceBase(document, responseUri);
-        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json) is { } shared)
+        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json, out IReadOnlyList<Uri> relatedLinks) is { } shared)
         {
             links.AddRange(shared.links.Select(link => (link.Uri, link.Role, PlaylistCollectionDocumentKind.Download)));
             unsupportedRoles = shared.rejectedRoles;
@@ -288,7 +292,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             }
             general = ReadGeneralDistributionLinks(responseUri, referenceBase, document, token);
         }
-        return new PlaylistCollectionPage(links.AsReadOnly(), unsupportedRoles, manualUnsupportedRoles, general);
+        return new PlaylistCollectionPage(links.AsReadOnly(), unsupportedRoles, manualUnsupportedRoles, general, relatedLinks);
     }
 
     private static PlaylistCollectionPage ParseCollectionTableHeader(Uri responseUri, JToken json)

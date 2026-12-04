@@ -392,7 +392,78 @@ public sealed class PlaylistCollectionPageTests
         var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
 
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body);
+        Assert.IsEmpty(page.RelatedLinks);
         Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(uri, html));
+    }
+
+    /// <summary>実応答の作品IDに一致するprops.bmsの関連欄だけを読みます。配布欄・曲名・説明を省略した公開ページや分割されたNextレコードも解決します。</summary>
+    [TestMethod]
+    [DataRow("https://bmssearch.net/bmses/wanted/", "wanted", "next", true)]
+    [DataRow("http://bmssearch.net/bmses/wanted", "wanted", "props", true)]
+    [DataRow("https://bmssearch.net/bmses/wanted", "other", "next", false)]
+    [DataRow("https://bmssearch.net/bmses/wanted", "wanted", "json", false)]
+    [DataRow("https://bmssearch.net/bmses/wanted", "wanted", "generic", false)]
+    [DataRow("https://bmssearch.net/bmses/wanted/details", "details", "props", false)]
+    [DataRow("https://bmssearch.net/bmses//wanted", "wanted", "props", false)]
+    [DataRow("https://api.bmssearch.net/bmses/wanted", "wanted", "props", false)]
+    public void BmsSearchPage_RequiresThePublishedWorkProperties(string address, string id, string shape, bool matches)
+    {
+        const string related = "https://artist.invalid/downloads";
+        const string preview = "https://artist.invalid/preview.zip";
+        string work = $$"""
+            {"id":"{{id}}","relatedLinks":["{{preview}}",{"url":37},{"url":"{{related}}"}],"previews":[{"url":"{{preview}}"}]}
+            """;
+        string properties = $$"""{"bms":{{work}}}""";
+        string html = shape switch
+        {
+            "json" => $$"""{"props":{{properties}}}""",
+            "props" => $$"""<script type="application/json">{"props":{{properties}}}</script>""",
+            "generic" => $$$"""<script type="application/json">{"summary":{"props":{{{properties}}}}}</script>""",
+            _ => BmsSearchNextScripts("a:[\"$\",\"$L2a\",null," + properties + "]\n")
+                + $"<a href='{preview}'>プレビュー</a>"
+        };
+
+        var page = PlaylistCollectionPage.Parse(new Uri(address), html, PlaylistCollectionDocumentKind.Download);
+
+        CollectionAssert.AreEqual(matches ? new[] { related } : Array.Empty<string>(), page.RelatedLinks.Select(uri => uri.AbsoluteUri).ToArray());
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package);
+    }
+
+    /// <summary>許可される関連リンクだけを正規化し、明示配布や既出の要求を重ねず、掲載順の8件を残します。</summary>
+    [TestMethod]
+    public void BmsSearchPage_LimitsOrderedRelatedLinksAfterFilteringAndDeduplication()
+    {
+        const string source = "https://bmssearch.net/bmses/wanted";
+        const string artist = "https://artist.invalid/downloads";
+        const string manbow = "https://manbow.nothing.sh/event/event.cgi?action=More_def&num=500&event=142";
+        const string pixeldrain = "https://pixeldrain.com/api/file/Other123";
+        const string primary = "https://pixeldrain.com/api/file/AbcD1234";
+        const string additional = "https://files.invalid/additional.zip";
+        string[] textUrls = ["relative.zip", "//files.invalid/relative.zip", source + "#same", "https://u:p@files.invalid/private.zip",
+            "ftp://files.invalid/file.zip", "https://www.youtube.com/watch?v=demo", "https://x.com/artist", "https://files.invalid/movie.mp4",
+            "https://pixeldrain.com/u/AbcD1234#duplicate", additional + "#duplicate", artist + "#listed", manbow,
+            "https://pixeldrain.com/u/Other123", artist, pixeldrain, .. Enumerable.Range(0, 6).Select(i => $"https://files.invalid/{i}.zip")];
+        string links = System.Text.Json.JsonSerializer.Serialize(textUrls.Select(url => new { url }));
+        string html = BmsSearchNextScripts($$$"""
+            a:["$","$L9",null,{"bms":{"id":"wanted","downloads":[{"url":"{{{additional}}}","type":"ADDITIONAL"},{"url":"{{{primary}}}"}],"relatedLinks":{{{links}}}}}]
+            """) + "<a href='https://files.invalid/unrelated.zip'>Download</a>";
+
+        var page = PlaylistCollectionPage.Parse(new Uri(source), html, PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body,
+            (additional, PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
+            (primary, PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        string[] expected = [artist, manbow, pixeldrain, .. Enumerable.Range(0, 5).Select(i => $"https://files.invalid/{i}.zip")];
+        CollectionAssert.AreEqual(expected, page.RelatedLinks.Select(uri => uri.AbsoluteUri).ToArray());
+    }
+
+    private static string BmsSearchNextScripts(string records)
+    {
+        int split = records.Length / 2;
+        return Script(records[..split]) + Script(records[split..]);
+
+        static string Script(string chunk) => "<script>self.__next_f.push("
+            + Newtonsoft.Json.JsonConvert.SerializeObject(new object[] { 1, chunk }) + ")</script>";
     }
 
     /// <summary>純JSONとJSONを埋めたHTMLから、HTML baseの影響を受けず最終URIを基準に二つの本体ミラーを掲載順に一度ずつ返します。</summary>

@@ -115,7 +115,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
 
     private sealed record LookupRequest(string Source, PlaylistCollectionRowUrls Row);
 
-    // 一般アンカーを初めて選んだときの用途は、子ページのリンク絞込みと不一致の分類まで引き継ぎます。
+    // 一般アンカーや作品の関連リンクを選んだときの用途は、子ページのリンク絞込みと不一致の分類まで引き継ぎます。
     private sealed record Offer(Uri Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, string Source,
         PlaylistPackageCandidateRole? InferredFrom = null);
 
@@ -573,8 +573,9 @@ internal sealed partial class PlaylistCollectionWorkflow(
             string finalUri = new UriBuilder(responseUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
             bool redirected = finalUri != uri.AbsoluteUri;
             PlaylistCollectionPage download = pages.Download?.ForDownloadRequest(uri);
-            PlaylistGeneralDistributionLinks general = offer.Kind == PlaylistCollectionDocumentKind.Download && search.AllowsGeneralLinks
-                ? download?.GeneralDistributionLinks : null;
+            PlaylistCollectionPage inferredPage = offer.Kind == PlaylistCollectionDocumentKind.Download && search.AllowsGeneralLinks ? download : null;
+            PlaylistGeneralDistributionLinks general = inferredPage?.GeneralDistributionLinks;
+            IReadOnlyList<Uri> related = inferredPage?.RelatedLinks ?? [];
             IReadOnlyList<PlaylistCollectionPageLink> pageLinks = null;
             if (observeDifference)
             {
@@ -591,10 +592,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 }
                 pageLinks = pages.GetLinks(offer.Kind, target.Md5, offer.Role);
                 target.ObservedUnsupportedBody |= pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, IsBodyCandidate);
-                foreach (PlaylistCollectionPageLink link in pageLinks.Where(link => IsBodyCandidate(link.Role))
-                    .OrderBy(link => CandidatePriority(link.Role)).Take(MaxLinksPerPagePath))
+                foreach (Offer start in PageOffers(pageLinks.Where(link => IsBodyCandidate(link.Role)),
+                    offer.InferredFrom, PlaylistPackageCandidateRole.Body).Take(MaxLinksPerPagePath))
                 {
-                    target.ObservedBodyStarts.Add(new Offer(link.Uri, link.Role, link.Kind, offer.Source, offer.InferredFrom));
+                    target.ObservedBodyStarts.Add(start);
                 }
                 if (general != null) { target.ObservedGeneralBodyPages.Add((general, offer.Source)); }
             }
@@ -629,28 +630,32 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 {
                     pageLinks = pages.GetLinks(offer.Kind, target.Md5, offer.Role, declaredFilter);
                 }
-                foreach (Task work in SearchChildren(pageLinks.Where(link => EligibleRole(link.Role)).OrderBy(link => CandidatePriority(link.Role)),
-                    offer.InferredFrom.HasValue ? intendedRole : null, deferred)) { yield return work; }
+                foreach (Task work in SearchChildren(PageOffers(pageLinks.Where(link => EligibleRole(link.Role)),
+                    offer.InferredFrom.HasValue ? intendedRole : null, intendedRole), deferred)) { yield return work; }
                 if (SearchFinished(target, bodyOnly) || page.Remaining == 0 || general == null) { yield break; }
                 IReadOnlyList<PlaylistCollectionPageLink> inferred = general.GetLinks(search.GetTitleKey(bodyOnly), offer.Role, EligibleGeneralRole, token);
-                foreach (Task work in SearchChildren(inferred.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional),
-                    intendedRole, deferred)) { yield return work; }
+                foreach (Task work in SearchChildren(inferred.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional)
+                    .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, intendedRole)), deferred)) { yield return work; }
             }
             finally
             {
                 if (redirected) { search.Path.Remove(finalUri); }
             }
+
+            IEnumerable<Offer> PageOffers(IEnumerable<PlaylistCollectionPageLink> links,
+                PlaylistPackageCandidateRole? explicitInference, PlaylistPackageCandidateRole relatedInference)
+                => links.Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, explicitInference))
+                    .Concat(related.Select(uri => new Offer(uri, PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download,
+                        offer.Source, relatedInference)))
+                    .OrderBy(candidate => CandidatePriority(candidate.Role));
         }
 
-        IEnumerable<Task> SearchChildren(IEnumerable<PlaylistCollectionPageLink> links, PlaylistPackageCandidateRole? inferredFrom,
-            List<DeferredOffers> deferredOffers)
+        IEnumerable<Task> SearchChildren(IEnumerable<Offer> children, List<DeferredOffers> deferredOffers)
         {
-            Offer ToOffer(PlaylistCollectionPageLink link) => new(link.Uri, link.Role, link.Kind, offer.Source, inferredFrom);
             List<Offer> additional = null;
-            foreach (PlaylistCollectionPageLink link in links)
+            foreach (Offer child in children)
             {
-                Offer child = ToOffer(link);
-                if (deferredOffers != null && link.Role == PlaylistPackageCandidateRole.Additional)
+                if (deferredOffers != null && child.Role == PlaylistPackageCandidateRole.Additional)
                 {
                     (additional ??= []).Add(child);
                     continue;
