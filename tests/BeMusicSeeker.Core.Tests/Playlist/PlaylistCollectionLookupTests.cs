@@ -502,7 +502,8 @@ public sealed class PlaylistCollectionLookupTests
     {
         internal List<string> Requests { get; } = [];
 
-        public Task<string?> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool>? canRequest = null)
+        public Task<string?> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool>? canRequest = null,
+            CollectionHttpRequestContext? collectionRequest = null)
         {
             if (canRequest?.Invoke(uri) == false) { return Task.FromResult<string?>(null); }
             Requests.Add(uri.AbsoluteUri);

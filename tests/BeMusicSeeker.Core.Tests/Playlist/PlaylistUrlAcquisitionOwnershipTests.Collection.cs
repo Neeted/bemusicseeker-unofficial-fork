@@ -256,24 +256,26 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], d = CollectionMd5s[3];
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => uri.Host switch
+        using var handler = new CollectionHttpHandler((uri, _) => (uri.IdnHost, uri.AbsolutePath) switch
         {
-            "proxy.invalid" => throw new AppHttpRequestException((HttpStatusCode)statusCode, new Uri("https://rate.invalid/final.zip")),
-            "rate.invalid" => throw new AssertFailedException("抑止済みホストへ要求しました。"),
-            _ when uri.AbsolutePath == "/Case.zip" => throw new HttpRequestException("候補を取得できません。"),
-            _ => Task.FromResult(CollectionResponse(uri, "b"))
+            ("proxy.invalid", "/redirect.zip") => Task.FromResult(WireRedirect("https://rate.invalid/final.zip", HttpStatusCode.Found)),
+            ("rate.invalid", "/final.zip") => Task.FromResult(new HttpResponseMessage((HttpStatusCode)statusCode)),
+            ("files.invalid", "/Case.zip") => Task.FromException<HttpResponseMessage>(new HttpRequestException("候補を取得できません。")),
+            ("files.invalid", "/case.zip") => Task.FromResult(WireResponse("b")),
+            _ => throw new AssertFailedException("送信すべきでない通信が開始されました " + uri)
         });
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
-        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "Urls"));
 
         await workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(a, "https://proxy.invalid/redirect.zip"),
              CollectionRow(b, "https://rate.invalid/next.zip"), CollectionRow(b, "https://files.invalid/case.zip"),
              CollectionRow(c, "https://files.invalid/Case.zip"), CollectionRow(d, "https://files.invalid/Case.zip#different")]).WaitAsync(TestContext.CancellationToken);
 
-        CollectionAssert.AreEqual(new[] { "https://proxy.invalid/redirect.zip", "https://files.invalid/case.zip", "https://files.invalid/Case.zip" },
-            gateway.Requests.Select(item => item.Uri.AbsoluteUri).ToArray());
+        CollectionAssert.AreEqual(new[] { "https://proxy.invalid/redirect.zip", "https://rate.invalid/final.zip",
+            "https://files.invalid/case.zip", "https://files.invalid/Case.zip" }, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
         Assert.AreEqual(b, install.Applies.Single().Choices.Single().Md5);
         Assert.AreEqual(CollectionSummary(4, 0, 1, 0, 3, 0, reasons: (0, 0, 3, 0, 0), stoppedHost: "rate.invalid"), dialogs.Messages.Single().MessageBoxText);
     }
@@ -1298,33 +1300,43 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1];
         const string blocked = "https://paused.invalid";
-        var http = new CollectionLookupHttp((uri, _) => uri.AbsolutePath switch
+        var clock = new HostPacingClock();
+        using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult((uri.IdnHost, uri.AbsolutePath) switch
         {
-            var path when path.EndsWith(a, StringComparison.Ordinal) => Task.FromResult(
+            ("api.bmssearch.net", var path) when path == "/v1/patterns/" + a => WireResponse(
                 "{\"file\":{\"hashMd5\":\"" + a + "\"},\"bms\":{\"id\":\"first\"},"
-                + "\"downloads\":[{\"url\":\"https://diff.invalid/a.zip\"}]}"),
-            "/v1/bmses/first" => throw new AppHttpRequestException(HttpStatusCode.TooManyRequests, new Uri(blocked + "/metadata")),
-            var path when path.EndsWith(b, StringComparison.Ordinal) => Task.FromResult(
-                "{\"downloads\":[{\"url\":\"" + blocked + "/ignored.zip\"},{\"url\":\"https://other.invalid/b.zip\"}]}"),
-            _ => throw new AssertFailedException("想定外のメタ照会 " + uri)
-        });
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
-        {
-            "https://diff.invalid/a.zip" => CollectionResponse(uri, "a"),
-            "https://other.invalid/b.zip" => CollectionResponse(uri, "b"),
-            _ => throw new AssertFailedException("想定外の配布物取得 " + uri)
+                + "\"downloads\":[{\"url\":\"https://diff.invalid/a.zip\"}]}", "application/json"),
+            ("api.bmssearch.net", "/v1/bmses/first") => WireRedirect(blocked + "/metadata", HttpStatusCode.TemporaryRedirect),
+            ("paused.invalid", "/metadata") => new HttpResponseMessage(HttpStatusCode.TooManyRequests),
+            ("api.bmssearch.net", var path) when path == "/v1/patterns/" + b => WireResponse(
+                "{\"downloads\":[{\"url\":\"" + blocked + "/ignored.zip\"},{\"url\":\"https://other.invalid/b.zip\"}]}", "application/json"),
+            ("diff.invalid", "/a.zip") => WireResponse("a"),
+            ("other.invalid", "/b.zip") => WireResponse("b"),
+            _ => throw new AssertFailedException("想定外の取得 " + uri)
         }));
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
         var diagnostics = new ConcurrentQueue<string>();
-        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "BmsSearch"),
-            http, diagnostics.Enqueue);
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "BmsSearch"), diagnostics.Enqueue, clock);
 
-        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a), CollectionRow(b)]).WaitAsync(TestContext.CancellationToken);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a), CollectionRow(b)]);
+        try
+        {
+            for (int remaining = 2; remaining > 0; remaining--)
+            {
+                await AdvanceHostPacingAsync(clock, operation);
+            }
+            await operation.WaitAsync(TestContext.CancellationToken);
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            await operation;
+        }
 
-        CollectionAssert.AreEqual(new[] { "/v1/patterns/" + a, "/v1/bmses/first", "/v1/patterns/" + b },
-            http.Requests.Select(uri => uri.AbsolutePath).ToArray());
-        CollectionAssert.AreEqual(new[] { "diff.invalid", "other.invalid" }, gateway.Requests.Select(entry => entry.Uri.Host).ToArray());
+        CollectionAssert.AreEqual(new[] { "/v1/patterns/" + a, "/v1/bmses/first", "/metadata", "/a.zip", "/v1/patterns/" + b, "/b.zip" },
+            handler.Requests.Select(uri => uri.AbsolutePath).ToArray());
         CollectionAssert.AreEqual(new[] { a, b }, install.Applies.SelectMany(batch => batch.Choices).Select(item => item.Md5).ToArray());
         Assert.IsTrue(install.Applies.All(batch => !batch.KeepUnresolved));
         Assert.IsTrue(diagnostics.Any(message => message.Contains("paused_host host=paused.invalid", StringComparison.Ordinal)));
@@ -2746,9 +2758,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             return open(uri, token);
         }
 
-        public async Task<AppHttpResponse?> OpenCollectionReadAsync(Uri uri, TimeSpan timeout, Func<Uri, bool> canRequest, CancellationToken token)
+        public async Task<AppHttpResponse?> OpenCollectionReadAsync(Uri uri, TimeSpan timeout, Func<Uri, bool> canRequest,
+            CancellationToken token, CollectionHttpRequestContext? collectionRequest = null)
         {
-            if (http != null) { return await http.OpenCollectionReadAsync(uri, timeout, canRequest, token); }
+            if (http != null) { return await http.OpenCollectionReadAsync(uri, timeout, canRequest, token, collectionRequest); }
             return canRequest(uri) ? await OpenReadAsync(uri, timeout, token) : null;
         }
 
@@ -2786,7 +2799,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     private sealed class CollectionLookupHttp(Func<Uri, CancellationToken, Task<string>> read) : IPlaylistExternalPackageLookupHttpClient
     {
         internal ConcurrentQueue<Uri> Requests { get; } = new();
-        public async Task<string?> GetStringAsync(Uri uri, CancellationToken token, Func<Uri, bool>? canRequest = null)
+        public async Task<string?> GetStringAsync(Uri uri, CancellationToken token, Func<Uri, bool>? canRequest = null,
+            CollectionHttpRequestContext? collectionRequest = null)
         {
             if (canRequest?.Invoke(uri) == false) { return null; }
             Requests.Enqueue(uri);

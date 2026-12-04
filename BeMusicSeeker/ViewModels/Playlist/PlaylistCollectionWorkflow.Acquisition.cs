@@ -1,12 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -18,8 +15,8 @@ internal sealed partial class PlaylistCollectionWorkflow
 {
     private CancellationToken token;
     private CancellationToken shutdownToken;
-    private readonly HashSet<Task> running = [];
-    private readonly ConcurrentDictionary<string, byte> stoppedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<Task> started = [];
+    private WorkAdmission admission;
 
     private sealed record SearchItem(Target Target, Stage Stage, IEnumerator<Task> Steps)
     {
@@ -44,30 +41,39 @@ internal sealed partial class PlaylistCollectionWorkflow
         var waiting = new Dictionary<Task, List<SearchItem>>();
         var chartReady = new Queue<Target>();
         var bodyReady = new Queue<Target>();
+        using var workAdmission = new WorkAdmission(transfer.CollectionClock, limit, token, transfer.LogDownload);
+        admission = workAdmission;
+        using CancellationTokenRegistration wakeOnCancel = token.UnsafeRegister(_ => workAdmission.Signal(), null);
+        bool canceledWaiting = false;
         try
         {
             while (true)
             {
-                foreach (Task work in running.Where(task => task.IsCompleted).ToArray())
+                Task change = workAdmission.ObserveChanges();
+                while (workAdmission.TryTakeCompleted(out Task work))
                 {
-                    running.Remove(work);
-                    await work.ConfigureAwait(false);
-                }
-                foreach (Task work in waiting.Keys.Where(task => task.IsCompleted).ToArray())
-                {
-                    foreach (SearchItem waiter in waiting[work]) { ready.Enqueue(waiter); }
-                    waiting.Remove(work);
+                    if (started.Remove(work)) { await work.ConfigureAwait(false); }
+                    if (waiting.Remove(work, out List<SearchItem> waiters))
+                    {
+                        foreach (SearchItem waiter in waiters) { ready.Enqueue(waiter); }
+                    }
                 }
 
                 if (token.IsCancellationRequested)
                 {
-                    if (running.Count == 0) { return; }
-                    await Task.WhenAny(running).ConfigureAwait(false);
+                    if (!canceledWaiting)
+                    {
+                        workAdmission.CancelWaiting();
+                        canceledWaiting = true;
+                    }
+                    if (started.Count == 0) { return; }
+                    await change.ConfigureAwait(false);
                     continue;
                 }
 
-                // 既に再開できる探索は続け、件数が揃うか、次の新規探索・通信待ちに入る前に準備済みを適用します。
-                bool shouldApply = ready.Count == 0 || running.Count >= limit
+                // 完了済みを先に探索・適用し、並列1でも採択した入力を次の通信より先に確定します。
+                bool canAdvance = workAdmission.CanAdvance;
+                bool shouldApply = ready.Count == 0 || !canAdvance
                     || chartReady.Count >= limit || bodyReady.Count >= limit;
                 if (shouldApply && (chartReady.Count > 0 || bodyReady.Count > 0))
                 {
@@ -77,18 +83,19 @@ internal sealed partial class PlaylistCollectionWorkflow
                     continue;
                 }
 
-                if (running.Count < limit && ready.TryDequeue(out SearchItem current))
+                if (canAdvance && ready.TryDequeue(out SearchItem current))
                 {
                     Advance(current, ready, waiting, chartReady, bodyReady);
                     continue;
                 }
-                if (running.Count < limit && next.MoveNext())
+                if (workAdmission.TryResume()) { continue; }
+                if (workAdmission.CanAdvance && next.MoveNext())
                 {
                     Advance(next.Current, ready, waiting, chartReady, bodyReady);
                     continue;
                 }
-                if (running.Count == 0 && waiting.Count == 0) { return; }
-                await Task.WhenAny(running.Concat(waiting.Keys)).ConfigureAwait(false);
+                if (started.Count == 0 && waiting.Count == 0 && ready.Count == 0) { return; }
+                await change.ConfigureAwait(false);
             }
         }
         catch (Exception failure)
@@ -96,7 +103,8 @@ internal sealed partial class PlaylistCollectionWorkflow
             var failures = new List<Exception>();
             try { await stop.CancelAsync().ConfigureAwait(false); }
             catch (Exception cancellationFailure) { failures.Add(cancellationFailure); }
-            var joined = Task.WhenAll(running);
+            workAdmission.CancelWaiting();
+            var joined = Task.WhenAll(started);
             try { await joined.ConfigureAwait(false); }
             catch (OperationCanceledException) when (joined.IsCanceled) { }
             catch (Exception) when (joined.Exception is AggregateException errors) { failures.AddRange(errors.InnerExceptions); }
@@ -114,11 +122,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 foreach (SearchItem item in items) { item.Steps.Dispose(); }
             }
-            running.Clear();
+            started.Clear();
         }
     }
 
-    private static void Advance(SearchItem current, Queue<SearchItem> ready, Dictionary<Task, List<SearchItem>> waiting,
+    private void Advance(SearchItem current, Queue<SearchItem> ready, Dictionary<Task, List<SearchItem>> waiting,
         Queue<Target> chartReady, Queue<Target> bodyReady)
     {
         try
@@ -132,6 +140,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     if (!waiting.TryGetValue(work, out List<SearchItem> items))
                     {
                         waiting.Add(work, items = []);
+                        if (!started.Contains(work)) { admission.Watch(work); }
                     }
                     items.Add(current);
                 }
@@ -168,19 +177,28 @@ internal sealed partial class PlaylistCollectionWorkflow
         current.Steps.Dispose();
     }
 
-    private Task<T> StartWork<T>(Func<Task<T>> start)
+    private Task<T> StartWork<T>(Func<WorkAdmission.Work, Task<T>> start)
     {
-        Task<T> task = start();
-        running.Add(task);
+        WorkAdmission.Work work = admission.Start();
+        Task<T> task = start(work);
+        started.Add(task);
+        admission.Watch(task, work);
         return task;
     }
 
     private sealed record LookupResult(IReadOnlyList<PlaylistExternalPackageLookupResult> Candidates, Rejection Rejection = Rejection.NoCandidate);
 
-    private async Task<LookupResult> LookupAsync(string source, Target target, PlaylistCollectionRowUrls row)
+    private async Task<LookupResult> LookupAsync(string source, Target target, PlaylistCollectionRowUrls row, WorkAdmission.Work work)
     {
         string host = PlaylistExternalPackageLookupService.GetLookupHost(source);
         string lastHost = null;
+        Activity activity = null;
+        void EndActivity()
+        {
+            activity?.Dispose();
+            activity = null;
+        }
+        work.PauseActivity = EndActivity;
         Rejection rejection = Rejection.NoCandidate;
         void RecordRejection(Rejection reason)
         {
@@ -192,25 +210,21 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 if (target.Stage is not (Stage.ChartSearch or Stage.ChartReady or Stage.BodySearch)
                     || token.IsCancellationRequested) { return false; }
-                if (IsHostStopped(destination))
-                {
-                    RecordRejection(Rejection.Unavailable);
-                    return false;
-                }
                 if (CollectionInstall.IsOwned(target.Md5)) { return false; }
                 lastHost = destination.IdnHost;
+                activity ??= BeginActivity(PlaylistCollectionStage.Lookup, source, target.Md5);
                 return true;
             }
             catch (Exception failure) { throw new InvalidOperationException("Playlist collection lookup could not check send permission.", failure); }
         }
         if (StopSearching(target)) { return new([]); }
-        if (host != null && stoppedHosts.ContainsKey(host)) { return new([], Rejection.Unavailable); }
-        using Activity activity = host == null ? null : BeginActivity(PlaylistCollectionStage.Lookup, source, target.Md5);
         try
         {
             IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
-                (uri, failure) => RecordRejection(RecordCandidateFailure(target.Md5, source, lastHost ?? uri.IdnHost, failure: failure)),
-                () => RecordRejection(Rejection.UnsupportedScheme)).ConfigureAwait(false);
+                (uri, failure) => RecordRejection(RecordCandidateFailure(target.Md5, source, work.LastSentHost ?? lastHost ?? uri.IdnHost,
+                    failure: failure)),
+                () => RecordRejection(Rejection.UnsupportedScheme), work).ConfigureAwait(false);
+            if (work.WasStopped) { RecordRejection(Rejection.Unavailable); }
             return new(candidates, rejection);
         }
         catch (OperationCanceledException failure) when (PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
@@ -220,12 +234,12 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         catch (Exception failure) when (IsCandidateFailure(failure))
         {
-            RecordRejection(RecordCandidateFailure(target.Md5, source, lastHost ?? host, failure: failure));
+            RecordRejection(RecordCandidateFailure(target.Md5, source, work.LastSentHost ?? lastHost ?? host,
+                failure: failure));
             return new([], rejection);
         }
+        finally { EndActivity(); }
     }
-
-    private bool IsHostStopped(Uri destination) => stoppedHosts.ContainsKey(destination.IdnHost);
 
     private static string GetHttpHost(Uri uri) => PlaylistCollectionJson.IsHttpUri(uri) ? uri.IdnHost : null;
 
@@ -233,20 +247,17 @@ internal sealed partial class PlaylistCollectionWorkflow
         => failure is HttpRequestException or IOException or InvalidDataException or FormatException
             || (failure is OperationCanceledException && !token.IsCancellationRequested);
 
-    private Rejection RecordCandidateFailure(string md5, string source, string host, HttpStatusCode? status = null, Exception failure = null)
+    private Rejection RecordCandidateFailure(string md5, string source, string host, HttpStatusCode? status = null,
+        Exception failure = null)
     {
         status = (failure as HttpRequestException)?.StatusCode ?? status;
-        if (status == HttpStatusCode.NotFound) { return Rejection.NoCandidate; }
         host = GetHttpHost((failure as AppHttpRequestException)?.ResponseUri) ?? host;
-        if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-        {
-            StopHost(host);
-        }
+        if (status == HttpStatusCode.NotFound) { return Rejection.NoCandidate; }
         string target = PlaylistCollectionJson.IsChartMd5(md5) ? " md5=" + md5 : string.Empty;
         string cause;
-        if (status is { } code && (int)code is not (>= 200 and < 300))
+        if (status is { } responseCode && (int)responseCode is not (>= 200 and < 300))
         {
-            cause = " status=" + ((int)code).ToString(CultureInfo.InvariantCulture);
+            cause = " status=" + ((int)responseCode).ToString(CultureInfo.InvariantCulture);
         }
         else
         {
@@ -255,25 +266,13 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 cause += " http_error=" + requestFailure.HttpRequestError;
             }
-            for (Exception inner = failure.InnerException; inner != null; inner = inner.InnerException)
+            if (AppHttpClient.FindSocketFailure(failure.InnerException) is { } socketFailure)
             {
-                if (inner is SocketException socketFailure)
-                {
-                    cause += " socket_error=" + socketFailure.SocketErrorCode;
-                    break;
-                }
+                cause += " socket_error=" + socketFailure.SocketErrorCode;
             }
         }
         transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + target + cause);
         return Rejection.Unavailable;
     }
 
-    private void StopHost(string host)
-    {
-        if (!string.IsNullOrEmpty(host))
-        {
-            stoppedHosts.TryAdd(host, 0);
-            transfer.LogDownload("playlist_collection paused_host host=" + host);
-        }
-    }
 }

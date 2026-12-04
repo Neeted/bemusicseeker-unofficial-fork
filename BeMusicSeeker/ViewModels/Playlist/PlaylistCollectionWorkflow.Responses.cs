@@ -62,8 +62,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         if (!requests.TryGetValue(key, out Task<Hop> result))
         {
             if (StopSearching(target)) { return Task.FromResult<Hop>(null); }
-            if (IsHostStopped(uri)) { return Task.FromResult(Hop.Rejected(Rejection.Unavailable)); }
-            result = StartWork(() => FetchHopAsync(uri, offer, target.Md5));
+            result = StartWork(work => FetchHopAsync(uri, offer, target.Md5, work));
             requests.Add(key, result);
         }
         if (selected != null && offer.Kind == PlaylistCollectionDocumentKind.Download)
@@ -73,38 +72,42 @@ internal sealed partial class PlaylistCollectionWorkflow
         return result;
     }
 
-    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5)
+    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5, WorkAdmission.Work work)
     {
         TaskCompletionSource<Payload> owner = null;
-        bool blockedByStoppedHost = false;
         string lastHost = uri.IdnHost;
         string responseHost = null;
+        Activity activity = null;
+        void EndActivity()
+        {
+            activity?.Dispose();
+            activity = null;
+        }
+        work.PauseActivity = EndActivity;
         bool CanSendTo(Uri destination)
         {
             if (token.IsCancellationRequested) { return false; }
-            blockedByStoppedHost = IsHostStopped(destination);
-            if (blockedByStoppedHost) { return false; }
             lastHost = destination.IdnHost;
+            activity ??= BeginActivity(PlaylistCollectionStage.Download, offer.Source, uri.Host + uri.AbsolutePath);
             return true;
         }
 
         Rejection RecordFailure(Exception failure)
-            => RecordCandidateFailure(md5, offer.Source, responseHost ?? lastHost, failure: failure);
-
-        using Activity activity = BeginActivity(PlaylistCollectionStage.Download, offer.Source, uri.Host + uri.AbsolutePath);
+            => RecordCandidateFailure(md5, offer.Source, work.LastSentHost ?? responseHost ?? lastHost,
+                failure: failure);
         Payload payload;
         Hop hop;
         try
         {
             token.ThrowIfCancellationRequested();
             AppHttpResponse response;
-            try { response = await transfer.OpenCollectionResponseAsync(uri, options, CanSendTo, token).ConfigureAwait(false); }
+            try { response = await transfer.OpenCollectionResponseAsync(uri, options, CanSendTo, token, work).ConfigureAwait(false); }
             catch (OperationCanceledException failure) when (selected != null
                 && PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
             {
                 return null;
             }
-            if (response == null) { return blockedByStoppedHost ? Hop.Rejected(Rejection.Unavailable) : null; }
+            if (response == null) { return work.WasStopped ? Hop.Rejected(Rejection.Unavailable) : null; }
             using (var scope = new CollectionResponseScope(response))
             {
                 try
@@ -191,7 +194,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             if (reason == Rejection.Unavailable) { owner?.TrySetResult(new Payload(TransportFailed: true)); }
             return reason == Rejection.NoCandidate ? null : Hop.Rejected(reason);
         }
-        finally { owner?.TrySetResult(null); }
+        finally
+        {
+            owner?.TrySetResult(null);
+            EndActivity();
+        }
     }
 
     private async Task<Payload> ReceiveFileAsync(AppHttpResponse response, PlaylistUrlAcquisitionWorkflow.CollectionResponseInfo info, bool readPage, bool pageAllowed, Activity activity)
@@ -254,8 +261,9 @@ internal sealed partial class PlaylistCollectionWorkflow
         string key = GetInspectionKey(hop);
         payload.Inspections ??= new(StringComparer.OrdinalIgnoreCase);
         if (payload.Inspections.TryGetValue(key, out Task<PlaylistCollectionArtifact> existing)) { return existing; }
-        Task<PlaylistCollectionArtifact> inspection = InspectPayloadAsync(payload, hop, source);
-        if (!additional) { running.Add(inspection); }
+        Task<PlaylistCollectionArtifact> inspection = additional
+            ? InspectPayloadAsync(payload, hop, source)
+            : StartWork(_ => InspectPayloadAsync(payload, hop, source));
         payload.Inspections.Add(key, inspection);
         payload.LastInspection = inspection;
         return inspection;

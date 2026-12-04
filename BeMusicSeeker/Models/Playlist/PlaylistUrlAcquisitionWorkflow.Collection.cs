@@ -17,10 +17,13 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return new UriBuilder(NormalizeDownloadUri(uri)) { Fragment = string.Empty }.Uri;
     }
 
-    /// <summary>収集の1要求を開きます。応答の本文・解放は呼出元が管理します。</summary>
+    /// <summary>収集の1要求を操作の送信受付を通して開きます。応答の本文・解放は呼出元が管理します。</summary>
     internal Task<AppHttpResponse> OpenCollectionResponseAsync(Uri uri, PlaylistUrlAcquisitionOptionsSnapshot options,
-        Func<Uri, bool> canRequest, CancellationToken token)
-        => _downloadGateway.OpenCollectionReadAsync(uri, options.IdleTimeout, canRequest, token);
+        Func<Uri, bool> canRequest, CancellationToken token, CollectionHttpRequestContext collectionRequest)
+        => _downloadGateway.OpenCollectionReadAsync(uri, options.IdleTimeout, canRequest, token, collectionRequest);
+
+    /// <summary>本文の無受信期限と、同じ操作の送信間隔に使う単調時計です。</summary>
+    internal TimeProvider CollectionClock => timeProvider;
 
     /// <summary>入口が解決できる保存名とページ用途、および応答だけで決まる実体キー・名前の根拠です。</summary>
     internal sealed record CollectionResponseInfo(string Key, string FileName, bool DownloadPage, bool MayHaveFile,
@@ -52,7 +55,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     /// <summary>宣言長の検査を済ませた収集用文書を受け取り、実受信量が上限を超えた場合は本文を返しません。</summary>
     internal Task<string> ReadCollectionPageAsync(AppHttpResponse response, PlaylistUrlAcquisitionOptionsSnapshot options, CancellationToken token)
-        => ReadTextWithLimitAsync(response.ResponseStream, response.ContentHeaders?.ContentType?.CharSet,
+        => ReadTextWithLimitAsync(response, response.ContentHeaders?.ContentType?.CharSet,
             options.MaxPageSizeBytes, options.IdleTimeout, token);
 
     /// <summary>保存した管理入力の先頭を調べ、文書になり得る本文だけを読みます。</summary>
@@ -97,7 +100,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 ? "download" + Path.GetExtension(fileName)
                 : fileName;
             string path = Path.Combine(_downloadGateway.GetTemporaryDirectory(), physicalName);
-            if (await TryCopyStreamToFileWithLimitAsync(response.ResponseStream, path, limit,
+            if (await TryCopyStreamToFileWithLimitAsync(response, path, limit,
                 idleTimeout, token, received).ConfigureAwait(false))
             {
                 return path;

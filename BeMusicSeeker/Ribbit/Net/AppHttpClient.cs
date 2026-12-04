@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -136,6 +137,32 @@ internal sealed class AppHttpResponse : IDisposable
         ResponseStream = responseStream;
     }
 
+    private CollectionHttpRequestContext collectionRequest;
+    private AppHttpClient.RequestDeadline collectionDeadline;
+    private bool collectionReadFailed;
+    private bool collectionReadCanceled;
+
+    /// <summary>収集の本文が終わるまで、実ホストの枠とメタ取得の期限を応答へ移します。</summary>
+    internal void OwnCollectionRequest(CollectionHttpRequestContext request, AppHttpClient.RequestDeadline deadline)
+    {
+        collectionRequest = request;
+        collectionDeadline = deadline;
+    }
+
+    /// <summary>メタ取得では、ヘッダーから本文へ持ち越した期限を返します。</summary>
+    internal CancellationToken CollectionBodyToken => collectionDeadline?.Token ?? CancellationToken.None;
+
+    /// <summary>メタ本文の実読取りで、呼出元の取消より先に通信期限へ達したかを返します。</summary>
+    internal bool CollectionDeadlineExceeded => collectionDeadline?.TimedOut == true;
+
+    /// <summary>ローカル処理と区別できる本文読取り境界で、通信失敗または利用者の取消を記録します。</summary>
+    internal void RecordCollectionReadFailure(Exception failure, bool timedOut = false, bool canceledByCaller = false)
+    {
+        collectionReadFailed = !canceledByCaller && (timedOut || (failure is OperationCanceledException && CollectionDeadlineExceeded)
+            || AppHttpClient.IsCollectionConnectionFailure(failure, readingBody: true));
+        collectionReadCanceled = canceledByCaller || (!collectionReadFailed && failure is OperationCanceledException);
+    }
+
     /// <summary>
     /// 保持しているストリームとレスポンスを解放します。
     /// </summary>
@@ -152,7 +179,12 @@ internal sealed class AppHttpResponse : IDisposable
         }
         finally
         {
-            httpResponseMessage?.Dispose();
+            try { httpResponseMessage?.Dispose(); }
+            finally
+            {
+                collectionDeadline?.Dispose();
+                collectionRequest?.CompleteAndRelease(collectionReadCanceled ? null : StatusCode, collectionReadFailed);
+            }
         }
     }
 }
@@ -601,68 +633,157 @@ internal sealed partial class AppHttpClient
         }
     }
 
-    /// <summary>自動転送なしの接続でHTTP(S)を開き、最初と転送先の各送信を同じ判定とヘッダー期限に従わせます。</summary>
+    /// <summary>自動転送なしの接続でHTTP(S)を開き、各実送信の直前に許可を調べます。</summary>
+    /// <param name="uri">元の要求URI。</param>
+    /// <param name="headerTimeout">初回送信から最終応答ヘッダーまでの期限。</param>
+    /// <param name="canRequest">最初と転送先の送信を許可するか判定する関数。</param>
+    /// <param name="cancellationToken">利用者または操作責任者の取消。</param>
+    /// <param name="collectionRequest">操作内の送信枠と実通信の結果を所有する文脈。</param>
+    /// <param name="useMetadataDeadline">クライアントの既定期限をヘッダーからメタ本文まで共有する場合は真。</param>
     /// <returns>最終応答。送信不可・許容外の転送では <see langword="null"/>。</returns>
     internal async Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout,
-        Func<Uri, bool> canRequest, CancellationToken cancellationToken)
+        Func<Uri, bool> canRequest, CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null,
+        bool useMetadataDeadline = false)
     {
         const int maxRedirects = 50;
         Uri current = uri;
-        HttpResponseMessage response;
-        using (var deadline = new RequestDeadline(timeProvider, ResolveTimeout(headerTimeout), cancellationToken))
-        {
-            int redirects = 0;
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!IsCollectionTransportUri(current) || canRequest?.Invoke(current) == false) { return null; }
-
-                response = await SendAsync(HttpMethod.Get, current, null, CollectionHeaders, deadline, throwOnNonSuccess: false).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode) { break; }
-                Uri actualUri = response.RequestMessage?.RequestUri ?? current;
-                if (IsCollectionRedirect(response.StatusCode) && response.Headers.Location is Uri location)
-                {
-                    Uri target = null;
-                    bool resolved = Uri.TryCreate(actualUri, location, out target);
-                    bool unsupported = resolved && !IsCollectionTransportUri(target);
-                    bool canFollow = redirects < maxRedirects && resolved && !unsupported
-                        && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
-                    if (!canFollow) { LogRequestFailure("GET", current, response, "collection_redirect_rejected", null); }
-                    UnsupportedCollectionRedirectException rejected = unsupported ? new UnsupportedCollectionRedirectException() : null;
-                    ReleaseCollectionResponse(response, rejected);
-                    if (rejected != null) { throw rejected; }
-                    if (!canFollow) { return null; }
-
-                    redirects++;
-                    current = target;
-                    continue;
-                }
-
-                LogRequestFailure("GET", current, response, null, null);
-                var failure = new AppHttpRequestException(response.StatusCode, actualUri);
-                ReleaseCollectionResponse(response, failure);
-                throw failure;
-            }
-        }
+        RequestDeadline deadline = null;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            // 自動伸張で失われる元の宣言長・符号化を保ち、従来どおり最外層だけを本文の読取り時に伸張します。
-            Stream body = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant() switch
+            for (int redirects = 0; ; redirects++)
             {
-                "gzip" => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
-                "deflate" => new CollectionDeflateStream(stream),
-                _ => stream
-            };
-            return new AppHttpResponse(uri, response, body, current, decompressing: body != stream);
+                CancellationToken admissionToken = deadline?.Token ?? cancellationToken;
+                admissionToken.ThrowIfCancellationRequested();
+                if (!IsCollectionTransportUri(current)) { return null; }
+
+                bool acquired = collectionRequest == null
+                    || await collectionRequest.AcquireAsync(current, admissionToken).ConfigureAwait(false);
+                if (!acquired) { return null; }
+
+                HttpStatusCode? status = null;
+                bool transportFailure = false;
+                bool transferred = false;
+                try
+                {
+                    admissionToken.ThrowIfCancellationRequested();
+                    if (canRequest?.Invoke(current) == false) { return null; }
+                    deadline ??= new RequestDeadline(timeProvider, useMetadataDeadline ? defaultTimeout : ResolveTimeout(headerTimeout), cancellationToken);
+
+                    HttpResponseMessage response;
+                    try
+                    {
+                        response = await SendAsync(HttpMethod.Get, current, null, CollectionHeaders, deadline, throwOnNonSuccess: false,
+                            collectionRequest: collectionRequest).ConfigureAwait(false);
+                        if (response == null) { return null; }
+                    }
+                    catch (Exception failure)
+                    {
+                        transportFailure = !cancellationToken.IsCancellationRequested
+                            && (failure is OperationCanceledException && deadline.TimedOut || IsCollectionConnectionFailure(failure));
+                        throw;
+                    }
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        try
+                        {
+                            CancellationToken bodyToken = useMetadataDeadline ? deadline.Token : cancellationToken;
+                            bodyToken.ThrowIfCancellationRequested();
+                            Stream stream = await response.Content.ReadAsStreamAsync(bodyToken).ConfigureAwait(false);
+                            // 自動伸張で失われる元の宣言長・符号化を保ち、最外層だけを本文の読取り時に伸張します。
+                            Stream body = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant() switch
+                            {
+                                "gzip" => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
+                                "deflate" => new CollectionDeflateStream(stream),
+                                _ => stream
+                            };
+                            var result = new AppHttpResponse(uri, response, body, current, decompressing: body != stream);
+                            result.OwnCollectionRequest(collectionRequest, useMetadataDeadline ? deadline : null);
+                            if (useMetadataDeadline) { deadline = null; }
+                            transferred = true;
+                            return result;
+                        }
+                        catch (Exception failure)
+                        {
+                            transportFailure = !cancellationToken.IsCancellationRequested
+                                && (useMetadataDeadline && failure is OperationCanceledException && deadline.TimedOut
+                                    || IsCollectionConnectionFailure(failure, readingBody: true));
+                            if (!transportFailure && failure is not OperationCanceledException) { status = response.StatusCode; }
+                            ReleaseCollectionResponse(response, failure);
+                            throw;
+                        }
+                    }
+
+                    Uri actualUri = response.RequestMessage?.RequestUri ?? current;
+                    if (IsCollectionRedirect(response.StatusCode) && response.Headers.Location is Uri location)
+                    {
+                        bool resolved = Uri.TryCreate(actualUri, location, out Uri target);
+                        bool unsupported = resolved && !IsCollectionTransportUri(target);
+                        bool canFollow = redirects < maxRedirects && resolved && !unsupported
+                            && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
+                        if (!canFollow) { LogRequestFailure("GET", current, response, "collection_redirect_rejected", null); }
+                        UnsupportedCollectionRedirectException rejected = unsupported ? new UnsupportedCollectionRedirectException() : null;
+                        ReleaseCollectionResponse(response, rejected);
+                        status = response.StatusCode;
+                        if (rejected != null) { throw rejected; }
+                        if (!canFollow) { return null; }
+                        current = target;
+                        continue;
+                    }
+
+                    // 非成功では本文を読まないため、応答解放中も新規送信が停止を観測できるよう先に結果を確定します。
+                    var failureResult = new AppHttpRequestException(response.StatusCode, actualUri);
+                    try
+                    {
+                        collectionRequest?.RecordResult(response.StatusCode);
+                        LogRequestFailure("GET", current, response, null, null);
+                    }
+                    catch (Exception failure)
+                    {
+                        ReleaseCollectionResponse(response, failure);
+                        throw;
+                    }
+                    ReleaseCollectionResponse(response, failureResult);
+                    throw failureResult;
+                }
+                finally
+                {
+                    if (!transferred) { collectionRequest?.CompleteAndRelease(status, transportFailure); }
+                }
+            }
         }
-        catch (Exception failure)
+        catch (OperationCanceledException failure) when (deadline?.TimedOut == true && failure.InnerException is not TimeoutException)
         {
-            ReleaseCollectionResponse(response, failure);
-            throw;
+            throw new TaskCanceledException("Playlist collection request timed out.", new TimeoutException("The request timed out.", failure), deadline.Token);
         }
+        finally { deadline?.Dispose(); }
     }
+
+    /// <summary>送受信境界で取得した例外が接続障害を示すか判定します。本文ではソケット・HTTP実装の読取りI/Oも対象です。</summary>
+    internal static bool IsCollectionConnectionFailure(Exception failure, bool readingBody = false)
+        => failure switch
+        {
+            HttpRequestException { StatusCode: null } request => IsCollectionConnectionError(request.HttpRequestError)
+                || FindSocketFailure(request.InnerException) != null,
+            HttpIOException body => IsCollectionConnectionError(body.HttpRequestError),
+            SocketException => true,
+            IOException => readingBody,
+            _ => false
+        };
+
+    /// <summary>受信時のI/O例外で包まれた場合も、元のソケット障害を取得します。</summary>
+    internal static SocketException FindSocketFailure(Exception failure)
+    {
+        for (Exception cause = failure; cause != null; cause = cause.InnerException)
+        {
+            if (cause is SocketException socketFailure) { return socketFailure; }
+        }
+        return null;
+    }
+
+    private static bool IsCollectionConnectionError(HttpRequestError error)
+        => error is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ResponseEnded;
 
     private static readonly Dictionary<string, string> CollectionHeaders = new() { ["Accept-Encoding"] = "gzip, deflate" };
 
@@ -710,9 +831,11 @@ internal sealed partial class AppHttpClient
     /// <param name="headers">追加のリクエストヘッダー。</param>
     /// <param name="deadline">この要求の期限と呼出し元の取消を結んだ送信取消。期限だけで取り消された場合は <see cref="TimeoutException"/> を内部例外に持つ <see cref="TaskCanceledException"/> にします。</param>
     /// <param name="throwOnNonSuccess"><see langword="true"/> の場合は非成功レスポンスを例外化します。</param>
-    /// <returns>レスポンス。既定では成功レスポンスのみ返します。</returns>
+    /// <param name="collectionRequest">収集の送信直前の停止と実送信時刻を確定する文脈。</param>
+    /// <returns>レスポンス。送信直前の停止で見送った場合は <see langword="null"/>。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="method"/> または <paramref name="uri"/> が <see langword="null"/> の場合。</exception>
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, HttpContent content, IDictionary<string, string> headers, RequestDeadline deadline, bool throwOnNonSuccess = true)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, HttpContent content, IDictionary<string, string> headers,
+        RequestDeadline deadline, bool throwOnNonSuccess = true, CollectionHttpRequestContext collectionRequest = null)
     {
         if (method == null)
         {
@@ -735,6 +858,8 @@ internal sealed partial class AppHttpClient
         try
         {
             deadline.Token.ThrowIfCancellationRequested();
+            // 枠を得た後の停止も、実送信の直前に反映します。
+            if (collectionRequest?.TryStart(deadline.Token) == false) { return null; }
             httpResponseMessage = await httpClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (deadline.TimedOut)
@@ -846,12 +971,13 @@ internal sealed partial class AppHttpClient
     /// 一つの要求だけの期限を、クライアントが持つ時計で計時し、呼出し元の取消と結びます。
     /// 共有クライアントの設定を書き換えず、同時に動く要求の期限へ影響しません。
     /// </summary>
-    private sealed class RequestDeadline : IDisposable
+    internal sealed class RequestDeadline : IDisposable
     {
         private readonly CancellationTokenSource timer;
         private readonly CancellationTokenSource linked;
         private readonly CancellationToken caller;
 
+        /// <summary>指定した時計の期限を、呼出元の取消と結びます。</summary>
         internal RequestDeadline(TimeProvider timeProvider, TimeSpan timeout, CancellationToken caller)
         {
             Timeout = timeout;

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Ribbit.Net;
 
 namespace BeMusicSeeker.Models;
 
@@ -60,11 +61,13 @@ internal sealed partial class PlaylistExternalPackageLookupService
     /// 通知先を省略した場合や譜面応答から得た候補がない場合は、これらの例外を呼出し元へ伝えます。
     /// </param>
     /// <param name="reportUnsupportedScheme">対象譜面の配布欄にHTTP(S)以外の絶対URIがあるときに通知します。</param>
+    /// <param name="collectionRequest">実通信を操作単位の送信受付に参加させる文脈。</param>
     /// <returns>取得済みの候補。取得元が未定義、未掲載、または応答から配布URLを読み取れなければ空。</returns>
     /// <exception cref="HttpRequestException">404 以外の HTTP エラー。譜面応答の候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
     internal async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupCandidatesAsync(
         string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
-        Action<Uri, Exception> reportLookupFailure = null, Action reportUnsupportedScheme = null)
+        Action<Uri, Exception> reportLookupFailure = null, Action reportUnsupportedScheme = null,
+        CollectionHttpRequestContext collectionRequest = null)
     {
         chartMd5 ??= string.Empty;
         if (providerId == Urls)
@@ -83,15 +86,15 @@ internal sealed partial class PlaylistExternalPackageLookupService
         switch (providerId)
         {
             case GingerRush:
-                json = await RequestAsync(BuildLookupUri(GingerRush, "/api/v1/files/package/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
+                json = await RequestAsync(BuildLookupUri(GingerRush, "/api/v1/files/package/" + chartMd5), canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
                 return ParseGinger(json, reportUnsupportedScheme) is { } ginger ? [ginger] : [];
             case Konmai:
-                json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
+                json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
                 return ParseKonmai(json, reportUnsupportedScheme) is { } konmai ? [konmai] : [];
             case BmsSearch:
-                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure, reportUnsupportedScheme).ConfigureAwait(false);
+                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure, reportUnsupportedScheme, collectionRequest).ConfigureAwait(false);
             case Lr2Ir:
-                json = await RequestAsync(BuildLookupUri(Lr2Ir, "/api/charts/" + chartMd5), canRequest, cancellationToken).ConfigureAwait(false);
+                json = await RequestAsync(BuildLookupUri(Lr2Ir, "/api/charts/" + chartMd5), canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
                 return ParseLr2Ir(chartMd5, json, reportUnsupportedScheme);
             default:
                 return [];
@@ -144,10 +147,10 @@ internal sealed partial class PlaylistExternalPackageLookupService
 
     private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupBmsSearchAsync(
         string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken, Action<Uri, Exception> reportLookupFailure,
-        Action reportUnsupportedScheme)
+        Action reportUnsupportedScheme, CollectionHttpRequestContext collectionRequest)
     {
         Uri patternUri = BuildLookupUri(BmsSearch, "/v1/patterns/" + chartMd5);
-        string json = await RequestAsync(patternUri, canRequest, cancellationToken).ConfigureAwait(false);
+        string json = await RequestAsync(patternUri, canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
         if (PlaylistCollectionJson.Parse(json) is not JObject pattern
             || pattern["file"] is JObject file && !MatchesWhenPresent(file["hashMd5"], chartMd5))
         {
@@ -160,7 +163,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
             Action<Uri, Exception> reportWorkFailure = patternCandidates.Count > 0 ? reportLookupFailure : null;
-            string workJson = await RequestAsync(workUri, canRequest, cancellationToken, reportWorkFailure).ConfigureAwait(false);
+            string workJson = await RequestAsync(workUri, canRequest, cancellationToken, reportWorkFailure, collectionRequest).ConfigureAwait(false);
             if (PlaylistCollectionJson.Parse(workJson) is JObject work
                 && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
             {
@@ -234,8 +237,9 @@ internal sealed partial class PlaylistExternalPackageLookupService
 
     private static Uri BuildLookupUri(string providerId, string path) => new("https://" + GetLookupHost(providerId) + path);
 
+    /// <summary>外部メタデータを取得し、404を候補なしとして扱います。収集の送信枠を共有する追加照会もここを通します。</summary>
     private async Task<string> RequestAsync(Uri uri, Func<Uri, bool> canRequest, CancellationToken cancellationToken,
-        Action<Uri, Exception> reportLookupFailure = null)
+        Action<Uri, Exception> reportLookupFailure = null, CollectionHttpRequestContext collectionRequest = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Exception admissionFailure = null;
@@ -252,7 +256,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
 
         try
         {
-            return await lookupHttpClient.GetStringAsync(uri, cancellationToken, MaySend).ConfigureAwait(false);
+            return await lookupHttpClient.GetStringAsync(uri, cancellationToken, MaySend, collectionRequest).ConfigureAwait(false);
         }
         catch (HttpRequestException error) when (!ReferenceEquals(error, admissionFailure) && error.StatusCode == HttpStatusCode.NotFound)
         {

@@ -245,7 +245,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             additionalInstalled.Count, additionalPending.Count,
             new(missing[(int)Rejection.NoCandidate], missing[(int)Rejection.SizeLimit], missing[(int)Rejection.Unavailable],
                 missing[(int)Rejection.Content], missing[(int)Rejection.UnsupportedScheme]),
-            Array.AsReadOnly(stoppedHosts.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray()), installFailed);
+            admission.StoppedHosts, installFailed);
         return new PlaylistCollectionExecution(result, operationFailure);
     }
 
@@ -303,7 +303,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         {
             return lookup;
         }
-        lookup = StartWork(() => LookupAsync(request.Source, target, request.Row));
+        lookup = StartWork(work => LookupAsync(request.Source, target, request.Row, work));
         target.PendingLookups.Add(request, lookup);
         return lookup;
     }

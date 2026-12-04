@@ -30,7 +30,13 @@ internal interface IPlaylistUrlDownloadGateway
     Task<AppHttpResponse> OpenReadAsync(Uri uri, TimeSpan headerTimeout, CancellationToken cancellationToken);
 
     /// <summary>収集の各HTTP送信前に転送先を含めて許可を調べます。HTTPの転送を扱わない実装は入口だけを調べます。</summary>
-    Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest, CancellationToken cancellationToken)
+    /// <param name="uri">元の取得先。</param>
+    /// <param name="headerTimeout">初回の送信から最終ヘッダーまでの期限。</param>
+    /// <param name="canRequest">各送信前に調べる操作側の許可条件。</param>
+    /// <param name="cancellationToken">取得を中断するトークン。</param>
+    /// <param name="collectionRequest">実送信を操作の枠および停止判定に参加させる文脈。</param>
+    Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest,
+        CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null)
         => canRequest(uri) ? OpenReadAsync(uri, headerTimeout, cancellationToken) : Task.FromResult<AppHttpResponse>(null);
     string GetTemporaryDirectory();
     FileStream OpenWrite(string path, FileMode mode, FileAccess access, FileShare share);
@@ -51,9 +57,11 @@ internal sealed class AppPlaylistUrlDownloadGateway(AppHttpClient httpClient, Ap
         return httpClient.OpenReadAsync(uri, headerTimeout, cancellationToken);
     }
 
-    /// <summary>共通URL取得とは独立した接続で、転送先への送信可否も検査します。</summary>
-    public Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest, CancellationToken cancellationToken)
-        => (collectionHttpClient ?? AppHttpClient.SharedCollection).OpenCollectionReadAsync(uri, headerTimeout, canRequest, cancellationToken);
+    /// <inheritdoc />
+    /// <remarks>通常URL取得とは別のHTTP接続を使い、各実送信の許可を調べます。</remarks>
+    public Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout, Func<Uri, bool> canRequest,
+        CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null)
+        => (collectionHttpClient ?? AppHttpClient.SharedCollection).OpenCollectionReadAsync(uri, headerTimeout, canRequest, cancellationToken, collectionRequest);
 
     public string GetTemporaryDirectory()
     {
@@ -552,16 +560,16 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             || IsBmsSearchInfoUri(uri);
     }
 
-    private async Task<string> ReadTextWithLimitAsync(Stream source, string charSet, int maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default)
+    private async Task<string> ReadTextWithLimitAsync(AppHttpResponse response, string charSet, int maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default)
     {
-        if (source == null || maxBytes <= 0)
+        if (maxBytes <= 0)
         {
             return null;
         }
         byte[] buffer = new byte[8192];
         using var memoryStream = new MemoryStream();
         int count;
-        while ((count = await ReadBodyAsync(source, buffer, Math.Min(buffer.Length, maxBytes + 1 - (int)memoryStream.Length), idleTimeout, cancellationToken).ConfigureAwait(false)) > 0)
+        while ((count = await ReadBodyAsync(response, buffer, Math.Min(buffer.Length, maxBytes + 1 - (int)memoryStream.Length), idleTimeout, cancellationToken).ConfigureAwait(false)) > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (memoryStream.Length + count > maxBytes)
@@ -574,16 +582,24 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     // 無受信の期限は一回の実読取りだけに適用する。ヘッダー待ちの期限や書込み・解析、次の読取りへ時計を持ち越さない。
-    private async Task<int> ReadBodyAsync(Stream source, byte[] buffer, int count, TimeSpan idleTimeout, CancellationToken cancellationToken)
+    private async Task<int> ReadBodyAsync(AppHttpResponse response, byte[] buffer, int count, TimeSpan idleTimeout, CancellationToken cancellationToken)
     {
         using var deadline = new CancellationTokenSource(idleTimeout, timeProvider);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        try { return await source.ReadAsync(buffer, 0, count, cancellation.Token).ConfigureAwait(false); }
+        try { return await response.ResponseStream.ReadAsync(buffer, 0, count, cancellation.Token).ConfigureAwait(false); }
         catch (OperationCanceledException failure) when (failure.CancellationToken == cancellation.Token
             && IsCollectionTransportCancellation(failure, cancellationToken))
         {
             // 受信のみを正規化し、一時領域の書込みや回収で起きた故障を呼出元に残します。
+            response.RecordCollectionReadFailure(failure, canceledByCaller: true);
             throw new OperationCanceledException(cancellationToken);
+        }
+        catch (Exception failure)
+        {
+            response.RecordCollectionReadFailure(failure,
+                timedOut: deadline.IsCancellationRequested && failure is OperationCanceledException,
+                canceledByCaller: failure is OperationCanceledException canceled && IsCollectionTransportCancellation(canceled, cancellationToken));
+            throw;
         }
     }
 
@@ -664,7 +680,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return builder.Uri;
     }
 
-    private async Task<bool> TryCopyStreamToFileWithLimitAsync(Stream source, string destinationPath, long maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default, Action<long> received = null)
+    private async Task<bool> TryCopyStreamToFileWithLimitAsync(AppHttpResponse response, string destinationPath, long maxBytes, TimeSpan idleTimeout, CancellationToken cancellationToken = default, Action<long> received = null)
     {
         byte[] buffer = new byte[81920];
         long totalBytes = 0;
@@ -683,10 +699,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                     try
                     {
                         // 収集の打切りは別用途のために再取得できるため、上限を超える確認は1バイトに留めます。
-                        int readSize = received == null ? buffer.Length : (int)Math.Min(buffer.Length - 1, maxBytes - totalBytes) + 1;
-                        count = await ReadBodyAsync(source, buffer, readSize, idleTimeout, cancellationToken).ConfigureAwait(false);
+                        int readSize = (int)Math.Min(buffer.Length - 1, maxBytes - totalBytes) + 1;
+                        count = await ReadBodyAsync(response, buffer, readSize, idleTimeout, cancellationToken).ConfigureAwait(false);
                     }
-                    catch (IOException failure) when (received != null)
+                    catch (IOException failure)
                     {
                         throw new CollectionContentReadException(failure);
                     }

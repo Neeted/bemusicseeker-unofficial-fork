@@ -24,6 +24,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var startedA = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishedC = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource stopped = NewBatchSignal();
+        var clock = new HostPacingClock();
         using var handler = new CollectionHttpHandler(async (uri, token) =>
         {
             switch (uri.AbsoluteUri)
@@ -42,6 +44,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 case "https://diff.invalid/b.zip":
                     return WireResponse("b");
                 case "https://mirror.invalid/redirect.zip":
+                    await stopped.Task.WaitAsync(token);
                     return WireRedirect("https://quota.invalid/blocked.zip", HttpStatusCode.Found);
                 case "https://other.invalid/c.zip":
                     finishedC.TrySetResult();
@@ -54,12 +57,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
-            () => CollectionOptions(2, "Urls", "BmsSearch"), diagnostics.Enqueue);
+            () => CollectionOptions(3, "Urls", "BmsSearch"), message =>
+            {
+                diagnostics.Enqueue(message);
+                if (message == "playlist_collection paused_host host=quota.invalid") { stopped.TrySetResult(); }
+            }, clock);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/started.zip"),
             CollectionRow(b), CollectionRow(c, "https://mirror.invalid/redirect.zip"), CollectionRow(c, "https://other.invalid/c.zip")]);
         try
         {
             await AwaitCollectionSignalAsync(startedA.Task, operation, "collection.http-first-quota");
+            await AdvanceHostPacingAsync(clock, operation);
             await AwaitCollectionSignalAsync(finishedC.Task, operation, "collection.http-later-other-host");
             Assert.IsFalse((await startedA.Task).IsCancellationRequested);
             Assert.IsFalse(operation.IsCompleted);
@@ -68,6 +76,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
         finally
         {
+            workspace.RequestPlaylistUrlShutdown();
             releaseA.TrySetResult();
             await operation;
         }
@@ -789,12 +798,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
     private PlaylistWorkspaceViewModel CreateCollectionHttpWorkspace(string root, CollectionHttpHandler handler, CollectionInstall install,
-        RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options, Action<string>? log = null)
+        RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options, Action<string>? log = null,
+        TimeProvider? timeProvider = null)
     {
-        var client = new AppHttpClient(handler, 30000, TimeProvider.System);
+        var client = new AppHttpClient(handler, 30000, timeProvider ?? TimeProvider.System);
         var prodGateway = new AppPlaylistUrlDownloadGateway(AppHttpClient.Shared, client);
         var gateway = new CollectionGateway(root, (_, _) => throw new AssertFailedException("手動URL取得へ委譲されました。"), prodGateway);
-        return CreateCollectionWorkspace(gateway, install, dialogs, options, new AppPlaylistExternalPackageLookupHttpClient(client), log);
+        return CreateCollectionWorkspace(gateway, install, dialogs, options, new AppPlaylistExternalPackageLookupHttpClient(client), log, timeProvider);
     }
 
     private static HttpResponseMessage WireResponse(string body, string mediaType = "application/zip")

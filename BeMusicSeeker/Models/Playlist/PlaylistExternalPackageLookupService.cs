@@ -20,8 +20,10 @@ internal interface IPlaylistExternalPackageLookupHttpClient
     /// <param name="uri">取得先 URI。</param>
     /// <param name="cancellationToken">取得を中断するためのトークン。</param>
     /// <param name="canRequest">最初と転送先を含む、各HTTP送信の許可条件。</param>
+    /// <param name="collectionRequest">実通信を操作単位の送信受付に参加させる文脈。</param>
     /// <returns>レスポンス本文。送信不可で応答がなければnull。</returns>
-    Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null);
+    Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
+        CollectionHttpRequestContext collectionRequest = null);
 }
 
 /// <summary>
@@ -52,49 +54,50 @@ internal sealed class AppPlaylistExternalPackageLookupHttpClient : IPlaylistExte
     /// <remarks>送信から本文の読取り完了まで、クライアント生成時の既定期限を使います。</remarks>
     /// <exception cref="InvalidDataException">宣言長または展開後の本文が 2 MiB を超えます。</exception>
     /// <exception cref="TaskCanceledException">要求期限を超えた場合。内部例外は <see cref="TimeoutException"/> です。</exception>
-    public async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null)
+    public async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
+        CollectionHttpRequestContext collectionRequest = null)
     {
         const int maxMetadataBytes = 2 * 1024 * 1024;
-        using CancellationTokenSource deadline = httpClient.CreateRequestDeadline();
-        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        AppHttpResponse response = await httpClient.OpenCollectionReadAsync(uri, Timeout.InfiniteTimeSpan, canRequest, cancellationToken,
+            collectionRequest, useMetadataDeadline: true).ConfigureAwait(false);
+        if (response == null) { return null; }
+
+        Exception readFailure = null;
         try
         {
-            CancellationToken requestToken = requestCancellation.Token;
-            AppHttpResponse response = await httpClient.OpenCollectionReadAsync(uri, Timeout.InfiniteTimeSpan, canRequest, requestToken).ConfigureAwait(false);
-            if (response == null) { return null; }
-
-            Exception readFailure = null;
-            try
+            if (response.ContentLength > maxMetadataBytes)
             {
-                if (response.ContentLength > maxMetadataBytes)
-                {
-                    throw new InvalidDataException("Playlist lookup metadata exceeds 2 MiB.");
-                }
-                (string text, bool _) = await ExternalPlaylistContentReader.ReadAsync(
-                    response.ResponseStream, detectKind: false, maxMetadataBytes, maxMetadataBytes, requestToken).ConfigureAwait(false);
-                requestToken.ThrowIfCancellationRequested();
-                return text.TrimStart('\uFEFF');
+                throw new InvalidDataException("Playlist lookup metadata exceeds 2 MiB.");
             }
-            catch (Exception failure)
-            {
-                readFailure = failure;
-                throw;
-            }
-            finally
-            {
-                try { response.Dispose(); }
-                catch (Exception cleanupFailure)
-                {
-                    const string message = "Playlist lookup response could not be released.";
-                    throw readFailure == null
-                        ? new AggregateException(message, cleanupFailure)
-                        : new AggregateException(message, readFailure, cleanupFailure);
-                }
-            }
+            CancellationToken requestToken = response.CollectionBodyToken;
+            (string text, bool _) = await ExternalPlaylistContentReader.ReadAsync(
+                response.ResponseStream, detectKind: false, maxMetadataBytes, maxMetadataBytes, requestToken).ConfigureAwait(false);
+            requestToken.ThrowIfCancellationRequested();
+            return text.TrimStart('\uFEFF');
         }
-        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (Exception failure)
         {
-            throw new TaskCanceledException("Playlist lookup request timed out.", new TimeoutException("The request timed out.", error), requestCancellation.Token);
+            response.RecordCollectionReadFailure(failure,
+                canceledByCaller: failure is OperationCanceledException && cancellationToken.IsCancellationRequested);
+            readFailure = failure;
+            if (failure is OperationCanceledException && response.CollectionDeadlineExceeded)
+            {
+                readFailure = new TaskCanceledException("Playlist lookup request timed out.",
+                    new TimeoutException("The request timed out.", failure), response.CollectionBodyToken);
+                throw readFailure;
+            }
+            throw;
+        }
+        finally
+        {
+            try { response.Dispose(); }
+            catch (Exception cleanupFailure)
+            {
+                const string message = "Playlist lookup response could not be released.";
+                throw readFailure == null
+                    ? new AggregateException(message, cleanupFailure)
+                    : new AggregateException(message, readFailure, cleanupFailure);
+            }
         }
     }
 }
