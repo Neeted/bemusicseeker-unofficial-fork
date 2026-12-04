@@ -125,7 +125,7 @@ internal sealed partial class PackageInstallWorkflowOwner
         if (!token.IsCancellationRequested || (failure != null && !IsExecutionCancellation(failure))) { return false; }
         return command == null || (command.InputCleanupFailures.Count == 0
             && command.SessionReceipts.All(receipt => !receipt.HasRequiredFailure && receipt.CleanupFailure == null
-                && !receipt.HasUnrestoredExistingDestination && receipt.DestinationTypeConflicts.Count == 0)
+                && !receipt.HasUnrestoredExistingDestination)
             && (command.EstimationFailure == null || IsExecutionCancellation(command.EstimationFailure))
             && command.WorkflowFailures.All(IsExecutionCancellation));
 
@@ -194,6 +194,7 @@ internal sealed partial class PackageInstallWorkflowOwner
     private sealed class CollectionSession(PackageInstallWorkflowOwner owner, BMSLibrary library, long generation,
         IDisposable operationLease, IDisposable playlistLease) : InputInspection(library, keepWholeInput: false), IPlaylistCollectionInstallSession
     {
+        private readonly HashSet<string> destinationTypeRefusedSourcePaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> recovery = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<(Action Notification, Exception Failure, int NoticeCount)> terminalNotifications = [];
         private readonly LibraryFileMutationCapability operationCapability = owner.chartFileOperations.CreateMutationCapability(operationLease);
@@ -215,7 +216,7 @@ internal sealed partial class PackageInstallWorkflowOwner
         public async Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
             IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null)
         {
-            var batch = new PlaylistCollectionInstallBatch(choices, keepUnresolved, Policy, acquired);
+            var batch = new PlaylistCollectionInstallBatch(choices, keepUnresolved, Policy, acquired, destinationTypeRefusedSourcePaths);
             // 報告には照合済みの入力を示す。複数の実コピーの採否は現在の所持を確認してモデルで決める。
             string[] paths = [.. choices.SelectMany(choice => choice.Chart.FindChartCopies(choice.Md5))
                 .Concat(acquired?.SelectMany(artifact => artifact.Packages) ?? [])
@@ -250,6 +251,8 @@ internal sealed partial class PackageInstallWorkflowOwner
                 {
                     foreach (LibraryMutationSessionReceipt receipt in command.SessionReceipts)
                     {
+                        destinationTypeRefusedSourcePaths.UnionWith(receipt.ItemFailures.Where(item => item.IsDestinationTypeConflictRefusal)
+                            .Select(item => item.Target.SourcePath));
                         recovery.UnionWith(receipt.RecoveryCandidatePaths);
                         // 未公開の保留行も元パスを参照し得る。
                         if (receipt.HasDurableFinalizationFailure || receipt.ManualRecoveryRequired)
@@ -268,8 +271,8 @@ internal sealed partial class PackageInstallWorkflowOwner
             {
                 owner.DeferInstallTerminal(generation, Library, Guid.Empty, paths, command, failure, DeferNotification);
             }
-            if (failure == null && (command?.HasRequiredFailure == true || command?.CompletedWithCleanupFailure == true
-                || command?.DestinationTypeConflicts.Count > 0 || command?.UnprocessedPackages.Count > 0))
+            if (failure == null && (receiptFailure != null || command?.HasRequiredFailure == true
+                || command?.UnprocessedPackages.Count > 0))
             {
                 failure = receiptFailure ?? new InvalidOperationException("Playlist collection install failed.");
             }

@@ -9,6 +9,7 @@ using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -995,6 +996,267 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>実宛先の種別衝突は一回だけ警告し、後続の選択取得と選択外の最終導入を続けます。同じ作品の保留は重複比較に使い、確定可能な別コピーを導入します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CollectionDestinationTypeRefusal_ContinuesAndComparesOtherCopies()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, true, false);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string sentinel = CreateCollectionTypeConflict(fixture.Destination);
+        string ownedChart = BmsLibraryInitializationTestSupport.CreateValidBmsText("Song");
+        byte[] blocked = Encoding.ASCII.GetBytes(ownedChart + "#GENRE refused-to-be-replaced\n");
+        byte[] retained = Encoding.ASCII.GetBytes(ownedChart.Replace("sound.wav", "bundled.wav") + "#GENRE retained\n");
+        byte[] later = CollectionChartBytes("Later Selection", "later.wav", 1);
+        byte[] extra = CollectionChartBytes("Independent Extra", "extra.wav", 2);
+        byte[] unique = CollectionChartBytes("Song", "missing.wav", 3);
+        string blockedMd5 = Convert.ToHexStringLower(MD5.HashData(blocked));
+        string retainedMd5 = Convert.ToHexStringLower(MD5.HashData(retained));
+        string laterMd5 = Convert.ToHexStringLower(MD5.HashData(later));
+        string extraMd5 = Convert.ToHexStringLower(MD5.HashData(extra));
+        string uniqueMd5 = Convert.ToHexStringLower(MD5.HashData(unique));
+        Uri refusedUri = new("https://files.invalid/refused.zip");
+        Uri laterUri = new("https://files.invalid/later.zip");
+        string staging = TempDirectoryPublisher.Get("collection-type-refusal-test");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        gateway.AddResponse(refusedUri, () => new AppHttpResponse(refusedUri, new MemoryStream(CollectionZip(
+            ("Song/blocked.bms", blocked), ("Song/retained.bms", retained), ("Song/bundled.wav", [9]), ("Song/BGA", [4])))));
+        gateway.AddResponse(laterUri, () => new AppHttpResponse(laterUri, new MemoryStream(CollectionZip(
+            ("Later/later.bms", later), ("Later/later.wav", [7]),
+            ("Extra/extra.bms", extra), ("Extra/extra.wav", [8]),
+            ("Ready/ready-copy.bms", blocked), ("Duplicate/unresolved-copy.bms", retained),
+            ("Unique/unique.bms", unique)))));
+        (List<PackageInstallCommandResult> reported, FileDbReportRecordingDialogs reports, List<Task> deliveries) =
+            RecordCollectionInstallReports(fixture.Owner);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        RecordingCollectionSession? session = null;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+            new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
+            library: fixture.Library, collectionAdmission: (library, checkOnly) =>
+            {
+                PlaylistCollectionAdmission admission = fixture.Owner.AdmitPlaylistCollection(library, checkOnly);
+                if (admission.Session == null) { return admission; }
+                session = new RecordingCollectionSession(admission.Session);
+                return admission with { Session = session };
+            });
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionDiffRow(blockedMd5, refusedUri),
+            new PlaylistDetailSourceRow(CreatePlaylistEntry(laterMd5, laterUri.AbsoluteUri), resolvedChart: null).CreateViewRow()]);
+        try
+        {
+            await operation.WaitAsync(TestContext.CancellationToken);
+            await Task.WhenAll(deliveries);
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            CollectionAssert.AreEqual(new[] { refusedUri, laterUri }, gateway.RequestedUris);
+            Assert.IsNotNull(session);
+            Assert.AreEqual(1, session.FinalApplyCallCount);
+            ChartPackage refused = AssertCollectionTypeRefusal(fixture, reported, reports, sentinel, blockedMd5, MessageBoxImage.Warning);
+            CollectionAssert.AreEqual(blocked, File.ReadAllBytes(refused.ChartEntries.Single(entry => entry.Chart.Md5 == blockedMd5).Chart.Path));
+            CollectionAssert.AreEqual(retained, File.ReadAllBytes(refused.ChartEntries.Single(entry => entry.Chart.Md5 == retainedMd5).Chart.Path));
+            CollectionAssert.AreEqual(new byte[] { 9 }, File.ReadAllBytes(Path.Combine(refused.path, "bundled.wav")));
+
+            ChartFile installedCopy = fixture.Library.BmsCharts.Single(chart => chart.Md5 == blockedMd5);
+            ChartFile installedLater = fixture.Library.BmsCharts.Single(chart => chart.Md5 == laterMd5);
+            ChartFile installedExtra = fixture.Library.BmsCharts.Single(chart => chart.Md5 == extraMd5);
+            Assert.AreEqual(Path.Combine(fixture.Destination, "ready-copy.bms"), installedCopy.Path);
+            CollectionAssert.AreEqual(blocked, File.ReadAllBytes(installedCopy.Path));
+            CollectionAssert.AreEqual(later, File.ReadAllBytes(installedLater.Path));
+            CollectionAssert.AreEqual(extra, File.ReadAllBytes(installedExtra.Path));
+            ChartPackage uniquePending = fixture.Library.ChartPackagesPending.Single(package => package != refused);
+            CollectionAssert.AreEqual(unique, File.ReadAllBytes(uniquePending.ChartEntries.Single().Chart.Path));
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(retainedMd5));
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(uniqueMd5));
+
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            CollectionAssert.AreEquivalent(new[] { refused.path, uniquePending.path },
+                db.Table<LR2SongDBExtended.install>().Select(row => row.path).ToArray());
+            Assert.AreEqual(blockedMd5, db.Find<LR2SongDB.song>(installedCopy.Path)?.hash);
+            Assert.AreEqual(laterMd5, db.Find<LR2SongDB.song>(installedLater.Path)?.hash);
+            Assert.AreEqual(extraMd5, db.Find<LR2SongDB.song>(installedExtra.Path)?.hash);
+            Assert.AreEqual(4, db.Table<LR2SongDB.song>().Count());
+            Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 1, 2),
+                dialogs.Messages.Single().MessageBoxText);
+            Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
+        }
+        finally
+        {
+            if (!operation.IsCompleted) { workspace.CancelPlaylistUrlDownload(); }
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(fixture, staging); }
+        }
+    }
+
+    /// <summary>衝突と同じ先行受付で利用者が取り消すと完読済み書庫を一回だけ最終受付へ渡し、別作品の実コピーが故障すると実原因を報告して最終受付を見送ります。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CollectionDestinationTypeRefusal_DistinguishesCancellationFromCopyFailure(bool cancel)
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, true, false,
+            ownedSongs: [("Second", BmsLibraryInitializationTestSupport.CreateValidBmsText("Second Work"), ["sound.wav"])]);
+        fixture.Options = fixture.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await fixture.InitializeAsync();
+        string sentinel = CreateCollectionTypeConflict(fixture.Destination);
+
+        byte[] blocked = Encoding.ASCII.GetBytes(BmsLibraryInitializationTestSupport.CreateValidBmsText("Song") + "#GENRE blocked\n");
+        byte[] second = Encoding.ASCII.GetBytes(BmsLibraryInitializationTestSupport.CreateValidBmsText("Second Work") + "#GENRE second\n");
+        byte[] extra = CollectionChartBytes("Completed Extra", "extra.wav", 5);
+        string blockedMd5 = Convert.ToHexStringLower(MD5.HashData(blocked));
+        string secondMd5 = Convert.ToHexStringLower(MD5.HashData(second));
+        string extraMd5 = Convert.ToHexStringLower(MD5.HashData(extra));
+        Uri archive = new("https://files.invalid/first-batch.zip");
+        Uri next = new("https://files.invalid/not-started.bms");
+        string staging = TempDirectoryPublisher.Get("collection-type-refusal-terminal-test");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        gateway.AddResponse(archive, () => new AppHttpResponse(archive, new MemoryStream(CollectionZip(
+            ("Blocked/blocked.bms", blocked), ("Blocked/BGA", [4]), ("Second/second.bms", second),
+            ("Extra/extra.bms", extra), ("Extra/extra.wav", [5])))));
+        (List<PackageInstallCommandResult> reported, FileDbReportRecordingDialogs reports, List<Task> deliveries) =
+            RecordCollectionInstallReports(fixture.Owner);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        RecordingCollectionSession? session = null;
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
+            new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
+            library: fixture.Library, collectionAdmission: (library, checkOnly) =>
+            {
+                PlaylistCollectionAdmission admission = fixture.Owner.AdmitPlaylistCollection(library, checkOnly);
+                if (admission.Session == null) { return admission; }
+                session = new RecordingCollectionSession(admission.Session);
+                return admission with { Session = session };
+            });
+        FileStream? lockedSource = null;
+        int secondCopyAttempts = 0;
+        fixture.Files.BeforeCopy = source =>
+        {
+            if (Path.GetFileName(source) != "second.bms") { return; }
+            secondCopyAttempts++;
+            if (cancel) { workspace.CancelPlaylistUrlDownload(); }
+            else { lockedSource = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.None); }
+        };
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionDiffRow(blockedMd5, archive), CollectionDiffRow(secondMd5, archive),
+            CollectionDiffRow(new string('f', 32), next)]);
+        try
+        {
+            await operation.WaitAsync(TestContext.CancellationToken);
+            await Task.WhenAll(deliveries);
+            lockedSource?.Dispose();
+            Assert.AreEqual(1, secondCopyAttempts);
+            CollectionAssert.AreEqual(new[] { archive }, gateway.RequestedUris);
+            Assert.IsNotNull(session);
+            Assert.AreEqual(cancel ? 1 : 0, session.FinalApplyCallCount);
+            ChartPackage refused = AssertCollectionTypeRefusal(fixture, reported, reports, sentinel, blockedMd5,
+                cancel ? MessageBoxImage.Warning : MessageBoxImage.Error);
+            CollectionAssert.AreEqual(blocked, File.ReadAllBytes(refused.ChartEntries.Single().Chart.Path));
+
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.IsFalse(db.Table<LR2SongDB.song>().Any(row => row.hash == blockedMd5));
+            string secondDestination = Path.Combine(fixture.LibraryRoot, "Second", "second.bms");
+            if (cancel)
+            {
+                Assert.IsFalse(reported.Single(command => command.DestinationTypeConflicts.Count > 0).HasRequiredFailure);
+                Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+                Assert.AreEqual(secondDestination, db.Table<LR2SongDB.song>().Single(row => row.hash == secondMd5).path);
+                CollectionAssert.AreEqual(second, File.ReadAllBytes(secondDestination));
+                ChartFile installedExtra = fixture.Library.BmsCharts.Single(chart => chart.Md5 == extraMd5);
+                Assert.AreEqual(installedExtra.Path, db.Table<LR2SongDB.song>().Single(row => row.hash == extraMd5).path);
+                CollectionAssert.AreEqual(extra, File.ReadAllBytes(installedExtra.Path));
+                Assert.AreEqual(refused.path, db.Table<LR2SongDBExtended.install>().Single().path);
+                Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 3, 0, 1, 1, 0, 1)
+                    + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 1, 0),
+                    dialogs.Messages.Single().MessageBoxText);
+            }
+            else
+            {
+                PackageInstallCommandResult failed = reported.Single();
+                Assert.IsTrue(failed.HasRequiredFailure);
+                var actual = failed.EstimatedInstallReceipt?.PhysicalFailure as FileMutationException;
+                Assert.IsNotNull(actual);
+                Assert.AreEqual(FileMutationKind.CopyFile, actual.Kind);
+                Assert.AreEqual(32, actual.Win32ErrorCode, actual.ToString());
+                Assert.AreEqual("second.bms", Path.GetFileName(actual.PrimaryPath));
+                Assert.IsInstanceOfType<IOException>(actual.RootCause);
+                StringAssert.Contains(reports.Messages.Single().MessageBoxText, "file_mutation_failed kind=CopyFile");
+                Assert.IsFalse(File.Exists(secondDestination));
+                Assert.IsFalse(db.Table<LR2SongDB.song>().Any(row => row.hash == secondMd5 || row.hash == extraMd5));
+                ChartPackage pendingSecond = fixture.Library.ChartPackagesPending.Single(package => package != refused);
+                CollectionAssert.AreEqual(second, File.ReadAllBytes(pendingSecond.ChartEntries.Single().Chart.Path));
+                CollectionAssert.AreEquivalent(new[] { refused.path, pendingSecond.path },
+                    db.Table<LR2SongDBExtended.install>().Select(row => row.path).ToArray());
+                Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 3, 0, 0, 2, 0, 0)
+                    + Environment.NewLine + Resources.Msg_PlaylistCollectionResultInstallFailed, dialogs.Messages.Single().MessageBoxText);
+            }
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsEmpty(Directory.EnumerateFileSystemEntries(staging));
+        }
+        finally
+        {
+            lockedSource?.Dispose();
+            if (!operation.IsCompleted) { workspace.CancelPlaylistUrlDownload(); }
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(fixture, staging); }
+        }
+    }
+
+    private static (List<PackageInstallCommandResult> Reported, FileDbReportRecordingDialogs Dialogs, List<Task> Deliveries)
+        RecordCollectionInstallReports(PackageInstallWorkflowOwner owner)
+    {
+        var dialogs = new FileDbReportRecordingDialogs();
+        var reported = new List<PackageInstallCommandResult>();
+        var deliveries = new List<Task>();
+        owner.CompletionPublished += receipt => Record(receipt.CommandResult);
+        owner.FailurePublished += failure => Record(failure.CommandResult, failure.Exception);
+        return (reported, dialogs, deliveries);
+
+        void Record(PackageInstallCommandResult command, Exception? failure = null)
+        {
+            reported.Add(command);
+            deliveries.Add(FileDbMutationReport.ShowPackageInstallAsync(dialogs, Resources.Install, command, failure));
+        }
+    }
+
+    private static string CreateCollectionTypeConflict(string destination)
+    {
+        string collision = Directory.CreateDirectory(Path.Combine(destination, "BGA")).FullName;
+        string sentinel = Path.Combine(collision, "sentinel");
+        File.WriteAllBytes(sentinel, [1, 6, 3]);
+        return sentinel;
+    }
+
+    private static ChartPackage AssertCollectionTypeRefusal(PackageInstallComponentTestSupport.AutomaticContinuationFixture fixture,
+        List<PackageInstallCommandResult> reported, FileDbReportRecordingDialogs reports, string sentinel, string md5, MessageBoxImage icon)
+    {
+        PackageInstallCommandResult command = reported.Single(result => result.DestinationTypeConflicts.Count > 0);
+        LibraryMutationSessionItemFailure refusal = command.SessionReceipts.SelectMany(receipt => receipt.ItemFailures)
+            .Single(item => item.IsDestinationTypeConflictRefusal);
+        ChartPackage pending = fixture.Library.ChartPackagesPending.Single(package => package.ChartEntries.Any(entry => entry.Chart.Md5 == md5));
+        Assert.AreEqual(pending.path, refusal.Target.SourcePath);
+        FileDbMutationDestinationTypeConflict conflict = refusal.DestinationTypeConflicts.Single();
+        Assert.AreEqual(Path.GetDirectoryName(sentinel), conflict.DestinationPath);
+        CollectionAssert.AreEqual(new byte[] { 4 }, File.ReadAllBytes(conflict.SourcePath));
+        CollectionAssert.AreEqual(new byte[] { 1, 6, 3 }, File.ReadAllBytes(sentinel));
+        UiMessageRequest warning = reports.Messages.Single();
+        Assert.AreEqual(icon, warning.Icon);
+        StringAssert.Contains(warning.MessageBoxText, Path.GetDirectoryName(sentinel));
+        return pending;
+    }
+
+    private static void ReleaseCollectionTestInputs(PackageInstallComponentTestSupport.AutomaticContinuationFixture fixture, string staging)
+    {
+        foreach (ChartPackage package in fixture.Library.ChartPackagesPending)
+        {
+            string? managedPath = File.Exists(package.path) ? Path.GetDirectoryName(package.path) : package.path;
+            Assert.IsTrue(TempDirectoryPublisher.TryDeleteManagedPath(managedPath), managedPath);
+        }
+        Assert.IsTrue(TempDirectoryPublisher.TryDeleteManagedPath(staging), staging);
+    }
+
     private static PlaylistDetailRow CollectionDiffRow(string md5, Uri uri)
         => new PlaylistDetailSourceRow(CreatePlaylistEntry(md5, diffUrl: uri.AbsoluteUri), resolvedChart: null).CreateViewRow();
 
@@ -1249,9 +1511,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     private sealed class RecordingCollectionSession(IPlaylistCollectionInstallSession session) : IPlaylistCollectionInstallSession
     {
         private int applyCallCount;
+        private int finalApplyCallCount;
         internal List<string> InspectionNames { get; } = [];
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
         internal int ApplyCallCount => Volatile.Read(ref applyCallCount);
+        internal int FinalApplyCallCount => Volatile.Read(ref finalApplyCallCount);
 
         public Task<bool> PrepareAsync(CancellationToken token) => session.PrepareAsync(token);
 
@@ -1274,6 +1538,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             bool keepUnresolved, CancellationToken token, IReadOnlyCollection<PlaylistCollectionArtifact>? acquired = null)
         {
             Interlocked.Increment(ref applyCallCount);
+            if (acquired != null) { Interlocked.Increment(ref finalApplyCallCount); }
             if (choices.Count > 0) { Applies.Add((keepUnresolved, choices)); }
             return session.ApplyAsync(choices, keepUnresolved, token, acquired);
         }

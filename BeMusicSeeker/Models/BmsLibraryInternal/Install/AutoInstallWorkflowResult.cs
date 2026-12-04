@@ -27,7 +27,7 @@ internal sealed class AutoInstallWorkflowResult
     /// <summary>旧群と一度の探索から作った非重複の新単位です。採用時だけ同じsessionで登録を置換します。</summary>
     internal List<PendingPackageNormalizationGroup> PendingPackageNormalizations { get; } = [];
 
-    /// <summary>今回入力と無関係な整理結果です。登録だけを行い、新しい自動推定・導入資格を与えません。</summary>
+    /// <summary>登録・保留の集計だけに使い、自動推定・導入を行わない作品です。</summary>
     internal HashSet<ChartPackage> RegistrationOnlyPackages { get; } = [];
 
     public List<ChartPackage> PendingPackagesToAdd { get; } = [];
@@ -35,8 +35,8 @@ internal sealed class AutoInstallWorkflowResult
     /// <summary>収集の最終受付では、新たな未所持が残る作品だけを保留に加えます。</summary>
     internal bool IsFinalCollectionBatch { get; init; }
 
-    /// <summary>この収集の先行段階で登録済みであり、最終受付の新規配置後に再推定する作品です。</summary>
-    internal List<ChartPackage> PendingPackagesToReestimate { get; } = [];
+    /// <summary>この収集の先行段階で登録済みで、最終受付の保留・重複判定に含める作品です。</summary>
+    internal List<ChartPackage> CollectionRegisteredPendingPackages { get; } = [];
 
     /// <summary>同じ実MD5を含む保留候補があり、配置確定後に一括で比較・登録する入力です。</summary>
     internal PlaylistCollectionPendingBatch CollectionPendingAfterPlacement { get; set; }
@@ -57,6 +57,6 @@ internal sealed class AutoInstallWorkflowResult
     public long TotalMs { get; set; }
 }
 
-/// <summary>配置確定後に選ぶ保留候補と、そのうち通常推定を試せる作品です。推定対象は先行段階で登録した作品も含みます。</summary>
+/// <summary>配置確定後に比較する保留候補と登録済みの作品、およびこれらのうち通常推定を試せる作品です。</summary>
 internal sealed record PlaylistCollectionPendingBatch(IReadOnlyList<ChartPackage> Candidates,
-    IReadOnlyList<ChartPackage> EstimateTargets);
+    IReadOnlyList<ChartPackage> Registered, IReadOnlyList<ChartPackage> EstimateTargets);

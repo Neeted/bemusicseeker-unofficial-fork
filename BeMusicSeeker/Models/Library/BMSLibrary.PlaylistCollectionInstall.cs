@@ -263,48 +263,50 @@ public partial class BMSLibrary
         ChartPackage[] acquired = batch.Acquired?.SelectMany(artifact => artifact.Packages).Distinct().ToArray() ?? [];
         bool HasUnownedCharts(ChartPackage package) =>
             package.ChartEntries.Any(entry => !workflow.InstalledChartLookup.ContainsPrimaryHash(entry.Chart.Md5));
-        workflow.PendingPackagesToReestimate.AddRange(acquired.Where(p => pending.Contains(p)
+        workflow.CollectionRegisteredPendingPackages.AddRange(acquired.Where(p => pending.Contains(p)
             && LongPathFileSystem.EntryExists(p.path) && HasUnownedCharts(p)));
+        workflow.RegistrationOnlyPackages.UnionWith(workflow.CollectionRegisteredPendingPackages.Where(p => batch.DestinationTypeRefusedSourcePaths.Contains(p.path)));
         List<ChartPackage> candidates = [.. choices.SelectMany(c => c.Chart.FindChartCopies(c.Md5))
             .Concat(choices.Where(c => c.Body != null).SelectMany(c => c.Body.Packages))
             .Concat(acquired).Distinct()
             .Where(p => !pending.Contains(p)
+                && !batch.DestinationTypeRefusedSourcePaths.Contains(p.path)
                 && (!workflow.IsFinalCollectionBatch || HasUnownedCharts(p))
                 && LongPathFileSystem.EntryExists(p.path)
                 && !libraryRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(p.path, root)))];
         BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, candidates, null, workflow.InstalledChartLookup,
             options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth, reuseInspectedSource: true);
-        var newCandidates = workflow.AutoInstallCandidates.ToHashSet();
-        var pendingCandidates = workflow.PendingPackagesToAdd.ToHashSet();
-        (PlaylistCollectionInstallChoice Choice, ChartPackage Chart)[] resolved = choices.Select(choice =>
-        {
-            IEnumerable<ChartPackage> copies = choice.Chart.FindChartCopies(choice.Md5);
-            ChartPackage chart = copies.FirstOrDefault(newCandidates.Contains) ?? copies.FirstOrDefault(pendingCandidates.Contains) ?? copies.First();
-            return (Choice: choice, Chart: chart);
-        }).ToArray();
-        // ネットワーク待ちや先行する別バッチで当該差分の導入先が揃っていれば、取得済みでも追加本体は導入しない。
-        HashSet<ChartPackage> estimated = [];
-        if (batch.KeepUnresolved)
-        {
-            var withBody = resolved.Where(item => item.Choice.Body != null).Select(item => item.Chart).ToHashSet();
-            var differences = workflow.PendingPackagesToAdd.Where(withBody.Contains).ToList();
-            if (differences.Count != 0) { estimated = FindCollectionDestinations(differences, options, token); }
-        }
-        HashSet<ChartPackage> selected = [];
-        foreach ((PlaylistCollectionInstallChoice choice, ChartPackage chart) in resolved)
-        {
-            token.ThrowIfCancellationRequested();
-            if (pending.Contains(chart)) { continue; }
-            ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
-                : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth, choice.BodyRequiresSelectedMd5);
-            if (body != null) { selected.Add(body); }
-            ChartPackage target = body != null && body.ChartEntries.Any(e => string.Equals(e.Chart.Md5, choice.Md5, StringComparison.OrdinalIgnoreCase))
-                ? body : chart;
-            selected.Add(target);
-            batch.SelectedCharts.Add((choice.Md5, target));
-        }
         if (!workflow.IsFinalCollectionBatch)
         {
+            var newCandidates = workflow.AutoInstallCandidates.ToHashSet();
+            var pendingCandidates = workflow.PendingPackagesToAdd.ToHashSet();
+            (PlaylistCollectionInstallChoice Choice, ChartPackage Chart)[] resolved = choices.Select(choice =>
+            {
+                IEnumerable<ChartPackage> copies = choice.Chart.FindChartCopies(choice.Md5);
+                ChartPackage chart = copies.FirstOrDefault(newCandidates.Contains) ?? copies.FirstOrDefault(pendingCandidates.Contains) ?? copies.First();
+                return (Choice: choice, Chart: chart);
+            }).ToArray();
+            // ネットワーク待ちや先行する別バッチで当該差分の導入先が揃っていれば、取得済みでも追加本体は導入しない。
+            HashSet<ChartPackage> estimated = [];
+            if (batch.KeepUnresolved)
+            {
+                var withBody = resolved.Where(item => item.Choice.Body != null).Select(item => item.Chart).ToHashSet();
+                var differences = workflow.PendingPackagesToAdd.Where(withBody.Contains).ToList();
+                if (differences.Count != 0) { estimated = FindCollectionDestinations(differences, options, token); }
+            }
+            HashSet<ChartPackage> selected = [];
+            foreach ((PlaylistCollectionInstallChoice choice, ChartPackage chart) in resolved)
+            {
+                token.ThrowIfCancellationRequested();
+                if (pending.Contains(chart)) { continue; }
+                ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
+                    : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth, choice.BodyRequiresSelectedMd5);
+                if (body != null) { selected.Add(body); }
+                ChartPackage target = body != null && body.ChartEntries.Any(e => string.Equals(e.Chart.Md5, choice.Md5, StringComparison.OrdinalIgnoreCase))
+                    ? body : chart;
+                selected.Add(target);
+                batch.SelectedCharts.Add((choice.Md5, target));
+            }
             workflow.AutoInstallCandidates.RemoveAll(p => !selected.Contains(p));
             workflow.PendingPackagesToAdd.RemoveAll(p => !selected.Contains(p));
         }
@@ -314,7 +316,7 @@ public partial class BMSLibrary
             workflow.PendingPackagesToAdd.RemoveAll(p => !ready.Contains(p));
         }
         workflow.DiscoveredPackages.AddRange(workflow.AutoInstallCandidates.Concat(workflow.PendingPackagesToAdd)
-            .Concat(workflow.PendingPackagesToReestimate));
+            .Concat(workflow.CollectionRegisteredPendingPackages));
         workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(p => p.path)];
         batch.InstallInputPaths = workflow.ExpandedInstallPaths;
         batch.ParticipatingPackages = workflow.DiscoveredPackages;
@@ -330,8 +332,8 @@ public partial class BMSLibrary
         var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options, PreparedEstimateSources = sources };
         CaptureCollectionInstallState(workflow);
         var candidates = batch.Candidates.ToHashSet();
-        ChartPackage[] registered = [.. batch.EstimateTargets.Where(package => !candidates.Contains(package))];
-        ChartPackage[] packages = [.. registered, .. batch.Candidates];
+        var estimateTargets = batch.EstimateTargets.ToHashSet();
+        ChartPackage[] packages = [.. batch.Registered, .. batch.Candidates];
         var hashes = new Dictionary<ChartPackage, HashSet<string>>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -357,13 +359,12 @@ public partial class BMSLibrary
             else
             {
                 covered.UnionWith(hashes[package]);
-                workflow.PendingPackagesToReestimate.Add(package);
+                if (estimateTargets.Contains(package)) { workflow.CollectionRegisteredPendingPackages.Add(package); }
             }
         }
-        workflow.DiscoveredPackages.AddRange(workflow.PendingPackagesToAdd.Concat(workflow.PendingPackagesToReestimate));
+        workflow.DiscoveredPackages.AddRange(workflow.PendingPackagesToAdd.Concat(workflow.CollectionRegisteredPendingPackages));
         workflow.ExpandedInstallPaths = [.. workflow.DiscoveredPackages.Select(package => package.path)];
         var included = workflow.DiscoveredPackages.ToHashSet();
-        var estimateTargets = batch.EstimateTargets.ToHashSet();
         sources.PackageStates.RemoveAll(state => !included.Contains(state.Package));
         workflow.RegistrationOnlyPackages.UnionWith(workflow.PendingPackagesToAdd.Where(package => !estimateTargets.Contains(package)));
         return workflow;
@@ -431,6 +432,10 @@ public partial class BMSLibrary
             }
             pendingPackageMd5s.UnionWith(requested.SelectMany(package => package.ChartEntries)
                 .Select(entry => entry.Chart.Md5).Where(md5 => !string.IsNullOrEmpty(md5) && !lookup.ContainsMd5(md5)));
+            if (batch.Acquired != null)
+            {
+                pending.UnionWith(batch.Choices.Select(choice => choice.Md5).Where(pendingPackageMd5s.Contains));
+            }
         }
         IReadOnlySet<string> newlyOwned = FrozenSet<string>.Empty;
         if (atExecutionTerminal)

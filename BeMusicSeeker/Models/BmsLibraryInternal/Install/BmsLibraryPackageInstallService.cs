@@ -3189,7 +3189,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         }
         else
         {
-            result.EstimateTargets.AddRange(workflow.PendingPackagesToReestimate);
+            result.EstimateTargets.AddRange(workflow.CollectionRegisteredPendingPackages);
         }
         result.PendingPackagesToAdd.AddRange(pendingPackagesToAdd);
         result.InstallRowsToUpsert.AddRange(pendingPackagesToAdd.Where(package => !string.IsNullOrWhiteSpace(package.path)));
@@ -3206,14 +3206,14 @@ internal sealed partial class BmsLibraryPackageInstallService
         List<ChartPackage> packagesToAdd, List<ChartPackage> estimateTargets, IPrimaryHashLookup successfulHashes, CancellationToken token)
     {
         var hashesByPackage = new Dictionary<ChartPackage, HashSet<string>>();
-        foreach (ChartPackage package in packagesToAdd.Concat(workflow.PendingPackagesToReestimate))
+        foreach (ChartPackage package in packagesToAdd.Concat(workflow.CollectionRegisteredPendingPackages))
         {
             hashesByPackage.Add(package, package.ChartEntries.Select(entry => entry.Chart.Md5)
                 .Where(hash => !string.IsNullOrEmpty(hash) && !workflow.InstalledChartLookup.ContainsPrimaryHash(hash) && !successfulHashes.ContainsPrimaryHash(hash))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase));
         }
         packagesToAdd.RemoveAll(package => hashesByPackage[package].Count == 0);
-        ChartPackage[] registered = [.. workflow.PendingPackagesToReestimate.Where(package => hashesByPackage[package].Count > 0)];
+        ChartPackage[] registered = [.. workflow.CollectionRegisteredPendingPackages.Where(package => hashesByPackage[package].Count > 0)];
 
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool hasAlternatives = false;
@@ -3223,11 +3223,13 @@ internal sealed partial class BmsLibraryPackageInstallService
             hasAlternatives |= hashesByPackage[package].Overlaps(covered);
             covered.UnionWith(hashesByPackage[package]);
         }
+        IEnumerable<ChartPackage> estimableRegistered = registered.Where(package => !workflow.RegistrationOnlyPackages.Contains(package));
         if (hasAlternatives && !token.IsCancellationRequested && result.AutoInstallFailures.Count == 0)
         {
             // 通常推定が参照する所持と資源は確定後に揃います。競合候補を登録する前に比較します。
             var estimable = estimateTargets.ToHashSet();
-            workflow.CollectionPendingAfterPlacement = new([.. packagesToAdd], [.. registered, .. packagesToAdd.Where(estimable.Contains)]);
+            workflow.CollectionPendingAfterPlacement = new([.. packagesToAdd], registered,
+                [.. estimableRegistered, .. packagesToAdd.Where(estimable.Contains)]);
             packagesToAdd.Clear();
             return;
         }
@@ -3235,7 +3237,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         covered.Clear();
         foreach (ChartPackage package in registered) { covered.UnionWith(hashesByPackage[package]); }
         packagesToAdd.RemoveAll(package => !AddDistinctHashes(hashesByPackage[package], covered));
-        result.EstimateTargets.AddRange(registered);
+        result.EstimateTargets.AddRange(estimableRegistered);
     }
 
     /// <summary>登録候補の未所持譜面を一意に数え、少なくとも一件増えた場合に採用します。</summary>

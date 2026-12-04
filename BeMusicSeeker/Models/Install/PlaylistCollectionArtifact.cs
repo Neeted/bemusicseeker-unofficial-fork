@@ -163,7 +163,7 @@ internal sealed record PlaylistCollectionInstallState(HashSet<string> Owned, Has
 
 /// <summary>一回の受付に限った入力と終端事実です。世代変更や通知配送によらず呼出元へ確定結果を渡します。</summary>
 internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved,
-    PlaylistCollectionInstallPolicy policy, IReadOnlyCollection<PlaylistCollectionArtifact> acquired)
+    PlaylistCollectionInstallPolicy policy, IReadOnlyCollection<PlaylistCollectionArtifact> acquired, IReadOnlySet<string> destinationTypeRefusedSourcePaths)
 {
     /// <summary>取得物の照合から最終推定まで共有する、この収集の判定設定です。</summary>
     internal PlaylistCollectionInstallPolicy Policy { get; } = policy;
@@ -173,6 +173,8 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal bool KeepUnresolved { get; } = keepUnresolved;
     /// <summary>すべての探索が完了した時点の取得物です。段階的な選択導入の受付ではnullです。</summary>
     internal IReadOnlyCollection<PlaylistCollectionArtifact> Acquired { get; } = acquired;
+    /// <summary>先行受付で物理変更前に宛先種別衝突で拒否された作品の元パスです。この収集では再推定・再導入しません。</summary>
+    internal IReadOnlySet<string> DestinationTypeRefusedSourcePaths { get; } = destinationTypeRefusedSourcePaths;
     /// <summary>受付中に所持済みと確認した選択MD5です。</summary>
     internal HashSet<string> AlreadyOwned { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>今回の受付で選んだ、対象MD5の実譜面を含む作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
