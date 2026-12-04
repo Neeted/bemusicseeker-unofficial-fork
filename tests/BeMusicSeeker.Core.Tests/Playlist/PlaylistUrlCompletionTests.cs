@@ -475,12 +475,85 @@ public sealed class PlaylistUrlCompletionTests
         }
     }
 
+    /// <summary>TSVの取得元・転送先のホストをDNS名に変換できない場合も、新しい行に既存TSVと今回取得したStellaの候補を適用します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [TestCategory("Playlist")]
+    public async Task BMSPlaylist_UnusableTsvHttpHostKeepsCacheAndAppliesStella(bool redirect)
+    {
+        const string invalidHostSource = "https://example.invalid／bms/list.tsv";
+        Assert.IsTrue(PlaylistUrlCompletionSupport.TryResolveSourceUri(invalidHostSource, out _));
+        string databasePath = CreateEmptySongDbPath(databaseScope);
+        string source = Path.Combine(isolatedSettingsDirectory, "map.tsv");
+        const string tsvMd5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string stellaMd5 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        File.WriteAllText(source, $"md5\turl_diff\turl\n{tsvMd5}\thttps://example.com/tsv-diff\thttps://example.com/tsv");
+        bool enableStella = false;
+        var playlist = new TestBmsPlaylist(databaseScope, databasePath, null, null, null,
+            () => new PlaylistUrlCompletionOptionsSnapshot
+            {
+                EnablePlaylistUrlCompletion = true,
+                PlaylistMd5UrlMappingTsvUri = source,
+                EnableStellaFullPlaylistUrlCompletion = enableStella
+            }, () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(),
+            playlistUrlCompletionStellaContentFetcher: (_, _) => Task.FromResult(
+                $$"""[{"md5":"{{stellaMd5}}","url":"https://example.com/stella","url_diff":"https://example.com/stella-diff"}]"""),
+            uiScheduler: new TestUiScheduler(() => null));
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        SingleRequestHttpServer? server = null;
+        Exception? primaryFailure = null;
+        try
+        {
+            BMSTable table = CreateTable(5005, "TsvHostTable");
+            BMSTableEntry initial = CreateEntry(tsvMd5, "Initial");
+            table.entries = [initial];
+            playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
+            await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "initial"), ownedHttpTasks, operation.Token);
+            Assert.AreEqual(new Uri("https://example.com/tsv"), initial.EffectiveUrl);
+
+            source = invalidHostSource;
+            if (redirect)
+            {
+                server = new SingleRequestHttpServer(operation.Token, [], responseStatusCode: System.Net.HttpStatusCode.Redirect,
+                    additionalResponseHeaders: $"Location: {invalidHostSource}\r\n");
+                ownedHttpTasks.Add(server.Completion);
+                source = new Uri(server.Address, "map.tsv").AbsoluteUri;
+            }
+            enableStella = true;
+            BMSTableEntry cached = CreateEntry(tsvMd5, "Cached");
+            BMSTableEntry fetched = CreateEntry(stellaMd5, "Fetched");
+            table.entries = [cached, fetched];
+            await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "source_changed"), ownedHttpTasks, operation.Token);
+
+            Assert.AreEqual(new Uri("https://example.com/tsv"), cached.EffectiveUrl);
+            Assert.AreEqual(new Uri("https://example.com/tsv-diff"), cached.EffectiveUrlDiff);
+            Assert.AreEqual(new Uri("https://example.com/stella"), fetched.EffectiveUrl);
+            Assert.AreEqual(new Uri("https://example.com/stella-diff"), fetched.EffectiveUrlDiff);
+            if (server != null)
+            {
+                await server.Completion.WaitAsync(operation.Token);
+                CollectionAssert.AreEqual(new[] { "/map.tsv" }, server.RequestTargets);
+            }
+        }
+        catch (Exception failure) { primaryFailure = failure; throw; }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            playlist.RequestShutdown("tsv-host-cleanup");
+            operation.Cancel();
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, ownedHttpTasks, server == null ? [] : [server]);
+        }
+    }
+
     /// <summary>通常の取得失敗は旧補完を保持し、内部故障は失敗した作業として返します。次の明示要求では再取得できます。</summary>
     [TestMethod]
     [DataRow("http")]
     [DataRow("io")]
     [DataRow("timeout")]
     [DataRow("internal")]
+    [DataRow("internalUri")]
     [DataRow("resource")]
     public async Task BMSPlaylist_UrlCompletionDistinguishesUnavailableSourceFromInternalFailure(string kind)
     {
@@ -494,6 +567,7 @@ public sealed class PlaylistUrlCompletionTests
                 "io" => new IOException("source unreadable"),
                 "timeout" => new TaskCanceledException("source timeout"),
                 "resource" => new OutOfMemoryException("resource failure"),
+                "internalUri" => new UriFormatException("internal URI failure"),
                 _ => new InvalidOperationException("internal failure")
             };
             bool shouldFail = false;
@@ -501,7 +575,7 @@ public sealed class PlaylistUrlCompletionTests
             PlaylistUrlCompletionOptionsSnapshot options = new()
             {
                 EnablePlaylistUrlCompletion = true,
-                PlaylistMd5UrlMappingTsvUri = "https://example.invalid/first.tsv",
+                PlaylistMd5UrlMappingTsvUri = "https://譜面.invalid/first.tsv",
                 OverwritePlaylistUrlsWithCompletion = true
             };
             playlist = new TestBmsPlaylist(databaseScope, databasePath, null, null, null, () => options, () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), null, (uri, _) =>
@@ -516,7 +590,7 @@ public sealed class PlaylistUrlCompletionTests
             playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
             await ScheduleUrlCompletionRefreshAsync(playlist, "initial");
             Uri? previous = entry.RuntimeUrlCompletion;
-            Assert.AreEqual(new Uri("https://example.invalid/first.tsv"), previous);
+            Assert.AreEqual(new Uri("https://譜面.invalid/first.tsv"), previous);
 
             options = new PlaylistUrlCompletionOptionsSnapshot
             {
@@ -528,7 +602,7 @@ public sealed class PlaylistUrlCompletionTests
             Exception? observed = null;
             try { await ScheduleUrlCompletionRefreshAsync(playlist, "source_changed"); }
             catch (Exception exception) { observed = exception; }
-            if (kind is "internal" or "resource") { Assert.AreSame(failure, observed); }
+            if (kind is "internal" or "internalUri" or "resource") { Assert.AreSame(failure, observed); }
             else { Assert.IsNull(observed); }
             Assert.AreEqual(previous, entry.RuntimeUrlCompletion);
             Assert.AreEqual(2, fetchCount);

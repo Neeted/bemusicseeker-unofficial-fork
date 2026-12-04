@@ -517,6 +517,6 @@ internal sealed class SingleRequestHttpServer
     {
         string header = "HTTP/1.1 " + (int)statusCode + " " + statusCode
             + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n" + additionalResponseHeaders + "\r\n";
-        return [.. Encoding.ASCII.GetBytes(header), .. body];
+        return [.. Encoding.UTF8.GetBytes(header), .. body];
     }
 }
