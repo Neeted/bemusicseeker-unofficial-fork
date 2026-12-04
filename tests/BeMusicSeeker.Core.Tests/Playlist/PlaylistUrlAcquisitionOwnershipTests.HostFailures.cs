@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using BeMusicSeeker.Models;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
@@ -11,15 +10,13 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
-    /// <summary>同じ実ホストで3件目の障害が起きると後続GETを見送ります。連続回数は通常応答・404・成功した転送で切れます。</summary>
+    /// <summary>同じ実ホストで3件目の障害が起きると後続GETを見送ります。連続回数は本文まで完了した2xxと3xxの転送で切れます。</summary>
     /// <remarks>ヘッダー受信時の多段例外に含まれる接続切断を見落とす誤り、本文の失敗前に成功ヘッダーで回数を戻す誤り、別ホストの成功で回数を戻す誤りを検出します。</remarks>
     [TestMethod]
     [DataRow(200, "body-reset")]
     [DataRow(200, "body-deadline")]
     [DataRow(200, "header-reset")]
     [DataRow(302, "body-reset")]
-    [DataRow(403, "body-reset")]
-    [DataRow(404, "body-reset")]
     public async Task HostAdmission_StopsOnThreeMixedFailuresAfterResetAndResumesNextOperation(int resetStatus, string thirdFailure)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -56,7 +53,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             {
                 200 => WireResponse("<html></html>", "text/html"),
                 302 => WireRedirect(mirror + "/redirect-target.zip", HttpStatusCode.Found),
-                _ => new HttpResponseMessage((HttpStatusCode)resetStatus)
+                _ => throw new AssertFailedException("想定外の戻し応答 " + resetStatus)
             }),
             mirror + "/redirect-target.zip" or mirror + "/not-found.zip" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)),
             quota + "/after-504.zip" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.GatewayTimeout)),
@@ -101,10 +98,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     _ => "exception=CollectionContentReadException socket_error=ConnectionReset"
                 },
             ];
-            if (resetStatus == 403)
-            {
-                causes = [.. causes.Take(2), "status=403", .. causes.Skip(2)];
-            }
             CollectionAssert.AreEqual(causes.Select(cause => prefix + md5 + " " + cause).ToArray(),
                 log.Where(message => message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal)).ToArray());
             Assert.AreEqual("playlist_collection paused_host host=quota.invalid",
@@ -126,59 +119,40 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>初回の待ち時間は通信期限に入らず、転送先で待つ間の期限は実ホストの失敗に加えません。</summary>
+    /// <summary>403・404は連続回数を数えも戻しもせず、500・502・504の間に挟まっても3回目の504で停止します。</summary>
+    /// <remarks>404・403で連続回数を0に戻す誤りを検出します。</remarks>
     [TestMethod]
-    public async Task HostAdmission_ConnectsAfterAnUnsentRedirectTimesOut()
+    [DataRow(403)]
+    [DataRow(404)]
+    public async Task HostAdmission_ClientErrorsNeitherCountNorResetConsecutiveFailures(int clientError)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        var clock = new HostPacingClock();
         string md5 = CollectionMd5s[0];
-        const string api = "https://api.bmssearch.net";
-        TaskCompletionSource redirectTimedOut = NewBatchSignal();
+        const string quota = "https://quota.invalid";
+        string[] urls = [quota + "/500.zip", quota + "/client-1.zip", quota + "/502.zip", quota + "/client-2.zip",
+            quota + "/504.zip", quota + "/skipped.zip", "https://mirror.invalid/a.zip"];
         using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri.AbsoluteUri switch
         {
-            api + "/first.zip" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
-            api + "/second.zip" => new HttpResponseMessage(HttpStatusCode.BadGateway),
-            "https://entry.invalid/redirect.zip" => WireRedirect(api + "/unsent.zip", HttpStatusCode.TemporaryRedirect),
-            api + "/usable.zip" => WireResponse("a"),
+            quota + "/500.zip" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            quota + "/502.zip" => new HttpResponseMessage(HttpStatusCode.BadGateway),
+            quota + "/504.zip" => new HttpResponseMessage(HttpStatusCode.GatewayTimeout),
+            quota + "/client-1.zip" or quota + "/client-2.zip" => new HttpResponseMessage((HttpStatusCode)clientError),
+            "https://mirror.invalid/a.zip" => WireResponse("a"),
             _ => throw new AssertFailedException("送信すべきでない通信が開始されました " + uri)
         }));
         var log = new ConcurrentQueue<string>();
         var install = new CollectionInstall();
-        var dialogs = new RecordingPlaylistUrlDialogService();
-        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
-            () => new PlaylistUrlAcquisitionOptionsSnapshot
-            {
-                CollectionConcurrency = 1,
-                EnabledCollectionSources = ["Urls"],
-                IdleTimeout = TimeSpan.FromMilliseconds(100),
-                MaxFileSizeBytes = 4096,
-            }, message =>
-            {
-                log.Enqueue(message);
-                if (message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal)
-                    && message.Contains(" exception=TaskCanceledException", StringComparison.Ordinal))
-                {
-                    redirectTimedOut.TrySetResult();
-                }
-            }, clock);
-        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, api + "/first.zip"),
-            CollectionRow(md5, api + "/second.zip"), CollectionRow(md5, "https://entry.invalid/redirect.zip"),
-            CollectionRow(md5, api + "/usable.zip")]);
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
+            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(1, "Urls"), log.Enqueue, new ManualRequestTimeProvider());
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(urls.Select(url => CollectionRow(md5, url)).ToArray());
         try
         {
-            await AdvanceHostPacingAsync(clock, operation);
-            Task<TimeSpan> redirectPacing = clock.WaitForPacingAsync(TestContext.CancellationToken);
-            await AwaitCollectionSignalAsync(redirectPacing, operation, "転送先の送信待ち");
-            clock.Advance(TimeSpan.FromMilliseconds(100));
-            await AwaitCollectionSignalAsync(redirectTimedOut.Task, operation, "転送先で未送信のまま通信期限");
-            clock.Advance(TimeSpan.FromMilliseconds(500));
             await operation.WaitAsync(TestContext.CancellationToken);
-            CollectionAssert.AreEqual(new[] { api + "/first.zip", api + "/second.zip",
-                "https://entry.invalid/redirect.zip", api + "/usable.zip" }, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
-            Assert.IsFalse(log.Any(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
+            CollectionAssert.AreEqual(urls.Where(url => !url.EndsWith("/skipped.zip", StringComparison.Ordinal)).ToArray(),
+                handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
+            Assert.AreEqual("playlist_collection paused_host host=quota.invalid",
+                log.Single(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
             Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
-            Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
         }
         finally
         {
@@ -187,11 +161,95 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>取消・終了は仮想時計を進めずに送信待ちを解除し、開始済みの本文が実終端に達するまで収集を終えません。</summary>
+    /// <summary>同じホストで送信が重なった複数の失敗は合わせて1回、その後に送信を始めた失敗が次の1回となり、連続3回で止まります。</summary>
+    /// <remarks>同時の失敗を個別に数えて早く止める誤りと、数えた失敗の後に始めた要求の失敗を数え落とす誤りを検出します。時計は進めません。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task HostAdmission_CancellationOrShutdownSkipsWaitingGetAndJoinsStartedBody(bool shutdown)
+    public async Task HostAdmission_CountsOverlappingFailuresOnceAndStopsAtThirdConsecutiveFailure()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
+        const string quota = "https://quota.invalid";
+        const string other = "https://other.invalid";
+        string[] gated = [quota + "/a1.zip", quota + "/b1.zip", quota + "/c1.zip", quota + "/a4.zip", quota + "/a5.zip"];
+        Dictionary<string, HostFailureGate> gates = gated.ToDictionary(url => url, _ => new HostFailureGate());
+        TaskCompletionSource[] otherSent = new[] { NewBatchSignal(), NewBatchSignal(), NewBatchSignal() };
+        TaskCompletionSource releaseBody = NewBatchSignal();
+        using var handler = new CollectionHttpHandler(async (uri, token) =>
+        {
+            if (gates.TryGetValue(uri.AbsoluteUri, out HostFailureGate? gate))
+            {
+                gate.Sent.TrySetResult();
+                return await gate.Response.Task.WaitAsync(token);
+            }
+            switch (uri.AbsoluteUri)
+            {
+                case other + "/a.zip": otherSent[0].SetResult(); return WireResponse("a");
+                case other + "/b.zip": otherSent[1].SetResult(); return WireResponse("b");
+                case other + "/c.zip": otherSent[2].SetResult(); return WireResponse("c");
+                default: throw new AssertFailedException("送信すべきでない通信が開始されました " + uri);
+            }
+        });
+        var log = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
+            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(3, "Urls"), log.Enqueue, new ManualRequestTimeProvider());
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+        [
+            CollectionRow(a, quota + "/a1.zip"), CollectionRow(a, quota + "/a4.zip"), CollectionRow(a, quota + "/a5.zip"),
+            CollectionRow(a, quota + "/a6.zip"), CollectionRow(a, other + "/a.zip"),
+            CollectionRow(b, quota + "/b1.zip"), CollectionRow(b, other + "/b.zip"),
+            CollectionRow(c, quota + "/c1.zip"), CollectionRow(c, other + "/c.zip"),
+        ]);
+        try
+        {
+            await AwaitCollectionSignalAsync(Task.WhenAll(gates["https://quota.invalid/a1.zip"].Sent.Task,
+                gates["https://quota.invalid/b1.zip"].Sent.Task, gates["https://quota.invalid/c1.zip"].Sent.Task), operation, "同時に送信した3件");
+            gates[quota + "/a1.zip"].Response.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            await AwaitCollectionSignalAsync(gates[quota + "/a4.zip"].Sent.Task, operation, "1回と数えたあとの次の送信");
+            gates[quota + "/b1.zip"].Response.SetException(new HttpRequestException(HttpRequestError.ConnectionError, "接続の内部診断",
+                new SocketException((int)SocketError.ConnectionRefused)));
+            gates[quota + "/c1.zip"].Response.SetResult(HostAdmissionResponse(new CollectionHttpBodyWithSecondRead(async _ =>
+            {
+                await releaseBody.Task;
+                throw new IOException("受信の内部診断", new SocketException((int)SocketError.ConnectionReset));
+            })));
+            releaseBody.SetResult();
+            await AwaitCollectionSignalAsync(Task.WhenAll(otherSent[1].Task, otherSent[2].Task), operation, "同時の失敗のあとに別ホストへ進む対象");
+            Assert.IsFalse(log.Any(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)),
+                "重なった失敗を個別に数えました。");
+            gates[quota + "/a4.zip"].Response.SetResult(new HttpResponseMessage(HttpStatusCode.BadGateway));
+            await AwaitCollectionSignalAsync(gates[quota + "/a5.zip"].Sent.Task, operation, "2回目のあとに始めた送信");
+            gates[quota + "/a5.zip"].Response.SetResult(new HttpResponseMessage(HttpStatusCode.GatewayTimeout));
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsFalse(handler.Requests.Any(uri => uri.AbsolutePath == "/a6.zip"), "停止後に同じホストへ送信しました。");
+            Assert.AreEqual("playlist_collection paused_host host=quota.invalid",
+                log.Single(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
+            CollectionAssert.AreEquivalent(new[] { a, b, c },
+                install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            releaseBody.TrySetResult();
+            foreach (HostFailureGate gate in gates.Values) { gate.Response.TrySetCanceled(); }
+            await operation;
+        }
+    }
+
+    /// <summary>応答を保留し、テストが指定した結果で解放する送信です。</summary>
+    private sealed class HostFailureGate
+    {
+        internal TaskCompletionSource Sent { get; } = NewBatchSignal();
+        internal TaskCompletionSource<HttpResponseMessage> Response { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>取消・終了は仮想時計を進めずに、最初の送信と転送先の送信待ちを解除し、開始済みの本文が実終端に達するまで収集を終えません。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task HostAdmission_CancellationOrShutdownSkipsWaitingGetAndJoinsStartedBody(bool shutdown, bool waitsAfterRedirect)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var clock = new HostPacingClock();
@@ -211,6 +269,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri.AbsoluteUri switch
         {
             "https://api.bmssearch.net/first.zip" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            "https://entry.invalid/waiting.zip" => WireRedirect("https://api.bmssearch.net/waiting.zip", HttpStatusCode.TemporaryRedirect),
             "https://other.invalid/started.zip" => HostAdmissionResponse(new CollectionHttpBodyWithSecondRead(HoldBodyAsync)),
             _ => throw new AssertFailedException("待機中の要求が送信されました " + uri)
         }));
@@ -220,7 +279,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
             () => CollectionOptions(2, "Urls"), log.Enqueue, clock);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://api.bmssearch.net/first.zip"),
-            CollectionRow(a, "https://api.bmssearch.net/waiting.zip"), CollectionRow(b, "https://other.invalid/started.zip")]);
+            CollectionRow(a, waitsAfterRedirect ? "https://entry.invalid/waiting.zip" : "https://api.bmssearch.net/waiting.zip"),
+            CollectionRow(b, "https://other.invalid/started.zip")]);
         try
         {
             Task<TimeSpan> timer = clock.WaitForPacingAsync(TestContext.CancellationToken);
@@ -235,8 +295,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.IsTrue(bodyReleased.Task.IsCompleted);
             Assert.AreEqual(0L, clock.GetTimestamp(), "送信間隔の満了を待たずに終端へ進みます。");
             clock.Advance(TimeSpan.FromMilliseconds(600));
-            CollectionAssert.AreEquivalent(new[] { "https://api.bmssearch.net/first.zip", "https://other.invalid/started.zip" },
-                handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
+            string[] sent = ["https://api.bmssearch.net/first.zip", "https://other.invalid/started.zip"];
+            if (waitsAfterRedirect) { sent = [.. sent, "https://entry.invalid/waiting.zip"]; }
+            CollectionAssert.AreEquivalent(sent, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
             Assert.AreEqual("playlist_collection candidate_failed source=Urls host=api.bmssearch.net md5=" + a + " status=500",
                 log.Single(message => message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal)));
             Assert.IsFalse(log.Any(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));

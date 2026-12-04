@@ -17,7 +17,6 @@ internal sealed partial class PlaylistCollectionWorkflow
         private readonly object sync = new();
         private readonly Dictionary<string, Host> hosts = new(StringComparer.OrdinalIgnoreCase);
         private readonly Queue<Host> resumable = new();
-        private readonly Queue<Waiter> expired = new();
         private readonly Queue<Task> completed = new();
         private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int active;
@@ -85,20 +84,19 @@ internal sealed partial class PlaylistCollectionWorkflow
             lock (sync)
             {
                 if (stop.IsCancellationRequested || active >= limit || completed.Count != 0) { return false; }
-                if (expired.TryDequeue(out Waiter timedOut))
-                {
-                    Resume(timedOut);
-                    timedOut.Permission.SetCanceled(timedOut.Token);
-                    return true;
-                }
                 while (resumable.TryDequeue(out Host host))
                 {
                     host.Queued = false;
-                    if (host.Waiters.First is not { } first || (!host.Stopped && !CanSend(host))) { continue; }
-                    host.Waiters.RemoveFirst();
-                    Waiter waiter = first.Value;
+                    if (host.Waiters.Count == 0) { continue; }
+                    if (!host.Stopped && !CanSend(host))
+                    {
+                        // 待ち手を残したまま列から外したホストは、必ず次の再開条件を登録し直します。
+                        Schedule(host);
+                        continue;
+                    }
+                    Waiter waiter = host.Waiters.Dequeue();
                     Resume(waiter);
-                    if (waiter.Token.IsCancellationRequested) { waiter.Permission.SetCanceled(waiter.Token); }
+                    if (stop.IsCancellationRequested) { waiter.Permission.SetCanceled(stop); }
                     else if (host.Stopped)
                     {
                         waiter.Work.WasStopped = true;
@@ -120,25 +118,19 @@ internal sealed partial class PlaylistCollectionWorkflow
         {
             lock (sync)
             {
-                while (expired.TryDequeue(out Waiter waiter)) { waiter.Permission.SetCanceled(stop); }
                 foreach (Host host in hosts.Values)
                 {
-                    while (host.Waiters.First is { } first)
-                    {
-                        host.Waiters.RemoveFirst();
-                        first.Value.Permission.SetCanceled(stop);
-                    }
+                    while (host.Waiters.TryDequeue(out Waiter waiter)) { waiter.Permission.SetCanceled(stop); }
                 }
             }
         }
 
         // 送信枠を待たない多数の通常要求には、待ち列・タイマー・再開通知を作りません。
-        private ValueTask<bool> AcquireAsync(Work work, string name, CancellationToken token)
+        private ValueTask<bool> AcquireAsync(Work work, string name)
         {
             Waiter waiter;
             lock (sync)
             {
-                token.ThrowIfCancellationRequested();
                 stop.ThrowIfCancellationRequested();
                 Host host = GetHost(name);
                 if (host.Stopped)
@@ -152,8 +144,8 @@ internal sealed partial class PlaylistCollectionWorkflow
                     return ValueTask.FromResult(true);
                 }
 
-                waiter = new Waiter(work, host, token);
-                waiter.Node = host.Waiters.AddLast(waiter);
+                waiter = new Waiter(work);
+                host.Waiters.Enqueue(waiter);
                 work.Active = false;
                 active--;
                 Schedule(host);
@@ -162,31 +154,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             return AwaitPermissionAsync(waiter);
         }
 
-        private async ValueTask<bool> AwaitPermissionAsync(Waiter waiter)
+        // 待ちは操作の取消（ループからの一括解除）と、待っているホストの停止でだけ終わります。通信の期限は数えません。
+        private static async ValueTask<bool> AwaitPermissionAsync(Waiter waiter)
         {
             waiter.Work.PauseActivity?.Invoke();
-            // 操作取消はループから一括解除します。転送の通信期限だけは、他の送信が終わる前にも列から取り出します。
-            using CancellationTokenRegistration registration = waiter.Token != stop
-                ? waiter.Token.UnsafeRegister(static state =>
-                {
-                    var pending = (Waiter)state;
-                    pending.Work.Owner.OnWaitCanceled(pending);
-                }, waiter)
-                : default;
             return await waiter.Permission.Task.ConfigureAwait(false);
-        }
-
-        private void OnWaitCanceled(Waiter waiter)
-        {
-            lock (sync)
-            {
-                if (waiter.Node.List == null) { return; }
-                waiter.Host.Waiters.Remove(waiter.Node);
-                if (stop.IsCancellationRequested) { waiter.Permission.SetCanceled(stop); }
-                else { expired.Enqueue(waiter); }
-                Schedule(waiter.Host);
-                changed.TrySetResult();
-            }
         }
 
         private Host GetHost(string name)
@@ -256,6 +228,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                 }
                 if (host.Limit == 1) { host.LastStart = clock.GetTimestamp(); }
                 work.Sent = true;
+                work.StartOrder = ++host.StartCount;
                 work.LastSentHost = host.Name;
                 return true;
             }
@@ -267,7 +240,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             lock (sync)
             {
                 Host host = work.ReservedHost;
-                if (work.Sent && SetResult(host, status, transportFailure)) { paused = host.Name; }
+                if (work.Sent && SetResult(host, work, status, transportFailure)) { paused = host.Name; }
                 if (release)
                 {
                     work.ReservedHost = null;
@@ -279,7 +252,9 @@ internal sealed partial class PlaylistCollectionWorkflow
             if (paused != null) { log("playlist_collection paused_host host=" + paused); }
         }
 
-        private static bool SetResult(Host host, HttpStatusCode? status, bool transportFailure)
+        // 連続失敗は、通信失敗と500・502・504だけを数えます。数えた時点までに送信を始めていた要求の失敗は、同じ障害として追加しません。
+        // 回復は2xx・3xxだけで、ほかの4xxと5xxは数えも戻しもしません。
+        private static bool SetResult(Host host, Work work, HttpStatusCode? status, bool transportFailure)
         {
             if (host.Stopped) { return false; }
             if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
@@ -288,9 +263,13 @@ internal sealed partial class PlaylistCollectionWorkflow
             }
             else if (transportFailure || status is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
             {
-                host.Stopped = ++host.ConsecutiveFailures >= 3;
+                if (work.StartOrder > host.CountedStartOrder)
+                {
+                    host.CountedStartOrder = host.StartCount;
+                    host.Stopped = ++host.ConsecutiveFailures >= 3;
+                }
             }
-            else if (status.HasValue) { host.ConsecutiveFailures = 0; }
+            else if (status is { } code && (int)code is >= 200 and < 400) { host.ConsecutiveFailures = 0; }
             return host.Stopped;
         }
 
@@ -316,8 +295,10 @@ internal sealed partial class PlaylistCollectionWorkflow
             internal Host ReservedHost { get; set; }
             internal bool Sent { get; set; }
 
-            internal override ValueTask<bool> AcquireAsync(Uri destination, CancellationToken cancellationToken)
-                => owner.AcquireAsync(this, destination.IdnHost, cancellationToken);
+            /// <summary>このホストで送信を始めた順序です。数えた失敗との前後を、時刻でなく順序で判定します。</summary>
+            internal long StartOrder { get; set; }
+
+            internal override ValueTask<bool> AcquireAsync(Uri destination) => owner.AcquireAsync(this, destination.IdnHost);
 
             internal override bool TryStart(CancellationToken cancellationToken) => owner.TryStart(this, cancellationToken);
 
@@ -335,18 +316,17 @@ internal sealed partial class PlaylistCollectionWorkflow
             internal long? LastStart { get; set; }
             internal bool Stopped { get; set; }
             internal int ConsecutiveFailures { get; set; }
-            internal LinkedList<Waiter> Waiters { get; } = new();
+            internal long StartCount { get; set; }
+            internal long CountedStartOrder { get; set; }
+            internal Queue<Waiter> Waiters { get; } = new();
             internal bool Queued { get; set; }
             internal ITimer Timer { get; set; }
         }
 
-        internal sealed class Waiter(Work work, Host host, CancellationToken token)
+        internal sealed class Waiter(Work work)
         {
             internal Work Work { get; } = work;
-            internal Host Host { get; } = host;
-            internal CancellationToken Token { get; } = token;
             internal TaskCompletionSource<bool> Permission { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            internal LinkedListNode<Waiter> Node { get; set; }
         }
     }
 }

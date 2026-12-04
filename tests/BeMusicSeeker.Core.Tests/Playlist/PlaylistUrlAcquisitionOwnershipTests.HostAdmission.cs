@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Threading.Channels;
@@ -255,6 +256,298 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await operation;
             await workspace.WaitForPlaylistUrlIdleAsync();
         }
+    }
+
+    /// <summary>応答ヘッダーの期限は送信区間にだけ進み、最初の送信の枠待ちと転送先の枠待ちでは期限切れにしません。</summary>
+    /// <remarks>
+    /// 600msの送信間隔を枠待ちに使い、期限100msより長く待っても送信できることを確認します。直接の送信は100msで、
+    /// 転送では転送元の40msを引いた残り60msで期限切れになり、残りの1ms前は継続し、期限内の応答は導入されます。
+    /// 枠待ちを期限に数える誤りと、転送元の送信区間を残りの期限から引かない誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow("direct-expire")]
+    [DataRow("redirect-expire")]
+    [DataRow("redirect-respond")]
+    public async Task HostAdmission_HeaderDeadlineRunsOnlyWhileSending(string mode)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var clock = new HostPacingClock();
+        string md5 = CollectionMd5s[0];
+        const string api = "https://api.bmssearch.net";
+        bool redirect = mode != "direct-expire";
+        bool expire = mode != "redirect-respond";
+        TaskCompletionSource entrySent = NewBatchSignal();
+        TaskCompletionSource releaseEntry = NewBatchSignal();
+        TaskCompletionSource targetSent = NewBatchSignal();
+        TaskCompletionSource respond = NewBatchSignal();
+        CancellationToken targetToken = default;
+        using var handler = new CollectionHttpHandler(async (uri, token) =>
+        {
+            switch (uri.AbsoluteUri)
+            {
+                case api + "/first.zip": return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                case api + "/second.zip": return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                case "https://entry.invalid/redirect.zip":
+                    entrySent.SetResult();
+                    await releaseEntry.Task.WaitAsync(token);
+                    return WireRedirect(api + "/third.zip", HttpStatusCode.TemporaryRedirect);
+                case api + "/third.zip":
+                    targetToken = token;
+                    targetSent.SetResult();
+                    if (!expire)
+                    {
+                        await respond.Task.WaitAsync(token);
+                        return WireResponse("a");
+                    }
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    throw new AssertFailedException("期限切れまで応答しない送信が続きました。");
+                default: throw new AssertFailedException("送信すべきでない通信が開始されました " + uri);
+            }
+        });
+        var log = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
+            new RecordingPlaylistUrlDialogService(), () => new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 1,
+                EnabledCollectionSources = ["Urls"],
+                IdleTimeout = TimeSpan.FromMilliseconds(100),
+                MaxFileSizeBytes = 4096,
+            }, log.Enqueue, clock);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, api + "/first.zip"),
+            CollectionRow(md5, api + "/second.zip"),
+            CollectionRow(md5, redirect ? "https://entry.invalid/redirect.zip" : api + "/third.zip")]);
+        try
+        {
+            await AdvanceHostPacingAsync(clock, operation);
+            if (redirect)
+            {
+                await AwaitCollectionSignalAsync(entrySent.Task, operation, "転送元の送信");
+                clock.Advance(TimeSpan.FromMilliseconds(40));
+                releaseEntry.SetResult();
+                Task<TimeSpan> pacing = clock.WaitForPacingAsync(TestContext.CancellationToken);
+                await AwaitCollectionSignalAsync(pacing, operation, "転送先の送信間隔");
+                Assert.AreEqual(TimeSpan.FromMilliseconds(560), await pacing);
+                clock.Advance(TimeSpan.FromMilliseconds(560));
+            }
+            else
+            {
+                await AdvanceHostPacingAsync(clock, operation);
+            }
+            await AwaitCollectionSignalAsync(targetSent.Task, operation, "枠を得た送信");
+            int deadline = redirect ? 60 : 100;
+            clock.Advance(TimeSpan.FromMilliseconds(deadline - 1));
+            Assert.IsFalse(targetToken.IsCancellationRequested, "送信区間が期限に達する前に取り消しました。");
+            Assert.AreEqual(2, log.Count(message => message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal)),
+                "枠待ちや継続中の送信を失敗に数えました。");
+            if (expire)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+                await operation.WaitAsync(TestContext.CancellationToken);
+                Assert.IsTrue(log.Any(message => message.Contains("candidate_failed ", StringComparison.Ordinal)
+                    && message.Contains(" exception=TaskCanceledException", StringComparison.Ordinal)));
+                Assert.AreEqual("playlist_collection paused_host host=api.bmssearch.net",
+                    log.Single(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
+                Assert.IsEmpty(install.Applies);
+            }
+            else
+            {
+                respond.SetResult();
+                await operation.WaitAsync(TestContext.CancellationToken);
+                Assert.IsFalse(log.Any(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
+                Assert.AreEqual(md5, install.Applies.Single().Choices.Single().Md5);
+            }
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            releaseEntry.TrySetResult();
+            respond.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>照会の転送先の枠待ちは既定期限に入らず、各送信区間の合計と本文の完了までで期限切れになります。</summary>
+    /// <remarks>
+    /// 転送元の10秒と転送先の枠待ち40秒のあと、転送先のヘッダーまで5秒、本文の読取り14.999秒（送信区間の合計29.999秒）では継続し、
+    /// 合計30秒で期限切れになります。枠待ちを期限に数える誤りと、本文の読取りを期限から外す誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    public async Task HostAdmission_MetadataDeadlineCountsOnlySendingSegmentsThroughBody()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var clock = new HostPacingClock();
+        using var first = new HostAdmissionBody("a");
+        using var second = new HostAdmissionBody("b");
+        using var third = new HostAdmissionBody("c");
+        using var metadata = new ObservedStallBody();
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], d = CollectionMd5s[3], e = CollectionMd5s[4];
+        TaskCompletionSource lr2irSent = NewBatchSignal();
+        TaskCompletionSource releaseLr2ir = NewBatchSignal();
+        TaskCompletionSource metaSent = NewBatchSignal();
+        TaskCompletionSource releaseMeta = NewBatchSignal();
+        TaskCompletionSource otherSent = NewBatchSignal();
+        using var handler = new CollectionHttpHandler(async (uri, token) =>
+        {
+            switch (uri.IdnHost, uri.AbsolutePath)
+            {
+                case ("quota.invalid", "/a.zip"): return HostAdmissionResponse(first);
+                case ("quota.invalid", "/b.zip"): return HostAdmissionResponse(second);
+                case ("quota.invalid", "/c.zip"): return HostAdmissionResponse(third);
+                case ("lr2ir.com", _):
+                    lr2irSent.SetResult();
+                    await releaseLr2ir.Task.WaitAsync(token);
+                    return WireRedirect("https://quota.invalid/meta", HttpStatusCode.TemporaryRedirect);
+                case ("quota.invalid", "/meta"):
+                    metaSent.SetResult();
+                    await releaseMeta.Task.WaitAsync(token);
+                    return HostAdmissionResponse(metadata, "application/json");
+                case ("other.invalid", "/e.zip"):
+                    otherSent.SetResult();
+                    return WireResponse("e");
+                default: throw new AssertFailedException("想定外の送信 " + uri);
+            }
+        });
+        var log = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
+            new RecordingPlaylistUrlDialogService(), () => new PlaylistUrlAcquisitionOptionsSnapshot
+            {
+                CollectionConcurrency = 4,
+                EnabledCollectionSources = ["Urls", "Lr2Ir"],
+                IdleTimeout = TimeSpan.FromHours(1),
+                MaxFileSizeBytes = 4096,
+            }, log.Enqueue, clock);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/a.zip"),
+            CollectionRow(b, "https://quota.invalid/b.zip"), CollectionRow(c, "https://quota.invalid/c.zip"), CollectionRow(d),
+            CollectionRow(e, "https://other.invalid/e.zip")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(Task.WhenAll(first.Started.Task, second.Started.Task, third.Started.Task, lr2irSent.Task),
+                operation, "3枠を占有する本文と転送元の送信");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            releaseLr2ir.SetResult();
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(otherSent.Task, "転送先の枠待ちの間の別ホスト", operation);
+            clock.Advance(TimeSpan.FromSeconds(40));
+            Assert.IsFalse(metaSent.Task.IsCompleted, "枠が埋まっている転送先へ送信しました。");
+            Assert.IsFalse(log.Any(message => message.Contains("candidate_failed ", StringComparison.Ordinal)), "枠待ちを失敗に数えました。");
+            first.Release.SetResult();
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(metaSent.Task, "枠の解放後の転送先の送信", operation);
+            clock.Advance(TimeSpan.FromSeconds(5));
+            releaseMeta.SetResult();
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(metadata.Started.Task, "メタ本文の読取り開始", operation);
+            clock.Advance(TimeSpan.FromMilliseconds(14999));
+            Assert.IsFalse(metadata.ReadToken.IsCancellationRequested, "送信区間の合計が期限に達する前に取り消しました。");
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            second.Release.SetResult();
+            third.Release.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(metadata.ReadToken.IsCancellationRequested);
+            Assert.AreEqual("playlist_collection candidate_failed source=Lr2Ir host=quota.invalid md5=" + d + " exception=TaskCanceledException",
+                log.Single(message => message.Contains("candidate_failed ", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            releaseLr2ir.TrySetResult();
+            releaseMeta.TrySetResult();
+            first.Release.TrySetResult();
+            second.Release.TrySetResult();
+            third.Release.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>枠待ちの間に待っているホストが止まると、時計を進めなくても待ちを終えて送信せず次の候補へ進み、開始済みの本文は続きます。</summary>
+    /// <remarks>停止を待ち手へ伝えず期限まで残す誤りと、送信していない待ちを失敗に数える誤りを検出します。</remarks>
+    [TestMethod]
+    public async Task HostAdmission_StoppedHostEndsWaitingRequestWithoutSendingAndKeepsStartedBodies()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var clock = new HostPacingClock();
+        using var first = new HostAdmissionBody("a");
+        using var second = new HostAdmissionBody("b");
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2], d = CollectionMd5s[3], e = CollectionMd5s[4];
+        var headerGate = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource headerSent = NewBatchSignal();
+        TaskCompletionSource waitingSent = NewBatchSignal();
+        TaskCompletionSource nextSent = NewBatchSignal();
+        TaskCompletionSource otherSent = NewBatchSignal();
+        using var handler = new CollectionHttpHandler(async (uri, token) =>
+        {
+            switch (uri.IdnHost, uri.AbsolutePath)
+            {
+                case ("quota.invalid", "/a.zip"): return HostAdmissionResponse(first);
+                case ("quota.invalid", "/b.zip"): return HostAdmissionResponse(second);
+                case ("quota.invalid", "/c.zip"):
+                    headerSent.SetResult();
+                    return await headerGate.Task.WaitAsync(token);
+                case ("entry.invalid", "/d.zip"):
+                    await Task.WhenAll(first.Started.Task, second.Started.Task, headerSent.Task).WaitAsync(token);
+                    return WireRedirect("https://quota.invalid/d.zip", HttpStatusCode.TemporaryRedirect);
+                case ("quota.invalid", "/d.zip"):
+                    waitingSent.SetResult();
+                    throw new AssertFailedException("停止したホストへ待っていた要求を送信しました。");
+                case ("other.invalid", "/d2.zip"): nextSent.SetResult(); return WireResponse("d");
+                case ("other.invalid", "/e.zip"): otherSent.SetResult(); return WireResponse("e");
+                default: throw new AssertFailedException("想定外の送信 " + uri);
+            }
+        });
+        var log = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
+            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(4, "Urls"), log.Enqueue, clock);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/a.zip"),
+            CollectionRow(b, "https://quota.invalid/b.zip"), CollectionRow(c, "https://quota.invalid/c.zip"),
+            CollectionRow(d, "https://entry.invalid/d.zip"), CollectionRow(d, "https://other.invalid/d2.zip"),
+            CollectionRow(e, "https://other.invalid/e.zip")]);
+        try
+        {
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(otherSent.Task, "転送先の枠待ちの間の別ホスト", operation);
+            Assert.IsFalse(nextSent.Task.IsCompleted);
+            headerGate.SetResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(nextSent.Task, "停止で待ちを終えた要求の次の候補", operation);
+            Assert.IsFalse(waitingSent.Task.IsCompleted);
+            Assert.IsFalse(operation.IsCompleted, "開始済みの本文の終了を待たずに収集を終えました。");
+            first.Release.SetResult();
+            second.Release.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.AreEqual(0L, clock.GetTimestamp(), "時計を進めずに待ちを終えます。");
+            CollectionAssert.AreEquivalent(new[] { "/a.zip", "/b.zip", "/c.zip" },
+                handler.Requests.Where(uri => uri.IdnHost == "quota.invalid").Select(uri => uri.AbsolutePath).ToArray());
+            Assert.AreEqual("playlist_collection candidate_failed source=Urls host=quota.invalid md5=" + c + " status=503",
+                log.Single(message => message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal)));
+            Assert.AreEqual("playlist_collection paused_host host=quota.invalid",
+                log.Single(message => message.StartsWith("playlist_collection paused_host ", StringComparison.Ordinal)));
+            CollectionAssert.AreEquivalent(new[] { a, b, d, e },
+                install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            headerGate.TrySetCanceled();
+            first.Release.TrySetResult();
+            second.Release.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>メタ本文を読み始めてから取消まで止まり、読取りに渡された取消を観測するための本文です。</summary>
+    private sealed class ObservedStallBody() : MemoryStream([(byte)'{'], writable: false)
+    {
+        internal TaskCompletionSource Started { get; } = NewBatchSignal();
+        internal CancellationToken ReadToken { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadToken = cancellationToken;
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
     private static HttpResponseMessage HostAdmissionResponse(Stream body, string mediaType = "application/zip")

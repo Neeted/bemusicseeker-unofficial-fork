@@ -10,7 +10,11 @@ namespace Ribbit.Net;
 internal abstract class CollectionHttpRequestContext
 {
     /// <summary>実宛先の枠を取り、停止済みのときは偽を返します。待機中は作業枠を返します。</summary>
-    internal abstract ValueTask<bool> AcquireAsync(Uri destination, CancellationToken cancellationToken);
+    /// <remarks>
+    /// 待機は、文脈が所有する操作の取消と、待っているホストの停止でだけ終わります。通信の期限では終わりません。
+    /// 操作の取消では <see cref="OperationCanceledException"/> を投げ、送信していない待機は通信失敗に数えません。
+    /// </remarks>
+    internal abstract ValueTask<bool> AcquireAsync(Uri destination);
 
     /// <summary>取消や停止を送信直前に確認し、実送信を開始します。</summary>
     internal abstract bool TryStart(CancellationToken cancellationToken);

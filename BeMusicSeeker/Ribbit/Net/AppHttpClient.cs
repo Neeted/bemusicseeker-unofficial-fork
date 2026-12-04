@@ -635,11 +635,11 @@ internal sealed partial class AppHttpClient
 
     /// <summary>自動転送なしの接続でHTTP(S)を開き、各実送信の直前に許可を調べます。</summary>
     /// <param name="uri">元の要求URI。</param>
-    /// <param name="headerTimeout">初回送信から最終応答ヘッダーまでの期限。</param>
+    /// <param name="headerTimeout">最終応答ヘッダーまでの期限。転送を重ねた場合は各送信区間の合計に適用し、送信枠の待ちは数えません。</param>
     /// <param name="canRequest">最初と転送先の送信を許可するか判定する関数。</param>
     /// <param name="cancellationToken">利用者または操作責任者の取消。</param>
     /// <param name="collectionRequest">操作内の送信枠と実通信の結果を所有する文脈。</param>
-    /// <param name="useMetadataDeadline">クライアントの既定期限をヘッダーからメタ本文まで共有する場合は真。</param>
+    /// <param name="useMetadataDeadline">クライアントの既定期限を、送信区間の合計としてヘッダーからメタ本文の完了まで共有する場合は真。</param>
     /// <returns>最終応答。送信不可・許容外の転送では <see langword="null"/>。</returns>
     internal async Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout,
         Func<Uri, bool> canRequest, CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null,
@@ -647,17 +647,17 @@ internal sealed partial class AppHttpClient
     {
         const int maxRedirects = 50;
         Uri current = uri;
-        RequestDeadline deadline = null;
+        // 期限は送信区間にだけ進めます。枠待ちと送信可否の判定の間は止めたままにします。
+        RequestDeadline deadline = new(timeProvider, useMetadataDeadline ? defaultTimeout : ResolveTimeout(headerTimeout), cancellationToken, running: false);
         try
         {
             for (int redirects = 0; ; redirects++)
             {
-                CancellationToken admissionToken = deadline?.Token ?? cancellationToken;
-                admissionToken.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!IsCollectionTransportUri(current)) { return null; }
 
                 bool acquired = collectionRequest == null
-                    || await collectionRequest.AcquireAsync(current, admissionToken).ConfigureAwait(false);
+                    || await collectionRequest.AcquireAsync(current).ConfigureAwait(false);
                 if (!acquired) { return null; }
 
                 HttpStatusCode? status = null;
@@ -665,9 +665,9 @@ internal sealed partial class AppHttpClient
                 bool transferred = false;
                 try
                 {
-                    admissionToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (canRequest?.Invoke(current) == false) { return null; }
-                    deadline ??= new RequestDeadline(timeProvider, useMetadataDeadline ? defaultTimeout : ResolveTimeout(headerTimeout), cancellationToken);
+                    deadline.Resume();
 
                     HttpResponseMessage response;
                     try
@@ -727,6 +727,7 @@ internal sealed partial class AppHttpClient
                         status = response.StatusCode;
                         if (rejected != null) { throw rejected; }
                         if (!canFollow) { return null; }
+                        deadline.Pause();
                         current = target;
                         continue;
                     }
@@ -971,34 +972,74 @@ internal sealed partial class AppHttpClient
     /// 一つの要求だけの期限を、クライアントが持つ時計で計時し、呼出し元の取消と結びます。
     /// 共有クライアントの設定を書き換えず、同時に動く要求の期限へ影響しません。
     /// </summary>
+    /// <remarks>
+    /// 収集の転送では、期限を送信区間の合計にだけ適用します。<see cref="Pause"/> と <see cref="Resume"/> で枠待ちを区間の外へ出し、
+    /// 区間ごとに残りの期限で計時を作り直します。<see cref="Token"/> は計時中の区間のものなので、区間をまたいで保持しません。
+    /// </remarks>
     internal sealed class RequestDeadline : IDisposable
     {
-        private readonly CancellationTokenSource timer;
-        private readonly CancellationTokenSource linked;
+        private readonly TimeProvider timeProvider;
         private readonly CancellationToken caller;
+        private TimeSpan remaining;
+        private long segmentStart;
+        private CancellationTokenSource timer;
+        private CancellationTokenSource linked;
 
         /// <summary>指定した時計の期限を、呼出元の取消と結びます。</summary>
-        internal RequestDeadline(TimeProvider timeProvider, TimeSpan timeout, CancellationToken caller)
+        /// <param name="timeProvider">期限を計る時計。</param>
+        /// <param name="timeout">送信区間の合計に適用する期限。</param>
+        /// <param name="caller">呼出元の取消。</param>
+        /// <param name="running">真なら直ちに計時します。偽なら <see cref="Resume"/> まで計時せず、<see cref="Token"/> は呼出元の取消だけを表します。</param>
+        internal RequestDeadline(TimeProvider timeProvider, TimeSpan timeout, CancellationToken caller, bool running = true)
         {
+            this.timeProvider = timeProvider;
             Timeout = timeout;
             this.caller = caller;
-            timer = new CancellationTokenSource(timeout, timeProvider);
-            linked = CancellationTokenSource.CreateLinkedTokenSource(caller, timer.Token);
+            remaining = timeout;
+            if (running) { Resume(); }
         }
 
         /// <summary>この要求の期限です。</summary>
         internal TimeSpan Timeout { get; }
 
-        /// <summary>期限と呼出し元の取消のどちらでも取り消される送信・本文読取り用トークンです。</summary>
-        internal CancellationToken Token => linked.Token;
+        /// <summary>計時中は期限と呼出し元の取消のどちらでも、停止中は呼出し元の取消だけで取り消されるトークンです。</summary>
+        internal CancellationToken Token => linked?.Token ?? caller;
 
         /// <summary>呼出し元の取消ではなく、期限だけで取り消された場合に真です。</summary>
-        internal bool TimedOut => timer.IsCancellationRequested && !caller.IsCancellationRequested;
+        internal bool TimedOut => timer?.IsCancellationRequested == true && !caller.IsCancellationRequested;
 
-        public void Dispose()
+        /// <summary>残りの期限で送信区間の計時を始めます。計時中は何もしません。</summary>
+        internal void Resume()
+        {
+            if (timer != null) { return; }
+            timer = new CancellationTokenSource(remaining, timeProvider);
+            linked = CancellationTokenSource.CreateLinkedTokenSource(caller, timer.Token);
+            segmentStart = timeProvider.GetTimestamp();
+        }
+
+        /// <summary>計時を止め、送信区間に使った時間を期限から引きます。以後の待ちは期限に数えません。</summary>
+        internal void Pause()
+        {
+            if (timer == null) { return; }
+            if (remaining != System.Threading.Timeout.InfiniteTimeSpan)
+            {
+                remaining -= timeProvider.GetElapsedTime(segmentStart);
+                if (remaining < TimeSpan.Zero) { remaining = TimeSpan.Zero; }
+            }
+            Release();
+        }
+
+        private void Release()
         {
             linked.Dispose();
             timer.Dispose();
+            linked = null;
+            timer = null;
+        }
+
+        public void Dispose()
+        {
+            if (timer != null) { Release(); }
         }
     }
 
