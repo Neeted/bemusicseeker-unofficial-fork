@@ -323,9 +323,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         {
             if (Interlocked.Exchange(ref reportedInsufficientSpace, 1) == 0)
             {
-                string uri = hop.ResponseUri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
-                string file = PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName);
-                transfer.LogDownload(FormattableString.Invariant($"playlist_collection insufficient_disk_space url={uri} file={file} required_bytes={failure.RequiredBytes} available_bytes={failure.AvailableBytes}"));
+                transfer.LogDownload(FormattableString.Invariant($"playlist_collection insufficient_disk_space {FormatDownloadForLog(hop)} required_bytes={failure.RequiredBytes} available_bytes={failure.AvailableBytes}"));
             }
             throw;
         }
@@ -333,23 +331,25 @@ internal sealed partial class PlaylistCollectionWorkflow
         if (artifact is { ExcludedChartCount: > 0 } && !payload.InvalidChartsLogged)
         {
             payload.InvalidChartsLogged = true;
-            string uri = hop.ResponseUri.GetComponents(UriComponents.Scheme | UriComponents.Host | UriComponents.Path, UriFormat.UriEscaped);
             string archivePaths = artifact.ExcludedArchiveChartPaths.Count == 0 ? string.Empty
                 : " archive_paths=" + string.Join(" | ", artifact.ExcludedArchiveChartPaths.Select(PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue));
-            transfer.LogDownload("playlist_collection invalid_chart_excluded url=" + uri
-                + " file=" + PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName)
+            transfer.LogDownload("playlist_collection invalid_chart_excluded " + FormatDownloadForLog(hop)
                 + " count=" + artifact.ExcludedChartCount + archivePaths);
         }
         bool firstInspection = artifact?.InspectedArchiveFormat == null || (payload.InspectedArchives ??= []).Add(artifact);
         if (artifact?.Packages.Count > 0) { return artifact; }
         if (firstInspection)
         {
-            string uri = hop.ResponseUri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
-            transfer.LogDownload("playlist_collection no_inspectable_input url=" + uri
-                + " file=" + PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName)
+            transfer.LogDownload("playlist_collection no_inspectable_input " + FormatDownloadForLog(hop)
                 + " reason=" + (artifact?.EmptyReason ?? PlaylistCollectionEmptyReason.NoReadableCharts));
         }
         return null;
+    }
+
+    private static string FormatDownloadForLog(Hop hop)
+    {
+        string uri = hop.ResponseUri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+        return "url=" + uri + " file=" + PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName);
     }
 
     // 応答の解放不良は通信失敗として扱わず、収集全体へ伝えます。

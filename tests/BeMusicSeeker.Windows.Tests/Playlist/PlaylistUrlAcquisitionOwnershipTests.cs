@@ -498,7 +498,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             Uri bad = new("https://files.invalid/" + badInput);
             string responsePath = badInput is "borrowed-invalid.bmson" or "long-chart" ? "/asset" : "/" + badFile;
-            Uri badResponse = new("https://reader:credential@files.invalid" + responsePath + "?test-token=secret#private");
+            string responseHost = badInput == "invalid-only.zip" ? "files.invalid:8443" : "files.invalid";
+            Uri badResponse = new("https://reader:credential@" + responseHost + responsePath + "?test-token=secret#private");
             Uri good = new("https://files.invalid/valid.zip");
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
             gateway.AddResponse(bad, () =>
@@ -527,13 +528,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(new[] { badFile, "valid.zip" }, session.InspectionNames);
             Assert.AreEqual(md5, session.Applies.Single().Choices.Single().Md5);
             string diagnostic = diagnostics.Single(message => message.Contains("no_inspectable_input", StringComparison.Ordinal));
-            Assert.AreEqual("playlist_collection no_inspectable_input url=https://files.invalid" + responsePath
+            string expectedUrl = "https://" + responseHost + responsePath;
+            Assert.AreEqual("playlist_collection no_inspectable_input url=" + expectedUrl
                 + " file=" + badFile + " reason=" + reason, diagnostic);
             string[] exclusions = [.. diagnostics.Where(message => message.StartsWith("playlist_collection invalid_chart_excluded ", StringComparison.Ordinal))];
             if (reason == "InvalidChart")
             {
                 string paths = badInput == "invalid-only.zip" ? " archive_paths=" + Path.Combine("Rejected", "bad.bmson") : string.Empty;
-                Assert.AreEqual("playlist_collection invalid_chart_excluded url=https://files.invalid" + responsePath
+                Assert.AreEqual("playlist_collection invalid_chart_excluded url=" + expectedUrl
                     + " file=" + badFile + " count=1" + paths, exclusions.Single());
             }
             else { Assert.IsEmpty(exclusions); }
@@ -701,7 +703,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             {
                 string paths = string.Join(" | ", Path.Combine("Work", "invalid.bmson"), Path.Combine("Work", "child", "second.bmson"),
                     Path.Combine("Work", "child", "deeper", "third.bmson"));
-                Assert.AreEqual("playlist_collection invalid_chart_excluded url=https://cdn.invalid/distribution%20asset file=work.zip count=4 archive_paths=" + paths,
+                Assert.AreEqual("playlist_collection invalid_chart_excluded url=https://cdn.invalid:8443/distribution%20asset file=work.zip count=4 archive_paths=" + paths,
                     exclusions.Single());
             }
             ChartFile installed = fixture.Library.BmsCharts.Single(owned => !ownedBefore.Contains(owned.Path));
@@ -770,7 +772,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             CollectionAssert.AreEqual(new[] { "first.zip", "first.bmson", "second.bmson", "first.bmson" }, session.InspectionNames);
             CollectionAssert.AreEqual(new[] { original.LongLength, 0L, 0L, original.LongLength }, reads.ToArray());
             string[] exclusions = [.. diagnostics.Where(message => message.StartsWith("playlist_collection invalid_chart_excluded ", StringComparison.Ordinal))];
-            const string expected = "playlist_collection invalid_chart_excluded url=https://cdn.invalid/download file=first.bmson count=1";
+            const string expected = "playlist_collection invalid_chart_excluded url=https://cdn.invalid:8443/download file=first.bmson count=1";
             CollectionAssert.AreEqual(new[] { expected, expected }, exclusions);
             Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(md5));
             Assert.IsEmpty(fixture.Library.ChartPackagesPending);

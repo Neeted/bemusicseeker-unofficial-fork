@@ -1705,7 +1705,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(additionalOnly ? CollectionSummary(1, 0, 0, 0, 1, 0) : CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>一つの本体開始点の枝は中継を含む64件を共有し、次の本体開始点は独立した枠で探索します。</summary>
+    /// <summary>一つの本体開始点の枝を掲載順に深さ優先で探索し、中継を含む64件に収まる追加素材か、次の開始点の本体を採用します。</summary>
     [TestMethod]
     [DataRow(31)]
     [DataRow(32)]
@@ -1736,11 +1736,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             .WaitAsync(TestContext.CancellationToken);
 
         string[] requests = gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray();
-        string[] expected = ["/bmses/difference", "/chart.zip", "/bmses/first", "/bmses/left", "/bmses/right",
-            .. Enumerable.Range(0, 30).Select(i => $"/left-{i}.zip"), .. Enumerable.Range(0, rightCount).Select(i => $"/right-{i}.zip"),
+        string[] expected = ["/bmses/difference", "/chart.zip", "/bmses/first", "/bmses/left",
+            .. Enumerable.Range(0, 30).Select(i => $"/left-{i}.zip"), "/bmses/right", .. Enumerable.Range(0, rightCount).Select(i => $"/right-{i}.zip"),
             .. (usedAdditional ? new[] { chosen } : ["/bmses/second", chosen])];
-        CollectionAssert.AreEquivalent(expected, requests);
-        Assert.AreEqual(chosen, requests[^1]);
+        CollectionAssert.AreEqual(expected, requests);
         AssertCollectionBodyChoice(install, md5, chart, body, usedAdditional);
     }
 
@@ -1919,8 +1918,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         bool includesAdditional = normalCount == 63;
         string[] expected = ["/bmses/difference", "/chart.zip", .. normalPaths, .. (includesAdditional ? new[] { "/extra.zip" } : [])];
         string[] requests = gateway.Requests.Select(item => item.Uri.AbsolutePath).ToArray();
-        CollectionAssert.AreEquivalent(expected, requests);
-        if (includesAdditional) { Assert.AreEqual("/extra.zip", requests[^1]); }
+        CollectionAssert.AreEqual(expected, requests);
         AssertCollectionBodyChoice(install, md5, chart, includesAdditional ? body : null, includesAdditional);
     }
 
