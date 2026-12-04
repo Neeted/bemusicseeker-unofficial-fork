@@ -163,17 +163,18 @@ HTMLのリンク・フォーム・meta・baseは実要素だけを読み、texta
 
 | HTMLの取得元 | 解決方法と制限 |
 | --- | --- |
-| Google Drive / usercontent | `download-form` のGETフォームと有効な名前付きhidden入力。actionはDrive系ホストのHTTP(S)だけ。 |
+| Google Driveのファイル / usercontent | `download-form` のGETフォームと有効な名前付きhidden入力。actionはDrive系ホストのHTTP(S)だけ。 |
+| Google Driveのフォルダ | [埋込み一覧](#google-driveのフォルダ)の書庫を対象譜面ごとに照合する。 |
 | MediaFire | MediaFire自身またはそのサブドメインへ向かう `id=downloadButton` を先に試し、クラス名に `popsok` を持つリンクを掲載順に試す。 |
 | `manbow.nothing.sh/event.cgi` | 大小文字・空白を正規化したDownloadAddress見出しの隣接配布セル。本体と差分ごとに最初のリンクと明示ミラーを掲載順に試す。追加素材はその後に試す。省略タグでも次項目へ探索を広げない。 |
 | `venue.bmssearch.net` の末尾が数値の作品ページ | 作品の明示配布欄にある `CORE`、`DIFF`、`ADDITIONAL` の `downloadURL`、同じ作品のマニフェスト、または旧形式のリンク。イベント全体の `packages` は除く。 |
 | `bmssearch.net/bmses/` | 当該作品の `downloads[].url` または旧形式のリンク。配布欄の役割を使う。公開作品ページでは対象MD5を照合できる場合に作品の関連リンクも試す。 |
 
-当該作品の明示配布欄では、候補の拡張子やホストを限定せず、応答でファイルかページかを判定します。識別子なしの旧埋込みや旧anchorには従来の解決先条件を適用します。Driveフォルダは `id` や `resourcekey` が付いていてもファイルURLへ変換しません。
+当該作品の明示配布欄では、候補の拡張子やホストを限定せず、応答でファイルかページかを判定します。識別子なしの旧埋込みや旧anchorには従来の解決先条件を適用し、旧埋込みに明示されたDriveフォルダは埋込み一覧として受け付けます。
 
 Manbowの配布欄とBMS SEARCHの旧形式の配布リンクでは、リンク本文と直前の同じ行の説明、行末の説明を役割の判定に使います。同じ行のリンク間の説明は後ろのリンクに属します。役割を示す語は差分、本体、追加素材の順に判定します。「本体（BGA込み）」「本体+BGA」は本体、「BGAのみ」「高画質BGA」は追加素材です。BGA同梱・反映済み・全部入りは本体の説明として扱います。役割を省略した「ミラー」は直近の配布元リンクの役割を継ぎます。追加素材に続く「ミラー」も追加素材として最後に試します。「本体ミラー」「差分ミラー」などの役割指定はそのミラーだけに適用します。BMS SEARCHの旧形式で役割を判定できない配布リンクは、親候補の役割を継ぎます。
 
-Driveフォルダ、JavaScript操作、CAPTCHA、ログイン、同意フォーム、ブラウザーの取得イベントが必要な配布元は自動解決しません。埋込み解析は現在の形式に依存し、形式変更を成功と推定しません。
+JavaScript操作、CAPTCHA、ログイン、同意フォーム、ブラウザーの取得イベントが必要な配布元は自動解決しません。埋込み解析は現在の形式に依存し、形式変更を成功と推定しません。
 
 venueはURLのaliasとnumberに一致するbms.downloadLinksのCORE・DIFF・ADDITIONAL、BMS SEARCHはURLの作品IDに一致しdownloads[].urlを持つ作品の明示配布を使います。venueのイベントパッケージやBMS SEARCHの別作品は、配布先がアンカーにも掲載されていても除外します。既知Next文字列を文書順に連結し、通常JSONレコードだけを読み、I/HL等や汎用Flight参照解決は扱いません。純JSONとHTMLの埋込みJSONはそれぞれ一度だけ読み、配布候補の掲載順を保ちます。識別子なしの旧埋込みとanchorだけの既存入力は維持します。BMS SEARCHの旧埋込みに追加素材しかないときは、別の取得キーを持つ通常の配布アンカーを先に試します。埋込みの追加素材と同じ取得キーのアンカーは同じ追加素材として扱います。
 
@@ -209,6 +210,20 @@ venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ�
 
 本体または差分を選んだときも一般ページのパッケージ候補を試します。取得物は従来の役割別の実MD5・音源条件で照合します。一般アンカーの掲載役割で取得目的に合うものを選び、配布元がパッケージまたは追加素材なら、子に「本体」と書かれていても実MD5を要求します。対象MD5に一致した明示表の行は、その行の配布役割を使います。一般アンカーを起点とした枝は後続の専用ページでも推測の由来を継ぎます。手動で推測した配布物から実MD5が一致する譜面が得られず、取得・検査の失敗や明示先の不一致がない場合は要ブラウザーとなり、単体では元URLを一度開き、一括では要ブラウザーに数えます。明示先の不一致、通信・検査の失敗、上限超過と取消は従来の分類を使います。自動収集では不一致の配布物も対象外作品を処理する最終受付に含めます。
 
+### Google Driveのフォルダ
+
+行の開始URL、外部照会結果、作品の配布欄・旧埋込みなどに明示されたDriveフォルダを一覧として扱います。旧HTMLの単独アンカーは従来の配布先条件を使います。
+
+HTTP(S)の `drive.google.com` のうち、ユーザー情報のない既定ポートのURLを受け付けます。パスは `/drive/folders/{id}`、`/drive/u/{数字}/folders/{id}`、`/drive/mobile/folders/{id}`、`/folderview?id=...`、`/embeddedfolderview?id=...` です。末尾のスラッシュとフラグメントは許容します。パス形式ではパスのIDを使います。クエリ形式では大小文字を区別せず最初に一致した `id` を一度復号します。IDは1文字以上のASCII英数字、ハイフン、アンダースコアです。既知のフォルダ形式で条件を満たさないURLはファイルに変換しません。`open?id=...` は単一ファイルとして扱います。
+
+最初の要求は `https://drive.google.com/embeddedfolderview?id={id}` へのGETです。親URLの `resourcekey` があれば同じ要求に保持します。元の共有ページへの先行要求やキーを変えた再試行は行いません。フォルダ様URLへの転送は、明示一覧に対する要求から有効な埋込み一覧へ進む場合に限り送信します。
+
+埋込み一覧の実際の `a[href]` と、その中にある `.flip-entry-title` の表示名を読みます。表示名の末尾が `.zip`、`.rar`、`.7z`、`.lzh` で、実際の参照先が既定ポート・ユーザー情報なしの `drive.google.com/file/d/{id}/view` の場合だけ候補にします。末尾のスラッシュとクエリを許容し、子に付いた `resourcekey` だけをファイル共有の正規化と確認フォームへ渡します。下位フォルダは探索せず、見慣れない一覧や別の種類のページへの転送では候補がないものとして次へ進みます。一覧から別の種類のページへ転送された応答は、通常ミラーの受信結果として共有しません。
+
+一覧の書庫は、配布欄に明示された役割を親候補から継ぎます。一般配布ページと同じ曲名キーを、正規化した表示ファイル名と照合し、一致を優先します。同順位では掲載順に、最大8件を既存の探索枠内で試します。対象との対応は取得後の内容で照合し、404やMD5の不一致なら次へ進みます。明示本体を自動収集で補完する場合の不足音源による確認と、パッケージ・追加素材で対象MD5を要求する条件は、子にも適用します。
+
+手動取込みでは有効な対象MD5のある独立した候補で一覧を取得します。MD5がない場合や差分に依存する本体を手動取得する場合は、明示された通常ミラーがあれば試します。フォルダを探索できない場合、または一覧内の推測候補で正常に検査できた実体がすべて別のMD5だった場合は、単体で元のURLを開き、一括では要ブラウザーに数えます。明示通常ミラーの実体が不一致だった場合は取得失敗の扱いを保ちます。
+
 ### 配布ページHTMLの解析時間
 
 手動のURL取込みと自動収集では、配布ページのHTMLをアプリと同一プロセスのワーカーで解析します。並行する解析数は操作の取得並列数を上限とし、同じ応答を待つ複数の入口で解析結果を共有します。
@@ -219,7 +234,7 @@ venueの作品ページにある `bndlr://manifest/bms?url=...` では、同じ�
 
 利用者の取消・アプリ終了でも解析の実終了を待ちます。解析期限も成立している場合は、操作の取消として扱います。自動収集で既に完読した配布物は、利用者の取消後に最終受付に渡し、アプリ終了時は新たな最終受付を開始せず回収します。解析中に発生した故障は、通常の取得と同じ分類で候補失敗または操作失敗として扱います。
 
-AngleSharp 1.11.0の協調取消を使うことで、解析専用のプロセス起動、本文の転送、異常終了時の子プロセス回収への依存を解消します。DOM構築中は解析器、一般候補の抽出中はアプリが取消を確認し、DOMの破棄を含む実終了まで待ちます。停止までの時間は入力と処理の進み方に依存します。
+AngleSharp 1.11.0の協調取消を使うことで、解析専用のプロセス起動、本文の転送、異常終了時の子プロセス回収への依存を解消します。DOM構築中は解析器、一般候補とDrive一覧の候補を抽出中はアプリが取消を確認し、DOMの破棄を含む実終了まで待ちます。停止までの時間は入力と処理の進み方に依存します。
 
 採用判断では、Windows 10.0.26320、Ryzen 5 2600、SDK 10.0.404 / .NET 10.0.15、AngleSharp 1.11.0のRelease環境で、通常の作品や索引を模した整形式HTMLを測定しました。各入力・操作を1回予熱して3回ずつ測定した結果、DOM構築は5,069バイト・6リンクで0.408〜0.527ms、112,898バイト・200リンクで4.807〜6.225ms、10,220,198バイト・5,000リンクで154.727〜255.777msでした。測定区間は非同期DOM構築の呼出し直前からDOMが返るまでです。取消は解析器が本文の10%以上を読み、末尾に達する前に別スレッドから通知しました。対応するトークンで実終了するまでの時間は3入力でそれぞれ0.068〜0.100ms、0.057〜0.070ms、0.076〜0.099msでした。予熱を含む12回の最大は0.902msです。いずれも候補抽出・DOM破棄を含まない、記載の環境と入力での結果です。
 
@@ -314,6 +329,8 @@ TSVとStellaの開始済み取得はともに終端まで待ちます。複数�
 | queryなしURLの実HTTP転送から保存・一回の導入引渡し | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `SingleRedirectedPackage_UsesFinalNameAndInstallSinkBeforeTreeExpansionPresentation` は `/download/123`→`/song.zip` の実HTTP→実保存→sinkを通し、各request target一件、最終名・完全bytes、変更不能snapshot、sink→展開、進捗終端、ブラウザーなし、受理後保持を確認する。進捗・診断故障の有無でも同じ結果を保つ。応答解放中の取消と導入の実所有・利用終端は下記の既存ケースへ分担する。 |
 | path caseの二本文の実取得と一回引渡し、通知故障時の保持 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `BulkDownloadedPackages_UsesCopiedInstallSnapshotBeforeTreeExpansionAndSummary` は同じoriginのpath caseだけ違う二URLを実HTTP→実保存→sinkへ通し、request target、別path・別本文、変更不能snapshot、sink→展開→summary、進捗終端、受理後保持を確認する。 |
 | Driveのresourcekeyを保持する正規化・初回要求・保存と導入引渡し | `PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri`、`PlaylistWorkspaceViewModel.PlaylistUrlAcquisition` | `MainWindowContextMenuResourceTests.PlaylistUrlDownload_NormalizesCloudStorageShareUrls` は四形式・キー有無・予約文字・繰返し正規化を確認し、`PlaylistUrlDownload_ResolvesKnownSharedDownloadPages` は確認フォームのhidden値を分担する。`PlaylistUrlAcquisitionOwnershipTests.GoogleDriveResourceKey_FirstRequestSavesAndHandsOffFromSingleAndBulk` はセルと設定非依存の複数行本体取得から初回gateway要求・完全な保存bytes・一回の導入引渡しを確認する。HTTP転送自体と実WPF配送は既存の各代表へ分担する。 |
+| Driveフォルダの一覧要求、候補の抽出・照合 | `PlaylistUrlAcquisitionWorkflow`、`PlaylistCollectionWorkflow` | [ページテスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCollectionPageTests.cs) は5種類の正規化と明示配布欄、無効なフォルダURLを確認する。[取得テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.DriveFolders.cs) は実DOM、親・子のキー、一覧の共有と対象別の順位、8件の上限、役割の継承、手動の要求許可と結果分類を実要求と採用結果で確認する。 |
+| Driveフォルダの転送と明示ミラー | `PlaylistCollectionWorkflow.FetchHopAsync` | [HTTP取得テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.DriveFolderHttp.cs) は通常URLからフォルダ様URLへの送信拒否、不正な直接入力、同じ通常URLを共有した場合の別の明示一覧、一覧の転送応答と同じ配布物を指すミラーの保存・照合・応答解放を確認する。 |
 | queryキー/値・共有IDの有意なcaseと同実体抑止 | `PlaylistUrlAcquisitionWorkflow.CreatePlaylistUrlDownloadKey`、`PlaylistCollectionWorkflow.Responses` | `DownloadCandidate_PreservesSignificantUrlCaseAndSuppressesSameFile` はqueryキー/値、Drive/MediaFire IDを別本文・実書込みで区別し、scheme/host/fragment・共有別表記・resourcekeyや揮発tokenの差があっても、最終応答の表現が同じなら一保存へ抑止する。 |
 | 循環と配布対象外の除外でのcase保持 | `PlaylistUrlAcquisitionWorkflow` | `DownloadCandidate_SharedPageDistinguishesCaseAndStopsFragmentCycle` はcase別ページの実保存とfragment循環の早期停止を要求順で区別する。`DownloadCandidate_LegacyVenuePackageExclusionPreservesCaseDistinctAnchor` は旧形式の `PACKAGE` の表記違いを除外し、case別anchorだけを取得・保存する。 |
 | 作品の配布構造に一致する候補の採用 | `PlaylistUrlAcquisitionWorkflow` | `PlaylistUrlAcquisitionOwnershipTests.DownloadCandidate_SelectsOnlyCurrentWorkDistribution` 、CollectionBmsSearch_TriesAdditionalAfterNormalCandidates、DownloadCandidate_LegacyBmsSearchTriesAdditionalAfterOtherArchives は、BMS SEARCHのAPI・旧埋込みでも通常候補の成立後に追加素材へ要求せず、通常候補が不成立なら追加素材を実照合することを確認する。DownloadCandidate_LegacyBmsSearchTriesDistinctDriveResourceKeys は、失効した追加素材の次に有効なキーで取得することを確認する。CollectionPage_CountsAdditionalLinksAfterNormalCandidates と WorkspaceUnsupportedSchemePage_UsesRemainingCandidateBudget は、64件目の追加素材、実体のサイズ上限、探索枠の末端にあるページを手動取込みで元URLへの代替・要ブラウザーにすることを確認する。 |

@@ -328,7 +328,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return uri;
     }
 
-    /// <summary>対応する共有URLを取得用へ変換し、対象ファイルの指定や取得に必要なキーを保持します。</summary>
+    /// <summary>対応する共有URLを取得用へ変換し、対象ファイルの指定や取得に必要なキーを保持します。Driveフォルダは一覧の要求先へ変換します。</summary>
     internal static Uri NormalizeDownloadUri(Uri uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)
@@ -337,6 +337,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         try
         {
+            if (IsGoogleDriveFolderLink(uri))
+            {
+                return NormalizeGoogleDriveFolderUri(uri) ?? uri;
+            }
             string pixelDrainId = ReadPixelDrainFileId(uri, "/u/");
             if (pixelDrainId != null)
             {

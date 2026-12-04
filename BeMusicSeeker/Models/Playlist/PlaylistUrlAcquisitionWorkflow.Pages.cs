@@ -82,6 +82,10 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             supported.Add(role);
             if (IsGoogleDriveFolderLink(candidate))
             {
+                if (NormalizeGoogleDriveFolderUri(candidate) is { } embedded)
+                {
+                    links.Add((embedded, role));
+                }
                 continue;
             }
             if (explicitDistribution)
@@ -148,13 +152,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             }
         }
         return ([.. links.OrderByDescending(link => link.Button).Select(link => (link.Uri, (PlaylistPackageCandidateRole?)null))], nonHttp, nonHttp && !http);
-    }
-
-    private static bool IsGoogleDriveFolderLink(Uri uri)
-    {
-        return IsGoogleDriveHost(uri)
-            && Regex.IsMatch(uri.AbsolutePath, @"\A/(?:folderview/?\z|(?:drive/(?:u/[0-9]+/|mobile/)?)?folders(?:/|\z))",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
     private static (Uri resolvedUri, bool unsupportedScheme) ResolveDriveForm(Uri pageUri, Uri referenceBase, IHtmlDocument document)
@@ -419,7 +416,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                     _ => null,
                 };
             if (role.HasValue) { selected.Add((url, role)); }
-            else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
+            else if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved, allowDriveFolder: true)) { excluded.Add(CreatePlaylistUrlDownloadKey(resolved)); }
         }
         if (!venue && selected.Any(link => link.Role != PlaylistPackageCandidateRole.Additional)) { return (selected, pageUri, false); }
 
@@ -429,7 +426,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             foreach (JObject work in objects.Select(item => item["bms"]).OfType<JObject>())
             {
-                if (TryCreateLegacyAnchorCandidate(pageUri, PlaylistCollectionJson.ReadString(work["previewUrl"]), out Uri preview))
+                if (TryCreateLegacyAnchorCandidate(pageUri, PlaylistCollectionJson.ReadString(work["previewUrl"]), out Uri preview, allowDriveFolder: true))
                 {
                     previews.Add(CreatePlaylistUrlDownloadKey(preview));
                 }
@@ -445,7 +442,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             var anchorRequests = new HashSet<(string Request, PlaylistPackageCandidateRole? Role)>();
             foreach ((string url, PlaylistPackageCandidateRole? role) in selected.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional))
             {
-                if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved))
+                if (TryCreateLegacyAnchorCandidate(pageUri, url, out Uri resolved, allowDriveFolder: true))
                 {
                     string key = CreatePlaylistUrlDownloadKey(resolved);
                     if (role == PlaylistPackageCandidateRole.Additional && previews.Contains(key))
@@ -474,7 +471,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             foreach (IElement anchor in FindElements(document, "a"))
             {
                 string href = anchor.GetAttribute("href");
-                if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved))
+                if (!TryCreateLegacyAnchorCandidate(referenceBase, href, out Uri resolved, allowDriveFolder: embeddedRequests.Count > 0)
+                    || IsGoogleDriveEmbeddedFolderPageUri(resolved) && !embeddedRequests.ContainsKey(resolved.AbsoluteUri))
                 {
                     if (hasLegacyCore && !string.IsNullOrWhiteSpace(href)) { embeddedSource = false; }
                     continue;
@@ -527,12 +525,18 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     private static bool IsVenueEventPackage(JObject value)
         => value.Ancestors().OfType<JProperty>().Any(property => property.Name == "packages");
 
-    private static bool TryCreateLegacyAnchorCandidate(Uri pageUri, string href, out Uri candidate)
+    private static bool TryCreateLegacyAnchorCandidate(Uri pageUri, string href, out Uri candidate, bool allowDriveFolder = false)
     {
         if (TryCreateResolvableDownloadUri(pageUri, href, out candidate)) { return true; }
+        if (!Uri.TryCreate(pageUri, href?.Trim(), out candidate)) { return false; }
+        if (IsHttpOrHttps(candidate))
+        {
+            if (!allowDriveFolder || NormalizeGoogleDriveFolderUri(candidate) is not { } embedded) { return false; }
+            candidate = embedded;
+            return true;
+        }
         // 旧anchor互換でも配布ファイルという形は要求します。作者連絡・画面操作リンクを候補へ広げません。
-        if (!Uri.TryCreate(pageUri, href?.Trim(), out candidate) || IsHttpOrHttps(candidate)
-            || candidate.Scheme is "mailto" or "javascript") { return false; }
-        return IsDownloadAndInstallCandidateFileName(Path.GetFileName(candidate.AbsolutePath));
+        return candidate.Scheme is not ("mailto" or "javascript")
+            && IsDownloadAndInstallCandidateFileName(Path.GetFileName(candidate.AbsolutePath));
     }
 }

@@ -75,6 +75,8 @@ internal sealed partial class PlaylistCollectionWorkflow
     private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5, WorkAdmission.Work work)
     {
         TaskCompletionSource<Payload> owner = null;
+        bool driveFolderRequest = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(uri);
+        bool folderRedirectRejected = false;
         string lastHost = uri.IdnHost;
         string responseHost = null;
         Activity activity = null;
@@ -87,6 +89,13 @@ internal sealed partial class PlaylistCollectionWorkflow
         bool CanSendTo(Uri destination)
         {
             if (token.IsCancellationRequested) { return false; }
+            if (PlaylistUrlAcquisitionWorkflow.IsGoogleDriveFolderLink(destination)
+                && (!driveFolderRequest || !PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(destination)))
+            {
+                // フォルダ一覧への送信は、正規化済みの明示一覧から始まった枝だけに許可します。
+                folderRedirectRejected = true;
+                return false;
+            }
             lastHost = destination.IdnHost;
             activity ??= BeginActivity(PlaylistCollectionStage.Download, offer.Source, uri.Host + uri.AbsolutePath);
             return true;
@@ -107,7 +116,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             {
                 return null;
             }
-            if (response == null) { return work.WasStopped ? Hop.Rejected(Rejection.Unavailable) : null; }
+            if (response == null)
+            {
+                if (folderRedirectRejected) { return Hop.Rejected(Rejection.NoCandidate); }
+                return work.WasStopped ? Hop.Rejected(Rejection.Unavailable) : null;
+            }
             using (var scope = new CollectionResponseScope(response))
             {
                 try
@@ -118,6 +131,12 @@ internal sealed partial class PlaylistCollectionWorkflow
                     {
                         transfer.LogDownload("playlist_collection unsupported_response_uri source=" + uri.Host);
                         return Hop.Rejected(Rejection.UnsupportedScheme);
+                    }
+                    if (driveFolderRequest ? !PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(final)
+                        : PlaylistUrlAcquisitionWorkflow.IsGoogleDriveFolderLink(final))
+                    {
+                        // 用途が異なる応答を共有すると、同じ実体を指す通常ミラーで保存できなくなります。
+                        return Hop.Rejected(Rejection.NoCandidate);
                     }
                     if ((int)response.StatusCode >= 400)
                     {

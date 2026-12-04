@@ -468,6 +468,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
         if (StopSearching(target) || (pageDepth < MaxPageDepth && page.Remaining == 0)) { yield break; }
         Uri uri = PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(offer.Uri);
         if (uri == null || search.Path.Contains(uri.AbsoluteUri)) { yield break; }
+        bool driveFolderRequest = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(uri);
+        if (driveFolderRequest && (!search.AllowsGeneralLinks || offer.Kind != PlaylistCollectionDocumentKind.Download)) { yield break; }
         (string AbsoluteUri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, PlaylistPackageCandidateRole? InferredFrom) key = (uri.AbsoluteUri, offer.Role, offer.Kind, offer.InferredFrom);
         if (page.Depths.TryGetValue(key, out int visitedDepth) && visitedDepth >= pageDepth) { yield break; }
         page.Depths[key] = pageDepth;
@@ -567,12 +569,13 @@ internal sealed partial class PlaylistCollectionWorkflow(
 
         IEnumerable<Task> SearchPage(Uri responseUri, PlaylistCollectionPages pages, bool useAsDownloadPage = false)
         {
+            bool driveFolderPage = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(responseUri);
             bool observeDifference = !bodyOnly && search.Manual == null && offer.Role == PlaylistPackageCandidateRole.Diff;
             if (pageDepth == 0 && !observeDifference) { yield break; }
 
             string finalUri = new UriBuilder(responseUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
             bool redirected = finalUri != uri.AbsoluteUri;
-            PlaylistCollectionPage download = pages.Download?.ForDownloadRequest(uri);
+            PlaylistCollectionPage download = pages.Download?.ForDownloadRequest(uri, responseUri);
             PlaylistCollectionPage inferredPage = offer.Kind == PlaylistCollectionDocumentKind.Download && search.AllowsGeneralLinks ? download : null;
             PlaylistGeneralDistributionLinks general = inferredPage?.GeneralDistributionLinks;
             IReadOnlyList<Uri> related = inferredPage?.RelatedLinks ?? [];
@@ -597,7 +600,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 {
                     target.ObservedBodyStarts.Add(start);
                 }
-                if (general != null) { target.ObservedGeneralBodyPages.Add((general, offer.Source)); }
+                // 差分を指すDrive一覧の子は差分の役割を継ぎ、本体の独立した根拠にはならない。
+                if (general != null && !driveFolderPage) { target.ObservedGeneralBodyPages.Add((general, offer.Source)); }
             }
             if (redirected && !search.Path.Add(finalUri)) { yield break; }
             try
@@ -633,7 +637,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 foreach (Task work in SearchChildren(PageOffers(pageLinks.Where(link => EligibleRole(link.Role)),
                     offer.InferredFrom.HasValue ? intendedRole : null, intendedRole), deferred)) { yield return work; }
                 if (SearchFinished(target, bodyOnly) || page.Remaining == 0 || general == null) { yield break; }
-                IReadOnlyList<PlaylistCollectionPageLink> inferred = general.GetLinks(search.GetTitleKey(bodyOnly), offer.Role, EligibleGeneralRole, token);
+                IReadOnlyList<PlaylistCollectionPageLink> inferred = general.GetLinks(search.GetTitleKey(bodyOnly),
+                    offer.Role, driveFolderPage ? EligibleRole : EligibleGeneralRole, token);
                 foreach (Task work in SearchChildren(inferred.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional)
                     .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, intendedRole)), deferred)) { yield return work; }
             }

@@ -11,10 +11,10 @@ using static BeMusicSeeker.Models.PlaylistHtmlDocument;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>一般配布ページに掲載されたリンクの順位を、本文やDOMなしで対象ごとに決めます。</summary>
+/// <summary>一般配布ページとDrive一覧の推測候補を、本文やDOMなしで対象ごとに順位付けします。</summary>
 internal sealed class PlaylistGeneralDistributionLinks
 {
-    /// <summary>一般ページで確認する正規化URLの上限です。</summary>
+    /// <summary>一つの文書から確認する推測候補の正規化URLの上限です。</summary>
     private const int MaxCandidates = 8;
 
     private static readonly Regex separators = new(@"[^\p{L}\p{M}\p{N}]+", RegexOptions.CultureInvariant);
@@ -24,8 +24,8 @@ internal sealed class PlaylistGeneralDistributionLinks
     /// <summary>応答を解放する前に収集した、不変の掲載根拠を保持します。</summary>
     internal PlaylistGeneralDistributionLinks(IEnumerable<Candidate> candidates) => this.candidates = candidates.ToArray();
 
-    /// <summary>対象によらない得点と、曲名を照合する掲載箇所を保持します。</summary>
-    internal sealed record Candidate(Uri Uri, PlaylistPackageCandidateRole Role, int Score, string UrlText, string AnchorText,
+    /// <summary>対象によらない得点と、曲名を照合する掲載箇所を保持します。役割の指定がないDriveの子は親の役割を継ぎます。</summary>
+    internal sealed record Candidate(Uri Uri, PlaylistPackageCandidateRole? Role, int Score, string UrlText, string AnchorText,
         string InlineText, string BlockText);
 
     /// <summary>譜面または明細の生タイトルから一度だけ比較キーを作ります。</summary>
@@ -44,7 +44,7 @@ internal sealed class PlaylistGeneralDistributionLinks
         {
             token.ThrowIfCancellationRequested();
             Candidate candidate = candidates[index];
-            if (!eligible(candidate.Role)) { continue; }
+            if (!eligible(candidate.Role ?? inheritedRole)) { continue; }
             int score = candidate.Score + (HasTitle(candidate.UrlText) ? 3 : 0) + (HasTitle(candidate.AnchorText) ? 30 : 0)
                 + (HasTitle(candidate.InlineText) || HasTitle(candidate.BlockText) ? 40 : 0);
             if (score > 0 && (!best.TryGetValue(candidate.Uri.AbsoluteUri, out (Candidate Candidate, int Score, int Order) prior) || score > prior.Score))
@@ -53,7 +53,8 @@ internal sealed class PlaylistGeneralDistributionLinks
             }
         }
         PlaylistCollectionPageLink[] links = [.. best.Values.OrderByDescending(item => item.Score).ThenBy(item => item.Order).Take(MaxCandidates)
-            .Select(item => new PlaylistCollectionPageLink(item.Candidate.Uri, PlaylistCollectionPage.ResolveRole(item.Candidate.Role, inheritedRole),
+            .Select(item => new PlaylistCollectionPageLink(item.Candidate.Uri,
+                item.Candidate.Role is { } declaredRole ? PlaylistCollectionPage.ResolveRole(declaredRole, inheritedRole) : inheritedRole,
                 PlaylistCollectionDocumentKind.Download))];
         token.ThrowIfCancellationRequested();
         return links;

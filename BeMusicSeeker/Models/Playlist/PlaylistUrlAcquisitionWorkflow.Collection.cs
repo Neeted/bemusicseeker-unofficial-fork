@@ -13,7 +13,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     /// <summary>収集用の要求URIを作ります。異なる共有ページの確認クエリは別々に送ります。</summary>
     internal static Uri NormalizeCollectionRequest(Uri uri)
     {
-        if (uri == null || !uri.IsAbsoluteUri || !IsHttpOrHttps(uri) || IsGoogleDriveFolderLink(uri)) { return null; }
+        if (uri == null || !uri.IsAbsoluteUri || !IsHttpOrHttps(uri)) { return null; }
+        if (IsGoogleDriveFolderLink(uri)) { return NormalizeGoogleDriveFolderUri(uri); }
         return new UriBuilder(NormalizeDownloadUri(uri)) { Fragment = string.Empty }.Uri;
     }
 
@@ -33,17 +34,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     internal static CollectionResponseInfo DescribeCollectionResponse(Uri requested, AppHttpResponse response)
     {
         DownloadName name = ResolveDownloadName(requested, response);
+        Uri final = response.ResponseUri;
+        // 埋込一覧は添付名を持つ応答や転送先でも配布ファイルとして受理しません。
+        bool driveFolder = IsGoogleDriveEmbeddedFolderPageUri(requested) || IsGoogleDriveEmbeddedFolderPageUri(final);
         bool html = IsHtmlContentType(response);
-        string fileName = !html && IsDownloadAndInstallCandidateFileName(name.Value) ? name.Value : null;
+        string fileName = !driveFolder && !html && IsDownloadAndInstallCandidateFileName(name.Value) ? name.Value : null;
         string media = response.ContentHeaders?.ContentType?.MediaType;
         bool textMedia = media?.Contains("json", StringComparison.OrdinalIgnoreCase) == true
             || media?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true;
-        bool downloadPage = ShouldReadCollectionPage(requested, response, PlaylistCollectionDocumentKind.Download)
+        bool downloadPage = driveFolder || ShouldReadCollectionPage(requested, response, PlaylistCollectionDocumentKind.Download)
             || (fileName == null && textMedia);
-        Uri final = response.ResponseUri;
         string finalKey = new UriBuilder(final) { Fragment = string.Empty }.Uri.AbsoluteUri;
         // HTMLや配布ページの確認クエリを保ち、ファイルを示す転送後の共有サービスURIだけを同じIDへまとめます。
-        bool finalPage = html || ShouldResolveSharedDownloadPageBeforeFileName(final, response);
+        bool finalPage = driveFolder || html || ShouldResolveSharedDownloadPageBeforeFileName(final, response);
         bool useFileKey = !finalPage
             && (!IsSharedDownloadPageResolutionCandidate(final) || (!textMedia && media != null)
                 || (!name.FromRequest && fileName != null));

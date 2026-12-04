@@ -300,12 +300,14 @@ public sealed class PlaylistCollectionPageTests
             ("https://venue.bmssearch.net/entry/17/download?token=AbC", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://venue.bmssearch.net/entry/17/Download?token=AbC", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://author.example/first.7z", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://drive.google.com/embeddedfolderview?id=folder", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://pixeldrain.com/api/file/aBc-D123", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
             ("https://venue.bmssearch.net/entry/17/manifest", PlaylistPackageCandidateRole.Diff, PlaylistCollectionDocumentKind.VenueManifest));
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package,
             ("https://venue.bmssearch.net/entry/17/download?token=AbC", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
             ("https://venue.bmssearch.net/entry/17/Download?token=AbC", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
             ("https://author.example/first.7z", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
+            ("https://drive.google.com/embeddedfolderview?id=folder", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
             ("https://pixeldrain.com/api/file/aBc-D123", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download),
             ("https://venue.bmssearch.net/entry/17/manifest", PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.VenueManifest));
     }
@@ -368,7 +370,8 @@ public sealed class PlaylistCollectionPageTests
             AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
                 ("https://author.example/charts", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
                 ("https://mirror.example/a.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
-                ("https://pixeldrain.com/api/file/BcD23", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+                ("https://pixeldrain.com/api/file/BcD23", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+                ("https://drive.google.com/embeddedfolderview?id=folder", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
         }
         else
         {
@@ -734,6 +737,7 @@ public sealed class PlaylistCollectionPageTests
                 ("https://author.example/table", expected, PlaylistCollectionDocumentKind.Download),
                 ("https://manbow.nothing.sh/files/Current", expected, PlaylistCollectionDocumentKind.Download),
                 ("https://author.example/extra.zip", PlaylistPackageCandidateRole.Additional, PlaylistCollectionDocumentKind.Download),
+                ("https://drive.google.com/embeddedfolderview?id=example", expected, PlaylistCollectionDocumentKind.Download),
                 ("https://mirror.example/current.7z", expected, PlaylistCollectionDocumentKind.Download)]);
             AssertLinks(page, FirstMd5, parent, [.. links]);
         }
@@ -849,16 +853,18 @@ public sealed class PlaylistCollectionPageTests
             ("https://manbow.nothing.sh/real-mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
     }
 
-    /// <summary>Driveのフォルダは各パス形でファイルに正規化せず、両入口の候補から外し後続ミラーを採用します。</summary>
+    /// <summary>明示されたDriveフォルダ5形式を一覧用URIへ変換し、パスIDと最初のクエリIDを使い分け、親キーと後続ミラーを保ちます。</summary>
     [TestMethod]
-    [DataRow("/drive/mobile/folders/test")]
-    [DataRow("/drive/u/0/folders/test")]
-    [DataRow("/drive/folders/test")]
-    [DataRow("/folderview")]
-    public void DriveFolder_DoesNotNormalizeOrStopTheNextMirror(string path)
+    [DataRow("http://drive.google.com/drive/mobile/folders/aB-0_/?id=wrong", "aB-0_")]
+    [DataRow("https://drive.google.com/drive/u/004/folders/aB-0_?id=wrong", "aB-0_")]
+    [DataRow("https://drive.google.com/drive/folders/aB-0_?id=wrong", "aB-0_")]
+    [DataRow("https://drive.google.com/folderview/?ID=b%2D%5F1&id=wrong", "b-_1")]
+    [DataRow("https://drive.google.com/embeddedfolderview?id=c%5FA&id=wrong", "c_A")]
+    public void DriveFolder_NormalizesExplicitFolderAndKeepsTheNextMirror(string address, string id)
     {
         var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
-        var folder = new Uri("https://drive.google.com" + path + "?id=folder&resourcekey=r%2B1");
+        var folder = new Uri(address + "&resourcekey=r%2B%252F&unrelated=1#source");
+        var embedded = new Uri($"https://drive.google.com/embeddedfolderview?id={id}&resourcekey=r%2B%252F");
         var mirror = new Uri("https://manbow.nothing.sh/mirror.zip");
         string text = $$"""
             <table><tr><th>DownloadAddress</th><td><a href="{{folder.AbsoluteUri}}">本体</a><br>
@@ -866,11 +872,69 @@ public sealed class PlaylistCollectionPageTests
             """;
         var page = PlaylistCollectionPage.Parse(uri, text, PlaylistCollectionDocumentKind.Download);
 
+        Assert.AreEqual(embedded.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(folder).AbsoluteUri);
+        Assert.AreEqual(embedded.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(folder)?.AbsoluteUri);
+        Assert.AreEqual(embedded.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(embedded)?.AbsoluteUri);
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            (embedded.AbsoluteUri, PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            (mirror.AbsoluteUri, PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>不正なフォルダ様URLをファイル共有や一覧へ変換せず、明示配布欄の後続ミラーを残します。</summary>
+    [TestMethod]
+    [DataRow("https://drive.google.com/drive/folders/?id=good")]
+    [DataRow("https://drive.google.com/drive/folders/a/extra?id=good")]
+    [DataRow("https://drive.google.com/drive/u/me/folders/a?id=good")]
+    [DataRow("https://drive.google.com/folders/a?id=good")]
+    [DataRow("https://drive.google.com/drive/folders/a.b?id=good")]
+    [DataRow("https://drive.google.com/folderview?id=&id=good")]
+    [DataRow("https://drive.google.com/folderview?id=a%252Db")]
+    [DataRow("https://drive.google.com/folderview?id=a%2Fb")]
+    [DataRow("https://drive.google.com/embeddedfolderview?id=a%2Bb")]
+    [DataRow("https://user@drive.google.com/drive/folders/a?id=good")]
+    [DataRow("https://drive.google.com:444/drive/folders/a?id=good")]
+    public void DriveFolder_RejectsInvalidFolderLikeAddresses(string address)
+    {
+        var uri = new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1");
+        var folder = new Uri(address);
+        var mirror = new Uri("https://manbow.nothing.sh/mirror.zip");
+        string text = $$"""
+            <table><tr><th>DownloadAddress</th><td><a href="{{folder.AbsoluteUri}}">本体</a><br>
+            <a href="{{mirror.AbsoluteUri}}">Mirror</a></td></tr></table>
+            """;
+
         Assert.AreEqual(folder.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(folder).AbsoluteUri);
         Assert.IsNull(PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(folder));
-        Assert.AreEqual(mirror, PlaylistManualUrlTestSupport.FirstBodyLink(uri, text));
-        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+        AssertLinks(PlaylistCollectionPage.Parse(uri, text, PlaylistCollectionDocumentKind.Download), FirstMd5, PlaylistPackageCandidateRole.Diff,
             (mirror.AbsoluteUri, PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>旧venueの明示フォルダは同一要求のアンカーから通常ミラーへ役割を伝え、配布データにないフォルダは候補にしません。</summary>
+    [TestMethod]
+    public void LegacyVenue_DriveFolderUsesOnlyItsDeclaredAnchorAndKeepsTheMirror()
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string html = """
+            <script type="application/json">
+              {"downloadURL":"https://drive.google.com/drive/folders/Declared?resourcekey=one","type":"CORE"}
+            </script>
+            <a href="https://drive.google.com/folderview?id=Declared&amp;resourcekey=one">Download</a><br>
+            <a href="https://files.invalid/mirror.zip">Mirror</a><br>
+            <a href="https://drive.google.com/drive/folders/Unknown">Download</a>
+            """;
+
+        AssertLinks(PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download), FirstMd5, PlaylistPackageCandidateRole.Body,
+            ("https://drive.google.com/embeddedfolderview?id=Declared&resourcekey=one", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            ("https://files.invalid/mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+    }
+
+    /// <summary>open?id= はフォルダのIDと同じ値でも従来の単一ファイルとして正規化します。</summary>
+    [TestMethod]
+    public void DriveOpenId_KeepsFileNormalization()
+    {
+        var uri = new Uri("https://drive.google.com/open?id=Shared-Id&resourcekey=r%2B1#original");
+        Assert.AreEqual("https://drive.usercontent.google.com/download?id=Shared-Id&export=download&resourcekey=r%2B1",
+            PlaylistUrlAcquisitionWorkflow.NormalizeCollectionRequest(uri)?.AbsoluteUri);
     }
 
     /// <summary>Driveの実フォームから4つのhidden値だけを一度符号化し、他フォーム・textarea内の疑似要素や入力操作を送りません。</summary>

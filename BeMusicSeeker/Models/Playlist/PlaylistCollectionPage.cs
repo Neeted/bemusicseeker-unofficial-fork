@@ -63,13 +63,18 @@ internal sealed class PlaylistCollectionPage
 
     private IReadOnlyList<PlaylistPackageCandidateRole?> ManualUnsupportedRoles { get; } = [];
 
-    /// <summary>一般ページの推測根拠です。明示された候補の探索後に対象の曲名と用途を当てます。</summary>
+    /// <summary>一般配布ページまたはDrive一覧の推測根拠です。明示された候補の探索後に対象の曲名と用途を当てます。</summary>
     internal PlaylistGeneralDistributionLinks GeneralDistributionLinks { get; }
 
-    /// <summary>要求元で一般探索ができる配布ページを返します。専用サービスからの転送では、共有中の解析結果を保ったまま明示情報だけを使います。</summary>
-    internal PlaylistCollectionPage ForDownloadRequest(Uri requestedUri)
-        => GeneralDistributionLinks != null && !PlaylistUrlAcquisitionWorkflow.CanSearchGeneralDistributionPage(requestedUri)
-            ? new(DownloadLinks, UnsupportedRoles, ManualUnsupportedRoles) : this;
+    /// <summary>要求先と応答先に応じて使える配布根拠を返します。Drive一覧の推測候補は専用一覧を要求した場合に使います。</summary>
+    internal PlaylistCollectionPage ForDownloadRequest(Uri requestedUri, Uri responseUri)
+    {
+        if (GeneralDistributionLinks == null) { return this; }
+        bool canUseInferredLinks = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(responseUri)
+            ? PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(requestedUri)
+            : PlaylistUrlAcquisitionWorkflow.CanSearchGeneralDistributionPage(requestedUri);
+        return canUseInferredLinks ? this : new(DownloadLinks, UnsupportedRoles, ManualUnsupportedRoles);
+    }
 
     /// <summary>選択した役割と後順位の追加素材について、配布欄に禁止スキームの候補しかなかったかを返します。</summary>
     internal bool HasOnlyUnsupportedSchemes(PlaylistPackageCandidateRole role)
@@ -261,11 +266,15 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     private static PlaylistCollectionPage ExtractDownloadPage(Uri responseUri, IHtmlDocument document, JToken json, CancellationToken token = default)
     {
+        Uri referenceBase = GetReferenceBase(document, responseUri);
+        if (IsGoogleDriveEmbeddedFolderPageUri(responseUri))
+        {
+            return new PlaylistCollectionPage([], generalDistributionLinks: ReadGoogleDriveFolderEntries(document, referenceBase, token));
+        }
         var links = new List<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>();
         IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = [];
         IReadOnlyList<PlaylistPackageCandidateRole?> manualUnsupportedRoles = [];
         PlaylistGeneralDistributionLinks general = null;
-        Uri referenceBase = GetReferenceBase(document, responseUri);
         if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json, out IReadOnlyList<Uri> relatedLinks) is { } shared)
         {
             links.AddRange(shared.links.Select(link => (link.Uri, link.Role, PlaylistCollectionDocumentKind.Download)));
