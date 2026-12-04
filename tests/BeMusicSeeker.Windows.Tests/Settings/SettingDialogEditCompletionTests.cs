@@ -1613,6 +1613,8 @@ public sealed class SettingDialogEditCompletionTests
                     Assert.AreEqual(Resources.Warning, dialogs.MessageRequests.Last(request =>
                         request.MessageBoxText.Contains(resolution.ConfiguredFolder!, StringComparison.Ordinal)).Caption);
 
+                    // 完了後も受理済みの起動後保守が背景で共通受付を取得する。次の初期化が受付Busyの誤表示にならないよう、実終端を待つ。
+                    AwaitStartupBackgroundCompletionOnDispatcher(viewModel, "tempdir-warning-settings-route-background");
                     Task<StartupInitializationResult> again = ((ISettingsDialogStatePort)viewModel).InitializeLibraryAsync(null);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(again, "tempdir-warning-settings-route-again");
                     again.GetAwaiter().GetResult();

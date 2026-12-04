@@ -183,6 +183,39 @@ public sealed class ApplicationDatabaseScopeTests
         finally { lease.Close(native.Dispose); }
     }
 
+    /// <summary>
+    /// Coreテストホストでは、8種のfactory接続すべてがinitialize時点でsynchronous=0であり、journal_modeはdeleteのままであることを保証します。
+    /// 一部のfactoryだけ同期設定が漏れる誤りと、同期の省略がjournal_modeなど他の永続化設定を変える誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void CoreTestHostDisablesDurableSyncOnEveryFactoryWithoutChangingJournalMode()
+    {
+        using var files = new DatabaseFiles();
+        var scope = new ApplicationDatabaseScope();
+        using (scope.OpenProviderConnection(files.Song)) { }
+        using (scope.OpenProviderConnection(files.Score)) { }
+        var observed = new List<(string Name, int Sync, string? Journal)>();
+        void Observe(string name, SQLiteConnection connection, bool file) => observed.Add((name,
+            connection.ExecuteScalar<int>("PRAGMA synchronous;"),
+            file ? connection.ExecuteScalar<string>("PRAGMA journal_mode;") : null));
+        using (scope.OpenSongWrite(files.Song, c => Observe("song-write", c, true))) { }
+        using (scope.OpenSongReadOnly(files.Song, c => Observe("song-readonly", c, true))) { }
+        using (scope.OpenScoreWrite(files.Score, c => Observe("score-write", c, true))) { }
+        using (scope.OpenScoreReadOnly(files.Score, c => Observe("score-readonly", c, true))) { }
+        using (scope.OpenReadOnly(files.Song, c => Observe("general-readonly", c, true))) { }
+        using (scope.OpenProviderConnection(files.Song, initialize: c => Observe("provider-file", c, true))) { }
+        using (scope.OpenProviderConnection(files.Song, SQLiteOpenFlags.ReadOnly | SQLiteOpenFlags.FullMutex,
+            c => Observe("provider-file-readonly", c, true))) { }
+        using (scope.OpenProviderConnection(":memory:", initialize: c => Observe("provider-memory", c, false))) { }
+
+        Assert.HasCount(8, observed);
+        foreach ((string name, int sync, string? journal) in observed)
+        {
+            Assert.AreEqual(0, sync, name);
+            if (!name.EndsWith("memory", StringComparison.Ordinal)) { Assert.AreEqual("delete", journal, name); }
+        }
+    }
+
     private static IDisposable Enter(ApplicationDatabaseScope scope, bool song) => song ? scope.EnterSong() : scope.EnterScore();
 
     private static IDisposable? TryEnter(ApplicationDatabaseScope scope, bool song, TimeSpan timeout) =>

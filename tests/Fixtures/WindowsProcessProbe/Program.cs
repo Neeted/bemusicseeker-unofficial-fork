@@ -25,6 +25,10 @@ internal static class Program
         {
             return WpfHostLifecycleProbe.RunAsync(args[1..]);
         }
+        if (args.Length == 2 && args[0] == "sqlite-sync")
+        {
+            return Task.FromResult(SQLiteDurableSyncProbe.Run(args[1]));
+        }
         if (args.Length == 2 && args[0] == "playback")
         {
             return Task.FromResult(PlaybackProbe.Run(args[1]));

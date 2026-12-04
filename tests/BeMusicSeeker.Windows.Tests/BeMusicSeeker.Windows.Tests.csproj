@@ -6,6 +6,10 @@
     <EnableMicrosoftTestingExtensionsHangDump>true</EnableMicrosoftTestingExtensionsHangDump>
   </PropertyGroup>
   <ItemGroup>
+    <!-- このテストホストだけ、製品のSQLite接続の確定ごとのディスク同期を省く。耐久性以外の挙動は変わらず、製品の実行時構成には入れない。 -->
+    <RuntimeHostConfigurationOption Include="BeMusicSeeker.Testing.DisableSQLiteDurableSync" Value="true" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="TestData/audio/*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

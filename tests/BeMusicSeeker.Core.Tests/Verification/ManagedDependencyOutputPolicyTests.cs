@@ -214,6 +214,19 @@ public sealed class ManagedDependencyOutputPolicyTests
     }
 
     /// <summary>
+    /// 製品出力のruntimeconfigにテスト専用のSQLite同期無効スイッチが含まれないことを保証します。
+    /// テストホスト向けの設定が製品の実行時構成へ漏れ、利用者のDBが耐久性を失う誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRuntimeConfigDoesNotContainSqliteDurableSyncTestSwitch()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(ResolveApplicationOutputDirectory(), "BeMusicSeeker.runtimeconfig.json")));
+        JsonElement properties = document.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties");
+        Assert.IsFalse(properties.TryGetProperty("BeMusicSeeker.Testing.DisableSQLiteDurableSync", out _));
+    }
+
+    /// <summary>
     /// lockを持つ各プロジェクトでwin-x64の復元入力とグラフを揃え、別RIDや旧依存グラフを消費する誤りを検出する。
     /// </summary>
     [TestMethod]
