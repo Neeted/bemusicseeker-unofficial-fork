@@ -1,13 +1,12 @@
 using System.Diagnostics;
 using BeMusicSeeker.TestSupport.Processes;
 using FlaUI.Core.AutomationElements;
-using FlaUI.Core.Definitions;
 using FlaUI.Core.Tools;
 using static BeMusicSeeker.Desktop.E2E.Tests.Fixtures.DesktopScenarioUi;
 
 namespace BeMusicSeeker.Desktop.E2E.Tests.Update;
 
-/// <summary>起動時の更新失敗の通知を、所有modalの存在・OKボタンのAutomationId・本文のText要素だけで観測・操作します。</summary>
+/// <summary>起動時の更新失敗の通知を、所有modalの存在・OKボタンのAutomationId・本文の文書で観測・操作します。</summary>
 /// <remarks>見出し・前置き・言語では特定しません。予期しない所有modalは閉じず、失敗として報告します。</remarks>
 internal static class UpdateFailureNotificationUi
 {
@@ -41,16 +40,14 @@ internal static class UpdateFailureNotificationUi
     }
 
     /// <summary>
-    /// 通知の本文を読みます。本文は、modal内のScrollViewerの子孫にあるText要素とし、ちょうど1個であることを要求します。
-    /// ボタン内のText要素は含めません。
+    /// 通知にある一つの文書から、表示範囲外を含む本文の全文を取得します。
     /// </summary>
     internal static string ReadMessage(Window notification)
     {
-        AutomationElement[] scrolls = notification.FindAllDescendants(cf => cf.ByClassName("ScrollViewer"));
-        Assert.AreEqual(1, scrolls.Length, "通知内のScrollViewerが一意に見つかりません。");
-        AutomationElement[] texts = scrolls[0].FindAllDescendants(cf => cf.ByControlType(ControlType.Text));
-        Assert.AreEqual(1, texts.Length, "通知本文のText要素が一意に見つかりません: " + string.Join(" | ", texts.Select(text => text.Name)));
-        return texts[0].Name;
+        // WPFは文書ビューアーとその子の文書をどちらもDocumentとして公開します。
+        AutomationElement[] viewers = notification.FindAllDescendants(cf => cf.ByClassName("FlowDocumentScrollViewer"));
+        Assert.AreEqual(1, viewers.Length, "通知本文の文書ビューアーが一意に見つかりません。");
+        return viewers[0].Patterns.Text.Pattern.DocumentRange.GetText(-1);
     }
 
     /// <summary>OKボタンをInvokeします。入力の前に期限を確認します。</summary>

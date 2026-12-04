@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 using BeMusicSeeker.Properties;
 
 namespace BeMusicSeeker.Views;
@@ -171,6 +172,7 @@ internal static class ThemedMessageBox
         var layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -192,31 +194,39 @@ internal static class ThemedMessageBox
         Grid.SetColumn(iconBlock, 0);
         layout.Children.Add(iconBlock);
 
-        var message = new TextBlock
+        var document = new FlowDocument(new Paragraph(new Run(messageBoxText ?? string.Empty)) { Margin = new Thickness(0) })
         {
-            Text = messageBoxText ?? string.Empty,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0),
+            PagePadding = new Thickness(8, 16, 16, 16),
+            FontSize = dialog.FontSize,
         };
-        message.SetResourceReference(TextBlock.ForegroundProperty, "App.TextBrush");
-
-        var messagePanel = new StackPanel
-        {
-            Orientation = Orientation.Vertical,
-        };
-        messagePanel.Children.Add(message);
+        document.SetResourceReference(FlowDocument.FontFamilyProperty, Models.AppFontService.UiResourceKey);
+        document.SetResourceReference(FlowDocument.ForegroundProperty, "App.TextBrush");
         if (!string.IsNullOrWhiteSpace(warningMessageBoxText))
         {
-            var warningMessage = new TextBlock
+            var warning = new Paragraph(new Run(warningMessageBoxText))
             {
-                Text = warningMessageBoxText,
-                TextWrapping = TextWrapping.Wrap,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 16, 0, 0),
             };
-            warningMessage.SetResourceReference(TextBlock.ForegroundProperty, "App.WarningTextBrush");
-            messagePanel.Children.Add(warningMessage);
+            warning.SetResourceReference(TextElement.ForegroundProperty, "App.WarningTextBrush");
+            document.Blocks.Add(warning);
         }
+
+        var viewer = new FlowDocumentScrollViewer
+        {
+            Document = document,
+            IsSelectionEnabled = true,
+            IsToolBarVisible = false,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = Math.Max(180, Math.Min(360, SystemParameters.WorkArea.Height * 0.55)),
+        };
+        viewer.SetResourceReference(Control.BackgroundProperty, "App.DialogBackgroundBrush");
+        viewer.Resources[typeof(ScrollViewer)] = dialog.FindResource("App.Canonical.ScrollViewerStyle");
+        Grid.SetColumn(viewer, 1);
+        layout.Children.Add(viewer);
 
         CheckBox acknowledgment = null;
         if (acknowledgmentText != null)
@@ -224,25 +234,13 @@ internal static class ThemedMessageBox
             acknowledgment = new CheckBox
             {
                 Content = acknowledgmentText,
-                Margin = new Thickness(0, 12, 0, 0)
+                Margin = new Thickness(8, 0, 16, 16)
             };
             acknowledgment.SetResourceReference(FrameworkElement.StyleProperty, "App.Canonical.CheckBoxStyle");
-            messagePanel.Children.Add(acknowledgment);
+            Grid.SetRow(acknowledgment, 1);
+            Grid.SetColumn(acknowledgment, 1);
+            layout.Children.Add(acknowledgment);
         }
-
-        var messageScroll = new ScrollViewer
-        {
-            Content = messagePanel,
-            MaxHeight = Math.Max(180, Math.Min(360, SystemParameters.WorkArea.Height * 0.55)),
-            Padding = new Thickness(8, 16, 16, 16),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            CanContentScroll = false,
-        };
-        messageScroll.SetResourceReference(FrameworkElement.StyleProperty, "App.Canonical.WindowBodyScrollViewerStyle");
-        Grid.SetRow(messageScroll, 0);
-        Grid.SetColumn(messageScroll, 1);
-        layout.Children.Add(messageScroll);
 
         var buttons = new StackPanel
         {
@@ -250,7 +248,7 @@ internal static class ThemedMessageBox
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(16, 0, 16, 16),
         };
-        Grid.SetRow(buttons, 1);
+        Grid.SetRow(buttons, 2);
         Grid.SetColumnSpan(buttons, 2);
         layout.Children.Add(buttons);
 

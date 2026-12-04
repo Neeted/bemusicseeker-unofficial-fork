@@ -18,10 +18,8 @@
   <StackPanel Margin="20">
     <TextBlock x:Name="FailureMessage" TextWrapping="Wrap" Margin="0,0,0,12"
                Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PendingRestoreMessage, Mode=OneWay}" />
-    <ScrollViewer Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}" MaxHeight="180" Margin="0,0,0,12"
-                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <TextBlock x:Name="FailureCause" TextWrapping="Wrap" />
-    </ScrollViewer>
+    <TextBox x:Name="FailureCause" Style="{StaticResource App.Canonical.DialogMessageTextBoxStyle}" MaxHeight="180" Margin="0,0,0,12"
+             AutomationProperties.LabeledBy="{Binding ElementName=FailureMessage}" />
     <TextBlock x:Name="ResetWarning" TextWrapping="Wrap" Margin="0,0,0,16"
                Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PendingRestoreResetWarning, Mode=OneWay}" />
     <WrapPanel HorizontalAlignment="Right">
