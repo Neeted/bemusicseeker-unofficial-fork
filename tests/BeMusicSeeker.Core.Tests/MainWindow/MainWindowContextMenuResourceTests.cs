@@ -556,7 +556,7 @@ public sealed class MainWindowContextMenuResourceTests
         Assert.AreEqual(Settings.DefaultTreeViewWidth, MainWindowViewSettingsPolicy.ResolveTreeViewWidthForSave(0d, double.NaN, 0d));
     }
 
-    /// <summary>DriveのIDと不透明なresourcekeyを繰り返し変換しても保持します。DropboxとOneDriveの対応URLを変換し、別ホストのクエリに埋め込まれた同じ形式は保持します。</summary>
+    /// <summary>Driveの共有4形式でIDと不透明なresourcekeyを繰り返し変換しても保持し、既存の取得URLの確認パラメータも維持します。</summary>
     [TestMethod]
     public void PlaylistUrlDownload_NormalizesCloudStorageShareUrls()
     {
@@ -589,25 +589,6 @@ public sealed class MainWindowContextMenuResourceTests
                     }
                 }
             }
-        }
-        Assert.AreEqual(
-            "https://www.dropbox.com/scl/fi/token/package.zip?rlkey=key&dl=1",
-            PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri("https://www.dropbox.com/scl/fi/token/package.zip?rlkey=key&dl=0")).ToString());
-        Assert.AreEqual(
-            "https://notdropbox.com/scl/fi/token/package.zip?dl=0",
-            PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri("https://notdropbox.com/scl/fi/token/package.zip?dl=0")).ToString());
-        (string Input, string Output)[] legacyShares =
-        [
-            ("https://www.dropbox.com/s/token/package.zip?dl=0", "https://dl.dropboxusercontent.com/s/token/package.zip"),
-            ("https://dl.dropbox.com/sh/token/package.zip?dl=0", "https://dl.dropboxusercontent.com/sh/token/package.zip"),
-            ("https://onedrive.live.com/redir?resid=abc&authkey=xyz", "https://onedrive.live.com/download?resid=abc&authkey=xyz")
-        ];
-        foreach ((string input, string output) in legacyShares)
-        {
-            Assert.AreEqual(output, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri(input)).AbsoluteUri);
-
-            string embedded = "https://example.invalid/redirect/archive?next=" + input + "&label=keep";
-            Assert.AreEqual(embedded, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(new Uri(embedded)).AbsoluteUri);
         }
     }
 

@@ -345,6 +345,36 @@ public sealed class PlaylistCollectionPageTests
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body, [.. expected]);
     }
 
+    /// <summary>旧venueのアンカーから拡張子なしのDropbox・OneDrive配布を採用し、未知形式やOneDriveのフォルダは除きます。通常の書庫と共有URLの掲載順・配布役割も確認します。</summary>
+    [TestMethod]
+    public void LegacyVenue_CollectsExtensionlessFileSharesInDistributionOrder()
+    {
+        var uri = new Uri("https://venue.bmssearch.net/entry/17/");
+        const string html = """
+            <a href="https://files.invalid/body.zip">本体</a><br>
+            <a href="https://www.dropbox.com/s/Body">Mirror</a><br>
+            <a href="https://dl.dropbox.com/sh/Direct">Mirror</a><br>
+            <a href="https://1drv.ms/u/s!Ab_C">Mirror</a><br>
+            <a href="https://1drv.ms/f/s!Folder">Mirror</a><br>
+            <a href="https://www.dropbox.com/home/Unrelated">Mirror</a><br>
+            <a href="https://1drv.ms/u/Unrelated">Mirror</a><br>
+            <a href="https://dropbox.com/scl/fo/Extra/?raw=1">BGA</a><br>
+            <a href="https://1drv.ms/u/c/Owner/Ab_C">Mirror</a><br>
+            <a href="https://files.invalid/extra.7z">Mirror</a>
+            """;
+        var page = PlaylistCollectionPage.Parse(uri, html, PlaylistCollectionDocumentKind.Download);
+
+        const PlaylistCollectionDocumentKind download = PlaylistCollectionDocumentKind.Download;
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Diff,
+            ("https://files.invalid/body.zip", PlaylistPackageCandidateRole.Body, download),
+            ("https://www.dropbox.com/s/Body?dl=1", PlaylistPackageCandidateRole.Body, download),
+            ("https://dl.dropbox.com/sh/Direct", PlaylistPackageCandidateRole.Body, download),
+            ("https://1drv.ms/u/s!Ab_C?download=1", PlaylistPackageCandidateRole.Body, download),
+            ("https://dropbox.com/scl/fo/Extra/?dl=1", PlaylistPackageCandidateRole.Additional, download),
+            ("https://1drv.ms/u/c/Owner/Ab_C?download=1", PlaylistPackageCandidateRole.Additional, download),
+            ("https://files.invalid/extra.7z", PlaylistPackageCandidateRole.Additional, download));
+    }
+
     /// <summary>旧venueの独立した一般アンカーが同じURIに本体とBGAを掲載した場合、掲載順によらず両方の役割を保ち、同じ役割の重複を除きます。</summary>
     [TestMethod]
     [DataRow("本体", "BGA")]
@@ -694,6 +724,57 @@ public sealed class PlaylistCollectionPageTests
     {
         Uri original = new(url);
         Assert.AreEqual(normalized ?? original.AbsoluteUri, PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(original).AbsoluteUri);
+    }
+
+    /// <summary>対応するDropbox・OneDrive共有URLはパスとクエリの有意な表記を保ち、配信モードだけを確定します。対象外URIはそのまま返します。</summary>
+    [TestMethod]
+    [DataRow("https://www.dropbox.com/s/MixId", "https://www.dropbox.com/s/MixId", "dl=1")]
+    [DataRow("http://dropbox.com/sh/MixId/", "http://dropbox.com/sh/MixId/", "dl=1")]
+    [DataRow("https://www.dropbox.com/scl/fi/MixId/Folder%2FName/file?dl=0&rlkey=Ab%2fc+De&raw=1&Tag=Va%26l&dl=2&Tag=x%3dy&raw&DL=keep&flag#part",
+        "https://www.dropbox.com/scl/fi/MixId/Folder%2FName/file?rlkey=Ab%2fc+De&Tag=Va%26l&Tag=x%3dy&DL=keep&flag#part", "dl=1")]
+    [DataRow("https://dropbox.com/scl/fo/Folder/?raw=1&preview=Sub%2FChart%3F.bms&dl=0", "https://dropbox.com/scl/fo/Folder/?preview=Sub%2FChart%3F.bms", "dl=1")]
+    [DataRow("https://dl.dropbox.com/sh/MixId/package.zip?dl=0&raw=1", null, null)]
+    [DataRow("http://dl.dropboxusercontent.com/s/MixId?rlkey=X&dl=0", null, null)]
+    [DataRow("https://www.dropbox.com/s/?dl=0", null, null)]
+    [DataRow("https://www.dropbox.com/scl/fo//Filename?dl=0", null, null)]
+    [DataRow("https://www.dropbox.com/S/Case?dl=0", null, null)]
+    [DataRow("https://www.dropbox.com/scl/xy/MixId?dl=0", null, null)]
+    [DataRow("ftp://www.dropbox.com/s/MixId?dl=0", null, null)]
+    [DataRow("https://db.tt/MixId?dl=0", null, null)]
+    [DataRow("https://files.dropbox.com/scl/fi/MixId?dl=0", null, null)]
+    [DataRow("https://www.dropbox.com.other.invalid/s/MixId?dl=0", null, null)]
+    [DataRow("https://example.invalid/redirect?next=https://www.dropbox.com/s/MixId?dl=0&label=keep", null, null)]
+    [DataRow("https://1drv.ms/u/s!aB?download=0&e=Q%2B%2f&download=2&Other=a+b&Other=%26&Download=keep",
+        "https://1drv.ms/u/s!aB?e=Q%2B%2f&Other=a+b&Other=%26&Download=keep", "download=1")]
+    [DataRow("https://1drv.ms/u/c/Id-X/f%2FQ?e=Keep", "https://1drv.ms/u/c/Id-X/f%2FQ?e=Keep", "download=1")]
+    [DataRow("https://1drv.ms/f/s!Folder?download=0", null, null)]
+    [DataRow("https://1drv.ms/u/s!?download=0", null, null)]
+    [DataRow("https://1drv.ms/u/s!aB/more?download=0", null, null)]
+    [DataRow("https://1drv.ms/u/c//Share?download=0", null, null)]
+    [DataRow("https://1drv.ms/u/c/Owner/?download=0", null, null)]
+    [DataRow("https://1drv.ms/u/unknown?download=0", null, null)]
+    [DataRow("https://1drv.ms.other.invalid/u/s!aB?download=0", null, null)]
+    [DataRow("https://onedrive.live.com/redir?resid=abc&authkey=xyz", null, null)]
+    [DataRow("https://example.invalid/redirect?next=https://1drv.ms/u/s!aB?download=0&label=keep", null, null)]
+    [DataRow("https://example.invalid/redirect?next=https://onedrive.live.com/redir?resid=abc&authkey=xyz", null, null)]
+    public void NormalizeDownloadUri_UsesSupportedDropboxAndOneDriveFileShares(string url, string? withoutMode, string? mode)
+    {
+        Uri original = new(url);
+        Uri normalized = PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(original);
+
+        if (withoutMode == null)
+        {
+            Assert.AreEqual(original.AbsoluteUri, normalized.AbsoluteUri);
+            return;
+        }
+
+        var expected = new Uri(withoutMode);
+        Assert.AreEqual(expected.GetLeftPart(UriPartial.Path), normalized.GetLeftPart(UriPartial.Path));
+        Assert.AreEqual(expected.Fragment, normalized.Fragment);
+        string[] query = normalized.Query.Length == 0 ? [] : normalized.Query[1..].Split('&');
+        Assert.AreEqual(1, query.Count(part => part == mode));
+        string[] expectedQuery = expected.Query.Length == 0 ? [] : expected.Query[1..].Split('&');
+        CollectionAssert.AreEqual(expectedQuery, query.Where(part => part != mode).ToArray());
     }
 
     private static void AssertLinks(PlaylistCollectionPage page, string md5, PlaylistPackageCandidateRole inheritedRole,

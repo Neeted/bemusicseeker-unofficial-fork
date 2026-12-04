@@ -80,13 +80,6 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
     private static readonly string[] DownloadAndInstallArchiveExtensions = [".zip", ".7z", ".rar", ".lzh"];
 
-    private static readonly Regex dropBoxRegex = new("^https?://(?:(?:www|dl)\\.dropbox\\.com|dl\\.dropboxusercontent\\.com)/(sh?)/([^?]*)\\.([^?]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex gdriveRegex = new("https?://drive\\.google\\.com/(file/d/|open\\?id=)([^/]*)(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex odriveRegex = new("^https?://onedrive\\.live\\.com/redir\\?(.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-
     private readonly IPlaylistUrlDownloadGateway _downloadGateway;
 
     private readonly Action<string> log;
@@ -134,7 +127,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
     }
 
-    /// <summary>scheme/hostの表記とfragmentを正規化し、path/queryと共有file IDの大小文字を保持する実体キーを返します。</summary>
+    /// <summary>共有先の別名と配信モードを吸収し、パス・クエリ・共有ファイルIDの有意な差を保つ実体キーを返します。</summary>
     internal static string CreatePlaylistUrlDownloadKey(Uri uri)
     {
         return CreateDownloadKeyCore(uri);
@@ -194,6 +187,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return string.Empty;
         }
+        if (IsHttpOrHttps(uri) && IsDropboxDownloadLink(uri))
+        {
+            string query = string.Join("&", KeepShareQueryParts(uri, "dl", "raw"));
+            // 既定ポートのHTTPはHTTPSの同じ配布物へ転送されるため、比較時のschemeを揃えます。
+            return new UriBuilder(uri)
+            {
+                Scheme = uri.IsDefaultPort ? Uri.UriSchemeHttps : uri.Scheme,
+                Host = "www.dropbox.com",
+                Port = uri.IsDefaultPort ? -1 : uri.Port,
+                Query = query.Length == 0 ? string.Empty : "?" + query,
+                Fragment = string.Empty
+            }.Uri.AbsoluteUri;
+        }
         Uri normalizedUri = NormalizeDownloadUri(uri);
         string googleDriveFileId = ExtractGoogleDriveFileId(normalizedUri);
         if (!string.IsNullOrWhiteSpace(googleDriveFileId) && IsGoogleDriveHost(normalizedUri))
@@ -243,51 +249,57 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         return DownloadAndInstallArchiveExtensions.Any(extension => fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string NormalizeDownloadUrlString(string input)
-    {
-        if (string.IsNullOrWhiteSpace(input))
+    private static bool IsDropboxShareHost(Uri uri)
+        => uri.Host is "dropbox.com" or "www.dropbox.com";
+
+    private static bool HasDropboxSharePath(Uri uri)
+        => uri.AbsolutePath.Split('/') is
+            ["", "s" or "sh", { Length: > 0 }, ..] or
+            ["", "scl", "fi" or "fo", { Length: > 0 }, ..];
+
+    private static bool IsDropboxDownloadLink(Uri uri)
+        => (IsDropboxShareHost(uri) || uri.Host is "dl.dropbox.com" or "dl.dropboxusercontent.com")
+            && HasDropboxSharePath(uri);
+
+    private static bool IsOneDriveFileShare(Uri uri)
+        => uri.Host == "1drv.ms" && (uri.AbsolutePath.Split('/') switch
         {
-            return input;
+            ["", "u", { Length: > 2 } shortId] => shortId.StartsWith("s!", StringComparison.Ordinal),
+            ["", "u", "c", { Length: > 0 }, { Length: > 0 }] => true,
+            _ => false
+        });
+
+    private static Uri SetShareDownloadMode(Uri uri, string mode, string otherMode = null)
+        => new UriBuilder(uri)
+        {
+            Query = "?" + string.Join("&", KeepShareQueryParts(uri, mode, otherMode).Append(mode + "=1"))
+        }.Uri;
+
+    private static IEnumerable<string> KeepShareQueryParts(Uri uri, string mode, string otherMode = null)
+    {
+        if (uri.Query.Length <= 1) { yield break; }
+
+        // 配布先やアクセスキーを変えないよう、制御名の識別にだけ復号を使います。
+        foreach (string part in uri.Query[1..].Split('&'))
+        {
+            int separator = part.IndexOf('=');
+            string name = Uri.UnescapeDataString(separator < 0 ? part : part[..separator]);
+            if (name != mode && name != otherMode)
+            {
+                yield return part;
+            }
         }
-        string text = NormalizeDropboxDownloadUrlString(input);
-        text = NormalizeGoogleDriveDownloadUrlString(text);
-        text = odriveRegex.Replace(text, "https://onedrive.live.com/download?$1");
-        return text;
     }
 
-    private static string NormalizeDropboxDownloadUrlString(string input)
+    private static Uri NormalizeGoogleDriveDownloadUri(Uri uri)
     {
-        string text = dropBoxRegex.Replace(input, "https://dl.dropboxusercontent.com/$1/$2.$3");
-        if (!string.Equals(text, input, StringComparison.Ordinal))
-        {
-            return text;
-        }
-        if (!Uri.TryCreate(input, UriKind.Absolute, out Uri uri))
-        {
-            return input;
-        }
-        string host = uri.Host ?? string.Empty;
-        if (!IsExactHostOrSubdomain(host, "dropbox.com")
-            || !uri.AbsolutePath.StartsWith("/scl/fi/", StringComparison.OrdinalIgnoreCase))
-        {
-            return input;
-        }
-        return SetUriQueryParameter(uri, "dl", "1").ToString();
-    }
-
-    private static string NormalizeGoogleDriveDownloadUrlString(string input)
-    {
-        if (!Uri.TryCreate(input, UriKind.Absolute, out Uri uri))
-        {
-            return gdriveRegex.Replace(input, "https://drive.usercontent.google.com/download?id=$2&export=download");
-        }
         string host = uri.Host ?? string.Empty;
         if (host.Equals("drive.google.com", StringComparison.OrdinalIgnoreCase))
         {
             string fileId = ExtractGoogleDriveFileId(uri);
             if (!string.IsNullOrWhiteSpace(fileId))
             {
-                return BuildGoogleDriveDownloadUri(fileId, GetQueryParameter(uri, "resourcekey")).ToString();
+                return BuildGoogleDriveDownloadUri(fileId, GetQueryParameter(uri, "resourcekey"));
             }
         }
         if (host.Equals("docs.google.com", StringComparison.OrdinalIgnoreCase)
@@ -296,19 +308,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             string fileId = GetQueryParameter(uri, "id");
             if (!string.IsNullOrWhiteSpace(fileId))
             {
-                return BuildGoogleDriveDownloadUri(fileId, GetQueryParameter(uri, "resourcekey")).ToString();
+                return BuildGoogleDriveDownloadUri(fileId, GetQueryParameter(uri, "resourcekey"));
             }
         }
         if (host.Equals("drive.usercontent.google.com", StringComparison.OrdinalIgnoreCase)
             && uri.AbsolutePath.Equals("/download", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(GetQueryParameter(uri, "id")))
         {
-            return SetUriQueryParameter(uri, "export", "download").ToString();
+            return SetUriQueryParameter(uri, "export", "download");
         }
-        return input;
+        return uri;
     }
 
-    /// <summary>対応する共有URL自体を取得用へ変換し、DriveのresourcekeyやPixeldrainのファイルIDを保持します。</summary>
+    /// <summary>対応する共有URLを取得用へ変換し、対象ファイルの指定や取得に必要なキーを保持します。</summary>
     internal static Uri NormalizeDownloadUri(Uri uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)
@@ -318,9 +330,22 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         try
         {
             string pixelDrainId = ReadPixelDrainFileId(uri, "/u/");
-            return pixelDrainId != null
-                ? new Uri("https://pixeldrain.com/api/file/" + pixelDrainId)
-                : new Uri(NormalizeDownloadUrlString(uri.ToString()), UriKind.Absolute);
+            if (pixelDrainId != null)
+            {
+                return new Uri("https://pixeldrain.com/api/file/" + pixelDrainId);
+            }
+            if (IsHttpOrHttps(uri))
+            {
+                if (IsDropboxShareHost(uri) && HasDropboxSharePath(uri))
+                {
+                    return SetShareDownloadMode(uri, "dl", "raw");
+                }
+                if (IsOneDriveFileShare(uri))
+                {
+                    return SetShareDownloadMode(uri, "download");
+                }
+            }
+            return NormalizeGoogleDriveDownloadUri(uri);
         }
         catch (UriFormatException)
         {
@@ -488,7 +513,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         {
             return true;
         }
-        if (ReadPixelDrainFileId(uri, "/api/file/") != null || IsKnownDownloadLandingPageUri(uri))
+        if (ReadPixelDrainFileId(uri, "/api/file/") != null || IsKnownDownloadLandingPageUri(uri)
+            || IsDropboxDownloadLink(uri) || IsOneDriveFileShare(uri))
         {
             return true;
         }

@@ -2405,7 +2405,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         return workspace;
     }
 
-    /// <summary>queryキー/値、共有IDのcase差は二本文を保存します。同じ表現は異なる経路で本文だけが変わっても共有し、選択順で一件の完全な原本を返します。</summary>
+    /// <summary>クエリのキー・値、共有IDの大小文字やDropboxのpreviewが異なる場合は二本文を保存します。既定ポートのDropboxではHTTP直接URLとHTTPS共有URLで一件の完全な原本を返し、非既定ポートではschemeの差を保持します。</summary>
     [TestMethod]
     [DataRow("https://example.invalid/package.zip?Token=a", "https://example.invalid/package.zip?token=a", false)]
     [DataRow("https://example.invalid/package.zip?token=Song", "https://example.invalid/package.zip?token=song", false)]
@@ -2414,6 +2414,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("HTTPS://EXAMPLE.invalid/package.zip#first", "https://example.invalid/package.zip#second", true)]
     [DataRow("https://drive.google.com/file/d/AbC/view?resourcekey=first", "https://drive.usercontent.google.com/download?id=AbC&resourcekey=second&confirm=t&uuid=volatile", true)]
     [DataRow("https://www.mediafire.com/file/AbC/package.zip/file", "https://download123.mediafire.com/other/AbC/package.zip", true)]
+    [DataRow("http://dl.dropboxusercontent.com/s/MixId", "https://www.dropbox.com/s/MixId?raw=1&dl=0", true)]
+    [DataRow("http://www.dropbox.com:8443/s/MixId", "https://www.dropbox.com:8443/s/MixId", false)]
+    [DataRow("https://www.dropbox.com/scl/fo/Folder?rlkey=AbC&preview=TrackA.bms", "https://dropbox.com/scl/fo/Folder?rlkey=AbC&preview=TrackB.bms", false)]
     public async Task DownloadCandidate_PreservesSignificantUrlCaseAndSuppressesSameFile(string firstUrl, string secondUrl, bool duplicate)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
