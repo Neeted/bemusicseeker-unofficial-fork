@@ -14,8 +14,6 @@ namespace BeMusicSeeker.ViewModels;
 
 internal sealed partial class PlaylistCollectionWorkflow
 {
-    private static readonly PlaylistCollectionPages EmptyDownloadPage = new(new PlaylistCollectionPage([]), null, null, null);
-
     private readonly Dictionary<(string Uri, bool Reopen), Task<Hop>> requests = [];
     private readonly Dictionary<Task<Hop>, string> downloadRequests = [];
     private readonly ConcurrentDictionary<(Representation Response, bool Reopen), TaskCompletionSource<Payload>> payloads = new();
@@ -182,7 +180,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     else
                     {
                         string text = await transfer.ReadCollectionPageAsync(response, options, token).ConfigureAwait(false);
-                        payload = new Payload(Page: await ParseResponsePageAsync(final, text).ConfigureAwait(false));
+                        payload = new Payload(Page: await transfer.ParseCollectionPagesAsync(final, text, token).ConfigureAwait(false));
                         if (text == null) { transfer.LogDownload("playlist_collection page_blocked host=" + final.Host); }
                     }
                 }
@@ -248,27 +246,13 @@ internal sealed partial class PlaylistCollectionWorkflow
             path = null;
         }
         PlaylistCollectionPages page;
-        try { page = await ParseResponsePageAsync(response.ResponseUri, text).ConfigureAwait(false); }
+        try { page = await transfer.ParseCollectionPagesAsync(response.ResponseUri, text, token).ConfigureAwait(false); }
         catch (OperationCanceledException failure) when (selected != null && path != null && IsCancellation(failure, token))
         {
             // 利用者取消でも完読済み実体を最終受付へ渡せるようにします。終了要求は最終受付で判定します。
             page = null;
         }
         return new Payload(path, page, FileSizeExceeded: fileSizeExceeded);
-    }
-
-    private async Task<PlaylistCollectionPages> ParseResponsePageAsync(Uri uri, string text)
-    {
-        if (text == null) { return null; }
-        if (string.IsNullOrWhiteSpace(text)) { return EmptyDownloadPage; }
-        if (PlaylistCollectionJson.Parse(text) is { } json)
-        {
-            return PlaylistUrlAcquisitionWorkflow.ParseCollectionJsonPages(uri, json);
-        }
-        if (PlaylistHtmlDocument.StartsLikeJson(text)) { return EmptyDownloadPage; }
-
-        PlaylistCollectionPage page = await transfer.ParseDownloadHtmlPageAsync(uri, text, token).ConfigureAwait(false);
-        return page == null ? EmptyDownloadPage : new PlaylistCollectionPages(page, null, null, null);
     }
 
     // 同じ書庫形式は名前が異なっても一度検査します。単体譜面は実効名で検査します。

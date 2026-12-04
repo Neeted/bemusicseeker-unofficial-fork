@@ -108,14 +108,6 @@ internal sealed class PlaylistCollectionPage
         => (inheritedRole is PlaylistPackageCandidateRole.Package or PlaylistPackageCandidateRole.Additional)
             && role != PlaylistPackageCandidateRole.Additional ? PlaylistPackageCandidateRole.Package : role ?? inheritedRole;
 
-    /// <summary>最終応答 URI を基準として、取得済み文書を解析します。未対応または解析不能な文書の候補は空です。</summary>
-    /// <param name="responseUri">リダイレクト後も含む実際の応答 URI。</param>
-    /// <param name="text">取得済みの本文。</param>
-    /// <param name="kind">明示された文書の種類。</param>
-    /// <returns>対象ごとに配布候補を参照できるページ。</returns>
-    internal static PlaylistCollectionPage Parse(Uri responseUri, string text, PlaylistCollectionDocumentKind kind)
-        => PlaylistUrlAcquisitionWorkflow.ParseCollectionPage(responseUri, text, kind);
-
     /// <summary>対象譜面に対応する明示配布候補を取得します。難度表では対象 MD5 に一致する行だけを返します。</summary>
     /// <param name="chartMd5">対象譜面の MD5。</param>
     /// <param name="inheritedRole">より具体的な役割をページが示さない場合に継ぐ役割。</param>
@@ -195,34 +187,34 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             ParseCollectionVenueManifest(uri, json));
     }
 
-    /// <summary>単体URL取得と共通のページ解析器を使い、収集向けの候補を抽出します。</summary>
-    internal static PlaylistCollectionPage ParseCollectionPage(Uri responseUri, string text, PlaylistCollectionDocumentKind kind)
-    {
-        if (!PlaylistCollectionJson.IsHttpUri(responseUri))
-        {
-            return new PlaylistCollectionPage(Array.Empty<(Uri, PlaylistPackageCandidateRole?, PlaylistCollectionDocumentKind)>());
-        }
-        JToken json = PlaylistCollectionJson.Parse(text);
-        return kind switch
-        {
-            PlaylistCollectionDocumentKind.TableHeader => ParseCollectionTableHeader(responseUri, json) ?? new PlaylistCollectionPage([]),
-            PlaylistCollectionDocumentKind.TableData => ParseCollectionTableData(responseUri, json),
-            PlaylistCollectionDocumentKind.VenueManifest => ParseCollectionVenueManifest(responseUri, json) ?? new PlaylistCollectionPage([]),
-            _ => json != null || StartsLikeJson(text)
-                ? ExtractDownloadPage(responseUri, null, json)
-                : ParseDownloadHtmlPage(responseUri, text)
-        };
-    }
+    private static readonly PlaylistCollectionPages EmptyDownloadPages = new(new PlaylistCollectionPage([]), null, null, null);
 
-    private static PlaylistCollectionPage ParseDownloadHtmlPage(Uri uri, string text)
+    /// <summary>取得済みの応答本文から、用途別の解析済みページを返します。本文の文書判定を収集の取得経路と一か所で共有します。</summary>
+    /// <param name="responseUri">リダイレクト後も含む実際の応答 URI。</param>
+    /// <param name="text">取得済みの本文。取得が打ち切られた場合は <see langword="null"/>。</param>
+    /// <param name="token">操作の取消。</param>
+    /// <returns>
+    /// 本文が <see langword="null"/> なら <see langword="null"/>。単独のJSONは受理できた用途のページ、HTMLは配布ページです。
+    /// 空白だけの本文、JSONとして読めないJSONの書き出し、HTML解析の期限超過は、空の配布ページです。
+    /// </returns>
+    /// <remarks>JSONの判定は呼出し元のスレッドで行い、HTMLの解析だけをワーカーへ渡します。</remarks>
+    internal async Task<PlaylistCollectionPages> ParseCollectionPagesAsync(Uri responseUri, string text, CancellationToken token)
     {
-        using IHtmlDocument document = PlaylistHtmlDocument.Parse(text);
-        return ExtractDownloadPage(uri, document, null);
+        if (text == null) { return null; }
+        if (string.IsNullOrWhiteSpace(text)) { return EmptyDownloadPages; }
+        if (PlaylistCollectionJson.Parse(text) is { } json)
+        {
+            return ParseCollectionJsonPages(responseUri, json);
+        }
+        if (StartsLikeJson(text)) { return EmptyDownloadPages; }
+
+        PlaylistCollectionPage page = await ParseDownloadHtmlPageAsync(responseUri, text, token).ConfigureAwait(false);
+        return page == null ? EmptyDownloadPages : new PlaylistCollectionPages(page, null, null, null);
     }
 
     /// <summary>復号済みの配布ページをワーカーで解析し、DOMの破棄まで待ちます。操作取消では探索トークン付きの取消を返します。</summary>
     /// <returns>配布候補の解析結果。解析期限に達した文書は診断を記録し、nullを返します。</returns>
-    internal Task<PlaylistCollectionPage> ParseDownloadHtmlPageAsync(Uri uri, string text, CancellationToken token)
+    private Task<PlaylistCollectionPage> ParseDownloadHtmlPageAsync(Uri uri, string text, CancellationToken token)
         => Task.Run(() => ParseDownloadHtmlOnWorkerAsync(uri, text, token), token);
 
     private async Task<PlaylistCollectionPage> ParseDownloadHtmlOnWorkerAsync(Uri uri, string text, CancellationToken token)
@@ -310,41 +302,38 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             ? new PlaylistCollectionPage([(dataUri, null, PlaylistCollectionDocumentKind.TableData)]) : null;
     }
 
-    private static PlaylistCollectionPage ParseCollectionTableData(Uri responseUri, JToken json)
+    private static PlaylistCollectionPage ParseCollectionTableData(Uri responseUri, JArray rows)
     {
         var index = new Dictionary<string, List<PlaylistCollectionPageLink>>(StringComparer.OrdinalIgnoreCase);
         var unsupported = new Dictionary<string, List<PlaylistPackageCandidateRole>>(StringComparer.OrdinalIgnoreCase);
-        if (json is JArray rows)
+        foreach (JObject row in rows.OfType<JObject>())
         {
-            foreach (JObject row in rows.OfType<JObject>())
+            string md5 = PlaylistCollectionJson.ReadString(row["md5"]);
+            if (!PlaylistCollectionJson.IsChartMd5(md5))
             {
-                string md5 = PlaylistCollectionJson.ReadString(row["md5"]);
-                if (!PlaylistCollectionJson.IsChartMd5(md5))
-                {
-                    continue;
-                }
-                if (!index.TryGetValue(md5, out List<PlaylistCollectionPageLink> links))
-                {
-                    links = [];
-                    index.Add(md5, links);
-                }
-                AddLink(row["url"], PlaylistPackageCandidateRole.Body);
-                AddLink(row["url_diff"], PlaylistPackageCandidateRole.Diff);
+                continue;
+            }
+            if (!index.TryGetValue(md5, out List<PlaylistCollectionPageLink> links))
+            {
+                links = [];
+                index.Add(md5, links);
+            }
+            AddLink(row["url"], PlaylistPackageCandidateRole.Body);
+            AddLink(row["url_diff"], PlaylistPackageCandidateRole.Diff);
 
-                void AddLink(JToken value, PlaylistPackageCandidateRole role)
+            void AddLink(JToken value, PlaylistPackageCandidateRole role)
+            {
+                if (PlaylistCollectionJson.TryResolveHttpUri(responseUri, value, out Uri uri))
                 {
-                    if (PlaylistCollectionJson.TryResolveHttpUri(responseUri, value, out Uri uri))
+                    links.Add(new PlaylistCollectionPageLink(uri, role, PlaylistCollectionDocumentKind.Download));
+                }
+                else if (uri is { IsAbsoluteUri: true })
+                {
+                    if (!unsupported.TryGetValue(md5, out List<PlaylistPackageCandidateRole> rejected))
                     {
-                        links.Add(new PlaylistCollectionPageLink(uri, role, PlaylistCollectionDocumentKind.Download));
+                        unsupported.Add(md5, rejected = []);
                     }
-                    else if (uri is { IsAbsoluteUri: true })
-                    {
-                        if (!unsupported.TryGetValue(md5, out List<PlaylistPackageCandidateRole> rejected))
-                        {
-                            unsupported.Add(md5, rejected = []);
-                        }
-                        rejected.Add(role);
-                    }
+                    rejected.Add(role);
                 }
             }
         }

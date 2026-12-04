@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
+using Ribbit.Net;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
@@ -62,10 +63,36 @@ internal static class PlaylistManualUrlTestSupport
     internal static PlaylistManualUrlTarget Input(Uri uri, bool diff)
         => new(uri, null, diff ? PlaylistPackageCandidateRole.Diff : PlaylistPackageCandidateRole.Body, false);
 
-    internal static Uri? FirstBodyLink(Uri uri, string page)
-        => PlaylistCollectionPage.Parse(uri, page, PlaylistCollectionDocumentKind.Download)
-            .GetLinks(null, PlaylistPackageCandidateRole.Body).FirstOrDefault(link => link is
-            { Role: PlaylistPackageCandidateRole.Body, Kind: PlaylistCollectionDocumentKind.Download })?.Uri;
+    /// <summary>応答URIと本文を、本番の収集と同じ入口へ渡して用途別のページを得ます。通信は禁止し、時計は進めないので解析期限は成立しません。</summary>
+    internal static Task<PlaylistCollectionPages?> ParseCollectionPagesAsync(Uri responseUri, string text, CancellationToken cancellationToken)
+        => new PlaylistUrlAcquisitionWorkflow(new NoNetworkGateway(), _ => { }, new ManualRequestTimeProvider())
+            .ParseCollectionPagesAsync(responseUri, text, cancellationToken);
+
+    /// <summary>応答の本文を本番の入口で解析し、先頭の本体リンクを返します。配布ページが得られない場合は表明に失敗します。</summary>
+    internal static async Task<Uri?> FirstBodyLinkAsync(Uri uri, string page, CancellationToken cancellationToken)
+    {
+        PlaylistCollectionPages pages = await ParseCollectionPagesAsync(uri, page, cancellationToken).ConfigureAwait(false)
+            ?? throw new AssertFailedException("応答の本文が解析されませんでした。");
+        PlaylistCollectionPage download = pages.Download ?? throw new AssertFailedException("配布ページが得られませんでした。");
+        return download.GetLinks(null, PlaylistPackageCandidateRole.Body).FirstOrDefault(link => link is
+        { Role: PlaylistPackageCandidateRole.Body, Kind: PlaylistCollectionDocumentKind.Download })?.Uri;
+    }
+
+    /// <summary>解析だけを行うケースで、通信・保存へ触れた場合に失敗させるgatewayです。</summary>
+    private sealed class NoNetworkGateway : IPlaylistUrlDownloadGateway
+    {
+        public Task<AppHttpResponse> OpenReadAsync(Uri uri, TimeSpan headerTimeout, CancellationToken cancellationToken) => throw Forbidden();
+
+        public string GetTemporaryDirectory() => throw Forbidden();
+
+        public FileStream OpenWrite(string path, FileMode mode, FileAccess access, FileShare share) => throw Forbidden();
+
+        public bool FileExists(string path) => throw Forbidden();
+
+        public void DeleteFile(string path) => throw Forbidden();
+
+        private static AssertFailedException Forbidden() => new("解析だけのケースが通信または保存を使いました。");
+    }
 
     internal static async Task<PlaylistUrlDownloadResult> DownloadCandidateAsync(this PlaylistUrlAcquisitionWorkflow transfer,
         Uri uri, CancellationToken cancellationToken = default, PlaylistUrlAcquisitionOptionsSnapshot? options = null)

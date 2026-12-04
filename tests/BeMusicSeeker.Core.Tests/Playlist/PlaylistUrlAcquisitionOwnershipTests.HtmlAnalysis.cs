@@ -206,13 +206,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var uri = new Uri("https://author.invalid/page");
         const string page = "<!doctype html><html lang='en'><head><title>Table</title><meta name='bmstable' content='header.json'></head><body><main><p>Chart links</p></main><footer>Archive</footer></body></html>";
         int callerThread = 0;
-        Task<Task<PlaylistCollectionPage>> invocation = ConcurrencyProbe.StartDedicated(() =>
+        Task<Task<PlaylistCollectionPages?>> invocation = ConcurrencyProbe.StartDedicated(() =>
         {
             callerThread = Environment.CurrentManagedThreadId;
-            return transfer.ParseDownloadHtmlPageAsync(uri, page, TestContext.CancellationToken);
+            return transfer.ParseCollectionPagesAsync(uri, page, TestContext.CancellationToken);
         });
-        Task<PlaylistCollectionPage> firstParse = invocation.Unwrap();
-        Task<PlaylistCollectionPage>? secondParse = null;
+        Task<PlaylistCollectionPages?> firstParse = invocation.Unwrap();
+        Task<PlaylistCollectionPages?>? secondParse = null;
         try
         {
             IDocument firstDocument = await AwaitHtmlAnalysisStartAsync(first, firstParse);
@@ -220,21 +220,31 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Assert.AreNotEqual(callerThread, clock.TimerThreadIds.Single());
             clock.Advance(TimeSpan.FromMilliseconds(9999));
 
-            secondParse = transfer.ParseDownloadHtmlPageAsync(uri, page.Replace("main", "section", StringComparison.Ordinal),
+            secondParse = transfer.ParseCollectionPagesAsync(uri, page.Replace("main", "section", StringComparison.Ordinal),
                 TestContext.CancellationToken);
             IDocument secondDocument = await AwaitHtmlAnalysisStartAsync(second, secondParse);
             Assert.AreEqual(2, clock.ActiveTimerCount);
 
             clock.Advance(TimeSpan.FromMilliseconds(1), deliverTimers: false);
             first.Release();
-            Assert.IsNull(await firstParse.WaitAsync(TestContext.CancellationToken));
+            // 期限切れの解析は、空の配布ページだけを返し、他の用途のページは作りません。
+            PlaylistCollectionPages expired = await firstParse.WaitAsync(TestContext.CancellationToken)
+                ?? throw new AssertFailedException("期限切れの解析が空の配布ページを返しませんでした。");
+            PlaylistCollectionPage expiredDownload = expired.Download ?? throw new AssertFailedException("空の配布ページがありません。");
+            Assert.IsEmpty(expiredDownload.GetLinks(null, PlaylistPackageCandidateRole.Body));
+            Assert.IsNull(expiredDownload.GeneralDistributionLinks);
+            Assert.IsNull(expired.TableHeader);
+            Assert.IsNull(expired.TableData);
+            Assert.IsNull(expired.VenueManifest);
             Assert.IsTrue(first.TailReached);
             Assert.IsNull(firstDocument.DocumentElement);
             Assert.AreEqual(1, clock.ActiveTimerCount);
 
             clock.Advance(TimeSpan.FromMilliseconds(9998));
             second.Release();
-            PlaylistCollectionPage accepted = await secondParse.WaitAsync(TestContext.CancellationToken);
+            PlaylistCollectionPages acceptedPages = await secondParse.WaitAsync(TestContext.CancellationToken)
+                ?? throw new AssertFailedException("期限内の解析が配布ページを返しませんでした。");
+            PlaylistCollectionPage accepted = acceptedPages.Download ?? throw new AssertFailedException("配布ページがありません。");
             Assert.IsTrue(second.TailReached);
             Assert.IsNull(secondDocument.DocumentElement);
             Assert.AreEqual(0, clock.ActiveTimerCount);

@@ -19,6 +19,9 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class MainWindowContextMenuResourceTests
 {
+    /// <summary>テストの取消を受け取ります。</summary>
+    public TestContext TestContext { get; set; } = null!;
+
     /// <summary>設定不正・操作不可・Web起動・実行体欠損・譜面欠損・起動失敗を専用リソースへ変換し内部詳細は出さないことを確認し、利用者通知の分類誤りや生例外の露出を検出します。</summary>
     [TestMethod]
     public void ConfiguredExternalActionFailureUsesTypedLocalizedMessage()
@@ -594,7 +597,7 @@ public sealed class MainWindowContextMenuResourceTests
 
     /// <summary>Drive・MediaFire・イベント/BMS SEARCHのHTMLと埋込データから個別本体を選び全体package・非対応ページ・危険なscheme/偽hostを除くことを確認し、配布先の誤解析を検出します。</summary>
     [TestMethod]
-    public void PlaylistUrlDownload_ResolvesKnownSharedDownloadPages()
+    public async Task PlaylistUrlDownload_ResolvesKnownSharedDownloadPages()
     {
         const string googleDriveWarningHtml = """
             <html><body>
@@ -698,51 +701,51 @@ public sealed class MainWindowContextMenuResourceTests
             </body></html>
             """;
 
-        NameValueCollection driveFormQuery = HttpUtility.ParseQueryString(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://drive.usercontent.google.com/download?id=abc123&export=download"), googleDriveWarningHtml)?.Query ?? throw new AssertFailedException("Driveの確認フォームを解決できませんでした。"));
+        NameValueCollection driveFormQuery = HttpUtility.ParseQueryString((await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://drive.usercontent.google.com/download?id=abc123&export=download"), googleDriveWarningHtml, TestContext.CancellationToken))?.Query ?? throw new AssertFailedException("Driveの確認フォームを解決できませんでした。"));
         Assert.AreEqual("key+/%2F&=?#", driveFormQuery["resourcekey"]);
         Assert.AreEqual("abc123", driveFormQuery["id"]);
         Assert.AreEqual("token", driveFormQuery["confirm"]);
         Assert.IsNull(driveFormQuery["submit"]);
         Assert.AreEqual(
             "https://download123.mediafire.com/abc/package.zip",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://www.mediafire.com/file/abc/package.zip/file"), mediaFireHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://www.mediafire.com/file/abc/package.zip/file"), mediaFireHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://example.invalid/body.zip",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1"), manbowHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1"), manbowHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://drive.usercontent.google.com/download?id=abc123&export=download",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/event/1/1"), venueHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/event/1/1"), venueHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://bmssearch.net/archives/package.lzh",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://bmssearch.net/bmses/1"), bmsSearchHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://bmssearch.net/bmses/1"), bmsSearchHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://anonymous.bms.ms/data/body.zip",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://bmssearch.net/bmses/2uLp8a8bJYLmrx"), bmsSearchNextHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://bmssearch.net/bmses/2uLp8a8bJYLmrx"), bmsSearchNextHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://anonymous.bms.ms/data/itsfree_battle.7z",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/freebattle/30"), venueNextHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/freebattle/30"), venueNextHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://drive.usercontent.google.com/download?id=entryCore&export=download",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venueMixedPackageHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venueMixedPackageHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://drive.usercontent.google.com/download?id=entryTypeFirst&export=download",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venueTypeFirstCoreHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venueTypeFirstCoreHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://drive.usercontent.google.com/download?id=entryAnchor&export=download",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venuePackageAnchorHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/bmstukuru2025/80"), venuePackageAnchorHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://www.mediafire.com/file/abc/package.zip/file",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/freebattle/30"), venueMediaFireHtml)?.AbsoluteUri);
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/freebattle/30"), venueMediaFireHtml, TestContext.CancellationToken))?.AbsoluteUri);
         Assert.AreEqual(
             "https://download123.mediafire.com/token/ar4aa9p35amxfer/%5BULTIMATE-lopears%5D-miyako.7z",
-            PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://www.mediafire.com/file/ar4aa9p35amxfer/%5BULTIMATE-lopears%5D-miyako.7z"), mediaFireArchiveNamedLandingHtml)?.AbsoluteUri);
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://drive.usercontent.google.com/download?id=abc123&export=download"), googleDriveUnsafeActionHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://www.mediafire.com/file/abc/package.zip/file"), mediaFireUnsafeHostHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://evilmediafire.com/file/abc/package.zip/file"), mediaFireHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1"), manbowUnsafeSchemeHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/event/1/1"), venueUnsafeHostHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/freebattle/30"), venueSourcePageOnlyHtml));
-        Assert.IsNull(PlaylistManualUrlTestSupport.FirstBodyLink(new Uri("https://venue.bmssearch.net/freebattle/30"), venueGoogleDriveFolderOnlyHtml));
+            (await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://www.mediafire.com/file/ar4aa9p35amxfer/%5BULTIMATE-lopears%5D-miyako.7z"), mediaFireArchiveNamedLandingHtml, TestContext.CancellationToken))?.AbsoluteUri);
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://drive.usercontent.google.com/download?id=abc123&export=download"), googleDriveUnsafeActionHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://www.mediafire.com/file/abc/package.zip/file"), mediaFireUnsafeHostHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://evilmediafire.com/file/abc/package.zip/file"), mediaFireHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1&event=1"), manbowUnsafeSchemeHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/event/1/1"), venueUnsafeHostHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/freebattle/30"), venueSourcePageOnlyHtml, TestContext.CancellationToken));
+        Assert.IsNull(await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(new Uri("https://venue.bmssearch.net/freebattle/30"), venueGoogleDriveFolderOnlyHtml, TestContext.CancellationToken));
     }
 
     /// <summary>UTF-8拡張filenameとLatin1として渡されたUTF-8日本語名を実名へ戻すことを確認し、取得package名の文字化けを検出します。</summary>
