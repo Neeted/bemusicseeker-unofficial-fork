@@ -9,6 +9,35 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
+    /// <summary>一般ページの送信不能なホスト名を持つアンカーだけを除外し、正常な配布物と候補なしの譜面を区別します。</summary>
+    [TestMethod]
+    public async Task CollectionGeneralHtml_InvalidIdnHostKeepsOtherAnchors()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string page = "https://author.invalid/works";
+        const string empty = "https://author.invalid/other";
+        const string file = "https://mirror.invalid/a.zip";
+        const string badAnchor = """<p><a href="https://example.org／bms/song.zip">配布</a></p>""";
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            page => CollectionTextResponse(uri, badAnchor + $"""<p><a href="{file}">配布</a></p>""", "text/html"),
+            empty => CollectionTextResponse(uri, badAnchor, "text/html"),
+            file => CollectionResponse(uri, "a"),
+            _ => throw new AssertFailedException("想定外の送信先 " + uri)
+        }));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+        string a = CollectionMd5s[0], b = CollectionMd5s[1];
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, page), CollectionRow(b, empty)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEquivalent(new[] { page, file, empty }, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(a, install.Applies.SelectMany(batch => batch.Choices).Single().Md5);
+        Assert.AreEqual(CollectionSummary(2, 0, 1, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>選択行をまとめた生タイトルで圏外の配布物を別々に選び、同じHTML本文とGETを共有します。</summary>
     [TestMethod]
     public async Task CollectionGeneralHtml_RanksOneSharedResponseForEachSelectedChart()

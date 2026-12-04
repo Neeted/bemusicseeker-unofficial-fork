@@ -75,7 +75,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         TaskCompletionSource<Payload> owner = null;
         bool driveFolderRequest = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(uri);
         bool folderRedirectRejected = false;
-        string lastHost = uri.IdnHost;
+        // 初回のIDN変換に失敗した候補には、診断に記録できる送信先ホストがありません。
+        string lastHost = null;
         string responseHost = null;
         Activity activity = null;
         void EndActivity()

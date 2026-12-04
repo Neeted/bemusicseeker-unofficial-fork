@@ -15,6 +15,44 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
+    /// <summary>初期URLまたは転送先のホスト名を送信に使えなくても、同じ譜面のミラーと別譜面を取得し、候補を使い切った譜面だけを取得失敗に数えます。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionHttp_InvalidIdnHostLeavesOtherCandidatesAvailable(bool redirect)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string invalid = "https://example.org／bms/song.zip";
+        const string entry = "https://entry.invalid/start";
+        const string mirror = "https://配布.example/a.zip";
+        const string other = "https://other.invalid/c.zip";
+        using var handler = new CollectionHttpHandler((uri, _) => Task.FromResult(uri.AbsoluteUri switch
+        {
+            entry => WireRedirect(invalid, HttpStatusCode.Found),
+            mirror => WireResponse("a"),
+            other => WireResponse("c"),
+            _ => throw new AssertFailedException("想定外の送信先 " + uri)
+        }));
+        var diagnostics = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "Urls"), diagnostics.Enqueue);
+        string a = CollectionMd5s[0], b = CollectionMd5s[1], c = CollectionMd5s[2];
+        string candidate = redirect ? entry : invalid;
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, candidate), CollectionRow(a, mirror),
+            CollectionRow(b, candidate), CollectionRow(c, other)]).WaitAsync(TestContext.CancellationToken);
+
+        string[] sent = redirect ? [entry, mirror, other] : [mirror, other];
+        CollectionAssert.AreEquivalent(sent, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
+        string failure = diagnostics.Single(message => message.StartsWith("playlist_collection candidate_failed ", StringComparison.Ordinal));
+        string host = redirect ? " host=entry.invalid" : string.Empty;
+        Assert.AreEqual($"playlist_collection candidate_failed source=Urls{host} md5={a} exception=UriFormatException", failure);
+        CollectionAssert.AreEquivalent(new[] { a, c }, install.Applies.SelectMany(batch => batch.Choices).Select(choice => choice.Md5).ToArray());
+        Assert.AreEqual(CollectionSummary(3, 0, 2, 0, 1, 0, reasons: (0, 0, 1, 0, 0)), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>メタ側で判明した429の実ホストは、後続の配布物転送先でも送信を遮断します。開始済みの同ホスト通信と部分候補による導入を保ちます。</summary>
     [TestMethod]
     public async Task CollectionHttp_MetadataOverloadStopsFileRedirectButLeavesEarlierRequestRunning()

@@ -12,6 +12,59 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
+    /// <summary>セルから明示された候補のホスト名が使えない場合、次のミラーを導入し、候補を使い切った場合だけ元ページを一度開きます。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ManualCell_InvalidIdnHostTriesTheNextMirror(bool withMirror)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        Uri work = new("https://bmssearch.net/bmses/song"), mirror = new("https://mirror.invalid/a.zip");
+        const string invalid = "https://example.org／bms/song.zip";
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        string html = BmsSearchRelatedWorkHtml(withMirror ? [("CORE", invalid), ("CORE", mirror.AbsoluteUri)] : [("CORE", invalid)], []);
+        gateway.AddResponse(work, () => CollectionTextResponse(work, html, "text/html"));
+        gateway.AddResponse(mirror, () => CollectionResponse(mirror, "mirror"));
+        var browser = new List<Uri>();
+        var installed = new List<string>();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new() { AutoInstall = true, ScanBmsFilesOnStartup = true }, new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: paths => { installed.Add(File.ReadAllText(paths.Single())); return true; }, browserSink: browser.Add);
+
+        await workspace.RunSinglePlaylistUrlAsync(CollectionRow(CollectionMd5s[0], work.AbsoluteUri), isDiffUrl: false)
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(withMirror ? new[] { work, mirror } : [work], gateway.RequestedUris);
+        CollectionAssert.AreEqual(withMirror ? new[] { "mirror" } : [], installed);
+        CollectionAssert.AreEqual(withMirror ? Array.Empty<Uri>() : [work], browser);
+    }
+
+    /// <summary>複数行の取得は送信不能な明示候補を失敗、推測アンカーだけの行を要ブラウザーに数え、正常な行を一回の導入へ渡します。</summary>
+    [TestMethod]
+    public async Task ManualBatch_InvalidIdnHostPreservesOtherRows()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string invalid = "https://example.org／bms/song.zip";
+        Uri author = new("https://author.invalid/works"), mirror = new("https://mirror.invalid/a.zip");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(author, () => CollectionTextResponse(author, $"""<a href="{invalid}">配布</a>""", "text/html"));
+        gateway.AddResponse(mirror, () => CollectionResponse(mirror, "mirror"));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var installed = new List<string>();
+        var browser = new List<Uri>();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new() { AutoInstall = true, ScanBmsFilesOnStartup = true }, new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: paths => { installed.Add(File.ReadAllText(paths.Single())); return true; }, browserSink: browser.Add, dialogService: dialogs);
+
+        await workspace.RunPlaylistUrlActionAsync([CollectionRow(CollectionMd5s[1], invalid), CollectionRow(CollectionMd5s[2], author.AbsoluteUri),
+            CollectionRow(CollectionMd5s[0], mirror.AbsoluteUri)], isDiffUrl: false).WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEquivalent(new[] { author, mirror }, gateway.RequestedUris);
+        CollectionAssert.AreEqual(new[] { "mirror" }, installed);
+        Assert.IsEmpty(browser);
+        Assert.AreEqual(ManualSummary(3, 1, browser: 1, failed: 1), dialogs.Messages.Single().MessageBoxText);
+    }
+
     /// <summary>本体・差分のどちらも設定2で別実体の受信・検査が重なり、共有待ちは枠を使いません。確定順を逆転させても選択順で重複なく一括で渡します。</summary>
     /// <remarks>受信と検査を段階ごとに保持し、逐次化、設定上限の超過、共有待ちによる枠の占有、別MD5の照合省略、完了順での導入と設定の途中読直しを検出します。</remarks>
     [TestMethod]

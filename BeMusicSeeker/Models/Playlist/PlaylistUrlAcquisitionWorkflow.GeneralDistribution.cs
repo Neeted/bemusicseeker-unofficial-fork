@@ -111,7 +111,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     private static readonly Regex archiveCapturePath = new(
         @"\A/web/[0-9]{1,14}(?:[a-z]{2}_)?/https?://[^/]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>作品に関連する配布候補をHTTP(S)の取得用URIに変換し、自己参照と明らかな非配布先を除きます。</summary>
+    /// <summary>作品に関連する配布候補をHTTP(S)の取得用URIに変換し、送信不能なホスト名、自己参照、明らかな非配布先を除きます。</summary>
     internal static bool TryNormalizeDistributionCandidate(Uri pageUri, Uri candidate, out Uri normalized)
     {
         return TryNormalizeDistributionLink(NormalizeCollectionRequest(pageUri)?.AbsoluteUri, candidate, out normalized);
@@ -153,7 +153,9 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     private static bool IsNonDistributionUri(Uri uri)
     {
-        string host = uri.IdnHost.TrimEnd('.');
+        string host;
+        try { host = uri.IdnHost.TrimEnd('.'); }
+        catch (UriFormatException) { return true; }
         string path = Uri.UnescapeDataString(uri.AbsolutePath);
         if (IsDistributionLoginHost(host) || NonDistributionDomains.Any(domain => IsExactHostOrSubdomain(host, domain))) { return true; }
         if (uri.Query.Length > 0)

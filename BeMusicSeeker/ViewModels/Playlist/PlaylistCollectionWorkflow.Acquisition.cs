@@ -271,7 +271,8 @@ internal sealed partial class PlaylistCollectionWorkflow
                 cause += " socket_error=" + socketFailure.SocketErrorCode;
             }
         }
-        transfer.LogDownload("playlist_collection candidate_failed source=" + source + " host=" + host + target + cause);
+        string destination = host == null ? string.Empty : " host=" + host;
+        transfer.LogDownload("playlist_collection candidate_failed source=" + source + destination + target + cause);
         return Rejection.Unavailable;
     }
 
