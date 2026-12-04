@@ -3883,6 +3883,10 @@ public class Resources
     public static string Network_playlist_url_import_concurrency_label => ResourceManager.GetString("Network_playlist_url_import_concurrency_label", resourceCulture);
     /// <summary>本体・差分URL取り込みで使う並列数の説明です。</summary>
     public static string Network_playlist_url_import_concurrency_description => ResourceManager.GetString("Network_playlist_url_import_concurrency_description", resourceCulture);
+    /// <summary>同じホストへの同時取得数の項目名です。</summary>
+    public static string Network_url_download_host_concurrency_label => ResourceManager.GetString("Network_url_download_host_concurrency_label", resourceCulture);
+    /// <summary>同じホストへの同時取得数の説明です。</summary>
+    public static string Network_url_download_host_concurrency_description => ResourceManager.GetString("Network_url_download_host_concurrency_description", resourceCulture);
     /// <summary>BMS自動収集の並列数の項目名です。</summary>
     public static string Network_collection_concurrency_label => ResourceManager.GetString("Network_collection_concurrency_label", resourceCulture);
     /// <summary>BMS自動収集の並列数の説明です。</summary>
@@ -3891,6 +3895,14 @@ public class Resources
     public static string Network_collection_concurrency_unit => ResourceManager.GetString("Network_collection_concurrency_unit", resourceCulture);
     /// <summary>サーバー負荷を理由にBMS自動収集の並列数を5以下に勧める警告です。</summary>
     public static string Network_collection_concurrency_warning => ResourceManager.GetString("Network_collection_concurrency_warning", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の項目名です。</summary>
+    public static string Network_bmssearch_interval_label => ResourceManager.GetString("Network_bmssearch_interval_label", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の説明です。</summary>
+    public static string Network_bmssearch_interval_description => ResourceManager.GetString("Network_bmssearch_interval_description", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の入力欄に添えるミリ秒の単位です。</summary>
+    public static string Network_bmssearch_interval_unit => ResourceManager.GetString("Network_bmssearch_interval_unit", resourceCulture);
+    /// <summary>サーバー負荷を理由に照会間隔を600ミリ秒以上に勧める警告です。</summary>
+    public static string Network_bmssearch_interval_warning => ResourceManager.GetString("Network_bmssearch_interval_warning", resourceCulture);
     /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
     public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
     /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>

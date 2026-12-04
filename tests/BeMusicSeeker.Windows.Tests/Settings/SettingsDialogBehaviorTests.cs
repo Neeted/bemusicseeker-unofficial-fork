@@ -2323,6 +2323,8 @@ public sealed class SettingsDialogBehaviorTests
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
     [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 3, 1, 16)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 600, 0, 10000)]
     [DoNotParallelize]
     public void NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput(string name, int defaultValue, int minimum, int maximum)
     {
@@ -2351,7 +2353,11 @@ public sealed class SettingsDialogBehaviorTests
             int good = minimum + 1;
             field.Text = "  " + good.ToString(CultureInfo.InvariantCulture) + "  ";
             AssertSaved(good, "前後の空白付き");
-            foreach (string invalid in new[] { "", "   ", "abc", "1.5", (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture), "0", "-1", "99999999999999999999" })
+            // 照会間隔の0は有効値なので、範囲内の整数は無効値から外します。
+            string[] invalidInputs = new[] { "", "   ", "abc", "1.5", (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture), "0", "-1", "99999999999999999999" }
+                .Where(text => !(int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number >= minimum && number <= maximum))
+                .Distinct().ToArray();
+            foreach (string invalid in invalidInputs)
             {
                 field.Text = invalid;
                 Assert.AreEqual(invalid, field.Text, "入力した文字列は残します。");
@@ -2365,9 +2371,56 @@ public sealed class SettingsDialogBehaviorTests
             field.Text = recoveredValue.ToString(CultureInfo.InvariantCulture);
             Assert.AreEqual(string.Empty, field.ValidationStatus, "有効な値の確定でエラーが消えます。");
             Assert.AreEqual(string.Empty, field.ValidationMessage);
+            field.Text = "abc";
+            harness.Dialog.SetPresentationActive(false);
+            harness.Dialog.SetPresentationActive(true);
+            Assert.AreEqual(recoveredValue.ToString(CultureInfo.InvariantCulture), field.Text, "表示し直すと保存値を表示します。");
+            Assert.AreEqual(string.Empty, field.ValidationStatus, "表示し直すと入力エラーが消えます。");
+            harness.Dialog.SetPresentationActive(false);
             Assert.AreEqual(0, failures.Count);
             return Task.CompletedTask;
         }, nameof(NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput) + "." + name);
+    }
+
+    /// <summary>
+    /// 条件：BMS SEARCH への照会間隔の確定値を599・0・600・10000にし、無効な入力もする。保存値が599の画面を開き直す。同時取得数は1と16にする。
+    /// 期待結果：599と0では警告文言（リソースの値）とWarning、600と10000では何も出さない。無効入力では範囲のError。保存値が599なら開き直してもWarning。同時取得数は警告を出さない。
+    /// 検出する誤り：警告の閾値の取り違え、0の拒否、開き直しでの警告の消失、同時取得数への警告の付与。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void NetworkField_BmsSearchIntervalWarnsBelowSixHundredAndHostConcurrencyNeverWarns()
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "network-field-interval-warning");
+            Settings values = OpenPersistedSettings(directory.Path);
+            using var harness = SettingsDialogHarness.Create(values);
+            SettingsIntegerField interval = harness.Dialog.BmsSearchRequestIntervalMillisecondsField;
+            foreach ((string text, bool warns) in new[] { ("599", true), ("0", true), ("600", false), ("10000", false) })
+            {
+                interval.Text = text;
+                Assert.AreEqual(warns ? "Warning" : string.Empty, interval.ValidationStatus, text);
+                Assert.AreEqual(warns ? Resources.Network_bmssearch_interval_warning : string.Empty, interval.ValidationMessage, text);
+            }
+            interval.Text = "10001";
+            Assert.AreEqual("Error", interval.ValidationStatus);
+            interval.Text = "599";
+            harness.Dialog.SetPresentationActive(false);
+            harness.Dialog.SetPresentationActive(true);
+            Assert.AreEqual("Warning", interval.ValidationStatus, "保存値が599なら開き直しても警告します。");
+            Assert.AreEqual(Resources.Network_bmssearch_interval_warning, interval.ValidationMessage);
+
+            SettingsIntegerField host = harness.Dialog.UrlDownloadHostConcurrencyField;
+            foreach (string text in new[] { "1", "16" })
+            {
+                host.Text = text;
+                Assert.AreEqual(string.Empty, host.ValidationStatus, text);
+                Assert.AreEqual(string.Empty, host.ValidationMessage, text);
+            }
+            harness.Dialog.SetPresentationActive(false);
+            return Task.CompletedTask;
+        }, nameof(NetworkField_BmsSearchIntervalWarnsBelowSixHundredAndHostConcurrencyNeverWarns));
     }
 
     /// <summary>

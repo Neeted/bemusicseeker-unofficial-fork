@@ -11,9 +11,12 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed partial class PlaylistCollectionWorkflow
 {
     // 実作業枠と送信枠を同じ境界で移します。探索ループだけが停止中の作業を再開します。
-    private sealed class WorkAdmission(TimeProvider clock, int limit, CancellationToken stop, Action<string> log) : IDisposable
+    // hostLimitは一般のホストへの同時送信数、searchIntervalはBMS SEARCHのAPIだけに掛ける送信開始の間隔です。
+    // APIは設定にかかわらず同時1です。値は操作の開始時に捕捉したものを使い、進行中に変わりません。
+    private sealed class WorkAdmission(TimeProvider clock, int limit, int hostLimit, TimeSpan searchInterval,
+        CancellationToken stop, Action<string> log) : IDisposable
     {
-        private static readonly TimeSpan SearchInterval = TimeSpan.FromMilliseconds(600);
+        private const string BmsSearchApiHost = "api.bmssearch.net";
         private readonly object sync = new();
         private readonly Dictionary<string, Host> hosts = new(StringComparer.OrdinalIgnoreCase);
         private readonly Queue<Host> resumable = new();
@@ -164,7 +167,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         private Host GetHost(string name)
         {
             if (hosts.TryGetValue(name, out Host host)) { return host; }
-            hosts.Add(name, host = new Host(name));
+            bool bmsSearch = name.Equals(BmsSearchApiHost, StringComparison.OrdinalIgnoreCase);
+            hosts.Add(name, host = new Host(name, bmsSearch ? 1 : hostLimit, bmsSearch ? searchInterval : TimeSpan.Zero));
             return host;
         }
 
@@ -183,7 +187,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         private bool CanSend(Host host) => host.InFlight < host.Limit && Remaining(host) <= TimeSpan.Zero;
 
         private TimeSpan Remaining(Host host) => host.LastStart is long last
-            ? SearchInterval - clock.GetElapsedTime(last)
+            ? host.Interval - clock.GetElapsedTime(last)
             : TimeSpan.Zero;
 
         private void Schedule(Host host)
@@ -226,7 +230,7 @@ internal sealed partial class PlaylistCollectionWorkflow
                     work.WasStopped = true;
                     return false;
                 }
-                if (host.Limit == 1) { host.LastStart = clock.GetTimestamp(); }
+                if (host.Interval > TimeSpan.Zero) { host.LastStart = clock.GetTimestamp(); }
                 work.Sent = true;
                 work.StartOrder = ++host.StartCount;
                 work.LastSentHost = host.Name;
@@ -287,7 +291,6 @@ internal sealed partial class PlaylistCollectionWorkflow
 
         internal sealed class Work(WorkAdmission owner) : CollectionHttpRequestContext
         {
-            internal WorkAdmission Owner => owner;
             internal bool Active { get; set; } = true;
             internal bool WasStopped { get; set; }
             internal string LastSentHost { get; set; }
@@ -308,10 +311,13 @@ internal sealed partial class PlaylistCollectionWorkflow
                 => owner.RecordResult(this, status, transportFailure, release: true);
         }
 
-        internal sealed class Host(string name)
+        internal sealed class Host(string name, int limit, TimeSpan interval)
         {
             internal string Name { get; } = name;
-            internal int Limit { get; } = name.Equals("api.bmssearch.net", StringComparison.OrdinalIgnoreCase) ? 1 : 3;
+            internal int Limit { get; } = limit;
+
+            /// <summary>送信開始の最小間隔です。Zeroは間隔を空けません。</summary>
+            internal TimeSpan Interval { get; } = interval;
             internal int InFlight { get; set; }
             internal long? LastStart { get; set; }
             internal bool Stopped { get; set; }

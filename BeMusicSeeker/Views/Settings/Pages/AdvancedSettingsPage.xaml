@@ -37,6 +37,12 @@
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_host_concurrency_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_host_concurrency_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadHostConcurrencyField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadHostConcurrencyField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadHostConcurrencyField}" EditorAutomationId="NetworkUrlDownloadHostConcurrency" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableRequestTimeoutSecondsField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableRequestTimeoutSecondsField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
             <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableRequestTimeoutSecondsField}" EditorAutomationId="NetworkExternalTableRequestTimeout" />
@@ -122,6 +128,15 @@
           <StackPanel Orientation="Horizontal">
             <settings:SettingsIntegerInput Width="120" DataContext="{Binding BmsCollectionConcurrencyField}" EditorAutomationId="NetworkBmsCollectionConcurrency" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_label, Mode=OneWay}"
+                                Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_description, Mode=OneWay}"
+                                ValidationMessage="{Binding BmsSearchRequestIntervalMillisecondsField.ValidationMessage, Mode=OneWay}"
+                                ValidationStatus="{Binding BmsSearchRequestIntervalMillisecondsField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding BmsSearchRequestIntervalMillisecondsField}" EditorAutomationId="NetworkBmsSearchRequestInterval" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_unit, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
       </StackPanel>

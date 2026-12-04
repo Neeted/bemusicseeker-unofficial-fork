@@ -41,7 +41,7 @@ internal sealed partial class PlaylistCollectionWorkflow
         var waiting = new Dictionary<Task, List<SearchItem>>();
         var chartReady = new Queue<Target>();
         var bodyReady = new Queue<Target>();
-        using var workAdmission = new WorkAdmission(transfer.CollectionClock, limit, token, transfer.LogDownload);
+        using var workAdmission = new WorkAdmission(transfer.CollectionClock, limit, options.HostConcurrency, options.BmsSearchRequestInterval, token, transfer.LogDownload);
         admission = workAdmission;
         using CancellationTokenRegistration wakeOnCancel = token.UnsafeRegister(_ => workAdmission.Signal(), null);
         bool canceledWaiting = false;

@@ -13,12 +13,20 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
-    /// <summary>作品照会の実GETはパターン照会の開始から599msでは進まず、600msで送信されます。</summary>
+    /// <summary>作品照会の実GETはパターン照会の開始から設定の間隔の1ms前では進まず、間隔ちょうどで送信されます。</summary>
+    /// <remarks>
+    /// 既定値（600ms）、同時取得数5と間隔1000ms、間隔0を確認します。間隔0では時計を進めずに送信し、BMS SEARCH は同時1のままです。
+    /// 間隔の取り違えと、同時取得数の設定がBMS SEARCH の開始間隔を外す誤りを検出します。
+    /// </remarks>
     [TestMethod]
-    public async Task HostAdmission_UsesSixHundredMillisecondsBetweenPatternAndWork()
+    [DataRow(null, null)]
+    [DataRow(5, 1000)]
+    [DataRow(5, 0)]
+    public async Task HostAdmission_UsesSixHundredMillisecondsBetweenPatternAndWork(int? hostConcurrency, int? intervalMilliseconds)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        var clock = new HostPacingClock();
+        int interval = intervalMilliseconds ?? 600;
+        var clock = new HostPacingClock(TimeSpan.FromMilliseconds(Math.Max(interval, 1)));
         string md5 = CollectionMd5s[0];
         var workSent = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new CollectionHttpHandler((uri, _) =>
@@ -32,18 +40,21 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         });
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, new CollectionInstall(),
-            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(1, "BmsSearch"), timeProvider: clock);
+            new RecordingPlaylistUrlDialogService(), () => intervalMilliseconds == null ? CollectionOptions(1, "BmsSearch") : HostOptions(1, hostConcurrency!.Value, interval, "BmsSearch"), timeProvider: clock);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5)]);
         try
         {
-            Task<TimeSpan> timer = clock.WaitForPacingAsync(TestContext.CancellationToken);
-            await AwaitCollectionSignalAsync(timer, operation, "作品照会の送信間隔");
-            Assert.AreEqual(TimeSpan.FromMilliseconds(600), await timer);
-            clock.Advance(TimeSpan.FromMilliseconds(599));
-            Assert.IsFalse(workSent.Task.IsCompleted);
-            clock.Advance(TimeSpan.FromMilliseconds(1));
-            await AwaitCollectionSignalAsync(workSent.Task, operation, "600ms後の作品照会");
-            Assert.AreEqual(TimeSpan.FromMilliseconds(600).Ticks, await workSent.Task);
+            if (interval > 0)
+            {
+                Task<TimeSpan> timer = clock.WaitForPacingAsync(TestContext.CancellationToken);
+                await AwaitCollectionSignalAsync(timer, operation, "作品照会の送信間隔");
+                Assert.AreEqual(TimeSpan.FromMilliseconds(interval), await timer);
+                clock.Advance(TimeSpan.FromMilliseconds(interval - 1));
+                Assert.IsFalse(workSent.Task.IsCompleted);
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+            }
+            await AwaitCollectionSignalAsync(workSent.Task, operation, "間隔後の作品照会");
+            Assert.AreEqual(TimeSpan.FromMilliseconds(interval).Ticks, await workSent.Task);
             await operation.WaitAsync(TestContext.CancellationToken);
             CollectionAssert.AreEqual(new[] { "/v1/patterns/" + md5, "/v1/bmses/work" },
                 handler.Requests.Select(uri => uri.AbsolutePath).ToArray());
@@ -57,8 +68,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
     /// <summary>600msを過ぎてもメタ本文が終わるまで同じ実ホストの配布GETを送らず、別ホストのGETは進めます。</summary>
     [TestMethod]
-    public async Task HostAdmission_BmsSearchHoldsItsSingleSlotThroughMetadataBody()
+    [DataRow(null, null)]
+    [DataRow(5, 0)]
+    public async Task HostAdmission_BmsSearchHoldsItsSingleSlotThroughMetadataBody(int? hostConcurrency, int? intervalMilliseconds)
     {
+        int interval = intervalMilliseconds ?? 600;
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         using var metadata = new HostAdmissionBody("{}");
         var clock = new HostPacingClock();
@@ -73,7 +87,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (uri.AbsoluteUri == "http://api.bmssearch.net:8080/b.zip")
             {
                 Assert.IsTrue(metadata.WasDisposed, "メタ応答の解放前に同じ実ホストへ送信しました。");
-                Assert.AreEqual(TimeSpan.FromMilliseconds(600).Ticks, clock.GetTimestamp());
+                Assert.AreEqual(TimeSpan.FromMilliseconds(interval).Ticks, clock.GetTimestamp());
                 return WireResponse("b");
             }
             Assert.AreEqual("https://other.invalid/c.zip", uri.AbsoluteUri);
@@ -83,13 +97,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         });
         var install = new CollectionInstall();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
-            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(2, "Urls", "BmsSearch"), timeProvider: clock);
+            new RecordingPlaylistUrlDialogService(),
+            () => intervalMilliseconds == null ? CollectionOptions(2, "Urls", "BmsSearch") : HostOptions(2, hostConcurrency!.Value, interval, "Urls", "BmsSearch"), timeProvider: clock);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a),
             CollectionRow(b, "http://API.BMSSEARCH.NET:8080/b.zip"), CollectionRow(c, "https://other.invalid/c.zip")]);
         try
         {
             await ConcurrencyProbe.AssertCompletesWhileHeldAsync(otherSent.Task, "メタ本文の処理中の別ホスト", operation);
-            clock.Advance(TimeSpan.FromMilliseconds(600));
+            if (interval > 0) { clock.Advance(TimeSpan.FromMilliseconds(interval)); }
             Assert.AreEqual(1, handler.Requests.Count(uri => uri.IdnHost == "api.bmssearch.net"));
             metadata.Release.SetResult();
             await operation.WaitAsync(TestContext.CancellationToken);
@@ -257,6 +272,129 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             await workspace.WaitForPlaylistUrlIdleAsync();
         }
     }
+
+    /// <summary>同じ一般ホストへは設定した同時取得数までを送り、超える要求は保留して別ホストは進め、解放後に時計を進めず送信します。</summary>
+    /// <remarks>
+    /// 同時取得数1・2・5を、全体の並列数より小さく設定して確認します。一般ホストには開始間隔を掛けないため、同時1でも解放後の送信に時計の進行は要りません。
+    /// 固定の3枠のままになる誤りと、同時1の一般ホストへBMS SEARCH の開始間隔を掛ける誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(5)]
+    public async Task HostAdmission_UsesConfiguredHostConcurrencyForGeneralHosts(int hostConcurrency)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var clock = new HostPacingClock();
+        string[] md5s = [.. Enumerable.Range(0, hostConcurrency + 2).Select(index => new string("123456789abcdef"[index], 32))];
+        HostAdmissionBody[] bodies = [.. Enumerable.Range(0, hostConcurrency + 1).Select(_ => new HostAdmissionBody("x"))];
+        TaskCompletionSource otherSent = NewBatchSignal();
+        TaskCompletionSource lastSent = NewBatchSignal();
+        int quotaSent = 0;
+        using var handler = new CollectionHttpHandler((uri, _) =>
+        {
+            if (uri.IdnHost == "other.invalid")
+            {
+                otherSent.SetResult();
+                return Task.FromResult(WireResponse("o"));
+            }
+            int index = int.Parse(Path.GetFileNameWithoutExtension(uri.AbsolutePath));
+            if (Interlocked.Increment(ref quotaSent) == hostConcurrency + 1) { lastSent.SetResult(); }
+            return Task.FromResult(HostAdmissionResponse(bodies[index]));
+        });
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, new CollectionInstall(),
+            new RecordingPlaylistUrlDialogService(), () => HostOptions(hostConcurrency + 3, hostConcurrency, 600, "Urls"), timeProvider: clock);
+        object[] rows =
+        [
+            .. Enumerable.Range(0, hostConcurrency + 1).Select(index => CollectionRow(md5s[index], "https://quota.invalid/" + index + ".zip")),
+            CollectionRow(md5s[hostConcurrency + 1], "https://other.invalid/o.zip"),
+        ];
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(rows);
+        HostAdmissionBody? startedBody = null;
+        try
+        {
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(otherSent.Task, "保留中の別ホストの実送信", operation);
+            // 送信の順序は規定しないため、本文の受信を始めた要求のうち一つを解放します。
+            var started = bodies.Select(body => body.Started.Task).ToList();
+            for (int count = 0; count < hostConcurrency; count++)
+            {
+                Task first = await Task.WhenAny(started.Append(operation)).WaitAsync(TestContext.CancellationToken);
+                Assert.AreNotSame(operation, first, "操作が先に終了しました。");
+                started.Remove(first);
+                if (count == 0) { startedBody = bodies[Array.FindIndex(bodies, body => ReferenceEquals(body.Started.Task, first))]; }
+            }
+            Assert.AreEqual(hostConcurrency, handler.Requests.Count(uri => uri.IdnHost == "quota.invalid"), "設定の同時数を超えて送信しました。");
+            Assert.IsFalse(lastSent.Task.IsCompleted);
+            startedBody!.Release.SetResult();
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(lastSent.Task, "解放後の保留要求の実送信", operation);
+            Assert.AreEqual(0, clock.GetTimestamp(), "一般ホストの送信に時計の進行を要しました。");
+            foreach (HostAdmissionBody body in bodies) { body.Release.TrySetResult(); }
+            await operation.WaitAsync(TestContext.CancellationToken);
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            foreach (HostAdmissionBody body in bodies) { body.Release.TrySetResult(); body.Dispose(); }
+            await operation;
+        }
+    }
+
+    /// <summary>手動一括の入口でも、スナップショットの同時取得数2で同じホストの3件目を保留し、解放後に送信します。</summary>
+    [TestMethod]
+    public async Task HostAdmission_ManualBatchUsesConfiguredHostConcurrency()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var first = new HostAdmissionBody("a");
+        using var second = new HostAdmissionBody("b");
+        TaskCompletionSource thirdSent = NewBatchSignal();
+        Uri[] urls = [new("https://quota.invalid/first.zip"), new("https://quota.invalid/second.zip"), new("https://quota.invalid/third.zip")];
+        using var handler = new CollectionHttpHandler((uri, _) =>
+        {
+            if (uri == urls[0]) { return Task.FromResult(HostAdmissionResponse(first)); }
+            if (uri == urls[1]) { return Task.FromResult(HostAdmissionResponse(second)); }
+            thirdSent.SetResult();
+            return Task.FromResult(WireResponse("c"));
+        });
+        var client = new AppHttpClient(handler, 30000, TimeProvider.System);
+        var prodGateway = new AppPlaylistUrlDownloadGateway(client, client);
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, token) => prodGateway.OpenReadAsync(uri, TimeSpan.FromSeconds(20), token), prodGateway);
+        var transfer = new PlaylistUrlAcquisitionWorkflow(gateway, _ => { });
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { ManualImportConcurrency = 6, HostConcurrency = 2, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 },
+            transfer, browserSink: _ => Assert.Fail("一括取得からブラウザーを開きました。"), dialogService: new RecordingPlaylistUrlDialogService(),
+            ownedInstallSink: _ => true,
+            manualInstall: _ => new GatedManualInspection(transfer, (_, _) => Task.CompletedTask));
+        Task operation = workspace.RunPlaylistUrlBatchAsync(urls, isDiffUrl: false);
+        try
+        {
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(Task.WhenAll(first.Started.Task, second.Started.Task), "枠内の要求の本文受信", operation);
+            Assert.AreEqual(2, handler.Requests.Count(uri => uri.IdnHost == "quota.invalid"));
+            Assert.IsFalse(thirdSent.Task.IsCompleted);
+            first.Release.SetResult();
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(thirdSent.Task, "手動一括の解放後の実送信", operation);
+            second.Release.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+        }
+        finally
+        {
+            workspace.RequestPlaylistUrlShutdown();
+            first.Release.TrySetResult();
+            second.Release.TrySetResult();
+            await operation;
+            await workspace.WaitForPlaylistUrlIdleAsync();
+        }
+    }
+
+    private static PlaylistUrlAcquisitionOptionsSnapshot HostOptions(int concurrency, int hostConcurrency, int intervalMilliseconds, params string[] sources)
+        => new()
+        {
+            CollectionConcurrency = concurrency,
+            HostConcurrency = hostConcurrency,
+            BmsSearchRequestInterval = TimeSpan.FromMilliseconds(intervalMilliseconds),
+            EnabledCollectionSources = sources,
+            IdleTimeout = TimeSpan.FromSeconds(20),
+            MaxFileSizeBytes = 4096
+        };
 
     /// <summary>応答ヘッダーの期限は送信区間にだけ進み、最初の送信の枠待ちと転送先の枠待ちでは期限切れにしません。</summary>
     /// <remarks>
@@ -576,8 +714,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     }
 
     /// <summary>手動時計を進める前に、通信期限より短い送信間隔タイマーの登録を待ち合わせます。</summary>
-    private sealed class HostPacingClock : TimeProvider
+    private sealed class HostPacingClock(TimeSpan? pacing = null) : TimeProvider
     {
+        private readonly TimeSpan upper = pacing ?? TimeSpan.FromMilliseconds(600);
+        private readonly TimeSpan lower = (pacing ?? TimeSpan.FromMilliseconds(600)) - TimeSpan.FromMilliseconds(100);
+
         private readonly ManualRequestTimeProvider clock = new();
         private readonly Channel<TimeSpan> pacingTimers = Channel.CreateUnbounded<TimeSpan>();
 
@@ -587,7 +728,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             ITimer timer = clock.CreateTimer(callback, state, dueTime, period);
-            if (dueTime >= TimeSpan.FromMilliseconds(500) && dueTime <= TimeSpan.FromMilliseconds(600))
+            if (dueTime >= lower && dueTime <= upper)
             {
                 pacingTimers.Writer.TryWrite(dueTime);
             }

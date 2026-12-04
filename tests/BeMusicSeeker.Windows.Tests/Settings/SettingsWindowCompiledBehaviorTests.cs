@@ -1741,10 +1741,12 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     "NetworkExternalTableJsonLimit",
                     "NetworkBmsCollectionConcurrency",
                     "NetworkPlaylistUrlImportConcurrency",
-                    "NetworkUrlDownloadPageLimit"
+                    "NetworkUrlDownloadPageLimit",
+                    "NetworkUrlDownloadHostConcurrency",
+                    "NetworkBmsSearchRequestInterval"
                 ];
                 TextBox[] boxes = [.. ids.Select(id => FindNetworkEditor(page, id))];
-                int[] inputs = [5, 2048, 45, 900, 3, 200, 6, 8, 23];
+                int[] inputs = [5, 2048, 45, 900, 3, 200, 6, 8, 23, 4, 599];
                 for (int index = 0; index < boxes.Length; index++)
                 {
                     boxes[index].Text = inputs[index].ToString(CultureInfo.InvariantCulture);
@@ -1761,6 +1763,25 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(8, values.PlaylistUrlImportConcurrency);
                 Assert.AreEqual(23, values.UrlDownloadPageLimitMiB);
                 Assert.AreEqual(23, TestSettingsFactory.OpenSettings(files.Path).UrlDownloadPageLimitMiB);
+                Assert.AreEqual(4, values.UrlDownloadHostConcurrency);
+                Assert.AreEqual(599, values.BmsSearchRequestIntervalMilliseconds);
+                Settings reread = TestSettingsFactory.OpenSettings(files.Path);
+                Assert.AreEqual(4, reread.UrlDownloadHostConcurrency);
+                Assert.AreEqual(599, reread.BmsSearchRequestIntervalMilliseconds);
+
+                TextBox intervalBox = boxes[10];
+                SettingsField intervalField = FindNearestSettingsField(intervalBox);
+                Assert.AreEqual("Warning", intervalField.ValidationStatus);
+                Assert.AreEqual(Resources.Network_bmssearch_interval_warning, intervalField.ValidationMessage);
+                Assert.AreEqual("Warning", AutomationProperties.GetItemStatus(intervalBox));
+                Assert.AreEqual(Resources.Network_bmssearch_interval_warning, AutomationProperties.GetHelpText(intervalBox));
+                Assert.AreEqual(Resources.Network_bmssearch_interval_label, AutomationProperties.GetName(intervalBox));
+                Assert.AreEqual(Resources.Network_bmssearch_interval_unit, ((StackPanel)intervalField.Content).Children.OfType<TextBlock>().Single().Text);
+                TextBox hostBox = boxes[9];
+                SettingsField hostField = FindNearestSettingsField(hostBox);
+                Assert.AreEqual(string.Empty, hostField.ValidationStatus);
+                Assert.AreEqual(Resources.Network_url_download_host_concurrency_label, AutomationProperties.GetName(hostBox));
+                Assert.AreEqual(Resources.Network_collection_concurrency_unit, ((StackPanel)hostField.Content).Children.OfType<TextBlock>().Single().Text);
 
                 TextBox manual = boxes[7];
                 Assert.AreEqual(Resources.Network_playlist_url_import_concurrency_label, AutomationProperties.GetName(manual));
@@ -1799,6 +1820,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(Resources.Network_unit_mib, ((StackPanel)pageLimitField.Content).Children.OfType<TextBlock>().Single().Text);
                 string englishLabel = AutomationProperties.GetName(pageLimit);
                 string englishDescription = pageLimitField.Description;
+                string englishIntervalWarning = intervalField.ValidationMessage;
                 pageLimit.Text = "513";
                 CommitWithFocusLoss(pageLimit);
                 Materialize(window);
@@ -1815,6 +1837,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreNotEqual(englishLabel, AutomationProperties.GetName(pageLimit));
                 Assert.AreNotEqual(englishDescription, pageLimitField.Description);
                 Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 512), pageLimitField.ValidationMessage);
+                Assert.AreEqual(Resources.Network_bmssearch_interval_warning, intervalField.ValidationMessage, "言語を切り替えると警告文も切り替わります。");
+                Assert.AreEqual(Resources.Network_bmssearch_interval_warning, AutomationProperties.GetHelpText(intervalBox));
+                Assert.AreNotEqual(englishIntervalWarning, intervalField.ValidationMessage);
             }
             finally
             {
@@ -1886,6 +1911,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(11, saved.ExternalTableJsonLimitMiB);
                 Assert.AreEqual(11, saved.BmsCollectionConcurrency);
                 Assert.AreEqual(11, saved.PlaylistUrlImportConcurrency);
+                Assert.AreEqual(11, saved.UrlDownloadHostConcurrency);
+                Assert.AreEqual(11, saved.BmsSearchRequestIntervalMilliseconds);
 
                 SettingsIntegerInput spinner = inputs.Single(input => input.EditorAutomationId == "NetworkBmsCollectionConcurrency");
                 TextBox collection = GetSpinnerEditor(spinner);

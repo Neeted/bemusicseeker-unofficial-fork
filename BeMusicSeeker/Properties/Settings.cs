@@ -1968,6 +1968,12 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>本体・差分URL取り込みの並列数の範囲です。</summary>
     internal static readonly IntegerRange PlaylistUrlImportConcurrencyRange = new(1, 16, 5);
 
+    /// <summary>同じホストへの同時取得数（件）の範囲です。</summary>
+    internal static readonly IntegerRange UrlDownloadHostConcurrencyRange = new(1, 16, 3);
+
+    /// <summary>BMS SEARCH のAPIへの送信開始の間隔（ミリ秒）の範囲です。0は間隔を空けません。</summary>
+    internal static readonly IntegerRange BmsSearchRequestIntervalMillisecondsRange = new(0, 10000, 600);
+
     /// <summary>外部難度表の取得期限（秒）の範囲です。</summary>
     internal static readonly IntegerRange ExternalTableRequestTimeoutSecondsRange = new(10, 3600, 300);
 
@@ -2050,6 +2056,26 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(PlaylistUrlImportConcurrency)] = PlaylistUrlImportConcurrencyRange.Normalize(value);
     }
 
+    /// <summary>譜面URLの取り込みとBMS自動収集で、同じホストへ同時に送る要求の上限です。旧設定での欠如と範囲外の保存値は既定の3になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("3")]
+    public int UrlDownloadHostConcurrency
+    {
+        get => UrlDownloadHostConcurrencyRange.Normalize((int)this[nameof(UrlDownloadHostConcurrency)]);
+        set => this[nameof(UrlDownloadHostConcurrency)] = UrlDownloadHostConcurrencyRange.Normalize(value);
+    }
+
+    /// <summary>BMS SEARCH のAPIへの送信開始の間隔（ミリ秒）です。0は有効値で、間隔を空けません。旧設定での欠如と範囲外の保存値は既定の600になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("600")]
+    public int BmsSearchRequestIntervalMilliseconds
+    {
+        get => BmsSearchRequestIntervalMillisecondsRange.Normalize((int)this[nameof(BmsSearchRequestIntervalMilliseconds)]);
+        set => this[nameof(BmsSearchRequestIntervalMilliseconds)] = BmsSearchRequestIntervalMillisecondsRange.Normalize(value);
+    }
+
     /// <summary>外部難度表の取得期限（秒）です。旧設定での欠如と範囲外の保存値は既定の300になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -2110,6 +2136,8 @@ internal sealed class Settings : ApplicationSettingsBase
         NormalizeIntegerSetting(settings, nameof(UrlDownloadPageLimitMiB), UrlDownloadPageLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadIdleTimeoutSeconds), UrlDownloadIdleTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(PlaylistUrlImportConcurrency), PlaylistUrlImportConcurrencyRange);
+        NormalizeIntegerSetting(settings, nameof(UrlDownloadHostConcurrency), UrlDownloadHostConcurrencyRange);
+        NormalizeIntegerSetting(settings, nameof(BmsSearchRequestIntervalMilliseconds), BmsSearchRequestIntervalMillisecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableRequestTimeoutSeconds), ExternalTableRequestTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableHtmlLimitMiB), ExternalTableHtmlLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableJsonLimitMiB), ExternalTableJsonLimitMiBRange);

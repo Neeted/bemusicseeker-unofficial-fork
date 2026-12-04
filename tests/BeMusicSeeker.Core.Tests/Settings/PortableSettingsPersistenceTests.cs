@@ -193,12 +193,16 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(10, settings.ExternalTableHtmlLimitMiB, condition);
         Assert.AreEqual(100, settings.ExternalTableJsonLimitMiB, condition);
         Assert.AreEqual(5, settings.BmsCollectionConcurrency, condition);
+        Assert.AreEqual(3, settings.UrlDownloadHostConcurrency, condition);
+        Assert.AreEqual(600, settings.BmsSearchRequestIntervalMilliseconds, condition);
         AssertCollectionSources(settings, ("GingerRush", true), ("Konmai", false), ("Urls", true), ("BmsSearch", true), ("Lr2Ir", true));
         foreach (PlaylistUrlAcquisitionOptionsSnapshot snapshot in new[] { new PlaylistUrlAcquisitionOptionsSnapshot(), PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings) })
         {
             Assert.AreEqual(10 * 1048576, snapshot.MaxPageSizeBytes, condition);
             Assert.AreEqual(5, snapshot.CollectionConcurrency, condition);
             Assert.AreEqual(5, snapshot.ManualImportConcurrency, condition);
+            Assert.AreEqual(3, snapshot.HostConcurrency, condition);
+            Assert.AreEqual(TimeSpan.FromMilliseconds(600), snapshot.BmsSearchRequestInterval, condition);
             CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, snapshot.EnabledCollectionSources.ToArray(), condition);
         }
     }
@@ -218,6 +222,8 @@ public sealed class PortableSettingsPersistenceTests
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
     [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 3, 1, 16)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 600, 0, 10000)]
     public void NetworkSettingsInvalidFileValuesUseDefaultsAndBoundariesAreKept(string key, int defaultValue, int minimum, int maximum)
     {
         using var files = new SettingsFiles();
@@ -233,6 +239,9 @@ public sealed class PortableSettingsPersistenceTests
             (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture),
             "0", "-1", "abc", "1.5", "", "2147483648", "99999999999999999999"
         ];
+        // 照会間隔の0は有効値なので、範囲内の整数は無効値の一覧から外します。
+        invalid = invalid.Where(raw => !(int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number >= minimum && number <= maximum))
+            .Distinct().ToArray();
         foreach (string raw in invalid)
         {
             Assert.AreEqual(defaultValue, Read(raw), "不正値 '" + raw + "' は既定値になります。");
@@ -257,19 +266,27 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(10, (int)settings[nameof(Settings.UrlDownloadPageLimitMiB)]);
     }
 
-    /// <summary>型付き設定の代入を通らずに入った手動取り込み並列数を取得します。範囲外の値を既定の5にし、両端を保持します。</summary>
+    /// <summary>型付き設定の代入を通らずに入った整数設定を取得します。範囲外の値を既定値にし、両端を保持します。照会間隔の0は有効値です。</summary>
     [TestMethod]
-    [DataRow(0, 5)]
-    [DataRow(17, 5)]
-    [DataRow(1, 1)]
-    [DataRow(16, 16)]
-    public void PlaylistUrlImportConcurrencyTypedReadNormalizesOnlyOutOfRangeValues(int raw, int expected)
+    [DataRow("PlaylistUrlImportConcurrency", 0, 5)]
+    [DataRow("PlaylistUrlImportConcurrency", 17, 5)]
+    [DataRow("PlaylistUrlImportConcurrency", 1, 1)]
+    [DataRow("PlaylistUrlImportConcurrency", 16, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 0, 3)]
+    [DataRow("UrlDownloadHostConcurrency", 17, 3)]
+    [DataRow("UrlDownloadHostConcurrency", 1, 1)]
+    [DataRow("UrlDownloadHostConcurrency", 16, 16)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", -1, 600)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 10001, 600)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 0, 0)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 10000, 10000)]
+    public void IntegerSettingTypedReadNormalizesOnlyOutOfRangeValues(string key, int raw, int expected)
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
-        settings[nameof(Settings.PlaylistUrlImportConcurrency)] = raw;
+        settings[key] = raw;
 
-        Assert.AreEqual(expected, settings.PlaylistUrlImportConcurrency);
+        Assert.AreEqual(expected, (int)typeof(Settings).GetProperty(key)!.GetValue(settings)!);
     }
 
     /// <summary>旧ファイルへ既定値と異なる通信設定を保存し、新しい読取り口と操作時の単位への変換を確認します。他の設定キーと未知キーも保存後に保持します。</summary>
@@ -288,7 +305,19 @@ public sealed class PortableSettingsPersistenceTests
         settings.ExternalTableRequestTimeoutSeconds = 900;
         settings.ExternalTableHtmlLimitMiB = 3;
         settings.ExternalTableJsonLimitMiB = 200;
+        settings.UrlDownloadHostConcurrency = 7;
+        settings.BmsSearchRequestIntervalMilliseconds = 1500;
         settings.Save();
+        var before = PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings);
+        settings.UrlDownloadHostConcurrency = 9;
+        settings.BmsSearchRequestIntervalMilliseconds = 100;
+        Assert.AreEqual(7, before.HostConcurrency, "作成済みのスナップショットは設定の変更に追従しません。");
+        Assert.AreEqual(TimeSpan.FromMilliseconds(1500), before.BmsSearchRequestInterval);
+        var after = PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings);
+        Assert.AreEqual(9, after.HostConcurrency);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(100), after.BmsSearchRequestInterval);
+        settings.UrlDownloadHostConcurrency = 7;
+        settings.BmsSearchRequestIntervalMilliseconds = 1500;
 
         Settings loaded = TestSettingsFactory.OpenSettings(files.Path);
         Assert.AreEqual("fr-FR", loaded.Lang);
@@ -298,6 +327,10 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(2048, loaded.UrlDownloadMaxFileSizeMiB);
         Assert.AreEqual(23, loaded.UrlDownloadPageLimitMiB);
         Assert.AreEqual(45, loaded.UrlDownloadIdleTimeoutSeconds);
+        Assert.AreEqual(7, loaded.UrlDownloadHostConcurrency);
+        Assert.AreEqual(1500, loaded.BmsSearchRequestIntervalMilliseconds);
+        Assert.AreEqual(7, PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(loaded).HostConcurrency);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(1500), PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(loaded).BmsSearchRequestInterval);
         Assert.AreEqual(900, loaded.ExternalTableRequestTimeoutSeconds);
         Assert.AreEqual(3, loaded.ExternalTableHtmlLimitMiB);
         Assert.AreEqual(200, loaded.ExternalTableJsonLimitMiB);

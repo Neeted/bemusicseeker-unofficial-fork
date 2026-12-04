@@ -16,10 +16,12 @@ public partial class SettingsDialogViewModel
     private SettingsIntegerField urlDownloadPageLimitMiBField;
     private SettingsIntegerField urlDownloadIdleTimeoutSecondsField;
     private SettingsIntegerField playlistUrlImportConcurrencyField;
+    private SettingsIntegerField urlDownloadHostConcurrencyField;
     private SettingsIntegerField externalTableRequestTimeoutSecondsField;
     private SettingsIntegerField externalTableHtmlLimitMiBField;
     private SettingsIntegerField externalTableJsonLimitMiBField;
     private SettingsIntegerField bmsCollectionConcurrencyField;
+    private SettingsIntegerField bmsSearchRequestIntervalMillisecondsField;
     private ObservableCollection<CollectionSourceRow> collectionSourceRows;
 
     /// <summary>外部難度表の同時取得数（表）の入力欄です。</summary>
@@ -42,6 +44,10 @@ public partial class SettingsDialogViewModel
     public SettingsIntegerField PlaylistUrlImportConcurrencyField => playlistUrlImportConcurrencyField ??= CreateNetworkField(
         nameof(Settings.PlaylistUrlImportConcurrency), Settings.PlaylistUrlImportConcurrencyRange, () => ApplicationSettings.PlaylistUrlImportConcurrency);
 
+    /// <summary>同じホストへの同時取得数の入力欄です。警告は出しません。</summary>
+    public SettingsIntegerField UrlDownloadHostConcurrencyField => urlDownloadHostConcurrencyField ??= CreateNetworkField(
+        nameof(Settings.UrlDownloadHostConcurrency), Settings.UrlDownloadHostConcurrencyRange, () => ApplicationSettings.UrlDownloadHostConcurrency);
+
     /// <summary>外部難度表の取得期限（秒）の入力欄です。</summary>
     public SettingsIntegerField ExternalTableRequestTimeoutSecondsField => externalTableRequestTimeoutSecondsField ??= CreateNetworkField(
         nameof(Settings.ExternalTableRequestTimeoutSeconds), Settings.ExternalTableRequestTimeoutSecondsRange, () => ApplicationSettings.ExternalTableRequestTimeoutSeconds);
@@ -58,6 +64,12 @@ public partial class SettingsDialogViewModel
     public SettingsIntegerField BmsCollectionConcurrencyField => bmsCollectionConcurrencyField ??= CreateNetworkField(
         nameof(Settings.BmsCollectionConcurrency), Settings.BmsCollectionConcurrencyRange, () => ApplicationSettings.BmsCollectionConcurrency,
         value => value > 5 ? Resources.Network_collection_concurrency_warning : string.Empty);
+
+    /// <summary>BMS SEARCH のAPIへの照会間隔（ミリ秒）の入力欄です。確定値が600未満だと警告します。</summary>
+    public SettingsIntegerField BmsSearchRequestIntervalMillisecondsField => bmsSearchRequestIntervalMillisecondsField ??= CreateNetworkField(
+        nameof(Settings.BmsSearchRequestIntervalMilliseconds), Settings.BmsSearchRequestIntervalMillisecondsRange,
+        () => ApplicationSettings.BmsSearchRequestIntervalMilliseconds,
+        value => value < Settings.BmsSearchRequestIntervalMillisecondsRange.Default ? Resources.Network_bmssearch_interval_warning : string.Empty);
 
     /// <summary>優先順で表示する自動収集元です。無効な行も順序を持ちます。</summary>
     public IEnumerable<CollectionSourceRow> CollectionSources => collectionSourceRows ??= new(
@@ -115,7 +127,7 @@ public partial class SettingsDialogViewModel
             externalTableSyncMaxConcurrencyField, urlDownloadMaxFileSizeMiBField, urlDownloadPageLimitMiBField,
             urlDownloadIdleTimeoutSecondsField, playlistUrlImportConcurrencyField,
             externalTableRequestTimeoutSecondsField, externalTableHtmlLimitMiBField, externalTableJsonLimitMiBField,
-            bmsCollectionConcurrencyField
+            bmsCollectionConcurrencyField, urlDownloadHostConcurrencyField, bmsSearchRequestIntervalMillisecondsField
         }.OfType<SettingsIntegerField>();
 
     /// <summary>設定画面を開き直したとき、通信設定の保存値を表示して入力エラーを消します。</summary>

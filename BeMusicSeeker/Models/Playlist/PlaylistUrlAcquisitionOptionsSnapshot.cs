@@ -30,6 +30,12 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
     /// <summary>BMS自動収集全体に適用する並列数です。</summary>
     internal int CollectionConcurrency { get; init; } = Settings.BmsCollectionConcurrencyRange.Default;
 
+    /// <summary>同じホストへ同時に送る要求の上限です。<c>api.bmssearch.net</c> はこの値にかかわらず同時1です。</summary>
+    internal int HostConcurrency { get; init; } = Settings.UrlDownloadHostConcurrencyRange.Default;
+
+    /// <summary><c>api.bmssearch.net</c> への送信開始の間隔です。Zeroは間隔を空けません。他のホストには適用しません。</summary>
+    internal TimeSpan BmsSearchRequestInterval { get; init; } = TimeSpan.FromMilliseconds(Settings.BmsSearchRequestIntervalMillisecondsRange.Default);
+
     /// <summary>優先順に並んだ有効なBMS自動収集元の識別子です。全件無効の場合は空です。</summary>
     internal IReadOnlyList<string> EnabledCollectionSources { get; init; } = BmsCollectionSource.EnabledIds(BmsCollectionSource.DefaultSetting);
 
@@ -51,6 +57,8 @@ internal sealed class PlaylistUrlAcquisitionOptionsSnapshot
             IdleTimeout = TimeSpan.FromSeconds(settings.UrlDownloadIdleTimeoutSeconds),
             ManualImportConcurrency = settings.PlaylistUrlImportConcurrency,
             CollectionConcurrency = settings.BmsCollectionConcurrency,
+            HostConcurrency = settings.UrlDownloadHostConcurrency,
+            BmsSearchRequestInterval = TimeSpan.FromMilliseconds(settings.BmsSearchRequestIntervalMilliseconds),
             EnabledCollectionSources = BmsCollectionSource.EnabledIds(settings.BmsCollectionSources)
         };
     }
