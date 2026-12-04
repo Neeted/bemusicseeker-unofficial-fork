@@ -25,6 +25,19 @@ public partial class AdvancedSettingsPage : UserControl
             ?? throw new InvalidOperationException("Advanced settings page is not hosted by SettingsWindow.");
     }
 
+    private async void browseTempDirectoryPathButtonClick(object sender, RoutedEventArgs e)
+    {
+        SettingsWindow settingsWindow = GetSettingsWindow();
+        try
+        {
+            settingsWindow.HandleBrowseTempDirectory();
+        }
+        catch (Exception exception)
+        {
+            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "temporary directory picker");
+        }
+    }
+
     private void MoveCollectionSourceUp(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: true);
 
     private void MoveCollectionSourceDown(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: false);

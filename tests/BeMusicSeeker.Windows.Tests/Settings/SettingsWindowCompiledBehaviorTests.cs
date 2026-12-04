@@ -93,7 +93,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
-                audioSettingsGateway: new SettingsAudioGateway(() => settingsValues));
+                audioSettingsGateway: new SettingsAudioGateway(() => settingsValues), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             var persistedRequests = new CountingSettingsProvider(settingsValues.Properties[nameof(Settings.PlayerDriver)].Provider);
             foreach (System.Configuration.SettingsProperty property in settingsValues.Properties) { property.Provider = persistedRequests; }
             Logger logger = Ribbit.Logging.NLogWrapper.GetLogger(typeof(SettingsWindowCompiledBehaviorTests));
@@ -678,7 +678,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new SettingsDialogHarness.WaveOnlyAudioDeviceCatalog(),
-                audioSettingsGateway: gateway);
+                audioSettingsGateway: gateway, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             SettingsWindow? window = null;
             System.Globalization.CultureInfo? previousLanguage = Resources.Culture;
             string languagePath = Path.Combine(ApplicationPathPolicy.Current.LanguageDirectory, "de-DE.json");
@@ -833,7 +833,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
-                audioSettingsGateway: audioSettingsGateway);
+                audioSettingsGateway: audioSettingsGateway, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             dialog.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName == nameof(SettingsDialogViewModel.PlayerSampleRateNames)
@@ -948,7 +948,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
-                audioSettingsGateway: new TestAudioSettingsGateway());
+                audioSettingsGateway: new TestAudioSettingsGateway(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             dialog.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName == nameof(SettingsDialogViewModel.PlayerSampleRateNames)
@@ -1857,6 +1857,109 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     {
                         if (previousCulture == null) { Resources.Culture = null; }
                         else { ResourceService.Current.ChangeCulture(previousCulture.Name); }
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>
+    /// 実BAMLの一時フォルダ欄が、Enter・フォーカス移動・フォルダ選択で保存へ接続し、無効入力で欄をErrorにして保存値を保ち、
+    /// 確定後にだけ現在使用中の場所を示し、退避中だけ警告を示すことを確認します。
+    /// </summary>
+    /// <remarks>
+    /// 欄の取り違え、確定イベントの接続漏れ、検証表示の接続漏れ、表示の条件の取り違えを検出します。検査条件の網羅はVMの系列が分担します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AdvancedPageTempDirectoryCommitsWithEnterFocusLossAndPickerAndShowsLocation(bool fallback)
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var files = new SettingsFiles();
+            string root = SettingsMediaTestFixture.CreateTemporaryRoot(CaseWorkspace);
+            string enterDirectory = Directory.CreateDirectory(Path.Combine(root, "enter")).FullName;
+            string focusDirectory = Directory.CreateDirectory(Path.Combine(root, "focus")).FullName;
+            string pickedDirectory = Directory.CreateDirectory(Path.Combine(root, "picked")).FullName;
+            string effectiveRoot = Path.Combine(root, "effective");
+            CultureInfo? previousCulture = Resources.Culture;
+            MainWindowViewModel? owner = null;
+            SettingsWindow? window = null;
+            try
+            {
+                ResourceService.Current.ChangeCulture("en-US");
+                Settings values = TestSettingsFactory.OpenSettings(files.Path);
+                var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(
+                    fallback ? Path.Combine(root, "unusable") : null, effectiveRoot, fallback ? new IOException("denied") : null);
+                var dialogs = new RecordingRootDialogService();
+                owner = MainWindowViewModelTestFactory.Create(values,
+                    applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)));
+                window = new SettingsWindow(dialogs) { DataContext = owner.SettingDialog, PlaybackPanel = owner.PlaybackPanel };
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
+                Materialize(window);
+                var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
+                var picker = (SettingsPathPicker)page.FindName("tempDirectoryPathPicker");
+                TextBox editor = SettingsWindowTestFixture.FindDescendants<TextBox>(picker).First();
+                Button browse = SettingsWindowTestFixture.FindDescendants<Button>(picker).Single();
+
+                Assert.AreEqual(string.Empty, values.TempDirectoryPath);
+                var location = (SettingsStatusBanner)page.FindName("tempDirectoryCurrentLocationBanner");
+                var warning = (SettingsStatusBanner)page.FindName("tempDirectoryFallbackWarningBanner");
+                Assert.IsTrue(((string)location.Content).Contains(effectiveRoot, StringComparison.Ordinal), "現在使用中の場所は確定結果のルートを示します。");
+                Assert.AreEqual(fallback, !string.IsNullOrEmpty((string)warning.Content), "警告は退避中だけ示します。");
+
+                editor.Text = enterDirectory;
+                CommitWithEnter(editor);
+                Materialize(window);
+                Assert.AreEqual(enterDirectory, values.TempDirectoryPath);
+                Assert.AreEqual(string.Empty, picker.ValidationStatus);
+
+                editor.Text = focusDirectory;
+                CommitWithFocusLoss(editor);
+                Materialize(window);
+                Assert.AreEqual(focusDirectory, values.TempDirectoryPath);
+                Assert.IsTrue(((string)location.Content).Contains(effectiveRoot, StringComparison.Ordinal), "保存しても現在使用中の場所は変わりません。");
+
+                editor.Text = Path.Combine(root, "missing");
+                CommitWithEnter(editor);
+                Materialize(window);
+                Assert.AreEqual("Error", picker.ValidationStatus);
+                Assert.AreEqual(Resources.TempDirectory_error_not_found, picker.ValidationMessage);
+                Assert.AreEqual(focusDirectory, values.TempDirectoryPath, "拒否した入力は保存しません。");
+
+                editor.Text = "relative";
+                CommitWithEnter(editor);
+                Materialize(window);
+                Assert.AreEqual(Resources.TempDirectory_error_not_absolute, picker.ValidationMessage);
+                Assert.AreEqual(focusDirectory, values.TempDirectoryPath);
+
+                dialogs.FolderResults.Enqueue(new UiFolderPickerResult(UiDialogStatus.CancelledByUser, []));
+                ClickButton(browse);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.SettingDialog.SettingsOperationCompletionTask, "tempdir-picker-cancel");
+                Materialize(window);
+                Assert.AreEqual(focusDirectory, values.TempDirectoryPath, "取消では値を変えません。");
+
+                dialogs.FolderResults.Enqueue(new UiFolderPickerResult(UiDialogStatus.Accepted, [pickedDirectory]));
+                ClickButton(browse);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.SettingDialog.SettingsOperationCompletionTask, "tempdir-picker-accept");
+                Materialize(window);
+                Assert.AreEqual(pickedDirectory, values.TempDirectoryPath);
+                Assert.AreEqual(string.Empty, picker.ValidationStatus, "有効な確定でエラーが消えます。");
+                Assert.IsTrue(dialogs.FolderRequests.All(request => ReferenceEquals(window, request.Owner)));
+            }
+            finally
+            {
+                try { window?.CloseForOwnerShutdown(); }
+                finally
+                {
+                    try { owner?.SettingDialog.Dispose(); }
+                    finally
+                    {
+                        if (previousCulture == null) { Resources.Culture = null; }
+                        else { ResourceService.Current.ChangeCulture(previousCulture.Name); }
+                        Directory.Delete(root, recursive: true);
                     }
                 }
             }

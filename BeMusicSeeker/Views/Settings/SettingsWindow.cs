@@ -776,6 +776,13 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         PickDirectoryForSetting(nameof(SettingsDialogViewModel.EncoderExeDir), null, BeMusicSeeker.Properties.Resources.Record_setting_encoder_dir_dialog);
     }
 
+    /// <summary>詳細設定ページの一時フォルダ選択を所有します。承認でだけ入力と同じ検査を経て保存し、取消では変えません。</summary>
+    internal void HandleBrowseTempDirectory()
+    {
+        PickDirectoryForSetting(nameof(SettingsDialogViewModel.TempDirectoryPath),
+            GetSettingDialogViewModel().TempDirectoryPath, BeMusicSeeker.Properties.Resources.TempDirectory_path_dialog);
+    }
+
     /// <summary>通常出力先の実選択と既存確認・保存・移行の終端を所有します。</summary>
     internal Task HandleBrowseLr2CustomFolderOutputDirectory(bool reportFailure = false)
         => SelectOutputDirectoryAsync(nameof(SettingsDialogViewModel.LR2CustomFolderOutputDir), "normal", reportFailure);

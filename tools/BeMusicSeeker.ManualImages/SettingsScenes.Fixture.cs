@@ -61,7 +61,8 @@ internal static partial class SettingsScenes
                 externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: paths,
                 audioDeviceCatalog: audioCatalog, audioSettingsGateway: new SettingsAudioGateway(() => values),
                 requestOperationModeRestart: _ => throw UnexpectedLibraryOperation(),
-                reportApplyFailure: failures.Add, lr2ConfigSession: composition.Lr2ConfigSession, bmsRootRegistrations: composition.BmsRootRegistrations);
+                reportApplyFailure: failures.Add, lr2ConfigSession: composition.Lr2ConfigSession, bmsRootRegistrations: composition.BmsRootRegistrations,
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher));
             scene(model, shell);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(model.AudioSettingsCompletionTask, "settings-audio-cleanup");
             if (failures.Count > 0)

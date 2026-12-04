@@ -81,7 +81,7 @@ public sealed class SettingDialogEditCompletionTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
     }
 
     /// <summary>未設定・欠損・不正・占有 config／DB の起動は設定案内へ終端し、初回と通常の案内順を分け、元ファイルと raw path を保って修復・出力を始めないことを確認します。</summary>
@@ -328,7 +328,7 @@ public sealed class SettingDialogEditCompletionTests
                     applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                     externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: ApplicationPathPolicy.Current,
                     audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new SettingsAudioGateway(() => values),
-                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = dialog, PlaybackPanel = owner.PlaybackPanel };
                 dialog.AttachPresentationPort(new RecordingSettingsDialogPresentationPort(request =>
                 { if (request == "close") { window.CloseFromPresentation(); } }));
@@ -1563,6 +1563,67 @@ public sealed class SettingDialogEditCompletionTests
             Assert.IsFalse(viewModel.ProgressHub.StartupProgress.IsStartupUiInteractionBlocked);
             Assert.IsFalse(viewModel.IsInitializationCompleted);
             Assert.IsFalse(viewModel.HasActiveLibraryProfile);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 設定不備で起動が止まった時点では一時フォルダの既定フォールバック警告を出さず、設定経路で初期化が完了した時点で
+    /// プロセス内に一度だけ表示することを確認します。不備の案内と警告を取り違える誤りと、警告の消費・重複を検出します。
+    /// </summary>
+    [TestMethod]
+    public void TemporaryDirectoryFallbackWarning_IsShownOnceWhenSettingsRouteCompletes()
+    {
+        string root = CreateTemporaryRoot(CaseWorkspace);
+        try
+        {
+            Settings settings = CreateValidStandaloneSettings(root);
+            string validBmsRoot = settings.BMSRootPath;
+            string validStandalone = settings.StandaloneBmsRootPaths;
+            settings.BMSRootPath = string.Empty;
+            settings.StandaloneBmsRootPaths = string.Empty;
+            var settingsSession = new CountingSettingsEditSession(settings);
+            var dialogs = new RecordingRootDialogService();
+            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(
+                Path.Combine(root, "unusable"), Path.Combine(root, "default"), new IOException("access denied"));
+            int FallbackWarnings() => dialogs.MessageRequests.Count(request =>
+                request.MessageBoxText.Contains(resolution.ConfiguredFolder!, StringComparison.Ordinal));
+            TestUiDispatcherHost.Invoke(() =>
+            {
+                MainWindowViewModel viewModel = CreateViewModel(
+                    settingsSession, firstStartup: false, dialogs: dialogs,
+                    temporaryDirectoryResolution: Task.FromResult(resolution));
+                viewModel.SettingDialog.AttachPresentationPort(new RecordingSettingsDialogPresentationPort());
+                try
+                {
+                    Task<bool> initialization = viewModel.InitializeAsync();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "tempdir-warning-invalid-startup");
+                    Assert.IsFalse(initialization.GetAwaiter().GetResult());
+                    Assert.AreEqual(0, FallbackWarnings(), "設定不備で止まった起動では警告を出しません。");
+
+                    settings.BMSRootPath = validBmsRoot;
+                    settings.StandaloneBmsRootPaths = validStandalone;
+                    Task<StartupInitializationResult> completion = ((ISettingsDialogStatePort)viewModel).InitializeLibraryAsync(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(completion, "tempdir-warning-settings-route");
+                    Assert.AreEqual(StartupInitializationOutcome.Succeeded, completion.GetAwaiter().GetResult().Outcome);
+                    Assert.AreEqual(1, FallbackWarnings(), "設定経路での完了で一度だけ表示します。");
+                    Assert.AreEqual(Resources.Warning, dialogs.MessageRequests.Last(request =>
+                        request.MessageBoxText.Contains(resolution.ConfiguredFolder!, StringComparison.Ordinal)).Caption);
+
+                    Task<StartupInitializationResult> again = ((ISettingsDialogStatePort)viewModel).InitializeLibraryAsync(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(again, "tempdir-warning-settings-route-again");
+                    again.GetAwaiter().GetResult();
+                    Assert.AreEqual(1, FallbackWarnings(), "同一プロセスでは再表示しません。");
+                }
+                finally
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.ShellShutdownWorkflow.RequestWindowCloseAsync(), "tempdir-warning-shutdown");
+                    viewModel.SettingDialog.Dispose();
+                }
+            });
         }
         finally
         {
@@ -3997,6 +4058,9 @@ public sealed class SettingDialogEditCompletionTests
 
         /// <summary>テストが所有する一時入力は各fixtureで回収し、アプリ全体の回収を行いません。</summary>
         public Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning) => Task.CompletedTask;
+
+        /// <summary>テスト用の寿命は、フォールバックなしで確定済みの管理ルートを返します。</summary>
+        public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => BeMusicSeeker.TestSupport.Components.TestApplicationContext.CompletedResolution;
 
         public void RequestShutdown()
         {

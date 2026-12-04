@@ -331,6 +331,12 @@ internal interface IApplicationLifetimePort
     Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning);
 
     /// <summary>
+    /// プロセスで確定した管理一時領域のルートと、指定フォルダーを使えず既定の場所へ戻した場合の原因を返します。
+    /// 確定までは完了せず、完了後の値は変わりません。
+    /// </summary>
+    Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync();
+
+    /// <summary>
     /// 終端の後処理後に後継プロセスを起動します。最終的な application shutdown は呼び出し側が担当します。
     /// </summary>
     Task RestartApplicationAsync();

@@ -448,7 +448,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             operationAdmission: OperationAdmission,
             lr2ConfigSession: Lr2ConfigSession,
             bmsRootRegistrations: BmsRootRegistrations,
-            publishOutputPlacement: placement => Volatile.Write(ref appliedCustomFolderOutputPlacement, placement));
+            publishOutputPlacement: placement => Volatile.Write(ref appliedCustomFolderOutputPlacement, placement),
+            uiScheduler: uiScheduler);
     }
 
     /// <summary>メイン画面の譜面操作・閲覧と起動処理の担当を、構成寿命で共有する依存へ接続します。</summary>

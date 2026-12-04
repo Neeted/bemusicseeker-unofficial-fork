@@ -2467,6 +2467,169 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));
     }
 
+    /// <summary>
+    /// 条件：一時フォルダ欄へ、空・空白だけ・前後に空白を付けた既存フォルダー・相対パス・存在しないフォルダー・`BeMusicSeeker` の位置にファイルがあるフォルダー・登録BMSルート自身と配下（末尾区切り・大文字小文字違いを含む）・名前の先頭だけが同じ兄弟・登録ルートが管理ルートと一致する指定・登録ルートが管理ルートの配下にある指定を入力する。
+    /// 期待結果：受理は空（既定）と、完全修飾・存在・使い捨ての確立に成功・管理ルートが登録ルートの中でないものだけで、その項目だけを前後の空白を除いて保存する。拒否は保存せず、Errorと理由の種類ごとの文言を出し、保存済みの値を表示と保存の両方で保つ。検査が作ったファイル・フォルダーは成功・失敗とも残さず、検査の前から存在した `BeMusicSeeker` とその中身は変えない。画面を表示し直すと拒否が消える。
+    /// 検出する誤り：検査の取りこぼしと過剰拒否、拒否時の保存、他の項目の巻込み、検査の残骸、既存の管理フォルダーの破壊、包含判定の末尾区切り・大文字小文字・接頭辞の誤り。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void TempDirectoryField_AcceptsOnlyUsableFoldersOutsideBmsRootsAndKeepsSavedValueOnRejection()
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "temp-directory-field");
+            string baseDir = directory.Path;
+            Settings values = OpenPersistedSettings(baseDir);
+            string configPath = Path.Combine(baseDir, "user.config");
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            string work = Directory.CreateDirectory(Path.Combine(baseDir, "work")).FullName;
+            string bms = Directory.CreateDirectory(Path.Combine(baseDir, "bms")).FullName;
+            string bmsInner = Directory.CreateDirectory(Path.Combine(bms, "inner")).FullName;
+            string bmsSibling = Directory.CreateDirectory(Path.Combine(baseDir, "bms2")).FullName;
+            string blocked = Directory.CreateDirectory(Path.Combine(baseDir, "blocked")).FullName;
+            File.WriteAllText(Path.Combine(blocked, "BeMusicSeeker"), "blocker");
+            void SetRoots(params string[] roots)
+            {
+                values.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize(roots);
+                values.BMSRootPath = roots[0];
+            }
+            SetRoots(bms);
+            string encoderBefore = values.EncoderExeDir;
+            string[] ListEntries(string folder) => [.. Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
+
+            void AssertAccepted(string input, string expectedSaved, string condition)
+            {
+                dialog.TempDirectoryPath = input;
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationStatus, condition);
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationMessage, condition);
+                Assert.AreEqual(expectedSaved, values.TempDirectoryPath, condition + "（確定値）");
+                Assert.AreEqual(expectedSaved, TestSettingsFactory.OpenSettings(configPath).TempDirectoryPath, condition + "（新しい読取り口）");
+                Assert.AreEqual(expectedSaved, dialog.TempDirectoryPath, condition + "（表示）");
+                Assert.AreEqual(encoderBefore, values.EncoderExeDir, condition + "（他の項目は変えない）");
+            }
+            void AssertRejected(string input, string expectedMessage, string condition)
+            {
+                string before = values.TempDirectoryPath;
+                dialog.TempDirectoryPath = input;
+                Assert.AreEqual("Error", dialog.TempDirectoryValidationStatus, condition);
+                Assert.AreEqual(expectedMessage, dialog.TempDirectoryValidationMessage, condition);
+                Assert.AreEqual(before, values.TempDirectoryPath, condition + "（確定値）");
+                Assert.AreEqual(before, TestSettingsFactory.OpenSettings(configPath).TempDirectoryPath, condition + "（新しい読取り口）");
+                Assert.AreEqual(before, dialog.TempDirectoryPath, condition + "（表示は保存済みの値）");
+            }
+
+            // 受理：前後の空白を除き、検査が作った管理フォルダーとセッションを残さない。
+            AssertAccepted("  " + work + "  ", work, "前後に空白を付けた既存フォルダー");
+            Assert.AreEqual(0, ListEntries(work).Length, "検査が作ったファイル・フォルダーを残さない。");
+            AssertAccepted("", string.Empty, "空");
+            AssertAccepted(work, work, "既存フォルダー");
+            AssertAccepted("   ", string.Empty, "空白だけ");
+
+            // 検査の前から存在した管理フォルダーとその中身は変えない。
+            string managed = Directory.CreateDirectory(Path.Combine(work, "BeMusicSeeker")).FullName;
+            File.WriteAllText(Path.Combine(managed, "keep.txt"), "keep");
+            Directory.CreateDirectory(Path.Combine(managed, "session-manual"));
+            AssertAccepted(work, work, "既存の管理フォルダーがある指定");
+            CollectionAssert.AreEqual(new[] { "keep.txt", "session-manual" }, ListEntries(managed));
+            Assert.AreEqual("keep", File.ReadAllText(Path.Combine(managed, "keep.txt")));
+
+            // 拒否：理由の種類ごとの文言を出し、保存済みの値を保つ。
+            AssertRejected("temp", Resources.TempDirectory_error_not_absolute, "相対パス");
+            AssertRejected(Path.Combine(baseDir, "missing"), Resources.TempDirectory_error_not_found, "存在しないフォルダー");
+            AssertRejected(blocked, Resources.TempDirectory_error_not_usable, "BeMusicSeeker の位置にファイルがあるフォルダー");
+            Assert.AreEqual("blocker", File.ReadAllText(Path.Combine(blocked, "BeMusicSeeker")));
+            Assert.AreEqual(1, ListEntries(blocked).Length, "失敗した検査も残骸を残さない。");
+            foreach ((string input, string condition) in new[]
+            {
+                (bms, "登録ルート自身"), (bmsInner, "登録ルートの配下"), (bms + Path.DirectorySeparatorChar, "末尾区切り付きの登録ルート"),
+                (bms.ToUpperInvariant(), "大文字小文字違いの登録ルート")
+            })
+            {
+                AssertRejected(input, Resources.TempDirectory_error_in_bms_root, condition);
+            }
+            Assert.IsFalse(Directory.Exists(Path.Combine(bms, "BeMusicSeeker")));
+            AssertAccepted(bmsSibling, bmsSibling, "名前の先頭だけが同じ兄弟");
+
+            // 管理ルートとの関係：一致は拒否し、登録ルートが管理ルートの配下にある場合は許可する。
+            SetRoots(managed);
+            AssertRejected(work, Resources.TempDirectory_error_in_bms_root, "登録ルートが管理ルートと一致");
+            string underManaged = Directory.CreateDirectory(Path.Combine(managed, "bms")).FullName;
+            SetRoots(underManaged);
+            AssertAccepted(work, work, "登録ルートが管理ルートの配下");
+
+            // 表示し直すと拒否は消え、保存値を表示する。
+            dialog.TempDirectoryPath = "temp";
+            Assert.AreEqual("Error", dialog.TempDirectoryValidationStatus);
+            dialog.SetPresentationActive(false);
+            dialog.SetPresentationActive(true);
+            Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationStatus);
+            Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationMessage);
+            Assert.AreEqual(work, dialog.TempDirectoryPath);
+            dialog.SetPresentationActive(false);
+            Assert.AreEqual(0, failures.Count);
+            return Task.CompletedTask;
+        }, nameof(TempDirectoryField_AcceptsOnlyUsableFoldersOutsideBmsRootsAndKeepsSavedValueOnRejection));
+    }
+
+    /// <summary>
+    /// 条件：管理一時領域の確定結果が未完了の設定画面で、確定を完了（フォールバックなし・あり）させ、その後に一時フォルダの指定を保存する。
+    /// 期待結果：確定前は「現在使用中の場所」も警告も出さない。確定後は実効ルートを表示し、フォールバックなら指定フォルダーと原因を含む警告を出す。保存しても表示中の場所は変わらない。
+    /// 検出する誤り：確定前の誤表示、完了後に更新しない（構築時の一度読み）、フォールバックの警告の欠落、保存による現在の場所の書換え。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [DoNotParallelize]
+    public void TempDirectoryField_ShowsCurrentLocationOnlyAfterResolutionAndNeverFollowsSaves(bool fallback)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "temp-directory-resolution");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string work = Directory.CreateDirectory(Path.Combine(directory.Path, "work")).FullName;
+            var pending = new TaskCompletionSource<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var harness = SettingsDialogHarness.Create(values, applicationLifetime: TestApplicationContext.CreateLifetime(resolution: pending.Task));
+            try
+            {
+                SettingsDialogViewModel dialog = harness.Dialog;
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryCurrentLocationText, "確定前は表示しない。");
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryFallbackWarningText);
+
+                var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                dialog.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(SettingsDialogViewModel.TempDirectoryCurrentLocationText)) { shown.TrySetResult(); }
+                };
+                var cause = new IOException("fallback-cause-" + Guid.NewGuid().ToString("N"));
+                string effective = Path.Combine(directory.Path, "effective");
+                pending.SetResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(fallback ? @"Z:\Configured" : null, effective, fallback ? cause : null));
+                await shown.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                string expectedLocation = string.Format(Resources.TempDirectory_current_location_format, effective);
+                Assert.AreEqual(expectedLocation, dialog.TempDirectoryCurrentLocationText);
+                if (fallback)
+                {
+                    StringAssert.Contains(dialog.TempDirectoryFallbackWarningText, @"Z:\Configured");
+                    StringAssert.Contains(dialog.TempDirectoryFallbackWarningText, cause.Message);
+                }
+                else { Assert.AreEqual(string.Empty, dialog.TempDirectoryFallbackWarningText); }
+
+                dialog.TempDirectoryPath = work;
+                Assert.AreEqual(work, values.TempDirectoryPath);
+                Assert.AreEqual(expectedLocation, dialog.TempDirectoryCurrentLocationText, "保存しても実行中の場所は変わらない。");
+            }
+            finally
+            {
+                // 失敗しても保留中の確定を完了させ、VMの購読継続を残さない。
+                pending.TrySetResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(null, work, null));
+            }
+            return;
+        }, nameof(TempDirectoryField_ShowsCurrentLocationOnlyAfterResolutionAndNeverFollowsSaves));
+    }
+
     private static void TryDeleteDirectory(string path)
     {
         if (!Directory.Exists(path))

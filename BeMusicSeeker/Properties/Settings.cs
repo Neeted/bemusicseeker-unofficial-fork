@@ -1434,6 +1434,22 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>管理一時領域を作る親フォルダーです。空は既定の場所（%TEMP%）を意味し、指定時は次回起動から使います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string TempDirectoryPath
+    {
+        get
+        {
+            return (string)this["TempDirectoryPath"];
+        }
+        set
+        {
+            this["TempDirectoryPath"] = value;
+        }
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("1")]

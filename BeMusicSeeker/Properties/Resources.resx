@@ -4975,6 +4975,40 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_bmssearch_interval_warning" xml:space="preserve">
     <value>サーバー負荷を避けるため、600ミリ秒以上を推奨します。</value>
   </data>
+  <data name="TempDirectory_settings_section" xml:space="preserve">
+    <value>一時フォルダ</value>
+  </data>
+  <data name="TempDirectory_settings_description" xml:space="preserve">
+    <value>URLからの取得、アーカイブの展開、ドロップした入力の保持などに使う作業用フォルダの場所です。変更は次回起動から適用されます。空欄のときは既定の場所（Windowsの一時フォルダ）を使います。指定したフォルダの下に BeMusicSeeker フォルダを作って使います。BMSと同じドライブを指定すると、導入時の移動が速くなります。</value>
+  </data>
+  <data name="TempDirectory_path_label" xml:space="preserve">
+    <value>一時フォルダの場所</value>
+  </data>
+  <data name="TempDirectory_path_dialog" xml:space="preserve">
+    <value>一時フォルダを選択</value>
+  </data>
+  <data name="TempDirectory_error_not_absolute" xml:space="preserve">
+    <value>ドライブ名またはネットワークの場所から始まる完全なパスを指定してください。</value>
+  </data>
+  <data name="TempDirectory_error_not_found" xml:space="preserve">
+    <value>指定したフォルダが存在しません。</value>
+  </data>
+  <data name="TempDirectory_error_not_usable" xml:space="preserve">
+    <value>このフォルダには一時領域を作成できません。書き込み権限と空き容量を確認してください。</value>
+  </data>
+  <data name="TempDirectory_error_in_bms_root" xml:space="preserve">
+    <value>登録済みのBMSフォルダの中には一時フォルダを置けません。BMSフォルダの外を指定してください。</value>
+  </data>
+  <data name="TempDirectory_current_location_format" xml:space="preserve">
+    <value>現在使用中の場所: {0}</value>
+  </data>
+  <data name="TempDirectory_fallback_warning" xml:space="preserve">
+    <value>指定した一時フォルダ（{0}）を使えないため、既定の場所を使っています。原因: {1}</value>
+  </data>
+  <data name="TempDirectory_startup_fallback_warning" xml:space="preserve">
+    <value>指定した一時フォルダ（{0}）を使用できないため、既定の場所（{1}）を使用します。
+原因: {2}</value>
+  </data>
   <data name="Network_integer_increase" xml:space="preserve">
     <value>1増やす</value>
   </data>

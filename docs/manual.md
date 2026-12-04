@@ -35,6 +35,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Backup](#backup)
     - [Advanced](#advanced)
         - [Startup Sort Cache Preparation](#startup-sort-cache-preparation)
+        - [Temporary Folder Location](#temporary-folder-location)
     - [Right-click settings](#right-click-settings)
 - [Startup / Reload / Progress Display](#startup--reload--progress-display)
     - [Automatic Updates](#automatic-updates)
@@ -420,7 +421,7 @@ Back up or restore playlists and configure automatic backups of LR2 files. See [
 
 ![Settings Advanced](img/manual/en/settings-advanced.png)
 
-Configure message display, initialization, LR2 integration, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
+Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
 
 If startup scanning is OFF, [reload the library](#library-reload) before estimating install destinations.
 
@@ -451,6 +452,7 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | Automatic BMS collection sources | See below | Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources. |
 | Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries that automatic BMS collection sends to the BMS SEARCH API. Each chart is queried up to twice. Enter `0` to `10000`. |
+| Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 
 Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
 
@@ -473,6 +475,16 @@ Both ascending and descending orders are prepared. `Standard` includes every col
 | All | **In addition to Standard:** `GENRE`, `KEYS`, `TAG`, `MD5 HASH`, `SHA256 HASH`, `INSTL DST`, `INSTL DST TITLE`, `INSTL DST ARTIST`, `PLAYLIST`, `SCORE`, `COMBO`, `RANKING`, `RANK UPDATE`, `T-SCORE`, `ΔMAX`, `LEVEL`, `DIFFICULTY`, `FEATURE`. |
 
 `DJ LEVEL` / `RATE` and `JUDGE` / `JUDGE%` are grouped because each pair uses the same sort order. Resource health columns `WAV`, `BGA`, and `MOVIE`, along with `ENCODING` and `WARNING`, are sorted when selected. Columns outside the prepared range, or all columns when `None` is selected, can still be sorted normally.
+
+#### Temporary Folder Location
+
+In `Advanced` → `Temporary folder`, use `Temporary folder location` to change where files downloaded from URLs are stored and archives are extracted. When the field is blank (the default), BeMusicSeeker uses the Windows temporary area, usually `%TEMP%` on the C drive. If you import many large packages, specify a folder on a drive with more free space.
+
+Choose a folder with `Browse`, or type a path and press Enter or move to another field to save it. BeMusicSeeker creates a `BeMusicSeeker` folder under the folder you specify and keeps its temporary files there. Changes apply from the next application start. The location currently in use is shown in the same `Temporary folder` group.
+
+Specifying a folder on the same drive as your BMS directories makes it faster to move extracted packages to their install destinations.
+
+You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.
 
 ### Right-click settings
 
@@ -1775,11 +1787,18 @@ If the problem remains, check the logs described in [Logs / Bug Reports](#logs--
 
 #### Where Are Downloaded Files and Temporary Extraction Files Stored?
 
-When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in the Windows temporary area. This is usually under `%TEMP%` on the C drive, in a BeMusicSeeker-managed temporary area. When importing many URLs or large main packages, make sure the C drive has enough free space.
+When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in its managed temporary folder. By default, this is in the Windows temporary area, usually under `%TEMP%` on the C drive. When importing many URLs or large main packages, make sure the C drive has enough free space, or specify a folder on another drive in `Advanced` → `Temporary folder` in Settings. See [Temporary Folder Location](#temporary-folder-location) for how to specify it.
+
+If the specified folder cannot be used at startup, for example because its drive is not connected, BeMusicSeeker shows a warning and uses the default location. The setting is not changed, so the specified location is used again when you restart after the folder becomes available.
 
 #### When Are Temporary Files Deleted?
 
-Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup.
+Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
+
+> [!CAUTION]
+> Delete only folders whose names start with `session-`. The `BeMusicSeeker` folder may contain files other than temporary files.
+
+To remove the leftover temporary files, close BeMusicSeeker, open the `BeMusicSeeker` folder in the previously specified folder, and delete the folders whose names start with `session-`.
 
 #### Does Removing an Item from Pending Delete the Actual Files?
 

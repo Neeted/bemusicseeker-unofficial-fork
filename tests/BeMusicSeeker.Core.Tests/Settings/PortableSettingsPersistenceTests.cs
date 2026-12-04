@@ -95,6 +95,9 @@ public sealed class PortableSettingsPersistenceTests
             float quality = float.BitIncrement(0.8f);
             settings.TreeViewWidth = width;
             settings.EncoderQuality = quality;
+            // 空白と非ASCIIを含む絶対パスも、一時フォルダの指定として加工なしで往復する。
+            const string tempDirectoryPath = @"C:\Temp Folder\一時 フォルダ";
+            settings.TempDirectoryPath = tempDirectoryPath;
             // 有効な 1〜4 thread の利用者値をすべて保持し、同じ値への正規化で隠さないことを確認します。
             foreach (int threadCount in Enumerable.Range(1, 4))
             {
@@ -111,6 +114,7 @@ public sealed class PortableSettingsPersistenceTests
                 Assert.IsTrue(loaded.AutoInstallAfterAutomaticEstimation);
                 Assert.AreEqual(4, loaded.PlayerResamplingQuality, "既存の有効な品質4は新しい既定値2へ移行せず保持します。");
                 Assert.AreEqual(threadCount, loaded.PlayerMixerThreadCount);
+                Assert.AreEqual(tempDirectoryPath, loaded.TempDirectoryPath);
             }
             settings.ShowNewPackageInstallConfirmMsg = true;
             settings.AutoInstallAfterAutomaticEstimation = false;
@@ -157,7 +161,7 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(string.Empty, fresh.CustomTableFontFamily);
     }
 
-    /// <summary>ファイルなしと旧ファイルの個別キー欠損で互換既定を利用し、確認・音声・通信設定が未初期化になる誤りを検出します。</summary>
+    /// <summary>ファイルなしと旧ファイルの個別キー欠損で互換既定を利用し、確認・音声・通信・一時フォルダ設定が未初期化になる誤りを検出します。</summary>
     [TestMethod]
     public void MissingFileAndIndividualKeyUseDefaults()
     {
@@ -176,8 +180,10 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(1, TestSettingsFactory.OpenSettings(files.Path).PlayerMixerThreadCount);
         Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).InstallDestinationAutoApplyMinAudioHealth);
         Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).AutoNewInstallMinAudioHealth);
+        Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "旧設定のキー欠損では一時フォルダは既定（空文字、nullではない）です。");
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "旧設定のキー欠損");
         File.Delete(files.Path);
+        Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "ファイルなしでは一時フォルダは既定（空文字、nullではない）です。");
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "ファイルなし");
     }
 

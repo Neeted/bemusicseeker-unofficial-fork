@@ -427,6 +427,49 @@ public sealed class MainWindowViewModelStartupProgressTests
         });
     }
 
+    /// <summary>
+    /// 条件：管理一時領域の確定がフォールバックの寿命で、起動の初期化が成功する場合と処理失敗で終わる場合の両方を通し、続けて初期化を再度走らせる。
+    /// 期待結果：どちらの終端でも、完了通知の経路で警告（指定フォルダー・実効ルート・原因を含む）を1回だけ表示し、続く初期化では再表示しない。
+    /// 検出する誤り：片方の終端での通知漏れ、初期化のたびの再表示、確定結果の受渡しの欠落。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)] // 起動の初期化が成功して完了通知へ進みます。
+    [DataRow(true)] // 起動の処理が失敗して失敗後の通知へ進みます。
+    [DoNotParallelize]
+    public void StartupTemporaryDirectoryFallback_WarnsOncePerProcessOnBothTerminals(bool processingFails)
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            var cause = new IOException("temp-cause-" + Guid.NewGuid().ToString("N"));
+            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(@"D:\Configured Temp", @"C:\Default Temp", cause);
+            using var fixture = new CompletionFixture(lifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)));
+            UseOwnedEmptyCatalog(fixture);
+            fixture.OptionalRelease.TrySetResult();
+            var warnings = new List<string>();
+            fixture.Dialogs.MessageObservedAsync = request =>
+            {
+                if (request.Caption == Resources.Warning) { warnings.Add(request.MessageBoxText); }
+                return Task.CompletedTask;
+            };
+            if (processingFails) { fixture.OptionsFailure = new IOException("startup processing failed"); }
+
+            Task<bool> first = fixture.Start();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(first, "temp-fallback-first");
+            Assert.AreEqual(!processingFails, first.GetAwaiter().GetResult());
+            string warning = warnings.Single();
+            StringAssert.Contains(warning, @"D:\Configured Temp");
+            StringAssert.Contains(warning, @"C:\Default Temp");
+            StringAssert.Contains(warning, cause.Message);
+
+            fixture.OptionsFailure = null;
+            Task next = processingFails ? fixture.Start() : fixture.Owner.ReinitializeLibraryAsync();
+            fixture.Track(next);
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "temp-fallback-next");
+            Assert.AreEqual(1, warnings.Count, "続く初期化で警告を再表示しない。");
+            if (processingFails) { Assert.IsTrue(fixture.Owner.IsInitializationCompleted); }
+        });
+    }
+
     /// <summary>実起動の必須UIが登録フォルダ検査の失敗で終わった後、Attach済みHubの言語変更で失敗理由が現在語の資源文言へ追従し、日本語へ戻すと元の文言になることを確認します。</summary>
     /// <remarks>失敗理由は検査失敗の事実として保持し、翻訳済み文字列を保持しません。入口は本番の <see cref="ResourceService.ChangeCulture"/> です。</remarks>
     [TestMethod]

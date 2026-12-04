@@ -141,6 +141,57 @@ public sealed partial class StartupLibraryInitializationWorkflowOwnerTests
     }
 
     /// <summary>
+    /// 条件：管理一時領域の確定結果がフォールバック、フォールバックなし、確定の保留のいずれかで、完了通知を繰り返し・現行でない要求で呼ぶ。
+    /// 期待結果：フォールバックのときだけ、警告（見出し「警告」・Exclamation）の本文に指定フォルダー・実効ルート・原因を含めてプロセスにつき1回だけ表示する。
+    /// 現行でない要求では消費せず次の現行の完了で表示し、確定が未完了の間は待ち、フォールバックなしでは表示しない。
+    /// 検出する誤り：原因・場所の欠落、繰返しの再表示、現行でない要求での消費、フォールバックなしでの表示、確定結果を待たない表示。
+    /// </summary>
+    [TestMethod]
+    public async Task CompletionNotifications_PresentTemporaryDirectoryFallbackOncePerProcess()
+    {
+        using var gate = new SemaphoreSlim(1, 1);
+        var owner = new StartupLibraryInitializationWorkflowOwner(databaseScope, new BmsDatabaseLoadOptions(true, true, true), gate);
+        var requests = new List<UiMessageRequest>();
+        var dialogs = new StartupCompletionTestFixture.CompletionDialogs
+        {
+            MessageObservedAsync = request => { requests.Add(request); return Task.CompletedTask; }
+        };
+        var cause = new IOException("cause-" + Guid.NewGuid().ToString("N"));
+        var pending = new TaskCompletionSource<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string Warnings() => string.Join("|", requests.Where(request => request.Caption == Resources.Warning).Select(request => request.MessageBoxText));
+
+        // 確定が未完了の間は、通知は結果を待つ。
+        bool current = false;
+        Task waiting = owner.PresentCompletionNotificationsAsync(null, false, false, dialogs, () => false, () => current, temporaryDirectoryResolution: pending.Task);
+        Assert.IsFalse(waiting.IsCompleted);
+        Assert.AreEqual(0, requests.Count);
+
+        // 待っていた要求が確定の完了時点で現行でなければ、表示せず消費もしない。
+        pending.SetResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(@"D:\Configured Folder", @"C:\Default Root", cause));
+        await waiting;
+        await owner.PresentCompletionNotificationsAsync(null, false, false, dialogs, () => false, () => false, temporaryDirectoryResolution: pending.Task);
+        Assert.AreEqual(0, requests.Count, "現行でない要求では表示しない。");
+
+        await owner.PresentCompletionNotificationsAsync(null, false, false, dialogs, () => false, () => true, temporaryDirectoryResolution: pending.Task);
+        await owner.PresentCompletionNotificationsAsync(null, false, false, dialogs, () => false, () => true, temporaryDirectoryResolution: pending.Task);
+
+        UiMessageRequest warning = requests.Single();
+        Assert.AreEqual(Resources.Warning, warning.Caption);
+        Assert.AreEqual(System.Windows.MessageBoxImage.Exclamation, warning.Icon);
+        StringAssert.Contains(warning.MessageBoxText, @"D:\Configured Folder");
+        StringAssert.Contains(warning.MessageBoxText, @"C:\Default Root");
+        StringAssert.Contains(warning.MessageBoxText, cause.Message);
+
+        // フォールバックなしでは、新しい管理主体でも表示しない。
+        var other = new StartupLibraryInitializationWorkflowOwner(databaseScope, new BmsDatabaseLoadOptions(true, true, true), gate);
+        requests.Clear();
+        await other.PresentCompletionNotificationsAsync(null, false, false, dialogs, () => false, () => true,
+            temporaryDirectoryResolution: Task.FromResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(null, @"C:\Default Root", null)));
+        Assert.AreEqual(string.Empty, Warnings());
+        Assert.AreEqual(0, requests.Count);
+    }
+
+    /// <summary>
     /// 保証：初期化gateの権限を重複解放しても一度だけ返却し、待っていた次の初期化へ直ちに引き渡す。
     /// </summary>
     [TestMethod]

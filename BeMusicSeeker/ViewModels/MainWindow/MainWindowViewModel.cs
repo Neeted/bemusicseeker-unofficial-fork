@@ -3452,7 +3452,8 @@ public partial class MainWindowViewModel : ViewModel,
                         await startupLibraryInitializationWorkflowOwner.PresentLeapYearFolderRepairAsync(result.RepairNotification, FileDbMutationDialogs,
                             () => IsRequiredInitializationShutdownRequested, () => IsStartupCompletionTokenCurrent(result.OperationToken));
                         await startupLibraryInitializationWorkflowOwner.PresentCompletionNotificationsAsync(null, false, false,
-                            FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested, () => IsStartupCompletionTokenCurrent(result.OperationToken), result.BackupNotifications);
+                            FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested, () => IsStartupCompletionTokenCurrent(result.OperationToken), result.BackupNotifications,
+                            temporaryDirectoryResolution: applicationLifetime.GetTemporaryDirectoryResolutionAsync());
                     }
                     catch (Exception secondaryNotificationFailure) { ReportStartupLibraryInitializationFailurePresentationFailure(result.Failure, secondaryNotificationFailure); }
                 }
@@ -3568,7 +3569,8 @@ public partial class MainWindowViewModel : ViewModel,
             }
             await startupLibraryInitializationWorkflowOwner.PresentCompletionNotificationsAsync(
                 result.RepairNotification, result.ShowRootWarning, firstStartup, FileDbMutationDialogs,
-                () => IsRequiredInitializationShutdownRequested, () => IsStartupCompletionTokenCurrent(operationToken), result.BackupNotifications, result.RequiredResult?.Lr2Failure, result.RequiredResult?.StoppedOutputs);
+                () => IsRequiredInitializationShutdownRequested, () => IsStartupCompletionTokenCurrent(operationToken), result.BackupNotifications, result.RequiredResult?.Lr2Failure, result.RequiredResult?.StoppedOutputs,
+                applicationLifetime.GetTemporaryDirectoryResolutionAsync());
             if (IsRequiredInitializationShutdownRequested)
             {
                 if (result.Failure != null) { return result; }

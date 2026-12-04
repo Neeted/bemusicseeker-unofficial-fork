@@ -3903,6 +3903,28 @@ public class Resources
     public static string Network_bmssearch_interval_unit => ResourceManager.GetString("Network_bmssearch_interval_unit", resourceCulture);
     /// <summary>サーバー負荷を理由に照会間隔を600ミリ秒以上に勧める警告です。</summary>
     public static string Network_bmssearch_interval_warning => ResourceManager.GetString("Network_bmssearch_interval_warning", resourceCulture);
+    /// <summary>詳細設定の一時フォルダの節の見出しです。</summary>
+    public static string TempDirectory_settings_section => ResourceManager.GetString("TempDirectory_settings_section", resourceCulture);
+    /// <summary>一時フォルダの節の説明です。次回起動から適用・空欄は既定・BeMusicSeekerフォルダを作る・BMSと同じドライブにすると速いことを伝えます。</summary>
+    public static string TempDirectory_settings_description => ResourceManager.GetString("TempDirectory_settings_description", resourceCulture);
+    /// <summary>一時フォルダの場所の入力欄の項目名です。</summary>
+    public static string TempDirectory_path_label => ResourceManager.GetString("TempDirectory_path_label", resourceCulture);
+    /// <summary>一時フォルダを選ぶフォルダ選択ダイアログの見出しです。</summary>
+    public static string TempDirectory_path_dialog => ResourceManager.GetString("TempDirectory_path_dialog", resourceCulture);
+    /// <summary>一時フォルダが完全修飾の絶対パスでないときの拒否理由です。起動時のフォールバックの原因にも使います。</summary>
+    public static string TempDirectory_error_not_absolute => ResourceManager.GetString("TempDirectory_error_not_absolute", resourceCulture);
+    /// <summary>一時フォルダが存在しないときの拒否理由です。</summary>
+    public static string TempDirectory_error_not_found => ResourceManager.GetString("TempDirectory_error_not_found", resourceCulture);
+    /// <summary>一時フォルダに作業領域を作れないときの拒否理由です。</summary>
+    public static string TempDirectory_error_not_usable => ResourceManager.GetString("TempDirectory_error_not_usable", resourceCulture);
+    /// <summary>一時フォルダが登録済みのBMSフォルダの中になるときの拒否理由です。</summary>
+    public static string TempDirectory_error_in_bms_root => ResourceManager.GetString("TempDirectory_error_in_bms_root", resourceCulture);
+    /// <summary>現在使用中の一時フォルダの場所の表示書式です。{0}は実際に使う管理ルートです。</summary>
+    public static string TempDirectory_current_location_format => ResourceManager.GetString("TempDirectory_current_location_format", resourceCulture);
+    /// <summary>指定した一時フォルダを使えず既定の場所を使っているときの設定画面の警告書式です。{0}は指定フォルダー、{1}は原因です。</summary>
+    public static string TempDirectory_fallback_warning => ResourceManager.GetString("TempDirectory_fallback_warning", resourceCulture);
+    /// <summary>起動時に、指定した一時フォルダを使えず既定の場所を使うことを知らせる警告の書式です。{0}は指定フォルダー、{1}は実際に使う場所、{2}は原因です。</summary>
+    public static string TempDirectory_startup_fallback_warning => ResourceManager.GetString("TempDirectory_startup_fallback_warning", resourceCulture);
     /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
     public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
     /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>

@@ -28,7 +28,7 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 
 | module | 必須ID |
 | --- | --- |
-| Scenarios | `SC-01`、`SC-02`、`SC-05`、`SC-09`、`SC-10A`、`SC-10B`、`SC-11`、`SC-12`、`SC-13`、`SC-14`、`SC-ExistingData`、`SC-CurrentUpdate` |
+| Scenarios | `SC-01`、`SC-02`、`SC-05`、`SC-09`、`SC-10A`、`SC-10B`、`SC-10C`、`SC-11`、`SC-12`、`SC-13`、`SC-14`、`SC-ExistingData`、`SC-CurrentUpdate` |
 | Desktop | `DT-01`、`DT-02`、`DT-03`、`SC-16`、`SC-15A`、`SC-15C` |
 
 明示した導入先が消失した後の再読込・再選択は `SC-05` で確認します。DesktopはScenariosの後に単一workerで実入力を専有します。

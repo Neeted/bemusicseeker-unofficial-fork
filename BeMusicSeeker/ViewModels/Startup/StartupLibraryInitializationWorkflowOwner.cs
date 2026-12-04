@@ -215,9 +215,10 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
 
     /// <summary>成功公開後の警告と初回案内を受付外で待ちます。通知だけの失敗を初期化結果へ返さず、終了と要求の鮮度は維持します。</summary>
     /// <param name="stoppedOutputs">必須出力が止めた表。出力先が重なる表は、表名と出力先の一覧を一件の警告にまとめます。未登録の追加基点は既存の文言のまま理由ごとに分けて、一件の警告にまとめます。</param>
+    /// <param name="temporaryDirectoryResolution">管理一時領域のルートの確定結果。指定フォルダーを使えず既定の場所へ戻していれば、プロセスにつき一度だけ警告します。</param>
     internal async Task PresentCompletionNotificationsAsync(LeapYearFolderRepairNotification repair, bool showRootWarning,
         bool firstStartup, IUiDialogService dialogs, Func<bool> shutdownRequested, Func<bool> isCurrent, IReadOnlyList<UiMessageRequest> backupNotifications = null, Exception lr2Failure = null,
-        IReadOnlyList<PlaylistStoppedOutput> stoppedOutputs = null)
+        IReadOnlyList<PlaylistStoppedOutput> stoppedOutputs = null, Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> temporaryDirectoryResolution = null)
     {
         foreach (UiMessageRequest request in backupNotifications ?? [])
         {
@@ -234,11 +235,41 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
             await Show(BeMusicSeeker.Properties.Resources.Statusbar_progress_phase_lr2_song_db_sync
                 + Environment.NewLine + DisplayedExceptionMessage.Format(lr2Failure), BeMusicSeeker.Properties.Resources.Error, UiDialogIcon.Hand).ConfigureAwait(false);
         }
+        await PresentTemporaryDirectoryFallbackAsync(temporaryDirectoryResolution, dialogs, shutdownRequested, isCurrent).ConfigureAwait(false);
         if (firstStartup) { await Show(BeMusicSeeker.Properties.Resources.Msg_init_completed, BeMusicSeeker.Properties.Resources.Information, UiDialogIcon.Asterisk).ConfigureAwait(false); }
 
         Task Show(string message, string title, UiDialogIcon image)
             => PresentNotificationAsync(new UiMessageRequest(message, title, UiDialogButton.OK, image, UiDialogDefaultResult.OK),
                 dialogs, shutdownRequested, isCurrent, "Startup completion notification");
+    }
+
+    // 設定の再適用や全再初期化で起動の初期化が再度走っても、警告を繰り返さないための印です。
+    private bool temporaryDirectoryFallbackNotified;
+
+    /// <summary>
+    /// 一時フォルダの指定を使えず既定の場所へ戻した確定結果があれば、プロセスにつき一度だけ警告します。起動は止めません。
+    /// 確定結果は待ちますが同期的には待たず、要求が現行でなければ消費せず次の完了通知へ持ち越します。
+    /// </summary>
+    private async Task PresentTemporaryDirectoryFallbackAsync(Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> resolutionTask,
+        IUiDialogService dialogs, Func<bool> shutdownRequested, Func<bool> isCurrent)
+    {
+        if (resolutionTask == null || temporaryDirectoryFallbackNotified) { return; }
+        BeMusicSeeker.Runtime.TemporaryDirectoryResolution resolution;
+        try { resolution = await resolutionTask.ConfigureAwait(false); }
+        catch (Exception failure)
+        {
+            // 確定そのものの失敗は診断ログが持つため、通知だけを省く。
+            try { NLogWrapper.FileLogger?.Warn(failure, "startup_temp_directory_resolution_failed"); }
+            catch { }
+            return;
+        }
+        if (!resolution.IsFallback || isCurrent?.Invoke() == false || temporaryDirectoryFallbackNotified) { return; }
+        temporaryDirectoryFallbackNotified = true;
+        await PresentNotificationAsync(new UiMessageRequest(
+            string.Format(BeMusicSeeker.Properties.Resources.TempDirectory_startup_fallback_warning,
+                resolution.ConfiguredFolder, resolution.EffectiveRoot, DisplayedExceptionMessage.Format(resolution.Failure)),
+            BeMusicSeeker.Properties.Resources.Warning, UiDialogButton.OK, UiDialogIcon.Exclamation, UiDialogDefaultResult.OK),
+            dialogs, shutdownRequested, isCurrent, "Startup temporary directory fallback notification").ConfigureAwait(false);
     }
 
     /// <summary>

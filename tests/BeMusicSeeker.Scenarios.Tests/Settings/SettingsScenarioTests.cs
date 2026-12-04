@@ -1,3 +1,4 @@
+using System.IO;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
@@ -108,6 +109,53 @@ public sealed class SettingsScenarioTests
             });
         }
         catch { workspace.PreserveArtifacts(); throw; }
+    }
+
+    /// <summary>保証: 一時フォルダの設定。起動前に宣言した一時フォルダの直下へ、実Appが管理セッションを作って実行中は保持し、通常終了後に回収します。</summary>
+    /// <remarks>退避の警告の表示と条件の網羅は既存のComponentへ分担します。この場面は退避を含めません。</remarks>
+    [TestMethod(DisplayName = "[SC-10C] 指定した一時フォルダへ管理セッションを作り通常終了で回収する")]
+    [TestCategory("Full")]
+    public async Task ConfiguredTempFolder_HostsManagedSessionWhileRunningAndIsReclaimedOnExit()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        try
+        {
+            string tempFolder = Directory.CreateDirectory(workspace.GetPath("configured-temp")).FullName;
+            string managedRoot = Path.Combine(tempFolder, "BeMusicSeeker");
+            await using var fixture = new SettingsScenarioFixture(workspace, lr2: false, tempFolder);
+            var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromMinutes(3));
+            await RunAsync(workspace, fixture, deadline, async app =>
+            {
+                AssertStartup(await app.WaitForStartupAsync(deadline));
+                string[] sessions = await WaitForSessionsAsync(managedRoot, deadline);
+                Assert.AreEqual(1, sessions.Length, "指定した一時フォルダ直下の管理ルートに、実行中のセッションが一つあります。");
+                string marker = Path.Combine(sessions[0], ".bemusicseeker-temp-session");
+                Assert.IsTrue(File.Exists(marker), "セッションの作成印があります。");
+                Assert.ThrowsExactly<IOException>(() =>
+                {
+                    using var _ = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None);
+                }, "実行中のAppが作成印を排他的に保持しています。");
+                await app.CloseAsync(deadline);
+            });
+            Assert.AreEqual(0, Directory.Exists(managedRoot) ? Directory.GetDirectories(managedRoot, "session-*").Length : 0,
+                "通常終了後に現在のセッションを回収します。");
+        }
+        catch { workspace.PreserveArtifacts(); throw; }
+    }
+
+    private static async Task<string[]> WaitForSessionsAsync(string managedRoot, ProcessDeadline deadline)
+    {
+        // 管理ルートの確定は起動の背景Taskが行うため、起動の完了通知との前後を共有の期限まで待って吸収します。
+        static string[] Sessions(string root) => Directory.Exists(root) ? Directory.GetDirectories(root, "session-*") : [];
+        while (true)
+        {
+            string[] sessions = Sessions(managedRoot);
+            if ((sessions.Length > 0 && File.Exists(Path.Combine(sessions[0], ".bemusicseeker-temp-session"))) || deadline.Remaining == TimeSpan.Zero)
+            {
+                return sessions;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(100, deadline.Remaining.TotalMilliseconds)));
+        }
     }
 
     private static async Task RunAsync(TestWorkspace workspace, SettingsScenarioFixture fixture, ProcessDeadline deadline, Func<ApplicationScenarioDriver, Task> body)

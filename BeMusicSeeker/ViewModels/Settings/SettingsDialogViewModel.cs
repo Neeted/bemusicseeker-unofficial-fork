@@ -629,6 +629,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationMessage));
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationStatus));
         RaiseNetworkFieldValidationChanged();
+        RaiseTempDirectoryValidationChanged();
         RaiseFieldReasonsChanged();
     }
 
@@ -3859,7 +3860,8 @@ public partial class SettingsDialogViewModel : ViewModel
         IAudioSettingsGateway audioSettingsGateway = null,
         Func<OperationModeRestartRequest, Task<bool>> requestOperationModeRestart = null,
         ChartFileOperationSynchronizer operationAdmission = null,
-        Action<CustomFolderOutputSettingsSnapshot> publishOutputPlacement = null, Lr2ConfigSession lr2ConfigSession = null, BmsRootRegistrationStore bmsRootRegistrations = null)
+        Action<CustomFolderOutputSettingsSnapshot> publishOutputPlacement = null, Lr2ConfigSession lr2ConfigSession = null, BmsRootRegistrationStore bmsRootRegistrations = null,
+        IUiScheduler uiScheduler = null)
     {
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
         SettingsDialogViewModel settingDialogViewModel = this;
@@ -3882,6 +3884,7 @@ public partial class SettingsDialogViewModel : ViewModel
             () => registrationSession.TryResolve(registrationSettings.LR2ConfigXmlPath, Lr2EffectiveRoot.Resolve(registrationSettings), out Lr2ConfigOwner owner) ? owner : null);
         this.applicationLifetime = applicationLifetime
             ?? throw new ArgumentNullException(nameof(applicationLifetime));
+        ObserveTempDirectoryResolution(uiScheduler ?? throw new ArgumentNullException(nameof(uiScheduler)));
         this.requestOperationModeRestart = requestOperationModeRestart
             ?? (_ => Task.FromException<bool>(
                 new InvalidOperationException("Operation mode restart request is not configured.")));
@@ -4234,6 +4237,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             ClearTransientPlaylistUriValidationState();
             ClearNetworkFieldInputState();
+            ClearTempDirectoryInputState();
             ObservePlaylistCatalogVersion(workspacePort.PlaylistCatalogVersion);
             PublishPlaylistCatalogPresentationIfNeeded();
         }

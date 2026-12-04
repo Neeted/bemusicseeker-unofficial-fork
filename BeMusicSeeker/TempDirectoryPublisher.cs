@@ -7,8 +7,10 @@ using BeMusicSeeker.Runtime;
 namespace BeMusicSeeker;
 
 /// <summary>製品プロセスが所有する一つの管理一時セッションへの入口です。</summary>
+/// <remarks>管理ルートの確定と確定結果は <see cref="TemporaryDirectorySession"/> が持ちます。この窓口は入口と中継だけを担当し、状態を持ちません。</remarks>
 public static class TempDirectoryPublisher
 {
+    // ファクトリーではI/Oも例外もなく、Lazyに失敗を記憶させない。確定は起動時の入口または最初の取得で行う。
     private static readonly Lazy<TemporaryDirectorySession> Session = new(
         () => new TemporaryDirectorySession(ApplicationPathPolicy.Current.TempDirectory));
 
@@ -25,11 +27,18 @@ public static class TempDirectoryPublisher
     public static bool TryDeleteManagedPath(string? path, Action<string>? logInfo = null, Action<string, Exception>? logWarning = null)
         => Session.Value.TryDeleteManagedPath(path, logInfo, logWarning);
 
-    /// <summary>生存していない既知の管理セッションの回収を開始し、実処理の完了を返します。</summary>
-    public static Task StartCleanupStaleDirectoriesAsync(Action<string>? logInfo = null, Action<string, Exception>? logWarning = null)
-        => Session.Value.StartCleanupStaleDirectoriesAsync(logInfo, logWarning);
+    /// <summary>
+    /// 起動時の入口です。利用者設定の指定フォルダーを同期的に受け取り、管理ルートの確定と、過去のセッションの回収を開始します。
+    /// </summary>
+    /// <remarks>最初の取得より前に一度だけ呼びます。先に確定していた場合、指定フォルダーは適用されません。</remarks>
+    /// <returns>確定と回収の実処理の完了。</returns>
+    internal static Task StartAsync(string? configuredFolder, Action<string>? logInfo = null, Action<string, Exception>? logWarning = null)
+        => Session.Value.StartAsync(configuredFolder, logInfo, logWarning);
 
-    /// <summary>新しい取得を停止し、開始済み回収を待って現在のセッションを解放します。繰返し呼出しは同じ完了を返します。</summary>
+    /// <summary>プロセスで確定した管理ルートと、フォールバックの原因を返します。確定までは完了しません。</summary>
+    internal static Task<TemporaryDirectoryResolution> ResolutionAsync() => Session.Value.Resolution;
+
+    /// <summary>新しい取得を停止し、確定と開始済み回収を待って現在のセッションを解放します。繰返し呼出しは同じ完了を返します。</summary>
     public static Task RemoveAllAsync(Action<string, Exception>? logWarning = null) => Session.Value.RemoveAllAsync(logWarning);
 
     /// <summary>全利用者の終端後、生成済みの管理一時セッションだけを実処理の完了まで回収します。</summary>

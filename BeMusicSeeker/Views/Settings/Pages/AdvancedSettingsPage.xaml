@@ -141,6 +141,20 @@
         </settings:SettingsField>
       </StackPanel>
     </settings:SettingsSection>
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_settings_section, Mode=OneWay}"
+                              Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_settings_description, Mode=OneWay}">
+      <StackPanel>
+        <settings:SettingsPathPicker x:Name="tempDirectoryPathPicker" Margin="0"
+                                     Label="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_path_label, Mode=OneWay}"
+                                     Path="{Binding TempDirectoryPath, Mode=TwoWay}" IsPathReadOnly="False"
+                                     BrowseText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}"
+                                     ValidationMessage="{Binding TempDirectoryValidationMessage, Mode=OneWay}"
+                                     ValidationStatus="{Binding TempDirectoryValidationStatus, Mode=OneWay}"
+                                     BrowseRequested="browseTempDirectoryPathButtonClick" />
+        <settings:SettingsStatusBanner x:Name="tempDirectoryCurrentLocationBanner" Margin="0,8,0,0" Icon="i" Status="Information" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryCurrentLocationText, Mode=OneWay}" />
+        <settings:SettingsStatusBanner x:Name="tempDirectoryFallbackWarningBanner" Margin="0,8,0,0" Icon="!" Status="Warning" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryFallbackWarningText, Mode=OneWay}" />
+      </StackPanel>
+    </settings:SettingsSection>
     <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone_description, Mode=OneWay}">
       <StackPanel><settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_play_history_schema_label, Mode=OneWay}" Description="{Binding Lr2PlayHistorySchemaDetailText, Mode=OneWay}"><StackPanel><settings:SettingsStatusBanner Content="{Binding Lr2PlayHistorySchemaStatusText, Mode=OneWay}"><settings:SettingsStatusBanner.Style><Style TargetType="{x:Type settings:SettingsStatusBanner}" BasedOn="{StaticResource {x:Type settings:SettingsStatusBanner}}"><Setter Property="Icon" Value="i" /><Setter Property="Status" Value="Information" /><Style.Triggers><DataTrigger Binding="{Binding CanInstallOrRepairLr2PlayHistorySchema, Mode=OneWay}" Value="True"><Setter Property="Icon" Value="!" /><Setter Property="Status" Value="Warning" /><Setter Property="Foreground" Value="{DynamicResource App.WarningTextBrush}" /></DataTrigger></Style.Triggers></Style></settings:SettingsStatusBanner.Style></settings:SettingsStatusBanner><Button HorizontalAlignment="Left" Style="{StaticResource SettingsDangerButtonStyle}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_play_history_schema_uninstall, Mode=OneWay}" IsEnabled="{Binding CanUninstallLr2PlayHistorySchema, Mode=OneWay}" Click="uninstallLr2PlayHistorySchemaButtonClicked" /></StackPanel></settings:SettingsField><settings:SettingsField Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Backup_unistall, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Backup_unistall_desc, Mode=OneWay}"><Button HorizontalAlignment="Left" Style="{StaticResource SettingsDangerButtonStyle}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_uninstall_application_data, Mode=OneWay}" IsEnabled="{Binding CanUninstallApplicationData, Mode=OneWay}" Click="applicationDataUninstallButtonClicked" /></settings:SettingsField></StackPanel>
     </settings:SettingsSection>

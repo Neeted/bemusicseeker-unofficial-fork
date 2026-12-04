@@ -286,6 +286,6 @@ public sealed class AudioDeviceListRefreshTests
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(), audioDeviceTestWorkflow: workflow,
             externalShellGateway: ExternalShellGatewayPolicy.Current,
             applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: catalog,
-            audioSettingsGateway: new SettingsAudioGateway(() => settings));
+            audioSettingsGateway: new SettingsAudioGateway(() => settings), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
     }
 }

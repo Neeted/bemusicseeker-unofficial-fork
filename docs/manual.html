@@ -505,6 +505,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#advanced">Advanced</a></summary><ul>
 <li class="toc-level-4"><a href="#advanced-settings-reference">Advanced Settings Reference</a></li>
 <li class="toc-level-4"><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
+<li class="toc-level-4"><a href="#temporary-folder-location">Temporary Folder Location</a></li>
 </ul></details></li>
 <li class="toc-level-3"><details open><summary><a href="#right-click-settings">Right-click settings</a></summary><ul>
 <li class="toc-level-4"><a href="#registering-web-pages">Registering Web Pages</a></li>
@@ -710,6 +711,7 @@ hr {
 <li><a href="#backup">Backup</a></li>
 <li><a href="#advanced">Advanced</a><ul>
 <li><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
+<li><a href="#temporary-folder-location">Temporary Folder Location</a></li>
 </ul>
 </li>
 <li><a href="#right-click-settings">Right-click settings</a></li>
@@ -1170,7 +1172,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Back up or restore playlists and configure automatic backups of LR2 files. See <a href="#backup--uninstall">Backup / Uninstall</a> for operations, destinations, and restoration.</p>
 <h3 id="advanced">Advanced</h3>
 <p><img alt="Settings Advanced" src="img/manual/en/settings-advanced.png"/></p>
-<p>Configure message display, initialization, LR2 integration, and dangerous operations. Installation settings and installation confirmation messages are grouped under <a href="#install">Install</a>.</p>
+<p>Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under <a href="#install">Install</a>.</p>
 <p>If startup scanning is OFF, <a href="#library-reload">reload the library</a> before estimating install destinations.</p>
 <h4 id="advanced-settings-reference">Advanced Settings Reference</h4>
 <div class="table-scroll"><table>
@@ -1321,6 +1323,12 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>600 milliseconds</td>
 <td>Interval between queries that automatic BMS collection sends to the BMS SEARCH API. Each chart is queried up to twice. Enter <code>0</code> to <code>10000</code>.</td>
 </tr>
+<tr>
+<td>Temporary folder</td>
+<td>Temporary folder location</td>
+<td>Blank (Windows temporary area)</td>
+<td>Where downloaded files are stored and archives are extracted. See <a href="#temporary-folder-location">Temporary Folder Location</a>. Changes apply from the next application start.</td>
+</tr>
 </tbody>
 </table></div>
 <p>Enter whole numbers in the <code>Network</code> number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.</p>
@@ -1356,6 +1364,11 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tbody>
 </table></div>
 <p><code>DJ LEVEL</code> / <code>RATE</code> and <code>JUDGE</code> / <code>JUDGE%</code> are grouped because each pair uses the same sort order. Resource health columns <code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code>, along with <code>ENCODING</code> and <code>WARNING</code>, are sorted when selected. Columns outside the prepared range, or all columns when <code>None</code> is selected, can still be sorted normally.</p>
+<h4 id="temporary-folder-location">Temporary Folder Location</h4>
+<p>In <code>Advanced</code> → <code>Temporary folder</code>, use <code>Temporary folder location</code> to change where files downloaded from URLs are stored and archives are extracted. When the field is blank (the default), BeMusicSeeker uses the Windows temporary area, usually <code>%TEMP%</code> on the C drive. If you import many large packages, specify a folder on a drive with more free space.</p>
+<p>Choose a folder with <code>Browse</code>, or type a path and press Enter or move to another field to save it. BeMusicSeeker creates a <code>BeMusicSeeker</code> folder under the folder you specify and keeps its temporary files there. Changes apply from the next application start. The location currently in use is shown in the same <code>Temporary folder</code> group.</p>
+<p>Specifying a folder on the same drive as your BMS directories makes it faster to move extracted packages to their install destinations.</p>
+<p>You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.</p>
 <h3 id="right-click-settings">Right-click settings</h3>
 <p><img alt="Right-click Settings" src="img/manual/en/settings-context.png"/></p>
 <p>Edit <code>Open web pages</code> and <code>Open with a program</code> entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.</p>
@@ -2758,9 +2771,12 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>If the problem remains, check the logs described in <a href="#logs--bug-reports">Logs / Bug Reports</a>.</p>
 <h3 id="download--install">Download / Install</h3>
 <h4 id="where-are-downloaded-files-and-temporary-extraction-files-stored">Where Are Downloaded Files and Temporary Extraction Files Stored?</h4>
-<p>When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in the Windows temporary area. This is usually under <code>%TEMP%</code> on the C drive, in a BeMusicSeeker-managed temporary area. When importing many URLs or large main packages, make sure the C drive has enough free space.</p>
+<p>When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in its managed temporary folder. By default, this is in the Windows temporary area, usually under <code>%TEMP%</code> on the C drive. When importing many URLs or large main packages, make sure the C drive has enough free space, or specify a folder on another drive in <code>Advanced</code> → <code>Temporary folder</code> in Settings. See <a href="#temporary-folder-location">Temporary Folder Location</a> for how to specify it.</p>
+<p>If the specified folder cannot be used at startup, for example because its drive is not connected, BeMusicSeeker shows a warning and uses the default location. The setting is not changed, so the specified location is used again when you restart after the folder becomes available.</p>
 <h4 id="when-are-temporary-files-deleted">When Are Temporary Files Deleted?</h4>
-<p>Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup.</p>
+<p>Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the <a href="#temporary-folder-location">temporary folder location</a> to a different folder, files left in the previously specified folder are not cleaned up.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Delete only folders whose names start with <code>session-</code>. The <code>BeMusicSeeker</code> folder may contain files other than temporary files.</p></div>
+<p>To remove the leftover temporary files, close BeMusicSeeker, open the <code>BeMusicSeeker</code> folder in the previously specified folder, and delete the folders whose names start with <code>session-</code>.</p>
 <h4 id="does-removing-an-item-from-pending-delete-the-actual-files">Does Removing an Item from Pending Delete the Actual Files?</h4>
 <p>Ordinary user folders and manually selected source archives are not deleted by <code>Remove from list</code> alone. To delete actual files, use <code>Delete file</code> -&gt; <code>Move to Recycle bin</code> from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending may also delete the temporary source files.</p>
 <h3 id="playlists--external-sites">Playlists / External Sites</h3>
