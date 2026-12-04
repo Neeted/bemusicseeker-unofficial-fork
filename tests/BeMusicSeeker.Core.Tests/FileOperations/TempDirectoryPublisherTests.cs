@@ -438,7 +438,7 @@ public sealed class TempDirectoryPublisherTests
         private readonly List<TemporaryDirectorySession> owners = [];
         private readonly TestWorkspace workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         internal string Root => workspace.RootDirectory;
-        /// <summary>利用者が指定するフォルダー。既定ルートの外側の兄弟として扱い、存在しない状態から始める。</summary>
+        /// <summary>利用者が指定するフォルダー。既定ルート（<see cref="Root"/>）の直下に置き、存在しない状態から始める。</summary>
         internal string ConfiguredFolder => Path.Combine(workspace.RootDirectory, "configured");
         /// <summary>指定フォルダーを使うときの管理ルート。</summary>
         internal string ManagedRoot => Path.Combine(ConfiguredFolder, "BeMusicSeeker");
