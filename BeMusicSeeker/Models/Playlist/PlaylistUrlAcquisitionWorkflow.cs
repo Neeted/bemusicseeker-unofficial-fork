@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using AngleSharp.Html.Parser;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.Net;
 
@@ -92,14 +93,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
 
     private readonly TimeProvider timeProvider;
 
+    private readonly HtmlParserOptions htmlParserOptions;
+
+    /// <summary>URL取得を構成します。通信・解析の期限に使う時計と、配布ページのHTML解析設定を指定できます。</summary>
     internal PlaylistUrlAcquisitionWorkflow(
         IPlaylistUrlDownloadGateway downloadGateway,
         Action<string> log,
-        TimeProvider timeProvider = null)
+        TimeProvider timeProvider = null,
+        HtmlParserOptions htmlParserOptions = default)
     {
         _downloadGateway = downloadGateway ?? throw new ArgumentNullException(nameof(downloadGateway));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
         this.timeProvider = timeProvider ?? TimeProvider.System;
+        this.htmlParserOptions = htmlParserOptions;
     }
 
     /// <summary>未引渡しの取得物を回収し、全削除の実終端を待ちます。導入へ移転済みの入力には使いません。</summary>

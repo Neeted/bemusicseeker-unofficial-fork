@@ -6,18 +6,13 @@ using BeMusicSeeker.Runtime;
 
 namespace BeMusicSeeker;
 
-/// <summary>HTML解析専用起動を先に振り分け、通常起動ではWPFより先に実行時の配置を確定する入口です。</summary>
+/// <summary>WPFより先に実行時の配置を確定する起動入口です。</summary>
 internal static class Program
 {
-    /// <summary>専用起動の結果と通常起動の終了コードをそれぞれ返します。</summary>
+    /// <summary>起動またはアプリケーションの終了コードを返します。</summary>
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 0 && args[0] == PlaylistHtmlAnalysisWorker.Switch)
-        {
-            return PlaylistHtmlAnalysisWorker.RunFromCommandLine(args);
-        }
-
         ApplicationRuntimeOptions options;
         try
         {

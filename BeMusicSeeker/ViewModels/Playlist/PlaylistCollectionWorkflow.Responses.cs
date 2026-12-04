@@ -241,15 +241,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
         if (PlaylistHtmlDocument.StartsLikeJson(text)) { return EmptyDownloadPage; }
 
-        token.ThrowIfCancellationRequested();
-        PlaylistHtmlAnalysisResult analysis = await htmlAnalysis.Value.ParseAsync(uri, text, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        if (analysis.Page == null)
-        {
-            transfer.LogDownload(FormattableString.Invariant($"playlist_collection html_parse_timeout host={uri.IdnHost} elapsed_ms={analysis.Elapsed.TotalMilliseconds:0}"));
-            return EmptyDownloadPage;
-        }
-        return new PlaylistCollectionPages(analysis.Page, null, null, null);
+        PlaylistCollectionPage page = await transfer.ParseDownloadHtmlPageAsync(uri, text, token).ConfigureAwait(false);
+        return page == null ? EmptyDownloadPage : new PlaylistCollectionPages(page, null, null, null);
     }
 
     // 同じ書庫形式は名前が異なっても一度検査します。単体譜面は実効名で検査します。

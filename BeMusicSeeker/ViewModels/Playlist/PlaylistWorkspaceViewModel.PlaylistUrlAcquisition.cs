@@ -481,7 +481,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         Exception operationFailure = null;
         var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, null, install, options,
             progress => UpdatePlaylistUrlDownloadStatus(true, targets.Count, progress.Completed, displayName,
-                progress.Completed < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload), htmlAnalysisFactory);
+                progress.Completed < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload));
         try
         {
             UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, displayName, true, PlaylistUrlAcquisitionKind.UrlDownload);
@@ -642,7 +642,7 @@ public sealed partial class PlaylistWorkspaceViewModel
                 if (await install.PrepareAsync(cancellation.Token).ConfigureAwait(false))
                 {
                     var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
-                        install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress), htmlAnalysisFactory);
+                        install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress));
                     execution = await workflow.RunAsync(targets, cancellation.Token, playlistUrlShutdownCancellation.Token).ConfigureAwait(false);
                 }
                 else if (cancellation.IsCancellationRequested)

@@ -2335,7 +2335,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
     /// <summary>呼出し元と同じDB所有者でテスト対象と保存入力を準備します。</summary>
     /// <param name="databaseScope">同じappが使うプレイリストのDB所有者。</param>
-    /// <param name="htmlAnalysisFactory">解析セッションの差替え。指定しない場合は製品と同じ候補抽出をプロセスなしで行います。</param>
     private PlaylistWorkspaceViewModel CreateWorkspace(ApplicationDatabaseScope databaseScope,
         Action<Action> dispatch,
         Func<PlaylistUrlAcquisitionOptionsSnapshot>? optionsProvider = null,
@@ -2351,8 +2350,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
         Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null,
         Func<BMSLibrary>? libraryProvider = null,
-        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null,
-        Func<IPlaylistHtmlAnalysisSession>? htmlAnalysisFactory = null)
+        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope, modelUiScheduler: new TestUiScheduler(() => null));
@@ -2402,13 +2400,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             _ => { },
             (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionAdmission: collectionAdmission ?? (collectionInstall == null ? null
                 : (library, checkOnly) => new(PlaylistCollectionAdmissionStatus.Ready, checkOnly ? null : collectionInstall(library))),
-            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)),
-            htmlAnalysisFactory: htmlAnalysisFactory ?? (() => new InProcessPlaylistHtmlAnalysisSession()));
+            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
     }
 
-    /// <summary>queryキー/値、共有IDのcase差は二本文を保存し、同一実体のhost/fragment・共有別表記・resourcekeyや揮発tokenの差は二重保存しません。要求履歴と実FSで成功集合の誤分離を検出します。</summary>
+    /// <summary>queryキー/値、共有IDのcase差は二本文を保存します。同じ表現は異なる経路で本文だけが変わっても共有し、選択順で一件の完全な原本を返します。</summary>
     [TestMethod]
     [DataRow("https://example.invalid/package.zip?Token=a", "https://example.invalid/package.zip?token=a", false)]
     [DataRow("https://example.invalid/package.zip?token=Song", "https://example.invalid/package.zip?token=song", false)]
@@ -2427,6 +2424,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             var gateway = new RecordingPlaylistUrlDownloadGateway(root);
             var workflow = new PlaylistUrlAcquisitionWorkflow(gateway, _ => { });
             var expectedRequests = new List<string>();
+            var availableBodies = new List<byte[]>();
             string[] urls = [firstUrl, secondUrl];
             byte[][] contents = [[1, 2, 3], [4, 5, 6]];
             for (int index = 0; index < urls.Length; index++)
@@ -2445,15 +2443,22 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 byte[] bytes = contents[index];
                 string name = index == 0 || duplicate ? "first.zip" : "second.zip";
                 gateway.AddResponse(file, () => CreateHttpResponse(file, bytes, "application/zip", "attachment; filename=" + name));
+                availableBodies.Add(bytes);
                 expectedRequests.Add(file.AbsoluteUri);
             }
 
             PlaylistUrlDownloadResult[] results = await PlaylistManualUrlTestSupport.DownloadCandidatesAsync(workflow, [.. urls.Select(url => new Uri(url))]);
             Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, results[0].Kind);
             Assert.AreEqual(duplicate ? PlaylistUrlDownloadResultKind.Duplicate : PlaylistUrlDownloadResultKind.Downloaded, results[1].Kind);
-            CollectionAssert.AreEqual(contents[0], File.ReadAllBytes(results[0].FilePath));
-            if (!duplicate)
+            byte[] firstBody = File.ReadAllBytes(results[0].FilePath);
+            if (duplicate)
             {
+                // 同じ表現を先に受信する経路は、HTML確認ページの解析などで変わります。
+                Assert.IsTrue(availableBodies.Any(body => firstBody.AsSpan().SequenceEqual(body)));
+            }
+            else
+            {
+                CollectionAssert.AreEqual(contents[0], firstBody);
                 Assert.AreNotEqual(results[0].FilePath, results[1].FilePath);
                 CollectionAssert.AreEqual(contents[1], File.ReadAllBytes(results[1].FilePath));
             }

@@ -8,10 +8,6 @@ internal static class Program
 {
     private static Task<int> Main(string[] args)
     {
-        if (args.Length == 4 && args[0] == "playlist-html-worker")
-        {
-            return Task.FromResult(PlaylistHtmlAnalysisProcessProbe.RunWorker(args[1], args[2], args[3]));
-        }
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 1 && args[0] == "known-folder")
         {
@@ -33,7 +29,7 @@ internal static class Program
         {
             return Task.FromResult(PlaybackProbe.Run(args[1]));
         }
-        if (args.Length == 2 && args[0] is "external-player" or "updater-gateway" or "playlist-html")
+        if (args.Length == 2 && args[0] is "external-player" or "updater-gateway")
         {
             return RunProcessBoundaryAsync(args[0], args[1]);
         }
@@ -68,24 +64,6 @@ internal static class Program
                     break;
                 case ("updater-gateway", nameof(UpdaterProcessGatewayProbe.WindowsGatewayRecoveryTerminatesHungProcessAndReportsVisibleFailure)):
                     await new UpdaterProcessGatewayProbe().WindowsGatewayRecoveryTerminatesHungProcessAndReportsVisibleFailure();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.ProductWorkerReusesProcessWithinOneOperationOnly)):
-                    await PlaylistHtmlAnalysisProcessProbe.ProductWorkerReusesProcessWithinOneOperationOnly();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.DeadlineStopsOnlyOverdueWorkerAndLaterRequestsContinue)):
-                    await PlaylistHtmlAnalysisProcessProbe.DeadlineStopsOnlyOverdueWorkerAndLaterRequestsContinue();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.CancellationAndOperationEndReapWorkingAndIdleChildren)):
-                    await PlaylistHtmlAnalysisProcessProbe.CancellationAndOperationEndReapWorkingAndIdleChildren();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.CancellationDuringBodyTransferPreservesCallerToken)):
-                    await PlaylistHtmlAnalysisProcessProbe.CancellationDuringBodyTransferPreservesCallerToken();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.DeadlineExcludesStartupAndPipeTransfers)):
-                    await PlaylistHtmlAnalysisProcessProbe.DeadlineExcludesStartupAndPipeTransfers();
-                    break;
-                case ("playlist-html", nameof(PlaylistHtmlAnalysisProcessProbe.StartupAndIpcFailuresRemainFailures)):
-                    await PlaylistHtmlAnalysisProcessProbe.StartupAndIpcFailuresRemainFailures();
                     break;
                 default: throw new ArgumentException("未知のprocess境界caseです: " + caseName);
             }

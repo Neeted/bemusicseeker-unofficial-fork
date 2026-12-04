@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -12,6 +15,8 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
+    private const string GatedPage = "<!doctype html><html lang='en'><head><title>Downloads</title></head><body><main><p>Download details</p></main><footer>Game archive</footer></body></html>";
+
     /// <summary>text/plain の譜面と書庫は、元の名前とバイトを検査に渡します。媒体型を根拠に HTML 解析を始める誤りを検出します。</summary>
     [TestMethod]
     [DataRow("chart.bms")]
@@ -34,9 +39,9 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Inspect = _ => CollectionArtifact("a", installable: true)
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
+        int htmlElements = 0;
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
-            htmlAnalysisFactory: () => new ControlledHtmlAnalysis((_, _, _) =>
-                throw new AssertFailedException("保存した配布物の HTML 解析を開始しました。")));
+            htmlParserOptions: new() { OnCreated = (_, _) => Interlocked.Increment(ref htmlElements) });
 
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], source.AbsoluteUri)])
             .WaitAsync(TestContext.CancellationToken);
@@ -44,6 +49,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(source, gateway.Requests.Single().Uri);
         Assert.AreEqual(1, gateway.Writes);
         Assert.HasCount(1, install.Inspections);
+        Assert.AreEqual(0, htmlElements);
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
@@ -58,7 +64,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var author = new Uri("https://files.invalid/author");
         var data = new Uri("https://files.invalid/data.json");
         var chart = new Uri("https://files.invalid/chart.bms");
-        const string html = "<meta name='bmstable' content='header.zip'>";
+        const string html = "<!doctype html><html lang='en'><head><title>Table</title><meta name='bmstable' content='header.zip'></head><body></body></html>";
         const string headerJson = """{"data_url":"data.json"}""";
         byte[] savedHtmlBytes = Encoding.UTF8.GetBytes("\uFEFF \r\n\t" + html);
         byte[] headerBytes = Encoding.UTF8.GetBytes("\uFEFF \r\n\t" + headerJson);
@@ -71,9 +77,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             "/chart.bms" => CollectionResponse(uri, "a"),
             _ => throw new AssertFailedException("予期しない配布先 " + uri)
         }));
-        var htmlInputs = new ConcurrentQueue<(Uri Uri, string Text)>();
         var savedDocuments = new ConcurrentQueue<string>();
-        await using var parser = new InProcessPlaylistHtmlAnalysisSession();
+        int htmlDocuments = 0;
         var install = new CollectionInstall
         {
             ObserveInput = (path, name) =>
@@ -92,23 +97,25 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
-            htmlAnalysisFactory: () => new ControlledHtmlAnalysis((uri, text, token) =>
+            htmlParserOptions: new()
             {
-                htmlInputs.Enqueue((uri, text.TrimStart()));
-                return parser.ParseAsync(uri, text, token);
-            }));
+                OnCreated = (element, _) =>
+                {
+                    if (element.LocalName == "html") { Interlocked.Increment(ref htmlDocuments); }
+                }
+            });
 
         await workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(md5, savedHtml.AbsoluteUri), CollectionRow(md5, header.AbsoluteUri), CollectionRow(md5, author.AbsoluteUri)])
             .WaitAsync(TestContext.CancellationToken);
 
-        CollectionAssert.AreEqual(new[] { (savedHtml, html), (author, html) }, htmlInputs.ToArray());
+        Assert.AreEqual(2, htmlDocuments);
         CollectionAssert.AreEqual(new[] { savedHtml, header, author, data, chart }, gateway.Requests.Select(item => item.Uri).ToArray());
         CollectionAssert.AreEquivalent(new[] { "saved.zip", "header.zip" }, savedDocuments.ToArray());
         Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
     }
 
-    /// <summary>HTML 解析の期限を過ぎた候補の応答ホストと経過時間を一回記録し、同じ譜面の次候補を取得して導入します。</summary>
+    /// <summary>ヘッダー待ちは解析期限から除き、実DOMが10秒に達して止まった応答だけを記録し、同じ譜面の次の候補を導入します。</summary>
     [TestMethod]
     public async Task CollectionHtmlAnalysisTimeout_ContinuesWithTheNextCandidate()
     {
@@ -116,106 +123,243 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var source = new Uri("https://source.invalid/page");
         var final = new Uri("https://cdn.invalid/page?key=private");
         var next = new Uri("https://cdn.invalid/next.zip");
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri == source
-            ? CreateHttpResponse(uri, "<p>配布ページ</p>"u8.ToArray(), "text/html", responseUri: final)
-            : CollectionResponse(uri, "a")));
+        var requestSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            if (uri != source) { return CollectionResponse(uri, "a"); }
+            requestSeen.TrySetResult();
+            await response.Task;
+            return CreateHttpResponse(uri, Encoding.UTF8.GetBytes(GatedPage), "text/html", responseUri: final);
+        });
+        var clock = new ManualRequestTimeProvider();
+        var gate = new HtmlAnalysisGate();
         var diagnostics = new ConcurrentQueue<string>();
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
-            log: diagnostics.Enqueue, htmlAnalysisFactory: () => new ControlledHtmlAnalysis((uri, _, _) =>
-            {
-                Assert.AreEqual(final, uri);
-                return Task.FromResult(new PlaylistHtmlAnalysisResult(null, TimeSpan.FromSeconds(10)));
-            }));
+            log: diagnostics.Enqueue, timeProvider: clock, htmlParserOptions: gate.Options);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], source.AbsoluteUri), CollectionRow(CollectionMd5s[0], next.AbsoluteUri)]);
+        try
+        {
+            await AwaitHtmlAnalysisSignalAsync(requestSeen.Task, operation, "応答前の取得要求");
+            Assert.AreEqual(0, clock.ActiveTimerCount);
+            clock.Advance(TimeSpan.FromSeconds(30));
+            response.TrySetResult();
+            IDocument document = await AwaitHtmlAnalysisStartAsync(gate, operation);
 
-        await workspace.RunPlaylistExternalPackageLookupAsync(
-            [CollectionRow(CollectionMd5s[0], source.AbsoluteUri), CollectionRow(CollectionMd5s[0], next.AbsoluteUri)])
-            .WaitAsync(TestContext.CancellationToken);
+            clock.Advance(TimeSpan.FromMilliseconds(9999));
+            Assert.IsFalse(diagnostics.Any(IsHtmlAnalysisTimeoutLog));
+            clock.Advance(TimeSpan.FromMilliseconds(1));
 
-        CollectionAssert.AreEqual(new[] { source, next }, gateway.Requests.Select(item => item.Uri).ToArray());
-        Assert.AreEqual("a", install.Inspections.Single());
-        Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
-        Assert.AreEqual("playlist_collection html_parse_timeout host=cdn.invalid elapsed_ms=10000",
-            diagnostics.Single(IsHtmlAnalysisTimeoutLog));
+            Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Assert.AreEqual(source, gateway.Requests.Single().Uri);
+            Assert.IsEmpty(install.Inspections);
+
+            gate.Release();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsFalse(gate.TailReached);
+            Assert.IsNull(document.DocumentElement);
+            Assert.AreEqual(0, clock.ActiveTimerCount);
+            CollectionAssert.AreEqual(new[] { source, next }, gateway.Requests.Select(item => item.Uri).ToArray());
+            Assert.AreEqual("a", install.Inspections.Single());
+            Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            Assert.AreEqual("playlist_collection html_parse_timeout host=cdn.invalid elapsed_ms=10000",
+                diagnostics.Single(IsHtmlAnalysisTimeoutLog));
+        }
+        finally
+        {
+            response.TrySetResult();
+            gate.Release();
+            await operation;
+        }
     }
 
-    /// <summary>単体取得の HTML 解析期限切れは、転送前の元 URL を既存のブラウザー代替に渡します。</summary>
+    /// <summary>解析の開始と計時を呼出し元から分離し、二つの実DOMを個別に計時します。期限直前は候補を返し、タイマーの配送が遅れても期限到達後の候補は使いません。</summary>
     [TestMethod]
-    public async Task SingleHtmlAnalysisTimeout_OpensTheOriginalUrl()
+    public async Task HtmlAnalysis_UsesSeparateWorkerDeadlinesAndRejectsLateResultsWithoutTimerDelivery()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var first = new HtmlAnalysisGate();
+        var second = new HtmlAnalysisGate("section");
+        var clock = new WorkerObservationClock();
+        var diagnostics = new ConcurrentQueue<string>();
+        var gateway = new CollectionGateway(files.RootDirectory, (_, _) => throw new AssertFailedException("解析が通信を開始しました。"));
+        var transfer = new PlaylistUrlAcquisitionWorkflow(gateway, diagnostics.Enqueue, clock, new HtmlParserOptions
+        {
+            OnCreated = (element, _) =>
+            {
+                if (ReferenceEquals(element.Owner, first.Started.Task.IsCompletedSuccessfully ? first.Started.Task.Result : null)
+                    || element.LocalName == "main")
+                {
+                    first.Observe(element);
+                }
+                else
+                {
+                    second.Observe(element);
+                }
+            }
+        });
+        var uri = new Uri("https://author.invalid/page");
+        const string page = "<!doctype html><html lang='en'><head><title>Table</title><meta name='bmstable' content='header.json'></head><body><main><p>Chart links</p></main><footer>Archive</footer></body></html>";
+        int callerThread = 0;
+        Task<Task<PlaylistCollectionPage>> invocation = ConcurrencyProbe.StartDedicated(() =>
+        {
+            callerThread = Environment.CurrentManagedThreadId;
+            return transfer.ParseDownloadHtmlPageAsync(uri, page, TestContext.CancellationToken);
+        });
+        Task<PlaylistCollectionPage> firstParse = invocation.Unwrap();
+        Task<PlaylistCollectionPage>? secondParse = null;
+        try
+        {
+            IDocument firstDocument = await AwaitHtmlAnalysisStartAsync(first, firstParse);
+            await ConcurrencyProbe.AssertCompletesWhileHeldAsync(invocation, "呼出し元から解析を分離", firstParse);
+            Assert.AreNotEqual(callerThread, clock.TimerThreadIds.Single());
+            clock.Advance(TimeSpan.FromMilliseconds(9999));
+
+            secondParse = transfer.ParseDownloadHtmlPageAsync(uri, page.Replace("main", "section", StringComparison.Ordinal),
+                TestContext.CancellationToken);
+            IDocument secondDocument = await AwaitHtmlAnalysisStartAsync(second, secondParse);
+            Assert.AreEqual(2, clock.ActiveTimerCount);
+
+            clock.Advance(TimeSpan.FromMilliseconds(1), deliverTimers: false);
+            first.Release();
+            Assert.IsNull(await firstParse.WaitAsync(TestContext.CancellationToken));
+            Assert.IsTrue(first.TailReached);
+            Assert.IsNull(firstDocument.DocumentElement);
+            Assert.AreEqual(1, clock.ActiveTimerCount);
+
+            clock.Advance(TimeSpan.FromMilliseconds(9998));
+            second.Release();
+            PlaylistCollectionPage accepted = await secondParse.WaitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(second.TailReached);
+            Assert.IsNull(secondDocument.DocumentElement);
+            Assert.AreEqual(0, clock.ActiveTimerCount);
+            Assert.AreEqual(new PlaylistCollectionPageLink(new Uri(uri, "header.json"),
+                PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.TableHeader),
+                accepted.GetLinks(null, PlaylistPackageCandidateRole.Body).Single());
+            Assert.AreEqual("playlist_collection html_parse_timeout host=author.invalid elapsed_ms=10000",
+                diagnostics.Single(IsHtmlAnalysisTimeoutLog));
+        }
+        finally
+        {
+            first.Release();
+            second.Release();
+            await Task.WhenAll(firstParse, secondParse ?? Task.CompletedTask);
+        }
+    }
+
+    /// <summary>解析期限切れは単体取得では元URLを開き、一括取得ではブラウザーが必要な件数に数えます。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManualHtmlAnalysisTimeout_UsesTheExistingBrowserOutcome(bool batch)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var source = new Uri("https://source.invalid/page?key=original#download");
         var final = new Uri("https://cdn.invalid/page?key=redirected");
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
-            Task.FromResult(CreateHttpResponse(uri, "<p>配布ページ</p>"u8.ToArray(), "text/html", responseUri: final)));
+            Task.FromResult(CreateHttpResponse(uri, Encoding.UTF8.GetBytes(GatedPage), "text/html", responseUri: final)));
+        var clock = new ManualRequestTimeProvider();
+        var gate = new HtmlAnalysisGate();
         var diagnostics = new ConcurrentQueue<string>();
         var browser = new List<Uri>();
-        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser,
-            () => new ControlledHtmlAnalysis((_, _, _) =>
-                Task.FromResult(new PlaylistHtmlAnalysisResult(null, TimeSpan.FromSeconds(10)))), diagnostics.Enqueue);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser, clock, gate.Options, diagnostics.Enqueue, dialogs);
+        Task operation = batch ? workspace.RunPlaylistUrlBatchAsync([source], isDiffUrl: false) : workspace.RunSinglePlaylistUrlAsync(source);
+        try
+        {
+            IDocument document = await AwaitHtmlAnalysisStartAsync(gate, operation);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            gate.Release();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsFalse(gate.TailReached);
+            Assert.IsNull(document.DocumentElement);
 
-        await workspace.RunSinglePlaylistUrlAsync(source).WaitAsync(TestContext.CancellationToken);
-
-        Assert.AreEqual(source.AbsoluteUri, browser.Single().AbsoluteUri);
-        Assert.AreEqual(1, diagnostics.Count(IsHtmlAnalysisTimeoutLog));
-        Assert.AreEqual(0, gateway.Writes);
-        Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+            if (batch)
+            {
+                Assert.IsEmpty(browser);
+                Assert.AreEqual(string.Format(Resources.Msg_SelectedPlaylistUrlDownloadResult, 1, 0, 1, 0, 0, 0, 0),
+                    dialogs.Messages.Single().MessageBoxText);
+            }
+            else
+            {
+                Assert.AreEqual(source.AbsoluteUri, browser.Single().AbsoluteUri);
+            }
+            Assert.AreEqual(1, diagnostics.Count(IsHtmlAnalysisTimeoutLog));
+            Assert.AreEqual(0, clock.ActiveTimerCount);
+            Assert.AreEqual(0, gateway.Writes);
+            Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+        }
+        finally
+        {
+            gate.Release();
+            await operation;
+        }
     }
 
-    /// <summary>利用者取消・終了要求を進行中の解析へ伝え、実終端まで受付を保持します。時間超過を記録せず、ブラウザー代替も行いません。</summary>
+    /// <summary>利用者取消・終了要求は実DOMに届き、期限も成立している場合を含めて操作取消とします。破棄まで受付を保持し、ブラウザー代替へ進みません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SingleHtmlAnalysisCancellation_JoinsBeforeEndingWithoutBrowserFallback(bool shutdown)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task SingleHtmlAnalysisCancellation_JoinsBeforeEndingWithoutBrowserFallback(bool shutdown, bool deadline)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var source = new Uri("https://files.invalid/page");
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
-            Task.FromResult(CollectionTextResponse(uri, "<p>配布ページ</p>", "text/html")));
-        var analysis = new GatedHtmlAnalysis();
+            Task.FromResult(CollectionTextResponse(uri, GatedPage, "text/html")));
+        var clock = new ManualRequestTimeProvider();
+        var gate = new HtmlAnalysisGate();
         var diagnostics = new ConcurrentQueue<string>();
         var browser = new List<Uri>();
-        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser, () => analysis, diagnostics.Enqueue);
+        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser, clock, gate.Options, diagnostics.Enqueue);
 
         Task operation = workspace.RunSinglePlaylistUrlAsync(source);
         try
         {
-            await AwaitHtmlAnalysisSignalAsync(analysis.Started.Task, operation, "playlist.html-analysis.started");
+            IDocument document = await AwaitHtmlAnalysisStartAsync(gate, operation);
+            Assert.AreEqual(1, clock.ActiveTimerCount);
+            if (deadline) { clock.Advance(TimeSpan.FromSeconds(10)); }
             if (shutdown) { workspace.RequestPlaylistUrlShutdown(); }
             else { workspace.CancelPlaylistUrlDownload(); }
-            await AwaitHtmlAnalysisSignalAsync(analysis.Canceled.Task, operation, "playlist.html-analysis.canceled");
 
             Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
             Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
-            Assert.IsFalse(analysis.Disposed);
-
-            analysis.Release.TrySetResult();
+            Assert.IsNotNull(document.DocumentElement);
+            gate.Release();
             await Assert.ThrowsAsync<OperationCanceledException>(() => operation).WaitAsync(TestContext.CancellationToken);
-            Assert.IsTrue(analysis.Disposed);
+            Assert.IsFalse(gate.TailReached);
+            Assert.IsNull(document.DocumentElement);
+            Assert.AreEqual(0, clock.ActiveTimerCount);
             Assert.IsEmpty(browser);
             Assert.IsFalse(diagnostics.Any(IsHtmlAnalysisTimeoutLog));
             Assert.AreEqual(!shutdown, workspace.CanStartPlaylistUrlAcquisition);
         }
         finally
         {
-            analysis.Release.TrySetResult();
+            gate.Release();
             try { await operation; }
             catch (OperationCanceledException) when (operation.IsCanceled) { }
         }
     }
 
-    /// <summary>保存済みの配布物を HTML として解析中に利用者が取り消すと、解析の実終端後に完読した原本を最終受付へ一回だけ渡し、原本を回収します。</summary>
+    /// <summary>保存済み配布物の解析中の利用者取消はDOM破棄後に完読済み原本を最終受付へ渡します。終了要求は最終受付に進まず、原本を回収します。</summary>
     [TestMethod]
-    public async Task CollectionSavedHtmlAnalysisCancellation_PreservesTheReceivedFileForFinalAdmission()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionSavedHtmlAnalysisCancellation_ObservesFinalAdmissionAndReclaimsFile(bool shutdown)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string md5 = CollectionMd5s[0];
         var source = new Uri("https://files.invalid/staged.zip");
-        const string body = "<p>配布物の内容</p>";
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
-            Task.FromResult(CollectionTextResponse(uri, body, "text/plain")));
-        var analysis = new GatedHtmlAnalysis();
+            Task.FromResult(CollectionTextResponse(uri, GatedPage, "text/plain")));
+        var clock = new ManualRequestTimeProvider();
+        var gate = new HtmlAnalysisGate();
         var diagnostics = new ConcurrentQueue<string>();
         PlaylistCollectionArtifact artifact = CollectionArtifact("a", installable: true);
         int finalAdmissions = 0;
@@ -223,15 +367,17 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             InspectWithToken = (text, token) =>
             {
-                Assert.IsTrue(analysis.Finished.Task.IsCompletedSuccessfully);
+                Assert.IsFalse(gate.TailReached);
+                Assert.IsTrue(gate.Started.Task.IsCompletedSuccessfully);
+                Assert.IsNull(gate.Started.Task.Result.DocumentElement);
                 Assert.IsFalse(token.IsCancellationRequested);
-                Assert.AreEqual(body, text);
+                Assert.AreEqual(GatedPage, text);
                 return Task.FromResult(artifact);
             },
             Apply = (_, _, _) => throw new AssertFailedException("探索取消後に先行適用しました。"),
             ApplyFinal = (_, acquired, token) =>
             {
-                finalAdmissions++;
+                Interlocked.Increment(ref finalAdmissions);
                 Assert.IsFalse(token.IsCancellationRequested);
                 Assert.AreSame(artifact, acquired.Single());
                 return Task.FromResult(CollectionInstallResult() with { NewlyOwnedPackageMd5s = new HashSet<string> { md5 } });
@@ -239,70 +385,151 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
-            log: diagnostics.Enqueue, htmlAnalysisFactory: () => analysis);
+            log: diagnostics.Enqueue, timeProvider: clock, htmlParserOptions: gate.Options);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
             [CollectionRow(md5, source.AbsoluteUri), CollectionRow(md5, "https://files.invalid/next.zip")]);
         try
         {
-            await AwaitHtmlAnalysisSignalAsync(analysis.Started.Task, operation, "playlist.saved-html-analysis.started");
-            workspace.CancelPlaylistUrlDownload();
-            await AwaitHtmlAnalysisSignalAsync(analysis.Canceled.Task, operation, "playlist.saved-html-analysis.canceled");
+            IDocument document = await AwaitHtmlAnalysisStartAsync(gate, operation);
+            if (shutdown) { workspace.RequestPlaylistUrlShutdown(); }
+            else { workspace.CancelPlaylistUrlDownload(); }
 
             Assert.IsFalse(workspace.WaitForPlaylistUrlIdleAsync().IsCompleted);
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
             Assert.IsEmpty(install.Inspections);
             Assert.AreEqual(0, Volatile.Read(ref finalAdmissions));
+            Assert.IsFalse(install.Disposed);
             string stagedFile = Directory.EnumerateFiles(files.RootDirectory, "*.zip", SearchOption.AllDirectories).Single();
-            Assert.AreEqual(body, File.ReadAllText(stagedFile));
+            Assert.AreEqual(GatedPage, File.ReadAllText(stagedFile));
 
-            analysis.Release.TrySetResult();
+            gate.Release();
             await operation.WaitAsync(TestContext.CancellationToken);
 
             Assert.AreEqual(source, gateway.Requests.Single().Uri);
-            Assert.AreEqual(body, install.Inspections.Single());
-            Assert.AreEqual(1, finalAdmissions);
-            Assert.IsTrue(analysis.Disposed);
+            Assert.IsFalse(gate.TailReached);
+            Assert.IsNull(document.DocumentElement);
+            Assert.AreEqual(0, clock.ActiveTimerCount);
             Assert.IsTrue(install.Disposed);
             Assert.IsFalse(File.Exists(stagedFile));
             Assert.IsFalse(diagnostics.Any(IsHtmlAnalysisTimeoutLog));
-            Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            if (shutdown)
+            {
+                Assert.IsEmpty(install.Inspections);
+                Assert.AreEqual(0, finalAdmissions);
+                Assert.IsEmpty(dialogs.Messages);
+            }
+            else
+            {
+                Assert.AreEqual(GatedPage, install.Inspections.Single());
+                Assert.AreEqual(1, finalAdmissions);
+                Assert.AreEqual(CollectionSummary(1, 0, 1, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+            }
         }
         finally
         {
-            analysis.Release.TrySetResult();
+            gate.Release();
             await operation;
         }
     }
 
-    /// <summary>HTML 解析の起動・通信の内部故障を取得操作の失敗として返し、解析期限切れやブラウザー代替へ置き換えません。</summary>
+    /// <summary>解析の書式エラーは候補失敗として次候補へ進み、内部故障は操作に返します。期限・操作取消が成立しても実際の故障を隠しません。</summary>
     [TestMethod]
-    public async Task SingleHtmlAnalysisFailure_FailsTheAcquisition()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CollectionHtmlAnalysisFailure_PreservesItsClassification(bool operationFailure)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
-            Task.FromResult(CollectionTextResponse(uri, "<p>配布ページ</p>", "text/html")));
-        var failure = new PlaylistHtmlAnalysisException("HTML 解析プロセスとの通信に失敗しました。", new IOException("切断"));
+        var source = new Uri("https://files.invalid/page");
+        var next = new Uri("https://files.invalid/next.zip");
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri == source
+            ? CollectionTextResponse(uri, GatedPage, "text/html") : CollectionResponse(uri, "a")));
+        Exception failure = operationFailure ? new InvalidOperationException("解析内部の故障") : new FormatException("配布本文の不正");
+        var clock = new ManualRequestTimeProvider();
+        var gate = new HtmlAnalysisGate();
         var diagnostics = new ConcurrentQueue<string>();
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"),
+            log: diagnostics.Enqueue, timeProvider: clock, htmlParserOptions: new()
+            {
+                OnCreated = (element, _) =>
+                {
+                    gate.Observe(element);
+                    if (element.LocalName == "main") { throw failure; }
+                }
+            });
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], source.AbsoluteUri), CollectionRow(CollectionMd5s[0], next.AbsoluteUri)]);
+        try
+        {
+            IDocument document = await AwaitHtmlAnalysisStartAsync(gate, operation);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            if (operationFailure) { workspace.CancelPlaylistUrlDownload(); }
+            gate.Release();
+
+            if (operationFailure)
+            {
+                InvalidOperationException observed = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation)
+                    .WaitAsync(TestContext.CancellationToken);
+                Assert.AreSame(failure, observed);
+                Assert.AreEqual(source, gateway.Requests.Single().Uri);
+            }
+            else
+            {
+                await operation.WaitAsync(TestContext.CancellationToken);
+                CollectionAssert.AreEqual(new[] { source, next }, gateway.Requests.Select(item => item.Uri).ToArray());
+                Assert.AreEqual("a", install.Inspections.Single());
+                Assert.IsTrue(diagnostics.Any(line => line.Contains("candidate_failed", StringComparison.Ordinal)
+                    && line.EndsWith("exception=FormatException", StringComparison.Ordinal)));
+            }
+            Assert.IsNull(document.DocumentElement);
+            Assert.AreEqual(0, clock.ActiveTimerCount);
+            Assert.IsFalse(diagnostics.Any(IsHtmlAnalysisTimeoutLog));
+        }
+        finally
+        {
+            gate.Release();
+            try { await operation; }
+            catch (InvalidOperationException observed) when (ReferenceEquals(failure, observed)) { }
+        }
+    }
+
+    /// <summary>空白だけの本文とJSON候補は配布ページDOMを構築せず、候補がない単体取得に従います。</summary>
+    [TestMethod]
+    [DataRow(" ")]
+    [DataRow("""{"title":"Download index"}""")]
+    [DataRow("""[{"broken":}]""")]
+    public async Task EmptyAndJsonResponses_DoNotEnterHtmlAnalysis(string text)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var source = new Uri("https://files.invalid/page");
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+            Task.FromResult(CollectionTextResponse(uri, text, "text/html")));
+        int htmlElements = 0;
         var browser = new List<Uri>();
-        var analysis = new ControlledHtmlAnalysis((_, _, _) => Task.FromException<PlaylistHtmlAnalysisResult>(failure));
-        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser, () => analysis, diagnostics.Enqueue);
+        PlaylistWorkspaceViewModel workspace = CreateSingleHtmlAnalysisWorkspace(gateway, browser, new ManualRequestTimeProvider(),
+            new() { OnCreated = (_, _) => Interlocked.Increment(ref htmlElements) });
 
-        PlaylistHtmlAnalysisException observed = await Assert.ThrowsExactlyAsync<PlaylistHtmlAnalysisException>(
-            () => workspace.RunSinglePlaylistUrlAsync(new Uri("https://files.invalid/page"))).WaitAsync(TestContext.CancellationToken);
+        await workspace.RunSinglePlaylistUrlAsync(source).WaitAsync(TestContext.CancellationToken);
 
-        Assert.AreSame(failure, observed);
-        Assert.IsTrue(analysis.Disposed);
-        Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
-        Assert.IsEmpty(browser);
-        Assert.IsFalse(diagnostics.Any(IsHtmlAnalysisTimeoutLog));
+        Assert.AreEqual(source, browser.Single());
+        Assert.AreEqual(0, htmlElements);
     }
 
     private PlaylistWorkspaceViewModel CreateSingleHtmlAnalysisWorkspace(CollectionGateway gateway, List<Uri> browser,
-        Func<IPlaylistHtmlAnalysisSession> htmlAnalysisFactory, Action<string>? log = null)
+        TimeProvider clock, HtmlParserOptions parserOptions, Action<string>? log = null, RecordingPlaylistUrlDialogService? dialogs = null)
         => CreateWorkspace(databaseScope, action => action(),
             () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = true, ScanBmsFilesOnStartup = true },
-            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { })),
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { }), clock, parserOptions),
             installSink: _ => throw new AssertFailedException("候補のないページを導入しました。"),
-            browserSink: browser.Add, htmlAnalysisFactory: htmlAnalysisFactory);
+            browserSink: browser.Add, dialogService: dialogs);
+
+    private async Task<IDocument> AwaitHtmlAnalysisStartAsync(HtmlAnalysisGate gate, Task operation)
+    {
+        await AwaitHtmlAnalysisSignalAsync(gate.Started.Task, operation, "DOM構築中の要素");
+        return await gate.Started.Task;
+    }
 
     private async Task AwaitHtmlAnalysisSignalAsync(Task signal, Task operation, string description)
         => await TestUiDispatcherHost.AwaitNotificationAsync(signal, operation, description).WaitAsync(TestContext.CancellationToken);
@@ -321,49 +548,41 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         return output.ToArray();
     }
 
-    private sealed class ControlledHtmlAnalysis(Func<Uri, string, CancellationToken, Task<PlaylistHtmlAnalysisResult>> parse)
-        : IPlaylistHtmlAnalysisSession
+    private sealed class HtmlAnalysisGate(string startTag = "main")
     {
-        internal bool Disposed { get; private set; }
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>テストが指定した解析結果または故障を返します。</summary>
-        public Task<PlaylistHtmlAnalysisResult> ParseAsync(Uri uri, string text, CancellationToken token) => parse(uri, text, token);
+        internal TaskCompletionSource<IDocument> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool TailReached { get; private set; }
+        internal HtmlParserOptions Options => new() { OnCreated = (element, _) => Observe(element) };
 
-        /// <summary>操作によるセッションの解放を記録します。</summary>
-        public ValueTask DisposeAsync()
+        internal void Observe(IElement element)
         {
-            Disposed = true;
-            return ValueTask.CompletedTask;
+            if (element.LocalName == startTag && element.Owner is IDocument document)
+            {
+                Started.TrySetResult(document);
+                release.Task.GetAwaiter().GetResult();
+            }
+            else if (element.LocalName == "footer") { TailReached = true; }
         }
+
+        internal void Release() => release.TrySetResult();
     }
 
-    private sealed class GatedHtmlAnalysis : IPlaylistHtmlAnalysisSession
+    private sealed class WorkerObservationClock : TimeProvider
     {
-        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool Disposed { get; private set; }
+        private readonly ManualRequestTimeProvider clock = new();
+        internal ConcurrentQueue<int> TimerThreadIds { get; } = new();
+        internal int ActiveTimerCount => clock.ActiveTimerCount;
+        public override long TimestampFrequency => clock.TimestampFrequency;
+        public override long GetTimestamp() => clock.GetTimestamp();
 
-        /// <summary>取消の伝達と解析の実終端を個別に観測できるよう、解析を待合せで止めます。</summary>
-        public async Task<PlaylistHtmlAnalysisResult> ParseAsync(Uri uri, string text, CancellationToken token)
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            try
-            {
-                using CancellationTokenRegistration registration = token.Register(() => Canceled.TrySetResult());
-                Started.TrySetResult();
-                await Release.Task;
-                token.ThrowIfCancellationRequested();
-                return new PlaylistHtmlAnalysisResult(PlaylistUrlAcquisitionWorkflow.ParseDownloadHtmlPage(uri, text), TimeSpan.Zero);
-            }
-            finally { Finished.TrySetResult(); }
+            TimerThreadIds.Enqueue(Environment.CurrentManagedThreadId);
+            return clock.CreateTimer(callback, state, dueTime, period);
         }
 
-        /// <summary>操作によるセッションの解放を記録します。</summary>
-        public ValueTask DisposeAsync()
-        {
-            Disposed = true;
-            return ValueTask.CompletedTask;
-        }
+        internal void Advance(TimeSpan amount, bool deliverTimers = true) => clock.Advance(amount, deliverTimers);
     }
 }

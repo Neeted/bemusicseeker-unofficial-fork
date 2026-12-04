@@ -41,20 +41,15 @@ internal sealed record PlaylistCollectionExecution(PlaylistCollectionResult Resu
 internal sealed record PlaylistCollectionProgress(long Revision, int Completed, IReadOnlyList<PlaylistCollectionActivity> Activities, bool IsFinalizing);
 
 /// <summary>URLの取得と実照合を共有し、手動取込みまたは自動収集を一回実行します。</summary>
-/// <remarks>配布ページのHTMLを解析する場合だけセッションを生成し、その操作の探索の終端で回収します。</remarks>
 internal sealed partial class PlaylistCollectionWorkflow(
     PlaylistUrlAcquisitionWorkflow transfer,
     PlaylistExternalPackageLookupService providers,
     IPlaylistUrlInputInspection install,
     PlaylistUrlAcquisitionOptionsSnapshot options,
-    Action<PlaylistCollectionProgress> reportProgress,
-    Func<IPlaylistHtmlAnalysisSession> htmlAnalysisFactory)
+    Action<PlaylistCollectionProgress> reportProgress)
 {
     private const int MaxPageDepth = 4;
     private const int MaxLinksPerPagePath = 64;
-
-    private readonly Lazy<IPlaylistHtmlAnalysisSession> htmlAnalysis = new(() =>
-        htmlAnalysisFactory?.Invoke() ?? throw new InvalidOperationException("Playlist HTML analysis session is not composed."));
 
     private bool installFailed;
 

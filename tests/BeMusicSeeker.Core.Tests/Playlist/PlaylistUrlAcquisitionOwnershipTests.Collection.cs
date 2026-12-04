@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 using System.Windows;
+using AngleSharp.Html.Parser;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
@@ -2643,15 +2644,14 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     private PlaylistWorkspaceViewModel CreateCollectionWorkspace(CollectionGateway gateway, CollectionInstall install,
         RecordingPlaylistUrlDialogService dialogs, Func<PlaylistUrlAcquisitionOptionsSnapshot> options,
         IPlaylistExternalPackageLookupHttpClient? http = null, Action<string>? log = null,
-        Func<IPlaylistHtmlAnalysisSession>? htmlAnalysisFactory = null)
+        TimeProvider? timeProvider = null, HtmlParserOptions htmlParserOptions = default)
         => CreateWorkspace(databaseScope, action => action(), optionsProvider: options,
-            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { })),
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log ?? (_ => { }), timeProvider, htmlParserOptions),
             installSink: _ => throw new AssertFailedException("手動取得の導入入口を通りました。"),
             browserSink: _ => throw new AssertFailedException("収集がブラウザーを開きました。"),
             dialogService: dialogs,
             externalLookupService: new PlaylistExternalPackageLookupService(http ?? new CollectionLookupHttp((_, _) => throw new AssertFailedException("無効な外部照会元"))),
-            collectionInstall: _ => install,
-            htmlAnalysisFactory: htmlAnalysisFactory);
+            collectionInstall: _ => install);
 
     private static PlaylistUrlAcquisitionOptionsSnapshot CollectionOptions(int concurrency, params string[] sources)
         => new() { CollectionConcurrency = concurrency, EnabledCollectionSources = sources, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 };

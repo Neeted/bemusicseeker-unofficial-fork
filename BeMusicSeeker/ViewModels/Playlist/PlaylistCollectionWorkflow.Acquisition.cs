@@ -36,31 +36,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         }
     }
 
-    private async Task SearchAndApplyAsync(IEnumerable<SearchItem> searches, int limit, CancellationTokenSource stop)
-    {
-        Exception operationFailure = null;
-        try { await RunSearchesAndApplyAsync(searches, limit, stop).ConfigureAwait(false); }
-        catch (Exception failure)
-        {
-            operationFailure = failure;
-            throw;
-        }
-        finally
-        {
-            // 新しい解析を発行する全作業が合流してから、待機中の解析子も含めて回収します。
-            if (htmlAnalysis.IsValueCreated)
-            {
-                try { await htmlAnalysis.Value.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception cleanupFailure) when (operationFailure != null)
-                {
-                    throw new AggregateException(operationFailure, cleanupFailure);
-                }
-            }
-        }
-    }
-
     // 共有結果を待つ対象と実行中の作業を別に数えます。導入中も開始済みの通信・解析は進みます。
-    private async Task RunSearchesAndApplyAsync(IEnumerable<SearchItem> searches, int limit, CancellationTokenSource stop)
+    private async Task SearchAndApplyAsync(IEnumerable<SearchItem> searches, int limit, CancellationTokenSource stop)
     {
         using IEnumerator<SearchItem> next = searches.GetEnumerator();
         var ready = new Queue<SearchItem>();

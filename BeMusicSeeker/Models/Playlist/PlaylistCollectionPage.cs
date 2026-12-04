@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
+using AngleSharp.Html.Dom.Events;
+using AngleSharp.Html.Parser;
 using Newtonsoft.Json.Linq;
 using Ribbit.Net;
 using static BeMusicSeeker.Models.PlaylistHtmlDocument;
@@ -47,14 +51,11 @@ internal sealed class PlaylistCollectionPage
         ManualUnsupportedRoles = manualUnsupportedRoles ?? [];
     }
 
-    /// <summary>解析子から復元する、役割を継承する前の配布ページの候補です。</summary>
-    internal IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> DownloadLinks { get; } = [];
+    private IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> DownloadLinks { get; } = [];
 
-    /// <summary>解析子から復元する、収集で記録する未対応方式の候補の役割です。</summary>
-    internal IReadOnlyList<PlaylistPackageCandidateRole?> UnsupportedRoles { get; } = [];
+    private IReadOnlyList<PlaylistPackageCandidateRole?> UnsupportedRoles { get; } = [];
 
-    /// <summary>解析子から復元する、手動取込みで記録する未対応方式の候補の役割です。</summary>
-    internal IReadOnlyList<PlaylistPackageCandidateRole?> ManualUnsupportedRoles { get; } = [];
+    private IReadOnlyList<PlaylistPackageCandidateRole?> ManualUnsupportedRoles { get; } = [];
 
     /// <summary>選択した役割と後順位の追加素材について、配布欄に禁止スキームの候補しかなかったかを返します。</summary>
     internal bool HasOnlyUnsupportedSchemes(PlaylistPackageCandidateRole role)
@@ -140,6 +141,8 @@ internal sealed record PlaylistCollectionPages(PlaylistCollectionPage Download, 
 
 internal sealed partial class PlaylistUrlAcquisitionWorkflow
 {
+    private static readonly TimeSpan HtmlAnalysisTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>応答を収集候補の解決用本文として読むかどうかを決めます。</summary>
     /// <param name="requestedUri">取得要求の URI。</param>
     /// <param name="response">転送後の URI と内容種別などを含む応答。</param>
@@ -186,11 +189,54 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         };
     }
 
-    /// <summary>復号済みのHTMLからDOMを構築し、通信せずに配布候補を抽出してDOMを破棄します。</summary>
-    internal static PlaylistCollectionPage ParseDownloadHtmlPage(Uri uri, string text)
+    private static PlaylistCollectionPage ParseDownloadHtmlPage(Uri uri, string text)
     {
         using IHtmlDocument document = PlaylistHtmlDocument.Parse(text);
         return ExtractDownloadPage(uri, document, null);
+    }
+
+    /// <summary>復号済みの配布ページをワーカーで解析し、DOMの破棄まで待ちます。操作取消では探索トークン付きの取消を返します。</summary>
+    /// <returns>配布候補の解析結果。解析期限に達した文書は診断を記録し、nullを返します。</returns>
+    internal Task<PlaylistCollectionPage> ParseDownloadHtmlPageAsync(Uri uri, string text, CancellationToken token)
+        => Task.Run(() => ParseDownloadHtmlOnWorkerAsync(uri, text, token), token);
+
+    private async Task<PlaylistCollectionPage> ParseDownloadHtmlOnWorkerAsync(Uri uri, string text, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var parser = new HtmlParser(htmlParserOptions);
+        IDocument document = null;
+        // AngleSharpは途中で失敗したDOMを返さないため、解析開始通知で破棄対象を受け取ります。
+        parser.Parsing += (_, args) => document = ((HtmlParseEvent)args).Document;
+        long started = timeProvider.GetTimestamp();
+        using var deadline = new CancellationTokenSource(HtmlAnalysisTimeout, timeProvider);
+        using var analysis = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
+        PlaylistCollectionPage page = null;
+        try
+        {
+            try
+            {
+                IHtmlDocument parsed = await parser.ParseDocumentAsync(text, analysis.Token).ConfigureAwait(false);
+                analysis.Token.ThrowIfCancellationRequested();
+                page = ExtractDownloadPage(uri, parsed, null);
+            }
+            finally
+            {
+                document?.Dispose();
+            }
+        }
+        catch (OperationCanceledException failure) when (analysis.IsCancellationRequested && failure.CancellationToken == analysis.Token)
+        {
+            // ワーカーの取消元を実終端で確認し、操作のトークンを呼出し元へ返します。
+        }
+        TimeSpan elapsed = timeProvider.GetElapsedTime(started);
+        token.ThrowIfCancellationRequested();
+        // 同期抽出中やタイマー配送の遅延時にも、期限後の結果を採用しません。
+        if (deadline.IsCancellationRequested || elapsed >= HtmlAnalysisTimeout)
+        {
+            LogDownload(FormattableString.Invariant($"playlist_collection html_parse_timeout host={uri.IdnHost} elapsed_ms={elapsed.TotalMilliseconds:0}"));
+            return null;
+        }
+        return page;
     }
 
     private static PlaylistCollectionPage ExtractDownloadPage(Uri responseUri, IHtmlDocument document, JToken json)

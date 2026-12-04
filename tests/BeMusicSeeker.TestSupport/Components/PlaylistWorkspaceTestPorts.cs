@@ -68,8 +68,7 @@ internal static class PlaylistWorkspaceTestPorts
             },
             () => true,
             dialogService ?? UndeclaredDialogs.Create(),
-            playlistManualInstallSessionFactory: _ => new ManualUrlInspectionFake(transfer),
-            htmlAnalysisFactory: () => new InProcessPlaylistHtmlAnalysisSession());
+            playlistManualInstallSessionFactory: _ => new ManualUrlInspectionFake(transfer));
     }
 
     internal static void AttachImmediatePlaylistPresentationRouter(PlaylistWorkspaceViewModel workspace)

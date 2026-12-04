@@ -52,7 +52,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
     /// <summary>呼出し元と同じDB所有者でテスト対象と保存入力を準備します。</summary>
     /// <param name="databaseScope">同じappが使うプレイリストのDB所有者。</param>
-    /// <param name="htmlAnalysisFactory">解析セッションの差替え。指定しない場合は製品と同じ候補抽出をプロセスなしで行います。</param>
     private PlaylistWorkspaceViewModel CreateWorkspace(ApplicationDatabaseScope databaseScope,
         Action<Action> dispatch,
         Func<PlaylistUrlAcquisitionOptionsSnapshot>? optionsProvider = null,
@@ -66,8 +65,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Func<DroppedInstallBatchRequest, bool>? ownedInstallSink = null,
         BMSLibrary? library = null, Func<BMSLibrary, IPlaylistCollectionInstallSession>? collectionInstall = null,
         Func<BMSLibrary, IPlaylistManualInstallSession>? manualInstall = null, PlaylistExternalPackageLookupService? externalLookup = null,
-        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null,
-        Func<IPlaylistHtmlAnalysisSession>? htmlAnalysisFactory = null)
+        Func<BMSLibrary, bool, PlaylistCollectionAdmission>? collectionAdmission = null)
     {
         PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
             PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(databaseScope);
@@ -117,8 +115,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             _ => { },
             (exception, message) => { }, (_, _) => false, (_, _) => false, urlPresentationScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, dialogService ?? UndeclaredDialogs.Create(), playlistUrlInstallCompletionProvider: installCompletion, playlistCollectionAdmission: collectionAdmission ?? (collectionInstall == null ? null
                 : (activeLibrary, checkOnly) => new(PlaylistCollectionAdmissionStatus.Ready, checkOnly ? null : collectionInstall(activeLibrary))),
-            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)),
-            htmlAnalysisFactory: htmlAnalysisFactory ?? (() => new InProcessPlaylistHtmlAnalysisSession()));
+            playlistManualInstallSessionFactory: manualInstall ?? (_ => new ManualUrlInspectionFake(transfer)));
         workspace.PlaylistUrlInstallTreeExpansionRequested += actualTreeExpansionSink;
         return workspace;
     }
