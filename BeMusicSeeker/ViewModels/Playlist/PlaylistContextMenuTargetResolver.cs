@@ -5,14 +5,14 @@ using BeMusicSeeker.Models;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>クリック時に確定する取得用のハッシュと、同じ明細の有効URLです。</summary>
-internal readonly record struct PlaylistUrlTargetRow(string Md5, Uri Url, Uri DiffUrl);
+/// <summary>クリック時に確定する取得用のハッシュと、同じ明細の有効URLと生タイトルです。</summary>
+internal readonly record struct PlaylistUrlTargetRow(string Md5, Uri Url, Uri DiffUrl, string RawTitle = null);
 
 internal static class PlaylistContextMenuTargetResolver
 {
     private static PlaylistUrlTargetRow CaptureRow(object row)
         => new(GridRowResolver.GetPlaylistExternalPackageLookupMd5(row),
-            GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row));
+            GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row), GridRowResolver.GetPlaylistEntry(row)?.title);
 
     /// <summary>行と選択列から、元URLと照合に必要な条件を捕捉します。</summary>
     internal static PlaylistManualUrlTarget CaptureManualUrlTarget(object row, bool isDiffUrl)
@@ -25,7 +25,7 @@ internal static class PlaylistContextMenuTargetResolver
         return url is { IsAbsoluteUri: true } ? new PlaylistManualUrlTarget(
             url, row.Md5,
             isDiffUrl ? PlaylistPackageCandidateRole.Diff : PlaylistPackageCandidateRole.Body,
-            !isDiffUrl && diff is { IsAbsoluteUri: true } && PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(diff)) : null;
+            !isDiffUrl && diff is { IsAbsoluteUri: true } && PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(diff), row.RawTitle) : null;
     }
 
     /// <summary>URL、目的、実MD5が同じ要求だけをまとめ、有効行の選択順を保持します。</summary>
@@ -73,7 +73,7 @@ internal static class PlaylistContextMenuTargetResolver
     private static string ValidateCollectionMd5(string md5)
         => md5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER && PlaylistCollectionJson.IsChartMd5(md5) ? md5 : null;
 
-    /// <summary>選択明細をMD5でまとめ、同じ明細の本体・差分URLと、有効MD5がないために除外した明細数を返します。</summary>
+    /// <summary>選択明細をMD5でまとめ、同じ明細の本体・差分URL、最初の非空タイトルと、有効MD5がないために除外した明細数を返します。</summary>
     internal static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) BuildPlaylistCollectionTargets(IEnumerable<object> rows)
         => GroupCollectionTargets(CaptureCollectionRows(rows ?? []));
 
@@ -84,7 +84,7 @@ internal static class PlaylistContextMenuTargetResolver
             BMSTableEntry entry = GridRowResolver.GetPlaylistEntry(row);
             if (IsCollectionEntry(entry))
             {
-                yield return new(GetCollectionMd5(row, entry.md5), GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row));
+                yield return new(GetCollectionMd5(row, entry.md5), GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row), entry.title);
             }
         }
     }
@@ -96,7 +96,7 @@ internal static class PlaylistContextMenuTargetResolver
     private static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) GroupCollectionTargets(IEnumerable<PlaylistUrlTargetRow> rows)
     {
         var targets = new List<PlaylistCollectionTarget>();
-        var byMd5 = new Dictionary<string, List<PlaylistCollectionRowUrls>>(StringComparer.OrdinalIgnoreCase);
+        var byMd5 = new Dictionary<string, (int Index, List<PlaylistCollectionRowUrls> Urls)>(StringComparer.OrdinalIgnoreCase);
         int excludedRows = 0;
         foreach (PlaylistUrlTargetRow row in rows)
         {
@@ -106,13 +106,18 @@ internal static class PlaylistContextMenuTargetResolver
                 excludedRows++;
                 continue;
             }
-            if (!byMd5.TryGetValue(md5, out List<PlaylistCollectionRowUrls> urls))
+            string rawTitle = string.IsNullOrWhiteSpace(row.RawTitle) ? null : row.RawTitle;
+            if (!byMd5.TryGetValue(md5, out (int Index, List<PlaylistCollectionRowUrls> Urls) group))
             {
-                byMd5.Add(md5, urls = []);
-                targets.Add(new PlaylistCollectionTarget(md5, urls.AsReadOnly()));
+                group = (targets.Count, []);
+                byMd5.Add(md5, group);
+                targets.Add(new PlaylistCollectionTarget(md5, group.Urls.AsReadOnly(), rawTitle));
             }
-            var pair = new PlaylistCollectionRowUrls(row.Url, row.DiffUrl);
-            urls.Add(pair);
+            else if (targets[group.Index].RawTitle == null && rawTitle != null)
+            {
+                targets[group.Index] = targets[group.Index] with { RawTitle = rawTitle };
+            }
+            group.Urls.Add(new PlaylistCollectionRowUrls(row.Url, row.DiffUrl));
         }
         return (targets, excludedRows);
     }

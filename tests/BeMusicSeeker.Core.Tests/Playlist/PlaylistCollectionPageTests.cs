@@ -47,16 +47,225 @@ public sealed class PlaylistCollectionPageTests
         AssertLinks(data, new string('0', 32), PlaylistPackageCandidateRole.Package);
     }
 
-    /// <summary>汎用HTMLにある配布に見える任意リンクは採用せず、共有元や作者の明示した配布構造を要求します。</summary>
+    /// <summary>一般HTMLの実アンカーだけをbaseから解決し、無関係なmetaを明示配布として扱いません。</summary>
     [TestMethod]
-    public void UnknownHtml_IgnoresArchiveAnchorsAndUnrelatedMeta()
+    public void GeneralHtml_ResolvesAnchorsAgainstBaseAndIgnoresUnrelatedMeta()
     {
-        var page = PlaylistCollectionPage.Parse(new Uri("https://unknown.example/"),
-            """<html><head><meta name="other" content="/header.json"></head><body><a href="/archive.zip">download</a></body></html>""",
+        var page = PlaylistCollectionPage.Parse(new Uri("https://unknown.example/final/"),
+            """<html><head><base href="../files/"><meta name="other" content="/header.json"></head><body><a href="archive.zip#part">download</a></body></html>""",
             PlaylistCollectionDocumentKind.Download);
 
         AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Package);
+        CollectionAssert.AreEqual(new[] { "https://unknown.example/files/archive.zip" }, GeneralUrls(page));
     }
+
+    /// <summary>静的DOMにないリンクと非配布先を除き、実キャプチャと一般配布物だけを残します。</summary>
+    [TestMethod]
+    public void GeneralHtml_IgnoresFalseDomAndNonDistributionUrls()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/final/index.html"),
+            """
+            <!doctype html><base href="https://files.invalid/music/">
+            <script type="application/json">{"hint":"<a href='fake1.zip'>Download</a>"}</script>
+            <!-- <a href="fake2.zip">Download</a> -->
+            <textarea><a href="fake3.zip">Download</a></textarea>
+            <template><a href="fake4.zip">Download</a></template>
+            <noscript><a href="fake5.zip">Download</a></noscript>
+            <svg><a href="fake6.zip">Download</a></svg>
+            <form method="post" action="fake7.zip"><button>Download</button></form>
+            <a data-href="fake8.zip">Download</a>
+            <a href="#fragment">Download</a>
+            <a href="https://author.invalid/final/index.html#self">Download</a>
+            <a href="https://account@files.invalid/secret.zip">Download</a>
+            <a href="https://twitter.com/download.zip">Download</a>
+            <a href="https://www.youtube.com/download.zip">Download</a>
+            <a href="https://docs.google.com/forms/d/survey/edit">Download</a>
+            <a href="https://web.archive.org/web/*/https://files.invalid/archive.zip">Download</a>
+            <a href="https://web.archive.org/screenshot/https://files.invalid/archive.zip">Download</a>
+            <a href="https://www.mediafire.com/file_repair.php?download=id">Download</a>
+            <a href="https://www.mediafire.com/diagnosis/abc.zip">Download</a>
+            <a href="https://www.mediafire.com/file/aaaa/media.zip/file?utm_source=mfftr">Download</a>
+            <a href="https://ux.getuploader.com/bms/report/12">Download</a>
+            <a href="/preview.zip">Download</a><a href="/login.php">Download</a><a href="/share.php">Download</a>
+            <a href="/beatoraja.zip">Download</a>
+            <a href="/a.zip">Sample</a><a href="/b.zip">広告</a>
+            <p><a href="https://web.archive.org/web/20250304050607/https://files.invalid/capture.zip">配布</a></p>
+            <p><a href="real.zip">配布</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "https://web.archive.org/web/20250304050607/https://files.invalid/capture.zip",
+            "https://files.invalid/music/real.zip"
+        }, GeneralUrls(page));
+    }
+
+    /// <summary>リンクの前後・表の項目名・見出しが試聴等を示せば、配布の文言と書庫名があっても除きます。隣の配布リンクは残します。</summary>
+    [TestMethod]
+    public void GeneralHtml_ExcludesOnlyLinksWhoseOwnDescriptionIndicatesNonDistribution()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            """
+            <p>試聴 <a href="/first.zip">Download</a></p>
+            <p><a href="/second.zip">Download</a> <span>Preview</span></p>
+            <p><a href="/keep.zip">Download</a> 広告 <a href="/third.zip">Download</a></p>
+            <table><tr><th>Sample</th><td><a href="/fourth.zip">Download</a></td></tr>
+            <tr><th>配布</th><td><a href="/table.zip">Download</a></td></tr></table>
+            <section><h3>バナー</h3><p><a href="/fifth.zip">Download</a></p></section>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        CollectionAssert.AreEqual(new[] { "https://author.invalid/keep.zip", "https://author.invalid/table.zip" }, GeneralUrls(page));
+    }
+
+    /// <summary>明示的なクエリ操作・有効なフラグを候補から除き、無効なフラグやファイル名・署名・共有キーの同じ語を保ちます。</summary>
+    [TestMethod]
+    public void DistributionCandidate_DistinguishesQueryOperationsFromFileIdentifiers()
+    {
+        var page = new Uri("https://author.invalid/site");
+        foreach (string query in new[] { "type=preview", "Action=LOGin", "mode=share", "id=work&%70review=1", "login", "share=true" })
+        {
+            Assert.IsFalse(PlaylistUrlAcquisitionWorkflow.TryNormalizeDistributionCandidate(page, new Uri(page, "/download.php?" + query), out _), query);
+        }
+        var download = new Uri(page, "/download.php?type=file&name=preview.zip&signature=share&id=login&preview=0");
+        Assert.IsTrue(PlaylistUrlAcquisitionWorkflow.TryNormalizeDistributionCandidate(page, download, out Uri actual));
+        Assert.AreEqual(download, actual);
+        var drive = new Uri("https://drive.google.com/file/d/work/view?usp=sharing&resourcekey=preview");
+        Assert.IsTrue(PlaylistUrlAcquisitionWorkflow.TryNormalizeDistributionCandidate(page, drive, out actual));
+        Assert.AreEqual("https://drive.usercontent.google.com/download?id=work&export=download&resourcekey=preview", actual.AbsoluteUri);
+    }
+
+    /// <summary>共有ファイルの識別子があるDropbox・OneDriveだけを共有根拠で採用し、通常の配布文言やURLによる採用と区別します。</summary>
+    [TestMethod]
+    public void GeneralHtml_RequiresFileIdentifiersForDropboxAndOneDriveEvidence()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/works"),
+            """
+            <p><a href="https://onedrive.live.com/download?resid=">Mirror</a></p>
+            <p><a href="https://1drv.ms/u/">Mirror</a></p>
+            <p><a href="https://www.dropbox.com/s/">Mirror</a></p>
+            <p><a href="https://www.dropbox.com/scl/fi/">Mirror</a></p>
+            <p><a href="https://www.dropbox.com/scl/fo/folder">Mirror</a></p>
+            <p><a href="https://1drv.ms/u/c/owner/">Mirror</a></p>
+            <p><a href="https://www.dropbox.com/s/work">Mirror</a></p>
+            <p><a href="https://www.dropbox.com/scl/fi/work?rlkey=k">Mirror</a></p>
+            <p><a href="https://1drv.ms/u/s!work?e=k">Mirror</a></p>
+            <p><a href="https://1drv.ms/u/c/owner/work">Mirror</a></p>
+            <p><a href="https://onedrive.live.com/download?resid=work">Mirror</a></p>
+            <p><a href="https://1drv.ms/u/unknown">配布</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "https://onedrive.live.com/download?resid=work", "https://www.dropbox.com/s/work?dl=1",
+            "https://www.dropbox.com/scl/fi/work?rlkey=k&dl=1", "https://1drv.ms/u/s!work?e=k&download=1",
+            "https://1drv.ms/u/c/owner/work?download=1", "https://onedrive.live.com/download?resid=", "https://1drv.ms/u/unknown"
+        }, GeneralUrls(page));
+    }
+
+    /// <summary>局所、ラベル、URLの曲名と配布根拠を加算し、同点の掲載順と重複の最も強い根拠を使って上位8件を選びます。</summary>
+    [TestMethod]
+    public void GeneralHtml_RanksUniqueUrlsForTheRawTitle()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            """
+            <title>Skyline (Blue Mix)</title>
+            <p><a href="/winner.zip#first">file</a></p>
+            <section><h3>Skyline (Blue Mix)</h3><p><a href="/local.zip">download download</a></p></section>
+            <p><a href="/tie.zip">Skyline (Blue Mix) 配布</a></p>
+            <p><a href="/winner.zip#best">Skyline (Blue Mix) 配布</a></p>
+            <p><a href="https://pixeldrain.com/u/Zyx987">download</a></p>
+            <p><a href="https://pixeldrain.com/api/file/Zyx987#same">file</a></p>
+            <p><a href="/Skyline-Blue-Mix.zip">file</a></p>
+            <p><a href="https://bmssearch.net/bmses/known">download</a></p>
+            <p><a href="/plain.zip">file</a></p>
+            <p><a href="/plain2.zip">file</a></p>
+            <p><a href="/below.zip">file</a></p>
+            <section><p>Skyline (Blue Mix)</p></section>
+            <section><a href="/navigation">next</a></section>
+            <p><a href="/short">Skyline</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "https://author.invalid/local.zip", "https://author.invalid/tie.zip", "https://author.invalid/winner.zip",
+            "https://pixeldrain.com/api/file/Zyx987", "https://author.invalid/Skyline-Blue-Mix.zip", "https://bmssearch.net/bmses/known",
+            "https://author.invalid/plain.zip", "https://author.invalid/plain2.zip"
+        }, GeneralUrls(page, "Skyline (Blue Mix) [Hyper]"));
+    }
+
+    /// <summary>曲名の短い断片と近隣の別ブロックを使わず、同じブロックの説明を役割と曲名の根拠にできます。</summary>
+    [TestMethod]
+    public void GeneralHtml_UsesOnlyLocalContextAndAppliesTheTitleNormalizerOnce()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            """
+            <title>Skyline (Blue) Encore</title>
+            <p><a href="/short">Skyline</a></p>
+            <section><h3>Skyline (Blue) Encore</h3><p>紹介文</p></section>
+            <section><p><a href="/another">次のページ</a></p></section>
+            <p>Skyline (Blue) Encore 本体 <a href="/found">ファイル</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+        PlaylistGeneralDistributionLinks links = page.GeneralDistributionLinks
+            ?? throw new AssertFailedException("一般ページの判定結果がありません。");
+
+        CollectionAssert.AreEqual(new[]
+        {
+            new PlaylistCollectionPageLink(new Uri("https://author.invalid/found"), PlaylistPackageCandidateRole.Body,
+                PlaylistCollectionDocumentKind.Download)
+        }, links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Skyline (Blue) Encore [Hyper]"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None).ToArray());
+    }
+
+    /// <summary>同じ表の説明を複数リンクに使い、セルの先頭とアンカー直前・直後の短文だけを根拠にします。</summary>
+    [TestMethod]
+    public void GeneralHtml_UsesShortSharedTableAndAdjacentInlineEvidence()
+    {
+        const string near = "Near Work 本体";
+        string prefix = new('x', 256 - near.Length - 1);
+        string distant = new('x', 1024);
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            $"""
+            <table><tr><th><span>{prefix} </span><span>{near}</span><span>Z</span> {distant} Far Work 差分</th><td>
+            <a href="/table-a">file</a> <p><a href="/table-b">file</a></p></td></tr>
+            <tr><th>Far Work 差分</th><td><table><caption><a href="/caption">file</a></caption>
+            <tr><td><p><a href="/inner-cell">file</a></p></td></tr></table></td></tr></table>
+            <p>Far Work 差分 {distant} <span>Near Work 本体</span><a href="/before">file</a></p>
+            <p><a href="/after">file</a><span>Near Work 本体</span> {distant} Far Work 差分</p>
+            """, PlaylistCollectionDocumentKind.Download);
+
+        PlaylistGeneralDistributionLinks links = page.GeneralDistributionLinks
+            ?? throw new AssertFailedException("一般ページの判定結果がありません。");
+        PlaylistCollectionPageLink[] expected = new[] { "/table-a", "/table-b", "/before", "/after" }.Select(path =>
+            new PlaylistCollectionPageLink(new Uri(new Uri("https://author.invalid/"), path), PlaylistPackageCandidateRole.Body,
+                PlaylistCollectionDocumentKind.Download)).ToArray();
+        CollectionAssert.AreEqual(expected,
+            links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Near Work"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None).ToArray());
+        Assert.IsEmpty(links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Far Work"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None));
+        Assert.IsEmpty(links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Z"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None));
+    }
+
+    /// <summary>既知作品ページと共有サービスの空・異常HTMLから一般アンカーや表に進みません。</summary>
+    [TestMethod]
+    [DataRow("https://drive.usercontent.google.com/download?id=work")]
+    [DataRow("https://www.mediafire.com/file/id/work.zip/file")]
+    [DataRow("https://manbow.nothing.sh/event/event.cgi?action=More_def&num=1")]
+    [DataRow("https://venue.bmssearch.net/event/15")]
+    [DataRow("https://bmssearch.net/bmses/current")]
+    [DataRow("https://www.dropbox.com/scl/fi/key/work.zip")]
+    [DataRow("https://onedrive.live.com/login")]
+    [DataRow("https://pixeldrain.com/api/file/Abc123")]
+    public void GeneralHtml_IsUnavailableOnSpecializedPages(string pageUri)
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri(pageUri),
+            """<meta name="bmstable" content="/fake.json"><script type="application/json">{invalid}</script><a href="/work-download">Download</a>""",
+            PlaylistCollectionDocumentKind.Download);
+
+        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body);
+        Assert.IsNull(page.GeneralDistributionLinks);
+    }
+
+    private static string[] GeneralUrls(PlaylistCollectionPage page, string? rawTitle = null)
+        => page.GeneralDistributionLinks?.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey(rawTitle), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None)
+            .Select(link => link.Uri.AbsoluteUri).ToArray() ?? [];
 
     /// <summary>venueでURLに一致する作品のCORE複数と同作品マニフェストだけを取得し、別作品・追加素材・イベント・無関係な難度表を除外します。</summary>
     [TestMethod]

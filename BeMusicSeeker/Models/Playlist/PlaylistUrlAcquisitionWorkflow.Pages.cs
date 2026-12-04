@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Newtonsoft.Json;
@@ -208,7 +209,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     }
 
     // 同じ行でアンカーに挟まれた説明は次のリンクに属します。行末の説明だけが直前のリンクに掛かります。
-    private static string DistributionInlineLabel(IElement anchor, bool preceding)
+    private static string DistributionInlineLabel(IElement anchor, bool preceding, CancellationToken token = default, int maxLength = int.MaxValue)
     {
         static bool Inline(IElement element) => element.LocalName == "a" ? string.IsNullOrWhiteSpace(element.GetAttribute("href"))
             : element.LocalName is not
@@ -221,6 +222,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         INode node = anchor;
         while (true)
         {
+            token.ThrowIfCancellationRequested();
             INode sibling = preceding ? node.PreviousSibling : node.NextSibling;
             if (sibling == null)
             {
@@ -231,6 +233,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             node = sibling;
             while (node is IElement inline && Inline(inline) && (preceding ? inline.LastChild : inline.FirstChild) is INode child)
             {
+                token.ThrowIfCancellationRequested();
                 node = child;
             }
             if (node is IElement boundary && !Inline(boundary))
@@ -238,7 +241,13 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 if (!preceding && boundary.LocalName == "a") { return string.Empty; }
                 break;
             }
-            if (node is IText text) { parts.Add(text.Data); }
+            if (node is IText text && maxLength > 0)
+            {
+                string data = text.Data;
+                parts.Add(data.Length <= maxLength ? data : SliceDistributionText(data, maxLength, preceding).ToString());
+                maxLength -= Math.Min(maxLength, data.Length);
+            }
+            if (preceding && maxLength == 0) { break; }
         }
         if (preceding) { parts.Reverse(); }
         return string.Concat(parts);

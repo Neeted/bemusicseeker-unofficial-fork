@@ -80,7 +80,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (!PlaylistDetailSourceRow.HasOwnedChart(owned.Resolve(LookupKey(entry))))
             {
                 string md5 = entry.Md5?.Length == 32 ? entry.Md5 : null;
-                rows.Add(new(md5, entry.EffectiveUrl, entry.EffectiveUrlDiff));
+                rows.Add(new(md5, entry.EffectiveUrl, entry.EffectiveUrlDiff, entry.Title));
             }
         }
         return rows;
