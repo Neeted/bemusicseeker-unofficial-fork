@@ -10,6 +10,7 @@ using static BeMusicSeeker.TestSupport.Components.BmsLibraryInitializationTestSu
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed partial class BmsLibraryInitializationInstallTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

@@ -12,6 +12,7 @@ namespace BeMusicSeeker.Tests;
 
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class MainChartColumnSettingsBoundaryTests
 {
     /// <summary>実compositionの一覧読み込みとsummary resetが同じ列保存主体へ到達し、reset一回の結果をworkspaceへ反映します。</summary>

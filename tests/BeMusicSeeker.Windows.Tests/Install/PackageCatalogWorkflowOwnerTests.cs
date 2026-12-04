@@ -13,6 +13,7 @@ using static BeMusicSeeker.TestSupport.Components.PackageCatalogWorkflowOwnerTes
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class PackageCatalogWorkflowOwnerTests
 {
     /// <summary>管理入力の単独・選択・全解除は停止の実終端を待ち、同じLで競合要求を受付使用中の警告一回で拒否します（汎用の失敗にしません）。停止失敗・終了取消では入力bytesと主失敗を保ち、次の明示要求だけを受け付けます。</summary>

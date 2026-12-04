@@ -13,6 +13,7 @@ using static BeMusicSeeker.TestSupport.Components.PendingPackageWorkflowOwnerTes
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed partial class PendingPackageWorkflowOwnerTests
 {
     /// <summary>実発見した禁止一式を親行・子行の選択から解決し、実owner/storeの手動・強制導入で拒否します。正常な別packageの導入と元bytes・install行・所持・受付終端を確認します。</summary>

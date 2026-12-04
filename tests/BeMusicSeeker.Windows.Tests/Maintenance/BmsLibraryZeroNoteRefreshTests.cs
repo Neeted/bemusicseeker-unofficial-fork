@@ -15,6 +15,7 @@ using MessageBoxResult = BeMusicSeeker.Models.UiDialogDefaultResult;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryZeroNoteRefreshTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

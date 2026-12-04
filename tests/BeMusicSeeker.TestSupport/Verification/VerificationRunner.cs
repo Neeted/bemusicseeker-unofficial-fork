@@ -400,9 +400,9 @@ internal static class VerificationRunner
             async Task RunUiLane()
             {
                 bool daily = plan.Profile is "dev" or "verify";
-                using var uiSlots = new SemaphoreSlim(Math.Clamp(plan.Budget / 4, 1, 3));
+                using var uiSlots = new SemaphoreSlim(plan.UiConcurrency);
                 // Daily Scenariosはmodule全体で利用者セッションの排他を持つ。最初の枠で開始し、排他を待つWindowsのケースと
-                // 段階の終盤で重なって最長の実行を延ばさないようにする。Windowsは計画の順（長いShell・Remainingを先に、最短のSettingsを最後）で続く。
+                // 段階の終盤で重なって最長の実行を延ばさないようにする。Windowsは計画の順（所要が長い実行を先に、短いSettingsCompletionとSettingsを後に）で続く。
                 await Task.WhenAll(plan.Modules.Where(module => module.Name == "Windows" || (daily && module.Name == "Scenarios"))
                     .OrderBy(module => module.Name == "Scenarios" ? 0 : 1).Select(async module =>
                 {

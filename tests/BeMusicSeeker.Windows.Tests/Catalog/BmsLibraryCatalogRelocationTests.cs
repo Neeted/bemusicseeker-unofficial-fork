@@ -11,6 +11,7 @@ using PackageStateMutationApplier = BeMusicSeeker.Models.BmsLibraryInternal.Pack
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryCatalogRelocationTests
 {
     /// <summary>

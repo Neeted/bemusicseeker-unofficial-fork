@@ -18,9 +18,9 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 
 | profile | 自動整形 | 実行するmodule | 必須ID |
 | --- | --- | --- | --- |
-| `dev` | なし | ReleaseのCore、Windows（3分類）、Scenariosの `Daily` カテゴリ | Scenarios: `SC-01`、`SC-02`、`SC-09` |
+| `dev` | なし | ReleaseのCore、Windows（6実行）、Scenariosの `Daily` カテゴリ | Scenarios: `SC-01`、`SC-02`、`SC-09` |
 | `verify` | 変更したC# | `dev` と同じ | `dev` と同じ |
-| `full` | 全体 | ReleaseのCore・Scenarios（全件）・Desktopを各1回、Windows（3分類） | 下表 |
+| `full` | 全体 | ReleaseのCore・Scenarios（全件）・Desktopを各1回、Windows（6実行） | 下表 |
 | `compatibility` | なし | Compatibilityの指定suite | なし |
 | `performance` | なし | Performanceの指定suite | なし |
 
@@ -182,12 +182,23 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 
 各選択moduleは、ビルド済みのMTP実行ファイルを直接起動し、専有の結果ディレクトリ、TRX、`--minimum-expected-tests 1`、標準のrunsettingsを渡します。
 
-Windowsは同じアセンブリを、`Windows.Shell`（MainWindow・Playlist）、両カテゴリ以外（`Windows.Remaining`）、`Windows.Settings` の3実行に分け、各1workerとします。カテゴリのないケースは `Windows.Remaining` へ入り、追加のfilterのOR全体を分類条件とANDします。UI枠へはこの順で要求し、通常の所要が最短の `Windows.Settings` を最後に回します。
+Windowsは同じアセンブリを、クラスに付けた `TestCategory` で次の6実行に分け、各1workerの別プロセスで動かします。UI枠へはこの順で要求し、所要が長い実行を先に要求し、短い `Windows.SettingsCompletion` と `Windows.Settings` を後に回します。
 
-- CPU予算Bを1〜16へ制限し、UIを使う実行の同時数Wは `clamp(B/4の整数部, 1, 3)`、Coreは `max(1, B-W-1)` workerです。
-- CoreとUIを使う実行を並行させます。`dev`・`verify` のDaily Scenariosは同じ上限のUI枠への最初の要求として開始し、Windowsの3実行が続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で終え、排他を取得するWindowsのケースが段階の終盤で最長の実行を待たせないようにします。
+| ExecutionId | 選択するケース |
+| --- | --- |
+| `Windows.ShellWorkspace` | カテゴリ `Windows.ShellWorkspace`（MainWindowの保守操作とPlaylistワークスペース） |
+| `Windows.Shell` | カテゴリ `Windows.Shell`（上記以外のMainWindow・Playlist） |
+| `Windows.Library` | カテゴリ `Windows.Library`（ライブラリ・導入・保守・走査・譜面操作など） |
+| `Windows.Remaining` | 他の5分類のカテゴリをすべて持たないケース |
+| `Windows.SettingsCompletion` | カテゴリ `Windows.SettingsCompletion`（設定ダイアログの編集確定・カテゴリ保存など） |
+| `Windows.Settings` | カテゴリ `Windows.Settings`（上記以外の設定ダイアログ） |
+
+一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないクラスは `Windows.Remaining` へ入り、追加のfilterのOR全体を各実行の分類条件とANDします。
+
+- CPU予算Bを1〜16へ制限し、UIを使う実行の同時数Wは `clamp(B/2の整数部, 1, 7)`、Coreは `max(1, B-W+1)` workerです。
+- CoreとUIを使う実行を並行させます。`dev`・`verify` のDaily Scenariosは同じ上限のUI枠への最初の要求として開始し、Windowsの6実行が上の順で続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で終え、排他を取得するWindowsのケースが段階の終盤で最長の実行を待たせないようにします。
 - `full` だけは、全Windows実行の所有対象が終端した後にScenariosを開始します。
-- B=1のときだけ全体を逐次実行し、W=1でも3要求を省略しません。
+- B=1のときだけ全体を逐次実行し、W=1でも要求を省略しません。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有し、ExecutionId別にrunsettings・TRX・実行領域・profile・Jobを分離します。
 
 各moduleは直接実行でも、同じドライブ直下の基底に専有の実行領域を準備します。リポジトリの監視下やOSのシステム一時フォルダーへケース入力を置きません。

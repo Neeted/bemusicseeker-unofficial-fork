@@ -1,6 +1,7 @@
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class UpdaterProcessGatewayTests
 {
     /// <summary>親の実行取消をprobe待機へ渡します。</summary>

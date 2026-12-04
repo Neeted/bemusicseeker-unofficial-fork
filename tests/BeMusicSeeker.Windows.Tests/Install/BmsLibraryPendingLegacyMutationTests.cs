@@ -10,6 +10,7 @@ using static BeMusicSeeker.TestSupport.Components.BmsLibraryPendingLegacyMutatio
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryPendingLegacyMutationTests
 {
     /// <summary>存在しない選択譜面を失敗として集計し、ファイルや親ディレクトリの削除へ進まず元パスと失敗型を返す。</summary>

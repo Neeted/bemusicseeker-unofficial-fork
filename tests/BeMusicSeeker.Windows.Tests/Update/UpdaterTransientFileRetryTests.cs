@@ -10,6 +10,7 @@ namespace BeMusicSeeker.Tests;
 /// 実ファイル・実ハンドルを使い、時刻と待機だけを仮想時計へ代替する。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class UpdaterTransientFileRetryTests
 {
     /// <summary>再試行の対象外のWin32エラーを表す、HRESULTだけを持つ例外です。</summary>

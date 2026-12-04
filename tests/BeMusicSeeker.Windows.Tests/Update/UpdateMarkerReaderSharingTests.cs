@@ -12,6 +12,7 @@ using Microsoft.Win32.SafeHandles;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class UpdateMarkerReaderSharingTests
 {
     /// <summary>

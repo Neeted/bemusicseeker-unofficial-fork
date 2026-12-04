@@ -10,6 +10,7 @@ using BeMusicSeeker.TestSupport.Files;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class LibraryFileScanPipelineOwnerTests
 {
     private string? ownedDirectoryPath;

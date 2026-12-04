@@ -17,6 +17,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>仮想一覧の必要行だけの生成、形式共通投影と履歴終端の確定・公開を検証します。</summary>
 /// <remarks>sort値と要求可否はWindowなしで確認します。実library・playerケースは操作接続と一時ファイル回収を担当し、compiled画面接続はMainWindow側が分担します。非並列ケースはSQLite/native初期化を共有するcompositionを通ります。</remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartListVirtualViewTests
 {
     /// <summary>通常一覧は採用時の数値を保持して言語変更に追従し、Preserveで保持、明示文言で解除する。未採用候補や元行の後続変更を集計へ混ぜない。</summary>

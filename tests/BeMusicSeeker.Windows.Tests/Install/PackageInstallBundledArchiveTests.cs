@@ -13,6 +13,7 @@ using static BeMusicSeeker.TestSupport.Components.PackageInstallComponentTestSup
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed partial class PackageInstallWorkflowOwnerTests
 {
     /// <summary>

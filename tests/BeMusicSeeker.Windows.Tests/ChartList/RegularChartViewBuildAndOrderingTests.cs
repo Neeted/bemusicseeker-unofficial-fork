@@ -17,6 +17,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>通常一覧の要求から構築・確定、仮想cacheの採用と失効までをWindowなしで検証します。</summary>
 /// <remarks>実FSと健全性索引は警告準備の接続に使い、表示操作はMainWindowが担当します。cacheキーの構築値でなく実ownerの公開・拒否・退役を観測します。</remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class RegularChartViewBuildAndOrderingTests
 {
 

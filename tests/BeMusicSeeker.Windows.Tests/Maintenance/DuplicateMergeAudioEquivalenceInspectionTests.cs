@@ -22,6 +22,7 @@ namespace BeMusicSeeker.Tests;
 /// ピーク0.5へ正規化したもので、OGGは <c>scipy.signal.resample_poly(x, 147, 160)</c> で13230フレームにして44100Hzで符号化したものです（<c>147·Nw − 160·No = 0</c>）。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 [DoNotParallelize]
 public sealed class DuplicateMergeAudioEquivalenceInspectionTests
 {

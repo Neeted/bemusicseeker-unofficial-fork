@@ -10,6 +10,7 @@ using BeMusicSeeker.TestSupport.Files;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class SevenZipArchiveExtractorTests
 {
     /// <summary>明示項目または子の祖先とファイルが同じ宛先を使う書庫は、どちらの順でも先行する正常ファイルを書き出す前に拒否します。</summary>

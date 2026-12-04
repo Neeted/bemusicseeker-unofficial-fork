@@ -6,18 +6,29 @@ namespace BeMusicSeeker.Core.Tests.Verification;
 [TestClass]
 public sealed class VerificationPlanTests
 {
+    private static readonly string[] WindowsExecutionIds =
+    [
+        "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings",
+    ];
+
+    private static readonly string[] WindowsNamedCategories = WindowsExecutionIds.Where(id => id != "Windows.Remaining").ToArray();
+
     /// <summary>標準filterを独自解釈せず渡し、OR条件全体にDaily制約を結合してmoduleや必須フローを除外しないことを確認します。</summary>
+    /// <remarks>Windowsの6実行すべてで分類条件とAND結合し、新しい実行へfilterが渡らない誤りを検出します。</remarks>
     [TestMethod]
     public void StandardFilterKeepsModuleSelectionAndRequiredDailyScenarios()
     {
         const string filter = "FullyQualifiedName~A|TestCategory=Named";
         var plan = VerificationPlan.Parse(["verify", "--filter", filter], 2);
-        CollectionAssert.AreEqual(new[] { "Core", "Windows", "Windows", "Windows", "Scenarios" }, plan.Modules.Select(module => module.Name).ToArray());
-        Assert.AreEqual(filter, plan.Modules[0].Filter);
-        Assert.AreEqual($"(TestCategory=Windows.Shell)&({filter})", plan.Modules[1].Filter);
-        Assert.AreEqual($"((TestCategory!=Windows.Settings)&(TestCategory!=Windows.Shell))&({filter})", plan.Modules[2].Filter);
-        Assert.AreEqual($"(TestCategory=Windows.Settings)&({filter})", plan.Modules[3].Filter);
-        Assert.AreEqual($"(TestCategory=Daily)&({filter})", plan.Modules[4].Filter);
+        CollectionAssert.AreEqual(new[] { "Core", "Windows", "Windows", "Windows", "Windows", "Windows", "Windows", "Scenarios" }, plan.Modules.Select(module => module.Name).ToArray());
+        Assert.AreEqual(filter, plan.Modules.Single(module => module.Name == "Core").Filter);
+        foreach (string category in WindowsNamedCategories)
+        {
+            Assert.AreEqual($"(TestCategory={category})&({filter})", plan.Modules.Single(module => module.ExecutionId == category).Filter);
+        }
+        string negations = string.Join('&', WindowsNamedCategories.Select(category => $"(TestCategory!={category})"));
+        Assert.AreEqual($"({negations})&({filter})", plan.Modules.Single(module => module.ExecutionId == "Windows.Remaining").Filter);
+        Assert.AreEqual($"(TestCategory=Daily)&({filter})", plan.Modules.Single(module => module.Name == "Scenarios").Filter);
         CollectionAssert.AreEqual(new[] { "SC-01", "SC-02", "SC-09" }, plan.RequiredScenarioIds["Scenarios"].ToArray());
         Assert.AreEqual($"(TestCategory=Suite.chart-info-edge)&({filter})",
             VerificationPlan.Parse(["compatibility", "--filter", filter, "--suite", "chart-info-edge"], 2).Modules.Single().Filter);
@@ -25,25 +36,52 @@ public sealed class VerificationPlanTests
         Assert.Throws<ArgumentException>(() => VerificationPlan.Parse(["dev", "--filter", filter, "--filter", filter], 2));
     }
 
-    /// <summary>CPU予算をCore・有界Windows実行・Scenariosへ分け、単一CPUと上限超過でも過剰なworkerを要求しないことを保証します。</summary>
+    /// <summary>CPU予算Bを、UI枠の同時数W=clamp(B/2,1,7)とCoreのworker数max(1,B-W+1)へ分け、単一CPUと上限超過でも過剰なworkerを要求しないことを保証します。</summary>
+    /// <remarks>旧式のB/4やB-W-1の残存、上下のclampの欠けを検出します。</remarks>
     [TestMethod]
-    [DataRow(1, 1, 1)]
-    [DataRow(7, 7, 5)]
-    [DataRow(8, 8, 5)]
-    [DataRow(12, 12, 8)]
-    [DataRow(32, 16, 12)]
-    public void DailyModulesShareFiniteBudget(int processors, int expectedBudget, int coreWorkers)
+    [DataRow(1, 1, 1, 1)]
+    [DataRow(2, 2, 1, 2)]
+    [DataRow(7, 7, 3, 5)]
+    [DataRow(8, 8, 4, 5)]
+    [DataRow(12, 12, 6, 7)]
+    [DataRow(14, 14, 7, 8)]
+    [DataRow(16, 16, 7, 10)]
+    [DataRow(32, 16, 7, 10)]
+    public void DailyModulesShareFiniteBudget(int processors, int expectedBudget, int uiConcurrency, int coreWorkers)
     {
         var plan = VerificationPlan.Create("dev", processors);
-        CollectionAssert.AreEqual(new[] { "Core", "Windows", "Windows", "Windows", "Scenarios" }, plan.Modules.Select(module => module.Name).ToArray());
         Assert.AreEqual(expectedBudget, plan.Budget);
+        Assert.AreEqual(uiConcurrency, plan.UiConcurrency);
         Assert.AreEqual("Release", plan.Configuration);
-        CollectionAssert.AreEqual(new[] { "Core", "Windows.Shell", "Windows.Remaining", "Windows.Settings", "Scenarios" }, plan.Modules.Select(module => module.ExecutionId).ToArray());
         Assert.AreEqual(1, plan.Modules.Where(module => module.Name == "Windows").Select(module => module.ProjectPath).Distinct().Count());
-        Assert.AreEqual(coreWorkers, plan.Modules[0].Workers);
-        Assert.AreEqual("TestCategory=Daily", plan.Modules[4].Filter);
-        Assert.IsTrue(plan.Modules.Skip(1).All(module => module.UsesUi && module.Workers == 1));
-        Assert.AreEqual(coreWorkers.ToString(), plan.Modules[0].CreateRunSettings().Descendants("Workers").Single().Value);
+        VerificationModule core = plan.Modules.Single(module => module.Name == "Core");
+        Assert.AreEqual(coreWorkers, core.Workers);
+        Assert.AreEqual("TestCategory=Daily", plan.Modules.Single(module => module.Name == "Scenarios").Filter);
+        Assert.IsTrue(plan.Modules.Where(module => module.Name != "Core").All(module => module.UsesUi && module.Workers == 1));
+        Assert.AreEqual(coreWorkers.ToString(), core.CreateRunSettings().Descendants("Workers").Single().Value);
+    }
+
+    /// <summary>Windows moduleを6実行へ分け、名前付き5実行が自分のカテゴリだけを選び、Remainingが5カテゴリすべての否定であることを保証します。</summary>
+    /// <remarks>Remainingの否定の欠け（二重実行）、実行のないカテゴリの否定（ケースが黙って落ちる）、実行の欠けや余分、workerが1を超える誤りを検出します。</remarks>
+    [TestMethod]
+    [DataRow("dev")]
+    [DataRow("verify")]
+    [DataRow("full")]
+    public void WindowsExecutionsPartitionByNamedCategories(string profile)
+    {
+        var plan = VerificationPlan.Create(profile, 12, distributionCatalog: profile == "full" ? Path.GetFullPath("catalog.json") : null);
+        VerificationModule[] windows = plan.Modules.Where(module => module.Name == "Windows").ToArray();
+        CollectionAssert.AreEquivalent(WindowsExecutionIds, windows.Select(module => module.ExecutionId).ToArray());
+        foreach (string category in WindowsNamedCategories)
+        {
+            Assert.AreEqual($"TestCategory={category}", windows.Single(module => module.ExecutionId == category).Filter);
+        }
+        string remaining = windows.Single(module => module.ExecutionId == VerificationPlan.WindowsRemainingId).Filter ?? "";
+        string[] negated = remaining.Split('&').Select(term => term.Trim('(', ')')).ToArray();
+        Assert.IsTrue(negated.All(term => term.StartsWith("TestCategory!=", StringComparison.Ordinal)), remaining);
+        CollectionAssert.AreEquivalent(WindowsNamedCategories, negated.Select(term => term["TestCategory!=".Length..]).ToArray());
+        Assert.AreEqual(1, windows.Select(module => module.ProjectPath).Distinct().Count());
+        Assert.IsTrue(windows.All(module => module.Workers == 1 && module.UsesUi));
     }
 
     /// <summary>FullはReleaseの和集合で日常moduleを重複せず、明示環境・性能suiteを混入させず、日常とFullの運用上限を維持することを保証します。</summary>
@@ -51,11 +89,13 @@ public sealed class VerificationPlanTests
     public void FullAndExplicitSuitesKeepTheirOwnCoverage()
     {
         var full = VerificationPlan.Create("full", 8, distributionCatalog: Path.GetFullPath("catalog.json"));
-        CollectionAssert.AreEqual(new[] { "Core", "Windows", "Windows", "Windows", "Scenarios", "Desktop.E2E" }, full.Modules.Select(module => module.Name).ToArray());
-        Assert.IsNull(full.Modules[4].Filter);
-        Assert.IsNull(full.Modules[5].Filter);
-        Assert.AreEqual(1, full.Modules[5].Workers);
-        Assert.IsTrue(full.Modules[5].UsesUi);
+        CollectionAssert.AreEqual(new[] { "Core", "Windows", "Windows", "Windows", "Windows", "Windows", "Windows", "Scenarios", "Desktop.E2E" }, full.Modules.Select(module => module.Name).ToArray());
+        VerificationModule scenarios = full.Modules.Single(module => module.Name == "Scenarios");
+        VerificationModule desktop = full.Modules.Single(module => module.Name == "Desktop.E2E");
+        Assert.IsNull(scenarios.Filter);
+        Assert.IsNull(desktop.Filter);
+        Assert.AreEqual(1, desktop.Workers);
+        Assert.IsTrue(desktop.UsesUi);
         Assert.AreEqual("Release", full.Configuration);
         Assert.IsTrue(full.Format);
         Assert.AreEqual(TimeSpan.FromSeconds(1380), full.TestTimeout);

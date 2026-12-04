@@ -17,6 +17,7 @@ namespace BeMusicSeeker.Tests;
 /// 譜面情報の対象検索・補完・inline評価・候補分類を検査します。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartInfoInlineHydrationTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

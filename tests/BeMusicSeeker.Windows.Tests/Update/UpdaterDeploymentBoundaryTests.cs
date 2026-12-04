@@ -8,6 +8,7 @@ using static BeMusicSeeker.TestSupport.Components.UpdateDeploymentTestSupport;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class UpdaterDeploymentBoundaryTests
 {
     /// <summary>MSTestが注入するcontextの取消を実process待機へ渡します。</summary>

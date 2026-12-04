@@ -10,6 +10,7 @@ namespace BeMusicSeeker.Tests;
 
 /// <summary>実score setterと全lookup再公開から、独立rangeが通常queueへ登録されるmodel境界を検証します。</summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ScoreSnapshotPublicationTests
 {
     /// <summary>背景score16/128件で二つの実setterと二lookupの仕事を固定し、lookup全列挙・複製なしで連続rangeを登録する。</summary>

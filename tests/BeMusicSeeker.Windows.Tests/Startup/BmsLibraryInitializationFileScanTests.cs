@@ -12,6 +12,7 @@ namespace BeMusicSeeker.Tests;
 
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryInitializationFileScanTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

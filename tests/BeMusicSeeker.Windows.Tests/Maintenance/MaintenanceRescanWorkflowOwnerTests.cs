@@ -11,6 +11,7 @@ using static BeMusicSeeker.TestSupport.Components.MaintenanceRescanWorkflowOwner
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class MaintenanceRescanWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

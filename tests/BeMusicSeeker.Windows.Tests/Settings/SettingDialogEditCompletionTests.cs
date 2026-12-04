@@ -29,7 +29,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>設定適用の保存・後続処理・失敗／取消・実 owner 接続を検証します。</summary>
 /// <remarks>共有 culture・theme・Bass 受付と composition 購読を使うため非並列にします。</remarks>
 [TestClass]
-[TestCategory("Windows.Settings")]
+[TestCategory("Windows.SettingsCompletion")]
 [DoNotParallelize]
 public sealed class SettingDialogEditCompletionTests
 {

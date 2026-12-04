@@ -16,6 +16,7 @@ namespace BeMusicSeeker.Tests;
 
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class PlayHistoryReadModelTests
 {
     /// <summary>このケースのモデルと接続で共有するDBの所有者です。</summary>

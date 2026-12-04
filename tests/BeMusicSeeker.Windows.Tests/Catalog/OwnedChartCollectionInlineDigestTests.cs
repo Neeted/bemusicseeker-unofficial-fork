@@ -8,6 +8,7 @@ using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSuppor
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class OwnedChartCollectionInlineDigestTests
 {
     /// <summary>

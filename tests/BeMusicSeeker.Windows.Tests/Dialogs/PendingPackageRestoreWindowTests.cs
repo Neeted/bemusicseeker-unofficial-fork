@@ -11,6 +11,7 @@ using BeMusicSeeker.Views.Dialogs;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 // 実WindowがApplication.Resourcesとactive modal ownerを共有し、言語資源のCultureも復元まで所有するため並列化しません。
 [DoNotParallelize]
 public sealed class PendingPackageRestoreWindowTests

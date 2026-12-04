@@ -7,6 +7,7 @@ using BeMusicSeeker.ViewModels;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class Lr2SongDbSyncStatusMapperTests
 {
     private static string Catalog(string culture, string key)

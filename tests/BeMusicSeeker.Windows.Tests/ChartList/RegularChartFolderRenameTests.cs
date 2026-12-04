@@ -15,6 +15,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>通常一覧の実folder rename、共有受付、失敗通知と停止時の収束を検証します。</summary>
 /// <remarks>実FS・SQLite・LR2終端を用い、物理成功後の終端失敗と表示通知の分担を確認します。compiled編集入口はMainWindowの混在選択caseが分担します。</remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class RegularChartFolderRenameTests
 {
 

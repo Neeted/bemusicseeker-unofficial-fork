@@ -51,7 +51,7 @@ Windowを使わなくしたことだけで `DoNotParallelize` を外さず、設
 
 標準入口は、次の分割でmoduleを実行します。具体的なworker数の算出と実行順の詳細は[所有と判定](../../../tools/BeMusicSeeker.Verify/README.md#所有と判定)に示します。
 
-- Windows moduleは同じアセンブリを、カテゴリ `Windows.Shell`（MainWindow・Playlist）、両カテゴリ以外、`Windows.Settings` の3実行に分け、各実行を1workerで動かします。カテゴリのないケースは両カテゴリ以外の実行へ入ります。追加のfilterは、分類条件とANDで組み合わせます。
+- Windows moduleは同じアセンブリを、クラス単位のカテゴリ `Windows.ShellWorkspace`・`Windows.Shell`・`Windows.Library`・`Windows.SettingsCompletion`・`Windows.Settings` の5実行と、5カテゴリすべての否定である `Windows.Remaining` の計6実行に分け、各実行を1workerで動かします。一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないケースは `Windows.Remaining` へ入ります。追加のfilterは、各実行の分類条件とANDで組み合わせます。
 - CoreはWindowsと並行し、複数workerで実行します。走査・同期などの製品パイプラインはブロッキング段を専用スレッドで実行するため、テストプロセスでスレッドプールのworker下限を変更しません。
 - `dev`・`verify` のDaily Scenariosは、UIを使う実行の最初の枠で開始します。module全体で利用者セッションの排他を持つため、排他を取得するWindowsのケースとの重なりを段階の冒頭に限ります。`full` では、Windowsの全実行が終端してからScenariosを開始し、Scenariosの後にDesktopを実行します。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有します。実行ごとにrunsettings・TRX・実行領域・profile・プロセスの所有単位を分けます。
@@ -100,6 +100,8 @@ Windows moduleの実プロセス境界は、[`ExternalPlayerProcessGatewayTests`
 DBの準備・観測は検証対象の処理と分けます。入力作成だけの複数行投入・スキーマ準備は一つのトランザクションへまとめ、SELECTだけの観測には既存の読取り専用接続を使います。無関係な一時DBの観測がプロセス共通の書込みロックを取り合わないようにします。スキーマ作成・確定境界自体を保証するテストでは、対象の本番処理とトランザクション境界を維持します。
 
 CoreとWindowsのテストホストだけが、各projectの `RuntimeHostConfigurationOption` で `BeMusicSeeker.Testing.DisableSQLiteDurableSync` を有効にし、製品の全SQLite接続のopen直後に `PRAGMA synchronous=OFF` を適用します。確定ごとのディスク同期がテストプロセス共通の詰まりになるためです。変わるのはOSの異常終了・電源断への耐久性だけで、SQL・ロック・トランザクション・`journal_mode` の意味は変えません。Scenarios・Desktop.E2E・Compatibility・Performanceのテストホスト、実アプリ、`tests/Fixtures` のプロセス、テストが自分で開く接続には適用せず、製品の実行時構成にも入れません。
+
+CoreとWindowsのテストホストだけが、各projectの `TieredPGO` で動的PGOを無効にします。短命なテストプロセスでは、計測用コードの生成と再JITのCPUが回収されず、JIT時間とCPU使用量を増やすためです。変わるのはJITの最適化の選択だけで、ケースの意味は変えません。他のテストhost、`tests/Fixtures` のプロセス、実アプリには適用せず、製品の実行時構成にも入れません。
 
 共有設定、リソース辞書、文化圏、テーマ、ウィンドウ一覧などを変更する場合は、準備から復元までの所有を確認します。`DoNotParallelize` は分離不能な共有資源とその復元方法を説明できる範囲に使い、独立した状態だけを扱うテストは並列実行します。この属性は他プロセスや利用者の操作を排他しません。外部入力の分離とテスト間の共有状態は別々に確認します。
 
