@@ -17,6 +17,9 @@ internal sealed class PlaylistGeneralDistributionLinks
     /// <summary>一つの文書から確認する推測候補の正規化URLの上限です。</summary>
     private const int MaxCandidates = 8;
 
+    /// <summary>この長さ（UTF-16のコード単位）以下の比較キーは、区切りで囲まれた一致だけを曲名の一致とします。</summary>
+    private const int MaxBoundedTitleLength = 3;
+
     private static readonly Regex separators = new(@"[^\p{L}\p{M}\p{N}]+", RegexOptions.CultureInvariant);
 
     private readonly Candidate[] candidates;
@@ -59,7 +62,19 @@ internal sealed class PlaylistGeneralDistributionLinks
         token.ThrowIfCancellationRequested();
         return links;
 
-        bool HasTitle(string text) => titleKey.Length > 0 && text?.Contains(titleKey, StringComparison.OrdinalIgnoreCase) == true;
+        bool HasTitle(string text)
+        {
+            if (titleKey.Length == 0 || text == null) { return false; }
+            if (titleKey.Length > MaxBoundedTitleLength) { return text.Contains(titleKey, StringComparison.OrdinalIgnoreCase); }
+            // 短い曲名は別の語の一部に当たりやすいため、畳んだ文字列の空白か端で囲まれた一致だけを使います。
+            for (int index = text.IndexOf(titleKey, StringComparison.OrdinalIgnoreCase); index >= 0;
+                index = text.IndexOf(titleKey, index + 1, StringComparison.OrdinalIgnoreCase))
+            {
+                int end = index + titleKey.Length;
+                if ((index == 0 || text[index - 1] == ' ') && (end == text.Length || text[end] == ' ')) { return true; }
+            }
+            return false;
+        }
     }
 }
 
@@ -74,7 +89,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     [
         "twitter.com", "x.com", "t.co", "bsky.app", "facebook.com", "instagram.com", "threads.net", "discord.com", "discord.gg",
         "youtube.com", "youtu.be", "nicovideo.jp", "nico.ms", "soundcloud.com", "bandcamp.com", "spotify.com",
-        "music.apple.com", "vimeo.com", "twitch.tv", "tiktok.com", "bilibili.com", "forms.gle", "formrun.net"
+        "music.apple.com", "vimeo.com", "twitch.tv", "tiktok.com", "bilibili.com", "forms.gle", "formrun.net", "form-mailer.jp"
     ];
 
     private const string NonDistributionOperationPattern = @"(?:preview|sample|banner|advert(?:isement)?s?|ads?|screenshot|log[ -]?in|sign[ -]?in|sign[ -]?up|share|player)";
@@ -212,7 +227,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             {
                 continue;
             }
-            string label = anchor.TextContent;
+            // 長いアンカーでも先頭だけを、曲名・役割・配布表示・非配布のすべての判定に使います。
+            string label = SliceDistributionText(anchor.TextContent, MaxLocalDistributionTextLength).ToString();
             string foldedLabel = PlaylistGeneralDistributionLinks.Fold(label);
             if (nonDistributionLabel.IsMatch(foldedLabel)) { continue; }
 

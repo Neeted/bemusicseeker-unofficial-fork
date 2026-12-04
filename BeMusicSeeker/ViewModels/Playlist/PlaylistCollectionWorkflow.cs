@@ -108,7 +108,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private sealed class PagePath
     {
         internal int Remaining { get; set; } = MaxLinksPerPagePath;
-        internal Dictionary<(string Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, PlaylistPackageCandidateRole? InferredFrom), int> Depths { get; } = [];
+        internal Dictionary<(string Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, PlaylistPackageCandidateRole? InferredFrom, bool Guessed), int> Depths { get; } = [];
     }
 
     private sealed record DeferredOffers(IEnumerable<Offer> Offers, PagePath Page, int PageDepth, string[] Ancestors);
@@ -116,8 +116,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
     private sealed record LookupRequest(string Source, PlaylistCollectionRowUrls Row);
 
     // 一般アンカーや作品の関連リンクを選んだときの用途は、子ページのリンク絞込みと不一致の分類まで引き継ぎます。
+    // Guessedは収集元が示していない候補(一般ページのアンカー、BMS SEARCHの関連リンク、およびそこからたどった先)で、
+    // 採否を取得した実物だけで決めます。失敗は結果の分類に数えません。Driveの一覧に載る書庫は、一覧が明示なら明示の候補です。
     private sealed record Offer(Uri Uri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, string Source,
-        PlaylistPackageCandidateRole? InferredFrom = null);
+        PlaylistPackageCandidateRole? InferredFrom = null, bool Guessed = false);
 
     private sealed record ChartMatch(PlaylistCollectionArtifact Artifact, PlaylistPackageCandidateRole Role, IReadOnlyList<Offer> BodyStarts, string FileName = null);
 
@@ -363,7 +365,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
         if (target.ObservedUnsupportedBody) { target.RecordRejection(Rejection.UnsupportedScheme); }
         IEnumerable<Offer> inferred = target.ObservedGeneralBodyPages.Distinct().SelectMany(page =>
             page.Links.GetLinks(search.GetTitleKey(bodyOnly: true), PlaylistPackageCandidateRole.Body, IsBodyCandidate, token).Select(link =>
-                new Offer(link.Uri, link.Role, link.Kind, page.Source, PlaylistPackageCandidateRole.Body)));
+                new Offer(link.Uri, link.Role, link.Kind, page.Source, PlaylistPackageCandidateRole.Body, Guessed: true)));
         Offer[] known = [.. target.Chart.BodyStarts.Concat(target.ObservedBodyStarts).Concat(inferred).Distinct()];
         foreach (Task work in SearchRoots(search, known, bodyOnly: true, deferAdditional: false)) { yield return work; }
         if (target.Body != null || StopSearching(target)) { yield break; }
@@ -470,7 +472,11 @@ internal sealed partial class PlaylistCollectionWorkflow(
         if (uri == null || search.Path.Contains(uri.AbsoluteUri)) { yield break; }
         bool driveFolderRequest = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(uri);
         if (driveFolderRequest && (!search.AllowsGeneralLinks || offer.Kind != PlaylistCollectionDocumentKind.Download)) { yield break; }
-        (string AbsoluteUri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, PlaylistPackageCandidateRole? InferredFrom) key = (uri.AbsoluteUri, offer.Role, offer.Kind, offer.InferredFrom);
+        // 推測した候補と、Driveの一覧の取得は、失敗しても結果の分類に数えず、候補なしとして扱います。
+        // 共有した要求の結果は対象ごとの由来で読むため、同じURLでも明示した対象だけが失敗を数えます。
+        bool counted = !offer.Guessed && !driveFolderRequest;
+        (string AbsoluteUri, PlaylistPackageCandidateRole Role, PlaylistCollectionDocumentKind Kind, PlaylistPackageCandidateRole? InferredFrom, bool Guessed) key =
+            (uri.AbsoluteUri, offer.Role, offer.Kind, offer.InferredFrom, offer.Guessed);
         if (page.Depths.TryGetValue(key, out int visitedDepth) && visitedDepth >= pageDepth) { yield break; }
         page.Depths[key] = pageDepth;
         if (pageDepth < MaxPageDepth) { page.Remaining--; }
@@ -498,25 +504,28 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 if (hop == null)
                 {
                     // 手動取込みでは、応答なしを従来の取得失敗として数えます。
-                    search.Failed = true;
+                    if (counted) { search.Failed = true; }
                     yield break;
                 }
-                // 共有する要求結果は転送拒否を保持し、明示された文書の読取りでは照会失敗として数えます。
-                target.RecordRejection(document && hop.Rejection == Rejection.UnsupportedScheme ? Rejection.Unavailable : hop.Rejection);
-                search.UnsupportedScheme |= hop.Rejection == Rejection.UnsupportedScheme;
-                search.Failed |= hop.Rejection == Rejection.Unavailable;
+                if (counted)
+                {
+                    // 共有する要求結果は転送拒否を保持し、明示された文書の読取りでは照会失敗として数えます。
+                    target.RecordRejection(document && hop.Rejection == Rejection.UnsupportedScheme ? Rejection.Unavailable : hop.Rejection);
+                    search.UnsupportedScheme |= hop.Rejection == Rejection.UnsupportedScheme;
+                    search.Failed |= hop.Rejection == Rejection.Unavailable;
+                }
                 if (hop.Content == null) { yield break; }
                 yield return hop.Content;
                 if (StopSearching(target)) { yield break; }
                 payload = hop.Content.GetAwaiter().GetResult();
                 if (reopen || payload?.ReopenFor != (document || hop.DownloadPage ? BodyUse.Document : BodyUse.Download)) { break; }
             }
-            if (!document && hop.FileName != null && (hop.DeclaredFileSizeExceeded || payload?.FileSizeExceeded == true))
+            if (counted && !document && hop.FileName != null && (hop.DeclaredFileSizeExceeded || payload?.FileSizeExceeded == true))
             {
                 search.BlockedBySizeLimit = true;
                 target.RecordRejection(Rejection.SizeLimit);
             }
-            if (payload?.TransportFailed == true)
+            if (counted && payload?.TransportFailed == true)
             {
                 search.Failed = true;
                 target.RecordRejection(Rejection.Unavailable);
@@ -535,8 +544,11 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 PlaylistCollectionArtifact artifact = inspection.GetAwaiter().GetResult();
                 if (artifact == null)
                 {
-                    search.Failed = true;
-                    target.RecordRejection(Rejection.Content);
+                    if (counted)
+                    {
+                        search.Failed = true;
+                        target.RecordRejection(Rejection.Content);
+                    }
                     yield break;
                 }
                 if (bodyOnly)
@@ -547,15 +559,15 @@ internal sealed partial class PlaylistCollectionWorkflow(
                         target.Body = artifact;
                         target.BodyRequiresSelectedMd5 = requireSelectedMd5;
                     }
-                    else { target.RecordRejection(Rejection.Content); }
+                    else if (counted) { target.RecordRejection(Rejection.Content); }
                 }
                 else if (search.Manual is { Md5: null } or { IsDependency: true } ? artifact.Md5s.Count > 0 : artifact.Md5s.Contains(target.Md5))
                 {
                     target.Chart = new ChartMatch(artifact, offer.Role, relatedBodies, hop.FileName);
                 }
-                else
+                else if (counted)
                 {
-                    // 実MD5の不一致だけなら、手動の推測は要ブラウザーとします。明示候補と取得・検査の失敗は従来どおりです。
+                    // Driveの一覧に載る書庫は、実MD5の不一致だけなら手動取込みでは要ブラウザーとします。明示された配布物は取得・検査の失敗と同じに数えます。
                     search.Failed |= offer.InferredFrom == null;
                     target.RecordRejection(Rejection.Content);
                 }
@@ -594,7 +606,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
                         previous?.VenueManifest ?? pages.VenueManifest);
                 }
                 pageLinks = pages.GetLinks(offer.Kind, target.Md5, offer.Role);
-                target.ObservedUnsupportedBody |= pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, IsBodyCandidate);
+                target.ObservedUnsupportedBody |= !offer.Guessed && pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, IsBodyCandidate);
                 foreach (Offer start in PageOffers(pageLinks.Where(link => IsBodyCandidate(link.Role)),
                     offer.InferredFrom, PlaylistPackageCandidateRole.Body).Take(MaxLinksPerPagePath))
                 {
@@ -614,7 +626,11 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 bool EligibleGeneralRole(PlaylistPackageCandidateRole role) => role == PlaylistPackageCandidateRole.Package
                     || RequiresSelectedMd5ForBody(intendedRole) || role == intendedRole || role == PlaylistPackageCandidateRole.Additional;
                 Func<PlaylistPackageCandidateRole, bool> declaredFilter = offer.InferredFrom == null ? null : EligibleGeneralRole;
-                if (search.Manual == null)
+                if (offer.Guessed)
+                {
+                    // 推測したリンクからたどった先の未対応方式は、結果の分類に数えません。
+                }
+                else if (search.Manual == null)
                 {
                     Func<PlaylistPackageCandidateRole, bool> eligible = declaredFilter ?? EligibleRole;
                     if (pages.HasUnsupportedScheme(offer.Kind, target.Md5, offer.Role, eligible))
@@ -640,7 +656,8 @@ internal sealed partial class PlaylistCollectionWorkflow(
                 IReadOnlyList<PlaylistCollectionPageLink> inferred = general.GetLinks(search.GetTitleKey(bodyOnly),
                     offer.Role, driveFolderPage ? EligibleRole : EligibleGeneralRole, token);
                 foreach (Task work in SearchChildren(inferred.OrderBy(link => link.Role == PlaylistPackageCandidateRole.Additional)
-                    .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, intendedRole)), deferred)) { yield return work; }
+                    .Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, intendedRole, Guessed: offer.Guessed || !driveFolderPage)),
+                    deferred)) { yield return work; }
             }
             finally
             {
@@ -649,9 +666,9 @@ internal sealed partial class PlaylistCollectionWorkflow(
 
             IEnumerable<Offer> PageOffers(IEnumerable<PlaylistCollectionPageLink> links,
                 PlaylistPackageCandidateRole? explicitInference, PlaylistPackageCandidateRole relatedInference)
-                => links.Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, explicitInference))
+                => links.Select(link => new Offer(link.Uri, link.Role, link.Kind, offer.Source, explicitInference, offer.Guessed))
                     .Concat(related.Select(uri => new Offer(uri, PlaylistPackageCandidateRole.Package, PlaylistCollectionDocumentKind.Download,
-                        offer.Source, relatedInference)))
+                        offer.Source, relatedInference, Guessed: true)))
                     .OrderBy(candidate => CandidatePriority(candidate.Role));
         }
 

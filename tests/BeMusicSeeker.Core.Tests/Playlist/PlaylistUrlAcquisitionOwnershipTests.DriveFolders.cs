@@ -324,6 +324,132 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(!explicitBody, chosen.BodyRequiresSelectedMd5);
     }
 
+    /// <summary>手動の明示フォルダの一覧要求が失敗しても「失敗」にせず、一括では要ブラウザー、単体では元URLを開きます。要求は一覧の1件だけです。</summary>
+    [TestMethod]
+    [DataRow("forbidden", true)]
+    [DataRow("not-found", true)]
+    [DataRow("server-error", true)]
+    [DataRow("body-failure", true)]
+    [DataRow("forbidden", false)]
+    [DataRow("body-failure", false)]
+    public async Task DriveFolder_ManualListingFailureFallsBackToBrowser(string failure, bool bulk)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var folder = new Uri(DriveFolderUrl);
+        var embedded = new Uri(DriveEmbeddedFolderUrl);
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(embedded, () => DriveFolderListingFailure(failure, embedded));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var browser = new List<Uri>();
+        PlaylistWorkspaceViewModel workspace = CreateGuessedManualWorkspace(gateway, dialogs, browser);
+        var input = new PlaylistManualUrlTarget(folder, CollectionMd5s[0], PlaylistPackageCandidateRole.Body, false);
+
+        await (bulk ? workspace.RunPlaylistUrlBatchAsync([input], isDiffUrl: false) : workspace.RunSinglePlaylistUrlAsync(input))
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { embedded }, gateway.RequestedUris);
+        if (bulk) { Assert.AreEqual(ManualSummary(1, 0, browser: 1), dialogs.Messages.Single().MessageBoxText); }
+        CollectionAssert.AreEqual(bulk ? Array.Empty<string>() : [folder.AbsoluteUri], browser.Select(uri => uri.AbsoluteUri).ToArray());
+    }
+
+    /// <summary>自動収集で一覧要求が500または本文の受信失敗でも、未取得理由は候補なしです。</summary>
+    [TestMethod]
+    [DataRow("server-error")]
+    [DataRow("body-failure")]
+    public async Task DriveFolder_CollectionListingFailureLeavesNoCandidate(string failure)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(DriveFolderListingFailure(failure, uri)));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], DriveFolderUrl)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { DriveEmbeddedFolderUrl }, gateway.Requests.Select(request => request.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>自動収集で一覧要求が429なら、未取得理由は候補なしで、停止したホストとして表示します。</summary>
+    [TestMethod]
+    public async Task DriveFolder_CollectionListingOverloadStopsTheHostWithoutCountingTheTarget()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var handler = new CollectionHttpHandler((uri, _) => uri.AbsoluteUri == DriveEmbeddedFolderUrl
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests))
+            : throw new AssertFailedException("送信すべきでない通信が開始されました " + uri));
+        var install = new CollectionInstall();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
+            () => CollectionOptions(1, "Urls"));
+
+        await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], DriveFolderUrl)])
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { DriveEmbeddedFolderUrl }, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, stoppedHost: "drive.google.com"), dialogs.Messages.Single().MessageBoxText);
+    }
+
+    /// <summary>一覧が正常でも、載っている書庫の500とサイズ上限超過は明示の候補の失敗です。自動収集は通信失敗とサイズ上限、手動の一括は失敗とサイズ上限に数えます。</summary>
+    [TestMethod]
+    [DataRow("server-error", false)]
+    [DataRow("declared-size", false)]
+    [DataRow("server-error", true)]
+    [DataRow("declared-size", true)]
+    public async Task DriveFolder_ListedArchiveFailureCountsAsExplicit(string failure, bool manual)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var embedded = new Uri(DriveEmbeddedFolderUrl);
+        var child = new Uri(DriveArchiveDownload + "Child&export=download");
+        AppHttpResponse Child() => failure == "server-error" ? DriveFolderListingFailure(failure, child) : DriveFolderOversizedResponse(child);
+        string listing = DriveFolderEntry("Child", "work.zip");
+        if (manual)
+        {
+            var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+            gateway.AddResponse(embedded, () => CollectionTextResponse(embedded, listing, "text/html"));
+            gateway.AddResponse(child, Child);
+            var dialogs = new RecordingPlaylistUrlDialogService();
+            PlaylistWorkspaceViewModel workspace = CreateGuessedManualWorkspace(gateway, dialogs, []);
+
+            await workspace.RunPlaylistUrlBatchAsync([new PlaylistManualUrlTarget(new Uri(DriveFolderUrl), CollectionMd5s[0], PlaylistPackageCandidateRole.Body, false)],
+                isDiffUrl: false).WaitAsync(TestContext.CancellationToken);
+
+            CollectionAssert.AreEqual(new[] { embedded, child }, gateway.RequestedUris);
+            Assert.AreEqual(failure == "server-error" ? ManualSummary(1, 0, failed: 1) : ManualSummary(1, 0, blocked: 1), dialogs.Messages.Single().MessageBoxText);
+        }
+        else
+        {
+            var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri == embedded ? CollectionTextResponse(uri, listing, "text/html") : Child()));
+            var install = new CollectionInstall();
+            var dialogs = new RecordingPlaylistUrlDialogService();
+            PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(1, "Urls"));
+
+            await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(CollectionMd5s[0], DriveFolderUrl)])
+                .WaitAsync(TestContext.CancellationToken);
+
+            CollectionAssert.AreEqual(new[] { embedded, child }, gateway.Requests.Select(request => request.Uri).ToArray());
+            Assert.AreEqual(CollectionSummary(1, 0, 0, 0, 1, 0, reasons: failure == "server-error" ? (0, 0, 1, 0, 0) : (0, 1, 0, 0, 0)),
+                dialogs.Messages.Single().MessageBoxText);
+        }
+    }
+
+    private static AppHttpResponse DriveFolderListingFailure(string failure, Uri uri)
+        => failure == "body-failure" ? CollectionResponse(uri, new ReadFailureStream(), uri, mediaType: "text/html") : GuessedFailureResponse(failure, uri);
+
+    private static AppHttpResponse DriveFolderOversizedResponse(Uri uri)
+    {
+        var message = new HttpResponseMessage
+        {
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, uri),
+            Content = new StreamContent(new NonSeekableMemoryStream([]))
+        };
+        message.Content.Headers.ContentLength = 5000;
+        message.Content.Headers.ContentType = new("application/zip");
+        message.Content.Headers.ContentDisposition = new("attachment") { FileName = "work.zip" };
+        return new AppHttpResponse(uri, message, new NonSeekableMemoryStream([1]));
+    }
+
     private static string DriveFolderEntry(string child, string title)
         => $"""<div class="flip-entry"><a href="https://drive.google.com/file/d/{child}/view"><span class="flip-entry-title">{title}</span></a></div>""";
 

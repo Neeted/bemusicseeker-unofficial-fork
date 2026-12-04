@@ -169,6 +169,32 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
+    /// <summary>BMS SEARCHの作品ページの関連リンクが500で、`downloads`に一致がなくても、一括では要ブラウザー、単体では元URLを開きます。失敗には数えません。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ManualBmsSearchRelatedLinks_FailureOfARelatedLinkOnlyFallsBackToBrowser(bool bulk)
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var original = new Uri("https://bmssearch.net/bmses/song#original");
+        var work = new Uri("https://bmssearch.net/bmses/song");
+        var related = new Uri("https://files.invalid/related.zip");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(work, () => CollectionTextResponse(work, BmsSearchRelatedWorkHtml([], [related.AbsoluteUri]), "text/html"));
+        gateway.AddResponse(related, () => GuessedFailureResponse("server-error", related));
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var browser = new List<Uri>();
+        PlaylistWorkspaceViewModel workspace = CreateGuessedManualWorkspace(gateway, dialogs, browser);
+        var input = new PlaylistManualUrlTarget(original, CollectionMd5s[1], PlaylistPackageCandidateRole.Body, false);
+
+        await (bulk ? workspace.RunPlaylistUrlBatchAsync([input], isDiffUrl: false) : workspace.RunSinglePlaylistUrlAsync(input))
+            .WaitAsync(TestContext.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { work, related }, gateway.RequestedUris);
+        if (bulk) { Assert.AreEqual(ManualSummary(1, 0, browser: 1), dialogs.Messages.Single().MessageBoxText); }
+        CollectionAssert.AreEqual(bulk ? Array.Empty<string>() : [original.AbsoluteUri], browser.Select(uri => uri.AbsoluteUri).ToArray());
+    }
+
     private static string BmsSearchRelatedWorkHtml((string Type, string Url)[] downloads, string[] relatedLinks)
     {
         string json = JsonSerializer.Serialize(new

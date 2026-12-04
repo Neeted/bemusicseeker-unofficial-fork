@@ -1,5 +1,4 @@
 using System.IO;
-using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -145,7 +144,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
 
-    /// <summary>有効MD5の非依存の手動取得だけが一般候補を読み、実MD5の不一致は単体では元URL、一括では由来に応じた従来分類へ進みます。</summary>
+    /// <summary>有効MD5の非依存の手動取得だけが一般候補を読み、実MD5の不一致は単体では元URL、一括では明示先なら失敗、推測なら要ブラウザーへ進みます。推測したリンクの通信失敗の分類はCoreが確認します。</summary>
     [TestMethod]
     [DataRow("allowed")]
     [DataRow("no-md5")]
@@ -154,7 +153,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("single-mismatch")]
     [DataRow("batch-inferred")]
     [DataRow("batch-explicit")]
-    [DataRow("batch-transport")]
     [DoNotParallelize]
     public async Task ManualGeneralHtml_ChecksEligibilityAndClassifiesMismatchByOrigin(string condition)
     {
@@ -195,9 +193,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (allowsGeneral)
             {
                 byte[] archive = CollectionZip(("Work/manual.bms", downloaded ? chart : otherChart), ("Work/tone.wav", [2]));
-                gateway.AddResponse(file, () => condition == "batch-transport"
-                    ? throw new HttpRequestException("差替え先の通信失敗", null, HttpStatusCode.ServiceUnavailable)
-                    : CreateGeneralDistributionResponse(file, archive, "application/zip", "manual.zip"));
+                gateway.AddResponse(file, () => CreateGeneralDistributionResponse(file, archive, "application/zip", "manual.zip"));
             }
             var browsers = new List<Uri>();
             var dialogs = new RecordingPlaylistUrlDialogService();
@@ -225,7 +221,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Uri[] expectedRequests = condition switch
             {
                 "batch-explicit" => [explicitPage, file],
-                "batch-inferred" or "batch-transport" => [author, explicitPage, file],
+                "batch-inferred" => [author, explicitPage, file],
                 "allowed" or "single-mismatch" => [author, file],
                 _ => [author]
             };

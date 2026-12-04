@@ -89,6 +89,8 @@ public sealed class PlaylistCollectionPageTests
             <a href="/preview.zip">Download</a><a href="/login.php">Download</a><a href="/share.php">Download</a>
             <a href="/beatoraja.zip">Download</a>
             <a href="/a.zip">Sample</a><a href="/b.zip">広告</a>
+            <p><a href="https://form-mailer.jp/fms/form.zip">配布</a></p>
+            <p><a href="https://www.form-mailer.jp/fms/form-www.zip">配布</a></p>
             <p><a href="https://web.archive.org/web/20250304050607/https://files.invalid/capture.zip">配布</a></p>
             <p><a href="real.zip">配布</a></p>
             """, PlaylistCollectionDocumentKind.Download);
@@ -224,7 +226,7 @@ public sealed class PlaylistCollectionPageTests
         string distant = new('x', 1024);
         var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
             $"""
-            <table><tr><th><span>{prefix} </span><span>{near}</span><span>Z</span> {distant} Far Work 差分</th><td>
+            <table><tr><th><span>{prefix} </span><span>{near}</span><span> Tail</span> {distant} Far Work 差分</th><td>
             <a href="/table-a">file</a> <p><a href="/table-b">file</a></p></td></tr>
             <tr><th>Far Work 差分</th><td><table><caption><a href="/caption">file</a></caption>
             <tr><td><p><a href="/inner-cell">file</a></p></td></tr></table></td></tr></table>
@@ -240,7 +242,68 @@ public sealed class PlaylistCollectionPageTests
         CollectionAssert.AreEqual(expected,
             links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Near Work"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None).ToArray());
         Assert.IsEmpty(links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Far Work"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None));
-        Assert.IsEmpty(links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Z"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None));
+        Assert.IsEmpty(links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey("Tail"), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None));
+    }
+
+    /// <summary>アンカーの文言は先頭256 UTF-16コード単位だけを曲名・役割・非配布の判定に使い、256をまたぐ・越える曲名、後ろの役割の語、後ろの試聴の語は効きません。</summary>
+    [TestMethod]
+    public void GeneralHtml_UsesOnlyTheFirst256CodeUnitsOfTheAnchorLabel()
+    {
+        string long300 = new('x', 300);
+        string near250 = new('x', 250);
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            $"""
+            <p><a href="/late-role.zip">{long300} 差分</a></p>
+            <p><a href="/late-label.zip">{long300} Preview</a></p>
+            <p><a href="/beyond.zip">{long300} Beyond Work</a></p>
+            <p><a href="/straddle.zip">{near250} Straddle Work</a></p>
+            <p><a href="/inside.zip">Inside Work {long300}</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+        PlaylistGeneralDistributionLinks links = page.GeneralDistributionLinks
+            ?? throw new AssertFailedException("一般ページの判定結果がありません。");
+        IReadOnlyList<PlaylistCollectionPageLink> Find(string title)
+            => links.GetLinks(PlaylistGeneralDistributionLinks.GetTitleKey(title), PlaylistPackageCandidateRole.Body, _ => true, CancellationToken.None);
+
+        // 後ろの試聴の語は候補から除かず、後ろの役割の語は役割に効かない。
+        PlaylistCollectionPageLink[] unboosted = [.. Find("Unrelated Title")];
+        CollectionAssert.AreEqual(
+            new[] { "late-role", "late-label", "beyond", "straddle", "inside" }.Select(name => $"https://author.invalid/{name}.zip").ToArray(),
+            unboosted.Select(link => link.Uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(PlaylistPackageCandidateRole.Package, unboosted[0].Role);
+
+        // 内側の曲名だけが加点され、またぐ・越える曲名は加点されないため最初の候補は掲載順のままになる。
+        Assert.AreEqual("https://author.invalid/inside.zip", Find("Inside Work")[0].Uri.AbsoluteUri);
+        Assert.AreEqual("https://author.invalid/late-role.zip", Find("Straddle Work")[0].Uri.AbsoluteUri);
+        Assert.AreEqual("https://author.invalid/late-role.zip", Find("Beyond Work")[0].Uri.AbsoluteUri);
+    }
+
+    /// <summary>比較キーが3文字以下の曲名は、文言・局所の説明・URLのどこでも、畳んだ文字列の空白か端で囲まれた位置だけ一致し、4文字以上は部分一致です。</summary>
+    [TestMethod]
+    public void GeneralHtml_MatchesShortTitlesOnlyAtWordBoundaries()
+    {
+        var page = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            """
+            <p><a href="/p1.zip">Air</a></p>
+            <p><a href="/p2.zip">Rain</a></p>
+            <p>Air <a href="/p3.zip">file</a></p>
+            <p><a href="/xaix.zip">file</a></p>
+            <p><a href="/p4.zip">Ai</a></p>
+            <p><a href="/p5.zip">New Ai Song</a></p>
+            <p>Ai <a href="/p6.zip">file</a></p>
+            <p><a href="/ai/p7.zip">file</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+        CollectionAssert.AreEqual(
+            new[] { "p6.zip", "p4.zip", "p5.zip", "ai/p7.zip", "p1.zip", "p2.zip", "p3.zip", "xaix.zip" }.Select(name => "https://author.invalid/" + name).ToArray(),
+            GeneralUrls(page, "Ai"));
+
+        var embedded = PlaylistCollectionPage.Parse(new Uri("https://author.invalid/site"),
+            """
+            <p><a href="/q1.zip">xabcx</a></p>
+            <p><a href="/q2.zip">abc</a></p>
+            <p><a href="/q3.zip">xabcdx</a></p>
+            """, PlaylistCollectionDocumentKind.Download);
+        CollectionAssert.AreEqual(new[] { "q2", "q1", "q3" }.Select(name => $"https://author.invalid/{name}.zip").ToArray(), GeneralUrls(embedded, "abc"));
+        CollectionAssert.AreEqual(new[] { "q3", "q1", "q2" }.Select(name => $"https://author.invalid/{name}.zip").ToArray(), GeneralUrls(embedded, "abcd"));
     }
 
     /// <summary>既知作品ページと共有サービスの空・異常HTMLから一般アンカーや表に進みません。</summary>
