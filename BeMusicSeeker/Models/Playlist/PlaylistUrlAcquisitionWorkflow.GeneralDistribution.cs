@@ -11,7 +11,7 @@ using static BeMusicSeeker.Models.PlaylistHtmlDocument;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>一般配布ページとDrive一覧の推測候補を、本文やDOMなしで対象ごとに順位付けします。</summary>
+/// <summary>一般配布ページの推測候補とDrive一覧に載る書庫を、本文やDOMなしで対象ごとに順位付けします。</summary>
 internal sealed class PlaylistGeneralDistributionLinks
 {
     /// <summary>一つの文書から確認する推測候補の正規化URLの上限です。</summary>

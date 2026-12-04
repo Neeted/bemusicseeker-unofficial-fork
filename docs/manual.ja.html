@@ -1283,6 +1283,12 @@ hr {
 </tr>
 <tr>
 <td>通信</td>
+<td>同じホストへの同時取得数</td>
+<td>3 件</td>
+<td>譜面URLの取り込みとBMS自動収集で、同じ配布ホストへ同時に送る要求の上限です。BMS SEARCH の API へは、この値にかかわらず1件ずつ送ります。<code>1</code>～<code>16</code> で指定します。</td>
+</tr>
+<tr>
+<td>通信</td>
 <td>外部難度表の取得期限</td>
 <td>300 秒</td>
 <td>外部難度表の HTML・ヘッダー・データの要求1件ごとに、送信を始めてから本文を読み終えるまでに使える時間です。<code>10</code>～<code>3600</code> で指定します。</td>
@@ -1311,11 +1317,17 @@ hr {
 <td>5 件</td>
 <td>自動収集で同時に処理する件数です。<code>1</code>～<code>16</code> で指定します。</td>
 </tr>
+<tr>
+<td>通信</td>
+<td>BMS SEARCH への照会間隔</td>
+<td>600 ミリ秒</td>
+<td>BMS自動収集で、BMS SEARCH の API へ照会を送る間隔です。1譜面につき最大2回照会します。<code>0</code>～<code>10000</code> で指定します。</td>
+</tr>
 </tbody>
 </table></div>
 <p><code>通信</code> の数値欄は整数で入力し、Enter キーを押すか別の欄へ移ると保存されます。上下のボタンでも1ずつ増減できます。数値欄にキーボードフォーカスがあるときは、上下キーとマウスホイールも使えます。範囲外の値や整数以外を入力すると、欄の下に入力できる範囲が表示され、直前に保存した値が使われます。</p>
 <p>自動収集元の初期の優先順は GingerRush（ON）、Konmai（OFF）、URL1/URL2（ON）、BMS SEARCH（ON）、LR2IR Archive（ON）です。チェックと並べ替えは操作ごとに保存されます。変更は、次に開始する取得から使われます。</p>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>サーバーへの負荷を抑えるため、BMS自動収集の並列数は5以下を推奨します。6以上を設定すると欄の下に警告が表示されます。LR2oraja Endless Dream と Ginger-Downloader の並列数は5です。</p></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>サーバーへの負荷を抑えるため、BMS自動収集の並列数は5以下を推奨します。6以上を設定すると欄の下に警告が表示されます。LR2oraja Endless Dream と Ginger-Downloader の並列数は5です。BMS SEARCH への照会間隔は600ミリ秒以上を推奨します。600未満を設定すると欄の下に警告が表示されます。</p></div>
 <h4 id="起動時のソートキャッシュ準備範囲">起動時のソートキャッシュ準備範囲</h4>
 <p><code>詳細</code> → <code>初期化</code> の <code>起動時のソートキャッシュ準備範囲</code> で、通常ライブラリ一覧の並べ替えを起動後にどこまで事前準備するか選びます。事前ソートの結果をキャッシュして、対象列を選んだときに利用します。既定は <code>基本のみ</code> で、変更は次回のアプリ起動から適用されます。</p>
 <p>各列の昇順・降順を準備します。<code>標準</code> は <code>基本のみ</code> の対象を、<code>すべて</code> は <code>標準</code> の対象をすべて含み、次の列を追加します。</p>

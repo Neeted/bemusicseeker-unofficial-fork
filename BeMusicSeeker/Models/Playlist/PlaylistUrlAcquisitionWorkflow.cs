@@ -31,7 +31,7 @@ internal interface IPlaylistUrlDownloadGateway
 
     /// <summary>収集の各HTTP送信前に転送先を含めて許可を調べます。HTTPの転送を扱わない実装は入口だけを調べます。</summary>
     /// <param name="uri">元の取得先。</param>
-    /// <param name="headerTimeout">初回の送信から最終ヘッダーまでの期限。</param>
+    /// <param name="headerTimeout">各送信から応答ヘッダーまでの時間の合計に適用する期限。送信枠の待ち時間は含めません。</param>
     /// <param name="canRequest">各送信前に調べる操作側の許可条件。</param>
     /// <param name="cancellationToken">取得を中断するトークン。</param>
     /// <param name="collectionRequest">実送信を操作の枠および停止判定に参加させる文脈。</param>

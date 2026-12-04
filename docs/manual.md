@@ -444,18 +444,20 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | Distribution page size limit | 10 MiB | Maximum size of a page read when looking for download links during chart URL import or automatic BMS collection. Enter `1` to `512`. |
 | Network | Download wait time | 30 seconds | For file downloads from a URL, how long to wait for a response to start, and for more data after the transfer stalls. While data keeps arriving, the download continues beyond this time. Enter `5` to `600`. |
 | Network | Main and diff URL import concurrency | 5 items | Maximum number of simultaneous downloads and package inspections when importing selected main or diff URLs. Enter `1` to `16`. |
+| Network | Concurrent downloads per host | 3 items | Maximum number of requests sent at the same time to the same distribution host during chart URL import and automatic BMS collection. The BMS SEARCH API always receives one request at a time, regardless of this value. Enter `1` to `16`. |
 | Network | External table fetch time limit | 300 seconds | Time allowed for each HTML, header, or data request of an external table, from sending the request until the whole body is read. Enter `10` to `3600`. |
 | Network | External table HTML size limit | 10 MiB | Upper limit for the size of an external table's HTML after decompression. Enter `1` to `512`. |
 | Network | External table JSON size limit | 100 MiB | Upper limit for the size of an external table's header and data JSON after decompression. Enter `1` to `512`. |
 | Network | Automatic BMS collection sources | See below | Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources. |
 | Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
+| Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries that automatic BMS collection sends to the BMS SEARCH API. Each chart is queried up to twice. Enter `0` to `10000`. |
 
 Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
 
 The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.
 
 > [!CAUTION]
-> Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5.
+> Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5. Keep the BMS SEARCH query interval at 600 milliseconds or more. A warning appears below the field if you set it below 600.
 
 #### Startup Sort Cache Preparation
 

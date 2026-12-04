@@ -1687,7 +1687,7 @@
   "Network_playlist_url_import_concurrency_label": "主 URL 和差分 URL 导入并发数",
   "Network_playlist_url_import_concurrency_description": "导入所选主 URL 或差分 URL 时，同时下载和检查资源包的任务数上限。",
   "Network_url_download_host_concurrency_label": "同一主机的并发获取数",
-  "Network_url_download_host_concurrency_description": "谱面 URL 导入和 BMS 自动收集中，同时发往同一发布主机的请求数上限。无论此值为何，BMS SEARCH 的 API 都逐条发送。",
+  "Network_url_download_host_concurrency_description": "谱面 URL 导入和 BMS 自动收集中，同时发往同一发布主机的请求数上限。无论此值如何，BMS SEARCH 的 API 都逐条发送。",
   "Network_collection_concurrency_label": "BMS 自动收集并发数",
   "Network_collection_concurrency_description": "BMS 自动收集同时处理的项目数。",
   "Network_collection_concurrency_unit": "项",

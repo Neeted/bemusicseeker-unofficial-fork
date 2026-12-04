@@ -22,7 +22,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow(null, null)]
     [DataRow(5, 1000)]
     [DataRow(5, 0)]
-    public async Task HostAdmission_UsesSixHundredMillisecondsBetweenPatternAndWork(int? hostConcurrency, int? intervalMilliseconds)
+    public async Task HostAdmission_UsesConfiguredIntervalBetweenPatternAndWork(int? hostConcurrency, int? intervalMilliseconds)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         int interval = intervalMilliseconds ?? 600;
