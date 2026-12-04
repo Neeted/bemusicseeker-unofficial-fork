@@ -12,6 +12,43 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class SevenZipArchiveExtractorTests
 {
+    /// <summary>明示項目または子の祖先とファイルが同じ宛先を使う書庫は、どちらの順でも先行する正常ファイルを書き出す前に拒否します。</summary>
+    [TestMethod]
+    [DataRow("readme/", true)]
+    [DataRow("readme/", false)]
+    [DataRow("./readme/deep/credits.txt", true)]
+    [DataRow("./readme/deep/credits.txt", false)]
+    public void ArchiveLayout_RejectsFileDirectoryConflictBeforeWriting(string directoryEntry, bool fileFirst)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string input = workspace.GetPath("conflict.zip");
+        string destination = workspace.GetPath("extracted");
+        (string, byte[]) file = ("README", [1]);
+        (string, byte[]) directoryOrChild = (directoryEntry, []);
+        WriteZip(input, ("first.txt", [2]), fileFirst ? file : directoryOrChild, fileFirst ? directoryOrChild : file);
+
+        ArchiveInputRejectedException rejection = Assert.ThrowsExactly<ArchiveInputRejectedException>(() =>
+            SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null));
+
+        Assert.AreEqual(PlaylistCollectionEmptyReason.ArchivePathTypeConflict, rejection.Reason);
+        Assert.IsFalse(Directory.Exists(destination));
+    }
+
+    /// <summary>同じ親を使う子と明示ディレクトリの重複を含む書庫は、すべての子の内容を展開します。</summary>
+    [TestMethod]
+    public void ArchiveLayout_ExtractsChildrenOfRepeatedDirectories()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string input = workspace.GetPath("directories.zip");
+        string destination = workspace.GetPath("extracted");
+        WriteZip(input, ("docs/one.txt", [1]), ("DOCS/", []), ("Docs/", []), ("docs/two.txt", [2]));
+
+        SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null);
+
+        CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(destination, "docs", "one.txt")));
+        CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(Path.Combine(destination, "docs", "two.txt")));
+    }
+
     /// <summary>個々のファイルが収まっても合計が1バイト超過する場合は出力せず、合計と同じ空きでは実バイトを展開します。</summary>
     [TestMethod]
     public void ExtractionSpace_RequiresTotalBytesBeforeWritingAndAllowsExactFit()

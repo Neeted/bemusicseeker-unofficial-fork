@@ -20,7 +20,9 @@ internal enum PlaylistCollectionEmptyReason
     InvalidArchiveEntryName,
     EncryptedArchiveEntry,
     MissingArchiveLastWriteTime,
-    ArchiveEntrySizeMismatch
+    ArchiveEntrySizeMismatch,
+    /// <summary>書庫内でファイルとディレクトリが同じ展開先を必要とします。</summary>
+    ArchivePathTypeConflict
 }
 
 /// <summary>一つの取得物を一度だけ展開・発見した結果です。実際に読んだ譜面をMD5から参照します。</summary>

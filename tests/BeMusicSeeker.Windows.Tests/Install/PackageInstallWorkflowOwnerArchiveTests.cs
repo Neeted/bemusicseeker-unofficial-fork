@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -297,20 +298,27 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         finally { await owner.WaitForIdleAsync(); }
     }
 
-    /// <summary>通常ドロップは暗号化、日時欠落、サイズ不一致の実エントリ名と理由、または容量不足の原因を一度通知し、独立入力だけを導入します。</summary>
+    /// <summary>通常ドロップは暗号化、日時欠落、サイズ不一致、展開先の種別衝突の実エントリ名と理由、または容量不足の原因を一度通知し、独立入力だけを導入します。</summary>
     [TestMethod]
     [DataRow("collection-encrypted.zip")]
     [DataRow("collection-missing-mtime.7z")]
     [DataRow("collection-truncated-body.zip")]
     [DataRow("collection-insufficient-disk-space.zip")]
+    [DataRow("conflicting-paths.zip")]
     [DoNotParallelize]
     public async Task ProductionDrop_ReportsArchiveFailureAndInstallsTheIndependentInput(string fileName)
     {
         using var fixture = new ManagedArchiveInstallFixture();
         await fixture.InitializeAsync();
         string rejected = Path.Combine(fixture.Root, fileName);
-        byte[] original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", fileName));
-        File.WriteAllBytes(rejected, original);
+        if (fileName == "conflicting-paths.zip")
+        {
+            using ZipArchive archive = ZipFile.Open(rejected, ZipArchiveMode.Create);
+            archive.CreateEntry("readme/credits.txt");
+            archive.CreateEntry("README");
+        }
+        else { File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", fileName), rejected); }
+        byte[] original = File.ReadAllBytes(rejected);
         string normal = fixture.CreateInput("borrowed", "Normal");
         bool notifiedWhileActive = false;
         fixture.Dialogs.OnMessage = () => notifiedWhileActive |= fixture.Library.OperationAdmission.IsActive;
@@ -334,6 +342,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 "collection-missing-mtime.7z" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveLastWriteTimeMissingDetail, "a.bms"),
                 "collection-truncated-body.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveEntrySizeMismatchDetail, "a.wav"),
                 "collection-insufficient-disk-space.zip" => Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail,
+                "conflicting-paths.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchivePathTypeConflictDetail, "README"),
                 _ => throw new AssertFailedException(fileName)
             };
             Assert.AreEqual(0, fixture.Dialogs.ModelMessages);

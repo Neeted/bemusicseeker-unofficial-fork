@@ -64,6 +64,7 @@ internal static class SevenZipArchiveExtractor
         => ExtractArchiveEntriesWithBundledLibrary(archivePath, () => extractedTempDirectoryPath, null, requireLastWriteTime: false);
 
     /// <summary>導入用に展開し、ファイルの更新日時を要求します。借用入力は実効名からデコーダを選び、検査済みの原本を再利用する場合はnullを返します。</summary>
+    /// <remarks>書庫内で同じ宛先にファイルとディレクトリが必要な場合は、内容を書き出す前に入力を拒否します。</remarks>
     /// <param name="archivePath">借用する書庫の実パスです。</param>
     /// <param name="getExtractionRoot">展開する場合に宛先を取得します。</param>
     /// <param name="inspection">収集で同じ原本を再利用する条件です。</param>
@@ -138,8 +139,7 @@ internal static class SevenZipArchiveExtractor
                         { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime, entry.FileName); }
                     }
                     string extractedTempDirectoryPath = getExtractionRoot();
-                    Dictionary<Entry, string> destinations = ResolveArchiveDestinations(entries, extractedTempDirectoryPath);
-                    UInt128 requiredBytes = GetRequiredBytes(entries, destinations);
+                    Dictionary<Entry, string> destinations = ResolveArchiveDestinations(entries, extractedTempDirectoryPath, out UInt128 requiredBytes);
                     bool reportedSpaceQueryFailure = false;
                     if (requiredBytes > 0)
                     { CheckAvailableSpace(extractedTempDirectoryPath, requiredBytes, getAvailableBytes, ref reportedSpaceQueryFailure); }
@@ -202,19 +202,6 @@ internal static class SevenZipArchiveExtractor
         {
             throw new InvalidDataException(rejection.Message, rejection);
         }
-    }
-
-    private static UInt128 GetRequiredBytes(IEnumerable<Entry> entries, Dictionary<Entry, string> destinations)
-    {
-        UInt128 bytes = 0;
-        var countedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Entry entry in entries)
-        {
-            if (entry.IsFolder) { continue; }
-            string destination = destinations[entry];
-            if (countedPaths.Add(destination) && !File.Exists(destination)) { bytes += entry.Size; }
-        }
-        return bytes;
     }
 
     private static void CheckAvailableSpace(string directory, UInt128 requiredBytes, Func<string, ulong> getAvailableBytes, ref bool reportedFailure)
@@ -287,7 +274,8 @@ internal static class SevenZipArchiveExtractor
         }
     }
 
-    private static Dictionary<Entry, string> ResolveArchiveDestinations(IEnumerable<Entry> entries, string extractedTempDirectoryPath)
+    private static Dictionary<Entry, string> ResolveArchiveDestinations(IEnumerable<Entry> entries, string extractedTempDirectoryPath,
+        out UInt128 requiredBytes)
     {
         if (string.IsNullOrWhiteSpace(extractedTempDirectoryPath))
         {
@@ -296,6 +284,8 @@ internal static class SevenZipArchiveExtractor
 
         string extractionRoot = Path.GetFullPath(extractedTempDirectoryPath);
         var destinations = new Dictionary<Entry, string>();
+        var directoryByPath = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        requiredBytes = 0;
         foreach (Entry entry in entries)
         {
             string entryName = entry?.FileName;
@@ -331,6 +321,21 @@ internal static class SevenZipArchiveExtractor
                 throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.UnsafeArchivePath, entryName);
             }
             destinations.Add(entry, fullEntryPath);
+            // 子の展開には全ての親ディレクトリが必要です。登録済みの親より上は検査済みです。
+            string path = Path.TrimEndingDirectorySeparator(relativePath);
+            bool isDirectory = entry.IsFolder;
+            while (!string.IsNullOrEmpty(path))
+            {
+                if (!directoryByPath.TryAdd(path, isDirectory))
+                {
+                    if (directoryByPath[path] != isDirectory)
+                    { throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchivePathTypeConflict, entryName); }
+                    break;
+                }
+                if (!isDirectory && !File.Exists(fullEntryPath)) { requiredBytes += entry.Size; }
+                path = Path.GetDirectoryName(path);
+                isDirectory = true;
+            }
         }
         return destinations;
     }

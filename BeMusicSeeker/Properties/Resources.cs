@@ -2158,6 +2158,9 @@ public class Resources
     /// <summary>Windows で使えない名前を含む書庫の拒否理由です。</summary>
     public static string Warn_ArchiveInvalidEntryNameDetail => ResourceManager.GetString("Warn_ArchiveInvalidEntryNameDetail", resourceCulture);
 
+    /// <summary>書庫内でファイルとフォルダの展開先が一致する場合の拒否理由です。</summary>
+    public static string Warn_ArchivePathTypeConflictDetail => ResourceManager.GetString("Warn_ArchivePathTypeConflictDetail", resourceCulture);
+
     /// <summary>展開先の外を指すパスを含む書庫の拒否理由です。</summary>
     public static string Warn_ArchiveUnsafePathDetail => ResourceManager.GetString("Warn_ArchiveUnsafePathDetail", resourceCulture);
 

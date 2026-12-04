@@ -464,6 +464,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [DataRow("unreadable.zip", "UnreadableArchive")]
     [DataRow("invalid-name.zip", "InvalidArchiveEntryName")]
     [DataRow("reserved-name.zip", "InvalidArchiveEntryName")]
+    [DataRow("conflicting-paths.zip", "ArchivePathTypeConflict")]
     [DataRow("collection-missing-mtime.7z", "MissingArchiveLastWriteTime")]
     [DataRow("collection-encrypted.zip", "EncryptedArchiveEntry")]
     [DataRow("collection-truncated-body.zip", "ArchiveEntrySizeMismatch")]
@@ -487,6 +488,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             "unreadable.zip" => Encoding.ASCII.GetBytes("Unrecognized archive"),
             "invalid-name.zip" => CollectionZip(("Rejected/work.bms", chart), ("Rejected/tone?.wav", [5])),
             "reserved-name.zip" => CollectionZip(("Rejected/work.bms", chart), ("Rejected/AuX.wav", [5])),
+            "conflicting-paths.zip" => CollectionZip(("Rejected/work.bms", chart), ("Rejected/tone.wav", [5]),
+                ("README", [1]), ("readme/credits.txt", [2])),
             "invalid-only.zip" => CollectionZip(("Rejected/bad.bmson", badChart), ("Rejected/tone.wav", [5])),
             "invalid.bmson" or "borrowed-invalid.bmson" => badChart,
             "long-chart" => chart,

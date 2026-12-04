@@ -918,6 +918,7 @@
   "Warn_ArchiveEncryptedDetail": "Impossible d’extraire une archive protégée par un mot de passe.",
   "Warn_ArchiveEntrySizeMismatchDetail": "La taille du fichier extrait ne correspond pas à celle indiquée dans l’archive. L’archive est peut-être endommagée.",
   "Warn_ArchiveInvalidEntryNameDetail": "L’archive contient un fichier dont le nom n’est pas valide sous Windows.",
+  "Warn_ArchivePathTypeConflictDetail": "Un fichier et un dossier de l’archive ont le même chemin d’extraction.",
   "Warn_ArchiveUnsafePathDetail": "L’archive contient un chemin qui pointe en dehors du dossier d’extraction.",
   "Warn_ArchiveDetailWithEntryName": "{0} ({1})",
   "Warn_ArchiveBundledSevenZipMissingDetail": "La bibliothèque d’extraction d’archives incluse est introuvable.",

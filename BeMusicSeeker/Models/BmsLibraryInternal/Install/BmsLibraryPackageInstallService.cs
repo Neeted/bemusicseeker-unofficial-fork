@@ -1341,6 +1341,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             PlaylistCollectionEmptyReason.EncryptedArchiveEntry => Resources.Warn_ArchiveEncryptedDetail,
             PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch => Resources.Warn_ArchiveEntrySizeMismatchDetail,
             PlaylistCollectionEmptyReason.InvalidArchiveEntryName => Resources.Warn_ArchiveInvalidEntryNameDetail,
+            PlaylistCollectionEmptyReason.ArchivePathTypeConflict => Resources.Warn_ArchivePathTypeConflictDetail,
             PlaylistCollectionEmptyReason.UnsafeArchivePath => Resources.Warn_ArchiveUnsafePathDetail,
             PlaylistCollectionEmptyReason.MissingArchiveLastWriteTime => Resources.Warn_ArchiveLastWriteTimeMissingDetail,
             _ => throw new UnreachableException($"通常導入に未対応の書庫拒否理由です: {rejection.Reason}")

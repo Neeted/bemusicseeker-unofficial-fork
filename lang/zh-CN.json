@@ -918,6 +918,7 @@
   "Warn_ArchiveEncryptedDetail": "无法解压受密码保护的归档文件。",
   "Warn_ArchiveEntrySizeMismatchDetail": "解压后文件的大小与归档中记录的大小不一致。归档可能已损坏。",
   "Warn_ArchiveInvalidEntryNameDetail": "归档中包含 Windows 不支持的文件名。",
+  "Warn_ArchivePathTypeConflictDetail": "归档中的文件和文件夹具有相同的解压路径。",
   "Warn_ArchiveUnsafePathDetail": "归档中包含指向解压目录之外的路径。",
   "Warn_ArchiveDetailWithEntryName": "{0}（{1}）",
   "Warn_ArchiveBundledSevenZipMissingDetail": "找不到随附的归档解压库。",

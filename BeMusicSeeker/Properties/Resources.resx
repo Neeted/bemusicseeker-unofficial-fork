@@ -2494,6 +2494,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_ArchiveInvalidEntryNameDetail" xml:space="preserve">
     <value>Windows で使用できない名前のファイルが含まれています。</value>
   </data>
+  <data name="Warn_ArchivePathTypeConflictDetail" xml:space="preserve">
+    <value>書庫内のファイルとフォルダが同じ展開先を使用しています。</value>
+  </data>
   <data name="Warn_ArchiveUnsafePathDetail" xml:space="preserve">
     <value>展開先の外を指すパスが含まれています。</value>
   </data>

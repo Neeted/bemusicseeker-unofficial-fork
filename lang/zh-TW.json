@@ -918,6 +918,7 @@
   "Warn_ArchiveEncryptedDetail": "無法解壓縮受密碼保護的封存檔。",
   "Warn_ArchiveEntrySizeMismatchDetail": "解壓縮後的檔案大小與封存檔中記錄的大小不符。封存檔可能已損毀。",
   "Warn_ArchiveInvalidEntryNameDetail": "封存檔中含有 Windows 不支援的檔案名稱。",
+  "Warn_ArchivePathTypeConflictDetail": "封存檔中的檔案和資料夾使用相同的解壓縮路徑。",
   "Warn_ArchiveUnsafePathDetail": "封存檔中含有指向解壓縮資料夾以外位置的路徑。",
   "Warn_ArchiveDetailWithEntryName": "{0}（{1}）",
   "Warn_ArchiveBundledSevenZipMissingDetail": "找不到隨附的封存檔解壓縮程式庫。",

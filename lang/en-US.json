@@ -918,6 +918,7 @@
   "Warn_ArchiveEncryptedDetail": "Password-protected archives cannot be extracted.",
   "Warn_ArchiveEntrySizeMismatchDetail": "The extracted file size does not match the size recorded in the archive. The archive may be damaged.",
   "Warn_ArchiveInvalidEntryNameDetail": "The archive contains a file whose name is invalid on Windows.",
+  "Warn_ArchivePathTypeConflictDetail": "A file and a folder in the archive have the same extraction path.",
   "Warn_ArchiveUnsafePathDetail": "The archive contains a path that points outside the extraction directory.",
   "Warn_ArchiveDetailWithEntryName": "{0} ({1})",
   "Warn_ArchiveBundledSevenZipMissingDetail": "The bundled archive extraction library could not be found.",
