@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -560,7 +561,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>実書庫の展開に必要な容量が不足すると、次の候補を取得・導入せず、入出力故障で終端して管理入力と受付を解放します。</summary>
+    /// <summary>404の後に実書庫の容量不足が起きると、実応答のURL、配布名、必要量と空きを一度記録し、後続の取得や最終受付へ進まず管理入力と受付を解放します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public async Task CollectionInsufficientDiskSpace_StopsBeforeTheNextActualArchive()
@@ -568,10 +569,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
         await fixture.InitializeAsync();
         string[] ownedBefore = fixture.Library.BmsCharts.Select(owned => owned.Path).ToArray();
-        const string firstName = "collection-insufficient-disk-space.zip";
-        Uri first = new("https://files.invalid/" + firstName);
+        Uri missing = new("https://files.invalid/missing.zip");
+        Uri requested = new("https://files.invalid/download/start.zip");
+        Uri final = new("https://reader:credential@cdn.invalid:8443/releases/redirected.zip?test-token=secret#private");
+        const string effectiveName = "work-distribution.zip";
         Uri next = new("https://files.invalid/valid.zip");
-        byte[] firstArchive = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", firstName));
+        byte[] oversizedArchive = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", "collection-insufficient-disk-space.zip"));
         byte[] chart = CollectionChartBytes("Usable Collection", "tone.wav", 4);
         byte[] nextArchive = CollectionZip(("valid.bms", chart), ("tone.wav", [8]));
         string md5 = Convert.ToHexStringLower(MD5.HashData(chart));
@@ -581,28 +584,48 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         try
         {
             var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
-            gateway.AddResponse(first, () => new AppHttpResponse(first, new MemoryStream(firstArchive, writable: false)));
+            gateway.AddResponse(missing, () => new AppHttpResponse(missing, new HttpResponseMessage(HttpStatusCode.NotFound), Stream.Null));
+            gateway.AddResponse(requested, () =>
+            {
+                var response = new HttpResponseMessage { Content = new ByteArrayContent(oversizedArchive) };
+                response.Content.Headers.ContentDisposition = new("attachment") { FileName = effectiveName };
+                return new AppHttpResponse(requested, response, new MemoryStream(oversizedArchive, writable: false), finalUri: final);
+            });
             gateway.AddResponse(next, () => new AppHttpResponse(next, new MemoryStream(nextArchive, writable: false)));
             var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session);
             var dialogs = new RecordingPlaylistUrlDialogService();
+            var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
             PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
                 () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 1 },
-                new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), dialogService: dialogs,
+                new PlaylistUrlAcquisitionWorkflow(gateway, diagnostics.Enqueue), dialogService: dialogs,
                 library: fixture.Library, collectionInstall: _ => session);
 
-            IOException failure = await Assert.ThrowsExactlyAsync<IOException>(() => workspace.RunPlaylistExternalPackageLookupAsync(
-                [CollectionDiffRow(md5, first), CollectionDiffRow(md5, next)]).WaitAsync(TestContext.CancellationToken));
+            ArchiveInsufficientSpaceException failure = await Assert.ThrowsExactlyAsync<ArchiveInsufficientSpaceException>(() =>
+                workspace.RunPlaylistExternalPackageLookupAsync([CollectionDiffRow(md5, missing), CollectionDiffRow(md5, requested),
+                    CollectionDiffRow(md5, next)]).WaitAsync(TestContext.CancellationToken));
             await fixture.Owner.WaitForIdleAsync();
 
             Assert.AreEqual(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail, failure.Message);
-            CollectionAssert.AreEqual(new[] { first }, gateway.RequestedUris);
-            CollectionAssert.AreEqual(new[] { firstName }, session.InspectionNames);
-            Assert.IsEmpty(session.Applies);
+            // 同梱7zはZIP64の各エントリを2^63バイトと読みます。
+            UInt128 requiredBytes = (UInt128)1 << 64;
+            Assert.AreEqual(requiredBytes, failure.RequiredBytes);
+            const string marker = "playlist_collection insufficient_disk_space ";
+            string[] capacityDiagnostics = [.. diagnostics.Where(message => message.StartsWith(marker, StringComparison.Ordinal))];
+            Assert.HasCount(1, capacityDiagnostics);
+            Assert.AreEqual(marker + "url=https://cdn.invalid:8443/releases/redirected.zip file=work-distribution.zip "
+                + FormattableString.Invariant($"required_bytes={requiredBytes} available_bytes={failure.AvailableBytes}"),
+                capacityDiagnostics.Single());
+            CollectionAssert.AreEqual(new[] { missing, requested }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { effectiveName }, session.InspectionNames);
+            Assert.AreEqual(0, session.ApplyCallCount);
+            Assert.HasCount(1, dialogs.Confirmations);
+            Assert.IsEmpty(dialogs.Messages);
             CollectionAssert.AreEquivalent(ownedBefore, fixture.Library.BmsCharts.Select(owned => owned.Path).ToArray());
             Assert.IsEmpty(fixture.Library.ChartPackagesPending);
             using LR2SongDBExtended database = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
                 fixture.Database).OpenSongDbReadOnly();
             Assert.IsFalse(database.Table<LR2SongDB.song>().Any(row => row.hash == md5));
+            Assert.AreEqual(0, database.Table<LR2SongDBExtended.install>().Count());
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
             Assert.IsTrue(workspace.CanStartPlaylistUrlAcquisition);
@@ -1223,8 +1246,10 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 
     private sealed class RecordingCollectionSession(IPlaylistCollectionInstallSession session) : IPlaylistCollectionInstallSession
     {
+        private int applyCallCount;
         internal List<string> InspectionNames { get; } = [];
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
+        internal int ApplyCallCount => Volatile.Read(ref applyCallCount);
 
         public Task<bool> PrepareAsync(CancellationToken token) => session.PrepareAsync(token);
 
@@ -1246,6 +1271,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         public Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices,
             bool keepUnresolved, CancellationToken token, IReadOnlyCollection<PlaylistCollectionArtifact>? acquired = null)
         {
+            Interlocked.Increment(ref applyCallCount);
             if (choices.Count > 0) { Applies.Add((keepUnresolved, choices)); }
             return session.ApplyAsync(choices, keepUnresolved, token, acquired);
         }

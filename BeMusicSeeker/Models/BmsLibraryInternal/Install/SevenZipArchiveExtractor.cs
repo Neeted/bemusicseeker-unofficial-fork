@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using Ribbit.Logging;
 using SevenZipExtractor;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -20,6 +21,17 @@ internal sealed class ArchiveInputRejectedException(PlaylistCollectionEmptyReaso
 
     /// <summary>通常導入の警告で対象を識別するエントリ名です。</summary>
     internal string EntryName { get; } = entryName;
+}
+
+/// <summary>展開先で確認した容量不足を、原因の配布物とともに収集側で診断するための入出力故障です。</summary>
+internal sealed class ArchiveInsufficientSpaceException(UInt128 requiredBytes, ulong availableBytes)
+    : IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail)
+{
+    /// <summary>展開前は新規ファイルの宣言サイズの合計、短い出力の検査時はその不足分です。</summary>
+    internal UInt128 RequiredBytes { get; } = requiredBytes;
+
+    /// <summary>不足を判定した時点で利用者が書き込めるバイト数です。</summary>
+    internal ulong AvailableBytes { get; } = availableBytes;
 }
 
 /// <summary>導入とメタデータ取込みに共通の、安全性検査と一括展開を行います。</summary>
@@ -55,7 +67,7 @@ internal static class SevenZipArchiveExtractor
     /// <param name="archivePath">借用する書庫の実パスです。</param>
     /// <param name="getExtractionRoot">展開する場合に宛先を取得します。</param>
     /// <param name="inspection">収集で同じ原本を再利用する条件です。</param>
-    /// <param name="getAvailableBytes">展開先で書込みに使える空きを取得します。省略時はWindowsに照会します。</param>
+    /// <param name="getAvailableBytes">書込みに使える空きを取得します。省略時はWindowsに照会し、照会失敗のWin32Exceptionは容量不明として扱います。</param>
     internal static List<ArchiveEntryMetadata> ExtractArchiveEntriesForInstall(string archivePath, Func<string> getExtractionRoot,
         PlaylistCollectionArchiveInspection inspection, Func<string, ulong> getAvailableBytes = null)
         => ExtractArchiveEntriesWithBundledLibrary(archivePath, getExtractionRoot, inspection, requireLastWriteTime: true, getAvailableBytes);
@@ -128,8 +140,9 @@ internal static class SevenZipArchiveExtractor
                     string extractedTempDirectoryPath = getExtractionRoot();
                     Dictionary<Entry, string> destinations = ResolveArchiveDestinations(entries, extractedTempDirectoryPath);
                     UInt128 requiredBytes = GetRequiredBytes(entries, destinations);
-                    if (requiredBytes > 0 && requiredBytes > getAvailableBytes(extractedTempDirectoryPath))
-                    { throw new IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail); }
+                    bool reportedSpaceQueryFailure = false;
+                    if (requiredBytes > 0)
+                    { CheckAvailableSpace(extractedTempDirectoryPath, requiredBytes, getAvailableBytes, ref reportedSpaceQueryFailure); }
 
                     var filesSelectedForExtraction = new HashSet<Entry>();
                     archiveFile.Extract(entry =>
@@ -155,8 +168,8 @@ internal static class SevenZipArchiveExtractor
                             if (actualSize != entry.Size && filesSelectedForExtraction.Contains(entry))
                             {
                                 // 同梱ライブラリが展開中の書込み故障を返さず、途中のファイルが残る場合があります。
-                                if (actualSize < entry.Size && entry.Size - actualSize > getAvailableBytes(Path.GetDirectoryName(destination)))
-                                { throw new IOException(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail); }
+                                if (actualSize < entry.Size)
+                                { CheckAvailableSpace(Path.GetDirectoryName(destination), entry.Size - actualSize, getAvailableBytes, ref reportedSpaceQueryFailure); }
                                 throw new ArchiveInputRejectedException(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, entry.FileName);
                             }
                         }
@@ -204,6 +217,23 @@ internal static class SevenZipArchiveExtractor
         return bytes;
     }
 
+    private static void CheckAvailableSpace(string directory, UInt128 requiredBytes, Func<string, ulong> getAvailableBytes, ref bool reportedFailure)
+    {
+        ulong availableBytes;
+        try { availableBytes = getAvailableBytes(directory); }
+        catch (Win32Exception failure)
+        {
+            if (!reportedFailure)
+            {
+                reportedFailure = true;
+                try { NLogWrapper.FileLogger?.Warn("archive_space_query_failed error_code=" + failure.NativeErrorCode); }
+                catch (Exception logFailure) when (logFailure is not OutOfMemoryException) { }
+            }
+            return;
+        }
+        if (requiredBytes > availableBytes) { throw new ArchiveInsufficientSpaceException(requiredBytes, availableBytes); }
+    }
+
     private static ulong GetAvailableBytes(string directoryPath)
     {
         string directory = Path.GetFullPath(directoryPath);
@@ -219,8 +249,7 @@ internal static class SevenZipArchiveExtractor
             string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
             if (parent == null || errorCode is not (ErrorFileNotFound or ErrorPathNotFound))
             {
-                var error = new Win32Exception(errorCode);
-                throw new IOException(error.Message, error);
+                throw new Win32Exception(errorCode);
             }
             directory = parent;
         }

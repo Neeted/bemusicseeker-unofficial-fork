@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using Ribbit.Net;
 
 namespace BeMusicSeeker.ViewModels;
@@ -19,6 +20,7 @@ internal sealed partial class PlaylistCollectionWorkflow
     private readonly Dictionary<Task<Hop>, string> downloadRequests = [];
     private readonly ConcurrentDictionary<(Representation Response, bool Reopen), TaskCompletionSource<Payload>> payloads = new();
     private readonly ConcurrentDictionary<string, byte> stagedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private int reportedInsufficientSpace;
 
     private enum BodyUse { Download, Document }
 
@@ -311,15 +313,28 @@ internal sealed partial class PlaylistCollectionWorkflow
         using Activity activity = BeginActivity(PlaylistCollectionStage.Estimate, source, hop.FileName);
         inspectionToken.ThrowIfCancellationRequested();
         PlaylistCollectionArtifact artifact;
-        if (hop.IsStableName && string.Equals(Path.GetFileName(payload.File), hop.FileName, StringComparison.Ordinal))
+        try
         {
-            stagedFiles.TryRemove(payload.File, out _);
-            artifact = await install.InspectAsync(payload.File, inspectionToken).ConfigureAwait(false);
+            if (hop.IsStableName && string.Equals(Path.GetFileName(payload.File), hop.FileName, StringComparison.Ordinal))
+            {
+                stagedFiles.TryRemove(payload.File, out _);
+                artifact = await install.InspectAsync(payload.File, inspectionToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // 物理名を短縮した場合や別の実効名で参照され得る場合は、原本を借用して実効名を検査します。
+                artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, inspectionToken, payload.InspectedArchives).ConfigureAwait(false);
+            }
         }
-        else
+        catch (ArchiveInsufficientSpaceException failure) when (selected != null)
         {
-            // 物理名を短縮した場合や別の実効名で参照され得る場合は、原本を借用して実効名を検査します。
-            artifact = await install.InspectBorrowedAsync(payload.File, hop.FileName, inspectionToken, payload.InspectedArchives).ConfigureAwait(false);
+            if (Interlocked.Exchange(ref reportedInsufficientSpace, 1) == 0)
+            {
+                string uri = hop.ResponseUri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+                string file = PlaylistUrlAcquisitionWorkflow.SanitizeDownloadLogValue(hop.FileName);
+                transfer.LogDownload(FormattableString.Invariant($"playlist_collection insufficient_disk_space url={uri} file={file} required_bytes={failure.RequiredBytes} available_bytes={failure.AvailableBytes}"));
+            }
+            throw;
         }
 
         if (artifact is { ExcludedChartCount: > 0 } && !payload.InvalidChartsLogged)

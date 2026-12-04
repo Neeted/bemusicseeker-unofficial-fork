@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using System.IO;
 using System.IO.Compression;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
@@ -22,9 +24,11 @@ public sealed class SevenZipArchiveExtractorTests
         string destination = workspace.GetPath("missing/extracted");
         ulong required = (ulong)(first.Length + second.Length);
 
-        IOException failure = Assert.ThrowsExactly<IOException>(() => SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(
+        ArchiveInsufficientSpaceException failure = Assert.ThrowsExactly<ArchiveInsufficientSpaceException>(() => SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(
             input, () => destination, null, _ => required - 1));
         Assert.AreEqual(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail, failure.Message);
+        Assert.AreEqual((UInt128)required, failure.RequiredBytes);
+        Assert.AreEqual(required - 1, failure.AvailableBytes);
         Assert.IsFalse(Directory.Exists(workspace.GetPath("missing")));
 
         SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null, _ => required);
@@ -61,10 +65,12 @@ public sealed class SevenZipArchiveExtractorTests
         string destination = workspace.GetPath("extracted");
         string input = Path.Combine(AppContext.BaseDirectory, "TestData", "archives", "collection-insufficient-disk-space.zip");
 
-        IOException failure = Assert.ThrowsExactly<IOException>(() => SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(
+        ArchiveInsufficientSpaceException failure = Assert.ThrowsExactly<ArchiveInsufficientSpaceException>(() => SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(
             input, () => destination, null, _ => ulong.MaxValue));
 
         Assert.AreEqual(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail, failure.Message);
+        Assert.AreEqual((UInt128)1 << 64, failure.RequiredBytes);
+        Assert.AreEqual(ulong.MaxValue, failure.AvailableBytes);
         Assert.IsFalse(Directory.Exists(destination));
     }
 
@@ -97,8 +103,10 @@ public sealed class SevenZipArchiveExtractorTests
 
         if (insufficient)
         {
-            IOException failure = Assert.ThrowsExactly<IOException>(Extract);
+            ArchiveInsufficientSpaceException failure = Assert.ThrowsExactly<ArchiveInsufficientSpaceException>(Extract);
             Assert.AreEqual(Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail, failure.Message);
+            Assert.AreEqual((UInt128)(declaredSoundSize - actualSoundSize), failure.RequiredBytes);
+            Assert.AreEqual(declaredSoundSize - actualSoundSize - 1, failure.AvailableBytes);
         }
         else
         {
@@ -108,6 +116,63 @@ public sealed class SevenZipArchiveExtractorTests
         }
         Assert.AreEqual(2, capacityQueries);
     }
+
+    /// <summary>事前の容量照会が失敗しても全エントリの実バイトを展開し、Win32コードを一度だけ記録します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public Task ExtractionSpace_QueryFailureAllowsCompleteOutput()
+        => ApplicationLoggingTestScope.RunAsync(logging =>
+        {
+            string logPath = logging.ConfigureFileLog();
+            byte[] first = [1, 2, 3];
+            byte[] second = [4, 5, 6, 7];
+            string input = Path.Combine(logging.RootDirectory, "input.zip");
+            WriteZip(input, ("first.bin", first), ("sub/second.bin", second));
+            string destination = Path.Combine(logging.RootDirectory, "extracted");
+
+            SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null, _ => throw new Win32Exception(5));
+
+            CollectionAssert.AreEqual(first, File.ReadAllBytes(Path.Combine(destination, "first.bin")));
+            CollectionAssert.AreEqual(second, File.ReadAllBytes(Path.Combine(destination, "sub", "second.bin")));
+            AssertSpaceQueryFailureLoggedOnce(logPath, 5);
+            return Task.CompletedTask;
+        });
+
+    /// <summary>短い出力の容量照会に失敗すると実長不一致で拒否し、事前照会も失敗した場合は最初のWin32コードだけを記録します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    [DoNotParallelize]
+    public Task ExtractionSpace_QueryFailureRejectsShortOutputAsContentFailure(bool failBeforeExtraction)
+        => ApplicationLoggingTestScope.RunAsync(logging =>
+        {
+            string logPath = logging.ConfigureFileLog();
+            string destination = Path.Combine(logging.RootDirectory, "extracted");
+            string input = Path.Combine(AppContext.BaseDirectory, "TestData", "archives", "collection-truncated-body.zip");
+            int capacityQueries = 0;
+            ulong GetAvailableBytes(string directory)
+            {
+                Assert.AreEqual(destination, directory);
+                capacityQueries++;
+                if (capacityQueries == 1)
+                {
+                    Assert.IsFalse(Directory.Exists(destination));
+                    return failBeforeExtraction ? throw new Win32Exception(5) : ulong.MaxValue;
+                }
+
+                Assert.AreEqual(3097L, new FileInfo(Path.Combine(directory, "a.wav")).Length);
+                throw new Win32Exception(32);
+            }
+
+            ArchiveInputRejectedException rejection = Assert.ThrowsExactly<ArchiveInputRejectedException>(() =>
+                SevenZipArchiveExtractor.ExtractArchiveEntriesForInstall(input, () => destination, null, GetAvailableBytes));
+
+            Assert.AreEqual(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, rejection.Reason);
+            Assert.AreEqual("a.wav", rejection.EntryName);
+            Assert.AreEqual(2, capacityQueries);
+            AssertSpaceQueryFailureLoggedOnce(logPath, failBeforeExtraction ? 5 : 32);
+            return Task.CompletedTask;
+        });
 
     /// <summary>同名の後続ファイルの宣言が実長と一致しても、採用した先頭ファイルが宣言より短ければ内容不良として拒否します。</summary>
     [TestMethod]
@@ -123,6 +188,16 @@ public sealed class SevenZipArchiveExtractorTests
         Assert.AreEqual(PlaylistCollectionEmptyReason.ArchiveEntrySizeMismatch, rejection.Reason);
         Assert.AreEqual("a.wav", rejection.EntryName);
         CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(destination, "a.wav")));
+    }
+
+    private static void AssertSpaceQueryFailureLoggedOnce(string logPath, int expectedErrorCode)
+    {
+        const string marker = "archive_space_query_failed";
+        string[] diagnostics = [.. ApplicationLoggingTestScope.ReadFileLog(logPath).Split(Environment.NewLine)
+            .Where(line => line.Contains(marker, StringComparison.Ordinal))];
+        Assert.HasCount(1, diagnostics);
+        string expected = FormattableString.Invariant($"{marker} error_code={expectedErrorCode}");
+        Assert.IsTrue(diagnostics[0].TrimEnd().EndsWith(expected, StringComparison.Ordinal), diagnostics[0]);
     }
 
     private static void WriteZip(string path, params (string Name, byte[] Content)[] entries)

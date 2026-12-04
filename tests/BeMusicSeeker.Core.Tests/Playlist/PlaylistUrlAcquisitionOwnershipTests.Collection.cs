@@ -1506,6 +1506,80 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.IsEmpty(dialogs.Messages);
     }
 
+    /// <summary>検査を開始済みの二つの配布物が容量不足になると、片方の実応答URL・実効名・容量を揃えた診断を一度だけ記録し、両方の元の故障を返します。最終受付を行わず、保存した入力を回収します。</summary>
+    [TestMethod]
+    public async Task CollectionInsufficientSpace_LogsOneFailedArchiveAndPreservesBothFailures()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var failureA = new ArchiveInsufficientSpaceException((UInt128)ulong.MaxValue + 1UL, 1024);
+        var failureB = new ArchiveInsufficientSpaceException((UInt128)ulong.MaxValue + 4UL, 2048);
+        var inspectingA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inspectingB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseInspections = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, (uri, _) =>
+        {
+            (string content, Uri final, string headerName) = uri.AbsolutePath switch
+            {
+                "/entry-a.zip" => ("a", new Uri("https://user:secret@cdn-a.invalid:8443/path%20a/response.zip?ticket=a#fragment"), "\"dist/package-a.zip\""),
+                "/entry-b.zip" => ("b", new Uri("http://user:secret@cdn-b.invalid:8080/path%20b/response.zip?ticket=b#fragment"), "\"dist/package-b.zip\""),
+                _ => throw new AssertFailedException("想定外の配布物取得 " + uri)
+            };
+            AppHttpResponse response = CollectionResponse(uri, new MemoryStream(Encoding.UTF8.GetBytes(content)), final, mediaType: "application/zip");
+            response.ContentHeaders.ContentDisposition = new("attachment") { FileName = headerName };
+            return Task.FromResult(response);
+        });
+        int finalCalls = 0;
+        var install = new CollectionInstall
+        {
+            InspectWithToken = async (content, _) =>
+            {
+                (TaskCompletionSource inspecting, ArchiveInsufficientSpaceException failure) = content switch
+                {
+                    "a" => (inspectingA, failureA),
+                    "b" => (inspectingB, failureB),
+                    _ => throw new AssertFailedException("想定外の配布物検査 " + content)
+                };
+                inspecting.TrySetResult();
+                await releaseInspections.Task;
+                throw failure;
+            },
+            ApplyFinal = (_, _, _) =>
+            {
+                Interlocked.Increment(ref finalCalls);
+                return Task.FromResult(CollectionInstallResult());
+            }
+        };
+        var diagnostics = new ConcurrentQueue<string>();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install, dialogs, () => CollectionOptions(2, "Urls"),
+            log: diagnostics.Enqueue);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], "https://entry-a.invalid/entry-a.zip"),
+                CollectionRow(CollectionMd5s[1], "http://entry-b.invalid/entry-b.zip")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(Task.WhenAll(inspectingA.Task, inspectingB.Task), operation, "collection.concurrent-space-inspections");
+        }
+        finally
+        {
+            releaseInspections.TrySetResult();
+            await operation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        AggregateException collectionFailure = await Assert.ThrowsExactlyAsync<AggregateException>(() => operation);
+        IReadOnlyList<Exception> originals = collectionFailure.Flatten().InnerExceptions;
+        Assert.IsTrue(originals.Any(original => ReferenceEquals(original, failureA)));
+        Assert.IsTrue(originals.Any(original => ReferenceEquals(original, failureB)));
+        const string prefix = "playlist_collection insufficient_disk_space ";
+        string diagnostic = diagnostics.Single(message => message.StartsWith(prefix, StringComparison.Ordinal));
+        const string expectedA = prefix + "url=https://cdn-a.invalid:8443/path%20a/response.zip file=package-a.zip required_bytes=18446744073709551616 available_bytes=1024";
+        const string expectedB = prefix + "url=http://cdn-b.invalid:8080/path%20b/response.zip file=package-b.zip required_bytes=18446744073709551619 available_bytes=2048";
+        Assert.IsTrue(diagnostic == expectedA || diagnostic == expectedB, diagnostic);
+        Assert.AreEqual(0, finalCalls);
+        Assert.IsTrue(install.Disposed);
+        Assert.IsEmpty(Directory.EnumerateFiles(files.RootDirectory, "*", SearchOption.AllDirectories));
+    }
+
     /// <summary>最初の索引書庫から拾った同梱差分にも、同じ書庫・後続書庫双方の本体照合で索引の役割を保持します。</summary>
     [TestMethod]
     [DataRow(false)]
