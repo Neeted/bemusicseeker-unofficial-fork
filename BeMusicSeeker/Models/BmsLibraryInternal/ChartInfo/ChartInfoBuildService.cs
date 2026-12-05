@@ -42,11 +42,11 @@ internal sealed class ChartInfoBuildService
     }
 
     /// <summary>
-    /// テストや検証で reader、worker 数、chunk サイズ、timeout を固定できる backfill service を作成します。
+    /// テストや検証で reader、worker 数の上限、chunk サイズ、timeout を指定できる backfill service を作成します。
     /// 本番では byte[] 読み取り reader と解析 worker を分けて動かします。
     /// </summary>
     /// <param name="readAllBytes">譜面ファイルを byte[] として読み取る関数。</param>
-    /// <param name="workerCountOverride">解析 worker 数。null の場合は CPU 数から自動決定します。</param>
+    /// <param name="workerCountOverride">解析 worker 数の上限。null の場合は CPU 数から自動決定します。</param>
     /// <param name="commitChunkSizeOverride">DB 保存 chunk サイズ。null の場合は既定値を使います。</param>
     /// <param name="parseTimeoutOverride">1譜面あたりの解析 timeout。null の場合は既定値を使います。</param>
     /// <param name="parseBytes">実解析境界の関数。nullなら既存の詳細解析器を使い、検証時に内部故障とTask終端を確認できます。</param>
@@ -247,7 +247,7 @@ internal sealed class ChartInfoBuildService
         if (confirmedInputs.Count > 0) { inputCompleted?.Invoke(confirmedInputs.AsReadOnly()); }
         targetBuildStopwatch.Stop();
         result.TargetCount = targets.Count;
-        result.WorkerCount = ResolveWorkerCount();
+        result.WorkerCount = ResolveWorkerCount(targets.Count);
         result.ReaderCount = ChartFileReadPipelinePolicy.ResolveReaderDegree(Environment.ProcessorCount, targets.Count);
         result.QueueCapacity = ChartFileReadPipelinePolicy.ResolveReadQueueCapacity(result.WorkerCount, result.ReaderCount);
         ReportProgressBestEffort(reportProgress, result.TargetCount, 0, string.Empty, logInstallPerformanceWarn);
@@ -954,13 +954,11 @@ internal sealed class ChartInfoBuildService
             && currentFailures.ContainsKey(md5);
     }
 
-    private int ResolveWorkerCount()
+    private int ResolveWorkerCount(int targetCount)
     {
-        if (workerCountOverride.HasValue)
-        {
-            return Math.Max(1, workerCountOverride.Value);
-        }
-        return Math.Max(1, Environment.ProcessorCount - 1);
+        int limit = Math.Max(1, workerCountOverride ?? (Environment.ProcessorCount - 1));
+        // 対象がない場合の診断には、従来どおり設定上の並列度を残します。
+        return targetCount == 0 ? limit : Math.Min(limit, targetCount);
     }
 
     private int ResolveCommitChunkSize()

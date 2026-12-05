@@ -30,7 +30,7 @@ internal sealed class BmsLibraryMaintenanceService
     {
     }
 
-    /// <param name="maintenanceHealthDegreeOverride">評価の並列度。省略時は論理プロセッサ数から決めます。</param>
+    /// <param name="maintenanceHealthDegreeOverride">評価の並列度の上限。省略時は論理プロセッサ数から決めます。</param>
     /// <param name="readerDegreeOverride">読取りの並列度。省略時は論理プロセッサ数と対象数から決め、少数のプロセッサでは1になります。並列の読取りの検証を環境に依存させないために指定します。</param>
     internal BmsLibraryMaintenanceService(int? maintenanceHealthDegreeOverride, int? readerDegreeOverride)
     {
@@ -884,7 +884,7 @@ internal sealed class BmsLibraryMaintenanceService
             }))];
         Task readerCompletionTask = Task.WhenAll(readerTasks).ContinueWith(_ => readQueue.CompleteAdding());
 
-        Task[] evaluatorTasks = [.. Enumerable.Range(0, maintenanceHealthDegree)
+        Task[] evaluatorTasks = [.. Enumerable.Range(0, Math.Min(maintenanceHealthDegree, targets.Count))
             .Select(_ => BlockingPipelineStage.Start(delegate
             {
                 foreach (MaintenanceWorkflowCandidate candidate in readQueue.GetConsumingEnumerable())
