@@ -107,9 +107,13 @@ internal static class Lr2SongDbSyncServiceTestSupport
         using SQLiteConnectionEx observation = databaseScope.OpenProviderConnection(scope.SongDbPath,
             SQLite.SQLiteOpenFlags.ReadOnly | SQLite.SQLiteOpenFlags.FullMutex);
         Assert.AreEqual(targetCount, observation.ExecuteScalar<int>("SELECT COUNT(1) FROM chart_info;"));
+        var storedByPath = observation.Query<LR2SongDB.song>("SELECT path, title, tag, favorite FROM song;")
+            .ToDictionary(row => row.path, StringComparer.Ordinal);
         for (int index = 0; index < targetCount; index++)
         {
-            LR2SongDB.song stored = observation.Find<LR2SongDB.song>(songs[index].Path);
+            string path = songs[index].Path;
+            LR2SongDB.song? stored = storedByPath.GetValueOrDefault(path);
+            Assert.IsNotNull(stored, $"保存済みの譜面が見つかりません。path={path}");
             Assert.AreEqual("Current " + index, stored.title);
             Assert.AreEqual("User tag", stored.tag);
             Assert.AreEqual(7, stored.favorite);
