@@ -428,8 +428,8 @@ public sealed class MainWindowViewModelStartupProgressTests
     }
 
     /// <summary>
-    /// 条件：管理一時領域の確定がフォールバックの寿命で、起動の初期化が成功する場合と処理失敗で終わる場合の両方を通し、続けて初期化を再度走らせる。
-    /// 期待結果：どちらの終端でも、完了通知の経路で警告（指定フォルダー・実効ルート・原因を含む）を1回だけ表示し、続く初期化では再表示しない。
+    /// 条件：管理一時領域がフォールバックした同じプロセスで、起動成功後に全再初期化する場合と、起動の処理失敗後に初期化をやり直す場合を通す。
+    /// 期待結果：初回のどちらの終端でも指定フォルダー・実効ルート・原因を含む警告が1回届き、2回目の初期化は成功を公開して終端までにその警告を再表示しない。
     /// 検出する誤り：片方の終端での通知漏れ、初期化のたびの再表示、確定結果の受渡しの欠落。
     /// </summary>
     [TestMethod]
@@ -441,14 +441,17 @@ public sealed class MainWindowViewModelStartupProgressTests
         TestUiDispatcherHost.Invoke(() =>
         {
             var cause = new IOException("temp-cause-" + Guid.NewGuid().ToString("N"));
-            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(@"D:\Configured Temp", @"C:\Default Temp", cause);
+            const string configuredFolder = @"D:\Configured Temp";
+            const string effectiveRoot = @"C:\Default Temp";
+            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(configuredFolder, effectiveRoot, cause);
             using var fixture = new CompletionFixture(lifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)));
             UseOwnedEmptyCatalog(fixture);
             fixture.OptionalRelease.TrySetResult();
-            var warnings = new List<string>();
+            string[] fallbackDetails = [configuredFolder, effectiveRoot, cause.Message];
+            var fallbackWarnings = new List<UiMessageRequest>();
             fixture.Dialogs.MessageObservedAsync = request =>
             {
-                if (request.Caption == Resources.Warning) { warnings.Add(request.MessageBoxText); }
+                if (fallbackDetails.Any(request.MessageBoxText.Contains)) { fallbackWarnings.Add(request); }
                 return Task.CompletedTask;
             };
             if (processingFails) { fixture.OptionsFailure = new IOException("startup processing failed"); }
@@ -456,17 +459,19 @@ public sealed class MainWindowViewModelStartupProgressTests
             Task<bool> first = fixture.Start();
             TestUiDispatcherHost.AwaitTaskOnDispatcher(first, "temp-fallback-first");
             Assert.AreEqual(!processingFails, first.GetAwaiter().GetResult());
-            string warning = warnings.Single();
-            StringAssert.Contains(warning, @"D:\Configured Temp");
-            StringAssert.Contains(warning, @"C:\Default Temp");
-            StringAssert.Contains(warning, cause.Message);
+            UiMessageRequest warning = fallbackWarnings.Single();
+            Assert.AreEqual(Resources.Warning, warning.Caption);
+            Assert.AreEqual(MessageBoxImage.Exclamation, warning.Icon);
+            foreach (string detail in fallbackDetails) { StringAssert.Contains(warning.MessageBoxText, detail); }
 
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.WaitForBackgroundTerminalAsync(), "temp-fallback-prior-background");
+            int priorCompletions = fixture.CompletionNotifications;
             fixture.OptionsFailure = null;
-            Task next = processingFails ? fixture.Start() : fixture.Owner.ReinitializeLibraryAsync();
+            Task next = processingFails ? fixture.Owner.InitializeAsync() : fixture.Owner.ReinitializeLibraryAsync();
             fixture.Track(next);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "temp-fallback-next");
-            Assert.AreEqual(1, warnings.Count, "続く初期化で警告を再表示しない。");
-            if (processingFails) { Assert.IsTrue(fixture.Owner.IsInitializationCompleted); }
+            Assert.AreEqual(priorCompletions + 1, fixture.CompletionNotifications, "2回目の初期化も成功を公開する。");
+            Assert.AreEqual(1, fallbackWarnings.Count, "続く初期化で一時フォルダーの警告を再表示しない。");
         });
     }
 
