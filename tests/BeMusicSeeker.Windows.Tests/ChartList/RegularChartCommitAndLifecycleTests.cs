@@ -17,6 +17,147 @@ namespace BeMusicSeeker.Tests;
 [TestCategory("Windows.Library")]
 public sealed partial class RegularChartCommitAndLifecycleTests
 {
+    /// <summary>全置換通知の通常再表示を先に受け付け、後続する必須再表示の完了時に新しい実一覧が表示されることを確認します。</summary>
+    [TestMethod]
+    public void FullReplacement_ReservesNotificationRefreshBeforeRequiredRefresh()
+    {
+        TestUiDispatcherHost.Invoke(() => WithTemporarySongDb(songDb =>
+        {
+            string directory = System.IO.Path.GetDirectoryName(songDb) ?? throw new AssertFailedException();
+            ChartFile before = CreateTestableBmsFile(System.IO.Path.Combine(directory, "old.bms"));
+            ChartFile after = CreateTestableBmsFile(System.IO.Path.Combine(directory, "new.bms"));
+            var library = new TestBmsLibrary(new ApplicationDatabaseScope(), songDb) { BmsCharts = [before] };
+            var table = new MainChartListViewModel();
+            var notification = new AsyncLocal<bool>();
+            var notificationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requiredStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ui = new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher);
+            // 通知がUI配送の予約前にワーカーへ移ると、後続の必須表示が先に始まれる。
+            var scheduler = new RefreshDispatchScheduler(ui, () => notification.Value && !ui.CheckAccess()
+                && !notificationStarted.Task.IsCompleted ? requiredStarted.Task : Task.CompletedTask);
+            using RegularChartListOwner owner = CreateOwner(table, CreateWorkspaceForOwner(table), action => action(), scheduler);
+            Task notificationRefresh = Task.CompletedTask;
+            bool notificationWasFirst = false;
+            Task Present()
+            {
+                owner.PrepareForMainViewRefresh();
+                return owner.ApplyMainLibraryViewAsync(new ChartListRefreshRoute(ChartListRefreshRouteKind.ContinueMainLibrary,
+                    MainViewUpdateMode.TreeViewFilterNotChanged, MainViewUpdateMode.TreeViewFilterNotChanged,
+                    MainViewUpdateMode.FolderFilterSelected, isPlaylistTreeActive: false, includeBmsonRows: true),
+                    library, null, null, false, Stopwatch.StartNew());
+            }
+            void AssertRow(ChartFile expected)
+                => CollectionAssert.AreEqual(new[] { expected.Path }, table.Rows.Cast<LibraryChartRow>().Select(row => row.path).ToArray());
+            try
+            {
+                owner.AttachNormalLibraryRefreshSource(library);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None), "initial delivery");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(Present(), "initial rows");
+                AssertRow(before);
+                owner.NormalLibraryRefreshApplied += (_, args) =>
+                {
+                    if (!args.NotificationBatch.HasEffect(LibraryChartRefreshEffects.SourceChanged)) { return; }
+                    notification.Value = true;
+                    try
+                    {
+                        notificationRefresh = owner.RefreshCurrentViewAsync(null, () =>
+                        {
+                            notificationStarted.SetResult();
+                            return Present();
+                        });
+                    }
+                    finally { notification.Value = false; }
+                };
+                library.BmsCharts = [after];
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None), "replacement delivery");
+                Task requiredRefresh = owner.RefreshCurrentViewAsync(null, () =>
+                {
+                    notificationWasFirst = notificationStarted.Task.IsCompleted;
+                    requiredStarted.SetResult();
+                    return Present();
+                });
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(requiredRefresh, "required refresh");
+                Assert.IsTrue(notificationWasFirst, "全置換通知の再表示を、通知配送に続く必須再表示より先に受け付けます。");
+                AssertRow(after);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(notificationRefresh, "notification refresh");
+                AssertRow(after);
+            }
+            finally
+            {
+                requiredStarted.TrySetResult();
+                try { TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.StopAsync(), "replacement stop"); }
+                finally { library.RequestShutdown("replacement_refresh"); }
+            }
+        }));
+    }
+
+    /// <summary>依存更新の配送予約中に停止を開始しても元のTaskの終端を回収し、終了中の画面へ表示しないことを確認します。</summary>
+    [TestMethod]
+    [DataRow("throw")]
+    [DataRow("cancel")]
+    [DataRow("inline")]
+    public async Task CurrentViewRefresh_StopDuringDispatchOwnsTheOriginalResult(string condition)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new InvalidOperationException("refresh dispatch failed");
+        Action? startStop = null;
+        Task? stop = null;
+        bool stopWasWaiting = false;
+        int deliveries = 0;
+        int presentations = 0;
+        var scheduler = new RefreshDispatchScheduler(new TestUiScheduler(() => null), () =>
+        {
+            startStop?.Invoke();
+            return condition == "throw" ? throw failure : release.Task;
+        });
+        using RegularChartListOwner owner = CreateOwner(new MainChartListViewModel(), CreateWorkspaceForOwner(),
+            action => { deliveries++; action(); }, scheduler);
+        startStop = () =>
+        {
+            stop = owner.StopAsync();
+            stopWasWaiting = !stop.IsCompleted;
+        };
+        Task refresh = Task.CompletedTask;
+        try
+        {
+            refresh = owner.RefreshCurrentViewAsync(null, () => { presentations++; return Task.CompletedTask; });
+            Assert.IsNotNull(stop);
+            Assert.IsTrue(stopWasWaiting, "配送の予約中から停止がこの依存更新を回収します。");
+            if (condition == "cancel") { release.SetCanceled(); }
+            else { release.SetResult(); }
+            await stop;
+            if (condition == "throw") { Assert.AreSame(failure, refresh.Exception?.InnerException); }
+            else if (condition == "cancel") { Assert.IsTrue(refresh.IsCanceled); }
+            else { Assert.IsTrue(refresh.IsCompletedSuccessfully); }
+            Assert.AreEqual(condition == "inline" ? 1 : 0, deliveries);
+            Assert.AreEqual(0, presentations);
+        }
+        finally
+        {
+            release.TrySetCanceled();
+            await owner.StopAsync();
+            await refresh.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>UI配送の予約入口だけを制御し、実際の配送・スレッド判定は指定のスケジューラーに渡します。</summary>
+    private sealed class RefreshDispatchScheduler(IUiScheduler ui, Func<Task> beforeDispatch) : IUiScheduler
+    {
+        public bool IsAvailable => ui.IsAvailable;
+        public bool CanExecuteInline => ui.CanExecuteInline;
+        public bool CheckAccess() => ui.CheckAccess();
+        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Schedule(action, priority);
+        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Invoke(action, priority);
+        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Invoke(action, priority);
+        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+            => DispatchAsync(beforeDispatch(), action, priority);
+        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.InvokeAsync(action, priority);
+        private async Task DispatchAsync(Task ready, Action action, UiSchedulePriority priority)
+        {
+            await ready.ConfigureAwait(false);
+            await ui.InvokeAsync(action, priority).ConfigureAwait(false);
+        }
+    }
 
 
     /// <summary>表示開始の同期例外・非同期失敗・取消を一覧所有者へ渡し、失敗だけを一度通知し、通知の完了まで停止が待つことを確認します。実画面との接続は初回重複の代表ケースが分担します。</summary>

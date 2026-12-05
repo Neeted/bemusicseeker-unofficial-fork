@@ -394,12 +394,15 @@ public sealed class SettingDialogLr2OwnerTests
             int completedVersion = library.Lr2SongDbSyncCompletedVersion;
             Assert.IsTrue(library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(true, DateTime.UtcNow).IsNeeded);
 
-            var scanAdmissions = new System.Collections.Concurrent.ConcurrentQueue<(bool L, bool P)>();
+            var scanAdmissions = new System.Collections.Concurrent.ConcurrentQueue<(bool BothHeld, Task LibraryRelease, Task PlaylistRelease)>();
             scans.RootsObserved = roots =>
             {
                 if (roots.Contains(addedRoot, StringComparer.OrdinalIgnoreCase))
                 {
-                    scanAdmissions.Enqueue((composition.OperationAdmission.IsActive, composition.PlaylistOperationAdmission.IsActive));
+                    // 再初期化後の保守も受付を取得するため、走査を所有した操作固有の解放を追います。
+                    Task libraryRelease = composition.OperationAdmission.WaitForIdleAsync();
+                    Task playlistRelease = composition.PlaylistOperationAdmission.WaitForIdleAsync();
+                    scanAdmissions.Enqueue((!libraryRelease.IsCompleted && !playlistRelease.IsCompleted, libraryRelease, playlistRelease));
                 }
             };
             scans.Current = CapturedChartFileScanner.FromFixture([initial, added], new Dictionary<string, IEnumerable<string>>(),
@@ -432,10 +435,13 @@ public sealed class SettingDialogLr2OwnerTests
 
             void AssertChange(string path, string title, ChartFileSnapshot chart)
             {
-                Assert.IsTrue(scanAdmissions.TryDequeue(out (bool L, bool P) active));
-                Assert.AreEqual((true, true), active);
-                Assert.IsFalse(composition.OperationAdmission.IsActive);
-                Assert.IsFalse(composition.PlaylistOperationAdmission.IsActive);
+                Assert.IsFalse(scanAdmissions.IsEmpty);
+                while (scanAdmissions.TryDequeue(out (bool BothHeld, Task LibraryRelease, Task PlaylistRelease) scan))
+                {
+                    Assert.IsTrue(scan.BothHeld, path);
+                    Assert.IsTrue(scan.LibraryRelease.IsCompletedSuccessfully, path);
+                    Assert.IsTrue(scan.PlaylistRelease.IsCompletedSuccessfully, path);
+                }
                 Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
                 Assert.AreEqual(requestedVersion, library.Lr2SongDbSyncRequestedVersion);
                 Assert.AreEqual(completedVersion, library.Lr2SongDbSyncCompletedVersion);
