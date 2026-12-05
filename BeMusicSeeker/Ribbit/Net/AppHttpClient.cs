@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -13,6 +16,25 @@ using BeMusicSeeker.Models.Utils;
 using Ribbit.Logging;
 
 namespace Ribbit.Net;
+
+/// <summary>HTTP の非成功応答を、応答コードと転送後の URI とともに通知します。</summary>
+internal sealed class AppHttpRequestException : HttpRequestException
+{
+    /// <summary>非成功応答から例外を作成します。</summary>
+    /// <param name="statusCode">応答の HTTP ステータス。</param>
+    /// <param name="responseUri">リダイレクト後を含む応答元の URI。</param>
+    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri)
+        : base("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode, null, statusCode)
+    {
+        ResponseUri = responseUri;
+    }
+
+    /// <summary>リダイレクト後を含む応答元の URI です。</summary>
+    internal Uri ResponseUri { get; }
+}
+
+/// <summary>配布URLのHTTP転送がHTTP(S)以外を指定した場合の拒否です。</summary>
+internal sealed class UnsupportedCollectionRedirectException() : HttpRequestException("Playlist distribution redirected to an unsupported URI scheme.");
 
 /// <summary>
 /// メタデータ付きの HTTP 応答ストリームを表します。
@@ -39,6 +61,9 @@ internal sealed class AppHttpResponse : IDisposable
     /// 応答の Content-Length です。未設定時は <see langword="null"/> です。
     /// </summary>
     internal long? ContentLength { get; }
+
+    /// <summary>本文の読み取り進捗に対応する全長です。収集で元の応答を伸張するときは実長が分かるまで未設定です。</summary>
+    internal long? BodyLength { get; }
 
     /// <summary>
     /// HTTP レスポンスヘッダーです。
@@ -71,7 +96,9 @@ internal sealed class AppHttpResponse : IDisposable
     /// <param name="requestUri">元の要求 URI。</param>
     /// <param name="httpResponseMessage">保持する応答メッセージ。</param>
     /// <param name="responseStream">保持する応答ストリーム。</param>
-    internal AppHttpResponse(Uri requestUri, HttpResponseMessage httpResponseMessage, Stream responseStream)
+    /// <param name="finalUri">応答が要求を保持していない場合に使う、最後に送信したURI。</param>
+    /// <param name="decompressing">元のヘッダーを保持し、本文だけを伸張する場合はtrue。</param>
+    internal AppHttpResponse(Uri requestUri, HttpResponseMessage httpResponseMessage, Stream responseStream, Uri finalUri = null, bool decompressing = false)
     {
         if (httpResponseMessage == null)
         {
@@ -79,11 +106,12 @@ internal sealed class AppHttpResponse : IDisposable
         }
 
         RequestUri = requestUri ?? throw new ArgumentNullException(nameof(requestUri));
-        ResponseUri = httpResponseMessage.RequestMessage?.RequestUri ?? requestUri;
+        ResponseUri = httpResponseMessage.RequestMessage?.RequestUri ?? finalUri ?? requestUri;
         StatusCode = httpResponseMessage.StatusCode;
         Headers = httpResponseMessage.Headers;
         ContentHeaders = httpResponseMessage.Content?.Headers;
         ContentLength = httpResponseMessage.Content?.Headers?.ContentLength;
+        BodyLength = decompressing ? null : ContentLength;
         ResponseStream = responseStream ?? throw new ArgumentNullException(nameof(responseStream));
         this.httpResponseMessage = httpResponseMessage;
     }
@@ -105,7 +133,34 @@ internal sealed class AppHttpResponse : IDisposable
         Headers = null;
         ContentHeaders = null;
         ContentLength = responseStream.CanSeek ? responseStream.Length : null;
+        BodyLength = ContentLength;
         ResponseStream = responseStream;
+    }
+
+    private CollectionHttpRequestContext collectionRequest;
+    private AppHttpClient.RequestDeadline collectionDeadline;
+    private bool collectionReadFailed;
+    private bool collectionReadCanceled;
+
+    /// <summary>収集の本文が終わるまで、実ホストの枠とメタ取得の期限を応答へ移します。</summary>
+    internal void OwnCollectionRequest(CollectionHttpRequestContext request, AppHttpClient.RequestDeadline deadline)
+    {
+        collectionRequest = request;
+        collectionDeadline = deadline;
+    }
+
+    /// <summary>メタ取得では、ヘッダーから本文へ持ち越した期限を返します。</summary>
+    internal CancellationToken CollectionBodyToken => collectionDeadline?.Token ?? CancellationToken.None;
+
+    /// <summary>メタ本文の実読取りで、呼出元の取消より先に通信期限へ達したかを返します。</summary>
+    internal bool CollectionDeadlineExceeded => collectionDeadline?.TimedOut == true;
+
+    /// <summary>ローカル処理と区別できる本文読取り境界で、通信失敗または利用者の取消を記録します。</summary>
+    internal void RecordCollectionReadFailure(Exception failure, bool timedOut = false, bool canceledByCaller = false)
+    {
+        collectionReadFailed = !canceledByCaller && (timedOut || (failure is OperationCanceledException && CollectionDeadlineExceeded)
+            || AppHttpClient.IsCollectionConnectionFailure(failure, readingBody: true));
+        collectionReadCanceled = canceledByCaller || (!collectionReadFailed && failure is OperationCanceledException);
     }
 
     /// <summary>
@@ -124,7 +179,12 @@ internal sealed class AppHttpResponse : IDisposable
         }
         finally
         {
-            httpResponseMessage?.Dispose();
+            try { httpResponseMessage?.Dispose(); }
+            finally
+            {
+                collectionDeadline?.Dispose();
+                collectionRequest?.CompleteAndRelease(collectionReadCanceled ? null : StatusCode, collectionReadFailed);
+            }
         }
     }
 }
@@ -133,7 +193,7 @@ internal sealed class AppHttpResponse : IDisposable
 /// アプリ全体で共有する同期ラッパー付き HTTP クライアントです。
 /// 内部では <see cref="HttpClient"/> を使い、既存の同期呼び出し経路から段階移行しやすい API を提供します。
 /// </summary>
-internal sealed class AppHttpClient
+internal sealed partial class AppHttpClient
 {
     /// <summary>
     /// 既定のタイムアウト時間（ミリ秒）です。
@@ -149,6 +209,9 @@ internal sealed class AppHttpClient
     /// 標準設定を使う共有インスタンスです。
     /// </summary>
     internal static AppHttpClient Shared { get; } = new AppHttpClient(DefaultTimeoutMs);
+
+    /// <summary>転送と本文の伸張を収集側で扱い、実応答のヘッダーを保持します。索引と配布物で同じ接続を再利用します。</summary>
+    internal static AppHttpClient SharedCollection { get; } = new AppHttpClient(DefaultTimeoutMs, collection: true);
 
     /// <summary>
     /// このインスタンスが内部で使う <see cref="HttpClient"/> です。
@@ -172,9 +235,14 @@ internal sealed class AppHttpClient
     /// 指定タイムアウトで HTTP クライアントを初期化します。
     /// </summary>
     /// <param name="requestTimeoutMs">期限を指定しない要求へ使う既定の期限（ミリ秒）。</param>
-    private AppHttpClient(int requestTimeoutMs)
+    /// <param name="collection">収集が転送と伸張を扱う場合はtrue。</param>
+    private AppHttpClient(int requestTimeoutMs, bool collection = false)
         : this(
-            new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate },
+            new HttpClientHandler
+            {
+                AutomaticDecompression = collection ? DecompressionMethods.None : DecompressionMethods.GZip | DecompressionMethods.Deflate,
+                AllowAutoRedirect = !collection
+            },
             requestTimeoutMs,
             TimeProvider.System)
     {
@@ -565,6 +633,181 @@ internal sealed class AppHttpClient
         }
     }
 
+    /// <summary>自動転送なしの接続でHTTP(S)を開き、各実送信の直前に許可を調べます。</summary>
+    /// <param name="uri">元の要求URI。</param>
+    /// <param name="headerTimeout">最終応答ヘッダーまでの期限。転送を重ねた場合は各送信区間の合計に適用し、送信枠の待ちは数えません。</param>
+    /// <param name="canRequest">最初と転送先の送信を許可するか判定する関数。</param>
+    /// <param name="cancellationToken">利用者または操作責任者の取消。</param>
+    /// <param name="collectionRequest">操作内の送信枠と実通信の結果を所有する文脈。</param>
+    /// <param name="useMetadataDeadline">クライアントの既定期限を、送信区間の合計としてヘッダーからメタ本文の完了まで共有する場合は真。</param>
+    /// <param name="omitQueryFromDiagnostics">HTTP診断に記録するURIからクエリを除く場合は真。実際の送信URIは変更しません。</param>
+    /// <returns>最終応答。送信不可・許容外の転送では <see langword="null"/>。</returns>
+    internal async Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout,
+        Func<Uri, bool> canRequest, CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null,
+        bool useMetadataDeadline = false, bool omitQueryFromDiagnostics = false)
+    {
+        const int maxRedirects = 50;
+        Uri current = uri;
+        // 期限は送信区間にだけ進めます。枠待ちと送信可否の判定の間は止めたままにします。
+        RequestDeadline deadline = new(timeProvider, useMetadataDeadline ? defaultTimeout : ResolveTimeout(headerTimeout), cancellationToken, running: false);
+        try
+        {
+            for (int redirects = 0; ; redirects++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsCollectionTransportUri(current)) { return null; }
+
+                bool acquired = collectionRequest == null
+                    || await collectionRequest.AcquireAsync(current).ConfigureAwait(false);
+                if (!acquired) { return null; }
+
+                HttpStatusCode? status = null;
+                bool transportFailure = false;
+                bool transferred = false;
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (canRequest?.Invoke(current) == false) { return null; }
+                    Uri diagnosticUri = omitQueryFromDiagnostics ? new UriBuilder(current) { Query = string.Empty }.Uri : current;
+                    deadline.Resume();
+
+                    HttpResponseMessage response;
+                    try
+                    {
+                        response = await SendAsync(HttpMethod.Get, current, null, CollectionHeaders, deadline, throwOnNonSuccess: false,
+                            collectionRequest: collectionRequest, diagnosticUri: diagnosticUri).ConfigureAwait(false);
+                        if (response == null) { return null; }
+                    }
+                    catch (Exception failure)
+                    {
+                        transportFailure = !cancellationToken.IsCancellationRequested
+                            && (failure is OperationCanceledException && deadline.TimedOut || IsCollectionConnectionFailure(failure));
+                        throw;
+                    }
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        try
+                        {
+                            CancellationToken bodyToken = useMetadataDeadline ? deadline.Token : cancellationToken;
+                            bodyToken.ThrowIfCancellationRequested();
+                            Stream stream = await response.Content.ReadAsStreamAsync(bodyToken).ConfigureAwait(false);
+                            // 自動伸張で失われる元の宣言長・符号化を保ち、最外層だけを本文の読取り時に伸張します。
+                            Stream body = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant() switch
+                            {
+                                "gzip" => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
+                                "deflate" => new CollectionDeflateStream(stream),
+                                _ => stream
+                            };
+                            var result = new AppHttpResponse(uri, response, body, current, decompressing: body != stream);
+                            result.OwnCollectionRequest(collectionRequest, useMetadataDeadline ? deadline : null);
+                            if (useMetadataDeadline) { deadline = null; }
+                            transferred = true;
+                            return result;
+                        }
+                        catch (Exception failure)
+                        {
+                            transportFailure = !cancellationToken.IsCancellationRequested
+                                && (useMetadataDeadline && failure is OperationCanceledException && deadline.TimedOut
+                                    || IsCollectionConnectionFailure(failure, readingBody: true));
+                            if (!transportFailure && failure is not OperationCanceledException) { status = response.StatusCode; }
+                            ReleaseCollectionResponse(response, failure);
+                            throw;
+                        }
+                    }
+
+                    Uri actualUri = response.RequestMessage?.RequestUri ?? current;
+                    if (IsCollectionRedirect(response.StatusCode) && response.Headers.Location is Uri location)
+                    {
+                        bool resolved = Uri.TryCreate(actualUri, location, out Uri target);
+                        bool unsupported = resolved && !IsCollectionTransportUri(target);
+                        bool canFollow = redirects < maxRedirects && resolved && !unsupported
+                            && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
+                        if (!canFollow) { LogRequestFailure("GET", diagnosticUri, response, "collection_redirect_rejected", null); }
+                        UnsupportedCollectionRedirectException rejected = unsupported ? new UnsupportedCollectionRedirectException() : null;
+                        ReleaseCollectionResponse(response, rejected);
+                        status = response.StatusCode;
+                        if (rejected != null) { throw rejected; }
+                        if (!canFollow) { return null; }
+                        deadline.Pause();
+                        current = target;
+                        continue;
+                    }
+
+                    // 非成功では本文を読まないため、応答解放中も新規送信が停止を観測できるよう先に結果を確定します。
+                    var failureResult = new AppHttpRequestException(response.StatusCode, actualUri);
+                    try
+                    {
+                        collectionRequest?.RecordResult(response.StatusCode);
+                        LogRequestFailure("GET", diagnosticUri, response, null, null);
+                    }
+                    catch (Exception failure)
+                    {
+                        ReleaseCollectionResponse(response, failure);
+                        throw;
+                    }
+                    ReleaseCollectionResponse(response, failureResult);
+                    throw failureResult;
+                }
+                finally
+                {
+                    if (!transferred) { collectionRequest?.CompleteAndRelease(status, transportFailure); }
+                }
+            }
+        }
+        catch (OperationCanceledException failure) when (deadline?.TimedOut == true && failure.InnerException is not TimeoutException)
+        {
+            throw new TaskCanceledException("Playlist collection request timed out.", new TimeoutException("The request timed out.", failure), deadline.Token);
+        }
+        finally { deadline?.Dispose(); }
+    }
+
+    /// <summary>送受信境界で取得した例外が接続障害を示すか判定します。本文ではソケット・HTTP実装の読取りI/Oも対象です。</summary>
+    internal static bool IsCollectionConnectionFailure(Exception failure, bool readingBody = false)
+        => failure switch
+        {
+            HttpRequestException { StatusCode: null } request => IsCollectionConnectionError(request.HttpRequestError)
+                || FindSocketFailure(request.InnerException) != null,
+            HttpIOException body => IsCollectionConnectionError(body.HttpRequestError),
+            SocketException => true,
+            IOException => readingBody,
+            _ => false
+        };
+
+    /// <summary>受信時のI/O例外で包まれた場合も、元のソケット障害を取得します。</summary>
+    internal static SocketException FindSocketFailure(Exception failure)
+    {
+        for (Exception cause = failure; cause != null; cause = cause.InnerException)
+        {
+            if (cause is SocketException socketFailure) { return socketFailure; }
+        }
+        return null;
+    }
+
+    private static bool IsCollectionConnectionError(HttpRequestError error)
+        => error is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ResponseEnded;
+
+    private static readonly Dictionary<string, string> CollectionHeaders = new() { ["Accept-Encoding"] = "gzip, deflate" };
+
+    private static bool IsCollectionTransportUri(Uri uri)
+        => uri is { IsAbsoluteUri: true, Scheme: "http" or "https" };
+
+    private static bool IsCollectionRedirect(HttpStatusCode status)
+        => (int)status is 300 or 301 or 302 or 303 or 307 or 308;
+
+    private static void ReleaseCollectionResponse(HttpResponseMessage response, Exception operationFailure = null)
+    {
+        try { response.Dispose(); }
+        catch (Exception cleanupFailure)
+        {
+            const string message = "Playlist collection HTTP response could not be released.";
+            throw operationFailure == null
+                ? new AggregateException(message, cleanupFailure)
+                : new AggregateException(message, operationFailure, cleanupFailure);
+        }
+    }
+
     /// <summary>
     /// リクエストを送信し、成功レスポンスだけを返します。
     /// </summary>
@@ -591,9 +834,11 @@ internal sealed class AppHttpClient
     /// <param name="headers">追加のリクエストヘッダー。</param>
     /// <param name="deadline">この要求の期限と呼出し元の取消を結んだ送信取消。期限だけで取り消された場合は <see cref="TimeoutException"/> を内部例外に持つ <see cref="TaskCanceledException"/> にします。</param>
     /// <param name="throwOnNonSuccess"><see langword="true"/> の場合は非成功レスポンスを例外化します。</param>
-    /// <returns>レスポンス。既定では成功レスポンスのみ返します。</returns>
+    /// <param name="collectionRequest">収集の送信直前の停止と実送信時刻を確定する文脈。</param>
+    /// <returns>レスポンス。送信直前の停止で見送った場合は <see langword="null"/>。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="method"/> または <paramref name="uri"/> が <see langword="null"/> の場合。</exception>
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, HttpContent content, IDictionary<string, string> headers, RequestDeadline deadline, bool throwOnNonSuccess = true)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, HttpContent content, IDictionary<string, string> headers,
+        RequestDeadline deadline, bool throwOnNonSuccess = true, CollectionHttpRequestContext collectionRequest = null, Uri diagnosticUri = null)
     {
         if (method == null)
         {
@@ -603,6 +848,7 @@ internal sealed class AppHttpClient
         {
             throw new ArgumentNullException(nameof(uri));
         }
+        diagnosticUri ??= uri;
         using var httpRequestMessage = new HttpRequestMessage(method, uri);
         httpRequestMessage.Content = content;
         if (headers != null)
@@ -615,6 +861,9 @@ internal sealed class AppHttpClient
         HttpResponseMessage httpResponseMessage;
         try
         {
+            deadline.Token.ThrowIfCancellationRequested();
+            // 枠を得た後の停止も、実送信の直前に反映します。
+            if (collectionRequest?.TryStart(deadline.Token) == false) { return null; }
             httpResponseMessage = await httpClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (deadline.TimedOut)
@@ -624,36 +873,37 @@ internal sealed class AppHttpClient
                 "The request was canceled due to the configured request timeout of " + deadline.Timeout.TotalSeconds + " seconds elapsing.",
                 new TimeoutException("The request timed out.", ex),
                 deadline.Token);
-            LogRequestFailure(method.Method, uri, null, "timeout", timeout);
+            LogRequestFailure(method.Method, diagnosticUri, null, "timeout", timeout);
             throw timeout;
         }
         catch (TaskCanceledException ex)
         {
-            LogRequestFailure(method.Method, uri, null, "timeout_or_canceled", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "timeout_or_canceled", ex);
             throw;
         }
         catch (HttpRequestException ex)
         {
-            LogRequestFailure(method.Method, uri, null, "http_request_exception", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "http_request_exception", ex);
             throw;
         }
         catch (Exception ex)
         {
-            LogRequestFailure(method.Method, uri, null, "unexpected_exception", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "unexpected_exception", ex);
             throw;
         }
         if (!httpResponseMessage.IsSuccessStatusCode)
         {
             if (throwOnNonSuccess)
             {
-                LogRequestFailure(method.Method, uri, httpResponseMessage, null, null);
+                LogRequestFailure(method.Method, diagnosticUri, httpResponseMessage, null, null);
                 HttpStatusCode statusCode = httpResponseMessage.StatusCode;
+                Uri responseUri = httpResponseMessage.RequestMessage?.RequestUri ?? uri;
                 httpResponseMessage.Dispose();
-                throw new HttpRequestException("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode);
+                throw new AppHttpRequestException(statusCode, responseUri);
             }
             return httpResponseMessage;
         }
-        LogRequestSuccess(method.Method, uri, httpResponseMessage);
+        LogRequestSuccess(method.Method, diagnosticUri, httpResponseMessage);
         return httpResponseMessage;
     }
 
@@ -725,33 +975,74 @@ internal sealed class AppHttpClient
     /// 一つの要求だけの期限を、クライアントが持つ時計で計時し、呼出し元の取消と結びます。
     /// 共有クライアントの設定を書き換えず、同時に動く要求の期限へ影響しません。
     /// </summary>
-    private sealed class RequestDeadline : IDisposable
+    /// <remarks>
+    /// 収集の転送では、期限を送信区間の合計にだけ適用します。<see cref="Pause"/> と <see cref="Resume"/> で枠待ちを区間の外へ出し、
+    /// 区間ごとに残りの期限で計時を作り直します。<see cref="Token"/> は計時中の区間のものなので、区間をまたいで保持しません。
+    /// </remarks>
+    internal sealed class RequestDeadline : IDisposable
     {
-        private readonly CancellationTokenSource timer;
-        private readonly CancellationTokenSource linked;
+        private readonly TimeProvider timeProvider;
         private readonly CancellationToken caller;
+        private TimeSpan remaining;
+        private long segmentStart;
+        private CancellationTokenSource timer;
+        private CancellationTokenSource linked;
 
-        internal RequestDeadline(TimeProvider timeProvider, TimeSpan timeout, CancellationToken caller)
+        /// <summary>指定した時計の期限を、呼出元の取消と結びます。</summary>
+        /// <param name="timeProvider">期限を計る時計。</param>
+        /// <param name="timeout">送信区間の合計に適用する期限。</param>
+        /// <param name="caller">呼出元の取消。</param>
+        /// <param name="running">真なら直ちに計時します。偽なら <see cref="Resume"/> まで計時せず、<see cref="Token"/> は呼出元の取消だけを表します。</param>
+        internal RequestDeadline(TimeProvider timeProvider, TimeSpan timeout, CancellationToken caller, bool running = true)
         {
+            this.timeProvider = timeProvider;
             Timeout = timeout;
             this.caller = caller;
-            timer = new CancellationTokenSource(timeout, timeProvider);
-            linked = CancellationTokenSource.CreateLinkedTokenSource(caller, timer.Token);
+            remaining = timeout;
+            if (running) { Resume(); }
         }
 
         /// <summary>この要求の期限です。</summary>
         internal TimeSpan Timeout { get; }
 
-        /// <summary>期限と呼出し元の取消のどちらでも取り消される送信・本文読取り用トークンです。</summary>
-        internal CancellationToken Token => linked.Token;
+        /// <summary>計時中は期限と呼出し元の取消のどちらでも、停止中は呼出し元の取消だけで取り消されるトークンです。</summary>
+        internal CancellationToken Token => linked?.Token ?? caller;
 
         /// <summary>呼出し元の取消ではなく、期限だけで取り消された場合に真です。</summary>
-        internal bool TimedOut => timer.IsCancellationRequested && !caller.IsCancellationRequested;
+        internal bool TimedOut => timer?.IsCancellationRequested == true && !caller.IsCancellationRequested;
 
-        public void Dispose()
+        /// <summary>残りの期限で送信区間の計時を始めます。計時中は何もしません。</summary>
+        internal void Resume()
+        {
+            if (timer != null) { return; }
+            timer = new CancellationTokenSource(remaining, timeProvider);
+            linked = CancellationTokenSource.CreateLinkedTokenSource(caller, timer.Token);
+            segmentStart = timeProvider.GetTimestamp();
+        }
+
+        /// <summary>計時を止め、送信区間に使った時間を期限から引きます。以後の待ちは期限に数えません。</summary>
+        internal void Pause()
+        {
+            if (timer == null) { return; }
+            if (remaining != System.Threading.Timeout.InfiniteTimeSpan)
+            {
+                remaining -= timeProvider.GetElapsedTime(segmentStart);
+                if (remaining < TimeSpan.Zero) { remaining = TimeSpan.Zero; }
+            }
+            Release();
+        }
+
+        private void Release()
         {
             linked.Dispose();
             timer.Dispose();
+            linked = null;
+            timer = null;
+        }
+
+        public void Dispose()
+        {
+            if (timer != null) { Release(); }
         }
     }
 

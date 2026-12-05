@@ -243,9 +243,11 @@ public partial class App : System.Windows.Application
         AppFontService.ApplyFontFamily(BeMusicSeeker.Properties.Settings.Default.CustomTableFontFamily, AppFontRole.Table);
         AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
         base.DispatcherUnhandledException += Application_DispatcherUnhandledException;
-        _ = TempDirectoryPublisher.StartCleanupStaleDirectoriesAsync(
+        // 設定値は同期的に受け取り、管理ルートの確定と過去のセッションの回収はバックグラウンドで行う。UIスレッドでは待たない。
+        _ = TempDirectoryPublisher.StartAsync(
+            BeMusicSeeker.Properties.Settings.Default.TempDirectoryPath,
             message => NLogWrapper.FileLogger?.Info(message),
-            (path, ex) => NLogWrapper.FileLogger?.Warn(ex, "temp_startup_cleanup_failed path=" + path));
+            (path, ex) => NLogWrapper.FileLogger?.Warn(ex, "temp_startup_failed path=" + path));
     }
 
     private async Task HandleStartupFailureAsync(Exception exception)

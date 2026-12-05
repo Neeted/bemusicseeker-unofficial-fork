@@ -102,7 +102,7 @@
     <PackageReference Include="LivetCask.Core" />
     <PackageReference Include="LivetCask.EventListeners" />
     <PackageReference Include="LivetCask.Mvvm" />
-    <PackageReference Include="Microsoft.Xml.SgmlReader" />
+    <PackageReference Include="AngleSharp" />
     <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="sqlite-net-pcl" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />

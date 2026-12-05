@@ -135,19 +135,6 @@ Redistribution Notes:
 - Include the MIT text and copyright notice.
 
 ================================================================================
-11) SgmlReader
-================================================================================
-Status: GREEN
-Component: Microsoft.Xml.SgmlReader 1.8.30 (SgmlReaderDll.dll)
-Copyright: Microsoft Corporation; MindTouch
-License: Apache-2.0
-Source: https://www.nuget.org/packages/Microsoft.Xml.SgmlReader/1.8.30 (upstream: https://github.com/lovettchris/SgmlReader)
-License Text: third_party/licenses/11-Apache-2.0.txt
-Redistribution Notes:
-- The package-owned SgmlReaderDll.dll is used at version 1.8.30.
-- Retain Apache 2.0 license text and copyright notice.
-
-================================================================================
 12) SQLite
 ================================================================================
 Status: GREEN
@@ -314,6 +301,17 @@ Redistribution Notes:
 - Include the copyright notice and MIT text.
 
 ================================================================================
+24) AngleSharp
+================================================================================
+Status: GREEN
+Component: AngleSharp 1.11.0 (AngleSharp.dll, included in BeMusicSeeker.exe)
+Copyright: Copyright (c) 2013 - 2026 AngleSharp
+License: MIT
+Source: https://www.nuget.org/packages/AngleSharp/1.11.0
+License Text: third_party/licenses/24-AngleSharp-MIT.txt
+Redistribution Notes: Include the upstream copyright notice and complete MIT license.
+
+================================================================================
 Action summary for GitHub release readiness
 ================================================================================
 Blockers that must be addressed immediately (RED):
@@ -328,7 +326,7 @@ Ready for release (GREEN):
   7z.dll, Livet, NLog, MIT runtime dependencies for .NET,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  SgmlReaderDll.dll, bms_vorbis.dll,
+  AngleSharp, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   Fonts "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 

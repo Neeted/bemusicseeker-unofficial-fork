@@ -38,7 +38,8 @@ internal static class SettingsRootTestFixture
         ISettingsDialogPlayerFactoryPort? playerFactoryPort = null,
         ISettingsDialogPlaybackRuntimePort? playbackRuntimePort = null,
         IUiDialogService? dialogs = null,
-        Func<MainWindowViewModel, LibraryFileMutationCapability, Task>? reloadScoresOnlyUnderAdmission = null)
+        Func<MainWindowViewModel, LibraryFileMutationCapability, Task>? reloadScoresOnlyUnderAdmission = null,
+        Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>? temporaryDirectoryResolution = null)
     {
         IUiDialogService settingsDialogs = dialogs ?? UndeclaredDialogs.Create();
         var composition = new ApplicationComposition(
@@ -46,7 +47,7 @@ internal static class SettingsRootTestFixture
             settingsEditSession: settingsSession,
             reportSettingsApplyFailure: reportSettingsApplyFailure ?? (_ => { }),
             uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher),
-            applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup),
+            applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup, temporaryDirectoryResolution),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             settingsDialogService: settingsDialogs,
             fileDbMutationDialogService: settingsDialogs,
@@ -93,7 +94,8 @@ internal static class SettingsRootTestFixture
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 audioSettingsGateway: new TestAudioSettingsGateway(),
                 audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(),
-                operationAdmission: composition.OperationAdmission);
+                operationAdmission: composition.OperationAdmission,
+                uiScheduler: TestUiScheduler.CreateDefault());
             viewModel.SettingDialog.Dispose();
             typeof(MainWindowViewModel)
                 .GetProperty("SettingDialog", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!

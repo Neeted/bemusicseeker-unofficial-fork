@@ -344,7 +344,7 @@ internal sealed class MainWindowPlaylistTablesReloadTerminal
 /// </summary>
 internal sealed class MainWindowPlaylistUrlAcquisitionTerminal
 {
-    private readonly Func<Uri, Task> runSinglePlaylistUrlAsync;
+    private readonly Func<object, bool, Task> runSinglePlaylistUrlAsync;
 
     private readonly Func<IReadOnlyList<object>, bool, Task> runPlaylistUrlActionAsync;
 
@@ -360,7 +360,7 @@ internal sealed class MainWindowPlaylistUrlAcquisitionTerminal
     /// <param name="runExternalPackageLookupAsync">有効行の固定スナップショットを受け取る入口。</param>
     /// <param name="captureAvailability">有効行の範囲に対するメニュー可否の問合せ。</param>
     internal MainWindowPlaylistUrlAcquisitionTerminal(
-        Func<Uri, Task> runSinglePlaylistUrlAsync,
+        Func<object, bool, Task> runSinglePlaylistUrlAsync,
         Func<IReadOnlyList<object>, bool, Task> runPlaylistUrlActionAsync,
         Func<IReadOnlyList<object>, Task> runExternalPackageLookupAsync,
         Func<object, IReadOnlyList<object>, PlaylistUrlContextMenuAvailability> captureAvailability)
@@ -378,10 +378,11 @@ internal sealed class MainWindowPlaylistUrlAcquisitionTerminal
     /// <summary>
     /// URLセルのクリックを自動取得条件を持つ既存入口へ渡します。
     /// </summary>
-    /// <param name="url">実セルから解決した元URL。</param>
+    /// <param name="row">クリックしたセルの行。</param>
+    /// <param name="isDiffUrl">差分の列ならtrue。</param>
     /// <returns>所有者の操作終端まで待つTask。</returns>
-    internal Task RunSinglePlaylistUrlAsync(Uri url)
-        => runSinglePlaylistUrlAsync(url);
+    internal Task RunSinglePlaylistUrlAsync(object row, bool isDiffUrl)
+        => runSinglePlaylistUrlAsync(row, isDiffUrl);
 
     /// <summary>
     /// 本体・差分の右クリック操作を固定行で渡し、所有者が単体のブラウザー起動と複数行の一括取得を判断します。

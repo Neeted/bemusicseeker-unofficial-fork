@@ -18,9 +18,9 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 
 | profile | 自動整形 | 実行するmodule | 必須ID |
 | --- | --- | --- | --- |
-| `dev` | なし | ReleaseのCore、Windows（3分類）、Scenariosの `Daily` カテゴリ | Scenarios: `SC-01`、`SC-02`、`SC-09` |
+| `dev` | なし | ReleaseのCore、Windows（6実行）、Scenariosの `Daily` カテゴリ | Scenarios: `SC-01`、`SC-02`、`SC-09` |
 | `verify` | 変更したC# | `dev` と同じ | `dev` と同じ |
-| `full` | 全体 | ReleaseのCore・Scenarios（全件）・Desktopを各1回、Windows（3分類） | 下表 |
+| `full` | 全体 | ReleaseのCore・Scenarios（全件）・Desktopを各1回、Windows（6実行） | 下表 |
 | `compatibility` | なし | Compatibilityの指定suite | なし |
 | `performance` | なし | Performanceの指定suite | なし |
 
@@ -28,7 +28,7 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 
 | module | 必須ID |
 | --- | --- |
-| Scenarios | `SC-01`、`SC-02`、`SC-05`、`SC-09`、`SC-10A`、`SC-10B`、`SC-11`、`SC-12`、`SC-13`、`SC-14`、`SC-ExistingData`、`SC-CurrentUpdate` |
+| Scenarios | `SC-01`、`SC-02`、`SC-05`、`SC-09`、`SC-10A`、`SC-10B`、`SC-10C`、`SC-11`、`SC-12`、`SC-13`、`SC-14`、`SC-ExistingData`、`SC-CurrentUpdate` |
 | Desktop | `DT-01`、`DT-02`、`DT-03`、`SC-16`、`SC-15A`、`SC-15C` |
 
 明示した導入先が消失した後の再読込・再選択は `SC-05` で確認します。DesktopはScenariosの後に単一workerで実入力を専有します。
@@ -154,6 +154,7 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 
 - `full` は製品のpublish・ZIPの再生成・固定旧版の再取得を行いません。テストとその依存部品のビルドは行います。
 - `DistributionCatalog.ReadFromEnvironmentAsync(repository, deadline)` は、呼出し元が明示したリポジトリの追跡済みの指定を正本として旧版の識別情報を照合し、全ZIPの実体を検査します。未指定・不正・欠落は失敗とし、別配布候補の目録の探索や代替の生成を行いません。生成したツールの世代にかかわらず、同じ実体条件を満たす配布候補の目録を受理します。
+- 同じテストプロセス内では、検査に成功した目録パスとリポジトリの組について成功結果を再利用し、全ZIPの検査を繰り返しません。失敗は記憶せず、次の呼出しが改めて全検査を行います。環境変数が未指定なら、成功済みでも失敗します。配布物を展開するときのZIPの大きさとSHA-256の検査は、再利用の対象外として毎回行います。
 - Nextは独立した生成・版・配布構成を検査し、現行更新の受入はCurrentの配置へCurrent ZIPを適用する既存の保証を維持します。
 
 `full` はCurrent ZIPを実行専有の `application/` へ一回展開し、`BMS_TEST_APPLICATION_ROOT` と `BMS_TEST_DISTRIBUTION_CATALOG` を子プロセスへ渡します。
@@ -182,12 +183,23 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 
 各選択moduleは、ビルド済みのMTP実行ファイルを直接起動し、専有の結果ディレクトリ、TRX、`--minimum-expected-tests 1`、標準のrunsettingsを渡します。
 
-Windowsは同じアセンブリを、`Windows.Shell`（MainWindow・Playlist）、両カテゴリ以外（`Windows.Remaining`）、`Windows.Settings` の3実行に分け、各1workerとします。カテゴリのないケースは `Windows.Remaining` へ入り、追加のfilterのOR全体を分類条件とANDします。UI枠へはこの順で要求し、通常の所要が最短の `Windows.Settings` を最後に回します。
+Windowsは同じアセンブリを、クラスに付けた `TestCategory` で次の6実行に分け、各1workerの別プロセスで動かします。UI枠へはこの順で要求し、所要が長い実行を先に要求し、短い `Windows.SettingsCompletion` と `Windows.Settings` を後に回します。
 
-- CPU予算Bを1〜16へ制限し、UIを使う実行の同時数Wは `clamp(B/4の整数部, 1, 3)`、Coreは `max(1, B-W-1)` workerです。
-- CoreとUIを使う実行を並行させます。`dev`・`verify` のDaily Scenariosは同じ上限のUI枠への最初の要求として開始し、Windowsの3実行が続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で終え、排他を取得するWindowsのケースが段階の終盤で最長の実行を待たせないようにします。
-- `full` だけは、全Windows実行の所有対象が終端した後にScenariosを開始します。
-- B=1のときだけ全体を逐次実行し、W=1でも3要求を省略しません。
+| ExecutionId | 選択するケース |
+| --- | --- |
+| `Windows.ShellWorkspace` | カテゴリ `Windows.ShellWorkspace`（MainWindowの保守操作とPlaylistワークスペース） |
+| `Windows.Shell` | カテゴリ `Windows.Shell`（上記以外のMainWindow・Playlist） |
+| `Windows.Library` | カテゴリ `Windows.Library`（ライブラリ・導入・保守・走査・譜面操作など） |
+| `Windows.Remaining` | 他の5分類のカテゴリをすべて持たないケース |
+| `Windows.SettingsCompletion` | カテゴリ `Windows.SettingsCompletion`（設定ダイアログの編集確定・カテゴリ保存など） |
+| `Windows.Settings` | カテゴリ `Windows.Settings`（上記以外の設定ダイアログ） |
+
+一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないクラスは `Windows.Remaining` へ入り、追加のfilterのOR全体を各実行の分類条件とANDします。
+
+- CPU予算Bを1〜16へ制限し、UIを使う実行の同時数Wは `clamp(B/2の整数部, 1, 7)`、Coreは `max(1, B-W+1)` workerです。
+- Bが2以上の `dev`・`verify` ではCoreを先に起動し、UI枠ではDaily Scenariosを最初に開始してからWindowsの6実行が上の順で続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で実行し、排他を取得するWindowsのケースの待機が段階の終盤に残らないようにします。
+- Bが2以上の `full` では、全Windows実行の所有対象が終端してから、CoreとScenariosを互いの終端を待たずに開始します。Scenariosの所有対象が終端するとDesktopを開始します。DesktopはCoreと並行できます。
+- B=1ではCore、上表のWindowsの6実行、Scenarios、選択時のDesktopの順に一つずつ実行します。前の実行の所有対象が終端したら次を開始します。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有し、ExecutionId別にrunsettings・TRX・実行領域・profile・Jobを分離します。
 
 各moduleは直接実行でも、同じドライブ直下の基底に専有の実行領域を準備します。リポジトリの監視下やOSのシステム一時フォルダーへケース入力を置きません。

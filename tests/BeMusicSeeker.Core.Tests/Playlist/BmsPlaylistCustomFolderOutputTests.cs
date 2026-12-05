@@ -4421,7 +4421,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
         Assert.IsTrue(Directory.Exists(shared));
     }
 
-    /// <summary>実詳細編集のDB保存、LR2出力、BMT準備・取消を分け、DB前失敗だけ旧levelへ戻します。空receiptのconsumer故障と実LR2警告の表示・診断故障を区別し、元結果を保って配送終端まで受付と編集状態を保持し、次の明示編集を保存します。各実Task終端後の開始gate解除も確認し、終了取消後の新保存成功は要求しません。</summary>
+    /// <summary>実詳細編集のDB保存、LR2出力、BMT準備・取消を分け、DB前失敗だけ旧levelへ戻します。空receiptのconsumer故障と実LR2警告の表示・診断故障を区別し、元結果を保って配送終端まで受付と編集状態を保持し、次の明示編集を保存します。BMTとLR2の集約警告でも表名・出力先の全文を保ち、自由記述の原因を短くします。各実Task終端後の開始gate解除も確認し、終了取消後の新保存成功は要求しません。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
     // 空receiptでは表示を試みずconsumerだけを故障させる。実表示故障はLR2書込み失敗から生成されたWarningへ重ねる。
@@ -4472,8 +4472,18 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             var diagnosticFailure = new InvalidOperationException("detail receipt diagnostic failed");
             var requiredProjectionFailure = new InvalidOperationException("detail required projection failed");
             bool failPresentation = failureStage == "output_notification";
+            string bmtFailurePath = Path.Combine(tempDirectory, string.Concat(Enumerable.Repeat(@"共通  入力\", 40)), "末尾.bmt");
+            string bmtCause = new('x', 450);
+            bool bmtFailureReported = false;
             Func<CustomFolderOutputSettingsSnapshot> getOutputSettings = () =>
             {
+                if (injectFailure && failPresentation && !bmtFailureReported)
+                {
+                    // 同じ受付の中で届くBMT出力失敗を、実際の報告入口からLR2の出力失敗と同じ収集先へ渡します。
+                    bmtFailureReported = true;
+                    (workspace ?? throw new AssertFailedException("編集の前に作業領域が必要です。"))
+                        .ReportBmtOutputFailures([new(bmtFailurePath, bmtCause)]);
+                }
                 if (injectFailure && failureStage == "preparation") { throw preparationFailure; }
                 return outputSettings;
             };
@@ -4484,9 +4494,9 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             var table = new BMSTable
             {
                 playlist_id = 7303,
-                name = "LevelTable",
+                name = failPresentation ? "表  " + new string('名', 204) + "末尾" : "LevelTable",
                 symbol = "LT",
-                Output_dir = "LevelTable",
+                Output_dir = failPresentation ? "出力先  LevelTable" : "LevelTable",
                 ignore_folder_output = LR2SongDBExtended.playlist.CustomFolderType.AllFolders
                     & ~LR2SongDBExtended.playlist.CustomFolderType.LevelFolder,
                 entries = [entry]
@@ -4635,8 +4645,20 @@ public sealed class BmsPlaylistCustomFolderOutputTests
                 UiMessageRequest warning = dialogs.MessageRequests.Single();
                 Assert.AreEqual(System.Windows.MessageBoxImage.Exclamation, warning.Icon);
                 Assert.AreEqual(Resources.MessageBoxTitle_Warning, warning.Caption);
-                Assert.AreEqual(string.Format(Resources.Warn_CustomFolderOutputFailed, table.name,
-                    Path.Combine(providerOutputBaseDir, table.Output_dir)), warning.MessageBoxText);
+                string outputDirectory = Path.Combine(providerOutputBaseDir, table.Output_dir);
+                if (failPresentation)
+                {
+                    StringAssert.Contains(warning.MessageBoxText, string.Format(Resources.Notice_GroupedCount, 2));
+                    StringAssert.Contains(warning.MessageBoxText, table.name);
+                    StringAssert.Contains(warning.MessageBoxText, outputDirectory);
+                    StringAssert.Contains(warning.MessageBoxText, bmtFailurePath);
+                    StringAssert.Contains(warning.MessageBoxText, bmtCause[..199] + "…");
+                    Assert.IsFalse(warning.MessageBoxText.Contains(bmtCause[..200], StringComparison.Ordinal));
+                }
+                else
+                {
+                    Assert.AreEqual(string.Format(Resources.Warn_CustomFolderOutputFailed, table.name, outputDirectory), warning.MessageBoxText);
+                }
             }
             else
             {

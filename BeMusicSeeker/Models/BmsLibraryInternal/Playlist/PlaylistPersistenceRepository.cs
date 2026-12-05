@@ -437,7 +437,7 @@ internal sealed class PlaylistPersistenceRepository
         string savepoint = db.SaveTransactionPoint();
         try
         {
-            DeleteEquivalentEntries(db, originalEntry);
+            DeleteEquivalentEntries(db, originalEntry, original: true);
             DeleteEquivalentEntries(db, entry);
             db.InsertOrReplace(entry, typeof(LR2SongDBExtended.playlist_entry));
             if (owningTable != null)
@@ -500,7 +500,7 @@ internal sealed class PlaylistPersistenceRepository
                 {
                     if (change.Before != null)
                     {
-                        DeleteEquivalentEntries(db, change.Entry);
+                        DeleteEquivalentEntries(db, change.Entry, original: true);
                     }
                 }
                 foreach ((BMSTableEntry _, BMSTableEntry candidate) in mutation.Additions)
@@ -646,11 +646,18 @@ internal sealed class PlaylistPersistenceRepository
     }
 
     /// <summary>保存候補の旧新キーに影響する DB 行だけを取得し、transaction 内の短命 rowid で削除します。</summary>
-    private static void DeleteEquivalentEntries(LR2SongDBExtended db, BMSTableEntry entry)
+    private static void DeleteEquivalentEntries(LR2SongDBExtended db, BMSTableEntry entry, bool original = false)
     {
         if (!entry.playlist_id.HasValue) { return; }
         var args = new List<object>();
-        string sql = BuildEquivalentEntryLookupSql(entry, args);
+        string sql;
+        if (original && !entry.is_removed && entry.md5 != null)
+        {
+            // 旧版のMEMO編集で所持譜面のtitleで別行が保存されても、表示元の生存所属をまとめて更新・削除する。
+            sql = CandidateSelectPrefix + "md5 COLLATE NOCASE = ? AND ifnull(folder, '') = ? AND ifnull(is_removed, 0) = 0";
+            args.AddRange([entry.playlist_id.Value, entry.md5, entry.folder ?? string.Empty]);
+        }
+        else { sql = BuildEquivalentEntryLookupSql(entry, args); }
         foreach (PlaylistEntryRowLocator row in db.Query<PlaylistEntryRowLocator>(sql + ";", [.. args]))
         {
             db.Execute("DELETE FROM playlist_entry WHERE rowid = ?;", row.RowId);

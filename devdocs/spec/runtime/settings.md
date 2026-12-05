@@ -123,7 +123,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 - 変更・確定のボタンは、適用できる局所差分がある場合に強調表示し、不要なときは無効にします。取消は、無効な入力を含む取消可能な編集があるときだけ有効です。レコードは選択中の一件で判断し、他のレコードの変更では有効にしません。BMSの明示再保存、出力先の明示再選択、BMTの同じ値での全表の再更新は、差分がない場合も最新の入力で実行できます。
 - 環境の選択は、スタンドアローンとLR2連携を、等幅の二列・同じ高さのRadioButtonのカードにし、名称を一回と、折り返す説明を表示します。通常設定と初期環境設定で共通です。カードの全表面と標準のキー入力から確認の経路へ渡し、`IsEnvironmentSelectionEnabled`、一方向の選択表示、確認一回を保持します。設定の実操作中に入口で拒否した場合は、両方のRadioとViewModelの選択を保存済みのモードへ再通知し、確認・保存・再起動を開始しません。実際の保存の開始後に失敗した場合は、今回の入力を保持して明示的な再操作を可能にし、選択の表示を設定値への単純な双方向のBindingに置き換えません。
 
-詳細設定は「メッセージ表示」「初期化」「LR2連携」「通信」「危険な操作」を持ち、起動時の保留の選択は「初期化」に置きます。音声設定は、出力設定、音量、専用テスト、詳細な音声設定を別々のセクションにします。プレイリストのURL対応表とプリセット、バックアップ、危険な削除操作は、それぞれの目的が分かる見出しで示します。「このソフトについて」は、バージョン、ライセンス、リンク、読取専用のリリースノートを扱います。リリースノート画面は設定画面を所有者とし、設定編集の状態を持ちません。
+詳細設定は「メッセージ表示」「初期化」「LR2連携」「通信」「一時フォルダ」「危険な操作」を持ち、起動時の保留の選択は「初期化」に置きます。音声設定は、出力設定、音量、専用テスト、詳細な音声設定を別々のセクションにします。プレイリストのURL対応表とプリセット、バックアップ、危険な削除操作は、それぞれの目的が分かる見出しで示します。「このソフトについて」は、バージョン、ライセンス、リンク、読取専用のリリースノートを扱います。リリースノート画面は設定画面を所有者とし、設定編集の状態を持ちません。
 
 設定ページ内の意味上の重複した見出しは整理し、言語・テーマ・音量・録音ファイル名・LR2プレイログの単純な囲みを除きます。
 
@@ -301,21 +301,53 @@ falseで省略するのは、導入先が未設定の保留パッケージを新
 
 ### 通信設定
 
-詳細設定ページの「通信」節（危険な操作の節より前）に、通信の6値を整数の入力欄で置きます。値は正の整数で保存し、範囲と既定値は次のとおりです。
+詳細設定ページの「通信」節（危険な操作の節より前）に、通信の整数入力欄と、BMS自動収集の収集元一覧を置きます。整数値の範囲と既定値は次のとおりです。
 
 | 設定キー | 意味（単位） | 既定 | 下限 | 上限 |
 | --- | --- | --- | --- | --- |
 | `ExternalTableSyncMaxConcurrency` | 外部難度表の同時取得数（表） | 32 | 1 | 64 |
 | `UrlDownloadMaxFileSizeMiB` | 譜面・アーカイブの1ファイル上限（MiB） | 512 | 1 | 16384 |
+| `UrlDownloadPageLimitMiB` | 配布ページの解析上限（MiB） | 10 | 1 | 512 |
 | `UrlDownloadIdleTimeoutSeconds` | ファイル取得の応答待ち・無受信時間（秒） | 30 | 5 | 600 |
+| `PlaylistUrlImportConcurrency` | 本体・差分URL取り込みの並列数（件） | 5 | 1 | 16 |
+| `UrlDownloadHostConcurrency` | 同じホストへの同時取得数（件） | 5 | 1 | 16 |
 | `ExternalTableRequestTimeoutSeconds` | 外部難度表の取得期限（秒） | 300 | 10 | 3600 |
 | `ExternalTableHtmlLimitMiB` | 外部難度表のHTML上限（MiB） | 10 | 1 | 512 |
 | `ExternalTableJsonLimitMiB` | 外部難度表のJSON上限（MiB） | 100 | 1 | 512 |
+| `BmsCollectionConcurrency` | BMS自動収集全体の並列数（件） | 5 | 1 | 16 |
+| `BmsSearchRequestIntervalMilliseconds` | BMS SEARCH のAPIへの送信開始の間隔（ミリ秒） | 600 | 0 | 10000 |
 
 - 確定はEnterとフォーカス移動で行い、有効な値だけを項目ごとに即時保存します。前後の空白は許し、Invariantの10進整数として読みます。
+- 上下ボタンは、テキスト欄の枠の内側の右端に上下2段で置きます。欄の高さは通常のテキスト欄と同じで、入力した文字はボタンの左までに表示します。
+- 上下ボタンと、テキスト欄にキーボードフォーカスがあるときの上下キー・マウスホイールは、その時点で表示している入力を基準に1ずつ増減して確定します。無効な入力や範囲外になる増減は、表示と保存値を保ちます。フォーカス外ではホイールをページのスクロールに渡します。
 - 空・空白だけ・整数以外・範囲外・int64を超える桁は保存せず、例外も出しません。直前の保存値は変わらず、入力した文字列を残して、その欄を下限・上限を埋め込んだ共通文言のErrorにします。有効な値の確定でエラーが消え、ある欄のエラーは別の欄の保存を妨げません。設定画面を表示し直すと保存値を表示してエラーを消します。
-- HTML上限とJSON上限は独立で、大小関係を制約しません。
+- 配布ページの解析上限は、譜面URLの取込みと自動収集で配布リンクを探すときに使います。外部難度表の登録・再読込みに使うHTML上限・JSON上限とは独立しています。これらの上限の大小関係は制約しません。
+- 本体URLと差分URLの一括取り込みは、同じ並列数を使います。この値はBMS自動収集の並列数とは別に保存します。型付きの設定アクセサーは1～16を保持し、範囲外の整数値を既定の5として扱います。
+- BMS自動収集の並列数は6～16でも保存します。その確定値では欄の直下に、サーバー負荷のため5以下を推奨し、LR2oraja Endless Dream と Ginger-Downloader の並列数は5である旨をWarningで示します。1～5では警告を表示せず、無効な入力を確定したときは範囲のErrorを表示します。
+- 同じホストへの同時取得数は、本体・差分URL取り込みとBMS自動収集の両方で、同じ配布ホストへ同時に送る要求の上限です。一つの配布ホストに取得が集中しても各操作の既定の並列数を使えるよう、ホスト上限の既定値も5件とします。3項目の値は個別に設定できます。「本体・差分URL取り込みの並列数」の直後に置き、警告は出しません。`api.bmssearch.net` は、この値にかかわらず同時1です。
+- BMS SEARCH への照会間隔は、`api.bmssearch.net` への送信開始の間隔に使います。BMS SEARCH を有効にした自動収集の譜面・作品の照会と作品検索に適用し、「BMS自動収集全体の並列数」の直後に置きます。0は有効値で、間隔を空けません（同時1は変わりません）。同時取得数を1にした一般のホストには適用しません。確定値が600未満のときは、欄の直下に、サーバー負荷を避けるため600ミリ秒以上を推奨する旨をWarningで示します。600以上では表示しません。
 - 保存した値は次に開始する操作から使い、進行中の操作は開始時の値を使い続けます。適用の契約は[URL・外部APIからの取得](../playlist/downloads.md)に従います。
+
+「BMS自動収集の収集元」は上から優先順に使います。初期の順序と有効性は GingerRush（ON）、Konmai（OFF）、URL1/URL2（ON）、BMS SEARCH（ON）、LR2IR Archive（ON）です。行のチェックで有効性を、上下ボタンで優先順を変更し、操作ごとに収集元の項目だけを即時保存します。無効な行も並べ替えられ、全行を無効にした状態も保存できます。操作には有効な収集元だけを保存された優先順で渡します。BMS SEARCH の有効設定は譜面APIの照会と通常候補の後の作品検索に使います。行URLと手動取込みは、指定された公式作品URLの配布ページを直接取得します。
+
+収集元は単一選択の枠付き一覧に全行を表示し、一覧の右に上下ボタンを置きます。一覧自体はスクロールせず、一覧の上のホイールはページのスクロールに渡します。
+
+- 上下ボタンは選択中の行を一つ移し、移動後も同じ行を選択します。未選択のときは両方、先頭行では「上へ」、末尾行では「下へ」が無効です。設定画面を開いた直後は未選択です。
+- 押したボタンが端に達して無効になった場合は、フォーカスを移動した行へ移します。有効なままの場合は、フォーカスを押したボタンに残します。
+- チェックボックスのクリックは、その行の有効性を切り替えて、その行を選択します。収集元名のクリックは行の選択だけを行います。行にフォーカスがあるときのSpace（修飾キーなし）は、その行の有効性を切り替えます。
+
+### 一時フォルダの設定
+
+詳細設定ページの「一時フォルダ」節（通信の節の後、危険な操作の節より前）に、管理一時領域の親フォルダ `TempDirectoryPath` を指定する欄を置きます。入力と参照は共通のパス選択部品を使い、欄の名称は「一時フォルダの場所」です。管理ルートの確定、既定への退避、警告の契約は[一時ファイルの管理](../core/managed-temp-files.md#一時フォルダの設定)に従います。
+
+- 保存値は前後の空白を除きます。既定は空で、既定の場所（`%TEMP%\BeMusicSeeker\`）を使います。保存は他の項目と同じ個別の保存で、ほかの設定を巻き込みません。
+- 確定はEnter・フォーカス移動・フォルダ選択で行い、空以外は次の順に検査して、有効な値だけを即時保存します。拒否した入力は保存せず、直前の保存値を保って欄をErrorにします。有効な確定でエラーが消え、設定画面を表示し直すと保存値を表示してエラーを消します。
+  1. 完全修飾の絶対パスである。
+  2. 存在するフォルダである。
+  3. 指定フォルダ直下の管理ルートが、登録済みのBMSルートの内側または同一でない（管理ルートの内側に登録済みのBMSルートがある場合は拒否しない）。
+  4. 使用中のセッションと同じ確立を、一時的なセッションで試して成功する。試行のセッションは成功・失敗を問わず片付ける。
+- 設定の直下に、このプロセスが実際に使っている場所を、確定後にだけ表示します。保存しても表示は変わらず、変更は次回起動から反映する旨の説明を節に置きます。
+- 指定した一時フォルダを使えず既定の場所へ退避している間は、欄の直下に、指定値と原因を示すWarningを表示します。
 
 ### 取り込み後の自動推定に続く導入
 
@@ -746,7 +778,8 @@ setterや、通常の走査・表の編集・出力・同期では、組込み�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 通信設定の入力・検証・接続 | [`SettingsDialogViewModel.Network`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Network.cs)、[`AdvancedSettingsPage`](../../../BeMusicSeeker/Views/Settings/Pages/AdvancedSettingsPage.xaml) | `SettingsDialogBehaviorTests.NetworkField_*` と `NetworkFields_*` は6欄ごとの保存・拒否・エラー・独立・表示し直し、`SettingsWindowCompiledBehaviorTests.AdvancedPageNetworkFieldsCommitWithEnterAndFocusLossAndShowRangeError` は実BAMLの欄の特定とEnter・フォーカス移動の確定 |
+| 通信設定の入力・検証・接続 | [`SettingsDialogViewModel.Network`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Network.cs)、[`AdvancedSettingsPage`](../../../BeMusicSeeker/Views/Settings/Pages/AdvancedSettingsPage.xaml)、[`SettingsIntegerInput`](../../../BeMusicSeeker/Views/Settings/SettingsIntegerInput.xaml) | `SettingsDialogBehaviorTests.NetworkField_*` と `NetworkFields_*` は配布ページの解析上限、同時取得数、照会間隔（0は有効値、600未満の警告）を含む各欄の保存・拒否・エラー・独立・表示し直し、`SettingsWindowCompiledBehaviorTests.AdvancedPageNetwork*` は実BAMLでEnter・フォーカス移動・増減と検証表示、フォーカスとホイール操作、上下ボタンが欄の内側に収まる配置と欄の高さ、`AdvancedPageCollectionSourceListMovesSelectedRowAndPersistsToggles` は選択した行の上下移動・上下ボタンの可否・移動後の選択とフォーカス・チェックとSpaceによる切替えの保存・保存失敗時の表示、`AdvancedPageCollectionSourceListShowsAllRowsAndPassesWheelToPage` は全行の表示・ホイールの受渡し・収集元名の入力の到達先・自動化識別子 |
+| 一時フォルダの入力・検証・現在使用中の場所・退避の警告 | [`SettingsDialogViewModel.TempDirectory`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.TempDirectory.cs)、[`AdvancedSettingsPage`](../../../BeMusicSeeker/Views/Settings/Pages/AdvancedSettingsPage.xaml)、[`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs) の `HandleBrowseTempDirectory` | `SettingsDialogBehaviorTests.TempDirectoryField_*` が、検査の各条件、拒否時の保存値の保持、確定後にだけ表示する現在使用中の場所と退避の警告を確認し、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) の `AdvancedPageTempDirectory*` が、実画面のEnter・フォーカス移動・フォルダ選択の接続と表示を確認する。 |
 | 不備の一覧の生成・並び・作り直しの時機、局所候補の不参照、開始ボタンの可否 | [`SettingsDialogViewModel.Deficiencies`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Deficiencies.cs) の `BuildDeficiencies`・`RefreshDeficiencies`・`RefreshStartupDeficiencies`、[`SettingsDeficiency`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDeficiency.cs)、`CanStartEnvironment` | [`SettingsDeficiencyListTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDeficiencyListTests.cs) の `DeficiencyList_AssignsEachConfirmedFailureToContractPageFieldAndReason` が、有効な基準から1か所崩した各行（LR2のsong.db・設定XML、LR2ディレクトリが空のsong.db欠落、LR2環境の行による出力先・導入先の抑止、登録済みBMSディレクトリなし、親子の検索ルート、スタンドアロンのルートなし、スタンドアロンで残った出力先と同じ導入先、スコアDB、beatorajaのルート、画像、uBMplay、LR2本体、通常・ROOTの未設定と未設定を除いた文字種の検査、追加の名前重複・重なり、導入先の未設定・出力先と同じ・出力先の配下・それ以外、LR2バックアップ、スタンドアロンのバックアップ、有効な基準）のページ・欄・理由と、空と開始可否の一致を、`DeficiencyList_OrdersByPageListThenCurrentCheckOrder` が並びを、`BmsDirectoriesField_ShowsOnlyUnconfirmedGuidanceWhileCandidateDiffersAndRestoresConfirmedReason` がBMS候補が未確定の間の欄の理由・状態と一覧の不変、候補を戻す編集・取消・確定での復帰を、`BmsDirectoriesField_GuidesToLr2DirectoryOnlyWhileConfirmedLr2ConfigIsUnresolved` がLR2設定を解決できない間だけの案内を、`DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemSaveReopenAndLanguageChange` が局所候補・画面外の変更での不変と、項目保存・確定の終端・表示開始・言語変更での作り直しと通知、内容が同じ作り直しで一覧を差し替えないことを確認する。`SettingDialogCategoryPersistenceTests.CompiledInitialLr2OutputPickers_SaveEachRequiredPlacementBeforeAllowingInitialization` は初回の出力先の段階保存ごとの一覧・実際の開始ボタン・案内欄を確認する。`StartupUnresolvedLr2Config_ListsLr2EnvironmentAndSuppressesDependentRowsUntilNextRefresh`（LR2ディレクトリの保存値あり・空、登録済みBMSディレクトリなし）が、設定画面ではLR2設定を解決できる確定値で起動時検査が設定XMLを解決できなかったと報告した場合のLR2環境の行と理由の選択、出力先・導入先・BMSディレクトリの追加を求める行と出力先・導入先の欄の検証表示の抑止、無関係な行の維持、次の作り直しでの復帰を確認する。起動経路で設定XMLを解決できなかった場合のLR2環境の行は、`SettingDialogEnvironmentConfirmationTests.UnconfiguredLr2ModeSave_ExplicitStartAndFreshStartupRequireSettings` が確認する。BMTの表の出力先なしは、有効なルートでは表の出力先が既定値へ解決されるため実FSで作れず、自動テストでは確認していない。 |
 | BMSディレクトリ同士の同一・親子関係を両モードで拒否する（追加・確定・不備の一覧・起動時検査） | `SettingsDialogViewModel` の `AddBmsSearchRootPathsCoreAsync`・`ThrowIfBmsRootAdditionOverlaps`・`CheckBmsRootsBeforeConfirmation`・`BuildDeficiencies`・`CollectNestedBmsSearchRootConflicts` | Core の `SettingDialogCustomFolderOutputBaseTests.CollectNestedBmsSearchRootConflicts_DetectsParentChildOnly` が判定の条件（接頭辞だけ共通の兄弟、大文字小文字と末尾の区切り、存在しないパス、入力順）を確認する。Windows の `SettingsDialogBehaviorTests.BmsRootAddition_RejectsSameOrNestedRootsAndAcceptsPrefixSibling` は両モードで、候補の子・親・表記違いの同一・同時の親子・確定前の候補の子の追加が候補と保存媒体を変えず通知一件で拒否されることと、接頭辞だけ共通の兄弟・候補から外した確定値の子が受理されることを、`BmsRootConfirmation_RejectsNestedFinalListInBothModesUntilOneIsRemoved` は旧版の親子登録で無関係な追加は受理し、確定は親と子を示して拒否し、一方を外せば保存できて不備の行が消えることを確認する。[`SettingsDeficiencyListTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDeficiencyListTests.cs) の `DeficiencyList_AssignsEachConfirmedFailureToContractPageFieldAndReason` は単独動作の親子（子が存在しない場合を含む）の行と兄弟で行が出ないことを、`SettingDialogEditCompletionTests.InitializeAsync_StandaloneNestedRootsStopWithBmsDirectoryDeficiencyAndKeepSettings` は起動が設定不備で止まり、保存値を変えないことを確認する。保存済みの欠落・親子・順序をそのまま読むことは `BmsRootRegistrationTests.StandaloneRegistration_PreservesMissingNestedRootsAndPublishesOnlyAfterSave` が確認する。 |
 | 前提を要する有効化の候補の理由、保存済みの不整合 | `SettingsDialogViewModel.Deficiencies` の欄の理由、`CanConfirmBmtSettings`、`CommitBmtSettingsCoreAsync`、`CommitScoreSettingsCoreAsync` | `SettingsDeficiencyListTests.UnmetPrerequisiteCandidates_ShowFieldReasonWithoutSavingAndClearWhenResolved`（スコアのルート・score.db、画像、BMTのルート、uBMplay、BMIIDXView）が理由・非保存・確定可否と確定時の理由の一致・解消を、`SavedUnmetPairs_AreListedWithFieldReasonAndClearAfterEitherFix` が保存済みの組の表示と、チェックを外す保存・前提の修正・表示開始時の再検査での解消を確認する。 |

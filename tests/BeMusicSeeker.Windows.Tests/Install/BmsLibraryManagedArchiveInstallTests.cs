@@ -11,6 +11,7 @@ using static BeMusicSeeker.TestSupport.Components.InstallServiceComponentTestSup
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed partial class BmsLibraryPackageInstallServiceTests
 {
     /// <summary>単体化する根と資源付き子、後続作品を通常フォルダ・管理ZIP・借用ZIPから実導入し、導入と保留の和に入力全譜面を各一回残します。</summary>

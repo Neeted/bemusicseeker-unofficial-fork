@@ -32,8 +32,8 @@ internal sealed class SettingsScenarioFixture : IAsyncDisposable
     internal SettingsChart B { get; }
     internal string UpdateUrl => endpoint.UpdateManifestUrl;
 
-    /// <summary>すべての期待値は製品起動前の宣言したbytesと配置から決めます。</summary>
-    internal SettingsScenarioFixture(TestWorkspace workspace, bool lr2)
+    /// <summary>すべての期待値は製品起動前の宣言したbytesと配置から決めます。<paramref name="tempFolder"/> を渡すと、起動前の設定へ一時フォルダを宣言します。</summary>
+    internal SettingsScenarioFixture(TestWorkspace workspace, bool lr2, string? tempFolder = null)
     {
         Profile = workspace.GetPath("profile");
         SettingsPath = workspace.GetPath("profile/config/user.config");
@@ -84,6 +84,7 @@ internal sealed class SettingsScenarioFixture : IAsyncDisposable
             values.BeatorajaRootPath = "";
             values.CustomTableFontSize = 11;
             values.IsLR2BackupEnabled = false;
+            if (tempFolder != null) { values.TempDirectoryPath = tempFolder; }
         });
     }
 

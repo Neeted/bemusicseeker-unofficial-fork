@@ -602,12 +602,12 @@ public sealed class PlaylistCatalogViewChangeTests
         BMSTableEntry[] entries = fixture.Playlist.BMSTables.Single().entries.ToArray();
         Assert.AreEqual(1, rows.Count);
         Assert.AreSame(entries[negated ? 1 : 0], ((PlaylistDetailRow)rows[0]).Entry);
-        fixture.Playlist.CommitBMSTableEntry(entries[0], nameof(PlaylistDetailRow.memo), "saved memo", null);
+        fixture.Playlist.CommitBMSTableEntry(entries[0], new(nameof(PlaylistDetailRow.memo), "saved memo"), null);
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreEqual(negated ? 2 : 0, rows.Count);
         using (LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDb).OpenSongDbReadOnly())
         { Assert.AreEqual("saved memo", db.ExecuteScalar<string>("SELECT memo FROM playlist_entry WHERE title = 'entry 0';")); }
-        fixture.Playlist.CommitBMSTableEntry(entries[0], nameof(PlaylistDetailRow.memo), string.Empty, null);
+        fixture.Playlist.CommitBMSTableEntry(entries[0], new(nameof(PlaylistDetailRow.memo), string.Empty), null);
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreEqual(1, rows.Count);
         Assert.AreSame(entries[negated ? 1 : 0], ((PlaylistDetailRow)rows[0]).Entry);
@@ -639,7 +639,7 @@ public sealed class PlaylistCatalogViewChangeTests
         fixture.Workspace.BeginDetailEdit(context);
         await fixture.Workspace.CompleteDetailEdit(new MainChartListCellEditEndedEventArgs(context, "changed memo", commit: true));
         BMSTableEntry hidden = fixture.Playlist.BMSTables.Single().entries[1];
-        fixture.Playlist.CommitBMSTableEntry(hidden, nameof(PlaylistDetailRow.memo), matchingTitle, null);
+        fixture.Playlist.CommitBMSTableEntry(hidden, new(nameof(PlaylistDetailRow.memo), matchingTitle), null);
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreEqual(1, rows.Count);
         Assert.AreSame(target, rows[0]);

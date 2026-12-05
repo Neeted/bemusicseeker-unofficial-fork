@@ -8,327 +8,178 @@ namespace BeMusicSeeker.Tests;
 public sealed class FileDiffReloadWorkflowOwnerTests
 {
     /// <summary>
-    /// 差分再読込み・LR2反映・playlist再受付の順を保ち、LR2実Taskの終端まで後段を開始せず受付capabilityと要求IDを引き継ぐ。
+    /// 差分で確定した出力基点を同じ要求・生存権限で反映し、局所出力の終端まで参照を開始せず、参照の終端まで結果を返しません。
     /// </summary>
     [TestMethod]
-    public async Task ReloadAsync_SuccessPreservesRequestIdentityAcrossOrderedStages()
+    public async Task ReloadAsync_AwaitsLocalOutputThenReferencesWithAcceptedRequest()
     {
-        var events = new List<string>();
-        var terminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runtime = new RecordingRuntime(events) { QueueTask = terminal.Task };
+        var outputTerminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var referencesEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var referencesTerminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var admission = new ChartFileOperationSynchronizer();
         Assert.IsTrue(admission.TryEnter(out IDisposable lease));
         using IDisposable acceptedLease = lease;
         using LibraryFileMutationCapability capability = admission.CreateMutationCapability(lease);
-        FileDiffReloadRequest? reloadRequest = null;
-        PlaylistReferenceApplyQueueRequest? playlistRequest = null;
-        var owner = new FileDiffReloadWorkflowOwner(
-            request =>
-            {
-                reloadRequest = request;
-                events.Add("reload");
-                return Task.FromResult(new LibraryFileInitializationResult());
-            },
-            CreateSyncOwner(runtime),
-            request =>
-            {
-                playlistRequest = request;
-                events.Add("playlist");
-                return Task.CompletedTask;
-            });
-        var progressRequest = new OperationProgressRequest(9, 41L, "reload_file_diff", 1);
-        var request = new FileDiffReloadRequest("ReloadFileDiff", 41L, capability, progressRequest);
-
-        Task<FileDiffReloadWorkflowResult> operation = owner.ReloadAsync(request);
-        FileDiffReloadWorkflowResult result;
-        try
+        var request = new FileDiffReloadRequest("ReloadFileDiff", capability);
+        var fileResult = new LibraryFileInitializationResult
         {
-            Assert.IsFalse(operation.IsCompleted);
-            Assert.IsNull(playlistRequest);
-            Assert.AreSame(capability, runtime.LastCapability);
-            Assert.AreSame(progressRequest, runtime.LastProgressRequest);
-            capability.Validate(admission);
-            terminal.TrySetResult();
-            result = await operation;
-        }
-        finally { terminal.TrySetResult(); await operation; }
-
-        CollectionAssert.AreEqual(new[] { "reload", "lr2", "playlist" }, events);
-        Assert.AreSame(request, reloadRequest);
-        Assert.AreSame(request, result.Request);
-        Assert.AreSame(request, result.Lr2QueueResult.Request);
-        Assert.AreEqual(Lr2SongDbSyncQueueStatus.Queued, result.Lr2QueueResult.Status);
-        Assert.AreSame(playlistRequest, result.PlaylistReferenceQueueRequest);
-        PlaylistReferenceApplyQueueRequest completedPlaylistRequest = playlistRequest!;
-        Assert.AreEqual(request.Reason, completedPlaylistRequest.Reason);
-        Assert.AreEqual(request.OperationToken, completedPlaylistRequest.OperationToken);
-        Assert.AreEqual(request.Reason, runtime.LastQueueReason);
-        Assert.IsNotNull(runtime.LastInitializationResult);
-    }
-
-    /// <summary>
-    /// LR2モードが無効なら型付きの未利用結果を返し、LR2へ要求せず同じ操作tokenでplaylist反映へ進む。
-    /// </summary>
-    [TestMethod]
-    public async Task ReloadAsync_Lr2UnavailableReturnsTypedSkipAndContinuesPlaylistQueue()
-    {
-        var events = new List<string>();
-        var runtime = new RecordingRuntime(events)
-        {
-            IsLr2ModeEnabledValue = false
+            CatalogFullyApplied = true,
+            NormalOutputBasePathChange = ("previous", "current")
         };
-        PlaylistReferenceApplyQueueRequest? playlistRequest = null;
         var owner = new FileDiffReloadWorkflowOwner(
-            request =>
+            actualRequest =>
             {
-                events.Add("reload");
-                return Task.FromResult(new LibraryFileInitializationResult());
+                Assert.AreSame(request, actualRequest);
+                return Task.FromResult(fileResult);
             },
-            CreateSyncOwner(runtime),
-            request =>
+            (actualRequest, pathChange) =>
             {
-                playlistRequest = request;
-                events.Add("playlist");
-                return Task.CompletedTask;
+                Assert.AreSame(request, actualRequest);
+                Assert.AreSame(capability, actualRequest.Capability);
+                Assert.AreEqual(("previous", "current"), pathChange);
+                return outputTerminal.Task;
+            },
+            () =>
+            {
+                referencesEntered.SetResult();
+                return referencesTerminal.Task;
             });
-        var request = new FileDiffReloadRequest("ReloadFileDiff", 42L);
 
-        FileDiffReloadWorkflowResult result = await owner.ReloadAsync(request);
-
-        CollectionAssert.AreEqual(new[] { "reload", "playlist" }, events);
-        Assert.AreEqual(0, runtime.QueueCount);
-        Assert.IsTrue(result.Lr2QueueResult.WasSkippedUnavailable);
-        Assert.AreSame(request, result.Lr2QueueResult.Request);
-        Assert.AreSame(playlistRequest, result.PlaylistReferenceQueueRequest);
-        PlaylistReferenceApplyQueueRequest completedPlaylistRequest = playlistRequest!;
-        Assert.AreEqual(42L, completedPlaylistRequest.OperationToken);
-    }
-
-    /// <summary>
-    /// 差分再読込みが失敗したとき元例外を返し、LR2反映とplaylist再受付を開始しない。
-    /// </summary>
-    [TestMethod]
-    public async Task ReloadAsync_ReloadFailureStopsLaterStagesAndPreservesException()
-    {
-        var failure = new IOException("file diff reload failed");
-        var events = new List<string>();
-        var runtime = new RecordingRuntime(events);
-        var owner = new FileDiffReloadWorkflowOwner(
-            request =>
-            {
-                events.Add("reload");
-                return Task.FromException<LibraryFileInitializationResult>(failure);
-            },
-            CreateSyncOwner(runtime),
-            _ => { events.Add("playlist"); return Task.CompletedTask; });
-
-        IOException thrown = await Assert.ThrowsExactlyAsync<IOException>(
-            () => owner.ReloadAsync(new FileDiffReloadRequest("ReloadFileDiff", 43L)));
-
-        Assert.AreSame(failure, thrown);
-        CollectionAssert.AreEqual(new[] { "reload" }, events);
-    }
-
-    /// <summary>
-    /// LR2反映が失敗したとき受理capabilityを維持して元例外を返し、playlist再受付を開始しない。
-    /// </summary>
-    [TestMethod]
-    public async Task ReloadAsync_Lr2FailureStopsPlaylistAndPreservesException()
-    {
-        var failure = new InvalidOperationException("LR2 queue failed");
-        var events = new List<string>();
-        var terminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runtime = new RecordingRuntime(events) { QueueTask = terminal.Task };
-        var admission = new ChartFileOperationSynchronizer();
-        Assert.IsTrue(admission.TryEnter(out IDisposable lease));
-        using IDisposable acceptedLease = lease;
-        using LibraryFileMutationCapability capability = admission.CreateMutationCapability(lease);
-        var owner = new FileDiffReloadWorkflowOwner(
-            request =>
-            {
-                events.Add("reload");
-                return Task.FromResult(new LibraryFileInitializationResult());
-            },
-            CreateSyncOwner(runtime),
-            _ => { events.Add("playlist"); return Task.CompletedTask; });
-
-        Task<FileDiffReloadWorkflowResult> operation = owner.ReloadAsync(new FileDiffReloadRequest("ReloadFileDiff", 44L, capability));
+        Task<LibraryFileInitializationResult> operation = owner.ReloadAsync(request);
         try
         {
             Assert.IsFalse(operation.IsCompleted);
-            Assert.AreSame(capability, runtime.LastCapability);
+            Assert.IsFalse(referencesEntered.Task.IsCompleted);
             capability.Validate(admission);
-            terminal.SetException(failure);
-            InvalidOperationException thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation);
-            Assert.AreSame(failure, thrown);
-            CollectionAssert.AreEqual(new[] { "reload", "lr2" }, events);
+            outputTerminal.SetResult();
+            Assert.AreSame(referencesEntered.Task, await Task.WhenAny(referencesEntered.Task, operation));
+            Assert.IsFalse(operation.IsCompleted);
+            capability.Validate(admission);
+            referencesTerminal.SetResult();
+
+            Assert.AreSame(fileResult, await operation);
+            capability.Validate(admission);
         }
         finally
         {
-            terminal.TrySetResult();
-            try { await operation; } catch (InvalidOperationException error) when (ReferenceEquals(error, failure)) { }
+            outputTerminal.TrySetResult();
+            referencesTerminal.TrySetResult();
+            await operation;
         }
     }
 
-    /// <summary>
-    /// playlist再受付が失敗しても先行する再読込みとLR2反映の順を保ち、元例外を呼出元へ返す。
-    /// </summary>
-    [TestMethod]
-    public async Task ReloadAsync_PlaylistFailureFollowsPriorStagesAndPreservesException()
-    {
-        var failure = new InvalidOperationException("playlist reference queue failed");
-        var events = new List<string>();
-        var runtime = new RecordingRuntime(events);
-        var owner = new FileDiffReloadWorkflowOwner(
-            request =>
-            {
-                events.Add("reload");
-                return Task.FromResult(new LibraryFileInitializationResult());
-            },
-            CreateSyncOwner(runtime),
-            _ =>
-            {
-                events.Add("playlist");
-                throw failure;
-            });
-
-        InvalidOperationException thrown =
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-                () => owner.ReloadAsync(new FileDiffReloadRequest("ReloadFileDiff", 45L)));
-
-        Assert.AreSame(failure, thrown);
-        CollectionAssert.AreEqual(new[] { "reload", "lr2", "playlist" }, events);
-    }
-
-    /// <summary>
-    /// 差分再読込みが取消になれば同じ取消例外を返し、後段のLR2・playlistを開始しない。
-    /// </summary>
-    [TestMethod]
-    public async Task ReloadAsync_CancellationStopsLaterStagesAndPreservesException()
-    {
-        var cancellation = new OperationCanceledException("file diff reload cancelled");
-        var events = new List<string>();
-        var runtime = new RecordingRuntime(events);
-        var owner = new FileDiffReloadWorkflowOwner(
-            async request =>
-            {
-                events.Add("reload");
-                await Task.Yield();
-                throw cancellation;
-            },
-            CreateSyncOwner(runtime),
-            _ => { events.Add("playlist"); return Task.CompletedTask; });
-
-        OperationCanceledException thrown =
-            await Assert.ThrowsExactlyAsync<OperationCanceledException>(
-                () => owner.ReloadAsync(new FileDiffReloadRequest("ReloadFileDiff", 46L)));
-
-        Assert.AreSame(cancellation, thrown);
-        CollectionAssert.AreEqual(new[] { "reload" }, events);
-    }
-
-    /// <summary>保護付き部分解除だけが完全LR2同期を見送ります。非反映は従来どおり必須同期を試み、どちらも収束成功にしません。</summary>
+    /// <summary>差分再読込みの失敗・取消で局所出力や参照を開始せず、同じ例外を返します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task ReloadAsync_PartialRemovalSkipsLr2OnlyAndBothKeepConvergenceClosed(bool protectedPartialRemoval)
+    public async Task ReloadAsync_FileFailureOrCancellationStopsLaterStages(bool cancelled)
     {
-        var events = new List<string>();
-        var runtime = new RecordingRuntime(events);
-        var input = new LibraryFileInitializationResult(options: new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true })
-        { SkipLr2Synchronization = protectedPartialRemoval };
-        var owner = new FileDiffReloadWorkflowOwner(_ => Task.FromResult(input), CreateSyncOwner(runtime),
-            _ => { events.Add("playlist"); return Task.CompletedTask; });
-        FileDiffReloadWorkflowResult result = await owner.ReloadAsync(new("protected_root_change", 1));
-        Assert.AreEqual(protectedPartialRemoval ? Lr2SongDbSyncQueueStatus.SkippedIncompleteFileScan : Lr2SongDbSyncQueueStatus.Queued,
-            result.Lr2QueueResult.Status);
-        Assert.AreEqual(protectedPartialRemoval ? 0 : 1, runtime.QueueCount);
-        CollectionAssert.AreEqual(protectedPartialRemoval ? new[] { "playlist" } : new[] { "lr2", "playlist" }, events);
-        Assert.IsFalse(result.CatalogConvergenceReady);
+        Exception failure = cancelled ? new OperationCanceledException("file diff cancelled") : new IOException("file diff failed");
+        var owner = new FileDiffReloadWorkflowOwner(
+            _ => Task.FromException<LibraryFileInitializationResult>(failure),
+            (_, _) => throw new AssertFailedException("差分確定前に出力基点を反映しました。"),
+            () => throw new AssertFailedException("差分確定前に参照を反映しました。"));
+
+        await AssertOriginalFailureAsync(owner.ReloadAsync(new("ReloadFileDiff")), failure);
     }
 
-    /// <summary>
-    /// 再読込み・LR2・playlistの依存が欠落した構築を拒否し、部分的な処理系を成立させない。
-    /// </summary>
+    /// <summary>確定した出力基点の反映で失敗・取消になれば、参照を開始せず同じ例外を返します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReloadAsync_OutputFailureOrCancellationStopsReferences(bool cancelled)
+    {
+        Exception failure = cancelled ? new OperationCanceledException("local output cancelled") : new IOException("local output failed");
+        var input = new LibraryFileInitializationResult
+        {
+            CatalogFullyApplied = true,
+            NormalOutputBasePathChange = ("previous", "current")
+        };
+        var owner = new FileDiffReloadWorkflowOwner(
+            _ => Task.FromResult(input),
+            (_, _) => Task.FromException(failure),
+            () => throw new AssertFailedException("出力の失敗後に参照を反映しました。"));
+
+        await AssertOriginalFailureAsync(owner.ReloadAsync(new("ReloadFileDiff")), failure);
+    }
+
+    /// <summary>参照反映で失敗・取消になれば、出力反映の終端後に同じ例外を返します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReloadAsync_ReferenceFailureOrCancellationFollowsLocalOutput(bool cancelled)
+    {
+        Exception failure = cancelled ? new OperationCanceledException("references cancelled") : new IOException("references failed");
+        var input = new LibraryFileInitializationResult
+        {
+            CatalogFullyApplied = true,
+            NormalOutputBasePathChange = ("previous", "current")
+        };
+        bool outputApplied = false;
+        var owner = new FileDiffReloadWorkflowOwner(
+            _ => Task.FromResult(input),
+            (_, _) =>
+            {
+                outputApplied = true;
+                return Task.CompletedTask;
+            },
+            () =>
+            {
+                Assert.IsTrue(outputApplied);
+                return Task.FromException(failure);
+            });
+
+        await AssertOriginalFailureAsync(owner.ReloadAsync(new("ReloadFileDiff")), failure);
+    }
+
+    /// <summary>非反映と保護付き部分解除はいずれも参照を反映し、確定した出力基点だけを反映して収束可否は未完了に保ちます。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReloadAsync_PartialResultReflectsConfirmedOutputChangeAndKeepsConvergenceClosed(bool changedOutputBase)
+    {
+        var input = new LibraryFileInitializationResult
+        {
+            NormalOutputBasePathChange = changedOutputBase ? ("previous", "current") : null
+        };
+        var events = new List<string>();
+        var owner = new FileDiffReloadWorkflowOwner(
+            _ => Task.FromResult(input),
+            (_, _) =>
+            {
+                events.Add("output");
+                return Task.CompletedTask;
+            },
+            () =>
+            {
+                events.Add("references");
+                return Task.CompletedTask;
+            });
+
+        LibraryFileInitializationResult result = await owner.ReloadAsync(new("protected_root_change"));
+
+        CollectionAssert.AreEqual(changedOutputBase ? new[] { "output", "references" } : new[] { "references" }, events);
+        Assert.AreSame(input, result);
+        Assert.IsFalse(result.CatalogFullyApplied);
+    }
+
+    /// <summary>差分・局所出力・参照の依存が欠落した構築を拒否します。</summary>
     [TestMethod]
     public void Constructor_RejectsMissingStageDependencies()
     {
-        var runtime = new RecordingRuntime(new List<string>());
-        Lr2SongDbSyncWorkflowOwner syncOwner = CreateSyncOwner(runtime);
-
         Assert.ThrowsExactly<ArgumentNullException>(
-            () => new FileDiffReloadWorkflowOwner(null, syncOwner, _ => Task.CompletedTask));
+            () => new FileDiffReloadWorkflowOwner(null, (_, _) => Task.CompletedTask, () => Task.CompletedTask));
         Assert.ThrowsExactly<ArgumentNullException>(
-            () => new FileDiffReloadWorkflowOwner(_ => Task.FromResult(new LibraryFileInitializationResult()), null, _ => Task.CompletedTask));
+            () => new FileDiffReloadWorkflowOwner(_ => Task.FromResult(new LibraryFileInitializationResult()), null, () => Task.CompletedTask));
         Assert.ThrowsExactly<ArgumentNullException>(
-            () => new FileDiffReloadWorkflowOwner(_ => Task.FromResult(new LibraryFileInitializationResult()), syncOwner, null));
+            () => new FileDiffReloadWorkflowOwner(_ => Task.FromResult(new LibraryFileInitializationResult()), (_, _) => Task.CompletedTask, null));
     }
 
-    private static Lr2SongDbSyncWorkflowOwner CreateSyncOwner(
-        RecordingRuntime runtime)
+    private static async Task AssertOriginalFailureAsync(Task operation, Exception failure)
     {
-        return new Lr2SongDbSyncWorkflowOwner(runtime);
+        Exception thrown = failure is OperationCanceledException
+            ? await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => operation)
+            : await Assert.ThrowsExactlyAsync<IOException>(() => operation);
+        Assert.AreSame(failure, thrown);
     }
-
-    private sealed class RecordingRuntime : ILr2SongDbSyncWorkflowRuntime
-    {
-        private readonly IList<string> events;
-
-        internal RecordingRuntime(IList<string> events)
-        {
-            this.events = events;
-        }
-
-        internal bool IsLr2ModeEnabledValue { get; set; } = true;
-
-        internal bool IsLibraryAvailableValue { get; set; } = true;
-
-        internal Task QueueTask { get; set; } = Task.CompletedTask;
-
-        internal LibraryFileMutationCapability? LastCapability { get; private set; }
-
-        internal OperationProgressRequest? LastProgressRequest { get; private set; }
-
-        internal Exception? QueueFailure { get; set; }
-
-        internal int QueueCount { get; private set; }
-
-        internal string? LastQueueReason { get; private set; }
-
-        internal LibraryFileInitializationResult? LastInitializationResult { get; private set; }
-
-        public bool IsLr2ModeEnabled => IsLr2ModeEnabledValue;
-
-        public bool IsLibraryAvailable => IsLibraryAvailableValue;
-
-        public async Task<bool> QueueAsync(
-            string reason,
-            bool force,
-            bool prepareGeneratedData = false,
-            LibraryFileInitializationResult? initializationResult = null, LibraryFileMutationCapability? capability = null, bool acceptedBackground = false, bool includeBuiltinGeneratedData = false, LibraryFileMutationCapability? playlistCapability = null, Lr2SongDbSyncPreparedDataSurface? preparedSurface = null, OperationProgressRequest? originatingRequest = null, BmsLibraryOptionsSnapshot? optionsSnapshot = null, Action<bool>? admissionResult = null)
-        {
-            admissionResult?.Invoke(true);
-            QueueCount++;
-            LastCapability = capability;
-            LastProgressRequest = originatingRequest;
-            LastQueueReason = reason;
-            LastInitializationResult = initializationResult;
-            events.Add("lr2");
-            if (QueueFailure != null)
-            {
-                throw QueueFailure;
-            }
-            await QueueTask.ConfigureAwait(false);
-            return true;
-        }
-
-
-
-        public Task SyncExternalFolderRowsForCustomFolderOutputBaseChangeAsync(string reason, LibraryFileMutationCapability? capability = null, LibraryFileMutationCapability? playlistCapability = null)
-        {
-            return Task.CompletedTask;
-        }
-
-    }
-
 }

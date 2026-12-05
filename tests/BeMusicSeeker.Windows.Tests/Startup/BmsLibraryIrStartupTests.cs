@@ -16,6 +16,7 @@ namespace BeMusicSeeker.Tests;
 
 /// <summary>startup の実入口から IR 失敗と shutdown drain を検証します。</summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryIrStartupTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

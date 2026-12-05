@@ -72,9 +72,9 @@ public sealed partial class RightClickActionSettingsEditor
             int index = programDefinitions.FindIndex(item => item.Id == row.Id);
             if (operation == "save")
             {
-                if (row.TryGetValidationError(out RightClickProgramActionValidationErrorKind kind))
+                if (row.TryGetValidationError(out RightClickProgramActionValidationErrorKind kind, out ExternalProgramArgumentTemplate template))
                 { error = RightClickProgramActionEditorRow.GetValidationMessage(kind); return false; }
-                var value = new RightClickProgramActionDefinition(row.Id, row.Name, row.ExecutablePath, row.ArgumentTemplate, row.Enabled);
+                var value = new RightClickProgramActionDefinition(row.Id, row.Name, row.ExecutablePath, template, row.Enabled);
                 if (index < 0) { programDefinitions.Add(value); } else { programDefinitions[index] = value; }
             }
             var saved = programDefinitions.ToDictionary(item => item.Id);

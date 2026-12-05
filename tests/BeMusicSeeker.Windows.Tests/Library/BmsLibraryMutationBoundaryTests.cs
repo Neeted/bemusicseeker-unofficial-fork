@@ -14,6 +14,7 @@ using MessageBoxResult = BeMusicSeeker.Models.UiDialogDefaultResult;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryMutationBoundaryTests
 {
     /// <summary>譜面だけの削除・無効化を実sessionへ通し、独立した固定最終FSの初回索引と六分類・所有境界・三分類の候補逆引きを一致させます。</summary>

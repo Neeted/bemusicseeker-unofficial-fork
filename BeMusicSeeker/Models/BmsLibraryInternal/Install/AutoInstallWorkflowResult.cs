@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
+/// <summary>自動収集での選択譜面の導入と、取得済み全体を処理する最終受付を区別します。</summary>
+internal enum CollectionInstallStage { None, Selection, Final }
+
 internal sealed class AutoInstallWorkflowResult
 {
     /// <summary>受理操作が一回捕捉した設定。準備・物理実行・推定で同じ値を使います。</summary>
@@ -27,10 +30,22 @@ internal sealed class AutoInstallWorkflowResult
     /// <summary>旧群と一度の探索から作った非重複の新単位です。採用時だけ同じsessionで登録を置換します。</summary>
     internal List<PendingPackageNormalizationGroup> PendingPackageNormalizations { get; } = [];
 
-    /// <summary>今回入力と無関係な整理結果です。登録だけを行い、新しい自動推定・導入資格を与えません。</summary>
+    /// <summary>登録・保留の集計だけに使い、自動推定・導入を行わない作品です。</summary>
     internal HashSet<ChartPackage> RegistrationOnlyPackages { get; } = [];
 
     public List<ChartPackage> PendingPackagesToAdd { get; } = [];
+
+    /// <summary>収集の途中・最終受付では、同じ変更セッションで先に配置した譜面を既所持として後続を扱います。</summary>
+    internal CollectionInstallStage CollectionStage { get; init; }
+
+    /// <summary>この収集の先行段階で保留登録した作品のうち、後続の本体受付で再推定するもの、または最終受付の保留・重複判定に含めるものです。</summary>
+    internal List<ChartPackage> CollectionRegisteredPendingPackages { get; } = [];
+
+    /// <summary>同じ実MD5を含む保留候補があり、配置確定後に一括で比較・登録する入力です。</summary>
+    internal PlaylistCollectionPendingBatch CollectionPendingAfterPlacement { get; set; }
+
+    /// <summary>取得物の候補比較に使った推定入力を同じ受付の登録後に再利用します。</summary>
+    internal PendingEstimateSourceBatchSnapshot PreparedEstimateSources { get; init; }
 
     public List<ChartPackage> AutoInstallCandidates { get; } = [];
 
@@ -44,3 +59,7 @@ internal sealed class AutoInstallWorkflowResult
 
     public long TotalMs { get; set; }
 }
+
+/// <summary>配置確定後に比較する保留候補と登録済みの作品、およびこれらのうち通常推定を試せる作品です。</summary>
+internal sealed record PlaylistCollectionPendingBatch(IReadOnlyList<ChartPackage> Candidates,
+    IReadOnlyList<ChartPackage> Registered, IReadOnlyList<ChartPackage> EstimateTargets);

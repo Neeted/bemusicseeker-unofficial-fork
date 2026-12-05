@@ -8,6 +8,7 @@ using static BeMusicSeeker.TestSupport.Components.BmsLibraryDirectoryAvailabilit
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryDirectoryAvailabilityTests
 {
     /// <summary>

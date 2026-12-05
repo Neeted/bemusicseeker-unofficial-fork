@@ -902,6 +902,7 @@ public sealed class UpdaterPackageSyncTests
 
             WriteTextFile(appDirectoryPath, "BeMusicSeeker.exe", "old-app");
             WriteTextFile(appDirectoryPath, "BeMusicSeeker.exe.config", "old-config");
+            WriteTextFile(appDirectoryPath, "SgmlReaderDll.dll", "old-parser");
             CopyRestartExecutable(appDirectoryPath);
             WriteTextFile(appDirectoryPath, "libs/SevenZipExtractor.dll", "old-sevenzip");
             WriteTextFile(appDirectoryPath, "libs/x64/7z.dll", "old-7z-native");
@@ -1001,6 +1002,7 @@ public sealed class UpdaterPackageSyncTests
             Assert.IsFalse(File.Exists(Path.Combine(appDirectoryPath, "libs", "x64", "OggVorbis.NET64.dll")));
             Assert.IsFalse(File.Exists(Path.Combine(appDirectoryPath, "libs", "x64", "sqlite3.dll")));
             Assert.IsFalse(File.Exists(Path.Combine(appDirectoryPath, "BeMusicSeeker.exe.config")));
+            Assert.IsFalse(File.Exists(Path.Combine(appDirectoryPath, "SgmlReaderDll.dll")));
             foreach (string legacyManagedLibraryName in new[]
             {
                 "Bass.Net.dll",

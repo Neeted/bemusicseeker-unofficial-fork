@@ -266,10 +266,10 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
                 .GetResult();
             if (result.HasUnverifiedFiles)
             {
-                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                     nameof(Resources.Warn_CustomFolderOutputFailed),
-                    preparation.Tables.FirstOrDefault()?.name,
-                    preparation.Projections.FirstOrDefault()?.OutputDirectory);
+                    [preparation.Tables.FirstOrDefault()?.name,
+                    preparation.Projections.FirstOrDefault()?.OutputDirectory]);
                 result.Succeeded = false;
                 return result;
             }
@@ -280,10 +280,10 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
         {
             return new CustomFolderBatchOutputResult
             {
-                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                     nameof(Resources.Warn_CustomFolderOutputFailed),
-                    preparation.Tables.FirstOrDefault()?.name,
-                    preparation.Projections.FirstOrDefault()?.OutputDirectory),
+                    [preparation.Tables.FirstOrDefault()?.name,
+                    preparation.Projections.FirstOrDefault()?.OutputDirectory]),
                 PrimaryException = ex
             };
         }
@@ -373,10 +373,10 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
                 .GetResult();
             if (result.HasUnverifiedFiles)
             {
-                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                     nameof(Resources.Warn_CustomFolderOutputFailed),
-                    plan.Table?.name,
-                    plan.OutputDirectoryAfter);
+                    [plan.Table?.name,
+                    plan.OutputDirectoryAfter]);
                 result.Succeeded = false;
                 return result;
             }
@@ -393,10 +393,10 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
         {
             return new CustomFolderBatchOutputResult
             {
-                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                     nameof(Resources.Warn_CustomFolderOutputFailed),
-                    plan.Table?.name,
-                    plan.OutputDirectoryAfter),
+                    [plan.Table?.name,
+                    plan.OutputDirectoryAfter]),
                 PrimaryException = ex
             };
         }
@@ -429,7 +429,7 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
             {
                 return new CustomFolderBatchOutputResult
                 {
-                    Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(nameof(Resources.Warn_FileOrDirDeleteFailed), outputDirectory),
+                    Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(nameof(Resources.Warn_FileOrDirDeleteFailed), [outputDirectory]),
                     Succeeded = false
                 };
             }
@@ -449,7 +449,7 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
         {
             return new CustomFolderBatchOutputResult
             {
-                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(nameof(Resources.Warn_FileOrDirDeleteFailed), outputDirectory),
+                Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(nameof(Resources.Warn_FileOrDirDeleteFailed), [outputDirectory]),
                 PrimaryException = ex,
                 Succeeded = false
             };
@@ -611,9 +611,9 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
         }
         catch (Exception failure)
         {
-            notificationOwner.QueueWarning(PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+            notificationOwner.QueueWarning(PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                 nameof(Resources.Warn_CustomFolderCleanupFailed),
-                string.Join(Environment.NewLine, plans.Select(plan => plan.OutputDirectoryBefore).Distinct(StringComparer.OrdinalIgnoreCase)), failure.Message));
+                [string.Join(Environment.NewLine, plans.Select(plan => plan.OutputDirectoryBefore).Distinct(StringComparer.OrdinalIgnoreCase)), failure.Message], hasCause: true));
         }
     }
 
@@ -660,9 +660,9 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
         {
             // 設定操作は新先への生成まで成立済みです。旧先整理の残存だけを通知し、後続の必要同期へ進みます。
             // 表プロパティ保存の未完了継続は別契約のため、共有の整理処理では例外を変換しません。
-            notificationOwner.QueueWarning(PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
+            notificationOwner.QueueWarning(PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
                 nameof(Resources.Warn_CustomFolderCleanupFailed),
-                string.Join(Environment.NewLine, plans.Select(plan => plan.OutputDirectoryBefore).Distinct(StringComparer.OrdinalIgnoreCase)), failure.Message));
+                [string.Join(Environment.NewLine, plans.Select(plan => plan.OutputDirectoryBefore).Distinct(StringComparer.OrdinalIgnoreCase)), failure.Message], hasCause: true));
         }
     }
 
@@ -688,7 +688,7 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
             }
             else if (deletionFailure)
             {
-                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(nameof(Resources.Warn_FileOrDirDeleteFailed), plan.OutputDirectoryBefore);
+                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(nameof(Resources.Warn_FileOrDirDeleteFailed), [plan.OutputDirectoryBefore]);
                 result.Succeeded = false;
             }
         }
@@ -1027,7 +1027,7 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
             result.Succeeded = false;
             if (deletionFailure)
             {
-                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(nameof(Resources.Warn_FileOrDirDeleteFailed), plan.OutputDirectoryBefore);
+                result.Warning = PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(nameof(Resources.Warn_FileOrDirDeleteFailed), [plan.OutputDirectoryBefore]);
             }
             return result;
         }

@@ -13,6 +13,7 @@ namespace BeMusicSeeker.Tests;
 /// 各ケースは音声ランタイムが未初期化の状態から始め、検査が自分で用意できることも確かめます。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 [DoNotParallelize]
 public sealed class AudioDuplicateFolderInspectionTests
 {

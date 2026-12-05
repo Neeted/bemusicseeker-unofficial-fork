@@ -97,6 +97,7 @@
       "bemusicseeker": {
         "type": "Project",
         "dependencies": {
+          "AngleSharp": "[1.11.0, )",
           "LivetCask.Core": "[4.0.2, )",
           "LivetCask.EventListeners": "[4.0.2, )",
           "LivetCask.Mvvm": "[4.0.2, )",
@@ -106,7 +107,6 @@
           "ManagedBass.Fx": "[4.0.2, 4.0.2]",
           "ManagedBass.Mix": "[4.0.2, 4.0.2]",
           "ManagedBass.Wasapi": "[4.0.2, 4.0.2]",
-          "Microsoft.Xml.SgmlReader": "[1.8.30, )",
           "NLog": "[6.1.4, )",
           "Newtonsoft.Json": "[13.0.4, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.4, )",
@@ -124,6 +124,12 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.4, )",
           "sqlite-net-pcl": "[1.11.285, )"
         }
+      },
+      "AngleSharp": {
+        "type": "CentralTransitive",
+        "requested": "[1.11.0, )",
+        "resolved": "1.11.0",
+        "contentHash": "1wEWfvt74q9RNAgWYLC9lfS1rT/CNfFw2rvjLJTaZEKRJ3qf35iTbwjH15VTQDwv48CjekHQIcVbxuD/GSiWcQ=="
       },
       "LivetCask.Core": {
         "type": "CentralTransitive",
@@ -199,12 +205,6 @@
         "dependencies": {
           "ManagedBass": "4.0.2"
         }
-      },
-      "Microsoft.Xml.SgmlReader": {
-        "type": "CentralTransitive",
-        "requested": "[1.8.30, )",
-        "resolved": "1.8.30",
-        "contentHash": "aPLhDn2rg8aFo2JRpghTVi2/kU7ZEJSLUuXSHvedCyNhf15tneuhLldSfrjaCKP9MX6vp+tdpUE8wDxe2UnFjg=="
       },
       "Newtonsoft.Json": {
         "type": "CentralTransitive",

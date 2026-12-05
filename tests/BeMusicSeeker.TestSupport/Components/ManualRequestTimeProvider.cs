@@ -2,7 +2,7 @@ namespace BeMusicSeeker.TestSupport.Components;
 
 /// <summary>
 /// 要求ごとの期限を、グローバルな時計やタイマーを変更せずに進めるための手動時計です。
-/// 一回限りのタイマーだけを扱い、<see cref="Advance"/> が呼ばれた時点で期限に達したタイマーを同期的に発火します。
+/// 一回限りのタイマーを扱い、通常は時計を進めると期限に達したタイマーを同期的に発火します。
 /// </summary>
 internal sealed class ManualRequestTimeProvider : TimeProvider
 {
@@ -21,8 +21,21 @@ internal sealed class ManualRequestTimeProvider : TimeProvider
         return timer;
     }
 
-    /// <summary>時計を進め、期限に達した全タイマーを一度だけ発火します。</summary>
-    internal void Advance(TimeSpan amount)
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp()
+    {
+        lock (gate) { return elapsed.Ticks; }
+    }
+
+    /// <summary>生成元がまだ破棄していないタイマーを数えます。発火済みのタイマーも含みます。</summary>
+    internal int ActiveTimerCount
+    {
+        get { lock (gate) { return timers.Count; } }
+    }
+
+    /// <summary>時計を進めます。配送の遅延を再現するときは発火を保留し、次の進行時に配送できます。</summary>
+    internal void Advance(TimeSpan amount, bool deliverTimers = true)
     {
         if (amount < TimeSpan.Zero)
         {
@@ -32,6 +45,7 @@ internal sealed class ManualRequestTimeProvider : TimeProvider
         lock (gate)
         {
             elapsed += amount;
+            if (!deliverTimers) { return; }
             due = timers.Where(timer => timer.Due <= elapsed).ToArray();
             foreach (RequestTimer timer in due)
             {

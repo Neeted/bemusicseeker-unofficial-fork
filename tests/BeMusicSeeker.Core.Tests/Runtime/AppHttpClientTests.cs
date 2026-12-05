@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Web;
@@ -82,6 +83,45 @@ public sealed class AppHttpClientTests
             IEnumerable<Task> pendingObservers = new Task?[] { cleanupAttempt, assertion }.OfType<Task>()
                 .Where(task => !task.IsCompleted);
             await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, pendingObservers.Prepend(client.Task));
+        }
+    }
+
+    /// <summary>GETが302で転送された先の429を、従来のHTTP例外捕捉で扱え、応答コードと転送先URIも読めることを確認します。</summary>
+    [TestMethod]
+    [TestCategory("Http")]
+    public async Task OpenRead_RedirectFailureReportsFinalResponseUriAndStatus()
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        var servers = new List<SingleRequestHttpServer>();
+        var requests = new List<Task>();
+        Exception? primaryFailure = null;
+        try
+        {
+            var target = new SingleRequestHttpServer(operation.Token, [], responseStatusCode: HttpStatusCode.TooManyRequests);
+            servers.Add(target);
+            var redirectedUri = new Uri(target.Address, "busy");
+            var origin = new SingleRequestHttpServer(operation.Token, [], responseStatusCode: HttpStatusCode.Redirect,
+                additionalResponseHeaders: "Location: " + redirectedUri.AbsoluteUri + "\r\n");
+            servers.Add(origin);
+
+            HttpRequestException failure = await SingleRequestHttpServer.AwaitOperationAsync(Assert.ThrowsAsync<HttpRequestException>(
+                async () =>
+                {
+                    using AppHttpResponse response = await AppHttpClient.Shared.OpenReadAsync(origin.Address, operation.Token);
+                }), requests, operation.Token);
+            Assert.IsInstanceOfType<AppHttpRequestException>(failure);
+            Assert.AreEqual(HttpStatusCode.TooManyRequests, failure.StatusCode);
+            Assert.AreEqual(redirectedUri, ((AppHttpRequestException)failure).ResponseUri);
+            CollectionAssert.AreEqual(new[] { "/" }, origin.RequestTargets);
+            CollectionAssert.AreEqual(new[] { "/busy" }, target.RequestTargets);
+        }
+        catch (Exception failure) { primaryFailure = failure; throw; }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            operation.Cancel();
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, requests, servers.ToArray());
         }
     }
 

@@ -14,6 +14,7 @@ using BeMusicSeeker.ViewModels;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class LibraryFolderTreeViewModelTests
 {
     /// <summary>

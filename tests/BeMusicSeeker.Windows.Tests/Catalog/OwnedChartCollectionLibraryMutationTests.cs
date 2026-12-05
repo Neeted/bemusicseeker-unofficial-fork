@@ -14,6 +14,7 @@ using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSuppor
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class OwnedChartCollectionLibraryMutationTests
 {
     /// <summary>親子と独立兄弟の各2譜面から異なる形式を混在選択しても、同じ準備で候補0・選択exact行だけの一回確定を保ちます。未選択と資源の巻込みを検出します。</summary>

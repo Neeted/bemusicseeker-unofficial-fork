@@ -1389,11 +1389,12 @@ public sealed class SettingsDialogBehaviorTests
             using var directory = new TemporaryDirectory(CaseWorkspace, "rightclick-record-order");
             Settings values = OpenPersistedSettings(directory.Path);
             string path = Path.Combine(directory.Path, "user.config");
+            Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
             var initial = new RightClickActionSettings(
                 [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
                  new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                [new RightClickProgramActionDefinition("program-a", "A", Path.Combine(directory.Path, "tool.exe"), "{filePath}", true),
-                 new RightClickProgramActionDefinition("program-b", "B", Path.Combine(directory.Path, "tool.exe"), "{filePath}", true)]);
+                [new RightClickProgramActionDefinition("program-a", "A", Path.Combine(directory.Path, "tool.exe"), template, true),
+                 new RightClickProgramActionDefinition("program-b", "B", Path.Combine(directory.Path, "tool.exe"), template, true)]);
             Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
             values.RightClickActionsJson = json;
             values.Save();
@@ -1636,11 +1637,12 @@ public sealed class SettingsDialogBehaviorTests
             string tool = Path.Combine(directory.Path, "tool.exe");
             if (operation != "defaults-already-default")
             {
+                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
                 var initial = new RightClickActionSettings(
                     [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
                      new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                    [new RightClickProgramActionDefinition("program-a", "PA", tool, "{filePath}", true),
-                     new RightClickProgramActionDefinition("program-b", "PB", tool, "{filePath}", true)]);
+                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
                 Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
                 values.RightClickActionsJson = json;
                 values.Save();
@@ -2307,17 +2309,22 @@ public sealed class SettingsDialogBehaviorTests
         => (int)typeof(Settings).GetProperty(name)!.GetValue(settings)!;
 
     /// <summary>
-    /// 条件：通信設定の6欄それぞれで、下限・上限ちょうど・前後に空白を付けた値と、空・空白だけ・整数以外・範囲外（下限-1・上限+1・0・負数）・int64を超える桁を入力する。
-    /// 期待結果：有効な値は項目ごとに即時保存し、新しく作った読取り口と確定値の両方で読み直しても同じになる。無効な値は保存せず例外も出さず、直前の保存値は両方の読取り口で変わらない。入力文字列は残り、欄は下限・上限を埋め込んだ文言のErrorになり、有効な値の確定でエラーが消える。
+    /// 条件：通信設定の各整数欄で、下限・上限ちょうど・前後に空白を付けた値と、空・空白だけ・整数以外・範囲外（下限-1・上限+1・負数。下限が1以上の欄では0）・int64を超える桁を入力する。最後に、無効な入力を残したまま設定画面を表示し直す。
+    /// 期待結果：有効な値は項目ごとに即時保存し、新しく作った読取り口と確定値の両方で読み直しても同じになる。無効な値は保存せず例外も出さず、直前の保存値は両方の読取り口で変わらない。入力文字列は残り、欄は下限・上限を埋め込んだ文言のErrorになり、有効な値の確定でエラーが消える。表示し直すと保存値を表示してエラーが消える。
     /// 検出する誤り：範囲外の丸め、空・整数以外の保存、無効入力による保存値の巻き戻し、入力文字列の消去、上限・下限の取り違え、欄ごとの範囲の混同。
     /// </summary>
     [TestMethod]
     [DataRow("ExternalTableSyncMaxConcurrency", 32, 1, 64)]
     [DataRow("UrlDownloadMaxFileSizeMiB", 512, 1, 16384)]
+    [DataRow("UrlDownloadPageLimitMiB", 10, 1, 512)]
     [DataRow("UrlDownloadIdleTimeoutSeconds", 30, 5, 600)]
+    [DataRow("PlaylistUrlImportConcurrency", 5, 1, 16)]
     [DataRow("ExternalTableRequestTimeoutSeconds", 300, 10, 3600)]
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
+    [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 5, 1, 16)]
+    [DataRow("BmsSearchRequestIntervalMilliseconds", 600, 0, 10000)]
     [DoNotParallelize]
     public void NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput(string name, int defaultValue, int minimum, int maximum)
     {
@@ -2346,7 +2353,11 @@ public sealed class SettingsDialogBehaviorTests
             int good = minimum + 1;
             field.Text = "  " + good.ToString(CultureInfo.InvariantCulture) + "  ";
             AssertSaved(good, "前後の空白付き");
-            foreach (string invalid in new[] { "", "   ", "abc", "1.5", (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture), "0", "-1", "99999999999999999999" })
+            // 照会間隔の0は有効値なので、範囲内の整数は無効値から外します。
+            string[] invalidInputs = new[] { "", "   ", "abc", "1.5", (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture), "0", "-1", "99999999999999999999" }
+                .Where(text => !(int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number >= minimum && number <= maximum))
+                .Distinct().ToArray();
+            foreach (string invalid in invalidInputs)
             {
                 field.Text = invalid;
                 Assert.AreEqual(invalid, field.Text, "入力した文字列は残します。");
@@ -2356,16 +2367,64 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(good, ReadNetworkSetting(values, name), "'" + invalid + "' は確定値を変えません。");
                 Assert.AreEqual(good, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name), "'" + invalid + "' は保存値を変えません。");
             }
-            field.Text = maximum.ToString(CultureInfo.InvariantCulture);
+            int recoveredValue = name == nameof(Settings.BmsCollectionConcurrency) ? defaultValue : maximum;
+            field.Text = recoveredValue.ToString(CultureInfo.InvariantCulture);
             Assert.AreEqual(string.Empty, field.ValidationStatus, "有効な値の確定でエラーが消えます。");
             Assert.AreEqual(string.Empty, field.ValidationMessage);
+            field.Text = "abc";
+            harness.Dialog.SetPresentationActive(false);
+            harness.Dialog.SetPresentationActive(true);
+            Assert.AreEqual(recoveredValue.ToString(CultureInfo.InvariantCulture), field.Text, "表示し直すと保存値を表示します。");
+            Assert.AreEqual(string.Empty, field.ValidationStatus, "表示し直すと入力エラーが消えます。");
+            harness.Dialog.SetPresentationActive(false);
             Assert.AreEqual(0, failures.Count);
             return Task.CompletedTask;
         }, nameof(NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput) + "." + name);
     }
 
     /// <summary>
-    /// 条件：HTML上限512とJSON上限1の大小を逆にした組を保存し、その後に一つの欄へ無効な入力をしてから別の欄へ有効な値を入力する。続けて設定画面を表示し直す。
+    /// 条件：BMS SEARCH への照会間隔の確定値を599・0・600・10000にし、無効な入力もする。保存値が599の画面を開き直す。同時取得数は1と16にする。
+    /// 期待結果：599と0では警告文言（リソースの値）とWarning、600と10000では何も出さない。無効入力では範囲のError。保存値が599なら開き直してもWarning。同時取得数は警告を出さない。
+    /// 検出する誤り：警告の閾値の取り違え、0の拒否、開き直しでの警告の消失、同時取得数への警告の付与。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void NetworkField_BmsSearchIntervalWarnsBelowSixHundredAndHostConcurrencyNeverWarns()
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "network-field-interval-warning");
+            Settings values = OpenPersistedSettings(directory.Path);
+            using var harness = SettingsDialogHarness.Create(values);
+            SettingsIntegerField interval = harness.Dialog.BmsSearchRequestIntervalMillisecondsField;
+            foreach ((string text, bool warns) in new[] { ("599", true), ("0", true), ("600", false), ("10000", false) })
+            {
+                interval.Text = text;
+                Assert.AreEqual(warns ? "Warning" : string.Empty, interval.ValidationStatus, text);
+                Assert.AreEqual(warns ? Resources.Network_bmssearch_interval_warning : string.Empty, interval.ValidationMessage, text);
+            }
+            interval.Text = "10001";
+            Assert.AreEqual("Error", interval.ValidationStatus);
+            interval.Text = "599";
+            harness.Dialog.SetPresentationActive(false);
+            harness.Dialog.SetPresentationActive(true);
+            Assert.AreEqual("Warning", interval.ValidationStatus, "保存値が599なら開き直しても警告します。");
+            Assert.AreEqual(Resources.Network_bmssearch_interval_warning, interval.ValidationMessage);
+
+            SettingsIntegerField host = harness.Dialog.UrlDownloadHostConcurrencyField;
+            foreach (string text in new[] { "1", "16" })
+            {
+                host.Text = text;
+                Assert.AreEqual(string.Empty, host.ValidationStatus, text);
+                Assert.AreEqual(string.Empty, host.ValidationMessage, text);
+            }
+            harness.Dialog.SetPresentationActive(false);
+            return Task.CompletedTask;
+        }, nameof(NetworkField_BmsSearchIntervalWarnsBelowSixHundredAndHostConcurrencyNeverWarns));
+    }
+
+    /// <summary>
+    /// 条件：外部表のHTML上限512とJSON上限1を保存し、ファイル取得の待ち時間と配布ページ上限に無効な値を入力してから別の欄を保存する。続けて設定画面を表示し直す。
     /// 期待結果：大小関係は制約されず両方保存できる。ある欄の入力エラーは別の欄の保存を妨げず、表示し直すと全欄が保存値を表示してエラーが消える。
     /// 検出する誤り：HTML上限とJSON上限の大小関係の検査、欄をまたぐエラーの波及、表示し直しでのエラーの残存。
     /// </summary>
@@ -2387,11 +2446,13 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(1, saved.ExternalTableJsonLimitMiB);
 
             dialog.UrlDownloadIdleTimeoutSecondsField.Text = "4";
+            dialog.UrlDownloadPageLimitMiBField.Text = "513";
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             dialog.ExternalTableRequestTimeoutSecondsField.Text = "3600";
             Assert.AreEqual(3600, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "ExternalTableRequestTimeoutSeconds"), "別の欄の入力エラーは保存を妨げません。");
             Assert.AreEqual(string.Empty, dialog.ExternalTableRequestTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus, "エラーは別の欄の確定で消えません。");
+            Assert.AreEqual("Error", dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
             Assert.AreEqual(30, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "UrlDownloadIdleTimeoutSeconds"));
 
             dialog.SetPresentationActive(false);
@@ -2399,9 +2460,174 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual("30", dialog.UrlDownloadIdleTimeoutSecondsField.Text, "表示し直すと保存値を表示します。");
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationMessage);
+            Assert.AreEqual("10", dialog.UrlDownloadPageLimitMiBField.Text);
+            Assert.AreEqual(string.Empty, dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
             dialog.SetPresentationActive(false);
             return Task.CompletedTask;
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));
+    }
+
+    /// <summary>
+    /// 条件：一時フォルダ欄へ、空・空白だけ・前後に空白を付けた既存フォルダー・相対パス・存在しないフォルダー・`BeMusicSeeker` の位置にファイルがあるフォルダー・登録BMSルート自身と配下（末尾区切り・大文字小文字違いを含む）・名前の先頭だけが同じ兄弟・登録ルートが管理ルートと一致する指定・登録ルートが管理ルートの配下にある指定を入力する。
+    /// 期待結果：受理は空（既定）と、完全修飾・存在・使い捨ての確立に成功・管理ルートが登録ルートの中でないものだけで、その項目だけを前後の空白を除いて保存する。拒否は保存せず、Errorと理由の種類ごとの文言を出し、保存済みの値を表示と保存の両方で保つ。検査が作ったファイル・フォルダーは成功・失敗とも残さず、検査の前から存在した `BeMusicSeeker` とその中身は変えない。画面を表示し直すと拒否が消える。
+    /// 検出する誤り：検査の取りこぼしと過剰拒否、拒否時の保存、他の項目の巻込み、検査の残骸、既存の管理フォルダーの破壊、包含判定の末尾区切り・大文字小文字・接頭辞の誤り。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void TempDirectoryField_AcceptsOnlyUsableFoldersOutsideBmsRootsAndKeepsSavedValueOnRejection()
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "temp-directory-field");
+            string baseDir = directory.Path;
+            Settings values = OpenPersistedSettings(baseDir);
+            string configPath = Path.Combine(baseDir, "user.config");
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            string work = Directory.CreateDirectory(Path.Combine(baseDir, "work")).FullName;
+            string bms = Directory.CreateDirectory(Path.Combine(baseDir, "bms")).FullName;
+            string bmsInner = Directory.CreateDirectory(Path.Combine(bms, "inner")).FullName;
+            string bmsSibling = Directory.CreateDirectory(Path.Combine(baseDir, "bms2")).FullName;
+            string blocked = Directory.CreateDirectory(Path.Combine(baseDir, "blocked")).FullName;
+            File.WriteAllText(Path.Combine(blocked, "BeMusicSeeker"), "blocker");
+            void SetRoots(params string[] roots)
+            {
+                values.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize(roots);
+                values.BMSRootPath = roots[0];
+            }
+            SetRoots(bms);
+            string encoderBefore = values.EncoderExeDir;
+            string[] ListEntries(string folder) => [.. Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
+
+            void AssertAccepted(string input, string expectedSaved, string condition)
+            {
+                dialog.TempDirectoryPath = input;
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationStatus, condition);
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationMessage, condition);
+                Assert.AreEqual(expectedSaved, values.TempDirectoryPath, condition + "（確定値）");
+                Assert.AreEqual(expectedSaved, TestSettingsFactory.OpenSettings(configPath).TempDirectoryPath, condition + "（新しい読取り口）");
+                Assert.AreEqual(expectedSaved, dialog.TempDirectoryPath, condition + "（表示）");
+                Assert.AreEqual(encoderBefore, values.EncoderExeDir, condition + "（他の項目は変えない）");
+            }
+            void AssertRejected(string input, string expectedMessage, string condition)
+            {
+                string before = values.TempDirectoryPath;
+                dialog.TempDirectoryPath = input;
+                Assert.AreEqual("Error", dialog.TempDirectoryValidationStatus, condition);
+                Assert.AreEqual(expectedMessage, dialog.TempDirectoryValidationMessage, condition);
+                Assert.AreEqual(before, values.TempDirectoryPath, condition + "（確定値）");
+                Assert.AreEqual(before, TestSettingsFactory.OpenSettings(configPath).TempDirectoryPath, condition + "（新しい読取り口）");
+                Assert.AreEqual(before, dialog.TempDirectoryPath, condition + "（表示は保存済みの値）");
+            }
+
+            // 受理：前後の空白を除き、検査が作った管理フォルダーとセッションを残さない。
+            AssertAccepted("  " + work + "  ", work, "前後に空白を付けた既存フォルダー");
+            Assert.AreEqual(0, ListEntries(work).Length, "検査が作ったファイル・フォルダーを残さない。");
+            AssertAccepted("", string.Empty, "空");
+            AssertAccepted(work, work, "既存フォルダー");
+            AssertAccepted("   ", string.Empty, "空白だけ");
+
+            // 検査の前から存在した管理フォルダーとその中身は変えない。
+            string managed = Directory.CreateDirectory(Path.Combine(work, "BeMusicSeeker")).FullName;
+            File.WriteAllText(Path.Combine(managed, "keep.txt"), "keep");
+            Directory.CreateDirectory(Path.Combine(managed, "session-manual"));
+            AssertAccepted(work, work, "既存の管理フォルダーがある指定");
+            CollectionAssert.AreEqual(new[] { "keep.txt", "session-manual" }, ListEntries(managed));
+            Assert.AreEqual("keep", File.ReadAllText(Path.Combine(managed, "keep.txt")));
+
+            // 拒否：理由の種類ごとの文言を出し、保存済みの値を保つ。
+            AssertRejected("temp", Resources.TempDirectory_error_not_absolute, "相対パス");
+            AssertRejected(Path.Combine(baseDir, "missing"), Resources.TempDirectory_error_not_found, "存在しないフォルダー");
+            AssertRejected(blocked, Resources.TempDirectory_error_not_usable, "BeMusicSeeker の位置にファイルがあるフォルダー");
+            Assert.AreEqual("blocker", File.ReadAllText(Path.Combine(blocked, "BeMusicSeeker")));
+            Assert.AreEqual(1, ListEntries(blocked).Length, "失敗した検査も残骸を残さない。");
+            foreach ((string input, string condition) in new[]
+            {
+                (bms, "登録ルート自身"), (bmsInner, "登録ルートの配下"), (bms + Path.DirectorySeparatorChar, "末尾区切り付きの登録ルート"),
+                (bms.ToUpperInvariant(), "大文字小文字違いの登録ルート")
+            })
+            {
+                AssertRejected(input, Resources.TempDirectory_error_in_bms_root, condition);
+            }
+            Assert.IsFalse(Directory.Exists(Path.Combine(bms, "BeMusicSeeker")));
+            AssertAccepted(bmsSibling, bmsSibling, "名前の先頭だけが同じ兄弟");
+
+            // 管理ルートとの関係：一致は拒否し、登録ルートが管理ルートの配下にある場合は許可する。
+            SetRoots(managed);
+            AssertRejected(work, Resources.TempDirectory_error_in_bms_root, "登録ルートが管理ルートと一致");
+            string underManaged = Directory.CreateDirectory(Path.Combine(managed, "bms")).FullName;
+            SetRoots(underManaged);
+            AssertAccepted(work, work, "登録ルートが管理ルートの配下");
+
+            // 表示し直すと拒否は消え、保存値を表示する。
+            dialog.TempDirectoryPath = "temp";
+            Assert.AreEqual("Error", dialog.TempDirectoryValidationStatus);
+            dialog.SetPresentationActive(false);
+            dialog.SetPresentationActive(true);
+            Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationStatus);
+            Assert.AreEqual(string.Empty, dialog.TempDirectoryValidationMessage);
+            Assert.AreEqual(work, dialog.TempDirectoryPath);
+            dialog.SetPresentationActive(false);
+            Assert.AreEqual(0, failures.Count);
+            return Task.CompletedTask;
+        }, nameof(TempDirectoryField_AcceptsOnlyUsableFoldersOutsideBmsRootsAndKeepsSavedValueOnRejection));
+    }
+
+    /// <summary>
+    /// 条件：管理一時領域の確定結果が未完了の設定画面で、確定を完了（フォールバックなし・あり）させ、その後に一時フォルダの指定を保存する。
+    /// 期待結果：確定前は「現在使用中の場所」も警告も出さない。確定後は実効ルートを表示し、フォールバックなら指定フォルダーと原因を含む警告を出す。保存しても表示中の場所は変わらない。
+    /// 検出する誤り：確定前の誤表示、完了後に更新しない（構築時の一度読み）、フォールバックの警告の欠落、保存による現在の場所の書換え。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [DoNotParallelize]
+    public void TempDirectoryField_ShowsCurrentLocationOnlyAfterResolutionAndNeverFollowsSaves(bool fallback)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "temp-directory-resolution");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string work = Directory.CreateDirectory(Path.Combine(directory.Path, "work")).FullName;
+            var pending = new TaskCompletionSource<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var harness = SettingsDialogHarness.Create(values, applicationLifetime: TestApplicationContext.CreateLifetime(resolution: pending.Task));
+            try
+            {
+                SettingsDialogViewModel dialog = harness.Dialog;
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryCurrentLocationText, "確定前は表示しない。");
+                Assert.AreEqual(string.Empty, dialog.TempDirectoryFallbackWarningText);
+
+                var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                dialog.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(SettingsDialogViewModel.TempDirectoryCurrentLocationText)) { shown.TrySetResult(); }
+                };
+                var cause = new IOException("fallback-cause-" + Guid.NewGuid().ToString("N"));
+                string effective = Path.Combine(directory.Path, "effective");
+                pending.SetResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(fallback ? @"Z:\Configured" : null, effective, fallback ? cause : null));
+                await shown.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+                string expectedLocation = string.Format(Resources.TempDirectory_current_location_format, effective);
+                Assert.AreEqual(expectedLocation, dialog.TempDirectoryCurrentLocationText);
+                if (fallback)
+                {
+                    StringAssert.Contains(dialog.TempDirectoryFallbackWarningText, @"Z:\Configured");
+                    StringAssert.Contains(dialog.TempDirectoryFallbackWarningText, cause.Message);
+                }
+                else { Assert.AreEqual(string.Empty, dialog.TempDirectoryFallbackWarningText); }
+
+                dialog.TempDirectoryPath = work;
+                Assert.AreEqual(work, values.TempDirectoryPath);
+                Assert.AreEqual(expectedLocation, dialog.TempDirectoryCurrentLocationText, "保存しても実行中の場所は変わらない。");
+            }
+            finally
+            {
+                // 失敗しても保留中の確定を完了させ、VMの購読継続を残さない。
+                pending.TrySetResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(null, work, null));
+            }
+            return;
+        }, nameof(TempDirectoryField_ShowsCurrentLocationOnlyAfterResolutionAndNeverFollowsSaves));
     }
 
     private static void TryDeleteDirectory(string path)

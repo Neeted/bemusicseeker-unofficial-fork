@@ -26,6 +26,7 @@ internal static class Lr2SettingsOwnerTestFixture
     /// <param name="afterRestart">指定時は同じ保存設定を読み直して二回目を起動し、必須初期化の成功後に呼びます。そのcallback後に二回目の起動後続の終端を待ちます。</param>
     /// <param name="playlistFactory">各composition・profile・libraryに対するplaylist構築を差し替える任意factory。</param>
     /// <param name="beforeRestart">二回目の実初期化前に、読み直した設定とshellへDispatcher上で準備する任意callback。</param>
+    /// <param name="initializeFirst">初回の環境不足と設定経由の開始を同じshellで行い、実開始の終端まで待つ任意の入口です。初回のファイル・DB通知には記録窓口を使います。</param>
     /// <remarks>
     /// 各callbackは同期です。helperが直接待つのは実初期化Task、規定の時点での起動後続、各起動のfinallyで要求するshell終了Taskです。
     /// 実Task・DBの終了はそのshellの既存shutdownへ接続し、callback独自のTaskやDB接続・Windowの終端は呼出元が担います。
@@ -41,7 +42,8 @@ internal static class Lr2SettingsOwnerTestFixture
         Func<string, Settings, IChartFileScanner>? scannerFactory = null,
         Action<string, Settings, ApplicationComposition, MainWindowViewModel, StartupLibraryConstructionTestSupport.RecordingDelegatingStartupLibraryFactory, List<Exception>, RecordingRootDialogService>? afterRestart = null,
         Func<ApplicationComposition, LibraryProfile, BMSLibrary, BMSPlaylist>? playlistFactory = null,
-        Action<string, Settings, MainWindowViewModel>? beforeRestart = null)
+        Action<string, Settings, MainWindowViewModel>? beforeRestart = null,
+        Func<string, Settings, MainWindowViewModel, RecordingRootDialogService, Task<bool>>? initializeFirst = null)
     {
         string root = CreateTemporaryRoot(workspace);
         IDisposable? resource = null;
@@ -66,7 +68,8 @@ internal static class Lr2SettingsOwnerTestFixture
                 IChartFileScanner scanner = scannerFactory?.Invoke(root, values) ?? new SettingsChartFileScanner(CapturedChartFileScanner.FromFixture([], new Dictionary<string, IEnumerable<string>>(), [values.BMSInstallDir]));
                 mediaReleased = false;
                 var composition = new ApplicationComposition(settingsEditSession: new SettingsEditSession(values), reportSettingsApplyFailure: failures.Add,
-                    settingsDialogService: dialogs, uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                    settingsDialogService: dialogs, fileDbMutationDialogService: launch == 0 && initializeFirst != null ? dialogs : null,
+                    uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
                     runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(ApplicationPathSnapshot.FromExecutablePath(Path.Combine(root, "BeMusicSeeker.exe"))),
                     chartFileScanner: scanner, rootFileEnumerator: new FastRootFileEnumerator(), defaultBmsPlayerFactory: () => new RecordingPlaybackPlayer(),
                     applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
@@ -79,7 +82,9 @@ internal static class Lr2SettingsOwnerTestFixture
                 {
                     if (launch == 0) { beforeInitialize?.Invoke(root, values, shell); }
                     else { beforeRestart?.Invoke(root, values, shell); }
-                    Task<bool> initialized = shell.InitializeAsync();
+                    Task<bool> initialized = launch == 0 && initializeFirst != null
+                        ? initializeFirst(root, values, shell, dialogs)
+                        : shell.InitializeAsync();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(initialized, "lr2-owner-startup");
                     Assert.IsTrue(initialized.GetAwaiter().GetResult());
                     if (launch == 0) { AwaitStartupBackgroundCompletionOnDispatcher(shell, "lr2-owner-background"); }

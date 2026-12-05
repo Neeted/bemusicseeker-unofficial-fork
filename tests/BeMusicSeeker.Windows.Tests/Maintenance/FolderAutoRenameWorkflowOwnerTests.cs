@@ -14,6 +14,7 @@ using BeMusicSeeker.Views.Dialogs;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class FolderAutoRenameWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

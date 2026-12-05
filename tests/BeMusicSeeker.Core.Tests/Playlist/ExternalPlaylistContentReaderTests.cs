@@ -28,7 +28,7 @@ public sealed class ExternalPlaylistContentReaderTests
         Assert.AreEqual(bytes.Length + 1, excess.BytesRead);
     }
 
-    /// <summary>種別未判定の間はHTMLとJSONの上限の大きい方（この行ではJSON）まで読み、長い空白後のHTML判定では累積量を戻さず次のreadを始めません。</summary>
+    /// <summary>種別未判定の間はHTMLとJSONの上限の大きい方（この行ではJSON）まで読み、長い空白の後にHTMLと確定した時点で、次のreadを始めず累積量を検査します。</summary>
     [TestMethod]
     [DataRow("                     ", 13)]
     [DataRow("      <meta>", 7)]

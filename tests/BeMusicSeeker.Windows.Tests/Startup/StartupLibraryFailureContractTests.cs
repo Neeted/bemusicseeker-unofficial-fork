@@ -8,6 +8,7 @@ namespace BeMusicSeeker.Tests;
 
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class StartupLibraryFailureContractTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

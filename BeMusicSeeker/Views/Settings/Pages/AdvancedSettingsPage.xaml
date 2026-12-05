@@ -9,40 +9,150 @@
       <StackPanel>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_sync_max_concurrency_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_sync_max_concurrency_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableSyncMaxConcurrencyField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableSyncMaxConcurrencyField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding ExternalTableSyncMaxConcurrencyField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkExternalTableSyncMaxConcurrency" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableSyncMaxConcurrencyField}" EditorAutomationId="NetworkExternalTableSyncMaxConcurrency" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_tables, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_max_file_size_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_max_file_size_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadMaxFileSizeMiBField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadMaxFileSizeMiBField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding UrlDownloadMaxFileSizeMiBField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkUrlDownloadMaxFileSize" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadMaxFileSizeMiBField}" EditorAutomationId="NetworkUrlDownloadMaxFileSize" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_page_limit_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_page_limit_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadPageLimitMiBField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadPageLimitMiBField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadPageLimitMiBField}" EditorAutomationId="NetworkUrlDownloadPageLimit" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_idle_timeout_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_idle_timeout_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadIdleTimeoutSecondsField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadIdleTimeoutSecondsField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding UrlDownloadIdleTimeoutSecondsField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkUrlDownloadIdleTimeout" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadIdleTimeoutSecondsField}" EditorAutomationId="NetworkUrlDownloadIdleTimeout" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_seconds, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_playlist_url_import_concurrency_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_playlist_url_import_concurrency_description, Mode=OneWay}" ValidationMessage="{Binding PlaylistUrlImportConcurrencyField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding PlaylistUrlImportConcurrencyField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding PlaylistUrlImportConcurrencyField}" EditorAutomationId="NetworkPlaylistUrlImportConcurrency" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_host_concurrency_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_url_download_host_concurrency_description, Mode=OneWay}" ValidationMessage="{Binding UrlDownloadHostConcurrencyField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding UrlDownloadHostConcurrencyField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding UrlDownloadHostConcurrencyField}" EditorAutomationId="NetworkUrlDownloadHostConcurrency" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_request_timeout_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableRequestTimeoutSecondsField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableRequestTimeoutSecondsField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding ExternalTableRequestTimeoutSecondsField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkExternalTableRequestTimeout" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableRequestTimeoutSecondsField}" EditorAutomationId="NetworkExternalTableRequestTimeout" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_seconds, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_html_limit_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_html_limit_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableHtmlLimitMiBField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableHtmlLimitMiBField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding ExternalTableHtmlLimitMiBField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkExternalTableHtmlLimit" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableHtmlLimitMiBField}" EditorAutomationId="NetworkExternalTableHtmlLimit" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
         <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_json_limit_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_external_table_json_limit_description, Mode=OneWay}" ValidationMessage="{Binding ExternalTableJsonLimitMiBField.ValidationMessage, Mode=OneWay}" ValidationStatus="{Binding ExternalTableJsonLimitMiBField.ValidationStatus, Mode=OneWay}">
           <StackPanel Orientation="Horizontal">
-            <TextBox Width="120" Text="{Binding ExternalTableJsonLimitMiBField.Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Style="{StaticResource SettingsValidatedTextBoxStyle}" AutomationProperties.AutomationId="NetworkExternalTableJsonLimit" />
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding ExternalTableJsonLimitMiBField}" EditorAutomationId="NetworkExternalTableJsonLimit" />
             <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_unit_mib, Mode=OneWay}" />
           </StackPanel>
         </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_label, Mode=OneWay}"
+                                Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_description, Mode=OneWay}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="collectionSourceList" ItemsSource="{Binding CollectionSources, Mode=OneWay}" SelectionMode="Single"
+                     ButtonBase.Click="OnCollectionSourceCheckClicked" PreviewKeyDown="OnCollectionSourceListPreviewKeyDown"
+                     AutomationProperties.AutomationId="NetworkCollectionSources"
+                     AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_label, Mode=OneWay}">
+              <!-- 行数は固定で全行を常に表示します。内側にScrollViewerを置かず、一覧の上のホイールをページのスクロールへ渡します。 -->
+              <ListBox.Template>
+                <ControlTemplate TargetType="{x:Type ListBox}">
+                  <Border x:Name="ListChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                    <ItemsPresenter />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter TargetName="ListChrome" Property="Opacity" Value="0.55" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ListBox.Template>
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource SettingsListBoxItemStyle}">
+                  <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName, Mode=OneWay}" />
+                </Style>
+              </ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal">
+                    <!-- 名前のクリックを行の選択だけにするため、名前はチェックボックスの外に置きます。キー操作は行が受けます。 -->
+                    <CheckBox x:Name="SourceEnabled" Focusable="False"
+                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="{Binding Id, StringFormat=CollectionSource{0}}"
+                              AutomationProperties.Name="{Binding DisplayName, Mode=OneWay}" />
+                    <TextBlock x:Name="SourceName" Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding DisplayName, Mode=OneWay}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+              <Button x:Name="collectionSourceMoveUp" MinWidth="40" Click="MoveCollectionSourceUp"
+                      IsEnabled="{Binding SelectedItem.CanMoveUp, ElementName=collectionSourceList, Mode=OneWay, FallbackValue=False}"
+                      AutomationProperties.AutomationId="NetworkCollectionSourceMoveUp"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}"
+                      ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}">
+                <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 4 L 4 0 L 8 4 Z" />
+              </Button>
+              <Button x:Name="collectionSourceMoveDown" Margin="0,8,0,0" MinWidth="40" Click="MoveCollectionSourceDown"
+                      IsEnabled="{Binding SelectedItem.CanMoveDown, ElementName=collectionSourceList, Mode=OneWay, FallbackValue=False}"
+                      AutomationProperties.AutomationId="NetworkCollectionSourceMoveDown"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}"
+                      ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}">
+                <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 0 L 4 4 L 8 0 Z" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_label, Mode=OneWay}"
+                                Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_description, Mode=OneWay}"
+                                ValidationMessage="{Binding BmsCollectionConcurrencyField.ValidationMessage, Mode=OneWay}"
+                                ValidationStatus="{Binding BmsCollectionConcurrencyField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding BmsCollectionConcurrencyField}" EditorAutomationId="NetworkBmsCollectionConcurrency" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_concurrency_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_label, Mode=OneWay}"
+                                Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_description, Mode=OneWay}"
+                                ValidationMessage="{Binding BmsSearchRequestIntervalMillisecondsField.ValidationMessage, Mode=OneWay}"
+                                ValidationStatus="{Binding BmsSearchRequestIntervalMillisecondsField.ValidationStatus, Mode=OneWay}">
+          <StackPanel Orientation="Horizontal">
+            <settings:SettingsIntegerInput Width="120" DataContext="{Binding BmsSearchRequestIntervalMillisecondsField}" EditorAutomationId="NetworkBmsSearchRequestInterval" />
+            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_bmssearch_interval_unit, Mode=OneWay}" />
+          </StackPanel>
+        </settings:SettingsField>
+      </StackPanel>
+    </settings:SettingsSection>
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_settings_section, Mode=OneWay}"
+                              Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_settings_description, Mode=OneWay}">
+      <StackPanel>
+        <settings:SettingsPathPicker x:Name="tempDirectoryPathPicker" Margin="0"
+                                     Label="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_path_label, Mode=OneWay}"
+                                     Path="{Binding TempDirectoryPath, Mode=TwoWay}" IsPathReadOnly="False"
+                                     BrowseText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}"
+                                     ValidationMessage="{Binding TempDirectoryValidationMessage, Mode=OneWay}"
+                                     ValidationStatus="{Binding TempDirectoryValidationStatus, Mode=OneWay}"
+                                     BrowseRequested="browseTempDirectoryPathButtonClick" />
+        <settings:SettingsStatusBanner x:Name="tempDirectoryCurrentLocationBanner" Margin="0,8,0,0" Icon="i" Status="Information" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryCurrentLocationText, Mode=OneWay}" />
+        <settings:SettingsStatusBanner x:Name="tempDirectoryFallbackWarningBanner" Margin="0,8,0,0" Icon="!" Status="Warning" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryFallbackWarningText, Mode=OneWay}" />
       </StackPanel>
     </settings:SettingsSection>
     <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone_description, Mode=OneWay}">

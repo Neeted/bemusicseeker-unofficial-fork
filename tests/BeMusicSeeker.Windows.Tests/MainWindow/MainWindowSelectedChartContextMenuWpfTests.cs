@@ -1195,11 +1195,12 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         string chartPath = @"C:\Pending\right clicked" + extension;
         string updatedPath = @"C:\Pending\current chart" + extension;
         string otherPath = @"C:\Pending\first selected" + extension;
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--chart \"{filePath}\"", out ExternalProgramArgumentTemplate? template, out string error), error);
         Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.RightClickActionsJson = RightClickActionSettingsSerializer.Serialize(
                 new RightClickActionSettings([], [new RightClickProgramActionDefinition(
-                    "player", "Player", @"C:\Tools\player.exe", "--chart \"{filePath}\"", enabled: true)]));
+                    "player", "Player", @"C:\Tools\player.exe", template, enabled: true)]));
             });
         var requests = new List<ExternalProgramLaunchRequest>();
         SelectedChartExternalActionWorkflowOwner owner = new(
@@ -1266,6 +1267,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         string md5 = "33333333333333333333333333333333";
         string chartPath = @"C:\wave6e-external\chart.bms";
         string[] configuredIds = ["first-web", "second-web", "third-web"];
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
         RightClickActionResolution configuredResolution = new(
             configuredIds.Select(id => new ResolvedRightClickWebAction(
                 new RightClickWebActionDefinition(
@@ -1280,7 +1282,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     "program",
                     "Player",
                     @"C:\Tools\player.exe",
-                    "{filePath}",
+                    template,
                     enabled: true),
                 [chartPath])]);
         MainWindowSelectedChartExternalActionsTerminal external = new(

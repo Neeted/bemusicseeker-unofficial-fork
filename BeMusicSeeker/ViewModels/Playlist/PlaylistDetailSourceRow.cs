@@ -533,7 +533,8 @@ internal sealed class PlaylistDetailSourceRow
             : chart?.Score ?? ChartScoreSnapshot.MissingChart;
     }
 
-    private static bool HasOwnedChart(ChartFile chart)
+    /// <summary>詳細と表一括取得で共通の所持判定を行います。</summary>
+    internal static bool HasOwnedChart(ChartFile chart)
     {
         return !string.IsNullOrWhiteSpace(chart?.Path)
             && !string.IsNullOrWhiteSpace(chart?.Md5);

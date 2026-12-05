@@ -3,7 +3,13 @@
     <EnableMicrosoftTestingExtensionsTrxReport>true</EnableMicrosoftTestingExtensionsTrxReport>
     <EnableMicrosoftTestingExtensionsCrashDump>true</EnableMicrosoftTestingExtensionsCrashDump>
     <EnableMicrosoftTestingExtensionsHangDump>true</EnableMicrosoftTestingExtensionsHangDump>
+    <!-- 短命なテストプロセスでは、動的PGOの計測用コード生成と再JITのCPUが回収されないため、このテストホストだけ無効にする。製品の実行時構成には入れない。 -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- このテストホストだけ、製品のSQLite接続の確定ごとのディスク同期を省く。耐久性以外の挙動は変わらず、製品の実行時構成には入れない。 -->
+    <RuntimeHostConfigurationOption Include="BeMusicSeeker.Testing.DisableSQLiteDurableSync" Value="true" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../tools/chart-info-export/ChartInfoExport.csproj" />
     <ProjectReference Include="../../tools/chart-info-compare/ChartInfoCompare.csproj" />

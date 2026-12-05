@@ -612,15 +612,26 @@ internal sealed partial class RegularChartListOwner : IDisposable
         return StartMaintenanceNavigation(mode, capturedParameter, reason, out _, runOnWorker: true);
     }
 
-    /// <summary>UIへ適用済みの画面受付を使って依存更新を反映します。停止後は準備や通知を開始せず、未受理の結果を返します。</summary>
+    /// <summary>UIへ適用済みの画面受付を使い、呼出し中に依存更新のUI配送を予約します。停止後は表示を開始しません。</summary>
     /// <param name="navigation">UIへ適用した参照です。初期に捕捉したnullを後発受付へ付け替えません。</param>
     /// <param name="refreshCurrentView">現在の画面対象を表示し、その完了Taskを返す処理です。</param>
     /// <returns>受理したUI配送と表示処理の完了を表すTaskです。停止時には開始済みTaskを回収します。</returns>
     internal Task RefreshCurrentViewAsync(RegularChartNavigationRequest navigation, Func<Task> refreshCurrentView)
     {
         ArgumentNullException.ThrowIfNull(refreshCurrentView);
-        return StartViewPreparation((_, _) => DispatchNavigationAsync(navigation, refreshCurrentView),
-            runOnWorker: false, acceptNavigation: false);
+        TaskCompletionSource<Task> dispatch;
+        Task execution;
+        lock (syncRoot)
+        {
+            if (disposed) { return Task.CompletedTask; }
+            dispatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            execution = dispatch.Task.Unwrap();
+            viewPreparationTasks.Add(execution);
+        }
+        // 全置換通知の再表示を、通知配送を待つ必須再表示より先にUIへ予約する。同期配送でも停止が実際の表示終端を所有する。
+        dispatch.SetResult(DispatchNavigationAsync(navigation, refreshCurrentView));
+        _ = ReleaseViewPreparationAsync(execution);
+        return execution;
     }
 
     /// <summary>同期入口も同じ短命受付と表示判定を使います。boolは受理を表し、UIの非同期完了を待ちません。</summary>

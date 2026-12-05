@@ -13,6 +13,7 @@ using static BeMusicSeeker.TestSupport.Components.ChartInfoParseFailureRemovalWo
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartInfoParseFailureRemovalWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

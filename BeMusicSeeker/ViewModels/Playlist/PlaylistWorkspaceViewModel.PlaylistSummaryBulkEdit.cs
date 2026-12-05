@@ -39,10 +39,20 @@ public sealed partial class PlaylistWorkspaceViewModel
             NotifyPlaylistBusyRejection("playlist summary bulk edit busy notification");
             return null;
         }
-        var requestedRows = rows?.ToList();
-        if (requestedRows == null || requestedRows.Count == 0) { return null; }
+        BMSTable[] requested = rows?.Select(row => row?.TableRef).ToArray() ?? [];
+        if (requested.Length == 0) { return null; }
+        List<BMSTable> resolvedTables = ResolveCurrentPlaylistTables(store, requested);
+        if (resolvedTables == null) { return null; }
+        activeSummaryBulkEditDialog = new PlaylistSummaryBulkEditDialogViewModel(
+            this, resolvedTables.Select(table => new PlaylistSummaryRow { TableRef = table }));
+        return activeSummaryBulkEditDialog;
+    }
+
+    // 一覧全件を選んでも、同じ正本の構成を各表のために走査し直しません。
+    private static List<BMSTable> ResolveCurrentPlaylistTables(BMSPlaylist store, IReadOnlyList<BMSTable> requested)
+    {
+        if (requested.Count == 0) { return []; }
         BMSTable[] currentTables = CapturePlaylistSummaryCurrentTables(store);
-        var currentReferences = new HashSet<BMSTable>(currentTables, ReferenceEqualityComparer.Instance);
         var currentById = new Dictionary<int, BMSTable>();
         foreach (BMSTable currentTable in currentTables)
         {
@@ -54,19 +64,25 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
         var resolvedTables = new List<BMSTable>();
         var resolvedReferences = new HashSet<BMSTable>(ReferenceEqualityComparer.Instance);
-        foreach (PlaylistSummaryRow row in requestedRows)
+        HashSet<BMSTable> currentWithoutId = null;
+        foreach (BMSTable requestedTable in requested)
         {
-            BMSTable requestedTable = row?.TableRef;
             if (requestedTable == null) { return null; }
-            BMSTable currentTable = requestedTable.playlist_id is int id
-                ? currentById.GetValueOrDefault(id)
-                : currentReferences.Contains(requestedTable) ? requestedTable : null;
+            BMSTable currentTable;
+            if (requestedTable.playlist_id is int id)
+            {
+                currentById.TryGetValue(id, out currentTable);
+            }
+            else
+            {
+                currentWithoutId ??= currentTables.Where(table => table is { playlist_id: null })
+                    .ToHashSet<BMSTable>(ReferenceEqualityComparer.Instance);
+                currentWithoutId.TryGetValue(requestedTable, out currentTable);
+            }
             if (currentTable == null) { return null; }
             if (resolvedReferences.Add(currentTable)) { resolvedTables.Add(currentTable); }
         }
-        activeSummaryBulkEditDialog = new PlaylistSummaryBulkEditDialogViewModel(
-            this, resolvedTables.Select(table => new PlaylistSummaryRow { TableRef = table }));
-        return activeSummaryBulkEditDialog;
+        return resolvedTables;
     }
 
     // P取得後、差分抽出や外部取得より先に全対象を検証します。旧編集値を同IDの新参照へ移しません。

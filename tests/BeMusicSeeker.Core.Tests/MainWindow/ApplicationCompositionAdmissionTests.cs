@@ -190,12 +190,13 @@ public sealed partial class ApplicationCompositionTests
         }
     }
 
-    /// <summary>実差分走査の受付保持中でも独立した表登録と対応出力を確定し、LR2全体同期が競合する条件では確定差分を保って見送ることを確認し、非交差操作の過剰排他や確定結果の破棄を検出します。</summary>
+    /// <summary>下位の実差分走査中に独立した表登録を完了し、譜面・フォルダ・表参照を局所反映しても未完了の全体同期を開始しません。</summary>
+    /// <remarks>メニューと設定の入口が保有するL/Pとは別に、Lだけを保有する差分と独立したPの境界を検査します。</remarks>
     [TestMethod]
-    [DataRow(false, false)] // standalone: 表正本を登録しLR2出力は行いません。
-    [DataRow(true, false)] // LR2: 表出力と差分後の全体同期まで確定します。
-    [DataRow(true, true)] // LR2: 表受付が競合する全体同期だけ見送り、確定済み結果は残します。
-    public async Task DailyLibraryDiffAndIndependentPlaylistRegistration_CompleteActualChangesConcurrently(bool lr2Mode, bool skipWhole)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task DailyLibraryDiffAndIndependentPlaylistRegistration_CompleteActualChangesConcurrently(bool lr2Mode, bool seedIncomplete)
     {
 
         using var scope = Lr2SongDbSyncTestSupport.TestDatabaseScope.Create();
@@ -205,6 +206,7 @@ public sealed partial class ApplicationCompositionTests
         if (lr2Mode) { Directory.CreateDirectory(output); Directory.CreateDirectory(Path.Combine(scope.DirectoryPath, "RootOutput")); }
         string chart = Path.Combine(music, "chart.bms");
         File.WriteAllText(chart, "#PLAYER 1\n#TITLE Actual Diff\n#ARTIST Fixture\n#BPM 120\n#00111:01\n");
+        ChartFileSnapshot chartContent = ChartFileContentReader.ReadSnapshot(chart);
         BeMusicSeeker.Properties.Settings values = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.OperationModeLR2DB = lr2Mode;
@@ -226,6 +228,14 @@ public sealed partial class ApplicationCompositionTests
             applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             dialogService: UndeclaredDialogs.Create());
         PlaylistPersistenceRepository.EnsureSchema(composition.DatabaseScope, scope.SongDbPath);
+        var gateway = new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), scope.SongDbPath);
+        gateway.EnsureAppOwnedSchema();
+        if (seedIncomplete)
+        {
+            using LR2SongDBExtended db = gateway.OpenSongDb();
+            Lr2SongDbSyncStatusService.MarkIncomplete(db, "previous-diff-run", 1, 2, "input_surface", "previous shutdown", DateTime.UtcNow);
+        }
+        string? runBefore = ReadRunRecord();
         var scanner = CapturedChartFileScanner.FromFixture([chart], new Dictionary<string, IEnumerable<string>>(), [music]);
         var scanned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseScan = new System.Threading.ManualResetEventSlim();
@@ -245,21 +255,20 @@ public sealed partial class ApplicationCompositionTests
             ignore_folder_output = LR2SongDBExtended.playlist.CustomFolderType.AllFolders
                 & ~LR2SongDBExtended.playlist.CustomFolderType.UserFolder
                 & ~LR2SongDBExtended.playlist.CustomFolderType.AllSongsFolder,
-            entries = [PlaylistTestFixture.CreateEntry(new string('a', 32), "Daily Folder")],
+            entries = [PlaylistTestFixture.CreateEntry(chartContent.Md5, "Daily Folder")],
             Folder_order = ["Daily Folder"]
         };
-        var runtime = new BmsLr2SongDbSyncWorkflowRuntime(() => library, () => playlist, () => lr2Mode);
-        int references = 0;
-        var reloadOwner = new FileDiffReloadWorkflowOwner(request => Task.Run(() => library.ReloadFileDiff(request.Capability)),
-            new Lr2SongDbSyncWorkflowOwner(runtime), _ => { references++; return playlist.ApplyRequiredLibraryReferencesAsync(); });
+        var reloadOwner = new FileDiffReloadWorkflowOwner(
+            request => Task.Run(() => library.ReloadFileDiff(request.Capability)),
+            (_, _) => throw new AssertFailedException("出力基点が同じ差分で出力移行を開始しました。"),
+            playlist.ApplyRequiredLibraryReferencesAsync);
         Assert.IsTrue(composition.OperationAdmission.TryEnter(out IDisposable lease));
         using LibraryFileMutationCapability capability = composition.OperationAdmission.CreateMutationCapability(lease);
-        Task<FileDiffReloadWorkflowResult>? reload = null;
+        Task<LibraryFileInitializationResult>? reload = null;
         Task<BMSTable>? registration = null;
-        IDisposable? heldPlaylist = null;
         try
         {
-            reload = reloadOwner.ReloadAsync(new FileDiffReloadRequest("parallel-daily", 101, capability));
+            reload = reloadOwner.ReloadAsync(new FileDiffReloadRequest("parallel-daily", capability));
             await Task.WhenAny(scanned.Task, reload);
             if (!scanned.Task.IsCompleted) { await reload; Assert.Fail("実FileDiffの固定scanへ到達しませんでした。"); }
             Assert.IsTrue(composition.OperationAdmission.IsActive);
@@ -278,31 +287,44 @@ public sealed partial class ApplicationCompositionTests
                 }
                 else { Assert.IsFalse(Directory.Exists(output)); }
             }
-            if (skipWhole) { Assert.IsTrue(library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out heldPlaylist)); }
             releaseScan.Set();
-            FileDiffReloadWorkflowResult result = await reload;
-            Assert.AreEqual(1, references);
-            if (skipWhole)
-            {
-                Assert.AreEqual(Lr2SongDbSyncQueueStatus.SkippedCompeting, result.Lr2QueueResult.Status);
-                Assert.AreEqual(0, library.Lr2SongDbSyncRequestedVersion);
-                Assert.AreEqual(0, library.Lr2SongDbSyncCompletedVersion);
-                Assert.IsFalse(library.Lr2SongDbSyncRunning);
-            }
+            LibraryFileInitializationResult result = await reload;
+            Assert.IsTrue(result.CatalogFullyApplied);
+            Assert.IsNull(result.ScanSurface);
+            Assert.IsEmpty(result.CommittedBmsPaths);
+            Assert.AreEqual("Independent", library.GetPlaylistReferenceDisplay(chartContent.Md5, chartContent.Sha256).Names);
+            Assert.AreEqual(0, library.Lr2SongDbSyncRequestedVersion);
+            Assert.AreEqual(0, library.Lr2SongDbSyncCompletedVersion);
+            Assert.IsFalse(library.Lr2SongDbSyncRunning);
+            Assert.AreEqual(runBefore, ReadRunRecord());
             using (LR2SongDBExtended db = new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), scope.SongDbPath).OpenSongDbReadOnly())
             {
                 Assert.AreEqual(chart, db.Table<LR2SongDB.song>().Single().path);
                 if (lr2Mode) { Assert.IsTrue(db.Table<LR2SongDB.folder>().Any(row => row.type == 1 && row.path.Contains("Music", StringComparison.Ordinal))); }
             }
-            heldPlaylist?.Dispose(); lease.Dispose();
-            Assert.IsTrue(composition.OperationAdmission.TryEnter(out IDisposable next)); next.Dispose();
-            Assert.AreEqual(skipWhole ? 0 : library.Lr2SongDbSyncRequestedVersion, library.Lr2SongDbSyncCompletedVersion);
+            lease.Dispose();
+            Assert.IsTrue(composition.OperationAdmission.TryEnter(out IDisposable next));
+            next.Dispose();
+            Assert.IsTrue(playlist.TryEnterPlaylistMutation(out IDisposable nextPlaylist));
+            nextPlaylist.Dispose();
         }
         finally
         {
             releaseScan.Set();
             try { if (registration != null) { await registration; } }
-            finally { try { if (reload != null) { await reload; } } finally { heldPlaylist?.Dispose(); lease.Dispose(); library.RequestShutdown("parallel-daily-cleanup"); } }
+            finally
+            {
+                try { if (reload != null) { await reload; } }
+                finally { lease.Dispose(); playlist.RequestShutdown("parallel-daily-cleanup"); library.RequestShutdown("parallel-daily-cleanup"); }
+            }
+        }
+
+        string? ReadRunRecord()
+        {
+            using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
+            LR2SongDBExtended.lr2_song_db_sync_status? row =
+                db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+            return row == null ? null : Newtonsoft.Json.JsonConvert.SerializeObject(row);
         }
     }
 

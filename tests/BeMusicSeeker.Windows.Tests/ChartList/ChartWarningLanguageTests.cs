@@ -15,6 +15,7 @@ namespace BeMusicSeeker.Tests;
 /// 通常一覧・保留・プレイリスト詳細の各行と実ライブラリの重複検索で確認します。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartWarningLanguageTests
 {
     private const string FirstCandidate = @"C:\Candidate\P1";

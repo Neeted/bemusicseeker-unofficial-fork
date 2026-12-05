@@ -152,7 +152,7 @@ internal sealed record PackageInstallBatchTerminal(Guid BatchId, long Generation
 /// パッケージ導入の全入口を所有し、一要求の受付、ライブラリ世代、
 /// 入力確保・回収と実処理の終端、完了・失敗通知の順序を管理します。
 /// </summary>
-internal sealed class PackageInstallWorkflowOwner
+internal sealed partial class PackageInstallWorkflowOwner
 {
     private readonly object syncRoot = new();
 
@@ -220,7 +220,7 @@ internal sealed class PackageInstallWorkflowOwner
 
     internal event Action<PackageInstallFailure> FailurePublished;
 
-    /// <summary>利用者向け通知の有無と別に、実処理と入力回収後の同一batch結果を読取り専用で通知します。</summary>
+    /// <summary>ドロップ導入の実処理と入力回収後に、同じ受付の結果を読取り専用で通知します。</summary>
     internal event Action<PackageInstallBatchTerminal> BatchTerminated;
 
     /// <summary>実受付済み入力を、同期的な終端も発生し得るqueue公開より先に通知します。</summary>
@@ -513,116 +513,120 @@ internal sealed class PackageInstallWorkflowOwner
             return;
         }
 
+        string[] paths = [.. request.Paths.Where(path => !string.IsNullOrWhiteSpace(path))];
+        if (paths.Length == 0) { return; }
+
         var progressWriter = new PackageInstallProgressWriter(this, context);
-        (PackageInstallCommandResult commandResult, Exception terminalFailure) = await ExecuteInstallBatchAsync(
-            context, currentGeneration, currentLibrary, request, token, progressWriter, context.OperationLease, lease => context.PlaylistLease = lease).ConfigureAwait(false);
-        // 既存通知の空集合判定と、実処理が結果を生成したかの観測を分けます。
-        PackageInstallCommandResult actualResult = commandResult;
+        using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(context.OperationLease);
+        void DeferNotification(Action notification, Exception failure, int noticeCount)
+            => QueueTerminalNotification(context, notification, failure, noticeCount);
+
+        (PackageInstallCommandResult commandResult, Exception terminalFailure) = await ExecuteInstallBatchAsync(currentLibrary,
+            capability, progressWriter.Seal,
+            notices => !token.IsCancellationRequested && IsCurrentGeneration(currentGeneration, currentLibrary)
+                && request.TransferSourceOwnershipToInstaller()
+                ? mutationPort.InstallUnderAdmissionAsync(currentLibrary, paths, token, progressWriter, notices, capability,
+                    playback.StopPlaybackForMutationAsync, lease => context.PlaylistLease = lease, request.FullySelectedDirectories)
+                : null,
+            messages => DeferInstallNotices(currentGeneration, currentLibrary, messages, DeferNotification)).ConfigureAwait(false);
+        if (commandResult == null && terminalFailure != null) { ExceptionDispatchInfo.Throw(terminalFailure); }
+        if (!IsCurrentGeneration(currentGeneration, currentLibrary)) { return; }
+
+        DeferInstallTerminal(currentGeneration, currentLibrary, request.BatchId, request.OriginalPaths,
+            commandResult, terminalFailure, DeferNotification);
+        DeferBatchTerminal(currentGeneration, currentLibrary, request.BatchId, commandResult, terminalFailure, DeferNotification);
+    }
+
+    /// <summary>実導入の確定結果を、呼出元が受付を解放してから既存の通知経路へ配送します。</summary>
+    private void DeferInstallTerminal(long currentGeneration, BMSLibrary currentLibrary, Guid batchId,
+        string[] paths, PackageInstallCommandResult commandResult, Exception terminalFailure,
+        Action<Action, Exception, int> deferNotification)
+    {
         commandResult ??= new PackageInstallCommandResult([], null);
         IReadOnlyList<ChartPackage> packages = commandResult.RegisteredPackages;
-        if (!IsCurrentGeneration(currentGeneration, currentLibrary))
-        {
-            return;
-        }
         if (terminalFailure != null)
         {
-            var failure = new PackageInstallFailure(currentGeneration, request.OriginalPaths,
-                terminalFailure, commandResult, request.BatchId);
-            QueueTerminalNotification(context, () =>
+            var failure = new PackageInstallFailure(currentGeneration, paths,
+                terminalFailure, commandResult, batchId);
+            deferNotification(() =>
             {
                 if (IsCurrentGeneration(currentGeneration, currentLibrary))
                 {
                     FailurePublished?.Invoke(failure);
                 }
-            }, terminalFailure);
-            QueueBatchTerminal(context, request.BatchId, actualResult, terminalFailure);
+            }, terminalFailure, 0);
             return;
         }
         if (packages.Count == 0
             && !commandResult.HasRequiredFailure
             && commandResult.DestinationTypeConflicts.Count == 0
             && !commandResult.CompletedWithCleanupFailure
-            && commandResult.UnprocessedPackages.Count == 0)
+            && commandResult.UnprocessedPackages.Count == 0
+            && commandResult.CollectionPendingRecoveryPaths.Count == 0)
         {
-            QueueBatchTerminal(context, request.BatchId, actualResult, null);
             return;
         }
-        var receipt = new PackageInstallCompletionReceipt(currentGeneration, packages, commandResult, request.BatchId);
-        QueueTerminalNotification(context, () =>
+        var receipt = new PackageInstallCompletionReceipt(currentGeneration, packages, commandResult, batchId);
+        deferNotification(() =>
         {
             if (IsCurrentGeneration(currentGeneration, currentLibrary))
             {
                 CompletionPublished?.Invoke(receipt);
             }
-        });
-        QueueBatchTerminal(context, request.BatchId, actualResult, null);
+        }, null, 0);
     }
 
-    private void QueueBatchTerminal(QueueProcessorContext context, Guid batchId, PackageInstallCommandResult result, Exception failure)
+    private void DeferBatchTerminal(long expectedGeneration, BMSLibrary expectedLibrary, Guid batchId,
+        PackageInstallCommandResult result, Exception failure, Action<Action, Exception, int> deferNotification)
     {
-        // 事前購読がない通常経路には空のDispatcher通知を増やしません。
         if (BatchTerminated is null) { return; }
-        var terminal = new PackageInstallBatchTerminal(batchId, context.Generation, result, failure);
-        // 既存通知とは別に配送し、observer故障を業務結果や利用者通知へ混ぜません。
-        // queueが入力を回収して受付を解放するまで、外部observerを呼びません。
-        QueueTerminalNotification(context, () =>
+        var terminal = new PackageInstallBatchTerminal(batchId, expectedGeneration, result, failure);
+        deferNotification(() =>
         {
-            if (IsCurrentGeneration(context.Generation, context.Library)) { BatchTerminated?.Invoke(terminal); }
-        });
+            if (IsCurrentGeneration(expectedGeneration, expectedLibrary)) { BatchTerminated?.Invoke(terminal); }
+        }, null, 0);
     }
 
-    /// <summary>実取り込みと回収を同じ受付内で待ち、確定前の失敗でも準備診断を保持します。任意の結果案内は受付解放後の既存終端通知へ渡します。</summary>
-    private async Task<(PackageInstallCommandResult Result, Exception Failure)> ExecuteInstallBatchAsync(
-        QueueProcessorContext context,
-        long expectedGeneration,
-        BMSLibrary library,
-        DroppedInstallBatchRequest request,
-        CancellationToken token,
-        IPackageInstallProgressWriter progressWriter, IDisposable operationLease, Action<LibraryFileMutationLease> retainPlaylistLease)
+    private void DeferInstallNotices(long expectedGeneration, BMSLibrary expectedLibrary,
+        IReadOnlyList<BMSLibrary.OperationDialogMessage> messages, Action<Action, Exception, int> deferNotification)
     {
-        using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(operationLease);
-        Exception terminalFailure = null;
-        string[] normalizedInstallPaths = [.. (request?.Paths ?? [])
-            .Where(path => !string.IsNullOrWhiteSpace(path))];
-        if (normalizedInstallPaths.Length == 0 || token.IsCancellationRequested)
+        if (messages.Count == 0) { return; }
+        deferNotification(() =>
         {
-            return (null, null);
-        }
+            if (IsCurrentGeneration(expectedGeneration, expectedLibrary))
+            {
+                FileDbMutationReport.ShowOperationMessagesAsync(dialogs, messages, reportNotificationFailure).ObserveFault();
+            }
+            else
+            {
+                NLogWrapper.FileLogger?.Warn("package_install_notice_skipped reason=shutdown_or_stale_generation count=" + messages.Count);
+            }
+        }, null, messages.Count);
+    }
 
-        // 一つの導入の案内を、段階・スレッドによらず一つへ集めます。モデルの操作が戻った後（成功・例外・取消のいずれでも）に取得し、受付の解放後に表示します。
+    /// <summary>通常導入と収集の各段階で、受理済み権限のもと変更活動・実導入と重複データの確定を待ちます。</summary>
+    private async Task<(PackageInstallCommandResult Result, Exception Failure)> ExecuteInstallBatchAsync(
+        BMSLibrary library, LibraryFileMutationCapability capability, Action sealProgress,
+        Func<LibraryOperationNotices, Task<PackageInstallCommandResult>> startInstall,
+        Action<IReadOnlyList<BMSLibrary.OperationDialogMessage>> deferNotices)
+    {
         var notices = new LibraryOperationNotices();
         IDisposable activityLease = null;
-        bool mutationAllowed = true;
         var failures = new List<ExceptionDispatchInfo>();
         PackageInstallCommandResult commandResult = null;
         try
         {
-            // queue が受理から drain 終端まで共通受付を所有する。batch ごとに再取得しない。
             activityLease = chartMutationActivity.Enter();
-            if (token.IsCancellationRequested
-                || !IsCurrentGeneration(expectedGeneration, library))
+            Task<PackageInstallCommandResult> installation = startInstall(notices);
+            if (installation != null)
             {
-                mutationAllowed = false;
-            }
-            else
-            {
-                if (!request.TransferSourceOwnershipToInstaller())
+                commandResult = await installation.ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Package install mutation returned no result.");
+                failures.AddRange(commandResult.WorkflowFailures.Concat(commandResult.InputCleanupFailures.Select(failure => failure.Failure))
+                    .Distinct().Select(ExceptionDispatchInfo.Capture));
+                if (commandResult.EstimationFailure != null)
                 {
-                    mutationAllowed = false;
-                }
-                else
-                {
-                    Task<PackageInstallCommandResult> installation = mutationPort.InstallUnderAdmissionAsync(
-                        library, normalizedInstallPaths, token, progressWriter, notices, capability,
-                        playback.StopPlaybackForMutationAsync, retainPlaylistLease, request.FullySelectedDirectories);
-                    commandResult = await installation.ConfigureAwait(false)
-                        ?? throw new InvalidOperationException("Package install mutation returned no result.");
-                    failures.AddRange(commandResult.WorkflowFailures.Concat(commandResult.InputCleanupFailures.Select(failure => failure.Failure))
-                        .Distinct().Select(ExceptionDispatchInfo.Capture));
-                    if (commandResult.EstimationFailure != null)
-                    {
-                        failures.Add(ExceptionDispatchInfo.Capture(commandResult.EstimationFailure));
-                    }
+                    failures.Add(ExceptionDispatchInfo.Capture(commandResult.EstimationFailure));
                 }
             }
         }
@@ -632,56 +636,21 @@ internal sealed class PackageInstallWorkflowOwner
         }
         finally
         {
-            if (progressWriter is PackageInstallProgressWriter packageProgressWriter)
-            {
-                packageProgressWriter.Seal();
-            }
-            if (activityLease != null)
-            {
-                CaptureCleanupFailure(activityLease.Dispose, failures);
-            }
-            IReadOnlyList<BMSLibrary.OperationDialogMessage> messages = notices.Snapshot();
-            if (messages.Count > 0)
-            {
-                // OK-only の情報通知で worker を止めない。確認が必要な入力は mutation 前に解決済み。
-                QueueTerminalNotification(context, () =>
-                {
-                    if (IsCurrentGeneration(expectedGeneration, library))
-                    {
-                        FileDbMutationReport.ShowOperationMessagesAsync(
-                            dialogs, messages, reportNotificationFailure).ObserveFault();
-                    }
-                    else
-                    {
-                        // 終了の要求とライブラリの差替えの後は表示せず、表示しなかったことだけを診断へ残します。
-                        NLogWrapper.FileLogger?.Warn("package_install_notice_skipped reason=shutdown_or_stale_generation count=" + messages.Count);
-                    }
-                }, noticeCount: messages.Count);
-            }
+            sealProgress?.Invoke();
+            if (activityLease != null) { CaptureCleanupFailure(activityLease.Dispose, failures); }
+            deferNotices(notices.Snapshot());
         }
 
         try { await library.CompleteAcceptedDuplicateDataAsync(capability).ConfigureAwait(false); }
         catch (Exception failure) { failures.Add(ExceptionDispatchInfo.Capture(failure)); }
 
-        if (failures.Count > 0 && commandResult != null)
+        Exception terminalFailure = failures.Count switch
         {
-            terminalFailure = failures.Count == 1 ? failures[0].SourceException
-                : new AggregateException(failures.Select(failure => failure.SourceException));
-            return (commandResult, terminalFailure);
-        }
-        switch (failures.Count)
-        {
-            case 0:
-                return (mutationAllowed
-                    ? commandResult
-                    : null, null);
-            case 1:
-                failures[0].Throw();
-                break;
-            default:
-                throw new AggregateException(failures.Select(failure => failure.SourceException));
-        }
-        return (null, null);
+            0 => null,
+            1 => failures[0].SourceException,
+            _ => new AggregateException(failures.Select(failure => failure.SourceException))
+        };
+        return (commandResult, terminalFailure);
     }
 
     private static void CaptureCleanupFailure(Action cleanup, List<ExceptionDispatchInfo> failures)
@@ -694,6 +663,21 @@ internal sealed class PackageInstallWorkflowOwner
         {
             failures.Add(ExceptionDispatchInfo.Capture(exception));
         }
+    }
+
+    private void DispatchInstallTerminal(long expectedGeneration, BMSLibrary expectedLibrary,
+        (Action Notification, Exception Failure, int NoticeCount) terminal)
+    {
+        if (IsCurrentGeneration(expectedGeneration, expectedLibrary))
+        {
+            DispatchNotification(terminal.Notification, terminal.Failure);
+            return;
+        }
+        if (terminal.NoticeCount > 0)
+        {
+            NLogWrapper.FileLogger?.Warn("package_install_notice_skipped reason=stale_generation_terminal_dropped count=" + terminal.NoticeCount);
+        }
+        if (terminal.Failure != null) { ReportNotificationFailure(terminal.Failure); }
     }
 
     private void PublishQueueStatus(QueueProcessorContext context, DropInstallQueueStatusSnapshot snapshot)
@@ -719,24 +703,9 @@ internal sealed class PackageInstallWorkflowOwner
         }
         // 後続 batch と source cleanup が受付を所有する間は terminal を呼ばない。
         // 受付解放と切り離した通知を lock 外で発行し、subscriber の再入も許可する。
-        foreach ((Action notification, Exception failure, int noticeCount) in terminalNotifications)
+        foreach ((Action Notification, Exception Failure, int NoticeCount) terminal in terminalNotifications)
         {
-            if (IsCurrentGeneration(context.Generation, context.Library))
-            {
-                DispatchNotification(notification, failure);
-            }
-            else
-            {
-                // 世代が古い終端は配送しないので、その終端が運ぶ集めた案内も表示しません。案内を運ぶ終端だけ、捨てた件数を診断へ残します。
-                if (noticeCount > 0)
-                {
-                    NLogWrapper.FileLogger?.Warn("package_install_notice_skipped reason=stale_generation_terminal_dropped count=" + noticeCount);
-                }
-                if (failure != null)
-                {
-                    ReportNotificationFailure(failure);
-                }
-            }
+            DispatchInstallTerminal(context.Generation, context.Library, terminal);
         }
         if (!IsCurrentGeneration(context.Generation, null, allowNullLibrary: true))
         {
@@ -943,7 +912,8 @@ internal sealed class PackageInstallWorkflowOwner
                 ReportNotificationFailure(exception);
             }
         }, exception);
-        QueueBatchTerminal(context, failure.BatchId, null, exception);
+        DeferBatchTerminal(context.Generation, context.Library, failure.BatchId, null, exception,
+            (notification, error, noticeCount) => QueueTerminalNotification(context, notification, error, noticeCount));
     }
 
     private void QueueTerminalNotification(

@@ -129,19 +129,17 @@ public partial class BMSPlaylist
 
     /// <summary>一属性 draft を DB へ保存し、同じ entry・header・版・差分の確定後に必要 LR2 出力を完了します。</summary>
     /// <param name="entry">表示が識別として保持する、生存する元表の同じ entry 参照。</param>
-    /// <param name="propertyName">Level、Url、Url_diff、comment、memo のいずれか。</param>
-    /// <param name="text">未保存の入力値。live entry へ先行適用しません。</param>
+    /// <param name="draft">対象の属性と、保存候補へ適用する解析済みの編集値。</param>
     /// <param name="capability">BMT・操作通知の実終端まで呼出元が保持する生存 P。</param>
     /// <param name="chart">ローカル表の hash 補完に用いる捕捉済み所持譜面。</param>
     /// <returns>確定した不変差分。同値では版と差分を増やしません。</returns>
     /// <exception cref="PlaylistMutationPostCommitException">DB 確定後の出力が失敗しました。確定値と配送登録は保持されます。</exception>
-    internal PlaylistEntryCommitReceipt CommitBMSTableEntry(BMSTableEntry entry, string propertyName,
-        string text, LibraryFileMutationCapability capability, ChartFile chart = null)
+    internal PlaylistEntryCommitReceipt CommitBMSTableEntry(BMSTableEntry entry, BMSTableEntry.EditDraft draft, LibraryFileMutationCapability capability, ChartFile chart = null)
     {
         using LibraryFileMutationLease accepted = AcquirePlaylistMutationLease("CommitBMSTableEntry", capability: capability);
         using LibraryFileMutationCapability authority = accepted.CreateMutationCapability();
         PlaylistEntryCommitReceipt receipt = playlistAggregatePersistenceOwner.CommitEntry(entry,
-            propertyName, text, chart, RegisterEntryCommit, () => rwlockBMSTables.GetReaderGuard());
+            draft, chart, RegisterEntryCommit, () => rwlockBMSTables.GetReaderGuard());
         try
         {
             CompleteReferencesAndOutputs([receipt], () => { if (!receipt.Changes.IsEmpty) { CompleteEntryOutputs(receipt.Table, authority); } });

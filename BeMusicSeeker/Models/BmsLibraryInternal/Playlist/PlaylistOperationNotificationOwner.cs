@@ -37,8 +37,12 @@ internal sealed class PlaylistOperationNotificationOwner
 
         private readonly int detailSeparatorLineBreaks;
 
-        private OperationNotificationText(string resourceName, ImmutableArray<string> arguments, string detail, int detailSeparatorLineBreaks)
+        // 通常の本文だけの通知は null。パス付きの通知では、先頭に保持する表示項目が並び、原因があれば最後に続きます。
+        private readonly int? pathNoticeFieldCount;
+
+        private OperationNotificationText(string resourceName, ImmutableArray<string> arguments, string detail, int detailSeparatorLineBreaks, int? pathNoticeFieldCount = null)
         {
+            this.pathNoticeFieldCount = pathNoticeFieldCount;
             this.resourceName = resourceName;
             this.arguments = arguments.IsDefault ? [] : arguments;
             this.detail = detail;
@@ -52,6 +56,13 @@ internal sealed class PlaylistOperationNotificationOwner
             return new OperationNotificationText(resourceName, arguments == null ? [] : [.. arguments], null, 0);
         }
 
+        /// <summary>対象パスと表名などの表示項目を保持し、標本でも全文で示します。原因を含む場合は最後の引数へ渡します。</summary>
+        internal static OperationNotificationText FromResourceWithPaths(string resourceName, string[] arguments, bool hasCause = false)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(resourceName);
+            return new OperationNotificationText(resourceName, [.. arguments], null, 0, hasCause ? arguments.Length - 1 : arguments.Length);
+        }
+
         /// <summary>資源の文の後に、改行を<paramref name="detailSeparatorLineBreaks"/>個挟んで生の詳細（例外本文など）を続けます。</summary>
         internal static OperationNotificationText FromResourceWithDetail(string resourceName, string detail, int detailSeparatorLineBreaks)
         {
@@ -63,8 +74,7 @@ internal sealed class PlaylistOperationNotificationOwner
         /// <summary>現在の選択言語（<see cref="Resources.Culture"/>）で本文を整形します。通知は表示直前に呼び、例外本文に使う場合は例外を作る時点に呼びます。</summary>
         internal string Format()
         {
-            string pattern = Resources.ResourceManager.GetString(resourceName, Resources.Culture)
-                ?? throw new InvalidOperationException("Resource is not found: " + resourceName);
+            string pattern = ResolveFormat();
             string text = arguments.IsEmpty ? pattern : string.Format(pattern, arguments.Select(argument => (object)argument).ToArray());
             if (detail == null)
             {
@@ -72,6 +82,15 @@ internal sealed class PlaylistOperationNotificationOwner
             }
             return text + string.Concat(Enumerable.Repeat(Environment.NewLine, detailSeparatorLineBreaks)) + detail;
         }
+
+        /// <summary>表示時の言語で個別の本文と、同じ重要度の組に掲載する標本を作ります。</summary>
+        internal BMSLibrary.OperationDialogMessage CreateNotice(string caption, UiDialogIcon icon)
+            => pathNoticeFieldCount is int fieldCount
+                ? OperationNoticeGrouping.CreatePathNotice(ResolveFormat(), caption, icon, [.. arguments], fieldCount < arguments.Length ? fieldCount : null)
+                : new(Format(), caption, UiDialogButton.OK, icon, UiDialogDefaultResult.OK);
+
+        private string ResolveFormat() => Resources.ResourceManager.GetString(resourceName, Resources.Culture)
+            ?? throw new InvalidOperationException("Resource is not found: " + resourceName);
     }
 
     /// <summary>

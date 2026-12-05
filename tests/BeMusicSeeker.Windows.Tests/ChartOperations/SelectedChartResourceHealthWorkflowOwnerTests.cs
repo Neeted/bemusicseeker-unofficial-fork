@@ -15,6 +15,7 @@ using static BeMusicSeeker.TestSupport.Components.SelectedChartResourceHealthWor
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class SelectedChartResourceHealthWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

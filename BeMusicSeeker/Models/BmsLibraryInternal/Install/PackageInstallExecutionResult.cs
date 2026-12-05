@@ -217,53 +217,65 @@ internal sealed class PackageInstallCommandResult
         LibraryMutationSessionReceipt estimatedInstallReceipt = null,
         IEnumerable<ChartPackage> unprocessedPackages = null,
         IEnumerable<Exception> workflowFailures = null,
-        bool synchronizationIncomplete = false,
-        IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null)
+        IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null,
+        LibraryMutationSessionReceipt collectionPendingReceipt = null,
+        IEnumerable<string> collectionPendingRecoveryPaths = null)
     {
         EstimationFailure = estimationFailure;
         RegisteredPackages = Array.AsReadOnly([.. (registeredPackages ?? []).Where(package => package != null).Distinct()]);
         SessionReceipt = sessionReceipt ?? LibraryMutationSessionReceipt.Empty;
+        CollectionPendingReceipt = collectionPendingReceipt;
+        CollectionPendingRecoveryPaths = Array.AsReadOnly([.. (collectionPendingRecoveryPaths ?? []).Distinct(StringComparer.OrdinalIgnoreCase)]);
         EstimatedInstallReceipt = estimatedInstallReceipt;
         UnprocessedPackages = Array.AsReadOnly([.. (unprocessedPackages ?? []).Distinct()]);
         WorkflowFailures = Array.AsReadOnly([.. (workflowFailures ?? []).Where(failure => failure != null)]);
-        SynchronizationIncomplete = synchronizationIncomplete;
         InputCleanupFailures = Array.AsReadOnly([.. inputCleanupFailures ?? []]);
     }
 
     /// <summary>自動推定自体の失敗・取消です。</summary>
     internal Exception EstimationFailure { get; }
-    /// <summary>準備、停止、同期、回収などセッション外の実失敗を保持します。</summary>
+    /// <summary>準備、停止、回収などセッション外の実失敗を保持します。</summary>
     internal IReadOnlyList<Exception> WorkflowFailures { get; }
     /// <summary>必須反映まで成功し公開できる登録済みパッケージです。</summary>
     internal IReadOnlyList<ChartPackage> RegisteredPackages { get; }
     /// <summary>取り込み初段の確定事実です。</summary>
     internal LibraryMutationSessionReceipt SessionReceipt { get; }
+    /// <summary>新規配置後に比較した自動収集の保留登録の確定事実です。セッション未開始時はnullです。</summary>
+    internal LibraryMutationSessionReceipt CollectionPendingReceipt { get; }
+    /// <summary>配置後の保留登録が未確定のため、復旧用に保持した選別前の収集入力です。</summary>
+    internal IReadOnlyList<string> CollectionPendingRecoveryPaths { get; }
     /// <summary>推定後の導入バッチの確定事実です。未開始時はnullです。</summary>
     internal LibraryMutationSessionReceipt EstimatedInstallReceipt { get; }
     /// <summary>Busyまたは取消により後段で開始しなかった有限対象です。</summary>
     internal IReadOnlyList<ChartPackage> UnprocessedPackages { get; }
-    /// <summary>必要な同期が安全条件または同期失敗により未完了かどうか。</summary>
-    internal bool SynchronizationIncomplete { get; }
     /// <summary>未引渡し管理入力の回収失敗を、セッション内の元パッケージ片付けと区別して保持します。</summary>
     internal IReadOnlyList<PackageInstallInputCleanupFailure> InputCleanupFailures { get; }
-    /// <summary>一操作の二つの確定境界を統合せず列挙します。</summary>
-    internal IEnumerable<LibraryMutationSessionReceipt> SessionReceipts => EstimatedInstallReceipt == null
-        ? [SessionReceipt] : [SessionReceipt, EstimatedInstallReceipt];
+    /// <summary>一操作の確定境界を実施順に列挙します。</summary>
+    internal IEnumerable<LibraryMutationSessionReceipt> SessionReceipts
+    {
+        get
+        {
+            yield return SessionReceipt;
+            if (CollectionPendingReceipt != null) { yield return CollectionPendingReceipt; }
+            if (EstimatedInstallReceipt != null) { yield return EstimatedInstallReceipt; }
+        }
+    }
     /// <summary>両段階で検出した宛先型衝突です。</summary>
     internal IReadOnlyList<FileDbMutationDestinationTypeConflict> DestinationTypeConflicts =>
         SessionReceipts.SelectMany(receipt => receipt.DestinationTypeConflicts).ToArray();
     /// <summary>少なくとも一段階が永続確定したかどうか。</summary>
     internal bool HasDurableCommit => SessionReceipts.Any(receipt => receipt.DurableCommit);
-    /// <summary>両段階の必須失敗、推定・操作外失敗、必要同期未完了を合わせた判定です。</summary>
+    /// <summary>各段階の必須失敗、推定・操作外失敗を合わせた判定です。</summary>
     internal bool HasRequiredFailure => SessionReceipts.Any(receipt => receipt.HasRequiredFailure)
-        || EstimationFailure != null || WorkflowFailures.Count > 0 || InputCleanupFailures.Count > 0 || SynchronizationIncomplete;
+        || EstimationFailure != null || WorkflowFailures.Count > 0 || InputCleanupFailures.Count > 0;
     /// <summary>いずれかの段階が永続確定後の必須反映に失敗したかどうか。</summary>
     internal bool HasDurableFinalizationFailure => SessionReceipts.Any(receipt => receipt.HasDurableFinalizationFailure);
     /// <summary>いずれかの段階に未回復の物理変更があるかどうか。</summary>
     internal bool ManualRecoveryRequired => SessionReceipts.Any(receipt => receipt.ManualRecoveryRequired);
     /// <summary>確定成功した段階の元の後片付けに失敗したかどうか。</summary>
     internal bool CompletedWithCleanupFailure => SessionReceipts.Any(receipt => receipt.CompletedWithCleanupFailure);
-    /// <summary>両段階の確認・回復候補を重複なく保持します。</summary>
+    /// <summary>各段階の確認・回復候補と収集の復旧用入力を重複なく保持します。</summary>
     internal IReadOnlyList<string> RecoveryPaths => SessionReceipts.SelectMany(receipt => receipt.CandidatePaths)
+        .Concat(CollectionPendingRecoveryPaths)
         .Concat(InputCleanupFailures.Select(failure => failure.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }

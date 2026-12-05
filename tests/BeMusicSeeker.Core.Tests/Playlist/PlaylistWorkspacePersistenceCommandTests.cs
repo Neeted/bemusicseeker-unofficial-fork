@@ -1871,7 +1871,8 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
             }
             adopted.ApplyRuntimeUrlCompletion(new Uri("https://example.com/runtime/url1"), new Uri("https://example.com/runtime/url2"), overwriteExisting: true);
             Assert.AreNotEqual(adopted.Url, adopted.EffectiveUrl);
-            PlaylistDetailSourceRow[] sourceRows = [new(adopted, adoptedChart), new(duplicateInput, duplicateChart), new(missing, resolvedChart: null)];
+            List<PlaylistDetailSourceRow> sourceRows = [new(adopted, adoptedChart), new(duplicateInput, duplicateChart), new(missing, resolvedChart: null)];
+            if (!copyFromAnotherTable) { sourceRows.Add(new(existing, duplicateChart)); }
             object[] rows = [.. sourceRows.Select(row => copyFromAnotherTable ? (object)row.CreateViewRow() : row)];
 
             await workspace.AddRowsToFolderAsync(rows, table);
@@ -1892,6 +1893,7 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
             AssertValues(table, database, adoptedHash, "adopted", 17.25, "Classified");
             AssertValues(table, database, duplicateHash, "existing", 39.75, "Classified");
             AssertValues(table, database, missingHash, "missing", 41.5, "");
+            if (!copyFromAnotherTable) { Assert.AreSame(missing, table.entries.Single(entry => entry.md5 == missingHash)); }
             Assert.AreEqual(4, table.CaptureEntriesReadSnapshot().Entries.Count(change => !change.After.IsRemoved));
             Assert.AreEqual(4, database.Table<LR2SongDBExtended.playlist_entry>().Count(entry => entry.playlist_id == table.playlist_id && !entry.is_removed));
             if (copyFromAnotherTable)
@@ -3000,6 +3002,88 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
         }
     }
 
+    /// <summary>SHAだけの表をローカル化し、同じBMSを追加しても、元の所属へのメモ編集と追加分の削除を別々に保存します。</summary>
+    [TestMethod]
+    public async Task DetailEdit_DroppedMd5InSameFolderPreservesOriginalShaMembership()
+    {
+        using var owned = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        const string sha = "0f2d25ad1c1008812591edbfecdefef4cd033446a3956c7e9b694d010bfd8e7e";
+        const string md5 = "839194ef691f63a91a97b2a7c481bb1d";
+        string file = Path.Combine(ThemeTestFiles.FindRepositoryRoot(), "devdocs", "acceptance", "net10-existing-data", "fixture.bms");
+        ChartFile chart = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file));
+        var table = new BMSTable("""{"name":"SHA input","compat_prefix":"","level_order":["F"]}""",
+            new Uri("https://example.test/table/"), new Uri("https://example.test/table/header.json"),
+            $$"""[{"sha256":"{{sha}}","title":"Table title","level":"F"}]""")
+        { playlist_id = 7530 };
+        table.EnableExternalSync();
+        var dialogs = new PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService
+        {
+            ConfirmationResult = UiDialogResult.FromMessageBoxResult(System.Windows.MessageBoxResult.OK)
+        };
+        (BMSPlaylist? playlist, TestBmsLibrary? library, BMSTable _, PlaylistWorkspaceViewModel? workspace) = CreateRootDropStore(databaseScope, owned.RootDirectory, table, [chart], dialogs);
+        string songDb = Path.Combine(owned.RootDirectory, "song.db");
+        PlaylistDetailRow[] PublishedRows() => [.. workspace.DetailViewState.View.Rows.Cast<PlaylistDetailRow>()];
+        List<LR2SongDBExtended.playlist_entry> ReadDatabase()
+        {
+            using LR2SongDBExtended db = databaseScope.OpenSongReadOnly(songDb);
+            return db.Table<LR2SongDBExtended.playlist_entry>().Where(row => row.playlist_id == table.playlist_id).ToList();
+        }
+        void AssertEntries(IEnumerable<LR2SongDBExtended.playlist_entry> rows, bool includesDrop)
+        {
+            var expected = new List<(string?, string, string, string, string?, bool)> { (null, sha, "F", "Table title", "Saved memo", false) };
+            if (includesDrop) { expected.Add((md5, sha, "F", "E1 Fixture Song", null, false)); }
+            CollectionAssert.AreEquivalent(expected, rows.Select(row => (row.md5, row.sha256, row.folder, row.title, row.memo, row.is_removed)).ToArray());
+        }
+        try
+        {
+            workspace.SetDetailDataSource(new PlaylistDetailDataSource(library, playlist, new MainChartRowProjectionOwner()));
+            await workspace.ApplyPlaylistSummaryCellActionAsync([new PlaylistSummaryRow { TableRef = table }], nameof(PlaylistSummaryRow.IsExternalSync), false);
+            Assert.IsFalse(table.is_external_sync);
+            await workspace.AddRowsToFolderAsync([LibraryChartRow.FromChartFile(chart)], table, PlaylistFolderNode.CreateFolder("F"));
+            workspace.InitializePlaylistDetailFilter(ChartListFilterSnapshot.Default);
+            workspace.RequestDetailSelection(table, PlaylistFolderNode.CreateFolder("F"));
+            await workspace.RequestDetailRefreshTask(MainViewUpdateMode.PlaylistFilterSelected, MainViewUpdateMode.PlaylistFilterSelected,
+                MainViewUpdateMode.PlaylistFilterSelected, false, default);
+            await workspace.WaitForDetailBuildIdleAsync();
+            PlaylistDetailRow original = PublishedRows().Single(row => row.Entry.md5 == null && row.Entry.sha256 == sha);
+            Assert.AreEqual(md5, original.Chart?.Md5);
+            var edit = new MainChartListCellEditContext(original, nameof(PlaylistDetailRow.memo), ChartOperationSourceScope.PlaylistOwned, MainViewOperationSection.Playlist);
+            workspace.BeginDetailEdit(edit);
+            await workspace.CompleteDetailEdit(new MainChartListCellEditEndedEventArgs(edit, "Saved memo", true));
+            await workspace.WaitForDetailBuildIdleAsync();
+            PlaylistDetailRow[] edited = PublishedRows();
+            Assert.AreEqual("Saved memo", edited.Single(row => row.Entry.md5 == null).memo);
+            AssertEntries(edited.Select(row => row.Entry), true);
+            AssertEntries(ReadDatabase(), true);
+
+            await workspace.DeleteSelectedEntriesAsync([edited.Single(row => row.Entry.md5 == md5)]);
+            await workspace.WaitForDetailBuildIdleAsync();
+            PlaylistDetailRow remaining = PublishedRows().Single();
+            Assert.AreEqual("Saved memo", remaining.memo);
+            AssertEntries([remaining.Entry], false);
+            AssertEntries(ReadDatabase(), false);
+            var fresh = new TestBmsPlaylist(databaseScope, songDb, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(),
+                () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), uiScheduler: new TestUiScheduler(() => null));
+            try
+            {
+                fresh.BMSTables = new ObservableCollection<BMSTable>(new PlaylistPersistenceRepository(databaseScope, songDb).LoadPlaylistHeaders());
+                BMSTable reloaded = fresh.BMSTables.Single();
+                fresh.EnsurePlaylistEntriesLoaded(reloaded, "sha_membership_readback");
+                AssertEntries(reloaded.entries, false);
+            }
+            finally { fresh.RequestShutdown("sha_membership_readback"); }
+        }
+        finally
+        {
+            workspace.CancelDetailBuilds();
+            await workspace.WaitForDetailBuildIdleAsync();
+            await workspace.WaitForPlaylistSummaryDataBuildIdleAsync();
+            workspace.Dispose();
+            playlist.RequestShutdown("sha_membership_edit");
+            library.RequestShutdown("sha_membership_edit");
+        }
+    }
+
     /// <summary>通常の改名で失効した空名nodeへの追加をstaleとして拒否し、表rootの分類へ読み替えません。</summary>
     [TestMethod]
     [DataRow("")]
@@ -3071,7 +3155,7 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
         };
         if (hasUnnamed)
         {
-            table.entries = [.. table.entries, new BMSTableEntry { md5 = new string('a', 32), title = "Existing destination", folder = "" }];
+            table.entries = [.. table.entries, new BMSTableEntry { md5 = new string('a', 32), title = "Existing destination", folder = "", comment = "destination comment" }];
         }
         (BMSPlaylist playlist, TestBmsLibrary library, _, PlaylistWorkspaceViewModel workspace) = CreateRootDropStore(databaseScope, directory, table, []);
         try
@@ -3084,6 +3168,14 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
             Assert.AreSame(table, selection.Table);
             Assert.AreEqual(PlaylistDetailSelectionScope.Folder, selection.Scope);
             Assert.AreEqual(expectedName, selection.FolderName);
+            if (hasUnnamed)
+            {
+                string hash = new('a', 32);
+                Assert.AreEqual("destination comment", table.entries.Single(entry => entry.md5 == hash).comment);
+                using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                    Path.Combine(directory, "song.db")).OpenSongDbReadOnly();
+                Assert.AreEqual("destination comment", db.Table<LR2SongDBExtended.playlist_entry>().Single(row => row.md5 == hash).comment);
+            }
             string[] expectedOrder = hasUnnamed ? ["Keep", "", "Tail"]
                 : expectedName == "" ? ["", "Keep", "Tail"] : ["Keep", " A ", "Tail"];
             AssertPersistedFolderMutationState(databaseScope, Path.Combine(directory, "song.db"), table, expectedOrder, expectedOrder,

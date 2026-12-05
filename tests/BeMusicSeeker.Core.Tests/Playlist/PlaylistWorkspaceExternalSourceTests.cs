@@ -2239,7 +2239,8 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         Assert.IsNull(catalog.Children[0].Children[0].Children);
     }
 
-    /// <summary>通常初回入口でURL転送後のheader/dataを互換読取りし、local JSONのheader/dataはHTTP参照でもStrictに保ちます。local HTMLの分類も本文で決めます。</summary>
+    /// <summary>通常初回入口でURL転送後のheader/dataを互換読取りし、local JSONのheader/dataはHTTP参照でもStrictに保ちます。local HTMLの分類も本文で決めます。
+    /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
     [TestMethod]
     [DataRow("url")]
     [DataRow("local-header")]
@@ -2257,7 +2258,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
 
         string directory = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistWorkspaceExternalSourceTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var tasks = new ConcurrentQueue<Task>();
+        var reservedTasks = new ReservedBackgroundTaskJoin();
         var servers = new List<SingleRequestHttpServer>();
         TestBmsPlaylist? playlist = null;
         TestBmsLibrary? library = null;
@@ -2295,7 +2296,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             }
             playlist = new TestBmsPlaylist(databaseScope, path, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };
-            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { tasks.Enqueue(Task.Run(work)); return true; };
+            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => reservedTasks.Reserve(work);
             library = new TestBmsLibrary(databaseScope, path, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: httpSettings);
             workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => playlist, playlistLibraryProvider: () => library);
             using var importObserver = new ExternalPlaylistImportObserver(workspace);
@@ -2331,6 +2332,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
                 Assert.IsTrue(workspace.CapturePlaylistSyncStatusSnapshot().Values.All(status => !status.HasFailureStatus));
             }
 
+            await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
         catch (Exception error) { primary = error; throw; }
         finally
@@ -2356,7 +2358,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
                         await Clean(workspace.WaitForPlaylistReloadCleanupIdleAsync);
                         await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); workspace.RefreshPlaylistTreeTables(null); workspace.Dispose(); return Task.CompletedTask; });
                     }
-                    while (tasks.TryDequeue(out Task? task)) { await Clean(() => task); }
+                    if (playlist != null) { await reservedTasks.JoinAfterShutdownAsync(playlist.StartupReadiness.ShutdownToken, Clean); }
                     playlist?.RequestShutdown("date-policy-import"); library?.RequestShutdown("date-policy-import");
 
                     await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); Directory.Delete(directory, recursive: true); migrationWorkspace.Dispose(); return Task.CompletedTask; });
@@ -2378,7 +2380,8 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         }
     }
 
-    /// <summary>Table URLのheader/data不適合は新しい外部表の全行を採用し、有効cacheへ戻りません。local JSON初回はcacheがあってもStrict拒否を維持します。</summary>
+    /// <summary>Table URLのheader/data不適合は新しい外部表の全行を採用し、有効cacheへ戻りません。local JSON初回はcacheがあってもStrict拒否を維持します。
+    /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
     [TestMethod]
     public async Task StartBeatorajaTableUrlImport_InvalidOptionalDatesKeepExternalRowsAndStrictLocalCacheBoundary()
     {
@@ -2393,7 +2396,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         string directory = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistWorkspaceExternalSourceTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         TestBmsPlaylist? playlist = null; TestBmsLibrary? library = null; PlaylistWorkspaceViewModel? workspace = null;
-        var tasks = new ConcurrentQueue<Task>();
+        var reservedTasks = new ReservedBackgroundTaskJoin();
         var servers = new List<SingleRequestHttpServer>();
         Task operation = Task.CompletedTask;
         PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService dialogs = CreateBeatorajaImportDialogs();
@@ -2422,7 +2425,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             var options = new BeatorajaBmtOptionsSnapshot { EnableBeatorajaBmtOutput = true, BeatorajaRootPath = beatoraja, RegisterBeatorajaBmtUrls = true };
             playlist = new TestBmsPlaylist(databaseScope, path, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => options, () => new CustomFolderOutputSettingsSnapshot(), PlaylistTestFixture.CreateDeterministicLr2PlaylistFolderSynchronizationPort(databaseScope, path, CustomFolderOutputPhysicalSurface.Empty), uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };
-            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { tasks.Enqueue(Task.Run(work)); return true; };
+            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => reservedTasks.Reserve(work);
             library = new TestBmsLibrary(databaseScope, path, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: httpSettings);
             workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => playlist, playlistLibraryProvider: () => library,
                 playlistSummaryBmtSort: new PlaylistSummaryBmtSortCoordinator(() => playlist, () => playlist.BMSTables),
@@ -2441,6 +2444,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             Assert.AreEqual("External dates", db.Table<BMSTable>().Single().name);
             CollectionAssert.AreEquivalent(new[] { "Keep valid", "Keep invalid" }, db.Table<BMSTableEntry>().Select(entry => entry.title).ToArray());
             Assert.IsFalse(workspace.CapturePlaylistSyncStatusSnapshot()["id:" + playlist.BMSTables.Single().playlist_id].HasFailureStatus);
+            await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
         catch (Exception error) { primary = error; throw; }
         finally
@@ -2464,7 +2468,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
                     await Clean(workspace.WaitForDetailBuildIdleAsync); await Clean(workspace.WaitForPlaylistSummaryDataBuildIdleAsync); await Clean(workspace.WaitForPlaylistReloadCleanupIdleAsync);
                     await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); workspace.RefreshPlaylistTreeTables(null); workspace.Dispose(); return Task.CompletedTask; });
                 }
-                while (tasks.TryDequeue(out Task? task)) { await Clean(() => task); }
+                if (playlist != null) { await reservedTasks.JoinAfterShutdownAsync(playlist.StartupReadiness.ShutdownToken, Clean); }
                 playlist?.RequestShutdown("date-table-url"); library?.RequestShutdown("date-table-url");
 
                 await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); Directory.Delete(directory, recursive: true); migrationWorkspace.Dispose(); return Task.CompletedTask; });

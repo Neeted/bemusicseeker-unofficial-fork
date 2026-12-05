@@ -16,6 +16,7 @@ namespace BeMusicSeeker.Tests;
 /// 共通factoryの既定は変えず、Performanceと共用する祖先確認の補助処理 <c>BmsLibraryFolderRenameRefreshTestSupport.AssertFinalFilesystemAncestors</c> も、スケジューラーを省略したときは共有Dispatcherのスケジューラーを使う意味を保ちます。
 /// </remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryLr2SongDbSyncTests
 {
     private readonly BeMusicSeeker.Properties.Settings testSettings = TestSettingsFactory.CreateIsolatedSettings();

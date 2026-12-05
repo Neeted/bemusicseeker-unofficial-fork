@@ -3578,14 +3578,14 @@ public partial class BMSLibrary : ObservableObject
         return result;
     }
 
-    private PendingInstallEstimateEvaluationResult EvaluatePendingInstallEstimateRequestCore(PendingInstallEstimateEvaluationRequest request, PendingInstallEstimateEvaluationContext evaluationContext, InstallEstimationExecutionPolicy executionPolicy, CancellationToken token)
+    private PendingInstallEstimateEvaluationResult EvaluatePendingInstallEstimateRequestCore(PendingInstallEstimateEvaluationRequest request, PendingInstallEstimateEvaluationContext evaluationContext, InstallEstimationExecutionPolicy executionPolicy, CancellationToken token, bool evaluateDetached = false)
     {
         var result = new PendingInstallEstimateEvaluationResult
         {
             Request = request,
             OutcomeKind = PendingInstallEstimateEvaluationOutcomeKind.NoOp
         };
-        if (token.IsCancellationRequested || request == null || request.Package == null || !request.WasPendingAtPreparation)
+        if (token.IsCancellationRequested || request == null || request.Package == null || (!request.WasPendingAtPreparation && !evaluateDetached))
         {
             result.OutcomeKind = PendingInstallEstimateEvaluationOutcomeKind.NotEvaluated;
             return result;
@@ -4067,24 +4067,9 @@ public partial class BMSLibrary : ObservableObject
         }
 
         const string sourceLogValue = "auto_install";
-        BmsLibraryInstallEstimationService installEstimationService = CreateInstallEstimationService(options);
         {
             PendingEstimateSourceBatchSnapshot candidateSnapshot =
-                BuildAutomaticPendingEstimateSourceBatchSnapshotUnsafe(
-                    packageList,
-                    installEstimationService,
-                    options);
-
-            foreach (PendingEstimateSourceBatchPackageState state in candidateSnapshot.PackageStates)
-            {
-                if (HasInstalledDestinationResolveFailed(state)
-                    || HasSourceSurfaceScanLimitExceeded(state))
-                {
-                    continue;
-                }
-
-                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state, options.AutoNewInstallMinAudioHealth);
-            }
+                PrepareAutomaticPendingEstimateSourcesUnsafe(packageList, options);
 
             PendingInstallEstimatePreparationResult result = CommitPendingEstimatePreparationUnsafe(candidateSnapshot);
             LogInstallPerformance("pending_estimate_source_batch_build source=" + sourceLogValue
@@ -4107,6 +4092,21 @@ public partial class BMSLibrary : ObservableObject
                 + " elapsedMs=" + result.BatchSourceSnapshot.PrefilterMs);
             return result;
         }
+    }
+
+    // 候補の段階では推定入力だけを捕捉し、保留の警告や導入先は確定処理まで変更しません。
+    private PendingEstimateSourceBatchSnapshot PrepareAutomaticPendingEstimateSourcesUnsafe(List<ChartPackage> packages, BmsLibraryOptionsSnapshot options)
+    {
+        PendingEstimateSourceBatchSnapshot snapshot =
+            BuildAutomaticPendingEstimateSourceBatchSnapshotUnsafe(packages, CreateInstallEstimationService(options), options);
+        foreach (PendingEstimateSourceBatchPackageState state in snapshot.PackageStates)
+        {
+            if (!HasInstalledDestinationResolveFailed(state) && !HasSourceSurfaceScanLimitExceeded(state))
+            {
+                state.SkipAutomaticEstimation = ShouldDeferPendingEstimateBatchPackageUnsafe(state, options.AutoNewInstallMinAudioHealth);
+            }
+        }
+        return snapshot;
     }
 
     private PendingInstallEstimatePreparationResult CommitPendingEstimatePreparationUnsafe(
@@ -4922,8 +4922,8 @@ public partial class BMSLibrary : ObservableObject
         List<OperationDialogMessage> notices = [];
         foreach ((string path, Exception exception) in notification.Failures)
         {
-            notices.Add(new(string.Format(Resources.Error_FailedToChangeDate, DisplayedExceptionMessage.Format(exception)) + Environment.NewLine + path,
-                Resources.MessageBoxTitle_Error, MessageBoxButton.OK, MessageBoxImage.Hand, MessageBoxResult.OK));
+            notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_FailedToChangeDate + Environment.NewLine + "{1}",
+                Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [DisplayedExceptionMessage.Format(exception), path], causeArgument: 0));
         }
         if (notification.ShowWarning)
         {
@@ -5116,7 +5116,7 @@ public partial class BMSLibrary : ObservableObject
                             Lr2FolderFileDiffPreparationResult scanPreparation = ApplyInitializationFilesAndScores(
                                 songTblFileCheck, fileScanGeneration, isStartup ? "initialize" : "full_reinitialize",
                                 mutationCapability, originatingRequest, initializationPostLeaseEffects.Add,
-                                initialSongTableLoadResult?.FolderTableSnapshot, now);
+                                initialSongTableLoadResult?.FolderTableSnapshot, now, captureLr2SongDbSyncInput: isStartup);
                             synchronizationInput = scanPreparation?.SynchronizationInput ?? new(options: options);
                             if (scanPreparation?.Request != null)
                             {
@@ -5570,13 +5570,13 @@ public partial class BMSLibrary : ObservableObject
     /// <summary>先行走査の実結果を確定し、保存済み譜面情報に必要なdigestとスコア投影を直接完了します。</summary>
     private Lr2FolderFileDiffPreparationResult ApplyInitializationFilesAndScores(bool scanRequired, long fileScanGeneration,
         string reason, LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest, Action<Action> postLeaseEffectObserver,
-        Lr2FolderTableSnapshot folderTableSnapshot, DateTime generatedAtUtc)
+        Lr2FolderTableSnapshot folderTableSnapshot, DateTime generatedAtUtc, bool captureLr2SongDbSyncInput)
     {
         Lr2FolderFileDiffPreparationResult preparation = null;
         if (scanRequired)
         {
             preparation = libraryFileScanPipelineOwner.ApplyActiveFileScan(fileScanGeneration, true,
-                installDestinationStateOwner.CreateCleanupSnapshot(), postLeaseEffectObserver, capability, folderTableSnapshot, generatedAtUtc);
+                installDestinationStateOwner.CreateCleanupSnapshot(), postLeaseEffectObserver, capability, folderTableSnapshot, generatedAtUtc, captureLr2SongDbSyncInput);
         }
         else
         {
@@ -9383,29 +9383,14 @@ public partial class BMSLibrary : ObservableObject
         {
             using (rwlockBMSFiles.GetReaderGuard())
             {
-                foreach (ChartFile file in BmsCharts ?? [])
+                foreach (ChartFile file in (BmsCharts ?? []).Concat(BmsonCharts ?? []))
                 {
-                    if (file == null
-                        || string.IsNullOrWhiteSpace(file.Path)
-                        || string.IsNullOrWhiteSpace(file.Md5)
-                        || !LR2SongDB.md5HashRegex.IsMatch(file.Md5)
-                        || !string.Equals(DirectoryExt.GetDirectoryNameSimple(file.Path), directoryPath, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrWhiteSpace(file?.Path)
+                        && string.Equals(DirectoryExt.GetDirectoryNameSimple(file.Path), directoryPath, StringComparison.OrdinalIgnoreCase)
+                        && file.Md5 != null && LR2SongDB.md5HashRegex.IsMatch(file.Md5))
                     {
-                        continue;
+                        md5s.Add(file.Md5);
                     }
-                    md5s.Add(file.Md5);
-                }
-                foreach (ChartFile song in BmsonCharts ?? [])
-                {
-                    if (song == null
-                        || string.IsNullOrWhiteSpace(song.Path)
-                        || string.IsNullOrWhiteSpace(song.Md5)
-                        || !LR2SongDB.md5HashRegex.IsMatch(song.Md5)
-                        || !string.Equals(DirectoryExt.GetDirectoryNameSimple(song.Path), directoryPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                    md5s.Add(song.Md5);
                 }
             }
         }
@@ -10002,10 +9987,10 @@ public partial class BMSLibrary : ObservableObject
     /// </summary>
     /// <param name="file">更新対象の LR2 song row。</param>
     /// <param name="entryLevel">playlist entry 側の level。</param>
-    /// <returns>更新後の BMS storage row。入力が不完全な場合は null。</returns>
+    /// <returns>更新後の BMS storage row。入力が不完全、または元のLEVELがInt32の上限を超える場合は null。</returns>
     private static ChartFile ApplyPlaylistEntryLevel(ChartFile file, double? entryLevel)
     {
-        if (file == null || !entryLevel.HasValue)
+        if (file == null || !entryLevel.HasValue || entryLevel.Value > int.MaxValue)
         {
             return null;
         }

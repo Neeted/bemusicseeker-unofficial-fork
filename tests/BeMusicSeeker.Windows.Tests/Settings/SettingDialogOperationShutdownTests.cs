@@ -25,7 +25,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>受理済み設定操作と所有画面・アプリ終了の終端を検証します。</summary>
 /// <remarks>共有 culture・theme・Bass 受付と composition 購読を使うため非並列にします。</remarks>
 [TestClass]
-[TestCategory("Windows.Settings")]
+[TestCategory("Windows.SettingsCompletion")]
 [DoNotParallelize]
 public sealed class SettingDialogOperationShutdownTests
 {
@@ -122,7 +122,7 @@ public sealed class SettingDialogOperationShutdownTests
                         applicationLifetime: lifetime, cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                         externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: ApplicationPathPolicy.Current,
                         audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new SettingsAudioGateway(() => values),
-                        audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+                        audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                     PropertyInfo settingDialogProperty = typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.SettingDialog))
                         ?? throw new AssertFailedException("設定ViewModelの接続プロパティがありません。");
                     settingDialogProperty.SetValue(owner, dialog);
@@ -267,7 +267,7 @@ public sealed class SettingDialogOperationShutdownTests
                     applicationLifetime: lifetime, cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                     externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: fixture.Composition.ApplicationPathSnapshot,
                     audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new SettingsAudioGateway(() => fixture.Settings),
-                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                 PropertyInfo settingDialogProperty = typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.SettingDialog))
                     ?? throw new AssertFailedException("設定ViewModelの接続プロパティがありません。");
                 settingDialogProperty.SetValue(owner, dialog);
@@ -427,6 +427,9 @@ public sealed class SettingDialogOperationShutdownTests
         public void ExitForUnrestoredDestination(Exception failure) => throw new InvalidOperationException("Unexpected exit", failure);
         /// <summary>テストが所有する一時入力は各fixtureで回収し、アプリ全体の回収を行いません。</summary>
         public Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning) => Task.CompletedTask;
+
+        /// <summary>テスト用の寿命は、フォールバックなしで確定済みの管理ルートを返します。</summary>
+        public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => BeMusicSeeker.TestSupport.Components.TestApplicationContext.CompletedResolution;
 
         public void RequestShutdown() => ShutdownRequested.TrySetResult();
         public Task RestartApplicationAsync() => Task.CompletedTask;

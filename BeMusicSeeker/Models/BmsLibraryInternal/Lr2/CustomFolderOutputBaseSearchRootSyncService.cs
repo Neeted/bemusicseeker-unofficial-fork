@@ -225,7 +225,8 @@ internal static class CustomFolderOutputBaseSearchRootSyncService
         LongPathFileSystem.CreateDirectory(CustomFolderOutputBaseRegistry.NormalizeDirectoryPath(path));
     }
 
-    private static int AddMissingSearchRoots(
+    /// <summary>全候補の配置と文字コードを検査してから、不足ディレクトリを作成し、検索ルートに追加した件数を返します。</summary>
+    internal static int AddMissingSearchRoots(
         LR2Config config,
         IEnumerable<string> paths,
         IReadOnlyList<string> registeredPaths = null)

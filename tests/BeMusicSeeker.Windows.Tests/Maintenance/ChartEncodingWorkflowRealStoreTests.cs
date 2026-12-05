@@ -16,6 +16,7 @@ namespace BeMusicSeeker.Tests;
 /// 保存する値と保存の条件、保留項目への反映、受付の使用中、所持の保存失敗での不変性、DBが利用できない保留だけの操作を扱います。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartEncodingWorkflowRealStoreTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

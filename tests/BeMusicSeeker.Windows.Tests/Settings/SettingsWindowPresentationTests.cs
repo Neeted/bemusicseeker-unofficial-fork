@@ -2833,7 +2833,7 @@ public sealed class SettingsWindowPresentationTests
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: catalog,
-                audioSettingsGateway: new TestAudioSettingsGateway());
+                audioSettingsGateway: new TestAudioSettingsGateway(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.SettingDialog))!
                 .SetValue(viewModel, dialog);
 
@@ -4407,7 +4407,7 @@ public sealed class SettingsWindowPresentationTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         return new DangerDialogContext(
             settings,
             settingsEditSession,
@@ -4475,7 +4475,7 @@ public sealed class SettingsWindowPresentationTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         statePort.LastSettingsDialog = settings;
         return new SchemaPresentationContext(scoreDbPath, owner, settings, statePort);
     }
@@ -5979,7 +5979,7 @@ public sealed class SettingsWindowPresentationTests
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new SettingsAudioGateway(() => values),
             audioDeviceTestWorkflow: workflow,
-            operationAdmission: composition.OperationAdmission);
+            operationAdmission: composition.OperationAdmission, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.SettingDialog))!
             .SetValue(owner, dialog);
         return owner;
@@ -6019,7 +6019,7 @@ public sealed class SettingsWindowPresentationTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
     }
 
     private sealed class ManualResyncStatePort : ISettingsDialogStatePort
@@ -6352,6 +6352,9 @@ public sealed class SettingsWindowPresentationTests
         /// <summary>テストが所有する一時入力は各fixtureで回収し、アプリ全体の回収を行いません。</summary>
         public Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning) => Task.CompletedTask;
 
+        /// <summary>テスト用の寿命は、フォールバックなしで確定済みの管理ルートを返します。</summary>
+        public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => BeMusicSeeker.TestSupport.Components.TestApplicationContext.CompletedResolution;
+
         public void RequestShutdown()
         {
             ShutdownRequestCount++;
@@ -6609,7 +6612,7 @@ public sealed class SettingsWindowPresentationTests
         NativeClose
     }
 
-    private sealed class RecordingSettingsRouteDialogService : IUiDialogService
+    internal sealed class RecordingSettingsRouteDialogService : IUiDialogService
     {
         private readonly Queue<string> folderPaths;
 

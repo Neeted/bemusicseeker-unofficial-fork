@@ -2211,7 +2211,7 @@ public sealed partial class BmsPlaylistExternalReloadTests
     }
 
     /// <summary>
-    /// 実手動再取得で行・ヘッダー変更の参照置換と進捗終端を確認します。不正JSONでは現在参照とDBを保ち、
+    /// Atharnal由来のHTMLから手動再取得し、行・ヘッダー変更の参照置換と進捗終端を確認します。不正JSONでは現在参照とDBを保ち、
     /// STATUSに形式不正・日時・取得元を残して、Workspaceから元例外を再送出・重複記録しません。
     /// 元例外の診断はPlaylistExternalFailureBoundaryTestsの取得境界テストで確認します。
     /// 受理された再同期は現在の正本の表を返し、受付の拒否（他の操作中・対象の失効）では表を返さず、
@@ -2228,6 +2228,16 @@ public sealed partial class BmsPlaylistExternalReloadTests
         PlaylistWorkspaceViewModel? workspace = null;
         try
         {
+            string pagePath = Path.Combine(tempDirectory, "table.html");
+            File.WriteAllText(pagePath, """
+                <!DOCTYPE html>
+                <html><head><meta name="bmstable" content="./workspace-header.json"></head><body>
+                <?/* 표 시작 */?>
+                <table id="table_int"><tr><td>Atharnal</td></tr></table>
+                <?/* 표 끝 */?>
+                </body></html>
+                """);
+            Uri pageUri = new(pagePath);
             string headerJsonPath = Path.Combine(tempDirectory, "workspace-header.json");
             string scoreJsonPath = Path.Combine(tempDirectory, "workspace-score.json");
             File.WriteAllBytes(headerJsonPath, CreateUtf8BomBytes("{\r\n\"name\":\"WorkspaceTarget\",\r\n\"symbol\":\"W\",\r\n\"data_url\":\"./workspace-score.json\",\r\n\"level_order\":[1]\r\n}"));
@@ -2236,7 +2246,7 @@ public sealed partial class BmsPlaylistExternalReloadTests
             string songDbPath = CreateTempSongDbPath(databaseScope, tempDirectory);
             PlaylistPersistenceRepository.EnsureSchema(databaseScope, songDbPath);
             var playlist = new TestBmsPlaylist(databaseScope, songDbPath, CreateDeterministicLr2PlaylistFolderSynchronizationPort(databaseScope, songDbPath, CustomFolderOutputPhysicalSurface.Empty), uiScheduler: new TestUiScheduler(() => null), settings: testSettings);
-            BMSTable table = await playlist.ExternalSyncOwner.LoadExternalTableAsync(new Uri(headerJsonPath));
+            BMSTable table = await playlist.ExternalSyncOwner.LoadExternalTableAsync(pageUri);
             table.playlist_id = 9011;
             table.DisableExternalSync();
             playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
@@ -2305,7 +2315,7 @@ public sealed partial class BmsPlaylistExternalReloadTests
                 lifecycleLogs.Count(log => log.StartsWith(
                     "playlist_reload_operation started operationKind=single reason=manual_resync tableCount=1",
                     StringComparison.Ordinal)));
-            AssertManualResyncProgress(progress, new Uri(headerJsonPath));
+            AssertManualResyncProgress(progress, pageUri);
             progress.Clear();
             Assert.IsTrue(lifecycleLogs.Any(log => log.StartsWith(
                 "playlist_reload_operation completed operationKind=single reason=manual_resync tableCount=1 processedCount=1",
@@ -2326,7 +2336,7 @@ public sealed partial class BmsPlaylistExternalReloadTests
             reloadedTable.header_sha256 = null;
             File.WriteAllBytes(headerJsonPath, CreateUtf8BomBytes("{\r\n\"name\":\"WorkspaceTarget\",\r\n\"symbol\":\"W\",\r\n\"tag\":\"header-refresh\",\r\n\"data_url\":\"./workspace-score.json\",\r\n\"level_order\":[1]\r\n}"));
             BMSTable secondSelectionTarget = await workspace.ResyncPlaylistTableAsync(reloadedTable);
-            AssertManualResyncProgress(progress, new Uri(headerJsonPath));
+            AssertManualResyncProgress(progress, pageUri);
             progress.Clear();
             BMSTable headerRefreshedTable = playlist.BMSTables.Single();
             Assert.AreNotSame(reloadedTable, headerRefreshedTable);
@@ -2347,7 +2357,7 @@ public sealed partial class BmsPlaylistExternalReloadTests
             File.WriteAllBytes(headerJsonPath, CreateUtf8BomBytes("{"));
             Uri failureUri = headerRefreshedTable.Page_url ?? headerRefreshedTable.Header_url;
             BMSTable failureSelectionTarget = await workspace.ResyncPlaylistTableAsync(headerRefreshedTable);
-            AssertManualResyncProgress(progress, new Uri(headerJsonPath));
+            AssertManualResyncProgress(progress, pageUri);
             Assert.AreEqual(0, workspaceFailureLogs.Count,
                 "取得境界で診断した通常失敗をWorkspaceから再記録しません。");
             Assert.AreSame(headerRefreshedTable, workspace.CapturePlaylistDetailSelection().Table);

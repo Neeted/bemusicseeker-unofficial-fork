@@ -17,6 +17,7 @@ using Lists = BeMusicSeeker.TestSupport.Components.DuplicateMergeCandidateListTe
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class DuplicateMaintenanceWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

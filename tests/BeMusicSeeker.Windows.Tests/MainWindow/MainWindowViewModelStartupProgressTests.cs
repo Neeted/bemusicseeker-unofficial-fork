@@ -427,6 +427,54 @@ public sealed class MainWindowViewModelStartupProgressTests
         });
     }
 
+    /// <summary>
+    /// 条件：管理一時領域がフォールバックした同じプロセスで、起動成功後に全再初期化する場合と、起動の処理失敗後に初期化をやり直す場合を通す。
+    /// 期待結果：初回のどちらの終端でも指定フォルダー・実効ルート・原因を含む警告が1回届き、2回目の初期化は成功を公開して終端までにその警告を再表示しない。
+    /// 検出する誤り：片方の終端での通知漏れ、初期化のたびの再表示、確定結果の受渡しの欠落。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)] // 起動の初期化が成功して完了通知へ進みます。
+    [DataRow(true)] // 起動の処理が失敗して失敗後の通知へ進みます。
+    [DoNotParallelize]
+    public void StartupTemporaryDirectoryFallback_WarnsOncePerProcessOnBothTerminals(bool processingFails)
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            var cause = new IOException("temp-cause-" + Guid.NewGuid().ToString("N"));
+            const string configuredFolder = @"D:\Configured Temp";
+            const string effectiveRoot = @"C:\Default Temp";
+            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(configuredFolder, effectiveRoot, cause);
+            using var fixture = new CompletionFixture(lifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)));
+            UseOwnedEmptyCatalog(fixture);
+            fixture.OptionalRelease.TrySetResult();
+            string[] fallbackDetails = [configuredFolder, effectiveRoot, cause.Message];
+            var fallbackWarnings = new List<UiMessageRequest>();
+            fixture.Dialogs.MessageObservedAsync = request =>
+            {
+                if (fallbackDetails.Any(request.MessageBoxText.Contains)) { fallbackWarnings.Add(request); }
+                return Task.CompletedTask;
+            };
+            if (processingFails) { fixture.OptionsFailure = new IOException("startup processing failed"); }
+
+            Task<bool> first = fixture.Start();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(first, "temp-fallback-first");
+            Assert.AreEqual(!processingFails, first.GetAwaiter().GetResult());
+            UiMessageRequest warning = fallbackWarnings.Single();
+            Assert.AreEqual(Resources.Warning, warning.Caption);
+            Assert.AreEqual(MessageBoxImage.Exclamation, warning.Icon);
+            foreach (string detail in fallbackDetails) { StringAssert.Contains(warning.MessageBoxText, detail); }
+
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.WaitForBackgroundTerminalAsync(), "temp-fallback-prior-background");
+            int priorCompletions = fixture.CompletionNotifications;
+            fixture.OptionsFailure = null;
+            Task next = processingFails ? fixture.Owner.InitializeAsync() : fixture.Owner.ReinitializeLibraryAsync();
+            fixture.Track(next);
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "temp-fallback-next");
+            Assert.AreEqual(priorCompletions + 1, fixture.CompletionNotifications, "2回目の初期化も成功を公開する。");
+            Assert.AreEqual(1, fallbackWarnings.Count, "続く初期化で一時フォルダーの警告を再表示しない。");
+        });
+    }
+
     /// <summary>実起動の必須UIが登録フォルダ検査の失敗で終わった後、Attach済みHubの言語変更で失敗理由が現在語の資源文言へ追従し、日本語へ戻すと元の文言になることを確認します。</summary>
     /// <remarks>失敗理由は検査失敗の事実として保持し、翻訳済み文字列を保持しません。入口は本番の <see cref="ResourceService.ChangeCulture"/> です。</remarks>
     [TestMethod]

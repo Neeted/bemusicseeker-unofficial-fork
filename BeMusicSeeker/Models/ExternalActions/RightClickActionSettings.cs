@@ -85,27 +85,28 @@ internal sealed class RightClickProgramActionDefinition
     /// <summary>
     /// <c>{filePath}</c> placeholder を含む command-line template を取得します。
     /// </summary>
-    internal string ArgumentTemplate { get; }
+    internal string ArgumentTemplate => ParsedArgumentTemplate.Source;
+
+    /// <summary>設定の読込みまたは編集の確定時に解析した引数テンプレートです。</summary>
+    internal ExternalProgramArgumentTemplate ParsedArgumentTemplate { get; }
 
     /// <summary>
     /// action が有効かどうかを取得します。
     /// </summary>
     internal bool Enabled { get; }
 
-    /// <summary>
-    /// external program action の保存定義を構築します。
-    /// </summary>
+    /// <summary>確定済みの引数テンプレートからプログラム定義を構築します。</summary>
     internal RightClickProgramActionDefinition(
         string id,
         string name,
         string executablePath,
-        string argumentTemplate,
+        ExternalProgramArgumentTemplate argumentTemplate,
         bool enabled)
     {
         Id = id;
         Name = name;
         ExecutablePath = executablePath;
-        ArgumentTemplate = argumentTemplate;
+        ParsedArgumentTemplate = argumentTemplate;
         Enabled = enabled;
     }
 }

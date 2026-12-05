@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
-/// <summary>一回のファイル確定で取得した走査面とDB確定済みBMSパスを後段へ直接渡します。共有公開や消費状態を持ちません。</summary>
+/// <summary>一回のファイル確定の結果です。起動時は全体同期が再利用する走査面とDB確定済みBMSパスも渡します。</summary>
 internal sealed record LibraryFileInitializationResult
 {
     /// <summary>今回の取得値を捕捉します。後段で走査をやり直して異なる入力を混ぜません。</summary>
@@ -12,7 +12,7 @@ internal sealed record LibraryFileInitializationResult
     {
         ScanSurface = scanSurface;
         Options = options;
-        CommittedBmsPaths = (committedBmsPaths ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        CommittedBmsPaths = committedBmsPaths?.ToFrozenSet(StringComparer.OrdinalIgnoreCase) ?? FrozenSet<string>.Empty;
     }
 
     /// <summary>正本とcatalogの完全反映の事実です。必要LR2・参照の終端は呼出元が確認します。</summary>
@@ -27,10 +27,10 @@ internal sealed record LibraryFileInitializationResult
     /// <summary>今回の走査が確認した通常出力基点の旧・新表記です。同じ受理済み操作の管理出力反映だけに渡し、無変更なら保持しません。</summary>
     internal (string Previous, string Current)? NormalOutputBasePathChange { get; init; }
 
-    /// <summary>今回取得した走査面。走査しなかった操作ではnullです。</summary>
+    /// <summary>起動時の全体同期で再利用できる走査面。取得対象外や完全適用できなかった場合はnullです。</summary>
     internal Lr2SongDbSyncScanSurfaceSnapshot ScanSurface { get; }
 
-    /// <summary>今回DB確定したためLR2でファイル読取りを省略できるパスです。</summary>
+    /// <summary>起動時の走査でDB確定し、全体同期でファイル読取りを省略できるパスです。</summary>
     internal IReadOnlySet<string> CommittedBmsPaths { get; }
 
     /// <summary>必須UIの成功公開後に登録する、この初期化で捕捉した後続です。日常差分ではnullです。</summary>

@@ -11,11 +11,12 @@ using BeMusicSeeker.Views.Dialogs;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 // 実WindowがApplication.Resourcesとactive modal ownerを共有し、言語資源のCultureも復元まで所有するため並列化しません。
 [DoNotParallelize]
 public sealed class PendingPackageRestoreWindowTests
 {
-    /// <summary>実Windowの三つのボタンがそれぞれの明示値を返し、×・Escは承認も終了選択も返しません。警告・原因・ボタンのBinding接続も確認します。</summary>
+    /// <summary>実Windowで三つのボタンの明示値と×・Escを区別します。長い失敗原因を部分選択・全選択でき、スクロールで末尾を読めることも確認します。</summary>
     /// <remarks>実coordinator・同じscopeの親子モーダルを表示し、実ボタンClickとXAMLで接続したEscイベントを操作します。OS入力・フォーカスは保証対象ではありません。</remarks>
     [TestMethod]
     [DataRow("Retry")]
@@ -57,7 +58,10 @@ public sealed class PendingPackageRestoreWindowTests
         PendingPackageRestoreWindow? window = null;
         var request = new UiWindowDialogRequest<PendingPackageRestoreWindow, PendingPackageRestoreChoice>(() =>
         {
-            var created = new PendingPackageRestoreWindow("read failure cause");
+            string cause = operationKind == "Retry"
+                ? string.Join(Environment.NewLine, Enumerable.Range(0, 40).Select(index => $"read failure cause {index}"))
+                : "read failure cause";
+            var created = new PendingPackageRestoreWindow(cause);
             window = created;
             created.ContentRendered += (_, _) => created.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
@@ -67,7 +71,22 @@ public sealed class PendingPackageRestoreWindowTests
                     Assert.AreEqual(Resources.PendingRestoreTitle, created.Title);
                     Assert.AreEqual(Resources.PendingRestoreMessage, ((TextBlock)created.FindName("FailureMessage")).Text);
                     Assert.AreEqual(Resources.PendingRestoreResetWarning, ((TextBlock)created.FindName("ResetWarning")).Text);
-                    Assert.AreEqual("read failure cause", ((TextBlock)created.FindName("FailureCause")).Text);
+                    var causeBox = (TextBox)created.FindName("FailureCause");
+                    Assert.AreEqual(cause, causeBox.Text);
+                    if (operationKind == "Retry")
+                    {
+                        Assert.IsTrue(causeBox.IsEnabled && causeBox.IsReadOnly);
+                        Assert.AreEqual(TextWrapping.Wrap, causeBox.TextWrapping);
+                        causeBox.Select(5, 7);
+                        Assert.AreEqual("failure", causeBox.SelectedText);
+                        Assert.IsTrue(ApplicationCommands.Copy.CanExecute(null, causeBox));
+                        ApplicationCommands.SelectAll.Execute(null, causeBox);
+                        Assert.AreEqual(cause, causeBox.SelectedText);
+                        causeBox.ScrollToEnd();
+                        created.UpdateLayout();
+                        Rect end = causeBox.GetRectFromCharacterIndex(cause.Length - 1);
+                        Assert.IsTrue(causeBox.VerticalOffset > 0 && !end.IsEmpty && end.Top >= 0 && end.Bottom <= causeBox.ActualHeight);
+                    }
                     Assert.AreEqual(Resources.PendingRestoreRetry, ((Button)created.FindName("RetryButton")).Content);
                     Assert.AreEqual(Resources.PendingRestoreReset, ((Button)created.FindName("ResetButton")).Content);
                     Assert.AreEqual(Resources.PendingRestoreExit, ((Button)created.FindName("ExitButton")).Content);

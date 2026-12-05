@@ -29,7 +29,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>設定適用の保存・後続処理・失敗／取消・実 owner 接続を検証します。</summary>
 /// <remarks>共有 culture・theme・Bass 受付と composition 購読を使うため非並列にします。</remarks>
 [TestClass]
-[TestCategory("Windows.Settings")]
+[TestCategory("Windows.SettingsCompletion")]
 [DoNotParallelize]
 public sealed class SettingDialogEditCompletionTests
 {
@@ -81,7 +81,7 @@ public sealed class SettingDialogEditCompletionTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
     }
 
     /// <summary>未設定・欠損・不正・占有 config／DB の起動は設定案内へ終端し、初回と通常の案内順を分け、元ファイルと raw path を保って修復・出力を始めないことを確認します。</summary>
@@ -328,7 +328,7 @@ public sealed class SettingDialogEditCompletionTests
                     applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                     externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: ApplicationPathPolicy.Current,
                     audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new SettingsAudioGateway(() => values),
-                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create());
+                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = dialog, PlaybackPanel = owner.PlaybackPanel };
                 dialog.AttachPresentationPort(new RecordingSettingsDialogPresentationPort(request =>
                 { if (request == "close") { window.CloseFromPresentation(); } }));
@@ -1221,7 +1221,7 @@ public sealed class SettingDialogEditCompletionTests
 
     /// <summary>実設定確定で旧BMS/BMSONと同hashを解除し、同じproduction libraryへの導入を保証します。通常条件では手動・自動導入に続く改名・削除と再起動、障害条件では固有の保護と回復後の自動導入を分担します。</summary>
     /// <param name="lr2">LR2連携と単独モードを切り替えます。</param>
-    /// <param name="recovery">0は通常、1は走査失敗後の同値確定、2は走査失敗後の明示再読込み、3は混在0件保護、4はDB解除失敗、5は必須LR2終端失敗からの回復です。</param>
+    /// <param name="recovery">0は通常、1は走査失敗後の同値確定、2は走査失敗後の明示再読込み、3は混在0件保護、4はDB解除失敗、5は譜面解除後のLR2通常フォルダ保存失敗からの回復です。</param>
     [TestMethod]
     [DataRow(false, 0)]
     [DataRow(true, 0)]
@@ -1346,12 +1346,22 @@ public sealed class SettingDialogEditCompletionTests
                             using LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(database);
                             db.Execute("CREATE TRIGGER fail_root_removal BEFORE DELETE ON song BEGIN SELECT RAISE(ABORT, 'root-delete-failure'); END;");
                         }
+                        string folderInfoDirectory = Path.Combine(newRoot, "FolderInfo");
+                        string folderInfoRowPath = Lr2FolderPath.ToFolderPath(folderInfoDirectory);
+                        const string localFolderFailure = "root-local-folder-write-failure";
+                        int syncRequestedVersion = library.Lr2SongDbSyncRequestedVersion;
+                        int syncCompletedVersion = library.Lr2SongDbSyncCompletedVersion;
                         if (recovery == 5)
                         {
+                            // 譜面のないルートでも実際に局所生成される行だけを失敗させます。
+                            Directory.CreateDirectory(folderInfoDirectory);
+                            File.WriteAllText(Path.Combine(folderInfoDirectory, "folderinfo.txt"), "#TITLE Folder info");
                             using LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(database);
-                            // 保存済み未完了を入力として必要同期へ到達させ、その実Completed保存だけを失敗させます。
-                            db.Execute("UPDATE lr2_song_db_sync_status SET status = 'Incomplete';");
-                            db.Execute("CREATE TRIGGER fail_required_lr2 BEFORE INSERT ON lr2_song_db_sync_status WHEN NEW.status = 'Completed' BEGIN SELECT RAISE(ABORT, 'root-required-lr2-failure'); END;");
+                            Assert.IsNull(db.Find<LR2SongDB.folder>(folderInfoRowPath));
+                            Assert.AreEqual("Completed", db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName).status);
+                            db.Execute("CREATE TRIGGER fail_local_folder BEFORE INSERT ON folder"
+                                + " WHEN NEW.path = '" + folderInfoRowPath.Replace("'", "''", StringComparison.Ordinal) + "'"
+                                + " BEGIN SELECT RAISE(ABORT, '" + localFolderFailure + "'); END;");
                         }
                         operation = owner.SettingDialog.CommitBmsRootsAsync();
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "empty-root-confirm");
@@ -1360,25 +1370,41 @@ public sealed class SettingDialogEditCompletionTests
                         {
                             Assert.AreEqual(0, library.BmsCharts.Count);
                             Assert.AreEqual(0, library.BmsonCharts.Count);
+                            LR2SongDBExtended.lr2_song_db_sync_status failedRun;
                             using (LR2SongDBExtended db = composition.DatabaseScope.OpenSongReadOnly(database))
                             {
                                 Assert.AreEqual(0, db.Table<LR2SongDB.song>().Count());
                                 Assert.AreEqual(0, db.Table<LR2SongDBExtended.bmson_song>().Count());
+                                Assert.IsNull(db.Find<LR2SongDB.folder>(folderInfoRowPath));
+                                failedRun = db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+                                Assert.AreEqual("Incomplete", failedRun.status);
+                                Assert.AreEqual("lr2_normal_folder_file_diff_sync_failed", failedRun.stage);
+                                StringAssert.Contains(failedRun.last_error, localFolderFailure);
                             }
                             Assert.IsFalse(composition.OperationAdmission.IsActive);
+                            Assert.IsFalse(composition.PlaylistOperationAdmission.IsActive);
+                            Assert.AreEqual(syncRequestedVersion, library.Lr2SongDbSyncRequestedVersion);
+                            Assert.AreEqual(syncCompletedVersion, library.Lr2SongDbSyncCompletedVersion);
                             Assert.IsNotNull(failureProbe);
                             var deniedNotices = new LibraryOperationNotices();
                             Assert.IsFalse(library.ForceInstallPendingPackagesWithReceipt([failureProbe], true, null, deniedNotices).DurableCommit,
-                                "必須LR2が失敗した後は有効な導入要求も未収束として拒否します。");
+                                "局所フォルダ保存が失敗した後は有効な導入要求も未収束として拒否します。");
                             Assert.AreEqual(1, deniedNotices.Snapshot().Count);
                             Assert.AreEqual(0, HostObservationLog.TakeCurrentCase("D", record => record.Detail.Contains(deniedNotices.Snapshot()[0].MessageBoxText[..20], StringComparison.Ordinal)).Count,
                                 "モデルの窓口へ同じ案内を投函しない。");
                             Assert.IsTrue(File.Exists(Path.Combine(failureProbe.path, "chart.bms")));
-                            Assert.IsTrue(failures.Any(failure => failure.ToString().Contains("root-required-lr2-failure", StringComparison.Ordinal)));
-                            failures.Clear();
-                            using (LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(database)) { db.Execute("DROP TRIGGER fail_required_lr2;"); }
+                            using (LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(database)) { db.Execute("DROP TRIGGER fail_local_folder;"); }
                             operation = owner.SettingDialog.CommitBmsRootsAsync();
-                            TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "empty-root-required-lr2-recovery");
+                            TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "empty-root-local-folder-recovery");
+                            using (LR2SongDBExtended db = composition.DatabaseScope.OpenSongReadOnly(database))
+                            {
+                                Assert.AreEqual("Folder info", db.Find<LR2SongDB.folder>(folderInfoRowPath).title);
+                                LR2SongDBExtended.lr2_song_db_sync_status current = db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+                                Assert.AreEqual((failedRun.status, failedRun.run_id, failedRun.stage, failedRun.last_error, failedRun.updated_at),
+                                    (current.status, current.run_id, current.stage, current.last_error, current.updated_at));
+                            }
+                            Assert.AreEqual(syncRequestedVersion, library.Lr2SongDbSyncRequestedVersion);
+                            Assert.AreEqual(syncCompletedVersion, library.Lr2SongDbSyncCompletedVersion);
                             operation = library.RemovePendingPackagesAsync([failureProbe], () => Task.CompletedTask);
                             TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "empty-root-failure-probe-cleanup");
                         }
@@ -1537,6 +1563,69 @@ public sealed class SettingDialogEditCompletionTests
             Assert.IsFalse(viewModel.ProgressHub.StartupProgress.IsStartupUiInteractionBlocked);
             Assert.IsFalse(viewModel.IsInitializationCompleted);
             Assert.IsFalse(viewModel.HasActiveLibraryProfile);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 設定不備で起動が止まった時点では一時フォルダの既定フォールバック警告を出さず、設定経路で初期化が完了した時点で
+    /// プロセス内に一度だけ表示することを確認します。不備の案内と警告を取り違える誤りと、警告の消費・重複を検出します。
+    /// </summary>
+    [TestMethod]
+    public void TemporaryDirectoryFallbackWarning_IsShownOnceWhenSettingsRouteCompletes()
+    {
+        string root = CreateTemporaryRoot(CaseWorkspace);
+        try
+        {
+            Settings settings = CreateValidStandaloneSettings(root);
+            string validBmsRoot = settings.BMSRootPath;
+            string validStandalone = settings.StandaloneBmsRootPaths;
+            settings.BMSRootPath = string.Empty;
+            settings.StandaloneBmsRootPaths = string.Empty;
+            var settingsSession = new CountingSettingsEditSession(settings);
+            var dialogs = new RecordingRootDialogService();
+            var resolution = new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(
+                Path.Combine(root, "unusable"), Path.Combine(root, "default"), new IOException("access denied"));
+            int FallbackWarnings() => dialogs.MessageRequests.Count(request =>
+                request.MessageBoxText.Contains(resolution.ConfiguredFolder!, StringComparison.Ordinal));
+            TestUiDispatcherHost.Invoke(() =>
+            {
+                MainWindowViewModel viewModel = CreateViewModel(
+                    settingsSession, firstStartup: false, dialogs: dialogs,
+                    temporaryDirectoryResolution: Task.FromResult(resolution));
+                viewModel.SettingDialog.AttachPresentationPort(new RecordingSettingsDialogPresentationPort());
+                try
+                {
+                    Task<bool> initialization = viewModel.InitializeAsync();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "tempdir-warning-invalid-startup");
+                    Assert.IsFalse(initialization.GetAwaiter().GetResult());
+                    Assert.AreEqual(0, FallbackWarnings(), "設定不備で止まった起動では警告を出しません。");
+
+                    settings.BMSRootPath = validBmsRoot;
+                    settings.StandaloneBmsRootPaths = validStandalone;
+                    Task<StartupInitializationResult> completion = ((ISettingsDialogStatePort)viewModel).InitializeLibraryAsync(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(completion, "tempdir-warning-settings-route");
+                    Assert.AreEqual(StartupInitializationOutcome.Succeeded, completion.GetAwaiter().GetResult().Outcome);
+                    Assert.AreEqual(1, FallbackWarnings(), "設定経路での完了で一度だけ表示します。");
+                    Assert.AreEqual(Resources.Warning, dialogs.MessageRequests.Last(request =>
+                        request.MessageBoxText.Contains(resolution.ConfiguredFolder!, StringComparison.Ordinal)).Caption);
+
+                    // 完了後も受理済みの起動後保守が背景で共通受付を取得する。次の初期化が受付Busyの誤表示にならないよう、実終端を待つ。
+                    AwaitStartupBackgroundCompletionOnDispatcher(viewModel, "tempdir-warning-settings-route-background");
+                    Task<StartupInitializationResult> again = ((ISettingsDialogStatePort)viewModel).InitializeLibraryAsync(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(again, "tempdir-warning-settings-route-again");
+                    again.GetAwaiter().GetResult();
+                    Assert.AreEqual(1, FallbackWarnings(), "同一プロセスでは再表示しません。");
+                }
+                finally
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.ShellShutdownWorkflow.RequestWindowCloseAsync(), "tempdir-warning-shutdown");
+                    viewModel.SettingDialog.Dispose();
+                }
+            });
         }
         finally
         {
@@ -3971,6 +4060,9 @@ public sealed class SettingDialogEditCompletionTests
 
         /// <summary>テストが所有する一時入力は各fixtureで回収し、アプリ全体の回収を行いません。</summary>
         public Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning) => Task.CompletedTask;
+
+        /// <summary>テスト用の寿命は、フォールバックなしで確定済みの管理ルートを返します。</summary>
+        public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => BeMusicSeeker.TestSupport.Components.TestApplicationContext.CompletedResolution;
 
         public void RequestShutdown()
         {

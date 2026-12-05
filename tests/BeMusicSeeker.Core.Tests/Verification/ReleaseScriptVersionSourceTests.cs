@@ -26,12 +26,12 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task CreateDraftUsesCanonicalVersionAndCommitsOnlyGeneratedFilesWithMultipleAheadCommits()
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             await fixture.AddCommitAsync("source-a.txt", "first ahead commit");
             await fixture.AddCommitAsync("source-b.txt", "second ahead commit");
-            await fixture.WriteCatalogForHeadAsync();
             string aheadHeadBefore = await fixture.HeadCommitAsync();
+            fixture.WriteCatalog(aheadHeadBefore);
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
 
             ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
@@ -67,7 +67,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task MetadataBundleOnlyPublishesOnlyBundleAsLegacyAppAsset()
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             string metadataName = Path.GetFileName(fixture.MetadataPackagePath);
             string normalName = Path.GetFileName(fixture.NormalPackagePath);
@@ -115,7 +115,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task MetadataBundleOnlyRequiresMetadataCandidate()
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
             ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft", "-MetadataBundleOnly");
 
@@ -123,47 +123,6 @@ public sealed class ReleaseScriptVersionSourceTests
             Assert.IsNull(await fixture.LocalTagCommitAsync(Tag));
             Assert.AreEqual(fixture.InitialHead, await fixture.HeadCommitAsync());
             Assert.AreEqual(0, fixture.GhLogLines().Count(line => line.StartsWith("release ", StringComparison.Ordinal)), result.CombinedOutput);
-        });
-    }
-
-    /// <summary>
-    /// 互換versionファイルと任意metadataプロパティがない通常packageだけの入力でdraftを作成し、不要な入力を必須にする誤りを検出する。
-    /// </summary>
-    /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
-    [TestMethod]
-    public async Task CreateDraftDoesNotRequireCompatibilityVersionFile()
-    {
-        await RunCaseAsync(false, false, async fixture =>
-        {
-            JsonObject catalog = JsonNode.Parse(File.ReadAllText(fixture.CatalogPath))?.AsObject()
-                ?? throw new InvalidDataException("catalog がありません。");
-            catalog.Remove("CurrentWithMetadata");
-            File.WriteAllText(fixture.CatalogPath, catalog.ToJsonString());
-
-            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
-
-            AssertSuccess(result);
-            Assert.IsTrue(File.Exists(fixture.UpdateManifestPath), result.CombinedOutput);
-            Assert.AreEqual(await fixture.HeadCommitAsync(), await fixture.LocalTagCommitAsync(Tag));
-        });
-    }
-
-    /// <summary>
-    /// 互換versionファイルが残る入力でもその内容を保持し、新版の正本値で旧互換データを書き換える誤りを検出する。
-    /// </summary>
-    /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
-    [TestMethod]
-    public async Task CreateDraftLeavesCompatibilityVersionFileUnchanged()
-    {
-        await RunCaseAsync(false, true, async fixture =>
-        {
-            string compatibilityPath = Path.Combine(fixture.Root, "version.txt");
-            string before = File.ReadAllText(compatibilityPath);
-
-            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
-
-            AssertSuccess(result);
-            Assert.AreEqual(before, File.ReadAllText(compatibilityPath));
         });
     }
 
@@ -176,7 +135,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow(false)]
     public async Task CreateDraftPublishedAtIsReusedOnlyForTheSameRelease(bool sameRelease)
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
             const string previousPublishedAt = "2000-01-02T03:04:05Z";
             await fixture.SeedExistingManifestAsync(
@@ -213,7 +172,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("missing-zip")]
     public async Task ReleaseRejectsCatalogThatDoesNotMatchThePackagesBeforeSideEffects(string mismatch)
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             switch (mismatch)
             {
@@ -261,7 +220,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("missing-local")]
     public async Task CreateDraftRequiresARecordedSourceCommitThatExistsLocally(string form)
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             switch (form)
             {
@@ -288,7 +247,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PrereleaseDraftRejectsSourceChangedSinceTheCandidateWasPrepared()
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             await fixture.CheckoutDevelopmentBranchAsync();
             await fixture.AddCommitAsync("src.txt", "changed after the candidate was prepared");
@@ -309,7 +268,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PublishDraftRejectsACatalogPreparedFromDifferentSource()
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             await fixture.AddCommitAsync("src.txt", "source change");
             await fixture.WriteCatalogForHeadAsync();
@@ -343,7 +302,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("mixed")]
     public async Task CreateDraftRejectsSourceDifferencesOutsideTheExcludedPaths(string change)
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
             string[] offending;
             string[] allowed = [];
@@ -390,7 +349,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("same-tree-non-ancestor")]
     public async Task CreateDraftAcceptsExcludedPathsAndANonAncestorCommitWithTheSameTree(string kind)
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
             if (kind == "excluded-paths")
             {
@@ -421,7 +380,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task CreateDraftCanBeRunTwiceWithoutCreatingAnotherCommit()
     {
-        await RunCaseAsync(true, false, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
             AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
             string releaseHead = await fixture.HeadCommitAsync();
@@ -449,13 +408,7 @@ public sealed class ReleaseScriptVersionSourceTests
         return async result =>
         {
             AssertFailure(result);
-            Assert.AreEqual(head, await fixture.HeadCommitAsync(), result.CombinedOutput);
-            Assert.AreEqual(remoteMain, await fixture.RemoteMainCommitAsync(), result.CombinedOutput);
-            foreach (string tag in new[] { Tag, Tag + "-preview.1" })
-            {
-                Assert.IsNull(await fixture.LocalTagCommitAsync(tag), result.CombinedOutput);
-                Assert.IsNull(await fixture.RemoteTagCommitAsync(tag), result.CombinedOutput);
-            }
+            await fixture.AssertRefsAfterRejectionAsync(head, remoteMain, result.CombinedOutput);
             CollectionAssert.AreEqual(manifest, File.ReadAllBytes(fixture.UpdateManifestPath));
             CollectionAssert.AreEqual(docs, File.ReadAllBytes(Path.Combine(fixture.Root, "docs", "index.html")));
             Assert.AreEqual(0, fixture.GhLogLines().Count(line => line.StartsWith("release ", StringComparison.Ordinal)), result.CombinedOutput);
@@ -469,21 +422,20 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PublishDraftPublishesReleaseUpdatesRemoteMainAndUsesOnlyDraftEditArgument()
     {
-        await RunCaseAsync(true, true, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
         {
-            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
             string releaseHead = await fixture.HeadCommitAsync();
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
-            int publishLogStart = fixture.GhLogLines().Count;
 
+            int publishLogStart = fixture.GhLogLines().Count;
             ProcessResult result = await fixture.RunReleaseAsync("-PublishDraft");
 
             AssertSuccess(result);
-            Assert.AreNotEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
-            Assert.AreEqual(releaseHead, await fixture.RemoteMainCommitAsync());
+            string remoteMainAfter = await fixture.RemoteMainCommitAsync();
+            Assert.AreNotEqual(remoteMainBefore, remoteMainAfter);
+            Assert.AreEqual(releaseHead, remoteMainAfter);
             Assert.AreEqual("false", File.ReadAllText(fixture.GhStatePath).Trim());
-            string[] publishCommands = fixture.GhLogLines().Skip(publishLogStart).ToArray();
-            string[] releaseEdits = publishCommands
+            string[] releaseEdits = fixture.GhLogLines().Skip(publishLogStart)
                 .Where(line => line.StartsWith("release edit ", StringComparison.Ordinal))
                 .ToArray();
             CollectionAssert.AreEqual(new[] { $"release edit {Tag} --draft=false" }, releaseEdits);
@@ -505,9 +457,8 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("asset-set")]
     public async Task PublishDraftRejectsTagHeadZipManifestOrRemoteAssetMismatchWithoutPushingMain(string mismatch)
     {
-        await RunCaseAsync(true, true, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
         {
-            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
 
             switch (mismatch)
@@ -571,7 +522,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PublishDraftRejectsNonAncestorRemoteMainBeforePublishingAssets()
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
             AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
@@ -581,22 +532,28 @@ public sealed class ReleaseScriptVersionSourceTests
             ProcessResult result = await fixture.RunReleaseAsync("-PublishDraft");
 
             AssertFailure(result);
-            Assert.AreNotEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
-            Assert.AreEqual(advancedRemoteMain, await fixture.RemoteMainCommitAsync());
+            string remoteMainAfter = await fixture.RemoteMainCommitAsync();
+            Assert.AreNotEqual(remoteMainBefore, remoteMainAfter);
+            Assert.AreEqual(advancedRemoteMain, remoteMainAfter);
             Assert.IsFalse(fixture.GhLogLines().Any(line => line.Contains("--draft=false", StringComparison.Ordinal)));
         });
     }
 
     /// <summary>
+    /// version.txtと目録のCurrentWithMetadataがなくても通常版だけで下書きを作成でき、update.jsonが存在し、正式タグがHEADを指すことを確認する。
     /// 資産公開が失敗したときremote mainを保持し、配信に失敗した版だけを正式履歴へ進める誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
     [TestMethod]
     public async Task PublishDraftDoesNotPushMainWhenReleasePublicationFails()
     {
-        await RunCaseAsync(false, false, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
-            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            ProcessResult created = await fixture.RunReleaseAsync("-CreateDraft");
+            AssertSuccess(created);
+            Assert.IsTrue(File.Exists(fixture.UpdateManifestPath), created.CombinedOutput);
+            Assert.AreEqual(await fixture.HeadCommitAsync(), await fixture.LocalTagCommitAsync(Tag));
+
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
             fixture.FailReleasePublication = true;
 
@@ -608,15 +565,20 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
+    /// 下書き作成直後に既存のversion.txtの内容を確認し、旧版向けの固定値を新版の値で上書きする誤りを検出する。
     /// 既に公開済みの同一releaseを再実行してmainを収束させ、公開操作を重複させたり完了済み状態を拒否したりする誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
     [TestMethod]
     public async Task PublishDraftAllowsRerunAfterReleaseIsAlreadyPublished()
     {
-        await RunCaseAsync(false, true, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.WithCompatibilityFile, async fixture =>
         {
+            string compatibilityPath = Path.Combine(fixture.Root, "version.txt");
+            string compatibilityBefore = File.ReadAllText(compatibilityPath);
             AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            Assert.AreEqual(compatibilityBefore, File.ReadAllText(compatibilityPath));
+
             AssertSuccess(await fixture.RunReleaseAsync("-PublishDraft"));
             int publishCallsBefore = fixture.GhLogLines().Count(line => line.Contains("--draft=false", StringComparison.Ordinal));
 
@@ -635,7 +597,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PreviewDraftTagsDevHeadAndLeavesTrackedReleaseFilesAndMainUnchanged()
     {
-        await RunCaseAsync(true, true, async fixture =>
+        await RunCaseAsync(true, RepositoryStart.WithCompatibilityFile, async fixture =>
         {
             await fixture.CheckoutDevelopmentBranchAsync();
             string headBefore = await fixture.HeadCommitAsync();
@@ -665,7 +627,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [TestMethod]
     public async Task PreviewDraftRejectsExistingPreviewTagAtAnotherHead()
     {
-        await RunCaseAsync(false, true, async fixture =>
+        await RunCaseAsync(false, RepositoryStart.WithCompatibilityFile, async fixture =>
         {
             await fixture.CheckoutDevelopmentBranchAsync();
             string previewTag = Tag + "-preview.1";
@@ -702,22 +664,15 @@ public sealed class ReleaseScriptVersionSourceTests
         Assert.AreNotEqual(0, result.ExitCode, "PowerShell unexpectedly succeeded: " + result.CombinedOutput);
     }
 
-    // 初期のgit状態（コミット済みの作業リポジトリと、mainをpush済みのbareのリモート）はケースで変わる内容が
-    // version.txtの有無だけなので、その種類ごとにクラスで一度だけ作り、各ケースは専有領域へ複製して使います。
-    // これによりケースごとのgit約10回の起動を、複製と1回のremote URL付け替えに減らします。
-    // テンプレートは複製元として読むだけで、ケース同士で共有する可変状態にはしません。
-    // 作成は特定ケースの取消へ結び付けず、テンプレート作成全体に独立した120秒の期限を持ちます。
-    // 作成が失敗した場合は元の例外を保った失敗Taskを各ケースが待つため、失敗はskipや成功へ読み替えられません。
-    private static readonly Lazy<Task<ReleaseFixture>> TemplateWithoutCompatibilityFile =
-        new(() => Task.Run(() => CreateTemplateAsync(includeCompatibilityFile: false)));
+    private enum RepositoryStart { Clean, WithCompatibilityFile, PreparedDraft }
 
-    private static readonly Lazy<Task<ReleaseFixture>> TemplateWithCompatibilityFile =
-        new(() => Task.Run(() => CreateTemplateAsync(includeCompatibilityFile: true)));
+    // 同じ開始状態は一度だけ実Gitと実スクリプトで作り、並列ケースは読み取り専用の複製元として使う。
+    // 作成の失敗・期限は個々のケースの取消と分け、失敗したTaskも全利用ケースに伝える。
+    private static readonly Dictionary<RepositoryStart, Lazy<Task<ReleaseFixture>>> Templates =
+        Enum.GetValues<RepositoryStart>().ToDictionary(start => start,
+            start => new Lazy<Task<ReleaseFixture>>(() => Task.Run(() => CreateTemplateAsync(start))));
 
-    private static Task<ReleaseFixture> GetTemplate(bool includeCompatibilityFile) =>
-        (includeCompatibilityFile ? TemplateWithCompatibilityFile : TemplateWithoutCompatibilityFile).Value;
-
-    private static async Task<ReleaseFixture> CreateTemplateAsync(bool includeCompatibilityFile)
+    private static async Task<ReleaseFixture> CreateTemplateAsync(RepositoryStart start)
     {
         var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(120));
         var failureCleanup = new Lazy<ProcessDeadline>(() => ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(5)));
@@ -727,7 +682,7 @@ public sealed class ReleaseScriptVersionSourceTests
         Exception? cleanup = null;
         try
         {
-            await template.InitializeTemplateAsync(includeCompatibilityFile);
+            await template.InitializeTemplateAsync(start);
             return template;
         }
         catch (Exception failure)
@@ -750,7 +705,7 @@ public sealed class ReleaseScriptVersionSourceTests
     {
         var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30));
         var failures = new List<Exception>();
-        foreach (Lazy<Task<ReleaseFixture>> lazy in new[] { TemplateWithoutCompatibilityFile, TemplateWithCompatibilityFile })
+        foreach (Lazy<Task<ReleaseFixture>> lazy in Templates.Values)
         {
             if (!lazy.IsValueCreated) { continue; }
             ReleaseFixture template;
@@ -763,7 +718,7 @@ public sealed class ReleaseScriptVersionSourceTests
         if (failures.Count > 1) { throw new AggregateException(failures); }
     }
 
-    private async Task RunCaseAsync(bool includeMetadata, bool includeCompatibilityFile, Func<ReleaseFixture, Task> action)
+    private async Task RunCaseAsync(bool includeMetadata, RepositoryStart start, Func<ReleaseFixture, Task> action)
     {
         var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(360));
         var failureCleanup = new Lazy<ProcessDeadline>(() => ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(5)));
@@ -773,8 +728,8 @@ public sealed class ReleaseScriptVersionSourceTests
         Exception? cleanup = null;
         try
         {
-            ReleaseFixture template = await GetTemplate(includeCompatibilityFile).WaitAsync(TestContext.CancellationToken);
-            await fixture.InitializeAsync(includeMetadata, template);
+            ReleaseFixture template = await Templates[start].Value.WaitAsync(TestContext.CancellationToken);
+            fixture.Initialize(includeMetadata, template, start);
             await action(fixture);
         }
         catch (Exception failure)
@@ -898,34 +853,67 @@ public sealed class ReleaseScriptVersionSourceTests
 
         public bool FailReleasePublication { get; set; }
 
-        /// <summary>テンプレートを作る側の初期化です。最初のコミットに入る内容とgit状態だけを作ります。</summary>
-        public async Task InitializeTemplateAsync(bool includeCompatibilityFile)
+        /// <summary>候補とGitの初期状態を作り、公開から始めるケース用には実スクリプトで下書きまで作ります。</summary>
+        public async Task InitializeTemplateAsync(RepositoryStart start)
         {
             gitPath = ResolveExecutable("git.exe");
             pwshPath = ResolveExecutable("pwsh.exe");
-            CreateTrackedFiles(includeCompatibilityFile);
+            CreateTrackedFiles(includeCompatibilityFile: start != RepositoryStart.Clean);
+            Directory.CreateDirectory(FakeBinRoot);
+            File.WriteAllText(Path.Combine(FakeBinRoot, "gh.cmd"), FakeGhScript, Encoding.ASCII);
+            File.WriteAllText(Path.Combine(FakeBinRoot, "uv.cmd"), FakeUvScript, Encoding.ASCII);
+            Directory.CreateDirectory(DistRoot);
+            CreateZip(NormalPackagePath, includeMetadata: false);
+            CreateZip(MetadataPackagePath, includeMetadata: true);
             environment = CreateEnvironment();
             await InitializeGitAsync();
+            if (start == RepositoryStart.PreparedDraft)
+            {
+                WriteCatalog(InitialHead);
+                WriteRemoteAssetsJson(BuildAssetJson(includeMetadata: true));
+                AssertSuccess(await RunReleaseAsync("-CreateDraft"));
+            }
         }
 
-        /// <summary>
-        /// ケース側の初期化です。テンプレートの作業リポジトリとリモートを専有領域へ複製し、
-        /// 最初のコミットに入らないケース固有の内容を作ります。
-        /// </summary>
-        public async Task InitializeAsync(bool includeMetadata, ReleaseFixture template)
+        /// <summary>Git履歴・候補・模擬GHを専有領域へ複製し、目録はこのケースのZIPの絶対パスで作ります。</summary>
+        public void Initialize(bool includeMetadata, ReleaseFixture template, RepositoryStart start)
         {
-            gitPath = ResolveExecutable("git.exe");
-            pwshPath = ResolveExecutable("pwsh.exe");
-            // 複製先が空の状態で複製するため、後続のケース固有の作成と衝突しません。
+            gitPath = template.gitPath;
+            pwshPath = template.pwshPath;
             CopyDirectory(template.Root, Root);
             CopyDirectory(template.RemotePath, RemotePath);
+            CopyDirectory(template.FakeBinRoot, FakeBinRoot);
             RequireTime(deadline);
             cancellationToken.ThrowIfCancellationRequested();
-            CreateCaseFiles(includeMetadata);
-            environment = CreateEnvironment();
-            await RunGitAsync("config", "remote.origin.url", RemotePath);
+            Directory.CreateDirectory(DistRoot);
+            File.Copy(template.NormalPackagePath, NormalPackagePath);
+            if (includeMetadata) { File.Copy(template.MetadataPackagePath, MetadataPackagePath); }
             InitialHead = template.InitialHead;
-            WriteCatalog(InitialHead);
+            if (start == RepositoryStart.PreparedDraft)
+            {
+                // 下書き作成後の目録を引き継ぎ、内容の不整合は公開時にも観測できるようにする。
+                File.Copy(template.CatalogPath, CatalogPath);
+                ModifyCatalog(catalog =>
+                {
+                    void RelocatePackage(string key, string source, string destination)
+                    {
+                        JsonNode asset = catalog[key] ?? throw new InvalidDataException($"下書きの目録に {key} がありません。");
+                        Assert.AreEqual(source, asset["packagePath"]?.GetValue<string>());
+                        asset["packagePath"] = destination;
+                    }
+                    RelocatePackage("Current", template.NormalPackagePath, NormalPackagePath);
+                    RelocatePackage("CurrentWithMetadata", template.MetadataPackagePath, MetadataPackagePath);
+                });
+                File.Copy(template.GhStatePath, GhStatePath);
+                File.Copy(template.GhAssetsPath, GhAssetsPath);
+                File.Copy(template.GhLogPath, GhLogPath);
+            }
+            else
+            {
+                WriteRemoteAssetsJson(BuildAssetJson(includeMetadata));
+                WriteCatalog(InitialHead);
+            }
+            environment = CreateEnvironment();
         }
 
         public Task AddCommitAsync(string relativePath, string content) => AddFilesCommitAsync((relativePath, content));
@@ -961,8 +949,7 @@ public sealed class ReleaseScriptVersionSourceTests
         {
             string manifest = JsonSerializer.Serialize(new { version, releaseTag, publishedAt });
             File.WriteAllText(UpdateManifestPath, manifest + Environment.NewLine, Encoding.UTF8);
-            await RunGitAsync("add", "--", "update.json");
-            await RunGitAsync("commit", "-m", "seed existing update manifest");
+            await RunGitAsync("commit", "-m", "seed existing update manifest", "--", "update.json");
         }
 
         public async Task CheckoutDevelopmentBranchAsync()
@@ -1009,6 +996,18 @@ public sealed class ReleaseScriptVersionSourceTests
         public async Task<string> RemoteMainCommitAsync()
         {
             return await RunGitAsync("--git-dir", RemotePath, "rev-parse", "--verify", "refs/heads/main");
+        }
+
+        /// <summary>拒否後のローカルHEADとremote mainを読み、どちらにも正式・previewタグができていないことを確認します。</summary>
+        public async Task AssertRefsAfterRejectionAsync(string head, string remoteMain, string diagnostic)
+        {
+            string tag = $"refs/tags/{Tag}";
+            string previewTag = tag + "-preview.1";
+            // show-ref --head はタグが無い場合もHEADを返す。余分なタグを作れば出力行が増える。
+            string local = await RunGitAsync("show-ref", "--head", "--", tag, previewTag);
+            Assert.AreEqual($"{head} HEAD", local, diagnostic);
+            string remote = await RunGitAtAsync(RemotePath, "show-ref", "--", "refs/heads/main", tag, previewTag);
+            Assert.AreEqual($"{remoteMain} refs/heads/main", remote, diagnostic);
         }
 
         public async Task<string[]> DiffNamesAsync(string baseCommit)
@@ -1076,8 +1075,6 @@ public sealed class ReleaseScriptVersionSourceTests
             string cloneRoot = workspace.GetPath("mutator");
             await RunGitAtAsync(workspace.RootDirectory, "clone", "--branch", "main", RemotePath, cloneRoot);
             File.WriteAllText(Path.Combine(cloneRoot, "remote-only.txt"), "remote main advanced", Encoding.UTF8);
-            await RunGitAtAsync(cloneRoot, "config", "user.email", "release-tests@example.invalid");
-            await RunGitAtAsync(cloneRoot, "config", "user.name", "Release Integration Tests");
             await RunGitAtAsync(cloneRoot, "add", "--", "remote-only.txt");
             await RunGitAtAsync(cloneRoot, "commit", "-m", "remote main change");
             await RunGitAtAsync(cloneRoot, "push", "origin", "main");
@@ -1159,24 +1156,6 @@ public sealed class ReleaseScriptVersionSourceTests
             File.WriteAllText(UpdateManifestPath, "{\"unchanged\":true}\n", Encoding.UTF8);
         }
 
-        /// <summary>Root外または.gitignoreで除外され、最初のコミットに入らないケース固有の内容を作ります。</summary>
-        private void CreateCaseFiles(bool includeMetadata)
-        {
-            Directory.CreateDirectory(DistRoot);
-            Directory.CreateDirectory(FakeBinRoot);
-            CreateZip(NormalPackagePath, includeMetadata: false);
-            if (includeMetadata)
-            {
-                CreateZip(MetadataPackagePath, includeMetadata: true);
-            }
-
-            File.Delete(GhStatePath);
-            File.WriteAllText(GhAssetsPath, BuildAssetJson(includeMetadata), Encoding.ASCII);
-            File.WriteAllText(GhLogPath, string.Empty, Encoding.UTF8);
-            File.WriteAllText(Path.Combine(FakeBinRoot, "gh.cmd"), FakeGhScript, Encoding.ASCII);
-            File.WriteAllText(Path.Combine(FakeBinRoot, "uv.cmd"), FakeUvScript, Encoding.ASCII);
-        }
-
         /// <summary>
         /// 現在のfixture ZIPの実体を記録した配布候補の目録を書きます。SourceCommitは指定値(nullはJSONのnull)を記録し、
         /// omitSourceCommitがtrueならキーごと省きます。
@@ -1201,15 +1180,13 @@ public sealed class ReleaseScriptVersionSourceTests
 
         private async Task InitializeGitAsync()
         {
-            await RunGitAsync("init");
-            await RunGitAsync("checkout", "-b", "main");
-            await RunGitAsync("config", "user.email", "release-tests@example.invalid");
-            await RunGitAsync("config", "user.name", "Release Integration Tests");
+            await RunGitAsync("init", "-b", "main");
             await RunGitAsync("add", ".");
             await RunGitAsync("commit", "-m", "fixture base");
             InitialHead = await HeadCommitAsync();
             await RunGitAsync("init", "--bare", RemotePath);
-            await RunGitAsync("remote", "add", "origin", RemotePath);
+            // repoとbareは専有領域内の兄弟なので、複製先でも同じoriginがそのケースのremoteを指す。
+            await RunGitAsync("remote", "add", "origin", "../remote.git");
             await RunGitAsync("push", "-u", "origin", "main");
         }
 

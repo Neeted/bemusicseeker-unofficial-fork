@@ -13,6 +13,7 @@ namespace BeMusicSeeker.Tests;
 /// 同一プロセスの<c>ApplyUpdate</c>へ起動の受け口を渡し、呼出し内容とその時点の状態を記録する。永続的な保持は仮想時計で待たずに扱う。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class UpdaterFailureRestartTests
 {
     private const string LaunchFailureMessage = "Injected restart launch failure.";

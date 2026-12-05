@@ -11,6 +11,200 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PackageInstallWorkflowOwnerTests
 {
+    /// <summary>取得済みの入力があっても、取消・ライブラリ切替後には新しい適用を開始せず、セッション終端で管理入力を回収します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PlaylistCollection_UnstartedApplyReleasesItsInput(bool detach)
+    {
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
+        await fixture.InitializeAsync();
+        using var cancelled = new CancellationTokenSource();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        try
+        {
+            string path = Path.Combine(root, "target.bms");
+            File.WriteAllText(path, CreateValidBmsText("Song") + "#GENRE target\n", Encoding.ASCII);
+            string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(File.ReadAllBytes(path)));
+            string input;
+            using (IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session)
+            {
+                PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
+                input = chart.FindChart(md5).path;
+                if (detach) { fixture.Owner.DetachLibrary(); }
+                else { cancelled.Cancel(); }
+                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(md5, chart)], false, cancelled.Token);
+                Assert.IsNull(result.Failure);
+                Assert.IsEmpty(result.Owned);
+                Assert.IsEmpty(result.Pending);
+                Assert.IsEmpty(result.NewlyOwnedPackageMd5s);
+                Assert.IsTrue(File.Exists(input));
+                Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            }
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsFalse(File.Exists(input));
+            Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
+            Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "target.bms")));
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+    }
+
+    /// <summary>復旧候補として渡したファイルと、同じ展開先の兄弟ファイルを元のバイト列で保持します。別に所有する入力は回収します。</summary>
+    [TestMethod]
+    public async Task PlaylistCollection_PreservesRecoveryFileWhenReleasingSiblingInputs()
+    {
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        string other = TempDirectoryPublisher.Get("collection-unused");
+        try
+        {
+            string retained = Path.Combine(root, "recovery", "restore.bms");
+            Directory.CreateDirectory(Path.GetDirectoryName(retained) ?? throw new AssertFailedException());
+            File.WriteAllBytes(retained, [1, 3, 9]);
+            string sibling = Path.Combine(root, "unused.zip");
+            File.WriteAllBytes(sibling, [2, 5]);
+            File.WriteAllBytes(Path.Combine(other, "unused.zip"), [7]);
+            fixture.Library.ReleaseCollectionInputs([root, other], [retained]);
+            CollectionAssert.AreEqual(new byte[] { 1, 3, 9 }, File.ReadAllBytes(retained));
+            CollectionAssert.AreEqual(new byte[] { 2, 5 }, File.ReadAllBytes(sibling));
+            Assert.IsFalse(Directory.Exists(other));
+        }
+        finally
+        {
+            TempDirectoryPublisher.TryDeleteManagedPath(root);
+            TempDirectoryPublisher.TryDeleteManagedPath(other);
+        }
+    }
+
+    /// <summary>自動収集は実MD5が一致した単体を既存の確定先へ初段で導入し、再要求では受付時の既所持として返します。LR2の実song・folder行を局所反映し、前回のIncompleteと実行記録を保ちます。</summary>
+    [TestMethod]
+    public async Task PlaylistCollection_ConfirmedDestinationCompletesBeforeRequestingBody()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(false, false, lr2: true);
+        const string priorRun = "interrupted-before-collection";
+        DateTime priorUpdate = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        ExecuteSongDbFixtureTransaction(databaseScope, fixture.Database, db =>
+        {
+            Lr2SongDbSyncStatusService.MarkIncomplete(db, priorRun, 2, 5, "shutdown", "previous run", priorUpdate);
+            Assert.IsFalse(db.Table<LR2SongDB.folder>().ToList()
+                .Any(row => Path.TrimEndingDirectorySeparator(row.path) == fixture.Destination));
+        });
+        string root = TempDirectoryPublisher.Get("collection-chart-fixture");
+        try
+        {
+            string path = Path.Combine(root, "collected.bms");
+            byte[] input = Encoding.ASCII.GetBytes(CreateValidBmsText("Song") + "#GENRE collected\n");
+            File.WriteAllBytes(path, input);
+            string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(input));
+            using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
+            PlaylistCollectionArtifact chart = await session.InspectAsync(path, default);
+            var choice = new PlaylistCollectionInstallChoice(md5, chart);
+            PlaylistCollectionInstallResult first = await session.ApplyAsync([choice], false, default);
+            Assert.IsNull(first.Failure, first.Failure?.ToString());
+            Assert.AreEqual(0, first.AlreadyOwned.Count);
+            CollectionAssert.AreEquivalent(new[] { md5 }, first.Owned.ToArray());
+            Assert.AreEqual(0, first.Pending.Count);
+            string installedPath = Path.Combine(fixture.Destination, "collected.bms");
+            CollectionAssert.AreEqual(input, File.ReadAllBytes(installedPath));
+            PlaylistCollectionInstallResult repeated = await session.ApplyAsync([choice], false, default);
+            CollectionAssert.AreEquivalent(new[] { md5 }, repeated.AlreadyOwned.ToArray());
+            Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
+            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncCompletedVersion);
+
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(md5, db.Find<LR2SongDB.song>(installedPath)?.hash);
+            Assert.IsTrue(db.Table<LR2SongDB.folder>().ToList()
+                .Any(row => Path.TrimEndingDirectorySeparator(row.path) == fixture.Destination));
+            LR2SongDBExtended.lr2_song_db_sync_status saved = db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+            Assert.IsNotNull(saved);
+            Assert.AreEqual(nameof(Lr2SongDbSyncStatusKind.Incomplete), saved.status);
+            Assert.AreEqual(priorRun, saved.run_id);
+            Assert.AreEqual(2, saved.processed_cursor);
+            Assert.AreEqual(5, saved.total_count);
+            Assert.AreEqual("shutdown", saved.stage);
+            Assert.AreEqual("previous run", saved.last_error);
+            Assert.AreEqual(priorUpdate, saved.updated_at);
+            Assert.IsNull(saved.completed_at);
+        }
+        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+    }
+
+    /// <summary>音源100%・同じ強さの二候補への自動確定を収集開始後に無効にしても、今回は既存先へ導入し、次回は同条件の二候補を保留に残します。</summary>
+    [TestMethod]
+    public async Task PlaylistCollection_CapturesAmbiguousDestinationPermissionForExistingFolders()
+    {
+        var scope = new ApplicationDatabaseScope();
+        string[] songs = ["Current", "Following"];
+        IEnumerable<(string, string, IEnumerable<string>)> owned = from song in songs
+                                                                   from suffix in new[] { "-A", "-B" }
+                                                                   select (song + suffix, CreateValidBmsText(song).Replace("sound.wav", song + ".wav") + "#GENRE " + suffix + "\n", (IEnumerable<string>)[song + ".wav"]);
+        await using var fixture = new AutomaticContinuationFixture(scope, false, false, ownedSongs: owned);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.Options with { AutoApplyAmbiguousInstallDestination = true };
+        string root = TempDirectoryPublisher.Get("collection-fixture");
+        string? patchRoot = null;
+        try
+        {
+            foreach (string song in songs)
+            {
+                bool next = song == "Following";
+                using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
+                byte[] bytes = Encoding.ASCII.GetBytes(CreateValidBmsText(song).Replace("sound.wav", song + ".wav") + "#GENRE patch\n");
+                string md5 = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
+                string patch = Path.Combine(root, "patch.bms");
+                File.WriteAllBytes(patch, bytes);
+                PlaylistCollectionArtifact input = await session.InspectAsync(patch, default);
+                string source = input.FindChart(md5).path;
+                patchRoot = Path.GetDirectoryName(source);
+                fixture.Options = fixture.Options with { AutoApplyAmbiguousInstallDestination = false };
+                var choice = new PlaylistCollectionInstallChoice(md5, input);
+                PlaylistCollectionInstallResult first = await session.ApplyAsync([choice], false, default);
+                Assert.IsNull(first.Failure, first.Failure?.ToString());
+                Assert.AreEqual(0, first.Pending.Count);
+                Assert.AreEqual(!next, session.IsOwned(md5));
+                CollectionAssert.AreEquivalent(next ? Array.Empty<string>() : new[] { md5 }, first.Owned.ToArray());
+                string[] destinations = [Path.Combine(fixture.LibraryRoot, song + "-A"), Path.Combine(fixture.LibraryRoot, song + "-B")];
+                if (next)
+                {
+                    PlaylistCollectionInstallResult last = await session.ApplyAsync([choice], true, default);
+                    Assert.IsNull(last.Failure, last.Failure?.ToString());
+                    CollectionAssert.AreEquivalent(new[] { md5 }, last.Pending.ToArray());
+                    Assert.AreEqual(0, last.Owned.Count);
+                    ChartFile pending = fixture.Library.ChartPackagesPending.Single().ChartEntries.Single().Chart;
+                    Assert.IsTrue(string.IsNullOrEmpty(pending.InstallDestination));
+                    CollectionAssert.AreEquivalent(destinations, pending.InstallDestinationSuggestions.ToArray());
+                }
+                using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+                string[] paths = destinations.Select(directory => Path.Combine(directory, "patch.bms")).ToArray();
+                string[] installed = paths.Where(File.Exists).ToArray();
+                Assert.AreEqual(next ? 0 : 1, installed.Length);
+                CollectionAssert.AreEquivalent(installed, paths.Where(path => db.Find<LR2SongDB.song>(path) != null).ToArray());
+                if (next)
+                {
+                    Assert.AreEqual(source, db.Table<LR2SongDBExtended.install>().Single().path);
+                    CollectionAssert.AreEqual(bytes, File.ReadAllBytes(source));
+                }
+                else
+                {
+                    Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
+                    CollectionAssert.AreEqual(bytes, File.ReadAllBytes(installed.Single()));
+                }
+            }
+        }
+        finally
+        {
+            if (patchRoot != null) { TempDirectoryPublisher.TryDeleteManagedPath(patchRoot); }
+            TempDirectoryPublisher.TryDeleteManagedPath(root);
+        }
+    }
+
     /// <summary>通常発見したrootと子の全hash未所持packageを共有事前集約から逆引き推定し、root同梱と子候補の和集合で階層を保って導入・DB確定します。</summary>
     [TestMethod]
     public async Task AutomaticContinuation_NestedUnownedPackageUsesPlacedResourceRequests()
@@ -237,13 +431,12 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.IsNotNull(db.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, successfulChart)));
         Assert.IsNull(db.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, remainingChart)));
         Assert.AreEqual(1, db.Table<LR2SongDBExtended.install>().Count());
-        Assert.IsFalse(fixture.Result.SynchronizationIncomplete);
-        Assert.AreEqual(lr2 ? 1 : 0, fixture.Library.Lr2SongDbSyncCompletedVersion);
+        Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
         Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
         Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
     }
 
-    /// <summary>後段DB失敗では全体を未確定に、確定後の保守失敗ではdurable事実を保ち、初段の通常導入・回復対象・安全条件による未同期を失いません。対象ごとのcommitと不完全成功公開への退行を検出します。</summary>
+    /// <summary>後段DB失敗では全体を未確定に、確定後の保守失敗ではdurable事実を保ち、初段の通常導入、後段の元例外と回復対象を保持します。対象ごとのcommitと不完全成功公開への退行を検出します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -272,8 +465,6 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.AreEqual(finalizationFails, fixture.Result.EstimatedInstallReceipt.DurableCommit);
         StringAssert.Contains(fixture.Result.EstimatedInstallReceipt.PrimaryFailure.ToString(), "automatic-continuation-transaction");
         Assert.AreEqual(finalizationFails, fixture.Result.HasDurableFinalizationFailure);
-        Assert.AreEqual(finalizationFails, fixture.Result.SynchronizationIncomplete);
-        Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion, "必須反映に失敗した状態の同期を迂回しません。");
         Assert.IsTrue(fixture.Result.HasDurableCommit);
         Assert.IsTrue(fixture.Result.HasRequiredFailure);
         Assert.AreEqual(1, fixture.Result.RegisteredPackages.Count);
@@ -433,7 +624,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         }
     }
 
-    /// <summary>交差するXだけをBusyで保留し、独立A/Bを一バッチで確定します。必要同期の実P競合は必須失敗と同期未完了案内を保ち、P解放後もXや同期を再実行しません。</summary>
+    /// <summary>交差するXだけをBusyで保留し、独立A/Bを一バッチで確定します。未処理を警告し、P解放後にXを再実行しません。</summary>
     [TestMethod]
     public async Task AutomaticContinuation_ExcludesOnlyPlaylistBusyTargetWithoutReplay()
     {
@@ -456,14 +647,11 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.IsTrue(string.Equals(crossing, fixture.Result.UnprocessedPackages.Single().path, StringComparison.OrdinalIgnoreCase));
             Assert.IsTrue(string.Equals(crossing, fixture.Library.ChartPackagesPending.Single().path, StringComparison.OrdinalIgnoreCase));
             Assert.AreEqual(2, fixture.Library.ChartPackagesInstalled.Count);
-            Assert.IsTrue(fixture.Result.SynchronizationIncomplete, "末尾の同期も外部Pを迂回しません。");
-            Assert.IsTrue(fixture.Result.HasRequiredFailure);
+            Assert.IsFalse(fixture.Result.HasRequiredFailure);
             UiMessageRequest? report = FileDbMutationReport.CreatePackageInstall("playlist-busy-install", fixture.Result);
             Assert.IsNotNull(report);
-            Assert.AreEqual(System.Windows.MessageBoxImage.Hand, report.Icon);
-            StringAssert.Contains(report.MessageBoxText, BeMusicSeeker.Properties.Resources.PackageInstallReport_SynchronizationIncomplete);
-            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
-            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncCompletedVersion);
+            Assert.AreEqual(System.Windows.MessageBoxImage.Exclamation, report.Icon);
+            StringAssert.Contains(report.MessageBoxText, string.Format(BeMusicSeeker.Properties.Resources.PackageInstallReport_Unprocessed, 1));
         }
         finally { held.Dispose(); }
         Assert.IsTrue(File.Exists(Path.Combine(crossing, "x.bms")));
@@ -471,20 +659,18 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.IsTrue(File.Exists(Path.Combine(fixture.Destination, "a.bms")));
         Assert.IsTrue(File.Exists(Path.Combine(fixture.Destination, "b.bms")));
         Assert.AreEqual(1, fixture.Library.ChartPackagesPending.Count);
-        Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion, "P解放は必要同期を自動再開しません。");
         Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
         Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
     }
 
-    /// <summary>実取り込みから実coordinator/SQLiteへ一回同期し、推定失敗・取消や後段の境界取消でも安全に確定した分を失いません。同期失敗も元原因を保持します。正常行は同じ初期化で次の取り込みも実行し、Completed省略を成功結果・非エラー案内へ接続します。</summary>
+    /// <summary>同期記録がないLR2の実DBで、通常導入の初段と後段の確定分を局所反映します。推定失敗・取消・補償済みの物理失敗でも先行確定分と元原因を残し、全体同期を要求・記録しません。</summary>
     [TestMethod]
-    [DataRow(0)] // 正常後段。
+    [DataRow(0)] // 正常後段と同じDBでの次の導入。
     [DataRow(1)] // 初段成功後の推定失敗。
     [DataRow(2)] // 初段成功後の推定取消。
     [DataRow(3)] // 後段の先行成功後の取消。
-    [DataRow(4)] // 推定失敗と同期失敗の重畳。
-    [DataRow(5)] // 補償成功の物理失敗でも成功prefixを同期。
-    public async Task AutomaticContinuation_SynchronizesCommittedStagesAtTerminal(int failureKind)
+    [DataRow(4)] // 後段の先行成功後の物理失敗。
+    public async Task AutomaticContinuation_PersistsCommittedStagesWithoutFullSync(int failureKind)
     {
         var databaseScope = new ApplicationDatabaseScope();
         await using var fixture = new AutomaticContinuationFixture(databaseScope, true, false);
@@ -495,8 +681,13 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         string second = fixture.WriteInput("Second", "b.bms", "b");
         await fixture.InitializeAsync();
         fixture.Options = fixture.CreateOptions(true, false, keepNewPending: false, lr2: true);
-        var expected = new IOException("automatic-estimation-before-sync");
-        if (failureKind is 1 or 4) { fixture.Observer.Applied = () => throw expected; }
+        ExecuteSongDbFixtureTransaction(databaseScope, fixture.Database, db =>
+        {
+            BmsLibraryDbGateway.EnsureLr2SongDbSyncStatusSchema(db);
+            Assert.IsNull(db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName));
+        });
+        var expected = new IOException("automatic-estimation-failure");
+        if (failureKind == 1) { fixture.Observer.Applied = () => throw expected; }
         if (failureKind == 2) { fixture.Observer.Applied = fixture.Owner.CancelAll; }
         int cancelled = 0;
         string successfulChart = "a.bms";
@@ -513,7 +704,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 }
             };
         }
-        if (failureKind == 5)
+        if (failureKind == 4)
         {
             fixture.Files.BeforeCopy = path =>
             {
@@ -525,45 +716,38 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 if (source != firstPhysicalSource) { throw new IOException("automatic-second-package-physical"); }
             };
         }
-        if (failureKind == 4)
-        {
-            ExecuteSongDbFixtureTransaction(fixture.Library.DatabaseScope, fixture.Database, db =>
-            {
-                db.CreateTable<LR2SongDBExtended.lr2_song_db_sync_status>();
-                db.Execute("CREATE TRIGGER fail_automatic_terminal_sync BEFORE INSERT ON lr2_song_db_sync_status WHEN NEW.status = 'Completed' "
-                    + "BEGIN SELECT RAISE(ABORT, 'automatic-terminal-sync'); END;");
-            });
-        }
         Assert.IsTrue(fixture.Owner.Enqueue([normal, first, second]));
         await fixture.Owner.WaitForIdleAsync();
         Assert.IsNotNull(fixture.Result);
         Assert.IsTrue(fixture.Result.SessionReceipt.DurableCommit);
-        Assert.AreEqual(1, fixture.Library.Lr2SongDbSyncRequestedVersion);
-        Assert.AreEqual(failureKind == 4, fixture.Result.SynchronizationIncomplete);
-        if (failureKind != 4)
+        Assert.AreEqual(failureKind != 0, fixture.Result.HasRequiredFailure);
+        Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
+        Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncCompletedVersion);
+        if (failureKind == 1) { Assert.AreSame(expected, fixture.Result.EstimationFailure); }
+        if (failureKind is 2 or 3)
         {
-            Assert.AreEqual(1, fixture.Library.Lr2SongDbSyncCompletedVersion);
-            Assert.AreEqual(Lr2SongDbSyncStatusKind.Completed, fixture.Library.GetLr2SongDbSyncStatusSnapshot().Status);
-        }
-        if (failureKind is 1 or 4) { Assert.AreSame(expected, fixture.Result.EstimationFailure); }
-        if (failureKind == 4)
-        {
-            Assert.IsTrue(fixture.Result.WorkflowFailures.Any(failure => failure.ToString().Contains("automatic-terminal-sync", StringComparison.Ordinal)));
+            Assert.IsTrue(fixture.Result.EstimationFailure is OperationCanceledException
+                || fixture.Result.WorkflowFailures.OfType<OperationCanceledException>().Any());
         }
         using (LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly())
         {
-            Assert.IsNotNull(db.Table<LR2SongDB.song>().Single(row => row.path.EndsWith("normal.bms", StringComparison.OrdinalIgnoreCase)));
+            string normalDestination = Path.Combine(fixture.LibraryRoot, "NewSong");
+            Assert.IsNotNull(db.Find<LR2SongDB.song>(Path.Combine(normalDestination, "normal.bms")));
+            Assert.IsNull(db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName));
             foreach (string name in new[] { "a.bms", "b.bms" })
             {
-                bool installed = failureKind == 0 || (failureKind is 3 or 5 && name == successfulChart);
+                bool installed = failureKind == 0 || (failureKind is 3 or 4 && name == successfulChart);
                 Assert.AreEqual(installed, db.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, name)) != null);
             }
-            Assert.IsTrue(db.Table<LR2SongDB.folder>().Any(row => row.path.TrimEnd(Path.DirectorySeparatorChar) == fixture.Destination));
-            if (failureKind == 5)
+            string[] folderPaths = db.Table<LR2SongDB.folder>().ToList().Select(row => Path.TrimEndingDirectorySeparator(row.path)).ToArray();
+            CollectionAssert.Contains(folderPaths, normalDestination);
+            if (failureKind is 0 or 3 or 4) { CollectionAssert.Contains(folderPaths, fixture.Destination); }
+            if (failureKind == 4)
             {
                 Assert.AreEqual(2, fixture.Result.RegisteredPackages.Count);
                 Assert.IsNotNull(fixture.Result.EstimatedInstallReceipt);
                 Assert.IsNotNull(fixture.Result.EstimatedInstallReceipt.PhysicalFailure);
+                StringAssert.Contains(fixture.Result.EstimatedInstallReceipt.PhysicalFailure.ToString(), "automatic-second-package-physical");
                 Assert.IsFalse(fixture.Result.ManualRecoveryRequired);
             }
         }
@@ -576,7 +760,6 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.IsNotNull(fixture.Result);
             Assert.AreNotSame(firstResult, fixture.Result, "二回目の実終端結果を観測します。");
             Assert.IsNull(fixture.Failure);
-            Assert.IsFalse(fixture.Result.SynchronizationIncomplete);
             Assert.IsFalse(fixture.Result.HasRequiredFailure);
             Assert.IsNull(fixture.Result.EstimationFailure);
             Assert.AreEqual(0, fixture.Result.WorkflowFailures.Count);
@@ -584,11 +767,12 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.IsTrue(fixture.Result.EstimatedInstallReceipt.DurableCommit);
             Assert.IsTrue(File.Exists(Path.Combine(fixture.Destination, "followup.bms")));
             using (LR2SongDBExtended verify = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly())
-            { Assert.IsNotNull(verify.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, "followup.bms"))); }
-            Assert.AreEqual(1, fixture.Library.Lr2SongDbSyncRequestedVersion, "署名有効のCompletedでは全体同期を新規実行しません。");
-            Assert.AreEqual(1, fixture.Library.Lr2SongDbSyncCompletedVersion);
-            Assert.AreEqual(Lr2SongDbSyncStatusKind.Completed, fixture.Library.GetLr2SongDbSyncStatusSnapshot().Status);
-            Assert.IsNull(FileDbMutationReport.CreatePackageInstall("completed-noop-install", fixture.Result));
+            {
+                Assert.IsNotNull(verify.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, "followup.bms")));
+                Assert.IsNull(verify.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName));
+            }
+            Assert.AreEqual(0, fixture.Library.Lr2SongDbSyncRequestedVersion);
+            Assert.IsNull(FileDbMutationReport.CreatePackageInstall("followup-install", fixture.Result));
         }
         Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
     }

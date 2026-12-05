@@ -1,20 +1,61 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 internal static class StartupMemoryPressureService
 {
+    /// <summary>起動時の診断用に現在のプロセスのプライベートバイト数とワーキングセット、マネージメモリ量と各世代のGC回数を採取します。</summary>
     public static StartupMemorySnapshot CaptureSnapshot()
     {
-        using var process = Process.GetCurrentProcess();
+        (long privateBytes, long workingSet) = ReadCurrentProcessMemory();
         return new StartupMemorySnapshot(
-            process.PrivateMemorySize64,
-            process.WorkingSet64,
+            privateBytes,
+            workingSet,
             GC.GetTotalMemory(forceFullCollection: false),
             GC.CollectionCount(0),
             GC.CollectionCount(1),
             GC.CollectionCount(2));
+    }
+
+    private static (long PrivateBytes, long WorkingSet) ReadCurrentProcessMemory()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            using var process = Process.GetCurrentProcess();
+            return (process.PrivateMemorySize64, process.WorkingSet64);
+        }
+
+        // WindowsのProcessはメモリ量の取得時に全プロセスの情報を照会する。現在のプロセスだけを指定して両方の値を一度に読む。
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), out ProcessMemoryCountersEx counters, (uint)Marshal.SizeOf<ProcessMemoryCountersEx>()) == 0)
+        {
+            throw new InvalidOperationException("現在のプロセスのメモリ使用量を取得できません。", new Win32Exception(Marshal.GetLastPInvokeError()));
+        }
+        return ((long)counters.PrivateUsage, (long)counters.WorkingSetSize);
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern int K32GetProcessMemoryInfo(nint process, out ProcessMemoryCountersEx counters, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCountersEx
+    {
+        public uint Size;
+        public uint PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public nuint WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage;
+        public nuint QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage;
+        public nuint QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage;
+        public nuint PeakPagefileUsage;
+        public nuint PrivateUsage;
     }
 
     public static void LogCheckpoint(Action<string> log, string phase, string point)

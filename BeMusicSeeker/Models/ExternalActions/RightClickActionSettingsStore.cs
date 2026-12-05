@@ -311,7 +311,7 @@ internal static class RightClickActionSettingsSerializer
                 return RightClickActionSettingsParseResult.Failure(actionError);
             }
             RightClickProgramActionValidationErrorKind argumentValidation =
-                RightClickProgramActionValidator.ValidateArgumentTemplate(argumentTemplate);
+                RightClickProgramActionValidator.ParseArgumentTemplate(argumentTemplate, out ExternalProgramArgumentTemplate template);
             if (argumentValidation != RightClickProgramActionValidationErrorKind.None)
             {
                 return RightClickActionSettingsParseResult.Failure(InvalidValue(
@@ -323,7 +323,7 @@ internal static class RightClickActionSettingsSerializer
                 return RightClickActionSettingsParseResult.Failure(actionError);
             }
 
-            programActions.Add(new RightClickProgramActionDefinition(id, name, executablePath, argumentTemplate, enabled));
+            programActions.Add(new RightClickProgramActionDefinition(id, name, executablePath, template, enabled));
         }
 
         return RightClickActionSettingsParseResult.Success(new RightClickActionSettings(webActions, programActions));

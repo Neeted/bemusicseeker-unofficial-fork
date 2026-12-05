@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
 using Ribbit.Net;
 using static BeMusicSeeker.TestSupport.Components.PlaylistUrlOwnershipTestSupport;
 
@@ -120,72 +123,101 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>先行取得の未受理cleanup中に次の取得を開始でき、どちらを先に解放してもCloseは両方の実Task終端まで完了しません。</summary>
+    /// <summary>未受理入力の回収中は後着セルの実取得を拒否して一回警告します。Closeは受付を閉じて新しい案内を抑止し、先行の実回収まで待ちます。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task WindowClose_JoinsEarlierCleanupAndLaterBodyIndependently(bool bodyCompletesFirst)
+    public async Task WindowClose_JoinsEarlierCleanupAndDisallowsLaterAcquisition()
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
         ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
-        string root = Path.Combine(migrationWorkspace.RootDirectory, "PlaylistDoubleJoin-" + Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(migrationWorkspace.RootDirectory, "PlaylistCleanupJoin-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var cleanupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var body = new StagedBodyStream();
         Uri firstUri = new("https://example.invalid/first.bms");
         Uri secondUri = new("https://example.invalid/second.bms");
         var gateway = new RecordingPlaylistUrlDownloadGateway(root);
-        int deletes = 0;
-        gateway.BeforeDelete = () => { if (Interlocked.Increment(ref deletes) == 1) { cleanupEntered.TrySetResult(); releaseCleanup.Task.GetAwaiter().GetResult(); } };
+        gateway.BeforeDelete = () =>
+        {
+            cleanupEntered.TrySetResult();
+            releaseCleanup.Task.GetAwaiter().GetResult();
+        };
         gateway.AddResponse(firstUri, () => new AppHttpResponse(firstUri, new MemoryStream([1, 2, 3], writable: false)));
-        gateway.AddResponse(secondUri, () => new AppHttpResponse(secondUri, body));
+        var browser = new List<Uri>();
+        bool autoInstall = true;
+        var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
-            () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = true, ScanBmsFilesOnStartup = true },
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { AutoInstall = autoInstall, ScanBmsFilesOnStartup = true },
             new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }), ownedInstallSink: _ => false,
-            dialogService: new RecordingPlaylistUrlDialogService());
+            browserSink: browser.Add, dialogService: dialogs);
+        PlaylistDetailRow row = new PlaylistDetailSourceRow(CreatePlaylistEntry(new string('a', 32), secondUri.AbsoluteUri),
+            resolvedChart: null).CreateViewRow();
         ShellShutdownWorkflowOwner owner = ShellShutdownTestSupport.CreateDirectOwner(viewModel, playlistWorkspace: workspace);
         Task first = workspace.RunSinglePlaylistUrlAsync(firstUri);
-        Task? second = null;
-        Task? close = null;
+        var operations = new List<Task> { first };
         try
         {
-            await cleanupEntered.Task;
+            await TestUiDispatcherHost.AwaitNotificationAsync(cleanupEntered.Task, first, "URL cleanup");
             Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
-            second = workspace.RunSinglePlaylistUrlAsync(secondUri);
-            await body.Started[0].Task;
-            close = owner.RequestWindowCloseAsync();
-            await body.Cancelled.Task;
+            Assert.IsFalse(workspace.CanStartPlaylistUrlAcquisition);
+            Task second = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(second);
+            await second.WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(2, dialogs.Messages);
+            Assert.AreEqual(Resources.Warn_PackageInstallUnavailable, dialogs.Messages[0].MessageBoxText);
+            UiMessageRequest warning = dialogs.Messages[1];
+            Assert.AreEqual(Resources.Warn_LibraryOperationBusy, warning.MessageBoxText);
+            Assert.AreEqual(MessageBoxImage.Exclamation, warning.Icon);
+            Assert.AreEqual(Resources.Warning, warning.Caption);
+            Assert.IsEmpty(browser);
+
+            PlaylistUrlContextMenuAvailability availability = workspace.CapturePlaylistUrlContextMenuAvailability(row, [row]);
+            Assert.IsTrue(availability.CanOpenUrl);
+            Assert.IsFalse(availability.CanFindExternalPackage);
+            autoInstall = false;
+            Task rightClick = workspace.RunPlaylistUrlActionAsync([row], isDiffUrl: false);
+            Task cell = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(rightClick);
+            operations.Add(cell);
+            await Task.WhenAll(rightClick, cell).WaitAsync(TestContext.CancellationToken);
+            CollectionAssert.AreEqual(new[] { secondUri, secondUri }, browser);
+            CollectionAssert.AreEqual(new[] { firstUri }, gateway.RequestedUris);
+            Assert.HasCount(2, dialogs.Messages);
+
+            Task close = owner.RequestWindowCloseAsync();
+            operations.Add(close);
+            Assert.IsFalse(first.IsCompleted);
             Assert.IsFalse(close.IsCompleted);
-            if (bodyCompletesFirst)
-            {
-                body.Terminal.TrySetResult();
-                try { await second; } catch (OperationCanceledException) { }
-                Assert.IsFalse(close.IsCompleted, "後続readだけの解放で先行cleanupを切り離しません。");
-                releaseCleanup.TrySetResult();
-                await first;
-            }
-            else
-            {
-                releaseCleanup.TrySetResult();
-                await first;
-                Assert.IsFalse(close.IsCompleted, "先行cleanupだけの解放で後続readを切り離しません。");
-                body.Terminal.TrySetResult();
-                try { await second; } catch (OperationCanceledException) { }
-            }
-            await close;
+            autoInstall = true;
+            Task closingAcquisition = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            autoInstall = false;
+            Task closingBrowser = workspace.RunSinglePlaylistUrlAsync(row, isDiffUrl: false);
+            operations.Add(closingAcquisition);
+            operations.Add(closingBrowser);
+            await Task.WhenAll(closingAcquisition, closingBrowser).WaitAsync(TestContext.CancellationToken);
+            Assert.HasCount(2, dialogs.Messages);
+            CollectionAssert.AreEqual(new[] { firstUri }, gateway.RequestedUris);
+            CollectionAssert.AreEqual(new[] { secondUri, secondUri }, browser);
+
+            releaseCleanup.TrySetResult();
+            await first.WaitAsync(TestContext.CancellationToken);
+            await close.WaitAsync(TestContext.CancellationToken);
+            Assert.IsEmpty(Directory.EnumerateFiles(root).ToArray());
         }
         finally
         {
-            releaseCleanup.TrySetResult(); body.Terminal.TrySetResult();
-            foreach (TaskCompletionSource<int> release in body.Release) { release.TrySetResult(0); }
-            await first;
-            if (second != null) { try { await second; } catch (OperationCanceledException) { } }
-            if (close != null) { await close; }
-            viewModel.SettingDialog.Dispose();
-            Directory.Delete(root, true);
+            releaseCleanup.TrySetResult();
+            try
+            {
+                await Task.WhenAll(operations);
+            }
+            finally
+            {
+                viewModel.SettingDialog.Dispose();
+                Directory.Delete(root, true);
+            }
         }
+
     }
 
 }

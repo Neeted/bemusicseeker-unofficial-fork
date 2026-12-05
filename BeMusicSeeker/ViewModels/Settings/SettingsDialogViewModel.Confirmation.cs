@@ -1348,9 +1348,7 @@ public partial class SettingsDialogViewModel
         var draft = LR2Config.CreateRootPlanningDocument(owner.ConfigFilePath, owner.Lr2RootPath, published.Where(path =>
             !previousManaged.Any(old => CustomFolderOutputBaseSearchRootSyncService.IsSameDirectory(old, path))
             && !removable.Contains(path, StringComparer.OrdinalIgnoreCase)).ToArray());
-        CustomFolderOutputBaseSearchRootSyncPlan plan = CustomFolderOutputBaseSearchRootSyncService.PrepareAdditionalOutputBaseRoots(draft,
-            "[]", CustomFolderOutputBaseRegistry.SerializeBaseDirectories(added), []);
-        CustomFolderOutputBaseSearchRootSyncService.CompleteAdditionalOutputBaseRootSync(draft, plan);
+        CustomFolderOutputBaseSearchRootSyncService.AddMissingSearchRoots(draft, added);
         return new Lr2RootChange(removable, added);
     }
 

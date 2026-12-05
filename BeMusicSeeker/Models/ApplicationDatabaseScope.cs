@@ -13,6 +13,22 @@ namespace BeMusicSeeker.Models;
 /// <remarks>書込みgateは取得スレッド内で解放します。受付の停止や操作の許可判断は呼出し側の責務です。</remarks>
 internal sealed class ApplicationDatabaseScope
 {
+    /// <summary>
+    /// 全SQLite接続のopen直後に<c>PRAGMA synchronous=OFF</c>を適用するAppContextスイッチ名です。
+    /// </summary>
+    private const string DisableDurableSyncSwitchName = "BeMusicSeeker.Testing.DisableSQLiteDurableSync";
+
+    /// <summary>
+    /// trueのプロセスでは、確定ごとのディスク同期を省いてテストの実行時間を短縮します。
+    /// </summary>
+    /// <remarks>
+    /// 有効にするのはCoreとWindowsのテストホストだけで、各テストprojectのRuntimeHostConfigurationOptionで設定します。
+    /// 変わるのはOS異常終了や電源断への耐久性だけで、SQL・ロック・トランザクションの意味は変わりません。
+    /// 製品の実行時構成（<c>BeMusicSeeker.runtimeconfig.json</c>）には入れません。プロセス開始時に一度だけ読みます。
+    /// </remarks>
+    private static readonly bool DisableDurableSync =
+        AppContext.TryGetSwitch(DisableDurableSyncSwitchName, out bool disabled) && disabled;
+
     private readonly object songGate = new();
     private readonly object scoreGate = new();
     private readonly object connectionState = new();
@@ -112,6 +128,8 @@ internal sealed class ApplicationDatabaseScope
         try
         {
             connection = create(lease);
+            // 読取り専用・:memory:を含む全接続へ一律に適用する。失敗はこのcatchが接続を回収して元の例外を返す。
+            if (DisableDurableSync) { connection.Execute("PRAGMA synchronous=OFF;"); }
             validate?.Invoke(connection);
             if (busyTimeout.HasValue) { connection.BusyTimeout = busyTimeout.Value; }
             initialize?.Invoke(connection);

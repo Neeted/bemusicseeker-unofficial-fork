@@ -6,7 +6,7 @@ using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>削除の対象別状態を通知へ写します。一般の長さ制約と失敗別表示はFileDbMutationReportTestsが担います。</summary>
+/// <summary>削除の対象別状態を通知へ写します。一般の原因の長さ制約と失敗別表示はFileDbMutationReportTestsが担います。</summary>
 [TestClass]
 public sealed class LibraryChartRemovalReportTests
 {
@@ -29,17 +29,18 @@ public sealed class LibraryChartRemovalReportTests
     }
 
     /// <summary>
-    /// 保証：混在した削除結果の通知を各言語の長さ上限へ収め、通知先が失敗しても対象別事実と元のファイル・カタログ例外を保持する。
+    /// 保証：混在した削除結果の対象パスを三件まで全文表示し、通知先が失敗しても対象別事実と元のファイル・カタログ例外を保持する。
     /// </summary>
     [TestMethod]
-    public async Task MixedFactsStayIntactAcrossBoundedLocalizationAndReporterFailure()
+    public async Task MixedFactsKeepFullTargetPathsAcrossLanguagesAndReporterFailure()
     {
         var fsFailure = new IOException(new string('f', 900));
         var catalogFailure = new IOException("catalog failure", new IOException("inner primary"));
+        string prefix = @"C:\" + string.Concat(Enumerable.Repeat(@"共通  経路\", 240));
         LibraryChartRemovalTarget[] targets = [
-            new("confirmed.bms", LibraryChartRemovalState.Confirmed),
-            new("missing.bms", LibraryChartRemovalState.NotExecuted),
-            new(new string('p', 500), LibraryChartRemovalState.Unconfirmed, fsFailure),
+            new(prefix + "確定.bms", LibraryChartRemovalState.Confirmed),
+            new(prefix + "欠落.bms", LibraryChartRemovalState.NotExecuted),
+            new(prefix + "物理失敗.bms ", LibraryChartRemovalState.Unconfirmed, fsFailure),
             new("omitted.bms", LibraryChartRemovalState.Unconfirmed, fsFailure)];
         var registrationFailure = new IOException("registration-save-marker");
         var outcome = new LibraryChartRemovalOutcome(targets, true, true, catalogFailure, registrationFailure);
@@ -50,8 +51,9 @@ public sealed class LibraryChartRemovalReportTests
             StringAssert.Contains(request.MessageBoxText, "catalog failure");
             StringAssert.Contains(request.MessageBoxText, "registration-save-marker");
             Assert.AreEqual(System.Windows.MessageBoxImage.Error, request.Icon);
-            Assert.IsTrue(request.MessageBoxText.Length <= 4096);
-            Assert.IsFalse(request.MessageBoxText.Contains(new string('p', 241), StringComparison.Ordinal));
+            StringAssert.Contains(request.MessageBoxText, string.Join(Environment.NewLine, targets.Take(3).Select(target => target.Path)));
+            StringAssert.EndsWith(request.MessageBoxText, BeMusicSeeker.Properties.Resources.ResourceManager.GetString(
+                nameof(BeMusicSeeker.Properties.Resources.LibraryChartRemovalReport_Guidance), CultureInfo.GetCultureInfo(culture)));
             Assert.IsFalse(request.MessageBoxText.Contains(new string('f', 401), StringComparison.Ordinal));
             Assert.IsFalse(request.MessageBoxText.Contains("omitted.bms", StringComparison.Ordinal));
         }

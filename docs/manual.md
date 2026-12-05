@@ -35,6 +35,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Backup](#backup)
     - [Advanced](#advanced)
         - [Startup Sort Cache Preparation](#startup-sort-cache-preparation)
+        - [Temporary Folder Location](#temporary-folder-location)
     - [Right-click settings](#right-click-settings)
 - [Startup / Reload / Progress Display](#startup--reload--progress-display)
     - [Automatic Updates](#automatic-updates)
@@ -148,7 +149,7 @@ In an environment where the traditional BeMusicSeeker is already installed, exis
 
 On first launch, an initial setup dialog with language selection is shown.
 
-![Initial setup](img/初回設定.PNG)
+![Initial setup](img/manual/en/initial-setup.png)
 
 Choose a language, configure the required settings, add BMS directories, and press `Confirm BMS directories`. Then press `Start with this environment` to begin the first scan. Once preparation is complete, the Settings dialog closes and the first scan and other initialization continue in the main window. If initialization fails, the Settings dialog opens again after you close the error message, so you can correct the cause and press `Start with this environment` to retry. In LR2 linked mode, set the LR2 directory on the General page first. While any setting still needs correction, `Start with this environment` is unavailable. Use the entries under `Settings that need attention` at the bottom of the Settings dialog to go to each field and correct it.
 
@@ -183,6 +184,8 @@ Ordinary settings save when you select or check a value. Text fields save on Ent
 
 ### Settings That Need Attention
 
+![Settings that need attention and the corresponding field](img/manual/en/settings-guidance.png)
+
 When a setting required to start using the library has a problem, `Settings that need attention` appears at the bottom of the Settings dialog and lists each problem as "Page: reason". Click an entry, or select it and press Enter or Space, to open that page and bring the field into view. Pages with problems show a `!` mark in the category list, and the reason also appears below the field.
 
 In LR2 linked mode, while the LR2 settings cannot be loaded, the LR2 directory entry is listed first. If the LR2 directory is not set, it reads `Set the LR2 directory.` The playlist output destinations, the install destination, and the entry asking you to add and confirm a BMS directory are not listed until the LR2 settings can be loaded. If no BMS directory is registered, a single entry on the General page's BMS directories field asks you to add a BMS directory, select a new install destination, and confirm.
@@ -191,7 +194,7 @@ Using scores, external images, BMT output, and external players are not saved wh
 
 ### General
 
-![General Settings](img/設定_一般.PNG)
+![General Settings](img/manual/en/settings-general.png)
 
 Configure the language, operating mode, BMS directories, LR2 directory, beatoraja directory, and player to use.
 
@@ -246,7 +249,7 @@ See [Managing beatoraja Difficulty Tables](#managing-beatoraja-difficulty-tables
 
 ### Appearance
 
-![Settings Appearance](img/設定_外観.PNG)
+![Settings Appearance](img/manual/en/settings-appearance.png)
 
 Change settings related to themes and display.
 
@@ -258,7 +261,7 @@ Both settings use fonts installed on Windows. Characters missing from the select
 
 ### Playback
 
-![Playback Settings](img/設定_再生.PNG)
+![Playback Settings](img/manual/en/settings-playback.png)
 
 Select the player used to play charts. The built-in player is for simple audio-only preview playback. When using external players such as uBMplay, BMIIDXView2015, or LR2, specify the executable path.
 
@@ -266,7 +269,7 @@ Even in standalone mode, you can specify LR2body as the playback application. Th
 
 ### Audio
 
-![Audio Settings](img/設定_オーディオ.PNG)
+![Audio Settings](img/manual/en/settings-audio.png)
 
 Configure the internal player's output driver, device, sample rate, format, and volume. Choose `WASAPI (Shared)` (default), `WASAPI (Exclusive)`, or `ASIO`. Selecting a driver and device displays their capabilities. Changing the driver or device resets sample rate and format to Auto; changing the sample rate resets only the format to Auto.
 
@@ -288,7 +291,7 @@ Playback volume can also be adjusted from the panel. Conversion volume uses [Rec
 
 ### Recording
 
-![Recording Settings](img/設定_録音.PNG)
+![Recording Settings](img/manual/en/settings-recording.png)
 
 Configure the format, quality, sample rate, sample format, volume, and filename used by `Convert to audio file`. See [Converting to Audio Files](#converting-to-audio-files) for the operation.
 
@@ -335,7 +338,7 @@ If an output filename already exists, an available numbered filename is used.
 
 ### Playlist Settings
 
-![Playlist Settings](img/設定_プレイリスト.PNG)
+![Playlist Settings](img/manual/en/settings-playlist.png)
 
 Configure custom folder destinations and default folder types, the external table-list URI, URL completion, and play-log display presets.
 
@@ -349,7 +352,7 @@ Click `Add` or `Edit`, enter a preset name, and select several playlists. Use th
 
 ### Install
 
-![Install Settings](img/設定_インストール.PNG)
+![Install Settings](img/manual/en/settings-install.png)
 
 Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, and confirmation messages.
 
@@ -365,7 +368,7 @@ Select a new-install destination from the registered BMS directories and configu
 
 #### Import and new installation
 
-![Install Settings: Import and Estimation](img/設定_インストール_自動処理.PNG)
+![Import and new installation options in Install settings](img/manual/en/settings-install-intake.png)
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -376,7 +379,7 @@ Select a new-install destination from the registered BMS directories and configu
 
 #### Automatic destination estimation
 
-![Install Settings: Automatic Destination Estimation](img/設定_インストール_自動推定.PNG)
+![Install Settings: Automatic Destination Estimation](img/manual/en/settings-install-estimation.png)
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -390,7 +393,7 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 
 #### Overwriting and source package cleanup
 
-![Install Settings: Overwriting and Confirmation](img/設定_インストール_ファイルと確認.PNG)
+![Install Settings: Overwriting and Confirmation](img/manual/en/settings-install-files.png)
 
 > [!CAUTION]
 > Installation moves, overwrites, or deletes actual files. Make a separate copy before proceeding if you want to keep the original distribution. Moved source files are removed even when source package cleanup is OFF.
@@ -410,15 +413,15 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 
 ### Backup
 
-![Backup Settings](img/設定_バックアップ.PNG)
+![Backup Settings](img/manual/en/settings-backup.png)
 
 Back up or restore playlists and configure automatic backups of LR2 files. See [Backup / Uninstall](#backup--uninstall) for operations, destinations, and restoration.
 
 ### Advanced
 
-![Settings Advanced](img/設定_詳細.PNG)
+![Settings Advanced](img/manual/en/settings-advanced.png)
 
-Configure message display, initialization, LR2 integration, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
+Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
 
 If startup scanning is OFF, [reload the library](#library-reload) before estimating install destinations.
 
@@ -439,12 +442,24 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | LR2 Integration | Download LR2IR scores and detect unsent IR scores | OFF | Retrieves LR2IR score information and detects unsent state from differences with local scores. |
 | Network | Simultaneous external table downloads | 32 tables | How many external difficulty tables are fetched at the same time when registering or reloading. Enter `1` to `64`. |
 | Network | Maximum size per chart or archive file | 512 MiB | Upper limit for one chart or archive file downloaded from a URL. Larger files are not downloaded. Enter `1` to `16384`. |
+| Network | Distribution page size limit | 10 MiB | Maximum size of a page read when looking for download links during chart URL import or automatic BMS collection. Enter `1` to `512`. |
 | Network | Download wait time | 30 seconds | For file downloads from a URL, how long to wait for a response to start, and for more data after the transfer stalls. While data keeps arriving, the download continues beyond this time. Enter `5` to `600`. |
+| Network | Main and diff URL import concurrency | 5 items | Maximum number of simultaneous downloads and package inspections when importing selected main or diff URLs. Enter `1` to `16`. |
+| Network | Concurrent downloads per host | 5 items | Maximum number of requests sent at the same time to the same distribution host during chart URL import and automatic BMS collection. The BMS SEARCH API always receives one request at a time, regardless of this value. Enter `1` to `16`. |
 | Network | External table fetch time limit | 300 seconds | Time allowed for each HTML, header, or data request of an external table, from sending the request until the whole body is read. Enter `10` to `3600`. |
 | Network | External table HTML size limit | 10 MiB | Upper limit for the size of an external table's HTML after decompression. Enter `1` to `512`. |
 | Network | External table JSON size limit | 100 MiB | Upper limit for the size of an external table's header and data JSON after decompression. Enter `1` to `512`. |
+| Network | Automatic BMS collection sources | See below | Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources. |
+| Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
+| Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
+| Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 
-Enter whole numbers in the `Network` fields. A value is saved when you press Enter or move to another field. Out-of-range values and non-integers are not saved, and the allowed range appears below the field. A changed value applies to downloads started afterward.
+Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
+
+The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.
+
+> [!CAUTION]
+> Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5. Keep the BMS SEARCH query interval at 600 milliseconds or more. A warning appears below the field if you set it below 600.
 
 #### Startup Sort Cache Preparation
 
@@ -461,9 +476,19 @@ Both ascending and descending orders are prepared. `Standard` includes every col
 
 `DJ LEVEL` / `RATE` and `JUDGE` / `JUDGE%` are grouped because each pair uses the same sort order. Resource health columns `WAV`, `BGA`, and `MOVIE`, along with `ENCODING` and `WARNING`, are sorted when selected. Columns outside the prepared range, or all columns when `None` is selected, can still be sorted normally.
 
+#### Temporary Folder Location
+
+In `Advanced` → `Temporary folder`, use `Temporary folder location` to change where files downloaded from URLs are stored and archives are extracted. When the field is blank (the default), BeMusicSeeker uses the Windows temporary area, usually `%TEMP%` on the C drive. If you import many large packages, specify a folder on a drive with more free space.
+
+Choose a folder with `Browse`, or type a path and press Enter or move to another field to save it. BeMusicSeeker creates a `BeMusicSeeker` folder under the folder you specify and keeps its temporary files there. Changes apply from the next application start. The location currently in use is shown in the same `Temporary folder` group.
+
+Specifying a folder on the same drive as your BMS directories makes it faster to move extracted packages to their install destinations.
+
+You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.
+
 ### Right-click settings
 
-![Right-click Settings](img/設定_右クリック設定.PNG)
+![Right-click Settings](img/manual/en/settings-context.png)
 
 Edit `Open web pages` and `Open with a program` entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.
 
@@ -492,7 +517,7 @@ Correct field errors before confirming the selected action. Disabled entries als
 
 ### Automatic Updates
 
-![Automatic Update](img/auto_update_dialog.png)
+![Automatic Update](img/manual/en/update-dialog.png)
 
 When a newer version is found at startup, the automatic update dialog is shown. Pressing `Update` downloads the selected update package, verifies it, closes the app, and lets the updater replace the files. After the update completes, the app restarts automatically.
 
@@ -511,7 +536,9 @@ If automatic update fails, or if you prefer to inspect the release manually, pre
 
 The status bar shows startup progress such as settings and file checks, chart loading, and preparation for install-destination estimation. Chart information completion and playlist, score, and maintenance loading may continue after the application becomes usable.
 
-![Progress Display](img/進捗表示.PNG)
+When you reload the library, the status bar shows the current task. Here it is checking and parsing changes to chart files.
+
+![Status bar showing “Reload file differences” at step 4 of 7](img/manual/en/progress.png)
 
 ### Operations That Cannot Run Together
 
@@ -556,6 +583,8 @@ Reload failures are summarized in the playlist summary `STATUS` column and in th
 
 ## Screen Layout
 
+![Navigation tree and library list in the main window](img/manual/en/overview.png)
+
 The main screen consists of the left sidebar and the list area on the right.
 
 The left sidebar contains trees for the library, playlists, install, maintenance, and so on. The list on the right displays the chart list, playlist detail, playlist summary, pending packages, or maintenance results depending on the selected screen.
@@ -569,7 +598,7 @@ In the library list, you can search, play, and organize registered charts.
 **It has a powerful search syntax. See the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).**
 You can use field specifiers such as `title:`, `artist:`, `playlist:`, and `rate:`, as well as exclusion search, OR, regular expressions, and numeric range searches. Cells with background colors in columns such as `TOTAL` and `DIFFICULTY` indicate that the value was undefined. They can be searched with terms such as `total:undef`.
 
-![Library search example](img/一覧_ライブラリ_検索例.PNG)
+![Library search example](img/manual/en/library-search.png)
 
 Click a column header to sort. Many columns can be displayed, including `TITLE`, `ARTIST`, `PATH`, `LEVEL`, and `CLEAR`. Column visibility and order can be changed from the header context menu.
 
@@ -590,7 +619,7 @@ In lists such as the library, playlist detail, and install / pending views, you 
 
 ### Context Menu
 
-![Library context menu](img/一覧_ライブラリ_コンテキストメニュー.PNG)
+![Library context menu](img/manual/en/library-context.png)
 
 Right-clicking a chart row or playlist row opens operations for the selected row. The items shown vary depending on the current screen and selected row type, such as the normal library, playlist detail, unowned charts, pending, new, or maintenance screens.
 
@@ -598,7 +627,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 
 - `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. The defaults are BMS-IR, Mocha, MinIR, rianIR, STELLAVERSE IR, and Kaleid IR; BMS-IR is BMS-only. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
 - `Open main URL in browser` / `Open diff URL in browser`: Opens the main URL / diff URL obtained from a playlist or URL completion in a browser. When multiple rows are selected, these actions are shown as `Import selected main URLs` / `Import selected diff URLs`; after confirmation, only URLs that can be downloaded as supported files are passed to install processing. URLs that need to open in a browser are skipped without opening them, and progress is shown in the status bar.
-- `Find source via external API`: In playlist detail, sends the selected rows' MD5 values to external APIs and looks for main-package source candidates. It does not use `URL1` / `URL2`, so rows with empty URLs can still be targets when an MD5 is available.
+- `Automatically collect selected charts`: Finds charts you do not own in the playlist selection and installs main packages and additional charts. See [Automatically Collecting Charts](#automatically-collecting-charts).
 - `Base candidates`: Appears on unowned rows in playlist detail when main-folder candidates exist. Choosing a candidate folder opens it in Explorer. See [Checking Base Candidates](#checking-base-candidates).
 - `Open in Explorer`: Opens the folder containing the chart file in Explorer.
 - `Open install destination`: Opens the folder recorded as `INSTL DST` or as the install destination.
@@ -645,7 +674,7 @@ With LR2 integration enabled, renaming or moving a folder also updates external 
 - `Remove from list`: Removes the target from the new / pending / installed package display. Distinguish this from operations that delete actual files.
 - `Remove metadata parse failure record`: Shown on the parse errors screen. Deletes the saved parse failure record and returns the item to the set of files to be parsed again.
 
-In playlist detail for unowned charts, configured `Open web pages` entries, `Open main URL in browser`, `Open diff URL in browser`, `Find source via external API`, `Open in chart viewer`, and `Remove entry` remain available where their row capabilities allow them. Hash-based actions, such as web pages and external APIs, require the corresponding MD5 or SHA-256. Main and additional-chart URL actions require a valid URL; `Remove entry` requires no hash.
+In playlist detail for unowned charts, configured `Open web pages` entries, `Open main URL in browser`, `Open diff URL in browser`, `Automatically collect selected charts`, `Open in chart viewer`, and `Remove entry` remain available where their row capabilities allow them. Hash-based actions, such as web pages and external APIs, require the corresponding MD5 or SHA-256. Main and additional-chart URL actions require a valid URL; `Remove entry` requires no hash.
 
 #### Rename to Invalid Extension
 
@@ -657,6 +686,8 @@ Rename BMS-family charts to `.bmx` and PMS-family charts to `.pmx` so they are n
 Choose `Delete file` → `Rename to invalid extension (*.bmx/*.pmx)`. If a same-name file has different contents, or a same-name folder exists, an available numbered name such as `name(1).bmx` is used. Processed charts are removed from the library list or pending package.
 
 ### Checking Chart Properties
+
+![Resource information in chart properties](img/manual/en/chart-properties.png)
 
 Select one chart with a local file and choose `Chart properties` from the list context menu. Charts inside pending packages are supported too. The chart is read from its original file; resources are checked against the configured installation destination, or the first candidate if unset, or the current location if neither exists. Bundled resources that would be installed are included for destinations and candidates. Multiple selections and unowned charts are unavailable.
 
@@ -737,6 +768,8 @@ playlist:"Satellite Sub"
 
 ### Completion, History, and Favorites
 
+![Suggestions, history, and favorites in the search field](img/manual/en/search-suggestions.png)
+
 Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
 For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).
 
@@ -749,6 +782,8 @@ Double-click a chart or press Enter to play it. Select the player in [Playback s
 For external playback, specify the appropriate executable. To open bmson in an external application, use an application that supports it through `Open with default app` or a similar operation.
 
 ### Playback Panel Controls
+
+![Chart playback panel and seek bar](img/manual/en/playback-panel.png)
 
 Panel buttons provide play / pause, stop, previous / next track, and rewind / fast-forward while held. Click or drag the position slider to seek. Buttons on the right change panel size and switch between artwork and player display. Available operations depend on the selected player.
 
@@ -782,7 +817,7 @@ In BeMusicSeeker, installed difficulty tables and custom playlists can be manage
 
 ### Playlist Summary
 
-![Playlist summary](img/一覧_プレイリストサマリー.PNG)
+![Playlist summary](img/manual/en/playlist-summary.png)
 
 The playlist summary lists each playlist's chart count, owned count, unowned count, ownership rate, external sync status, and beatoraja `.bmt` output settings. You can click `NAME`, `PREFIX`, or `SYMBOL` cells to edit them inline; If you show the hidden-by-default `FOLDER NAME` column, you can edit the playlist properties folder name from the list. When the folder name is unset, the playlist-name-derived folder name is shown with a background color indicating that it is actually unset. If you show the hidden-by-default `HEADER` and `DATA` columns, you can open the resolved header and data URIs, including relative URIs resolved from the page/header URI.
 
@@ -817,9 +852,9 @@ The external-data initialization section reloads the external playlist URL regar
 
 ### Playlist Detail
 
-![Playlist Detail](img/一覧_プレイリスト詳細.PNG)
+![Playlist Detail](img/manual/en/playlist-detail.png)
 
-Inspect owned and unowned charts in the playlist. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
+Inspect owned and unowned charts in the playlist. If the same chart is listed more than once in a folder, the playlist uses the comment and URL from the first row. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
 
 #### Playlist Operations and Export
 
@@ -840,7 +875,7 @@ Right-click the playlist itself to use these operations.
 
 Right-click the playlist tree root and select `Create new`. With external sync OFF, drag chart rows onto the playlist itself or a folder to add them. Play-log rows corresponding to owned charts can also be added.
 
-Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. `Remove entry` removes a row from the playlist.
+Edit levels, URL1 / URL2, comments, and similar fields in the detail list. Drag charts onto another folder in the tree to change their membership within the same playlist. If the destination folder already contains the chart, it keeps its existing comment and the source comment is discarded. `Remove entry` removes a row from the playlist.
 
 Edit folder names in the tree. Confirming a blank name or a name containing only whitespace combines its charts into the single `No folder name` group. This group disappears from the tree when its last chart is moved or removed. Previously saved whitespace-only names remain unchanged.
 
@@ -849,6 +884,8 @@ Adding charts to the root of a folder-based playlist selects a suitable existing
 ### Downloading Main Packages and Additional Charts
 
 Open main-package and additional-chart URLs from the `URL1` / `URL2` columns. [URL completion](#url1url2-completion) may fill empty URLs. To automatically retrieve and install files by clicking a single URL cell, turn ON `Try automatic download and installation when clicking the URL1/URL2 columns` under `Install` and `Scan BMS files and component files at startup` under `Advanced settings` → `Initialization`. If either is OFF, clicking opens the URL in a browser. The single-row `Open main URL in browser` / `Open diff URL in browser` context-menu commands open a browser. You can also cancel a single automatic download from its progress display.
+
+Automatic retrieval from a URL cell, multi-row URL imports, and automatic collection try a work's main package or additional-chart files and their mirrors in the same order. They skip extras such as optional BGA files and try the next mirror when a link is broken or an archive cannot be read. For URL2, the downloaded chart is checked against the expected MD5 when available. Manual imports use the selected URL and the distribution links it provides. Automatic collection can proceed to the next enabled source.
 
 #### Checking Base Candidates
 
@@ -872,22 +909,36 @@ Candidates are found by comparing the `TITLE` and `ARTIST` written in the playli
 
 #### Importing Multiple URLs
 
-Select several rows and choose `Import selected main URLs` / `Import selected diff URLs` from the context menu. After confirmation, duplicate URLs are removed, downloads run in order, and automatic installation is attempted regardless of the single-download setting. Cancel through the progress display; files downloaded before cancellation still proceed to installation. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.
+To import additional charts from a whole table, select its `[NO SONG]` node in the playlist tree and click `Import unowned additional charts` above the list. The same command is available when you right-click a table in the tree. In the summary, select several tables and use the command to process them together. After confirmation, BeMusicSeeker imports unowned charts with a valid `URL2` across the target tables, regardless of filters or selected chart rows. A chart can be included without an MD5 or a `BASE` candidate.
 
-Supported charts are `.bme`, `.bms`, `.bml`, `.pms`, and `.bmson`; archives are `.zip`, `.7z`, `.rar`, and `.lzh`. By default, automatic downloads are limited to `512 MiB` per file. You can change the limit and the wait time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, `venue.bmssearch.net`, and `bmssearch.net/bmses`. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and [install by drag and drop](#installation-steps).
+Select several rows and choose `Import selected main URLs` / `Import selected diff URLs` from the context menu. After confirmation, downloads and package inspections run concurrently using `Main and diff URL import concurrency` under `Advanced` → `Network`. Each accepted package is sent for automatic installation once, in selection order, regardless of the single-download setting. Cancel through the progress display. Packages already accepted for installation proceed as one batch. Completion reports retrieved, skipped, size-limit, failed, and unprocessed counts.
+
+Supported charts are `.bme`, `.bms`, `.bml`, `.pms`, and `.bmson`; archives are `.zip`, `.7z`, `.rar`, and `.lzh`. By default, charts and archives can be up to `512 MiB` per file. The app looks for download links in pages up to `10 MiB`. If a page exceeds this limit, importing a single URL opens the original URL in your browser. Bulk import counts it under `Skipped (browser)`. You can change the limits and the wait time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, `venue.bmssearch.net`, and `bmssearch.net/bmses`. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and [install by drag and drop](#installation-steps).
+
+For a BMS SEARCH work URL, BeMusicSeeker reads the linked public page and follows the download links it lists.
 
 See [Temporary Download Storage](#where-are-downloaded-files-and-temporary-extraction-files-stored) for download and extraction locations.
 
-#### Finding Sources through External APIs
+#### Automatically Collecting Charts
 
 > [!CAUTION]
-> Queries send the selected chart's MD5 to external APIs. Candidates may not be official sources, and redistribution may not be authorized. Prefer the author's official distribution and read the confirmation shown each time before proceeding.
+> Prefer the author's official distribution source.
 
-`Find source via external API` retrieves main-package candidates for owned or unowned charts with an MD5, even when URL1 / URL2 are empty. Downloadable candidates proceed to installation. If packages contain already-owned charts, merge them from Pending as needed.
+In playlist detail, select the charts, right-click, and choose `Automatically collect selected charts`. Charts with the same MD5 count once. BeMusicSeeker looks for charts you do not own, installs main packages in new folders, and adds additional charts to their folders when it can determine the destination. If it finds a missing main package, it installs that package and checks the destination for the additional chart again. You can review packages with an unresolved destination in Pending.
+
+To collect charts from a whole table, select its `[NO SONG]` node and click `Automatically collect unowned charts` above the list. You can also right-click a table in the tree, or select several tables in the summary and run the command on them together. BeMusicSeeker looks for unowned charts with a valid MD5 across the target tables, regardless of list filters.
+
+When BMS SEARCH is enabled, BeMusicSeeker can search for a work by song title and, when known, artist name if the other sources do not provide the chart or its required main package. BeMusicSeeker sends these details to BMS SEARCH when it runs this search.
+
+Both commands also install unowned charts from the packages downloaded during the search, grouped by work. This includes works outside the selected rows or tables. Charts with an unresolved destination stay in Pending. Requests are limited to finding the target charts.
+
+The status bar shows how many charts have been processed and which searches, downloads, checks, and installations are in progress. Use Cancel on the parent row to stop searching. Collection then installs the packages already downloaded or places them in Pending.
+
+The result shows how many target charts you already owned, were installed, were placed in Pending, could not be obtained, or were left unprocessed by cancellation. It also shows any charts outside the selection that were installed or placed in Pending. The breakdown for missing charts shows whether there were no candidates, a file exceeded the size limit, a source was paused or a request failed, a package could not be extracted or did not contain the chart, or only unsupported URLs were available. Paused sources are listed by host name.
 
 ### Playlist Lamp Viewer
 
-![Playlist Lamp Viewer](img/プレイリスト_ランプビューア.PNG)
+![Playlist Lamp Viewer](img/manual/en/playlist-lamps.png)
 
 #### How to Open
 
@@ -954,7 +1005,7 @@ With the keep-existing-files option enabled, disabling global output stops autom
 
 Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose `Import playlists`. By default, external table HTML is limited to `10 MiB`; header and chart-data JSON are each limited to `100 MiB`. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)).
 
-![Import playlists](img/プレイリストをインポート.png)
+![Import playlists](img/manual/en/playlist-import.png)
 
 | Tab | How to choose |
 | --- | --- |
@@ -1004,11 +1055,11 @@ Properties such as the playlist name and folder settings are saved in the in-app
 > [!NOTE]
 > The folder prefix is saved as a local setting. Even for externally synced playlists, a folder prefix changed from Properties or the playlist summary is not reset from external data during normal reloads. To restore the external-data default, use `Bulk edit...` in the playlist summary and run `Initialize from external data`.
 
-![Playlist properties general](img/プレイリストプロパティ_一般.PNG)
+![Playlist properties general](img/manual/en/playlist-properties-general.png)
 
 In the `Folder` category, you can set the sort key and ascending / descending order for items inside folders, as well as the order of folders. For externally synced playlists, editing items that conflict with the sync source is restricted. If synchronization replaces a row while you are editing it, saving the old row is rejected. Select the latest row and make the edit again.
 
-![Playlist properties folder](img/プレイリストプロパティ_フォルダ.PNG)
+![Playlist properties folder](img/manual/en/playlist-properties-folder.png)
 
 In the `Custom folder` category, you can set the output folder types, `OUTPUT`, and output names. Save changes with `OK`.
 
@@ -1016,7 +1067,7 @@ Enter a single folder name without a path. Names containing `\` or `/`, absolute
 
 When the entry unit is folder, level-folder output and sorting by level or added date are unavailable.
 
-![Playlist properties custom folder](img/プレイリストプロパティ_カスタムフォルダ.PNG)
+![Playlist properties custom folder](img/manual/en/playlist-properties-custom.png)
 
 ### Custom Folder Output
 
@@ -1149,11 +1200,11 @@ Use [multiple-row selection](#selecting-and-editing-rows) to estimate and instal
 `New` shows packages immediately after installation. Temporary warnings shown before installation are re-evaluated according to the post-installation state.
 For example, a differential chart by itself is typically added to `Pending` with `WAV 0%`, but after successful installation it appears under `New` with `WAV 100%`.
 
-![Install New](img/一覧_インストール_新規.PNG)
+![Install New](img/manual/en/install-new.png)
 
 ### Pending
 
-![Install Pending](img/一覧_インストール_保留.PNG)
+![Install Pending](img/manual/en/install-pending.png)
 
 `Pending` contains packages not yet installed. Check or correct their destination before installation. For pending packages restored at startup, select them and run `Install` → `Estimate install destination` from the context menu. You can also re-estimate using [Install-Destination Estimation](#install-destination-estimation).
 
@@ -1247,7 +1298,7 @@ BMS / PMS / bmson chart files use adjusted names such as `chart_.bms` on same-na
 > [!CAUTION]
 > Permanent package deletion bypasses the Recycle Bin, and resource overwrite can replace existing files. Check the package and destination and keep any files you need before proceeding.
 
-![Install Pending Advanced Features](img/一覧_インストール_保留_高度な機能.PNG)
+![Install Pending Advanced Features](img/manual/en/install-advanced.png)
 
 The pending tree provides advanced cleanup features.
 
@@ -1263,7 +1314,7 @@ The pending tree provides advanced cleanup features.
 
 ### LR2 Compatibility Warnings
 
-![LR2 Compatibility Warnings](img/一覧_LR2互換性警告.PNG)
+![LR2 Compatibility Warnings](img/manual/en/maintenance-lr2.png)
 
 `LR2 compatibility warnings` lists charts that may cause problems during song selection or playback in LR2. LR2 assumes CP932 / Shift_JIS filenames and old path-length limits in many parts of its processing, so BeMusicSeeker checks both the chart-file path itself and resource definitions inside BMS files, such as audio, image, and video references.
 
@@ -1280,7 +1331,7 @@ BeMusicSeeker does not delete these charts; it only visualizes them as warnings.
 
 ### Zero-Note Search
 
-![Zero-Note Search](img/一覧_ゼロノート検索.PNG)
+![Zero-Note Search](img/manual/en/maintenance-zero.png)
 
 Inspect charts parsed as `0 notes`. Run `Check zero-note notation` from the context menu to check the actual file for notation resembling normal or long notes. A WARNING appears when the metadata and file contents disagree.
 
@@ -1288,19 +1339,19 @@ This display alone does not prove a chart is empty. `#RANDOM` / `#IF` branches a
 
 ### Parse Errors
 
-![Chart Metadata Parse Failure](img/一覧_解析エラー.PNG)
+![Chart Metadata Parse Failure](img/manual/en/maintenance-errors.png)
 
 Inspect charts whose metadata parsing failed and read the WARNING details for the cause. To retry after temporary load or similar problems, see [Retrying Metadata Parsing](#retrying-metadata-parsing).
 
 ### Garbled Text Check
 
-![Garbled Text Check](img/一覧_文字化けチェック.PNG)
+![Garbled Text Check](img/manual/en/maintenance-encoding.png)
 
 This view checks charts with character-encoding estimation issues. Manual correction lets you choose from candidates such as Japanese, Korean, and Chinese encodings.
 
 ### Duplicate File Check
 
-![Duplicate File Check](img/一覧_重複ファイルチェック.PNG)
+![Duplicate File Check](img/manual/en/maintenance-duplicates.png)
 
 This view finds files that can be judged as the same chart and lets you inspect duplicate charts together. Both BMS-family files and bmson are compared by MD5 to find duplicate candidates.
 
@@ -1340,7 +1391,7 @@ For failed moves or merges, see [File Moving or Merging Fails](#file-moving-or-m
 
 #### Organize Multiple Groups from Merge Candidates
 
-![Merge candidates](img/一覧_重複ファイルチェック_統合候補一覧.PNG)
+![Merge candidates](img/manual/en/maintenance-merge.png)
 
 > [!CAUTION]
 > `Organize selected groups` moves the files in every folder other than `KEEP` into the `KEEP` folder and deletes the source folders. This cannot be undone. For same-name audio, BGA, and other files with different content, only one remains according to [Smart Overwrite](#smart-overwrite). Review groups whose `STATUS` is `Caution` or `Unchecked` before organizing them.
@@ -1583,7 +1634,7 @@ The check marks, check results, the conditions in the search and exclude boxes, 
 
 ### Resource Shortage Check
 
-![Resource Shortage Check](img/一覧_構成ファイルフルスキャン.PNG)
+![Resource Shortage Check](img/manual/en/maintenance-resources.png)
 
 This view checks missing WAV, BGA, video, image, and similar resources. `Resource shortage check` in the tree lists charts with any missing resource. Its child `Missing audio` lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use `Ignore list` to see them.
 
@@ -1597,7 +1648,7 @@ An explicitly specified invalid auxiliary image path or parent-folder reference 
 
 ## Play Log
 
-![Play Log](img/一覧_プレイログ.PNG)
+![Play Log](img/manual/en/play-history.png)
 
 The `Play Log` tree shows LR2 or beatoraja play history in the main list.
 
@@ -1740,11 +1791,18 @@ If the problem remains, check the logs described in [Logs / Bug Reports](#logs--
 
 #### Where Are Downloaded Files and Temporary Extraction Files Stored?
 
-When importing playlist URLs in bulk or searching for main packages through external APIs, BeMusicSeeker creates downloaded files and temporary extraction files in the Windows temporary area. This is usually under `%TEMP%` on the C drive, in a BeMusicSeeker-managed temporary area. When importing many URLs or large main packages, make sure the C drive has enough free space.
+When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in its managed temporary folder. By default, this is in the Windows temporary area, usually under `%TEMP%` on the C drive. When importing many URLs or large main packages, make sure the C drive has enough free space, or specify a folder on another drive in `Advanced` → `Temporary folder` in Settings. See [Temporary Folder Location](#temporary-folder-location) for how to specify it.
+
+If the specified folder cannot be used at startup, for example because its drive is not connected, BeMusicSeeker shows a warning and uses the default location. The setting is not changed, so the specified location is used again when you restart after the folder becomes available.
 
 #### When Are Temporary Files Deleted?
 
-Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup.
+Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
+
+> [!CAUTION]
+> Delete only folders whose names start with `session-`. The `BeMusicSeeker` folder may contain files other than temporary files.
+
+To remove the leftover temporary files, close BeMusicSeeker, open the `BeMusicSeeker` folder in the previously specified folder, and delete the folders whose names start with `session-`.
 
 #### Does Removing an Item from Pending Delete the Actual Files?
 

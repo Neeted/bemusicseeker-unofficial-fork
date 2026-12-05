@@ -53,6 +53,19 @@ internal sealed record VerificationPlan(string Profile, string Configuration, bo
         ["audio"] = TimeSpan.FromSeconds(300),
     };
 
+    /// <summary>Windows moduleをクラス単位のTestCategoryで分ける実行を、UI枠への要求順に並べたものです。</summary>
+    /// <remarks>Remainingは名前付きの全カテゴリの否定で、どれにも属さないケースを一度だけ実行します。</remarks>
+    private static readonly string[] WindowsCategories = ["Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.SettingsCompletion", "Windows.Settings"];
+
+    /// <summary>名前付きの分類カテゴリのどれにも属さないWindowsのケースを実行する、残余の実行の識別子です。</summary>
+    internal const string WindowsRemainingId = "Windows.Remaining";
+
+    /// <summary>UI枠の同時数Wです。論理CPUの予算の半分を、1以上7以下で使います。</summary>
+    internal static int UiConcurrencyFor(int budget) => Math.Clamp(budget / 2, 1, 7);
+
+    /// <summary>この計画のUI枠の同時数Wです。Coreは枠の外で並行するため数えません。</summary>
+    internal int UiConcurrency => UiConcurrencyFor(Budget);
+
     /// <summary>明示選択されたsuite名です。日常・Fullでは指定しません。</summary>
     internal string? Suite { get; private init; }
 
@@ -86,12 +99,12 @@ internal sealed record VerificationPlan(string Profile, string Configuration, bo
         }
         VerificationModule[] modules = profile switch
         {
-            // UI枠が足りないときは、通常の所要が最短のSettingsを最後に回し、長い2実行を先に開始します。
+            // UI枠が足りないときは、所要が長い実行を先に開始し、短い実行を後に回します。
             "dev" or "verify" or "full" => [
-                new("Core", null, Math.Max(1, budget - Math.Clamp(budget / 4, 1, 3) - 1), false),
-                new("Windows", "TestCategory=Windows.Shell", 1, true) { ExecutionId = "Windows.Shell" },
-                new("Windows", "(TestCategory!=Windows.Settings)&(TestCategory!=Windows.Shell)", 1, true) { ExecutionId = "Windows.Remaining" },
-                new("Windows", "TestCategory=Windows.Settings", 1, true) { ExecutionId = "Windows.Settings" },
+                new("Core", null, Math.Max(1, budget - UiConcurrencyFor(budget) + 1), false),
+                .. WindowsCategories[..3].Select(NamedWindowsExecution),
+                new("Windows", string.Join('&', WindowsCategories.Select(category => $"(TestCategory!={category})")), 1, true) { ExecutionId = WindowsRemainingId },
+                .. WindowsCategories[3..].Select(NamedWindowsExecution),
                 new("Scenarios", full ? null : "TestCategory=Daily", 1, true),
                 .. full ? new VerificationModule[] { new("Desktop.E2E", null, 1, true) } : []],
             "compatibility" => [new("Compatibility", SuiteFilter(suite), 1, true)],
@@ -151,7 +164,7 @@ internal sealed record VerificationPlan(string Profile, string Configuration, bo
         "dev" or "verify" => new Dictionary<string, IReadOnlyList<string>> { ["Scenarios"] = ["SC-01", "SC-02", "SC-09"] },
         "full" => new Dictionary<string, IReadOnlyList<string>>
         {
-            ["Scenarios"] = ["SC-01", "SC-02", "SC-05", "SC-09", "SC-10A", "SC-10B", "SC-11", "SC-12", "SC-13", "SC-14", "SC-ExistingData", "SC-CurrentUpdate"],
+            ["Scenarios"] = ["SC-01", "SC-02", "SC-05", "SC-09", "SC-10A", "SC-10B", "SC-10C", "SC-11", "SC-12", "SC-13", "SC-14", "SC-ExistingData", "SC-CurrentUpdate"],
             ["Desktop.E2E"] = ["DT-01", "DT-02", "DT-03", "SC-16", "SC-15A", "SC-15C"],
         },
         _ => new Dictionary<string, IReadOnlyList<string>>(),
@@ -167,6 +180,9 @@ internal sealed record VerificationPlan(string Profile, string Configuration, bo
 
     /// <summary>標準solution filterの選択先です。実行中のVerify自身は含めません。</summary>
     internal string SolutionFilter => $"tests/verification-{(Profile is "dev" or "verify" ? "dev" : Profile)}.slnf";
+
+    private static VerificationModule NamedWindowsExecution(string category) =>
+        new("Windows", $"TestCategory={category}", 1, true) { ExecutionId = category };
 
     private static string SuiteFilter(string? suite)
     {

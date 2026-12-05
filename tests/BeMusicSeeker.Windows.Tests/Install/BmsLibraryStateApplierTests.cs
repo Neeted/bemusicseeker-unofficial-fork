@@ -14,6 +14,7 @@ using PackageStateMutationApplier = BeMusicSeeker.Models.BmsLibraryInternal.Pack
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryStateApplierTests
 {
     /// <summary>手動確定で残った入力元・所持先解決の診断を、確定DSTの統合追従でも保持し、全体削除によるDST解除では候補診断を消し、採用親参照のWARNINGは保持します。</summary>

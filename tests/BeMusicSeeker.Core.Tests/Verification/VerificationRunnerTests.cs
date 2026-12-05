@@ -14,6 +14,63 @@ namespace BeMusicSeeker.Core.Tests.Verification;
 [TestClass]
 public sealed class VerificationRunnerTests
 {
+    /// <summary>固定出力だけの子はシステムのcmdで起動し、両方の所有方式で改行を加えず、指定された終了コードを返します。</summary>
+    [TestMethod]
+    [DataRow("", 0, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("", 7, ProcessOwnershipPolicy.Application)]
+    [DataRow("stdout", 0, ProcessOwnershipPolicy.Application)]
+    [DataRow("stdout", 7, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("fixture-source", 0, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("fixture-source", 7, ProcessOwnershipPolicy.Application)]
+    public async Task FixedFixtureCommandPreservesBothStreamsAndExit(string stdout, int exitCode, ProcessOwnershipPolicy policy)
+    {
+        using var fixture = new RunnerFixture();
+        var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory, ownershipPolicy: policy);
+        ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(StandardOutput: stdout, ExitCode: exitCode));
+        Assert.AreEqual(Path.Combine(Environment.SystemDirectory, "cmd.exe"), target.FileName);
+        Assert.AreEqual(policy, target.OwnershipPolicy);
+        await using var process = OwnedProcess.Start(target);
+        ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+        Assert.AreEqual(stdout, result.StandardOutput);
+        Assert.AreEqual("stderr", result.StandardError);
+        Assert.AreEqual(exitCode, result.ExitCode);
+    }
+
+    /// <summary>シェルの特殊文字とNULを含むテキストは専用fixtureがそのまま出力し、固定句にない終了コードも返します。</summary>
+    [TestMethod]
+    public async Task ArbitraryFixtureCommandPreservesLiteralTextAndExit()
+    {
+        using var fixture = new RunnerFixture();
+        const string output = "%PATH% & | < > ! ^ \"\0日本語🙂\r\n";
+        const string error = "診断🎵\0";
+        var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory);
+        string fixturePath = Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
+        // 個々の非定型値だけでもシェルを通さず、未使用の項目に指定された空文字も保持します。
+        RunnerFixtureCommand[] excluded = [
+            new(StandardOutput: output), new(StandardError: error), new(ExitCode: 17),
+            new(Ready: ""), new(Release: ""), new(WritePath: ""), new(WriteContent: ""),
+            new(RequirePath: ""), new(RequireContent: ""), new(ReportSource: ""), new(ReportDestination: ""),
+            new(ChildReady: ""), new(ChildRelease: ""), new(ExitBeforeChild: true),
+        ];
+        foreach (RunnerFixtureCommand command in excluded)
+        {
+            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(request, command).FileName);
+        }
+        // この判定では子を起動せず、UNCやデバイス形式の作業場所を渡す要求の起動先だけを確認します。
+        foreach (string directory in new[] { @"\\server\share", @"\\?\C:\fixture" })
+        {
+            var unusualDirectory = new ProcessStartRequest("git", ["rev-parse"], directory);
+            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(unusualDirectory, new RunnerFixtureCommand()).FileName);
+        }
+        ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(output, error, 17));
+        Assert.AreEqual(fixturePath, target.FileName);
+        await using var process = OwnedProcess.Start(target);
+        ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+        Assert.AreEqual(output, result.StandardOutput);
+        Assert.AreEqual(error, result.StandardError);
+        Assert.AreEqual(17, result.ExitCode);
+    }
+
     /// <summary>固定SDKを使うnative工程は共通180秒を引継ぎ、query失敗時は任意fixtureを生成・起動しません。</summary>
     [TestMethod]
     [DataRow(false, false)]
@@ -269,81 +326,179 @@ public sealed class VerificationRunnerTests
         }
     }
 
-    /// <summary>Fullは準備済候補を一回展開し、同じcatalog・installation・共有期限をReleaseの選択moduleへ渡して短IDと標準reportを集約します。</summary>
-    /// <remarks>commandのI/Oだけをfixtureへ向けます。実publishと公開候補のFull成功を代用する検査ではありません。</remarks>
+    /// <summary>Fullは準備済候補を展開し、同じcatalog・installation・共有期限で選択moduleを各一回実行し、短IDと標準reportを集約します。</summary>
+    /// <remarks>
+    /// B1は既定順に前の所有対象の終端を待ちます。B2とB8はWindowsの全終端後にCoreとScenariosを並行に始め、
+    /// Coreが生存中でもScenariosの終端後にDesktopを始めます。B2は最後のWindowsの非ゼロ終了を記録して後続を続けます。
+    /// B8は4枠でWindowsを実行し、全9実行の結果を成功として集約します。
+    /// commandのI/Oだけをfixtureへ向けます。実publishと公開候補のFull成功を代用する検査ではありません。
+    /// </remarks>
     [TestMethod]
-    public async Task FullUsesPreparedArtifactsBeforeRunningEachSelectedModuleOnce()
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(8)]
+    public async Task FullUsesPreparedArtifactsBeforeRunningEachSelectedModuleOnce(int budget)
     {
         string? originalDeadline = Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable);
-        using var distribution = new DistributionFixture();
-        (string Path, DistributionCatalog Catalog) prepared = await distribution.PrepareCatalogAsync();
-        DistributionArtifact metadata = distribution.CreateMetadataVariant(prepared.Catalog.Current);
-        // Fullはcatalogの生成元コミットを検査しないため、代替のHEADと異なる値でも成功し続けることを確かめます。
-        const string unrelatedSourceCommit = "fedcba9876543210fedcba9876543210fedcba98";
-        Assert.AreNotEqual(DistributionFixture.HeadCommit, unrelatedSourceCommit);
-        File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
-        using var fixture = new RunnerFixture(distribution)
+        var distribution = new DistributionFixture();
+        var owned = new ConcurrentQueue<KeyValuePair<string, OwnedProcess>>();
+        Task<VerificationRunResult>? execution = null;
+        bool parallel = budget > 1;
+        bool failLastWindows = budget == 2;
+        const string lastWindows = "Windows.Settings";
+        string[] windows = ["Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", lastWindows];
+        string[] expectedOrder = ["Core", .. windows, "Scenarios", "Desktop.E2E"];
+        var fixture = new RunnerFixture(distribution)
         {
             FormatInput = true,
-            ScenarioIds = ["SC-01", "SC-02", "SC-05", "SC-09", "SC-10A", "SC-10B", "SC-11", "SC-12", "SC-13", "SC-14", "SC-ExistingData", "SC-CurrentUpdate"],
+            ScenarioIds = ["SC-01", "SC-02", "SC-05", "SC-09", "SC-10A", "SC-10B", "SC-10C", "SC-11", "SC-12", "SC-13", "SC-14", "SC-ExistingData", "SC-CurrentUpdate"],
         };
-        long firstModuleStart = 0;
-        fixture.BeforeStart = (name, _) => { if (name == "Core") { firstModuleStart = Stopwatch.GetTimestamp(); } };
-        VerificationRunResult result = await VerificationRunner.ExecuteAsync(VerificationPlan.Create("full", 1, distributionCatalog: prepared.Path),
-            fixture.Run() with { TestTimeout = null });
-        Assert.AreEqual(0, result.ExitCode, result.PrimaryFailure?.ToString());
-        foreach ((string Name, ProcessStartRequest Request) observed in fixture.Requests)
+        var violations = new ConcurrentQueue<string>();
+        string coreRelease = fixture.Path("Core-release");
+        string scenariosRelease = fixture.Path("Scenarios-release");
+        try
         {
-            Assert.IsTrue(observed.Request.Environment.ContainsKey(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
-            string? exported = observed.Request.Environment[ProcessDeadline.SuiteDeadlineEnvironmentVariable];
-            if (observed.Name is "Scenarios" or "Desktop.E2E")
+            (string Path, DistributionCatalog Catalog) prepared = await distribution.PrepareCatalogAsync();
+            DistributionArtifact metadata = distribution.CreateMetadataVariant(prepared.Catalog.Current);
+            // Fullはcatalogの生成元コミットを検査しないため、代替のHEADと異なる値でも成功し続けることを確かめます。
+            const string unrelatedSourceCommit = "fedcba9876543210fedcba9876543210fedcba98";
+            Assert.AreNotEqual(DistributionFixture.HeadCommit, unrelatedSourceCommit);
+            File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
+            long firstModuleStart = 0;
+            // Coreの起動でScenariosの終端を、Desktopの起動でCoreの終端を許可する。
+            fixture.Configure = (name, command) => name switch
             {
-                Assert.IsNotNull(exported);
-                string[] parts = exported.Split(';');
-                Assert.IsTrue(long.Parse(parts[0]["qpc:".Length..]) <= firstModuleStart,
-                    "後発UI module開始時に共通test段階の起算点を作り直しません。");
-                Assert.AreEqual(TimeSpan.FromSeconds(1380).Ticks, long.Parse(parts[1]["ticks:".Length..]));
-                Assert.IsTrue(ProcessDeadline.Import(exported).Remaining > TimeSpan.Zero);
+                lastWindows when failLastWindows => command with { ExitCode = 7 },
+                "Core" when parallel => command with { Release = coreRelease, WritePath = scenariosRelease, WriteContent = "release" },
+                "Scenarios" when parallel => command with { Release = scenariosRelease },
+                "Desktop.E2E" when parallel => command with { WritePath = coreRelease, WriteContent = "release" },
+                _ => command,
+            };
+            fixture.AfterStart = (name, process) =>
+            {
+                if (IsTestModule(name)) { owned.Enqueue(new(name, process)); }
+            };
+            bool Completed(string name) => owned.Any(item => item.Key == name && item.Value.Completion.IsCompletedSuccessfully);
+            fixture.BeforeStart = (name, _) =>
+            {
+                if (!IsTestModule(name)) { return; }
+                Interlocked.CompareExchange(ref firstModuleStart, Stopwatch.GetTimestamp(), 0);
+                int index = Array.IndexOf(expectedOrder, name);
+                string[] predecessors = parallel ? name switch
+                {
+                    "Core" or "Scenarios" => windows,
+                    "Desktop.E2E" => ["Scenarios"],
+                    _ => [],
+                } : index > 0 ? [expectedOrder[index - 1]] : [];
+                foreach (string predecessor in predecessors.Where(item => !Completed(item)))
+                {
+                    violations.Enqueue($"{predecessor}の終端前に{name}を起動しました。");
+                }
+                if (parallel && ((name == "Core" && Completed("Scenarios")) || (name == "Scenarios" && Completed("Core"))))
+                {
+                    violations.Enqueue("CoreとScenariosは互いの終端を待たずに開始します。");
+                }
+                if (parallel && name == "Desktop.E2E" && !owned.Any(item => item.Key == "Core" && !item.Value.Completion.IsCompleted))
+                {
+                    violations.Enqueue("Coreの生存中にDesktop.E2Eを起動します。");
+                }
+            };
+            execution = VerificationRunner.ExecuteAsync(VerificationPlan.Create("full", budget, distributionCatalog: prepared.Path),
+                fixture.Run() with { TestTimeout = null });
+            VerificationRunResult result = await execution;
+            Assert.IsNull(result.PrimaryFailure);
+            Assert.IsNull(result.SummaryFailure);
+            Assert.AreEqual(failLastWindows ? 1 : 0, result.ExitCode);
+            Assert.AreEqual(0, violations.Count, string.Join(Environment.NewLine, violations));
+            string? sharedDeadline = null;
+            foreach ((string Name, ProcessStartRequest Request) observed in fixture.Requests)
+            {
+                Assert.IsTrue(observed.Request.Environment.ContainsKey(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
+                string? exported = observed.Request.Environment[ProcessDeadline.SuiteDeadlineEnvironmentVariable];
+                if (observed.Name is "Scenarios" or "Desktop.E2E")
+                {
+                    Assert.IsNotNull(exported);
+                    sharedDeadline ??= exported;
+                    Assert.AreEqual(sharedDeadline, exported, "ScenariosとDesktopは同じテスト段階の期限を受け取ります。");
+                    string[] parts = exported.Split(';');
+                    Assert.IsTrue(long.Parse(parts[0]["qpc:".Length..]) <= firstModuleStart,
+                        "後発UI module開始時に共通test段階の起算点を作り直しません。");
+                    Assert.AreEqual(TimeSpan.FromSeconds(1380).Ticks, long.Parse(parts[1]["ticks:".Length..]));
+                    Assert.IsTrue(ProcessDeadline.Import(exported).Remaining > TimeSpan.Zero);
+                }
+                else { Assert.IsNull(exported); }
             }
-            else { Assert.IsNull(exported); }
+            Assert.AreEqual(originalDeadline, Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
+            string[] startOrder = fixture.Requests
+                .Where(item => item.Name is "style" or "whitespace" or "build" or "layout" || IsTestModule(item.Name))
+                .Select(item => item.Name).ToArray();
+            CollectionAssert.AreEqual(new[] { "build", "style", "whitespace", "build", "layout", "layout", "layout" }, startOrder[..7]);
+            if (parallel) { CollectionAssert.AreEquivalent(expectedOrder, startOrder[7..]); }
+            else { CollectionAssert.AreEqual(expectedOrder, startOrder[7..]); }
+            ProcessStartRequest style = fixture.Requests.Single(item => item.Name == "style").Request;
+            ProcessStartRequest whitespace = fixture.Requests.Single(item => item.Name == "whitespace").Request;
+            Assert.AreEqual(fixture.Path("BeMusicSeeker.sln"), style.Arguments[2]);
+            Assert.IsTrue(style.Arguments.Contains("--severity") && style.Arguments.Contains("error") && style.Arguments.Contains("--no-restore"));
+            Assert.AreEqual(System.IO.Path.GetDirectoryName(fixture.Path("BeMusicSeeker.sln")), whitespace.Arguments[2]);
+            Assert.IsTrue(whitespace.Arguments.Contains("--folder"));
+            Assert.IsFalse(whitespace.Arguments.Contains("--no-restore"));
+            Assert.IsFalse(style.Arguments.Contains("--include") || whitespace.Arguments.Contains("--include"));
+            CollectionAssert.AreEquivalent(expectedOrder, result.Modules.Select(module => module.Name).ToArray());
+            if (failLastWindows)
+            {
+                VerificationCommandResult failed = result.Commands.Single(command => command.Name == lastWindows);
+                Assert.AreEqual(7, failed.Completion?.ExitCode);
+                Assert.IsNull(failed.OutputFailure);
+                Assert.IsNull(failed.CleanupFailure);
+                CollectionAssert.Contains(result.Modules.Single(module => module.Name == lastWindows).Errors.ToArray(), "process終了コード: 7");
+            }
+            Assert.IsTrue(result.Modules.Where(module => !failLastWindows || module.Name != lastWindows).All(module => module.Passed));
+            CollectionAssert.AreEquivalent(fixture.ScenarioIds, result.Modules.Single(module => module.Name == "Scenarios").ScenarioIds?.ToArray());
+            CollectionAssert.AreEquivalent(new[] { "DT-01", "DT-02", "DT-03", "SC-16", "SC-15A", "SC-15C" },
+                result.Modules.Single(module => module.Name == "Desktop.E2E").ScenarioIds?.ToArray());
+            string catalogPath = prepared.Path;
+            string[] layoutCommands = fixture.Requests.Where(item => item.Name == "layout").Select(item => item.Request.Arguments[^1]).ToArray();
+            string[] expectedPackages = [prepared.Catalog.Current.PackagePath, prepared.Catalog.Next.PackagePath, metadata.PackagePath];
+            Assert.AreEqual(expectedPackages.Length, layoutCommands.Length);
+            for (int index = 0; index < expectedPackages.Length; index++)
+            {
+                StringAssert.Contains(layoutCommands[index], "Assert-PortableReleasePackageLayout '" + expectedPackages[index].Replace("'", "''") + "'");
+                StringAssert.Contains(layoutCommands[index], "portable-package-layout.ps1");
+                Assert.IsFalse(layoutCommands[index].Contains("publish.ps1", StringComparison.Ordinal));
+            }
+            Assert.AreEqual("payload", File.ReadAllText(fixture.Path("run/application/payload.txt")));
+            Assert.IsTrue(File.Exists(catalogPath));
+            foreach ((string _, ProcessStartRequest request) in fixture.Requests.Where(item => IsTestModule(item.Name)))
+            {
+                Assert.AreEqual(catalogPath, request.Environment[DistributionCatalog.EnvironmentVariable]);
+                Assert.AreEqual(fixture.Path("run/application"), request.Environment[ScenarioApplicationPaths.EnvironmentVariable]);
+                StringAssert.Contains(request.FileName, "Release");
+            }
+            using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
+            Assert.AreEqual(!failLastWindows, summary.RootElement.GetProperty("passed").GetBoolean());
+            Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
+            Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
+            Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);
+            Assert.IsTrue(summary.RootElement.GetProperty("executionMs").GetDouble() > 0);
         }
-        Assert.AreEqual(originalDeadline, Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
-        CollectionAssert.AreEqual(new[] { "build", "style", "whitespace", "build", "layout", "layout", "layout", "Core", "Windows.Shell", "Windows.Remaining", "Windows.Settings", "Scenarios", "Desktop.E2E" }, fixture.Requests
-            .Where(item => item.Name is "style" or "whitespace" or "build" or "layout" or "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios" or "Desktop.E2E")
-            .Select(item => item.Name).ToArray());
-        ProcessStartRequest style = fixture.Requests.Single(item => item.Name == "style").Request;
-        ProcessStartRequest whitespace = fixture.Requests.Single(item => item.Name == "whitespace").Request;
-        Assert.AreEqual(fixture.Path("BeMusicSeeker.sln"), style.Arguments[2]);
-        Assert.IsTrue(style.Arguments.Contains("--severity") && style.Arguments.Contains("error") && style.Arguments.Contains("--no-restore"));
-        Assert.AreEqual(System.IO.Path.GetDirectoryName(fixture.Path("BeMusicSeeker.sln")), whitespace.Arguments[2]);
-        Assert.IsTrue(whitespace.Arguments.Contains("--folder"));
-        Assert.IsFalse(whitespace.Arguments.Contains("--no-restore"));
-        Assert.IsFalse(style.Arguments.Contains("--include") || whitespace.Arguments.Contains("--include"));
-        Assert.AreEqual(6, result.Modules.Count);
-        string catalogPath = prepared.Path;
-        string[] layoutCommands = fixture.Requests.Where(item => item.Name == "layout").Select(item => item.Request.Arguments[^1]).ToArray();
-        string[] expectedPackages = [prepared.Catalog.Current.PackagePath, prepared.Catalog.Next.PackagePath, metadata.PackagePath];
-        Assert.AreEqual(expectedPackages.Length, layoutCommands.Length);
-        for (int index = 0; index < expectedPackages.Length; index++)
+        finally
         {
-            StringAssert.Contains(layoutCommands[index], "Assert-PortableReleasePackageLayout '" + expectedPackages[index].Replace("'", "''") + "'");
-            StringAssert.Contains(layoutCommands[index], "portable-package-layout.ps1");
-            Assert.IsFalse(layoutCommands[index].Contains("publish.ps1", StringComparison.Ordinal));
+            if (execution is not null)
+            {
+                try
+                {
+                    if (parallel)
+                    {
+                        foreach (string path in new[] { scenariosRelease, coreRelease }.Where(path => !File.Exists(path)))
+                        {
+                            File.WriteAllText(path, "release");
+                        }
+                    }
+                }
+                finally { await ConfirmOwnedTerminationAsync(owned, [], await execution); }
+            }
+            distribution.Dispose();
         }
-        Assert.AreEqual("payload", File.ReadAllText(fixture.Path("run/application/payload.txt")));
-        Assert.IsTrue(File.Exists(catalogPath));
-        foreach ((string _, ProcessStartRequest request) in fixture.Requests.Where(item => item.Name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios" or "Desktop.E2E"))
-        {
-            Assert.AreEqual(catalogPath, request.Environment[DistributionCatalog.EnvironmentVariable]);
-            Assert.AreEqual(fixture.Path("run/application"), request.Environment[ScenarioApplicationPaths.EnvironmentVariable]);
-            StringAssert.Contains(request.FileName, "Release");
-        }
-        using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
-        Assert.IsTrue(summary.RootElement.GetProperty("passed").GetBoolean());
-        Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
-        Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
-        Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);
-        Assert.IsTrue(summary.RootElement.GetProperty("executionMs").GetDouble() > 0);
     }
 
     /// <summary>Fullの候補検査が失敗するとtestを起動せず、publishや再取得で補わず、summaryにも非成功を残します。</summary>
@@ -362,7 +517,7 @@ public sealed class VerificationRunnerTests
         Assert.IsNotNull(result.PrimaryFailure);
         Assert.IsNull(result.SummaryFailure);
         Assert.IsFalse(fixture.Requests.Any(item => item.Request.FileName == "pwsh"));
-        Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+        Assert.IsFalse(fixture.Requests.Any(item => IsTestModule(item.Name)));
         Assert.IsFalse(Directory.Exists(fixture.Path("run/application")));
         using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
         Assert.IsFalse(summary.RootElement.GetProperty("passed").GetBoolean());
@@ -386,7 +541,7 @@ public sealed class VerificationRunnerTests
         Assert.AreEqual(2, layoutRequests.Length);
         StringAssert.Contains(layoutRequests[1].Arguments[^1], "Assert-PortableReleasePackageLayout '" + prepared.Catalog.Next.PackagePath.Replace("'", "''") + "'");
         Assert.IsFalse(layoutRequests.Any(request => request.Arguments[^1].Contains("publish.ps1", StringComparison.Ordinal)));
-        Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios" or "Desktop.E2E"));
+        Assert.IsFalse(fixture.Requests.Any(item => IsTestModule(item.Name)));
         Assert.IsFalse(Directory.Exists(fixture.Path("run/application")));
         using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
         Assert.IsFalse(summary.RootElement.GetProperty("passed").GetBoolean());
@@ -413,7 +568,7 @@ public sealed class VerificationRunnerTests
         Assert.IsFalse(superseded.Passed);
         Assert.IsTrue(superseded.PassedOrSuperseded);
         Assert.IsTrue(result.Commands.Where(command => !command.Superseded).All(command => command.Passed));
-        Assert.AreEqual(5, result.Modules.Count);
+        Assert.AreEqual(8, result.Modules.Count);
     }
 
     /// <summary>
@@ -503,7 +658,7 @@ public sealed class VerificationRunnerTests
         Assert.IsTrue(File.Exists(ready));
         Assert.IsFalse(File.Exists(fixture.Path("build-release")));
         Assert.AreEqual(1, fixture.Requests.Count(item => item.Name == "build"));
-        Assert.IsFalse(fixture.Requests.Any(item => item.Name is "whitespace" or "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+        Assert.IsFalse(fixture.Requests.Any(item => item.Name == "whitespace" || IsTestModule(item.Name)));
         Assert.AreEqual(17, result.Commands.Single(command => command.Completion?.ExitCode == 17).Completion?.ExitCode);
         VerificationCommandResult canceled = result.Commands.Single(command => command.Superseded);
         Assert.IsFalse(canceled.Passed);
@@ -538,7 +693,7 @@ public sealed class VerificationRunnerTests
         Assert.IsFalse(fixture.Requests.Any(item => item.Name == next));
         // buildは整形と同時に一回だけ始まり、整形が内容を変えて同時buildを置き換える場合だけ再buildします。
         Assert.AreEqual(fail == "restore" ? 0 : fail == "build" && formatterChangesContent ? 2 : 1, fixture.Requests.Count(item => item.Name == "build"));
-        Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+        Assert.IsFalse(fixture.Requests.Any(item => IsTestModule(item.Name)));
     }
 
     /// <summary>
@@ -633,7 +788,7 @@ public sealed class VerificationRunnerTests
             using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
             StringAssert.Contains(summary.RootElement.GetProperty("primaryFailure").GetString() ?? "", "17");
             Assert.IsTrue(cleanupElapsed < run.CleanupGrace);
-            Assert.IsFalse(fixture.Requests.Any(item => item.Name is "build" or "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+            Assert.IsFalse(fixture.Requests.Any(item => item.Name == "build" || IsTestModule(item.Name)));
         }
         finally
         {
@@ -645,7 +800,11 @@ public sealed class VerificationRunnerTests
         }
     }
 
-    /// <summary>B1では全体を計画順に逐次実行し、B8ではDailyを最初のUI枠で開始してからWindowsを計画順に枠へ入れ、各実行の全child終端だけで枠を解放します（root先行終了の検査はWindows.Shellで行います）。</summary>
+    /// <summary>B1では全体を一つずつ逐次に実行し、B8（UI枠4）ではDailyを最初の枠で開始してからWindows 6実行を計画順に枠へ入れ、各実行の全child終端だけで枠を解放します。</summary>
+    /// <remarks>
+    /// B8ではCoreが枠の外で並行します。root先行終了の検査はWindows.ShellWorkspaceで行います。
+    /// 要求順の誤り、枠の数の誤り、rootの終了だけでの枠の解放、Windows実行の領域・settingsの共有を検出します。B1は既定順で要求します。
+    /// </remarks>
     [TestMethod]
     [DataRow(1)]
     [DataRow(8)]
@@ -653,25 +812,27 @@ public sealed class VerificationRunnerTests
     {
         using var fixture = new RunnerFixture();
         using var canceled = new CancellationTokenSource();
-        string[] gated = ["Core", "Windows.Shell", "Windows.Remaining", "Windows.Settings"];
+        var plan = VerificationPlan.Create("dev", budget);
+        string[] gated = plan.Modules.Select(module => module.ExecutionId).ToArray();
+        Assert.AreEqual(8, gated.Length);
         var owned = new ConcurrentDictionary<string, OwnedProcess>();
         // DailyもWindowsと同じ方法で保持し、UI枠を占有している間に後続を開始しないことを観測する。
-        fixture.Configure = (name, command) => gated.Contains(name) || name == "Scenarios" ? command with
+        fixture.Configure = (name, command) => gated.Contains(name) ? command with
         {
             Ready = fixture.Path(name + "-ready"),
             Release = fixture.Path(name + "-release"),
             ChildReady = fixture.Path(name + "-child-ready"),
             ChildRelease = fixture.Path(name + "-child-release"),
-            ExitBeforeChild = name == "Windows.Shell",
+            ExitBeforeChild = name == "Windows.ShellWorkspace",
         } : command;
         fixture.AfterStart = (name, process) => { if (gated.Contains(name)) { owned[name] = process; } };
+        // B1は常に一つずつ実行する。次の起動の開始境界で、先に起動した全processが終端済みであることを記録する。
+        bool startedWhilePreviousRunning = false;
         fixture.BeforeStart = (name, _) =>
         {
-            if (name == "Scenarios")
+            if (budget == 1 && gated.Contains(name) && !owned.Values.All(process => process.Completion.IsCompletedSuccessfully))
             {
-                // B1は計画順の逐次実行でWindows3実行の後、B8は同じUI枠の最初の要求としてWindowsより先に開始する。
-                Assert.AreEqual(budget == 1 ? 3 : 0, owned.Count(item => item.Key.StartsWith("Windows.", StringComparison.Ordinal)));
-                if (budget == 1) { Assert.IsTrue(owned.Values.All(process => process.Completion.IsCompletedSuccessfully)); }
+                startedWhilePreviousRunning = true;
             }
         };
         void Release(string name)
@@ -679,55 +840,68 @@ public sealed class VerificationRunnerTests
             File.WriteAllText(fixture.Path(name + "-release"), "release");
             File.WriteAllText(fixture.Path(name + "-child-release"), "release");
         }
-        Task<VerificationRunResult> execution = VerificationRunner.ExecuteAsync(VerificationPlan.Create("dev", budget),
+        bool Requested(string name) => fixture.Requests.Any(item => item.Name == name);
+        Task<VerificationRunResult> execution = VerificationRunner.ExecuteAsync(plan,
             fixture.Run() with { TestTimeout = TimeSpan.FromSeconds(30) }, canceled.Token);
         try
         {
             if (budget == 1)
             {
-                for (int index = 0; index < gated.Length; index++)
+                var released = new HashSet<string>();
+                while (released.Count < gated.Length)
                 {
-                    string name = gated[index];
-                    await WaitForFileAsync(fixture.Path(name + "-child-ready"), execution);
-                    CollectionAssert.AreEqual(gated.Take(index + 1).ToArray(), fixture.Requests.Where(item => gated.Contains(item.Name)).Select(item => item.Name).ToArray());
-                    Assert.IsFalse(fixture.Requests.Any(item => item.Name == "Scenarios"));
-                    Release(name);
+                    // 要求されている未解放の実行は常に一つだけで、その実行のchildがreadyになってから解放する。
+                    string[] pending = fixture.Requests.Select(item => item.Name).Where(name => gated.Contains(name) && !released.Contains(name)).ToArray();
+                    if (pending.Length == 0)
+                    {
+                        Assert.IsFalse(execution.IsCompleted, "全実行の起動前に終了しました。");
+                        await Task.Delay(20);
+                        continue;
+                    }
+                    Assert.AreEqual(1, pending.Length, "B1では複数の実行を同時に起動しません。");
+                    await WaitForFileAsync(fixture.Path(pending[0] + "-child-ready"), execution);
+                    Assert.AreEqual(released.Count + 1, fixture.Requests.Count(item => gated.Contains(item.Name)));
+                    Release(pending[0]);
+                    released.Add(pending[0]);
                 }
-                await WaitForFileAsync(fixture.Path("Scenarios-child-ready"), execution);
-                Release("Scenarios");
             }
             else
             {
-                // B8のUI枠は2。DailyとShellが先に入り、Dailyの全終端で空いた枠をRemainingが使う。
-                foreach (string name in new[] { "Scenarios", "Core", "Windows.Shell" }) { await WaitForFileAsync(fixture.Path(name + "-child-ready"), execution); }
-                Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Windows.Remaining" or "Windows.Settings"), "DailyもUI枠を占有します。");
+                // B8のUI枠は4。DailyとWindowsの先頭3実行が先に入り、Coreは枠の外で並行する。
+                foreach (string name in new[] { "Scenarios", "Core", "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library" })
+                {
+                    await WaitForFileAsync(fixture.Path(name + "-child-ready"), execution);
+                }
+                Assert.IsFalse(new[] { "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings" }.Any(Requested), "DailyもUI枠を占有します。");
                 Release("Scenarios");
                 await WaitForFileAsync(fixture.Path("Windows.Remaining-child-ready"), execution);
                 Assert.IsFalse(owned["Core"].Completion.IsCompleted);
-                Assert.IsFalse(fixture.Requests.Any(item => item.Name == "Windows.Settings"));
-                File.WriteAllText(fixture.Path("Windows.Shell-release"), "release");
-                await owned["Windows.Shell"].RootExit.WaitAsync(TimeSpan.FromSeconds(10));
-                Assert.IsFalse(fixture.Requests.Any(item => item.Name == "Windows.Settings"), "rootだけの終了でWindows枠を解放しません。");
-                File.WriteAllText(fixture.Path("Windows.Shell-child-release"), "release");
+                Assert.IsFalse(Requested("Windows.SettingsCompletion"));
+                File.WriteAllText(fixture.Path("Windows.ShellWorkspace-release"), "release");
+                await owned["Windows.ShellWorkspace"].RootExit.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.IsFalse(Requested("Windows.SettingsCompletion"), "rootだけの終了でWindows枠を解放しません。");
+                File.WriteAllText(fixture.Path("Windows.ShellWorkspace-child-release"), "release");
+                await WaitForFileAsync(fixture.Path("Windows.SettingsCompletion-child-ready"), execution);
+                Assert.IsFalse(Requested("Windows.Settings"), "枠は4で、全て使用中です。");
+                Release("Windows.Shell");
                 await WaitForFileAsync(fixture.Path("Windows.Settings-child-ready"), execution);
                 Assert.IsFalse(owned["Windows.Remaining"].Completion.IsCompleted);
                 Assert.IsFalse(owned["Core"].Completion.IsCompleted);
-                Release("Windows.Remaining");
-                Release("Windows.Settings");
-                Release("Core");
+                foreach (string name in gated) { Release(name); }
             }
             VerificationRunResult result = await execution.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(0, result.ExitCode);
-            Assert.AreEqual(5, result.Modules.Count);
-            string[] uiStarts = fixture.Requests.Where(item => item.Name is "Scenarios" || item.Name.StartsWith("Windows.", StringComparison.Ordinal))
-                .Select(item => item.Name).ToArray();
-            CollectionAssert.AreEqual(budget == 1
-                ? new[] { "Windows.Shell", "Windows.Remaining", "Windows.Settings", "Scenarios" }
-                : new[] { "Scenarios", "Windows.Shell", "Windows.Remaining", "Windows.Settings" }, uiStarts);
+            Assert.IsFalse(startedWhilePreviousRunning, "B1で先行の実行の終端前に次を起動しました。");
+            Assert.AreEqual(8, result.Modules.Count);
+            CollectionAssert.AreEquivalent(gated, result.Modules.Select(module => module.Name).ToArray());
+            string[] expectedOrder = budget == 1 ? gated :
+                ["Core", "Scenarios", "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings"];
+            CollectionAssert.AreEqual(expectedOrder, fixture.Requests.Where(item => IsTestModule(item.Name)).Select(item => item.Name).ToArray(),
+                "各実行を既定順で一度ずつ起動します。");
             ProcessStartRequest[] windows = fixture.Requests.Where(item => item.Name.StartsWith("Windows.", StringComparison.Ordinal)).Select(item => item.Request).ToArray();
             Assert.AreEqual(1, windows.Select(request => request.FileName).Distinct().Count());
-            Assert.AreEqual(3, windows.Select(request => request.Environment[TestRunDirectory.EnvironmentVariable]).Distinct().Count());
-            Assert.AreEqual(3, windows.Select(request => request.Arguments[request.Arguments.ToList().IndexOf("--settings") + 1]).Distinct().Count());
+            Assert.AreEqual(6, windows.Select(request => request.Environment[TestRunDirectory.EnvironmentVariable]).Distinct().Count());
+            Assert.AreEqual(6, windows.Select(request => request.Arguments[request.Arguments.ToList().IndexOf("--settings") + 1]).Distinct().Count());
             using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
             string caseRoot = summary.RootElement.GetProperty("caseRoot").GetString() ?? throw new AssertFailedException();
             Assert.AreEqual(Path.Combine(Path.GetPathRoot(AppContext.BaseDirectory) ?? throw new AssertFailedException(), "bms-tests"), Path.GetDirectoryName(caseRoot));
@@ -741,7 +915,6 @@ public sealed class VerificationRunnerTests
         finally
         {
             foreach (string name in gated) { Release(name); }
-            Release("Scenarios");
             canceled.Cancel();
             await execution.WaitAsync(TimeSpan.FromSeconds(10));
         }
@@ -754,7 +927,7 @@ public sealed class VerificationRunnerTests
         using var fixture = new RunnerFixture { Configure = (name, command) => name == "Windows.Settings" ? command with { ExitCode = 7 } : command };
         VerificationRunResult result = await fixture.ExecuteAsync();
         Assert.AreEqual(1, result.ExitCode);
-        Assert.AreEqual(5, result.Modules.Count);
+        Assert.AreEqual(8, result.Modules.Count);
         Assert.IsTrue(result.Modules.Where(module => module.Name != "Windows.Settings").All(module => module.Passed));
         VerificationCommandResult windows = result.Commands.Single(command => command.Name == "Windows.Settings");
         Assert.AreEqual(7, windows.Completion?.ExitCode);
@@ -772,13 +945,15 @@ public sealed class VerificationRunnerTests
         VerificationRunResult result = await VerificationRunner.ExecuteAsync(plan, fixture.Run());
         Assert.AreEqual(1, result.ExitCode);
         Assert.IsTrue(result.Modules.Single(module => module.Name == "Scenarios").Errors.Any(error => error.Contains("SC-09", StringComparison.Ordinal)));
-        foreach ((string name, ProcessStartRequest request) in fixture.Requests.Where(item => item.Name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"))
+        (string Name, ProcessStartRequest Request)[] testRequests = fixture.Requests.Where(item => IsTestModule(item.Name)).ToArray();
+        CollectionAssert.AreEquivalent(plan.Modules.Select(module => module.ExecutionId).ToArray(), testRequests.Select(item => item.Name).ToArray());
+        foreach ((string name, ProcessStartRequest request) in testRequests)
         {
             string[] arguments = request.Arguments.ToArray();
             string expected = plan.Modules.Single(module => module.ExecutionId == name).Filter ?? throw new InvalidOperationException();
             Assert.AreEqual(expected, arguments[Array.IndexOf(arguments, "--filter") + 1]);
         }
-        Assert.AreEqual(5, result.Modules.Count);
+        Assert.AreEqual(8, result.Modules.Count);
     }
 
     /// <summary>stdout保存だけが失敗してもstderrを保存し、成功processとreportだけでは入口全体を成功にしないことを保証します。</summary>
@@ -830,7 +1005,7 @@ public sealed class VerificationRunnerTests
         Assert.IsNull(core.PrimaryFailure);
         Assert.IsNull(core.OutputFailure);
         Assert.AreSame(failure, core.CleanupFailure);
-        Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+        Assert.IsFalse(fixture.Requests.Any(item => IsTestModule(item.Name) && item.Name != "Core"));
     }
 
     /// <summary>root非成功・ログ保存失敗・正常終了要求失敗が重なってもすべてを保持し、Job内の生存childを回収することを保証します。</summary>
@@ -873,7 +1048,7 @@ public sealed class VerificationRunnerTests
             await TestUiDispatcherHost.AwaitNotificationAsync(coreStarted.Task, execution, "Coreの起動");
             OwnedProcess process = await coreStarted.Task;
             string childProcessId = await WaitForFileAsync(fixture.Path("child-ready"), FirstOf(process.Completion, execution));
-            child = Process.GetProcessById(int.Parse(childProcessId));
+            child = OpenObservedProcess(int.Parse(childProcessId));
             observed.Add(child);
             Assert.AreEqual(7, await process.RootExit);
             // ここは三種類の失敗の併存を検査する。timeoutは専用caseへ分担し、主失敗の観測直後に回収を開始する。
@@ -893,7 +1068,7 @@ public sealed class VerificationRunnerTests
             StringAssert.Contains(core.CleanupFailure.ToString(), "graceful-failure");
             Assert.AreEqual("stderr", File.ReadAllText(fixture.Path("run/Core/process.stderr.log")));
             Assert.IsTrue(child.HasExited);
-            Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios"));
+            Assert.IsFalse(fixture.Requests.Any(item => IsTestModule(item.Name) && item.Name != "Core"));
         }
         finally
         {
@@ -1016,8 +1191,8 @@ public sealed class VerificationRunnerTests
     /// 取消がrunnerへ届かない回帰（取消の不達）は、段階期限（60秒）でrunnerがCoreを停止してJobが終端し、
     /// その後の主失敗の表明（OperationCanceledExceptionでない）で失敗します。
     /// 取消は届いてもCoreのJobが終端しない回帰（Jobの未終端）は、Coreの終端待ちが期限を持たないため、検証全体の期限で検出します（局所期限は置きません）。
-    /// cutoffを読む前のCoreのJob終端待ちは、後行Windows.Shellが使える回収猶予を先に消費します（runner自身のAbortを判別するためのトレードオフ）。
-    /// 後行のWindows.ShellのStartの返却は、cutoffが先行・後行で同一であることを確認した後（cutoff確定後）に行い、
+    /// cutoffを読む前のCoreのJob終端待ちは、後行Windows.ShellWorkspaceが使える回収猶予を先に消費します（runner自身のAbortを判別するためのトレードオフ）。
+    /// 後行のWindows.ShellWorkspaceのStartの返却は、cutoffが先行・後行で同一であることを確認した後（cutoff確定後）に行い、
     /// 後行にも回収期限の残りの大半を使わせて、負荷で強制停止の時間が削られる組立てを避けます。
     /// 停止は既定経路（コンソールprocessの正常終了要求は即Job終了）で、段階期限の超過による失敗の保証はCompatibilityの検査が担います。
     /// </remarks>
@@ -1030,7 +1205,7 @@ public sealed class VerificationRunnerTests
         var coreStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var windowsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var owned = new ConcurrentDictionary<string, OwnedProcess>();
-        fixture.Configure = (name, command) => name is "Core" or "Windows.Shell" ? command with
+        fixture.Configure = (name, command) => name is "Core" or "Windows.ShellWorkspace" ? command with
         {
             Ready = fixture.Path(name + "-ready"),
             Release = fixture.Path(name + "-release"),
@@ -1039,11 +1214,11 @@ public sealed class VerificationRunnerTests
         } : command;
         fixture.AfterStart = (name, process) =>
         {
-            if (name is not ("Core" or "Windows.Shell")) { return; }
+            if (name is not ("Core" or "Windows.ShellWorkspace")) { return; }
             owned[name] = process;
             // gateより先に起動を通知する。start要求は実processを返す前で止め、本体がcutoffを確認した後に開放する。
             (name == "Core" ? coreStarted : windowsStarted).TrySetResult();
-            if (name == "Windows.Shell") { WaitStartGate(returnWindows.Task); }
+            if (name == "Windows.ShellWorkspace") { WaitStartGate(returnWindows.Task); }
         };
         VerificationRun run = fixture.Run();
         // Start内の同期gateと解除側を分け、runner内のawaitが同期完了しても解除側へ到達する。
@@ -1052,8 +1227,8 @@ public sealed class VerificationRunnerTests
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(coreStarted.Task, execution, "Coreの起動");
-            await TestUiDispatcherHost.AwaitNotificationAsync(windowsStarted.Task, execution, "Windows.Shellの起動");
-            foreach (string name in new[] { "Core", "Windows.Shell" })
+            await TestUiDispatcherHost.AwaitNotificationAsync(windowsStarted.Task, execution, "Windows.ShellWorkspaceの起動");
+            foreach (string name in new[] { "Core", "Windows.ShellWorkspace" })
             {
                 Task producer = FirstOf(owned[name].Completion, execution);
                 foreach (string suffix in new[] { "-ready", "-child-ready" })
@@ -1065,10 +1240,11 @@ public sealed class VerificationRunnerTests
                     }
                     else
                     {
-                        try { observed.Add(Process.GetProcessById(processId)); }
-                        catch (ArgumentException)
+                        try { observed.Add(OpenObservedProcess(processId)); }
+                        catch (Exception failure) when (failure is ArgumentException or InvalidOperationException)
                         {
-                            // readyで出生済みのchildが回収済みでも、後段のJob・root・両pipe終端を必須にします。
+                            // GetProcessById は不在、直後の SafeHandle は取得中の終了を報告する。
+                            // この child を保持できなくても、後段で Job 全体・root・両 pipe の終端を必須にする。
                         }
                     }
                 }
@@ -1080,7 +1256,7 @@ public sealed class VerificationRunnerTests
             await FirstOf(owned["Core"].Completion, execution);
             Assert.IsTrue(owned["Core"].Completion.IsCompleted, "前提不成立: CoreのJob終端の前に実行が終わりました。");
             ProcessDeadline cutoff = fixture.FailureCleanup["Core"]();
-            Assert.AreSame(cutoff, fixture.FailureCleanup["Windows.Shell"](), "同じ段階に別の回収cutoffがあります。");
+            Assert.AreSame(cutoff, fixture.FailureCleanup["Windows.ShellWorkspace"](), "同じ段階に別の回収cutoffがあります。");
             // 後行にも回収期限の残りの大半を使わせるため、先行の猶予の終了を待たずに返却する。
             returnWindows.TrySetResult();
             VerificationRunResult result = await execution;
@@ -1092,10 +1268,10 @@ public sealed class VerificationRunnerTests
                 && process.StandardOutput.IsCompletedSuccessfully && process.StandardError.IsCompletedSuccessfully
                 && process.Completion.IsCompletedSuccessfully), "PID観測時の不在だけでなく、所有Job全体とroot・両pipeの実終端を確認します。");
             Assert.IsTrue(observed.All(process => process.HasExited));
-            // UI枠1では最初のDailyが先に終わり、致命失敗後に後続のWindows実行を開始しない。
-            Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Windows.Remaining" or "Windows.Settings"));
-            Assert.AreEqual(2, result.Commands.Count(command => command.Name is "Core" or "Windows.Shell"));
-            Assert.AreSame(cutoff, fixture.FailureCleanup["Windows.Shell"](), "後行回収がcutoffを更新しています。");
+            // UI枠1では最初のDailyが先に終わり、次に要求されたWindows.ShellWorkspaceだけが起動し、致命失敗後に残るWindows 5実行を開始しない。
+            Assert.IsFalse(fixture.Requests.Any(item => item.Name.StartsWith("Windows.", StringComparison.Ordinal) && item.Name != "Windows.ShellWorkspace"));
+            Assert.AreEqual(2, result.Commands.Count(command => command.Name is "Core" or "Windows.ShellWorkspace"));
+            Assert.AreSame(cutoff, fixture.FailureCleanup["Windows.ShellWorkspace"](), "後行回収がcutoffを更新しています。");
         }
         finally
         {
@@ -1137,7 +1313,7 @@ public sealed class VerificationRunnerTests
         var windowsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var owned = new ConcurrentDictionary<string, OwnedProcess>();
         var observed = new List<Process>();
-        fixture.Configure = (name, command) => name == "Core" || (name == "Windows.Shell" && keepWindowsAlive) ? command with
+        fixture.Configure = (name, command) => name == "Core" || (name == "Windows.ShellWorkspace" && keepWindowsAlive) ? command with
         {
             Ready = fixture.Path(name + "-ready"),
             Release = fixture.Path(name + "-release"),
@@ -1146,11 +1322,11 @@ public sealed class VerificationRunnerTests
         } : command;
         fixture.AfterStart = (name, process) =>
         {
-            if (name is not ("Core" or "Windows.Shell")) { return; }
+            if (name is not ("Core" or "Windows.ShellWorkspace")) { return; }
             owned[name] = process;
             // gateより先に起動を通知する。本体のfinallyが必ずgateを開放し、起動済みprocessはrunnerへ返して回収させる。
             (name == "Core" ? coreStarted : windowsStarted).TrySetResult();
-            if (name == "Windows.Shell") { WaitStartGate(returnWindows.Task); }
+            if (name == "Windows.ShellWorkspace") { WaitStartGate(returnWindows.Task); }
         };
         VerificationRun run = fixture.Run() with { CleanupGrace = TimeSpan.FromSeconds(1) };
         string rootDirectory = fixture.Path("");
@@ -1160,20 +1336,20 @@ public sealed class VerificationRunnerTests
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(coreStarted.Task, execution, "Coreの起動");
             // WindowsのStart callbackに到達したことを、実所有対象で確認する。
-            await TestUiDispatcherHost.AwaitNotificationAsync(windowsStarted.Task, execution, "Windows.Shellの起動");
-            foreach (string name in keepWindowsAlive ? new[] { "Core", "Windows.Shell" } : new[] { "Core" })
+            await TestUiDispatcherHost.AwaitNotificationAsync(windowsStarted.Task, execution, "Windows.ShellWorkspaceの起動");
+            foreach (string name in keepWindowsAlive ? new[] { "Core", "Windows.ShellWorkspace" } : new[] { "Core" })
             {
                 Task producer = FirstOf(owned[name].Completion, execution);
                 foreach (string suffix in new[] { "-ready", "-child-ready" })
                 {
                     string processId = await WaitForFileAsync(fixture.Path(name + suffix), producer);
-                    observed.Add(Process.GetProcessById(int.Parse(processId)));
+                    observed.Add(OpenObservedProcess(int.Parse(processId)));
                 }
             }
             // executionは後行の開始gateの保持中は終端できず生成元に結べない。偽processが自然終了する前提で、終端まで待つ。
-            if (!keepWindowsAlive) { await owned["Windows.Shell"].Completion; }
-            string stdout = fixture.Path("run/Windows.Shell/process.stdout.log");
-            string stderr = fixture.Path("run/Windows.Shell/process.stderr.log");
+            if (!keepWindowsAlive) { await owned["Windows.ShellWorkspace"].Completion; }
+            string stdout = fixture.Path("run/Windows.ShellWorkspace/process.stdout.log");
+            string stderr = fixture.Path("run/Windows.ShellWorkspace/process.stderr.log");
             File.WriteAllText(stdout, "sentinel");
             Assert.IsFalse(File.Exists(stderr));
             // cutoffは取消の登録による同期Abortでrunnerが確定し、その後にCoreのJobを停止する。テストのFailureCleanup呼出しもAbortを伴うため、CoreのJob終端の後に読む。取消の登録によるAbortが失われる回帰や取消がrunnerへ伝わらない回帰を、テストの読取りに伴うAbortが覆い隠さないためである。
@@ -1185,15 +1361,15 @@ public sealed class VerificationRunnerTests
             // タイマーの配送だけで失効とせず、Windowsの返却を元cutoffの実失効まで保留する。
             while (cutoff.Remaining > TimeSpan.Zero) { await Task.Delay(cutoff.Remaining + TimeSpan.FromMilliseconds(10)); }
             Assert.AreEqual(TimeSpan.Zero, cutoff.Remaining);
-            Assert.AreEqual(TimeSpan.Zero, fixture.FailureCleanup["Windows.Shell"]().Remaining);
+            Assert.AreEqual(TimeSpan.Zero, fixture.FailureCleanup["Windows.ShellWorkspace"]().Remaining);
             if (keepWindowsAlive)
             {
-                Assert.IsFalse(owned["Windows.Shell"].Completion.IsCompleted);
+                Assert.IsFalse(owned["Windows.ShellWorkspace"].Completion.IsCompleted);
                 Assert.IsTrue(observed.Skip(2).All(process => !process.HasExited));
             }
             returnWindows.TrySetResult();
             VerificationRunResult result = await execution;
-            VerificationCommandResult windows = result.Commands.Single(command => command.Name == "Windows.Shell");
+            VerificationCommandResult windows = result.Commands.Single(command => command.Name == "Windows.ShellWorkspace");
             Assert.AreEqual(1, result.ExitCode);
             Assert.IsInstanceOfType<OperationCanceledException>(result.Commands.Single(command => command.Name == "Core").PrimaryFailure);
             // 生存Jobの行はpipeが回収期限内に終端する保証がないため、保存拒否は完了済みの行で確認する。
@@ -1203,9 +1379,9 @@ public sealed class VerificationRunnerTests
             if (keepWindowsAlive) { Assert.IsNotNull(windows.CleanupFailure); }
             Assert.AreEqual("sentinel", File.ReadAllText(stdout));
             Assert.IsFalse(File.Exists(stderr));
-            // UI枠1では最初のDailyが先に終わり、致命失敗後に後続のWindows実行を開始しない。
-            Assert.IsFalse(fixture.Requests.Any(item => item.Name is "Windows.Remaining" or "Windows.Settings"));
-            Assert.AreEqual(2, result.Commands.Count(command => command.Name is "Core" or "Windows.Shell"));
+            // UI枠1では最初のDailyが先に終わり、次に要求されたWindows.ShellWorkspaceだけが起動し、致命失敗後に残るWindows 5実行を開始しない。
+            Assert.IsFalse(fixture.Requests.Any(item => item.Name.StartsWith("Windows.", StringComparison.Ordinal) && item.Name != "Windows.ShellWorkspace"));
+            Assert.AreEqual(2, result.Commands.Count(command => command.Name is "Core" or "Windows.ShellWorkspace"));
         }
         finally
         {
@@ -1229,12 +1405,13 @@ public sealed class VerificationRunnerTests
     }
 
     /// <summary>領域削除前に元Taskと保持PIDを独立に観測し、終端時の故障もcommandの失敗と照合します。</summary>
-    /// <remarks>全対象を一つの共有期限（60秒）で並行に待ち、未終端の対象が複数あっても失敗時の待ちを期限一回分に抑えます。</remarks>
+    /// <remarks>元TaskとPIDの終了通知を並行に待ち、同じ共有期限（60秒）の残りで全保持ハンドルのシグナルを確認します。</remarks>
     private static async Task ConfirmOwnedTerminationAsync(IEnumerable<KeyValuePair<string, OwnedProcess>> owned,
         IEnumerable<Process> observed, VerificationRunResult result)
     {
         using var stopWatchdog = new CancellationTokenSource();
-        var watchdog = Task.Delay(ObservationTimeout, stopWatchdog.Token);
+        ProcessDeadline deadline = Deadline();
+        var watchdog = Task.Delay(deadline.Remaining, stopWatchdog.Token);
         var targets = new List<(string Name, string Part, Task Task)>();
         foreach ((string name, OwnedProcess process) in owned)
         {
@@ -1252,23 +1429,34 @@ public sealed class VerificationRunnerTests
         Task<(bool Terminated, Exception? Failure, Exception? WatchdogFailure)>[] exitObservers =
             [.. processes.Select(process => ObserveTerminationAsync(process.WaitForExitAsync(), "PID " + process.Id, watchdog))];
         await Task.WhenAll(taskObservers.Concat(exitObservers));
-        stopWatchdog.Cancel();
         var observations = new List<(string Name, string Part, bool Terminated, TaskStatus Status, Exception? Failure, Exception? WatchdogFailure)>();
         for (int index = 0; index < targets.Count; index++)
         {
             (bool Terminated, Exception? Failure, Exception? WatchdogFailure) observation = taskObservers[index].Result;
             observations.Add((targets[index].Name, targets[index].Part, observation.Terminated, targets[index].Task.Status, observation.Failure, observation.WatchdogFailure));
         }
-        var exits = new List<bool>();
+        var exitFailures = new List<string>();
         for (int index = 0; index < processes.Length; index++)
         {
+            Process process = processes[index];
             (bool Terminated, Exception? Failure, Exception? WatchdogFailure) observation = exitObservers[index].Result;
-            exits.Add(observation.Terminated && observation.Failure is null && observation.WatchdogFailure is null && processes[index].HasExited);
+            try
+            {
+                // WaitForExitAsync は終了コードが見えれば先に完了し得る。保持した同じハンドルの
+                // シグナルを待ち、子の作業ディレクトリが使用中のまま削除へ進まないようにする。
+                bool signaled = process.WaitForExit(deadline.Remaining);
+                if (!signaled || !observation.Terminated || observation.Failure is not null || observation.WatchdogFailure is not null)
+                {
+                    exitFailures.Add($"PID {process.Id} の終了を確認できません。");
+                }
+            }
+            catch (Exception failure) { exitFailures.Add($"PID {process.Id}: {failure}"); }
         }
-        bool resourcesTerminated = observations.All(item => item.Terminated && item.WatchdogFailure is null) && exits.All(exited => exited);
-        Assert.IsTrue(resourcesTerminated, "元Taskまたは保持したroot/childが未終端です。診断を確認してください。");
+        stopWatchdog.Cancel();
+        foreach (string failure in exitFailures) { Console.Error.WriteLine(failure); }
         foreach ((string Name, string Part, bool Terminated, TaskStatus Status, Exception? Failure, Exception? WatchdogFailure) observation in observations)
         {
+            if (!observation.Terminated || observation.WatchdogFailure is not null) { continue; }
             if (observation.Failure is null)
             {
                 Assert.AreEqual(TaskStatus.RanToCompletion, observation.Status);
@@ -1281,6 +1469,8 @@ public sealed class VerificationRunnerTests
                 Assert.IsNotNull(command.CleanupFailure, observation.Failure.ToString());
             }
         }
+        Assert.IsTrue(observations.All(item => item.Terminated && item.WatchdogFailure is null) && exitFailures.Count == 0,
+            "元Taskまたは保持したroot/childの終了を確認できません。診断を確認してください。");
     }
 
     /// <summary>負例の元Taskのfault・取消を保持して終端を観測し、呼出し側が共有するwatchdogによる未終端とは区別します。</summary>
@@ -1318,8 +1508,27 @@ public sealed class VerificationRunnerTests
     /// <summary>readyで通知されたprocessを取得します。既に終了していれば、検査の窓が尽きた前提不成立として失敗させます。</summary>
     private static Process GetLiveProcess(string processId, TimeSpan window)
     {
-        try { return Process.GetProcessById(int.Parse(processId)); }
-        catch (ArgumentException error) { throw new InvalidOperationException($"前提不成立: 窓（{window.TotalSeconds:0}秒）内にprocessの生存を確認できませんでした（既に終了）。PID=" + processId, error); }
+        try { return OpenObservedProcess(int.Parse(processId)); }
+        catch (Exception failure) when (failure is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"前提不成立: 窓（{window.TotalSeconds:0}秒）内にprocessの生存を確認できませんでした（既に終了）。PID=" + processId, failure);
+        }
+    }
+
+    // GetProcessById はPIDだけで後からハンドルを開く。readyで対象を観測した時点で実体を固定する。
+    private static Process OpenObservedProcess(int processId)
+    {
+        var process = Process.GetProcessById(processId);
+        try
+        {
+            _ = process.SafeHandle;
+            return process;
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
     }
 
     /// <summary>どちらかのTaskが終端したら、その終端を表すTaskです。失敗・取消は元の例外を保持します。</summary>
@@ -1369,6 +1578,10 @@ public sealed class VerificationRunnerTests
         return null;
     }
 
+    /// <summary>実際のtest moduleの起動（Core・Windowsの各実行・Scenarios・Desktop・Compatibility・Performance）だけを、準備commandから区別します。</summary>
+    private static bool IsTestModule(string name) => name is "Core" or "Scenarios" or "Desktop.E2E" or "Compatibility" or "Performance"
+        || name.StartsWith("Windows.", StringComparison.Ordinal);
+
     private sealed class RunnerFixture(DistributionFixture? distribution = null) : IDisposable
     {
         private readonly TestWorkspace? workspace = distribution is null ? TestWorkspace.Create(TestRunDirectory.RootDirectory) : null;
@@ -1379,7 +1592,7 @@ public sealed class VerificationRunnerTests
         internal string[] ScenarioIds { get; init; } = ["SC-01", "SC-02", "SC-09"];
         internal string[] CompatibilityNames { get; init; } = ["report fixture"];
         internal string[] PerformanceNames { get; init; } = ["report fixture"];
-        internal Func<string, Command, Command>? Configure { get; set; }
+        internal Func<string, RunnerFixtureCommand, RunnerFixtureCommand>? Configure { get; set; }
         internal Action<string, ProcessStartRequest>? BeforeStart { get; set; }
         internal Action<string, OwnedProcess>? AfterStart { get; set; }
         internal ConcurrentQueue<(string Name, ProcessStartRequest Request)> Requests { get; } = new();
@@ -1413,7 +1626,7 @@ public sealed class VerificationRunnerTests
             Requests.Enqueue((name, request));
             FailureCleanup[name] = beginFailureCleanup;
             BeforeStart?.Invoke(name, request);
-            var command = new Command();
+            var command = new RunnerFixtureCommand();
             if (request.FileName == "git")
             {
                 command = command with
@@ -1432,7 +1645,7 @@ public sealed class VerificationRunnerTests
                     command = command with { RequirePath = Path("changed.cs"), RequireContent = "formatted" };
                 }
             }
-            if (name is "Core" or "Windows.Settings" or "Windows.Shell" or "Windows.Remaining" or "Scenarios" or "Desktop.E2E" or "Compatibility" or "Performance")
+            if (IsTestModule(name))
             {
                 string[] arguments = request.Arguments.ToArray();
                 string reportDirectory = arguments[Array.IndexOf(arguments, "--results-directory") + 1];
@@ -1449,14 +1662,44 @@ public sealed class VerificationRunnerTests
                 command = command with { ReportSource = report, ReportDestination = System.IO.Path.Combine(reportDirectory, "results.trx") };
             }
             command = Configure?.Invoke(name, command) ?? command;
-            string specification = Path($"command-{Interlocked.Increment(ref commandIndex)}.json");
-            File.WriteAllText(specification, JsonSerializer.Serialize(command));
-            var process = OwnedProcess.Start(new ProcessStartRequest(System.IO.Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe"),
-                ["runner-command", specification], request.WorkingDirectory, request.Environment, request.OwnershipPolicy), beginFailureCleanup);
+            var process = OwnedProcess.Start(CreateFixtureRequest(request, command), beginFailureCleanup);
             Names[process.ProcessId] = name;
             AfterStart?.Invoke(name, process);
             return process;
         }
+
+        /// <summary>副作用のない固定出力をシステムのcmdへ、その他の指示を専用fixtureへ渡し、作業場所と所有条件を引き継ぎます。</summary>
+        internal ProcessStartRequest CreateFixtureRequest(ProcessStartRequest request, RunnerFixtureCommand command)
+        {
+            string? stdout = command.StandardOutput switch
+            {
+                "" => "",
+                "stdout" => "<nul set /p =stdout&",
+                "fixture-source" => "<nul set /p =fixture-source&",
+                _ => null,
+            };
+            string executable;
+            string[] arguments;
+            // cmdはUNCの作業場所を維持できないため、通常のドライブ絶対パスでのみ使います。
+            if (stdout is not null && command.ExitCode is 0 or 7
+                && command == new RunnerFixtureCommand(StandardOutput: command.StandardOutput, StandardError: "stderr", ExitCode: command.ExitCode)
+                && System.IO.Path.GetPathRoot(request.WorkingDirectory) is [_, ':', '\\'])
+            {
+                executable = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                // Jobと準備起動のどちらでも末尾の/c句を一引数に保ち、シェルへは既知のASCII定数だけを渡します。
+                string exit = command.ExitCode == 0 ? "0" : "7";
+                arguments = ["/D", "/Q", "/A", "/E:ON", "/c " + stdout + "1>&2 <nul set /p =stderr&exit /b " + exit];
+            }
+            else
+            {
+                string specification = Path($"command-{Interlocked.Increment(ref commandIndex)}.bin");
+                command.Write(specification);
+                executable = System.IO.Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
+                arguments = ["runner-command", specification];
+            }
+            return new ProcessStartRequest(executable, arguments, request.WorkingDirectory, request.Environment, request.OwnershipPolicy);
+        }
+
         private static void WriteReport(string path, IEnumerable<string> names)
         {
             // report境界の入力であり、実Scenarioの成功caseやmoduleは追加しない。
@@ -1468,24 +1711,5 @@ public sealed class VerificationRunnerTests
                     new XAttribute("total", rows.Length), new XAttribute("executed", rows.Length), new XAttribute("passed", rows.Length))))).Save(path);
         }
         public void Dispose() => workspace?.Dispose();
-    }
-
-    /// <summary>同じJSON command/I/O境界へ渡す入力です。実行順・期限・集約の判断は含めません。</summary>
-    private sealed record Command
-    {
-        public string StandardOutput { get; init; } = "stdout";
-        public string StandardError { get; init; } = "stderr";
-        public int ExitCode { get; init; }
-        public string? Ready { get; init; }
-        public string? Release { get; init; }
-        public string? WritePath { get; init; }
-        public string? WriteContent { get; init; }
-        public string? RequirePath { get; init; }
-        public string? RequireContent { get; init; }
-        public string? ReportSource { get; init; }
-        public string? ReportDestination { get; init; }
-        public string? ChildReady { get; init; }
-        public string? ChildRelease { get; init; }
-        public bool ExitBeforeChild { get; init; }
     }
 }

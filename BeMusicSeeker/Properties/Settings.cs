@@ -1434,6 +1434,22 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>管理一時領域を作る親フォルダーです。空は既定の場所（%TEMP%）を意味し、指定時は次回起動から使います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string TempDirectoryPath
+    {
+        get
+        {
+            return (string)this["TempDirectoryPath"];
+        }
+        set
+        {
+            this["TempDirectoryPath"] = value;
+        }
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("1")]
@@ -1959,8 +1975,20 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>譜面・アーカイブ1ファイルの上限（MiB）の範囲です。</summary>
     internal static readonly IntegerRange UrlDownloadMaxFileSizeMiBRange = new(1, 16384, 512);
 
+    /// <summary>配布リンクの探索に読み込む1ページの上限（MiB）の範囲です。</summary>
+    internal static readonly IntegerRange UrlDownloadPageLimitMiBRange = new(1, 512, 10);
+
     /// <summary>ファイル取得の応答待ち・無受信時間（秒）の範囲です。</summary>
     internal static readonly IntegerRange UrlDownloadIdleTimeoutSecondsRange = new(5, 600, 30);
+
+    /// <summary>本体・差分URL取り込みの並列数の範囲です。</summary>
+    internal static readonly IntegerRange PlaylistUrlImportConcurrencyRange = new(1, 16, 5);
+
+    /// <summary>同じホストへの同時取得数（件）の範囲です。</summary>
+    internal static readonly IntegerRange UrlDownloadHostConcurrencyRange = new(1, 16, 5);
+
+    /// <summary>BMS SEARCH のAPIへの送信開始の間隔（ミリ秒）の範囲です。0は間隔を空けません。</summary>
+    internal static readonly IntegerRange BmsSearchRequestIntervalMillisecondsRange = new(0, 10000, 600);
 
     /// <summary>外部難度表の取得期限（秒）の範囲です。</summary>
     internal static readonly IntegerRange ExternalTableRequestTimeoutSecondsRange = new(10, 3600, 300);
@@ -1970,6 +1998,29 @@ internal sealed class Settings : ApplicationSettingsBase
 
     /// <summary>外部難度表のJSON本文上限（MiB）の範囲です。</summary>
     internal static readonly IntegerRange ExternalTableJsonLimitMiBRange = new(1, 512, 100);
+
+    /// <summary>BMS自動収集全体の並列数の範囲です。</summary>
+    internal static readonly IntegerRange BmsCollectionConcurrencyRange = new(1, 16, 5);
+
+    /// <summary>BMS自動収集全体の並列数です。欠損や無効な保存値は既定の5になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("5")]
+    public int BmsCollectionConcurrency
+    {
+        get => BmsCollectionConcurrencyRange.Normalize((int)this[nameof(BmsCollectionConcurrency)]);
+        set => this[nameof(BmsCollectionConcurrency)] = BmsCollectionConcurrencyRange.Normalize(value);
+    }
+
+    /// <summary>BMS自動収集の収集元の順序と有効性です。明示的に全件を無効にできます。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(BmsCollectionSource.DefaultSetting)]
+    public string BmsCollectionSources
+    {
+        get => this[nameof(BmsCollectionSources)] as string ?? string.Empty;
+        set => this[nameof(BmsCollectionSources)] = value;
+    }
 
     /// <summary>外部難度表を同時に取得する表の数です。旧設定での欠如と範囲外の保存値は既定の32になります。</summary>
     [UserScopedSetting]
@@ -1991,6 +2042,16 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(UrlDownloadMaxFileSizeMiB)] = UrlDownloadMaxFileSizeMiBRange.Normalize(value);
     }
 
+    /// <summary>配布リンクの探索に読み込む1ページの上限（MiB）です。キーの欠損や不正値は既定の10になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("10")]
+    public int UrlDownloadPageLimitMiB
+    {
+        get => UrlDownloadPageLimitMiBRange.Normalize((int)this[nameof(UrlDownloadPageLimitMiB)]);
+        set => this[nameof(UrlDownloadPageLimitMiB)] = UrlDownloadPageLimitMiBRange.Normalize(value);
+    }
+
     /// <summary>譜面・アーカイブ取得の応答待ち・無受信時間（秒）です。旧設定での欠如と範囲外の保存値は既定の30になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -1999,6 +2060,36 @@ internal sealed class Settings : ApplicationSettingsBase
     {
         get => UrlDownloadIdleTimeoutSecondsRange.Normalize((int)this[nameof(UrlDownloadIdleTimeoutSeconds)]);
         set => this[nameof(UrlDownloadIdleTimeoutSeconds)] = UrlDownloadIdleTimeoutSecondsRange.Normalize(value);
+    }
+
+    /// <summary>本体・差分URL取り込みで共有する並列数です。型付きの取得・設定では1～16を保持し、範囲外は既定の5になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("5")]
+    public int PlaylistUrlImportConcurrency
+    {
+        get => PlaylistUrlImportConcurrencyRange.Normalize((int)this[nameof(PlaylistUrlImportConcurrency)]);
+        set => this[nameof(PlaylistUrlImportConcurrency)] = PlaylistUrlImportConcurrencyRange.Normalize(value);
+    }
+
+    /// <summary>譜面URLの取り込みとBMS自動収集で、同じホストへ同時に送る要求の上限です。旧設定での欠如と範囲外の保存値は既定の5になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("5")]
+    public int UrlDownloadHostConcurrency
+    {
+        get => UrlDownloadHostConcurrencyRange.Normalize((int)this[nameof(UrlDownloadHostConcurrency)]);
+        set => this[nameof(UrlDownloadHostConcurrency)] = UrlDownloadHostConcurrencyRange.Normalize(value);
+    }
+
+    /// <summary>BMS SEARCH のAPIへの送信開始の間隔（ミリ秒）です。0は有効値で、間隔を空けません。旧設定での欠如と範囲外の保存値は既定の600になります。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("600")]
+    public int BmsSearchRequestIntervalMilliseconds
+    {
+        get => BmsSearchRequestIntervalMillisecondsRange.Normalize((int)this[nameof(BmsSearchRequestIntervalMilliseconds)]);
+        set => this[nameof(BmsSearchRequestIntervalMilliseconds)] = BmsSearchRequestIntervalMillisecondsRange.Normalize(value);
     }
 
     /// <summary>外部難度表の取得期限（秒）です。旧設定での欠如と範囲外の保存値は既定の300になります。</summary>
@@ -2058,10 +2149,15 @@ internal sealed class Settings : ApplicationSettingsBase
         NormalizeDoubleSetting(settings, "CustomTableHeaderHeight", MinCustomTableHeaderHeight, MaxCustomTableHeaderHeight, DefaultCustomTableHeaderHeight);
         NormalizeIntegerSetting(settings, nameof(ExternalTableSyncMaxConcurrency), ExternalTableSyncMaxConcurrencyRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadMaxFileSizeMiB), UrlDownloadMaxFileSizeMiBRange);
+        NormalizeIntegerSetting(settings, nameof(UrlDownloadPageLimitMiB), UrlDownloadPageLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(UrlDownloadIdleTimeoutSeconds), UrlDownloadIdleTimeoutSecondsRange);
+        NormalizeIntegerSetting(settings, nameof(PlaylistUrlImportConcurrency), PlaylistUrlImportConcurrencyRange);
+        NormalizeIntegerSetting(settings, nameof(UrlDownloadHostConcurrency), UrlDownloadHostConcurrencyRange);
+        NormalizeIntegerSetting(settings, nameof(BmsSearchRequestIntervalMilliseconds), BmsSearchRequestIntervalMillisecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableRequestTimeoutSeconds), ExternalTableRequestTimeoutSecondsRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableHtmlLimitMiB), ExternalTableHtmlLimitMiBRange);
         NormalizeIntegerSetting(settings, nameof(ExternalTableJsonLimitMiB), ExternalTableJsonLimitMiBRange);
+        NormalizeIntegerSetting(settings, nameof(BmsCollectionConcurrency), BmsCollectionConcurrencyRange);
         EnsureColumnSettingDefaults(settings);
         if (settings.WindowPlacement.NormalPosition.Left >= settings.WindowPlacement.NormalPosition.Right || settings.WindowPlacement.NormalPosition.Top >= settings.WindowPlacement.NormalPosition.Bottom)
         {

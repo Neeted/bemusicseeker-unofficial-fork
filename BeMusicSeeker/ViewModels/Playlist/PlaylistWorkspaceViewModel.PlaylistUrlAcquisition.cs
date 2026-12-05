@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.ViewModels;
@@ -14,21 +16,24 @@ internal enum PlaylistUrlAcquisitionKind
     /// <summary>URL候補の取得です。</summary>
     UrlDownload,
 
-    /// <summary>外部パッケージの探索です。</summary>
+    /// <summary>選択した譜面の自動収集です。</summary>
     ExternalPackageLookup
 }
 
+/// <summary>一つの取得操作の件数、取消可否と、その時点で稼働中の収集作業を表示へ渡します。</summary>
 internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
 {
     internal static PlaylistUrlDownloadStatusSnapshot Inactive { get; } = new(false, 0, 0, string.Empty, false, PlaylistUrlAcquisitionKind.UrlDownload);
 
+    /// <summary>生の対象名と件数を保持し、並行する実作業を通知時点の変更不能な一覧にします。</summary>
     internal PlaylistUrlDownloadStatusSnapshot(
         bool isActive,
         int totalCount,
         int completedCount,
         string currentDisplayName,
         bool canCancel,
-        PlaylistUrlAcquisitionKind kind)
+        PlaylistUrlAcquisitionKind kind,
+        IReadOnlyList<PlaylistCollectionActivity> activities = null)
     {
         IsActive = isActive;
         TotalCount = isActive ? Math.Max(0, totalCount) : 0;
@@ -36,6 +41,8 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
         CurrentDisplayName = isActive ? currentDisplayName ?? string.Empty : string.Empty;
         CanCancel = isActive && canCancel;
         Kind = kind;
+        Activities = isActive && kind == PlaylistUrlAcquisitionKind.ExternalPackageLookup && activities is { Count: > 0 }
+            ? Array.AsReadOnly(activities.ToArray()) : [];
     }
 
     internal bool IsActive { get; }
@@ -50,6 +57,9 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
 
     /// <summary>取得行の種別です。表示用の書式は保持しません。</summary>
     internal PlaylistUrlAcquisitionKind Kind { get; }
+
+    /// <summary>自動収集で進行中の実作業。通常URLの取得と終端通知では空です。</summary>
+    internal IReadOnlyList<PlaylistCollectionActivity> Activities { get; }
 }
 
 internal sealed class PlaylistUrlContextMenuAvailability
@@ -92,10 +102,12 @@ public sealed partial class PlaylistWorkspaceViewModel
     private enum PlaylistUrlAcquisitionNotificationKind
     {
         SelectedUrlsNoTargets,
-        SelectedUrlsBlockedByInstallQueue,
         ExternalPackagesNoTargets,
-        ExternalPackagesBlockedByInstallQueue,
-        InstallUnavailable
+        UnownedDiffsNoTargets,
+        UnownedExternalPackagesNoTargets,
+        ExternalPackagesNoSources,
+        InstallUnavailable,
+        CollectionBusy
     }
 
     private readonly object playlistUrlAcquisitionSync = new();
@@ -107,9 +119,21 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private readonly Action<Uri> playlistUrlBrowserOpenSink;
 
+    private readonly Func<BMSLibrary, bool, PlaylistCollectionAdmission> playlistCollectionAdmission;
+
+    private readonly Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory;
+
+    private long playlistCollectionProgressRevision;
+
+    private bool playlistCollectionFinalizing;
+
+    private IReadOnlyList<PlaylistCollectionActivity> playlistCollectionActivities = [];
+
     internal event Action PlaylistUrlInstallTreeExpansionRequested;
 
-    private int playlistUrlAcquisitionRunning;
+    private bool playlistUrlAcquisitionAccepted;
+
+    private bool playlistUrlCellBusyNoticeShowing;
 
     private CancellationTokenSource playlistUrlAcquisitionCancellation;
 
@@ -120,7 +144,16 @@ public sealed partial class PlaylistWorkspaceViewModel
     /// <summary>表示終了後の導入引渡しと未受理入力の回収も含め、新規取得を閉じ全要求を取り消します。</summary>
     internal void RequestPlaylistUrlShutdown()
     {
-        lock (playlistUrlAcquisitionSync) { playlistUrlShutdownCancellation.Cancel(); }
+        lock (playlistUrlAcquisitionSync)
+        {
+            playlistUrlShutdownCancellation.Cancel();
+            if (playlistUrlAcquisitionCancellation != null && playlistUrlAcquisitionKind == PlaylistUrlAcquisitionKind.ExternalPackageLookup)
+            {
+                UpdatePlaylistUrlDownloadStatus(true, playlistUrlAcquisitionTotalCount, playlistUrlAcquisitionCompletedCount,
+                    string.Empty, canCancel: false, playlistUrlAcquisitionKind);
+            }
+        }
+        NotifyPlaylistUrlAcquisitionAvailability();
     }
 
     /// <summary>終了時に受理済みの全URL操作の実終端を待ちます。取得表示の終了は完了として扱いません。</summary>
@@ -129,24 +162,99 @@ public sealed partial class PlaylistWorkspaceViewModel
         lock (playlistUrlAcquisitionSync) { return Task.WhenAll(playlistUrlTasks); }
     }
 
-    private Task TrackPlaylistUrlTask(Func<Task> operation)
+    private Task TrackPlaylistUrlTask(
+        Func<Task> operation, bool isAcquisition = true, bool isCollection = false, bool warnIfBusy = false)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource completion = null;
         lock (playlistUrlAcquisitionSync)
         {
             if (playlistUrlShutdownCancellation.IsCancellationRequested) { return Task.CompletedTask; }
-            playlistUrlTasks.Add(completion.Task);
+            bool busy = isAcquisition ? playlistUrlAcquisitionAccepted : playlistUrlAcquisitionCancellation != null;
+            if (busy)
+            {
+                if (!warnIfBusy || playlistUrlCellBusyNoticeShowing) { return Task.CompletedTask; }
+                playlistUrlCellBusyNoticeShowing = true;
+            }
+            else
+            {
+                completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (isAcquisition) { playlistUrlAcquisitionAccepted = true; }
+                playlistUrlTasks.Add(completion.Task);
+            }
         }
-        _ = CompletePlaylistUrlTaskAsync(operation, completion);
+        if (completion == null) { return ShowPlaylistUrlCellBusyNoticeAsync(); }
+        _ = CompletePlaylistUrlTaskAsync(operation, completion, isAcquisition, isCollection);
         return completion.Task;
     }
 
-    private async Task CompletePlaylistUrlTaskAsync(Func<Task> operation, TaskCompletionSource completion)
+    private async Task ShowPlaylistUrlCellBusyNoticeAsync()
     {
-        try { await operation().ConfigureAwait(false); completion.TrySetResult(); }
-        catch (OperationCanceledException exception) { completion.TrySetCanceled(exception.CancellationToken); }
+        try
+        {
+            await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.CollectionBusy,
+                cancellationToken: playlistUrlShutdownCancellation.Token).ConfigureAwait(true);
+        }
+        finally
+        {
+            lock (playlistUrlAcquisitionSync) { playlistUrlCellBusyNoticeShowing = false; }
+        }
+    }
+
+    private async Task CompletePlaylistUrlTaskAsync(Func<Task> operation, TaskCompletionSource completion, bool isAcquisition, bool isCollection)
+    {
+        try
+        {
+            if (isAcquisition) { NotifyPlaylistUrlAcquisitionAvailability(); }
+            try { await operation().ConfigureAwait(true); }
+            finally
+            {
+                if (isAcquisition)
+                {
+                    lock (playlistUrlAcquisitionSync) { playlistUrlAcquisitionAccepted = false; }
+                    NotifyPlaylistUrlAcquisitionAvailability();
+                }
+            }
+            completion.TrySetResult();
+        }
+        // 収集本体は自分の取消を結果に計上する。別のtokenによる実故障は取消Taskへ変換しない。
+        catch (OperationCanceledException exception) when (!isCollection || exception.CancellationToken == playlistUrlShutdownCancellation.Token)
+        { completion.TrySetCanceled(exception.CancellationToken); }
         catch (Exception exception) { completion.TrySetException(exception); }
         finally { lock (playlistUrlAcquisitionSync) { playlistUrlTasks.Remove(completion.Task); } }
+    }
+
+    /// <summary>表や選択行の実取得を新たに受け付けられるかを返します。確認と処理の実終端まで無効です。</summary>
+    public bool CanStartPlaylistUrlAcquisition
+    {
+        get
+        {
+            lock (playlistUrlAcquisitionSync)
+            {
+                return !playlistUrlAcquisitionAccepted
+                    && !playlistUrlShutdownCancellation.IsCancellationRequested;
+            }
+        }
+    }
+
+    private bool CanOpenPlaylistUrlInBrowser
+    {
+        get
+        {
+            lock (playlistUrlAcquisitionSync)
+            {
+                return playlistUrlAcquisitionCancellation == null
+                    && !playlistUrlShutdownCancellation.IsCancellationRequested;
+            }
+        }
+    }
+
+    private void NotifyPlaylistUrlAcquisitionAvailability()
+    {
+        try { RaisePropertyChanged(nameof(CanStartPlaylistUrlAcquisition)); }
+        catch (Exception failure)
+        {
+            TryLogPlaylistDropSecondaryFailure(failure, "playlist_url_acquisition_availability_notification_failed");
+        }
     }
 
     private int playlistUrlAcquisitionTotalCount;
@@ -159,13 +267,14 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     internal event EventHandler<PlaylistUrlDownloadStatusSnapshot> PlaylistUrlDownloadStatusChanged;
 
+    /// <summary>取得進捗を管理する実行中の処理があるかを返します。</summary>
     internal bool IsPlaylistUrlDownloadRunning
     {
         get
         {
             lock (playlistUrlAcquisitionSync)
             {
-                return playlistUrlAcquisitionRunning != 0;
+                return playlistUrlAcquisitionCancellation != null;
             }
         }
     }
@@ -176,32 +285,29 @@ public sealed partial class PlaylistWorkspaceViewModel
     /// <returns>ブラウザー配送または一括取得の終端まで待つTask。</returns>
     internal Task RunPlaylistUrlActionAsync(IEnumerable<object> rows, bool isDiffUrl)
     {
-        if (IsPlaylistUrlDownloadRunning)
-        {
-            return Task.CompletedTask;
-        }
         List<object> rowSnapshot = [.. (rows ?? []).Where(row => row != null)];
-        if (rowSnapshot.Count <= 1)
+        if (rowSnapshot.Count == 0) { return Task.CompletedTask; }
+        if (rowSnapshot.Count == 1)
         {
-            Uri url = rowSnapshot.Count == 0
-                ? null
-                : isDiffUrl
-                    ? GridRowResolver.GetUrlDiff(rowSnapshot[0])
-                    : GridRowResolver.GetUrl(rowSnapshot[0]);
-            return OpenPlaylistUrlInBrowserAsync(url);
+            return TrackPlaylistUrlTask(() => OpenPlaylistUrlInBrowserAsync(isDiffUrl
+                ? GridRowResolver.GetUrlDiff(rowSnapshot[0])
+                : GridRowResolver.GetUrl(rowSnapshot[0])), isAcquisition: false);
         }
-        return RunPlaylistUrlBatchAsync(
-            PlaylistContextMenuTargetResolver.BuildPlaylistUrlTargets(rowSnapshot, isDiffUrl),
-            isDiffUrl);
+        return TrackPlaylistUrlTask(() => RunPlaylistUrlBatchCoreAsync(
+            PlaylistContextMenuTargetResolver.BuildPlaylistUrlTargets(rowSnapshot, isDiffUrl), isDiffUrl));
     }
 
+    /// <summary>実取得の受付後に選択行のMD5とURLを固定し、確認後に収集から導入・回収の終端まで待ちます。</summary>
     internal Task RunPlaylistExternalPackageLookupAsync(IEnumerable<object> rows)
-    {
-        List<object> rowSnapshot = [.. (rows ?? []).Where(row => row != null)];
-        return RunExternalPackageLookupAsync(
-            PlaylistContextMenuTargetResolver.BuildPlaylistExternalPackageMd5Targets(rowSnapshot));
-    }
+        => TrackPlaylistUrlTask(async () =>
+        {
+            BMSLibrary library = getPlaylistLibrary();
+            if (!await CanConfirmPlaylistCollectionAsync(library).ConfigureAwait(true)) { return; }
+            (List<PlaylistCollectionTarget> targets, int excludedRows) = PlaylistContextMenuTargetResolver.BuildPlaylistCollectionTargets(rows);
+            await RunPlaylistCollectionAsync(targets, excludedRows, library).ConfigureAwait(true);
+        }, isCollection: true);
 
+    /// <summary>選択行の取得と単体ブラウザー配送を、現在の受付状態と候補から判定します。</summary>
     internal PlaylistUrlContextMenuAvailability CapturePlaylistUrlContextMenuAvailability(
         object contextRow,
         IEnumerable<object> effectiveRows)
@@ -219,21 +325,22 @@ public sealed partial class PlaylistWorkspaceViewModel
 
         List<object> rowSnapshot = [.. (effectiveRows ?? []).Where(row => row != null)];
         bool isBulkContext = rowSnapshot.Count > 1;
-        bool isDownloadRunning = IsPlaylistUrlDownloadRunning;
+        bool canStartAcquisition = CanStartPlaylistUrlAcquisition;
+        bool canOpenInBrowser = CanOpenPlaylistUrlInBrowser;
         bool canOpenUrl = isBulkContext
-            ? !isDownloadRunning
+            ? canStartAcquisition
                 && PlaylistContextMenuTargetResolver.BuildPlaylistUrlTargets(rowSnapshot, isDiffUrl: false).Count > 0
-            : !isDownloadRunning
+            : canOpenInBrowser
                 && GridRowResolver.GetUrl(contextRow) is Uri url
                 && url.IsAbsoluteUri;
         bool canOpenDiffUrl = isBulkContext
-            ? !isDownloadRunning
+            ? canStartAcquisition
                 && PlaylistContextMenuTargetResolver.BuildPlaylistUrlTargets(rowSnapshot, isDiffUrl: true).Count > 0
-            : !isDownloadRunning
+            : canOpenInBrowser
                 && GridRowResolver.GetUrlDiff(contextRow) is Uri diffUrl
                 && diffUrl.IsAbsoluteUri;
-        bool canFindExternalPackage = !isDownloadRunning
-            && PlaylistContextMenuTargetResolver.BuildPlaylistExternalPackageMd5Targets(rowSnapshot).Count > 0;
+        bool canFindExternalPackage = canStartAcquisition
+            && rowSnapshot.Any(row => PlaylistContextMenuTargetResolver.GetCollectionMd5(row) != null);
 
         return new PlaylistUrlContextMenuAvailability(
             isPlaylistContext,
@@ -243,61 +350,51 @@ public sealed partial class PlaylistWorkspaceViewModel
             canFindExternalPackage);
     }
 
-    /// <summary>URLセルの単体クリックとして、自動導入条件に応じた取得またはブラウザー配送を行います。</summary>
-    /// <param name="url">セルの元URL。</param>
-    /// <returns>取得・導入引渡しまたはブラウザー配送の終端まで待つTask。</returns>
-    internal Task RunSinglePlaylistUrlAsync(Uri url)
-    {
-        if (url == null || !url.IsAbsoluteUri || IsPlaylistUrlDownloadRunning)
-        {
-            return Task.CompletedTask;
-        }
+    /// <summary>セルの受付後にURLを読みます。競合で受付できない場合は警告を一回表示します。</summary>
+    internal Task RunSinglePlaylistUrlAsync(object row, bool isDiffUrl)
+        => RunSinglePlaylistUrlAsync(() => PlaylistContextMenuTargetResolver.CaptureManualUrlTarget(row, isDiffUrl));
 
-        return TrackPlaylistUrlTask(() => RunSinglePlaylistUrlCoreAsync(url));
+    /// <summary>固定済みの対象で単体セルと同じ取得条件を使い、操作の実終端まで待ちます。</summary>
+    internal Task RunSinglePlaylistUrlAsync(PlaylistManualUrlTarget input)
+        => RunSinglePlaylistUrlAsync(() => input);
+
+    private Task RunSinglePlaylistUrlAsync(Func<PlaylistManualUrlTarget> capture)
+    {
+        PlaylistUrlAcquisitionOptionsSnapshot options = GetPlaylistUrlAcquisitionOptions();
+        return TrackPlaylistUrlTask(() =>
+        {
+            PlaylistManualUrlTarget input = capture();
+            return options.ShouldAutoInstall
+                ? RunSinglePlaylistUrlCoreAsync(input, options)
+                : OpenPlaylistUrlInBrowserAsync(input?.Url);
+        }, isAcquisition: options.ShouldAutoInstall, warnIfBusy: true);
     }
 
-    private async Task RunSinglePlaylistUrlCoreAsync(Uri url)
+    private async Task RunSinglePlaylistUrlCoreAsync(PlaylistManualUrlTarget input, PlaylistUrlAcquisitionOptionsSnapshot options)
     {
-        if (url == null || !url.IsAbsoluteUri)
-        {
-            return;
-        }
-        if (!PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(url))
-        {
-            return;
-        }
-        Uri normalizedUrl = PlaylistUrlAcquisitionWorkflow.NormalizeDownloadUri(url);
-        CancellationToken requestCancellation = playlistUrlShutdownCancellation.Token;
-        if (!PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(normalizedUrl))
-        {
-            return;
-        }
-        PlaylistUrlAcquisitionOptionsSnapshot options = GetPlaylistUrlAcquisitionOptions();
-        if (options.ShouldAutoInstall)
-        {
-            using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(1, url.ToString(), PlaylistUrlAcquisitionKind.UrlDownload);
-            if (cancellation == null) { return; }
-            requestCancellation = cancellation.Token;
-            PlaylistUrlDownloadResult result = await DownloadSinglePlaylistUrlCandidateWithStatusAsync(url, cancellation, options).ConfigureAwait(false);
-            if (result.Kind == PlaylistUrlDownloadResultKind.Downloaded
-                && playlistUrlAcquisitionWorkflow.IsStagedFileReady(result.FilePath))
-            {
-                // 取得成功後の導入拒否は、URL 解決失敗によるブラウザ fallback とは別の終端。
-                await QueuePlaylistUrlInstallPathsAsync([result.FilePath]).ConfigureAwait(true);
-                return;
-            }
-            if (result.Kind == PlaylistUrlDownloadResultKind.BlockedBySizeLimit)
-            {
-                return;
-            }
-            if (result.Kind == PlaylistUrlDownloadResultKind.Failed
-                && result.IsUnsupportedScheme)
-            {
-                return;
-            }
-        }
+        if (input?.Url is not { IsAbsoluteUri: true } url || !PlaylistUrlAcquisitionWorkflow.IsHttpOrHttpsUri(url)) { return; }
 
-        await OpenPlaylistUrlInBrowserAsync(url, requestCancellation).ConfigureAwait(true);
+        using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(1, url.ToString(), PlaylistUrlAcquisitionKind.UrlDownload);
+        if (cancellation == null) { return; }
+        ManualPlaylistAcquisition result;
+        try
+        {
+            result = await AcquireManualPlaylistUrlsAsync([input], options, cancellation).ConfigureAwait(false);
+        }
+        finally { EndPlaylistUrlAcquisition(cancellation); }
+
+        if (result.Request != null)
+        {
+            await QueuePlaylistUrlInstallRequestAsync(result.Request, result.CleanupFailures).ConfigureAwait(true);
+        }
+        else
+        {
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (result.Blocked == 0 && !result.UnsupportedScheme)
+            {
+                await OpenPlaylistUrlInBrowserAsync(url, cancellation.Token).ConfigureAwait(true);
+            }
+        }
     }
 
     /// <summary>取得用の正規化をせず、元の絶対HTTP(S) URLを既存のUI配送で開き、配送先の失敗も呼出元へ返します。</summary>
@@ -315,20 +412,17 @@ public sealed partial class PlaylistWorkspaceViewModel
         });
     }
 
-    internal Task RunPlaylistUrlBatchAsync(IEnumerable<Uri> urls, bool isDiffUrl)
-        => TrackPlaylistUrlTask(() => RunPlaylistUrlBatchCoreAsync(urls, isDiffUrl));
+    /// <summary>固定済みの選択行URLを確認し、一つの取り込み操作として実行します。</summary>
+    internal Task RunPlaylistUrlBatchAsync(IReadOnlyList<PlaylistManualUrlTarget> targets, bool isDiffUrl)
+        => TrackPlaylistUrlTask(() => RunPlaylistUrlBatchCoreAsync(targets, isDiffUrl));
 
-    private async Task RunPlaylistUrlBatchCoreAsync(IEnumerable<Uri> urls, bool isDiffUrl)
+    private async Task RunPlaylistUrlBatchCoreAsync(IReadOnlyList<PlaylistManualUrlTarget> targets, bool isDiffUrl, string scope = null)
     {
-        if (IsPlaylistUrlDownloadRunning)
-        {
-            return;
-        }
-        List<Uri> targets = [.. (urls ?? []).Where(url => url != null && url.IsAbsoluteUri)];
         if (targets.Count == 0)
         {
-            await ShowPlaylistUrlAcquisitionNotificationAsync(
-                PlaylistUrlAcquisitionNotificationKind.SelectedUrlsNoTargets);
+            await ShowPlaylistUrlAcquisitionNotificationAsync(scope == null
+                ? PlaylistUrlAcquisitionNotificationKind.SelectedUrlsNoTargets
+                : PlaylistUrlAcquisitionNotificationKind.UnownedDiffsNoTargets);
             return;
         }
         if (targets.Count >= PlaylistUrlDownloadLargeSelectionWarningThreshold)
@@ -342,260 +436,257 @@ public sealed partial class PlaylistWorkspaceViewModel
         if (!await ConfirmPlaylistUrlAcquisitionAsync(
             targets.Count,
             isDiffUrl,
-            PlaylistUrlAcquisitionConfirmationKind.SelectedUrls))
+            PlaylistUrlAcquisitionConfirmationKind.SelectedUrls,
+            scope))
         {
             return;
         }
 
-        var downloadedPaths = new List<string>();
-        var downloadedKeys = new HashSet<string>(StringComparer.Ordinal);
-        int browserFallbackCount = 0;
-        int blockedBySizeLimitCount = 0;
-        int duplicateCount = 0;
-        int failedCount = 0;
-        int canceledCount = 0;
         using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(targets.Count, string.Empty, PlaylistUrlAcquisitionKind.UrlDownload);
-        if (cancellation == null)
-        {
-            return;
-        }
-        // 取得の開始時に設定値を捕捉し、途中で設定が変わっても全対象へ同じ値を使う。
-        PlaylistUrlAcquisitionOptionsSnapshot options = GetPlaylistUrlAcquisitionOptions();
+        if (cancellation == null) { return; }
+        ManualPlaylistAcquisition result;
         try
         {
-            for (int i = 0; i < targets.Count; i++)
-            {
-                if (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i;
-                    break;
-                }
-                Uri target = targets[i];
-                UpdatePlaylistUrlDownloadStatus(
-                    true,
-                    targets.Count,
-                    i,
-                    target.ToString(),
-                    canCancel: true,
-                    kind: PlaylistUrlAcquisitionKind.UrlDownload);
-                PlaylistUrlDownloadResult result;
-                try
-                {
-                    result = await playlistUrlAcquisitionWorkflow.DownloadCandidateAsync(
-                        target,
-                        downloadedKeys,
-                        cancellationToken: cancellation.Token,
-                        options: options).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i;
-                    break;
-                }
-                switch (result.Kind)
-                {
-                    case PlaylistUrlDownloadResultKind.Downloaded when playlistUrlAcquisitionWorkflow.IsStagedFileReady(result.FilePath):
-                        downloadedPaths.Add(result.FilePath);
-                        break;
-                    case PlaylistUrlDownloadResultKind.BlockedBySizeLimit:
-                        blockedBySizeLimitCount++;
-                        break;
-                    case PlaylistUrlDownloadResultKind.Duplicate:
-                        duplicateCount++;
-                        break;
-                    case PlaylistUrlDownloadResultKind.Failed:
-                        failedCount++;
-                        break;
-                    default:
-                        browserFallbackCount++;
-                        break;
-                }
-                UpdatePlaylistUrlDownloadStatus(true, targets.Count, i + 1, target.ToString(), !cancellation.IsCancellationRequested, PlaylistUrlAcquisitionKind.UrlDownload);
-                if (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i - 1;
-                    break;
-                }
-            }
+            result = await AcquireManualPlaylistUrlsAsync(targets, GetPlaylistUrlAcquisitionOptions(), cancellation).ConfigureAwait(false);
         }
-        catch (Exception exception)
-        {
-            await ReclaimPlaylistUrlInputsAsync(downloadedPaths, exception).ConfigureAwait(false);
-            throw;
-        }
-        finally
-        {
-            EndPlaylistUrlAcquisition(cancellation);
-        }
+        finally { EndPlaylistUrlAcquisition(cancellation); }
 
-        await QueuePlaylistUrlInstallPathsAsync(downloadedPaths).ConfigureAwait(true);
-        await ShowPlaylistUrlAcquisitionSummaryAsync(
-            externalPackageLookup: false,
-            targets.Count,
-            downloadedPaths.Count,
-            browserFallbackCount,
-            blockedBySizeLimitCount,
-            duplicateCount,
-            failedCount,
-            noCandidateCount: 0,
-            duplicateDownloadedUrlCount: 0,
-            duplicateFailedUrlCount: 0,
-            unsupportedCount: 0,
-            canceledCount);
+        if (result.Request != null)
+        {
+            await QueuePlaylistUrlInstallRequestAsync(result.Request, result.CleanupFailures).ConfigureAwait(true);
+        }
+        int acceptedCount = result.Request?.PathCount ?? 0;
+        await ShowPlaylistUrlAcquisitionSummaryAsync(string.Format(
+            BeMusicSeeker.Properties.Resources.Msg_SelectedPlaylistUrlDownloadResult, targets.Count,
+            acceptedCount, result.BrowserFallback, result.Blocked, result.Duplicate, result.Failed, result.Canceled),
+            acceptedCount > 0).ConfigureAwait(true);
     }
 
-    private Task RunExternalPackageLookupAsync(IEnumerable<string> chartMd5Targets)
-        => TrackPlaylistUrlTask(() => RunExternalPackageLookupCoreAsync(chartMd5Targets));
+    private sealed record ManualPlaylistAcquisition(
+        DroppedInstallBatchRequest Request, List<Exception> CleanupFailures,
+        int BrowserFallback, int Blocked, int Duplicate, int Failed, int Canceled, bool UnsupportedScheme);
 
-    private async Task RunExternalPackageLookupCoreAsync(IEnumerable<string> chartMd5Targets)
+    private async Task<ManualPlaylistAcquisition> AcquireManualPlaylistUrlsAsync(IReadOnlyList<PlaylistManualUrlTarget> targets,
+        PlaylistUrlAcquisitionOptionsSnapshot options, CancellationTokenSource cancellation)
     {
-        if (IsPlaylistUrlDownloadRunning)
+        var cleanupFailures = new List<Exception>();
+        var downloads = new List<PlaylistManualDownload>();
+        var accepted = new HashSet<PlaylistCollectionArtifact>();
+        int browserFallback = 0, blocked = 0, duplicate = 0, failed = 0, canceled = 0;
+        bool unsupportedScheme = false;
+        string displayName = targets.Count == 1 ? targets[0].Url.ToString() : string.Empty;
+        IPlaylistManualInstallSession install = playlistManualInstallSessionFactory?.Invoke(getPlaylistLibrary())
+            ?? throw new InvalidOperationException("Playlist URL install session is not composed.");
+        DroppedInstallBatchRequest request = null;
+        Exception operationFailure = null;
+        var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, null, install, options,
+            progress => UpdatePlaylistUrlDownloadStatus(true, targets.Count, progress.Completed, displayName,
+                progress.Completed < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload));
+        try
         {
-            return;
+            UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, displayName, true, PlaylistUrlAcquisitionKind.UrlDownload);
+            IReadOnlyList<PlaylistManualUrlResult> results = await Task.Run(() => workflow.RunManualAsync(targets, cancellation.Token)).ConfigureAwait(false);
+            foreach (PlaylistManualUrlResult result in results)
+            {
+                if (result == null) { canceled++; continue; }
+                unsupportedScheme |= result.UnsupportedScheme;
+                switch (result.Kind)
+                {
+                    case PlaylistUrlDownloadResultKind.Downloaded:
+                        if (accepted.Add(result.Download.Artifact)) { downloads.Add(result.Download); }
+                        else { duplicate++; }
+                        break;
+                    case PlaylistUrlDownloadResultKind.BlockedBySizeLimit: blocked++; break;
+                    case PlaylistUrlDownloadResultKind.Failed: failed++; break;
+                    default: browserFallback++; break;
+                }
+            }
+            if (downloads.Count > 0)
+            {
+                request = install.CreateInstallRequest(downloads, (_, failure) => cleanupFailures.Add(failure));
+            }
         }
-        List<string> targets = [.. (chartMd5Targets ?? []).Where(target => !string.IsNullOrWhiteSpace(target))];
+        catch (Exception failure) { operationFailure = failure; }
+
+        var failures = new List<Exception>();
+        try { await workflow.ReclaimManualStagingAsync().ConfigureAwait(false); }
+        catch (Exception failure) { failures.Add(failure); }
+        try { install.Dispose(); }
+        catch (Exception failure) { failures.Add(failure); }
+        if (operationFailure != null || failures.Count > 0)
+        {
+            if (request != null) { await Task.Run(request.TryAbandonUnconsumedSources).ConfigureAwait(false); }
+            failures.AddRange(cleanupFailures);
+            if (operationFailure != null)
+            {
+                if (failures.Count == 0) { ExceptionDispatchInfo.Throw(operationFailure); }
+                failures.Insert(0, operationFailure);
+            }
+            throw new AggregateException(failures);
+        }
+        return new(request, cleanupFailures, browserFallback, blocked, duplicate, failed, canceled, unsupportedScheme);
+    }
+
+    private async Task RunPlaylistCollectionAsync(IReadOnlyList<PlaylistCollectionTarget> targets, int excludedRows,
+        BMSLibrary library, string scope = null)
+    {
         if (targets.Count == 0)
         {
-            await ShowPlaylistUrlAcquisitionNotificationAsync(
-                PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoTargets);
-            return;
-        }
-        if (!await ConfirmPlaylistUrlAcquisitionAsync(
-            targets.Count,
-            isDiffUrl: false,
-            PlaylistUrlAcquisitionConfirmationKind.ExternalPackages))
-        {
-            return;
-        }
-
-        var downloadedPaths = new List<string>();
-        var downloadedKeys = new HashSet<string>(StringComparer.Ordinal);
-        var failedDownloadKeys = new HashSet<string>(StringComparer.Ordinal);
-        int noCandidateCount = 0;
-        int duplicateDownloadedUrlCount = 0;
-        int duplicateFailedUrlCount = 0;
-        int blockedBySizeLimitCount = 0;
-        int unsupportedCount = 0;
-        int failedCount = 0;
-        int canceledCount = 0;
-        using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(
-            targets.Count,
-            string.Empty,
-            PlaylistUrlAcquisitionKind.ExternalPackageLookup);
-        if (cancellation == null)
-        {
+            if (scope == null)
+            {
+                await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoTargets).ConfigureAwait(true);
+            }
+            else
+            {
+                await ShowPlaylistUrlAcquisitionNotificationAsync(
+                    PlaylistUrlAcquisitionNotificationKind.UnownedExternalPackagesNoTargets, excludedRows).ConfigureAwait(true);
+            }
             return;
         }
         PlaylistUrlAcquisitionOptionsSnapshot options = GetPlaylistUrlAcquisitionOptions();
+        if (options.EnabledCollectionSources.Count == 0)
+        {
+            await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoSources).ConfigureAwait(true);
+            return;
+        }
+        if (!await ConfirmPlaylistUrlAcquisitionAsync(targets.Count, isDiffUrl: false,
+            PlaylistUrlAcquisitionConfirmationKind.ExternalPackages, scope, excludedRows).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        if (playlistUrlShutdownCancellation.IsCancellationRequested) { return; }
+        PlaylistCollectionAdmission admission = AdmitPlaylistCollection(library, checkOnly: false);
+        if (!await AcceptPlaylistCollectionStatusAsync(admission.Status).ConfigureAwait(true)) { return; }
+
+        IPlaylistCollectionInstallSession install = admission.Session
+            ?? throw new InvalidOperationException("Playlist collection admission returned no session.");
+        using CancellationTokenSource cancellation = BeginPlaylistUrlAcquisition(targets.Count,
+            string.Empty, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+        PlaylistCollectionExecution execution;
         try
         {
-            for (int i = 0; i < targets.Count; i++)
-            {
-                if (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i;
-                    break;
-                }
-                string targetMd5 = targets[i];
-                UpdatePlaylistUrlDownloadStatus(
-                    true,
-                    targets.Count,
-                    i,
-                    targetMd5,
-                    canCancel: true,
-                    kind: PlaylistUrlAcquisitionKind.ExternalPackageLookup);
-                PlaylistExternalPackageWorkflowResult result;
-                try
-                {
-                    result = await playlistExternalPackageLookupService.DownloadFirstAvailablePackageAsync(
-                        targetMd5,
-                        (lookupResult, token) => DownloadExternalPackageLookupCandidateAsync(lookupResult, downloadedKeys, options, token),
-                        downloadedKeys,
-                        failedDownloadKeys,
-                        PlaylistUrlAcquisitionWorkflow.CreatePlaylistUrlDownloadKey,
-                        playlistUrlAcquisitionWorkflow.LogDownload,
-                        cancellation.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i;
-                    break;
-                }
-                switch (result.Kind)
-                {
-                    case PlaylistExternalPackageWorkflowResultKind.Downloaded when playlistUrlAcquisitionWorkflow.IsStagedFileReady(result.FilePath):
-                        downloadedPaths.Add(result.FilePath);
-                        break;
-                    case PlaylistExternalPackageWorkflowResultKind.NoCandidate:
-                        noCandidateCount++;
-                        break;
-                    case PlaylistExternalPackageWorkflowResultKind.DuplicateDownloadedUrl:
-                        duplicateDownloadedUrlCount++;
-                        break;
-                    case PlaylistExternalPackageWorkflowResultKind.DuplicateFailedUrl:
-                        duplicateFailedUrlCount++;
-                        break;
-                    case PlaylistExternalPackageWorkflowResultKind.BlockedBySizeLimit:
-                        blockedBySizeLimitCount++;
-                        break;
-                    case PlaylistExternalPackageWorkflowResultKind.Unsupported:
-                        unsupportedCount++;
-                        break;
-                    default:
-                        failedCount++;
-                        break;
-                }
-                UpdatePlaylistUrlDownloadStatus(
-                    true,
-                    targets.Count,
-                    i + 1,
-                    targetMd5,
-                    !cancellation.IsCancellationRequested,
-                    PlaylistUrlAcquisitionKind.ExternalPackageLookup);
-                if (cancellation.IsCancellationRequested)
-                {
-                    canceledCount = targets.Count - i - 1;
-                    break;
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            await ReclaimPlaylistUrlInputsAsync(downloadedPaths, exception).ConfigureAwait(false);
-            throw;
+            execution = await Task.Run(() => RunPlaylistCollectionWithSessionAsync(targets, options, install, cancellation))
+                .ConfigureAwait(true);
         }
         finally
         {
-            EndPlaylistUrlAcquisition(cancellation);
+            if (cancellation != null) { EndPlaylistUrlAcquisition(cancellation); }
         }
-
-        await QueuePlaylistUrlInstallPathsAsync(downloadedPaths).ConfigureAwait(true);
-        await ShowPlaylistUrlAcquisitionSummaryAsync(
-            externalPackageLookup: true,
-            targets.Count,
-            downloadedPaths.Count,
-            browserFallbackCount: 0,
-            blockedBySizeLimitCount,
-            duplicateCount: 0,
-            failedCount,
-            noCandidateCount,
-            duplicateDownloadedUrlCount,
-            duplicateFailedUrlCount,
-            unsupportedCount,
-            canceledCount);
+        if (!playlistUrlShutdownCancellation.IsCancellationRequested && execution.Result is PlaylistCollectionResult result)
+        {
+            await ShowPlaylistCollectionSummaryAsync(result, hasOperationFailure: execution.Failure != null).ConfigureAwait(true);
+        }
+        if (execution.Failure != null) { ExceptionDispatchInfo.Throw(execution.Failure); }
     }
 
+    private Task ShowPlaylistCollectionSummaryAsync(PlaylistCollectionResult result, bool hasOperationFailure)
+    {
+        PlaylistCollectionMissingBreakdown missing = result.Missing;
+        int additional = result.AdditionalInstalled + result.AdditionalPending;
+        bool hasSuccess = result.AlreadyOwned + result.Installed + result.Pending + additional > 0;
+        if (hasOperationFailure && !hasSuccess && missing.Total == 0 && result.Canceled == 0 && !result.InstallFailed)
+        {
+            return Task.CompletedTask;
+        }
+
+        var lines = new List<string>
+        {
+            string.Format(Resources.Msg_PlaylistCollectionResultCounts,
+                result.Total, result.AlreadyOwned, result.Installed, result.Pending, missing.Total, result.Canceled)
+        };
+        if (additional > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultAdditional, result.AdditionalInstalled, result.AdditionalPending));
+        }
+        if (missing.Total > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultMissing,
+                missing.NoCandidate, missing.SizeLimit, missing.Unavailable, missing.Content, missing.UnsupportedScheme));
+        }
+        if (result.StoppedHosts.Count > 0)
+        {
+            lines.Add(string.Format(Resources.Msg_PlaylistCollectionResultStoppedHosts, string.Join(", ", result.StoppedHosts)));
+        }
+        if (result.InstallFailed) { lines.Add(Resources.Msg_PlaylistCollectionResultInstallFailed); }
+
+        return ShowPlaylistUrlAcquisitionSummaryAsync(string.Join(Environment.NewLine, lines), hasSuccess);
+    }
+
+    private Task<bool> CanConfirmPlaylistCollectionAsync(BMSLibrary library)
+        => AcceptPlaylistCollectionStatusAsync(AdmitPlaylistCollection(library, checkOnly: true).Status);
+
+    private PlaylistCollectionAdmission AdmitPlaylistCollection(BMSLibrary library, bool checkOnly)
+        => playlistCollectionAdmission?.Invoke(library, checkOnly) ?? (library == null
+            ? new(PlaylistCollectionAdmissionStatus.Unavailable)
+            : throw new InvalidOperationException("Playlist collection install session is not composed."));
+
+    private async Task<bool> AcceptPlaylistCollectionStatusAsync(PlaylistCollectionAdmissionStatus status)
+    {
+        if (status == PlaylistCollectionAdmissionStatus.Busy && !playlistUrlShutdownCancellation.IsCancellationRequested)
+        {
+            await ShowPlaylistUrlAcquisitionNotificationAsync(PlaylistUrlAcquisitionNotificationKind.CollectionBusy).ConfigureAwait(true);
+        }
+        return status == PlaylistCollectionAdmissionStatus.Ready;
+    }
+
+    private async Task<PlaylistCollectionExecution> RunPlaylistCollectionWithSessionAsync(IReadOnlyList<PlaylistCollectionTarget> targets,
+        PlaylistUrlAcquisitionOptionsSnapshot options, IPlaylistCollectionInstallSession install, CancellationTokenSource cancellation)
+    {
+        var execution = new PlaylistCollectionExecution(null, null);
+        try
+        {
+            if (cancellation != null)
+            {
+                UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, string.Empty, true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+                if (await install.PrepareAsync(cancellation.Token).ConfigureAwait(false))
+                {
+                    var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
+                        install, options, progress => UpdatePlaylistCollectionStatus(cancellation, progress));
+                    execution = await workflow.RunAsync(targets, cancellation.Token, playlistUrlShutdownCancellation.Token).ConfigureAwait(false);
+                }
+                else if (cancellation.IsCancellationRequested)
+                {
+                    execution = new(new PlaylistCollectionResult(targets.Count, 0, 0, 0, targets.Count, 0, 0, default, [], false), null);
+                }
+            }
+        }
+        catch (Exception failure) { execution = new PlaylistCollectionExecution(null, failure); }
+
+        try { install.Dispose(); }
+        catch (Exception cleanupFailure)
+        {
+            Exception failure = execution.Failure == null
+                ? cleanupFailure
+                : new AggregateException(execution.Failure, cleanupFailure);
+            execution = execution with { Failure = failure };
+        }
+        return execution;
+    }
+
+    private void UpdatePlaylistCollectionStatus(CancellationTokenSource cancellation, PlaylistCollectionProgress progress)
+    {
+        lock (playlistUrlAcquisitionSync)
+        {
+            if (!ReferenceEquals(cancellation, playlistUrlAcquisitionCancellation) || progress.Revision <= playlistCollectionProgressRevision)
+            {
+                return;
+            }
+            playlistCollectionProgressRevision = progress.Revision;
+            playlistCollectionActivities = progress.Activities;
+            playlistCollectionFinalizing = progress.IsFinalizing;
+            UpdatePlaylistUrlDownloadStatus(true, playlistUrlAcquisitionTotalCount, progress.Completed,
+                string.Empty, canCancel: true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+        }
+    }
+
+    /// <summary>現在の取得を取り消します。自動収集の最終受付に入った要求には適用しません。</summary>
     internal void CancelPlaylistUrlDownload()
     {
         lock (playlistUrlAcquisitionSync)
         {
             CancellationTokenSource cancellation = playlistUrlAcquisitionCancellation;
-            if (playlistUrlAcquisitionRunning == 0
-                || cancellation == null
-                || cancellation.IsCancellationRequested)
-            {
-                return;
-            }
+            if (!CanCancelPlaylistUrlDownload(cancellation)) { return; }
             cancellation.Cancel();
             playlistUrlAcquisitionWorkflow.LogDownload(
                 "playlist_url_download cancel_requested completed="
@@ -614,78 +705,16 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
     }
 
-    private async Task<PlaylistUrlDownloadResult> DownloadSinglePlaylistUrlCandidateWithStatusAsync(Uri url, CancellationTokenSource cancellation, PlaylistUrlAcquisitionOptionsSnapshot options)
-    {
-        string displayName = url?.ToString() ?? string.Empty;
-        PlaylistUrlDownloadResult result = null;
-        try
-        {
-            UpdatePlaylistUrlDownloadStatus(true, 1, 0, displayName, canCancel: true, kind: PlaylistUrlAcquisitionKind.UrlDownload);
-            result = await playlistUrlAcquisitionWorkflow.DownloadCandidateAsync(url, cancellationToken: cancellation.Token, options: options).ConfigureAwait(false);
-            cancellation.Token.ThrowIfCancellationRequested();
-            UpdatePlaylistUrlDownloadStatus(true, 1, 1, displayName, canCancel: false, kind: PlaylistUrlAcquisitionKind.UrlDownload);
-            return result;
-        }
-        catch (Exception exception)
-        {
-            if (result?.Kind == PlaylistUrlDownloadResultKind.Downloaded)
-            {
-                await ReclaimPlaylistUrlInputsAsync([result.FilePath], exception).ConfigureAwait(false);
-            }
-            throw;
-        }
-        finally
-        {
-            EndPlaylistUrlAcquisition(cancellation);
-        }
-    }
-
-    private async Task<PlaylistExternalPackageDownloadAttempt> DownloadExternalPackageLookupCandidateAsync(
-        PlaylistExternalPackageLookupResult lookupResult,
-        HashSet<string> downloadedKeys,
-        PlaylistUrlAcquisitionOptionsSnapshot options,
-        CancellationToken cancellationToken)
-    {
-        if (lookupResult == null)
-        {
-            return PlaylistExternalPackageDownloadAttempt.Failed();
-        }
-        PlaylistUrlDownloadResult result = await playlistUrlAcquisitionWorkflow.DownloadCandidateAsync(
-            lookupResult.DownloadUri,
-            downloadedKeys,
-            allowSharedPageResolution: false,
-            cancellationToken,
-            options).ConfigureAwait(false);
-        // 保存と応答解放を完了した取得物は、取消し後も既存の集約・回収へ渡します。
-        if (result.Kind != PlaylistUrlDownloadResultKind.Downloaded)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-        playlistUrlAcquisitionWorkflow.LogDownload(
-            "playlist_external_package_lookup download_result provider="
-                + lookupResult.ProviderId
-                + " md5="
-                + lookupResult.ChartMd5
-                + " kind="
-                + result.Kind
-                + " url="
-                + lookupResult.DownloadUri);
-        return result.Kind switch
-        {
-            PlaylistUrlDownloadResultKind.Downloaded => PlaylistExternalPackageDownloadAttempt.Downloaded(result.FilePath, result.DownloadKey),
-            PlaylistUrlDownloadResultKind.Duplicate => PlaylistExternalPackageDownloadAttempt.DuplicateDownloadedUrl(result.DownloadKey),
-            PlaylistUrlDownloadResultKind.BlockedBySizeLimit => PlaylistExternalPackageDownloadAttempt.BlockedBySizeLimit(result.DownloadKey),
-            PlaylistUrlDownloadResultKind.BrowserFallback => PlaylistExternalPackageDownloadAttempt.Unsupported(result.DownloadKey),
-            _ => PlaylistExternalPackageDownloadAttempt.Failed(result.DownloadKey)
-        };
-    }
+    // 表示の更新と古い表示から届く操作を、同じロック内の状態で判定します。
+    private bool CanCancelPlaylistUrlDownload(CancellationTokenSource cancellation) =>
+        cancellation?.IsCancellationRequested == false && !playlistCollectionFinalizing;
 
     private CancellationTokenSource BeginPlaylistUrlAcquisition(int totalCount, string currentDisplayName, PlaylistUrlAcquisitionKind kind)
     {
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(playlistUrlShutdownCancellation.Token);
         lock (playlistUrlAcquisitionSync)
         {
-            if (playlistUrlAcquisitionRunning != 0 || playlistUrlShutdownCancellation.IsCancellationRequested)
+            if (playlistUrlShutdownCancellation.IsCancellationRequested)
             {
                 cancellation.Dispose();
                 return null;
@@ -694,44 +723,22 @@ public sealed partial class PlaylistWorkspaceViewModel
             playlistUrlAcquisitionCompletedCount = 0;
             playlistUrlAcquisitionCurrentDisplayName = currentDisplayName ?? string.Empty;
             playlistUrlAcquisitionKind = kind;
+            playlistCollectionProgressRevision = 0;
+            playlistCollectionFinalizing = false;
+            playlistCollectionActivities = [];
             playlistUrlAcquisitionCancellation = cancellation;
-            playlistUrlAcquisitionRunning = 1;
             return cancellation;
         }
     }
 
     // 回収失敗で取得・導入・公開の失敗を隠さず、両方の原因を保持する。
-    private async Task ReclaimPlaylistUrlInputsAsync(IReadOnlyList<string> paths, Exception operationFailure)
-    {
-        try
-        {
-            await playlistUrlAcquisitionWorkflow.ReclaimStagedFilesAsync(paths).ConfigureAwait(false);
-        }
-        catch (Exception cleanupFailure) when (operationFailure != null)
-        {
-            throw new AggregateException(operationFailure, cleanupFailure);
-        }
-    }
-
     private void EndPlaylistUrlAcquisition(CancellationTokenSource cancellation)
     {
-        bool shouldPublishInactive = false;
         lock (playlistUrlAcquisitionSync)
         {
-            if (!ReferenceEquals(playlistUrlAcquisitionCancellation, cancellation))
-            {
-                return;
-            }
+            if (!ReferenceEquals(playlistUrlAcquisitionCancellation, cancellation)) { return; }
+            playlistCollectionActivities = [];
             playlistUrlAcquisitionCancellation = null;
-            playlistUrlAcquisitionTotalCount = 0;
-            playlistUrlAcquisitionCompletedCount = 0;
-            playlistUrlAcquisitionCurrentDisplayName = string.Empty;
-            playlistUrlAcquisitionKind = PlaylistUrlAcquisitionKind.UrlDownload;
-            playlistUrlAcquisitionRunning = 0;
-            shouldPublishInactive = true;
-        }
-        if (shouldPublishInactive)
-        {
             UpdatePlaylistUrlDownloadStatus(false, 0, 0, string.Empty, canCancel: false, kind: PlaylistUrlAcquisitionKind.UrlDownload);
         }
     }
@@ -767,8 +774,9 @@ public sealed partial class PlaylistWorkspaceViewModel
                     totalCount,
                     completedCount,
                     currentDisplayName,
-                    canCancel,
-                    kind));
+                    canCancel && CanCancelPlaylistUrlDownload(playlistUrlAcquisitionCancellation),
+                    kind,
+                    playlistCollectionActivities));
         }
     }
 
@@ -780,16 +788,19 @@ public sealed partial class PlaylistWorkspaceViewModel
     private async Task<bool> ConfirmPlaylistUrlAcquisitionAsync(
         int targetCount,
         bool isDiffUrl,
-        PlaylistUrlAcquisitionConfirmationKind kind)
+        PlaylistUrlAcquisitionConfirmationKind kind,
+        string scope,
+        int excludedRows = 0)
     {
         string message;
-        string warningMessage = null;
+        scope ??= BeMusicSeeker.Properties.Resources.Playlist_acquisition_scope_selected_rows;
         if (kind == PlaylistUrlAcquisitionConfirmationKind.ExternalPackages)
         {
             message = string.Format(
                 BeMusicSeeker.Properties.Resources.Confirm_SelectedPlaylistExternalPackageLookup,
-                targetCount);
-            warningMessage = BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistExternalPackageLookup;
+                targetCount,
+                scope);
+            message = AppendCollectionExcludedRows(message, excludedRows);
         }
         else
         {
@@ -799,21 +810,22 @@ public sealed partial class PlaylistWorkspaceViewModel
             message = string.Format(
                 BeMusicSeeker.Properties.Resources.Confirm_SelectedPlaylistUrlDownload,
                 targetCount,
-                urlKind);
-            if (targetCount >= PlaylistUrlDownloadLargeSelectionWarningThreshold)
-            {
-                warningMessage = string.Format(
-                    BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadLargeSelection,
-                    PlaylistUrlDownloadLargeSelectionWarningThreshold);
-            }
+                urlKind,
+                scope);
         }
 
+        string warningMessage = targetCount >= PlaylistUrlDownloadLargeSelectionWarningThreshold
+            ? string.Format(BeMusicSeeker.Properties.Resources.Warn_PlaylistAcquisitionLargeSelection,
+                PlaylistUrlDownloadLargeSelectionWarningThreshold)
+            : null;
+        CancellationToken confirmationToken = playlistUrlShutdownCancellation.Token;
         UiDialogResult result = await playlistWorkspaceDialogService.ConfirmAsync(
             UiConfirmationRequest.CreateDefault(
                 message,
                 BeMusicSeeker.Properties.Resources.Confirm,
-                warningMessage))
+                warningMessage), confirmationToken)
             .ConfigureAwait(true);
+        if (confirmationToken.IsCancellationRequested) { return false; }
         return ToPlaylistUrlConfirmationDecision(
             result,
             kind == PlaylistUrlAcquisitionConfirmationKind.ExternalPackages
@@ -821,8 +833,13 @@ public sealed partial class PlaylistWorkspaceViewModel
                 : "Playlist URL download confirmation");
     }
 
+    private static string AppendCollectionExcludedRows(string message, int excludedRows)
+        => excludedRows > 0
+            ? message + Environment.NewLine + string.Format(BeMusicSeeker.Properties.Resources.Msg_PlaylistCollectionExcludedRows, excludedRows)
+            : message;
+
     private async Task ShowPlaylistUrlAcquisitionNotificationAsync(
-        PlaylistUrlAcquisitionNotificationKind kind)
+        PlaylistUrlAcquisitionNotificationKind kind, int excludedRows = 0, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -830,71 +847,45 @@ public sealed partial class PlaylistWorkspaceViewModel
             {
                 PlaylistUrlAcquisitionNotificationKind.SelectedUrlsNoTargets
                     => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadNoTargets,
-                PlaylistUrlAcquisitionNotificationKind.SelectedUrlsBlockedByInstallQueue
-                    => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue,
                 PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoTargets
                     => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistExternalPackageLookupNoTargets,
-                PlaylistUrlAcquisitionNotificationKind.ExternalPackagesBlockedByInstallQueue
-                    => BeMusicSeeker.Properties.Resources.Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue,
+                PlaylistUrlAcquisitionNotificationKind.UnownedDiffsNoTargets
+                    => BeMusicSeeker.Properties.Resources.Warn_UnownedPlaylistDiffsNoTargets,
+                PlaylistUrlAcquisitionNotificationKind.UnownedExternalPackagesNoTargets
+                    => AppendCollectionExcludedRows(BeMusicSeeker.Properties.Resources.Warn_UnownedPlaylistCollectionNoTargets, excludedRows),
+                PlaylistUrlAcquisitionNotificationKind.ExternalPackagesNoSources
+                    => BeMusicSeeker.Properties.Resources.Warn_PlaylistCollectionNoSources,
                 PlaylistUrlAcquisitionNotificationKind.InstallUnavailable
                     => BeMusicSeeker.Properties.Resources.Warn_PackageInstallUnavailable,
+                PlaylistUrlAcquisitionNotificationKind.CollectionBusy
+                    => BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy,
                 _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
             };
             UiDialogResult result = await playlistWorkspaceDialogService.ShowMessageAsync(
                 UiMessageRequest.CreateWarning(
                     message,
-                    BeMusicSeeker.Properties.Resources.Warning))
+                    BeMusicSeeker.Properties.Resources.Warning), cancellationToken)
                 .ConfigureAwait(true);
             ThrowIfPlaylistUrlDialogNotShown(result, "Playlist URL acquisition notification");
         }
+        catch (OperationCanceledException failure) when (cancellationToken.IsCancellationRequested
+            && failure.CancellationToken == cancellationToken)
+        { }
         catch (Exception failure)
         {
             TryLogPlaylistDropSecondaryFailure(failure, "playlist_url_acquisition_notification_failed");
         }
     }
 
-    private async Task ShowPlaylistUrlAcquisitionSummaryAsync(
-        bool externalPackageLookup,
-        int targetCount,
-        int downloadedCount,
-        int browserFallbackCount,
-        int blockedBySizeLimitCount,
-        int duplicateCount,
-        int failedCount,
-        int noCandidateCount,
-        int duplicateDownloadedUrlCount,
-        int duplicateFailedUrlCount,
-        int unsupportedCount,
-        int canceledCount)
+    private async Task ShowPlaylistUrlAcquisitionSummaryAsync(string message, bool hasSuccess)
     {
         try
         {
-            string message = externalPackageLookup
-                ? string.Format(
-                    BeMusicSeeker.Properties.Resources.Msg_SelectedPlaylistExternalPackageLookupResult,
-                    targetCount,
-                    downloadedCount,
-                    noCandidateCount,
-                    duplicateDownloadedUrlCount,
-                    duplicateFailedUrlCount,
-                    blockedBySizeLimitCount,
-                    unsupportedCount,
-                    failedCount,
-                    canceledCount)
-                : string.Format(
-                    BeMusicSeeker.Properties.Resources.Msg_SelectedPlaylistUrlDownloadResult,
-                    targetCount,
-                    downloadedCount,
-                    browserFallbackCount,
-                    blockedBySizeLimitCount,
-                    duplicateCount,
-                    failedCount,
-                    canceledCount);
             UiDialogResult result = await playlistWorkspaceDialogService.ShowMessageAsync(
                 UiMessageRequest.CreateInformation(
                     message,
                     BeMusicSeeker.Properties.Resources.Information,
-                    downloadedCount > 0))
+                    hasSuccess))
                 .ConfigureAwait(true);
             ThrowIfPlaylistUrlDialogNotShown(result, "Playlist URL acquisition summary");
         }
@@ -941,18 +932,8 @@ public sealed partial class PlaylistWorkspaceViewModel
             result.Exception);
     }
 
-    private async Task QueuePlaylistUrlInstallPathsAsync(IEnumerable<string> paths)
+    private async Task QueuePlaylistUrlInstallRequestAsync(DroppedInstallBatchRequest request, List<Exception> cleanupFailures)
     {
-        string[] pathSnapshot = [.. (paths ?? [])
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Where(path => playlistUrlAcquisitionWorkflow.IsStagedFileReady(path))];
-        if (pathSnapshot.Length == 0)
-        {
-            return;
-        }
-        var cleanupFailures = new List<Exception>();
-        var request = new DroppedInstallBatchRequest(pathSnapshot, pathSnapshot, pathSnapshot,
-            playlistUrlAcquisitionWorkflow.ReclaimStagedFile, (_, failure) => cleanupFailures.Add(failure));
         bool accepted = false;
         Exception operationFailure = null;
         try

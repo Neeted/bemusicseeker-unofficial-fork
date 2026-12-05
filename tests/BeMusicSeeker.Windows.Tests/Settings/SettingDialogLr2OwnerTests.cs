@@ -15,7 +15,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>LR2設定と実ライブラリ・出力ownerの接続を検証します。</summary>
 /// <remarks>共有 culture・theme・Bass 受付と composition 購読を使うため非並列にします。</remarks>
 [TestClass]
-[TestCategory("Windows.Settings")]
+[TestCategory("Windows.SettingsCompletion")]
 [DoNotParallelize]
 public sealed class SettingDialogLr2OwnerTests
 {
@@ -132,7 +132,11 @@ public sealed class SettingDialogLr2OwnerTests
             bool changed = !string.Equals(previousBase, currentBase, StringComparison.Ordinal);
             if (changed) { RenameOutputBase(root, previousBase, currentBase); }
             (scanner ?? throw new AssertFailedException()).Current = Scan(values, currentBase);
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(shell.ReloadFileDiffAsync(), "normal-output-file-diff");
+            Task<StartupInitializationResult> diff = shell.ReloadFileDiffAsync();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(diff, "normal-output-file-diff");
+            Assert.IsTrue(diff.GetAwaiter().GetResult().RequiredResult.CatalogConvergenceReady);
+            Assert.IsFalse(composition.OperationAdmission.IsActive);
+            Assert.IsFalse(composition.PlaylistOperationAdmission.IsActive);
             AssertHierarchy(composition.DatabaseScope, values, currentBase);
             string[] afterFirst = ReadManaged(composition.DatabaseScope, values, currentTable);
             if (!changed) { CollectionAssert.AreEqual(originalManaged, afterFirst); }
@@ -346,6 +350,120 @@ public sealed class SettingDialogLr2OwnerTests
         });
     }
 
+    /// <summary>未完了の実DBで検索ルートを確定し、稼働中の再初期化も行います。両方がL/P内で差分を反映し、既存の全体同期記録を維持します。</summary>
+    [TestMethod]
+    public void Lr2DailySettingsRootAndReinitializeApplyLocalChangesWithIncompleteRun()
+    {
+        SettingsChartFileScanner? scanner = null;
+        WithInitializedLr2Owner(CaseWorkspace, (_, values) =>
+        {
+            File.WriteAllText(Path.Combine(values.BMSInstallDir, "initial.bms"), BmsLibraryInitializationTestSupport.CreateValidBmsText("Initial BMS"));
+        }, (root, values, composition, shell, factory, failures, _) =>
+        {
+            BMSLibrary library = factory.CreatedLibrary ?? throw new AssertFailedException();
+            BMSPlaylist playlist = factory.CreatedPlaylist ?? throw new AssertFailedException();
+            SettingsChartFileScanner scans = scanner ?? throw new AssertFailedException();
+            var gateway = new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), values.LR2SongDBPath);
+            string initial = Path.Combine(values.BMSInstallDir, "initial.bms");
+            string addedRoot = Directory.CreateDirectory(Path.Combine(root, "Added")).FullName;
+            string addedFolder = Directory.CreateDirectory(Path.Combine(addedRoot, "Pack")).FullName;
+            string added = Path.Combine(addedFolder, "added.bms");
+            File.WriteAllText(added, BmsLibraryInitializationTestSupport.CreateValidBmsText("Added by settings"));
+            ChartFileSnapshot addedChart = ChartFileContentReader.ReadSnapshot(added);
+            var table = new BMSTable
+            {
+                playlist_id = 8293,
+                name = "Daily",
+                symbol = "D",
+                Output_dir = "Daily",
+                ignore_folder_output = LR2SongDBExtended.playlist.CustomFolderType.AllFolders & ~LR2SongDBExtended.playlist.CustomFolderType.UserFolder,
+                entries = [PlaylistTestFixture.CreateEntry(addedChart.Md5, "Daily Folder")],
+                Folder_order = ["Daily Folder"]
+            };
+            playlist.BMSTables.Add(table);
+            playlist.CommitBMSTableWithEntriesToDB(table);
+            playlist.ReOutputCustomFolder(table);
+            string generated = Path.Combine(values.LR2CustomFolderOutputBaseDir, "Daily", "0000.lr2folder");
+            Assert.IsTrue(File.Exists(generated));
+            using (LR2SongDBExtended db = gateway.OpenSongDb())
+            {
+                Lr2SongDbSyncStatusService.MarkIncomplete(db, "previous-settings-run", 1, 2, "input_surface", "previous shutdown", DateTime.UtcNow);
+            }
+            string previousRun = ReadRunRecord();
+            int requestedVersion = library.Lr2SongDbSyncRequestedVersion;
+            int completedVersion = library.Lr2SongDbSyncCompletedVersion;
+            Assert.IsTrue(library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(true, DateTime.UtcNow).IsNeeded);
+
+            var scanAdmissions = new System.Collections.Concurrent.ConcurrentQueue<(bool BothHeld, Task LibraryRelease, Task PlaylistRelease)>();
+            scans.RootsObserved = roots =>
+            {
+                if (roots.Contains(addedRoot, StringComparer.OrdinalIgnoreCase))
+                {
+                    // 再初期化後の保守も受付を取得するため、走査を所有した操作固有の解放を追います。
+                    Task libraryRelease = composition.OperationAdmission.WaitForIdleAsync();
+                    Task playlistRelease = composition.PlaylistOperationAdmission.WaitForIdleAsync();
+                    scanAdmissions.Enqueue((!libraryRelease.IsCompleted && !playlistRelease.IsCompleted, libraryRelease, playlistRelease));
+                }
+            };
+            scans.Current = CapturedChartFileScanner.FromFixture([initial, added], new Dictionary<string, IEnumerable<string>>(),
+                [values.BMSInstallDir, addedRoot]);
+            SettingsDialogViewModel dialog = shell.SettingDialog;
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(dialog.AddBmsSearchRootPathsAsync([addedRoot]), "lr2-daily-add-root");
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(dialog.CommitBmsRootsAsync(), "lr2-daily-confirm-root");
+            CollectionAssert.Contains(dialog.ConfirmedBMSDirectories.ToArray(), addedRoot);
+            AssertChange(added, "Added by settings", addedChart);
+
+            DateTime oldTime = File.GetLastWriteTimeUtc(added);
+            File.WriteAllText(added, BmsLibraryInitializationTestSupport.CreateValidBmsText("Protected existing change"));
+            File.SetLastWriteTimeUtc(added, oldTime.AddSeconds(2));
+            string reinitializeFolder = Directory.CreateDirectory(Path.Combine(addedRoot, "ReinitializePack")).FullName;
+            string reinitialized = Path.Combine(reinitializeFolder, "new.bms");
+            File.WriteAllText(reinitialized, BmsLibraryInitializationTestSupport.CreateValidBmsText("Added during reinitialize"));
+            ChartFileSnapshot reinitializedChart = ChartFileContentReader.ReadSnapshot(reinitialized);
+            table.entries = [PlaylistTestFixture.CreateEntry(reinitializedChart.Md5, "Daily Folder")];
+            playlist.CommitBMSTableWithEntriesToDB(table);
+            File.Delete(generated);
+            scans.Current = CapturedChartFileScanner.FromFixture([initial, added, reinitialized], new Dictionary<string, IEnumerable<string>>(),
+                [values.BMSInstallDir, addedRoot]);
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(shell.ReinitializeLibraryAsync(), "lr2-daily-reinitialize");
+            AssertChange(reinitialized, "Added during reinitialize", reinitializedChart);
+            Assert.IsTrue(File.Exists(generated));
+            using (LR2SongDBExtended db = gateway.OpenSongDbReadOnly())
+            {
+                Assert.AreEqual("Added by settings", db.Find<LR2SongDB.song>(added).title, "未完了DBの既存譜面行は保護します。");
+            }
+
+            void AssertChange(string path, string title, ChartFileSnapshot chart)
+            {
+                Assert.IsFalse(scanAdmissions.IsEmpty);
+                while (scanAdmissions.TryDequeue(out (bool BothHeld, Task LibraryRelease, Task PlaylistRelease) scan))
+                {
+                    Assert.IsTrue(scan.BothHeld, path);
+                    Assert.IsTrue(scan.LibraryRelease.IsCompletedSuccessfully, path);
+                    Assert.IsTrue(scan.PlaylistRelease.IsCompletedSuccessfully, path);
+                }
+                Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
+                Assert.AreEqual(requestedVersion, library.Lr2SongDbSyncRequestedVersion);
+                Assert.AreEqual(completedVersion, library.Lr2SongDbSyncCompletedVersion);
+                Assert.AreEqual(previousRun, ReadRunRecord());
+                Assert.AreEqual("Daily", library.GetPlaylistReferenceDisplay(chart.Md5, chart.Sha256).Names);
+                using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
+                Assert.AreEqual(title, db.Find<LR2SongDB.song>(path).title);
+                string folder = Path.GetDirectoryName(path) ?? throw new AssertFailedException();
+                Assert.IsNotNull(db.Find<LR2SongDB.folder>(Lr2FolderPath.ToFolderPath(folder)));
+                Assert.IsNotNull(db.Find<LR2SongDB.folder>(generated));
+            }
+
+            string ReadRunRecord()
+            {
+                using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
+                return Newtonsoft.Json.JsonConvert.SerializeObject(
+                    db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName));
+            }
+        }, scannerFactory: (_, values) => scanner = new SettingsChartFileScanner(CapturedChartFileScanner.FromFixture(
+            [Path.Combine(values.BMSInstallDir, "initial.bms")], new Dictionary<string, IEnumerable<string>>(), [values.BMSInstallDir])));
+    }
+
     /// <summary>ユーザー登録Uを通常出力へ採用するときに競合候補を破棄し、Bへ移した後の新しいBMS編集・確定・取消でも旧Uを復活させません。</summary>
     /// <remarks>Uの一般ファイルを実移行後も残し、ディレクトリが消えたために偶然登録されない準備を避けます。</remarks>
     [TestMethod]
@@ -464,23 +582,59 @@ public sealed class SettingDialogLr2OwnerTests
         });
     }
 
-    /// <summary>ライブラリ未構築で保存したBMS登録を、外部XML破損後の初回開始も同じ採用正本から引き継ぎます。</summary>
+    /// <summary>環境不足で未構築の状態から設定を確定して最初に開くと、保存したBMS登録を引き継ぎ、未完了の全体同期も終えます。</summary>
     [TestMethod]
     public void Lr2InitialSettingsSaveIsInheritedByFirstLibraryConstruction()
     {
-        WithInitializedLr2Owner(CaseWorkspace, null, (root, values, composition, shell, factory, failures, dialogs) =>
+        WithInitializedLr2Owner(CaseWorkspace, (_, values) =>
+        {
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), values.LR2SongDBPath);
+            gateway.EnsureAppOwnedSchema();
+            using LR2SongDBExtended db = gateway.OpenSongDb();
+            Lr2SongDbSyncStatusService.MarkIncomplete(db, "previous-initial-run", 1, 2, "input_surface", "previous shutdown", DateTime.UtcNow);
+        }, (root, values, composition, shell, factory, failures, dialogs) =>
         {
             string added = Path.Combine(root, "InitialB");
+            BMSLibrary library = factory.CreatedLibrary ?? throw new AssertFailedException();
             Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
-            CollectionAssert.Contains((factory.CreatedLibrary ?? throw new AssertFailedException()).Lr2Synchronization.CaptureBmsDirectories().RequestedRoots.ToArray(), added);
+            CollectionAssert.Contains(library.Lr2Synchronization.CaptureBmsDirectories().RequestedRoots.ToArray(), added);
             CollectionAssert.Contains(TestLr2ConfigFactory.Load(values.LR2ConfigXmlPath).GetBMSSearchDirectoriesForChangeTracking(), added);
-        }, (root, values, shell) =>
+            Assert.IsTrue(library.Lr2SongDbSyncRequestedVersion > 0);
+            Assert.AreEqual(library.Lr2SongDbSyncRequestedVersion, library.Lr2SongDbSyncCompletedVersion);
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                values.LR2SongDBPath).OpenSongDbReadOnly();
+            LR2SongDBExtended.lr2_song_db_sync_status run = db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+            Assert.AreEqual("Completed", run.status);
+            Assert.AreNotEqual("previous-initial-run", run.run_id);
+        }, initializeFirst: async (root, values, shell, dialogs) =>
         {
+            string install = values.BMSInstallDir;
+            string unavailable = Path.Combine(root, "UnavailableInstall");
+            Directory.Move(install, unavailable);
+            try
+            {
+                Assert.IsFalse(await shell.InitializeAsync());
+                Assert.IsFalse(shell.HasActiveLibraryProfile);
+                Assert.IsTrue(dialogs.MessageRequests.Count > 0);
+                using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                    values.LR2SongDBPath).OpenSongDbReadOnly();
+                Assert.AreEqual("previous-initial-run",
+                    db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName).run_id);
+            }
+            finally
+            {
+                Directory.Move(unavailable, install);
+            }
+
+            SettingsDialogViewModel dialog = shell.SettingDialog;
+            dialog.SetPresentationActive(true);
             string added = Directory.CreateDirectory(Path.Combine(root, "InitialB")).FullName;
-            shell.SettingDialog.AddBmsSearchRootPathsAsync([added]).GetAwaiter().GetResult();
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(shell.SettingDialog.CommitBmsRootsAsync(), "lr2-initial-settings-save");
+            await dialog.AddBmsSearchRootPathsAsync([added]);
+            await dialog.CommitBmsRootsAsync();
             CollectionAssert.Contains(TestLr2ConfigFactory.Load(values.LR2ConfigXmlPath).GetBMSSearchDirectoriesForChangeTracking(), added);
             File.WriteAllText(values.LR2ConfigXmlPath, "<external-broken");
+            await dialog.StartConfirmedEnvironmentAsync();
+            return shell.IsInitializationCompleted && shell.HasActiveLibraryProfile;
         });
     }
 

@@ -26,7 +26,7 @@ public sealed class InvalidBmsonFileException : Exception
 /// <summary>chart_infoから独立した、十進字句と全曲pulseに基づくbmson再生parserです。</summary>
 internal static class BmsonPlaybackParser
 {
-    private static readonly Regex NumberSyntax = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex NumberStringSyntax = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant);
 
     /// <summary>一回のbyte読取りからmetadata、固定刻み時計、共有slice計画を作ります。playable競合は進行統計だけを回復し、正常完了時にWARNを集約します。</summary>
     /// <remarks>
@@ -341,16 +341,29 @@ internal static class BmsonPlaybackParser
     }
     private static Fraction Number(JsonElement value)
     {
-        string token = value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty
-            : value.ValueKind == JsonValueKind.Number ? value.GetRawText() : throw new InvalidDataException("Expected a finite number.");
-        if (!NumberSyntax.IsMatch(token))
+        ReadOnlySpan<char> token;
+        if (value.ValueKind == JsonValueKind.Number)
         {
-            throw new FormatException("Invalid finite JSON number.");
+            // JsonDocumentが確認済みの数値字句を使い、係数と指数の上限はこの後で検査します。
+            token = value.GetRawText();
+        }
+        else if (value.ValueKind == JsonValueKind.String)
+        {
+            token = value.GetString().AsSpan();
+            if (!NumberStringSyntax.IsMatch(token))
+            {
+                throw new FormatException("Invalid finite JSON number.");
+            }
+        }
+        else
+        {
+            throw new InvalidDataException("Expected a finite number.");
         }
 
-        int exponentIndex = token.IndexOfAny(['e', 'E']);
-        string coefficient = exponentIndex < 0 ? token : token[..exponentIndex];
-        int digits = coefficient.Length - (coefficient[0] == '-' ? 1 : 0) - (coefficient.Contains('.') ? 1 : 0);
+        int exponentIndex = token.IndexOfAny('e', 'E');
+        ReadOnlySpan<char> coefficient = exponentIndex < 0 ? token : token[..exponentIndex];
+        int dot = coefficient.IndexOf('.');
+        int digits = coefficient.Length - (coefficient[0] == '-' ? 1 : 0) - (dot >= 0 ? 1 : 0);
         if (digits > 4096)
         {
             throw new InvalidDataException("The decimal coefficient exceeds 4096 digits.");
@@ -359,7 +372,7 @@ internal static class BmsonPlaybackParser
         int exponent = 0;
         if (exponentIndex >= 0)
         {
-            ReadOnlySpan<char> explicitExponent = token.AsSpan(exponentIndex + 1);
+            ReadOnlySpan<char> explicitExponent = token[(exponentIndex + 1)..];
             bool negative = explicitExponent[0] == '-';
             if (explicitExponent[0] is '+' or '-')
             {
@@ -379,9 +392,9 @@ internal static class BmsonPlaybackParser
                 exponent = -exponent;
             }
         }
-        int dot = coefficient.IndexOf('.');
         int scale = dot < 0 ? 0 : coefficient.Length - dot - 1;
-        var numerator = BigInteger.Parse(coefficient.Replace(".", string.Empty), CultureInfo.InvariantCulture);
+        ReadOnlySpan<char> integerText = dot < 0 ? coefficient : string.Concat(coefficient[..dot], coefficient[(dot + 1)..]);
+        var numerator = BigInteger.Parse(integerText, CultureInfo.InvariantCulture);
         if (numerator.IsZero)
         {
             return Fraction.Zero;

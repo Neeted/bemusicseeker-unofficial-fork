@@ -1,9 +1,12 @@
 using System.IO;
+using System.IO.Compression;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.Tests;
 
@@ -291,6 +294,71 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                 using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDb).OpenSongDbReadOnly();
                 Assert.AreEqual(2, db.Table<LR2SongDB.song>().Count());
             }
+        }
+        finally { await owner.WaitForIdleAsync(); }
+    }
+
+    /// <summary>通常ドロップは暗号化、日時欠落、サイズ不一致、展開先の種別衝突の実エントリ名と理由、または容量不足の原因を一度通知し、独立入力だけを導入します。</summary>
+    [TestMethod]
+    [DataRow("collection-encrypted.zip")]
+    [DataRow("collection-missing-mtime.7z")]
+    [DataRow("collection-truncated-body.zip")]
+    [DataRow("collection-insufficient-disk-space.zip")]
+    [DataRow("conflicting-paths.zip")]
+    [DoNotParallelize]
+    public async Task ProductionDrop_ReportsArchiveFailureAndInstallsTheIndependentInput(string fileName)
+    {
+        using var fixture = new ManagedArchiveInstallFixture();
+        await fixture.InitializeAsync();
+        string rejected = Path.Combine(fixture.Root, fileName);
+        if (fileName == "conflicting-paths.zip")
+        {
+            using ZipArchive archive = ZipFile.Open(rejected, ZipArchiveMode.Create);
+            archive.CreateEntry("readme/credits.txt");
+            archive.CreateEntry("README");
+        }
+        else { File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "archives", fileName), rejected); }
+        byte[] original = File.ReadAllBytes(rejected);
+        string normal = fixture.CreateInput("borrowed", "Normal");
+        bool notifiedWhileActive = false;
+        fixture.Dialogs.OnMessage = () => notifiedWhileActive |= fixture.Library.OperationAdmission.IsActive;
+        var owner = new PackageInstallWorkflowOwner(fixture.Dialogs, fixture.Library.OperationAdmission,
+            new ChartMutationActivityOwner(), new BmsLibraryPackageInstallMutationPort(),
+            new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
+        owner.AttachLibrary(fixture.Library);
+        PackageInstallFailure? failure = null;
+        owner.FailurePublished += value => failure = value;
+        try
+        {
+            Assert.IsTrue(owner.AcquireAndTryEnqueueDroppedPaths([rejected, normal]).Succeeded);
+            await owner.WaitForIdleAsync();
+
+            Assert.IsNull(failure);
+            Assert.IsFalse(notifiedWhileActive);
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+            string detail = fileName switch
+            {
+                "collection-encrypted.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveEncryptedDetail, "a.bms"),
+                "collection-missing-mtime.7z" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveLastWriteTimeMissingDetail, "a.bms"),
+                "collection-truncated-body.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchiveEntrySizeMismatchDetail, "a.wav"),
+                "collection-insufficient-disk-space.zip" => Resources.Warn_ArchiveExtractionDiskSpaceInsufficientDetail,
+                "conflicting-paths.zip" => string.Format(Resources.Warn_ArchiveDetailWithEntryName, Resources.Warn_ArchivePathTypeConflictDetail, "README"),
+                _ => throw new AssertFailedException(fileName)
+            };
+            Assert.AreEqual(0, fixture.Dialogs.ModelMessages);
+            UiMessageRequest warning = fixture.Dialogs.Messages.Single();
+            Assert.AreEqual(Resources.MessageBoxTitle_Warning, warning.Caption);
+            Assert.AreEqual(System.Windows.MessageBoxImage.Exclamation, warning.Icon);
+            Assert.AreEqual(string.Format(Resources.Warn_ArchiveExtractFailed, rejected, detail), warning.MessageBoxText);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(rejected));
+            ChartFile chart = fixture.Library.BmsCharts.Single();
+            Assert.AreEqual("Normal", chart.Title);
+            Assert.IsFalse(Directory.EnumerateFiles(fixture.InstallRoot, "a.*", SearchOption.AllDirectories).Any());
+            Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.SongDb).OpenSongDbReadOnly();
+            Assert.AreEqual(chart.Path, db.Table<LR2SongDB.song>().Single().path);
+            Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
         }
         finally { await owner.WaitForIdleAsync(); }
     }

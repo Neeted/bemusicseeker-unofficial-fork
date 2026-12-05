@@ -8,7 +8,10 @@ internal sealed class FileScanDiffCommitChunk
 {
     public List<string> DeletedBmsPaths { get; } = [];
 
-    public List<string> Lr2SongDbSyncEligibleBmsPaths { get; } = [];
+    private List<string> lr2SongDbSyncEligibleBmsPaths;
+
+    /// <summary>起動時の全体同期で再読取りを省略できるBMSパスです。確定後にだけ後段へ渡します。</summary>
+    public IReadOnlyList<string> Lr2SongDbSyncEligibleBmsPaths => lr2SongDbSyncEligibleBmsPaths is null ? [] : lr2SongDbSyncEligibleBmsPaths;
 
     public List<ChartFile> AddedBmsFiles { get; } = [];
 
@@ -73,14 +76,18 @@ internal sealed class FileScanDiffCommitChunk
         MutationCount++;
     }
 
+    /// <summary>起動時の再読取り省略候補として分配済みかを返します。</summary>
+    public bool ContainsLr2SongDbSyncEligibleBmsPath(string path) =>
+        lr2SongDbSyncEligibleBmsPaths?.Contains(path, StringComparer.OrdinalIgnoreCase) == true;
+
+    /// <summary>再読取り省略候補を保存対象のチャンクに含めます。</summary>
     public void AddLr2SongDbSyncEligibleBmsPath(string path)
     {
-        if (string.IsNullOrWhiteSpace(path)
-            || Lr2SongDbSyncEligibleBmsPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path) || ContainsLr2SongDbSyncEligibleBmsPath(path))
         {
             return;
         }
-        Lr2SongDbSyncEligibleBmsPaths.Add(path);
+        (lr2SongDbSyncEligibleBmsPaths ??= []).Add(path);
     }
 
     public void AddDeletedBmsonPath(string path)
@@ -171,7 +178,10 @@ internal sealed class FileScanDiffCommitChunk
             return;
         }
         DeletedBmsPaths.AddRange(source.DeletedBmsPaths);
-        Lr2SongDbSyncEligibleBmsPaths.AddRange(source.Lr2SongDbSyncEligibleBmsPaths);
+        if (source.lr2SongDbSyncEligibleBmsPaths != null)
+        {
+            (lr2SongDbSyncEligibleBmsPaths ??= []).AddRange(source.lr2SongDbSyncEligibleBmsPaths);
+        }
         AddedBmsFiles.AddRange(source.AddedBmsFiles);
         UpdatedBmsDates.AddRange(source.UpdatedBmsDates);
         DeletedBmsonPaths.AddRange(source.DeletedBmsonPaths);

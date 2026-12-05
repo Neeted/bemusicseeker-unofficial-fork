@@ -18,6 +18,7 @@ namespace BeMusicSeeker.Tests;
 
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class Lr2PlayHistorySchemaUiTests
 {
     /// <summary>このケースのモデルと接続で共有するDBの所有者です。</summary>
@@ -55,7 +56,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(schemaDialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), schemaDialogs: schemaDialogs);
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(schemaDialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), schemaDialogs: schemaDialogs, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         const string scoreDbPath = "C:\\lr2\\score.db";
         SetPrivateField(settingDialog, "operationModeLR2DB", true);
         SetPrivateField(settingDialog, "lr2PlayHistoryScoreDbPath", scoreDbPath);
@@ -158,7 +159,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(),
-            operationAdmission: composition.OperationAdmission, applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)));
+            operationAdmission: composition.OperationAdmission, applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         IDisposable? held = null;
         if (blockedDomain == "initializing") { owner.ProgressHub.StartupProgress.SetStartupUiInteractionBlocked(true); }
         else { Assert.IsTrue((blockedDomain == "library" ? composition.OperationAdmission : composition.PlaylistOperationAdmission).TryEnter(out held)); }
@@ -215,7 +216,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
                     cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: dialogs, schemaWindowDialogs: dialogs,
                     externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: ApplicationPathPolicy.Current,
                     audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new TestAudioSettingsGateway(),
-                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), operationAdmission: composition.OperationAdmission, applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)));
+                    audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), operationAdmission: composition.OperationAdmission, applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                 string draft = StageDifferentSchemaCandidate(dialog, root);
                 byte[] saved = File.ReadAllBytes(Path.Combine(root, "user.config"));
                 byte[] sourceBefore = File.ReadAllBytes(score);
@@ -320,7 +321,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)));
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
 
 
             string candidate = StageDifferentSchemaCandidate(settingDialog, directoryPath);
@@ -416,7 +417,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)));
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
 
 
             string candidate = StageDifferentSchemaCandidate(settingDialog, directoryPath);
@@ -497,7 +498,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
             applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
-            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)));
+            audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
 
 
             string candidate = StageDifferentSchemaCandidate(settingDialog, directoryPath);

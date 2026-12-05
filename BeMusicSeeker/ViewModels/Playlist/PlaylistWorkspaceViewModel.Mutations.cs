@@ -476,45 +476,22 @@ public sealed partial class PlaylistWorkspaceViewModel
                 {
                     return;
                 }
-                if (sourceRows.All(GridRowResolver.IsPlaylistRow))
-                {
-                    List<BMSTableEntry> entriesFromTarget = [.. sourceRows
-                        .Select(GridRowResolver.GetPlaylistEntry)
-                        .Where(entry => entry != null && entry.parent == activeTable)];
-                    List<BMSTableEntry> entriesAlreadyInFolder = [.. entriesFromTarget
-                        .Where(entry => string.Equals(entry.folder ?? string.Empty, folderName, StringComparison.Ordinal))];
-                    if (activeTable.entry_type == LR2SongDBExtended.playlist.EntryUnitType.Folder
-                        && isRootFolderDrop)
-                    {
-                        entriesToRemove.AddRange(entriesFromTarget);
-                    }
-                    else
-                    {
-                        sourceRows = [.. sourceRows
-                            .Where(row => !entriesAlreadyInFolder.Contains(GridRowResolver.GetPlaylistEntry(row)))];
-                        if (sourceRows.Count == 0)
-                        {
-                            return;
-                        }
-                        entriesToRemove.AddRange(entriesFromTarget.Except(entriesAlreadyInFolder));
-                    }
-                }
-
                 if (activeTable.entry_type == LR2SongDBExtended.playlist.EntryUnitType.Folder
                     && isRootFolderDrop)
                 {
                     entriesToAdd.AddRange(sourceRows
                         .Where(ShouldPreserveEntryForRootFolderDrop)
-                        .Select(row => CreateDropEntry(row, null, library))
+                        .Select(row => CreateDropEntry(row, null, library, activeTable, folderName, entriesToRemove))
                         .Where(entry => entry != null));
-                    folderMutations.AddRange(BuildRootFolderDropMutations(sourceRows, activeTable, library));
+                    folderMutations.AddRange(BuildRootFolderDropMutations(sourceRows, activeTable, library, entriesToRemove));
                 }
                 else
                 {
                     entriesToAdd.AddRange(sourceRows
-                        .Select(row => CreateDropEntry(row, ResolveDropChart(row), library))
+                        .Select(row => CreateDropEntry(row, ResolveDropChart(row), library, activeTable, folderName, entriesToRemove))
                         .Where(entry => entry != null));
                 }
+                if (entriesToAdd.Count == 0 && folderMutations.Count == 0) { return; }
             }
             finally
             {
@@ -699,11 +676,17 @@ public sealed partial class PlaylistWorkspaceViewModel
     }
 
     /// <summary>詳細行は追加日時を含む現在の永続編集値を複製し、譜面・履歴行は所持譜面から新しい追加候補を作ります。表示補完URLは永続化しません。</summary>
-    private static BMSTableEntry CreateDropEntry(object row, ChartFile chart, BMSLibrary library, IEnumerable<string> orgMd5s = null)
+    private static BMSTableEntry CreateDropEntry(object row, ChartFile chart, BMSLibrary library, BMSTable table, string destination,
+        List<BMSTableEntry> removals, IEnumerable<string> orgMd5s = null)
     {
         BMSTableEntry entry = GridRowResolver.GetPlaylistEntry(row);
         if (entry != null)
         {
+            if (entry.parent == table)
+            {
+                if (entry.folder == destination) { return null; }
+                removals.Add(entry);
+            }
             BMSTableEntry duplicate = entry.Duplicate();
             duplicate.adddate = entry.adddate;
             return duplicate;
@@ -715,7 +698,8 @@ public sealed partial class PlaylistWorkspaceViewModel
     private IReadOnlyCollection<PlaylistDropFolderMutation> BuildRootFolderDropMutations(
         IReadOnlyCollection<object> sourceRows,
         BMSTable table,
-        BMSLibrary library)
+        BMSLibrary library,
+        List<BMSTableEntry> removals)
     {
         List<PlaylistDropFolderMutation> mutations = [];
         List<string> workingFolderOrder = [.. (table.Folder_order ?? [])];
@@ -766,7 +750,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                 targetFolder = newFolderName;
             }
             List<BMSTableEntry> plannedEntries = [.. directoryRows.Select(item =>
-                CreateDropEntry(item.Row, item.Chart, library, orgMd5s))];
+                CreateDropEntry(item.Row, item.Chart, library, table, targetFolder, removals, orgMd5s)).Where(entry => entry != null)];
+            if (plannedEntries.Count == 0) { continue; }
             if (!workingEntriesByFolder.TryGetValue(targetFolder, out List<BMSTableEntry> plannedFolderEntries))
             {
                 plannedFolderEntries = [];
@@ -890,8 +875,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         foreach (BmtTableExportService.FileOperationFailure failure in failures)
         {
             var notification = new PlaylistOperationNotificationOwner.OperationNotification(
-                PlaylistOperationNotificationOwner.OperationNotificationText.FromResource(
-                    nameof(Resources.Beatoraja_bmt_output_failure_format), failure.Path, failure.Cause),
+                PlaylistOperationNotificationOwner.OperationNotificationText.FromResourceWithPaths(
+                    nameof(Resources.Beatoraja_bmt_output_failure_format), [failure.Path, failure.Cause], hasCause: true),
                 nameof(Resources.MessageBoxTitle_Warning),
                 PlaylistOperationNotificationOwner.OperationNotificationSeverity.Warning,
                 isBmtOutputFailure: true);

@@ -9,10 +9,10 @@ using Ribbit.Logging;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>One optional, bounded deletion report after the operation has released its leases.</summary>
+/// <summary>削除の受付を解放した後に、異常結果を一度だけ報告します。</summary>
 internal static class LibraryChartRemovalReport
 {
-    /// <summary>確定成功・物理欠落・物理失敗・事前未解決を表示し、パスの再観測や回復を約束しません。</summary>
+    /// <summary>確定成功・物理欠落・物理失敗・事前未解決を示し、選んだ対象のパスを全文表示します。</summary>
     internal static UiMessageRequest Create(LibraryChartRemovalOutcome outcome, Exception failure = null,
         CultureInfo culture = null)
     {
@@ -35,16 +35,14 @@ internal static class LibraryChartRemovalReport
         if (outcome.RegistrationFailure != null) { body += Environment.NewLine + Localized(nameof(Resources.LibraryChartRemovalReport_RegistrationFailed)); }
         body += Environment.NewLine + Localized(nameof(Resources.LibraryChartRemovalReport_Targets))
             + Environment.NewLine + string.Join(Environment.NewLine, outcome.Targets.Select(target => target.Path)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Take(3).Select(path => FileDbMutationReport.Limit(path, 240)));
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(3));
         foreach (Exception error in new[] { outcome.CatalogFailure, outcome.RegistrationFailure, failure }.Concat(outcome.Targets.Select(target => target.Failure))
             .Where(error => error != null).Distinct().Take(3))
         {
             body += Environment.NewLine + FileDbMutationReport.Limit(error.Message, 400);
         }
 
-        string guidance = FileDbMutationReport.Limit(Localized(nameof(Resources.LibraryChartRemovalReport_Guidance)), 1024);
-        body = FileDbMutationReport.Limit(body, 4096 - Environment.NewLine.Length - guidance.Length)
-            + Environment.NewLine + guidance;
+        body += Environment.NewLine + FileDbMutationReport.Limit(Localized(nameof(Resources.LibraryChartRemovalReport_Guidance)), 1024);
         return UiMessageRequest.CreateError(body, Localized(nameof(Resources.LibraryChartRemovalReport_Title)));
     }
 

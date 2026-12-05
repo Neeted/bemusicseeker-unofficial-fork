@@ -42,6 +42,7 @@ public sealed class PlaylistImportDialogTests
     }
 
     /// <summary>標準と拡大フォントの実描画でURI入力と全footerが領域内に収まり重ならない。文字拡大と短文/大量長文を跨いで右下16 DIP保護・枠内2 DIP・末尾文字の非遮蔽を確認する。</summary>
+    /// <remarks>長い無効行一覧は読取専用の表示欄で部分選択・全選択でき、入力と操作ボタンを残して末尾へスクロールできます。</remarks>
     [DoNotParallelize]
     [TestMethod]
     public void Presentation_ContainsUriInputAboveFooterAtDefaultAndFontScale()
@@ -124,9 +125,24 @@ public sealed class PlaylistImportDialogTests
                         $"フォント{fontSize}で入力領域{inputBounds}がfooter上端{footerTop}を越えない。");
                 }
                 TextElement.SetFontSize(dialog, 12d);
-                SetText(input, string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(i => "invalid URI line " + i)));
+                string invalidLines = string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(i => "invalid URI line " + i));
+                SetText(input, invalidLines);
                 ((Button)dialog.FindName("addUriButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 host.UpdateLayout();
+                var message = (TextBox)dialog.FindName("operationMessage");
+                Assert.IsTrue(message.IsEnabled && message.IsReadOnly);
+                Assert.AreEqual(TextWrapping.Wrap, message.TextWrapping);
+                StringAssert.Contains(message.Text, invalidLines);
+                message.Select(message.Text.IndexOf("URI", StringComparison.Ordinal), 3);
+                Assert.AreEqual("URI", message.SelectedText);
+                Assert.IsTrue(ApplicationCommands.Copy.CanExecute(null, message));
+                ApplicationCommands.SelectAll.Execute(null, message);
+                Assert.AreEqual(message.Text, message.SelectedText);
+                message.ScrollToEnd();
+                host.UpdateLayout();
+                Assert.IsTrue(message.ActualHeight <= 100 && message.VerticalOffset > 0);
+                Rect end = message.GetRectFromCharacterIndex(message.Text.Length - 1);
+                Assert.IsTrue(!end.IsEmpty && end.Top >= 0 && end.Bottom <= message.ActualHeight);
                 foreach (Button footerButton in footerButtons)
                 {
                     AssertVisualBoundsInside(content, footerButton);
@@ -338,7 +354,7 @@ public sealed class PlaylistImportDialogTests
                 var selected = (ListBox)dialog.FindName("selectedCandidates");
                 Assert.AreEqual(3, selected.Items.Count);
                 Assert.AreEqual(mixedInput, input.Text);
-                var message = (TextBlock)dialog.FindName("operationMessage");
+                var message = (TextBox)dialog.FindName("operationMessage");
                 StringAssert.Contains(message.Text, "not a uri");
                 Assert.IsFalse(message.Text.Contains("https://example.test/direct", StringComparison.Ordinal));
                 Assert.AreEqual(0, calls);
@@ -384,7 +400,7 @@ public sealed class PlaylistImportDialogTests
                 {
                     Assert.IsTrue(dialog.IsVisible);
                     Assert.AreEqual(1, vm.SelectedCount);
-                    Assert.AreEqual(vm.Message, ((TextBlock)dialog.FindName("operationMessage")).Text);
+                    Assert.AreEqual(vm.Message, ((TextBox)dialog.FindName("operationMessage")).Text);
                     Assert.IsFalse(string.IsNullOrEmpty(vm.Message));
                     if (status == PlaylistImportStartStatus.NoTargets)
                     {
@@ -654,7 +670,7 @@ public sealed class PlaylistImportDialogTests
                         Assert.IsTrue(counts.Top >= GetVisualBounds(dialog, selected).Bottom);
                         Rect clear = GetVisualBounds(dialog, (Button)dialog.FindName("clearSelectedButton"));
                         Assert.IsTrue(counts.Right <= clear.Left && counts.Top < clear.Bottom && counts.Bottom > clear.Top);
-                        Assert.AreEqual(0d, ((ScrollViewer)dialog.FindName("operationMessageHost")).ActualHeight);
+                        Assert.AreEqual(0d, ((TextBox)dialog.FindName("operationMessage")).ActualHeight);
                         // タブは左列だけに置き、右の選択一覧はタブ列と横に並んで上端から常時表示する。
                         var selectedPane = (FrameworkElement)selected.Parent;
                         Rect tabsBounds = GetVisualBounds(dialog, navigation);

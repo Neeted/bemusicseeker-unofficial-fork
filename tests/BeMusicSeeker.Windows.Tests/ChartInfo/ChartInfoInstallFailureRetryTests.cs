@@ -18,6 +18,7 @@ namespace BeMusicSeeker.Tests;
 /// 譜面情報の導入、解析失敗、警告、再評価、DB競合の境界を確認します。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartInfoInstallFailureRetryTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

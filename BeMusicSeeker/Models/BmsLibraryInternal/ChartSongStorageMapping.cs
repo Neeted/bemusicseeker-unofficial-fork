@@ -123,15 +123,17 @@ internal static class ChartSongStorageMapping
             stagefile = chart.Stagefile,
             updated_at = chart.LastWriteTimeUtc
         };
+    /// <summary>外部songの生列を保存行へ写します。32文字のhashの字種検査と小文字化は保存行が担います。</summary>
     internal static LR2SongDB.song FromRawSongValues(string[] values)
     {
         if (values == null)
         {
             throw new ArgumentNullException(nameof(values));
         }
+        string hash = GetRawValue(values, 0);
         var file = new LR2SongDB.song
         {
-            hash = NormalizeMd5HashFromDb(GetRawValue(values, 0)),
+            hash = hash?.Length == 32 ? hash : null,
             title = GetRawValue(values, 1),
             subtitle = GetRawValue(values, 2),
             artist = GetRawValue(values, 3),
@@ -179,22 +181,4 @@ internal static class ChartSongStorageMapping
             ? parsed
             : null;
     }
-
-    private static string NormalizeMd5HashFromDb(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value.Length != 32)
-        {
-            return null;
-        }
-        for (int i = 0; i < value.Length; i++)
-        {
-            char c = value[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-            {
-                return null;
-            }
-        }
-        return value.ToLowerInvariant();
-    }
-
 }

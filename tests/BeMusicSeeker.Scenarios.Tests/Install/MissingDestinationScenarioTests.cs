@@ -31,7 +31,7 @@ public sealed class MissingDestinationScenarioTests
                 Assert.IsTrue(drop.Generation > 0);
                 Assert.IsNull(drop.Failure, drop.Failure?.StackTrace);
                 Assert.IsNotNull(drop.Result);
-                Assert.IsFalse(drop.Result.HasRequiredFailure || drop.Result.SynchronizationIncomplete);
+                Assert.IsFalse(drop.Result.HasRequiredFailure);
                 Assert.AreEqual(0, drop.Result.Failures.Length);
                 Assert.AreEqual(0, drop.Result.UnprocessedPackageCount);
                 AssertDestination(await app.NavigatePackagesAsync(true, deadline), fixture, null, checkDestination: false);

@@ -291,7 +291,7 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
                 Org_md5 = [];
                 return;
             }
-            Org_md5 = parseOrgMd5(value);
+            _orgMd5 = parseOrgMd5(value);
         }
     }
 
@@ -311,7 +311,6 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
 
     public BMSTableEntry()
     {
-        Org_md5 = [];
         base.adddate = DateTime.Now;
     }
 
@@ -452,12 +451,17 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         else if (TryGetNonNullProperty(dataJson, "level", out JToken levelToken))
         {
             string levelText = levelToken.Type is JTokenType.Integer or JTokenType.Float ? Convert.ToString(((JValue)levelToken).Value, CultureInfo.InvariantCulture) : levelToken.ToString();
-            MatchCollection matchCollection = numParseRegex.Matches(levelText);
-            if (levelToken.Type is JTokenType.Integer or JTokenType.Float || matchCollection.Count == 1)
+            if (levelToken.Type is JTokenType.Integer or JTokenType.Float)
             {
-                base.level = levelToken.Type is JTokenType.Integer or JTokenType.Float
-                    ? levelToken.Value<double>()
-                    : double.TryParse(matchCollection[0].ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double result) ? result : null;
+                base.level = levelToken.Value<double>();
+            }
+            else
+            {
+                MatchCollection matches = numParseRegex.Matches(levelText);
+                if (matches.Count == 1 && double.TryParse(matches[0].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                {
+                    base.level = number;
+                }
             }
             base.folder = parent != null
                 ? parent.ConvertCompatibleLevelNameToFolderName(levelText)
@@ -491,44 +495,25 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         {
             base.name_diff = nameDiffToken.ToString();
         }
-        try
+        if (TryGetNonNullProperty(dataJson, "org_md5s", out JToken orgMd5sToken))
         {
-            if (TryGetNonNullProperty(dataJson, "org_md5s", out JToken orgMd5sToken))
+            if (orgMd5sToken is JArray parents)
             {
-                if (orgMd5sToken is not JArray orgMd5sArray)
+                foreach (JToken parentHash in parents)
                 {
-                    throw new FormatException("org_md5s must be an array.");
+                    string hash = parentHash.ToString().Trim();
+                    if (hash.Length == 0 || hash.Equals("null", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    if (!LR2SongDB.md5HashRegex.IsMatch(hash)) { _orgMd5.Clear(); break; }
+                    _orgMd5.Add(hash.ToLowerInvariant());
                 }
-                Org_md5 = [.. orgMd5sArray.Select(e => e.ToString())];
-            }
-            else if (TryGetNonNullProperty(dataJson, "org_md5", out JToken orgMd5Token) && !string.IsNullOrWhiteSpace(orgMd5Token.ToString()))
-            {
-                Org_md5.Add(orgMd5Token.ToString());
             }
         }
-        catch (FormatException)
+        else if (TryGetNonNullProperty(dataJson, "org_md5", out JToken orgMd5Token))
         {
+            string hash = orgMd5Token.ToString();
+            if (LR2SongDB.md5HashRegex.IsMatch(hash)) { _orgMd5.Add(hash.Trim().ToLowerInvariant()); }
         }
-        if (md5 != null)
-        {
-            md5 = md5.ToLowerInvariant();
-        }
-        if (sha256 != null)
-        {
-            sha256 = sha256.ToLowerInvariant();
-        }
-        if (string.IsNullOrWhiteSpace(md5) && !string.IsNullOrWhiteSpace(sha256))
-        {
-            playlistHashIdentityKind = PlaylistHashIdentityKind.Sha256Only;
-        }
-        if (Org_md5.Count() == 0 || Org_md5.All(_md5 => LR2SongDB.md5HashRegex.IsMatch(_md5)))
-        {
-            Org_md5 = [.. Org_md5.Select(_md5 => _md5 = _md5.ToLowerInvariant())];
-        }
-        else
-        {
-            Org_md5 = [];
-        }
+        if (md5 == null && sha256 != null) { playlistHashIdentityKind = PlaylistHashIdentityKind.Sha256Only; }
         if (!string.IsNullOrWhiteSpace(base.lr2_bmsid) && !Regex.IsMatch(base.lr2_bmsid, "^[\\d]+$"))
         {
             base.lr2_bmsid = null;
@@ -549,7 +534,7 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         obj.adddate = DateTime.Now;
         obj.parent = null;
         obj.playlist_id = null;
-        obj.Org_md5 = [.. Org_md5 ?? []];
+        obj.Org_md5 = Org_md5;
         obj.ClearRuntimeUrlCompletions();
         return obj;
     }
@@ -558,7 +543,7 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
     {
         var snapshot = (BMSTableEntry)MemberwiseClone();
         snapshot.parent = null;
-        snapshot.Org_md5 = [.. Org_md5 ?? []];
+        snapshot.Org_md5 = Org_md5;
         return snapshot;
     }
 
@@ -567,55 +552,54 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         folder, lr2_bmsid, Url, Url_diff, EffectiveUrl, EffectiveUrlDiff, name_diff,
         comment, memo, adddate, is_removed, org_md5);
 
-    /// <summary>URL 編集の空白だけの入力を未設定へ、それ以外を絶対 URI へ変換し、画面受付と保存候補で同じ検査を使います。</summary>
-    /// <param name="text">利用者の URL 入力。</param>
-    /// <param name="uri">受理した絶対 URI。空白だけの入力では null。</param>
-    /// <returns>未設定または有効な絶対 URI として受理できる場合は true。</returns>
-    internal static bool TryParseEditedUrl(string text, out Uri uri)
+    /// <summary>詳細セルの入力を一度解析し、画面の受理判定と保存候補への適用に同じ値を渡します。</summary>
+    internal readonly struct EditDraft
     {
-        uri = null;
-        return string.IsNullOrWhiteSpace(text) || Uri.TryCreate(text, UriKind.Absolute, out uri);
-    }
+        private readonly string text;
+        private readonly Uri uri;
+        private readonly double? number;
+        internal string PropertyName { get; }
+        internal bool IsValid { get; }
 
-    /// <summary>ENTRY編集の数値全体を地域非依存で検査します。外部表の装飾level抽出とは文法を分けます。</summary>
-    /// <param name="text">確定するセル全文。空白だけなら未設定にします。</param>
-    /// <param name="value">受理した有限値または未設定のnull。</param>
-    /// <returns>Invariant Float全体または空白として受理できる場合はtrue。</returns>
-    internal static bool TryParseEditedLevel(string text, out double? value)
-    {
-        value = null;
-        if (string.IsNullOrWhiteSpace(text)) { return true; }
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) || !double.IsFinite(number)) { return false; }
-        value = number;
-        return true;
-    }
-
-    /// <summary>空白のLevelはnull、非空のLevelは固定dotの有限数値全体として保存候補へ適用します。URLの空白は解除します。</summary>
-    /// <exception cref="FormatException">LevelがInvariant Float全体または有限値に適合しません。</exception>
-    /// <exception cref="UriFormatException">非空URLが絶対URIとして無効です。</exception>
-    internal void ApplyEditDraft(string propertyName, string text)
-    {
-        switch (propertyName)
+        internal EditDraft(string propertyName, string text)
         {
-            case "Level":
-            case nameof(level):
-                if (!TryParseEditedLevel(text, out double? number))
-                {
-                    throw new FormatException(BeMusicSeeker.Properties.Resources.Error_PlaylistEntryLevelFormat);
-                }
-                level = number;
-                break;
-            case nameof(Url):
-            case nameof(Url_diff):
-                if (!TryParseEditedUrl(text, out Uri uri))
-                {
-                    throw new UriFormatException("Playlist edit requires an absolute URI.");
-                }
-                if (propertyName == nameof(Url)) { Url = uri; } else { Url_diff = uri; }
-                break;
-            case nameof(comment): comment = text; break;
-            case nameof(memo): memo = text; break;
-            default: throw new ArgumentOutOfRangeException(nameof(propertyName));
+            PropertyName = propertyName;
+            this.text = text;
+            IsValid = true;
+            switch (propertyName)
+            {
+                case "Level":
+                case nameof(level):
+                    if (string.IsNullOrWhiteSpace(text)) { break; }
+                    IsValid = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && double.IsFinite(parsed);
+                    number = parsed;
+                    break;
+                case nameof(Url):
+                case nameof(Url_diff):
+                    IsValid = string.IsNullOrWhiteSpace(text) || Uri.TryCreate(text, UriKind.Absolute, out uri);
+                    break;
+            }
+        }
+
+        /// <summary>保存候補に受理値を適用します。画面を経由しない呼出しでも無効なLEVEL・URLは変更前に拒否します。</summary>
+        internal void ApplyTo(BMSTableEntry entry)
+        {
+            switch (PropertyName)
+            {
+                case "Level":
+                case nameof(level):
+                    if (!IsValid) { throw new FormatException(BeMusicSeeker.Properties.Resources.Error_PlaylistEntryLevelFormat); }
+                    entry.level = number;
+                    break;
+                case nameof(Url):
+                case nameof(Url_diff):
+                    if (!IsValid) { throw new UriFormatException("Playlist edit requires an absolute URI."); }
+                    if (PropertyName == nameof(Url)) { entry.Url = uri; } else { entry.Url_diff = uri; }
+                    break;
+                case nameof(comment): entry.comment = text; break;
+                case nameof(memo): entry.memo = text; break;
+                default: throw new ArgumentOutOfRangeException(nameof(PropertyName));
+            }
         }
     }
 
@@ -781,15 +765,16 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
     {
         try
         {
-            if (new Uri(value, UriKind.RelativeOrAbsolute).IsAbsoluteUri)
+            Uri uri = new(value, UriKind.RelativeOrAbsolute);
+            if (uri.IsAbsoluteUri)
             {
                 if (isDiff)
                 {
-                    _urlDiff = new Uri(value, UriKind.Absolute);
+                    _urlDiff = uri;
                 }
                 else
                 {
-                    _url = new Uri(value, UriKind.Absolute);
+                    _url = uri;
                 }
             }
             else if (parent != null)
@@ -823,7 +808,7 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         _orgMd5 = normalizeOrgMd5Collection(_orgMd5);
         if (_orgMd5.Count == 0)
         {
-            _orgMd5 = normalizeOrgMd5Collection(parseOrgMd5(deferredOrgMd5Raw));
+            _orgMd5 = parseOrgMd5(deferredOrgMd5Raw);
         }
         deferredOrgMd5Raw = null;
     }
@@ -841,7 +826,7 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
             {
                 return [];
             }
-            return [.. array.Select(e => e.ToString())];
+            return normalizeOrgMd5Collection(array.Select(e => e.ToString()));
         }
         catch (JsonException)
         {
@@ -852,8 +837,8 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
     private static List<string> normalizeOrgMd5Collection(IEnumerable<string> values)
     {
         return [.. (values ?? [])
-            .Where(value => !string.IsNullOrWhiteSpace(value) && !string.Equals(value.Trim(), "null", StringComparison.OrdinalIgnoreCase))
-            .Select(value => value.Trim())];
+            .Select(value => value?.Trim())
+            .Where(value => !string.IsNullOrEmpty(value) && !string.Equals(value, "null", StringComparison.OrdinalIgnoreCase))];
     }
 
     public string ToJson()

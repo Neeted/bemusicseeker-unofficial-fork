@@ -79,7 +79,7 @@ internal static class RuntimeIsolationProbe
     {
         RequireCount(arguments, 2);
         var session = new TemporaryDirectorySession(arguments[1]);
-        try { await session.StartCleanupStaleDirectoriesAsync(logWarning: ThrowCleanupFailure).ConfigureAwait(false); }
+        try { await session.StartAsync(null, logWarning: ThrowCleanupFailure).ConfigureAwait(false); }
         finally { await session.RemoveAllAsync(ThrowCleanupFailure).ConfigureAwait(false); }
         Program.WriteResult(new TemporaryCleanupResult(true));
         return 0;

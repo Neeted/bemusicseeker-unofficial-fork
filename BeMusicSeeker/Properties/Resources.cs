@@ -407,9 +407,6 @@ public class Resources
     /// <summary>後段の自動導入候補のうち、競合・取消で未開始となった件数を表示します。</summary>
     public static string PackageInstallReport_Unprocessed => ResourceManager.GetString("PackageInstallReport_Unprocessed", resourceCulture);
 
-    /// <summary>既存の整合条件により必要なLR2同期を実行できなかったことを表示します。</summary>
-    public static string PackageInstallReport_SynchronizationIncomplete => ResourceManager.GetString("PackageInstallReport_SynchronizationIncomplete", resourceCulture);
-
     /// <summary>取り込み用一時入力の回収失敗を、削除できなかった対象パスとともに表示します。</summary>
     public static string PackageInstallReport_InputCleanupFailure => ResourceManager.GetString("PackageInstallReport_InputCleanupFailure", resourceCulture);
 
@@ -667,6 +664,36 @@ public class Resources
 
 
     public static string Playlist_external_package_lookup_progress_label_format => ResourceManager.GetString("Playlist_external_package_lookup_progress_label_format", resourceCulture);
+
+    /// <summary>収集の入手先照会の段階です。</summary>
+    public static string Playlist_collection_lookup => ResourceManager.GetString("Playlist_collection_lookup", resourceCulture);
+
+    /// <summary>収集した入力の導入先を推定する段階です。</summary>
+    public static string Playlist_collection_estimate => ResourceManager.GetString("Playlist_collection_estimate", resourceCulture);
+
+    /// <summary>収集した譜面を導入する段階です。</summary>
+    public static string Playlist_collection_install => ResourceManager.GetString("Playlist_collection_install", resourceCulture);
+
+    /// <summary>収集の転送で受信量と既知の総量を MiB で示します。</summary>
+    public static string Playlist_collection_download_known => ResourceManager.GetString("Playlist_collection_download_known", resourceCulture);
+
+    /// <summary>収集の転送で総量が不明な場合に、受信量を MiB で示します。</summary>
+    public static string Playlist_collection_download_unknown => ResourceManager.GetString("Playlist_collection_download_unknown", resourceCulture);
+
+    /// <summary>自動収集の対象譜面数と、所持済み・導入・保留・未取得・取消の件数です。</summary>
+    public static string Msg_PlaylistCollectionResultCounts => ResourceManager.GetString("Msg_PlaylistCollectionResultCounts", resourceCulture);
+
+    /// <summary>自動収集で選択外の作品に確定した件数です。</summary>
+    public static string Msg_PlaylistCollectionResultAdditional => ResourceManager.GetString("Msg_PlaylistCollectionResultAdditional", resourceCulture);
+
+    /// <summary>自動収集で未取得となった譜面の内訳です。</summary>
+    public static string Msg_PlaylistCollectionResultMissing => ResourceManager.GetString("Msg_PlaylistCollectionResultMissing", resourceCulture);
+
+    /// <summary>自動収集中に停止した取得元の一覧です。</summary>
+    public static string Msg_PlaylistCollectionResultStoppedHosts => ResourceManager.GetString("Msg_PlaylistCollectionResultStoppedHosts", resourceCulture);
+
+    /// <summary>自動収集中に作品の導入に失敗したことを示します。</summary>
+    public static string Msg_PlaylistCollectionResultInstallFailed => ResourceManager.GetString("Msg_PlaylistCollectionResultInstallFailed", resourceCulture);
 
     public static string Playlist_sync_progress_label_format => ResourceManager.GetString("Playlist_sync_progress_label_format", resourceCulture);
 
@@ -1836,19 +1863,31 @@ public class Resources
     public static string Confirm_NormalInstallTitle => ResourceManager.GetString("Confirm_NormalInstallTitle", resourceCulture);
 
 
+    public static string Playlist_collect_unowned => ResourceManager.GetString("Playlist_collect_unowned", resourceCulture);
+
+
+    public static string Playlist_import_unowned_diffs => ResourceManager.GetString("Playlist_import_unowned_diffs", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_selected_rows => ResourceManager.GetString("Playlist_acquisition_scope_selected_rows", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_table => ResourceManager.GetString("Playlist_acquisition_scope_table", resourceCulture);
+
+
+    public static string Playlist_acquisition_scope_tables => ResourceManager.GetString("Playlist_acquisition_scope_tables", resourceCulture);
+
+
+    public static string Warn_PlaylistAcquisitionLargeSelection => ResourceManager.GetString("Warn_PlaylistAcquisitionLargeSelection", resourceCulture);
+
+
     public static string Confirm_SelectedPlaylistUrlDownload => ResourceManager.GetString("Confirm_SelectedPlaylistUrlDownload", resourceCulture);
-
-
-    public static string Warn_SelectedPlaylistUrlDownloadLargeSelection => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadLargeSelection", resourceCulture);
 
 
     public static string Msg_SelectedPlaylistUrlDownloadResult => ResourceManager.GetString("Msg_SelectedPlaylistUrlDownloadResult", resourceCulture);
 
 
     public static string Warn_SelectedPlaylistUrlDownloadNoTargets => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadNoTargets", resourceCulture);
-
-
-    public static string Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue", resourceCulture);
 
 
 
@@ -1868,16 +1907,23 @@ public class Resources
     public static string Confirm_SelectedPlaylistExternalPackageLookup => ResourceManager.GetString("Confirm_SelectedPlaylistExternalPackageLookup", resourceCulture);
 
 
-    public static string Warn_SelectedPlaylistExternalPackageLookup => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookup", resourceCulture);
-
-
     public static string Warn_SelectedPlaylistExternalPackageLookupNoTargets => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupNoTargets", resourceCulture);
 
 
-    public static string Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue => ResourceManager.GetString("Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue", resourceCulture);
+    /// <summary>対象表に取り込める未所持差分がないことを通知します。</summary>
+    public static string Warn_UnownedPlaylistDiffsNoTargets => ResourceManager.GetString("Warn_UnownedPlaylistDiffsNoTargets", resourceCulture);
 
 
-    public static string Msg_SelectedPlaylistExternalPackageLookupResult => ResourceManager.GetString("Msg_SelectedPlaylistExternalPackageLookupResult", resourceCulture);
+    /// <summary>対象表に自動収集に使える未所持譜面がないことを通知します。</summary>
+    public static string Warn_UnownedPlaylistCollectionNoTargets => ResourceManager.GetString("Warn_UnownedPlaylistCollectionNoTargets", resourceCulture);
+
+
+    /// <summary>自動収集の取得元がすべて無効であることを通知します。</summary>
+    public static string Warn_PlaylistCollectionNoSources => ResourceManager.GetString("Warn_PlaylistCollectionNoSources", resourceCulture);
+
+
+    /// <summary>有効MD5がなく自動収集から除外した明細数を表示します。</summary>
+    public static string Msg_PlaylistCollectionExcludedRows => ResourceManager.GetString("Msg_PlaylistCollectionExcludedRows", resourceCulture);
 
 
     public static string Warn_ElevatedProcessDragDropLimited => ResourceManager.GetString("Warn_ElevatedProcessDragDropLimited", resourceCulture);
@@ -2103,8 +2149,27 @@ public class Resources
 
     public static string Warn_ArchiveLastWriteTimeMissingDetail => ResourceManager.GetString("Warn_ArchiveLastWriteTimeMissingDetail", resourceCulture);
 
+    /// <summary>暗号化されたエントリを含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveEncryptedDetail => ResourceManager.GetString("Warn_ArchiveEncryptedDetail", resourceCulture);
+
+    /// <summary>書庫の宣言と実際のサイズが一致しない場合の拒否理由です。</summary>
+    public static string Warn_ArchiveEntrySizeMismatchDetail => ResourceManager.GetString("Warn_ArchiveEntrySizeMismatchDetail", resourceCulture);
+
+    /// <summary>Windows で使えない名前を含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveInvalidEntryNameDetail => ResourceManager.GetString("Warn_ArchiveInvalidEntryNameDetail", resourceCulture);
+
+    /// <summary>書庫内でファイルとフォルダの展開先が一致する場合の拒否理由です。</summary>
+    public static string Warn_ArchivePathTypeConflictDetail => ResourceManager.GetString("Warn_ArchivePathTypeConflictDetail", resourceCulture);
+
+    /// <summary>展開先の外を指すパスを含む書庫の拒否理由です。</summary>
+    public static string Warn_ArchiveUnsafePathDetail => ResourceManager.GetString("Warn_ArchiveUnsafePathDetail", resourceCulture);
+
+    /// <summary>書庫の拒否理由に対象のエントリ名を添える書式です。</summary>
+    public static string Warn_ArchiveDetailWithEntryName => ResourceManager.GetString("Warn_ArchiveDetailWithEntryName", resourceCulture);
+
 
     public static string Warn_ArchiveBundledSevenZipMissingDetail => ResourceManager.GetString("Warn_ArchiveBundledSevenZipMissingDetail", resourceCulture);
+    public static string Warn_ArchiveExtractionDiskSpaceInsufficientDetail => ResourceManager.GetString("Warn_ArchiveExtractionDiskSpaceInsufficientDetail", resourceCulture);
     public static string SettingValidation_SectionMessageFormat => ResourceManager.GetString("SettingValidation_SectionMessageFormat", resourceCulture);
 
     public static string Error_InvalidTableListUri => ResourceManager.GetString("Error_InvalidTableListUri", resourceCulture);
@@ -3787,6 +3852,10 @@ public class Resources
     public static string Network_url_download_max_file_size_label => ResourceManager.GetString("Network_url_download_max_file_size_label", resourceCulture);
     /// <summary>譜面・アーカイブの1ファイル上限の説明です。</summary>
     public static string Network_url_download_max_file_size_description => ResourceManager.GetString("Network_url_download_max_file_size_description", resourceCulture);
+    /// <summary>配布ページの解析上限の項目名です。</summary>
+    public static string Network_url_download_page_limit_label => ResourceManager.GetString("Network_url_download_page_limit_label", resourceCulture);
+    /// <summary>配布ページの解析上限の説明です。</summary>
+    public static string Network_url_download_page_limit_description => ResourceManager.GetString("Network_url_download_page_limit_description", resourceCulture);
     /// <summary>ファイル取得の待ち時間の項目名です。</summary>
     public static string Network_url_download_idle_timeout_label => ResourceManager.GetString("Network_url_download_idle_timeout_label", resourceCulture);
     /// <summary>ファイル取得の待ち時間の説明です。</summary>
@@ -3809,6 +3878,70 @@ public class Resources
     public static string Network_unit_seconds => ResourceManager.GetString("Network_unit_seconds", resourceCulture);
     /// <summary>通信設定の入力欄に添える、MiBの単位です。</summary>
     public static string Network_unit_mib => ResourceManager.GetString("Network_unit_mib", resourceCulture);
+    /// <summary>BMS自動収集の収集元の項目名です。</summary>
+    public static string Network_collection_sources_label => ResourceManager.GetString("Network_collection_sources_label", resourceCulture);
+    /// <summary>収集元の選択と優先順の説明です。</summary>
+    public static string Network_collection_sources_description => ResourceManager.GetString("Network_collection_sources_description", resourceCulture);
+    /// <summary>本体・差分URL取り込みの並列数の項目名です。</summary>
+    public static string Network_playlist_url_import_concurrency_label => ResourceManager.GetString("Network_playlist_url_import_concurrency_label", resourceCulture);
+    /// <summary>本体・差分URL取り込みで使う並列数の説明です。</summary>
+    public static string Network_playlist_url_import_concurrency_description => ResourceManager.GetString("Network_playlist_url_import_concurrency_description", resourceCulture);
+    /// <summary>同じホストへの同時取得数の項目名です。</summary>
+    public static string Network_url_download_host_concurrency_label => ResourceManager.GetString("Network_url_download_host_concurrency_label", resourceCulture);
+    /// <summary>同じホストへの同時取得数の説明です。</summary>
+    public static string Network_url_download_host_concurrency_description => ResourceManager.GetString("Network_url_download_host_concurrency_description", resourceCulture);
+    /// <summary>BMS自動収集の並列数の項目名です。</summary>
+    public static string Network_collection_concurrency_label => ResourceManager.GetString("Network_collection_concurrency_label", resourceCulture);
+    /// <summary>BMS自動収集の並列数の説明です。</summary>
+    public static string Network_collection_concurrency_description => ResourceManager.GetString("Network_collection_concurrency_description", resourceCulture);
+    /// <summary>本体・差分URL取り込みとBMS自動収集の並列数の入力欄に添える件数の単位です。</summary>
+    public static string Network_collection_concurrency_unit => ResourceManager.GetString("Network_collection_concurrency_unit", resourceCulture);
+    /// <summary>サーバー負荷を理由にBMS自動収集の並列数を5以下に勧める警告です。</summary>
+    public static string Network_collection_concurrency_warning => ResourceManager.GetString("Network_collection_concurrency_warning", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の項目名です。</summary>
+    public static string Network_bmssearch_interval_label => ResourceManager.GetString("Network_bmssearch_interval_label", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の説明です。</summary>
+    public static string Network_bmssearch_interval_description => ResourceManager.GetString("Network_bmssearch_interval_description", resourceCulture);
+    /// <summary>BMS SEARCH への照会間隔の入力欄に添えるミリ秒の単位です。</summary>
+    public static string Network_bmssearch_interval_unit => ResourceManager.GetString("Network_bmssearch_interval_unit", resourceCulture);
+    /// <summary>サーバー負荷を理由に照会間隔を600ミリ秒以上に勧める警告です。</summary>
+    public static string Network_bmssearch_interval_warning => ResourceManager.GetString("Network_bmssearch_interval_warning", resourceCulture);
+    /// <summary>詳細設定の一時フォルダの節の見出しです。</summary>
+    public static string TempDirectory_settings_section => ResourceManager.GetString("TempDirectory_settings_section", resourceCulture);
+    /// <summary>一時フォルダの節の説明です。次回起動から適用・空欄は既定・BeMusicSeekerフォルダを作る・BMSと同じドライブにすると速いことを伝えます。</summary>
+    public static string TempDirectory_settings_description => ResourceManager.GetString("TempDirectory_settings_description", resourceCulture);
+    /// <summary>一時フォルダの場所の入力欄の項目名です。</summary>
+    public static string TempDirectory_path_label => ResourceManager.GetString("TempDirectory_path_label", resourceCulture);
+    /// <summary>一時フォルダを選ぶフォルダ選択ダイアログの見出しです。</summary>
+    public static string TempDirectory_path_dialog => ResourceManager.GetString("TempDirectory_path_dialog", resourceCulture);
+    /// <summary>一時フォルダが完全修飾の絶対パスでないときの拒否理由です。起動時のフォールバックの原因にも使います。</summary>
+    public static string TempDirectory_error_not_absolute => ResourceManager.GetString("TempDirectory_error_not_absolute", resourceCulture);
+    /// <summary>一時フォルダが存在しないときの拒否理由です。</summary>
+    public static string TempDirectory_error_not_found => ResourceManager.GetString("TempDirectory_error_not_found", resourceCulture);
+    /// <summary>一時フォルダに作業領域を作れないときの拒否理由です。</summary>
+    public static string TempDirectory_error_not_usable => ResourceManager.GetString("TempDirectory_error_not_usable", resourceCulture);
+    /// <summary>一時フォルダが登録済みのBMSフォルダの中になるときの拒否理由です。</summary>
+    public static string TempDirectory_error_in_bms_root => ResourceManager.GetString("TempDirectory_error_in_bms_root", resourceCulture);
+    /// <summary>現在使用中の一時フォルダの場所の表示書式です。{0}は実際に使う管理ルートです。</summary>
+    public static string TempDirectory_current_location_format => ResourceManager.GetString("TempDirectory_current_location_format", resourceCulture);
+    /// <summary>指定した一時フォルダを使えず既定の場所を使っているときの設定画面の警告書式です。{0}は指定フォルダー、{1}は原因です。</summary>
+    public static string TempDirectory_fallback_warning => ResourceManager.GetString("TempDirectory_fallback_warning", resourceCulture);
+    /// <summary>起動時に、指定した一時フォルダを使えず既定の場所を使うことを知らせる警告の書式です。{0}は指定フォルダー、{1}は実際に使う場所、{2}は原因です。</summary>
+    public static string TempDirectory_startup_fallback_warning => ResourceManager.GetString("TempDirectory_startup_fallback_warning", resourceCulture);
+    /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
+    public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
+    /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>
+    public static string Network_integer_decrease => ResourceManager.GetString("Network_integer_decrease", resourceCulture);
+    /// <summary>自動収集元「GingerRush」の表示名です。</summary>
+    public static string Network_collection_source_GingerRush => ResourceManager.GetString("Network_collection_source_GingerRush", resourceCulture);
+    /// <summary>自動収集元「Konmai」の表示名です。</summary>
+    public static string Network_collection_source_Konmai => ResourceManager.GetString("Network_collection_source_Konmai", resourceCulture);
+    /// <summary>自動収集元「URL1/URL2」の表示名です。</summary>
+    public static string Network_collection_source_Urls => ResourceManager.GetString("Network_collection_source_Urls", resourceCulture);
+    /// <summary>自動収集元「BMS SEARCH」の表示名です。</summary>
+    public static string Network_collection_source_BmsSearch => ResourceManager.GetString("Network_collection_source_BmsSearch", resourceCulture);
+    /// <summary>自動収集元「LR2IR Archive」の表示名です。</summary>
+    public static string Network_collection_source_Lr2Ir => ResourceManager.GetString("Network_collection_source_Lr2Ir", resourceCulture);
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
 }

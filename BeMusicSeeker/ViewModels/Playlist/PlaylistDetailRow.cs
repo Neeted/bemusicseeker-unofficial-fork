@@ -57,6 +57,9 @@ internal sealed class PlaylistDetailRow : NotificationObject
 
     internal ChartFile Chart => source.Chart;
 
+    /// <summary>ライブラリから解決した譜面です。</summary>
+    internal ChartFile OwnedCurrent => source.OwnedCurrent;
+
     internal double? EntryLevelSortKey => source.EntryLevelSortKey;
 
     public string Title => source.Title;

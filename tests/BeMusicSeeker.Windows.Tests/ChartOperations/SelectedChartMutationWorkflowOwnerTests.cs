@@ -14,6 +14,7 @@ using static BeMusicSeeker.TestSupport.Components.SelectedChartMutationWorkflowO
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class SelectedChartMutationWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

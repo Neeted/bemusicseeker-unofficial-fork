@@ -50,18 +50,19 @@ internal static class RightClickProgramActionValidator
     }
 
     /// <summary>
-    /// Windows の引数分解規則を使って引数テンプレートを検証します。
+    /// Windows の引数分解規則でテンプレートを読み取り、成功時は展開に使うトークンを返します。
     /// </summary>
-    internal static RightClickProgramActionValidationErrorKind ValidateArgumentTemplate(string value)
+    internal static RightClickProgramActionValidationErrorKind ParseArgumentTemplate(string value, out ExternalProgramArgumentTemplate template)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
+            template = null;
             return RightClickProgramActionValidationErrorKind.ArgumentTemplateRequired;
         }
 
         if (ExternalProgramArgumentTemplate.TryParse(
             value,
-            out _,
+            out template,
             out ExternalProgramArgumentTemplateErrorKind errorKind,
             out _))
         {

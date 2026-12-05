@@ -1281,7 +1281,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>差分URLをブラウザで開く</value>
   </data>
   <data name="Find_external_package_from_playlist_md5" xml:space="preserve">
-    <value>外部APIから入手先を探す</value>
+    <value>選択した譜面を自動収集</value>
   </data>
   <data name="Backup_playlist" xml:space="preserve">
     <value>プレイリストのバックアップ</value>
@@ -1413,7 +1413,38 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>プレイリストURLからの取得 {0}/{1}件</value>
   </data>
   <data name="Playlist_external_package_lookup_progress_label_format" xml:space="preserve">
-    <value>外部サービスでパッケージの入手先を検索 {0}/{1}件</value>
+    <value>譜面を自動収集中　{0}/{1}件処理済み</value>
+  </data>
+  <data name="Playlist_collection_lookup" xml:space="preserve">
+    <value>入手先を探索中</value>
+  </data>
+  <data name="Playlist_collection_estimate" xml:space="preserve">
+    <value>導入先を推定中</value>
+  </data>
+  <data name="Playlist_collection_install" xml:space="preserve">
+    <value>導入中</value>
+  </data>
+  <data name="Playlist_collection_download_known" xml:space="preserve">
+    <value>受信中　{0:0.0} / {1:0.0} MiB</value>
+  </data>
+  <data name="Playlist_collection_download_unknown" xml:space="preserve">
+    <value>受信中　{0:0.0} MiB</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultCounts" xml:space="preserve">
+    <value>自動収集が完了しました。（対象 {0} 件）
+所持済み {1} / 導入 {2} / 保留 {3} / 未取得 {4} / 取消 {5}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultAdditional" xml:space="preserve">
+    <value>選択外の作品: 導入 {0} / 保留 {1}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultMissing" xml:space="preserve">
+    <value>未取得の内訳: 候補なし {0} / サイズ上限 {1} / 取得元の停止・通信失敗 {2} / 内容が一致しない・展開できない {3} / 未対応のURL {4}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultStoppedHosts" xml:space="preserve">
+    <value>停止した取得元: {0}</value>
+  </data>
+  <data name="Msg_PlaylistCollectionResultInstallFailed" xml:space="preserve">
+    <value>導入に失敗した作品があります。</value>
   </data>
   <data name="Playlist_sync_progress_label_format" xml:space="preserve">
     <value>プレイリストの同期 {0}/{1}</value>
@@ -2343,17 +2374,36 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Confirm_NormalInstallTitle" xml:space="preserve">
     <value>新規としてインストール</value>
   </data>
+  <data name="Playlist_collect_unowned" xml:space="preserve">
+    <value>未所持譜面を自動収集</value>
+  </data>
+  <data name="Playlist_import_unowned_diffs" xml:space="preserve">
+    <value>未所持差分を取り込む</value>
+  </data>
+  <data name="Playlist_acquisition_scope_selected_rows" xml:space="preserve">
+    <value>選択した譜面</value>
+  </data>
+  <data name="Playlist_acquisition_scope_table" xml:space="preserve">
+    <value>表「{0}」</value>
+  </data>
+  <data name="Playlist_acquisition_scope_tables" xml:space="preserve">
+    <value>選択した {0} 表</value>
+  </data>
   <data name="Confirm_SelectedPlaylistUrlDownload" xml:space="preserve">
-    <value>{1} の対象 URL {0} 件をダウンロードし、対応ファイルのみインストール処理へ渡します。
-ブラウザで開く必要がある URL は開かずにスキップします。
+    <value>対象：{2}
+{1} の対象 URL {0} 件を取得します。対応するファイルは通常の導入処理に渡し、ブラウザーで開く必要がある URL はスキップします。
 
 続行しますか？</value>
   </data>
-  <data name="Warn_SelectedPlaylistUrlDownloadLargeSelection" xml:space="preserve">
-    <value>対象 URL が {0} 件以上あります。
-ダウンロードしたファイルとアーカイブの解凍用一時ファイルは Windows の一時領域 (通常は C ドライブ) に作成されるため、空き容量に注意してください。
-ダウンロードや解凍処理に時間がかかる場合があります。
-特に本体 URL の取り込みではファイルサイズが大きくなりやすいため注意してください。</value>
+  <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
+    <value>対象：{1}
+対象譜面 {0} 件から未所持の譜面を探します。探索中に取得した配布物に含まれる未所持譜面は、対象外の作品も含めて導入します。本体は新規導入し、差分は導入先へ追加します。導入先が不明な取得物は保留します。入手には作者の正規配布元を優先してください。
+BMS SEARCH が有効な場合は、必要に応じて曲名と、分かる場合は作者名を BMS SEARCH に送信します。
+
+続行しますか？</value>
+  </data>
+  <data name="Warn_PlaylistAcquisitionLargeSelection" xml:space="preserve">
+    <value>対象が {0} 件以上あります。ダウンロードと解凍に使う一時領域の空き容量に注意してください。処理に時間がかかる場合があります。</value>
   </data>
   <data name="Msg_SelectedPlaylistUrlDownloadResult" xml:space="preserve">
     <value>プレイリスト URL 取り込み結果
@@ -2368,10 +2418,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Warn_SelectedPlaylistUrlDownloadNoTargets" xml:space="preserve">
     <value>選択範囲に対象 URL がありません。</value>
-  </data>
-  <data name="Warn_SelectedPlaylistUrlDownloadBlockedByInstallQueue" xml:space="preserve">
-    <value>インストール処理が実行中のため、URL 取り込みを開始できません。
-インストール処理の完了後、またはキャンセル後に再実行してください。</value>
   </data>
   <data name="Warn_DropInstallUnsupportedFormat" xml:space="preserve">
     <value>ドロップされたデータはファイルまたはフォルダとして受け取れませんでした。</value>
@@ -2388,38 +2434,20 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>別のライブラリ操作が実行中のため、操作を開始できません。
 完了後にもう一度実行してください。</value>
   </data>
-  <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
-    <value>選択範囲の譜面 MD5 {0} 件を外部 API に問い合わせ、見つかった本体パッケージをダウンロードして対応ファイルのみインストール処理へ渡します。
-ダウンロードしたファイルとアーカイブの解凍用一時ファイルは Windows の一時領域 (通常は C ドライブ) に作成されるため、空き容量に注意してください。
-ダウンロードや解凍処理に時間がかかる場合があります。
-ダウンロードされるのは譜面を含む本体パッケージです。必要に応じて保留画面から既所持先へマージしてください。
-
-続行しますか？</value>
-  </data>
-  <data name="Warn_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
-    <value>外部 API から得られる入手先は正規の入手手段とは言えない可能性があります。
-再配布が許諾されていない可能性があるため、できるだけ正規の入手先を探してください。
-この処理では、選択した譜面の MD5 を外部 API へ送信します。</value>
-  </data>
   <data name="Warn_SelectedPlaylistExternalPackageLookupNoTargets" xml:space="preserve">
-    <value>選択範囲に外部 API へ問い合わせ可能な MD5 がありません。</value>
+    <value>選択範囲に自動収集に使える MD5 を持つ譜面がありません。</value>
   </data>
-  <data name="Warn_SelectedPlaylistExternalPackageLookupBlockedByInstallQueue" xml:space="preserve">
-    <value>インストール処理が実行中のため、外部 API からの入手先検索を開始できません。
-インストール処理の完了後、またはキャンセル後に再実行してください。</value>
+  <data name="Warn_UnownedPlaylistDiffsNoTargets" xml:space="preserve">
+    <value>対象の表に取り込める差分 URL を持つ未所持譜面がありません。</value>
   </data>
-  <data name="Msg_SelectedPlaylistExternalPackageLookupResult" xml:space="preserve">
-    <value>外部 API 入手先検索結果
-
-対象 MD5: {0}
-ダウンロード成功: {1}
-入手先なし: {2}
-スキップ(成功済み URL): {3}
-スキップ(失敗済み URL): {4}
-スキップ(サイズ上限): {5}
-スキップ(非対応): {6}
-失敗: {7}
-キャンセルにより未処理: {8}</value>
+  <data name="Warn_UnownedPlaylistCollectionNoTargets" xml:space="preserve">
+    <value>対象の表に自動収集に使える MD5 を持つ未所持譜面がありません。</value>
+  </data>
+  <data name="Warn_PlaylistCollectionNoSources" xml:space="preserve">
+    <value>自動収集の取得元がすべて無効です。通信設定で取得元を有効にしてください。</value>
+  </data>
+  <data name="Msg_PlaylistCollectionExcludedRows" xml:space="preserve">
+    <value>有効な MD5 がないため、{0} 件の明細を自動収集の対象から外しました。</value>
   </data>
   <data name="Warn_ElevatedProcessDragDropLimited" xml:space="preserve">
     <value>BeMusicSeeker が管理者権限で起動しています。
@@ -2458,8 +2486,29 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_ArchiveLastWriteTimeMissingDetail" xml:space="preserve">
     <value>アーカイブ内ファイルに更新日時が記録されていません。</value>
   </data>
+  <data name="Warn_ArchiveEncryptedDetail" xml:space="preserve">
+    <value>パスワード付きの書庫は展開できません。</value>
+  </data>
+  <data name="Warn_ArchiveEntrySizeMismatchDetail" xml:space="preserve">
+    <value>展開したファイルのサイズが、書庫の記録と一致しません。書庫が壊れている可能性があります。</value>
+  </data>
+  <data name="Warn_ArchiveInvalidEntryNameDetail" xml:space="preserve">
+    <value>Windows で使用できない名前のファイルが含まれています。</value>
+  </data>
+  <data name="Warn_ArchivePathTypeConflictDetail" xml:space="preserve">
+    <value>書庫内のファイルとフォルダが同じ展開先を使用しています。</value>
+  </data>
+  <data name="Warn_ArchiveUnsafePathDetail" xml:space="preserve">
+    <value>展開先の外を指すパスが含まれています。</value>
+  </data>
+  <data name="Warn_ArchiveDetailWithEntryName" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
   <data name="Warn_ArchiveBundledSevenZipMissingDetail" xml:space="preserve">
     <value>同梱のアーカイブ展開ライブラリが見つかりません。</value>
+  </data>
+  <data name="Warn_ArchiveExtractionDiskSpaceInsufficientDetail" xml:space="preserve">
+    <value>アーカイブの展開先に十分な空き容量がありません。</value>
   </data>
   <data name="Error_BmsFolderMergeFailed" xml:space="preserve">
     <value>BMSフォルダのマージ中にエラーが発生したため中断しました。
@@ -3961,9 +4010,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="PackageInstallReport_Unprocessed" xml:space="preserve">
     <value>自動インストール未実行: {0} 件</value>
   </data>
-  <data name="PackageInstallReport_SynchronizationIncomplete" xml:space="preserve">
-    <value>LR2との同期が完了していません。</value>
-  </data>
   <data name="PackageInstallReport_InputCleanupFailure" xml:space="preserve">
     <value>取り込み用一時入力の回収に失敗: {0}</value>
   </data>
@@ -4852,6 +4898,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_url_download_max_file_size_description" xml:space="preserve">
     <value>URLから取得する譜面や配布アーカイブ1ファイルの大きさの上限です。超えるファイルは取得しません。</value>
   </data>
+  <data name="Network_url_download_page_limit_label" xml:space="preserve">
+    <value>配布ページの解析上限</value>
+  </data>
+  <data name="Network_url_download_page_limit_description" xml:space="preserve">
+    <value>譜面URLの取込みとBMS自動収集で、配布リンクを探すために読み込む1ページの上限です。</value>
+  </data>
   <data name="Network_url_download_idle_timeout_label" xml:space="preserve">
     <value>ファイル取得の待ち時間</value>
   </data>
@@ -4884,6 +4936,103 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   </data>
   <data name="Network_unit_mib" xml:space="preserve">
     <value>MiB</value>
+  </data>
+  <data name="Network_collection_sources_label" xml:space="preserve">
+    <value>BMS自動収集の収集元</value>
+  </data>
+  <data name="Network_collection_sources_description" xml:space="preserve">
+    <value>使う収集元にチェックを入れ、上下のボタンで優先順を変更します。上の行ほど優先されます。</value>
+  </data>
+  <data name="Network_playlist_url_import_concurrency_label" xml:space="preserve">
+    <value>本体・差分URL取り込みの並列数</value>
+  </data>
+  <data name="Network_playlist_url_import_concurrency_description" xml:space="preserve">
+    <value>選択した本体URLまたは差分URLの取り込みで、ダウンロードと配布物の確認を同時に行う件数の上限です。</value>
+  </data>
+  <data name="Network_url_download_host_concurrency_label" xml:space="preserve">
+    <value>同じホストへの同時取得数</value>
+  </data>
+  <data name="Network_url_download_host_concurrency_description" xml:space="preserve">
+    <value>譜面URLの取り込みとBMS自動収集で、同じ配布ホストへ同時に送る要求の上限です。BMS SEARCH のAPIは、この値にかかわらず1件ずつ送ります。</value>
+  </data>
+  <data name="Network_collection_concurrency_label" xml:space="preserve">
+    <value>BMS自動収集の並列数</value>
+  </data>
+  <data name="Network_collection_concurrency_description" xml:space="preserve">
+    <value>BMS自動収集で同時に処理する件数です。</value>
+  </data>
+  <data name="Network_collection_concurrency_unit" xml:space="preserve">
+    <value>件</value>
+  </data>
+  <data name="Network_collection_concurrency_warning" xml:space="preserve">
+    <value>サーバーへの負荷を抑えるため、並列数は5以下を推奨します。LR2oraja Endless Dream と Ginger-Downloader の並列数は5です。</value>
+  </data>
+  <data name="Network_bmssearch_interval_label" xml:space="preserve">
+    <value>BMS SEARCH への照会間隔</value>
+  </data>
+  <data name="Network_bmssearch_interval_description" xml:space="preserve">
+    <value>BMS SEARCH の API へ照会を送る間隔です。</value>
+  </data>
+  <data name="Network_bmssearch_interval_unit" xml:space="preserve">
+    <value>ミリ秒</value>
+  </data>
+  <data name="Network_bmssearch_interval_warning" xml:space="preserve">
+    <value>サーバー負荷を避けるため、600ミリ秒以上を推奨します。</value>
+  </data>
+  <data name="TempDirectory_settings_section" xml:space="preserve">
+    <value>一時フォルダ</value>
+  </data>
+  <data name="TempDirectory_settings_description" xml:space="preserve">
+    <value>URLからの取得、アーカイブの展開、ドロップした入力の保持などに使う作業用フォルダの場所です。変更は次回起動から適用されます。空欄のときは既定の場所（Windowsの一時フォルダ）を使います。指定したフォルダの下に BeMusicSeeker フォルダを作って使います。BMSと同じドライブを指定すると、導入時の移動が速くなります。</value>
+  </data>
+  <data name="TempDirectory_path_label" xml:space="preserve">
+    <value>一時フォルダの場所</value>
+  </data>
+  <data name="TempDirectory_path_dialog" xml:space="preserve">
+    <value>一時フォルダを選択</value>
+  </data>
+  <data name="TempDirectory_error_not_absolute" xml:space="preserve">
+    <value>ドライブ名またはネットワークの場所から始まる完全なパスを指定してください。</value>
+  </data>
+  <data name="TempDirectory_error_not_found" xml:space="preserve">
+    <value>指定したフォルダが存在しません。</value>
+  </data>
+  <data name="TempDirectory_error_not_usable" xml:space="preserve">
+    <value>このフォルダには一時領域を作成できません。書き込み権限と空き容量を確認してください。</value>
+  </data>
+  <data name="TempDirectory_error_in_bms_root" xml:space="preserve">
+    <value>登録済みのBMSフォルダの中には一時フォルダを置けません。BMSフォルダの外を指定してください。</value>
+  </data>
+  <data name="TempDirectory_current_location_format" xml:space="preserve">
+    <value>現在使用中の場所: {0}</value>
+  </data>
+  <data name="TempDirectory_fallback_warning" xml:space="preserve">
+    <value>指定した一時フォルダ（{0}）を使えないため、既定の場所を使っています。原因: {1}</value>
+  </data>
+  <data name="TempDirectory_startup_fallback_warning" xml:space="preserve">
+    <value>指定した一時フォルダ（{0}）を使用できないため、既定の場所（{1}）を使用します。
+原因: {2}</value>
+  </data>
+  <data name="Network_integer_increase" xml:space="preserve">
+    <value>1増やす</value>
+  </data>
+  <data name="Network_integer_decrease" xml:space="preserve">
+    <value>1減らす</value>
+  </data>
+  <data name="Network_collection_source_GingerRush" xml:space="preserve">
+    <value>GingerRush</value>
+  </data>
+  <data name="Network_collection_source_Konmai" xml:space="preserve">
+    <value>Konmai</value>
+  </data>
+  <data name="Network_collection_source_Urls" xml:space="preserve">
+    <value>URL1/URL2</value>
+  </data>
+  <data name="Network_collection_source_BmsSearch" xml:space="preserve">
+    <value>BMS SEARCH</value>
+  </data>
+  <data name="Network_collection_source_Lr2Ir" xml:space="preserve">
+    <value>LR2IR Archive</value>
   </data>
   <data name="Network_setting_range_error_format" xml:space="preserve">
     <value>{0}～{1}の整数で入力してください。</value>

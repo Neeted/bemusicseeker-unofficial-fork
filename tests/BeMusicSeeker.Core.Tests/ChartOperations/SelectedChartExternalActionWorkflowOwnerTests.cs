@@ -187,6 +187,7 @@ public sealed class SelectedChartExternalActionWorkflowOwnerTests
     public void Execute_ConfiguredProgramRechecksActionAndPassesResolvedTokens(bool bmson, bool pending)
     {
         ChartFileKind kind = bmson ? ChartFileKind.Bmson : ChartFileKind.Bms;
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--label \"A\"\"B\" --chart \"{filePath}\"", out ExternalProgramArgumentTemplate? template, out string error), error);
         Settings settings = TestSettingsFactory.CreateIsolatedSettings();
         settings.RightClickActionsJson = RightClickActionSettingsSerializer.Serialize(
             new RightClickActionSettings(
@@ -195,7 +196,7 @@ public sealed class SelectedChartExternalActionWorkflowOwnerTests
                     "player",
                     "Player",
                     @"C:\Tools\player.exe",
-                    "--label \"A\"\"B\" --chart \"{filePath}\"",
+                    template,
                     enabled: true)]));
         TestExternalProgramLaunchGateway programGateway = new();
         string chartPath = @"C:\Songs\folder name\alpha." + (kind == ChartFileKind.Bmson ? "bmson" : "bms");
@@ -251,11 +252,12 @@ public sealed class SelectedChartExternalActionWorkflowOwnerTests
     public void ResolveConfiguredProgram_RejectsUnavailableFileTargetsWithoutLaunching(string condition)
     {
         const string chartPath = @"C:\Songs\alpha.bms";
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
         Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.RightClickActionsJson = RightClickActionSettingsSerializer.Serialize(
                 new RightClickActionSettings([], [new RightClickProgramActionDefinition(
-                    "player", "Player", @"C:\Tools\player.exe", "{filePath}", enabled: true)]));
+                    "player", "Player", @"C:\Tools\player.exe", template, enabled: true)]));
             });
         TestExternalProgramLaunchGateway programGateway = new();
         SelectedChartExternalActionWorkflowOwner owner = CreateOwner(
@@ -295,6 +297,7 @@ public sealed class SelectedChartExternalActionWorkflowOwnerTests
     [TestMethod]
     public void Execute_ConfiguredProgramMapsGatewayMissingExecutableToTypedFailure()
     {
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
         Settings settings = TestSettingsFactory.CreateIsolatedSettings();
         settings.RightClickActionsJson = RightClickActionSettingsSerializer.Serialize(
             new RightClickActionSettings(
@@ -303,7 +306,7 @@ public sealed class SelectedChartExternalActionWorkflowOwnerTests
                     "player",
                     "Player",
                     @"C:\Tools\player.exe",
-                    "{filePath}",
+                    template,
                     enabled: true)]));
         TestExternalProgramLaunchGateway programGateway = new()
         {

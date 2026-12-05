@@ -224,19 +224,9 @@ internal static class GridRowResolver
             return null;
         }
         string entryMd5 = GetPlaylistEntry(row)?.md5;
-        if (IsMd5Hash(entryMd5))
-        {
-            return entryMd5.ToLowerInvariant();
-        }
+        if (entryMd5 != null && entryMd5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER) { return entryMd5; }
         string resolvedMd5 = GetHash(row);
-        return IsMd5Hash(resolvedMd5) ? resolvedMd5.ToLowerInvariant() : null;
-    }
-
-    private static bool IsMd5Hash(string value)
-    {
-        return !string.IsNullOrWhiteSpace(value)
-            && !string.Equals(value, BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER, StringComparison.OrdinalIgnoreCase)
-            && Md5HashRegex.IsMatch(value);
+        return string.IsNullOrEmpty(resolvedMd5) || resolvedMd5 == BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER ? null : resolvedMd5;
     }
 
     /// <summary>

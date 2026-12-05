@@ -397,20 +397,19 @@ internal static class VerificationRunner
                 executions.Add(new(module.ExecutionId, Path.Combine(directory, "results.trx"), result.Completion?.ExitCode,
                     result.Completion is not null, processFailure, result.CleanupFailure?.ToString(), result.ElapsedMs));
             }
-            async Task RunUiLane()
+            async Task RunWithinUiSlots(IEnumerable<VerificationModule> modules)
             {
-                bool daily = plan.Profile is "dev" or "verify";
-                using var uiSlots = new SemaphoreSlim(Math.Clamp(plan.Budget / 4, 1, 3));
-                // Daily Scenariosはmodule全体で利用者セッションの排他を持つ。最初の枠で開始し、排他を待つWindowsのケースと
-                // 段階の終盤で重なって最長の実行を延ばさないようにする。Windowsは計画の順（長いShell・Remainingを先に、最短のSettingsを最後）で続く。
-                await Task.WhenAll(plan.Modules.Where(module => module.Name == "Windows" || (daily && module.Name == "Scenarios"))
-                    .OrderBy(module => module.Name == "Scenarios" ? 0 : 1).Select(async module =>
+                using var uiSlots = new SemaphoreSlim(plan.UiConcurrency);
+                await Task.WhenAll(modules.Select(async module =>
                 {
                     await uiSlots.WaitAsync();
                     try { await RunModule(module); }
                     finally { uiSlots.Release(); }
                 }));
-                foreach (VerificationModule module in plan.Modules.Where(module => module.UsesUi && module.Name != "Windows" && !daily))
+            }
+            async Task RunInOrder(IEnumerable<VerificationModule> modules)
+            {
+                foreach (VerificationModule module in modules)
                 {
                     if (testing.Aborted) { break; }
                     await RunModule(module);
@@ -418,15 +417,24 @@ internal static class VerificationRunner
             }
             if (plan.Modules.Count == 1 || plan.Budget == 1)
             {
-                foreach (VerificationModule module in plan.Modules)
-                {
-                    if (testing.Aborted) { break; }
-                    await RunModule(module);
-                }
+                await RunInOrder(plan.Modules);
             }
             else
             {
-                await Task.WhenAll(RunModule(plan.Modules.Single(module => module.Name == "Core")), RunUiLane());
+                VerificationModule core = plan.Modules.Single(module => module.Name == "Core");
+                IEnumerable<VerificationModule> windows = plan.Modules.Where(module => module.Name == "Windows");
+                IEnumerable<VerificationModule> sessionModules = plan.Modules.Where(module => module.UsesUi && module.Name != "Windows");
+                if (plan.Profile == "full")
+                {
+                    // Windowsの各実行が使う資源とCoreの競合を避ける。ScenariosとDesktopは利用者セッションを順に使う。
+                    await RunWithinUiSlots(windows);
+                    await Task.WhenAll(RunModule(core), RunInOrder(sessionModules));
+                }
+                else
+                {
+                    // Daily ScenariosをUI枠の先頭に置き、利用者セッションの排他を待つWindowsのケースが段階の終盤に残らないようにする。
+                    await Task.WhenAll(RunModule(core), RunWithinUiSlots(sessionModules.Concat(windows)));
+                }
             }
             outcomes = ResultGate.Evaluate(plan.Modules.Select(module => module.ExecutionId).ToArray(), executions.ToArray(), plan.RequiredScenarioIds);
             summaryDeadline = testing.CleanupDeadline;

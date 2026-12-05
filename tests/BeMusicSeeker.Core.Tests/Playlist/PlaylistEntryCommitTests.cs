@@ -84,26 +84,25 @@ public sealed class PlaylistEntryCommitTests
     }
 
     /// <summary>raw NULL生存行をstartup readerから正規ownerへ渡し、編集とfreshな削除を別fixtureで読戻します。</summary>
-    /// <remarks>NULLと0だけを同じ生存単位へ揃え、removed・同hash別folder/title・別表の行を保持します。</remarks>
+    /// <remarks>旧版が所持譜面のtitleでMEMOを保存した同じ生存所属を更新・削除し、採用行のtitleと対象外の所属・履歴を保持します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void CommitEntry_NullRemovedStateRoundTripsThroughStartupReader(bool remove)
     {
         using var fixture = new Fixture();
+        string otherMd5 = new('f', 32);
         fixture.Execute("DELETE FROM playlist_entry WHERE playlist_id = 9201;",
             "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + LowerMd5 + "', 'target', '', NULL, 'before');",
             "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + LowerMd5 + "', 'target', '', 1, 'removed');",
             "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + LowerMd5 + "', 'target', 'other', NULL, 'other-folder');",
-            "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + LowerMd5 + "', 'other-title', '', NULL, 'other-title');");
-        fixture.Execute("CREATE TABLE null_state_work (kind TEXT);",
-            "CREATE TRIGGER count_null_delete AFTER DELETE ON playlist_entry BEGIN INSERT INTO null_state_work VALUES ('delete'); END;",
-            "CREATE TRIGGER count_null_insert AFTER INSERT ON playlist_entry BEGIN INSERT INTO null_state_work VALUES ('insert'); END;");
+            "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + LowerMd5 + "', 'local chart title', '', 0, 'old local memo');",
+            "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9201, '" + otherMd5 + "', 'target', '', 0, 'other-md5');",
+            "INSERT INTO playlist_entry (playlist_id, md5, title, folder, is_removed, memo) VALUES (9202, '" + LowerMd5 + "', 'target', '', 0, 'other-table');");
         BMSTable table = fixture.Tables[0];
         table.entries = [.. fixture.FreshStartupEntries().Where(entry => entry.playlist_id == 9201 && !entry.is_removed)];
-        BMSTableEntry target = table.entries.First(entry => entry.folder == string.Empty);
-        Assert.AreEqual("target", target.title);
-        Assert.IsTrue(fixture.Repository.LoadPersistedPlaylistEntries(9201, activeOnly: true).Any(entry => entry.memo == "before"));
+        BMSTableEntry target = table.entries.Single(entry => entry.md5 == LowerMd5 && entry.folder == string.Empty);
+        string selectedTitle = target.title;
         if (remove)
         {
             fixture.Owner.CommitEntryMutations(new Dictionary<BMSTable, Func<IPlaylistEntryMutationWorkObserver, BMSTable.EntryMutation>>
@@ -111,17 +110,19 @@ public sealed class PlaylistEntryCommitTests
         }
         else { fixture.Commit(target, "memo", "after"); }
         BMSTableEntry[] fresh = [.. fixture.FreshStartupEntries().Where(entry => entry.playlist_id == 9201)];
-        BMSTableEntry[] activeTarget = [.. fresh.Where(entry => !entry.is_removed && entry.folder == string.Empty && entry.title == "target")];
+        BMSTableEntry[] activeTarget = [.. fresh.Where(entry => !entry.is_removed && entry.md5 == LowerMd5 && entry.folder == string.Empty)];
         Assert.AreEqual(remove ? 0 : 1, activeTarget.Length);
-        if (!remove) { Assert.AreEqual("after", activeTarget.Single().memo); }
+        Assert.AreEqual(activeTarget.Length, fixture.Repository.LoadPersistedPlaylistEntries(9201, activeOnly: true)
+            .Count(entry => entry.md5 == LowerMd5 && entry.folder == string.Empty));
+        if (!remove) { Assert.AreEqual((selectedTitle, "after"), (activeTarget[0].title, activeTarget[0].memo)); }
         Assert.AreEqual(1, fresh.Count(entry => entry.is_removed && entry.memo == "removed"));
         Assert.AreEqual(1, fresh.Count(entry => entry.folder == "other" && entry.memo == "other-folder"));
-        Assert.AreEqual(1, fresh.Count(entry => entry.title == "other-title" && entry.memo == "other-title"));
+        Assert.AreEqual(1, fresh.Count(entry => entry.md5 == otherMd5 && entry.folder == string.Empty && entry.memo == "other-md5"));
         using LR2SongDBExtended db = fixture.OpenRead();
-        Assert.AreEqual(2, db.ExecuteScalar<int>("SELECT count(*) FROM playlist_entry WHERE playlist_id = 9202;"));
-        Assert.AreEqual(2, db.ExecuteScalar<int>("SELECT count(*) FROM playlist_entry WHERE playlist_id = 9201 AND is_removed IS NULL;"));
-        Assert.AreEqual(1, db.ExecuteScalar<int>("SELECT count(*) FROM null_state_work WHERE kind = 'delete';"));
-        Assert.AreEqual(remove ? 0 : 1, db.ExecuteScalar<int>("SELECT count(*) FROM null_state_work WHERE kind = 'insert';"));
+        Assert.AreEqual(remove ? 0 : 1, db.ExecuteScalar<int>(
+            "SELECT count(*) FROM playlist_entry WHERE playlist_id = 9201 AND md5 = ? AND ifnull(folder, '') = '' AND ifnull(is_removed, 0) = 0;", LowerMd5));
+        Assert.AreEqual("other-table", db.ExecuteScalar<string>(
+            "SELECT memo FROM playlist_entry WHERE playlist_id = 9202 AND md5 = ? AND folder = '' AND is_removed = 0;", LowerMd5));
     }
 
     /// <summary>prefixとheaderを同じwriterで候補化し、少数folderだけの捕捉・SQL・不変差分と順序・日時保持を確認します。</summary>
@@ -471,13 +472,10 @@ public sealed class PlaylistEntryCommitTests
 
     /// <summary>
     /// 条件: 片方の hash だけが非空で他方が NULL の対象を読み込んだ後、同じ所属の生存行として、非空の hash は対象と同じで、
-    /// 他方の hash が空・空白一文字・空白だけ（全角空白とタブ）の行と、他方の hash が非空の別値の行・空白の後に非空白が続く値の行を生値で置き、
-    /// 対象の MEMO 保存を行う。続けて空と空白の行を置き直し、対象を削除する。
-    /// md5-target は対象の MD5 が非空で SHA-256 が NULL、sha256-target は対象の SHA-256 が非空で MD5 が NULL。
-    /// 期待結果: 空と空白の行は保存と削除のどちらでも対象と同値として消え、非空の別値の行と空白の後に非空白が続く行は rowid と全列の値ごと残る。
-    /// 検出する誤り: md5-target では、非空の MD5 で絞った後の SHA-256 の空キーの残余照合を <c>IS NULL</c> だけにし、空・空白だけの行を漏らす誤り。
-    /// sha256-target では、MD5 の空キーの探索形から空の一点の形や空白文字の範囲の形を外し、その表現の行を漏らす誤り。
-    /// どちらも、空白の後に非空白が続く値を空キーとして消す誤りも検出します。
+    /// 他方のhashが空白の行、非空の行を追加して、MEMO保存と削除の前後を比較します。
+    /// 元にMD5がある生存行は、SHA-256の保存表現に依存せず同じMD5所属を一緒に除きます。
+    /// 元がSHA-256だけなら、上位のMD5がNULL・空・空白だけの行は同値とし、
+    /// MD5が非空の別の行と空白に非空白が続く行は、rowidと全列の値を保持します。
     /// </summary>
     /// <remarks>
     /// 両 hash が空キーの組合せは <see cref="CommitDraft_NullHashEmptyEquivalentKeyFormsAllMatchForSaveAndRemoval"/> と
@@ -520,8 +518,14 @@ public sealed class PlaylistEntryCommitTests
         fixture.InsertRawEntry(Md5Of(otherLeadingBlank), Sha256Of(otherLeadingBlank), memo: "other-leading-blank");
         long[] retainedRowIds = [fixture.ReadRowIdByMemo("other-non-blank"), fixture.ReadRowIdByMemo("other-leading-blank")];
         string[] retainedBefore = [.. retainedRowIds.Select(fixture.ReadRawEntryRow)];
-        void AssertRetainedUnchanged(string operation)
+        void AssertOtherHashRows(string operation)
         {
+            if (md5Target)
+            {
+                Assert.AreEqual(0, fixture.CountByMemo("other-non-blank"));
+                Assert.AreEqual(0, fixture.CountByMemo("other-leading-blank"));
+                return;
+            }
             for (int index = 0; index < retainedRowIds.Length; index++)
             {
                 Assert.AreEqual(retainedBefore[index], fixture.ReadRawEntryRow(retainedRowIds[index]),
@@ -536,7 +540,12 @@ public sealed class PlaylistEntryCommitTests
             Assert.AreEqual(0, fixture.CountByMemo(memo), memo + " の行が保存で同値として扱われていません。");
         }
         Assert.AreEqual(1, fixture.CountByMemo("after"));
-        AssertRetainedUnchanged("保存");
+        AssertOtherHashRows("保存");
+        if (md5Target)
+        {
+            fixture.InsertRawEntry(LowerMd5, otherNonBlank, memo: "other-non-blank");
+            fixture.InsertRawEntry(LowerMd5, otherLeadingBlank, memo: "other-leading-blank");
+        }
 
         IReadOnlyList<string> removeVariants = InsertBlankVariants("remove");
         fixture.Owner.CommitEntryMutations(new Dictionary<BMSTable, Func<IPlaylistEntryMutationWorkObserver, BMSTable.EntryMutation>>
@@ -546,7 +555,7 @@ public sealed class PlaylistEntryCommitTests
             Assert.AreEqual(0, fixture.CountByMemo(memo), memo + " の行が削除で同値として扱われていません。");
         }
         Assert.AreEqual(0, fixture.CountByMemo("after"));
-        AssertRetainedUnchanged("削除");
+        AssertOtherHashRows("削除");
     }
 
     /// <summary>固定dot表示の往復・Float全体・空nullを実owner/DBで確認し、装飾・カンマ・部分数値・非有限値は保存前に拒否します。非編集値・日時・版・配送を保持します。</summary>
@@ -1200,7 +1209,7 @@ public sealed class PlaylistEntryCommitTests
         };
 
         internal PlaylistEntryCommitReceipt Commit(BMSTableEntry entry, string property, string text)
-            => Owner.CommitEntry(entry, property, text, null, Receipts.Add, () => collectionLock.GetReaderGuard());
+            => Owner.CommitEntry(entry, new(property, text), null, Receipts.Add, () => collectionLock.GetReaderGuard());
         internal LR2SongDBExtended OpenRead() => new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), dbPath).OpenSongDbReadOnly();
         internal IReadOnlyList<BMSTableEntry> FreshStartupEntries() => new PlaylistPersistenceRepository(databaseScope, dbPath).LoadStartupPlaylistEntries().Entries;
         internal void EnsureSchema() => PlaylistPersistenceRepository.EnsureSchema(databaseScope, dbPath);
@@ -1240,7 +1249,7 @@ public sealed class PlaylistEntryCommitTests
         {
             using LR2SongDBExtended db = databaseScope.OpenSongWrite(dbPath);
             db.Execute("INSERT INTO playlist_entry (playlist_id, md5, sha256, folder, title, lr2_bmsid, is_removed, memo) VALUES (9201, ?, NULL, 'folder', 'title', NULL, 0, ?);",
-                LowerMd5, memo);
+                column == "folder" ? LowerMd5 : null, memo);
             long rowId = db.ExecuteScalar<long>("SELECT last_insert_rowid();");
             db.Execute("UPDATE playlist_entry SET " + column + " = ? WHERE rowid = ?;", value, rowId);
             return rowId;

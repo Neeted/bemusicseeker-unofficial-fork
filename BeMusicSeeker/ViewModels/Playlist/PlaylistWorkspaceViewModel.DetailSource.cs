@@ -111,7 +111,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             : new(PlaylistEntryLookupKeyKind.Sha256, value.Sha256);
 
     private static bool IsDetailEntryInScope(PlaylistEntryValue value, string folder)
-        => value != null && !value.IsRemoved && value.Md5 != "00000000000000000000000000000000"
+        => value != null && !value.IsRemoved && value.Md5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER
             && (folder == null || value.Folder == folder);
 
     /// <summary>未所持詳細の重い読取りをworkerで準備し、現役sourceへの登録済み投影をUIの一処理で消費します。</summary>

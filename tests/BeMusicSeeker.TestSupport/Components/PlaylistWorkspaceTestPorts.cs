@@ -23,6 +23,7 @@ internal static class PlaylistWorkspaceTestPorts
         Action? reloadCleanupGarbageCollector = null,
         Func<BMSPlaylist>? playlistStoreProvider = null)
     {
+        PlaylistUrlAcquisitionWorkflow transfer = acquisitionWorkflow ?? CreateUrlAcquisitionWorkflow();
         return new PlaylistWorkspaceViewModel(
             dispatch ?? throw new ArgumentNullException(nameof(dispatch)),
             new MainChartListViewModel(action => action()),
@@ -31,7 +32,7 @@ internal static class PlaylistWorkspaceTestPorts
             _ => { },
             _ => { },
             () => new CustomFolderOutputSettingsSnapshot(),
-            acquisitionWorkflow ?? CreateUrlAcquisitionWorkflow(),
+            transfer,
             CreateExternalPackageLookupService(),
             UrlAcquisitionOptionsProvider,
             installSink == null ? PlaylistUrlInstallSink : request => installSink(Array.AsReadOnly(request.Paths)),
@@ -66,7 +67,8 @@ internal static class PlaylistWorkspaceTestPorts
                 return Task.CompletedTask;
             },
             () => true,
-            dialogService ?? UndeclaredDialogs.Create());
+            dialogService ?? UndeclaredDialogs.Create(),
+            playlistManualInstallSessionFactory: _ => new ManualUrlInspectionFake(transfer));
     }
 
     internal static void AttachImmediatePlaylistPresentationRouter(PlaylistWorkspaceViewModel workspace)

@@ -11,6 +11,7 @@ namespace BeMusicSeeker.Tests;
 /// <summary>実libraryから通常一覧への変更通知、依存失効と停止時の収束を検証します。</summary>
 /// <remarks>Windowを使わず実SQLite・package所有者からの通知接続を確認し、表示操作の接続はMainWindowのcompiled画面caseが分担します。</remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed partial class RegularChartNormalLibraryRefreshTests
 {
     public TestContext? TestContext { get; set; }

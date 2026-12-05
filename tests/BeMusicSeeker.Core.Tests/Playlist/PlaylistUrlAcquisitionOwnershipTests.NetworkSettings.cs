@@ -1,14 +1,16 @@
 using System.Text;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using Ribbit.Net;
 using static BeMusicSeeker.TestSupport.Components.PlaylistUrlOwnershipTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>譜面・アーカイブ取得の1ファイル上限と応答待ちが、操作開始時の設定値で全入口へ適用されることを確認します。</summary>
+/// <summary>配布物とページの受信上限と応答待ちが、操作開始時の設定値で適用されることを確認します。</summary>
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
     private const long Mebibyte = 1024L * 1024L;
@@ -20,12 +22,13 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             values.UrlDownloadIdleTimeoutSeconds = idleSeconds;
         }));
 
-    /// <summary>宣言長を持たない本文は、本文を持たない宣言長だけの応答（巨大な上限の確認用）も作れるようにします。</summary>
-    private static AppHttpResponse CreateDeclaredResponse(Uri uri, long? declaredLength, byte[] body)
+    /// <summary>宣言長と受信本文を独立に設定し、長さの宣言がない応答も作ります。</summary>
+    private static AppHttpResponse CreateDeclaredResponse(Uri uri, long? declaredLength, byte[] body, string? mediaType = null, Uri? final = null)
     {
         var message = new HttpResponseMessage { Content = new StreamContent(new NonSeekableMemoryStream([])) };
         if (declaredLength.HasValue) { message.Content.Headers.ContentLength = declaredLength.Value; }
-        message.RequestMessage = new HttpRequestMessage(HttpMethod.Get, uri);
+        if (mediaType != null) { message.Content.Headers.ContentType = new(mediaType); }
+        message.RequestMessage = new HttpRequestMessage(HttpMethod.Get, final ?? uri);
         return new AppHttpResponse(uri, message, new NonSeekableMemoryStream(body));
     }
 
@@ -80,35 +83,75 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>共有ページ解析用のHTMLは既存の2 MiBで読み、1ファイル上限（1 MiB）より大きい1.5 MiBの宣言長でも解決して本体を取得します。</summary>
-    /// <remarks>共有ページの解決を1ファイル上限で先に拒否する誤りを検出します。</remarks>
+    /// <summary>単体・一括取り込みはページの宣言長と実受信量を独立に判定し、上限ちょうどは配布物を渡します。どちらかが超過すると先頭のリンクも採用しません。</summary>
+    /// <remarks>転送後のページが超過した場合、単体は元URLを一度開き、一括はブラウザーを開かず要ブラウザー1件・サイズ上限0件を通知します。</remarks>
     [TestMethod]
-    public async Task DownloadCandidate_SharedPageHtmlIsIndependentOfFileSizeLimit()
+    [DataRow(false, 0, 0, true)]
+    [DataRow(false, 1, -1, false)]
+    [DataRow(false, -1, 1, false)]
+    [DataRow(true, null, 0, true)]
+    [DataRow(true, null, 1, false)]
+    public async Task WorkspaceEntries_PageLimitsRespectDeclaredAndReceivedBytes(bool batch, int? declaredOffset, int bodyOffset, bool accepted)
     {
-        using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        Uri request = new("https://redirect.invalid/start?from=test");
+        Uri input = new(request, "#original");
+        Uri page = new("https://www.mediafire.com/file/test-page/playlist");
+        Uri archive = new("https://download.mediafire.com/test-download/package.zip");
+        const int limitMiB = 1;
+        long limit = limitMiB * Mebibyte;
+        byte[] html = CreateSizedMediaFirePage(archive, limit + bodyOffset);
+        byte[] payload = [1, 2, 3];
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        gateway.AddResponse(request, () => CreateDeclaredResponse(request, limit + declaredOffset, html, "text/html", page));
+        gateway.AddResponse(archive, () => CreateHttpResponse(archive, payload, "application/zip"));
+        using var settingsFiles = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(settingsFiles.Path);
+        settings.AutoInstall = true;
+        settings.ScanBmsFilesOnStartup = true;
+        settings.UrlDownloadPageLimitMiB = limitMiB;
+        settings.UrlDownloadMaxFileSizeMiB = 2;
+        settings.ExternalTableHtmlLimitMiB = 2;
+        var browsers = new List<Uri>();
+        var installed = new List<(string Name, byte[] Content)>();
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings),
+            new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            installSink: paths =>
+            {
+                installed.AddRange(paths.Select(path => (Path.GetFileName(path), File.ReadAllBytes(path))));
+                return true;
+            },
+            browserSink: browsers.Add, dialogService: dialogs);
+
+        await (batch ? workspace.RunPlaylistUrlBatchAsync([input], isDiffUrl: false) : workspace.RunSinglePlaylistUrlAsync(input));
+
+        string[] expectedRequests = accepted ? [request.AbsoluteUri, archive.AbsoluteUri] : [request.AbsoluteUri];
+        CollectionAssert.AreEqual(expectedRequests, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
+        Assert.AreEqual(accepted ? 1 : 0, gateway.OpenWriteCount);
+        if (accepted)
         {
-            Uri pageUri = new("https://www.mediafire.com/file/test-page/playlist");
-            Uri directUri = new("https://download.mediafire.com/test-download/package.zip");
-            string html = "<html><body><a id=\"downloadButton\" href=\"" + directUri + "\">Download</a>"
-                + new string(' ', (int)(Mebibyte * 3 / 2)) + "</body></html>";
-            var gateway = new RecordingPlaylistUrlDownloadGateway(root);
-            gateway.AddResponse(pageUri, () => CreateHttpResponse(pageUri, Encoding.UTF8.GetBytes(html), "text/html"));
-            gateway.AddResponse(directUri, () => CreateHttpResponse(directUri, [1, 2, 3], "application/octet-stream"));
-
-            PlaylistUrlDownloadResult result = await new PlaylistUrlAcquisitionWorkflow(gateway, _ => { })
-                .DownloadCandidateAsync(pageUri, options: CreateFileOptions(limitMiB: 1));
-
-            Assert.AreEqual(PlaylistUrlDownloadResultKind.Downloaded, result.Kind);
-            CollectionAssert.AreEqual(new[] { pageUri.AbsoluteUri, directUri.AbsoluteUri }, gateway.RequestedUris.Select(uri => uri.AbsoluteUri).ToArray());
-            CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, File.ReadAllBytes(result.FilePath));
+            (string name, byte[] content) = installed.Single();
+            Assert.AreEqual("package.zip", name);
+            CollectionAssert.AreEqual(payload, content);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        else
+        {
+            Assert.IsEmpty(installed);
+        }
+        string[] expectedBrowsers = !batch && !accepted ? [input.AbsoluteUri] : [];
+        CollectionAssert.AreEqual(expectedBrowsers, browsers.Select(uri => uri.AbsoluteUri).ToArray());
+        if (batch)
+        {
+            Assert.AreEqual(ManualSummary(1, accepted ? 1 : 0, browser: accepted ? 0 : 1), dialogs.Messages.Single().MessageBoxText);
+        }
     }
 
-    /// <summary>単発・一括・外部APIの各入口が、操作開始時の1ファイル上限と応答待ちを使い、設定を変えた次の操作は新しい値を使います。</summary>
+    private static byte[] CreateSizedMediaFirePage(Uri archive, long length)
+        => Encoding.UTF8.GetBytes(("<a id='downloadButton' href='" + archive.AbsoluteUri + "'>Download</a>").PadRight(checked((int)length)));
+
+    /// <summary>単体・一括の各入口が、操作開始時の1ファイル上限と応答待ちを使い、設定を変えた次の操作は新しい値を使います。</summary>
     /// <remarks>
     /// 宣言長が1 MiB+1の応答を、上限1 MiBの設定では拒否し、2 MiBへ変えた次の操作では取得します。同時に、ヘッダー待ちとして渡した秒数も
     /// 操作の開始時の値であることを確認します。入口ごとに既定値や古い値を使う誤りを検出します。
@@ -116,7 +159,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     [TestMethod]
     [DataRow("single")]
     [DataRow("bulk")]
-    [DataRow("external")]
     public async Task WorkspaceEntries_ApplyOperationStartLimitsAndNextOperationUsesNewValues(string entry)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -126,7 +168,6 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         try
         {
             Uri uri = new("https://example.invalid/package.zip");
-            const string md5 = "11111111111111111111111111111111";
             var gateway = new RecordingPlaylistUrlDownloadGateway(root);
             gateway.AddResponse(uri, () => CreateDeclaredResponse(uri, Mebibyte + 1, [1, 2, 3]));
             PlaylistUrlAcquisitionOptionsSnapshot current = CreateFileOptions(limitMiB: 1, idleSeconds: 7);
@@ -135,8 +176,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                 () => current,
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
                 installSink: paths => { installs += paths.Count; return true; }, browserSink: _ => browsers++,
-                dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([new BatchHandoffLookupProvider(new Dictionary<string, Uri> { [md5] = uri })]));
+                dialogService: new RecordingPlaylistUrlDialogService());
             current = new PlaylistUrlAcquisitionOptionsSnapshot
             {
                 AutoInstall = true,
@@ -148,8 +188,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             Task Run() => entry switch
             {
                 "single" => workspace.RunSinglePlaylistUrlAsync(uri),
-                "bulk" => workspace.RunPlaylistUrlBatchAsync([uri], isDiffUrl: false),
-                _ => workspace.RunPlaylistExternalPackageLookupAsync([CreatePlaylistExternalPackageRow(md5)])
+                _ => workspace.RunPlaylistUrlBatchAsync([uri], isDiffUrl: false)
             };
 
             await Run();
@@ -181,16 +220,23 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>一括・外部APIの進行中に設定を変えても、同じ操作の2件目は開始時の1ファイル上限と応答待ちを使い、次の操作から新しい値を使います。</summary>
+    /// <summary>一括取得の進行中に設定を変えても、後続の配布物とページはそれぞれ開始時の上限と応答待ちを使い、次の操作から新しい値を使います。</summary>
     /// <remarks>
-    /// 1件目の応答を保留している間に上限を1 MiBから4 MiBへ、応答待ちを7秒から9秒へ変えます。2件目（宣言長2 MiB）は開始時の1 MiBで拒否され、
-    /// 次の操作で取得されます。要求ごとに設定を読み直す誤りを検出します。
+    /// 最初の応答を保留中に上限を配布物2 MiB・ページ3 MiBへ変えます。次の操作で配布物上限を超えるHTMLを解決し、
+    /// 設定の途中読直し、従来のページ上限2 MiBへの固定、外部難度表の設定の誤用を検出します。
     /// </remarks>
     [TestMethod]
-    [DataRow("bulk")]
-    [DataRow("external")]
-    public async Task WorkspaceBatch_PendingFirstItemKeepsStartValuesForSecondItem(string entry)
+    public async Task WorkspaceBatch_PendingFirstItemKeepsStartValuesForSecondItem()
     {
+        using var settingsFiles = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(settingsFiles.Path);
+        settings.AutoInstall = true;
+        settings.ScanBmsFilesOnStartup = true;
+        settings.UrlDownloadMaxFileSizeMiB = 1;
+        settings.UrlDownloadPageLimitMiB = 1;
+        settings.ExternalTableHtmlLimitMiB = 1;
+        settings.UrlDownloadIdleTimeoutSeconds = 7;
+        settings.PlaylistUrlImportConcurrency = 1;
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string root = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistUrlAcquisitionOwnershipTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -201,39 +247,45 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         {
             Uri first = new("https://example.invalid/first.zip");
             Uri second = new("https://example.invalid/second.zip");
-            string[] md5s = ["11111111111111111111111111111111", "22222222222222222222222222222222"];
+            Uri page = new("https://www.mediafire.com/file/test-third/playlist");
+            Uri third = new("https://download.mediafire.com/test-download/third.zip");
+            byte[] html = CreateSizedMediaFirePage(third, 2 * Mebibyte + 1);
             var recording = new RecordingPlaylistUrlDownloadGateway(root);
             recording.AddResponse(first, () => CreateDeclaredResponse(first, 1024, [1, 2, 3]));
             recording.AddResponse(second, () => CreateDeclaredResponse(second, 2 * Mebibyte, [4, 5, 6]));
+            recording.AddResponse(page, () => CreateHttpResponse(page, html, "text/html"));
+            recording.AddResponse(third, () => CreateHttpResponse(third, [7, 8, 9], "application/zip"));
             gateway = new HoldFirstGateway(recording);
-            PlaylistUrlAcquisitionOptionsSnapshot current = CreateFileOptions(limitMiB: 1, idleSeconds: 7);
             var installed = new List<string>();
+            var dialogs = new RecordingPlaylistUrlDialogService();
             workspace = CreateWorkspace(databaseScope, action => action(),
-                () => current,
+                () => PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings),
                 new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
-                installSink: paths => { installed.AddRange(paths.Select(path => Path.GetFileName(path)!)); return true; }, browserSink: _ => { },
-                dialogService: new RecordingPlaylistUrlDialogService(),
-                externalLookupService: new PlaylistExternalPackageLookupService([new BatchHandoffLookupProvider(
-                    new Dictionary<string, Uri> { [md5s[0]] = first, [md5s[1]] = second })]));
+                installSink: paths => { installed.AddRange(paths.Select(path => Path.GetFileName(path))); return true; },
+                browserSink: _ => throw new AssertFailedException("一括取り込みがブラウザーを開きました。"),
+                dialogService: dialogs);
 
-            operation = entry == "bulk"
-                ? workspace.RunPlaylistUrlBatchAsync([first, second], isDiffUrl: false)
-                : workspace.RunPlaylistExternalPackageLookupAsync(md5s.Select(CreatePlaylistExternalPackageRow));
-            await gateway.FirstStarted.Task.WaitAsync(TestContext.CancellationToken);
-            current = CreateFileOptions(limitMiB: 4, idleSeconds: 9);
+            operation = workspace.RunPlaylistUrlBatchAsync([first, second, page], isDiffUrl: false);
+            await TestUiDispatcherHost.AwaitNotificationAsync(gateway.FirstStarted.Task, operation, "最初の応答の待機")
+                .WaitAsync(TestContext.CancellationToken);
+            settings.UrlDownloadMaxFileSizeMiB = 2;
+            settings.UrlDownloadPageLimitMiB = 3;
+            settings.UrlDownloadIdleTimeoutSeconds = 9;
             gateway.ReleaseFirst.TrySetResult();
             await operation.WaitAsync(TestContext.CancellationToken);
 
-            CollectionAssert.AreEqual(new[] { "first.zip" }, installed, "2件目は開始時の1 MiB上限で拒否します。");
-            CollectionAssert.AreEqual(new[] { TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(7) }, recording.HeaderTimeouts);
+            CollectionAssert.AreEqual(new[] { "first.zip" }, installed);
+            CollectionAssert.AreEqual(new[] { first, second, page }, recording.RequestedUris);
+            CollectionAssert.AreEqual(Enumerable.Repeat(TimeSpan.FromSeconds(7), 3).ToArray(), recording.HeaderTimeouts);
+            Assert.AreEqual(ManualSummary(3, 1, browser: 1, blocked: 1), dialogs.Messages.Single().MessageBoxText);
 
             installed.Clear();
-            operation = entry == "bulk"
-                ? workspace.RunPlaylistUrlBatchAsync([second], isDiffUrl: false)
-                : workspace.RunPlaylistExternalPackageLookupAsync([CreatePlaylistExternalPackageRow(md5s[1])]);
+            operation = workspace.RunPlaylistUrlBatchAsync([second, page], isDiffUrl: false);
             await operation.WaitAsync(TestContext.CancellationToken);
-            CollectionAssert.AreEqual(new[] { "second.zip" }, installed, "次の操作は新しい4 MiB上限を使います。");
-            Assert.AreEqual(TimeSpan.FromSeconds(9), recording.HeaderTimeouts[^1]);
+            CollectionAssert.AreEqual(new[] { "second.zip", "third.zip" }, installed);
+            CollectionAssert.AreEqual(new[] { second, page, third }, recording.RequestedUris.Skip(3).ToArray());
+            CollectionAssert.AreEqual(Enumerable.Repeat(TimeSpan.FromSeconds(9), 3).ToArray(), recording.HeaderTimeouts.Skip(3).ToArray());
+            Assert.AreEqual(ManualSummary(2, 2), dialogs.Messages.Last().MessageBoxText);
         }
         finally
         {

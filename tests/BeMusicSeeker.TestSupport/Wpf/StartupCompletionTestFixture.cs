@@ -121,6 +121,8 @@ internal static class StartupCompletionTestFixture
         internal RecordingSettingsDialogPresentationPort Presentation { get; } = new();
         internal Exception? OptionsFailure { get; set; }
         internal StartupBackgroundTaskSchedulerOwner Scheduler => GetPrivateField<StartupBackgroundTaskSchedulerOwner>(Owner, "startupBackgroundTaskScheduler");
+        /// <summary>実行中の子行を検査するケースでは、空のカタログでも開始通知がある起動後GCを保持します。既定では譜面補完を保持します。</summary>
+        internal bool HoldPostInitializeGc { private get; init; }
         internal TaskCompletionSource OptionalEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource OptionalRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly object maintenanceRequestGate = new();
@@ -280,8 +282,9 @@ internal static class StartupCompletionTestFixture
                             }
                         }
                     }
+                    string heldTaskName = HoldPostInitializeGc ? "post_initialize_gc" : "chart_info_backfill";
                     return scheduler(name, reason, dependency,
-                        name == "chart_info_backfill" ? () =>
+                        name == heldTaskName ? () =>
                         {
                             Task actualWork = RunOptionalWorkAsync(work);
                             optionalWork.TrySetResult(actualWork);

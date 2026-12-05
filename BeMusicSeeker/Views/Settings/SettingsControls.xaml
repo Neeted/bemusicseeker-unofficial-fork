@@ -22,6 +22,18 @@
   </Style>
   <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SettingsButtonStyle}" />
 
+  <!-- テキスト欄の枠内に重ねる増減ボタン。枠と最小高さを持たず、欄の高さを変えません。 -->
+  <Style x:Key="SettingsIntegerSpinButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.ButtonStyle}">
+    <!-- マウスでテキスト欄のフォーカスを奪わず、入力中の値を増減できます。 -->
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <!-- 記号の外側でも押せるよう、背景は塗りのない透明にします。 -->
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}" />
+  </Style>
+
   <Style x:Key="SettingsPrimaryButtonStyle"
          TargetType="{x:Type Button}"
          BasedOn="{StaticResource App.Canonical.PrimaryButtonStyle}">

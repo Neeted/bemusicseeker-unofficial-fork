@@ -42,8 +42,8 @@ public partial class BMSTableEntry
     /// 補完候補に基づいてランタイム専用 URL を更新します。
     /// 永続化済み URL の有無と上書き設定を見て、表示上だけ補完値を差し込みます。
     /// </summary>
-    /// <param name="completedUrl">補完候補の URL1。候補なしなら null。</param>
-    /// <param name="completedUrlDiff">補完候補の URL2。候補なしなら null。</param>
+    /// <param name="completedUrl">補完元の読込みで得た絶対 URL1。候補なしなら null。</param>
+    /// <param name="completedUrlDiff">補完元の読込みで得た絶対 URL2。候補なしなら null。</param>
     /// <param name="overwriteExisting">既存の永続化済み URL を表示上書きしてよいかどうか。</param>
     /// <returns>ランタイム補完状態が変化した場合は true。</returns>
     internal bool ApplyRuntimeUrlCompletion(Uri completedUrl, Uri completedUrlDiff, bool overwriteExisting)
@@ -112,27 +112,13 @@ public partial class BMSTableEntry
 
     private static bool ApplyRuntimeUrlCompletionField(ref Uri runtimeField, Uri completedValue, Uri persistedValue, bool overwriteExisting)
     {
-        Uri normalizedCompletedValue = NormalizeAbsoluteUri(completedValue);
-        Uri nextValue = null;
-        if (normalizedCompletedValue != null && (overwriteExisting || IsRuntimeUrlCompletionTarget(persistedValue)))
-        {
-            nextValue = normalizedCompletedValue;
-        }
+        Uri nextValue = completedValue != null && (overwriteExisting || IsRuntimeUrlCompletionTarget(persistedValue)) ? completedValue : null;
         if (PlaylistUrlCompletionSupport.UriEquals(runtimeField, nextValue))
         {
             return false;
         }
         runtimeField = nextValue;
         return true;
-    }
-
-    private static Uri NormalizeAbsoluteUri(Uri value)
-    {
-        if (value == null || !value.IsAbsoluteUri)
-        {
-            return null;
-        }
-        return value;
     }
 
     private static bool IsRuntimeUrlCompletionTarget(Uri value)

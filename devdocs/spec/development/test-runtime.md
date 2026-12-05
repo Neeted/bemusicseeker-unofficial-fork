@@ -51,9 +51,10 @@ Windowを使わなくしたことだけで `DoNotParallelize` を外さず、設
 
 標準入口は、次の分割でmoduleを実行します。具体的なworker数の算出と実行順の詳細は[所有と判定](../../../tools/BeMusicSeeker.Verify/README.md#所有と判定)に示します。
 
-- Windows moduleは同じアセンブリを、カテゴリ `Windows.Shell`（MainWindow・Playlist）、両カテゴリ以外、`Windows.Settings` の3実行に分け、各実行を1workerで動かします。カテゴリのないケースは両カテゴリ以外の実行へ入ります。追加のfilterは、分類条件とANDで組み合わせます。
-- CoreはWindowsと並行し、複数workerで実行します。走査・同期などの製品パイプラインはブロッキング段を専用スレッドで実行するため、テストプロセスでスレッドプールのworker下限を変更しません。
-- `dev`・`verify` のDaily Scenariosは、UIを使う実行の最初の枠で開始します。module全体で利用者セッションの排他を持つため、排他を取得するWindowsのケースとの重なりを段階の冒頭に限ります。`full` では、Windowsの全実行が終端してからScenariosを開始し、Scenariosの後にDesktopを実行します。
+- Windows moduleは同じアセンブリを、クラス単位のカテゴリ `Windows.ShellWorkspace`・`Windows.Shell`・`Windows.Library`・`Windows.SettingsCompletion`・`Windows.Settings` の5実行と、5カテゴリすべての否定である `Windows.Remaining` の計6実行に分け、各実行を1workerで動かします。一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないケースは `Windows.Remaining` へ入ります。追加のfilterは、各実行の分類条件とANDで組み合わせます。
+- CPU予算が2以上の `dev`・`verify` では、Coreを先に起動し、Daily ScenariosをUIの最初の枠で開始してからWindowsの実行を続けます。Daily Scenariosはmodule全体で利用者セッションの排他を持つため、排他を取得するWindowsのケースとの重なりを段階の冒頭に限ります。
+- CPU予算が2以上の `full` では、全Windows実行の所有対象が終端した後、CoreとScenariosを互いの終端を待たずに開始します。DesktopはScenariosの所有対象が終端してから開始します。CPU予算が1のときは、Core、Windowsの6実行、Scenarios、選択時のDesktopの順に、先行の所有対象の終端を待って一つずつ実行します。
+- Coreのworker数はCPU予算に応じて決まります。走査・同期などの製品パイプラインはブロッキング段を専用スレッドで実行するため、テストプロセスでスレッドプールのworker下限を変更しません。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有します。実行ごとにrunsettings・TRX・実行領域・profile・プロセスの所有単位を分けます。
 
 ケースの分配はMTPのメソッド単位の並列化へ任せ、`DoNotParallelize` は標準属性として扱います。
@@ -98,6 +99,10 @@ Windows moduleの実プロセス境界は、[`ExternalPlayerProcessGatewayTests`
 外部依存は対象に応じて用意します。Everythingのネイティブ接続は `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` に固定SDKとfixture bridgeの基点を指定し、7-Zip接続は既存のProgram Files配置に7-Zip CLIを導入します。Java参照ツールは `JAVA_HOME` またはPATHでJDKを用意し、[`chartstring-dump/run.ps1`](../../../tools/chartstring-dump/run.ps1) の参照リポジトリと固定譜面を準備します。外部エンコーダーは[外部エンコーダー](#解析大規模データ外部エンコーダー)の環境変数を使います。これらの専用保証はCompatibilityの対応suiteで明示実行します。
 
 DBの準備・観測は検証対象の処理と分けます。入力作成だけの複数行投入・スキーマ準備は一つのトランザクションへまとめ、SELECTだけの観測には既存の読取り専用接続を使います。無関係な一時DBの観測がプロセス共通の書込みロックを取り合わないようにします。スキーマ作成・確定境界自体を保証するテストでは、対象の本番処理とトランザクション境界を維持します。
+
+CoreとWindowsのテストホストだけが、各projectの `RuntimeHostConfigurationOption` で `BeMusicSeeker.Testing.DisableSQLiteDurableSync` を有効にし、製品の全SQLite接続のopen直後に `PRAGMA synchronous=OFF` を適用します。確定ごとのディスク同期がテストプロセス共通の詰まりになるためです。変わるのはOSの異常終了・電源断への耐久性だけで、SQL・ロック・トランザクション・`journal_mode` の意味は変えません。Scenarios・Desktop.E2E・Compatibility・Performanceのテストホスト、実アプリ、`tests/Fixtures` のプロセス、テストが自分で開く接続には適用せず、製品の実行時構成にも入れません。
+
+CoreとWindowsのテストホストだけが、各projectの `TieredPGO` で動的PGOを無効にします。短命なテストプロセスでは、計測用コードの生成と再JITのCPUが回収されず、JIT時間とCPU使用量を増やすためです。変わるのはJITの最適化の選択だけで、ケースの意味は変えません。他のテストhost、`tests/Fixtures` のプロセス、実アプリには適用せず、製品の実行時構成にも入れません。
 
 共有設定、リソース辞書、文化圏、テーマ、ウィンドウ一覧などを変更する場合は、準備から復元までの所有を確認します。`DoNotParallelize` は分離不能な共有資源とその復元方法を説明できる範囲に使い、独立した状態だけを扱うテストは並列実行します。この属性は他プロセスや利用者の操作を排他しません。外部入力の分離とテスト間の共有状態は別々に確認します。
 
@@ -156,6 +161,8 @@ HTTPを使うMainWindowのfixtureは、HTTPの元のTask・全サーバーの実
 ### プロセスの待機と失敗
 
 開始、完了待機、標準出力・標準エラーの読取り、停止、診断保存、残留確認を一つの管理主体が行います。起動したPID、生成時刻、子孫関係を追跡し、名前だけで無関係なプロセスを停止しません。待機と出力読取りは残りの制限時間内に収めます。
+
+Windows の Application は、親が標準出力と標準エラーを非同期 I/O で読み取り、無出力の子や子孫を待つ間も ThreadPool のワーカーを空けます。子は同期書込み可能な両端を継承し、親は起動後に書込み端を閉じます。完了には root の終了、Job 内の全プロセスの終了、両方の EOF が必要です。
 
 標準検証の子プロセスの出力は、[OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs) と配布準備の [DistributionPreparer](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionPreparer.cs) が、所有する境界の中でUTF-8として読み取れるように設定します。保存時にUTF-8へ変換するだけでは、読取り時の誤変換を直せません。親プロセスのコンソール・出力文字コード・カルチャ・環境変数や、この所有境界外のネイティブコマンドの既定の文字コードは変更しません。
 
@@ -229,7 +236,7 @@ suiteの起動・前提・本体・通常の回収・実際の終了は一つの
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | テスト時間の短縮 | [検証入口](../../../tools/BeMusicSeeker.Verify/README.md)、本書の[テスト時間の短縮](#テスト時間の短縮) | 同条件の全体経過時間、全終端、結果件数を比較し、保証の整理と目標時間の達成を区別して報告する。運用文言を固定する自動テストは設けない。 |
-| UTF-8の両パイプ・所有する子プロセス・親環境 | [OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs) | Coreの `OwnedProcessTests`・`OwnedProcessPipeTests`・`VerificationRunnerTests` で、全終端、期限・元の失敗・診断の保存を確認する。 |
+| UTF-8の両パイプ・所有する子プロセス・親環境 | [OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs)、[WindowsProcessJob](../../../tests/BeMusicSeeker.TestSupport/Processes/WindowsProcessJob.cs) | Coreの `OwnedProcessTests`・`OwnedProcessPipeTests`・`VerificationRunnerTests` で、大容量の両出力、全終端、期限・元の失敗・診断の保存を確認する。親の非同期読取りと子が継承する同期書込み端は起動経路を静的に確認する。 |
 | 名前変更で公開されたファイルの公開直後の読取り | [`PublishedFile`](../../../tests/BeMusicSeeker.TestSupport/Files/PublishedFile.cs) | Coreの [`PublishedFileTests`](../../../tests/BeMusicSeeker.Core.Tests/Verification/PublishedFileTests.cs) で、`DELETE` 権限のハンドルを保持した区間に読取り専用で開けて全体を一回で読めること、書込みを共有しないこと、BOMの検出と既定のUTF-8、読取りハンドルを残さないことを確認し、同じ区間で `File.ReadAllText` が共有違反になる対照で前提を確かめる。利用側は `OwnedProcessTests`、Windowsの `WpfHostLifecycleTests`・`RuntimeIsolationProcessTests`、Compatibilityの `UpdaterPackageSyncTests`、`UpdaterPackageProbe`。 |
 | 一時資源・共有状態・通常完了の待機 | [TestSettingsFactory](../../../tests/BeMusicSeeker.TestSupport/Components/TestSettingsFactory.cs)、[Coreのmodule寿命](../../../tests/ModuleInitialization/ModuleLifetime.cs)、[UIのmodule寿命](../../../tests/ModuleInitialization/UiModuleLifetime.cs)、各機能のテスト準備 | 所有・復元、通知前の失敗、待合せの解放、実際の完了条件を確認する。UIのホスト終了の成功後だけ設定を回収し、設定の回収失敗後も一時セッション・排他を回収する順序は、制御フローで静的に確認する。失敗注入による実施とは扱わない。 |
 | ロック不成立・デッドロックの停止検出と到達待ち | [`ConcurrencyProbe`](../../../tests/BeMusicSeeker.TestSupport/Components/ConcurrencyProbe.cs) | 専用スレッドのprobe、保持中の完了判定、probeと保持側の失敗の伝播、通知なしの終端、期限なしの到達待ちを、制御フローで静的に確認する。失敗注入による実施とは扱わない。 |

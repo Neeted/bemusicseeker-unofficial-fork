@@ -228,6 +228,15 @@ internal static class InstallEstimationMetadataNormalizer
         return titleKey.Length == 0 ? null : (titleKey, NormalizeArtistForTieBreak(artist));
     }
 
+    /// <summary>生の曲名・作者から検索に使う主題と主名義、および同じ値から作る比較キーを返します。</summary>
+    internal static (string Title, string Artist, string TitleKey, string ArtistKey)? BuildSearchPair(string title, string artist)
+    {
+        string mainTitle = NormalizeTitleDisplay(title);
+        if (mainTitle.Length == 0) { return null; }
+        string mainArtist = NormalizeArtistDisplay(artist);
+        return (mainTitle, mainArtist, mainTitle.ToLowerInvariant(), mainArtist.ToLowerInvariant());
+    }
+
     /// <summary>非空TITLEと空許容ARTISTの実在ペアを集計し、最多・パス順・入力順で同一レコードの比較キーと表示を選びます。</summary>
     internal static InstallEstimationMetadataProfile BuildProfile(IEnumerable<(string Title, string Artist, string Path)> records)
     {

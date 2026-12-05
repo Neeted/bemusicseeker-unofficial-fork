@@ -16,6 +16,7 @@ namespace BeMusicSeeker.Tests;
 /// このモジュールには、実AppComposition と ViewModel への投影を必要とする確認だけを置きます。
 /// </remarks>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryDuplicateServiceTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();

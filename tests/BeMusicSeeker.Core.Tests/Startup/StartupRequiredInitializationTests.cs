@@ -106,6 +106,7 @@ public sealed class StartupRequiredInitializationTests
             runtime.Release.TrySetResult();
             StartupRequiredInitializationResult result = await operation;
             Assert.IsNull(result.Lr2Failure);
+            Assert.IsTrue(result.CatalogConvergenceReady);
             Assert.AreSame(runtime.Input, result.FileResult);
             Assert.IsFalse(lr2Statuses.Any(status => status.Stage?.StartsWith("song_rows", StringComparison.Ordinal) == true));
             Assert.IsTrue(lr2Statuses.Any(status => status.Stage == "final_validation"));
@@ -409,12 +410,13 @@ public sealed class StartupRequiredInitializationTests
         Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
     }
 
-    /// <summary>設定側から借りたL/Pを子の終端で解放せず、次の親要求では新しいファイル入力を取得します。</summary>
-    /// <remarks>実譜面とDBを親要求間で更新し、借りた受付の寿命と次回の入力取得を確認する。</remarks>
+    /// <summary>設定親のL/Pを借りた起動後、稼働中の再初期化が完了済みDBの変更譜面と未完了DBの追加譜面を局所反映します。未完了DBの既存行を保護し、全体同期の入力・実行記録は更新しません。</summary>
     [TestMethod]
-    public async Task RequiredInitialization_BorrowsSettingsAuthorityAndNextRequestCapturesNewInput()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Reinitialize_AfterBorrowedStartupAppliesLocalChangesWithoutRestartingLr2(bool seedIncomplete)
     {
-        using var fixture = new Fixture();
+        using var fixture = new Fixture(outputOutsideScanRoot: true);
         using var semaphore = new SemaphoreSlim(1, 1);
         var owner = new StartupLibraryInitializationWorkflowOwner(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), semaphore);
         var runtime = new GatedRuntime(fixture.Library, fixture.Playlist);
@@ -436,13 +438,69 @@ public sealed class StartupRequiredInitializationTests
         DateTime previousFileTime = File.GetLastWriteTimeUtc(fixture.ChartPath);
         File.WriteAllText(fixture.ChartPath, "#TITLE changed\n#BPM 120\n#00111:01\n");
         File.SetLastWriteTimeUtc(fixture.ChartPath, previousFileTime.AddSeconds(2));
-        using StartupRequiredOperationLease next = owner.AcquireRequiredOperation(fixture.Library.OperationAdmission,
-            fixture.Library.Lr2Synchronization.PlaylistOperationAdmission);
-        StartupRequiredInitializationResult second = await owner.ReinitializeAsync(fixture.Library, fixture.Playlist,
-            new Lr2SongDbSyncWorkflowOwner(runtime), next.Capability, new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath), repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification);
-        Assert.AreNotSame(first, second.FileResult);
-        Assert.IsTrue(second.FileResult.CommittedBmsPaths.Contains(fixture.ChartPath));
-        Assert.AreEqual("changed", fixture.Library.BmsCharts.Single().Title);
+        string appliedPath = fixture.ChartPath;
+        string appliedTitle = "changed";
+        if (seedIncomplete)
+        {
+            string chartDirectory = Path.GetDirectoryName(fixture.ChartPath) ?? throw new AssertFailedException();
+            string addedFolder = Directory.CreateDirectory(Path.Combine(chartDirectory, "Added")).FullName;
+            appliedPath = Path.Combine(addedFolder, "chart.bms");
+            appliedTitle = "new chart";
+            File.WriteAllText(appliedPath, "#TITLE new chart\n#BPM 120\n#00111:01\n");
+            fixture.Scanner.ChartPaths = [fixture.ChartPath, appliedPath];
+        }
+        ChartFileSnapshot chart = ChartFileContentReader.ReadSnapshot(appliedPath);
+        BMSTable table = fixture.Playlist.BMSTables.Single();
+        BMSTableEntry entry = PlaylistTestFixture.CreateEntry(chart.Md5, "Folder");
+        entry.playlist_id = table.playlist_id;
+        table.entries = [entry];
+        fixture.Playlist.CommitBMSTableWithEntriesToDB(table);
+        string generated = Directory.EnumerateFiles(fixture.OutputDirectory, "*.lr2folder", SearchOption.AllDirectories).First();
+        File.Delete(generated);
+        var gateway = new BmsLibraryDbGateway(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDbPath);
+        if (seedIncomplete)
+        {
+            using LR2SongDBExtended db = gateway.OpenSongDb();
+            Lr2SongDbSyncStatusService.MarkIncomplete(db, "previous-reinitialize-run", 1, 2, "input_surface", "previous shutdown", DateTime.UtcNow);
+        }
+        string? previousRun = ReadRunRecord(fixture);
+        int requestedVersion = fixture.Library.Lr2SongDbSyncRequestedVersion;
+        int completedVersion = fixture.Library.Lr2SongDbSyncCompletedVersion;
+        Assert.AreEqual(seedIncomplete, fixture.Library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(true, DateTime.UtcNow).IsNeeded);
+
+        using (StartupRequiredOperationLease next = owner.AcquireRequiredOperation(fixture.Library.OperationAdmission,
+            fixture.Library.Lr2Synchronization.PlaylistOperationAdmission))
+        {
+            StartupRequiredInitializationResult second = await owner.ReinitializeAsync(fixture.Library, fixture.Playlist,
+                next.Capability, new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath),
+                repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification);
+            Assert.AreNotSame(first, second.FileResult);
+            Assert.IsNull(second.FileResult.ScanSurface);
+            Assert.IsEmpty(second.FileResult.CommittedBmsPaths);
+            Assert.IsNull(second.Lr2Failure);
+            Assert.IsTrue(second.CatalogConvergenceReady);
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+            Assert.AreEqual(appliedTitle, fixture.Library.BmsCharts.Single(value => value.Path == appliedPath).Title);
+            Assert.AreEqual("Saved", fixture.Library.GetPlaylistReferenceDisplay(chart.Md5, chart.Sha256).Names);
+            Assert.IsTrue(File.Exists(generated));
+            Assert.IsTrue(Directory.EnumerateFiles(Path.GetDirectoryName(fixture.BmtPath)!, "*.bmt", SearchOption.AllDirectories)
+                .Any(path => ReadBmtText(path).Contains(chart.Sha256, StringComparison.Ordinal)));
+            using LR2SongDBExtended readback = gateway.OpenSongDbReadOnly();
+            Assert.AreEqual(appliedTitle, readback.Find<LR2SongDB.song>(appliedPath).title);
+            Assert.AreEqual(seedIncomplete ? "saved chart" : appliedTitle, readback.Find<LR2SongDB.song>(fixture.ChartPath).title);
+            if (seedIncomplete)
+            {
+                string chartDirectory = Path.GetDirectoryName(appliedPath) ?? throw new AssertFailedException();
+                Assert.IsNotNull(readback.Find<LR2SongDB.folder>(Lr2FolderPath.ToFolderPath(chartDirectory)));
+            }
+            Assert.IsNotNull(readback.Find<LR2SongDB.folder>(generated));
+            Assert.AreEqual(requestedVersion, fixture.Library.Lr2SongDbSyncRequestedVersion);
+            Assert.AreEqual(completedVersion, fixture.Library.Lr2SongDbSyncCompletedVersion);
+            Assert.AreEqual(previousRun, ReadRunRecord(fixture));
+        }
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+        Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
     }
 
     /// <summary>並列に開始した実見出し読込みが失敗しても、保持中の実走査とcleanupの終端までは両受付を解放しません。</summary>
@@ -508,10 +566,9 @@ public sealed class StartupRequiredInitializationTests
             .Any(path => ReadBmtText(path).Contains(fixture.Sha256, StringComparison.Ordinal)));
     }
 
-    /// <summary>同じCompleted署名では全体LR2を増やさず、欠けた保存済み表出力とBMTを同じ必須手続きで修復します。</summary>
-    /// <remarks>実Completed署名と生成済みファイルを用い、同一要求でLR2重複実行を避けてローカル出力だけ修復する。</remarks>
+    /// <summary>保存済みCompletedでの起動は全体同期の準備と実行を省略し、欠けた保存済み表出力とBMTを修復します。</summary>
     [TestMethod]
-    public async Task RequiredInitialization_CompletedSignatureSkipsWholeLr2AndStillRepairsLocalOutputs()
+    public async Task RequiredInitialization_SavedCompletedSkipsWholeLr2AndStillRepairsLocalOutputs()
     {
         using var fixture = new Fixture(outputOutsideScanRoot: true);
         using var semaphore = new SemaphoreSlim(1, 1);
@@ -527,7 +584,10 @@ public sealed class StartupRequiredInitializationTests
             Assert.IsNull(first.Lr2Failure);
         }
         int requestedVersion = fixture.Library.Lr2SongDbSyncRequestedVersion;
+        int completedVersion = fixture.Library.Lr2SongDbSyncCompletedVersion;
+        string? previousRun = ReadRunRecord(fixture);
         Assert.IsTrue(requestedVersion > 0);
+        Assert.IsNotNull(previousRun);
         Assert.AreEqual(Lr2SongDbSyncStatusKind.Completed, fixture.Library.GetLr2SongDbSyncStatusSnapshot().Status);
         string generatedFolder = Directory.EnumerateFiles(fixture.OutputDirectory, "*.lr2folder", SearchOption.AllDirectories).First();
         File.Delete(generatedFolder);
@@ -535,14 +595,22 @@ public sealed class StartupRequiredInitializationTests
         {
             File.Delete(path);
         }
+        var completedRuntime = new GatedRuntime(fixture.Library, fixture.Playlist);
+        completedRuntime.Release.TrySetResult();
         using (StartupRequiredOperationLease accepted = owner.AcquireRequiredOperation(fixture.Library.OperationAdmission,
             fixture.Library.Lr2Synchronization.PlaylistOperationAdmission))
         {
             StartupRequiredInitializationResult second = await owner.InitializeRequiredAsync(fixture.Library, fixture.Playlist,
-                lr2, PerformanceInteraction.Start("test_required_startup"), accepted.Capability, new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath), repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification);
+                new Lr2SongDbSyncWorkflowOwner(completedRuntime), PerformanceInteraction.Start("test_required_startup"),
+                accepted.Capability, new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath),
+                repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification);
             Assert.IsNull(second.Lr2Failure);
+            Assert.IsTrue(second.CatalogConvergenceReady);
         }
+        Assert.IsTrue(completedRuntime.PreparedSurface == null || ReferenceEquals(completedRuntime.PreparedSurface, Lr2SongDbSyncPreparedDataSurface.Empty));
         Assert.AreEqual(requestedVersion, fixture.Library.Lr2SongDbSyncRequestedVersion);
+        Assert.AreEqual(completedVersion, fixture.Library.Lr2SongDbSyncCompletedVersion);
+        Assert.AreEqual(previousRun, ReadRunRecord(fixture));
         Assert.IsTrue(File.Exists(generatedFolder));
         Assert.IsTrue(Directory.EnumerateFiles(Path.GetDirectoryName(fixture.BmtPath)!, "*.bmt", SearchOption.AllDirectories)
             .Any(path => ReadBmtText(path).Contains(fixture.Sha256, StringComparison.Ordinal)));
@@ -634,6 +702,15 @@ public sealed class StartupRequiredInitializationTests
             || (actual is AggregateException aggregate && aggregate.InnerExceptions.Any(inner => ContainsException(inner, expected)))
             || (actual.InnerException != null && ContainsException(actual.InnerException, expected));
 
+    private static string? ReadRunRecord(Fixture fixture)
+    {
+        using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true),
+            fixture.SongDbPath).OpenSongDbReadOnly();
+        LR2SongDBExtended.lr2_song_db_sync_status? row =
+            db.Find<LR2SongDBExtended.lr2_song_db_sync_status>(Lr2SongDbSyncStatusService.DefaultStatusName);
+        return row == null ? null : Newtonsoft.Json.JsonConvert.SerializeObject(row);
+    }
+
     private static string ReadBmtText(string path)
     {
         using FileStream file = File.OpenRead(path);
@@ -696,11 +773,13 @@ public sealed class StartupRequiredInitializationTests
     private sealed class FreshChartFileScanner(string chartPath, IReadOnlyList<string> roots) : IChartFileScanner
     {
         internal Action? ScanObserved { get; set; }
+        internal IReadOnlyList<string> ChartPaths { get; set; } = [chartPath];
+
         public ChartScanExecutionResult Scan(IEnumerable<string> rootDirectories, IEnumerable<string> chartExtensions,
             bool verboseLog = false, bool includeTextSurface = true, bool includeDirectorySurface = false)
         {
             ScanObserved?.Invoke();
-            return CapturedChartFileScanner.FromFixture([chartPath],
+            return CapturedChartFileScanner.FromFixture(ChartPaths,
                 roots.ToDictionary(root => root, _ => (IEnumerable<string>)Array.Empty<string>(), StringComparer.OrdinalIgnoreCase), roots)
                 .Scan(rootDirectories, chartExtensions, verboseLog, includeTextSurface, includeDirectorySurface);
         }

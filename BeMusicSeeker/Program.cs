@@ -6,10 +6,10 @@ using BeMusicSeeker.Runtime;
 
 namespace BeMusicSeeker;
 
-/// <summary>WPFおよびstatic providerの初期化より先に、検証起動の配置を確定する唯一の入口です。</summary>
+/// <summary>WPFより先に実行時の配置を確定する起動入口です。</summary>
 internal static class Program
 {
-    /// <summary>不正な起動manifestは通常領域へ代替せず、stderrと非zero終了で報告します。</summary>
+    /// <summary>起動またはアプリケーションの終了コードを返します。</summary>
     [STAThread]
     private static int Main(string[] args)
     {

@@ -2,6 +2,12 @@
   "version": 2,
   "dependencies": {
     "net10.0-windows7.0": {
+      "AngleSharp": {
+        "type": "Direct",
+        "requested": "[1.11.0, )",
+        "resolved": "1.11.0",
+        "contentHash": "1wEWfvt74q9RNAgWYLC9lfS1rT/CNfFw2rvjLJTaZEKRJ3qf35iTbwjH15VTQDwv48CjekHQIcVbxuD/GSiWcQ=="
+      },
       "LivetCask.Core": {
         "type": "Direct",
         "requested": "[4.0.2, )",
@@ -76,12 +82,6 @@
         "dependencies": {
           "ManagedBass": "4.0.2"
         }
-      },
-      "Microsoft.Xml.SgmlReader": {
-        "type": "Direct",
-        "requested": "[1.8.30, )",
-        "resolved": "1.8.30",
-        "contentHash": "aPLhDn2rg8aFo2JRpghTVi2/kU7ZEJSLUuXSHvedCyNhf15tneuhLldSfrjaCKP9MX6vp+tdpUE8wDxe2UnFjg=="
       },
       "Newtonsoft.Json": {
         "type": "Direct",

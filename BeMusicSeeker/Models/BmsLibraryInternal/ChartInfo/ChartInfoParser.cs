@@ -326,10 +326,9 @@ internal static partial class ChartInfoParser
     private static ChartModel ParseBmson(string json, string chartName, IList<ChartInfoParseDiagnostic> diagnostics, ParseTimeoutGuard timeoutGuard)
     {
         timeoutGuard.ThrowIfTimedOut("bmson_parse_start");
-        json = (json ?? string.Empty).TrimStart('\uFEFF');
-        BmsonDocument document = ParseBmsonDocument(json);
+        BmsonDocument document = BmsonJsonParser.Parse(json);
         timeoutGuard.ThrowIfTimedOut("bmson_json_read");
-        BmsonInfo info = document?.Info ?? new BmsonInfo();
+        BmsonInfo info = document.Info;
         var resolvedMode = ChartMode.FromBmsonHint(info.ModeHint);
         if (resolvedMode == null)
         {
@@ -339,8 +338,8 @@ internal static partial class ChartInfoParser
         var model = new ChartModel(chartName, mode)
         {
             InitialBpm = info.InitBpm,
-            Title = info.Title ?? string.Empty,
-            Subtitle = ComposeBmsonSubtitle(info.Subtitle, info.ChartName),
+            Title = info.Title,
+            Subtitle = info.ComposeSubtitle(),
             Level = info.Level,
             Difficulty = null,
             DifficultyDefined = false,
@@ -374,11 +373,11 @@ internal static partial class ChartInfoParser
         };
         timelinesByY.Add(0, baseTimeline);
 
-        double resolution = info.Resolution > 0 ? info.Resolution * 4.0 : 960.0;
+        double resolution = info.Resolution * 4.0;
         // 一要素の配列でも入力検証を省略しないよう、ソートのキー計算ではなく要素の取得時に判定します。
-        BmsonBpmEvent[] bpmEvents = [.. (document?.BpmEvents ?? []).Select(item => item ?? throw new InvalidDataException("bmson bpm_events must not contain null.")).OrderBy(item => item.Y)];
-        BmsonStopEvent[] stopEvents = [.. (document?.StopEvents ?? []).Select(item => item ?? throw new InvalidDataException("bmson stop_events must not contain null.")).OrderBy(item => item.Y)];
-        BmsonScrollEvent[] scrollEvents = [.. (document?.ScrollEvents ?? []).Select(item => item ?? throw new InvalidDataException("bmson scroll_events must not contain null.")).OrderBy(item => item.Y)];
+        BmsonBpmEvent[] bpmEvents = [.. document.BpmEvents.Select(item => item ?? throw new InvalidDataException("bmson bpm_events must not contain null.")).OrderBy(item => item.Y)];
+        BmsonStopEvent[] stopEvents = [.. document.StopEvents.Select(item => item ?? throw new InvalidDataException("bmson stop_events must not contain null.")).OrderBy(item => item.Y)];
+        BmsonScrollEvent[] scrollEvents = [.. document.ScrollEvents.Select(item => item ?? throw new InvalidDataException("bmson scroll_events must not contain null.")).OrderBy(item => item.Y)];
         int bpmPosition = 0;
         int stopPosition = 0;
         int scrollPosition = 0;
@@ -428,7 +427,7 @@ internal static partial class ChartInfoParser
             }
         }
         int lineIndex = 0;
-        foreach (BmsonBarLine line in document?.Lines ?? [])
+        foreach (BmsonBarLine line in document.Lines)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bmson_bar_lines");
             if (line == null)
@@ -442,26 +441,27 @@ internal static partial class ChartInfoParser
         List<ChartNote>[] longNotesByLane = CreateLaneLists(mode.KeyCount);
         var pendingLongNoteEnds = new Dictionary<string, ChartNote>(StringComparer.Ordinal);
         int soundId = 0;
-        foreach (BmsonSoundChannel channel in document?.SoundChannels ?? [])
+        foreach (BmsonSoundChannel channel in document.SoundChannels)
         {
             timeoutGuard.ThrowIfTimedOutEvery(soundId + 1, "bmson_sound_channels");
             AddBmsonSoundChannel(timelinesByY, resolution, mode, keyAssign, longNotesByLane, pendingLongNoteEnds, channel, soundId, model.LnMode, timeoutGuard);
             soundId++;
         }
         int hiddenChannelIndex = 0;
-        foreach (BmsonMineChannel channel in document?.KeyChannels ?? [])
+        foreach (BmsonMineChannel channel in document.KeyChannels)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++hiddenChannelIndex, "bmson_hidden_channels");
             AddBmsonHiddenChannel(timelinesByY, resolution, mode, keyAssign, channel, timeoutGuard);
         }
         int mineChannelIndex = 0;
-        foreach (BmsonMineChannel channel in document?.MineChannels ?? [])
+        foreach (BmsonMineChannel channel in document.MineChannels)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++mineChannelIndex, "bmson_mine_channels");
             AddBmsonMineChannel(timelinesByY, resolution, mode, keyAssign, longNotesByLane, channel, timeoutGuard);
         }
         int bgaIndex = 0;
-        foreach (BmsonBgaNote note in document?.Bga?.BgaEvents ?? [])
+        BmsonBga bga = document.Bga;
+        foreach (BmsonBgaNote note in bga.BgaEvents)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++bgaIndex, "bmson_bga_events");
             if (note == null)
@@ -472,7 +472,7 @@ internal static partial class ChartInfoParser
         }
 
         // layer/poorもSTOP後の速度復帰を観測する時点ですが、BGA使用フラグの根拠にはしません。
-        foreach (BmsonBgaNote note in (document?.Bga?.LayerEvents ?? []).Concat(document?.Bga?.PoorEvents ?? []))
+        foreach (BmsonBgaNote note in bga.LayerEvents.Concat(bga.PoorEvents))
         {
             timeoutGuard.ThrowIfTimedOutEvery(++bgaIndex, "bmson_layer_poor_events");
             if (note != null)
@@ -483,33 +483,16 @@ internal static partial class ChartInfoParser
 
         model.SetTimelines([.. timelinesByY.Values], timeoutGuard);
         int totalNotes = model.GetTotalNotes();
-        model.Difficulty = InferBeatorajaDifficulty(info.Title, ComposeBmsonSubtitle(info.Subtitle, info.ChartName), totalNotes);
+        model.Difficulty = InferBeatorajaDifficulty(model.Title, model.Subtitle, totalNotes);
         defaultTotal = CalculateDefaultTotal(mode, totalNotes);
         model.Total = info.Total > 0 ? info.Total / 100.0 * defaultTotal : defaultTotal;
         return model;
     }
 
-    private static string ComposeBmsonSubtitle(string subtitle, string chartName)
-    {
-        string safeSubtitle = subtitle ?? string.Empty;
-        string safeChartName = chartName ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(safeChartName))
-        {
-            return safeSubtitle;
-        }
-        if (string.IsNullOrWhiteSpace(safeSubtitle))
-        {
-            return "[" + safeChartName + "]";
-        }
-        return safeSubtitle + " [" + safeChartName + "]";
-    }
-
     private static int InferBeatorajaDifficulty(string title, string subtitle, int notes)
     {
-        string safeTitle = title ?? string.Empty;
-        string safeSubtitle = subtitle ?? string.Empty;
-        string fullTitle = (safeTitle + safeSubtitle).ToLowerInvariant();
-        string diffName = safeSubtitle.ToLowerInvariant();
+        string fullTitle = (title + subtitle).ToLowerInvariant();
+        string diffName = subtitle.ToLowerInvariant();
         int named = InferNamedDifficulty(diffName);
         if (named != 0)
         {
@@ -558,7 +541,12 @@ internal static partial class ChartInfoParser
 
     private static void AddBmsonSoundChannel(SortedList<int, ChartTimeline> timelinesByY, double resolution, ChartMode mode, int[] keyAssign, List<ChartNote>[] longNotesByLane, IDictionary<string, ChartNote> pendingLongNoteEnds, BmsonSoundChannel channel, int soundId, int modelLnMode, ParseTimeoutGuard timeoutGuard)
     {
-        BmsonSoundNote[] notes = [.. (channel?.Notes ?? []).Select(item => item ?? throw new InvalidDataException("bmson sound channel notes must not contain null.")).OrderBy(item => item.Y)];
+        if (channel == null)
+        {
+            return;
+        }
+
+        BmsonSoundNote[] notes = [.. channel.Notes.Select(item => item ?? throw new InvalidDataException("bmson sound channel notes must not contain null.")).OrderBy(item => item.Y)];
         long startMicroseconds = 0L;
         int nextDistinctNoteIndex = 0;
         for (int noteIndex = 0; noteIndex < notes.Length; noteIndex++)
@@ -677,8 +665,13 @@ internal static partial class ChartInfoParser
 
     private static void AddBmsonHiddenChannel(SortedList<int, ChartTimeline> timelinesByY, double resolution, ChartMode mode, int[] keyAssign, BmsonMineChannel channel, ParseTimeoutGuard timeoutGuard)
     {
+        if (channel == null)
+        {
+            return;
+        }
+
         int noteIndex = 0;
-        foreach (BmsonMineNote note in channel?.Notes ?? [])
+        foreach (BmsonMineNote note in channel.Notes)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++noteIndex, "bmson_hidden_notes");
             if (note == null)
@@ -695,8 +688,13 @@ internal static partial class ChartInfoParser
 
     private static void AddBmsonMineChannel(SortedList<int, ChartTimeline> timelinesByY, double resolution, ChartMode mode, int[] keyAssign, List<ChartNote>[] longNotesByLane, BmsonMineChannel channel, ParseTimeoutGuard timeoutGuard)
     {
+        if (channel == null)
+        {
+            return;
+        }
+
         int noteIndex = 0;
-        foreach (BmsonMineNote note in channel?.Notes ?? [])
+        foreach (BmsonMineNote note in channel.Notes)
         {
             timeoutGuard.ThrowIfTimedOutEvery(++noteIndex, "bmson_mine_notes");
             if (note == null)
@@ -1007,11 +1005,6 @@ internal static partial class ChartInfoParser
         };
     }
 
-    private static BmsonDocument ParseBmsonDocument(string json)
-    {
-        return BmsonJsonParser.Parse(json);
-    }
-
     private static List<ChartNote>[] CreateLaneLists(int laneCount)
     {
         var result = new List<ChartNote>[laneCount];
@@ -1320,9 +1313,10 @@ internal static partial class ChartInfoParser
 
         public int KeyCount { get; }
 
+        /// <summary>BMSON解析で確定したmode_hintを対応するモードへ変換します。未対応の名前はnullを返します。</summary>
         public static ChartMode FromBmsonHint(string modeHint)
         {
-            return (modeHint ?? string.Empty).Trim().ToLowerInvariant() switch
+            return modeHint.Trim().ToLowerInvariant() switch
             {
                 "beat-5k" => Beat5,
                 "beat-7k" => Beat7,

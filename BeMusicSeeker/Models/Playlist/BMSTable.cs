@@ -604,8 +604,7 @@ public partial class BMSTable : LR2SongDBExtended.playlist
             throw new PlaylistHeaderParseException(BeMusicSeeker.Properties.Resources.Error_PlaylistHeaderParseFailed, ex);
         }
         LoadedRawHeaderSha256 = ComputeSha256Hex(_header_json);
-        base.header_sha256 = ComputeHeaderSha256Hex(_header_json);
-        LoadCourseJsonFromHeader(_header_json);
+        LoadCourseJsonFromHeader(val);
         if (TryGetNonNullProperty(val, "name", out JToken nameToken))
         {
             string text = (base.org_name = nameToken.ToString());
@@ -719,6 +718,8 @@ public partial class BMSTable : LR2SongDBExtended.playlist
                 _resolveDefaultCompatPrefixFolderOrderAfterDataLoad = true;
             }
         }
+        // 比較用の接頭辞・順序変換は、元のヘッダーから設定とコースを読み終えた後に行う。
+        base.header_sha256 = ComputeHeaderSha256Hex(val);
         if (_data_json != null)
         {
             LoadDataJSON(_data_json, datePolicy, logDateWarning, dateContext);
@@ -1193,30 +1194,16 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         return folderName.ReplaceFromStart(base.compat_prefix, "");
     }
 
-    private void LoadCourseJsonFromHeader(string headerJson)
+    private void LoadCourseJsonFromHeader(JObject header)
     {
         _Courses = [];
-        try
+        foreach (JObject course in EnumerateCourseObjects(header["course"]))
         {
-            JObject header = ParseJson(headerJson) as JObject ?? throw new FormatException("playlist header must be an object.");
-            if (header["course"] == null)
+            _Courses.Add(new LR2SongDBExtended.playlist_course
             {
-                return;
-            }
-            int order = 0;
-            foreach (JObject courseToken in EnumerateCourseObjects(header["course"]))
-            {
-                string courseJson = courseToken.ToString(Formatting.None);
-                _Courses.Add(new LR2SongDBExtended.playlist_course
-                {
-                    course_order = order++,
-                    course_json = courseJson
-                });
-            }
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException)
-        {
-            _Courses = [];
+                course_order = _Courses.Count,
+                course_json = course.ToString(Formatting.None)
+            });
         }
     }
 
@@ -1300,33 +1287,25 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         return builder.ToString();
     }
 
-    private static string ComputeHeaderSha256Hex(string headerJson)
+    private static string ComputeHeaderSha256Hex(JObject header)
     {
-        try
+        string compatPrefix = header.TryGetValue("compat_prefix", out JToken compatPrefixToken) && compatPrefixToken.Type != JTokenType.Null
+            ? compatPrefixToken.ToString()
+            : string.Empty;
+        if (header.TryGetValue("folder_order", out JToken folderOrderToken) && folderOrderToken is JArray folderOrder)
         {
-            JObject header = ParseJson(headerJson ?? string.Empty) as JObject ?? throw new FormatException("playlist header must be an object.");
-            string compatPrefix = header.TryGetValue("compat_prefix", out JToken compatPrefixToken) && compatPrefixToken.Type != JTokenType.Null
-                ? compatPrefixToken.ToString()
-                : string.Empty;
-            if (header.TryGetValue("folder_order", out JToken folderOrderToken) && folderOrderToken is JArray folderOrder)
+            for (int i = 0; i < folderOrder.Count; i++)
             {
-                for (int i = 0; i < folderOrder.Count; i++)
+                if (folderOrder[i]?.Type == JTokenType.String)
                 {
-                    if (folderOrder[i]?.Type == JTokenType.String)
-                    {
-                        folderOrder[i] = string.IsNullOrEmpty(compatPrefix)
-                            ? folderOrder[i].ToString()
-                            : folderOrder[i].ToString().ReplaceFromStart(compatPrefix, string.Empty);
-                    }
+                    folderOrder[i] = string.IsNullOrEmpty(compatPrefix)
+                        ? folderOrder[i].ToString()
+                        : folderOrder[i].ToString().ReplaceFromStart(compatPrefix, string.Empty);
                 }
             }
-            header.Remove("compat_prefix");
-            return ComputeSha256Hex(header.ToString(Formatting.None));
         }
-        catch (Exception ex) when (ex is JsonException or FormatException)
-        {
-            return ComputeSha256Hex(headerJson);
-        }
+        header.Remove("compat_prefix");
+        return ComputeSha256Hex(header.ToString(Formatting.None));
     }
 
     private static string MaterializeCompatibleFolderNameWithPrefix(string folderName, string sourceCompatPrefix, string targetCompatPrefix)

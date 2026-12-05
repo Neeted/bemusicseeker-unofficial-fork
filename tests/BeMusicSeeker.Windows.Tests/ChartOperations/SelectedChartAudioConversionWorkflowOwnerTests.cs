@@ -18,6 +18,7 @@ using static BeMusicSeeker.TestSupport.Components.SelectedChartAudioConversionWo
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class SelectedChartAudioConversionWorkflowOwnerTests
 {
     /// <summary>同時刻の背景音と演奏noteを持つ実BMSONをWAVEへ出力し、音源末尾の4800frameとsession解放の欠落を検出します。</summary>

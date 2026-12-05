@@ -214,8 +214,7 @@ public sealed class DialogPresentationTests
         }
     }
 
-    /// <summary>共通のメッセージのダイアログは、空白でない警告用の本文を警告色(App.WarningTextBrush)で本文とは別の行として表示し、空・空白・nullでは表示しません。</summary>
-    /// <remarks>表示せずに組み立てる既存の入口(BuildDialogForPresentation)から実描画の最小の一件で確認し、確認ダイアログが警告の行を警告色で出す接続を保証します。警告用の本文の内容は呼出し側のケースが担当します。アイコンは警告色を使わない情報にそろえ、アイコンの色と区別します。</remarks>
+    /// <summary>本文の後に警告色の太字段落を追加し、空・空白・nullの警告が余分な段落を残さないことを確認します。</summary>
     [TestMethod]
     public void ThemedMessageBox_ShowsNonBlankWarningTextInWarningBrushAndOmitsEmptyOrNull()
     {
@@ -244,19 +243,19 @@ public sealed class DialogPresentationTests
                     windowTest.ShowAndWaitForContentRendered(dialog);
                     dialog.UpdateLayout();
                     object warningBrush = dialog.FindResource("App.WarningTextBrush");
-                    TextBlock[] warningBlocks = [.. FindVisualDescendants<TextBlock>(dialog)
-                        .Where(block => block.TemplatedParent == null && ReferenceEquals(block.Foreground, warningBrush))];
+                    FlowDocumentScrollViewer viewer = FindVisualDescendants<FlowDocumentScrollViewer>(dialog).Single();
+                    Assert.IsTrue(viewer.ActualHeight < viewer.MaxHeight, "短い通知は本文に応じた高さで表示します。");
+                    FlowDocument document = viewer.Document;
+                    Assert.AreEqual(expected ? 2 : 1, document.Blocks.Count);
+                    Block body = document.Blocks.FirstBlock;
+                    Assert.AreEqual("Presentation contract message", new TextRange(body.ContentStart, body.ContentEnd).Text);
+                    Assert.AreSame(dialog.FindResource("App.TextBrush"), body.Foreground);
                     if (expected)
                     {
-                        Assert.AreEqual(1, warningBlocks.Length, "警告用の本文は警告色の行として一つだけ表示します。");
-                        Assert.AreEqual(warning, warningBlocks[0].Text);
-                        Assert.IsTrue(
-                            FindVisualDescendants<TextBlock>(dialog).Any(block => block.Text == "Presentation contract message" && !ReferenceEquals(block.Foreground, warningBrush)),
-                            "通常の本文は警告色にしません。");
-                    }
-                    else
-                    {
-                        Assert.AreEqual(0, warningBlocks.Length, $"空・空白・nullの警告用の本文（'{warning}'）は表示しません。");
+                        Block extra = document.Blocks.LastBlock;
+                        Assert.AreEqual(warning, new TextRange(extra.ContentStart, extra.ContentEnd).Text);
+                        Assert.AreSame(warningBrush, extra.Foreground);
+                        Assert.AreEqual(FontWeights.SemiBold, extra.FontWeight);
                     }
                 }
                 finally
@@ -264,6 +263,49 @@ public sealed class DialogPresentationTests
                     if (dialog.IsVisible) { dialog.Close(); }
                 }
             }
+        });
+    }
+
+    /// <summary>長いパスを折り返しても選択文字列を変えず、警告をまたぐ選択・標準のコピーと全選択・スクロール後の本文末尾とボタンへの到達を保ちます。</summary>
+    [TestMethod]
+    public void ThemedMessageBox_SelectsOriginalTextAcrossWrappedPathAndWarning()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            string path = @"C:\music\" + new string('m', 180) + ".bms";
+            string body = path + "\r\n\r\n" + string.Concat(Enumerable.Repeat("原因\r\n", 35)) + "本文末尾";
+            const string warning = "追加警告";
+            Window dialog = ThemedMessageBox.BuildDialogForPresentation(null, body, "読込みエラー", MessageBoxButton.OK,
+                MessageBoxImage.Error, MessageBoxResult.OK, warning, _ => { });
+            try
+            {
+                scope.ShowAndWaitForContentRendered(dialog);
+                FlowDocumentScrollViewer viewer = FindVisualDescendants<FlowDocumentScrollViewer>(dialog).Single();
+                Assert.AreEqual("読込みエラー", dialog.Title);
+                Assert.IsTrue(viewer.IsSelectionEnabled && viewer.Focusable);
+                Assert.IsFalse(viewer.IsToolBarVisible);
+                TextPointer start = FindFirstTextPointer(viewer.Document);
+                TextPointer pathEnd = start.GetPositionAtOffset(path.Length);
+                Assert.IsTrue(pathEnd.GetCharacterRect(LogicalDirection.Backward).Top > start.GetCharacterRect(LogicalDirection.Forward).Top);
+                viewer.Selection.Select(start, pathEnd);
+                Assert.AreEqual(path, viewer.Selection.Text);
+                Assert.IsTrue(ApplicationCommands.Copy.CanExecute(null, viewer));
+                Block last = viewer.Document.Blocks.LastBlock;
+                TextPointer warningStart = last.ContentStart.GetNextInsertionPosition(LogicalDirection.Forward);
+                viewer.Selection.Select(start.GetPositionAtOffset(body.Length - 2), warningStart.GetPositionAtOffset(2));
+                Assert.AreEqual("末尾\n追加", viewer.Selection.Text.ReplaceLineEndings("\n"));
+                ApplicationCommands.SelectAll.Execute(null, viewer);
+                Assert.AreEqual((body + "\r\n" + warning).ReplaceLineEndings("\n"), viewer.Selection.Text.ReplaceLineEndings("\n").TrimEnd('\n'));
+
+                ScrollViewer scroll = FindVisualDescendants<ScrollViewer>(viewer).Single(host => host.Name == "PART_ContentHost");
+                Assert.IsTrue(scroll.ScrollableHeight > 0);
+                scroll.ScrollToEnd();
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(scroll.ScrollableHeight, scroll.VerticalOffset, 0.25);
+                AssertVisualBoundsInside((FrameworkElement)dialog.Content,
+                    FindVisualDescendants<Button>(dialog).Single(button => AutomationProperties.GetAutomationId(button) == "ThemedMessageBoxOK"));
+            }
+            finally { dialog.Close(); }
         });
     }
 

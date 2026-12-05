@@ -438,8 +438,9 @@ internal sealed partial class LibraryMutationOwner
         /// 成功した物理変更に必要な既存祖先は後片付け後に取得し、不完全取得でも索引全体を未公開のまま必須反映失敗にします。
         /// 必須祖先を要しない従来の任意走査はスキップ方針を維持し、その性能診断の失敗は確定結果へ加えません。
         /// </summary>
+        /// <param name="pendingInputPathsOnDbFailure">DB保存に失敗したときに、未登録のまま回収できるよう確認候補の先頭に残す入力パス。</param>
         /// <returns>この変更セッションの変更不能な終端事実。</returns>
-        internal LibraryMutationSessionReceipt Commit()
+        internal LibraryMutationSessionReceipt Commit(IEnumerable<string> pendingInputPathsOnDbFailure = null)
         {
             EnsureOpen();
             committed = true;
@@ -553,7 +554,8 @@ internal sealed partial class LibraryMutationOwner
                 {
                     AppendRecoveryCandidatePathsCore(physicalMutation.RecoveryCandidatePaths);
                 }
-                return CreateReceipt(durableCommit: false, applyFailure: applyResult.Failure);
+                return CreateReceipt(durableCommit: false, applyFailure: applyResult.Failure,
+                    pendingInputPaths: pendingInputPathsOnDbFailure);
             }
 
             Exception finalizationFailure = applyResult.Failure;
@@ -999,7 +1001,8 @@ internal sealed partial class LibraryMutationOwner
         private LibraryMutationSessionReceipt CreateReceipt(
             bool durableCommit,
             Exception applyFailure = null,
-            Exception finalizationFailure = null)
+            Exception finalizationFailure = null,
+            IEnumerable<string> pendingInputPaths = null)
         {
             var receipt = new LibraryMutationSessionReceipt(
                 confirmedTargets,
@@ -1019,7 +1022,7 @@ internal sealed partial class LibraryMutationOwner
                 finalizationFailure: finalizationFailure,
                 cleanupFailure: cleanupFailure,
                 resourceDirectoryRemovalCount: resourceDirectoryRemovals.Count,
-                recoveryCandidatePaths: recoveryCandidatePaths,
+                recoveryCandidatePaths: pendingInputPaths?.Concat(recoveryCandidatePaths) ?? recoveryCandidatePaths,
                 itemFailures: itemFailures,
                 manualRecoveryRequired: manualRecoveryRequired,
                 destinationTypeConflicts: destinationTypeConflicts,

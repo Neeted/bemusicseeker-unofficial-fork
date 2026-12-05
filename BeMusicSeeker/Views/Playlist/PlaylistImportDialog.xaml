@@ -180,10 +180,13 @@
       </Grid>
     </Grid>
     <StackPanel Grid.Row="1" Grid.ColumnSpan="3">
-      <ScrollViewer x:Name="operationMessageHost" MaxHeight="100" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <ScrollViewer.Style><Style TargetType="ScrollViewer" BasedOn="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}"><Style.Triggers><DataTrigger Binding="{Binding Message}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></ScrollViewer.Style>
-        <TextBlock x:Name="operationMessage" Text="{Binding Message}" TextWrapping="Wrap" />
-      </ScrollViewer>
+      <TextBox x:Name="operationMessage" Text="{Binding Message, Mode=OneWay}" MaxHeight="100">
+        <TextBox.Style>
+          <Style TargetType="TextBox" BasedOn="{StaticResource App.Canonical.DialogMessageTextBoxStyle}">
+            <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger></Style.Triggers>
+          </Style>
+        </TextBox.Style>
+      </TextBox>
       <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
         <StackPanel.Style>
           <Style TargetType="StackPanel">

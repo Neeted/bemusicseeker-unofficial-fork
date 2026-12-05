@@ -13,6 +13,7 @@ using static BeMusicSeeker.TestSupport.Components.Lr2SongDbSyncTestSupport;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class Lr2SongDbSyncInputBuilderTests
 {
     /// <summary>

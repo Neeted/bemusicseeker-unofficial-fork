@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
+using BeMusicSeeker.TestSupport.Verification;
 
 namespace BeMusicSeeker.Core.Tests.Verification;
 
@@ -120,15 +121,15 @@ public sealed class OwnedProcessTests
         var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string ready = workspace.GetPath("ready");
         string release = workspace.GetPath("release");
-        string command = workspace.GetPath("command.json");
-        File.WriteAllText(command, JsonSerializer.Serialize(new { Ready = ready, Release = release, ExitCode = exitCode }));
+        string command = workspace.GetPath("command.bin");
+        new RunnerFixtureCommand(Ready: ready, Release: release, ExitCode: exitCode).Write(command);
         using var job = WindowsProcessJob.Create();
         using var outputPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         using var errorPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         var info = new ProcessStartInfo(Fixture) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
         info.ArgumentList.Add("runner-command");
         info.ArgumentList.Add(command);
-        using Process root = job.Start(info, outputPipe, errorPipe);
+        using Process root = job.Start(info, outputPipe.ClientSafePipeHandle, errorPipe.ClientSafePipeHandle);
         outputPipe.DisposeLocalCopyOfClientHandle();
         errorPipe.DisposeLocalCopyOfClientHandle();
         using var stdout = new StreamReader(outputPipe, new UTF8Encoding(false), false);

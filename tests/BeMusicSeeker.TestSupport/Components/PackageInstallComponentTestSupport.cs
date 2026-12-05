@@ -18,7 +18,12 @@ internal static class PackageInstallComponentTestSupport
     internal sealed class AutomaticContinuationObserver : IInstallEstimationExecutionObserver
     {
         internal ConcurrentQueue<string> PreparedPaths { get; } = new();
-        public void ObservePreparation(InstallEstimationPreparationObservation observation) => PreparedPaths.Enqueue(observation.PackagePath);
+        public void ObservePreparation(InstallEstimationPreparationObservation observation)
+        {
+            PreparedPaths.Enqueue(observation.PackagePath);
+            Preparing?.Invoke(observation.PackagePath);
+        }
+        internal Action<string>? Preparing { get; set; }
         internal Action? Applied { get; set; }
         public IDisposable BeginWorkItem(InstallEstimationWorkItemObservation observation) => new EmptyScope();
         public void ObserveProgress(InstallEstimationProgressObservation observation) { }
@@ -52,6 +57,7 @@ internal static class PackageInstallComponentTestSupport
         }
         internal AutomaticContinuationObserver Observer { get; } = new();
         internal ArchiveInputFileMutationService Files { get; }
+        internal AwaitablePlaybackStop Playback { get; }
         internal TaskCompletionSource PlaybackEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource ReleasePlayback { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TestBmsLibrary Library { get; }
@@ -146,8 +152,9 @@ internal static class PackageInstallComponentTestSupport
                     Path.Combine(Root, "ExternalTemp"), _ => false,
                     () => { string path = Path.Combine(Root, "Ingress"); Directory.CreateDirectory(path); return path; },
                     path => Directory.Delete(path, recursive: true)) : null;
+                Playback = new AwaitablePlaybackStop(PlaybackEntered, ReleasePlayback.Task);
                 Owner = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(), admission, new ChartMutationActivityOwner(),
-                    mutationPort ?? new BmsLibraryPackageInstallMutationPort(), new AwaitablePlaybackStop(PlaybackEntered, ReleasePlayback.Task), action => { action(); return true; },
+                    mutationPort ?? new BmsLibraryPackageInstallMutationPort(), Playback, action => { action(); return true; },
                     droppedInstallIngressMaterializer: materializer);
                 Owner.AttachLibrary(Library);
                 Owner.CompletionPublished += receipt => Result = receipt.CommandResult;

@@ -191,8 +191,6 @@ internal static class BmtTableExportService
 
     internal sealed class TableEntryProjectionSnapshot
     {
-        public bool IsRemoved { get; set; }
-
         public string Folder { get; set; }
 
         public string Title { get; set; }
@@ -823,7 +821,7 @@ internal static class BmtTableExportService
             IsExternalSync = table.is_external_sync,
             CompatiblePrefix = table.compat_prefix ?? string.Empty,
             FolderNames = [.. table.folder_list ?? []],
-            Entries = [.. (table.entries ?? []).Where(entry => entry != null).Select(CreateEntryProjectionSnapshot)],
+            Entries = [.. (table.entries ?? []).Where(entry => entry != null && !entry.is_removed).Select(CreateEntryProjectionSnapshot)],
             CourseJsonRows = [.. (table.Courses ?? []).Select(course => course?.course_json).Where(courseJson => !string.IsNullOrWhiteSpace(courseJson))]
         };
     }
@@ -832,7 +830,6 @@ internal static class BmtTableExportService
     {
         return new TableEntryProjectionSnapshot
         {
-            IsRemoved = entry.is_removed,
             Folder = entry.folder ?? string.Empty,
             Title = entry.title,
             Artist = entry.artist,
@@ -896,7 +893,7 @@ internal static class BmtTableExportService
         var entriesByFolder = new Dictionary<string, List<TableEntryProjectionSnapshot>>(StringComparer.Ordinal);
         foreach (TableEntryProjectionSnapshot entry in snapshot.Entries ?? [])
         {
-            if (entry == null || entry.IsRemoved)
+            if (entry == null)
             {
                 continue;
             }
@@ -918,7 +915,7 @@ internal static class BmtTableExportService
             }
             foreach (TableEntryProjectionSnapshot entry in entries)
             {
-                JObject song = BuildSong(entry, null, hashResolver, hashOutputMode);
+                JObject song = BuildSong(entry, hashResolver, hashOutputMode);
                 if (song != null)
                 {
                     songs.Add(song);
@@ -960,10 +957,10 @@ internal static class BmtTableExportService
             : normalizedFolderName;
     }
 
-    private static JObject BuildSong(TableEntryProjectionSnapshot entry, JObject sourceChart, ISongHashResolver hashResolver, BeatorajaBmtHashOutputMode hashOutputMode)
+    private static JObject BuildSong(TableEntryProjectionSnapshot entry, ISongHashResolver hashResolver, BeatorajaBmtHashOutputMode hashOutputMode)
     {
-        ResolveSongHashes(entry, sourceChart, hashResolver, hashOutputMode, out string md5, out string sha256);
-        string title = FirstNonEmpty(entry?.Title, sourceChart?.Value<string>("title"));
+        ResolveSongHashes(entry, hashResolver, hashOutputMode, out string md5, out string sha256);
+        string title = entry.Title;
         if (string.IsNullOrWhiteSpace(title) || (string.IsNullOrWhiteSpace(md5) && string.IsNullOrWhiteSpace(sha256)))
         {
             return null;
@@ -972,14 +969,13 @@ internal static class BmtTableExportService
         {
             ["title"] = title
         };
-        AddIfNotEmpty(song, "artist", FirstNonEmpty(entry?.Artist, sourceChart?.Value<string>("artist")));
+        AddIfNotEmpty(song, "artist", entry.Artist);
         AddIfNotEmpty(song, "md5", md5?.ToLowerInvariant());
         AddIfNotEmpty(song, "sha256", sha256?.ToLowerInvariant());
-        AddIfNotEmpty(song, "url", FirstNonEmpty(entry?.Url, sourceChart?.Value<string>("url")));
-        AddIfNotEmpty(song, "appendurl", FirstNonEmpty(entry?.UrlDiff, sourceChart?.Value<string>("url_diff"), sourceChart?.Value<string>("appendurl")));
-        AddIfNotEmpty(song, "ipfs", sourceChart?.Value<string>("ipfs"));
-        AddIfNotEmpty(song, "appendipfs", FirstNonEmpty(sourceChart?.Value<string>("ipfs_diff"), sourceChart?.Value<string>("appendipfs")));
-        JArray orgMd5 = BuildOrgMd5(entry, sourceChart);
+        AddIfNotEmpty(song, "url", entry.Url);
+        AddIfNotEmpty(song, "appendurl", entry.UrlDiff);
+        JArray orgMd5 = new(entry.OrgMd5.Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value.ToLowerInvariant()).Distinct(StringComparer.OrdinalIgnoreCase));
         if (orgMd5.Count > 0)
         {
             song["org_md5"] = orgMd5;
@@ -989,14 +985,13 @@ internal static class BmtTableExportService
 
     private static void ResolveSongHashes(
         TableEntryProjectionSnapshot entry,
-        JObject sourceChart,
         ISongHashResolver hashResolver,
         BeatorajaBmtHashOutputMode hashOutputMode,
         out string md5,
         out string sha256)
     {
-        string savedMd5 = FirstNonEmpty(entry?.Md5, sourceChart?.Value<string>("md5"));
-        string savedSha256 = FirstNonEmpty(entry?.Sha256, sourceChart?.Value<string>("sha256"));
+        string savedMd5 = entry.Md5;
+        string savedSha256 = entry.Sha256;
         if (hashOutputMode == BeatorajaBmtHashOutputMode.Original)
         {
             md5 = savedMd5;
@@ -1028,44 +1023,6 @@ internal static class BmtTableExportService
                 Sha256 = entry.Sha256,
                 Title = entry.Title
             };
-    }
-
-    private static JArray BuildOrgMd5(TableEntryProjectionSnapshot entry, JObject sourceChart)
-    {
-        JArray values = [];
-        foreach (string value in entry?.OrgMd5 ?? Enumerable.Empty<string>())
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                values.Add(value.ToLowerInvariant());
-            }
-        }
-        AddSourceOrgMd5(values, sourceChart);
-        return new JArray(values.Select(item => item.ToString()).Distinct(StringComparer.OrdinalIgnoreCase));
-    }
-
-    private static void AddSourceOrgMd5(JArray values, JObject sourceChart)
-    {
-        JToken sourceOrg = sourceChart?["org_md5"];
-        if (sourceOrg is JArray array)
-        {
-            foreach (JToken item in array)
-            {
-                string value = item?.ToString();
-                if (!string.IsNullOrWhiteSpace(value))
-                {
-                    values.Add(value.ToLowerInvariant());
-                }
-            }
-        }
-        else
-        {
-            string value = sourceOrg?.ToString();
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                values.Add(value.ToLowerInvariant());
-            }
-        }
     }
 
     private static JArray BuildCourses(TableDataProjectionSnapshot snapshot)

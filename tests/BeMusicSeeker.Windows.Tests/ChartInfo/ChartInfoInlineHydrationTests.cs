@@ -17,6 +17,7 @@ namespace BeMusicSeeker.Tests;
 /// 譜面情報の対象検索・補完・inline評価・候補分類を検査します。
 /// </summary>
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class ChartInfoInlineHydrationTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
@@ -53,7 +54,7 @@ public sealed class ChartInfoInlineHydrationTests
                     persistence.ReplaceTablesWithEntries([table]);
                     PlaylistDetailRow row = new BeMusicSeeker.ViewModels.PlaylistDetailSourceRow(entry, current).CreateViewRow();
                     Assert.AreEqual("-1", row.Level);
-                    persistence.CommitEntry(entry, "Level", row.Level, null, _ => { }, () => collectionLock.GetReaderGuard());
+                    persistence.CommitEntry(entry, new("Level", row.Level), null, _ => { }, () => collectionLock.GetReaderGuard());
                     Assert.AreEqual(-1d, entry.level);
                     using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), dbPath).OpenSongDbReadOnly();
                     Assert.AreEqual(-1d, db.Table<BMSTableEntry>().Single(e => e.playlist_id == 9321).level);

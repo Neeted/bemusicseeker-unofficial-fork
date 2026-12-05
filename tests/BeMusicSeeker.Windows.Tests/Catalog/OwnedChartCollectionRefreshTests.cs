@@ -9,6 +9,7 @@ using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSuppor
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class OwnedChartCollectionRefreshTests
 {
     /// <summary>純移転の不完全なpath要求を導入済みentryへ再適用せず、同確定receiptのAfterを共有して両形式の表示・利用者属性を維持する。</summary>

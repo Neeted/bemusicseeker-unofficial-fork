@@ -134,19 +134,6 @@ NET10で保持するx64セット: bass_fx.dll 2.4.12.6（API 0x02040C06、SHA-25
 - MIT ライセンス本文と著作権表示を同梱してください。
 
 ================================================================================
-11) SgmlReader
-================================================================================
-ステータス: GREEN
-コンポーネント: Microsoft.Xml.SgmlReader 1.8.30 (SgmlReaderDll.dll)
-著作権所有者: Microsoft Corporation; MindTouch
-ライセンス: Apache-2.0
-ソース: https://www.nuget.org/packages/Microsoft.Xml.SgmlReader/1.8.30（上流: https://github.com/lovettchris/SgmlReader）
-ライセンス本文: third_party/licenses/11-Apache-2.0.txt
-再配布時の注意事項:
-- パッケージが提供するバージョン1.8.30のSgmlReaderDll.dllを使用します。
-- Apache 2.0 ライセンスの本文および著作権表示を同梱してください。
-
-================================================================================
 12) SQLite
 ================================================================================
 ステータス: GREEN
@@ -313,6 +300,17 @@ NET10で保持するx64セット: bass_fx.dll 2.4.12.6（API 0x02040C06、SHA-25
 - 著作権表示と MIT ライセンス全文を添付します。
 
 ================================================================================
+24) AngleSharp
+================================================================================
+ステータス: GREEN
+コンポーネント: AngleSharp 1.11.0（AngleSharp.dll、BeMusicSeeker.exe に内包）
+著作権表示: Copyright (c) 2013 - 2026 AngleSharp
+ライセンス: MIT
+ソース: https://www.nuget.org/packages/AngleSharp/1.11.0
+ライセンス本文: third_party/licenses/24-AngleSharp-MIT.txt
+再配布条件: 上流の著作権表示と MIT ライセンス全文を同梱します。
+
+================================================================================
 GitHub リリース準備状況におけるアクション・サマリー
 ================================================================================
 直ちに解決しなければならないブロッカー（RED）:
@@ -327,7 +325,7 @@ GitHub リリース準備状況におけるアクション・サマリー
   7z.dll, Livet, NLog, .NET の MIT ランタイム依存関係,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  SgmlReaderDll.dll, bms_vorbis.dll,
+  AngleSharp, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   フォント "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 

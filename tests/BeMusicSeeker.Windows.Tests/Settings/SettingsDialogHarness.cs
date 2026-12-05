@@ -40,7 +40,8 @@ internal sealed class SettingsDialogHarness : IDisposable
     /// <summary>局所設定の実VMへ指定したportsを接続します。音声専用依存はcomposition未指定の構成で使います。</summary>
     /// <remarks>
     /// <paramref name="dialogs"/> を省略すると既定の <see cref="UndeclaredDialogs"/> の窓口になり、未宣言の要求は項目 <c>D</c> として失敗になります。
-    /// <paramref name="composition"/> を渡すと <paramref name="dialogs"/> は使わず、構成側の窓口を使います。
+    /// <paramref name="composition"/> を渡すと <paramref name="dialogs"/> と <paramref name="applicationLifetime"/> は使わず、構成側の窓口を使います。
+    /// <paramref name="applicationLifetime"/> には、管理一時領域の確定の保留・完了・フォールバックを制御する寿命を渡せます。
     /// </remarks>
     internal static SettingsDialogHarness Create(Settings values, bool activeLibraryProfile = false,
         Action<Exception>? reportApplyFailure = null, Func<Task>? reloadFileDiff = null,
@@ -50,7 +51,8 @@ internal sealed class SettingsDialogHarness : IDisposable
         IReadOnlyList<PlaylistTablePresentationSnapshot>? playlistSnapshots = null,
         ISettingsEditSession? settingsEditSession = null,
         IAudioSettingsGateway? audioSettingsGateway = null,
-        AudioDeviceTestWorkflowOwner? audioDeviceTestWorkflow = null)
+        AudioDeviceTestWorkflowOwner? audioDeviceTestWorkflow = null,
+        IApplicationLifetimePort? applicationLifetime = null)
     {
         var databaseScope = new ApplicationDatabaseScope();
         var state = new RecordingSettingsStatePort(activeLibraryProfile) { ReloadFileDiffHandler = reloadFileDiff };
@@ -67,12 +69,12 @@ internal sealed class SettingsDialogHarness : IDisposable
         SettingsDialogViewModel dialog = composition != null
             ? composition.CreateSettingDialogViewModel(state, workspace, output, history, roots, selectedFactory, playback, sync, restart ?? UnexpectedRestart)
             : new SettingsDialogViewModel(databaseScope, state, workspace, output, history, roots, selectedFactory, playback, sync,
-                settingsEditSession ?? new SettingsEditSession(values), new ApplicationDataUninstallWorkflowOwner(settingsDialogs, new Lr2ApplicationDataUninstallStore(databaseScope)), applicationLifetime: TestApplicationContext.CreateLifetime(),
+                settingsEditSession ?? new SettingsEditSession(values), new ApplicationDataUninstallWorkflowOwner(settingsDialogs, new Lr2ApplicationDataUninstallStore(databaseScope)), applicationLifetime: applicationLifetime ?? TestApplicationContext.CreateLifetime(),
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: settingsDialogs,
                 reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
                 audioSettingsGateway: audioSettingsGateway ?? new TestAudioSettingsGateway(), requestOperationModeRestart: restart ?? UnexpectedRestart,
-                audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create());
+                audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
         return new SettingsDialogHarness(dialog, state, workspace, output, history);
     }
 
@@ -167,7 +169,7 @@ internal sealed class SettingsDialogHarness : IDisposable
             if (ReloadFileDiffWorkflowOwner != null)
             {
                 await ReloadFileDiffWorkflowOwner.ReloadAsync(
-                    new FileDiffReloadRequest("SettingsDialog.SearchRoot", 0L, searchRoots: searchRoots));
+                    new FileDiffReloadRequest("SettingsDialog.SearchRoot", searchRoots: searchRoots));
                 return new(StartupInitializationOutcome.Succeeded);
             }
             await (ReloadFileDiffHandler?.Invoke() ?? Task.CompletedTask);

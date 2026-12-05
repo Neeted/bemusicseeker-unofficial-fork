@@ -52,7 +52,7 @@ public sealed class ManagedDependencyOutputPolicyTests
         JsonElement depsTarget = depsDocument.RootElement.GetProperty("targets").GetProperty(runtimeTargetName);
         foreach (string packageId in new[]
         {
-            "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
+            "AngleSharp", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
             "ManagedBass.Enc", "ManagedBass.Asio", "ManagedBass.Wasapi"
         })
         {
@@ -73,7 +73,7 @@ public sealed class ManagedDependencyOutputPolicyTests
             "Newtonsoft.Json.dll",
             "NLog.dll",
             "SevenZipExtractor.dll",
-            "SgmlReaderDll.dll",
+            "AngleSharp.dll",
             "ManagedBass.dll",
             "ManagedBass.Mix.dll",
             "ManagedBass.Fx.dll",
@@ -155,7 +155,6 @@ public sealed class ManagedDependencyOutputPolicyTests
             "Newtonsoft.Json must be supplied by the SDK package output, not a tracked HintPath binary.");
         Assert.IsFalse(
             File.Exists(Path.Combine(repositoryRoot, "libs", "IniLibrary.dll")) ||
-            File.Exists(Path.Combine(repositoryRoot, "libs", "SgmlReaderDll.dll")) ||
             File.Exists(Path.Combine(repositoryRoot, "libs", "System.Collections.Immutable.dll")),
             "Legacy helper binaries must be supplied by the package/runtime graph or removed, not tracked beside the SDK project.");
 
@@ -212,6 +211,19 @@ public sealed class ManagedDependencyOutputPolicyTests
             Path.GetFileName(path).StartsWith("Microsoft.Testing.", StringComparison.Ordinal) ||
             Path.GetFileName(path).StartsWith("Microsoft.VisualStudio.TestPlatform.", StringComparison.Ordinal) ||
             Path.GetFileName(path).StartsWith("MSTest", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// 製品出力のruntimeconfigにテスト専用のSQLite同期無効スイッチが含まれないことを保証します。
+    /// テストホスト向けの設定が製品の実行時構成へ漏れ、利用者のDBが耐久性を失う誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRuntimeConfigDoesNotContainSqliteDurableSyncTestSwitch()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(ResolveApplicationOutputDirectory(), "BeMusicSeeker.runtimeconfig.json")));
+        JsonElement properties = document.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties");
+        Assert.IsFalse(properties.TryGetProperty("BeMusicSeeker.Testing.DisableSQLiteDurableSync", out _));
     }
 
     /// <summary>

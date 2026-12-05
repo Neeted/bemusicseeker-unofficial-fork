@@ -306,13 +306,21 @@ public partial class BMSPlaylist
         }
     }
 
-    private Task<string> FetchPlaylistUrlCompletionTsvContentAsync(Uri sourceUri, CancellationToken cancellationToken)
+    private async Task<string> FetchPlaylistUrlCompletionTsvContentAsync(Uri sourceUri, CancellationToken cancellationToken)
     {
         if (playlistUrlCompletionTsvContentFetcher != null)
         {
-            return playlistUrlCompletionTsvContentFetcher(sourceUri, cancellationToken);
+            return await playlistUrlCompletionTsvContentFetcher(sourceUri, cancellationToken).ConfigureAwait(false);
         }
-        return playlistUrlCompletionTsvHttpClient.GetStringAsync(sourceUri, null, cancellationToken);
+        try
+        {
+            return await playlistUrlCompletionTsvHttpClient.GetStringAsync(sourceUri, null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (UriFormatException failure) when (!sourceUri.IsFile)
+        {
+            // HttpClient は取得元または自動転送先の DNS 名を作れないと、この例外を直接返します。
+            throw new HttpRequestException("Invalid HTTP host for the TSV source or redirect.", failure);
+        }
     }
 
     private Task<string> FetchPlaylistUrlCompletionStellaContentAsync(Uri sourceUri, CancellationToken cancellationToken)

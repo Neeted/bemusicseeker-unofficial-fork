@@ -1195,10 +1195,12 @@ public sealed class BmsLibraryInitializationFileScanTests
     }
 
     /// <summary>
-    /// 新規BMSのchunk commitが成功してからLR2同期receiptへpathを公開し、receiptと実DB保存を一致させる。
+    /// 新規BMSを実DBに保存し、起動時の同期入力を採る走査だけが再読取りを省ける確定済みパスを保持します。
     /// </summary>
     [TestMethod]
-    public void ApplyFileScanDiff_PublishesCommittedBmsReceiptPathsAfterSuccessfulChunkCommit()
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ApplyFileScanDiff_CollectsCommittedBmsPathsOnlyForLr2StartupInput(bool captureLr2SongDbSyncInput)
     {
 
         WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
@@ -1207,9 +1209,12 @@ public sealed class BmsLibraryInitializationFileScanTests
             Directory.CreateDirectory(chartDirectoryPath);
             string bmsPath = Path.Combine(chartDirectoryPath, "committed.bms");
             File.WriteAllText(bmsPath, CreateValidBmsText("Receipt"), Encoding.ASCII);
+            string bmsonPath = Path.Combine(chartDirectoryPath, "committed.bmson");
+            File.WriteAllText(bmsonPath, CreateBmsonJson("Receipt Bmson", "", "", "Artist", "Genre", 7, "beat-7k"));
             using (LR2SongDBExtended songDbConnection = databaseScope.OpenSongWrite(songDbPath))
             {
                 songDbConnection.CreateTable<LR2SongDB.song>();
+                BmsLibraryDbGateway.EnsureBmsonSchema(songDbConnection);
             }
 
             SongTableFileCheckResult result = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1).ApplyFileScanDiff(
@@ -1224,7 +1229,7 @@ public sealed class BmsLibraryInitializationFileScanTests
                 {
                     Success = true,
                     Result = CreateScanResult(
-                        [bmsPath],
+                        [bmsPath, bmsonPath],
                         new Dictionary<string, IEnumerable<string>>(StringComparer.OrdinalIgnoreCase)
                         {
                             [chartDirectoryPath] = []
@@ -1232,11 +1237,12 @@ public sealed class BmsLibraryInitializationFileScanTests
                 },
                 0L,
                 () => null,
-                currentBmsonSongs: []);
+                currentBmsonSongs: [], captureLr2SongDbSyncInput: captureLr2SongDbSyncInput);
 
-            CollectionAssert.AreEquivalent(new[] { bmsPath }, result.CommittedLr2SongDbSyncBmsPaths.ToArray());
+            CollectionAssert.AreEqual(captureLr2SongDbSyncInput ? new[] { bmsPath } : Array.Empty<string>(), result.CommittedLr2SongDbSyncBmsPaths.ToArray());
             using LR2SongDBExtended verifyConnection = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
             Assert.AreEqual(1L, verifyConnection.ExecuteScalar<long>("SELECT COUNT(1) FROM song WHERE path = ?;", bmsPath));
+            Assert.AreEqual(1L, verifyConnection.ExecuteScalar<long>("SELECT COUNT(1) FROM bmson_song WHERE path = ?;", bmsonPath));
         });
     }
 
@@ -1594,7 +1600,7 @@ public sealed class BmsLibraryInitializationFileScanTests
                 {
                     Interlocked.Decrement(ref activeCallbacks);
                 }
-            }, false, null));
+            }, false, null, captureLr2SongDbSyncInput: true));
         try
         {
             await AwaitFileScanFaultStage(faultEntered.Task, operation);
@@ -2394,7 +2400,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
                 new EverythingNative(ApplicationPathPolicy.Current),
-                new BmsLibraryOptionsSnapshot(),
+                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true },
                 [existingFile],
                 new ChartScanExecutionResult
                 {
@@ -2407,7 +2413,7 @@ public sealed class BmsLibraryInitializationFileScanTests
                         })
                 },
                 0L,
-                () => null);
+                () => null, captureLr2SongDbSyncInput: true);
             ProjectCatalogState(result, [existingFile]);
 
             Assert.AreEqual(1, result.BmsAddedTargetCount);
@@ -2487,7 +2493,7 @@ public sealed class BmsLibraryInitializationFileScanTests
                         })
                 },
                 0L,
-                () => null);
+                () => null, captureLr2SongDbSyncInput: true);
             ProjectCatalogState(fileDiffResult, [existingFile]);
 
             Assert.AreEqual(1, fileDiffResult.BmsDateOnlyUpdateCount);
@@ -2500,6 +2506,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             {
                 RunId = "date-only-generated-follow-up",
                 SongRows = [existingFile],
+                CommittedBmsPaths = fileDiffResult.CommittedLr2SongDbSyncBmsPaths,
                 ChartFileBufferReader = path =>
                 {
                     Assert.AreEqual(bmsPath, path);

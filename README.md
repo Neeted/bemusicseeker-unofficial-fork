@@ -80,8 +80,6 @@ These are rough notes. Priority is mixed, and completed items are removed over t
    - The approach used by [bms-score-uploader](https://github.com/Neeted/bms-score-uploader) seems like a good reference.
 2. Download LR2IR rival data, import it into `song.db`, and create WIN/LOSE folders per difficulty table
 3. Course content display and ordering editor
-4. Replace hardcoded URLs that are now broken
-5. Consolidation feature for duplicate `.wav` and `.ogg` files
 
 <div class="repository-only" markdown="1">
 

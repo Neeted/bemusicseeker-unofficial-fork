@@ -79,6 +79,24 @@ internal static partial class OperationNoticeGrouping
         return text.ToString();
     }
 
+    /// <summary>
+    /// パスを含む案内を作ります。一件の本文には元の値を使い、まとめた表示では書式の改行を畳み、
+    /// パス・表名などの項目は空白も含めて全文を示します。指定された自由記述の原因だけを一行に畳み、長さを制限します。
+    /// </summary>
+    /// <param name="format">収集時または表示時に解決した本文の書式。</param>
+    /// <param name="caption">案内の見出し。</param>
+    /// <param name="icon">案内の重要度。</param>
+    /// <param name="values">本文の書式引数。</param>
+    /// <param name="causeArgument">自由記述の原因を渡す書式引数の番号。省略時はすべての項目を全文で示します。</param>
+    internal static BMSLibrary.OperationDialogMessage CreatePathNotice(string format, string caption, UiDialogIcon icon,
+        string[] values, int? causeArgument = null)
+    {
+        string text = string.Format(format, values);
+        string sample = string.Format(ToSampleLine(format, int.MaxValue),
+            values.Select((value, index) => index == causeArgument ? ToSampleLine(value) : value).ToArray());
+        return new(text, caption, UiDialogButton.OK, icon, UiDialogDefaultResult.OK, sampleLines: [sample]);
+    }
+
     /// <summary>本文を、標本の一行へ畳みます。改行と連続する空白は一つの空白にし、長い本文は切り詰めます。</summary>
     internal static string ToSampleLine(string text) => ToSampleLine(text, MaximumSampleLength);
 

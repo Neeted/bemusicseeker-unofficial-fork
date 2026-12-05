@@ -166,7 +166,9 @@ C# の正規形は [`.editorconfig`](../../../.editorconfig) を正本とし、�
 
 1. `prepare-candidate` が、公開可能なHTML付きのCurrent、固定のLegacy、試験用のNextと、それらを記録する配布候補の目録を先に生成する。
 2. `full` は全体の自動整形・Releaseビルドの後、絶対パスで指定した配布候補の目録を検査し、候補を展開・接続する。製品のpublishやZIPの再生成は行わない。
-3. Core・Scenarios・Desktopを各一回、Windowsを重複のない3分類で実行する。環境・性能の明示suiteは含めない。
+3. Core・Scenarios・Desktopを各一回、Windowsを重複のない6実行で実行する。環境・性能の明示suiteは含めない。
+   - CPU予算が2以上なら、全Windows実行の所有対象が終端してから、CoreとScenariosを互いの終端を待たずに開始する。DesktopはScenariosの所有対象が終端してから開始する。
+   - CPU予算が1なら、Core、Windowsの6実行、Scenarios、Desktopの順に一つずつ実行し、次の実行の前に先行の所有対象の終端を待つ。
 
 ScenariosとDesktopの必須ID、各段階とケースの制限時間、候補の展開と受渡しは[検証入口の説明](../../../tools/BeMusicSeeker.Verify/README.md)を正本とします。期限と選択は [VerificationPlan](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationPlan.cs) と [VerificationRunner](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationRunner.cs) が所有します。
 
@@ -244,6 +246,7 @@ ScenariosとDesktopの必須ID、各段階とケースの制限時間、候補�
 | 失敗時の差し戻し・再実行 | [エージェント運用](agent-workflow.md#不備の差し戻し)、本書 | 修正担当への差し戻し、同一版の再実行と修正後の検証、反復回数による再計画を区別する。 |
 | 公開旧版の適用・現行更新 | [Scenarios/Update](../../../tests/BeMusicSeeker.Scenarios.Tests/Update) | `LegacyUpdaterDistributionMigrationTests`・`UpdaterPackageSyncTests` と `SC-CurrentUpdate` で実配布の適用・保存・再起動を確認する。UIの更新ダイアログからの提示・適用・別PIDの再起動と同じ配信での非循環は、[Desktop.E2E/Update](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Update) の `SC-15A` が実UIAで確認する。更新ツールの再起動失敗から、前版への巻き戻し・前版の自動再起動・失敗記録の公開・再起動した前版での通知と記録の消費・配信を本物のNextへ切り替えた次の更新までの連続した流れは、同じ場所の `SC-15C` が実UIAで確認する。 |
 | 利用済み設定・既存DBの移行 | [Scenarios/Acceptance](../../../tests/BeMusicSeeker.Scenarios.Tests/Acceptance) | `PublishedExistingDataAcceptanceTests` で、Standalone・LR2の各2起動、意味の保持・設定の安定（スター依頼の起動の回数と次の表示予定の2項目は[通常起動ごとに更新される](../ui/github-star-prompt.md#起動の数え方)ため除く）と元入力の保持を確認する。 |
+| 配布候補の目録の、テストプロセス内での検査成功の再利用 | [DistributionCatalog](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionArtifact.cs) の `ReadFromEnvironmentAsync`・`ReadVerifiedOnceAsync`（正本は[検証入口の説明](../../../tools/BeMusicSeeker.Verify/README.md#fullでの利用)） | Coreの `DistributionArtifactTests` が、成功した組の再利用と展開時の検査の維持、明示パスの毎回の検査、失敗（ZIP不一致・取消・期限切れ）を記憶しないこと、パス・リポジトリが違えば別の検査になること、子プロセスでの環境変数の入口の再利用と未指定時の失敗を確認する。 |
 | 予期しない所有モーダルの拒否 | [PublishedApplicationSession](../../../tests/BeMusicSeeker.TestSupport/Scenarios/PublishedApplicationSession.cs) | `SC-ExistingData`・`SC-CurrentUpdate`・`SC-16` が実際の所有Windowと通常終了を観測し、自動応答で異常を隠さない。スキーマ確認と初期化失敗の通知は、所有モーダルの観測で検出する。 |
 
 ## 関連資料

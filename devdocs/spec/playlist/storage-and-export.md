@@ -60,7 +60,7 @@ BMTの出力と、旧生成物の通常再生成は[BMTの形式とハッシュ]
 
 #### 項目集合の取込み
 
-JSON解析、内蔵リコメンド・難度推定、DB読込みで完成した項目の集合は、共通の `BMSTable.entries` の設定処理で一度に取り込みます。取込みでは、項目の親、正規化、フォルダの派生状態、読込み状態、項目版を揃えます。
+JSON解析、内蔵リコメンド・難度推定、DB読込みで完成した項目の集合は、共通の `BMSTable.entries` の設定処理で一度に取り込みます。外部JSONや旧DBの取込みでは、各フォルダの同じ所属キーから一件を採用し、外部JSONに同じ所属が複数ある場合は最初の行のコメントとURLを使います。取込みでは、項目の親、正規化、フォルダの派生状態、読込み状態、項目版を揃えます。
 
 - 公開する所属の列は、構造を共有した読取り専用の列です。未変更の項目の参照と明示順序を保ちます。
 - 項目自体は管理主体が更新します。変更不能な入力が必要な読取り側は、読取り区間の中で、必要な値と項目版を同時に捕捉します。
@@ -96,6 +96,8 @@ JSON解析、内蔵リコメンド・難度推定、DB読込みで完成した�
 コースはヘッダーに由来します。入れ子の配列もコースオブジェクトへ平坦化します。コース専用のハッシュは保存せず、ヘッダーハッシュで更新を判定します。DB内部でのコースの改ざん検出は目的にしません。
 
 #### 数値の所属・順序
+
+JSONの数値が有限のdoubleに収まらない場合や、既存DBのLEVELが非有限値の場合は、明細と所属名を保持してLEVELだけを未設定として読みます。
 
 JSONの数値の `level_order` / `folder_order` と、データの数値の `level` / `folder` を所属・順序の文字列にするときは、Invariantの書式を使います。受理済みのJSONの基本型の範囲、文字列・装飾名・null、互換接頭辞の扱いは維持し、文字列を一律にJSON表記へ変換しません。数値levelから作るLR2のLEVEL分類は[LR2の出力種類](lr2-custom-folders.md#出力除外と種類)に従います。
 
@@ -178,13 +180,13 @@ OKで保存するとき、次のいずれかがあれば、既存の取得処理
 
 取得操作で受け付けるURIと、保存済みの表の外部同期元は別の契約です。取得操作は各転送でHTTP(S)だけを許可します。保存済みの外部同期元では、相対・ローカル・ドライブ・`file:`・UNCを維持し、HTTP専用の検証を流用しません。
 
-HTMLは、アプリのHTTP管理主体が取得した本文だけを解析し、パーサーに再取得や外部DTDの取得をさせません。ページ、ヘッダーJSON、データJSONは各一回取得します。相対ヘッダーURLはページ、相対データURLはヘッダーを基準に解決します。
+HTMLは、アプリのHTTP管理主体が取得した本文から、配布ページと共通のHTML DOMを構築します。解析中の通信とスクリプト実行は行いません。ページ、ヘッダーJSON、データJSONは各一回取得します。HTMLの復号と `base` は[共有ページの規則](downloads.md#url正規化と共有ページ)を使い、実際の `meta[name=bmstable]` の `content` からヘッダー参照を読みます。本文の後続にコメントや不完全なタグがあっても、DOMにあるmetaからヘッダー参照を取得します。相対ヘッダーURLはHTMLの参照基準、相対データURLはヘッダーの最終応答URIを基準に解決します。
 
 HTTP転送後の相対参照は[外部表の転送と相対参照](downloads.md#外部表の転送と相対参照)に従います。転送があっても、次回の同期元は次のとおり保持し、一時的な転送先へ置き換えません。
 
 | 入力 | 次回の同期元として保持する値 |
 | --- | --- |
-| HTML | 元の `Page_url`。HTMLにある生の相対ヘッダーを元ページで解決した先が実際のヘッダー要求先と異なる場合だけ、既存の `Header_url` に実際のヘッダー要求先を保存する。 |
+| HTML | 元の `Page_url`。HTMLにある生の相対ヘッダーを元ページで解決した先が、転送や `base` を適用した実際のヘッダー要求先と異なる場合だけ、既存の `Header_url` に実際のヘッダー要求先を保存する。 |
 | ヘッダーJSONの直接指定 | 元の `Header_url`。 |
 
 完成する表の `GetAbsoluteDataUrl()` が実際の最終データURIと異なる場合だけ、既存の `Data_url` にその実URIを保存してから項目を読み込みます。同じ参照なら、通常の生の相対表現を保持します。
@@ -322,7 +324,7 @@ DB読込み、復元、JSON・BMTの取込み、外部同期、出力、並べ�
 
 表示と編集の原値は[見出し編集](../ui/table-view.md#プレイリストツリーのフォルダ名編集)に従います。
 
-名前なしへの改名は、既存の空文字の所属へ統合し、重複する項目には既存の改名統合の規則を使います。
+名前なしへの改名・削除は、既存の空文字の所属へ統合します。移動先に同じ所属キーの生存行があれば、そのコメントを含む既存値を残します。
 
 - 名前なしに指定済みの順序があれば尊重し、未指定の場合だけ先頭へ置きます。
 - 空の通常フォルダを名前なしへ改名しても、空ノードやダミーは作りません。名前なしの最後の項目を移動・削除した後もノードを残しません。
@@ -386,9 +388,11 @@ DB確定後のLR2・BMT出力の失敗では、保存済みの表や表示を巻
 | `lr2_bmsid` | NULLと空も区別する完全一致。 |
 | `is_removed` | NULLと0は同じ生存候補。1の削除履歴とは分ける。 |
 
+旧版のMEMO編集では、外部表から登録した行と、所持譜面のタイトルで保存した行が同じフォルダ・MD5に併存する場合があります。表示される生存行の更新・削除では、その元の所属を表・フォルダ・MD5・生存状態で特定します。新しい追加・ハッシュ補完先の候補は従来どおり全キーで照合し、別所属と削除履歴を保持します。
+
 局所候補のSQLは、空キーの各表現（NULL、空、空白文字の範囲ごとの形）を索引で引ける単純なSELECTに分け、`UNION ALL` で結合します。候補索引はこれらの照合に使う列をすべて含み、表の行を読まずに候補を決めます。索引で絞れる範囲は次のとおりです。
 
-- 非空のMD5は、MD5の一点で絞ります。同じ表で同じMD5の行は少数のため、SHA-256と後続の列は絞った行の照合だけで判定します。
+- 非空のMD5は、MD5の一点で絞ります。表示元の生存行はフォルダと生存状態を、書込み候補はSHA-256と後続の列も照合します。
 - MD5が空キーでSHA-256が非空のときは、MD5の一点の形（NULL、空）ごとにSHA-256の一点で絞ります。同じ表で同じSHA-256の行は少数のため、後続の列は絞った行の照合だけで判定します。
 - MD5とSHA-256がどちらも空キーで、どちらも一点の形（NULL、空）のときは、folder・`lr2_bmsid`・title・`is_removed` も索引で絞ります。NULLと空を同値とする folder・title と、NULLと0を同値とする `is_removed` は、NULLの形と値の形に分けて探索します。
 - 空白文字で始まる空キーの形は、ハッシュ列の範囲で絞った後、空白だけかどうかと後続の列を照合だけで判定します。空白文字で始まる値は通常の保存では作られないため、この範囲の行は少数を前提とします。
@@ -408,7 +412,7 @@ DB確定後のLR2・BMT出力の失敗では、保存済みの表や表示を巻
 
 - 削除履歴は今回の入力で置き換え、生存する所属を一件だけ成立させます。
 - 生存する重複先がある場合は、その既存値を優先し、同じ所属キーの削除履歴を併存させません。
-- 履歴の削除には、入力のtitle・SHA-256ではなく、履歴自身の保存値を使います。同じハッシュの別フォルダ・別ハッシュの無関係な履歴は保持します。フォルダの改名・統合の既存の衝突選択は変更しません。
+- 履歴の削除には、入力のtitle・SHA-256ではなく、履歴自身の保存値を使います。同じハッシュの別フォルダ・別ハッシュの無関係な履歴は保持します。
 
 追加元によって、引き継ぐ値は次のように異なります。
 
@@ -443,7 +447,7 @@ DB確定後のLR2・BMT出力の失敗では、保存済みの表や表示を巻
 
 - セル編集は[一覧の共通基準](../ui/table-view.md#行のドラッグと編集)に従い、必要な表示と編集の後片付けまで受付を保持します。既存の単一の配送と実際の適用Taskを使い、確定結果ごとの完了管理や、構築候補の後継への完了の引継ぎは設けません。
 - 現在表示の編集列は、正規化・補完後の確定値へ局所的に反映し、後からの参照投影で旧値へ戻しません。参照待ちの元の投影を採用するときは、その対象の現在の項目値を照合して、確定した編集属性を保ちます。全確定結果の完全な投影や、後発の構築の採用を、セル保存の完了条件にしません。
-- 所持譜面によるハッシュ補完を含めて同じ項目を一意に保存し、BMSONの両ハッシュ・`Org_md5` を保ちます。levelの変更に必要なLR2出力も、同じ受理操作で反映します。
+- 所持譜面によるハッシュ補完を含めて同じ項目を一意に保存し、BMSONの両ハッシュ・`Org_md5` を保ちます。MD5のない項目を編集するとき、同じフォルダ内で別の生存項目が所持譜面のMD5を使っている場合は、元の所属キーのまま編集値を保存します。levelの変更に必要なLR2出力も、同じ受理操作で反映します。
 
 URLとlevelの入力は次のとおりです。
 
@@ -512,7 +516,7 @@ URLとlevelの入力は次のとおりです。
 
 表のルートへのMD5による自動分類では、非空白文字を含む名前の既存フォルダだけを候補にします。名前なしや旧版の空白名だけに一致しても、それらへ自動分類せず、通常の命名規則で新しいフォルダを作ります。新規フォルダのボタンと自動分類の既定名の生成は変更しません。
 
-分類では、入力順を保ったディレクトリ単位の計画を作り、計画中は表示用の表を変更しません。既存のフォルダと先に計画したフォルダ・項目を作業集合に持ち、`GetPlaylistFolderOrgMd5sForCharts` によるパッケージのMD5集合と、フォルダ内のMD5の重なりで分類します。削除履歴しかないフォルダは候補から外しますが、その履歴は保持します。
+分類結果が同じ表の元の所属と一致する入力は、分類材料に使い、移動元の削除・追加の候補から外します。分類では、入力順を保ったディレクトリ単位の計画を作り、計画中は表示用の表を変更しません。既存のフォルダと先に計画したフォルダ・項目を作業集合に持ち、`GetPlaylistFolderOrgMd5sForCharts` によるパッケージのMD5集合と、フォルダ内のMD5の重なりで分類します。削除履歴しかないフォルダは候補から外しますが、その履歴は保持します。
 
 複数の候補は、実際の一覧と同じフォルダ順・自然順で選びます。名前の衝突は既存の接尾辞の規則で避け、同じタイトルだけ、または空の親MD5集合だけでは統合しません。同じ入力順なら、一括投入と分割投入で、所属と重複除去後の集合が一致します。任意の入力順の同一視や、既存の手動分類の移行は行いません。
 
@@ -678,7 +682,7 @@ LR2連携での旧配置の整理と、スタンドアロンでの扱いは[LR2�
 | 内蔵表の名前の差と不要な保存の省略 | `PlaylistAggregatePersistenceOwner`、`PlaylistExternalSyncOwner` | `PlaylistReloadMergeTests`: 名前の差のヘッダー保存と日時の維持。`BmsPlaylistExternalReloadTests.LocalRecommendations_KeepUserStateAndAvoidUnchangedWritesThenReachLr2AndBmt`: DB再読込み・公開・同じ入力での不要な保存の省略。通知と表示は[内蔵リコメンドの対応表](local-recommendations.md#実装とテストの対応)が分担する。 |
 | 一括同期でのおすすめ表のスコア未設定の見送りと集約失敗からの除外 | [`PlaylistExternalSyncOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistExternalSyncOwner.cs)（`PlaylistReloadOperationResult.Exception`、`PlaylistReloadTargetResult.IsSkippedRecommendationScoreNotConfigured`） | [内蔵リコメンドの対応表](local-recommendations.md#実装とテストの対応)の一括同期の行が分担する。予約した処理のTaskの正常終了・STATUS・DB・参照・受付の解放は `PlaylistExternalFailureBoundaryTests.ExternalSync_StartupWithoutScoreDatabaseCompletesAndKeepsRecommendedTable`、条件の組合せとLR2・BMTの出力対象外は `PlaylistRecommendedTableOwnerTests.UpdateBmsTablesInternalAsync_ScoreNotConfiguredSkipsOnlyRecommendedInAutomaticBatch` が確認する。 |
 | 外部取得・変更判定・表示の完了 | [`PlaylistExternalSyncOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistExternalSyncOwner.cs) | [`BmsPlaylistExternalLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLoadTests.cs)、[`BmsPlaylistExternalReloadTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalReloadTests.cs) / [`BmsPlaylistExternalReloadTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistExternalReloadTests.cs)、[`PlaylistReloadMergeTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistReloadMergeTests.cs)。 |
-| データ転送後の参照と、登録・DB再読込み | `PlaylistExternalSyncOwner.LoadExternalTableAsync` / `RegistrateExternalTableAsync` | [`BmsPlaylistExternalLoadTests.RegistrateExternalTableAsync_RedirectedDataPreservesReferencesAfterDatabaseReload`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLoadTests.cs): 実HTTPのデータ転送後に、相対の本体・差分URL、元のヘッダー、公開のデータ基準が、取得した表・登録済みの集合・別接続のDB読戻しで一致すること。 |
+| データ転送後の参照と、登録・DB再読込み | `PlaylistExternalSyncOwner.LoadExternalTableAsync` / `RegistrateExternalTableAsync` | [`BmsPlaylistExternalLoadTests.RegistrateExternalTableAsync_RedirectedDataPreservesReferencesAfterDatabaseReload`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalLoadTests.cs): 直接ヘッダーとHTMLを実HTTPで取得する。Atharnal由来の記法を本文に含むHTMLで、実metaと後置baseから日本語・query付きのヘッダーを要求し、元ページを同期元として保持する。データ転送後の相対の本体・差分URLと公開のデータ基準が、取得した表・登録済みの集合・別接続のDB読戻しで一致することを確認する。 |
 | 解決済みデータ参照だけの保存判断と同値の抑止 | `PlaylistAggregatePersistenceOwner.MergeReloadedBMSTableState`、`PlaylistReloadPersistenceDecision.EffectiveDataUriChanged` | [`PlaylistReloadMergeTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistReloadMergeTests.cs) の `MergeReloadedBMSTableState_EffectiveDataUriChangeSavesHeaderWithoutDateOrEntries`: ヘッダーだけの保存と日時の保持。`MergeReloadedBMSTableState_EquivalentDataUriDoesNotPersist`: 同じ参照の表記差では保存しないこと。`MergeReloadedBMSTableState_UnrelatedSourceContextDoesNotPersist`: 無関係なページ・ヘッダーの差と文脈のない表。 |
 | データ参照だけが変わる再読込みの確定参照の公開 | `PlaylistExternalSyncOwner.ReloadPlaylistTargetsAsync`、`PlaylistAggregatePersistenceOwner.TryApplyReloadedTableAsync` | [`BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_RedirectedDataContextPersistsWithoutUpdatedFlag`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalReloadTests.cs): `Updated` と `StatePersisted`、新旧の表と確定結果、元の同期元・ハッシュ・日時・ローカル属性。画面側の接続は静的確認。 |
 | 外部新規登録の空LR2出力名と捕捉したモード | `PlaylistExternalSyncOwner.RegistrateExternalTableAsync` / `RegistrateExternalTablesAsync` | `BmsPlaylistMigrationAndRegistrationTests.ExternalTableRegistration_EmptyDerivedOutputNameUsesCapturedMode`: 一般設定と逆の捕捉モード×単表・一括で、スタンドアロンの登録・DB読戻しとLR2連携の拒否時のファイル・XML・DB不変。`PlaylistWorkspaceExternalSourceTests.TryStartPlaylistImport_HoldsAdmissionThroughCommunicationAndRequiredOutput`: HTTP・ローカルJSONの混合での受付保持と実BMT生成。同 `TryStartPlaylistImport_AcceptsNextExplicitRequestAfterCompletion`: 次の明示的な要求の受付。 |
@@ -699,7 +703,7 @@ LR2連携での旧配置の整理と、スタンドアロンでの扱いは[LR2�
 | フォルダの改名・削除と選択・詳細 | `PlaylistWorkspaceViewModel` | [`PlaylistWorkspaceActionWorkflowTests.PlaylistFolderMutation_PreservesOrRemapsSelectionAndDetail`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs): 改名、別のフォルダとNO SONGの選択保持、削除後の選択先、前後空白の名前でのDB・新しいDB窓口での読戻しと再選択。ツリーの選択同期は[一覧仕様](../ui/table-view.md#実装とテストの対応)が分担する。 |
 | 所属名の要求識別と元集合の再利用 | `PlaylistRequestFactory.CreateIdentity`、`PlaylistDetailBuildDecisionService.Decide` | `PlaylistViewPipelineTests.CreatePlaylistRequestIdentity_PreservesFolderKeysAndNormalizesKeywordForDedup`: 空名・空白名・`A`・前後空白の `A` とnullの区別。同 `PlaylistDetailBuildDecision_WhenOnlyPresentationChanges_AppliesViewOnly`: 前後空白の名前での再利用。`PlaylistWorkspaceDetailRefreshTests.RequestDetailRefresh_PreservesExactFolderMembershipThroughSelectionAndPresentation`: 各所属の完全な集合と、検索・並べ替えで元集合を再取得しないこと。 |
 | 構成の確定・旧捕捉値・局所SQLと複数表の原子性 | `PlaylistAggregatePersistenceOwner`、`PlaylistPersistenceRepository` | [`PlaylistEntryCommitTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistEntryCommitTests.cs): 接頭辞・改名の確定後の公開値、DB保存前の失敗での旧構成の維持、MEMO・URL補完での構成の再利用、二表目の保存失敗での全表の保持、背景16件と128件で捕捉・SQL対象が増えないこと。[`PlaylistCatalogViewChangeTests.WorkspaceRenameFolder_UsesReceiptAndRefreshesOnlyRemappedSelection`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCatalogViewChangeTests.cs): 確定結果による通知の時点。 |
-| 局所候補の照合キーと読込み側の整合 | [`PlaylistPersistenceRepository`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs) | `PlaylistEntryCommitTests`: 状態列NULLからの保存・削除後の新しい読込み、対象外の行の保持。`EnsureSchema_ReplacesDevelopmentExpressionCandidateIndexWithoutRewritingRows` が、開発版の式の候補索引をプレイリスト・アプリ所有・修復の各準備入口で同名の互換索引へ置き換え、全行のrowidと列値・UNIQUE索引を変えず、二回目の準備で候補索引の定義行を作り直さないこと（修復以外は `schema_version` も不変）。`CommitDraft_ExactKeyColumnsKeepCaseAndBlankDistinctions` が、`lr2_bmsid` のNULLと空・`'10'` と `'010'`、folder・titleの大小文字・前後空白だけが違う生存行を、MEMO保存と削除の両方で変更しないこと。`CommitDraft_NullHashEmptyEquivalentKeyFormsAllMatchForSaveAndRemoval` が、両ハッシュがNULLの対象について、folder・titleのNULLと空、`is_removed` のNULLと0の全組合せの生存行を、MEMO保存と削除の両方で同値として消し、削除履歴の行を残すこと（両ハッシュが空キーのときの所属キー列の探索形の欠落を検出する）。`CommitDraft_OtherHashBlankFormsMatchWhenOneHashIsNonBlank` が、片方のハッシュだけが非空の対象について、他方のハッシュが空・空白だけの生存行をMEMO保存と削除の両方で同値として消し、他方のハッシュが非空の別値の行と、空白の後に非空白が続く行を変更しないこと（非空のMD5で絞った後のSHA-256の空キーの残余照合と、非空のSHA-256のときのMD5の空の形・空白文字の範囲の形の欠落を検出する）。`CommitDraft_BlankHashLeadingWhitespaceRangesMatchOnlyWhitespaceOnlyValues` が、.NETの空白25文字それぞれについて、MD5側・SHA-256側で、その文字で始まる空白だけのハッシュの行を保存・削除で同値として扱い、同じ文字で始まり非空白が続く行を残すこと（空白文字の区間の境界と、区間の探索後の空白だけの照合の欠落を検出する）。`CommitDraft_CandidateLookupWorkDoesNotGrowWithBackground` が、同じ表・フォルダ・NULLのtitleでハッシュだけが違う背景と、両ハッシュがNULLでfolderまたはtitleだけが違う背景を16件と128件にし、正規の保存の候補SELECTのSQLiteの実行ステップ数（`VM_STEP`）が背景件数に比例しないこと。返却行数・変更行数と全走査ステップ数だけでは、索引の広い範囲を読む退行を検出できない。 |
+| 局所候補の照合キーと読込み側の整合 | [`PlaylistPersistenceRepository`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs) | `PlaylistEntryCommitTests`: 旧版で同じMD5・所属に異なるタイトルがある場合のMEMO更新・削除後の物理件数、採用行のタイトルと対象外の保持。`EnsureSchema_ReplacesDevelopmentExpressionCandidateIndexWithoutRewritingRows` が、開発版の式の候補索引をプレイリスト・アプリ所有・修復の各準備入口で同名の互換索引へ置き換え、全行のrowidと列値・UNIQUE索引を変えず、二回目の準備で候補索引の定義行を作り直さないこと（修復以外は `schema_version` も不変）。`CommitDraft_ExactKeyColumnsKeepCaseAndBlankDistinctions` が、MD5のある行のfolder差と、両ハッシュのない行の `lr2_bmsid` のNULLと空・`'10'` と `'010'`、titleの大小文字・前後空白だけが違う生存行を、MEMO保存と削除の両方で変更しないこと。`CommitDraft_NullHashEmptyEquivalentKeyFormsAllMatchForSaveAndRemoval` が、両ハッシュがNULLの対象について、folder・titleのNULLと空、`is_removed` のNULLと0の全組合せの生存行を、MEMO保存と削除の両方で同値として消し、削除履歴の行を残すこと（両ハッシュが空キーのときの所属キー列の探索形の欠落を検出する）。`CommitDraft_OtherHashBlankFormsMatchWhenOneHashIsNonBlank` が、元にMD5のある生存所属はSHA-256に依存せずまとめ、元がSHA-256だけならMD5の空キーの表現をまとめて非空の別キーを保持すること。`CommitDraft_BlankHashLeadingWhitespaceRangesMatchOnlyWhitespaceOnlyValues` が、.NETの空白25文字それぞれについて、MD5側・SHA-256側で、その文字で始まる空白だけのハッシュの行を保存・削除で同値として扱い、同じ文字で始まり非空白が続く行を残すこと（空白文字の区間の境界と、区間の探索後の空白だけの照合の欠落を検出する）。`CommitDraft_CandidateLookupWorkDoesNotGrowWithBackground` が、同じ表・フォルダ・NULLのtitleでハッシュだけが違う背景と、両ハッシュがNULLでfolderまたはtitleだけが違う背景を16件と128件にし、正規の保存の候補SELECTのSQLiteの実行ステップ数（`VM_STEP`）が背景件数に比例しないこと。返却行数・変更行数と全走査ステップ数だけでは、索引の広い範囲を読む退行を検出できない。 |
 | NULL生存行のLR2再出力と保存値による順序 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) のカスタムフォルダ生成SQL | [`BmsPlaylistCustomFolderOutputTests.ReOutputCustomFolder_RawNullLiveEntriesRemainIncludedAndUsePersistedSortValues`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs): 状態列NULL・0・1の行で、生存行の抽出、削除履歴の除外、LEVEL・ADDDATEの保存値による順序。 |
 | ヘッダー編集の確定（接頭辞・プロパティ・一括） | [`PlaylistHeaderEdit`](../../../BeMusicSeeker/Models/Playlist/PlaylistHeaderEdit.cs)、[`PlaylistAggregatePersistenceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistAggregatePersistenceOwner.cs) | [`PlaylistWorkspaceActionWorkflowTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs) / [`PlaylistWorkspaceActionWorkflowTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs)、[`PlaylistSummaryBulkEditTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) / [`PlaylistSummaryBulkEditTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistSummaryBulkEditTests.cs): 配送と次の並べ替え・絞込み・編集の終端、DB保存前後の失敗。変換条件は [`BMSTableLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BMSTableLoadTests.cs)、スタンドアロンの保存は [`BmsPlaylistPersistenceLifecycleTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs) / [`BmsPlaylistPersistenceLifecycleTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs) が分担する。 |
 | DB失敗後の同一オブジェクトの保持と次の正常な編集 | [`PlaylistAggregatePersistenceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistAggregatePersistenceOwner.cs) | [`BmsPlaylistPersistenceLifecycleTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs) / [`BmsPlaylistPersistenceLifecycleTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs)。 |
@@ -714,8 +718,8 @@ LR2連携での旧配置の整理と、スタンドアロンでの扱いは[LR2�
 | 詳細編集の空の結果記録と、LR2警告の配送 | [`PlaylistWorkspaceViewModel.DetailTerminal`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.DetailTerminal.cs) | 同 `DetailEdit_ReoutputsLr2FolderRowsForLevelProjection`: 空の結果記録の購読の故障と、LR2出力の失敗による実際の警告の表示・診断の故障を区別し、配送中のDB・P・Taskの保持と、次のlevel変更の反映を確認する。 |
 | 詳細セルの保存の複数経路での読戻し | `PlaylistWorkspaceViewModel.DetailEditing` | `PlaylistUrlCompletionTests.DetailEdit_LocalAttributesPersistThroughFreshPlaylistAndPresentation`: ローカル表のLevel・Url・Url_diff・comment・memoを一つずつ保存し、現在の項目・表示行・DB・新しく読み込んだプレイリストで一致し、未編集の属性と別の項目を保つこと。列の割当ては `CustomTableColumnFactoryTests`、F2・Enterの操作は `MainWindowChartPresentationWpfTests` が分担する。 |
 | 古い詳細行からの保存の拒否 | `PlaylistWorkspaceViewModel.DetailEditing` | [`MainWindowPlaylistWorkspaceWpfTests.ResyncedDetailEdit_RejectsOldRowThroughOwnedNotificationAndSavesCurrentRow`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs): 再同期の後の旧行の拒否と通知、最新行からの保存。 |
-| `ENTRY LEVEL` の入力と精度 | [`BMSTableEntry.ApplyEditDraft`](../../../BeMusicSeeker/Models/Playlist/BMSTableEntry.cs)、`PlaylistDetailSourceRow`、`PlaylistAggregatePersistenceOwner.CommitEntry` | `PlaylistEntryCommitTests.CommitDraft_LevelUsesSavedNumberAndKeepsOtherValues`: 異なる文化圏での往復精度、数値全体・空のnull・拒否条件と、非編集値・日時・版・索引・確定結果の保持。外部JSONの別文法は `BMSTableLoadTests.LoadDataJson_ExternalLevelKeepsItsOwnGrammarAndOriginalFolder`、旧版の誤読値の再読込みでの訂正は `BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_SameSourceHashRepairsOldRegionalLevel` が担う。画面操作は[一覧仕様](../ui/table-view.md#実装とテストの対応)が分担する。 |
-| URL1/2の空欄解除・有効な置換・補完の再適用 | `BMSTableEntry.TryParseEditedUrl`・`ApplyEditDraft`、`PlaylistWorkspaceViewModel.CompleteDetailEdit` | [`PlaylistUrlCompletionTests.DetailEdit_LocalUrlClearOrReplacePreservesOtherUrl`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlCompletionTests.cs): 空文字・空白・有効URIと他方の補完の有無で、DB・正本・実効表示。`DetailDraft_NormalUrlCompletionThenMemoCommitUsesLatestInput`: 補完の配送と解除後の別の補完の適用。非空の無効URIは `DetailEdit_InvalidUriPreservesSavedEntryAndReleasesEditing`（画面の受付）と `PlaylistEntryCommitTests.CommitDraft_InvalidUrlPreservesCurrentValues`（保存入口）が分担する。 |
+| `ENTRY LEVEL` の入力と精度 | [`BMSTableEntry.EditDraft.ApplyTo`](../../../BeMusicSeeker/Models/Playlist/BMSTableEntry.cs)、`PlaylistDetailSourceRow`、`PlaylistAggregatePersistenceOwner.CommitEntry` | `PlaylistEntryCommitTests.CommitDraft_LevelUsesSavedNumberAndKeepsOtherValues`: 異なる文化圏での往復精度、数値全体・空のnull・拒否条件と、非編集値・日時・版・索引・確定結果の保持。外部JSONの別文法は `BMSTableLoadTests.LoadDataJson_ExternalLevelKeepsItsOwnGrammarAndOriginalFolder`、旧版の誤読値の再読込みでの訂正は `BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_SameSourceHashRepairsOldRegionalLevel` が担う。画面操作は[一覧仕様](../ui/table-view.md#実装とテストの対応)が分担する。 |
+| URL1/2の空欄解除・有効な置換・補完の再適用 | `BMSTableEntry.EditDraft`、`PlaylistWorkspaceViewModel.CompleteDetailEdit` | [`PlaylistUrlCompletionTests.DetailEdit_LocalUrlClearOrReplacePreservesOtherUrl`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlCompletionTests.cs): 空文字・空白・有効URIと他方の補完の有無で、DB・正本・実効表示。`DetailDraft_NormalUrlCompletionThenMemoCommitUsesLatestInput`: 補完の配送と解除後の別の補完の適用。非空の無効URIは `DetailEdit_InvalidUriPreservesSavedEntryAndReleasesEditing`（画面の受付）と `PlaylistEntryCommitTests.CommitDraft_InvalidUrlPreservesCurrentValues`（保存入口）が分担する。 |
 | URLの材料化とDB原値 | `PlaylistWorkspaceViewModel.DetailEditing` | [`PlaylistUrlCompletionTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlCompletionTests.cs): ローカル表での材料化、外部同期表とmemo保存での非材料化。 |
 | 項目の題名の永続化 | [`LR2SongDB`](../../../BeMusicSeeker/Models/LR2/LR2SongDB.cs) | [`Lr2PlaylistEntryPersistenceTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/Lr2PlaylistEntryPersistenceTests.cs)。 |
 | 参照の区分の多重度・空表示・BMT SORT・確定範囲と局所更新 | [`BmsLibraryPlaylistReferenceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/BmsLibraryPlaylistReferenceOwner.cs)、[`PlaylistReferenceIndex`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistReferenceIndex.cs) | [`BmsLibraryPlaylistReferenceServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsLibraryPlaylistReferenceServiceTests.cs): 件数0→1→2→1→0、MD5の空表示とSHA-256への移行、表の順序・0・負値・欠損、背景16件と128件での処理量。`ReferenceRevision_DoesNotWaitForHeaderMutationLock`: 更新中も別スレッドが旧版を待たずに読めること。`ReferenceCommits_TrackMultiplicityAndRetainEveryCommitBoundary`: 確定結果との一致・無変更での不変・配送前の公開。`ReferenceQueue_PreservesGroupedCommitAcrossCatalogResetAndLegacyClear`: カタログのリセットだけでは版を進めないこと。失敗時の版の公開は静的確認。実登録・外部再取得からの参照結果は `BmsPlaylistMigrationAndRegistrationTests`・`BmsPlaylistExternalReloadTests` が分担する。操作から表示までの局所性は [`PlaylistCatalogViewChangeTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCatalogViewChangeTests.cs) / [`PlaylistCatalogViewChangeTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistCatalogViewChangeTests.cs) が分担する。 |

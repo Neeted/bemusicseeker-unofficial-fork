@@ -78,10 +78,6 @@ public partial class BMSLibrary
     private static OperationDialogMessage CreateWarningNotice(string text) =>
         new(text, Resources.MessageBoxTitle_Warning, MessageBoxButton.OK, MessageBoxImage.Exclamation, MessageBoxResult.OK);
 
-    /// <summary>OKだけのエラーの案内を、本文を渡して作ります。見出しはエラー、アイコンは Hand、既定値は OK に固定します。</summary>
-    private static OperationDialogMessage CreateErrorNotice(string text) =>
-        new(text, Resources.MessageBoxTitle_Error, MessageBoxButton.OK, MessageBoxImage.Hand, MessageBoxResult.OK);
-
     /// <summary>
     /// モデルが根の背景処理と受付の外の経路から、OKだけの案内を待たずに投函します。
     /// 終了の要求の後と、<paramref name="shouldSuppress"/> が真の通知は表示せず、診断だけに残します。

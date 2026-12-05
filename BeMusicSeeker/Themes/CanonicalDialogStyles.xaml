@@ -19,6 +19,16 @@
   </Style>
 
   <Style x:Key="App.Canonical.DialogActionStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.ButtonStyle}" />
+  <Style x:Key="App.Canonical.DialogMessageTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource App.Canonical.TextBoxStyle}">
+    <Setter Property="IsReadOnly" Value="True" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="Padding" Value="{StaticResource App.Layout.BodyPadding}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource App.DialogBackgroundBrush}" />
+  </Style>
   <Style x:Key="App.Canonical.DialogPrimaryActionStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.PrimaryButtonStyle}" />
   <Style x:Key="App.Canonical.DialogQuietActionStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.QuietButtonStyle}" />
   <Style x:Key="App.Canonical.DialogDangerActionStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.DangerButtonStyle}" />

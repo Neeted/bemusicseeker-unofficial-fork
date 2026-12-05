@@ -14,6 +14,7 @@ using PackageStateMutationApplier = BeMusicSeeker.Models.BmsLibraryInternal.Pack
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class BmsLibraryPackageLifecycleTests
 {
     /// <summary>同live libraryで導入先を先に変更して検索rootを解除し、実差分scanが元実体を残したまま退役tokenの全所属と空packageを剪定します。</summary>

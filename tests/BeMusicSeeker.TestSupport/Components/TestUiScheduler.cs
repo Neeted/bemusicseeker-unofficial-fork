@@ -58,8 +58,13 @@ internal sealed class TestUiScheduler : IUiScheduler
 
 internal static class TestApplicationContext
 {
-    internal static IApplicationLifetimePort CreateLifetime(bool firstStartup = false)
-        => new TestApplicationLifetime(firstStartup);
+    /// <summary>フォールバックなしで確定済みの、管理一時領域の確定結果です。headless構成の既定値です。</summary>
+    internal static Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> CompletedResolution { get; }
+        = Task.FromResult(new BeMusicSeeker.Runtime.TemporaryDirectoryResolution(null, Path.Combine(Path.GetTempPath(), "BeMusicSeeker"), null));
+
+    /// <param name="resolution">管理一時領域の確定結果。未指定ならフォールバックなしで完了済みを返し、テストはフォールバックや未完了を差し込めます。</param>
+    internal static IApplicationLifetimePort CreateLifetime(bool firstStartup = false, Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>? resolution = null)
+        => new TestApplicationLifetime(firstStartup, resolution);
 
     internal static ICultureCatalog CreateCultureCatalog()
         => new TestCultureCatalog();
@@ -68,10 +73,12 @@ internal static class TestApplicationContext
 internal sealed class TestApplicationLifetime : IApplicationLifetimePort
 {
     private bool firstStartup;
+    private readonly Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> resolution;
 
-    internal TestApplicationLifetime(bool firstStartup = false)
+    internal TestApplicationLifetime(bool firstStartup = false, Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution>? resolution = null)
     {
         this.firstStartup = firstStartup;
+        this.resolution = resolution ?? TestApplicationContext.CompletedResolution;
     }
 
     public bool IsFirstStartup => firstStartup;
@@ -87,6 +94,9 @@ internal sealed class TestApplicationLifetime : IApplicationLifetimePort
 
     /// <summary>テストが所有する一時入力は各fixtureで回収し、アプリ全体の回収を行いません。</summary>
     public Task CompleteTemporaryDirectoriesAsync(Action<string, Exception> logWarning) => Task.CompletedTask;
+
+    /// <summary>注入された確定結果を返します。既定はフォールバックなしで確定済みです。</summary>
+    public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => resolution;
 
     public void RequestShutdown()
     {

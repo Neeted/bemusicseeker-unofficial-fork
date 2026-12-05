@@ -8,6 +8,7 @@ using BeMusicSeeker.ViewModels;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
+[TestCategory("Windows.Library")]
 public sealed class InstallTreeViewModelTests
 {
     /// <summary>library接続で両区画の現在collectionと保留書込状態を公開し、初回区画通知や参照接続の欠落を検出します。</summary>
