@@ -9,12 +9,12 @@ namespace BeMusicSeeker.Core.Tests.Verification;
 [TestClass]
 public sealed class RepositoryFormatterTests
 {
-    /// <summary>stage・未stage・未追跡の和集合から生成先と削除を除き、日本語・空白・renameのpathをそのまま受け渡します。</summary>
+    /// <summary>stage・未stage・未追跡の和集合から生成先・削除・未変更を除き、日本語・空白・renameのpathをそのまま受け渡します。</summary>
     [TestMethod]
     public async Task ChangedFilesAreSelectedOnceWithLiteralPaths()
     {
         using var repository = new Repository();
-        await repository.InitializeAsync();
+        await repository.InitializeWithCommittedSourcesAsync("base.cs", "removed.cs", "unchanged.cs");
         File.WriteAllText(repository.Path("base.cs"), "changed");
         File.Move(repository.Path("removed.cs"), repository.Path("名前 [変更].cs"));
         await repository.GitAsync("add", "--all");
@@ -35,12 +35,12 @@ public sealed class RepositoryFormatterTests
         Assert.IsFalse(repository.Formats[1].Contains("--no-restore"));
     }
 
-    /// <summary>変更C#ゼロではformatterを起動せず、空includeによる全体整形への拡大を検出します。</summary>
+    /// <summary>コミット済みC#を変更せずMarkdownだけを追加したとき、formatterが全体整形を始める誤りを検出します。</summary>
     [TestMethod]
     public async Task NoChangedCSharpDoesNotStartFormatter()
     {
         using var repository = new Repository();
-        await repository.InitializeAsync();
+        await repository.InitializeWithCommittedSourcesAsync("unchanged.cs");
         repository.Write("notes.md");
         await RepositoryFormatter.FormatAsync(repository.Root, repository.ExecuteAsync, Deadline());
         Assert.AreEqual(0, repository.Formats.Count);
@@ -96,7 +96,7 @@ public sealed class RepositoryFormatterTests
     public async Task AllStyleBatchesPrecedeWhitespaceAndFailureStops(bool fail)
     {
         using var repository = new Repository { FailStyle = fail };
-        await repository.InitializeAsync();
+        await repository.GitAsync("init");
         for (int index = 0; index < 180; index++)
         {
             repository.Write($"long-{index:D3}-{new string('x', 90)}.cs");
@@ -128,8 +128,19 @@ public sealed class RepositoryFormatterTests
     public async Task ManualRestoreSharesSelectionAndFormattingDeadline(bool allSources, bool restore, bool changed)
     {
         using var repository = new Repository();
-        await repository.InitializeAsync();
-        if (changed) { repository.Write("日本語 [対象].cs"); }
+        if (allSources)
+        {
+            repository.Write("source.cs");
+        }
+        else if (changed)
+        {
+            await repository.GitAsync("init");
+            repository.Write("日本語 [対象].cs");
+        }
+        else
+        {
+            await repository.InitializeWithCommittedSourcesAsync("unchanged.cs");
+        }
         var calls = new List<(string Executable, string[] Arguments, ProcessDeadline Deadline)>();
         ProcessDeadline deadline = Deadline();
         await RepositoryFormatter.FormatAsync(repository.Root, async (executable, arguments, actual) =>
@@ -220,10 +231,11 @@ public sealed class RepositoryFormatterTests
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path) ?? throw new InvalidOperationException());
             File.WriteAllText(path, "fixture");
         }
-        internal async Task InitializeAsync()
+        /// <summary>指定したC#を初期コミットに記録し、変更検出の比較元を作ります。</summary>
+        internal async Task InitializeWithCommittedSourcesAsync(params string[] sources)
         {
             await GitAsync("init");
-            Write("base.cs"); Write("removed.cs");
+            foreach (string source in sources) { Write(source); }
             await GitAsync("add", "--all");
             await GitAsync("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + Path("hooks"), "commit", "-m", "fixture");
         }
