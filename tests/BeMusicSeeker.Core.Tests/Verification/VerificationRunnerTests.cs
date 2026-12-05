@@ -14,6 +14,63 @@ namespace BeMusicSeeker.Core.Tests.Verification;
 [TestClass]
 public sealed class VerificationRunnerTests
 {
+    /// <summary>固定出力だけの子はシステムのcmdで起動し、両方の所有方式で改行を加えず、指定された終了コードを返します。</summary>
+    [TestMethod]
+    [DataRow("", 0, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("", 7, ProcessOwnershipPolicy.Application)]
+    [DataRow("stdout", 0, ProcessOwnershipPolicy.Application)]
+    [DataRow("stdout", 7, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("fixture-source", 0, ProcessOwnershipPolicy.Preparation)]
+    [DataRow("fixture-source", 7, ProcessOwnershipPolicy.Application)]
+    public async Task FixedFixtureCommandPreservesBothStreamsAndExit(string stdout, int exitCode, ProcessOwnershipPolicy policy)
+    {
+        using var fixture = new RunnerFixture();
+        var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory, ownershipPolicy: policy);
+        ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(StandardOutput: stdout, ExitCode: exitCode));
+        Assert.AreEqual(Path.Combine(Environment.SystemDirectory, "cmd.exe"), target.FileName);
+        Assert.AreEqual(policy, target.OwnershipPolicy);
+        await using var process = OwnedProcess.Start(target);
+        ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+        Assert.AreEqual(stdout, result.StandardOutput);
+        Assert.AreEqual("stderr", result.StandardError);
+        Assert.AreEqual(exitCode, result.ExitCode);
+    }
+
+    /// <summary>シェルの特殊文字とNULを含むテキストは専用fixtureがそのまま出力し、固定句にない終了コードも返します。</summary>
+    [TestMethod]
+    public async Task ArbitraryFixtureCommandPreservesLiteralTextAndExit()
+    {
+        using var fixture = new RunnerFixture();
+        const string output = "%PATH% & | < > ! ^ \"\0日本語🙂\r\n";
+        const string error = "診断🎵\0";
+        var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory);
+        string fixturePath = Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
+        // 個々の非定型値だけでもシェルを通さず、未使用の項目に指定された空文字も保持します。
+        RunnerFixtureCommand[] excluded = [
+            new(StandardOutput: output), new(StandardError: error), new(ExitCode: 17),
+            new(Ready: ""), new(Release: ""), new(WritePath: ""), new(WriteContent: ""),
+            new(RequirePath: ""), new(RequireContent: ""), new(ReportSource: ""), new(ReportDestination: ""),
+            new(ChildReady: ""), new(ChildRelease: ""), new(ExitBeforeChild: true),
+        ];
+        foreach (RunnerFixtureCommand command in excluded)
+        {
+            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(request, command).FileName);
+        }
+        // この判定では子を起動せず、UNCやデバイス形式の作業場所を渡す要求の起動先だけを確認します。
+        foreach (string directory in new[] { @"\\server\share", @"\\?\C:\fixture" })
+        {
+            var unusualDirectory = new ProcessStartRequest("git", ["rev-parse"], directory);
+            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(unusualDirectory, new RunnerFixtureCommand()).FileName);
+        }
+        ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(output, error, 17));
+        Assert.AreEqual(fixturePath, target.FileName);
+        await using var process = OwnedProcess.Start(target);
+        ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+        Assert.AreEqual(output, result.StandardOutput);
+        Assert.AreEqual(error, result.StandardError);
+        Assert.AreEqual(17, result.ExitCode);
+    }
+
     /// <summary>固定SDKを使うnative工程は共通180秒を引継ぎ、query失敗時は任意fixtureを生成・起動しません。</summary>
     [TestMethod]
     [DataRow(false, false)]
@@ -1532,7 +1589,7 @@ public sealed class VerificationRunnerTests
         internal string[] ScenarioIds { get; init; } = ["SC-01", "SC-02", "SC-09"];
         internal string[] CompatibilityNames { get; init; } = ["report fixture"];
         internal string[] PerformanceNames { get; init; } = ["report fixture"];
-        internal Func<string, Command, Command>? Configure { get; set; }
+        internal Func<string, RunnerFixtureCommand, RunnerFixtureCommand>? Configure { get; set; }
         internal Action<string, ProcessStartRequest>? BeforeStart { get; set; }
         internal Action<string, OwnedProcess>? AfterStart { get; set; }
         internal ConcurrentQueue<(string Name, ProcessStartRequest Request)> Requests { get; } = new();
@@ -1566,7 +1623,7 @@ public sealed class VerificationRunnerTests
             Requests.Enqueue((name, request));
             FailureCleanup[name] = beginFailureCleanup;
             BeforeStart?.Invoke(name, request);
-            var command = new Command();
+            var command = new RunnerFixtureCommand();
             if (request.FileName == "git")
             {
                 command = command with
@@ -1602,14 +1659,44 @@ public sealed class VerificationRunnerTests
                 command = command with { ReportSource = report, ReportDestination = System.IO.Path.Combine(reportDirectory, "results.trx") };
             }
             command = Configure?.Invoke(name, command) ?? command;
-            string specification = Path($"command-{Interlocked.Increment(ref commandIndex)}.json");
-            File.WriteAllText(specification, JsonSerializer.Serialize(command));
-            var process = OwnedProcess.Start(new ProcessStartRequest(System.IO.Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe"),
-                ["runner-command", specification], request.WorkingDirectory, request.Environment, request.OwnershipPolicy), beginFailureCleanup);
+            var process = OwnedProcess.Start(CreateFixtureRequest(request, command), beginFailureCleanup);
             Names[process.ProcessId] = name;
             AfterStart?.Invoke(name, process);
             return process;
         }
+
+        /// <summary>副作用のない固定出力をシステムのcmdへ、その他の指示を専用fixtureへ渡し、作業場所と所有条件を引き継ぎます。</summary>
+        internal ProcessStartRequest CreateFixtureRequest(ProcessStartRequest request, RunnerFixtureCommand command)
+        {
+            string? stdout = command.StandardOutput switch
+            {
+                "" => "",
+                "stdout" => "<nul set /p =stdout&",
+                "fixture-source" => "<nul set /p =fixture-source&",
+                _ => null,
+            };
+            string executable;
+            string[] arguments;
+            // cmdはUNCの作業場所を維持できないため、通常のドライブ絶対パスでのみ使います。
+            if (stdout is not null && command.ExitCode is 0 or 7
+                && command == new RunnerFixtureCommand(StandardOutput: command.StandardOutput, StandardError: "stderr", ExitCode: command.ExitCode)
+                && System.IO.Path.GetPathRoot(request.WorkingDirectory) is [_, ':', '\\'])
+            {
+                executable = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                // Jobと準備起動のどちらでも末尾の/c句を一引数に保ち、シェルへは既知のASCII定数だけを渡します。
+                string exit = command.ExitCode == 0 ? "0" : "7";
+                arguments = ["/D", "/Q", "/A", "/E:ON", "/c " + stdout + "1>&2 <nul set /p =stderr&exit /b " + exit];
+            }
+            else
+            {
+                string specification = Path($"command-{Interlocked.Increment(ref commandIndex)}.bin");
+                command.Write(specification);
+                executable = System.IO.Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
+                arguments = ["runner-command", specification];
+            }
+            return new ProcessStartRequest(executable, arguments, request.WorkingDirectory, request.Environment, request.OwnershipPolicy);
+        }
+
         private static void WriteReport(string path, IEnumerable<string> names)
         {
             // report境界の入力であり、実Scenarioの成功caseやmoduleは追加しない。
@@ -1621,24 +1708,5 @@ public sealed class VerificationRunnerTests
                     new XAttribute("total", rows.Length), new XAttribute("executed", rows.Length), new XAttribute("passed", rows.Length))))).Save(path);
         }
         public void Dispose() => workspace?.Dispose();
-    }
-
-    /// <summary>同じJSON command/I/O境界へ渡す入力です。実行順・期限・集約の判断は含めません。</summary>
-    private sealed record Command
-    {
-        public string StandardOutput { get; init; } = "stdout";
-        public string StandardError { get; init; } = "stderr";
-        public int ExitCode { get; init; }
-        public string? Ready { get; init; }
-        public string? Release { get; init; }
-        public string? WritePath { get; init; }
-        public string? WriteContent { get; init; }
-        public string? RequirePath { get; init; }
-        public string? RequireContent { get; init; }
-        public string? ReportSource { get; init; }
-        public string? ReportDestination { get; init; }
-        public string? ChildReady { get; init; }
-        public string? ChildRelease { get; init; }
-        public bool ExitBeforeChild { get; init; }
     }
 }

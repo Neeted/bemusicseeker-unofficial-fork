@@ -14,9 +14,22 @@ namespace BeMusicSeeker.ProcessFixture;
 /// <summary>プロセス所有の外部契約だけを再現する、非テスト実行体です。</summary>
 internal static class Program
 {
-    private static async Task<int> Main(string[] args)
+    private static int Main(string[] args)
     {
+        // 頻繁に起動する短命なモードは、他の検査用の非同期処理や依存を初期化する前に実行します。
+        if (args[0] == "exit") { return 0; }
+        if (args[0] == "hang")
+        {
+            RunnerCommand.PublishReady(args[1]);
+            RunnerCommand.WaitForFile(args[2]);
+            return 0;
+        }
         Console.OutputEncoding = new UTF8Encoding(false);
+        return args[0] == "runner-command" ? RunnerCommand.Execute(args[1]) : ExecuteOtherModeAsync(args).GetAwaiter().GetResult();
+    }
+
+    private static async Task<int> ExecuteOtherModeAsync(string[] args)
+    {
         switch (args[0])
         {
             case "native-query":
@@ -44,10 +57,6 @@ internal static class Program
                     Console.Write("expired");
                     return 3;
                 }
-            case "exit":
-                return 0;
-            case "runner-command":
-                return await RunnerCommand.ExecuteAsync(args[1]);
             case "distribution-catalog":
                 // 親環境を変更せず、直接moduleと同じcatalog入口の成功・拒否を観測します。
                 try
@@ -107,11 +116,6 @@ internal static class Program
                     Console.WriteLine(argument);
                 }
 
-                return 0;
-            case "hang":
-                File.WriteAllText(args[1] + ".tmp", Environment.ProcessId.ToString());
-                File.Move(args[1] + ".tmp", args[1]);
-                await WaitForFileAsync(args[2]);
                 return 0;
             case "child":
                 var info = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException()) { UseShellExecute = false };
