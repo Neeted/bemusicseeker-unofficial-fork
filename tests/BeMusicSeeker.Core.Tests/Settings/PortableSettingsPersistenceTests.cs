@@ -199,7 +199,7 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(10, settings.ExternalTableHtmlLimitMiB, condition);
         Assert.AreEqual(100, settings.ExternalTableJsonLimitMiB, condition);
         Assert.AreEqual(5, settings.BmsCollectionConcurrency, condition);
-        Assert.AreEqual(3, settings.UrlDownloadHostConcurrency, condition);
+        Assert.AreEqual(5, settings.UrlDownloadHostConcurrency, condition);
         Assert.AreEqual(600, settings.BmsSearchRequestIntervalMilliseconds, condition);
         AssertCollectionSources(settings, ("GingerRush", true), ("Konmai", false), ("Urls", true), ("BmsSearch", true), ("Lr2Ir", true));
         foreach (PlaylistUrlAcquisitionOptionsSnapshot snapshot in new[] { new PlaylistUrlAcquisitionOptionsSnapshot(), PlaylistUrlAcquisitionOptionsSnapshot.CreateCurrent(settings) })
@@ -207,7 +207,7 @@ public sealed class PortableSettingsPersistenceTests
             Assert.AreEqual(10 * 1048576, snapshot.MaxPageSizeBytes, condition);
             Assert.AreEqual(5, snapshot.CollectionConcurrency, condition);
             Assert.AreEqual(5, snapshot.ManualImportConcurrency, condition);
-            Assert.AreEqual(3, snapshot.HostConcurrency, condition);
+            Assert.AreEqual(5, snapshot.HostConcurrency, condition);
             Assert.AreEqual(TimeSpan.FromMilliseconds(600), snapshot.BmsSearchRequestInterval, condition);
             CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "BmsSearch", "Lr2Ir" }, snapshot.EnabledCollectionSources.ToArray(), condition);
         }
@@ -228,7 +228,7 @@ public sealed class PortableSettingsPersistenceTests
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
     [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
-    [DataRow("UrlDownloadHostConcurrency", 3, 1, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 5, 1, 16)]
     [DataRow("BmsSearchRequestIntervalMilliseconds", 600, 0, 10000)]
     public void NetworkSettingsInvalidFileValuesUseDefaultsAndBoundariesAreKept(string key, int defaultValue, int minimum, int maximum)
     {
@@ -278,8 +278,8 @@ public sealed class PortableSettingsPersistenceTests
     [DataRow("PlaylistUrlImportConcurrency", 17, 5)]
     [DataRow("PlaylistUrlImportConcurrency", 1, 1)]
     [DataRow("PlaylistUrlImportConcurrency", 16, 16)]
-    [DataRow("UrlDownloadHostConcurrency", 0, 3)]
-    [DataRow("UrlDownloadHostConcurrency", 17, 3)]
+    [DataRow("UrlDownloadHostConcurrency", 0, 5)]
+    [DataRow("UrlDownloadHostConcurrency", 17, 5)]
     [DataRow("UrlDownloadHostConcurrency", 1, 1)]
     [DataRow("UrlDownloadHostConcurrency", 16, 16)]
     [DataRow("BmsSearchRequestIntervalMilliseconds", -1, 600)]

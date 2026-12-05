@@ -1985,7 +1985,7 @@ internal sealed class Settings : ApplicationSettingsBase
     internal static readonly IntegerRange PlaylistUrlImportConcurrencyRange = new(1, 16, 5);
 
     /// <summary>同じホストへの同時取得数（件）の範囲です。</summary>
-    internal static readonly IntegerRange UrlDownloadHostConcurrencyRange = new(1, 16, 3);
+    internal static readonly IntegerRange UrlDownloadHostConcurrencyRange = new(1, 16, 5);
 
     /// <summary>BMS SEARCH のAPIへの送信開始の間隔（ミリ秒）の範囲です。0は間隔を空けません。</summary>
     internal static readonly IntegerRange BmsSearchRequestIntervalMillisecondsRange = new(0, 10000, 600);
@@ -2072,10 +2072,10 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(PlaylistUrlImportConcurrency)] = PlaylistUrlImportConcurrencyRange.Normalize(value);
     }
 
-    /// <summary>譜面URLの取り込みとBMS自動収集で、同じホストへ同時に送る要求の上限です。旧設定での欠如と範囲外の保存値は既定の3になります。</summary>
+    /// <summary>譜面URLの取り込みとBMS自動収集で、同じホストへ同時に送る要求の上限です。旧設定での欠如と範囲外の保存値は既定の5になります。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
-    [DefaultSettingValue("3")]
+    [DefaultSettingValue("5")]
     public int UrlDownloadHostConcurrency
     {
         get => UrlDownloadHostConcurrencyRange.Normalize((int)this[nameof(UrlDownloadHostConcurrency)]);

@@ -167,7 +167,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var install = new CollectionInstall();
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
-            dialogs, () => CollectionOptions(4, "Urls", "Lr2Ir"));
+            dialogs, () => HostOptions(4, 3, 600, "Urls", "Lr2Ir"));
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/a.zip"),
             CollectionRow(b, "http://quota.invalid:8080/b.zip"), CollectionRow(c), CollectionRow(d, "http://entry.invalid/d.zip"),
             CollectionRow(e, "https://other.invalid/e.zip")]);
@@ -241,7 +241,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var dialogs = new RecordingPlaylistUrlDialogService();
         var handoffs = new List<string[]>();
         PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
-            () => new PlaylistUrlAcquisitionOptionsSnapshot { ManualImportConcurrency = 4, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 },
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { ManualImportConcurrency = 4, HostConcurrency = 3, IdleTimeout = TimeSpan.FromSeconds(20), MaxFileSizeBytes = 4096 },
             transfer, browserSink: _ => Assert.Fail("一括取得からブラウザーを開きました。"), dialogService: dialogs,
             ownedInstallSink: request =>
             {
@@ -276,7 +276,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
     /// <summary>同じ一般ホストへは設定した同時取得数までを送り、超える要求は保留して別ホストは進め、解放後に時計を進めず送信します。</summary>
     /// <remarks>
     /// 同時取得数1・2・5を、全体の並列数より小さく設定して確認します。一般ホストには開始間隔を掛けないため、同時1でも解放後の送信に時計の進行は要りません。
-    /// 固定の3枠のままになる誤りと、同時1の一般ホストへBMS SEARCH の開始間隔を掛ける誤りを検出します。
+    /// 設定した同時取得数を無視する誤りと、同時1の一般ホストへBMS SEARCH の開始間隔を掛ける誤りを検出します。
     /// </remarks>
     [TestMethod]
     [DataRow(1)]
@@ -552,6 +552,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             new RecordingPlaylistUrlDialogService(), () => new PlaylistUrlAcquisitionOptionsSnapshot
             {
                 CollectionConcurrency = 4,
+                HostConcurrency = 3,
                 EnabledCollectionSources = ["Urls", "Lr2Ir"],
                 IdleTimeout = TimeSpan.FromHours(1),
                 MaxFileSizeBytes = 4096,
@@ -634,7 +635,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         var log = new ConcurrentQueue<string>();
         var install = new CollectionInstall();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
-            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(4, "Urls"), log.Enqueue, clock);
+            new RecordingPlaylistUrlDialogService(), () => HostOptions(4, 3, 600, "Urls"), log.Enqueue, clock);
         Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, "https://quota.invalid/a.zip"),
             CollectionRow(b, "https://quota.invalid/b.zip"), CollectionRow(c, "https://quota.invalid/c.zip"),
             CollectionRow(d, "https://entry.invalid/d.zip"), CollectionRow(d, "https://other.invalid/d2.zip"),

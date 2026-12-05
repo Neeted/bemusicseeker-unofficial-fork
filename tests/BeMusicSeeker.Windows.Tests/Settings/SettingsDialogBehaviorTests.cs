@@ -2323,7 +2323,7 @@ public sealed class SettingsDialogBehaviorTests
     [DataRow("ExternalTableHtmlLimitMiB", 10, 1, 512)]
     [DataRow("ExternalTableJsonLimitMiB", 100, 1, 512)]
     [DataRow("BmsCollectionConcurrency", 5, 1, 16)]
-    [DataRow("UrlDownloadHostConcurrency", 3, 1, 16)]
+    [DataRow("UrlDownloadHostConcurrency", 5, 1, 16)]
     [DataRow("BmsSearchRequestIntervalMilliseconds", 600, 0, 10000)]
     [DoNotParallelize]
     public void NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput(string name, int defaultValue, int minimum, int maximum)
