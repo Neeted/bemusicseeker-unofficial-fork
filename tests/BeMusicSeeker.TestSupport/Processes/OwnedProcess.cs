@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -111,8 +112,8 @@ public sealed class OwnedProcess : IAsyncDisposable
         var failureCleanup = new Lazy<ProcessDeadline>(beginFailureCleanup);
         Process? process = null;
         WindowsProcessJob? job = null;
-        AnonymousPipeServerStream? output = null;
-        AnonymousPipeServerStream? error = null;
+        NamedPipeServerStream? output = null;
+        NamedPipeServerStream? error = null;
         try
         {
             var info = new ProcessStartInfo(request.FileName)
@@ -155,11 +156,11 @@ public sealed class OwnedProcess : IAsyncDisposable
             }
 
             job = WindowsProcessJob.Create();
-            output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-            error = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-            process = job.Start(info, output, error, () => failureCleanup.Value);
-            output.DisposeLocalCopyOfClientHandle();
-            error.DisposeLocalCopyOfClientHandle();
+            using (NamedPipeClientStream outputWriter = ConnectOutputPipe(out output))
+            using (NamedPipeClientStream errorWriter = ConnectOutputPipe(out error))
+            {
+                process = job.Start(info, outputWriter.SafePipeHandle, errorWriter.SafePipeHandle, () => failureCleanup.Value);
+            }
             return new OwnedProcess(process, job,
                 new StreamReader(output, new UTF8Encoding(false), false),
                 new StreamReader(error, new UTF8Encoding(false), false));
@@ -224,6 +225,28 @@ public sealed class OwnedProcess : IAsyncDisposable
             }
             Exception? cleanup = cleanupFailures.Count switch { 0 => null, 1 => cleanupFailures[0], _ => new AggregateException(cleanupFailures) };
             throw new OwnedProcessStartException(lowLevelFailure?.InnerException ?? primary, cleanup);
+        }
+    }
+
+    // 親は overlapped I/O で待ち、子の標準ハンドルには通常の同期書込み端を渡す。
+    // reader は生成時点から呼出元が失敗時も回収する。writer は接続成功後だけ呼出元へ渡す。
+    private static NamedPipeClientStream ConnectOutputPipe(out NamedPipeServerStream reader)
+    {
+        string name = Guid.NewGuid().ToString("N");
+        reader = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
+        var writer = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.None,
+            TokenImpersonationLevel.Anonymous, HandleInheritability.Inheritable);
+        try
+        {
+            writer.Connect(0);
+            reader.WaitForConnection();
+            return writer;
+        }
+        catch
+        {
+            writer.Dispose();
+            throw;
         }
     }
 

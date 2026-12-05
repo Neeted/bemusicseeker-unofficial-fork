@@ -28,7 +28,7 @@ public sealed class OwnedProcessPipeTests
         };
         info.ArgumentList.Add("exit");
         // Job が起動時から root を所有する。低位 constructor への引渡し失敗も外側の using が回収する。
-        using Process root = job.Start(info, realOutput, realError);
+        using Process root = job.Start(info, realOutput.ClientSafePipeHandle, realError.ClientSafePipeHandle);
         realOutput.DisposeLocalCopyOfClientHandle();
         realError.DisposeLocalCopyOfClientHandle();
         using var completedStream = new MemoryStream(Encoding.UTF8.GetBytes(stdoutCompletesFirst ? stdoutText : stderrText));

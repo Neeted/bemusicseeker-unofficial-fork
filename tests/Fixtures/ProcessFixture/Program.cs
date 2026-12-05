@@ -237,7 +237,7 @@ internal static class Program
         OwnedProcessStartException startFailure;
         try
         {
-            using Process unexpected = job.Start(info, output, error, () =>
+            using Process unexpected = job.Start(info, output.ClientSafePipeHandle, error.ClientSafePipeHandle, () =>
             {
                 failureCleanupBegins++;
                 if (failCleanupCallback)

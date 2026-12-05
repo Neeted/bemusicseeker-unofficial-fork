@@ -162,6 +162,8 @@ HTTPを使うMainWindowのfixtureは、HTTPの元のTask・全サーバーの実
 
 開始、完了待機、標準出力・標準エラーの読取り、停止、診断保存、残留確認を一つの管理主体が行います。起動したPID、生成時刻、子孫関係を追跡し、名前だけで無関係なプロセスを停止しません。待機と出力読取りは残りの制限時間内に収めます。
 
+Windows の Application は、親が標準出力と標準エラーを非同期 I/O で読み取り、無出力の子や子孫を待つ間も ThreadPool のワーカーを空けます。子は同期書込み可能な両端を継承し、親は起動後に書込み端を閉じます。完了には root の終了、Job 内の全プロセスの終了、両方の EOF が必要です。
+
 標準検証の子プロセスの出力は、[OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs) と配布準備の [DistributionPreparer](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionPreparer.cs) が、所有する境界の中でUTF-8として読み取れるように設定します。保存時にUTF-8へ変換するだけでは、読取り時の誤変換を直せません。親プロセスのコンソール・出力文字コード・カルチャ・環境変数や、この所有境界外のネイティブコマンドの既定の文字コードは変更しません。
 
 失敗時は、実行中または最後に確認したテスト、経過時間、出力、進捗・TRX・停止診断の場所を残します。元の失敗を後片付けの失敗で置換せず、二次的な診断に保持します。元の失敗がなくても後片付けが失敗したら失敗です。開始前の環境変数と作業ディレクトリも復元します。追跡対象ファイルの指紋による外部変更監視は行いません。
@@ -234,7 +236,7 @@ suiteの起動・前提・本体・通常の回収・実際の終了は一つの
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | テスト時間の短縮 | [検証入口](../../../tools/BeMusicSeeker.Verify/README.md)、本書の[テスト時間の短縮](#テスト時間の短縮) | 同条件の全体経過時間、全終端、結果件数を比較し、保証の整理と目標時間の達成を区別して報告する。運用文言を固定する自動テストは設けない。 |
-| UTF-8の両パイプ・所有する子プロセス・親環境 | [OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs) | Coreの `OwnedProcessTests`・`OwnedProcessPipeTests`・`VerificationRunnerTests` で、全終端、期限・元の失敗・診断の保存を確認する。 |
+| UTF-8の両パイプ・所有する子プロセス・親環境 | [OwnedProcess](../../../tests/BeMusicSeeker.TestSupport/Processes/OwnedProcess.cs)、[WindowsProcessJob](../../../tests/BeMusicSeeker.TestSupport/Processes/WindowsProcessJob.cs) | Coreの `OwnedProcessTests`・`OwnedProcessPipeTests`・`VerificationRunnerTests` で、大容量の両出力、全終端、期限・元の失敗・診断の保存を確認する。親の非同期読取りと子が継承する同期書込み端は起動経路を静的に確認する。 |
 | 名前変更で公開されたファイルの公開直後の読取り | [`PublishedFile`](../../../tests/BeMusicSeeker.TestSupport/Files/PublishedFile.cs) | Coreの [`PublishedFileTests`](../../../tests/BeMusicSeeker.Core.Tests/Verification/PublishedFileTests.cs) で、`DELETE` 権限のハンドルを保持した区間に読取り専用で開けて全体を一回で読めること、書込みを共有しないこと、BOMの検出と既定のUTF-8、読取りハンドルを残さないことを確認し、同じ区間で `File.ReadAllText` が共有違反になる対照で前提を確かめる。利用側は `OwnedProcessTests`、Windowsの `WpfHostLifecycleTests`・`RuntimeIsolationProcessTests`、Compatibilityの `UpdaterPackageSyncTests`、`UpdaterPackageProbe`。 |
 | 一時資源・共有状態・通常完了の待機 | [TestSettingsFactory](../../../tests/BeMusicSeeker.TestSupport/Components/TestSettingsFactory.cs)、[Coreのmodule寿命](../../../tests/ModuleInitialization/ModuleLifetime.cs)、[UIのmodule寿命](../../../tests/ModuleInitialization/UiModuleLifetime.cs)、各機能のテスト準備 | 所有・復元、通知前の失敗、待合せの解放、実際の完了条件を確認する。UIのホスト終了の成功後だけ設定を回収し、設定の回収失敗後も一時セッション・排他を回収する順序は、制御フローで静的に確認する。失敗注入による実施とは扱わない。 |
 | ロック不成立・デッドロックの停止検出と到達待ち | [`ConcurrencyProbe`](../../../tests/BeMusicSeeker.TestSupport/Components/ConcurrencyProbe.cs) | 専用スレッドのprobe、保持中の完了判定、probeと保持側の失敗の伝播、通知なしの終端、期限なしの到達待ちを、制御フローで静的に確認する。失敗注入による実施とは扱わない。 |

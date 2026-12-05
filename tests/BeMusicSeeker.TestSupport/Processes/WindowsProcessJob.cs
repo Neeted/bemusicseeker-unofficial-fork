@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -36,8 +35,8 @@ internal sealed class WindowsProcessJob : IDisposable
         return job;
     }
 
-    /// <summary>停止した primary thread を Job に割り当ててから再開します。失敗時は停止より前に共通の回収期限を取得し、追加猶予を作りません。</summary>
-    internal Process Start(ProcessStartInfo info, AnonymousPipeServerStream stdout, AnonymousPipeServerStream stderr,
+    /// <summary>継承可能な同期書込みハンドルを借り、子へ標準出力・標準エラーとして渡します。停止した primary thread を Job に割り当ててから再開し、失敗時は停止より前に共通の回収期限を取得します。</summary>
+    internal Process Start(ProcessStartInfo info, SafePipeHandle stdout, SafePipeHandle stderr,
         Func<ProcessDeadline>? beginFailureCleanup = null)
     {
         var security = new Native.SecurityAttributes { Length = Marshal.SizeOf<Native.SecurityAttributes>(), InheritHandle = true };
@@ -64,8 +63,8 @@ internal sealed class WindowsProcessJob : IDisposable
 
             initialized = true;
             Marshal.WriteIntPtr(inherited, 0, input.DangerousGetHandle());
-            Marshal.WriteIntPtr(inherited, IntPtr.Size, stdout.ClientSafePipeHandle.DangerousGetHandle());
-            Marshal.WriteIntPtr(inherited, IntPtr.Size * 2, stderr.ClientSafePipeHandle.DangerousGetHandle());
+            Marshal.WriteIntPtr(inherited, IntPtr.Size, stdout.DangerousGetHandle());
+            Marshal.WriteIntPtr(inherited, IntPtr.Size * 2, stderr.DangerousGetHandle());
             if (!Native.UpdateProcThreadAttribute(attributes, 0, (IntPtr)0x20002, inherited, (IntPtr)(IntPtr.Size * 3), IntPtr.Zero, IntPtr.Zero))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -78,8 +77,8 @@ internal sealed class WindowsProcessJob : IDisposable
                     Size = Marshal.SizeOf<Native.StartupInfoEx>(),
                     Flags = 0x100,
                     Input = input.DangerousGetHandle(),
-                    Output = stdout.ClientSafePipeHandle.DangerousGetHandle(),
-                    Error = stderr.ClientSafePipeHandle.DangerousGetHandle(),
+                    Output = stdout.DangerousGetHandle(),
+                    Error = stderr.DangerousGetHandle(),
                 },
                 Attributes = attributes,
             };

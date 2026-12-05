@@ -128,7 +128,7 @@ public sealed class OwnedProcessTests
         var info = new ProcessStartInfo(Fixture) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
         info.ArgumentList.Add("runner-command");
         info.ArgumentList.Add(command);
-        using Process root = job.Start(info, outputPipe, errorPipe);
+        using Process root = job.Start(info, outputPipe.ClientSafePipeHandle, errorPipe.ClientSafePipeHandle);
         outputPipe.DisposeLocalCopyOfClientHandle();
         errorPipe.DisposeLocalCopyOfClientHandle();
         using var stdout = new StreamReader(outputPipe, new UTF8Encoding(false), false);

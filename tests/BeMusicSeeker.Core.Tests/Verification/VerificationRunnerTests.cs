@@ -988,7 +988,7 @@ public sealed class VerificationRunnerTests
             await TestUiDispatcherHost.AwaitNotificationAsync(coreStarted.Task, execution, "Coreの起動");
             OwnedProcess process = await coreStarted.Task;
             string childProcessId = await WaitForFileAsync(fixture.Path("child-ready"), FirstOf(process.Completion, execution));
-            child = Process.GetProcessById(int.Parse(childProcessId));
+            child = OpenObservedProcess(int.Parse(childProcessId));
             observed.Add(child);
             Assert.AreEqual(7, await process.RootExit);
             // ここは三種類の失敗の併存を検査する。timeoutは専用caseへ分担し、主失敗の観測直後に回収を開始する。
@@ -1180,10 +1180,11 @@ public sealed class VerificationRunnerTests
                     }
                     else
                     {
-                        try { observed.Add(Process.GetProcessById(processId)); }
-                        catch (ArgumentException)
+                        try { observed.Add(OpenObservedProcess(processId)); }
+                        catch (Exception failure) when (failure is ArgumentException or InvalidOperationException)
                         {
-                            // readyで出生済みのchildが回収済みでも、後段のJob・root・両pipe終端を必須にします。
+                            // GetProcessById は不在、直後の SafeHandle は取得中の終了を報告する。
+                            // この child を保持できなくても、後段で Job 全体・root・両 pipe の終端を必須にする。
                         }
                     }
                 }
@@ -1282,7 +1283,7 @@ public sealed class VerificationRunnerTests
                 foreach (string suffix in new[] { "-ready", "-child-ready" })
                 {
                     string processId = await WaitForFileAsync(fixture.Path(name + suffix), producer);
-                    observed.Add(Process.GetProcessById(int.Parse(processId)));
+                    observed.Add(OpenObservedProcess(int.Parse(processId)));
                 }
             }
             // executionは後行の開始gateの保持中は終端できず生成元に結べない。偽processが自然終了する前提で、終端まで待つ。
@@ -1344,12 +1345,13 @@ public sealed class VerificationRunnerTests
     }
 
     /// <summary>領域削除前に元Taskと保持PIDを独立に観測し、終端時の故障もcommandの失敗と照合します。</summary>
-    /// <remarks>全対象を一つの共有期限（60秒）で並行に待ち、未終端の対象が複数あっても失敗時の待ちを期限一回分に抑えます。</remarks>
+    /// <remarks>元TaskとPIDの終了通知を並行に待ち、同じ共有期限（60秒）の残りで全保持ハンドルのシグナルを確認します。</remarks>
     private static async Task ConfirmOwnedTerminationAsync(IEnumerable<KeyValuePair<string, OwnedProcess>> owned,
         IEnumerable<Process> observed, VerificationRunResult result)
     {
         using var stopWatchdog = new CancellationTokenSource();
-        var watchdog = Task.Delay(ObservationTimeout, stopWatchdog.Token);
+        ProcessDeadline deadline = Deadline();
+        var watchdog = Task.Delay(deadline.Remaining, stopWatchdog.Token);
         var targets = new List<(string Name, string Part, Task Task)>();
         foreach ((string name, OwnedProcess process) in owned)
         {
@@ -1367,23 +1369,34 @@ public sealed class VerificationRunnerTests
         Task<(bool Terminated, Exception? Failure, Exception? WatchdogFailure)>[] exitObservers =
             [.. processes.Select(process => ObserveTerminationAsync(process.WaitForExitAsync(), "PID " + process.Id, watchdog))];
         await Task.WhenAll(taskObservers.Concat(exitObservers));
-        stopWatchdog.Cancel();
         var observations = new List<(string Name, string Part, bool Terminated, TaskStatus Status, Exception? Failure, Exception? WatchdogFailure)>();
         for (int index = 0; index < targets.Count; index++)
         {
             (bool Terminated, Exception? Failure, Exception? WatchdogFailure) observation = taskObservers[index].Result;
             observations.Add((targets[index].Name, targets[index].Part, observation.Terminated, targets[index].Task.Status, observation.Failure, observation.WatchdogFailure));
         }
-        var exits = new List<bool>();
+        var exitFailures = new List<string>();
         for (int index = 0; index < processes.Length; index++)
         {
+            Process process = processes[index];
             (bool Terminated, Exception? Failure, Exception? WatchdogFailure) observation = exitObservers[index].Result;
-            exits.Add(observation.Terminated && observation.Failure is null && observation.WatchdogFailure is null && processes[index].HasExited);
+            try
+            {
+                // WaitForExitAsync は終了コードが見えれば先に完了し得る。保持した同じハンドルの
+                // シグナルを待ち、子の作業ディレクトリが使用中のまま削除へ進まないようにする。
+                bool signaled = process.WaitForExit(deadline.Remaining);
+                if (!signaled || !observation.Terminated || observation.Failure is not null || observation.WatchdogFailure is not null)
+                {
+                    exitFailures.Add($"PID {process.Id} の終了を確認できません。");
+                }
+            }
+            catch (Exception failure) { exitFailures.Add($"PID {process.Id}: {failure}"); }
         }
-        bool resourcesTerminated = observations.All(item => item.Terminated && item.WatchdogFailure is null) && exits.All(exited => exited);
-        Assert.IsTrue(resourcesTerminated, "元Taskまたは保持したroot/childが未終端です。診断を確認してください。");
+        stopWatchdog.Cancel();
+        foreach (string failure in exitFailures) { Console.Error.WriteLine(failure); }
         foreach ((string Name, string Part, bool Terminated, TaskStatus Status, Exception? Failure, Exception? WatchdogFailure) observation in observations)
         {
+            if (!observation.Terminated || observation.WatchdogFailure is not null) { continue; }
             if (observation.Failure is null)
             {
                 Assert.AreEqual(TaskStatus.RanToCompletion, observation.Status);
@@ -1396,6 +1409,8 @@ public sealed class VerificationRunnerTests
                 Assert.IsNotNull(command.CleanupFailure, observation.Failure.ToString());
             }
         }
+        Assert.IsTrue(observations.All(item => item.Terminated && item.WatchdogFailure is null) && exitFailures.Count == 0,
+            "元Taskまたは保持したroot/childの終了を確認できません。診断を確認してください。");
     }
 
     /// <summary>負例の元Taskのfault・取消を保持して終端を観測し、呼出し側が共有するwatchdogによる未終端とは区別します。</summary>
@@ -1433,8 +1448,27 @@ public sealed class VerificationRunnerTests
     /// <summary>readyで通知されたprocessを取得します。既に終了していれば、検査の窓が尽きた前提不成立として失敗させます。</summary>
     private static Process GetLiveProcess(string processId, TimeSpan window)
     {
-        try { return Process.GetProcessById(int.Parse(processId)); }
-        catch (ArgumentException error) { throw new InvalidOperationException($"前提不成立: 窓（{window.TotalSeconds:0}秒）内にprocessの生存を確認できませんでした（既に終了）。PID=" + processId, error); }
+        try { return OpenObservedProcess(int.Parse(processId)); }
+        catch (Exception failure) when (failure is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"前提不成立: 窓（{window.TotalSeconds:0}秒）内にprocessの生存を確認できませんでした（既に終了）。PID=" + processId, failure);
+        }
+    }
+
+    // GetProcessById はPIDだけで後からハンドルを開く。readyで対象を観測した時点で実体を固定する。
+    private static Process OpenObservedProcess(int processId)
+    {
+        var process = Process.GetProcessById(processId);
+        try
+        {
+            _ = process.SafeHandle;
+            return process;
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
     }
 
     /// <summary>どちらかのTaskが終端したら、その終端を表すTaskです。失敗・取消は元の例外を保持します。</summary>
