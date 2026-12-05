@@ -108,12 +108,22 @@ public sealed class PlaylistCollectionLookupTests
                  "event":{"downloads":[{"url":"https://author.example/event.zip"}]}}
                 """));
 
-        AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None),
+        PlaylistExternalPackageLookupService service = Service(http);
+        PlaylistBmsSearchPattern pattern = await service.LookupBmsSearchPatternAsync(ChartMd5, null, CancellationToken.None, null, null)
+            ?? throw new AssertFailedException("一致した譜面がありません。");
+        PlaylistBmsSearchWork work = await service.LookupBmsSearchWorkAsync(pattern.WorkId, null, CancellationToken.None, null)
+            ?? throw new AssertFailedException("一致した作品がありません。");
+        CollectionAssert.AreEqual(new[]
+        {
             (PlaylistPackageCandidateRole.Additional, "https://author.example/work-bga.zip"),
             (PlaylistPackageCandidateRole.Additional, "https://author.example/work-bga-mirror.zip"),
             (PlaylistPackageCandidateRole.Body, "https://author.example/body"),
             (PlaylistPackageCandidateRole.Body, "https://mirror.example/body"),
-            (PlaylistPackageCandidateRole.Diff, "https://mirror.example/diff"),
+            (PlaylistPackageCandidateRole.Diff, "https://mirror.example/diff")
+        }, work.Distribution.GetLinks(null, PlaylistPackageCandidateRole.Body).Select(link => (link.Role, link.Uri.AbsoluteUri)).ToArray());
+        CollectionAssert.AreEqual(new[] { "https://author.example/unrelated.zip" },
+            work.Distribution.RelatedLinks.Select(uri => uri.AbsoluteUri).ToArray());
+        AssertCandidates(pattern.Candidates,
             (PlaylistPackageCandidateRole.Additional, "https://author.example/pattern-bga.zip"),
             (PlaylistPackageCandidateRole.Additional, "https://author.example/pattern-bga-mirror.zip"),
             (PlaylistPackageCandidateRole.Body, "https://author.example/pattern-body"),
@@ -124,28 +134,29 @@ public sealed class PlaylistCollectionLookupTests
 
     /// <summary>patternにハッシュと差分がない正常応答でも親作品を照会し、明示ID不一致時は別作品を候補から除きます。</summary>
     [TestMethod]
-    [DataRow("{\"downloads\":[{\"url\":\"https://example.invalid/body\"}]}", 1)]
-    [DataRow("{\"id\":73,\"downloads\":[{\"url\":\"https://example.invalid/body\"}]}", 1)]
-    [DataRow("{\"id\":37,\"downloads\":[{\"url\":\"https://example.invalid/body\"}]}", 0)]
-    public async Task BmsSearch_AbsentPatternFieldsAreValidButDifferentWorkIdIsRejected(string work, int expected)
+    [DataRow("{\"downloads\":[{\"url\":\"https://example.invalid/body\"}],\"relatedLinks\":[{\"url\":\"https://example.invalid/link\"}]}", 1, 0)]
+    [DataRow("{\"id\":73,\"downloads\":[{\"url\":\"https://example.invalid/body\"}],\"relatedLinks\":[{\"url\":\"https://example.invalid/link\"}]}", 1, 1)]
+    [DataRow("{\"id\":37,\"downloads\":[{\"url\":\"https://example.invalid/body\"}]}", 0, 0)]
+    public async Task BmsSearch_AbsentPatternFieldsAreValidButDifferentWorkIdIsRejected(string work, int expected, int related)
     {
         using var http = new FixedHttpHandler(uri => Json(uri.AbsoluteUri == PatternUrl ? """{"bms":{"id":73}}""" : work));
 
-        IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await Service(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None);
+        PlaylistExternalPackageLookupService service = Service(http);
+        PlaylistBmsSearchPattern pattern = await service.LookupBmsSearchPatternAsync(ChartMd5, null, CancellationToken.None, null, null)
+            ?? throw new AssertFailedException("MD5省略を受理しませんでした。");
+        PlaylistBmsSearchWork? candidate = await service.LookupBmsSearchWorkAsync(pattern.WorkId, null, CancellationToken.None, null);
 
         CollectionAssert.AreEqual(new[] { PatternUrl, "https://api.bmssearch.net/v1/bmses/73" }, http.Requests);
-        if (expected == 0)
+        Assert.IsNull(pattern.Title);
+        Assert.AreEqual(expected, candidate?.Distribution.GetLinks(null, PlaylistPackageCandidateRole.Body).Count ?? 0);
+        if (candidate != null)
         {
-            Assert.IsEmpty(candidates);
-        }
-        else
-        {
-            AssertCandidates(candidates, (PlaylistPackageCandidateRole.Body, "https://example.invalid/body"));
+            Assert.HasCount(related, candidate.Distribution.RelatedLinks);
+            Assert.AreEqual("https://example.invalid/body", candidate.Distribution.GetLinks(null, PlaylistPackageCandidateRole.Body).Single().Uri.AbsoluteUri);
         }
     }
 
-    /// <summary>patternの明示ハッシュが対象と異なる場合は作品を追加照会せず差分も返しません。</summary>
+    /// <summary>patternの明示ハッシュが対象と異なる場合は作品IDも差分も返しません。</summary>
     [TestMethod]
     public async Task BmsSearch_RejectsDifferentPattern()
     {
@@ -153,37 +164,36 @@ public sealed class PlaylistCollectionLookupTests
             {"file":{"hashMd5":"{{OtherMd5}}"},"bms":{"id":"song"},"downloads":[{"url":"https://author.example/diff"}]}
             """));
 
-        Assert.IsEmpty(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None));
+        Assert.IsNull(await Service(http).LookupBmsSearchPatternAsync(ChartMd5, null, CancellationToken.None, null, null));
         CollectionAssert.AreEqual(new[] { PatternUrl }, http.Requests);
     }
 
-    /// <summary>各明示要求の送信抑止では失敗通知がなく、patternの取得を済ませた場合は差分だけ返します。</summary>
+    /// <summary>送信可否は譜面と作品に個別に適用し、作品の送信抑止で取得済み差分を破棄しません。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task BmsSearch_RequestGatePreservesAlreadyReadDiff(bool allowPattern)
     {
         bool allowed = allowPattern;
-        int reports = 0;
         using var http = new FixedHttpHandler(_ =>
         {
             allowed = false;
             return Json(PatternWithDiff);
         });
+        PlaylistExternalPackageLookupService service = Service(http);
 
-        IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await Service(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None, _ => allowed, (_, _) => reports++);
-
-        Assert.AreEqual(0, reports);
+        PlaylistBmsSearchPattern? pattern = await service.LookupBmsSearchPatternAsync(ChartMd5, _ => allowed, CancellationToken.None, null, null);
         if (allowPattern)
         {
+            Assert.IsNotNull(pattern);
+            Assert.IsNull(await service.LookupBmsSearchWorkAsync(pattern.WorkId, _ => allowed, CancellationToken.None, null));
             CollectionAssert.AreEqual(new[] { PatternUrl }, http.Requests);
-            AssertCandidates(candidates, (PlaylistPackageCandidateRole.Diff, "https://author.example/diff"));
+            AssertCandidates(pattern.Candidates, (PlaylistPackageCandidateRole.Diff, DiffUrl));
         }
         else
         {
             Assert.IsEmpty(http.Requests);
-            Assert.IsEmpty(candidates);
+            Assert.IsNull(pattern);
         }
     }
 
@@ -210,122 +220,68 @@ public sealed class PlaylistCollectionLookupTests
         CollectionAssert.AreEqual(new[] { "https://lr2ir.com/api/charts/" + ChartMd5 }, http.Requests);
     }
 
-    /// <summary>BMS SEARCHの作品応答が404の場合は失敗通知せず、pattern応答の差分を保持します。</summary>
+    /// <summary>作品応答が404なら候補を返さず、既に解析した譜面の差分を保持します。</summary>
     [TestMethod]
     public async Task BmsSearch_MissingWorkPreservesDiff()
     {
         using var http = new FixedHttpHandler(uri => uri.AbsoluteUri == PatternUrl
             ? Json(PatternWithDiff)
             : new HttpResponseMessage(HttpStatusCode.NotFound));
-        int reports = 0;
+        PlaylistExternalPackageLookupService service = Service(http);
 
-        AssertCandidates(await Service(http).LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
-            reportLookupFailure: (_, _) => reports++), (PlaylistPackageCandidateRole.Diff, DiffUrl));
-        Assert.AreEqual(0, reports);
+        PlaylistBmsSearchPattern pattern = await service.LookupBmsSearchPatternAsync(ChartMd5, null, CancellationToken.None, null, null)
+            ?? throw new AssertFailedException("譜面応答がありません。");
+        Assert.IsNull(await service.LookupBmsSearchWorkAsync(pattern.WorkId, null, CancellationToken.None, null));
+        AssertCandidates(pattern.Candidates, (PlaylistPackageCandidateRole.Diff, DiffUrl));
         CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
     }
 
-    /// <summary>有効な差分の取得後に作品照会が通常失敗した場合、元の例外と要求先を一回通知し、差分だけを返します。</summary>
+    /// <summary>作品取得では照会制御に必要な元の通信・読取り・期限・取消・内部故障を呼出し元に渡します。</summary>
     [TestMethod]
     [DataRow("http")]
     [DataRow("read")]
     [DataRow("limit")]
     [DataRow("deadline")]
-    public async Task BmsSearch_ReportsWorkFailureAndKeepsDiff(string failureKind)
+    [DataRow("cancellation")]
+    [DataRow("internal")]
+    public async Task BmsSearch_PropagatesWorkFailure(string failureKind)
     {
+        using var caller = new CancellationTokenSource();
         Exception workFailure = failureKind switch
         {
             "http" => new AppHttpRequestException(HttpStatusCode.TooManyRequests, new Uri("https://busy.example/work")),
             "read" => new IOException("作品応答の読み取り失敗"),
             "limit" => new InvalidDataException("メタ本文の上限"),
             "deadline" => new TaskCanceledException("作品照会の期限", new TimeoutException()),
+            "cancellation" => new OperationCanceledException(caller.Token),
+            "internal" => new InvalidOperationException("内部故障"),
             _ => throw new AssertFailedException(failureKind)
         };
-        var http = new WorkFailureHttpClient(PatternWithDiff, () => workFailure);
-        var reports = new List<(Uri Uri, Exception Error)>();
-
-        IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await new PlaylistExternalPackageLookupService(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
-                reportLookupFailure: (uri, error) => reports.Add((uri, error)));
-
-        CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
-        Assert.HasCount(1, reports);
-        Assert.AreEqual(WorkUrl, reports[0].Uri.AbsoluteUri);
-        Assert.AreSame(workFailure, reports[0].Error);
-        AssertCandidates(candidates, (PlaylistPackageCandidateRole.Diff, DiffUrl));
-    }
-
-    /// <summary>通知先省略、有効な差分なし、利用者取消、内部故障では作品照会の元の例外を伝え、部分失敗を通知しません。</summary>
-    [TestMethod]
-    [DataRow("no-callback")]
-    [DataRow("invalid-diff")]
-    [DataRow("caller-cancellation")]
-    [DataRow("internal")]
-    public async Task BmsSearch_PropagatesWorkFailureWithoutPartialResult(string scenario)
-    {
-        using var caller = new CancellationTokenSource();
-        Exception workFailure = scenario switch
+        var http = new WorkFailureHttpClient(PatternWithDiff, () =>
         {
-            "caller-cancellation" => new OperationCanceledException("利用者取消", caller.Token),
-            "internal" => new InvalidOperationException("内部故障"),
-            _ => new HttpRequestException("作品照会の混雑", null, HttpStatusCode.TooManyRequests)
-        };
-        string pattern = scenario == "invalid-diff"
-            ? """{"bms":{"id":"song"},"downloads":[{"url":"ftp://author.example/diff"}]}"""
-            : PatternWithDiff;
-        var http = new WorkFailureHttpClient(pattern, () =>
-        {
-            if (scenario == "caller-cancellation")
-            {
-                caller.Cancel();
-            }
+            if (failureKind == "cancellation") { caller.Cancel(); }
             return workFailure;
         });
-        int reports = 0;
-        Action<Uri, Exception>? reportFailure = scenario == "no-callback" ? null : (_, _) => reports++;
 
         Exception observed = await Assert.ThrowsAsync<Exception>(() => new PlaylistExternalPackageLookupService(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, caller.Token, reportLookupFailure: reportFailure));
+            .LookupBmsSearchWorkAsync("song", null, caller.Token, null));
 
         Assert.AreSame(workFailure, observed);
-        Assert.AreEqual(0, reports);
-        CollectionAssert.AreEqual(new[] { PatternUrl, WorkUrl }, http.Requests);
+        CollectionAssert.AreEqual(new[] { WorkUrl }, http.Requests);
     }
 
-    /// <summary>送信可否の判定や部分失敗の通知自体が失敗したときは、その例外を通信失敗に置き換えず伝えます。</summary>
+    /// <summary>送信可否の判定自体が失敗したときは、候補なしにするHTTP 404と同じ型でも元の判定例外が伝わります。</summary>
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task BmsSearch_PropagatesGateAndReportFailures(bool failRequestGate)
+    public async Task BmsSearch_PropagatesGateFailure()
     {
-        var boundaryFailure = new IOException("照会の外側の故障");
-        var workFailure = new HttpRequestException("作品照会の混雑", null, HttpStatusCode.TooManyRequests);
-        var http = new WorkFailureHttpClient(PatternWithDiff, () => workFailure);
-        int gateCalls = 0;
-        int reports = 0;
+        var boundaryFailure = new HttpRequestException("照会の外側の故障", null, HttpStatusCode.NotFound);
+        var http = new WorkFailureHttpClient(PatternWithDiff, () => throw new AssertFailedException("APIへの要求が始まりました。"));
 
-        IOException observed = await Assert.ThrowsExactlyAsync<IOException>(() => new PlaylistExternalPackageLookupService(http)
-            .LookupCandidatesAsync("BmsSearch", ChartMd5, null, null, CancellationToken.None,
-                _ =>
-                {
-                    gateCalls++;
-                    if (failRequestGate && gateCalls == 2)
-                    {
-                        throw boundaryFailure;
-                    }
-                    return true;
-                },
-                (_, error) =>
-                {
-                    reports++;
-                    Assert.AreSame(workFailure, error);
-                    throw boundaryFailure;
-                }));
+        HttpRequestException observed = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => new PlaylistExternalPackageLookupService(http)
+            .LookupBmsSearchWorkAsync("song", _ => throw boundaryFailure, CancellationToken.None, null));
 
         Assert.AreSame(boundaryFailure, observed);
-        Assert.AreEqual(2, gateCalls);
-        Assert.AreEqual(failRequestGate ? 0 : 1, reports);
-        CollectionAssert.AreEqual(failRequestGate ? new[] { PatternUrl } : new[] { PatternUrl, WorkUrl }, http.Requests);
+        Assert.IsEmpty(http.Requests);
     }
 
     /// <summary>LR2IRでMD5付きとMD5省略の対象応答を扱い、別譜面の本文を排除します。</summary>

@@ -41,7 +41,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         });
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, new CollectionInstall(),
             new RecordingPlaylistUrlDialogService(), () => intervalMilliseconds == null ? CollectionOptions(1, "BmsSearch") : HostOptions(1, hostConcurrency!.Value, interval, "BmsSearch"), timeProvider: clock);
-        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5)]);
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([BmsSearchRow(md5, string.Empty, null)]);
         try
         {
             if (interval > 0)
@@ -99,7 +99,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install,
             new RecordingPlaylistUrlDialogService(),
             () => intervalMilliseconds == null ? CollectionOptions(2, "Urls", "BmsSearch") : HostOptions(2, hostConcurrency!.Value, interval, "Urls", "BmsSearch"), timeProvider: clock);
-        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a),
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([BmsSearchRow(a, string.Empty, null),
             CollectionRow(b, "http://API.BMSSEARCH.NET:8080/b.zip"), CollectionRow(c, "https://other.invalid/c.zip")]);
         try
         {

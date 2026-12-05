@@ -20,9 +20,11 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     // 専用の配布ページであれば候補が空でも結果を返します。対象外のURIだけが一般の作者ページです。
     private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejectedRoles,
         IReadOnlyList<PlaylistPackageCandidateRole?> manualRejectedRoles)? ResolveSharedDownloadPageLinks(
-        Uri pageUri, Uri referenceBase, IHtmlDocument document, JToken json, out IReadOnlyList<Uri> relatedLinks)
+        Uri pageUri, Uri referenceBase, IHtmlDocument document, JToken json, out IReadOnlyList<Uri> relatedLinks,
+        out bool isLegacyBmsSearchPage)
     {
         relatedLinks = [];
+        isLegacyBmsSearchPage = false;
         if (document == null && (json == null || !IsVenueBmsSearchUri(pageUri) && !IsBmsSearchInfoUri(pageUri)))
         {
             return null;
@@ -55,7 +57,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         else if (IsVenueBmsSearchUri(pageUri) || IsBmsSearchInfoUri(pageUri))
         {
-            (IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> links, Uri candidateBase, bool explicitDistribution) structured = StructuredDownloadCandidates(pageUri, referenceBase, document, json, out relatedCandidates);
+            (IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> links, Uri candidateBase, bool explicitDistribution) structured = StructuredDownloadCandidates(pageUri, referenceBase, document, json, out relatedCandidates, out isLegacyBmsSearchPage);
             candidates = structured.links;
             candidateBase = structured.candidateBase;
             explicitDistribution = structured.explicitDistribution;
@@ -65,12 +67,24 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             return null;
         }
 
+        (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejected, IReadOnlyList<PlaylistPackageCandidateRole?> manualRejected, IReadOnlyList<Uri> related) distribution = ResolveDistributionLinks(pageUri, candidateBase, candidates, relatedCandidates, explicitDistribution);
+        relatedLinks = distribution.related;
+        return (distribution.links, distribution.rejected, distribution.manualRejected);
+    }
+
+    private static (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejected,
+        IReadOnlyList<PlaylistPackageCandidateRole?> manualRejected, IReadOnlyList<Uri> related) ResolveDistributionLinks(
+        Uri pageUri, Uri candidateBase, IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> candidates,
+        IEnumerable<string> relatedCandidates, bool explicitDistribution)
+    {
         var links = new List<(Uri, PlaylistPackageCandidateRole?)>();
         var rejected = new HashSet<PlaylistPackageCandidateRole?>();
         var supported = new HashSet<PlaylistPackageCandidateRole?>();
         foreach ((string textUri, PlaylistPackageCandidateRole? role) in candidates)
         {
-            if (string.IsNullOrWhiteSpace(textUri) || !Uri.TryCreate(candidateBase, textUri.Trim(), out Uri candidate))
+            if (string.IsNullOrWhiteSpace(textUri) || !(candidateBase == null
+                ? Uri.TryCreate(textUri.Trim(), UriKind.Absolute, out Uri candidate)
+                : Uri.TryCreate(candidateBase, textUri.Trim(), out candidate)))
             {
                 continue;
             }
@@ -98,9 +112,24 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
                 links.Add((resolved, role));
             }
         }
-        relatedLinks = ResolveRelatedDistributionLinks(pageUri, relatedCandidates, links);
-        return (links, [.. rejected], [.. rejected.Where(role => !supported.Contains(role))]);
+        return (links, [.. rejected], [.. rejected.Where(role => !supported.Contains(role))],
+            ResolveRelatedDistributionLinks(pageUri, relatedCandidates, links));
     }
+
+    /// <summary>作品APIと検索の作品オブジェクトを公開ページと同じ配布・関連リンクの判定に通します。</summary>
+    internal static PlaylistCollectionPage ReadBmsSearchWorkDistribution(Uri pageUri, JObject work, bool includeRelated)
+    {
+        (IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> links, IReadOnlyList<PlaylistPackageCandidateRole?> rejected, IReadOnlyList<PlaylistPackageCandidateRole?> manualRejected, IReadOnlyList<Uri> related) distribution = ResolveDistributionLinks(pageUri, null,
+            ReadBmsSearchDownloads(work["downloads"], PlaylistPackageCandidateRole.Body)
+                .Select(link => (link.Url, (PlaylistPackageCandidateRole?)link.Role)),
+            includeRelated ? ReadBmsSearchRelatedUrls(work) : [], explicitDistribution: true);
+        return new([.. distribution.links.Select(link => (link.Uri, link.Role, PlaylistCollectionDocumentKind.Download))],
+            distribution.rejected, distribution.manualRejected, relatedLinks: distribution.related);
+    }
+
+    private static IEnumerable<string> ReadBmsSearchRelatedUrls(JObject work)
+        => work["relatedLinks"] is JArray links
+            ? links.OfType<JObject>().Select(link => PlaylistCollectionJson.ReadString(link["url"])) : [];
 
     private static IReadOnlyList<Uri> ResolveRelatedDistributionLinks(Uri pageUri, IEnumerable<string> candidates,
         IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role)> explicitLinks)
@@ -322,8 +351,18 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         if (!IsBmsSearchInfoUri(pageUri) || !pageUri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) { return null; }
         string id = pageUri.AbsolutePath[prefix.Length..];
         if (id.EndsWith('/')) { id = id[..^1]; }
-        return id.Length != 0 && !id.Contains('/') ? id : null;
+        return id.Length != 0 && !id.Contains('/') ? Uri.UnescapeDataString(id) : null;
     }
+
+    /// <summary>APIから切り替えた公開ページの最終URIが、照会した作品の公式URLかを調べます。</summary>
+    internal static bool IsBmsSearchWorkPage(Uri pageUri, string id)
+        => ReadBmsSearchWorkPageId(pageUri) is { } workId && workId == id;
+
+    /// <summary>作品IDをエスケープして公式公開作品URLにします。</summary>
+    internal static Uri BuildBmsSearchWorkPageUri(string id) => new("https://bmssearch.net/bmses/" + Uri.EscapeDataString(id));
+
+    /// <summary>既存の文字列型・数値型IDをURLの単一パス区間へ渡せるかを判定します。</summary>
+    internal static bool IsBmsSearchWorkId(string id) => !string.IsNullOrWhiteSpace(id) && id is not ("." or "..");
 
     private static bool IsBmsSearchWorkProperties(JObject item) => item.Parent switch
     {
@@ -335,18 +374,19 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
     };
 
     private static (IEnumerable<(string Url, PlaylistPackageCandidateRole? Role)> links, Uri candidateBase, bool explicitDistribution)
-        StructuredDownloadCandidates(Uri pageUri, Uri referenceBase, IHtmlDocument document, JToken json, out IEnumerable<string> relatedCandidates)
+        StructuredDownloadCandidates(Uri pageUri, Uri referenceBase, IHtmlDocument document, JToken json,
+            out IEnumerable<string> relatedCandidates, out bool isLegacyBmsSearchPage)
     {
+        isLegacyBmsSearchPage = false;
         var objects = (json == null ? ReadEmbeddedDocuments(document).SelectMany(JsonObjects) : JsonObjects(json)).ToList();
         string[] segments = pageUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         bool venue = IsVenueBmsSearchUri(pageUri);
-        string workPageId = document == null ? null : ReadBmsSearchWorkPageId(pageUri);
-        JObject[] publishedWorks = workPageId == null ? [] : [.. objects.Where(IsBmsSearchWorkProperties)
+        string workPageId = ReadBmsSearchWorkPageId(pageUri);
+        JObject[] publishedWorks = document == null || workPageId == null ? [] : [.. objects.Where(IsBmsSearchWorkProperties)
             .Select(item => item["bms"]).OfType<JObject>()
             .Where(work => !string.IsNullOrEmpty(PlaylistCollectionJson.ReadString(work["id"])))];
-        relatedCandidates = publishedWorks.Length == 0 ? [] : publishedWorks.Where(work => PlaylistCollectionJson.ReadString(work["id"]) == workPageId)
-            .Select(work => work["relatedLinks"]).OfType<JArray>().SelectMany(entries => entries.OfType<JObject>())
-            .Select(link => PlaylistCollectionJson.ReadString(link["url"]));
+        relatedCandidates = publishedWorks.Where(work => PlaylistCollectionJson.ReadString(work["id"]) == workPageId)
+            .SelectMany(ReadBmsSearchRelatedUrls);
         var selected = new List<(string Url, PlaylistPackageCandidateRole? Role)>();
         void AddWorkDownloads(JToken downloads)
         {
@@ -383,9 +423,11 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         }
         else
         {
+            // 正規の作品URL以外を直接開いた場合は、従来どおり末尾区間で明示配布を照合します。
+            string downloadWorkId = workPageId ?? segments[^1];
             foreach (JObject item in objects)
             {
-                if (item["id"]?.ToString() != segments[^1] || !HasPublishedDownloads(item["downloads"])) { continue; }
+                if (item["id"]?.ToString() != downloadWorkId || !HasPublishedDownloads(item["downloads"])) { continue; }
                 identified = true;
                 AddWorkDownloads(item["downloads"]);
             }
@@ -397,6 +439,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             : item["id"] != null && (item["downloads"] is JArray || item["title"]?.Type == JTokenType.String));
         // 公開作品の画面に再掲された関連リンクを、旧形式の明示配布として扱いません。
         if (hasIdentifiedWorks || publishedWorks.Length != 0) { return ([], pageUri, false); }
+        isLegacyBmsSearchPage = !venue;
         var excluded = new HashSet<string>(StringComparer.Ordinal);
         foreach (JObject item in objects)
         {

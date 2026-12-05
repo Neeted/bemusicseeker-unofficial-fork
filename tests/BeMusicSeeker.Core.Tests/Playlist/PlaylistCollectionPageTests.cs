@@ -546,21 +546,22 @@ public sealed class PlaylistCollectionPageTests
             + Newtonsoft.Json.JsonConvert.SerializeObject(new object[] { 1, chunk }) + ")</script>";
     }
 
-    /// <summary>純JSONとJSONを埋めたHTMLから、HTML baseの影響を受けず最終URIを基準に二つの本体ミラーを掲載順に一度ずつ返します。</summary>
+    /// <summary>純JSONと埋込みJSONでURLの作品IDを一度だけ復号して照合し、HTML baseの影響を受けず最終URIから二つのミラーを掲載順に解決します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task BmsSearchPage_ReadsEachPublishedMirrorOnce(bool embedded)
     {
-        const string json = """{"id":"wanted","downloads":[{"url":"primary.zip"},{"url":"mirror.zip"}]}""";
+        const string json = """{"id":"a%2Fb space","downloads":[{"url":"primary.zip"},{"url":"mirror.zip"}]}""";
         string text = embedded ? $"<html><head><base href='/other/'></head><body><script type='application/json'>{json}</script></body></html>" : json;
-        var uri = new Uri("https://bmssearch.net/bmses/wanted/");
-        PlaylistCollectionPage page = await ParsePageAsync(uri, text, PlaylistCollectionDocumentKind.Download);
+        const string page = "https://bmssearch.net/bmses/a%252Fb%20space/";
+        var uri = new Uri(page);
+        PlaylistCollectionPage parsed = await ParsePageAsync(uri, text, PlaylistCollectionDocumentKind.Download);
 
-        Assert.AreEqual(new Uri("https://bmssearch.net/bmses/wanted/primary.zip"), await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(uri, text, TestContext.CancellationToken));
-        AssertLinks(page, FirstMd5, PlaylistPackageCandidateRole.Body,
-            ("https://bmssearch.net/bmses/wanted/primary.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
-            ("https://bmssearch.net/bmses/wanted/mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
+        Assert.AreEqual(new Uri(page + "primary.zip"), await PlaylistManualUrlTestSupport.FirstBodyLinkAsync(uri, text, TestContext.CancellationToken));
+        AssertLinks(parsed, FirstMd5, PlaylistPackageCandidateRole.Body,
+            (page + "primary.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download),
+            (page + "mirror.zip", PlaylistPackageCandidateRole.Body, PlaylistCollectionDocumentKind.Download));
     }
 
     /// <summary>venueの旧形式でJSONとアンカーを別々の基準から解決し、同じURLになったイベントパッケージを除外します。</summary>

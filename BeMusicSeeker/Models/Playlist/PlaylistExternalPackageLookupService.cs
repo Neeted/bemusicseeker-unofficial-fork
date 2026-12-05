@@ -59,7 +59,7 @@ internal sealed class AppPlaylistExternalPackageLookupHttpClient : IPlaylistExte
     {
         const int maxMetadataBytes = 2 * 1024 * 1024;
         AppHttpResponse response = await httpClient.OpenCollectionReadAsync(uri, Timeout.InfiniteTimeSpan, canRequest, cancellationToken,
-            collectionRequest, useMetadataDeadline: true).ConfigureAwait(false);
+            collectionRequest, useMetadataDeadline: true, omitQueryFromDiagnostics: PlaylistExternalPackageLookupService.IsBmsSearchQueryUri(uri)).ConfigureAwait(false);
         if (response == null) { return null; }
 
         Exception readFailure = null;

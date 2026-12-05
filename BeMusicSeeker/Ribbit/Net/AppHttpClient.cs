@@ -640,10 +640,11 @@ internal sealed partial class AppHttpClient
     /// <param name="cancellationToken">利用者または操作責任者の取消。</param>
     /// <param name="collectionRequest">操作内の送信枠と実通信の結果を所有する文脈。</param>
     /// <param name="useMetadataDeadline">クライアントの既定期限を、送信区間の合計としてヘッダーからメタ本文の完了まで共有する場合は真。</param>
+    /// <param name="omitQueryFromDiagnostics">HTTP診断に記録するURIからクエリを除く場合は真。実際の送信URIは変更しません。</param>
     /// <returns>最終応答。送信不可・許容外の転送では <see langword="null"/>。</returns>
     internal async Task<AppHttpResponse> OpenCollectionReadAsync(Uri uri, TimeSpan headerTimeout,
         Func<Uri, bool> canRequest, CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest = null,
-        bool useMetadataDeadline = false)
+        bool useMetadataDeadline = false, bool omitQueryFromDiagnostics = false)
     {
         const int maxRedirects = 50;
         Uri current = uri;
@@ -667,13 +668,14 @@ internal sealed partial class AppHttpClient
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (canRequest?.Invoke(current) == false) { return null; }
+                    Uri diagnosticUri = omitQueryFromDiagnostics ? new UriBuilder(current) { Query = string.Empty }.Uri : current;
                     deadline.Resume();
 
                     HttpResponseMessage response;
                     try
                     {
                         response = await SendAsync(HttpMethod.Get, current, null, CollectionHeaders, deadline, throwOnNonSuccess: false,
-                            collectionRequest: collectionRequest).ConfigureAwait(false);
+                            collectionRequest: collectionRequest, diagnosticUri: diagnosticUri).ConfigureAwait(false);
                         if (response == null) { return null; }
                     }
                     catch (Exception failure)
@@ -721,7 +723,7 @@ internal sealed partial class AppHttpClient
                         bool unsupported = resolved && !IsCollectionTransportUri(target);
                         bool canFollow = redirects < maxRedirects && resolved && !unsupported
                             && (actualUri.Scheme != Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttps);
-                        if (!canFollow) { LogRequestFailure("GET", current, response, "collection_redirect_rejected", null); }
+                        if (!canFollow) { LogRequestFailure("GET", diagnosticUri, response, "collection_redirect_rejected", null); }
                         UnsupportedCollectionRedirectException rejected = unsupported ? new UnsupportedCollectionRedirectException() : null;
                         ReleaseCollectionResponse(response, rejected);
                         status = response.StatusCode;
@@ -737,7 +739,7 @@ internal sealed partial class AppHttpClient
                     try
                     {
                         collectionRequest?.RecordResult(response.StatusCode);
-                        LogRequestFailure("GET", current, response, null, null);
+                        LogRequestFailure("GET", diagnosticUri, response, null, null);
                     }
                     catch (Exception failure)
                     {
@@ -836,7 +838,7 @@ internal sealed partial class AppHttpClient
     /// <returns>レスポンス。送信直前の停止で見送った場合は <see langword="null"/>。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="method"/> または <paramref name="uri"/> が <see langword="null"/> の場合。</exception>
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, HttpContent content, IDictionary<string, string> headers,
-        RequestDeadline deadline, bool throwOnNonSuccess = true, CollectionHttpRequestContext collectionRequest = null)
+        RequestDeadline deadline, bool throwOnNonSuccess = true, CollectionHttpRequestContext collectionRequest = null, Uri diagnosticUri = null)
     {
         if (method == null)
         {
@@ -846,6 +848,7 @@ internal sealed partial class AppHttpClient
         {
             throw new ArgumentNullException(nameof(uri));
         }
+        diagnosticUri ??= uri;
         using var httpRequestMessage = new HttpRequestMessage(method, uri);
         httpRequestMessage.Content = content;
         if (headers != null)
@@ -870,29 +873,29 @@ internal sealed partial class AppHttpClient
                 "The request was canceled due to the configured request timeout of " + deadline.Timeout.TotalSeconds + " seconds elapsing.",
                 new TimeoutException("The request timed out.", ex),
                 deadline.Token);
-            LogRequestFailure(method.Method, uri, null, "timeout", timeout);
+            LogRequestFailure(method.Method, diagnosticUri, null, "timeout", timeout);
             throw timeout;
         }
         catch (TaskCanceledException ex)
         {
-            LogRequestFailure(method.Method, uri, null, "timeout_or_canceled", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "timeout_or_canceled", ex);
             throw;
         }
         catch (HttpRequestException ex)
         {
-            LogRequestFailure(method.Method, uri, null, "http_request_exception", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "http_request_exception", ex);
             throw;
         }
         catch (Exception ex)
         {
-            LogRequestFailure(method.Method, uri, null, "unexpected_exception", ex);
+            LogRequestFailure(method.Method, diagnosticUri, null, "unexpected_exception", ex);
             throw;
         }
         if (!httpResponseMessage.IsSuccessStatusCode)
         {
             if (throwOnNonSuccess)
             {
-                LogRequestFailure(method.Method, uri, httpResponseMessage, null, null);
+                LogRequestFailure(method.Method, diagnosticUri, httpResponseMessage, null, null);
                 HttpStatusCode statusCode = httpResponseMessage.StatusCode;
                 Uri responseUri = httpResponseMessage.RequestMessage?.RequestUri ?? uri;
                 httpResponseMessage.Dispose();
@@ -900,7 +903,7 @@ internal sealed partial class AppHttpClient
             }
             return httpResponseMessage;
         }
-        LogRequestSuccess(method.Method, uri, httpResponseMessage);
+        LogRequestSuccess(method.Method, diagnosticUri, httpResponseMessage);
         return httpResponseMessage;
     }
 

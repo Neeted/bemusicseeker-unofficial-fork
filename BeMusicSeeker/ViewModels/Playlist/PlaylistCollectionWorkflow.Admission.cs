@@ -41,6 +41,11 @@ internal sealed partial class PlaylistCollectionWorkflow
             }
         }
 
+        internal bool IsStopped(string host)
+        {
+            lock (sync) { return host != null && hosts.TryGetValue(host, out Host state) && state.Stopped; }
+        }
+
         internal Work Start()
         {
             lock (sync) { active++; }

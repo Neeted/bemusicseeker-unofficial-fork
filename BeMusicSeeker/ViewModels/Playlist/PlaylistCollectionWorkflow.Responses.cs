@@ -49,32 +49,34 @@ internal sealed partial class PlaylistCollectionWorkflow
     }
 
     private sealed record Hop(Uri ResponseUri, string FileName, bool DownloadPage, bool IsStableName, Task<Payload> Content,
-        Rejection Rejection = Rejection.NoCandidate, bool DeclaredFileSizeExceeded = false)
+        Rejection Rejection = Rejection.NoCandidate, bool DeclaredFileSizeExceeded = false, bool BmsSearchFallbackSuppressed = false)
     {
         internal static Hop Rejected(Rejection reason) => new(null, null, false, false, null, reason);
     }
 
-    private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen)
+    private Task<Hop> GetHop(Uri uri, Offer offer, Target target, bool reopen, string bmsSearchFailedHost)
     {
         (string AbsoluteUri, bool reopen) key = (uri.AbsoluteUri, reopen);
-        if (!requests.TryGetValue(key, out Task<Hop> result))
+        if (!requests.TryGetValue(key, out Task<Hop> result)
+            || bmsSearchFailedHost == null && result.IsCompletedSuccessfully && result.Result?.BmsSearchFallbackSuppressed == true)
         {
             if (StopSearching(target)) { return Task.FromResult<Hop>(null); }
-            result = StartWork(work => FetchHopAsync(uri, offer, target.Md5, work));
-            requests.Add(key, result);
+            result = StartWork(work => FetchHopAsync(uri, offer, target.Md5, work, bmsSearchFailedHost));
+            requests[key] = result;
         }
-        if (selected != null && offer.Kind == PlaylistCollectionDocumentKind.Download)
+        if (selected != null && offer.Kind == PlaylistCollectionDocumentKind.Download && bmsSearchFailedHost == null)
         {
             downloadRequests.TryAdd(result, offer.Source);
         }
         return result;
     }
 
-    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5, WorkAdmission.Work work)
+    private async Task<Hop> FetchHopAsync(Uri uri, Offer offer, string md5, WorkAdmission.Work work, string bmsSearchFailedHost)
     {
         TaskCompletionSource<Payload> owner = null;
         bool driveFolderRequest = PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(uri);
         bool folderRedirectRejected = false;
+        bool bmsSearchFallbackSuppressed = false;
         // 初回のIDN変換に失敗した候補には、診断に記録できる送信先ホストがありません。
         string lastHost = null;
         string responseHost = null;
@@ -88,6 +90,11 @@ internal sealed partial class PlaylistCollectionWorkflow
         bool CanSendTo(Uri destination)
         {
             if (token.IsCancellationRequested) { return false; }
+            if (bmsSearchFailedHost != null && IsBmsSearchStopped(bmsSearchFailedHost))
+            {
+                bmsSearchFallbackSuppressed = true;
+                return false;
+            }
             if (PlaylistUrlAcquisitionWorkflow.IsGoogleDriveFolderLink(destination)
                 && (!driveFolderRequest || !PlaylistUrlAcquisitionWorkflow.IsGoogleDriveEmbeddedFolderPageUri(destination)))
             {
@@ -117,6 +124,7 @@ internal sealed partial class PlaylistCollectionWorkflow
             }
             if (response == null)
             {
+                if (bmsSearchFallbackSuppressed) { return Hop.Rejected(Rejection.Unavailable) with { BmsSearchFallbackSuppressed = true }; }
                 if (folderRedirectRejected) { return Hop.Rejected(Rejection.NoCandidate); }
                 return work.WasStopped ? Hop.Rejected(Rejection.Unavailable) : null;
             }

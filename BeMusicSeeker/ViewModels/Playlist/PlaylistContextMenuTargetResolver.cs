@@ -5,8 +5,8 @@ using BeMusicSeeker.Models;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>クリック時に確定する取得用のハッシュと、同じ明細の有効URLと生タイトルです。</summary>
-internal readonly record struct PlaylistUrlTargetRow(string Md5, Uri Url, Uri DiffUrl, string RawTitle = null);
+/// <summary>クリック時に確定する取得用のハッシュと、同じ明細のURL・生タイトル・作者です。</summary>
+internal readonly record struct PlaylistUrlTargetRow(string Md5, Uri Url, Uri DiffUrl, string RawTitle = null, string RawArtist = null);
 
 internal static class PlaylistContextMenuTargetResolver
 {
@@ -73,7 +73,7 @@ internal static class PlaylistContextMenuTargetResolver
     private static string ValidateCollectionMd5(string md5)
         => md5 != BMSTableEntry.DUMMY_MD5_FOR_EMPTY_FOLDER && PlaylistCollectionJson.IsChartMd5(md5) ? md5 : null;
 
-    /// <summary>選択明細をMD5でまとめ、同じ明細の本体・差分URL、最初の非空タイトルと、有効MD5がないために除外した明細数を返します。</summary>
+    /// <summary>選択明細をMD5でまとめ、本体・差分URL、最初の非空タイトルを持つ明細の曲名・作者、除外した明細数を返します。</summary>
     internal static (List<PlaylistCollectionTarget> Targets, int ExcludedRows) BuildPlaylistCollectionTargets(IEnumerable<object> rows)
         => GroupCollectionTargets(CaptureCollectionRows(rows ?? []));
 
@@ -84,7 +84,7 @@ internal static class PlaylistContextMenuTargetResolver
             BMSTableEntry entry = GridRowResolver.GetPlaylistEntry(row);
             if (IsCollectionEntry(entry))
             {
-                yield return new(GetCollectionMd5(row, entry.md5), GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row), entry.title);
+                yield return new(GetCollectionMd5(row, entry.md5), GridRowResolver.GetUrl(row), GridRowResolver.GetUrlDiff(row), entry.title, entry.artist);
             }
         }
     }
@@ -111,11 +111,11 @@ internal static class PlaylistContextMenuTargetResolver
             {
                 group = (targets.Count, []);
                 byMd5.Add(md5, group);
-                targets.Add(new PlaylistCollectionTarget(md5, group.Urls.AsReadOnly(), rawTitle));
+                targets.Add(new PlaylistCollectionTarget(md5, group.Urls.AsReadOnly(), rawTitle, rawTitle == null ? null : row.RawArtist));
             }
             else if (targets[group.Index].RawTitle == null && rawTitle != null)
             {
-                targets[group.Index] = targets[group.Index] with { RawTitle = rawTitle };
+                targets[group.Index] = targets[group.Index] with { RawTitle = rawTitle, RawArtist = row.RawArtist };
             }
             group.Urls.Add(new PlaylistCollectionRowUrls(row.Url, row.DiffUrl));
         }

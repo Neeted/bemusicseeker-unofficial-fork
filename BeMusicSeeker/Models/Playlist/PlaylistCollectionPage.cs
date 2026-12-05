@@ -45,19 +45,23 @@ internal sealed class PlaylistCollectionPage
     /// <summary>役割を継承する参照、未対応方式、対象の実MD5を照合する探索用の作品関連リンクを保持します。</summary>
     internal PlaylistCollectionPage(IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> links,
         IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = null, IReadOnlyList<PlaylistPackageCandidateRole?> manualUnsupportedRoles = null,
-        PlaylistGeneralDistributionLinks generalDistributionLinks = null, IReadOnlyList<Uri> relatedLinks = null)
+        PlaylistGeneralDistributionLinks generalDistributionLinks = null, IReadOnlyList<Uri> relatedLinks = null, bool isLegacyBmsSearchPage = false)
     {
         DownloadLinks = links;
         UnsupportedRoles = unsupportedRoles ?? [];
         ManualUnsupportedRoles = manualUnsupportedRoles ?? [];
         GeneralDistributionLinks = generalDistributionLinks;
         RelatedLinks = relatedLinks ?? [];
+        IsLegacyBmsSearchPage = isLegacyBmsSearchPage;
     }
 
     private IReadOnlyList<(Uri Uri, PlaylistPackageCandidateRole? Role, PlaylistCollectionDocumentKind Kind)> DownloadLinks { get; } = [];
 
     /// <summary>BMS SEARCHの公開作品に掲載された関連リンクを、明示配布と区別して掲載順に返します。</summary>
     internal IReadOnlyList<Uri> RelatedLinks { get; } = [];
+
+    /// <summary>公式作品ページの識別情報のない明示配布です。APIから切り替えた場合は同一URIに限り使います。</summary>
+    internal bool IsLegacyBmsSearchPage { get; }
 
     private IReadOnlyList<PlaylistPackageCandidateRole?> UnsupportedRoles { get; } = [];
 
@@ -267,7 +271,8 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
         IReadOnlyList<PlaylistPackageCandidateRole?> unsupportedRoles = [];
         IReadOnlyList<PlaylistPackageCandidateRole?> manualUnsupportedRoles = [];
         PlaylistGeneralDistributionLinks general = null;
-        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json, out IReadOnlyList<Uri> relatedLinks) is { } shared)
+        if (ResolveSharedDownloadPageLinks(responseUri, referenceBase, document, json, out IReadOnlyList<Uri> relatedLinks,
+            out bool isLegacyBmsSearchPage) is { } shared)
         {
             links.AddRange(shared.links.Select(link => (link.Uri, link.Role, PlaylistCollectionDocumentKind.Download)));
             unsupportedRoles = shared.rejectedRoles;
@@ -293,7 +298,7 @@ internal sealed partial class PlaylistUrlAcquisitionWorkflow
             }
             general = ReadGeneralDistributionLinks(responseUri, referenceBase, document, token);
         }
-        return new PlaylistCollectionPage(links.AsReadOnly(), unsupportedRoles, manualUnsupportedRoles, general, relatedLinks);
+        return new PlaylistCollectionPage(links.AsReadOnly(), unsupportedRoles, manualUnsupportedRoles, general, relatedLinks, isLegacyBmsSearchPage);
     }
 
     private static PlaylistCollectionPage ParseCollectionTableHeader(Uri responseUri, JToken json)

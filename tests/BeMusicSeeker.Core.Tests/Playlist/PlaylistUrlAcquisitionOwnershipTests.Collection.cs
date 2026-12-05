@@ -1806,9 +1806,12 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         const string file = "https://files.invalid/";
         string md5 = CollectionMd5s[0];
         bool usedAdditional = rightCount == 31;
-        var api = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.AbsolutePath == "/v1/patterns/" + md5
-            ? $$"""{"downloads":[{"type":"CORE","url":"{{work}}first"},{"type":"CORE","url":"{{file}}independent.zip"}]}"""
-            : throw new AssertFailedException("不要な照会 " + uri)));
+        var api = new CollectionLookupHttp((uri, _) => Task.FromResult(uri.AbsolutePath switch
+        {
+            _ when uri.AbsolutePath == "/v1/patterns/" + md5 => $$"""{"downloads":[{"type":"CORE","url":"{{work}}first"},{"type":"CORE","url":"{{file}}independent.zip"}]}""",
+            "/v1/bmses/search" when !usedAdditional => "[]",
+            _ => throw new AssertFailedException("不要な照会 " + uri)
+        }));
         var gateway = new CollectionGateway(files.RootDirectory, (uri, _) => Task.FromResult(uri.AbsolutePath switch
         {
             "/bmses/first" => CollectionWorkResponse(uri, [("CORE", work + "left"), ("CORE", work + "right")]),
@@ -1826,7 +1829,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         await workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(md5, diff: file + "chart.zip")])
             .WaitAsync(TestContext.CancellationToken);
 
-        Assert.AreEqual("/v1/patterns/" + md5, api.Requests.Single().AbsolutePath);
+        CollectionAssert.AreEqual(usedAdditional ? new[] { "/v1/patterns/" + md5 } : ["/v1/patterns/" + md5, "/v1/bmses/search?title=Title&limit=5"],
+            api.Requests.Select(uri => uri.PathAndQuery).ToArray());
         string[] expected = ["/chart.zip", "/bmses/first", "/bmses/left",
             .. Enumerable.Range(0, 30).Select(i => $"/left-{i}.zip"), "/bmses/right",
             .. Enumerable.Range(0, rightCount).Select(i => $"/right-{i}.zip"), "/independent.zip",
@@ -2408,7 +2412,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         Assert.AreEqual(requireSelectedMd5, choice.BodyRequiresSelectedMd5);
     }
 
-    private static ChartPackage CreateCollectionAudioPackage(string root, string name, string md5, bool hasSound)
+    private static ChartPackage CreateCollectionAudioPackage(string root, string name, string md5, bool hasSound, string? rawArtist = null)
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
         string chartPath = Path.Combine(folder, "chart.bms");
@@ -2417,6 +2421,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         ChartFile file = CollectionChart(md5) with
         {
             Path = chartPath,
+            RawArtist = rawArtist,
             Resources = ImmutableList.Create(ChartResourceReference.Parse("tone.wav", ChartResourceKind.Audio))
         };
         ChartPackage package = ChartPackageTestExtensions.CreatePackage(file);

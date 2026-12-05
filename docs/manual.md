@@ -451,7 +451,7 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | External table JSON size limit | 100 MiB | Upper limit for the size of an external table's header and data JSON after decompression. Enter `1` to `512`. |
 | Network | Automatic BMS collection sources | See below | Check the sources to use and change their priority with the up and down buttons. Sources at the top have higher priority. You can turn off all sources. |
 | Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
-| Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries that automatic BMS collection sends to the BMS SEARCH API. Each chart is queried up to twice. Enter `0` to `10000`. |
+| Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 
 Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
@@ -915,6 +915,8 @@ Select several rows and choose `Import selected main URLs` / `Import selected di
 
 Supported charts are `.bme`, `.bms`, `.bml`, `.pms`, and `.bmson`; archives are `.zip`, `.7z`, `.rar`, and `.lzh`. By default, charts and archives can be up to `512 MiB` per file. The app looks for download links in pages up to `10 MiB`. If a page exceeds this limit, importing a single URL opens the original URL in your browser. Bulk import counts it under `Skipped (browser)`. You can change the limits and the wait time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)). Supported sources include direct links and some distribution pages on Google Drive, Dropbox, OneDrive, MediaFire, manbow, `venue.bmssearch.net`, and `bmssearch.net/bmses`. Bulk import skips Google Drive shared folders, MEGA, AXFC, and pages requiring login, CAPTCHA, or JavaScript interaction. Download those in a browser and [install by drag and drop](#installation-steps).
 
+For a BMS SEARCH work URL, BeMusicSeeker reads the linked public page and follows the download links it lists.
+
 See [Temporary Download Storage](#where-are-downloaded-files-and-temporary-extraction-files-stored) for download and extraction locations.
 
 #### Automatically Collecting Charts
@@ -925,6 +927,8 @@ See [Temporary Download Storage](#where-are-downloaded-files-and-temporary-extra
 In playlist detail, select the charts, right-click, and choose `Automatically collect selected charts`. Charts with the same MD5 count once. BeMusicSeeker looks for charts you do not own, installs main packages in new folders, and adds additional charts to their folders when it can determine the destination. If it finds a missing main package, it installs that package and checks the destination for the additional chart again. You can review packages with an unresolved destination in Pending.
 
 To collect charts from a whole table, select its `[NO SONG]` node and click `Automatically collect unowned charts` above the list. You can also right-click a table in the tree, or select several tables in the summary and run the command on them together. BeMusicSeeker looks for unowned charts with a valid MD5 across the target tables, regardless of list filters.
+
+When BMS SEARCH is enabled, BeMusicSeeker can search for a work by song title and, when known, artist name if the other sources do not provide the chart or its required main package. BeMusicSeeker sends these details to BMS SEARCH when it runs this search.
 
 Both commands also install unowned charts from the packages downloaded during the search, grouped by work. This includes works outside the selected rows or tables. Charts with an unresolved destination stay in Pending. Requests are limited to finding the target charts.
 

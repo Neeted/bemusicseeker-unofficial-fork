@@ -2398,6 +2398,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Confirm_SelectedPlaylistExternalPackageLookup" xml:space="preserve">
     <value>対象：{1}
 対象譜面 {0} 件から未所持の譜面を探します。探索中に取得した配布物に含まれる未所持譜面は、対象外の作品も含めて導入します。本体は新規導入し、差分は導入先へ追加します。導入先が不明な取得物は保留します。入手には作者の正規配布元を優先してください。
+BMS SEARCH が有効な場合は、必要に応じて曲名と、分かる場合は作者名を BMS SEARCH に送信します。
 
 続行しますか？</value>
   </data>
@@ -4970,7 +4971,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>BMS SEARCH への照会間隔</value>
   </data>
   <data name="Network_bmssearch_interval_description" xml:space="preserve">
-    <value>BMS SEARCH のAPIへ照会を送る間隔です。1譜面につき最大2回照会します。</value>
+    <value>BMS SEARCH の API へ照会を送る間隔です。</value>
   </data>
   <data name="Network_bmssearch_interval_unit" xml:space="preserve">
     <value>ミリ秒</value>

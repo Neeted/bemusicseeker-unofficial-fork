@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Ribbit.Net;
@@ -33,7 +34,9 @@ internal sealed partial class PlaylistExternalPackageLookupService
     private const string GingerRush = "GingerRush";
     private const string Konmai = "Konmai";
     private const string Urls = "Urls";
-    private const string BmsSearch = "BmsSearch";
+    /// <summary>BMS SEARCHの取得元設定と診断に使う識別子です。</summary>
+    internal const string BmsSearch = "BmsSearch";
+    private const string BmsSearchQueryPath = "/v1/bmses/search";
     private const string Lr2Ir = "Lr2Ir";
 
     /// <summary>外部照会先の固定ホストを取得します。行URLと未定義の取得元には固定ホストがありません。</summary>
@@ -48,6 +51,10 @@ internal sealed partial class PlaylistExternalPackageLookupService
         _ => null
     };
 
+    /// <summary>曲名・作者をクエリに含む作品検索の要求URIかどうかを返します。</summary>
+    internal static bool IsBmsSearchQueryUri(Uri uri)
+        => uri.IdnHost == GetLookupHost(BmsSearch) && uri.AbsolutePath == BmsSearchQueryPath;
+
     /// <summary>指定した取得元の応答または行URLから対象譜面の配布候補を列挙します。</summary>
     /// <param name="providerId">取得元の識別子。</param>
     /// <param name="chartMd5">対象譜面の MD5。</param>
@@ -55,18 +62,13 @@ internal sealed partial class PlaylistExternalPackageLookupService
     /// <param name="diffUrl">行が示す差分 URL。なければ <see langword="null"/>。</param>
     /// <param name="cancellationToken">照会と本文取得の取消。</param>
     /// <param name="canRequest">最初と転送先を含む各送信URIを許可するか判定する関数。</param>
-    /// <param name="reportLookupFailure">
-    /// BMS SEARCH の譜面応答から得た候補を保持して、続く作品照会の要求 URI と元の例外を通知する関数。
-    /// 通知対象は 404 以外の HTTP エラー、本文の読み取り・上限による失敗、利用者未取消の期限切れです。
-    /// 通知先を省略した場合や譜面応答から得た候補がない場合は、これらの例外を呼出し元へ伝えます。
-    /// </param>
     /// <param name="reportUnsupportedScheme">対象譜面の配布欄にHTTP(S)以外の絶対URIがあるときに通知します。</param>
     /// <param name="collectionRequest">実通信を操作単位の送信受付に参加させる文脈。</param>
     /// <returns>取得済みの候補。取得元が未定義、未掲載、または応答から配布URLを読み取れなければ空。</returns>
-    /// <exception cref="HttpRequestException">404 以外の HTTP エラー。譜面応答の候補を保持して通知対象となった作品照会の失敗は除きます。</exception>
+    /// <exception cref="HttpRequestException">404 以外の HTTP エラー。</exception>
     internal async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupCandidatesAsync(
         string providerId, string chartMd5, Uri bodyUrl, Uri diffUrl, CancellationToken cancellationToken, Func<Uri, bool> canRequest = null,
-        Action<Uri, Exception> reportLookupFailure = null, Action reportUnsupportedScheme = null,
+        Action reportUnsupportedScheme = null,
         CollectionHttpRequestContext collectionRequest = null)
     {
         chartMd5 ??= string.Empty;
@@ -91,8 +93,6 @@ internal sealed partial class PlaylistExternalPackageLookupService
             case Konmai:
                 json = await RequestAsync(BuildLookupUri(Konmai, "/api/hash?md5=" + chartMd5), canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
                 return ParseKonmai(json, reportUnsupportedScheme) is { } konmai ? [konmai] : [];
-            case BmsSearch:
-                return await LookupBmsSearchAsync(chartMd5, canRequest, cancellationToken, reportLookupFailure, reportUnsupportedScheme, collectionRequest).ConfigureAwait(false);
             case Lr2Ir:
                 json = await RequestAsync(BuildLookupUri(Lr2Ir, "/api/charts/" + chartMd5), canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
                 return ParseLr2Ir(chartMd5, json, reportUnsupportedScheme);
@@ -145,35 +145,77 @@ internal sealed partial class PlaylistExternalPackageLookupService
         };
     }
 
-    private async Task<IReadOnlyList<PlaylistExternalPackageLookupResult>> LookupBmsSearchAsync(
-        string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken, Action<Uri, Exception> reportLookupFailure,
+    /// <summary>譜面APIから明示配布と作品IDを読みます。曲名・作者は譜面のMD5が明記され一致する場合だけ返します。</summary>
+    internal async Task<PlaylistBmsSearchPattern> LookupBmsSearchPatternAsync(
+        string chartMd5, Func<Uri, bool> canRequest, CancellationToken cancellationToken,
         Action reportUnsupportedScheme, CollectionHttpRequestContext collectionRequest)
     {
+        if (!PlaylistCollectionJson.IsChartMd5(chartMd5)) { return null; }
         Uri patternUri = BuildLookupUri(BmsSearch, "/v1/patterns/" + chartMd5);
         string json = await RequestAsync(patternUri, canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
+        JToken hash = null;
         if (PlaylistCollectionJson.Parse(json) is not JObject pattern
-            || pattern["file"] is JObject file && !MatchesWhenPresent(file["hashMd5"], chartMd5))
+            || pattern["file"] is JObject file && !MatchesWhenPresent(hash = file["hashMd5"], chartMd5))
         {
-            return [];
+            return null;
         }
 
         var patternCandidates = new List<PlaylistExternalPackageLookupResult>();
         AddBmsSearchDownloads(patternCandidates, pattern["downloads"], PlaylistPackageCandidateRole.Diff, reportUnsupportedScheme);
-        if (pattern["bms"] is JObject bms && ReadWorkId(bms["id"]) is { Length: > 0 } id && id is not ("." or ".."))
+        string id = pattern["bms"] is JObject bms ? ReadWorkId(bms["id"]) : null;
+        return new(patternCandidates.AsReadOnly(), PlaylistUrlAcquisitionWorkflow.IsBmsSearchWorkId(id) ? id : null,
+            hash == null ? null : PlaylistCollectionJson.ReadString(pattern["title"]),
+            hash == null ? null : PlaylistCollectionJson.ReadString(pattern["artist"]));
+    }
+
+    /// <summary>既知作品のAPIを照会し、一致作品か、旧MD5経路だけに許すIDなしの明示配布を返します。</summary>
+    internal async Task<PlaylistBmsSearchWork> LookupBmsSearchWorkAsync(string id, Func<Uri, bool> canRequest,
+        CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest)
+    {
+        string json = await RequestAsync(BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id)),
+            canRequest, cancellationToken, collectionRequest: collectionRequest).ConfigureAwait(false);
+        if (json == null) { return null; }
+        if (PlaylistCollectionJson.Parse(json) is not JObject work)
         {
-            Uri workUri = BuildLookupUri(BmsSearch, "/v1/bmses/" + Uri.EscapeDataString(id));
-            Action<Uri, Exception> reportWorkFailure = patternCandidates.Count > 0 ? reportLookupFailure : null;
-            string workJson = await RequestAsync(workUri, canRequest, cancellationToken, reportWorkFailure, collectionRequest).ConfigureAwait(false);
-            if (PlaylistCollectionJson.Parse(workJson) is JObject work
-                && (work["id"] == null || string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)))
+            throw new InvalidDataException("Invalid BMS SEARCH work response.");
+        }
+        bool hasId = work["id"] != null;
+        return hasId && !string.Equals(ReadWorkId(work["id"]), id, StringComparison.Ordinal)
+            ? null : ReadBmsSearchWork(work, id, hasId);
+    }
+
+    /// <summary>指定の主題・主名義で作品を検索し、応答の先頭5件にある有効な作品を読みます。応答なしはnullです。</summary>
+    internal async Task<IReadOnlyList<PlaylistBmsSearchWork>> SearchBmsSearchWorksAsync(string title, string artist,
+        Func<Uri, bool> canRequest, CancellationToken cancellationToken, CollectionHttpRequestContext collectionRequest)
+    {
+        const int limit = 5;
+        string path = BmsSearchQueryPath + "?title=" + Uri.EscapeDataString(title)
+            + (artist.Length == 0 ? string.Empty : "&artist=" + Uri.EscapeDataString(artist)) + "&limit=" + limit;
+        string json = await RequestAsync(BuildLookupUri(BmsSearch, path), canRequest, cancellationToken,
+            collectionRequest: collectionRequest).ConfigureAwait(false);
+        if (json == null) { return null; }
+        if (PlaylistCollectionJson.Parse(json) is not JArray works)
+        {
+            throw new InvalidDataException("Invalid BMS SEARCH work search response.");
+        }
+        var results = new List<PlaylistBmsSearchWork>();
+        foreach (JObject work in works.Take(limit).OfType<JObject>())
+        {
+            string id = ReadWorkId(work["id"]);
+            if (PlaylistUrlAcquisitionWorkflow.IsBmsSearchWorkId(id)
+                && InstallEstimationMetadataNormalizer.BuildPairKey(PlaylistCollectionJson.ReadString(work["title"]),
+                    PlaylistCollectionJson.ReadString(work["artist"])) is { } key)
             {
-                var results = new List<PlaylistExternalPackageLookupResult>();
-                AddBmsSearchDownloads(results, work["downloads"], PlaylistPackageCandidateRole.Body, reportUnsupportedScheme);
-                results.AddRange(patternCandidates);
-                return results.AsReadOnly();
+                results.Add(ReadBmsSearchWork(work, id, hasId: true) with { SearchKey = key });
             }
         }
-        return patternCandidates.AsReadOnly();
+        return results.AsReadOnly();
+    }
+
+    private static PlaylistBmsSearchWork ReadBmsSearchWork(JObject work, string id, bool hasId)
+    {
+        Uri page = PlaylistUrlAcquisitionWorkflow.BuildBmsSearchWorkPageUri(id);
+        return new(PlaylistUrlAcquisitionWorkflow.ReadBmsSearchWorkDistribution(page, work, includeRelated: hasId));
     }
 
     private static string ReadWorkId(JToken token) => token?.Type switch
@@ -239,7 +281,7 @@ internal sealed partial class PlaylistExternalPackageLookupService
 
     /// <summary>外部メタデータを取得し、404を候補なしとして扱います。収集の送信枠を共有する追加照会もここを通します。</summary>
     private async Task<string> RequestAsync(Uri uri, Func<Uri, bool> canRequest, CancellationToken cancellationToken,
-        Action<Uri, Exception> reportLookupFailure = null, CollectionHttpRequestContext collectionRequest = null)
+        CollectionHttpRequestContext collectionRequest = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Exception admissionFailure = null;
@@ -262,15 +304,14 @@ internal sealed partial class PlaylistExternalPackageLookupService
         {
             return null;
         }
-        catch (Exception error) when (!ReferenceEquals(error, admissionFailure) && reportLookupFailure != null
-            && !cancellationToken.IsCancellationRequested
-            && error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
-        {
-            reportLookupFailure(uri, error);
-            return null;
-        }
     }
 }
+
+/// <summary>BMS SEARCHの譜面応答に含まれる配布候補・作品IDと、MD5が一致した場合の曲名・作者です。</summary>
+internal sealed record PlaylistBmsSearchPattern(IReadOnlyList<PlaylistExternalPackageLookupResult> Candidates, string WorkId, string Title, string Artist);
+
+/// <summary>BMS SEARCHから受け取った作品の配布情報と、検索応答の曲名・作者の比較キーです。</summary>
+internal sealed record PlaylistBmsSearchWork(PlaylistCollectionPage Distribution, (string Title, string Artist)? SearchKey = null);
 
 /// <summary>外部提供元と配布ページで使う、取得済み JSON の値と参照を読み取ります。</summary>
 internal static class PlaylistCollectionJson

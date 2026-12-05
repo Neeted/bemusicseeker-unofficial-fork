@@ -186,7 +186,8 @@ internal sealed partial class PlaylistCollectionWorkflow
         return task;
     }
 
-    private sealed record LookupResult(IReadOnlyList<PlaylistExternalPackageLookupResult> Candidates, Rejection Rejection = Rejection.NoCandidate);
+    private sealed record LookupResult(IReadOnlyList<PlaylistExternalPackageLookupResult> Candidates,
+        Rejection Rejection = Rejection.NoCandidate, PlaylistBmsSearchPattern Pattern = null);
 
     private async Task<LookupResult> LookupAsync(string source, Target target, PlaylistCollectionRowUrls row, WorkAdmission.Work work)
     {
@@ -220,12 +221,21 @@ internal sealed partial class PlaylistCollectionWorkflow
         if (StopSearching(target)) { return new([]); }
         try
         {
-            IReadOnlyList<PlaylistExternalPackageLookupResult> candidates = await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
-                (uri, failure) => RecordRejection(RecordCandidateFailure(target.Md5, source, work.LastSentHost ?? lastHost ?? uri.IdnHost,
-                    failure: failure)),
-                () => RecordRejection(Rejection.UnsupportedScheme), work).ConfigureAwait(false);
+            void ReportUnsupportedScheme() => RecordRejection(Rejection.UnsupportedScheme);
+            PlaylistBmsSearchPattern pattern = null;
+            IReadOnlyList<PlaylistExternalPackageLookupResult> candidates;
+            if (source == PlaylistExternalPackageLookupService.BmsSearch)
+            {
+                pattern = await providers.LookupBmsSearchPatternAsync(target.Md5, MaySend, token, ReportUnsupportedScheme, work).ConfigureAwait(false);
+                candidates = pattern?.Candidates ?? [];
+            }
+            else
+            {
+                candidates = await providers.LookupCandidatesAsync(source, target.Md5, row.Body, row.Diff, token, MaySend,
+                    ReportUnsupportedScheme, work).ConfigureAwait(false);
+            }
             if (work.WasStopped) { RecordRejection(Rejection.Unavailable); }
-            return new(candidates, rejection);
+            return new(candidates, rejection, pattern);
         }
         catch (OperationCanceledException failure) when (PlaylistUrlAcquisitionWorkflow.IsCollectionTransportCancellation(failure, token))
         {

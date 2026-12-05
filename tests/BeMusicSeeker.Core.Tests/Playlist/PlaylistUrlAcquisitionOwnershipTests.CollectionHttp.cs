@@ -540,31 +540,35 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         }
     }
 
-    /// <summary>照会中に他の取得物から差分が見つかった場合、まだ本体を必要とする選択だけが照会済みpatternから作品を取得します。</summary>
+    /// <summary>譜面・作品の照会中に同梱差分を取得した場合、未所持なら開始済みの照会を使って本体を採用し、所持確定後は後続要求を送りません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CollectionHttp_CompanionUsesPendingPatternForItsMissingBody(bool ownsCompanion)
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task CollectionHttp_CompanionUsesPendingBmsSearchLookupForItsMissingBody(bool waitForWork, bool ownsCompanion)
     {
         using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string a = CollectionMd5s[0], b = CollectionMd5s[1];
-        var patternStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var initialApply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releasePattern = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string first = "https://files.invalid/first.zip";
+        const string body = "https://files.invalid/body.zip";
+        const string work = WorkApi + "work";
+        string pattern = PatternApi + b;
+        TaskCompletionSource lookupStarted = NewBatchSignal(), initialApply = NewBatchSignal(), releaseLookup = NewBatchSignal();
         using var handler = new CollectionHttpHandler(async (uri, token) =>
         {
-            switch (uri.AbsolutePath)
+            switch (uri.AbsoluteUri)
             {
-                case "/first.zip":
-                    await patternStarted.Task.WaitAsync(token);
+                case first:
+                    await lookupStarted.Task.WaitAsync(token);
                     return WireResponse("ab");
-                case "/v1/patterns/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":
-                    patternStarted.TrySetResult();
-                    await releasePattern.Task.WaitAsync(token);
+                case string address when address == pattern:
+                    if (!waitForWork) { await HoldLookupAsync(token); }
                     return WireResponse("{\"bms\":{\"id\":\"work\"}}", "application/json");
-                case "/v1/bmses/work":
+                case work:
+                    if (waitForWork) { await HoldLookupAsync(token); }
                     return WireResponse("{\"downloads\":[{\"url\":\"https://files.invalid/body.zip\"}]}", "application/json");
-                case "/body.zip":
+                case body:
                     return WireResponse("b");
                 default:
                     throw new AssertFailedException("不要な照会 " + uri);
@@ -582,30 +586,40 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
                     initialApply.TrySetResult();
                     return Task.FromResult(CollectionInstallResult(owned: ownsCompanion ? [a, b] : [a]));
                 }
-                Assert.AreEqual(b, choices.Single().Md5);
-                Assert.IsNotNull(choices.Single().Body);
+                PlaylistCollectionInstallChoice choice = choices.Single();
+                Assert.AreEqual(b, choice.Md5);
+                Assert.IsNotNull(choice.Body);
+                CollectionAssert.AreEqual(new[] { b }, choice.Body.Md5s.ToArray());
                 return Task.FromResult(CollectionInstallResult(owned: [b]));
             }
         };
         var dialogs = new RecordingPlaylistUrlDialogService();
         PlaylistWorkspaceViewModel workspace = CreateCollectionHttpWorkspace(files.RootDirectory, handler, install, dialogs,
-            () => CollectionOptions(2, "Urls", "BmsSearch"));
-        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, null, "https://files.invalid/first.zip"), CollectionRow(b)]);
+            () => HostOptions(2, 2, 0, "Urls", "BmsSearch"));
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([CollectionRow(a, null, first), CollectionRow(b)]);
         try
         {
-            await AwaitCollectionSignalAsync(initialApply.Task, operation, "collection.companion-pattern");
+            await AwaitCollectionSignalAsync(initialApply.Task, operation, "BMS SEARCH照会待ち中に同梱差分を受付");
+            releaseLookup.SetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
         }
         finally
         {
-            patternStarted.TrySetResult();
-            releasePattern.TrySetResult();
-            await operation.WaitAsync(TestContext.CancellationToken);
+            workspace.RequestPlaylistUrlShutdown();
+            lookupStarted.TrySetResult();
+            releaseLookup.TrySetResult();
+            await operation;
         }
 
-        Assert.AreEqual(1, handler.Requests.Count(uri => uri.AbsolutePath.StartsWith("/v1/patterns/", StringComparison.Ordinal)));
-        Assert.AreEqual(ownsCompanion ? 0 : 1, handler.Requests.Count(uri => uri.AbsolutePath == "/v1/bmses/work"));
-        Assert.AreEqual(ownsCompanion ? 0 : 1, handler.Requests.Count(uri => uri.AbsolutePath == "/body.zip"));
+        string[] expected = !ownsCompanion ? [first, pattern, work, body] : waitForWork ? [first, pattern, work] : [first, pattern];
+        CollectionAssert.AreEqual(expected, handler.Requests.Select(uri => uri.AbsoluteUri).ToArray());
         Assert.AreEqual(CollectionSummary(2, 0, 2, 0, 0, 0), dialogs.Messages.Single().MessageBoxText);
+
+        async Task HoldLookupAsync(CancellationToken token)
+        {
+            lookupStarted.SetResult();
+            await releaseLookup.Task.WaitAsync(token);
+        }
     }
 
     /// <summary>2xxの相対Locationを保存名に使い、名前を示す先への追加送信を省きます。</summary>
