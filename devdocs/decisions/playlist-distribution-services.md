@@ -2,7 +2,7 @@
 
 譜面の取得候補を増やすとき、共有リンクから配布物に到達できるか、同じファイルを指しているかを別々に確かめる。サービスが返す HTML や検索結果は候補の出所であり、対象譜面は配布物に含まれる実 MD5、本体は差分の必要とする音源で照合する。操作ごとの対象と件数上限は[取得と導入引渡しの仕様](../spec/playlist/downloads.md)に従う。
 
-以下は2026年12月4日に認証なしで行った GET の観測である。共有サービスの URL は形式だけを示し、共有 ID・アカウントの識別子・リソースキーは `{…}` で伏せる。閲覧ページ、転送、最終応答の媒体型、添付名、書庫の先頭または実譜面を照合した。206 は先頭だけを求めた Range 要求の応答を表す。全量を比較した例は個別に示す。公開設定・リンクの有効期限・サービス側の表示形式は変わり得る。
+特記のない観測は2026年12月4日に認証なしで行った GET による。共有サービスの URL は形式だけを示し、共有 ID・アカウントの識別子・リソースキーは `{…}` で伏せる。閲覧ページ、転送、最終応答の媒体型、添付名、書庫の先頭または実譜面を照合した。206 は先頭だけを求めた Range 要求の応答を表す。全量を比較した例は個別に示す。公開設定・リンクの有効期限・サービス側の表示形式は変わり得る。
 
 ## Dropbox
 
@@ -33,13 +33,30 @@ ViraStelia（`1drv.ms/u/s!{共有トークン}`）と キミとボクへの葬�
 
 ## BMS SEARCH
 
-[*Losing Count* の作品ページ](https://bmssearch.net/bmses/30h3ku2yiCxl6Y)の埋込作品データでは `downloads` に Google Drive、`relatedLinks` に[作者が登録したイベントの配布ページ](https://manbow.nothing.sh/event/event.cgi?action=More_def&num=500&event=142)、`previews` に動画が入っていた。作品 ID と欄を確認して関連リンクを配布候補にできる。[別作品](https://bmssearch.net/bmses/3HeAXIjw2H6vNb)では `relatedLinks` が空でも、画面上の「関連リンク」に `previews` の動画が表示された。画面の見出し以下の全リンクを採ると試聴先が混ざる。
+### 現行の取得経路
 
-同日の作品 API は実在する同じ ID に対し HTTP 500 を返し、本文は DB の接続プール上限9と10秒の待ち時間超過を示した。公開作品ページの 200 はキャッシュからの応答だった。公式 OpenAPI は曲名と作者を対象にした `GET /v1/bmses/search?q=…` と、作品オブジェクトの配列を定義する。検索 API に `q=Losing%20Count&limit=5` を指定した1回の GET も10.7秒で HTTP 500 と接続プールのエラーを返した。検索画面の初期 HTML は検索語だけを含み、作品一覧の正常応答は観測できなかった。[公式 API 仕様](https://doc.api.bmssearch.net/)・[検索画面](https://bmssearch.net/search?q=B.B.K.K.B.K.K.)
+自動収集の BMS SEARCH 照会は対象 MD5 で譜面 API を引き、`bms.id` が得られれば作品 API も照会する。API からは明示配布の `downloads` を読む。関連リンクの取得元は、URL と作品 ID が一致する公開作品ページの HTML に埋め込まれた作品データである。[取得元の照会](../spec/playlist/downloads.md#選択したbmsの自動収集)・[公開作品ページの解析](../spec/playlist/downloads.md#url正規化と共有ページ)
 
-関連リンクの取得元は、公開作品ページのHTMLで実測できた `bms` の作品データに限定する。作品詳細 API の関連リンクと曲名検索による候補の追加は、それぞれの正常応答で作品の識別と配布候補の構造を確認してから実装する。
+### 公開データでの実測
 
-[*Losing Count* の実差分](https://bms.hexlataia.xyz/mirror/stellabms-uploader/003585.zip)は ZIP 内に譜面1件を含み、実 MD5 は `61f0ba99d4cb5bc8528491e391497e11`。原題・作者は作品ページと一致し、差分名 `[FINITY]` は `#SUBTITLE` にあった。公開ページの登録譜面4件にこの差分の掲載はなかった。タイトル検索で作品が一致しても、差分が実際に配布物に含まれるかは別に照合する。
+2026年12月5日18:41〜18:44ごろ（日本時間）に認証なしで GET した。
+
+- `/v1/patterns/528e3abbc51dcf7130087067f9bb6fe3` は HTTP 200 の JSON を返した。`file.hashMd5` は要求した MD5 と一致し、`bms.id` は `30h3ku2yiCxl6Y` だった。対応する作品 API も 200 で、*Losing Count*（Hyparpax）の `downloads` に Google Drive、`relatedLinks` に manbow のイベントページ、`previews` に YouTube が各1件あった。[関連リンクの実例](https://manbow.nothing.sh/event/event.cgi?action=More_def&num=500&event=142)
+- 同じ作品の公開ページも 200（`X-Vercel-Cache: HIT`）だった。HTML に埋め込まれた作品データの `id`・`title`・`artist` と、`downloads`・`relatedLinks` の各配列全体が作品 API と一致した。`previews` は両方で1件だった。[作品ページ](https://bmssearch.net/bmses/30h3ku2yiCxl6Y)
+- 作品検索 API `/v1/bmses/search` に `q=Losing%20Count&limit=5` を指定すると同じ作品 ID の1件が返り、パースした作品オブジェクト全体が作品 API の応答と一致した。`q=B.B.K.K.B.K.K.&limit=5` では原曲と *-ReR2mix-* の2作品が返り、原曲の `relatedLinks` は空で `previews` は1件あった。公開作品ページには `previews` の動画を画面上の「関連リンク」に表示する例があるため、リンクの用途は作品データの欄で判定する。[公式 API 仕様](https://doc.api.bmssearch.net/)・[公開作品ページの表示例](https://bmssearch.net/bmses/3HeAXIjw2H6vNb)
+- 同じく `limit=5` で、`q` に `Losing Count [FINITY]` を渡すと0件、`Hyparpax` だけを渡すと先頭5件に該当作品はなかった。専用の `title` と `artist` にそれぞれ `Losing Count` と `Hyparpax` を渡すと1件、`B.B.K.K.B.K.K.` と `nora2r` では原曲と *-ReR2mix-* の2件が返った。[公式 API 仕様](https://doc.api.bmssearch.net/)
+- *Losing Count* の実差分 `[FINITY]` は配布 ZIP に譜面1件があり、実 MD5 は `61f0ba99d4cb5bc8528491e391497e11` だった。差分名は `#SUBTITLE` にある。この MD5 の譜面 API は 200 で、MD5・曲名・作者が実譜面と一致した。応答に `bms` と `downloads` のキーはなく、公開作品ページに掲載された4譜面にもこの差分はなかった。[差分の配布 ZIP](https://bms.hexlataia.xyz/mirror/stellabms-uploader/003585.zip)・[作品ページ](https://bmssearch.net/bmses/30h3ku2yiCxl6Y)
+- 既知の SHA-256 を使った公開譜面ページ `/patterns/{SHA-256}` は 200 で作品へのリンクがあった。同じ譜面の MD5 を指定した公開ページ `/patterns/{MD5}` は 500 だった。公開検索ページの HTML に検索結果のリンクはなかった。[公開検索ページの例](https://bmssearch.net/search?q=B.B.K.K.B.K.K.)
+
+12月4日の同じ作品の詳細と `q=Losing%20Count&limit=5` の検索はどちらも HTTP 500 で、DB の接続プール上限9と10秒の待ち時間超過が応答に示された。そのとき公開作品ページはキャッシュから 200 を返した。
+
+### 作品情報を使う取得経路の推奨案（未実装）
+
+1. 自動照会で得た作品 ID と、行 URL または手動で指定された公式作品ページの URL に明記された ID は、同じ作品 API に渡す。検索 API で取得済みの作品データはそのまま使う。作品 ID を照合し、通常の明示配布、推測候補としての `relatedLinks`（掲載順に最大8件）、追加素材の順で取得目的に合う候補を試す。試聴用の `previews` は候補から外す。
+2. 作品 API が一時的に失敗した場合だけ、その ID の公開作品ページ `/bmses/{id}` を一度取得する。手動取込みでは元の作品ページを使い、指定作品とその配布先を探索範囲とする。正常応答での配布欄の空欄、404、別作品 ID、利用者取消、ホスト停止（429・503 を含む）は切替条件から外す。公開ページの URL を組み立てるのは判明済みの作品 ID からに限る。
+3. 譜面 MD5 や曲名による作品の探索は、BMS SEARCH が有効な自動収集に限る。有効な取得元で取得目的を満たせない場合は、MD5 が一致した譜面 API の曲名・作者、取得済み差分の `#TITLE`・`#ARTIST`、または難度表の値を手がかりに作品を検索する。副題を混ぜず、曲名を `title` に指定する。作者が分かれば `artist` も指定し、必要な場合だけ曲名のみで再照会する。上限は各5件とする。
+
+返された作品の曲名と作者の比較には導入先推定と同じ正規化を使う。対象譜面は取得物の実 MD5 で照合し、取得済み差分の依存本体には既存の使用音源と配置の照合を使う。[導入先推定のメタデータ照合](install-estimation-metadata-matching.md#判断)
 
 ## その他の配布元と一般の HTML
 
