@@ -39,6 +39,20 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.5.0.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>プレイリストで選択した未所持譜面の本体や差分を自動収集できるようにしました。「未所持譜面を自動収集」では表全体や複数の表をまとめて対象にできます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>通信設定で、自動収集に使う収集元と優先順、収集の並列数、同じホストへの同時取得数、BMS SEARCH への照会間隔を変更できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>詳細設定で、ダウンロードと書庫の解凍に使う一時フォルダの場所を指定できるようにしました。変更は次回起動時に反映されます。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.4.1.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>
