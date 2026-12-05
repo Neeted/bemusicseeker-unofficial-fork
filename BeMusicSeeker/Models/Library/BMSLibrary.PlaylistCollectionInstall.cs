@@ -56,8 +56,7 @@ public partial class BMSLibrary
         {
             if (LongPathFileSystem.DirectoryExists(expanded))
             {
-                Dictionary<PackageChartEntry, ChartResourceReference> previews = [];
-                ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token, previews: previews,
+                ChartPackageDiscoveryResult discovery = packageInstallService.SearchChartPackagesRecursivelyWithMetadata(expanded, token: token,
                     onInvalidChart: invalidPath =>
                     {
                         excludedChartCount++;
@@ -73,31 +72,8 @@ public partial class BMSLibrary
                     });
                 token.ThrowIfCancellationRequested();
                 if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
-                if (keepWholeInput)
-                {
-                    source = sourceRoot = expanded;
-                    packages.AddRange(discovery.Packages);
-                    continue;
-                }
-                foreach (ChartPackage package in discovery.Packages)
-                {
-                    if (BmsLibraryPackageInstallService.IsSingleWorkDirectCharts(package.ChartEntries))
-                    {
-                        packages.Add(string.Equals(package.path, expanded, StringComparison.OrdinalIgnoreCase) ? package
-                            : PrepareCollectionWork(package.ChartEntries, package, expanded, previews, retainInput, token));
-                    }
-                    else
-                    {
-                        foreach (IGrouping<(string Title, string Artist), PackageChartEntry> work in package.ChartEntries.GroupBy(entry =>
-                        {
-                            (string title, string artist, string chartPath) = PackageInstallEstimationSnapshotBuilder.ProjectMetadataRecord(entry.Chart);
-                            return InstallEstimationMetadataNormalizer.BuildPairKey(title, artist) ?? (chartPath, string.Empty);
-                        }))
-                        {
-                            packages.Add(PrepareCollectionWork(work, null, expanded, previews, retainInput, token));
-                        }
-                    }
-                }
+                if (keepWholeInput) { source = sourceRoot = expanded; }
+                packages.AddRange(discovery.Packages);
             }
             else if (ChartFileKindResolver.IsSupportedChartFilePath(borrowedFileName ?? expanded))
             {
@@ -138,109 +114,6 @@ public partial class BMSLibrary
             => new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth, emptyReason: reason, excludedChartCount: excludedChartCount);
     }
 
-    // 一作品として発見したディレクトリは添付物ごと保持する。混載の作品は譜面と参照資源だけを切り出す。
-    private static ChartPackage PrepareCollectionWork(IEnumerable<PackageChartEntry> charts, ChartPackage original, string extractionRoot,
-        IReadOnlyDictionary<PackageChartEntry, ChartResourceReference> previews, Action<string> retainInput, CancellationToken token)
-    {
-        string wholeDirectory = original != null && PendingPackageScopeObservation.IsDirectoryPackage(original) ? original.path : null;
-        string common = wholeDirectory ?? Path.GetDirectoryName(charts.First().Chart.Path);
-        HashSet<string> resources = new(StringComparer.OrdinalIgnoreCase);
-        foreach (PackageChartEntry entry in charts)
-        {
-            token.ThrowIfCancellationRequested();
-            string directory = Path.GetDirectoryName(entry.Chart.Path);
-            IncludeDirectory(directory);
-            // 発見時の全定義にはbmsonのpreview_musicも原文で含まれる。BMS/PMSのPREVIEWはそのときの付帯値を使う。
-            IEnumerable<ChartResourceReference> members = entry.Chart.Resources;
-            if (previews.TryGetValue(entry, out ChartResourceReference preview)) { members = members.Append(preview); }
-            foreach (ChartResourceReference reference in members)
-            {
-                if (wholeDirectory != null && reference.Status != ChartResourcePathNormalizationStatus.ParentTraversalUnsupported) { continue; }
-                foreach ((string resource, string ancestor) in FindCollectionResources(reference, directory, extractionRoot))
-                {
-                    if (wholeDirectory == null || !LongPathFileSystem.IsSameOrDescendantDirectoryPath(resource, wholeDirectory)) { resources.Add(resource); }
-                    if (!string.Equals(ancestor, directory, StringComparison.OrdinalIgnoreCase)) { IncludeDirectory(ancestor); }
-                }
-            }
-        }
-        if (original != null && resources.Count == 0 && (wholeDirectory == null || string.Equals(common, wholeDirectory, StringComparison.OrdinalIgnoreCase)))
-        { return original; }
-
-        string root = TempDirectoryPublisher.Get("collection-work");
-        retainInput(root);
-        if (wholeDirectory != null) { LongPathFileSystem.CopyDirectory(wholeDirectory, Target(wholeDirectory), overwrite: false); }
-        foreach (string resource in resources) { CopyMember(resource); }
-        List<PackageChartEntry> entries = [];
-        foreach (PackageChartEntry entry in charts)
-        {
-            token.ThrowIfCancellationRequested();
-            string source = entry.Chart.Path;
-            if (wholeDirectory == null) { CopyMember(source); }
-            var copy = PackageChartEntry.FromPath(Target(source), out _, out Exception failure);
-            if (failure != null) { throw failure; }
-            entries.Add(copy);
-        }
-        return BmsLibraryPackageInstallService.CreatePackageWithKnownCharts(root, false, entries);
-
-        void IncludeDirectory(string directory)
-        {
-            while (!LongPathFileSystem.IsSameOrDescendantDirectoryPath(directory, common)) { common = Path.GetDirectoryName(common); }
-        }
-
-        string Target(string source) => Path.Combine(root, Path.GetRelativePath(common, source));
-
-        void CopyMember(string source)
-        {
-            token.ThrowIfCancellationRequested();
-            string target = Target(source);
-            LongPathFileSystem.CreateDirectory(Path.GetDirectoryName(target));
-            LongPathFileSystem.CopyFile(source, target, overwrite: false);
-        }
-    }
-
-    // 展開入口が再解析ポイントを拒否した私有ツリー内でだけ原文を辿る。親参照の通常の非照合・自動導入禁止は変更しない。
-    private static IEnumerable<(string Resource, string Ancestor)> FindCollectionResources(ChartResourceReference reference, string directory, string extractionRoot)
-    {
-        if (reference.Classification != ChartResourceClassification.Matchable && reference.Status != ChartResourcePathNormalizationStatus.ParentTraversalUnsupported)
-        { yield break; }
-        string raw = reference.RawPath.Trim();
-        if (Path.IsPathFullyQualified(raw) || raw.Contains(':')) { yield break; }
-        // 単独の先頭区切りを取り除き、他の相対参照と同じ展開先の境界内で辿る。
-        string[] parts = raw.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-        string ancestor = directory;
-        for (int i = 0; i < parts.Length - 1; i++)
-        {
-            string part = parts[i];
-            if (part == ".") { continue; }
-            if (part == "..")
-            {
-                if (string.Equals(directory, extractionRoot, StringComparison.OrdinalIgnoreCase)) { yield break; }
-                if (string.Equals(directory, ancestor, StringComparison.OrdinalIgnoreCase)) { ancestor = Path.GetDirectoryName(directory); }
-                directory = Path.GetDirectoryName(directory);
-            }
-            else
-            {
-                if (part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(collectionInvalidFileNameChars) >= 0) { yield break; }
-                directory = Path.Combine(directory, part);
-            }
-        }
-        string stem = Path.GetFileNameWithoutExtension(parts[^1]);
-        if (stem.IndexOfAny(collectionInvalidFileNameChars) >= 0) { yield break; }
-        string key = Path.Combine(directory, stem);
-        string[] extensions = reference.Kind switch
-        {
-            ChartResourceKind.Audio => ChartResourceExtensions.AudioExtensions,
-            ChartResourceKind.Image => ChartResourceExtensions.ImageExtensions,
-            ChartResourceKind.Movie => ChartResourceExtensions.MovieExtensions,
-            _ => []
-        };
-        foreach (string extension in extensions)
-        {
-            string resource = key + extension;
-            if (LongPathFileSystem.FileExists(resource)) { yield return (resource, ancestor); }
-        }
-    }
-
     /// <summary>自動収集がLの取得後に確保するPの受付です。LR2連携時には物理パスが決まる前から保持します。</summary>
     internal ChartFileOperationSynchronizer GetCollectionPlaylistAdmission()
         => UseLR2 ? Lr2Synchronization.PlaylistOperationAdmission : null;
@@ -254,7 +127,11 @@ public partial class BMSLibrary
     // 受付中の所持・配置と収集開始時の判定条件で、収集した有限の候補だけを通常の一括取り込みに渡す。
     private AutoInstallWorkflowResult PrepareCollectionInstallWorkflow(PlaylistCollectionInstallBatch batch, BmsLibraryOptionsSnapshot options, CancellationToken token)
     {
-        var workflow = new AutoInstallWorkflowResult { OptionsSnapshot = options, IsFinalCollectionBatch = batch.Acquired != null };
+        var workflow = new AutoInstallWorkflowResult
+        {
+            OptionsSnapshot = options,
+            CollectionStage = batch.Acquired == null ? CollectionInstallStage.Selection : CollectionInstallStage.Final
+        };
         CaptureCollectionInstallState(workflow);
         batch.AlreadyOwned.UnionWith(batch.Choices.Select(c => c.Md5).Where(workflow.InstalledChartLookup.ContainsPrimaryHash));
         PlaylistCollectionInstallChoice[] choices = batch.Choices.Where(c => !batch.AlreadyOwned.Contains(c.Md5) && c.Chart.Md5s.Contains(c.Md5)).ToArray();
@@ -271,12 +148,12 @@ public partial class BMSLibrary
             .Concat(acquired).Distinct()
             .Where(p => !pending.Contains(p)
                 && !batch.DestinationTypeRefusedSourcePaths.Contains(p.path)
-                && (!workflow.IsFinalCollectionBatch || HasUnownedCharts(p))
+                && (workflow.CollectionStage != CollectionInstallStage.Final || HasUnownedCharts(p))
                 && LongPathFileSystem.EntryExists(p.path)
                 && !libraryRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(p.path, root)))];
         BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, candidates, null, workflow.InstalledChartLookup,
             options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth, reuseInspectedSource: true);
-        if (!workflow.IsFinalCollectionBatch)
+        if (workflow.CollectionStage != CollectionInstallStage.Final)
         {
             var newCandidates = workflow.AutoInstallCandidates.ToHashSet();
             var pendingCandidates = workflow.PendingPackagesToAdd.ToHashSet();
@@ -288,27 +165,44 @@ public partial class BMSLibrary
             }).ToArray();
             // ネットワーク待ちや先行する別バッチで当該差分の導入先が揃っていれば、取得済みでも追加本体は導入しない。
             HashSet<ChartPackage> estimated = [];
+            HashSet<ChartPackage> registeredDifferences = [];
             if (batch.KeepUnresolved)
             {
                 var withBody = resolved.Where(item => item.Choice.Body != null).Select(item => item.Chart).ToHashSet();
-                var differences = workflow.PendingPackagesToAdd.Where(withBody.Contains).ToList();
+                // 同じ差分一式が先の行で保留になっても、後続行から取得済み本体と現在の導入先を照合できる。
+                registeredDifferences.UnionWith(withBody.Where(p => pending.Contains(p)
+                    && !batch.DestinationTypeRefusedSourcePaths.Contains(p.path) && LongPathFileSystem.EntryExists(p.path)));
+                var differences = withBody.Where(p => pendingCandidates.Contains(p) || registeredDifferences.Contains(p)).ToList();
                 if (differences.Count != 0) { estimated = FindCollectionDestinations(differences, options, token); }
             }
             HashSet<ChartPackage> selected = [];
+            ChartPackage firstBody = null;
             foreach ((PlaylistCollectionInstallChoice choice, ChartPackage chart) in resolved)
             {
                 token.ThrowIfCancellationRequested();
-                if (pending.Contains(chart)) { continue; }
+                if (pending.Contains(chart) && !registeredDifferences.Contains(chart)) { continue; }
                 ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
                     : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth, choice.BodyRequiresSelectedMd5);
-                if (body != null) { selected.Add(body); }
+                if (body != null)
+                {
+                    firstBody ??= body;
+                    if (body != firstBody)
+                    {
+                        // 先の本体に同梱された音源で、この差分も導入可能になる場合がある。
+                        batch.DeferredBodyMd5s.Add(choice.Md5);
+                        continue;
+                    }
+                    selected.Add(body);
+                }
                 ChartPackage target = body != null && body.ChartEntries.Any(e => string.Equals(e.Chart.Md5, choice.Md5, StringComparison.OrdinalIgnoreCase))
                     ? body : chart;
                 selected.Add(target);
+                if (registeredDifferences.Contains(chart)) { selected.Add(chart); }
                 batch.SelectedCharts.Add((choice.Md5, target));
             }
             workflow.AutoInstallCandidates.RemoveAll(p => !selected.Contains(p));
             workflow.PendingPackagesToAdd.RemoveAll(p => !selected.Contains(p));
+            workflow.CollectionRegisteredPendingPackages.AddRange(registeredDifferences.Where(selected.Contains));
         }
         if (!batch.KeepUnresolved && workflow.PendingPackagesToAdd.Count != 0)
         {
@@ -446,12 +340,24 @@ public partial class BMSLibrary
         return new(owned, pending, newlyOwned, pendingPackageMd5s);
     }
 
-    /// <summary>この収集要求が所有した残存入力だけを回収し、保留が使用する範囲と復旧候補のファイルを保持します。</summary>
+    /// <summary>この収集要求が所有した残存入力を回収し、保留または復旧候補を含む展開先は元の配置で保持します。</summary>
     internal void ReleaseCollectionInputs(IEnumerable<string> roots, IReadOnlyCollection<string> recoveryPaths)
     {
         List<string> retained = [.. recoveryPaths];
         retained.AddRange(lr2SearchRootSnapshotOwner.CaptureForUpdate(CurrentOptionsSnapshot).RequestedRoots);
-        using (rwlockPendingInstallCharts.GetReaderGuard()) { retained.AddRange(ChartPackagesPending.Concat(ChartPackagesInstalled).Select(p => p.path)); }
+        string[] pendingPaths;
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        {
+            pendingPaths = [.. ChartPackagesPending.Select(package => package.path).Where(path => !string.IsNullOrWhiteSpace(path))];
+            retained.AddRange(ChartPackagesInstalled.Select(package => package.path));
+        }
+        // 保留・復旧候補の子譜面が ../shared などの兄弟を参照できるよう、展開ルート全体を残す。
+        var pendingOrRecoveryAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in pendingPaths.Concat(recoveryPaths))
+        {
+            for (string parent = Path.GetDirectoryName(path); parent != null && pendingOrRecoveryAncestors.Add(parent); parent = Path.GetDirectoryName(parent)) { }
+        }
+        retained.AddRange(pendingPaths);
         var ancestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var protectedPaths = retained.Where(p => !string.IsNullOrWhiteSpace(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (string retainedPath in protectedPaths)
@@ -461,7 +367,7 @@ public partial class BMSLibrary
         List<Exception> failures = [];
         foreach (string path in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!TempDirectoryPublisher.IsManagedPath(path) || !LongPathFileSystem.EntryExists(path)) { continue; }
+            if (pendingOrRecoveryAncestors.Contains(path) || !TempDirectoryPublisher.IsManagedPath(path) || !LongPathFileSystem.EntryExists(path)) { continue; }
             string ancestor = path;
             while (ancestor != null && !protectedPaths.Contains(ancestor)) { ancestor = Path.GetDirectoryName(ancestor); }
             if (ancestor == null) { Release(path); }

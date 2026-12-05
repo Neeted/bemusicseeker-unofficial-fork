@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
+/// <summary>自動収集での選択譜面の導入と、取得済み全体を処理する最終受付を区別します。</summary>
+internal enum CollectionInstallStage { None, Selection, Final }
+
 internal sealed class AutoInstallWorkflowResult
 {
     /// <summary>受理操作が一回捕捉した設定。準備・物理実行・推定で同じ値を使います。</summary>
@@ -32,10 +35,10 @@ internal sealed class AutoInstallWorkflowResult
 
     public List<ChartPackage> PendingPackagesToAdd { get; } = [];
 
-    /// <summary>収集の最終受付では、新たな未所持が残る作品だけを保留に加えます。</summary>
-    internal bool IsFinalCollectionBatch { get; init; }
+    /// <summary>収集の途中・最終受付では、同じ変更セッションで先に配置した譜面を既所持として後続を扱います。</summary>
+    internal CollectionInstallStage CollectionStage { get; init; }
 
-    /// <summary>この収集の先行段階で登録済みで、最終受付の保留・重複判定に含める作品です。</summary>
+    /// <summary>この収集の先行段階で保留登録した作品のうち、後続の本体受付で再推定するもの、または最終受付の保留・重複判定に含めるものです。</summary>
     internal List<ChartPackage> CollectionRegisteredPendingPackages { get; } = [];
 
     /// <summary>同じ実MD5を含む保留候補があり、配置確定後に一括で比較・登録する入力です。</summary>

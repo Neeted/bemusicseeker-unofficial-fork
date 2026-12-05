@@ -38,7 +38,7 @@ internal interface IPlaylistCollectionInstallSession : IPlaylistUrlInputInspecti
     /// <summary>次の問い合わせ前に、ライブラリの現在の所持MD5を確認します。</summary>
     bool IsOwned(string md5);
 
-    /// <summary>選択譜面を段階ごとに処理します。収集の最終受付では取得済みの全配布物も渡します。</summary>
+    /// <summary>選択譜面を段階ごとに処理し、別の追加本体を待つ譜面は次の受付で再判定する対象として返します。最終受付では取得済みの全配布物を処理します。</summary>
     Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices, bool keepUnresolved, CancellationToken token,
         IReadOnlyCollection<PlaylistCollectionArtifact> acquired = null);
 }
@@ -50,6 +50,8 @@ internal sealed record PlaylistCollectionInstallResult(IReadOnlySet<string> Owne
     internal IReadOnlySet<string> NewlyOwnedPackageMd5s { get; init; } = FrozenSet<string>.Empty;
     /// <summary>この受付に参加した作品のうち、同梱譜面も含めて実終端に保留されている未所持の実MD5です。</summary>
     internal IReadOnlySet<string> PendingPackageMd5s { get; init; } = FrozenSet<string>.Empty;
+    /// <summary>別の本体が先に選ばれたため、今回の配置確定後に導入先を再判定する選択MD5です。</summary>
+    internal IReadOnlySet<string> DeferredBodyMd5s { get; init; } = FrozenSet<string>.Empty;
 }
 
 /// <summary>収集の事前検査または実受付の結果です。</summary>
@@ -281,7 +283,7 @@ internal sealed partial class PackageInstallWorkflowOwner
             catch (Exception stateFailure) when (failure != null) { throw new AggregateException(failure, stateFailure); }
             if (command == null) { batch.AlreadyOwned.UnionWith(state.Owned); }
             return new(state.Owned, batch.AlreadyOwned, state.Pending, failure)
-            { NewlyOwnedPackageMd5s = state.NewlyOwnedPackageMd5s, PendingPackageMd5s = state.PendingPackageMd5s };
+            { NewlyOwnedPackageMd5s = state.NewlyOwnedPackageMd5s, PendingPackageMd5s = state.PendingPackageMd5s, DeferredBodyMd5s = batch.DeferredBodyMd5s };
         }
 
         private void DeferNotification(Action notification, Exception failure, int noticeCount)

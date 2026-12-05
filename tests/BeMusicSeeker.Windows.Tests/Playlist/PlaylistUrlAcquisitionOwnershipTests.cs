@@ -785,6 +785,378 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(staging); }
     }
 
+    /// <summary>二つのHTTP応答を同時に待ち、後続差分の書庫を返す前に先着差分と本体を実ライブラリとDBへ確定します。後続差分も先行本体と同じ先へ導入し、同じZIPを順にドロップした結果と比較します。</summary>
+    [TestMethod]
+    public async Task CollectionParallelResponses_CommitTheEarlyDifferenceAndBodyBeforeReleasingTheSlowArchive()
+    {
+        const string title = "Early Song";
+        await using var collection = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await collection.InitializeAsync();
+        var dropScope = new ApplicationDatabaseScope();
+        await using var drop = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(dropScope, true, false);
+        drop.Options = drop.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        await drop.InitializeAsync();
+
+        byte[] difference = CollectionChartBytes(title, "early.wav", 2);
+        byte[] body = CollectionChartBytes(title, "early.wav", 1);
+        byte[] late = CollectionChartBytes(title, "early.wav", 3);
+        string differenceMd5 = Convert.ToHexStringLower(MD5.HashData(difference));
+        string bodyMd5 = Convert.ToHexStringLower(MD5.HashData(body));
+        string lateMd5 = Convert.ToHexStringLower(MD5.HashData(late));
+        (string Name, byte[] Content)[] bodyFiles = [("base.bms", body), ("early.wav", [5, 8]), ("readme.txt", [13])];
+        (string Name, byte[] Content)[] differenceFiles = [("patch.bms", difference), ("patch.txt", [21])];
+        (string Name, byte[] Content)[] lateFiles = [("late.bms", late), ("late.txt", [34])];
+        byte[] bodyZip = Archive(bodyFiles);
+        byte[] differenceZip = Archive(differenceFiles);
+        byte[] lateZip = Archive(lateFiles);
+        (string Path, string Md5)[] earlySongs = [($"{title}/base.bms", bodyMd5), ($"{title}/patch.bms", differenceMd5)];
+        (string Path, string Md5)[] expectedSongs = [.. earlySongs, ($"{title}/late.bms", lateMd5)];
+        (string Name, byte[] Content)[] earlyFiles = [.. bodyFiles, .. differenceFiles];
+        (string Name, byte[] Content)[] expectedFiles = [.. earlyFiles, .. lateFiles];
+
+        foreach ((string name, byte[] bytes) in new[] { ("body.zip", bodyZip), ("patch.zip", differenceZip), ("late.zip", lateZip) })
+        {
+            string archive = Path.Combine(drop.Root, name);
+            File.WriteAllBytes(archive, bytes);
+            Assert.IsTrue(drop.Owner.AcquireAndTryEnqueueDroppedPaths([archive]).Succeeded);
+            await drop.Owner.WaitForIdleAsync();
+            Assert.IsNull(drop.Failure, drop.Failure?.Exception.ToString());
+            Assert.IsTrue(drop.Result?.HasDurableCommit);
+        }
+        (string Path, string Md5)[] droppedSongs = VerifyPlacement(drop, dropScope, expectedFiles, expectedSongs);
+
+        Uri differenceUri = new("https://first.invalid/patch.zip");
+        Uri bodyUri = new("https://first.invalid/body.zip");
+        Uri lateUri = new("https://second.invalid/late.zip");
+        string staging = TempDirectoryPublisher.Get("collection-parallel");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        Add(differenceUri, differenceZip);
+        Add(bodyUri, bodyZip);
+        Add(lateUri, lateZip);
+        var fast = new HoldCollectionResponseGateway(gateway, differenceUri);
+        var slow = new HoldCollectionResponseGateway(fast, lateUri);
+        var earlyApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new RecordingCollectionSession(collection.Owner.AdmitPlaylistCollection(collection.Library).Session)
+        {
+            ApplyCompleted = result =>
+            {
+                if (result.Owned.Contains(differenceMd5)) { earlyApplied.TrySetResult(); }
+            }
+        };
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 2 },
+            new PlaylistUrlAcquisitionWorkflow(slow, _ => { }), dialogService: dialogs,
+            library: collection.Library, collectionInstall: _ => session);
+        PlaylistDetailRow earlyRow = new PlaylistDetailSourceRow(CreatePlaylistEntry(differenceMd5, bodyUri.AbsoluteUri, diffUrl: differenceUri.AbsoluteUri),
+            resolvedChart: null).CreateViewRow();
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([earlyRow, CollectionDiffRow(lateMd5, lateUri)]);
+        try
+        {
+            await AwaitMilestone(Task.WhenAll(fast.Started.Task, slow.Started.Task), "collection.parallel.requests");
+            CollectionAssert.AreEqual(Array.Empty<Uri>(), gateway.RequestedUris);
+            fast.Release.TrySetResult();
+            await AwaitMilestone(earlyApplied.Task, "collection.parallel.fast-apply");
+            Assert.IsFalse(slow.Release.Task.IsCompleted);
+            Assert.IsFalse(operation.IsCompleted);
+            CollectionAssert.AreEqual(new[] { differenceUri, bodyUri }, gateway.RequestedUris);
+            VerifyPlacement(collection, databaseScope, earlyFiles, earlySongs);
+
+            slow.Release.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsNull(collection.Failure, collection.Failure?.Exception.ToString());
+            Assert.IsFalse(collection.Library.OperationAdmission.IsActive);
+            CollectionAssert.AreEqual(new[] { differenceUri, bodyUri, lateUri }, gateway.RequestedUris);
+            CollectionAssert.AreEquivalent(droppedSongs, VerifyPlacement(collection, databaseScope, expectedFiles, expectedSongs));
+            Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 1, 0),
+                dialogs.Messages.Single().MessageBoxText);
+        }
+        finally
+        {
+            fast.Release.TrySetResult();
+            slow.Release.TrySetResult();
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(collection, staging); }
+        }
+
+        byte[] Archive((string Name, byte[] Content)[] files) =>
+            CollectionZip(files.Select(file => ($"{title}/{file.Name}", file.Content)).ToArray());
+
+        void Add(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes, writable: false)));
+
+        Task AwaitMilestone(Task signal, string name) => TestUiDispatcherHost.AwaitNotificationAsync(signal, operation, name)
+            .WaitAsync(TimeSpan.FromSeconds(12), TestContext.CancellationToken);
+
+        (string Path, string Md5)[] VerifyPlacement(PackageInstallComponentTestSupport.AutomaticContinuationFixture fixture,
+            ApplicationDatabaseScope scope, (string Name, byte[] Content)[] expectedContents, (string Path, string Md5)[] expectedRows)
+        {
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+            string destination = Path.Combine(fixture.LibraryRoot, title);
+            CollectionAssert.AreEquivalent(new[] { fixture.Destination, destination }, Directory.GetDirectories(fixture.LibraryRoot));
+            CollectionAssert.AreEquivalent(expectedContents.Select(file => file.Name).ToArray(), Directory.GetFiles(destination, "*", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(destination, path)).ToArray());
+            foreach ((string name, byte[] bytes) in expectedContents)
+            {
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(Path.Combine(destination, name)), name);
+            }
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.IsEmpty(db.Table<LR2SongDBExtended.install>().ToArray());
+            (string, string hash)[] songs = db.Table<LR2SongDB.song>().ToArray().Where(row => row.path != Path.Combine(fixture.Destination, "owned.bms"))
+                .Select(row => (Path.GetRelativePath(fixture.LibraryRoot, row.path).Replace('\\', '/'), row.hash)).ToArray();
+            CollectionAssert.AreEquivalent(expectedRows, songs);
+            return songs;
+        }
+    }
+
+    /// <summary>同じ書庫から別本体を選んだ差分も先行本体が導入されれば同じ先にまとまります。後続の選択MD5が解決しても、選択外の同梱譜面は最終受付で導入します。</summary>
+    [TestMethod]
+    public async Task CollectionReadyBodies_ReestimateTheNextDifferenceAgainstTheFirstBody()
+    {
+        const string title = "Shared Song";
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        byte[] differenceA = CollectionChartBytes(title, "alpha.wav", 2);
+        byte[] differenceB = CollectionChartBytes(title, "tone.wav", 3);
+        byte[] bodyA = CollectionChartBytes(title, "alpha.wav", 1);
+        byte[] extraB = CollectionChartBytes(title, "tone.wav", 4);
+        string a = Convert.ToHexStringLower(MD5.HashData(differenceA));
+        string b = Convert.ToHexStringLower(MD5.HashData(differenceB));
+        string bodyAMd5 = Convert.ToHexStringLower(MD5.HashData(bodyA));
+        string extraBMd5 = Convert.ToHexStringLower(MD5.HashData(extraB));
+        Uri patch = new("https://files.invalid/differences.zip");
+        Uri body = new("https://files.invalid/bodies.zip");
+        string staging = TempDirectoryPublisher.Get("collection-ready-bodies");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        Add(patch, CollectionZip(("PatchA/a-diff.bms", differenceA), ("PatchB/b-diff.bms", differenceB)));
+        Add(body, CollectionZip(("BodyA/a-base.bms", bodyA), ("BodyA/alpha.wav", [3]), ("BodyA/tone.wav", [5]),
+            ("BodyB/b-body.bms", differenceB), ("BodyB/b-extra.bms", extraB), ("BodyB/tone.wav", [5]), ("BodyB/readme.txt", [8])));
+        var held = new HoldCollectionResponseGateway(gateway, body);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 2 },
+            new PlaylistUrlAcquisitionWorkflow(held, _ => { }), dialogService: dialogs,
+            library: fixture.Library, collectionInstall: library => fixture.Owner.AdmitPlaylistCollection(library).Session);
+        PlaylistDetailRow Row(string md5) => new PlaylistDetailSourceRow(
+            CreatePlaylistEntry(md5, body.AbsoluteUri, diffUrl: patch.AbsoluteUri), resolvedChart: null).CreateViewRow();
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([Row(a), Row(b)]);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(held.Started.Task, operation, "collection.ready-bodies.request")
+                .WaitAsync(TimeSpan.FromSeconds(12), TestContext.CancellationToken);
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(a));
+            Assert.IsFalse(fixture.Library.GetOwnedChartHashIndexSnapshot().ContainsMd5(b));
+            held.Release.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            Assert.IsEmpty(fixture.Library.ChartPackagesPending);
+            CollectionAssert.AreEqual(new[] { patch, body }, gateway.RequestedUris);
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+
+            string destination = Path.Combine(fixture.LibraryRoot, title);
+            Assert.HasCount(2, Directory.GetDirectories(fixture.LibraryRoot));
+            CollectionAssert.AreEquivalent(new[] { "a-base.bms", "a-diff.bms", "b-diff.bms", "b-extra.bms", "alpha.wav", "tone.wav", "readme.txt" },
+                Directory.GetFiles(destination).Select(Path.GetFileName).ToArray());
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true),
+                fixture.Database).OpenSongDbReadOnly();
+            Assert.IsEmpty(db.Table<LR2SongDBExtended.install>().ToArray());
+            AssertSong("a-base.bms", bodyAMd5, bodyA);
+            AssertSong("a-diff.bms", a, differenceA);
+            AssertSong("b-diff.bms", b, differenceB);
+            AssertSong("b-extra.bms", extraBMd5, extraB);
+            CollectionAssert.AreEqual(new byte[] { 8 }, File.ReadAllBytes(Path.Combine(destination, "readme.txt")));
+            Assert.AreEqual(string.Format(Resources.Msg_PlaylistCollectionResultCounts, 2, 0, 2, 0, 0, 0)
+                + Environment.NewLine + string.Format(Resources.Msg_PlaylistCollectionResultAdditional, 2, 0),
+                dialogs.Messages.Single().MessageBoxText);
+
+            void AssertSong(string name, string hash, byte[] bytes)
+            {
+                string path = Path.Combine(destination, name);
+                Assert.AreEqual(path, db.Table<LR2SongDB.song>().Single(row => row.hash == hash).path);
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path), name);
+            }
+        }
+        finally
+        {
+            held.Release.TrySetResult();
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(fixture, staging); }
+        }
+
+        void Add(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes, writable: false)));
+    }
+
+    /// <summary>二行が同じ未登録差分を共有し、一行目でその一式が保留になっても、二行目のMD5を含む別本体は準備済みの受付で配置します。無関係な通信を待つ間にsongと実ファイルを確認し、保留行を重複登録しません。</summary>
+    [TestMethod]
+    public async Task CollectionReadyBodies_InstallsTheSecondBodyWhileItsSharedDifferenceIsPending()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        const string title = "Shared Difference";
+        byte[] a = CollectionChartBytes(title, "alpha.wav", 2);
+        byte[] b = CollectionChartBytes(title, "beta.wav", 3);
+        byte[] first = CollectionChartBytes(title, "alpha.wav", 1);
+        static string Md5(byte[] chart) => Convert.ToHexStringLower(MD5.HashData(chart));
+        string aMd5 = Md5(a), bMd5 = Md5(b);
+        Uri patch = new("https://files.invalid/differences.zip"), body = new("https://files.invalid/bodies.zip"),
+            slow = new("https://unused.invalid/unrelated.zip");
+        string staging = TempDirectoryPublisher.Get("collection-shared-pending");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        Add(patch, CollectionZip(("a.bms", a), ("b.bms", b)));
+        Add(body, CollectionZip(("First/first.bms", first), ("First/alpha.wav", [1]),
+            ("Second/selected-b.bms", b), ("Second/beta.wav", [2])));
+        Add(slow, CollectionZip(("note.txt", [7])));
+        var heldBody = new HoldCollectionResponseGateway(gateway, body);
+        var heldSlow = new HoldCollectionResponseGateway(heldBody, slow);
+        var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool applyingSecond = false;
+        string? registered = null;
+        var session = new RecordingCollectionSession(fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session)
+        {
+            BeforeApply = (choices, final) =>
+            {
+                applyingSecond = !final && choices.Count == 1 && choices[0].Md5 == bMd5 && choices[0].Body != null;
+                if (applyingSecond)
+                {
+                    using LR2SongDBExtended db = OpenDb();
+                    registered = db.Table<LR2SongDBExtended.install>().Single().path;
+                }
+                return Task.CompletedTask;
+            },
+            ApplyCompleted = _ => { if (applyingSecond) { retried.TrySetResult(); } }
+        };
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 3 },
+            new PlaylistUrlAcquisitionWorkflow(heldSlow, _ => { }), dialogService: new RecordingPlaylistUrlDialogService(),
+            library: fixture.Library, collectionInstall: _ => session);
+        PlaylistDetailRow Row(string md5) => new PlaylistDetailSourceRow(
+            CreatePlaylistEntry(md5, body.AbsoluteUri, diffUrl: patch.AbsoluteUri), resolvedChart: null).CreateViewRow();
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([Row(aMd5), Row(bMd5), CollectionDiffRow(new string('7', 32), slow)]);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(Task.WhenAll(heldBody.Started.Task, heldSlow.Started.Task),
+                operation, "collection.shared-pending.downloads").WaitAsync(TimeSpan.FromSeconds(12), TestContext.CancellationToken);
+            heldBody.Release.TrySetResult();
+            await TestUiDispatcherHost.AwaitNotificationAsync(retried.Task, operation, "collection.shared-pending.second-body")
+                .WaitAsync(TimeSpan.FromSeconds(12), TestContext.CancellationToken);
+            Assert.IsNotNull(registered);
+            Assert.AreEqual(0, session.FinalApplyCallCount);
+            using (LR2SongDBExtended db = OpenDb())
+            {
+                LR2SongDB.song? placed = db.Table<LR2SongDB.song>().SingleOrDefault(row => row.hash == bMd5);
+                Assert.IsNotNull(placed, "準備済みの本体にあるBを、別の通信が完了する前に配置します。");
+                Assert.AreEqual("selected-b.bms", Path.GetFileName(placed.path));
+                CollectionAssert.AreEqual(b, File.ReadAllBytes(placed.path));
+                Assert.IsTrue(db.Table<LR2SongDBExtended.install>().All(row => row.path == registered));
+            }
+            heldSlow.Release.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            using LR2SongDBExtended finalDb = OpenDb();
+            Assert.AreEqual(1, finalDb.Table<LR2SongDB.song>().Count(row => row.hash == bMd5));
+            Assert.IsTrue(finalDb.Table<LR2SongDBExtended.install>().All(row => row.path == registered));
+        }
+        finally
+        {
+            heldBody.Release.TrySetResult();
+            heldSlow.Release.TrySetResult();
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(fixture, staging); }
+        }
+
+        void Add(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes, writable: false)));
+        LR2SongDBExtended OpenDb() => new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+    }
+
+    /// <summary>二つの差分に一致した共通本体が検査後に既所持混在となっても、先に選び直した本体へ両差分を導入します。もう一方の新規本体は最終受付で初めて配置します。</summary>
+    [TestMethod]
+    public async Task CollectionReadyBodies_RegroupsAfterTheInspectedBodyBecomesMixed()
+    {
+        await using var fixture = new PackageInstallComponentTestSupport.AutomaticContinuationFixture(databaseScope, false, false);
+        await fixture.InitializeAsync();
+        const string title = "Regrouped Song";
+        byte[] a = CollectionChartBytes(title, "alpha.wav", 2);
+        byte[] b = CollectionChartBytes(title, "beta.wav", 3);
+        byte[] first = CollectionChartBytes(title, "alpha.wav", 1);
+        byte[] second = CollectionChartBytes("Separate Body", "beta.wav", 4);
+        byte[] prior = CollectionChartBytes("Prior", "prior.wav", 5);
+        static string Md5(byte[] chart) => Convert.ToHexStringLower(MD5.HashData(chart));
+        string staging = TempDirectoryPublisher.Get("collection-reselected-bodies");
+        Uri patch = new("https://files.invalid/differences.zip"), body = new("https://files.invalid/bodies.zip");
+        var gateway = new RecordingPlaylistUrlDownloadGateway(staging);
+        Add(patch, CollectionZip(("A/a.bms", a), ("A/beta.wav", [7]), ("B/b.bms", b)));
+        Add(body, CollectionZip(("Common/a.bms", a), ("Common/b.bms", b), ("Common/prior.bms", prior),
+            ("Common/alpha.wav", [1]), ("Common/beta.wav", [2]), ("Common/prior.wav", [3]),
+            ("First/first.bms", first), ("First/alpha.wav", [5]), ("Second/second.bms", second), ("Second/beta.wav", [8])));
+        var held = new HoldCollectionResponseGateway(gateway, body);
+        IPlaylistCollectionInstallSession inner = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
+        string priorArchive = Path.Combine(staging, "prior.zip");
+        File.WriteAllBytes(priorArchive, CollectionZip(("prior.bms", prior), ("prior.wav", [3])));
+        bool seeded = false;
+        LR2SongDB.song[]? beforeFinal = null;
+        var session = new RecordingCollectionSession(inner)
+        {
+            BeforeApply = async (choices, final) =>
+            {
+                if (final)
+                {
+                    using LR2SongDBExtended db = OpenDb();
+                    beforeFinal = db.Table<LR2SongDB.song>().ToArray();
+                }
+                else if (!seeded && choices.Any(choice => choice.Body != null))
+                {
+                    PlaylistCollectionArtifact seed = await inner.InspectAsync(priorArchive, default);
+                    PlaylistCollectionInstallResult installed = await inner.ApplyAsync([new(Md5(prior), seed)], false, default);
+                    seeded = installed.Owned.Contains(Md5(prior));
+                }
+            }
+        };
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            () => new PlaylistUrlAcquisitionOptionsSnapshot { EnabledCollectionSources = ["Urls"], CollectionConcurrency = 2 },
+            new PlaylistUrlAcquisitionWorkflow(held, _ => { }), dialogService: new RecordingPlaylistUrlDialogService(),
+            library: fixture.Library, collectionInstall: _ => session);
+        PlaylistDetailRow Row(byte[] chart) => new PlaylistDetailSourceRow(
+            CreatePlaylistEntry(Md5(chart), body.AbsoluteUri, diffUrl: patch.AbsoluteUri), resolvedChart: null).CreateViewRow();
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync([Row(a), Row(b)]);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(held.Started.Task, operation, "collection.reselected-bodies.request")
+                .WaitAsync(TimeSpan.FromSeconds(12), TestContext.CancellationToken);
+            held.Release.TrySetResult();
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            Assert.IsTrue(seeded);
+            Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            IReadOnlyList<PlaylistCollectionInstallChoice> prepared = session.Applies.First(batch => batch.Choices.Any(choice => choice.Body != null)).Choices;
+            CollectionAssert.AreEqual(new[] { Md5(a), Md5(b) }, prepared.Select(choice => choice.Md5).ToArray());
+            Assert.IsNotNull(beforeFinal);
+            Assert.IsFalse(beforeFinal.Any(row => row.hash == Md5(second)), "別の本体を最終受付前に配置しました。");
+            foreach ((string name, byte[] chart) in new[] { ("first.bms", first), ("a.bms", a), ("b.bms", b) })
+            {
+                string path = Path.Combine(fixture.LibraryRoot, title, name);
+                Assert.AreEqual(path, beforeFinal.Single(row => row.hash == Md5(chart)).path);
+                CollectionAssert.AreEqual(chart, File.ReadAllBytes(path));
+            }
+            CollectionAssert.AreEqual(new byte[] { 7 }, File.ReadAllBytes(Path.Combine(fixture.LibraryRoot, title, "beta.wav")));
+            using LR2SongDBExtended finalDb = OpenDb();
+            string secondPath = Path.Combine(fixture.LibraryRoot, "Separate Body", "second.bms");
+            Assert.AreEqual(Md5(second), finalDb.Find<LR2SongDB.song>(secondPath)?.hash);
+            CollectionAssert.AreEqual(second, File.ReadAllBytes(secondPath));
+            Assert.IsEmpty(finalDb.Table<LR2SongDBExtended.install>().ToArray());
+            CollectionAssert.AreEqual(new[] { patch, body }, gateway.RequestedUris);
+        }
+        finally
+        {
+            held.Release.TrySetResult();
+            try { await operation; }
+            finally { ReleaseCollectionTestInputs(fixture, staging); }
+        }
+
+        void Add(Uri uri, byte[] bytes) => gateway.AddResponse(uri, () => new AppHttpResponse(uri, new MemoryStream(bytes, writable: false)));
+        LR2SongDBExtended OpenDb() => new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+    }
+
     /// <summary>後続の選択本体と最終受付の追加本体から差分を推定します。配置後に初めて導入可能なコピーを選び、未確定の追加譜面と開始前の保留は実DBに残します。</summary>
     [TestMethod]
     [DoNotParallelize]
@@ -1516,6 +1888,8 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         internal List<(bool KeepUnresolved, IReadOnlyList<PlaylistCollectionInstallChoice> Choices)> Applies { get; } = [];
         internal int ApplyCallCount => Volatile.Read(ref applyCallCount);
         internal int FinalApplyCallCount => Volatile.Read(ref finalApplyCallCount);
+        internal Action<PlaylistCollectionInstallResult>? ApplyCompleted { get; init; }
+        internal Func<IReadOnlyList<PlaylistCollectionInstallChoice>, bool, Task>? BeforeApply { get; init; }
 
         public Task<bool> PrepareAsync(CancellationToken token) => session.PrepareAsync(token);
 
@@ -1534,13 +1908,16 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             return session.InspectBorrowedAsync(physicalPath, effectiveFileName, token, previouslyOpenedArchives);
         }
 
-        public Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices,
+        public async Task<PlaylistCollectionInstallResult> ApplyAsync(IReadOnlyList<PlaylistCollectionInstallChoice> choices,
             bool keepUnresolved, CancellationToken token, IReadOnlyCollection<PlaylistCollectionArtifact>? acquired = null)
         {
             Interlocked.Increment(ref applyCallCount);
             if (acquired != null) { Interlocked.Increment(ref finalApplyCallCount); }
             if (choices.Count > 0) { Applies.Add((keepUnresolved, choices)); }
-            return session.ApplyAsync(choices, keepUnresolved, token, acquired);
+            if (BeforeApply != null) { await BeforeApply(choices, acquired != null); }
+            PlaylistCollectionInstallResult result = await session.ApplyAsync(choices, keepUnresolved, token, acquired);
+            ApplyCompleted?.Invoke(result);
+            return result;
         }
 
         public void Dispose() => session.Dispose();

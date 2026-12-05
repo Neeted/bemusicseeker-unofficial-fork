@@ -747,6 +747,10 @@ internal sealed partial class PlaylistCollectionWorkflow(
         chosen.Sort((first, second) => first.Index.CompareTo(second.Index));
         using Activity activity = BeginActivity(PlaylistCollectionStage.Install, null, null);
         await ApplyAsync(chosen, keepUnresolved, token, ready).ConfigureAwait(false);
+        if (keepUnresolved && !installFailed && !token.IsCancellationRequested)
+        {
+            foreach (Target target in chosen.Where(target => target.Stage == Stage.BodyReady)) { prepared.Enqueue(target); }
+        }
     }
 
     private async Task FinalizeAcquiredAsync(Target[] targets)
@@ -778,7 +782,7 @@ internal sealed partial class PlaylistCollectionWorkflow(
             {
                 bool isPending = result.Pending.Contains(target.Md5);
                 if (isPending) { SetOutcome(target, Outcome.Pending); }
-                else if (applyToken.IsCancellationRequested || result.Failure != null) { continue; }
+                else if (applyToken.IsCancellationRequested || result.Failure != null || result.DeferredBodyMd5s.Contains(target.Md5)) { continue; }
                 else if (!keepUnresolved)
                 {
                     target.Stage = Stage.BodySearch;

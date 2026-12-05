@@ -49,25 +49,32 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
     }
 
-    /// <summary>共有の展開領域を回収するとき、実セッションの復旧候補として渡した子だけを変更せず保持し、それ以外の取得物を回収します。</summary>
+    /// <summary>復旧候補として渡したファイルと、同じ展開先の兄弟ファイルを元のバイト列で保持します。別に所有する入力は回収します。</summary>
     [TestMethod]
     public async Task PlaylistCollection_PreservesRecoveryFileWhenReleasingSiblingInputs()
     {
         await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
         await fixture.InitializeAsync();
         string root = TempDirectoryPublisher.Get("collection-fixture");
+        string other = TempDirectoryPublisher.Get("collection-unused");
         try
         {
             string retained = Path.Combine(root, "recovery", "restore.bms");
             Directory.CreateDirectory(Path.GetDirectoryName(retained) ?? throw new AssertFailedException());
             File.WriteAllBytes(retained, [1, 3, 9]);
-            string discarded = Path.Combine(root, "unused.zip");
-            File.WriteAllBytes(discarded, [2, 5]);
-            fixture.Library.ReleaseCollectionInputs([root], [retained]);
+            string sibling = Path.Combine(root, "unused.zip");
+            File.WriteAllBytes(sibling, [2, 5]);
+            File.WriteAllBytes(Path.Combine(other, "unused.zip"), [7]);
+            fixture.Library.ReleaseCollectionInputs([root, other], [retained]);
             CollectionAssert.AreEqual(new byte[] { 1, 3, 9 }, File.ReadAllBytes(retained));
-            Assert.IsFalse(File.Exists(discarded));
+            CollectionAssert.AreEqual(new byte[] { 2, 5 }, File.ReadAllBytes(sibling));
+            Assert.IsFalse(Directory.Exists(other));
         }
-        finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
+        finally
+        {
+            TempDirectoryPublisher.TryDeleteManagedPath(root);
+            TempDirectoryPublisher.TryDeleteManagedPath(other);
+        }
     }
 
     /// <summary>自動収集は実MD5が一致した単体を既存の確定先へ初段で導入し、再要求では受付時の既所持として返します。LR2の実song・folder行を局所反映し、前回のIncompleteと実行記録を保ちます。</summary>

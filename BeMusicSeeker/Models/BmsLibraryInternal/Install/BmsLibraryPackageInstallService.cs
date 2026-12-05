@@ -633,12 +633,11 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 直下譜面を単体化した場合も子を探索し、ディレクトリ全体を一パッケージとした場合は包含済みの子を重複発見しません。
     /// </summary>
     /// <param name="sourceScopes">要求内で取得済みのsource属性がある場合はentry分類へ共用します。非sourceの通常探索は従来どおりです。</param>
-    /// <param name="previews">収集が作品の相対配置を保つ場合だけ、発見時に解析したBMS/PMSのPREVIEWを要求内で受け取ります。</param>
     /// <param name="onInvalidChart">収集時に限り、入力不良と判定した譜面を発見の対象外にし、そのパスを返します。</param>
     internal ChartPackageDiscoveryResult SearchChartPackagesRecursivelyWithMetadata(string dirfullpath, bool recursive = false,
         IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, CancellationToken token = default,
-        IDictionary<PackageChartEntry, ChartResourceReference> previews = null, Action<string> onInvalidChart = null)
-        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, previews: previews, onInvalidChart: onInvalidChart);
+        Action<string> onInvalidChart = null)
+        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, onInvalidChart: onInvalidChart);
 
     /// <summary>収集で除外できる、解析器が譜面の内容に由来すると判定した失敗です。</summary>
     internal static bool IsCollectionChartInputFailure(string path, Exception failure)
@@ -656,7 +655,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
     /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
     /// </remarks>
-    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, IDictionary<PackageChartEntry, ChartResourceReference> previews = null, Action<string> onInvalidChart = null)
+    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, Action<string> onInvalidChart = null)
     {
         observedEntries ??= [];
         var result = new ChartPackageDiscoveryResult { ObservedEntries = observedEntries, SourceDirectory = directory };
@@ -707,7 +706,6 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             containsCharts = true;
             if (entry == null) { result.IsComplete = false; continue; }
-            if (previews != null && preview.HasValue) { previews.Add(entry, preview.Value); }
             directCharts.Add(entry);
             observedEntries.Add(entry);
             hasResources = hasResources || HasExistingPackageChartResources(entry) || HasExistingPreviewResource(entry, preview);
@@ -721,7 +719,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         var children = new List<ChartPackageDiscoveryResult>();
         foreach (string child in directories)
         {
-            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, previews: previews, onInvalidChart: onInvalidChart);
+            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, onInvalidChart: onInvalidChart);
             children.Add(discovered);
             result.IsComplete &= discovered.IsComplete;
             result.ContainsCharts |= discovered.ContainsCharts;
@@ -756,7 +754,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 別曲を一式にすると推定・導入が一つの導入先へ混ざって誤導入になるため、参照名の共通率や類似度ではなく完全一致だけで同じ作品と判断します。
     /// 単位は発見時に確定し、推定の後に組み替えません。
     /// </remarks>
-    internal static bool IsSingleWorkDirectCharts(IReadOnlyList<PackageChartEntry> directCharts)
+    private static bool IsSingleWorkDirectCharts(IReadOnlyList<PackageChartEntry> directCharts)
     {
         if (directCharts.Count == 1) { return true; }
         (string Title, string Artist)? shared = null;
@@ -3023,7 +3021,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <summary>
     /// auto-install 候補を一つの operation-scoped mutation session へ逐次追加します。
     /// 後続候補の重複判定には、この session で実際に physical success した chart のみを使用します。
-    /// 推定候補は初期分類で保留となった対象です。自動収集の最終受付では、本体の新規配置で既所持混在となった作品も推定します。
+    /// 自動収集は今回の配置で既所持混在となった作品も推定し、全譜面が所持済みとなった推定候補の保留登録を省きます。
     /// </summary>
     /// <param name="workflow">副作用なしに構築済みの auto-install workflow。</param>
     /// <param name="keepInstallablePackagesPending">install 可能 package を pending に残すか。</param>
@@ -3086,7 +3084,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                             .Where(successfulHashes.ContainsPrimaryHash)];
                         if (duplicateHashes.Count > 0)
                         {
-                            if (workflow.IsFinalCollectionBatch)
+                            if (workflow.CollectionStage != CollectionInstallStage.None)
                             {
                                 if (duplicateHashes.Count == packageHashes.Count) { continue; }
                                 // 固有譜面の残る作品は、新規配置後に通常の既所持混在として推定します。
@@ -3183,7 +3181,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
         }
         var applyStopwatch = Stopwatch.StartNew();
-        if (workflow.IsFinalCollectionBatch)
+        if (workflow.CollectionStage != CollectionInstallStage.None)
         {
             PrepareCollectionPendingAfterPlacement(workflow, result, pendingPackagesToAdd, estimateTargets, successfulHashes, token);
         }
@@ -3205,12 +3203,20 @@ internal sealed partial class BmsLibraryPackageInstallService
     private static void PrepareCollectionPendingAfterPlacement(AutoInstallWorkflowResult workflow, AutoInstallApplyResult result,
         List<ChartPackage> packagesToAdd, List<ChartPackage> estimateTargets, IPrimaryHashLookup successfulHashes, CancellationToken token)
     {
+        IEnumerable<string> UnownedHashes(ChartPackage package) => package.ChartEntries.Select(entry => entry.Chart.Md5)
+            .Where(hash => !string.IsNullOrEmpty(hash) && !workflow.InstalledChartLookup.ContainsPrimaryHash(hash) && !successfulHashes.ContainsPrimaryHash(hash));
+        if (workflow.CollectionStage == CollectionInstallStage.Selection)
+        {
+            // 初期分類と今回の配置で混在になった推定候補だけを再確認し、実配置の失敗・未処理による保留は維持する。
+            var coveredPackages = estimateTargets.Where(package => !UnownedHashes(package).Any()).ToHashSet();
+            packagesToAdd.RemoveAll(coveredPackages.Contains);
+            result.EstimateTargets.AddRange(workflow.CollectionRegisteredPendingPackages.Where(package => UnownedHashes(package).Any()));
+            return;
+        }
         var hashesByPackage = new Dictionary<ChartPackage, HashSet<string>>();
         foreach (ChartPackage package in packagesToAdd.Concat(workflow.CollectionRegisteredPendingPackages))
         {
-            hashesByPackage.Add(package, package.ChartEntries.Select(entry => entry.Chart.Md5)
-                .Where(hash => !string.IsNullOrEmpty(hash) && !workflow.InstalledChartLookup.ContainsPrimaryHash(hash) && !successfulHashes.ContainsPrimaryHash(hash))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+            hashesByPackage.Add(package, UnownedHashes(package).ToHashSet(StringComparer.OrdinalIgnoreCase));
         }
         packagesToAdd.RemoveAll(package => hashesByPackage[package].Count == 0);
         ChartPackage[] registered = [.. workflow.CollectionRegisteredPendingPackages.Where(package => hashesByPackage[package].Count > 0)];

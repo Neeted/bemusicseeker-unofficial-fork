@@ -89,7 +89,7 @@ internal sealed class PlaylistCollectionArtifact
     /// <summary>取得物の事前照合では、検査時に通常新規導入可能だったコピーを優先します。</summary>
     internal ChartPackage FindChart(string md5) => byMd5[md5].FirstOrDefault(installable.Contains) ?? byMd5[md5].FirstOrDefault();
 
-    /// <summary>同じ実MD5を含む新規可能作品を確認します。選択MD5が必須でない本体は、不足音源を実相対配置で補える一意な作品も採用します。</summary>
+    /// <summary>取得した差分に使える本体が検査時点であるかを判定します。導入時にはその受付の所持で選び直します。</summary>
     internal bool MatchesBody(PlaylistCollectionArtifact chart, string md5, bool requireSelectedMd5 = false) =>
         chart?.FindChart(md5) is ChartPackage diff && FindBody(diff, md5, installable, destinationAudioThreshold, requireSelectedMd5) != null;
 
@@ -177,6 +177,8 @@ internal sealed class PlaylistCollectionInstallBatch(IReadOnlyList<PlaylistColle
     internal IReadOnlySet<string> DestinationTypeRefusedSourcePaths { get; } = destinationTypeRefusedSourcePaths;
     /// <summary>受付中に所持済みと確認した選択MD5です。</summary>
     internal HashSet<string> AlreadyOwned { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>この受付で別の本体が先に選ばれ、次の受付で導入先を選び直す選択MD5です。</summary>
+    internal HashSet<string> DeferredBodyMd5s { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>今回の受付で選んだ、対象MD5の実譜面を含む作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
     internal List<(string Md5, ChartPackage Package)> SelectedCharts { get; } = [];
     /// <summary>今回の受付で処理した作品です。実際に保留へ公開されたかは実終端で確認します。</summary>
