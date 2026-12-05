@@ -10,28 +10,30 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class DialogRouteConsolidationTests
 {
-    private static readonly Regex[] LegacyRoutePatterns =
-    [
-        new Regex(@"DispatcherMessageBox\.Show", RegexOptions.Compiled),
-        new Regex(@"internal static class DispatcherMessageBox", RegexOptions.Compiled),
-        new Regex(@"internal static class UiDialogLegacyAdapter", RegexOptions.Compiled),
-        new Regex(@"UiDialogLegacyAdapter\.ShowMessageBox", RegexOptions.Compiled),
-        new Regex(@"System\.Windows\.MessageBox\.Show", RegexOptions.Compiled),
-        new Regex(@"(?<!Themed)MessageBox\.Show\(", RegexOptions.Compiled),
-        new Regex(@"new ConfirmationMessage", RegexOptions.Compiled),
-        new Regex(@"InteractionMessageAction<FrameworkElement>", RegexOptions.Compiled),
-        new Regex(@"RaiseInteractionMessageOnUiThread", RegexOptions.Compiled),
-        new Regex(@"InteractionMessageTrigger", RegexOptions.Compiled),
-        new Regex(@"MessageKey=", RegexOptions.Compiled),
-        new Regex(@"CommonOpenFileDialog", RegexOptions.Compiled),
-        new Regex(@"OpenFileDialog", RegexOptions.Compiled),
-        new Regex(@"OpenFolderDialog", RegexOptions.Compiled),
-        new Regex(@"SaveFileDialog", RegexOptions.Compiled),
-        new Regex(@"FolderBrowserDialog", RegexOptions.Compiled),
-        new Regex(@"\.ShowDialog\(", RegexOptions.Compiled),
-        new Regex(@"ProgressDialog\.Execute", RegexOptions.Compiled),
-        new Regex(@"ProgressDialog\.Current", RegexOptions.Compiled),
-    ];
+    private static readonly Regex LegacyRoutePattern = new(
+        @"DispatcherMessageBox\.Show"
+            + @"|internal static class DispatcherMessageBox"
+            + @"|internal static class UiDialogLegacyAdapter"
+            + @"|UiDialogLegacyAdapter\.ShowMessageBox"
+            + @"|System\.Windows\.MessageBox\.Show"
+            + @"|(?<!Themed)MessageBox\.Show\("
+            + @"|new ConfirmationMessage"
+            + @"|InteractionMessageAction<FrameworkElement>"
+            + @"|RaiseInteractionMessageOnUiThread"
+            + @"|InteractionMessageTrigger"
+            + @"|MessageKey="
+            + @"|CommonOpenFileDialog"
+            + @"|OpenFileDialog"
+            + @"|OpenFolderDialog"
+            + @"|SaveFileDialog"
+            + @"|FolderBrowserDialog"
+            + @"|\.ShowDialog\("
+            + @"|ProgressDialog\.Execute"
+            + @"|ProgressDialog\.Current",
+        RegexOptions.Compiled);
+
+    private static readonly Lazy<ILookup<Type?, (MethodBase Caller, MethodBase Callee)>> CompiledDialogCalls =
+        new(() => EnumerateDialogCalls().ToLookup(call => call.Callee.DeclaringType));
 
     /// <summary>本番の直接dialog呼出しを含むファイル集合を許可境界と照合し、機能側から調停処理を迂回する表示を検出します。</summary>
     [TestMethod]
@@ -53,17 +55,10 @@ public sealed class DialogRouteConsolidationTests
     [TestMethod]
     public void StandardMessageBox_IsLimitedToEmergencyDialog()
     {
-        Assembly productionAssembly = typeof(App).Assembly;
         IReadOnlyList<(MethodBase Caller, MethodBase Callee)> nativeMessageBoxCalls =
-            FindCallsTo(
-                productionAssembly,
-                method => method.DeclaringType == typeof(MessageBox)
-                    && method.Name == nameof(MessageBox.Show));
+            CompiledDialogCalls.Value[typeof(MessageBox)].ToList();
         IReadOnlyList<(MethodBase Caller, MethodBase Callee)> emergencyDialogCalls =
-            FindCallsTo(
-                productionAssembly,
-                method => method.DeclaringType == typeof(EmergencyDialog)
-                    && method.Name == nameof(EmergencyDialog.Show));
+            CompiledDialogCalls.Value[typeof(EmergencyDialog)].ToList();
 
         Assert.AreEqual(
             1,
@@ -104,11 +99,8 @@ public sealed class DialogRouteConsolidationTests
     [TestMethod]
     public void UiDialogCoordinator_IsConstructedOnlyByAllowedProductionOwners()
     {
-        Assembly productionAssembly = typeof(App).Assembly;
         IReadOnlyList<(MethodBase Caller, MethodBase Callee)> constructions =
-            FindCallsTo(
-                productionAssembly,
-                method => method is ConstructorInfo && method.DeclaringType == typeof(UiDialogCoordinator));
+            CompiledDialogCalls.Value[typeof(UiDialogCoordinator)].ToList();
         HashSet<Type> allowed =
         [
             typeof(App),
@@ -130,29 +122,23 @@ public sealed class DialogRouteConsolidationTests
                 + FormatCalls(constructions));
     }
 
-    private static IReadOnlyList<(MethodBase Caller, MethodBase Callee)> FindCallsTo(
-        Assembly assembly,
-        Func<MethodBase, bool> calleePredicate)
+    private static IEnumerable<(MethodBase Caller, MethodBase Callee)> EnumerateDialogCalls()
     {
-        List<(MethodBase Caller, MethodBase Callee)> calls = [];
-        foreach (Type type in assembly
-            .GetTypes()
-            .OrderBy(type => type.FullName ?? type.Name, StringComparer.Ordinal))
+        foreach (Type type in typeof(App).Assembly.GetTypes())
         {
-            foreach (MethodBase caller in EnumerateDeclaredMembers(type)
-                .OrderBy(method => DescribeMethod(method), StringComparer.Ordinal))
+            foreach (MethodBase caller in EnumerateDeclaredMembers(type))
             {
                 foreach (MethodBase callee in StartupLibraryConstructionTestSupport.EnumerateCalledMethods(caller))
                 {
-                    if (calleePredicate(callee))
+                    if ((callee.DeclaringType == typeof(MessageBox) && callee.Name == nameof(MessageBox.Show))
+                        || (callee.DeclaringType == typeof(EmergencyDialog) && callee.Name == nameof(EmergencyDialog.Show))
+                        || (callee.DeclaringType == typeof(UiDialogCoordinator) && callee is ConstructorInfo))
                     {
-                        calls.Add((caller, callee));
+                        yield return (caller, callee);
                     }
                 }
             }
         }
-
-        return calls;
     }
 
     private static IEnumerable<MethodBase> EnumerateDeclaredMembers(Type type)
@@ -201,6 +187,7 @@ public sealed class DialogRouteConsolidationTests
     {
         string[] descriptions = calls
             .Select(call => $"{DescribeMethod(call.Caller)} -> {DescribeMethod(call.Callee)}")
+            .Order(StringComparer.Ordinal)
             .ToArray();
         return descriptions.Length == 0
             ? "(no matching compiled call edges)"
@@ -227,13 +214,8 @@ public sealed class DialogRouteConsolidationTests
         string sourceRoot = Path.Combine(root, "BeMusicSeeker");
         return Directory.GetFiles(sourceRoot, "*.*", SearchOption.AllDirectories)
             .Where(path => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
-            .Select(path => new
-            {
-                AbsolutePath = path,
-                RelativePath = NormalizeRelativePath(GetRelativePath(root, path))
-            })
-            .Where(file => LegacyRoutePatterns.Any(pattern => pattern.IsMatch(File.ReadAllText(file.AbsolutePath))))
-            .Select(file => file.RelativePath)
+            .Where(path => LegacyRoutePattern.IsMatch(File.ReadAllText(path)))
+            .Select(path => NormalizeRelativePath(GetRelativePath(root, path)))
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToList();
     }
