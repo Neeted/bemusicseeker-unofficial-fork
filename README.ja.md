@@ -80,8 +80,6 @@
     - 基本的には [bms-score-uploader](https://github.com/Neeted/bms-score-uploader) のアプローチを踏襲すれば良さそう。
 2. LR2のライバル DB を song.db に取り込んで難易度表毎の WIN/LOSE フォルダを作る機能
 3. コース内容の表示、および順番編集機能
-4. ハードコードされているURL群のうち、リンク切れとなっているものの代替
-5.  `.wav` と `.ogg` が重複して存在している場合にどちらかに寄せる機能
 
 <div class="repository-only" markdown="1">
 
