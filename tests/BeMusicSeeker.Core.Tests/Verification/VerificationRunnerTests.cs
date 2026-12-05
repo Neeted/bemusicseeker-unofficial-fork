@@ -269,102 +269,176 @@ public sealed class VerificationRunnerTests
         }
     }
 
-    /// <summary>Fullは準備済候補を一回展開し、同じcatalog・installation・共有期限をReleaseの選択moduleへ渡して短IDと標準reportを集約します。</summary>
-    /// <remarks>commandのI/Oだけをfixtureへ向けます。実publishと公開候補のFull成功を代用する検査ではありません。</remarks>
+    /// <summary>Fullは準備済候補を展開し、同じcatalog・installation・共有期限で選択moduleを各一回実行し、短IDと標準reportを集約します。</summary>
+    /// <remarks>
+    /// B1は既定順に前の所有対象の終端を待ちます。B2はWindowsの全終端後にCoreとScenariosを並行に始め、
+    /// Coreが生存中でもScenariosの終端後にDesktopを始めます。B2は最後のWindowsの非ゼロ終了を記録して後続を続けます。
+    /// commandのI/Oだけをfixtureへ向けます。実publishと公開候補のFull成功を代用する検査ではありません。
+    /// </remarks>
     [TestMethod]
     [DataRow(1)]
-    [DataRow(8)]
+    [DataRow(2)]
     public async Task FullUsesPreparedArtifactsBeforeRunningEachSelectedModuleOnce(int budget)
     {
         string? originalDeadline = Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable);
-        using var distribution = new DistributionFixture();
-        (string Path, DistributionCatalog Catalog) prepared = await distribution.PrepareCatalogAsync();
-        DistributionArtifact metadata = distribution.CreateMetadataVariant(prepared.Catalog.Current);
-        // Fullはcatalogの生成元コミットを検査しないため、代替のHEADと異なる値でも成功し続けることを確かめます。
-        const string unrelatedSourceCommit = "fedcba9876543210fedcba9876543210fedcba98";
-        Assert.AreNotEqual(DistributionFixture.HeadCommit, unrelatedSourceCommit);
-        File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
-        using var fixture = new RunnerFixture(distribution)
+        var distribution = new DistributionFixture();
+        var owned = new ConcurrentQueue<KeyValuePair<string, OwnedProcess>>();
+        Task<VerificationRunResult>? execution = null;
+        bool parallel = budget > 1;
+        const string lastWindows = "Windows.Settings";
+        string[] windows = ["Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", lastWindows];
+        string[] expectedOrder = ["Core", .. windows, "Scenarios", "Desktop.E2E"];
+        var fixture = new RunnerFixture(distribution)
         {
             FormatInput = true,
             ScenarioIds = ["SC-01", "SC-02", "SC-05", "SC-09", "SC-10A", "SC-10B", "SC-10C", "SC-11", "SC-12", "SC-13", "SC-14", "SC-ExistingData", "SC-CurrentUpdate"],
         };
-        long firstModuleStart = 0;
-        // Scenariosの開始境界でWindows 6実行、Desktopの開始境界でScenariosが、それぞれ成功で終端済みかを記録する。
-        var started = new ConcurrentDictionary<string, OwnedProcess>();
-        bool windowsDoneAtScenarios = false, scenariosDoneAtDesktop = false;
-        fixture.AfterStart = (name, process) => started[name] = process;
-        fixture.BeforeStart = (name, _) =>
+        var violations = new ConcurrentQueue<string>();
+        string coreRelease = fixture.Path("Core-release");
+        string scenariosRelease = fixture.Path("Scenarios-release");
+        try
         {
-            if (name == "Core") { firstModuleStart = Stopwatch.GetTimestamp(); }
-            if (name == "Scenarios")
+            (string Path, DistributionCatalog Catalog) prepared = await distribution.PrepareCatalogAsync();
+            DistributionArtifact metadata = distribution.CreateMetadataVariant(prepared.Catalog.Current);
+            // Fullはcatalogの生成元コミットを検査しないため、代替のHEADと異なる値でも成功し続けることを確かめます。
+            const string unrelatedSourceCommit = "fedcba9876543210fedcba9876543210fedcba98";
+            Assert.AreNotEqual(DistributionFixture.HeadCommit, unrelatedSourceCommit);
+            File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
+            long firstModuleStart = 0;
+            // Coreの起動でScenariosの終端を、Desktopの起動でCoreの終端を許可する。
+            fixture.Configure = (name, command) => (parallel, name) switch
             {
-                windowsDoneAtScenarios = started.Count(item => item.Key.StartsWith("Windows.", StringComparison.Ordinal)) == 6
-                    && started.Where(item => item.Key.StartsWith("Windows.", StringComparison.Ordinal)).All(item => item.Value.Completion.IsCompletedSuccessfully);
-            }
-            if (name == "Desktop.E2E") { scenariosDoneAtDesktop = started.TryGetValue("Scenarios", out OwnedProcess? scenarios) && scenarios.Completion.IsCompletedSuccessfully; }
-        };
-        VerificationRunResult result = await VerificationRunner.ExecuteAsync(VerificationPlan.Create("full", budget, distributionCatalog: prepared.Path),
-            fixture.Run() with { TestTimeout = null });
-        Assert.AreEqual(0, result.ExitCode, result.PrimaryFailure?.ToString());
-        Assert.IsTrue(windowsDoneAtScenarios, "FullのScenariosはWindows 6実行がすべて終端してから開始します。");
-        Assert.IsTrue(scenariosDoneAtDesktop, "FullのDesktopはScenariosの終端後に開始します。");
-        foreach ((string Name, ProcessStartRequest Request) observed in fixture.Requests)
-        {
-            Assert.IsTrue(observed.Request.Environment.ContainsKey(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
-            string? exported = observed.Request.Environment[ProcessDeadline.SuiteDeadlineEnvironmentVariable];
-            if (observed.Name is "Scenarios" or "Desktop.E2E")
+                (true, lastWindows) => command with { ExitCode = 7 },
+                (true, "Core") => command with { Release = coreRelease, WritePath = scenariosRelease, WriteContent = "release" },
+                (true, "Scenarios") => command with { Release = scenariosRelease },
+                (true, "Desktop.E2E") => command with { WritePath = coreRelease, WriteContent = "release" },
+                _ => command,
+            };
+            fixture.AfterStart = (name, process) =>
             {
-                Assert.IsNotNull(exported);
-                string[] parts = exported.Split(';');
-                Assert.IsTrue(long.Parse(parts[0]["qpc:".Length..]) <= firstModuleStart,
-                    "後発UI module開始時に共通test段階の起算点を作り直しません。");
-                Assert.AreEqual(TimeSpan.FromSeconds(1380).Ticks, long.Parse(parts[1]["ticks:".Length..]));
-                Assert.IsTrue(ProcessDeadline.Import(exported).Remaining > TimeSpan.Zero);
+                if (IsTestModule(name)) { owned.Enqueue(new(name, process)); }
+            };
+            bool Completed(string name) => owned.Any(item => item.Key == name && item.Value.Completion.IsCompletedSuccessfully);
+            fixture.BeforeStart = (name, _) =>
+            {
+                if (!IsTestModule(name)) { return; }
+                Interlocked.CompareExchange(ref firstModuleStart, Stopwatch.GetTimestamp(), 0);
+                int index = Array.IndexOf(expectedOrder, name);
+                string[] predecessors = parallel ? name switch
+                {
+                    "Core" or "Scenarios" => windows,
+                    "Desktop.E2E" => ["Scenarios"],
+                    _ => [],
+                } : index > 0 ? [expectedOrder[index - 1]] : [];
+                foreach (string predecessor in predecessors.Where(item => !Completed(item)))
+                {
+                    violations.Enqueue($"{predecessor}の終端前に{name}を起動しました。");
+                }
+                if (parallel && ((name == "Core" && Completed("Scenarios")) || (name == "Scenarios" && Completed("Core"))))
+                {
+                    violations.Enqueue("CoreとScenariosは互いの終端を待たずに開始します。");
+                }
+                if (parallel && name == "Desktop.E2E" && !owned.Any(item => item.Key == "Core" && !item.Value.Completion.IsCompleted))
+                {
+                    violations.Enqueue("Coreの生存中にDesktop.E2Eを起動します。");
+                }
+            };
+            execution = VerificationRunner.ExecuteAsync(VerificationPlan.Create("full", budget, distributionCatalog: prepared.Path),
+                fixture.Run() with { TestTimeout = null });
+            VerificationRunResult result = await execution;
+            Assert.IsNull(result.PrimaryFailure);
+            Assert.IsNull(result.SummaryFailure);
+            Assert.AreEqual(parallel ? 1 : 0, result.ExitCode);
+            Assert.AreEqual(0, violations.Count, string.Join(Environment.NewLine, violations));
+            string? sharedDeadline = null;
+            foreach ((string Name, ProcessStartRequest Request) observed in fixture.Requests)
+            {
+                Assert.IsTrue(observed.Request.Environment.ContainsKey(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
+                string? exported = observed.Request.Environment[ProcessDeadline.SuiteDeadlineEnvironmentVariable];
+                if (observed.Name is "Scenarios" or "Desktop.E2E")
+                {
+                    Assert.IsNotNull(exported);
+                    sharedDeadline ??= exported;
+                    Assert.AreEqual(sharedDeadline, exported, "ScenariosとDesktopは同じテスト段階の期限を受け取ります。");
+                    string[] parts = exported.Split(';');
+                    Assert.IsTrue(long.Parse(parts[0]["qpc:".Length..]) <= firstModuleStart,
+                        "後発UI module開始時に共通test段階の起算点を作り直しません。");
+                    Assert.AreEqual(TimeSpan.FromSeconds(1380).Ticks, long.Parse(parts[1]["ticks:".Length..]));
+                    Assert.IsTrue(ProcessDeadline.Import(exported).Remaining > TimeSpan.Zero);
+                }
+                else { Assert.IsNull(exported); }
             }
-            else { Assert.IsNull(exported); }
+            Assert.AreEqual(originalDeadline, Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
+            string[] startOrder = fixture.Requests
+                .Where(item => item.Name is "style" or "whitespace" or "build" or "layout" || IsTestModule(item.Name))
+                .Select(item => item.Name).ToArray();
+            CollectionAssert.AreEqual(new[] { "build", "style", "whitespace", "build", "layout", "layout", "layout" }, startOrder[..7]);
+            if (parallel) { CollectionAssert.AreEquivalent(expectedOrder, startOrder[7..]); }
+            else { CollectionAssert.AreEqual(expectedOrder, startOrder[7..]); }
+            ProcessStartRequest style = fixture.Requests.Single(item => item.Name == "style").Request;
+            ProcessStartRequest whitespace = fixture.Requests.Single(item => item.Name == "whitespace").Request;
+            Assert.AreEqual(fixture.Path("BeMusicSeeker.sln"), style.Arguments[2]);
+            Assert.IsTrue(style.Arguments.Contains("--severity") && style.Arguments.Contains("error") && style.Arguments.Contains("--no-restore"));
+            Assert.AreEqual(System.IO.Path.GetDirectoryName(fixture.Path("BeMusicSeeker.sln")), whitespace.Arguments[2]);
+            Assert.IsTrue(whitespace.Arguments.Contains("--folder"));
+            Assert.IsFalse(whitespace.Arguments.Contains("--no-restore"));
+            Assert.IsFalse(style.Arguments.Contains("--include") || whitespace.Arguments.Contains("--include"));
+            CollectionAssert.AreEquivalent(expectedOrder, result.Modules.Select(module => module.Name).ToArray());
+            if (parallel)
+            {
+                VerificationCommandResult failed = result.Commands.Single(command => command.Name == lastWindows);
+                Assert.AreEqual(7, failed.Completion?.ExitCode);
+                Assert.IsNull(failed.OutputFailure);
+                Assert.IsNull(failed.CleanupFailure);
+                CollectionAssert.Contains(result.Modules.Single(module => module.Name == lastWindows).Errors.ToArray(), "process終了コード: 7");
+            }
+            Assert.IsTrue(result.Modules.Where(module => !parallel || module.Name != lastWindows).All(module => module.Passed));
+            CollectionAssert.AreEquivalent(fixture.ScenarioIds, result.Modules.Single(module => module.Name == "Scenarios").ScenarioIds?.ToArray());
+            CollectionAssert.AreEquivalent(new[] { "DT-01", "DT-02", "DT-03", "SC-16", "SC-15A", "SC-15C" },
+                result.Modules.Single(module => module.Name == "Desktop.E2E").ScenarioIds?.ToArray());
+            string catalogPath = prepared.Path;
+            string[] layoutCommands = fixture.Requests.Where(item => item.Name == "layout").Select(item => item.Request.Arguments[^1]).ToArray();
+            string[] expectedPackages = [prepared.Catalog.Current.PackagePath, prepared.Catalog.Next.PackagePath, metadata.PackagePath];
+            Assert.AreEqual(expectedPackages.Length, layoutCommands.Length);
+            for (int index = 0; index < expectedPackages.Length; index++)
+            {
+                StringAssert.Contains(layoutCommands[index], "Assert-PortableReleasePackageLayout '" + expectedPackages[index].Replace("'", "''") + "'");
+                StringAssert.Contains(layoutCommands[index], "portable-package-layout.ps1");
+                Assert.IsFalse(layoutCommands[index].Contains("publish.ps1", StringComparison.Ordinal));
+            }
+            Assert.AreEqual("payload", File.ReadAllText(fixture.Path("run/application/payload.txt")));
+            Assert.IsTrue(File.Exists(catalogPath));
+            foreach ((string _, ProcessStartRequest request) in fixture.Requests.Where(item => IsTestModule(item.Name)))
+            {
+                Assert.AreEqual(catalogPath, request.Environment[DistributionCatalog.EnvironmentVariable]);
+                Assert.AreEqual(fixture.Path("run/application"), request.Environment[ScenarioApplicationPaths.EnvironmentVariable]);
+                StringAssert.Contains(request.FileName, "Release");
+            }
+            using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
+            Assert.AreEqual(!parallel, summary.RootElement.GetProperty("passed").GetBoolean());
+            Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
+            Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
+            Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);
+            Assert.IsTrue(summary.RootElement.GetProperty("executionMs").GetDouble() > 0);
         }
-        Assert.AreEqual(originalDeadline, Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable));
-        string[] startOrder = fixture.Requests
-            .Where(item => item.Name is "style" or "whitespace" or "build" or "layout" || IsTestModule(item.Name))
-            .Select(item => item.Name).ToArray();
-        CollectionAssert.AreEqual(new[] { "build", "style", "whitespace", "build", "layout", "layout", "layout" }, startOrder[..7]);
-        // Windows 6実行はScenariosより前、ScenariosはDesktopより前に起動する。Windows実行どうしとCoreの順は契約に含めない。
-        CollectionAssert.AreEquivalent(new[] { "Core", "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings" }, startOrder[7..14]);
-        CollectionAssert.AreEqual(new[] { "Scenarios", "Desktop.E2E" }, startOrder[14..]);
-        ProcessStartRequest style = fixture.Requests.Single(item => item.Name == "style").Request;
-        ProcessStartRequest whitespace = fixture.Requests.Single(item => item.Name == "whitespace").Request;
-        Assert.AreEqual(fixture.Path("BeMusicSeeker.sln"), style.Arguments[2]);
-        Assert.IsTrue(style.Arguments.Contains("--severity") && style.Arguments.Contains("error") && style.Arguments.Contains("--no-restore"));
-        Assert.AreEqual(System.IO.Path.GetDirectoryName(fixture.Path("BeMusicSeeker.sln")), whitespace.Arguments[2]);
-        Assert.IsTrue(whitespace.Arguments.Contains("--folder"));
-        Assert.IsFalse(whitespace.Arguments.Contains("--no-restore"));
-        Assert.IsFalse(style.Arguments.Contains("--include") || whitespace.Arguments.Contains("--include"));
-        Assert.AreEqual(9, result.Modules.Count);
-        string catalogPath = prepared.Path;
-        string[] layoutCommands = fixture.Requests.Where(item => item.Name == "layout").Select(item => item.Request.Arguments[^1]).ToArray();
-        string[] expectedPackages = [prepared.Catalog.Current.PackagePath, prepared.Catalog.Next.PackagePath, metadata.PackagePath];
-        Assert.AreEqual(expectedPackages.Length, layoutCommands.Length);
-        for (int index = 0; index < expectedPackages.Length; index++)
+        finally
         {
-            StringAssert.Contains(layoutCommands[index], "Assert-PortableReleasePackageLayout '" + expectedPackages[index].Replace("'", "''") + "'");
-            StringAssert.Contains(layoutCommands[index], "portable-package-layout.ps1");
-            Assert.IsFalse(layoutCommands[index].Contains("publish.ps1", StringComparison.Ordinal));
+            if (execution is not null)
+            {
+                try
+                {
+                    if (parallel)
+                    {
+                        foreach (string path in new[] { scenariosRelease, coreRelease }.Where(path => !File.Exists(path)))
+                        {
+                            File.WriteAllText(path, "release");
+                        }
+                    }
+                }
+                finally { await ConfirmOwnedTerminationAsync(owned, [], await execution); }
+            }
+            distribution.Dispose();
         }
-        Assert.AreEqual("payload", File.ReadAllText(fixture.Path("run/application/payload.txt")));
-        Assert.IsTrue(File.Exists(catalogPath));
-        foreach ((string _, ProcessStartRequest request) in fixture.Requests.Where(item => IsTestModule(item.Name)))
-        {
-            Assert.AreEqual(catalogPath, request.Environment[DistributionCatalog.EnvironmentVariable]);
-            Assert.AreEqual(fixture.Path("run/application"), request.Environment[ScenarioApplicationPaths.EnvironmentVariable]);
-            StringAssert.Contains(request.FileName, "Release");
-        }
-        using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
-        Assert.IsTrue(summary.RootElement.GetProperty("passed").GetBoolean());
-        Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
-        Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
-        Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);
-        Assert.IsTrue(summary.RootElement.GetProperty("executionMs").GetDouble() > 0);
     }
 
     /// <summary>Fullの候補検査が失敗するとtestを起動せず、publishや再取得で補わず、summaryにも非成功を残します。</summary>
@@ -669,7 +743,7 @@ public sealed class VerificationRunnerTests
     /// <summary>B1では全体を一つずつ逐次に実行し、B8（UI枠4）ではDailyを最初の枠で開始してからWindows 6実行を計画順に枠へ入れ、各実行の全child終端だけで枠を解放します。</summary>
     /// <remarks>
     /// B8ではCoreが枠の外で並行します。root先行終了の検査はWindows.ShellWorkspaceで行います。
-    /// 要求順の誤り、枠の数の誤り、rootの終了だけでの枠の解放、Windows実行の領域・settingsの共有を検出します。B1の実行順は契約に含めず、観測した起動に応じて解放します。
+    /// 要求順の誤り、枠の数の誤り、rootの終了だけでの枠の解放、Windows実行の領域・settingsの共有を検出します。B1は既定順で要求します。
     /// </remarks>
     [TestMethod]
     [DataRow(1)]
@@ -760,12 +834,10 @@ public sealed class VerificationRunnerTests
             Assert.IsFalse(startedWhilePreviousRunning, "B1で先行の実行の終端前に次を起動しました。");
             Assert.AreEqual(8, result.Modules.Count);
             CollectionAssert.AreEquivalent(gated, result.Modules.Select(module => module.Name).ToArray());
-            CollectionAssert.AreEquivalent(gated, fixture.Requests.Where(item => IsTestModule(item.Name)).Select(item => item.Name).ToArray(), "各実行はちょうど一度起動します。");
-            if (budget != 1)
-            {
-                CollectionAssert.AreEqual(new[] { "Scenarios", "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings" },
-                    fixture.Requests.Where(item => item.Name is "Scenarios" || item.Name.StartsWith("Windows.", StringComparison.Ordinal)).Select(item => item.Name).ToArray());
-            }
+            string[] expectedOrder = budget == 1 ? gated :
+                ["Core", "Scenarios", "Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", "Windows.Settings"];
+            CollectionAssert.AreEqual(expectedOrder, fixture.Requests.Where(item => IsTestModule(item.Name)).Select(item => item.Name).ToArray(),
+                "各実行を既定順で一度ずつ起動します。");
             ProcessStartRequest[] windows = fixture.Requests.Where(item => item.Name.StartsWith("Windows.", StringComparison.Ordinal)).Select(item => item.Request).ToArray();
             Assert.AreEqual(1, windows.Select(request => request.FileName).Distinct().Count());
             Assert.AreEqual(6, windows.Select(request => request.Environment[TestRunDirectory.EnvironmentVariable]).Distinct().Count());

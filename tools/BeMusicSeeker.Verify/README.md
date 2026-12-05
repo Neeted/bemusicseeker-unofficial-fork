@@ -197,9 +197,9 @@ Windowsは同じアセンブリを、クラスに付けた `TestCategory` で次
 一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないクラスは `Windows.Remaining` へ入り、追加のfilterのOR全体を各実行の分類条件とANDします。
 
 - CPU予算Bを1〜16へ制限し、UIを使う実行の同時数Wは `clamp(B/2の整数部, 1, 7)`、Coreは `max(1, B-W+1)` workerです。
-- CoreとUIを使う実行を並行させます。`dev`・`verify` のDaily Scenariosは同じ上限のUI枠への最初の要求として開始し、Windowsの6実行が上の順で続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で終え、排他を取得するWindowsのケースが段階の終盤で最長の実行を待たせないようにします。
-- `full` だけは、全Windows実行の所有対象が終端した後にScenariosを開始します。
-- B=1のときだけ全体を逐次実行し、W=1でも要求を省略しません。
+- Bが2以上の `dev`・`verify` ではCoreを先に起動し、UI枠ではDaily Scenariosを最初に開始してからWindowsの6実行が上の順で続きます。Scenariosはmodule全体で利用者セッションの排他を持つため、段階の冒頭で実行し、排他を取得するWindowsのケースの待機が段階の終盤に残らないようにします。
+- Bが2以上の `full` では、全Windows実行の所有対象が終端してから、CoreとScenariosを互いの終端を待たずに開始します。Scenariosの所有対象が終端するとDesktopを開始します。DesktopはCoreと並行できます。
+- B=1ではCore、上表のWindowsの6実行、Scenarios、選択時のDesktopの順に一つずつ実行します。前の実行の所有対象が終端したら次を開始します。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有し、ExecutionId別にrunsettings・TRX・実行領域・profile・Jobを分離します。
 
 各moduleは直接実行でも、同じドライブ直下の基底に専有の実行領域を準備します。リポジトリの監視下やOSのシステム一時フォルダーへケース入力を置きません。

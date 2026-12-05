@@ -167,6 +167,8 @@ C# の正規形は [`.editorconfig`](../../../.editorconfig) を正本とし、�
 1. `prepare-candidate` が、公開可能なHTML付きのCurrent、固定のLegacy、試験用のNextと、それらを記録する配布候補の目録を先に生成する。
 2. `full` は全体の自動整形・Releaseビルドの後、絶対パスで指定した配布候補の目録を検査し、候補を展開・接続する。製品のpublishやZIPの再生成は行わない。
 3. Core・Scenarios・Desktopを各一回、Windowsを重複のない6実行で実行する。環境・性能の明示suiteは含めない。
+   - CPU予算が2以上なら、全Windows実行の所有対象が終端してから、CoreとScenariosを互いの終端を待たずに開始する。DesktopはScenariosの所有対象が終端してから開始する。
+   - CPU予算が1なら、Core、Windowsの6実行、Scenarios、Desktopの順に一つずつ実行し、次の実行の前に先行の所有対象の終端を待つ。
 
 ScenariosとDesktopの必須ID、各段階とケースの制限時間、候補の展開と受渡しは[検証入口の説明](../../../tools/BeMusicSeeker.Verify/README.md)を正本とします。期限と選択は [VerificationPlan](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationPlan.cs) と [VerificationRunner](../../../tests/BeMusicSeeker.TestSupport/Verification/VerificationRunner.cs) が所有します。
 

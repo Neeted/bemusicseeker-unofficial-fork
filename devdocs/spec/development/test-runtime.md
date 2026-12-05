@@ -52,8 +52,9 @@ Windowを使わなくしたことだけで `DoNotParallelize` を外さず、設
 標準入口は、次の分割でmoduleを実行します。具体的なworker数の算出と実行順の詳細は[所有と判定](../../../tools/BeMusicSeeker.Verify/README.md#所有と判定)に示します。
 
 - Windows moduleは同じアセンブリを、クラス単位のカテゴリ `Windows.ShellWorkspace`・`Windows.Shell`・`Windows.Library`・`Windows.SettingsCompletion`・`Windows.Settings` の5実行と、5カテゴリすべての否定である `Windows.Remaining` の計6実行に分け、各実行を1workerで動かします。一つのクラス・メソッドが持つ分類カテゴリは高々一つで、どのケースもちょうど一つの実行に入ります。カテゴリのないケースは `Windows.Remaining` へ入ります。追加のfilterは、各実行の分類条件とANDで組み合わせます。
-- CoreはWindowsと並行し、複数workerで実行します。走査・同期などの製品パイプラインはブロッキング段を専用スレッドで実行するため、テストプロセスでスレッドプールのworker下限を変更しません。
-- `dev`・`verify` のDaily Scenariosは、UIを使う実行の最初の枠で開始します。module全体で利用者セッションの排他を持つため、排他を取得するWindowsのケースとの重なりを段階の冒頭に限ります。`full` では、Windowsの全実行が終端してからScenariosを開始し、Scenariosの後にDesktopを実行します。
+- CPU予算が2以上の `dev`・`verify` では、Coreを先に起動し、Daily ScenariosをUIの最初の枠で開始してからWindowsの実行を続けます。Daily Scenariosはmodule全体で利用者セッションの排他を持つため、排他を取得するWindowsのケースとの重なりを段階の冒頭に限ります。
+- CPU予算が2以上の `full` では、全Windows実行の所有対象が終端した後、CoreとScenariosを互いの終端を待たずに開始します。DesktopはScenariosの所有対象が終端してから開始します。CPU予算が1のときは、Core、Windowsの6実行、Scenarios、選択時のDesktopの順に、先行の所有対象の終端を待って一つずつ実行します。
+- Coreのworker数はCPU予算に応じて決まります。走査・同期などの製品パイプラインはブロッキング段を専用スレッドで実行するため、テストプロセスでスレッドプールのworker下限を変更しません。
 - 同じprojectを実行ごとに別々にビルドせず、全実行で一つのビルド結果を共有します。実行ごとにrunsettings・TRX・実行領域・profile・プロセスの所有単位を分けます。
 
 ケースの分配はMTPのメソッド単位の並列化へ任せ、`DoNotParallelize` は標準属性として扱います。
