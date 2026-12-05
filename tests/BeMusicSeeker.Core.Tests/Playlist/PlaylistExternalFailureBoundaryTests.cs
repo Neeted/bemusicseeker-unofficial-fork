@@ -31,6 +31,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
     /// 全対象失敗も全件成功とは通知しません。明示的な再取得では同じ表の失敗状態が解消します。
     /// 進捗表示が失敗する行でも対象成否・DB・後続購読者への終端を保ち、成功した次操作へ失敗を持ち越しません。
     /// 原因一覧外の実NULパス失敗と起動schedulerの実work Taskも同じ混在入力で確認します。
+    /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。
     /// HTTPは既存loopback fixture、JSONは実ファイルを使い、WPF Windowや外部ネットワークは使いません。
     /// </summary>
     [TestMethod]
@@ -72,7 +73,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
         PlaylistWorkspaceViewModel? workspace = null;
         Func<Task>? scheduledWork = null;
         Task? startupTask = null;
-        var auxiliaryTasks = new ConcurrentQueue<Task>();
+        var reservedTasks = new ReservedBackgroundTaskJoin();
         TestBmsPlaylist? acceptedPlaylist = null;
         TestBmsLibrary? acceptedLibrary = null;
         Exception? primary = null;
@@ -94,7 +95,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             acceptedLibrary = library;
             var playlist = new TestBmsPlaylist(databaseScope, songPath, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), CreateDeterministicLr2PlaylistFolderSynchronizationPort(databaseScope, songPath, CustomFolderOutputPhysicalSurface.Empty), settings: settings, uiScheduler: new TestUiScheduler(() => null));
             acceptedPlaylist = playlist;
-            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { auxiliaryTasks.Enqueue(Task.Run(work)); return true; };
+            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => reservedTasks.Reserve(work);
             BMSTable good = await SingleRequestHttpServer.AwaitOperationAsync(playlist.ExternalSyncOwner.LoadExternalTableAsync(new Uri(header), cancellationToken: httpOperation.Token), httpRequests, httpOperation.Token);
             BMSTable bad = await SingleRequestHttpServer.AwaitOperationAsync(playlist.ExternalSyncOwner.LoadExternalTableAsync(new Uri(badHeader), cancellationToken: httpOperation.Token), httpRequests, httpOperation.Token);
             good.playlist_id = 7901;
@@ -257,6 +258,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             bool freshAdmissionAccepted = playlist.TryEnterPlaylistMutation(out IDisposable freshAdmission);
             freshAdmission?.Dispose();
             Assert.IsTrue(freshAdmissionAccepted);
+            await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
         catch (Exception error) { primary = error; throw; }
         finally
@@ -280,7 +282,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
                     await Clean(workspace.WaitForDetailBuildIdleAsync); await Clean(workspace.WaitForPlaylistSummaryDataBuildIdleAsync); await Clean(workspace.WaitForPlaylistReloadCleanupIdleAsync);
                     await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); workspace.RefreshPlaylistTreeTables(null); workspace.Dispose(); return Task.CompletedTask; });
                 }
-                while (auxiliaryTasks.TryDequeue(out Task? task)) { await Clean(() => task); }
+                if (acceptedPlaylist != null) { await reservedTasks.JoinAfterShutdownAsync(acceptedPlaylist.StartupReadiness.ShutdownToken, Clean); }
                 acceptedPlaylist?.RequestShutdown("source-failure-test"); acceptedLibrary?.RequestShutdown("source-failure-test");
 
                 await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); Directory.Delete(directory, recursive: true); migrationWorkspace.Dispose(); return Task.CompletedTask; });
@@ -454,7 +456,8 @@ public sealed class PlaylistExternalFailureBoundaryTests
         }
     }
 
-    /// <summary>登録済みfile/HTTPの通常同期・手動再取得で任意日時だけを省略し、全行・旧adddate/memo・DB・非失敗STATUS/receipt・次受付を保ちます。</summary>
+    /// <summary>登録済みfile/HTTPの通常同期・手動再取得で任意日時だけを省略し、全行・旧adddate/memo・DB・非失敗STATUS/receipt・次受付を保ちます。
+    /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
@@ -473,7 +476,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
 
         string directory = Path.Combine(migrationWorkspace.RootDirectory, nameof(PlaylistExternalFailureBoundaryTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var tasks = new ConcurrentQueue<Task>();
+        var reservedTasks = new ReservedBackgroundTaskJoin();
         TestBmsPlaylist? playlist = null; TestBmsLibrary? library = null; PlaylistWorkspaceViewModel? workspace = null;
         SingleRequestHttpServer? server = null;
         Exception? primary = null;
@@ -489,7 +492,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             File.WriteAllText(headerPath, validHeader); File.WriteAllText(dataPath, originalRows);
             playlist = new TestBmsPlaylist(databaseScope, path, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false }, settings: settings, uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };
-            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { tasks.Enqueue(Task.Run(work)); return true; };
+            playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => reservedTasks.Reserve(work);
             library = new TestBmsLibrary(databaseScope, path, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: settings);
             var old = new BMSTable(validHeader, null, new Uri(headerPath), originalRows)
             { playlist_id = 7910, last_update = new DateTime(2021, 2, 3), is_bmt_output = false };
@@ -533,6 +536,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             File.WriteAllText(headerPath, validHeader); File.WriteAllText(dataPath, originalRows);
             await SingleRequestHttpServer.AwaitOperationAsync(workspace.ResyncPlaylistsAsync([current]), httpRequests, httpOperation.Token);
             Assert.IsFalse(workspace.CapturePlaylistSyncStatusSnapshot()["id:7910"].HasFailureStatus);
+            await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
         catch (Exception error) { primary = error; throw; }
         finally
@@ -555,7 +559,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
                     await Clean(workspace.WaitForDetailBuildIdleAsync); await Clean(workspace.WaitForPlaylistSummaryDataBuildIdleAsync); await Clean(workspace.WaitForPlaylistReloadCleanupIdleAsync);
                     await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); workspace.RefreshPlaylistTreeTables(null); workspace.Dispose(); return Task.CompletedTask; });
                 }
-                while (tasks.TryDequeue(out Task? task)) { await Clean(() => task); }
+                if (playlist != null) { await reservedTasks.JoinAfterShutdownAsync(playlist.StartupReadiness.ShutdownToken, Clean); }
                 playlist?.RequestShutdown("compatible-date-sync"); library?.RequestShutdown("compatible-date-sync");
 
                 await Clean(() => { httpCleanup.Token.ThrowIfCancellationRequested(); Directory.Delete(directory, recursive: true); migrationWorkspace.Dispose(); return Task.CompletedTask; });
