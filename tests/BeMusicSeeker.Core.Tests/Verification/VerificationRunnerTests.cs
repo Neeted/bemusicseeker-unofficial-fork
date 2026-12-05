@@ -328,13 +328,15 @@ public sealed class VerificationRunnerTests
 
     /// <summary>Fullは準備済候補を展開し、同じcatalog・installation・共有期限で選択moduleを各一回実行し、短IDと標準reportを集約します。</summary>
     /// <remarks>
-    /// B1は既定順に前の所有対象の終端を待ちます。B2はWindowsの全終端後にCoreとScenariosを並行に始め、
+    /// B1は既定順に前の所有対象の終端を待ちます。B2とB8はWindowsの全終端後にCoreとScenariosを並行に始め、
     /// Coreが生存中でもScenariosの終端後にDesktopを始めます。B2は最後のWindowsの非ゼロ終了を記録して後続を続けます。
+    /// B8は4枠でWindowsを実行し、全9実行の結果を成功として集約します。
     /// commandのI/Oだけをfixtureへ向けます。実publishと公開候補のFull成功を代用する検査ではありません。
     /// </remarks>
     [TestMethod]
     [DataRow(1)]
     [DataRow(2)]
+    [DataRow(8)]
     public async Task FullUsesPreparedArtifactsBeforeRunningEachSelectedModuleOnce(int budget)
     {
         string? originalDeadline = Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable);
@@ -342,6 +344,7 @@ public sealed class VerificationRunnerTests
         var owned = new ConcurrentQueue<KeyValuePair<string, OwnedProcess>>();
         Task<VerificationRunResult>? execution = null;
         bool parallel = budget > 1;
+        bool failLastWindows = budget == 2;
         const string lastWindows = "Windows.Settings";
         string[] windows = ["Windows.ShellWorkspace", "Windows.Shell", "Windows.Library", "Windows.Remaining", "Windows.SettingsCompletion", lastWindows];
         string[] expectedOrder = ["Core", .. windows, "Scenarios", "Desktop.E2E"];
@@ -363,12 +366,12 @@ public sealed class VerificationRunnerTests
             File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { CurrentWithMetadata = metadata, SourceCommit = unrelatedSourceCommit }));
             long firstModuleStart = 0;
             // Coreの起動でScenariosの終端を、Desktopの起動でCoreの終端を許可する。
-            fixture.Configure = (name, command) => (parallel, name) switch
+            fixture.Configure = (name, command) => name switch
             {
-                (true, lastWindows) => command with { ExitCode = 7 },
-                (true, "Core") => command with { Release = coreRelease, WritePath = scenariosRelease, WriteContent = "release" },
-                (true, "Scenarios") => command with { Release = scenariosRelease },
-                (true, "Desktop.E2E") => command with { WritePath = coreRelease, WriteContent = "release" },
+                lastWindows when failLastWindows => command with { ExitCode = 7 },
+                "Core" when parallel => command with { Release = coreRelease, WritePath = scenariosRelease, WriteContent = "release" },
+                "Scenarios" when parallel => command with { Release = scenariosRelease },
+                "Desktop.E2E" when parallel => command with { WritePath = coreRelease, WriteContent = "release" },
                 _ => command,
             };
             fixture.AfterStart = (name, process) =>
@@ -405,7 +408,7 @@ public sealed class VerificationRunnerTests
             VerificationRunResult result = await execution;
             Assert.IsNull(result.PrimaryFailure);
             Assert.IsNull(result.SummaryFailure);
-            Assert.AreEqual(parallel ? 1 : 0, result.ExitCode);
+            Assert.AreEqual(failLastWindows ? 1 : 0, result.ExitCode);
             Assert.AreEqual(0, violations.Count, string.Join(Environment.NewLine, violations));
             string? sharedDeadline = null;
             foreach ((string Name, ProcessStartRequest Request) observed in fixture.Requests)
@@ -441,7 +444,7 @@ public sealed class VerificationRunnerTests
             Assert.IsFalse(whitespace.Arguments.Contains("--no-restore"));
             Assert.IsFalse(style.Arguments.Contains("--include") || whitespace.Arguments.Contains("--include"));
             CollectionAssert.AreEquivalent(expectedOrder, result.Modules.Select(module => module.Name).ToArray());
-            if (parallel)
+            if (failLastWindows)
             {
                 VerificationCommandResult failed = result.Commands.Single(command => command.Name == lastWindows);
                 Assert.AreEqual(7, failed.Completion?.ExitCode);
@@ -449,7 +452,7 @@ public sealed class VerificationRunnerTests
                 Assert.IsNull(failed.CleanupFailure);
                 CollectionAssert.Contains(result.Modules.Single(module => module.Name == lastWindows).Errors.ToArray(), "process終了コード: 7");
             }
-            Assert.IsTrue(result.Modules.Where(module => !parallel || module.Name != lastWindows).All(module => module.Passed));
+            Assert.IsTrue(result.Modules.Where(module => !failLastWindows || module.Name != lastWindows).All(module => module.Passed));
             CollectionAssert.AreEquivalent(fixture.ScenarioIds, result.Modules.Single(module => module.Name == "Scenarios").ScenarioIds?.ToArray());
             CollectionAssert.AreEquivalent(new[] { "DT-01", "DT-02", "DT-03", "SC-16", "SC-15A", "SC-15C" },
                 result.Modules.Single(module => module.Name == "Desktop.E2E").ScenarioIds?.ToArray());
@@ -472,7 +475,7 @@ public sealed class VerificationRunnerTests
                 StringAssert.Contains(request.FileName, "Release");
             }
             using var summary = JsonDocument.Parse(File.ReadAllText(fixture.Path("run/summary.json")));
-            Assert.AreEqual(!parallel, summary.RootElement.GetProperty("passed").GetBoolean());
+            Assert.AreEqual(!failLastWindows, summary.RootElement.GetProperty("passed").GetBoolean());
             Assert.AreEqual(1380d, summary.RootElement.GetProperty("testTimeoutSeconds").GetDouble());
             Assert.IsTrue(summary.RootElement.GetProperty("testStageStartTimestamp").GetInt64() <= firstModuleStart);
             Assert.IsTrue(summary.RootElement.GetProperty("distributionMs").GetDouble() > 0);
