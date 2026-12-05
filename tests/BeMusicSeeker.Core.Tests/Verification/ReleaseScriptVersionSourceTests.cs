@@ -127,47 +127,6 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// 互換versionファイルと任意metadataプロパティがない通常packageだけの入力でdraftを作成し、不要な入力を必須にする誤りを検出する。
-    /// </summary>
-    /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
-    [TestMethod]
-    public async Task CreateDraftDoesNotRequireCompatibilityVersionFile()
-    {
-        await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
-        {
-            JsonObject catalog = JsonNode.Parse(File.ReadAllText(fixture.CatalogPath))?.AsObject()
-                ?? throw new InvalidDataException("catalog がありません。");
-            catalog.Remove("CurrentWithMetadata");
-            File.WriteAllText(fixture.CatalogPath, catalog.ToJsonString());
-
-            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
-
-            AssertSuccess(result);
-            Assert.IsTrue(File.Exists(fixture.UpdateManifestPath), result.CombinedOutput);
-            Assert.AreEqual(await fixture.HeadCommitAsync(), await fixture.LocalTagCommitAsync(Tag));
-        });
-    }
-
-    /// <summary>
-    /// 互換versionファイルが残る入力でもその内容を保持し、新版の正本値で旧互換データを書き換える誤りを検出する。
-    /// </summary>
-    /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
-    [TestMethod]
-    public async Task CreateDraftLeavesCompatibilityVersionFileUnchanged()
-    {
-        await RunCaseAsync(false, RepositoryStart.WithCompatibilityFile, async fixture =>
-        {
-            string compatibilityPath = Path.Combine(fixture.Root, "version.txt");
-            string before = File.ReadAllText(compatibilityPath);
-
-            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
-
-            AssertSuccess(result);
-            Assert.AreEqual(before, File.ReadAllText(compatibilityPath));
-        });
-    }
-
-    /// <summary>
     /// 既存manifestが同じreleaseなら公開時刻を保持し、別releaseなら更新することで、再実行による時刻の改変と別版の時刻流用を検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
@@ -581,6 +540,7 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
+    /// version.txtと目録のCurrentWithMetadataがなくても通常版だけで下書きを作成でき、update.jsonが存在し、正式タグがHEADを指すことを確認する。
     /// 資産公開が失敗したときremote mainを保持し、配信に失敗した版だけを正式履歴へ進める誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
@@ -589,7 +549,11 @@ public sealed class ReleaseScriptVersionSourceTests
     {
         await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
-            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            ProcessResult created = await fixture.RunReleaseAsync("-CreateDraft");
+            AssertSuccess(created);
+            Assert.IsTrue(File.Exists(fixture.UpdateManifestPath), created.CombinedOutput);
+            Assert.AreEqual(await fixture.HeadCommitAsync(), await fixture.LocalTagCommitAsync(Tag));
+
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
             fixture.FailReleasePublication = true;
 
@@ -601,6 +565,7 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
+    /// 下書き作成直後に既存のversion.txtの内容を確認し、旧版向けの固定値を新版の値で上書きする誤りを検出する。
     /// 既に公開済みの同一releaseを再実行してmainを収束させ、公開操作を重複させたり完了済み状態を拒否したりする誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
@@ -609,7 +574,11 @@ public sealed class ReleaseScriptVersionSourceTests
     {
         await RunCaseAsync(false, RepositoryStart.WithCompatibilityFile, async fixture =>
         {
+            string compatibilityPath = Path.Combine(fixture.Root, "version.txt");
+            string compatibilityBefore = File.ReadAllText(compatibilityPath);
             AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            Assert.AreEqual(compatibilityBefore, File.ReadAllText(compatibilityPath));
+
             AssertSuccess(await fixture.RunReleaseAsync("-PublishDraft"));
             int publishCallsBefore = fixture.GhLogLines().Count(line => line.Contains("--draft=false", StringComparison.Ordinal));
 
