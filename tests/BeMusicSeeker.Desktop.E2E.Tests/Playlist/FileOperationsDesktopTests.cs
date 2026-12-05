@@ -554,11 +554,27 @@ public sealed class FileOperationsDesktopTests
         return Retry.WhileNull(() =>
         {
             Window[] matches = [.. session.Window.ModalWindows.Where(window => window.Properties.ProcessId.Value == session.Driver.ProcessId
-                && window.Name == title && window.FindAllDescendants(cf => cf.ByName(message)).Length == 1)];
+                && window.Name == title && HasConfirmationMessage(window, message))];
             if (matches.Length > 1) { throw new InvalidOperationException("所有MainWindowの確認modalが重複しています。"); }
             return matches.SingleOrDefault();
         }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
             timeoutMessage: "所有MainWindowに指定resourceの実確認modalがありません。").Result ?? throw new InvalidOperationException("確認modalがありません。");
+    }
+
+    /// <summary>確認modalの本文が、指定resourceの文言で始まる一つの文書であることを確認します。</summary>
+    /// <remarks>
+    /// 本文は選択できる一つの文書で、UI AutomationではTextPatternの全文として読めます。追加警告は本文の次の段落に続くため、
+    /// 本文の段落だけを照合します。文書がまだ表示されていない間は不一致として扱い、呼出し元の期限まで再試行させます。
+    /// </remarks>
+    private static bool HasConfirmationMessage(Window window, string message)
+    {
+        AutomationElement[] viewers = window.FindAllDescendants(cf => cf.ByClassName("FlowDocumentScrollViewer"));
+        if (viewers.Length != 1 || !viewers[0].Patterns.Text.IsSupported) { return false; }
+        string text = Normalize(viewers[0].Patterns.Text.Pattern.DocumentRange.GetText(-1));
+        string expected = Normalize(message);
+        return text == expected || text.StartsWith(expected + "\n", StringComparison.Ordinal);
+
+        static string Normalize(string value) => value.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\r', '\n');
     }
 
     private sealed class RawSong
