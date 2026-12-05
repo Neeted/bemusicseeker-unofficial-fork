@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -72,14 +73,14 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
-    /// <summary>実起動の任意後続作業をgateで保持し、status barが稼働中を表示して同じ作業の終端で行を除くことを確認し、compiled Bindingの接続漏れや進捗行の残留を検出します。</summary>
+    /// <summary>実起動の最後のGCを保持し、追加親の確定ゲージと子の文言・字下げを実表示で確認して、Bindingの接続漏れと実終端後の行残りを検出します。</summary>
     [TestMethod]
     public void StartupPostInitialization_ActualWorkReflectsThroughCompiledStatusBarBinding()
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             var lifetime = new MainWindowPresentationTestHarness.PresentationApplicationLifetime();
-            using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime);
+            using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime) { HoldPostInitializeGc = true };
             fixture.Owner.StartupUpdateWorkflow.NotifyClosing();
             using var ownership = new MainWindowTestLifetime(fixture.Owner, lifetime.ShutdownRequested.Task);
             var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { });
@@ -99,32 +100,77 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 Task<bool> initialization = fixture.Start();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "binding-real-startup");
                 Assert.IsTrue(initialization.GetAwaiter().GetResult());
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                    TestUiDispatcherHost.AwaitNotificationAsync(fixture.OptionalEntered.Task, fixture.OptionalWork, "binding-optional-arrival"), "binding-optional-arrival");
+                StartupBackgroundTaskSchedulerOwner scheduler = fixture.Scheduler;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(TestUiDispatcherHost.AwaitNotificationAsync(
+                    fixture.OptionalEntered.Task, scheduler.WaitForFullyIdleAsync(), "起動後GCの開始"), "起動後GCの開始");
+                Assert.IsTrue(fixture.OptionalStartedAfterCompletion);
+                Task gcWork = fixture.OptionalWork;
+                Assert.IsFalse(gcWork.IsCompleted);
+                // 最後のGCを保持している間は、同じ起動の追加処理の集計が変わりません。
+                StartupAdditionalProgressSnapshot active = scheduler.CaptureAdditionalProgressSnapshot();
+                Assert.AreNotEqual(0L, active.OperationToken);
+                Assert.AreEqual(scheduler.CurrentGeneration, active.Generation);
+                Assert.IsGreaterThan(active.Terminated, active.Total);
                 StatusBar statusBar = GetNamedElement<StatusBar>(window, "progressStatusBar");
                 ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
-                host.UpdateLayout();
+                const string parentKey = "startup_background";
+                const string gcKeyPrefix = "background:post_initialize_gc:";
+                static bool IsGcRow(OperationProgressRow row) => row.Key.StartsWith(gcKeyPrefix, StringComparison.Ordinal);
+                void AwaitBoundRows(Func<IEnumerable<OperationProgressRow>, bool> matches, string phase)
+                {
+                    bool MatchesCurrentRows() => rows.ItemsSource is IEnumerable<OperationProgressRow> current && matches(current);
+                    var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var source = DependencyPropertyDescriptor.FromProperty(ItemsControl.ItemsSourceProperty, typeof(ItemsControl));
+                    EventHandler changed = (_, _) => { if (MatchesCurrentRows()) { bound.TrySetResult(); } };
+                    source.AddValueChanged(rows, changed);
+                    try
+                    {
+                        if (!MatchesCurrentRows()) { TestUiDispatcherHost.AwaitPresentationOnDispatcher(bound.Task, phase); }
+                    }
+                    finally { source.RemoveValueChanged(rows, changed); }
+                }
+                AwaitBoundRows(current => current.Any(row => row.Key == parentKey && row.Value == active.Terminated && row.Maximum == active.Total)
+                    && current.Any(IsGcRow), "起動後GCと追加処理の集計の画面反映");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
                 Assert.IsTrue(statusBar.IsVisible);
-                ProgressBar parent = FindVisualChildren<ProgressBar>(rows).Single(bar =>
-                    ((OperationProgressRow)bar.DataContext).Key == "startup_background");
-                var parentRow = (OperationProgressRow)parent.DataContext;
-                Assert.IsFalse(parent.IsIndeterminate);
-                Assert.IsTrue(parent.IsVisible);
-                Assert.AreEqual(parentRow.Value, parent.Value);
-                Assert.AreEqual(parentRow.Maximum, parent.Maximum);
-                Assert.IsTrue(parent.Maximum > parent.Value);
-                StringAssert.Contains(parentRow.Label, "[" + parent.Value + "/" + parent.Maximum + "]");
-                TextBlock child = FindVisualChildren<TextBlock>(rows).First(text =>
-                    text.DataContext is OperationProgressRow { ParentKey: "startup_background" } && text.Inlines.Count > 0);
-                Assert.AreEqual(20d, ((Grid)VisualTreeHelper.GetParent(child)).Margin.Left);
+                static string ReadLabel(TextBlock label) => string.Concat(label.Inlines.OfType<Run>().Select(run => run.Text)).TrimEnd();
+                (TextBlock Label, Grid Grid, ProgressBar Gauge) GetRenderedRow(string name, Func<OperationProgressRow, bool> match)
+                {
+                    TextBlock[] labels = [.. FindVisualChildren<TextBlock>(rows).Where(text =>
+                        text.Inlines.Count > 0 && text.DataContext is OperationProgressRow row && match(row))];
+                    Assert.HasCount(1, labels, $"{name}の表示行。ItemsSource: {string.Join(", ", rows.Items.OfType<OperationProgressRow>().Select(row => row.Key))}");
+                    var grid = (Grid)VisualTreeHelper.GetParent(labels[0]);
+                    return (labels[0], grid, grid.Children.OfType<ProgressBar>().Single());
+                }
+                (TextBlock Label, Grid Grid, ProgressBar Gauge) parent = GetRenderedRow("起動の追加処理", row => row.Key == parentKey);
+                Assert.IsTrue(parent.Label.IsVisible && parent.Gauge.IsVisible);
+                Assert.IsFalse(parent.Gauge.IsIndeterminate);
+                Assert.AreEqual((double)active.Terminated, parent.Gauge.Value);
+                Assert.AreEqual((double)active.Total, parent.Gauge.Maximum);
+                Assert.AreEqual($"[{active.Terminated}/{active.Total}] {Resources.Statusbar_progress_startup_additional}", ReadLabel(parent.Label));
+                (TextBlock Label, Grid Grid, ProgressBar Gauge) child = GetRenderedRow("起動後GC", IsGcRow);
+                var gcRow = (OperationProgressRow)child.Label.DataContext;
+                Assert.AreEqual(parentKey, gcRow.ParentKey);
+                Assert.IsTrue(child.Label.IsVisible && child.Gauge.IsVisible);
+                Assert.IsTrue(child.Gauge.IsIndeterminate);
+                Assert.AreEqual(Resources.Statusbar_progress_task_gc, ReadLabel(child.Label));
+                Assert.AreEqual(20d, child.Grid.Margin.Left);
+
                 fixture.OptionalRelease.TrySetResult();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.OptionalWork, "binding-optional-terminal");
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.WaitForBackgroundTerminalAsync(), "binding-scheduler-terminal");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(gcWork, "起動後GCの実終端");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(scheduler.WaitForFullyIdleAsync(), "起動後のスケジューラーの実終端");
+                StartupAdditionalProgressSnapshot completed = scheduler.CaptureAdditionalProgressSnapshot();
+                Assert.AreEqual(active.OperationToken, completed.OperationToken);
+                Assert.AreEqual(active.Generation, completed.Generation);
+                Assert.IsTrue(completed.IsComplete);
+                // 全体idleの合図は、追加親の終端通知が画面に届くより先に成立し得ます。
+                bool IsObservedRow(OperationProgressRow row) => row.Key == parentKey || row.Key == gcRow.Key;
+                AwaitBoundRows(current => !current.Any(IsObservedRow), "追加親と起動後GCの画面からの消去");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                host.UpdateLayout();
                 Assert.IsFalse(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
-                Assert.IsFalse(FindVisualChildren<ProgressBar>(rows).Any(bar => ((OperationProgressRow)bar.DataContext).Key == "startup_background"));
+                Assert.IsFalse(FindVisualChildren<ProgressBar>(rows).Any(bar => bar.DataContext is OperationProgressRow row && IsObservedRow(row)),
+                    "実終端後も追加親またはGC子行が残っています。");
             }
             finally
             {
