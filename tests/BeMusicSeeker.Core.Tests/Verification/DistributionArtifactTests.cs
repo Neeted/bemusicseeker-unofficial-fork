@@ -307,6 +307,131 @@ public sealed class DistributionArtifactTests
     }
 
     /// <summary>
+    /// 子プロセス一つの中で、環境変数の入口の成功後にCurrent ZIPを変更しても再び成功して同じ識別情報を返し、
+    /// 環境変数を消した後は前回の成功を返さず失敗することを保証します。
+    /// 環境変数の入口が成功結果の再利用につながっていない誤り、未指定でも記憶を返す誤り、子のZIP変更が空振りでこの試験が素通りする誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public async Task ChildEnvironmentReusesTheVerifiedCatalogUntilTheVariableIsRemoved()
+    {
+        using var fixture = new DistributionFixture();
+        (string Path, DistributionCatalog Catalog) prepared = await fixture.PrepareCatalogAsync();
+        long originalSize = new FileInfo(prepared.Catalog.Current.PackagePath).Length;
+        string executable = Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
+        await using var process = OwnedProcess.Start(new ProcessStartRequest(executable,
+            ["distribution-catalog", fixture.Root, prepared.Catalog.Current.PackagePath], fixture.Root,
+            new Dictionary<string, string?> { [DistributionCatalog.EnvironmentVariable] = prepared.Path }));
+        ProcessCompletion result = await process.WaitForExitAsync(Deadline());
+        ProcessStopResult stopped = await process.StopAsync(null, Deadline());
+        Assert.IsNull(stopped.CleanupFailure);
+        Assert.AreEqual(0, result.ExitCode, result.StandardError);
+        string[] lines = result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        CollectionAssert.AreEqual(new[]
+        {
+            "first=" + prepared.Catalog.Current.Sha256,
+            "second=" + prepared.Catalog.Current.Sha256,
+            "unset=failed",
+        }, lines);
+        Assert.AreNotEqual(originalSize, new FileInfo(prepared.Catalog.Current.PackagePath).Length);
+    }
+
+    /// <summary>
+    /// 内部の入口で成功した組は、Current ZIPの変更と目録の破損の後も同じ内容を返し、明示パスのReadAsyncは毎回全検査して失敗し、
+    /// 返された配布物の展開は使用時の同一性検査で失敗します。
+    /// 成功結果を再利用していない誤り、一部だけ検査し直す誤り、目録を読み直す誤り、明示パスの入口が記憶を参照する誤り、再利用が展開時の検査まで省く誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public async Task VerifiedCatalogIsReusedWhileExplicitReadsAndExtractionStillVerify()
+    {
+        using var fixture = new DistributionFixture();
+        (string Path, DistributionCatalog Catalog) prepared = await fixture.PrepareCatalogAsync();
+        string path = fixture.CopyCatalog(prepared.Path, "reuse");
+        DistributionCatalog first = await DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline());
+        string expected = JsonSerializer.Serialize(first);
+
+        File.AppendAllText(prepared.Catalog.Current.PackagePath, "x");
+
+        DistributionCatalog second = await DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline());
+        Assert.AreEqual(expected, JsonSerializer.Serialize(second));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadAsync(path, fixture.Root, Deadline()));
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => second.Current.ExtractInstallationAsync(workspace, "installation", Deadline()));
+
+        File.WriteAllText(path, "{");
+        DistributionCatalog third = await DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline());
+        Assert.AreEqual(expected, JsonSerializer.Serialize(third));
+    }
+
+    /// <summary>
+    /// 失敗した読取りを記憶せず、入力が正しくなれば次の読取りが成功し、不正なままなら再び失敗することを保証します。
+    /// zip: ZIPの不一致で2回失敗し、元のバイト列へ戻すと成功する。canceled: 取消済みトークンで2回失敗し、取消なしで成功する。
+    /// expired: 期限切れで2回失敗し、通常の期限で成功する。
+    /// 失敗を成功へ読み替える誤り、失敗を記憶する誤り、途中まで検査した目録を成功として保持する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("zip")]
+    [DataRow("canceled")]
+    [DataRow("expired")]
+    public async Task FailedVerificationIsNotRememberedAndTheNextReadChecksAgain(string failure)
+    {
+        using var fixture = new DistributionFixture();
+        (string Path, DistributionCatalog Catalog) prepared = await fixture.PrepareCatalogAsync();
+        string path = fixture.CopyCatalog(prepared.Path, "failure");
+        string package = prepared.Catalog.Current.PackagePath;
+        byte[] original = File.ReadAllBytes(package);
+        if (failure == "zip")
+        {
+            File.AppendAllText(package, "x");
+            for (int i = 0; i < 2; i++)
+            {
+                await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline()));
+            }
+            File.WriteAllBytes(package, original);
+        }
+        else
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (failure == "canceled")
+                {
+                    using var canceled = new CancellationTokenSource();
+                    await canceled.CancelAsync();
+                    await Assert.ThrowsAsync<OperationCanceledException>(() => DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline(), canceled.Token));
+                }
+                else
+                {
+                    await Assert.ThrowsAsync<TimeoutException>(() => DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, ProcessDeadline.FromTimeout(TimeSpan.Zero)));
+                }
+            }
+        }
+        DistributionCatalog catalog = await DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline());
+        Assert.AreEqual(package, catalog.Current.PackagePath);
+    }
+
+    /// <summary>
+    /// 成功済みの組と異なるcatalogパス、または異なるrepositoryの読取りは別の検査になり、ZIP変更を見逃さないことを保証します。
+    /// パスだけを鍵にする誤り、最後の成功を組を区別せずに返す誤りを検出します。表明の失敗位置は、パス違いとrepository違いで別の行に現れます。
+    /// </summary>
+    [TestMethod]
+    public async Task DifferentCatalogPathOrRepositoryIsVerifiedSeparately()
+    {
+        using var fixture = new DistributionFixture();
+        (string Path, DistributionCatalog Catalog) prepared = await fixture.PrepareCatalogAsync();
+        string path = fixture.CopyCatalog(prepared.Path, "pair");
+        await DistributionCatalog.ReadVerifiedOnceAsync(path, fixture.Root, Deadline());
+        File.AppendAllText(prepared.Catalog.Current.PackagePath, "x");
+
+        string otherPath = fixture.CopyCatalog(prepared.Path, "pair-other-path");
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadVerifiedOnceAsync(otherPath, fixture.Root, Deadline()));
+
+        string otherRepository = fixture.PathFor("other-repository");
+        string descriptor = "devdocs/acceptance/v216-first-hop/artifact.json";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(otherRepository, descriptor)) ?? throw new InvalidDataException());
+        File.Copy(fixture.PathFor(descriptor), Path.Combine(otherRepository, descriptor));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadVerifiedOnceAsync(path, otherRepository, Deadline()));
+    }
+
+    /// <summary>
     /// catalogにSourceCommitが無い、またはnullでも読取りを受理し、SourceCommitを必須にしてFullの候補を拒否する誤りを検出します。
     /// 同じcatalogでもZIPの同一性検査は働き続け、SourceCommitの欠落を理由に他の検査まで省く誤りも検出します。
     /// </summary>
@@ -428,6 +553,15 @@ internal sealed class DistributionFixture : IDisposable
         });
         DistributionCatalog catalog = await DistributionCatalog.ReadAsync(path, Root, ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
         return (path, catalog);
+    }
+
+    /// <summary>目録を、まだどの読取りにも使われていない新しいパスへ複写します。目録は絶対パスでZIPを指すため内容は同じです。</summary>
+    internal string CopyCatalog(string source, string name)
+    {
+        string destination = PathFor("catalog-copies/" + name + ".json");
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination) ?? throw new InvalidDataException());
+        File.Copy(source, destination);
+        return destination;
     }
 
     /// <summary>正本と同じ入力形式の小さい旧配布ZIPとdescriptorをケース内で所有します。</summary>

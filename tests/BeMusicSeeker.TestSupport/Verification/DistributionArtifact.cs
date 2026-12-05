@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -93,12 +94,33 @@ public sealed record DistributionCatalog(DistributionArtifact Legacy, Distributi
     /// <summary>runnerと直接module実行で共用するcatalogの環境変数名です。</summary>
     public const string EnvironmentVariable = "BMS_TEST_DISTRIBUTION_CATALOG";
 
-    /// <summary>指定済みcatalogと、呼出元が信頼するrepositoryの旧版descriptorを照合します。未指定・不正入力では自動publish・取得せず失敗します。</summary>
+    // 同じテストプロセス内で検査に成功した(catalogパス, repository)の組だけを記憶する。失敗・取消・期限切れは登録しない。
+    private static readonly ConcurrentDictionary<(string Path, string Repository), DistributionCatalog> VerifiedCatalogs = new();
+
+    /// <summary>
+    /// 指定済みcatalogと、呼出元が信頼するrepositoryの旧版descriptorを照合します。未指定・不正入力では自動publish・取得せず失敗します。
+    /// 同じテストプロセス内で検査に成功したcatalogパスとrepositoryの組は、成功結果を再利用します。環境変数が未指定なら記憶の有無にかかわらず失敗します。
+    /// </summary>
     public static Task<DistributionCatalog> ReadFromEnvironmentAsync(string repository, ProcessDeadline deadline, CancellationToken cancellationToken = default)
     {
         string path = Environment.GetEnvironmentVariable(EnvironmentVariable)
             ?? throw new InvalidOperationException($"配布catalogを{EnvironmentVariable}で指定してください。");
-        return ReadAsync(path, repository, deadline, cancellationToken);
+        return ReadVerifiedOnceAsync(path, repository, deadline, cancellationToken);
+    }
+
+    /// <summary>
+    /// 同じプロセス内の(path, repository)の組ごとに、<see cref="ReadAsync"/>の検査が成功した結果だけを記憶して再利用します。
+    /// Fullのケースは呼出しのたびに全ZIP(約330MB)のSHA-256と同梱版の比較をやり直すと約3秒を要するため、成功した検査をプロセス内で一度に集約します。
+    /// 組は渡された文字列の完全一致で区別します。記憶した組は、期限・取消の状態を見ずに成功結果を返します。
+    /// 失敗は記憶せず、次の呼出しが全検査をやり直します。実行中の検査は呼出し元の間で共有せず、各呼出しが自分の検査の成否を得ます(重複して走ることは許容)。
+    /// 配布物を使う時点の同一性検査は<see cref="DistributionArtifact.ExtractInstallationAsync(string, ProcessDeadline, CancellationToken)"/>が毎回行い、この再利用では省きません。
+    /// </summary>
+    internal static async Task<DistributionCatalog> ReadVerifiedOnceAsync(string path, string repository, ProcessDeadline deadline, CancellationToken cancellationToken = default)
+    {
+        if (VerifiedCatalogs.TryGetValue((path, repository), out DistributionCatalog? verified)) { return verified; }
+        DistributionCatalog catalog = await ReadAsync(path, repository, deadline, cancellationToken);
+        VerifiedCatalogs[(path, repository)] = catalog;
+        return catalog;
     }
 
     /// <summary>catalogの旧版を信頼するrepositoryの追跡descriptorと照合し、全ZIPの同一性・管理対象を検査してから利用側へ渡します。旧ZIPのコピー先はcacheと同じでなくても構いません。</summary>

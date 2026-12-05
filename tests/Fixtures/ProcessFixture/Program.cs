@@ -53,8 +53,28 @@ internal static class Program
                 try
                 {
                     DistributionCatalog catalog = await DistributionCatalog.ReadFromEnvironmentAsync(args[1], ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
-                    Console.Write(catalog.Legacy.Version);
-                    return 0;
+                    if (args.Length <= 2)
+                    {
+                        Console.Write(catalog.Legacy.Version);
+                        return 0;
+                    }
+                    // 変更するZIPのパスがあるときは、同じプロセス内で成功の再利用と未指定時の失敗を順に観測します。
+                    Console.WriteLine("first=" + catalog.Current.Sha256);
+                    await using (FileStream zip = new(args[2], FileMode.Append, FileAccess.Write)) { zip.WriteByte(0); }
+                    catalog = await DistributionCatalog.ReadFromEnvironmentAsync(args[1], ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+                    Console.WriteLine("second=" + catalog.Current.Sha256);
+                    Environment.SetEnvironmentVariable(DistributionCatalog.EnvironmentVariable, null);
+                    try
+                    {
+                        await DistributionCatalog.ReadFromEnvironmentAsync(args[1], ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        Console.WriteLine("unset=failed");
+                        return 0;
+                    }
+                    Console.WriteLine("unset=succeeded");
+                    return 4;
                 }
                 catch (Exception error)
                 {

@@ -154,6 +154,7 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 
 - `full` は製品のpublish・ZIPの再生成・固定旧版の再取得を行いません。テストとその依存部品のビルドは行います。
 - `DistributionCatalog.ReadFromEnvironmentAsync(repository, deadline)` は、呼出し元が明示したリポジトリの追跡済みの指定を正本として旧版の識別情報を照合し、全ZIPの実体を検査します。未指定・不正・欠落は失敗とし、別配布候補の目録の探索や代替の生成を行いません。生成したツールの世代にかかわらず、同じ実体条件を満たす配布候補の目録を受理します。
+- 同じテストプロセス内では、検査に成功した目録パスとリポジトリの組について成功結果を再利用し、全ZIPの検査を繰り返しません。失敗は記憶せず、次の呼出しが改めて全検査を行います。環境変数が未指定なら、成功済みでも失敗します。配布物を展開するときのZIPの大きさとSHA-256の検査は、再利用の対象外として毎回行います。
 - Nextは独立した生成・版・配布構成を検査し、現行更新の受入はCurrentの配置へCurrent ZIPを適用する既存の保証を維持します。
 
 `full` はCurrent ZIPを実行専有の `application/` へ一回展開し、`BMS_TEST_APPLICATION_ROOT` と `BMS_TEST_DISTRIBUTION_CATALOG` を子プロセスへ渡します。
