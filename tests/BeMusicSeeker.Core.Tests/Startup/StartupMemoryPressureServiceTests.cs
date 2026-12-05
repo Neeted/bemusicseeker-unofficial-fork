@@ -5,6 +5,16 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class StartupMemoryPressureServiceTests
 {
+    /// <summary>保証：起動時に実行中のプロセスからプライベートバイト数とワーキングセットの両方を取得できる。</summary>
+    [TestMethod]
+    public void CaptureSnapshot_ReadsCurrentProcessMemory()
+    {
+        StartupMemorySnapshot snapshot = StartupMemoryPressureService.CaptureSnapshot();
+
+        Assert.IsGreaterThan(0L, snapshot.PrivateBytes);
+        Assert.IsGreaterThan(0L, snapshot.WorkingSet);
+    }
+
     /// <summary>
     /// 保証：起動のメモリ診断へ渡したフェーズ・地点・各メモリ量・GC回数を欠落や取り違えなくログへ出力する。
     /// </summary>
