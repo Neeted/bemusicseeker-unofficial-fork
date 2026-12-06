@@ -663,7 +663,8 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 > [!CAUTION]
 > Moving, deleting, and renaming affect actual files. `Move to` moves the entire folder, including unselected sibling charts, audio, and images. Check the target paths and keep copies of files you want to preserve. Deleting the last chart can prompt you to move the entire folder, including bundled resources, to the Recycle Bin.
 
-- `Move to`: Moves the entire folder containing the selected charts to another library root folder selected from the menu.
+- `Move to`: Moves the entire folder containing each selected chart to a registered BMS directory or a folder inside it. Hover over a folder or press `→` to see its subfolders. Click a folder or press `Enter` to select it, then confirm the destination. You can select a root or any intermediate folder, or use `Choose a folder…` at the top of the menu.
+  Empty folders are valid destinations. Folders that directly contain a chart in your library and their descendants are excluded. You can still select a registered root itself if it contains charts. The check uses the library’s current chart list. Destination paths through junctions or symbolic links are unavailable.
 - `Remove entry`: In playlist detail, removes the selected row from the playlist.
 - `Delete file`: Lets you choose `Rename to invalid extension (*.bmx/*.pmx)` or `Move to Recycle bin`. When moving library charts to the Recycle Bin, deletion begins after you answer all confirmations. Choose `No` for whole-folder deletion to delete only the selected charts, or `Cancel` to cancel the entire operation. If you choose `No` for a child folder, choosing `Yes` for its parent still preserves both folders and their bundled files; only the selected charts are deleted.
 - `Automatic folder renaming`: Renames the selected chart's folder according to the folder-name format in settings.

@@ -680,7 +680,9 @@ public sealed partial class RegularChartNavigationTests
                 if (items.Count == 0) { cleared.TrySetResult(); }
             };
             ChartFile original = library.BmsCharts.Single(chart => chart.Path == fixture.Duplicates[0].Path);
-            string destination = Path.Combine(Path.GetDirectoryName(original.Directory) ?? throw new AssertFailedException(), "moved");
+            string root = Path.GetDirectoryName(original.Directory) ?? throw new AssertFailedException();
+            TestBmsFactory.CreateRootSettings([root], fixture.Settings);
+            string destination = Path.Combine(root, "moved");
             Directory.CreateDirectory(destination);
             if (condition == "noResult") { holdBackground.HoldBackgroundSchedules(); }
             Volatile.Write(ref armed, 1);
@@ -801,7 +803,9 @@ public sealed partial class RegularChartNavigationTests
             // 前の段（初回の重複表示、通常表示）から始まった一覧構築とそのUI配送を終えてから保留を有効にし、最初の一件が準備済み表示の配送になる順序を保証する。
             RegularChartNavigationTestFixture.AwaitViewPreparationsOnDispatcher(vm.RegularChartList, "before cached display gate");
             ChartFile original = fixture.Library.BmsCharts.Single(chart => chart.Path == fixture.Duplicates[0].Path);
-            string destination = Path.Combine(Path.GetDirectoryName(original.Directory) ?? throw new AssertFailedException(), "moved");
+            string root = Path.GetDirectoryName(original.Directory) ?? throw new AssertFailedException();
+            TestBmsFactory.CreateRootSettings([root], fixture.Settings);
+            string destination = Path.Combine(root, "moved");
             Directory.CreateDirectory(destination);
             string? movedPath = null;
             int claimed = 0;

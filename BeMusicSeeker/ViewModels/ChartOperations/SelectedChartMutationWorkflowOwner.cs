@@ -97,6 +97,10 @@ internal interface ISelectedChartMutationStore
         string newExtension,
         LibraryOperationNotices notices);
 
+    /// <summary>同じLの内側で、確認前に現在の移動先を判定します。</summary>
+    ChartMoveDestination CheckMoveDestination(BMSLibrary library, string destination)
+        => library.CheckChartMoveDestination(destination);
+
     /// <summary>同じLの内側でモデルの物理移動計画を固定します。独立代替portは元の入力要求を使います。</summary>
     ChartLibraryMoveRequest PrepareLibraryMove(BMSLibrary library, ChartLibraryMoveRequest request) => request;
 
@@ -181,7 +185,7 @@ internal sealed class SelectedChartMutationResult
     /// <summary>受付使用中による未受理の結果です。成功・利用者の取消・失敗のいずれとも区別します。</summary>
     internal static SelectedChartMutationResult RejectedBusy { get; } = new(false, null, busy: true);
 
-    /// <summary>終了要求で受付が閉じたため、通知せず受理しなかった結果です。</summary>
+    /// <summary>変更を受理せずに終えた結果です。操作固有の案内が必要な場合は入口で依頼します。</summary>
     internal static SelectedChartMutationResult NotAccepted { get; } = new(false, null);
 
     /// <summary>Deletion facts retained independently of workflow cleanup failures.</summary>
@@ -571,6 +575,11 @@ internal sealed class SelectedChartMutationWorkflowOwner
         return result;
     }
 
+    /// <summary>表示中の枝を一段だけ作るため、モデルで候補を非同期に取得します。</summary>
+    internal Task<IReadOnlyList<string>> GetMoveDestinationChildrenAsync(string parent, string root)
+        => Task.Run(() => libraryProvider()?.GetChartMoveDestinationChildren(parent, root) ?? []);
+
+    /// <summary>選択した移動先を受付後に判定し、確認の承認後に準備済みの譜面移動を開始します。</summary>
     internal async Task<SelectedChartMutationResult> MoveAsync(SelectedChartMoveRequest request)
     {
         if (request == null)
@@ -593,11 +602,24 @@ internal sealed class SelectedChartMutationWorkflowOwner
                 return await RejectAdmissionAsync().ConfigureAwait(false);
             }
             bool operationGateTransferred = false;
+            BMSLibrary library = null;
+            ChartMoveDestination destination = default;
             try
             {
-                moveRequest = await Task.Run(() => store.PrepareLibraryMove(RequireLibrary(), moveRequest));
+                library = RequireLibrary();
+                (destination, moveRequest) = await Task.Run(() =>
+                {
+                    ChartMoveDestination checkedDestination = store.CheckMoveDestination(library, moveRequest.NewParentDirectory);
+                    return checkedDestination.Failure == ChartMoveDestinationFailure.None
+                        ? (checkedDestination, store.PrepareLibraryMove(library, moveRequest.WithDestination(checkedDestination.Path)))
+                        : (checkedDestination, moveRequest);
+                });
+                if (destination.Failure != ChartMoveDestinationFailure.None)
+                {
+                    return SelectedChartMutationResult.NotAccepted;
+                }
                 if (!await ConfirmMessageAsync(
-                    BeMusicSeeker.Properties.Resources.Msg_move_to_other_root,
+                    string.Format(BeMusicSeeker.Properties.Resources.MoveDestinationConfirm, destination.Path),
                     "Selected chart library move confirmation"))
                 {
                     return SelectedChartMutationResult.Completed;
@@ -628,12 +650,33 @@ internal sealed class SelectedChartMutationWorkflowOwner
                 {
                     operationGate.Dispose();
                 }
+                if (destination.Failure != ChartMoveDestinationFailure.None)
+                {
+                    await ReportMoveDestinationRejectionAsync(library, destination).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex)
         {
             return SelectedChartMutationResult.Failed(ex);
         }
+    }
+
+    private Task ReportMoveDestinationRejectionAsync(BMSLibrary library, ChartMoveDestination destination)
+    {
+        string template = destination.Failure switch
+        {
+            ChartMoveDestinationFailure.OutsideRoots => BeMusicSeeker.Properties.Resources.MoveDestinationOutside,
+            ChartMoveDestinationFailure.OwnedCharts => BeMusicSeeker.Properties.Resources.MoveDestinationOwned,
+            ChartMoveDestinationFailure.Link => BeMusicSeeker.Properties.Resources.MoveDestinationLink,
+            ChartMoveDestinationFailure.Unavailable => BeMusicSeeker.Properties.Resources.MoveDestinationUnavailable,
+            _ => throw new ArgumentOutOfRangeException(nameof(destination)),
+        };
+        var notices = new LibraryOperationNotices();
+        notices.Add(new BMSLibrary.OperationDialogMessage(string.Format(template, destination.Path),
+            BeMusicSeeker.Properties.Resources.Warning, MessageBoxButton.OK, MessageBoxImage.Warning, MessageBoxResult.OK));
+        return FileDbMutationReport.BeginRequestOperationNotices(dialogs, notices,
+            () => library.IsShutdownRequested, "selectedChartMoveDestination");
     }
 
     private async Task<SelectedChartMutationResult> ExecuteMutation(

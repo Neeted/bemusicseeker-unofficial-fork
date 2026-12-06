@@ -366,6 +366,21 @@ internal sealed class LibraryChartRefIndexSnapshot : ILibraryChartCanonicalLooku
         }
     }
 
+    /// <summary>指定したフォルダのキーだけを照合し、所持譜面を直下に持つ入力パスを返します。</summary>
+    internal HashSet<string> FindDirectoriesWithDirectCharts(IReadOnlyList<string> directories)
+    {
+        HashSet<string> result = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string directory in directories)
+        {
+            string key = CreateDirectoryKey(directory);
+            if (key != null && directRefsByDirectory.ContainsKey(key))
+            {
+                result.Add(directory);
+            }
+        }
+        return result;
+    }
+
     internal List<LibraryChartRef> GetDirectChartRefsInRealPaths(IEnumerable<string> folderPaths)
     {
         var refs = new List<LibraryChartRef>();

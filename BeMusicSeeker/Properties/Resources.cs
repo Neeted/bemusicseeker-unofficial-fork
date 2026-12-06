@@ -1063,7 +1063,23 @@ public class Resources
 
     public static string Msg_merge_bms_target => ResourceManager.GetString("Msg_merge_bms_target", resourceCulture);
 
-    public static string Msg_move_to_other_root => ResourceManager.GetString("Msg_move_to_other_root", resourceCulture);
+    /// <summary>移動先をフォルダーピッカーで選ぶ項目名です。</summary>
+    public static string MoveDestinationPick => ResourceManager.GetString("MoveDestinationPick", resourceCulture);
+
+    /// <summary>選んだ親フォルダのパスを示す移動確認です。</summary>
+    public static string MoveDestinationConfirm => ResourceManager.GetString("MoveDestinationConfirm", resourceCulture);
+
+    /// <summary>登録ルートの範囲外を選んだときの案内です。</summary>
+    public static string MoveDestinationOutside => ResourceManager.GetString("MoveDestinationOutside", resourceCulture);
+
+    /// <summary>所持譜面があるフォルダへの入れ子を防ぐ案内です。</summary>
+    public static string MoveDestinationOwned => ResourceManager.GetString("MoveDestinationOwned", resourceCulture);
+
+    /// <summary>移動先がディレクトリリンクを経由するときの案内です。</summary>
+    public static string MoveDestinationLink => ResourceManager.GetString("MoveDestinationLink", resourceCulture);
+
+    /// <summary>移動先の存在やアクセスを確認できないときの案内です。</summary>
+    public static string MoveDestinationUnavailable => ResourceManager.GetString("MoveDestinationUnavailable", resourceCulture);
 
     public static string Msg_move_to_recycle => ResourceManager.GetString("Msg_move_to_recycle", resourceCulture);
 

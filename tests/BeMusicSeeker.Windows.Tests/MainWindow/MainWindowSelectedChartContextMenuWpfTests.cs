@@ -1,9 +1,11 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -91,9 +93,13 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     Assert.IsNotNull(deleted);
                     CollectionAssert.AreEqual(new[] { charts[0].Token, charts[2].Token }, deleted.SelectedTargets.Select(target => target.Chart.Token).ToArray());
                     MenuItem moveGroup = FindMenuItem(menu, "tableContextMenuItemMoveFile");
-                    var moveItem = new MenuItem { DataContext = @"C:\selection-destination", Style = moveGroup.ItemContainerStyle };
-                    Assert.IsTrue(RaiseMenuClick(moveItem).Handled);
+                    const string destination = @"C:\selection-destination";
+                    viewModel.LibraryFolderTree.BMSParentFolderList.Add(destination);
+                    moveGroup.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent, moveGroup));
+                    MenuItem moveItem = moveGroup.Items.OfType<MenuItem>().Single(item => Equals(item.Header, destination));
+                    Assert.IsTrue(RaiseMoveMouseEvent(moveItem, UIElement.PreviewMouseLeftButtonUpEvent).Handled);
                     Assert.IsNotNull(moved);
+                    Assert.AreEqual(destination, moved.NewParentDirectory);
                     CollectionAssert.AreEqual(new[] { charts[0].Token, charts[2].Token }, moved.Targets.Select(target => target.Chart.Token).ToArray());
                     table.HandleKeyDown(System.Windows.Input.Key.Down, System.Windows.Input.ModifierKeys.Shift);
                     CollectionAssert.AreEqual(new[] { charts[1].Token, charts[2].Token },
@@ -1019,14 +1025,177 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 [.. names.Select((_, index) => MenuHeaderRenderProbe.GenerateContainer(documents, index))],
                 [.. names.Select(name => name + ".txt")]);
 
-            // 移動先：見出しは移動先のフォルダ。クリック時に使う値（DataContext）は元の文字列のまま。
+            // 移動先：compiledメニューの開閉イベントから作る行もパスを文字どおりに描画する。
             MenuItem move = FindMenuItem(menu, "tableContextMenuItemMoveFile");
             string[] destinations = [.. names.Select(name => @"C:\songs\" + name)];
-            move.ItemsSource = destinations;
-            MenuItem[] moveItems = [.. destinations.Select((_, index) => MenuHeaderRenderProbe.GenerateContainer(move, index))];
-            CollectionAssert.AreEqual(destinations, moveItems.Select(item => (string)item.DataContext).ToArray(), "クリック時に使う値は元の文字列のまま。");
-            AssertRendered("移動先", scope, window, moveItems, destinations);
+            foreach (string destination in destinations) { viewModel.LibraryFolderTree.BMSParentFolderList.Add(destination); }
+            move.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent, move));
+            MenuItem[] moveItems = [.. move.Items.OfType<MenuItem>().Skip(1)];
+            CollectionAssert.AreEqual(destinations, moveItems.Select(item => (string)item.Header).ToArray());
+            AssertRendered("移動先", scope, window,
+                [.. moveItems.Select(item => new MenuItem { Header = item.Header, HeaderTemplate = item.HeaderTemplate })], destinations);
         }, selectedChartContextMenuTerminals: CreateTerminals(selectedChartExternalActions: external)));
+    }
+
+    /// <summary>実メニューを一段ずつ展開し、枝と子のクリック・Enterを一件の宛先として渡します。ピッカーの取消と確定も同じ入口で検査します。</summary>
+    [TestMethod]
+    public void CompiledMoveMenu_ExpandsOneLevelAndSelectsExactFolderOrPicker()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "songs")).FullName;
+        string parent = Directory.CreateDirectory(Path.Combine(root, "_group")).FullName;
+        string child = Directory.CreateDirectory(Path.Combine(parent, "a__b")).FullName;
+        string chartPath = Path.Combine(root, "source", "chart.bms");
+        Directory.CreateDirectory(Path.GetDirectoryName(chartPath) ?? throw new InvalidOperationException());
+        File.WriteAllText(chartPath, "#TITLE selected");
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('e', 32), chartPath);
+        var dialogs = new RecordingRootDialogService();
+        List<SelectedChartMoveRequest> moves = [];
+        var terminal = new MainWindowSelectedChartMutationTerminal(
+            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            request => { moves.Add(request); return Task.FromResult(SelectedChartMutationResult.Completed); });
+        Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
+        {
+            values.OperationModeLR2DB = false;
+            values.StartupSelectInstallPending = false;
+        });
+        TestBmsFactory.CreateRootSettings([root], settings);
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(settings, (scope, viewModel, window) =>
+        {
+            ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
+            string songDb = PlaylistTestFixture.CreateTempSongDbPath(databaseScope, workspace.RootDirectory);
+            TestBmsLibrary library = MainWindowViewModelTestFactory.CreateLibrary(databaseScope, songDb, settings, viewModel);
+            library.BmsCharts = [row.Chart];
+            _ = library.GetBMSParentFolderListSnapshot();
+            ((IStartupLibraryApplicationPort)viewModel).AttachStartupLibrary(library);
+            viewModel.LibraryFolderTree.AttachLibrary(library);
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            var table = (CustomTableView)window.FindName("customTableView");
+            viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+            table.ItemsSource = new List<object> { row };
+            table.SelectedIndex = 0;
+            var menu = (ContextMenu)window.FindResource("tableContextMenu");
+            menu.PlacementTarget = table;
+            menu.Placement = PlacementMode.Bottom;
+            menu.Tag = new CustomTableContextMenuContext(row, 0);
+            MenuItem moveGroup = FindMenuItem(menu, "tableContextMenuItemMoveFile");
+            try
+            {
+                MenuItem rootItem = OpenMoveMenu();
+                Assert.AreEqual(Resources.MoveDestinationPick, ((MenuItem)moveGroup.Items[0]).Header);
+                Assert.AreEqual(root, rootItem.Header);
+                Assert.IsFalse(rootItem.IsSubmenuOpen);
+
+                // WPFのホバーで始まる展開を、読み込み項目が子の表示へ切り替わるまで待ちます。
+                MenuItem hovered = rootItem;
+                var childrenShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                INotifyCollectionChanged items = hovered.Items;
+                NotifyCollectionChangedEventHandler changed = (_, _) =>
+                {
+                    if (hovered.Items.Count == 1 && hovered.Items[0] is MenuItem { IsEnabled: true })
+                    {
+                        childrenShown.TrySetResult();
+                    }
+                };
+                items.CollectionChanged += changed;
+                try
+                {
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    hovered.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(childrenShown.Task, "move root hover expansion");
+                }
+                finally
+                {
+                    items.CollectionChanged -= changed;
+                    hovered.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+                }
+                MenuItem parentItem = rootItem.Items.OfType<MenuItem>().Single();
+                Assert.AreEqual("_group", parentItem.Header);
+                Assert.AreSame(LiteralMenuHeader.Template, parentItem.HeaderTemplate);
+                Assert.IsFalse(parentItem.IsSubmenuOpen);
+                Assert.IsFalse(((MenuItem)parentItem.Items[0]).IsEnabled, "孫はまだ読み込みません。");
+                Assert.AreEqual(0, moves.Count);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(parentItem.IsLoaded);
+
+                KeyEventArgs? right = null;
+                Task rightExpansion = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => right = SendKey(parentItem, Key.Right));
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(rightExpansion, "move right expansion");
+                Assert.IsTrue(right?.Handled);
+                Assert.IsTrue(parentItem.IsSubmenuOpen, "右キーで対象の枝を開きます。");
+                MenuItem childItem = parentItem.Items.OfType<MenuItem>().Single();
+                Assert.AreEqual("a__b", childItem.Header);
+                Assert.AreSame(LiteralMenuHeader.Template, childItem.HeaderTemplate);
+                Assert.AreEqual(0, moves.Count);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(childItem.IsLoaded);
+                Assert.AreSame(row, table.GetSelectedRowsSnapshot().SingleOrDefault(), "選択済み譜面を表示した状態で子をクリックします。");
+                Assert.IsTrue(GridRowResolver.TryGetChartOperationTarget(row, viewModel.MainChartList.CurrentOperationContext.SourceScope, out ChartOperationTarget? rowTarget));
+                Assert.IsTrue(rowTarget.HasCapability(ChartOperationCapabilities.MoveInLibrary), $"{rowTarget.SourceScope} {rowTarget.Chart.Path}");
+
+                Assert.IsTrue(RaiseMoveMouseEvent(childItem, UIElement.PreviewMouseLeftButtonDownEvent).Handled);
+                Assert.IsFalse(childItem.IsSubmenuOpen, "左ボタンの押下は枝を展開しません。");
+                MouseButtonEventArgs? released = null;
+                Task click = MainWindowEventCompletion.CaptureAsyncEventCompletion(
+                    () => released = RaiseMoveMouseEvent(childItem, UIElement.PreviewMouseLeftButtonUpEvent));
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(click, "move child click");
+                Assert.IsTrue(released?.Handled);
+                Assert.AreEqual(1, moves.Count, $"クリック後のメニュー表示={menu.IsOpen}、案内={dialogs.LastMessageText}");
+                CollectionAssert.AreEqual(new[] { child }, moves.Select(move => move.NewParentDirectory).ToArray(), "子のクリックで親を実行しません。");
+                Assert.IsFalse(menu.IsOpen);
+
+                rootItem = OpenMoveMenu();
+                Assert.IsTrue(SendKey(rootItem, Key.Enter).Handled);
+                Assert.IsFalse(menu.IsOpen);
+                CollectionAssert.AreEqual(new[] { child, root }, moves.Select(move => move.NewParentDirectory).ToArray());
+
+                _ = OpenMoveMenu();
+                dialogs.FolderResults.Enqueue(new UiFolderPickerResult(UiDialogStatus.CancelledByUser));
+                Assert.IsTrue(RaiseMenuClick((MenuItem)moveGroup.Items[0]).Handled);
+                Assert.AreEqual(2, moves.Count);
+                Assert.IsFalse(menu.IsOpen);
+
+                _ = OpenMoveMenu();
+                dialogs.FolderResults.Enqueue(new UiFolderPickerResult(UiDialogStatus.Accepted, [parent]));
+                Assert.IsTrue(RaiseMenuClick((MenuItem)moveGroup.Items[0]).Handled);
+                CollectionAssert.AreEqual(new[] { child, root, parent }, moves.Select(move => move.NewParentDirectory).ToArray());
+                Assert.AreEqual(2, dialogs.FolderRequests.Count);
+                Assert.IsTrue(moves.All(move => move.Targets.Single().Chart.Path == chartPath));
+            }
+            finally
+            {
+                menu.IsOpen = false;
+                TestUiDispatcherHost.ProcessQueuedBackground();
+            }
+
+            MenuItem OpenMoveMenu()
+            {
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                menu.IsOpen = true;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(moveGroup.IsEnabled);
+                moveGroup.IsSubmenuOpen = true;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                return (MenuItem)moveGroup.Items[1];
+            }
+
+            KeyEventArgs SendKey(MenuItem item, Key key)
+            {
+                PresentationSource source = PresentationSource.FromVisual(item) ?? throw new AssertFailedException("メニュー行を表示できませんでした。");
+                var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                item.RaiseEvent(args);
+                return args;
+            }
+        }, dialogService: dialogs, playlistWorkspaceDialogService: dialogs,
+            selectedChartContextMenuTerminals: CreateTerminals(mutation: terminal));
+    }
+
+    private static MouseButtonEventArgs RaiseMoveMouseEvent(MenuItem item, RoutedEvent routedEvent)
+    {
+        var args = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = routedEvent };
+        item.RaiseEvent(args);
+        return args;
     }
 
     /// <summary>

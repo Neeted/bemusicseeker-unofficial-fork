@@ -1489,6 +1489,26 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
+    /// <summary>現在の移動先候補ルート・実在・所持から、選択した宛先を確認前に判定します。</summary>
+    internal ChartMoveDestination CheckChartMoveDestination(string destination)
+        => ChartMoveDestinations.Check(destination, GetBMSParentFolderListSnapshot(), FindDirectoriesWithDirectCharts);
+
+    /// <summary>移動メニューで開いた枝の一段だけを、ファイルシステムと所持から求めます。</summary>
+    internal IReadOnlyList<string> GetChartMoveDestinationChildren(string parent, string root)
+        => ChartMoveDestinations.GetChildren(parent, root, FindDirectoriesWithDirectCharts);
+
+    private HashSet<string> FindDirectoriesWithDirectCharts(IReadOnlyList<string> directories)
+    {
+        using (rwlockBMSFiles.GetReaderGuard())
+        {
+            lock (lockOwnedChartCollection)
+            {
+                return catalogOwnedCollectionOwner.Collection.CreateLibraryChartRefIndexSnapshot()
+                    .FindDirectoriesWithDirectCharts(directories);
+            }
+        }
+    }
+
     /// <summary>
     /// Returns the current parent-folder cache without rebuilding it.
     /// </summary>

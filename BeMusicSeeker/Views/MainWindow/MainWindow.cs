@@ -8028,40 +8028,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
-    private async void tableContextMenuItemMoveFileClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (ShouldBlockChartPackageMutationInteraction("datagrid_move_chart"))
-            {
-                e.Handled = true;
-                return;
-            }
-            List<ChartOperationTarget> targets = GetSelectedChartTargets(ChartOperationCapabilities.MoveInLibrary);
-            if (sender is not MenuItem menuItem)
-            {
-                return;
-            }
-            if (base.DataContext is not MainWindowViewModel viewModel
-                || menuItem.DataContext is not string dstDir)
-            {
-                return;
-            }
-            e.Handled = true;
-            SelectedChartMutationResult result = await selectedChartContextMenuTerminals.SelectedChartMutation.MoveAsync(
-                new SelectedChartMoveRequest(targets, dstDir));
-            if (!result.Succeeded && result.Failure != null
-                && result.MutationReceipt == null && result.RemovalOutcome == null)
-            {
-                await NotifyMainWindowOperationFailureAsync(result.Failure, "tableContextMenuItemMoveFileClick");
-            }
-        }
-        catch (Exception exception)
-        {
-            await NotifyMainWindowOperationFailureAsync(exception, "tableContextMenuItemMoveFileClick");
-        }
-    }
-
     /// <summary>文字コード再判定の項目のTagです。指定する文字コード名やマーク（空）とは区別します。</summary>
     private const string EncodingRedetectTag = "redetect";
 

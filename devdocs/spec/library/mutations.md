@@ -126,9 +126,21 @@
 
 大文字・小文字だけの違いは、手動・自動とも実際の変更です。物理パスの同一性と、変更不要と判定する完全一致を分けて扱い、別の既存の宛先は拒否し、自動改名の予約と登録ルートの保護を維持します。物理処理では最終表記へ直接改名し、成功した最終表記だけを一つの変更セッションで公開します。BMS・BMSONと子階層の同じ所持項目の識別、完全一致の保存行と保守、一覧、索引と逆引きの候補、パッケージ、保留の確定DST・候補をすべて揃えます。失敗・未処理の新しい表記は公開しません。
 
+#### 譜面移動の宛先
+
+譜面一覧の右クリック「移動」は、フォルダ選択ダイアログの項目に続けて、ライブラリの既存のルート候補を表示します。LR2の管理出力などの除外は同じです。ホバーまたは右キーで開いた枝だけを一段ずつ非同期に調べ、分類フォルダ名を文字どおりに表示します。閉鎖済みの枝または開き直す前の枝に、遅れて取得した項目を表示しません。
+
+ルート・各階層の行は、左クリックまたはEnterでそのフォルダを宛先として選び、メニューを閉じます。移動する譜面は行を選んだ時点またはダイアログを開いた時点の選択です。ダイアログの取消では処理を始めません。
+
+同じ登録ルートでも別の登録ルートでも、現在の候補ルートから宛先までの経路を正規化し、区切りを含めて照合します。登録ルート自身を含め、各階層が実在するフォルダで、ジャンクションやディレクトリシンボリックリンクを通らないことが必要です。ルートの上位と移動元の全階層はこの検査の範囲外です。
+
+ルートに直接移動する場合は、ルート直下の所持譜面にかかわらず選択できます。分類フォルダに移動する場合は、登録ルートから宛先までのすべてのフォルダの直下に、所持BMS・BMSONがないことが必要です。空フォルダ、未走査の譜面ファイル、無効化済みの譜面ファイルがあるだけのフォルダは選択できます。枝の候補はファイルシステムの一段の列挙と、カタログの直下キーの一括照合で求めます。再解析データを確認できない子は、その子だけを候補から除きます。
+
+メニューとダイアログの宛先は、同じL受付の内側で確認前にモデルが判定します。範囲外、所持譜面、リンク、消失・確認不能は、理由と該当パスを一度案内して終了します。確認・再生停止・移動は発生しません。有効な場合は宛先のフルパスを確認に表示し、承認後に通常の移動を実行します。確認後にファイルシステムが変わった場合は、既存の物理失敗として扱います。
+
 #### 実際の移動と診断だけの計画
 
-自動改名・手動改名・ルート移動は、共通受付の内側で、正規化済みの実際の移動を一回確定します。`FolderMoveBatch.Moves` の同じ移動元・移動先を、Pの判定、再生停止の要否、物理適用へ渡します。
+自動改名・手動改名・譜面移動は、共通受付の内側で、正規化済みの実際の移動を一回確定します。`FolderMoveBatch.Moves` の同じ移動元・移動先を、Pの判定、再生停止の要否、物理適用へ渡します。
 
 - 失敗・変更不要・事前条件を満たさない計画は全計画に残して進捗と診断に使い、実際の移動へ戻しません。
 - 診断だけが管理出力と交差しても、正常な非交差の対象をPのBusyで拒否しません。
@@ -144,14 +156,14 @@
 
 #### 登録ルートの保護
 
-手動改名、選択および全件の自動改名、別ルートへのフォルダ移動では、確定済みの利用者BMSルート登録から、移動元が登録ルート本体またはその祖先かを判定し、該当するものを実際の移動から除きます。
+手動改名、選択および全件の自動改名、譜面一覧からのフォルダ移動では、確定済みの利用者BMSルート登録から、移動元が登録ルート本体またはその祖先かを判定し、該当するものを実際の移動から除きます。
 
 - LR2の管理出力の登録は確定済みの配置で分類し、利用者のルートと混同しません。
-- 自動改名と別ルート移動は、保護する移動元を祖先の集約へ含めません。同時に選んだ通常の子フォルダや独立した兄弟は処理できます。
+- 自動改名と譜面移動は、保護する移動元を祖先の集約へ含めません。同時に選んだ通常の子フォルダや独立した兄弟は処理できます。
 - 登録の配下にあるだけの通常の作品や、名前の先頭が同じ別フォルダは保護対象にしません。
 - 登録ルートを配下に含む未登録の祖先フォルダ（空の登録子ルートを含む祖先）も保護します。登録同士の親子は[設定](../runtime/settings.md#カスタムフォルダと検索対象)が拒否するため、利用を開始したライブラリにはありません。通常設定で確定した登録に含まれる導入先も同じ保護を受けます。
 
-登録の暗黙の書換え、移動先の自動登録、譜面だけの移動への読替えは行いません。別ルート移動の拒否理由は既存の操作診断に保持します。
+登録の暗黙の書換え、移動先の自動登録、譜面だけの移動への読替えは行いません。移動元を保護した理由は既存の操作診断に保持します。
 
 ### 確認と共通受付
 
@@ -566,6 +578,7 @@ sequenceDiagram
 | 自動フォルダ名変更の承認、進捗、成功・失敗の終端 | [`FolderAutoRenameWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/FolderAutoRenameWorkflowOwner.cs) | [`FolderAutoRenameWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/FolderAutoRenameWorkflowOwnerTests.cs)。`SelectedRequest_IntermediateProgressSubscriberFailureStillCompletesAndReturnsIdle` は、中間進捗の通知失敗後も処理・成功終端・アイドル復帰が続くことを確認する。 |
 | フォルダ移動の実対象・診断対象、条件付きPと停止順序 | `FolderMoveBatch`、`FolderAutoRenameWorkflowOwner`、`LibraryFolderMoveCoordinator` | `FolderAutoRenameWorkflowOwnerTests.PreparedAutoRename_UsesPhysicalTargetsForAdmissionAndPlaybackStop` は本番窓口からP競合・実ファイル/SQLite・通知終端・次要求へ接続し、失敗/変更なし交差と実交差を区別する。`BmsLibraryFolderRenameRefreshTests.AutoRenamePreparedPlans_DiagnosticsDoNotBlockDisjointPhysicalMoves` は正常二件の確定結果と診断・非対象保全を確認する。手動改名の既存 `RegularChartFolderRenameTests.FolderRename_ManagedPlaylistBusyRejectsBeforePlaybackStopAndFreshRequestSucceeds` と名前正規化の既存 `BmsLibraryLibraryFileOperationsServiceTests.BuildAutoRenamePlans_ReservesDestinationsAfterFolderNameNormalization` も維持する。 |
 | ルート移動の本番の保存窓口準備結果からP・停止・実適用への接続 | `SelectedChartMutationWorkflowOwner.MoveAsync`、`BmsLibrarySelectedChartMutationStore` | `SelectedChartMutationWorkflowOwnerTests.MoveAsync_RealPreparedRootMovePreservesTargetsAndAcceptsFreshRequest` は、実P保持中も非交差対象の停止へ到達し、停止中に空の除外先を消しても実対象へ戻さないことを確認する。実ファイル/SQLite/現在値・事前構築照合表と非対象を検査し、保存後の通知までLを保持し、終端後の新しい明示要求だけを実行する。既存の記録用の保存窓口による成功順序、交差Busy・失敗と複数対象の下位保証は維持する。 |
+| 譜面移動の宛先と一段の候補 | [`ChartMoveDestinations`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/ChartMoveDestinations.cs)、[`MainWindow.ChartMoveMenu`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.ChartMoveMenu.cs)、`SelectedChartMutationWorkflowOwner.MoveAsync` | [`ChartMoveDestinationTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ChartMoveDestinationTests.cs) が実際のフォルダと所持索引で、直下所持と非所持、経路、範囲と消失、一段の照合を確認する。[`ChartMoveDestinationLinkTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/FileOperations/ChartMoveDestinationLinkTests.cs) が実ジャンクション・ディレクトリシンボリックリンクで検査範囲を確認する。[`MainWindowSelectedChartContextMenuWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) がコンパイル済みメニューで展開、入力、選択、ピッカーを確認する。[`SelectedChartMutationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) の `MoveAsync_RealSubfolderRequiresCurrentDestinationAndPersistsWholeFolder` が表示後の消失を確認前に拒否し、有効な下位の宛先を一回確認して実ファイル・SQLiteに反映することを確認する。 |
 | 譜面削除の部分成功と異常報告 | [`LibraryChartRemovalReport`](../../../BeMusicSeeker/ViewModels/ChartOperations/LibraryChartRemovalReport.cs) | [`LibraryChartRemovalReportTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/LibraryChartRemovalReportTests.cs) |
 | メイン画面の同期・`await`失敗、処理済み結果記録と実表示故障の区別 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[`MainWindowPendingPackageMutationViewTerminal`](../../../BeMusicSeeker/Views/MainWindow/MainWindowFeatureTerminals.cs) | [`MainWindowPackageMaintenanceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPackageMaintenanceWpfTests.cs) の `CompiledPackageMenusHandleSynchronousAndAwaitedFaultsOnce`、[`MainWindowSelectedChartContextMenuWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) の `CompiledSelectedMutationFailuresReachOneOwningNotice` / `CompiledSelectedRenameKeepsOneHandledReceiptNotice` が実コンパイル済みメニューと通知終端を確認する。[`MainWindowPendingPackageMutationViewTerminalTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowPendingPackageMutationViewTerminalTests.cs) が表示目的の再送出なし、必須反映・画面遷移失敗の保持を担う。実DB・回収の確定事実は下位管理主体の既存試験に分担する。 |
 | 削除・拡張子変更の固定対象の事前照合と退役識別 | `LibraryChartRemovalPreflight`、`LibraryFileExtensionRenameBatch` | [`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs) の `RemoveLibraryCharts_PreflightChecksCapturedKindAndExactPathButAllowsOldHash` が削除の事前照合を確認する。`PreparedRequests_RejectRetiredTargetBeforeAnyPhysicalOrCatalogMutation` は不成立な後方対象でも削除の先行対象と改名の先行バッチを全変更前に止め、原因・ファイル/DB/現在値/索引・通知の無変更と受付解放を確認する。`PreparedRename_UsesCurrentDigestAndFixedSourceWithoutHashHistoryComparison` は旧ハッシュを持つ準備済み入力でも固定元パスで処理し、現在のハッシュをDB・現在値・索引へ維持する実接続を確認する。共通の識別解決は [`OwnedChartTokenTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartTokenTests.cs) の `CanonicalRoots_RejectRetiredTokenButKeepTokenlessExactPath` と内部移転・参照退役の試験が分担する。保留の属性・直前消失は [`BmsLibraryPendingLegacyMutationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingLegacyMutationTests.cs) の既存境界が分担する。 |

@@ -504,7 +504,9 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             string source = Path.Combine(root, "Source");
             string destination = Path.Combine(root, "Destination");
             string blockedDestination = Path.Combine(destination, "Blocked");
-            string[] directories = [Path.Combine(source, "A"), Path.Combine(source, "Blocked"), Path.Combine(root, "Background")];
+            string managedOutput = Path.Combine(root, "Managed");
+            // 指定可能な登録ルートの配下には管理出力を置けないため、除外対象の移動元を交差させます。
+            string[] directories = [Path.Combine(source, "A"), Path.Combine(managedOutput, "Blocked"), Path.Combine(root, "Background")];
             var charts = new List<ChartFile>();
             for (int index = 0; index < directories.Length; index++)
             {
@@ -515,7 +517,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             }
             Directory.CreateDirectory(blockedDestination);
             string lr2Root = Path.Combine(root, "LR2");
-            LR2Config config = TestLr2ConfigFactory.CreateLr2Config(lr2Root, source);
+            LR2Config config = TestLr2ConfigFactory.CreateLr2Config(lr2Root, source, destination);
             var configOwner = new BeMusicSeeker.Models.LR2.Lr2ConfigOwner(config);
             var library = new TestBmsLibrary(databaseScope, songDbPath, configOwner, null, null,
                 new FileDbReportRecordingDialogs(), new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
@@ -523,7 +525,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 {
                     OperationModeLR2DB = true,
                     LR2RootPath = lr2Root,
-                    LR2CustomFolderOutputBaseDir = blockedDestination
+                    LR2CustomFolderOutputBaseDir = managedOutput
                 })
             { BmsCharts = charts, BmsonCharts = [] };
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
@@ -656,6 +658,74 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 Assert.IsTrue(result.MutationReceipt.DurableCommit);
                 Assert.AreEqual(1, result.MutationReceipt.ConfirmedChangeCount);
                 Assert.AreEqual(1, result.MutationReceipt.CatalogChartPathChangeCount);
+            }
+        });
+    }
+
+    /// <summary>一覧に出た後で消えた宛先は確認も停止も行わず、同じ登録ルートの実在する分類先への新しい要求だけを一度確認して適用します。</summary>
+    [TestMethod]
+    public async Task MoveAsync_RealSubfolderRequiresCurrentDestinationAndPersistsWholeFolder()
+    {
+        await WithTemporarySongDbAsync(async songDbPath =>
+        {
+            string root = Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException();
+            string source = Directory.CreateDirectory(Path.Combine(root, "original", "Song")).FullName;
+            string group = Directory.CreateDirectory(Path.Combine(root, "classification")).FullName;
+            string destination = Directory.CreateDirectory(Path.Combine(group, "selected")).FullName;
+            string vanished = Directory.CreateDirectory(Path.Combine(group, "vanished")).FullName;
+            ChartFile chart = CreateFile(new string('a', 32), Path.Combine(source, "chart.bms"));
+            var target = new ChartOperationTarget(chart, null, ChartOperationSourceScope.Library,
+                true, false, false, ChartOperationCapabilities.MoveInLibrary);
+            File.WriteAllText(chart.Path, "chart bytes");
+            File.WriteAllText(Path.Combine(source, "audio.wav"), "audio bytes");
+            Settings settings = TestBmsFactory.CreateRootSettings([root]);
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null,
+                new FileDbReportRecordingDialogs(), settings: settings)
+            { BmsCharts = [chart] };
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
+            gateway.UpsertSongs([chart]);
+            var dialogs = new RecordingRootDialogService { ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
+            var presentation = new RecordingPresentation();
+            var owner = new SelectedChartMutationWorkflowOwner(() => library, library.OperationAdmission,
+                new ChartMutationActivityOwner(), presentation, dialogs, AcceptedMessageDialogs(), new BmsLibrarySelectedChartMutationStore());
+            owner.WorkflowChanged += presentation.OnWorkflowChanged;
+            try
+            {
+                CollectionAssert.AreEquivalent(new[] { destination, vanished }, (await owner.GetMoveDestinationChildrenAsync(group, root)).ToArray());
+                Directory.Delete(vanished);
+                SelectedChartMutationResult rejected = await owner.MoveAsync(new SelectedChartMoveRequest([target], vanished));
+                Assert.AreSame(SelectedChartMutationResult.NotAccepted, rejected);
+                Assert.AreEqual(0, dialogs.ConfirmationCount);
+                Assert.AreEqual(string.Format(Resources.MoveDestinationUnavailable, vanished), dialogs.MessageRequests.Single().MessageBoxText);
+                Assert.IsFalse(library.OperationAdmission.IsActive);
+                Assert.AreEqual(0, presentation.Events.Count);
+                Assert.IsFalse(Directory.Exists(vanished));
+                Assert.AreEqual("chart bytes", File.ReadAllText(chart.Path));
+                Assert.AreEqual(chart.Path, ReadStoredPath());
+
+                SelectedChartMutationResult result = await owner.MoveAsync(new SelectedChartMoveRequest([target], destination));
+                Assert.IsTrue(result.Succeeded, result.Failure?.ToString());
+                Assert.IsTrue(result.HasDurableCommit);
+                Assert.AreEqual(string.Format(Resources.MoveDestinationConfirm, destination), dialogs.ConfirmationRequests.Single().MessageBoxText);
+                Assert.AreEqual(1, presentation.Events.Count(name => name == "playback-stop"));
+                string movedDirectory = Path.Combine(destination, "Song");
+                string movedChart = Path.Combine(movedDirectory, "chart.bms");
+                Assert.AreEqual("chart bytes", File.ReadAllText(movedChart));
+                Assert.AreEqual("audio bytes", File.ReadAllText(Path.Combine(movedDirectory, "audio.wav")));
+                Assert.IsFalse(Directory.Exists(source));
+                Assert.AreEqual(movedChart, ReadStoredPath());
+                Assert.AreEqual(movedChart, library.BmsCharts.Single().Path);
+            }
+            finally
+            {
+                owner.WorkflowChanged -= presentation.OnWorkflowChanged;
+                library.RequestShutdown("chart-move-subfolder-test");
+            }
+
+            string ReadStoredPath()
+            {
+                using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
+                return db.Table<LR2SongDB.song>().Single().path;
             }
         });
     }

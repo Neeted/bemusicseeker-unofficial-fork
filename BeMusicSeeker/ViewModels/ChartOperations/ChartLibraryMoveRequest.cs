@@ -21,6 +21,9 @@ internal sealed class ChartLibraryMoveRequest
     /// <summary>同じL内でモデルが固定した診断計画と実移動。未準備の入力要求ではnullです。</summary>
     internal FolderMoveBatch PreparedBatch { get; }
 
+    /// <summary>確認前の判定で確定した絶対パスを使う未準備の要求を返します。</summary>
+    internal ChartLibraryMoveRequest WithDestination(string path) => new(Charts, path);
+
     /// <summary>入力を変えず、停止前に確定した物理計画を持つ要求を返します。</summary>
     internal ChartLibraryMoveRequest WithPreparedBatch(FolderMoveBatch batch)
         => new(Charts, NewParentDirectory, batch ?? throw new ArgumentNullException(nameof(batch)));

@@ -13,7 +13,7 @@ internal enum FolderLinkInspectionOutcome
     /// <summary>リンクを一件見つけました。<see cref="FolderLinkInspection.Path"/> がそのリンク自身のパスです。</summary>
     LinkFound,
 
-    /// <summary>列挙・属性取得に失敗し、リンクの有無を確認できませんでした。<see cref="FolderLinkInspection.Path"/> が確認できなかった位置です。</summary>
+    /// <summary>列挙・属性・再解析データの取得に失敗し、リンクの有無を確認できませんでした。<see cref="FolderLinkInspection.Path"/> が確認できなかった位置です。</summary>
     Unverifiable,
 }
 
@@ -108,13 +108,7 @@ internal static class FolderLinkInspector
             {
                 return FolderLinkInspection.Clear;
             }
-            if ((attributes & FileAttributes.ReparsePoint) == 0)
-            {
-                return FolderLinkInspection.Clear;
-            }
-            string extendedPath = LongPathFileSystem.ToExtendedPath(directory);
-            FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(extendedPath) : new FileInfo(extendedPath);
-            return info.LinkTarget != null
+            return IsLink(directory, attributes)
                 ? FolderLinkInspection.ForLink(ToDisplayPath(directory))
                 : FolderLinkInspection.Clear;
         }
@@ -123,6 +117,47 @@ internal static class FolderLinkInspector
         {
             return FolderLinkInspection.ForUnverifiable(ToDisplayPath(directory), failure);
         }
+    }
+
+    /// <summary>
+    /// 移動先の経路・候補となるフォルダ本体を検査します。再解析データの読取り失敗と、リンクを示さないタグを区別します。
+    /// </summary>
+    /// <param name="directory">検査するフォルダのパスです。</param>
+    /// <param name="enumeratedDirectory">一段の列挙で取得した同じフォルダ。指定時は列挙で捕捉した属性を使います。</param>
+    internal static FolderLinkInspection InspectMoveDestinationFolder(string directory, DirectoryInfo enumeratedDirectory = null)
+    {
+        try
+        {
+            FileAttributes attributes = enumeratedDirectory?.Attributes ?? LongPathFileSystem.GetAttributes(directory);
+            if ((attributes & FileAttributes.Directory) == 0)
+            {
+                return FolderLinkInspection.ForUnverifiable(ToDisplayPath(directory), new IOException("The path is not a directory."));
+            }
+            // LinkTargetは再解析データの取得失敗もnullにするため、直近のリンクを例外付きで調べます。
+            return (attributes & FileAttributes.ReparsePoint) != 0
+                && Directory.ResolveLinkTarget(LongPathFileSystem.ToExtendedPath(directory), returnFinalTarget: false) != null
+                ? FolderLinkInspection.ForLink(ToDisplayPath(directory))
+                : FolderLinkInspection.Clear;
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return FolderLinkInspection.ForUnverifiable(ToDisplayPath(directory), failure);
+        }
+    }
+
+    private static bool IsLink(FileSystemInfo entry)
+        => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget != null;
+
+    private static bool IsLink(string path, FileAttributes attributes)
+    {
+        if ((attributes & FileAttributes.ReparsePoint) == 0)
+        {
+            return false;
+        }
+        string extendedPath = LongPathFileSystem.ToExtendedPath(path);
+        FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(extendedPath) : new FileInfo(extendedPath);
+        return info.LinkTarget != null;
     }
 
     /// <summary>列挙で得た拡張パスの接頭辞を除き、利用者へ示す通常のパスにします。整えられない入力はそのまま返します。</summary>
@@ -245,18 +280,5 @@ internal static class FolderLinkInspector
             }
         }
 
-        private static bool IsLink(string path, FileAttributes attributes)
-        {
-            if ((attributes & FileAttributes.ReparsePoint) == 0)
-            {
-                return false;
-            }
-            string extendedPath = LongPathFileSystem.ToExtendedPath(path);
-            FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(extendedPath) : new FileInfo(extendedPath);
-            return info.LinkTarget != null;
-        }
-
-        private static bool IsLink(FileSystemInfo entry)
-            => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget != null;
     }
 }

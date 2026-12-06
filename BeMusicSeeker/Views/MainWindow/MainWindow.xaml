@@ -234,16 +234,11 @@
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_reinstall_estimation, Mode=OneWay}" Click="tableContextMenuRemoveInstallDestinationClick" />
         </MenuItem>
         <Separator Name="tableContextMenuSeparatorForFolderview" />
-        <MenuItem Name="tableContextMenuItemMoveFile" ItemsSource="{Binding LibraryFolderTree.BMSParentFolderList, Source={StaticResource vm}}">
+        <MenuItem Name="tableContextMenuItemMoveFile" SubmenuOpened="ChartMoveMenuOpened">
           <MenuItem.Header>
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Move_to, Mode=OneWay}" />
           </MenuItem.Header>
-          <ItemsControl.ItemContainerStyle>
-            <Style TargetType="{x:Type MenuItem}" BasedOn="{StaticResource {x:Type MenuItem}}">
-              <Setter Property="HeaderTemplate" Value="{x:Static v:LiteralMenuHeader.Template}" />
-              <EventSetter Event="Click" Handler="tableContextMenuItemMoveFileClick" />
-            </Style>
-          </ItemsControl.ItemContainerStyle>
+          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.MoveDestinationPick, Mode=OneWay}" Click="PickChartMoveDestinationClick" />
         </MenuItem>
         <MenuItem Name="tableContextMenuItemDeleteEntry" AutomationProperties.AutomationId="DeletePlaylistEntry" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_playlist_entry, Mode=OneWay}" Click="tableContextMenuItemDeleteEntryClick" />
         <MenuItem Name="tableContextMenuItemDeleteFile">

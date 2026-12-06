@@ -1902,9 +1902,28 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Record_setting_encoder_tooltip" xml:space="preserve">
     <value>エンコーダの実行ファイルが保存されているディレクトリを指定してください</value>
   </data>
-  <data name="Msg_move_to_other_root" xml:space="preserve">
-    <value>対象の楽曲を別のルートフォルダへ移動します。
-よろしいですか？</value>
+  <data name="MoveDestinationPick" xml:space="preserve">
+    <value>フォルダーを選択…</value>
+  </data>
+  <data name="MoveDestinationConfirm" xml:space="preserve">
+    <value>選択した楽曲のフォルダを次の場所に移動しますか？
+{0}</value>
+  </data>
+  <data name="MoveDestinationOutside" xml:space="preserve">
+    <value>移動先は、登録されたBMSディレクトリか、その配下のフォルダを選んでください。
+{0}</value>
+  </data>
+  <data name="MoveDestinationOwned" xml:space="preserve">
+    <value>所持譜面があるフォルダの中には移動できません。
+{0}</value>
+  </data>
+  <data name="MoveDestinationLink" xml:space="preserve">
+    <value>シンボリックリンクまたはジャンクションを通る場所には移動できません。
+{0}</value>
+  </data>
+  <data name="MoveDestinationUnavailable" xml:space="preserve">
+    <value>移動先のフォルダを確認できません。フォルダが存在し、アクセスできることを確認してください。
+{0}</value>
   </data>
   <data name="Install_desc" xml:space="preserve">
     <value>使用可能文字をShift_JISに制限する</value>
