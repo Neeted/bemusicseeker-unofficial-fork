@@ -111,7 +111,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     private readonly IUpdaterProcessGateway updaterProcessGateway;
 
-    private readonly IScoreViewerRegistrationGateway scoreViewerRegistrationGateway;
+    private readonly ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration;
 
     /// <summary>全機能と必須背景入力更新へ同じ論理受付を渡します。</summary>
     internal ChartFileOperationSynchronizer OperationAdmission { get; } = new();
@@ -195,7 +195,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         this.externalProgramLaunchGateway = externalProgramLaunchGateway ?? ExternalProgramLaunchGatewayPolicy.Current;
         this.externalPlayerProcessGateway = externalPlayerProcessGateway ?? ExternalPlayerProcessGatewayPolicy.Current;
         this.updaterProcessGateway = updaterProcessGateway ?? UpdaterProcessGatewayPolicy.Current;
-        this.scoreViewerRegistrationGateway = scoreViewerRegistrationGateway ?? new AppScoreViewerRegistrationGateway();
         Settings registrationSettings = this.settingsEditSession.Values;
         Lr2ConfigSession registrationSession = Lr2ConfigSession;
         BmsRootRegistrations = new BmsRootRegistrationStore(registrationSettings,
@@ -219,6 +218,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         SettingsDialogService = settingsDialogService ?? DialogService;
         this.packageInstallMutationPort = packageInstallMutationPort;
         PlaylistWorkspaceDialogService = playlistWorkspaceDialogService ?? DialogService;
+        scoreViewerRegistration = CreateScoreViewerRegistrationWorkflowOwner(scoreViewerRegistrationGateway ?? new AppScoreViewerRegistrationGateway());
         FileDbMutationDialogs = fileDbMutationDialogService ?? DialogService;
         bmsLibraryDialogService = new BmsLibraryDialogService(libraryDialogService ?? DialogService, this.uiScheduler);
         appliedCustomFolderOutputPlacement = CustomFolderOutputSettingsSnapshot.CreateCurrent(this.settingsEditSession.Values);
@@ -526,7 +526,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             reportFolderAutoRenameNotificationFailure,
             reportFolderAutoRenameFailure,
             FileDbMutationDialogs,
-            scoreViewerRegistrationWorkflow ?? CreateScoreViewerRegistrationWorkflowOwner(),
+            scoreViewerRegistrationWorkflow ?? scoreViewerRegistration,
             zeroNoteLibraryProvider,
             packageCatalogLibraryProvider,
             showDuplicateFileCheckConfirmProvider,
@@ -563,7 +563,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             enableGitHubStarPrompt: enableGitHubStarPrompt);
     }
 
-    private ScoreViewerRegistrationWorkflowOwner CreateScoreViewerRegistrationWorkflowOwner()
+    private ScoreViewerRegistrationWorkflowOwner CreateScoreViewerRegistrationWorkflowOwner(IScoreViewerRegistrationGateway gateway)
     {
         Action<Exception, string> warningLog = (exception, message) =>
         {
@@ -577,14 +577,15 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             }
         };
         return new ScoreViewerRegistrationWorkflowOwner(
-            scoreViewerRegistrationGateway,
+            gateway,
             new WpfScoreViewerRegistrationInteraction(
                 warningLog,
                 externalShellGateway,
                 PlaylistWorkspaceDialogService),
             () => settingsEditSession.Values.ShowScoreViewerRegisterConfirmMsg,
             warningLog,
-            OperationAdmission);
+            OperationAdmission,
+            new ScoreViewerRegistrationCatalogue(applicationPathSnapshot.ScoreViewerExclusionsPath));
     }
 
     /// <summary>プレイヤーも構成が保持する採用済み正本を使います。</summary>

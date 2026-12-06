@@ -1285,6 +1285,7 @@
   "Statusbar_progress_score_viewer_registration_copy_format": "Copying charts for the chart viewer ({0}/{1})",
   "Statusbar_progress_score_viewer_registration_query_format": "Checking chart viewer registration ({0}/{1})",
   "Statusbar_progress_score_viewer_registration_upload_format": "Uploading charts to the chart viewer ({0}/{1})",
+  "Warn_ScoreViewerExclusionStorage": "An error occurred while loading or saving the list of charts excluded from chart viewer registration. Exclusions confirmed during this session apply until you close BeMusicSeeker.",
   "Warn_ScoreViewerRegistrationBusy": "A chart viewer registration is already in progress. Try again after it finishes.",
   "Error_ScoreViewerRegistrationPartialFailure": "Some charts could not be registered with the chart viewer or their status could not be checked. See the log for details.",
   "Error_ScoreViewerRegistrationFailedFormat": "Registration with the chart viewer failed.\n{0}",

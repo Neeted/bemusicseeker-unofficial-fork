@@ -17,20 +17,25 @@ using Ribbit.Logging;
 
 namespace Ribbit.Net;
 
-/// <summary>HTTP の非成功応答を、応答コードと転送後の URI とともに通知します。</summary>
+/// <summary>HTTP の非成功応答を、応答コード、転送後の URI、および窓口が取得した本文とともに通知します。</summary>
 internal sealed class AppHttpRequestException : HttpRequestException
 {
     /// <summary>非成功応答から例外を作成します。</summary>
     /// <param name="statusCode">応答の HTTP ステータス。</param>
     /// <param name="responseUri">リダイレクト後を含む応答元の URI。</param>
-    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri)
+    /// <param name="responseBody">要求元が明示的に取得した非成功応答の本文。</param>
+    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri, string responseBody = null)
         : base("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode, null, statusCode)
     {
         ResponseUri = responseUri;
+        ResponseBody = responseBody;
     }
 
     /// <summary>リダイレクト後を含む応答元の URI です。</summary>
     internal Uri ResponseUri { get; }
+
+    /// <summary>取得を指定した非成功応答の本文です。診断用のメッセージとは別に保持します。</summary>
+    internal string ResponseBody { get; }
 }
 
 /// <summary>配布URLのHTTP転送がHTTP(S)以外を指定した場合の拒否です。</summary>
@@ -463,7 +468,7 @@ internal sealed partial class AppHttpClient
     /// <param name="additionalFormFields">追加のフォームフィールド。</param>
     /// <param name="responseEncoding">レスポンスを文字列化する文字コード。省略時は UTF-8。</param>
     /// <param name="headers">追加のリクエストヘッダー。</param>
-    /// <param name="logErrorResponseBody">非成功時のレスポンス本文を WARN ログへ含める場合は <see langword="true"/>。</param>
+    /// <param name="logErrorResponseBody">非成功時のレスポンス本文を例外と WARN ログへ含める場合は <see langword="true"/>。</param>
     /// <returns>レスポンス本文。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="uri"/> または <paramref name="filePath"/> が <see langword="null"/> の場合。</exception>
     /// <exception cref="FileNotFoundException"><paramref name="filePath"/> が存在しない場合。</exception>
@@ -516,8 +521,9 @@ internal sealed partial class AppHttpClient
         {
             string formattedResponseBody = logErrorResponseBody ? FormatResponseBodyForLog(responseBody) : null;
             LogRequestFailure(HttpMethod.Post.Method, uri, httpResponseMessage, null, null, formattedResponseBody);
-            HttpStatusCode statusCode = httpResponseMessage.StatusCode;
-            throw new HttpRequestException("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode);
+            throw new AppHttpRequestException(httpResponseMessage.StatusCode,
+                httpResponseMessage.RequestMessage?.RequestUri ?? uri,
+                logErrorResponseBody ? responseBody : null);
         }
         return responseBody;
     }

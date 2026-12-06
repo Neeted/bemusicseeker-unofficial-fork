@@ -4,7 +4,7 @@
 
 | 計画 | 内容 |
 | --- | --- |
-| [譜面ビューアの登録済み情報と未登録画面](score-viewer-registration.md) | 登録済み情報の共有、非公開登録・恒久拒否の記録、導入済みBMSの未登録候補と表示範囲の一括登録。 |
+| [譜面ビューア未登録画面](score-viewer-registration.md) | 導入済みBMSの未登録候補と表示範囲の一括登録。 |
 | [テスト基盤の残課題](test-platform-migration.md) | 追加速度目標、環境不足で未実行の条件、テスト側の改善候補。 |
 | [既知の課題・未採用の任意改善](release-follow-up-candidates.md) | 今回着手しない改善・検討項目。共有URLのBMTと標準偏差0のT-SCOREを含む。 |
 

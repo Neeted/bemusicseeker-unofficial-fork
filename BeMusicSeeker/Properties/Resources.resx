@@ -3500,6 +3500,9 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Statusbar_progress_score_viewer_registration_upload_format" xml:space="preserve">
     <value>譜面ビューアへ送信 {0}/{1}件</value>
   </data>
+  <data name="Warn_ScoreViewerExclusionStorage" xml:space="preserve">
+    <value>譜面ビューアの登録除外リストを読み込むか保存する際にエラーが発生しました。今回確認した除外情報は、BeMusicSeeker を終了するまで有効です。</value>
+  </data>
   <data name="Warn_ScoreViewerRegistrationBusy" xml:space="preserve">
     <value>譜面ビューアへの登録を実行中です。現在の登録が終わってから、もう一度実行してください。</value>
   </data>

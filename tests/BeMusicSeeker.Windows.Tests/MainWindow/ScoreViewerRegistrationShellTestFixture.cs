@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO;
 using System.Windows;
 using BeMusicSeeker.Models;
@@ -99,7 +100,10 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
     /// <summary>保留した最初の送信から成功の応答を返せるようにします。</summary>
     internal void ReleaseUpload() => uploadRelease.TrySetResult();
 
-    bool IScoreViewerRegistrationGateway.IsRegistered(string hash)
+    Task<FrozenSet<string>> IScoreViewerRegistrationGateway.GetPublicHashesAsync(CancellationToken cancellationToken)
+        => throw new NotSupportedException("This test does not request the public list.");
+
+    ScoreViewerChartStatus IScoreViewerRegistrationGateway.QueryStatus(string hash)
     {
         queriedHashes.Add(hash);
         if (HeldQueryNumber == queriedHashes.Count)
@@ -107,7 +111,7 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
             QueryEntered.TrySetResult();
             queryRelease.Task.GetAwaiter().GetResult();
         }
-        return false;
+        return ScoreViewerChartStatus.NotFound;
     }
 
     ScoreViewerUploadResponse IScoreViewerRegistrationGateway.Upload(string path)

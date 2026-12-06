@@ -3007,6 +3007,9 @@ public class Resources
     /// <summary>譜面ビューアへの送信の処理済み件数と対象件数を表示します。</summary>
     public static string Statusbar_progress_score_viewer_registration_upload_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_upload_format", resourceCulture);
 
+    /// <summary>譜面ビューア登録の永続除外を読み込めないか保存できないときの通知です。</summary>
+    public static string Warn_ScoreViewerExclusionStorage => ResourceManager.GetString("Warn_ScoreViewerExclusionStorage", resourceCulture);
+
     /// <summary>譜面ビューア登録の別の操作を受付できないことを表示します。</summary>
     public static string Warn_ScoreViewerRegistrationBusy => ResourceManager.GetString("Warn_ScoreViewerRegistrationBusy", resourceCulture);
 

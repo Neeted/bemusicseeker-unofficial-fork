@@ -19,6 +19,7 @@ internal sealed class ApplicationPathSnapshot
         UserConfigPath = Path.Combine(ConfigDirectoryPath, "user.config");
         DataDirectoryPath = Path.Combine(profileDirectory, "data");
         StandaloneSongDbPath = Path.Combine(DataDirectoryPath, "song.db");
+        ScoreViewerExclusionsPath = Path.Combine(DataDirectoryPath, "score-viewer-exclusions.tsv");
         LanguageDirectory = languageDirectory;
         TestSoundPath = Path.Combine(assetsDirectory, "test.mp3");
         LogDirectory = Path.Combine(profileDirectory, "log");
@@ -49,6 +50,9 @@ internal sealed class ApplicationPathSnapshot
 
     /// <summary>単独モードの譜面DBのパスを取得します。</summary>
     internal string StandaloneSongDbPath { get; }
+
+    /// <summary>同じプロファイルで引き継ぐ譜面ビューア登録の除外ファイルです。</summary>
+    internal string ScoreViewerExclusionsPath { get; }
 
     /// <summary>言語辞書のディレクトリを取得します。素材全体と独立して指定できます。</summary>
     internal string LanguageDirectory { get; }

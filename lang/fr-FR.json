@@ -1285,6 +1285,7 @@
   "Statusbar_progress_score_viewer_registration_copy_format": "Copie des charts pour le visualiseur ({0}/{1})",
   "Statusbar_progress_score_viewer_registration_query_format": "Vérification de l’enregistrement dans le visualiseur ({0}/{1})",
   "Statusbar_progress_score_viewer_registration_upload_format": "Envoi des charts au visualiseur ({0}/{1})",
+  "Warn_ScoreViewerExclusionStorage": "Une erreur est survenue lors de la lecture ou de l’enregistrement de la liste des charts exclus de l’enregistrement dans le visualiseur. Les exclusions confirmées pendant cette session restent valables jusqu’à la fermeture de BeMusicSeeker.",
   "Warn_ScoreViewerRegistrationBusy": "Un enregistrement dans le visualiseur est déjà en cours. Réessayez une fois qu’il est terminé.",
   "Error_ScoreViewerRegistrationPartialFailure": "L’enregistrement ou la vérification de l’état de certains charts dans le visualiseur a échoué. Consultez le journal pour plus de détails.",
   "Error_ScoreViewerRegistrationFailedFormat": "L’enregistrement dans le visualiseur de charts a échoué.\n{0}",

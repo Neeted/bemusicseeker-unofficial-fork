@@ -1285,6 +1285,7 @@
   "Statusbar_progress_score_viewer_registration_copy_format": "正在複製要登錄的譜面（{0}/{1}）",
   "Statusbar_progress_score_viewer_registration_query_format": "正在查詢譜面檢視器中的登錄狀態（{0}/{1}）",
   "Statusbar_progress_score_viewer_registration_upload_format": "正在上傳譜面至譜面檢視器（{0}/{1}）",
+  "Warn_ScoreViewerExclusionStorage": "讀取或儲存譜面檢視器的登錄排除清單時發生錯誤。本次執行期間確認的排除資訊在關閉 BeMusicSeeker 前有效。",
   "Warn_ScoreViewerRegistrationBusy": "譜面檢視器登錄正在進行中。請在目前的登錄結束後重試。",
   "Error_ScoreViewerRegistrationPartialFailure": "部分譜面無法登錄至譜面檢視器或無法檢查其狀態。詳情請查看記錄。",
   "Error_ScoreViewerRegistrationFailedFormat": "登錄至譜面檢視器失敗。\n{0}",

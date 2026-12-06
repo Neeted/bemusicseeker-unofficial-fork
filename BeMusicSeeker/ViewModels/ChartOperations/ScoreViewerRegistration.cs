@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Views.Dialogs;
 using Newtonsoft.Json;
@@ -21,6 +24,8 @@ internal enum ScoreViewerRegistrationItemStatus
     HashOnly,
     AlreadyRegistered,
     NeedsUpload,
+    /// <summary>未登録を確認できず、右クリックの従来動作として登録候補に含めた状態です。</summary>
+    NeedsUploadAfterUnknownStatus,
     Uploaded,
     CopyFailed,
     StatusCheckFailed,
@@ -58,7 +63,9 @@ internal sealed class ScoreViewerRegistrationItem
 
     internal Exception Exception { get; }
 
-    internal bool IsUploadCandidate => Status == ScoreViewerRegistrationItemStatus.NeedsUpload;
+    /// <summary>登録確認と送信の可否をこれから判定する行かを返します。</summary>
+    internal bool IsUploadCandidate => Status is ScoreViewerRegistrationItemStatus.NeedsUpload
+        or ScoreViewerRegistrationItemStatus.NeedsUploadAfterUnknownStatus;
 
     /// <summary>元譜面の確保、照会、送信のいずれかで処理を完了できなかった対象かを返します。</summary>
     internal bool IsFailure => Status is ScoreViewerRegistrationItemStatus.CopyFailed
@@ -79,9 +86,13 @@ internal sealed class ScoreViewerRegistrationItem
         return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.AlreadyRegistered, hash, viewUrl, null, null);
     }
 
-    internal static ScoreViewerRegistrationItem NeedsUpload(ScoreViewerTarget target, string hash)
+    /// <summary>登録候補を作り、明示未登録か未知応答かを後の送信判定まで保持します。</summary>
+    internal static ScoreViewerRegistrationItem NeedsUpload(ScoreViewerTarget target, string hash, bool unknownStatus = false)
     {
-        return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.NeedsUpload, hash, null, null, null);
+        ScoreViewerRegistrationItemStatus status = unknownStatus
+            ? ScoreViewerRegistrationItemStatus.NeedsUploadAfterUnknownStatus
+            : ScoreViewerRegistrationItemStatus.NeedsUpload;
+        return new ScoreViewerRegistrationItem(target, status, hash, null, null, null);
     }
 
     internal static ScoreViewerRegistrationItem Uploaded(ScoreViewerTarget target, string hash, string viewUrl)
@@ -130,7 +141,7 @@ internal sealed class ScoreViewerRegistrationPlan
     /// <summary>開く操作か登録する操作かです。確認の文言と省略の可否はこれで決まります。</summary>
     internal ScoreViewerMenuMode Mode { get; }
 
-    /// <summary>コピーと照会に成功し、サーバーに未登録の対象です。</summary>
+    /// <summary>コピーと照会を終え、確認時点の登録条件を満たす対象です。</summary>
     internal IReadOnlyList<ScoreViewerRegistrationItem> UploadCandidates { get; }
 
     internal int UploadCandidateCount => UploadCandidates.Count;
@@ -173,16 +184,39 @@ internal sealed class ScoreViewerRegistrationResult
         && Items.All(item => item.Status == ScoreViewerRegistrationItemStatus.AlreadyRegistered);
 }
 
+/// <summary>個別照会の応答です。従来の右クリックと明示未登録だけを送る一括登録の判断に使います。</summary>
+internal enum ScoreViewerChartStatus
+{
+    Registered,
+    Private,
+    NotFound,
+    Unknown,
+}
+
+/// <summary>送信応答から確定した結果です。拒否理由や再照会の判断を入口間で共有します。</summary>
+internal enum ScoreViewerUploadOutcome
+{
+    Accepted,
+    FileTooLarge,
+    InvalidBms,
+    AlreadyInDatabase,
+    Rejected,
+}
+
+/// <summary>送信結果、ビューアを開くMD5、失敗の診断に使うサーバーの応答を保持します。</summary>
 internal sealed class ScoreViewerUploadResponse
 {
-    private ScoreViewerUploadResponse(bool accepted, string hash, string status)
+    private ScoreViewerUploadResponse(ScoreViewerUploadOutcome outcome, string hash, string status)
     {
-        Accepted = accepted;
+        Outcome = outcome;
         Hash = hash;
         Status = status;
     }
 
-    internal bool Accepted { get; }
+    /// <summary>HTTPコードと応答本文から確定した結果です。</summary>
+    internal ScoreViewerUploadOutcome Outcome { get; }
+
+    internal bool Accepted => Outcome == ScoreViewerUploadOutcome.Accepted;
 
     internal string Hash { get; }
 
@@ -190,19 +224,26 @@ internal sealed class ScoreViewerUploadResponse
 
     internal static ScoreViewerUploadResponse Success(string hash)
     {
-        return new ScoreViewerUploadResponse(accepted: true, hash, status: "OK");
+        return new ScoreViewerUploadResponse(ScoreViewerUploadOutcome.Accepted, hash, status: "OK");
     }
 
-    internal static ScoreViewerUploadResponse Rejected(string status)
+    /// <summary>送信を拒否した応答と、確認できた拒否理由を保持します。</summary>
+    internal static ScoreViewerUploadResponse Rejected(string status, ScoreViewerUploadOutcome outcome = ScoreViewerUploadOutcome.Rejected)
     {
-        return new ScoreViewerUploadResponse(accepted: false, hash: null, status);
+        return new ScoreViewerUploadResponse(outcome, hash: null, status);
     }
 }
 
+/// <summary>譜面ビューアの公開一覧・個別照会・ファイル送信の通信境界です。</summary>
 internal interface IScoreViewerRegistrationGateway
 {
-    bool IsRegistered(string hash);
+    /// <summary>公開一覧のMD5を取得します。</summary>
+    Task<FrozenSet<string>> GetPublicHashesAsync(CancellationToken cancellationToken);
 
+    /// <summary>コピー時に照合したMD5を個別に照会します。</summary>
+    ScoreViewerChartStatus QueryStatus(string hash);
+
+    /// <summary>登録用のコピーを送信し、応答を分類します。</summary>
     ScoreViewerUploadResponse Upload(string path);
 }
 
@@ -229,44 +270,105 @@ internal interface IScoreViewerRegistrationInteraction
     /// <summary>受付の競合を一回通知します。共通の受付の競合では <paramref name="libraryBusy"/> を true にします。</summary>
     Task PresentBusyAsync(bool libraryBusy, CancellationToken cancellationToken = default);
 
+    /// <summary>この操作の永続除外の読込みまたは保存に失敗したことを一回通知します。</summary>
+    Task PresentExclusionStorageWarningAsync(CancellationToken cancellationToken = default);
+
     void OpenViewer(string url);
 }
 
+/// <summary>共通のHTTP窓口を通じて、譜面ビューアの応答を分類します。</summary>
 internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrationGateway
 {
-    private static readonly Uri RegisterUrl = new("https://bms-score-viewer-backend.sayakaisbaka.workers.dev/bms/score/register");
-    private const string StatusUrl = "https://bms-score-viewer-backend.sayakaisbaka.workers.dev/bms/score/status?md5=";
+    private const string ScoreUrl = "https://bms-score-viewer-backend.sayakaisbaka.workers.dev/bms/score/";
+    private static readonly Uri PublicQueryUrl = new(ScoreUrl + "query");
+    private static readonly Uri RegisterUrl = new(ScoreUrl + "register");
+    private readonly AppHttpClient client;
 
-    public bool IsRegistered(string hash)
+    /// <summary>既定で共通HTTP窓口を使います。テストでは同じ要求生成をローカルで観測できます。</summary>
+    internal AppScoreViewerRegistrationGateway(AppHttpClient client = null)
     {
-        string json = AppHttpClient.Shared.GetString(new Uri(StatusUrl + hash), Encoding.UTF8);
+        this.client = client ?? AppHttpClient.Shared;
+    }
+
+    /// <inheritdoc/>
+    public async Task<FrozenSet<string>> GetPublicHashesAsync(CancellationToken cancellationToken)
+    {
+        string json = await client.GetStringAsync(PublicQueryUrl, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        using JsonTextReader reader = CreateReader(json);
+        if (!reader.Read() || reader.TokenType != JsonToken.StartArray)
+        {
+            throw new FormatException("The Score Viewer public list must be an array.");
+        }
+
+        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read() && reader.TokenType == JsonToken.StartObject)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var chart = JObject.Load(reader);
+            JToken token = chart["md5"];
+            if (token?.Type != JTokenType.String || !RightClickActionSettingsSerializer.IsValidMd5(token.Value<string>()))
+            {
+                throw new FormatException("The Score Viewer public list contains an invalid MD5.");
+            }
+            hashes.Add(token.Value<string>());
+        }
+        if (reader.TokenType != JsonToken.EndArray || reader.Read())
+        {
+            throw new FormatException("The Score Viewer public list contains invalid JSON.");
+        }
+        return hashes.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc/>
+    public ScoreViewerChartStatus QueryStatus(string hash)
+    {
+        string json = client.GetString(new Uri(ScoreUrl + "status?md5=" + hash.ToLowerInvariant()), Encoding.UTF8);
         return ParseRegistrationStatusResponse(json);
     }
 
+    /// <inheritdoc/>
     public ScoreViewerUploadResponse Upload(string path)
     {
-        string json = AppHttpClient.Shared.PostFile(
-            RegisterUrl,
-            path,
-            responseEncoding: Encoding.UTF8,
-            headers: new Dictionary<string, string> { { "Accept", "application/json" } },
-            logErrorResponseBody: true);
-        return ParseUploadResponse(json);
+        try
+        {
+            string json = client.PostFile(
+                RegisterUrl,
+                path,
+                responseEncoding: Encoding.UTF8,
+                headers: new Dictionary<string, string> { { "Accept", "application/json" } },
+                logErrorResponseBody: true);
+            return ParseUploadResponse(json);
+        }
+        catch (AppHttpRequestException ex) when (ClassifyRejection(ex) is ScoreViewerUploadResponse response)
+        {
+            return response;
+        }
     }
 
-    internal static bool ParseRegistrationStatusResponse(string json)
+    /// <summary>HTTP成功応答のステータスを解釈します。登録済み応答のJSONの真偽値が真のときだけ非公開と確定します。</summary>
+    internal static ScoreViewerChartStatus ParseRegistrationStatusResponse(string json)
     {
         JObject response = ParseJsonObject(json);
         if (!response.TryGetValue("status", out JToken token))
         {
             throw new FormatException("Required JSON property is missing: status");
         }
-        return token.Type switch
+        if (token.Type is not (JTokenType.String or JTokenType.Null))
         {
-            JTokenType.Null => false,
-            JTokenType.String => token.Value<string>() == "OK",
-            _ => throw new FormatException("JSON property must be a string or null: status")
-        };
+            throw new FormatException("JSON property must be a string or null: status");
+        }
+
+        switch (token.Value<string>())
+        {
+            case "OK":
+                return response["private"] is { Type: JTokenType.Boolean } visibility && visibility.Value<bool>()
+                    ? ScoreViewerChartStatus.Private
+                    : ScoreViewerChartStatus.Registered;
+            case "Not found":
+                return ScoreViewerChartStatus.NotFound;
+            default:
+                return ScoreViewerChartStatus.Unknown;
+        }
     }
 
     internal static ScoreViewerUploadResponse ParseUploadResponse(string json)
@@ -276,6 +378,35 @@ internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrati
         return status == "OK"
             ? ScoreViewerUploadResponse.Success(ReadResponseString(response, "md5"))
             : ScoreViewerUploadResponse.Rejected(status);
+    }
+
+    private static ScoreViewerUploadResponse ClassifyRejection(AppHttpRequestException exception)
+    {
+        if (exception.StatusCode is not (HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge))
+        {
+            return null;
+        }
+
+        try
+        {
+            JToken token = ParseJsonObject(exception.ResponseBody)["status"];
+            if (token?.Type != JTokenType.String)
+            {
+                return null;
+            }
+            string status = token.Value<string>();
+            return (exception.StatusCode, status) switch
+            {
+                (HttpStatusCode.RequestEntityTooLarge, "File too large") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.FileTooLarge),
+                (HttpStatusCode.BadRequest, "Uploaded file is not a BMS") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.InvalidBms),
+                (HttpStatusCode.BadRequest, "Chart already in database") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.AlreadyInDatabase),
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException)
+        {
+            return null;
+        }
     }
 
     private static string ReadResponseString(JObject response, string propertyName)
@@ -292,10 +423,7 @@ internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrati
 
     private static JObject ParseJsonObject(string json)
     {
-        using var reader = new JsonTextReader(new System.IO.StringReader(json ?? string.Empty))
-        {
-            DateParseHandling = DateParseHandling.None
-        };
+        using JsonTextReader reader = CreateReader(json);
         var token = JToken.ReadFrom(reader);
         if (reader.Read())
         {
@@ -303,6 +431,11 @@ internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrati
         }
         return token as JObject ?? throw new FormatException("JSON document must be an object.");
     }
+
+    private static JsonTextReader CreateReader(string json) => new(new System.IO.StringReader(json ?? string.Empty))
+    {
+        DateParseHandling = DateParseHandling.None
+    };
 }
 
 internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegistrationInteraction
@@ -444,6 +577,17 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
             Properties.Resources.Warning,
             MessageBoxImage.Exclamation,
             "Score Viewer registration busy notification",
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task PresentExclusionStorageWarningAsync(CancellationToken cancellationToken = default)
+    {
+        return ShowMessageAsync(
+            Properties.Resources.Warn_ScoreViewerExclusionStorage,
+            Properties.Resources.Warning,
+            MessageBoxImage.Exclamation,
+            "Score Viewer exclusion storage notification",
             cancellationToken);
     }
 

@@ -1,11 +1,14 @@
 #nullable enable
 
 using System;
+using System.Collections.Frozen;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -28,6 +31,10 @@ internal enum ScoreViewerRegistrationPhase
 /// <param name="CanCancel">利用者が後続処理を中断できるかどうか。</param>
 internal sealed record ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase Phase, int Processed, int Total, bool CanCancel);
 
+/// <summary>既存の除外を読み込めず、公開一覧の準備を完了できなかったことを伝えます。</summary>
+internal sealed class ScoreViewerExclusionStorageException(Exception innerException)
+    : IOException("Unable to load Score Viewer registration exclusions.", innerException);
+
 /// <summary>譜面ビューア登録の受付、元譜面の確保、通信と終端を一つの操作として所有します。</summary>
 internal sealed class ScoreViewerRegistrationWorkflowOwner
 {
@@ -41,6 +48,7 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
     private readonly CancellationTokenSource shutdown = new();
     private volatile bool admissionClosed;
     private RegistrationOperation? active;
+    private Task<ScoreViewerRegistrationCatalogueSnapshot>? cataloguePreparation;
     private ScoreViewerRegistrationProgress? progress;
 
     /// <summary>共通の譜面ファイル受付を使い、登録用コピー中のライブラリ変更を防ぎます。</summary>
@@ -49,12 +57,14 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
     /// <param name="showSingleTargetConfirmationProvider">単一譜面の確認を表示する設定の取得先。</param>
     /// <param name="warningLog">失敗・拒否の記録先。例外を伴わない拒否では例外に null を渡します。</param>
     /// <param name="chartFileOperations">コピー中に保持する、構成で共通の譜面ファイル受付。</param>
+    /// <param name="catalogue">プロファイル寿命で共有する登録済み情報と永続除外。</param>
     internal ScoreViewerRegistrationWorkflowOwner(
         IScoreViewerRegistrationGateway gateway,
         IScoreViewerRegistrationInteraction interaction,
         Func<bool> showSingleTargetConfirmationProvider,
         Action<Exception?, string> warningLog,
-        ChartFileOperationSynchronizer chartFileOperations)
+        ChartFileOperationSynchronizer chartFileOperations,
+        ScoreViewerRegistrationCatalogue catalogue)
     {
         this.gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         this.interaction = interaction ?? throw new ArgumentNullException(nameof(interaction));
@@ -62,6 +72,50 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
             ?? throw new ArgumentNullException(nameof(showSingleTargetConfirmationProvider));
         this.warningLog = warningLog ?? throw new ArgumentNullException(nameof(warningLog));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
+        Catalogue = catalogue ?? throw new ArgumentNullException(nameof(catalogue));
+    }
+
+    /// <summary>全入口が読む、プロファイル寿命の登録済み情報と永続除外です。</summary>
+    internal ScoreViewerRegistrationCatalogue Catalogue { get; }
+
+    /// <summary>永続除外と公開一覧を準備します。取得中は合流し、失敗は次の明示要求で再試行します。</summary>
+    internal Task<ScoreViewerRegistrationCatalogueSnapshot> PrepareCatalogueAsync()
+    {
+        lock (syncRoot)
+        {
+            if (admissionClosed)
+            {
+                return Task.FromCanceled<ScoreViewerRegistrationCatalogueSnapshot>(new CancellationToken(canceled: true));
+            }
+            if (cataloguePreparation?.IsCompletedSuccessfully == true)
+            {
+                return Task.FromResult(Catalogue.Snapshot);
+            }
+            if (cataloguePreparation?.IsCompleted != false)
+            {
+                cataloguePreparation = Task.Run(PrepareCatalogueCoreAsync);
+            }
+            return cataloguePreparation;
+        }
+    }
+
+    private async Task<ScoreViewerRegistrationCatalogueSnapshot> PrepareCatalogueCoreAsync()
+    {
+        try
+        {
+            shutdown.Token.ThrowIfCancellationRequested();
+            Catalogue.LoadExclusions();
+        }
+        catch (Exception ex) when (IsExclusionStorageFailure(ex))
+        {
+            warningLog(ex, "score_viewer_exclusions_load_failed");
+            throw new ScoreViewerExclusionStorageException(ex);
+        }
+
+        shutdown.Token.ThrowIfCancellationRequested();
+        FrozenSet<string> hashes = await gateway.GetPublicHashesAsync(shutdown.Token).ConfigureAwait(false);
+        Catalogue.PublishPublicHashes(hashes);
+        return Catalogue.Snapshot;
     }
 
     /// <summary>進捗を更新したスレッドから通知します。購読側は必要なスレッドへ配送して <see cref="Progress"/> を読み直します。</summary>
@@ -95,10 +149,18 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         if (changed) { PublishProgressChanged(); }
     }
 
-    /// <summary>受付済みの登録の結果確定、一時領域回収、進捗の終端まで待ちます。</summary>
-    internal Task WaitForIdleAsync()
+    /// <summary>受付済みの公開一覧準備と、登録の結果確定・保存・一時領域回収の終端まで待ちます。</summary>
+    internal async Task WaitForIdleAsync()
     {
-        lock (syncRoot) { return active?.Completion.Task ?? Task.CompletedTask; }
+        Task registration;
+        Task preparation;
+        lock (syncRoot)
+        {
+            registration = active?.Completion.Task ?? Task.CompletedTask;
+            preparation = cataloguePreparation ?? Task.CompletedTask;
+        }
+        // 準備の取消・失敗は、明示要求の呼出し元が受け取ります。
+        await Task.WhenAll(registration, preparation).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     /// <summary>
@@ -186,6 +248,8 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         IDisposable lease)
     {
         var batch = new CopyBatch(decision.Targets.Count);
+        bool exclusionsAccessed = false;
+        bool storageFailed = false;
         try
         {
             await Task.Run(() =>
@@ -198,8 +262,11 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
 
             if (!operation.IsCancelled && batch.CopiedCount > 0)
             {
+                exclusionsAccessed = true;
+                storageFailed = !await Task.Run(() => TryExclusionStorage(Catalogue.LoadExclusions, "load"));
                 await Task.Run(() => Query(decision, operation, batch));
-                if (!operation.IsCancelled && batch.Items.Any(item => item?.IsUploadCandidate == true))
+                bool hasUploadCandidates = RefreshUploadCandidates(batch);
+                if (!operation.IsCancelled && hasUploadCandidates)
                 {
                     var plan = new ScoreViewerRegistrationPlan([.. batch.Items.OfType<ScoreViewerRegistrationItem>()], decision.Mode);
                     bool confirmed = await interaction.ConfirmUploadAsync(plan, showSingleTargetConfirmationProvider(), shutdown.Token);
@@ -209,9 +276,17 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         }
         finally
         {
+            if (exclusionsAccessed)
+            {
+                storageFailed |= !await Task.Run(() => TryExclusionStorage(Catalogue.SaveExclusions, "save"));
+            }
             if (batch.Root != null)
             {
                 await Task.Run(() => TempDirectoryPublisher.TryDeleteManagedPath(batch.Root, logWarning: (message, ex) => warningLog(ex, message)));
+            }
+            if (storageFailed && !admissionClosed)
+            {
+                await PresentExclusionStorageWarningAsync();
             }
         }
 
@@ -307,12 +382,18 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         for (int index = 0; index < batch.Paths.Length && !operation.IsCancelled; index++)
         {
             if (batch.Paths[index] == null) { continue; }
+            if (!TryBeginRequest(operation)) { break; }
             ScoreViewerTarget target = decision.Targets[index];
             try
             {
-                batch.Items[index] = gateway.IsRegistered(target.Hash)
-                    ? ScoreViewerRegistrationItem.AlreadyRegistered(target, target.Hash, ViewUrl + target.Hash)
-                    : ScoreViewerRegistrationItem.NeedsUpload(target, target.Hash);
+                ScoreViewerChartStatus status = QueryAndRecord(target.Hash, batch.ConfirmedPrivate);
+                batch.Items[index] = status switch
+                {
+                    ScoreViewerChartStatus.Registered or ScoreViewerChartStatus.Private => AlreadyRegistered(target),
+                    ScoreViewerChartStatus.NotFound => ScoreViewerRegistrationItem.NeedsUpload(target, target.Hash),
+                    ScoreViewerChartStatus.Unknown => ScoreViewerRegistrationItem.NeedsUpload(target, target.Hash, unknownStatus: true),
+                    _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown Score Viewer chart status."),
+                };
             }
             catch (Exception ex)
             {
@@ -321,6 +402,63 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
             }
             SetProgress(operation, ScoreViewerRegistrationPhase.Query, ++processed, batch.CopiedCount);
         }
+    }
+
+    private ScoreViewerChartStatus QueryAndRecord(string hash, HashSet<string> confirmedPrivate)
+    {
+        ScoreViewerChartStatus status = gateway.QueryStatus(hash);
+        if (status == ScoreViewerChartStatus.Private)
+        {
+            confirmedPrivate.Add(hash);
+            Catalogue.Record(hash, ScoreViewerExclusionReason.Private);
+        }
+        else if (status == ScoreViewerChartStatus.Registered)
+        {
+            Catalogue.Record(hash);
+        }
+        return status;
+    }
+
+    private static ScoreViewerRegistrationItem AlreadyRegistered(ScoreViewerTarget target) =>
+        ScoreViewerRegistrationItem.AlreadyRegistered(target, target.Hash, ViewUrl + target.Hash);
+
+    private bool RefreshUploadCandidates(CopyBatch batch)
+    {
+        // 一覧の準備中に復旧した非公開記録も、確認する件数に反映します。
+        ScoreViewerRegistrationCatalogueSnapshot snapshot = Catalogue.Snapshot;
+        bool hasCandidates = false;
+        for (int index = 0; index < batch.Items.Length; index++)
+        {
+            if (batch.Items[index] is not { IsUploadCandidate: true } item) { continue; }
+            if (GetUploadBlockResult(batch, item, snapshot) is ScoreViewerRegistrationItem blocked)
+            {
+                batch.Items[index] = blocked;
+            }
+            else
+            {
+                hasCandidates = true;
+            }
+        }
+        return hasCandidates;
+    }
+
+    private ScoreViewerRegistrationItem? GetUploadBlockResult(
+        CopyBatch batch, ScoreViewerRegistrationItem item, ScoreViewerRegistrationCatalogueSnapshot snapshot)
+    {
+        if (batch.ConfirmedPrivate.Contains(item.Hash))
+        {
+            return AlreadyRegistered(item.Target);
+        }
+        if (item.Status != ScoreViewerRegistrationItemStatus.NeedsUploadAfterUnknownStatus
+            || !snapshot.Exclusions.TryGetValue(item.Hash, out ScoreViewerExclusionReason reason)
+            || reason != ScoreViewerExclusionReason.Private)
+        {
+            return null;
+        }
+
+        var exception = new InvalidDataException("The Score Viewer did not confirm the current status of a private chart.");
+        warningLog(exception, "score_viewer_status_failed md5=" + item.Hash);
+        return ScoreViewerRegistrationItem.StatusCheckFailed(item.Target, item.Hash, exception);
     }
 
     private void CompleteUploads(RegistrationOperation operation, CopyBatch batch, int total, bool confirmed)
@@ -334,7 +472,9 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
             if (item?.IsUploadCandidate != true || batch.Paths[index] is not string copyPath) { continue; }
             if (confirmed)
             {
-                batch.Items[index] = Upload(item, copyPath);
+                if (!TryBeginRequest(operation)) { break; }
+                batch.Items[index] = GetUploadBlockResult(batch, item, Catalogue.Snapshot)
+                    ?? Upload(operation, batch, item, copyPath);
                 SetProgress(operation, ScoreViewerRegistrationPhase.Upload, ++processed, total);
             }
             else
@@ -344,16 +484,39 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         }
     }
 
-    private ScoreViewerRegistrationItem Upload(ScoreViewerRegistrationItem item, string copyPath)
+    // 中断と通信要求の受付順だけを確定し、応答待ちはロックの外で行います。
+    private bool TryBeginRequest(RegistrationOperation operation)
+    {
+        lock (syncRoot) { return !operation.IsCancelled; }
+    }
+
+    private ScoreViewerRegistrationItem? Upload(
+        RegistrationOperation operation, CopyBatch batch, ScoreViewerRegistrationItem item, string copyPath)
     {
         try
         {
             ScoreViewerUploadResponse response = gateway.Upload(copyPath);
-            if (response?.Accepted == true)
+            switch (response?.Outcome)
             {
-                string hash = string.IsNullOrWhiteSpace(response.Hash) ? item.Hash : response.Hash;
-                return ScoreViewerRegistrationItem.Uploaded(item.Target, hash, ViewUrl + hash);
+                case ScoreViewerUploadOutcome.Accepted:
+                    Catalogue.Record(item.Hash);
+                    string hash = string.IsNullOrWhiteSpace(response.Hash) ? item.Hash : response.Hash;
+                    return ScoreViewerRegistrationItem.Uploaded(item.Target, hash, ViewUrl + hash);
+                case ScoreViewerUploadOutcome.FileTooLarge:
+                    Catalogue.Record(item.Hash, ScoreViewerExclusionReason.FileTooLarge);
+                    break;
+                case ScoreViewerUploadOutcome.InvalidBms:
+                    Catalogue.Record(item.Hash, ScoreViewerExclusionReason.InvalidBms);
+                    break;
+                case ScoreViewerUploadOutcome.AlreadyInDatabase:
+                    if (!TryBeginRequest(operation)) { return null; }
+                    if (QueryAndRecord(item.Hash, batch.ConfirmedPrivate) is ScoreViewerChartStatus.Registered or ScoreViewerChartStatus.Private)
+                    {
+                        return AlreadyRegistered(item.Target);
+                    }
+                    break;
             }
+
             string? status = response?.Status;
             string failureMessage = string.IsNullOrWhiteSpace(status)
                 ? "Unexpected Score Viewer upload response."
@@ -365,6 +528,35 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         {
             warningLog(ex, "score_viewer_upload_failed md5=" + item.Hash);
             return ScoreViewerRegistrationItem.UploadFailed(item.Target, item.Hash, ex.Message, ex);
+        }
+    }
+
+    private static bool IsExclusionStorageFailure(Exception exception) =>
+        exception is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException;
+
+    private bool TryExclusionStorage(Action action, string phase)
+    {
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception ex) when (IsExclusionStorageFailure(ex))
+        {
+            warningLog(ex, "score_viewer_exclusions_" + phase + "_failed");
+            return false;
+        }
+    }
+
+    private async Task PresentExclusionStorageWarningAsync()
+    {
+        try
+        {
+            await interaction.PresentExclusionStorageWarningAsync(shutdown.Token);
+        }
+        catch (Exception ex)
+        {
+            warningLog(ex, "score_viewer_notification_failed route=Score Viewer exclusion storage notification");
         }
     }
 
@@ -451,5 +643,6 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         internal string?[] Paths { get; } = new string?[count];
         internal ScoreViewerRegistrationItem?[] Items { get; } = new ScoreViewerRegistrationItem?[count];
         internal int CopiedCount { get; set; }
+        internal HashSet<string> ConfirmedPrivate { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }

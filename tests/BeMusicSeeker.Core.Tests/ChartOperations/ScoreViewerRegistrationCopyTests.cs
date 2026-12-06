@@ -50,7 +50,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
             },
         };
         var interaction = new RecordingInteraction { OnConfirm = _ => calls.Add("confirm") };
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, interaction, synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, interaction, synchronizer: synchronizer);
         bool? libraryRequestAcceptedDuringCopy = null;
         owner.ProgressChanged += () =>
         {
@@ -91,7 +91,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         var gateway = new RecordingGateway();
         var interaction = new RecordingInteraction();
         var synchronizer = new ChartFileOperationSynchronizer();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, interaction, synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, interaction, synchronizer: synchronizer);
         Assert.IsTrue(synchronizer.TryEnter(out IDisposable lease));
         Task<ScoreViewerRegistrationResult?>? rejected = null;
         Task<ScoreViewerRegistrationResult?>? hashOnly = null;
@@ -152,7 +152,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         var gateway = new RecordingGateway();
         var interaction = new RecordingInteraction();
         var synchronizer = new ChartFileOperationSynchronizer();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, interaction, synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, interaction, synchronizer: synchronizer);
 
         ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([source]), "test");
 
@@ -187,7 +187,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
                 : ScoreViewerUploadResponse.Success(string.Empty),
         };
         var synchronizer = new ChartFileOperationSynchronizer();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, new RecordingInteraction(), synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, new RecordingInteraction(), synchronizer: synchronizer);
         var progress = new List<(ScoreViewerRegistrationPhase Phase, int Processed, int Total)>();
         owner.ProgressChanged += () =>
         {
@@ -239,7 +239,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         var synchronizer = new ChartFileOperationSynchronizer();
         var interaction = new RecordingInteraction();
         var gateway = new RecordingGateway();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, interaction, synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, interaction, synchronizer: synchronizer);
         (string session, string[] initialDirectories) = ObserveManagedDirectory();
         string[] copiedBeforeCancel = [];
         string[] copiedAtRelease = [];
@@ -324,7 +324,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         };
         var interaction = new RecordingInteraction();
         var synchronizer = new ChartFileOperationSynchronizer();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(gateway, interaction, synchronizer: synchronizer);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, gateway, interaction, synchronizer: synchronizer);
         var waitingDecision = ScoreViewerMenuDecision.Resolve([competing]);
         Task<ScoreViewerRegistrationResult?> registration = owner.RunAsync(ScoreViewerMenuDecision.Resolve([first, second]), "test");
         Task<ScoreViewerRegistrationResult?>? competingRun = null;

@@ -1285,6 +1285,7 @@
   "Statusbar_progress_score_viewer_registration_copy_format": "譜面ビューア登録用のコピー {0}/{1}件",
   "Statusbar_progress_score_viewer_registration_query_format": "譜面ビューアの登録状況を照会 {0}/{1}件",
   "Statusbar_progress_score_viewer_registration_upload_format": "譜面ビューアへ送信 {0}/{1}件",
+  "Warn_ScoreViewerExclusionStorage": "譜面ビューアの登録除外リストを読み込むか保存する際にエラーが発生しました。今回確認した除外情報は、BeMusicSeeker を終了するまで有効です。",
   "Warn_ScoreViewerRegistrationBusy": "譜面ビューアへの登録を実行中です。現在の登録が終わってから、もう一度実行してください。",
   "Error_ScoreViewerRegistrationPartialFailure": "譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。",
   "Error_ScoreViewerRegistrationFailedFormat": "譜面ビューアへの登録処理に失敗しました。\n{0}",

@@ -1285,6 +1285,7 @@
   "Statusbar_progress_score_viewer_registration_copy_format": "正在复制要注册的谱面（{0}/{1}）",
   "Statusbar_progress_score_viewer_registration_query_format": "正在查询谱面查看器中的注册状态（{0}/{1}）",
   "Statusbar_progress_score_viewer_registration_upload_format": "正在上传谱面到谱面查看器（{0}/{1}）",
+  "Warn_ScoreViewerExclusionStorage": "读取或保存谱面查看器的注册排除列表时发生错误。本次运行期间确认的排除信息在关闭 BeMusicSeeker 前有效。",
   "Warn_ScoreViewerRegistrationBusy": "谱面查看器注册正在进行中。请在当前注册结束后重试。",
   "Error_ScoreViewerRegistrationPartialFailure": "部分谱面无法注册到谱面查看器或无法检查其状态。详情请查看日志。",
   "Error_ScoreViewerRegistrationFailedFormat": "注册到谱面查看器失败。\n{0}",

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Security.Cryptography;
@@ -590,7 +591,7 @@ public sealed partial class ApplicationCompositionTests
         Assert.AreEqual("Configured LR2 playback player could not be created.", exception.Message);
     }
 
-    /// <summary>構成済みスコア登録を実譜面で開始し、確認・結果通知とMD5照会・元のファイル名とバイト列を保ったコピーの送信を注入した窓口へ接続します。</summary>
+    /// <summary>構成済みの登録で確認・通知と元バイトの送信を注入先に接続し、非公開の事実を構成のプロファイルに保存して公開一覧準備と共有します。</summary>
     [TestMethod]
     public async Task CompositionScoreViewerWorkflowUsesInjectedDialogService()
     {
@@ -600,6 +601,14 @@ public sealed partial class ApplicationCompositionTests
         string chartPath = Path.Combine(tempDirectory, "composition-score-viewer.bms");
         byte[] chartBytes = "#PLAYER 1\n"u8.ToArray();
         File.WriteAllBytes(chartPath, chartBytes);
+        string privatePath = Path.Combine(tempDirectory, "private-score-viewer.bms");
+        byte[] privateBytes = "#PLAYER 1\n#TITLE Private\n"u8.ToArray();
+        File.WriteAllBytes(privatePath, privateBytes);
+        string privateHash = Convert.ToHexStringLower(MD5.HashData(privateBytes));
+        ApplicationPathSnapshot current = ApplicationPathPolicy.Current;
+        var paths = ApplicationPathSnapshot.FromLayout(current.ExecutablePath, current.AssetsDirectory,
+            Path.Combine(tempDirectory, "profile"), current.LanguageDirectory, current.TempDirectory, current.LegacySettingsDirectory);
+        ScoreViewerRegistrationWorkflowOwner? registration = null;
         try
         {
             Settings values = TestSettingsFactory.CreateIsolatedSettings(values =>
@@ -611,9 +620,9 @@ public sealed partial class ApplicationCompositionTests
             {
                 ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Yes)
             };
-            var gateway = new CompositionScoreViewerGateway();
+            var gateway = new CompositionScoreViewerGateway { PrivateHash = privateHash };
             var composition = new ApplicationComposition(
-                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(paths),
                 settingsEditSession: new FakeSettingsEditSession { Values = values },
                 playlistWorkspaceDialogService: dialogs,
                 uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher),
@@ -623,26 +632,39 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
 
             MainWindowViewModel viewModel = composition.CreateMainWindowViewModel();
+            registration = viewModel.ScoreViewerRegistration;
             string compositionHash = Convert.ToHexStringLower(MD5.HashData(chartBytes));
-            ScoreViewerRegistrationResult? result = await viewModel.ScoreViewerRegistration.RunAsync(
+            ScoreViewerRegistrationResult? result = await registration.RunAsync(
                 ScoreViewerMenuDecision.Resolve(
                 [
                     new ScoreViewerCandidate(ChartFileKind.Bms, compositionHash, chartPath, "Composition chart"),
-                    ScoreViewerCandidate.NotTarget
+                    new ScoreViewerCandidate(ChartFileKind.Bms, privateHash, privatePath, "Private chart")
                 ]),
                 logName: "composition-test");
 
             Assert.IsNotNull(result);
             Assert.AreEqual(1, result.UploadedCount);
-            CollectionAssert.AreEqual(new[] { compositionHash }, gateway.StatusHashes.ToArray());
+            CollectionAssert.AreEqual(new[] { compositionHash, privateHash }, gateway.StatusHashes.ToArray());
             Assert.AreEqual("composition-score-viewer.bms", Path.GetFileName(gateway.UploadPaths.Single()));
             Assert.AreNotEqual(chartPath, gateway.UploadPaths.Single());
             CollectionAssert.AreEqual(chartBytes, gateway.UploadContents.Single());
             Assert.IsNotNull(dialogs.LastConfirmationRequest);
             Assert.IsNotNull(dialogs.LastMessageRequest);
+            Assert.AreEqual(privateHash + "\tPrivate\n", File.ReadAllText(paths.ScoreViewerExclusionsPath));
+
+            ScoreViewerRegistrationCatalogueSnapshot catalogue = await registration.PrepareCatalogueAsync();
+            Assert.IsTrue(catalogue.Contains(compositionHash));
+            Assert.IsTrue(catalogue.Contains(privateHash));
+            Assert.IsTrue(catalogue.Contains(CompositionScoreViewerGateway.PublicHash));
+            Assert.AreEqual(1, gateway.PublicQueryCount);
         }
         finally
         {
+            if (registration != null)
+            {
+                registration.CloseAdmission();
+                await registration.WaitForIdleAsync();
+            }
             if (Directory.Exists(tempDirectory))
             {
                 Directory.Delete(tempDirectory, recursive: true);
@@ -1507,16 +1529,28 @@ public sealed partial class ApplicationCompositionTests
 
     private sealed class CompositionScoreViewerGateway : IScoreViewerRegistrationGateway
     {
+        internal static readonly string PublicHash = new('a', 32);
+
+        internal string? PrivateHash { get; init; }
+
         internal List<string> StatusHashes { get; } = [];
 
         internal List<string> UploadPaths { get; } = [];
 
         internal List<byte[]> UploadContents { get; } = [];
 
-        public bool IsRegistered(string hash)
+        internal int PublicQueryCount { get; private set; }
+
+        public Task<FrozenSet<string>> GetPublicHashesAsync(CancellationToken cancellationToken)
+        {
+            PublicQueryCount++;
+            return Task.FromResult(new[] { PublicHash }.ToFrozenSet(StringComparer.OrdinalIgnoreCase));
+        }
+
+        public ScoreViewerChartStatus QueryStatus(string hash)
         {
             StatusHashes.Add(hash);
-            return false;
+            return hash == PrivateHash ? ScoreViewerChartStatus.Private : ScoreViewerChartStatus.NotFound;
         }
 
         public ScoreViewerUploadResponse Upload(string path)
