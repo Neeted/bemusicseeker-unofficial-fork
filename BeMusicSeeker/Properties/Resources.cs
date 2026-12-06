@@ -3028,8 +3028,17 @@ public class Resources
     /// <summary>譜面ビューア登録の別の操作を受付できないことを表示します。</summary>
     public static string Warn_ScoreViewerRegistrationBusy => ResourceManager.GetString("Warn_ScoreViewerRegistrationBusy", resourceCulture);
 
-    /// <summary>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</summary>
-    public static string Error_ScoreViewerRegistrationPartialFailure => ResourceManager.GetString("Error_ScoreViewerRegistrationPartialFailure", resourceCulture);
+    /// <summary>登録先が対応できない譜面の合計件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationUnsupportedFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationUnsupportedFormat", resourceCulture);
+
+    /// <summary>ファイルサイズが上限を超えた譜面の件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationFileTooLargeFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationFileTooLargeFormat", resourceCulture);
+
+    /// <summary>登録先がBMSとして認識できなかった譜面の件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationInvalidBmsFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationInvalidBmsFormat", resourceCulture);
+
+    /// <summary>処理に失敗した件数を示し、ログの確認を案内します。</summary>
+    public static string Warn_ScoreViewerRegistrationProcessingFailureFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationProcessingFailureFormat", resourceCulture);
 
     /// <summary>譜面ビューアへの登録処理に失敗しました。</summary>
     public static string Error_ScoreViewerRegistrationFailedFormat => ResourceManager.GetString("Error_ScoreViewerRegistrationFailedFormat", resourceCulture);

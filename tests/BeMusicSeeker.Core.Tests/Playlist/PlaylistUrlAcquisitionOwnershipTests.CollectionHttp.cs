@@ -252,6 +252,41 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
         CollectionAssert.AreEqual(new[] { original, final }, admitted);
     }
 
+    /// <summary>転送先の非成功応答を解放し、値を解析できない場合も Retry-After の有無を例外に保存します。</summary>
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("invalid date")]
+    public async Task CollectionHttp_FailurePreservesRetryAfterPresenceFromTheFinalResponse(string? retryAfter)
+    {
+        Uri original = new("https://mirror.invalid/start");
+        Uri final = new("https://mirror.invalid/archive.zip");
+        bool disposed = false;
+        using var handler = new CollectionHttpHandler((uri, _) =>
+        {
+            if (uri == original) { return Task.FromResult(WireRedirect("/archive.zip", HttpStatusCode.Found)); }
+
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new DisposalObservedContent(() => disposed = true),
+            };
+            if (retryAfter != null)
+            {
+                Assert.IsTrue(response.Headers.TryAddWithoutValidation("Retry-After", retryAfter));
+            }
+            return Task.FromResult(response);
+        });
+        var client = new AppHttpClient(handler, 1000, TimeProvider.System);
+
+        AppHttpRequestException failure = await Assert.ThrowsExactlyAsync<AppHttpRequestException>(
+            () => client.OpenCollectionReadAsync(original, TimeSpan.FromSeconds(2), _ => true, TestContext.CancellationToken));
+
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, failure.StatusCode);
+        Assert.AreEqual(final, failure.ResponseUri);
+        Assert.AreEqual(retryAfter != null, failure.HasRetryAfter);
+        Assert.IsTrue(disposed);
+        CollectionAssert.AreEqual(new[] { original, final }, handler.Requests.ToArray());
+    }
+
     /// <summary>HTTPSから非HTTPSへの降格、非HTTP(S)、および転送回数を超えた先へ送信しません。</summary>
     [TestMethod]
     [DataRow("http://other.invalid/lower", 1)]

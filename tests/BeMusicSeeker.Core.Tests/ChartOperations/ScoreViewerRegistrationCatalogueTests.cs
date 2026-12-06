@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -54,34 +56,70 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Assert.AreEqual(expected, failure.GetType());
     }
 
-    /// <summary>実HTTPのコードと文言の完全一致だけをTSVへ保存し、一致しない拒否や不正本文が再起動後の候補を消す誤りを検出します。</summary>
+    /// <summary>
+    /// 実HTTPのPOST応答でサイズ超過・BMS非認識を確定し、正しい理由だけを次回起動に引き継ぎます。
+    /// 単一の「開く」で非対応と処理失敗の警告を判別し、ビューアを開く誤りや0件の理由を表示する誤りを検出します。
+    /// </summary>
     [TestMethod]
-    [DataRow(413, """{"status":"File too large"}""", "FileTooLarge")]
-    [DataRow(400, """{"status":"Uploaded file is not a BMS"}""", "InvalidBms")]
-    [DataRow(400, """{"status":"File too large"}""", null)]
-    [DataRow(413, """{"status":"Uploaded file is not a BMS"}""", null)]
-    [DataRow(413, """{"status":"File too large "}""", null)]
-    [DataRow(500, """{"status":"Uploaded file is not a BMS"}""", null)]
-    [DataRow(413, "{]", null)]
-    [DataRow(200, """{"status":"File too large"}""", null)]
-    public async Task Upload_OnlyExactCodeAndReasonBecomePersistentExclusions(int code, string json, string? reason)
+    [DataRow(413, "<html>Cloudflare error</html>", null, "FileTooLarge")]
+    [DataRow(413, "", null, "FileTooLarge")]
+    [DataRow(413, """{"status":"File too large"}""", null, "FileTooLarge")]
+    [DataRow(413, """{"status":"Chart already in database"}""", null, "FileTooLarge")]
+    [DataRow(413, """{"status":"File too large"}""", "120", null)]
+    [DataRow(413, "<html>Cloudflare error</html>", "invalid date", null)]
+    [DataRow(400, "\uFEFF" + """{"status":"Uploaded file is not a BMS"}""", null, "InvalidBms")]
+    [DataRow(400, """{"status":"Uploaded file is not a BMS "}""", null, null)]
+    [DataRow(400, """{"status":"File too large"}""", null, null)]
+    [DataRow(400, "{]", null, null)]
+    [DataRow(500, """{"status":"Uploaded file is not a BMS"}""", null, null)]
+    [DataRow(200, """{"status":"Uploaded file is not a BMS"}""", null, null)]
+    public async Task Upload_RecordsOnlyConfirmedUnsupportedResponses(int code, string body, string? retryAfter, string? reason)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         ScoreViewerCandidate candidate = CreateOwned(workspace, "Candidate");
-        using var http = new RegistrationHttpHandler(request => Respond(request.Method == HttpMethod.Post
-            ? "\uFEFF" + json
-            : request.RequestUri?.AbsolutePath.EndsWith("/query", StringComparison.Ordinal) == true ? "[]" : NotFound,
-            request.Method == HttpMethod.Post ? (HttpStatusCode)code : HttpStatusCode.OK));
-        var interaction = new RecordingInteraction();
-        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, http.Gateway, interaction);
+        using var http = new RegistrationHttpHandler(request =>
+        {
+            if (request.Method != HttpMethod.Post)
+            {
+                return Respond(request.RequestUri?.AbsolutePath.EndsWith("/query", StringComparison.Ordinal) == true ? "[]" : NotFound);
+            }
+
+            var response = new HttpResponseMessage((HttpStatusCode)code)
+            {
+                Content = new StringContent(body, Encoding.UTF8, body.StartsWith('<') ? "text/html" : "application/json"),
+            };
+            if (retryAfter != null)
+            {
+                Assert.IsTrue(response.Headers.TryAddWithoutValidation("Retry-After", retryAfter));
+            }
+            return response;
+        });
+        var dialogs = new RecordingUiDialogService();
+        var shell = new RecordingExternalShellGateway();
+        var interaction = new WpfScoreViewerRegistrationInteraction((_, _) => { }, shell, dialogs);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, http.Gateway, interaction, showSingleTargetConfirmation: false);
 
         ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([candidate]), "rejection");
+
         Assert.IsNotNull(result);
-        Assert.AreEqual(1, result.FailureCount);
-        Assert.IsNull(interaction.OpenedUrl);
+        Assert.AreEqual(reason ?? "UploadFailed", result.Items.Single().Status.ToString());
+        Assert.AreEqual(reason == null ? 1 : 0, result.FailureCount);
+        Assert.AreEqual(0, shell.Requests.Count);
+        string expectedWarning = reason switch
+        {
+            "FileTooLarge" => string.Join(Environment.NewLine,
+                string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationUnsupportedFormat, 1),
+                string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationFileTooLargeFormat, 1)),
+            "InvalidBms" => string.Join(Environment.NewLine,
+                string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationUnsupportedFormat, 1),
+                string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationInvalidBmsFormat, 1)),
+            _ => ProcessingFailureMessage(1),
+        };
+        AssertResultWarning(dialogs.MessageRequests.Single(), expectedWarning);
+        CollectionAssert.AreEqual(new[] { "?md5=" + candidate.Md5 }, http.StatusQueries.ToArray());
         Assert.AreEqual(1, http.PostCount);
-        Assert.AreEqual(reason != null, owner.Catalogue.Snapshot.Contains(candidate.Md5));
         Assert.AreEqual(0, http.PublicCount);
+        Assert.AreEqual(reason != null, owner.Catalogue.Snapshot.Contains(candidate.Md5));
         if (reason != null)
         {
             Assert.AreEqual(candidate.Md5 + "\t" + reason + "\n", File.ReadAllText(GetExclusionsPath(workspace)));
@@ -96,6 +134,80 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Assert.AreEqual(reason != null, reloaded.Contains(candidate.Md5));
     }
 
+    /// <summary>過去の非対応記録を右クリックの照会・送信の結果に流用せず、今回の失敗だけを警告します。</summary>
+    [TestMethod]
+    public async Task Open_PreviouslyExcludedChartIsRetriedAndCurrentFailureIsReported()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate candidate = CreateOwned(workspace, "Previously excluded");
+        string exclusionsPath = GetExclusionsPath(workspace);
+        Directory.CreateDirectory(Path.GetDirectoryName(exclusionsPath)!);
+        string existingRow = candidate.Md5 + "\tFileTooLarge\n";
+        File.WriteAllText(exclusionsPath, existingRow);
+        using var http = new RegistrationHttpHandler(request => request.Method == HttpMethod.Post
+            ? Respond("""{"status":"Uploaded file is not a BMS"}""", HttpStatusCode.ServiceUnavailable)
+            : Respond(NotFound));
+        var dialogs = new RecordingUiDialogService();
+        var shell = new RecordingExternalShellGateway();
+        var interaction = new WpfScoreViewerRegistrationInteraction((_, _) => { }, shell, dialogs);
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, http.Gateway, interaction, showSingleTargetConfirmation: false);
+
+        ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([candidate]), "previous exclusion");
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual(ScoreViewerRegistrationItemStatus.UploadFailed, result.Items.Single().Status);
+        CollectionAssert.AreEqual(new[] { "?md5=" + candidate.Md5 }, http.StatusQueries.ToArray());
+        Assert.AreEqual(1, http.PostCount);
+        Assert.AreEqual(0, shell.Requests.Count);
+        AssertResultWarning(dialogs.MessageRequests.Single(), ProcessingFailureMessage(1));
+        Assert.AreEqual(existingRow, File.ReadAllText(exclusionsPath));
+    }
+
+    /// <summary>照会GETが413でも再試行可能な照会失敗とし、登録や永続除外を行わないことを確認します。</summary>
+    [TestMethod]
+    public async Task StatusQuery_413DoesNotUploadOrPersistAnExclusion()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate candidate = CreateOwned(workspace, "Query 413");
+        using var http = new RegistrationHttpHandler(_ => Respond("""{"status":"File too large"}""", HttpStatusCode.RequestEntityTooLarge));
+        var interaction = new RecordingInteraction();
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, http.Gateway, interaction);
+
+        ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([candidate]), "query 413");
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual(ScoreViewerRegistrationItemStatus.StatusCheckFailed, result.Items.Single().Status);
+        Assert.AreEqual(1, result.FailureCount);
+        Assert.IsNull(interaction.OpenedUrl);
+        CollectionAssert.AreEqual(new[] { "?md5=" + candidate.Md5 }, http.StatusQueries.ToArray());
+        Assert.AreEqual(0, http.PostCount);
+        Assert.IsFalse(owner.Catalogue.Snapshot.Contains(candidate.Md5));
+        Assert.IsFalse(File.Exists(GetExclusionsPath(workspace)));
+    }
+
+    /// <summary>POSTの413ヘッダーが受信済みでも、本文の転送失敗は通信失敗として扱い永続除外にしないことを確認します。</summary>
+    [TestMethod]
+    public async Task Upload_Incomplete413ResponseBodyDoesNotPersistAnExclusion()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate candidate = CreateOwned(workspace, "Incomplete response");
+        using var http = new RegistrationHttpHandler(request => request.Method == HttpMethod.Post
+            ? new HttpResponseMessage(HttpStatusCode.RequestEntityTooLarge) { Content = new IncompleteResponseContent() }
+            : Respond(NotFound));
+        var interaction = new RecordingInteraction();
+        ScoreViewerRegistrationWorkflowOwner owner = CreateOwner(workspace, http.Gateway, interaction);
+
+        ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([candidate]), "incomplete response");
+
+        Assert.IsNotNull(result);
+        ScoreViewerRegistrationItem item = result.Items.Single();
+        Assert.AreEqual(ScoreViewerRegistrationItemStatus.UploadFailed, item.Status);
+        Assert.IsInstanceOfType<IOException>(item.Exception.InnerException);
+        Assert.AreEqual(1, http.PostCount);
+        Assert.IsFalse(owner.Catalogue.Snapshot.Contains(candidate.Md5));
+        Assert.IsFalse(File.Exists(GetExclusionsPath(workspace)));
+    }
+
     /// <summary>重複を知らせる正確な拒否応答では一度だけ再照会し、確認済み状態だけを既登録として開くことを確認します。</summary>
     [TestMethod]
     [DataRow(400, "Chart already in database", 200, Private, true, true)]
@@ -103,7 +215,6 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
     [DataRow(400, "Chart already in database", 200, NotFound, false, false)]
     [DataRow(400, "Chart already in database", 200, """{"status":null}""", false, false)]
     [DataRow(400, "Chart already in database", 503, Private, false, false)]
-    [DataRow(413, "Chart already in database", 200, Private, false, false)]
     [DataRow(400, "Chart already in database ", 200, Private, false, false)]
     public async Task Upload_DuplicateResponseOnlyRechecksExactRejection(
         int uploadCode, string uploadStatus, int recheckCode, string recheckResponse, bool registered, bool privateChart)
@@ -469,7 +580,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
             ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([privateChart, rejectedChart]), "read-failure");
             Assert.IsNotNull(result);
             Assert.AreEqual(ScoreViewerRegistrationItemStatus.AlreadyRegistered, result.Items[0].Status);
-            Assert.AreEqual(ScoreViewerRegistrationItemStatus.UploadFailed, result.Items[1].Status);
+            Assert.AreEqual(ScoreViewerRegistrationItemStatus.FileTooLarge, result.Items[1].Status);
             Assert.AreEqual(1, interaction.StorageWarningCount);
             Assert.AreEqual(1, http.PostCount);
             Assert.IsTrue(owner.Catalogue.Snapshot.Contains(privateChart.Md5));
@@ -510,7 +621,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         {
             ScoreViewerRegistrationResult? result = await owner.RunAsync(ScoreViewerMenuDecision.Resolve([chart]), "save-failure");
             Assert.IsNotNull(result);
-            Assert.IsTrue(result.HasFailures);
+            Assert.AreEqual(ScoreViewerRegistrationItemStatus.InvalidBms, result.Items.Single().Status);
+            Assert.AreEqual(0, result.FailureCount);
             Assert.AreEqual(1, interaction.StorageWarningCount);
             Assert.IsTrue(owner.Catalogue.Snapshot.Contains(chart.Md5));
             CollectionAssert.AreEqual(existingRow, File.ReadAllBytes(path));
@@ -572,7 +684,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
     /// <summary>中断・終了時は開始済み送信の成功または恒久拒否だけを確定し、重複応答でも新たな再照会を開始しません。</summary>
     [TestMethod]
     [DataRow(200, Uploaded, "Uploaded", false)]
-    [DataRow(413, """{"status":"File too large"}""", "UploadFailed", true)]
+    [DataRow(413, "<html>Cloudflare error</html>", "FileTooLarge", false)]
+    [DataRow(413, "<html>Cloudflare error</html>", "FileTooLarge", true)]
     [DataRow(400, """{"status":"Chart already in database"}""", null, false)]
     public async Task Upload_StopSettlesInFlightResultsAndSkipsFurtherRequests(int code, string json, string? outcome, bool close)
     {
@@ -612,6 +725,13 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
             {
                 Assert.IsNull(interaction.PresentedResult);
                 Assert.AreEqual(0, interaction.StorageWarningCount);
+            }
+            else
+            {
+                Assert.AreSame(result, interaction.PresentedResult);
+            }
+            if (outcome == "FileTooLarge")
+            {
                 Assert.AreEqual(first.Md5 + "\tFileTooLarge\n", File.ReadAllText(GetExclusionsPath(workspace)));
             }
             else
@@ -665,6 +785,21 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
 
     private static HttpResponseMessage Respond(string json, HttpStatusCode code = HttpStatusCode.OK)
         => new(code) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private sealed class IncompleteResponseContent : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync("<html>"u8.ToArray());
+            throw new IOException("Response body interrupted.");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
 
     private sealed class RegistrationHttpHandler : HttpMessageHandler
     {

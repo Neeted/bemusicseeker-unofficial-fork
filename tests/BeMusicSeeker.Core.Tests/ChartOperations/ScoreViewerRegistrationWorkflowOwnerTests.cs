@@ -192,7 +192,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Assert.IsTrue(result.HasFailures);
         Assert.AreEqual(0, harness.Shell.Requests.Count);
         CollectionAssert.AreEqual(
-            new[] { Resources.Error_ScoreViewerRegistrationPartialFailure },
+            new[] { ProcessingFailureMessage(1) },
             harness.Dialogs.MessageRequests.Select(request => request.MessageBoxText).ToArray());
     }
 
@@ -309,9 +309,9 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         string[] expected = outcome switch
         {
             RegisterOutcome.AllUploaded => [Resources.Msg_success_register_chart],
-            RegisterOutcome.AllFailed => [Resources.Error_ScoreViewerRegistrationPartialFailure],
+            RegisterOutcome.AllFailed => [ProcessingFailureMessage(2)],
             RegisterOutcome.Mixed =>
-                [Resources.Msg_success_register_chart, Resources.Error_ScoreViewerRegistrationPartialFailure],
+                [Resources.Msg_success_register_chart, ProcessingFailureMessage(1)],
             _ => [],
         };
         CollectionAssert.AreEqual(
@@ -367,7 +367,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Assert.AreEqual(0, allMissing.Gateway.StatusHashes.Count);
         Assert.AreEqual(0, allMissing.Dialogs.ConfirmationRequests.Count);
         CollectionAssert.AreEqual(
-            new[] { Resources.Error_ScoreViewerRegistrationPartialFailure },
+            new[] { ProcessingFailureMessage(2) },
             allMissing.Dialogs.MessageRequests.Select(request => request.MessageBoxText).ToArray());
         Assert.AreEqual(0, allMissing.Shell.Requests.Count);
     }
@@ -792,6 +792,108 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
     }
 
+    /// <summary>
+    /// 一覧でMD5ごとに固定した表示一括の対象に対し、結果警告には該当する非対応の理由別件数と処理失敗件数を一回にまとめます。
+    /// 非対応だけのログ案内、0件の表示、混在時の警告の分割や成功通知の欠落を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(2, 1, false, false, DisplayName = "非対応の理由別件数")]
+    [DataRow(0, 0, true, false, DisplayName = "コピー・照会・送信の処理失敗だけ")]
+    [DataRow(1, 0, true, true, DisplayName = "非対応・処理失敗・成功の混在")]
+    public async Task DisplayedRegistration_SummarizesUnsupportedAndProcessingFailuresInOneWarning(
+        int fileTooLargeCount, int invalidBmsCount, bool includeProcessingFailures, bool includeSuccess)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var harness = new Harness(workspace);
+        var candidates = new List<ScoreViewerCandidate>();
+        var responses = new Dictionary<string, ScoreViewerUploadResponse>();
+        for (int index = 0; index < fileTooLargeCount; index++)
+        {
+            AddUpload("Too large " + index, ScoreViewerUploadResponse.Rejected("File too large", ScoreViewerUploadOutcome.FileTooLarge));
+        }
+        for (int index = 0; index < invalidBmsCount; index++)
+        {
+            AddUpload("Unrecognized " + index, ScoreViewerUploadResponse.Rejected("Uploaded file is not a BMS", ScoreViewerUploadOutcome.InvalidBms));
+        }
+        if (includeProcessingFailures)
+        {
+            ScoreViewerCandidate missing = CreateOwned(workspace, "Missing");
+            File.Delete(missing.Path);
+            candidates.Add(missing);
+            ScoreViewerCandidate queryFailed = CreateOwned(workspace, "Query failed");
+            candidates.Add(queryFailed);
+            harness.Gateway.QueryResult = hash => hash == queryFailed.Md5
+                ? throw new IOException("query failed")
+                : ScoreViewerChartStatus.NotFound;
+            AddUpload("Upload failed", ScoreViewerUploadResponse.Rejected("Unexpected rejection"));
+        }
+        if (includeSuccess)
+        {
+            AddUpload("Success", ScoreViewerUploadResponse.Success(string.Empty));
+        }
+        harness.Gateway.UploadResult = path => responses[Path.GetFileName(path)];
+
+        ScoreViewerRegistrationResult? result = await harness.Owner.RunDisplayedAsync(candidates.Select(candidate => candidate.ToTarget()).ToArray());
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual(fileTooLargeCount, result.FileTooLargeCount);
+        Assert.AreEqual(invalidBmsCount, result.InvalidBmsCount);
+        Assert.AreEqual(includeProcessingFailures ? 3 : 0, result.FailureCount);
+        Assert.AreEqual(responses.Count, harness.Gateway.UploadPaths.Count);
+        Assert.AreEqual(0, harness.Shell.Requests.Count);
+        var lines = new List<string>();
+        if (fileTooLargeCount > 0)
+        {
+            lines.Add(string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationUnsupportedFormat, fileTooLargeCount + invalidBmsCount));
+            lines.Add(string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationFileTooLargeFormat, fileTooLargeCount));
+            if (invalidBmsCount > 0)
+            {
+                lines.Add(string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationInvalidBmsFormat, invalidBmsCount));
+            }
+        }
+        if (includeProcessingFailures)
+        {
+            if (fileTooLargeCount > 0) { lines.Add(string.Empty); }
+            lines.Add(ProcessingFailureMessage(3));
+        }
+
+        Assert.AreEqual(includeSuccess ? 2 : 1, harness.Dialogs.MessageRequests.Count);
+        if (includeSuccess)
+        {
+            Assert.AreEqual(MessageBoxImage.Asterisk, harness.Dialogs.MessageRequests[0].Icon);
+            Assert.AreEqual(Resources.Msg_success_register_chart, harness.Dialogs.MessageRequests[0].MessageBoxText);
+        }
+        AssertResultWarning(harness.Dialogs.MessageRequests[^1], string.Join(Environment.NewLine, lines));
+
+        void AddUpload(string name, ScoreViewerUploadResponse response)
+        {
+            ScoreViewerCandidate candidate = CreateOwned(workspace, name);
+            candidates.Add(candidate);
+            responses.Add(Path.GetFileName(candidate.Path), response);
+        }
+    }
+
+    /// <summary>右クリック登録では、同じMD5のファイルでも非対応になった別々の行を結果警告の件数に含めます。</summary>
+    [TestMethod]
+    public async Task Register_CountsUnsupportedDuplicateRowsSeparately()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var harness = new Harness(workspace);
+        ScoreViewerCandidate first = CreateOwned(workspace, "First");
+        ScoreViewerCandidate duplicate = CreateOwned(workspace, "Duplicate", contents: File.ReadAllBytes(first.Path));
+        harness.Gateway.UploadResult = _ => ScoreViewerUploadResponse.Rejected("Uploaded file is not a BMS", ScoreViewerUploadOutcome.InvalidBms);
+
+        ScoreViewerRegistrationResult? result = await harness.ClickAsync(first, duplicate);
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual(2, result.InvalidBmsCount);
+        Assert.AreEqual(2, harness.Gateway.UploadPaths.Count);
+        AssertResultWarning(harness.Dialogs.MessageRequests.Single(), string.Join(Environment.NewLine,
+            string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationUnsupportedFormat, 2),
+            string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationInvalidBmsFormat, 2)));
+        Assert.AreEqual(0, harness.Shell.Requests.Count);
+    }
+
     /// <summary>送信が開始された後の中断では応答が結果に残り、後続の候補は照会されず確定結果にも含まれません。</summary>
     [TestMethod]
     public async Task DisplayedRegistration_CancelDuringUploadPreservesTheStartedResultAndStopsBeforeTheNextQuery()
@@ -826,6 +928,16 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Declined,
     }
 
+    private static string ProcessingFailureMessage(int count)
+        => string.Format(CultureInfo.CurrentCulture, Resources.Warn_ScoreViewerRegistrationProcessingFailureFormat, count);
+
+    private static void AssertResultWarning(UiMessageRequest request, string message)
+    {
+        Assert.AreEqual(MessageBoxImage.Exclamation, request.Icon);
+        Assert.AreEqual(Resources.Warning, request.Caption);
+        Assert.AreEqual(message, request.MessageBoxText);
+    }
+
     private static string CreateFile(TestWorkspace workspace, string name)
     {
         string path = workspace.GetPath(name);
@@ -858,7 +970,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
     private static ScoreViewerRegistrationWorkflowOwner CreateOwner(
         TestWorkspace workspace,
         IScoreViewerRegistrationGateway gateway,
-        RecordingInteraction interaction,
+        IScoreViewerRegistrationInteraction interaction,
         Action<(Exception? Exception, string Message)>? warning = null,
         bool showSingleTargetConfirmation = true,
         ChartFileOperationSynchronizer? synchronizer = null)

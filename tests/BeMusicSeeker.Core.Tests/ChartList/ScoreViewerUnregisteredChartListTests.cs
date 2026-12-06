@@ -16,7 +16,7 @@ public sealed class ScoreViewerUnregisteredChartListTests
 {
     private const MainViewUpdateMode ViewMode = MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected;
 
-    /// <summary>有効な所持BMSを同一MD5の別パスも含めて並べ、BMSON・保留・無効MD5・公開済み・起動中の登録済み・永続除外を外します。ファイル未作成の所持行も使い、表示前の実在検査と行VM生成を検出します。</summary>
+    /// <summary>有効な所持BMSを同一MD5の別パスも含めて並べ、BMSON・保留・無効MD5・公開済み・起動中の登録済み・読込み直した永続除外の同一MD5全行を外します。ファイル未作成の所持行も使い、表示前の実在検査と行VM生成を検出します。</summary>
     [TestMethod]
     public void UnregisteredView_IncludesOwnedBmsPathsWithValidUnregisteredMd5()
     {
@@ -29,6 +29,7 @@ public sealed class ScoreViewerUnregisteredChartListTests
             ChartFile onPublicList = fixture.Chart("D public", "dddddddddddddddddddddddddddddddd");
             ChartFile registered = fixture.Chart("E registered", Hash(2));
             ChartFile excluded = fixture.Chart("F excluded", Hash(3));
+            ChartFile excludedCopy = fixture.Chart("F same hash also excluded", excluded.Md5);
             ChartFile missingMd5 = fixture.Chart("G missing MD5", string.Empty) with { Sha256 = new string('a', 64) };
             ChartFile invalidMd5 = fixture.Chart("H invalid MD5", new string('z', 32));
             ChartFile bmson = fixture.Chart("I BMSON", Hash(4), ChartFileKind.Bmson);
@@ -38,7 +39,7 @@ public sealed class ScoreViewerUnregisteredChartListTests
             fixture.Catalogue.LoadExclusions();
             fixture.Catalogue.PublishPublicHashes(new[] { onPublicList.Md5.ToUpperInvariant() }.ToFrozenSet(StringComparer.OrdinalIgnoreCase));
             fixture.Catalogue.Record(registered.Md5);
-            fixture.Library.BmsCharts = [invalidMd5, independent, missingMd5, second, registered, excluded, onPublicList, first];
+            fixture.Library.BmsCharts = [invalidMd5, independent, missingMd5, second, registered, excluded, onPublicList, excludedCopy, first];
             fixture.Library.BmsonCharts = [bmson];
             fixture.Library.ChartPackagesPending = [ChartPackageTestExtensions.CreatePackage(pending)];
             fixture.Attach();

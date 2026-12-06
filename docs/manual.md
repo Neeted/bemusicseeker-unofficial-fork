@@ -638,7 +638,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 - `Open with default app`: Opens the chart file using the OS file association.
 - `Open with a program`: Runs a program configured in `Settings > Right-click settings` for a locally resolved chart.
 - `Open text file`: Opens document candidates such as readme files in the same folder from a submenu.
-- `Open in chart viewer` / `Register chart with the chart viewer`: Shows BMS charts in the chart viewer. With one row selected, the menu shows `Open in chart viewer`; a chart that is not yet registered with the chart viewer is registered and then opened. A privately registered chart opens with its visibility intact. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows `Register chart with the chart viewer` and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart. You can cancel registration from the [progress display](#progress-display). The app records a registration exclusion when it confirms a private registration or when the viewer rejects a file as too large or unrecognized as BMS.
+- `Open in chart viewer` / `Register chart with the chart viewer`: Shows BMS charts in the chart viewer. With one row selected, the menu shows `Open in chart viewer`. If the chart still needs registration, the app registers it before opening the viewer. A privately registered chart opens with its visibility intact. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows `Register chart with the chart viewer` and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart. You can cancel registration from the [progress display](#progress-display). If the viewer refuses to register a file because it is too large or is not recognized as BMS, the warning shows the reason. If you tried to open a single chart, the viewer stays closed.
 
 #### Checking Encoding and File State
 
@@ -1321,6 +1321,8 @@ The pending tree provides advanced cleanup features.
 Select `Maintenance > Unregistered in chart viewer` to find installed BMS charts that may still need registration. Use the search box and key-count filter to narrow the list, then click `Register all displayed charts`. The button includes matching charts below the visible portion of the table. If the same chart appears in several folders, it counts once in the confirmation.
 
 After you confirm, BeMusicSeeker checks each chart and uploads it only if the viewer reports it as unregistered. Charts already registered privately keep their visibility. You can switch screens and cancel the operation from the [status bar](#progress-display). If the list fails to load, select the tree item again to retry.
+
+The result warning shows counts by reason for files that exceed the viewer's size limit or were not recognized as BMS. The candidate list hides those charts and confirmed private registrations, including every copy in other folders, even after you restart the app. You can still use the right-click menu to check registration status again and retry. If an error occurs while preparing a file, checking its status, or uploading it, the warning gives the number of processing failures and directs you to the log.
 
 ### LR2 Compatibility Warnings
 

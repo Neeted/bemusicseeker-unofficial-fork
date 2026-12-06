@@ -17,18 +17,27 @@ using Ribbit.Logging;
 
 namespace Ribbit.Net;
 
-/// <summary>HTTP の非成功応答を、応答コード、転送後の URI、および窓口が取得した本文とともに通知します。</summary>
+/// <summary>HTTP の非成功応答を、応答コード、転送後の URI、取得した本文と再試行の指示の有無とともに通知します。</summary>
 internal sealed class AppHttpRequestException : HttpRequestException
 {
-    /// <summary>非成功応答から例外を作成します。</summary>
+    /// <summary>HTTP ステータスと応答元 URI が確定している失敗を表します。</summary>
     /// <param name="statusCode">応答の HTTP ステータス。</param>
     /// <param name="responseUri">リダイレクト後を含む応答元の URI。</param>
-    /// <param name="responseBody">要求元が明示的に取得した非成功応答の本文。</param>
-    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri, string responseBody = null)
+    internal AppHttpRequestException(HttpStatusCode statusCode, Uri responseUri)
         : base("HTTP request failed statusCode=" + (int)statusCode + " status=" + statusCode, null, statusCode)
     {
         ResponseUri = responseUri;
+    }
+
+    /// <summary>受信した非成功応答から、診断と再試行の判断に使う情報を保持します。</summary>
+    /// <param name="response">破棄前の HTTP 応答。</param>
+    /// <param name="responseUri">リダイレクト後を含む応答元の URI。</param>
+    /// <param name="responseBody">呼出元が読み取った応答本文。</param>
+    internal AppHttpRequestException(HttpResponseMessage response, Uri responseUri, string responseBody = null)
+        : this(response.StatusCode, responseUri)
+    {
         ResponseBody = responseBody;
+        HasRetryAfter = response.Headers.NonValidated.Contains("Retry-After");
     }
 
     /// <summary>リダイレクト後を含む応答元の URI です。</summary>
@@ -36,6 +45,9 @@ internal sealed class AppHttpRequestException : HttpRequestException
 
     /// <summary>取得を指定した非成功応答の本文です。診断用のメッセージとは別に保持します。</summary>
     internal string ResponseBody { get; }
+
+    /// <summary>再試行するよう求める Retry-After ヘッダーが応答に含まれていたかを返します。</summary>
+    internal bool HasRetryAfter { get; }
 }
 
 /// <summary>配布URLのHTTP転送がHTTP(S)以外を指定した場合の拒否です。</summary>
@@ -521,8 +533,7 @@ internal sealed partial class AppHttpClient
         {
             string formattedResponseBody = logErrorResponseBody ? FormatResponseBodyForLog(responseBody) : null;
             LogRequestFailure(HttpMethod.Post.Method, uri, httpResponseMessage, null, null, formattedResponseBody);
-            throw new AppHttpRequestException(httpResponseMessage.StatusCode,
-                httpResponseMessage.RequestMessage?.RequestUri ?? uri,
+            throw new AppHttpRequestException(httpResponseMessage, httpResponseMessage.RequestMessage?.RequestUri ?? uri,
                 logErrorResponseBody ? responseBody : null);
         }
         return responseBody;
@@ -741,7 +752,7 @@ internal sealed partial class AppHttpClient
                     }
 
                     // 非成功では本文を読まないため、応答解放中も新規送信が停止を観測できるよう先に結果を確定します。
-                    var failureResult = new AppHttpRequestException(response.StatusCode, actualUri);
+                    var failureResult = new AppHttpRequestException(response, actualUri);
                     try
                     {
                         collectionRequest?.RecordResult(response.StatusCode);
@@ -902,10 +913,9 @@ internal sealed partial class AppHttpClient
             if (throwOnNonSuccess)
             {
                 LogRequestFailure(method.Method, diagnosticUri, httpResponseMessage, null, null);
-                HttpStatusCode statusCode = httpResponseMessage.StatusCode;
-                Uri responseUri = httpResponseMessage.RequestMessage?.RequestUri ?? uri;
+                var failure = new AppHttpRequestException(httpResponseMessage, httpResponseMessage.RequestMessage?.RequestUri ?? uri);
                 httpResponseMessage.Dispose();
-                throw new AppHttpRequestException(statusCode, responseUri);
+                throw failure;
             }
             return httpResponseMessage;
         }

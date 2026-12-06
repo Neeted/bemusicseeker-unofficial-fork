@@ -583,11 +583,13 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
                     string hash = string.IsNullOrWhiteSpace(response.Hash) ? target.Hash : response.Hash;
                     return ScoreViewerRegistrationItem.Uploaded(target, hash, ViewUrl + hash);
                 case ScoreViewerUploadOutcome.FileTooLarge:
-                    Catalogue.Record(target.Hash, ScoreViewerExclusionReason.FileTooLarge);
-                    break;
                 case ScoreViewerUploadOutcome.InvalidBms:
-                    Catalogue.Record(target.Hash, ScoreViewerExclusionReason.InvalidBms);
-                    break;
+                    bool fileTooLarge = response.Outcome == ScoreViewerUploadOutcome.FileTooLarge;
+                    Catalogue.Record(target.Hash, fileTooLarge ? ScoreViewerExclusionReason.FileTooLarge : ScoreViewerExclusionReason.InvalidBms);
+                    warningLog(null, "score_viewer_upload_rejected md5=" + target.Hash + " status=" + response.Status);
+                    return ScoreViewerRegistrationItem.Unsupported(target, fileTooLarge
+                        ? ScoreViewerRegistrationItemStatus.FileTooLarge
+                        : ScoreViewerRegistrationItemStatus.InvalidBms);
                 case ScoreViewerUploadOutcome.AlreadyInDatabase:
                     if (!TryBeginRequest(operation)) { return null; }
                     if (QueryAndRecord(target.Hash, batch.ConfirmedPrivate) is ScoreViewerChartStatus.Registered or ScoreViewerChartStatus.Private)

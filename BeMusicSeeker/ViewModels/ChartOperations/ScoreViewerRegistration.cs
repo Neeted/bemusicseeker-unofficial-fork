@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Views.Dialogs;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -30,6 +31,10 @@ internal enum ScoreViewerRegistrationItemStatus
     CopyFailed,
     StatusCheckFailed,
     UploadFailed,
+    /// <summary>登録先がファイルサイズの超過を示し、この譜面を登録できなかった結果です。</summary>
+    FileTooLarge,
+    /// <summary>登録先がファイルをBMSとして認識できず、この譜面を登録できなかった結果です。</summary>
+    InvalidBms,
     UploadDeclined,
 }
 
@@ -67,7 +72,7 @@ internal sealed class ScoreViewerRegistrationItem
     internal bool IsUploadCandidate => Status is ScoreViewerRegistrationItemStatus.NeedsUpload
         or ScoreViewerRegistrationItemStatus.NeedsUploadAfterUnknownStatus;
 
-    /// <summary>元譜面の確保、照会、送信のいずれかで処理を完了できなかった対象かを返します。</summary>
+    /// <summary>元譜面の確保、照会、送信のいずれかで処理に失敗した対象かを返します。登録先が対応できない譜面は理由別に集計します。</summary>
     internal bool IsFailure => Status is ScoreViewerRegistrationItemStatus.CopyFailed
         or ScoreViewerRegistrationItemStatus.StatusCheckFailed
         or ScoreViewerRegistrationItemStatus.UploadFailed;
@@ -114,6 +119,12 @@ internal sealed class ScoreViewerRegistrationItem
     internal static ScoreViewerRegistrationItem UploadFailed(ScoreViewerTarget target, string hash, string failureMessage, Exception exception = null)
     {
         return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.UploadFailed, hash, null, failureMessage, exception);
+    }
+
+    /// <summary>登録先が対応できない譜面の確定結果を、今回判明した理由とともに作ります。</summary>
+    internal static ScoreViewerRegistrationItem Unsupported(ScoreViewerTarget target, ScoreViewerRegistrationItemStatus status)
+    {
+        return new ScoreViewerRegistrationItem(target, status, target.Hash, null, null, null);
     }
 
     internal static ScoreViewerRegistrationItem UploadDeclined(ScoreViewerTarget target, string hash)
@@ -167,7 +178,14 @@ internal sealed class ScoreViewerRegistrationResult
 
     internal int UploadedCount => Items.Count(item => item.IsUploaded);
 
+    /// <summary>今回の準備・照会・送信で処理に失敗した件数です。非対応の件数は含みません。</summary>
     internal int FailureCount => Items.Count(item => item.IsFailure);
+
+    /// <summary>今回、登録先からファイルサイズの超過を確認した件数です。</summary>
+    internal int FileTooLargeCount => Items.Count(item => item.Status == ScoreViewerRegistrationItemStatus.FileTooLarge);
+
+    /// <summary>今回、登録先からBMSとして認識されなかった件数です。</summary>
+    internal int InvalidBmsCount => Items.Count(item => item.Status == ScoreViewerRegistrationItemStatus.InvalidBms);
 
     internal int UploadDeclinedCount => Items.Count(item => item.IsUploadDeclined);
 
@@ -213,7 +231,7 @@ internal sealed class ScoreViewerUploadResponse
         Status = status;
     }
 
-    /// <summary>HTTPコードと応答本文から確定した結果です。</summary>
+    /// <summary>HTTPコードと必要な応答情報から確定した結果です。</summary>
     internal ScoreViewerUploadOutcome Outcome { get; }
 
     internal bool Accepted => Outcome == ScoreViewerUploadOutcome.Accepted;
@@ -388,7 +406,12 @@ internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrati
 
     private static ScoreViewerUploadResponse ClassifyRejection(AppHttpRequestException exception)
     {
-        if (exception.StatusCode is not (HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge))
+        if (exception.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+        {
+            // 登録先の手前で拒否された場合も413が返るため、本文には依存しない。
+            return exception.HasRetryAfter ? null : ScoreViewerUploadResponse.Rejected("File too large", ScoreViewerUploadOutcome.FileTooLarge);
+        }
+        if (exception.StatusCode != HttpStatusCode.BadRequest)
         {
             return null;
         }
@@ -401,11 +424,10 @@ internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrati
                 return null;
             }
             string status = token.Value<string>();
-            return (exception.StatusCode, status) switch
+            return status switch
             {
-                (HttpStatusCode.RequestEntityTooLarge, "File too large") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.FileTooLarge),
-                (HttpStatusCode.BadRequest, "Uploaded file is not a BMS") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.InvalidBms),
-                (HttpStatusCode.BadRequest, "Chart already in database") => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.AlreadyInDatabase),
+                "Uploaded file is not a BMS" => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.InvalidBms),
+                "Chart already in database" => ScoreViewerUploadResponse.Rejected(status, ScoreViewerUploadOutcome.AlreadyInDatabase),
                 _ => null,
             };
         }
@@ -553,9 +575,12 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
         };
     }
 
+    /// <inheritdoc/>
     public async Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default)
     {
-        if (result?.HasUploadedRegistration == true)
+        if (result == null) { return; }
+
+        if (result.HasUploadedRegistration)
         {
             await ShowMessageAsync(
                 BeMusicSeeker.Properties.Resources.Msg_success_register_chart,
@@ -564,15 +589,35 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
                 "Score Viewer registration success notification",
                 cancellationToken);
         }
-        if (result?.HasFailures == true)
+        int fileTooLarge = result.FileTooLargeCount;
+        int invalidBms = result.InvalidBmsCount;
+        int failures = result.FailureCount;
+        if (fileTooLarge + invalidBms + failures == 0) { return; }
+
+        var paragraphs = new List<string>();
+        if (fileTooLarge + invalidBms > 0)
         {
-            await ShowMessageAsync(
-                BeMusicSeeker.Properties.Resources.Error_ScoreViewerRegistrationPartialFailure,
-                BeMusicSeeker.Properties.Resources.Error,
-                MessageBoxImage.Exclamation,
-                "Score Viewer registration partial failure notification",
-                cancellationToken);
+            var reasons = new List<string> { string.Format(Resources.Warn_ScoreViewerRegistrationUnsupportedFormat, fileTooLarge + invalidBms) };
+            if (fileTooLarge > 0)
+            {
+                reasons.Add(string.Format(Resources.Warn_ScoreViewerRegistrationFileTooLargeFormat, fileTooLarge));
+            }
+            if (invalidBms > 0)
+            {
+                reasons.Add(string.Format(Resources.Warn_ScoreViewerRegistrationInvalidBmsFormat, invalidBms));
+            }
+            paragraphs.Add(string.Join(Environment.NewLine, reasons));
         }
+        if (failures > 0)
+        {
+            paragraphs.Add(string.Format(Resources.Warn_ScoreViewerRegistrationProcessingFailureFormat, failures));
+        }
+        await ShowMessageAsync(
+            string.Join(Environment.NewLine + Environment.NewLine, paragraphs),
+            Resources.Warning,
+            MessageBoxImage.Exclamation,
+            "Score Viewer registration result warning",
+            cancellationToken);
     }
 
     public Task PresentNoNewRegistrationAsync(CancellationToken cancellationToken = default)

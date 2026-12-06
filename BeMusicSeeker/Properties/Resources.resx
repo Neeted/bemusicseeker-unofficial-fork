@@ -3521,8 +3521,17 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Warn_ScoreViewerRegistrationBusy" xml:space="preserve">
     <value>譜面ビューアへの登録を実行中です。現在の登録が終わってから、もう一度実行してください。</value>
   </data>
-  <data name="Error_ScoreViewerRegistrationPartialFailure" xml:space="preserve">
-    <value>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</value>
+  <data name="Warn_ScoreViewerRegistrationUnsupportedFormat" xml:space="preserve">
+    <value>譜面ビューアが対応していない譜面が {0} 件あります。</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationFileTooLargeFormat" xml:space="preserve">
+    <value>ファイルサイズ超過 {0} 件</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationInvalidBmsFormat" xml:space="preserve">
+    <value>BMS と認識されないファイル {0} 件</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationProcessingFailureFormat" xml:space="preserve">
+    <value>譜面ファイルの準備、登録状況の確認、または送信に失敗した譜面が {0} 件あります。詳細はログを確認してください。</value>
   </data>
   <data name="Error_ScoreViewerRegistrationFailedFormat" xml:space="preserve">
     <value>譜面ビューアへの登録処理に失敗しました。
