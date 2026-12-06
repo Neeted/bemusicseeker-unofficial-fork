@@ -2777,7 +2777,8 @@ public partial class MainWindowViewModel : ViewModel,
         {
             UpdateChartKeywordSearchContext();
         }
-        if (request.Mode == MainViewUpdateMode.DuplicateFilterSelected)
+        if (request.Mode == MainViewUpdateMode.DuplicateFilterSelected
+            || request.Mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected && !request.RefreshRequested)
         {
             SetTreeViewFilterSelection(request.Mode, request.Parameter, request.Navigation);
             UpdateChartKeywordSearchContext();
@@ -2898,6 +2899,7 @@ public partial class MainWindowViewModel : ViewModel,
             treeViewFilterParameterSelected = null;
             appliedNavigation = navigation;
         }
+        MainChartList.SetScoreViewerViewSelected(false);
         DuplicateMergeCandidateList.SetTreeSelected(false);
         SplitPlacementMergeCandidateList.SetTreeSelected(false);
         AudioDuplicateCandidateList.SetTreeSelected(false);
@@ -4477,6 +4479,7 @@ public partial class MainWindowViewModel : ViewModel,
                 appliedNavigation = navigation;
             }
         });
+        MainChartList.SetScoreViewerViewSelected(mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
         bool candidateListSelected = parameter is DuplicateViewContext { Kind: DuplicateViewContextKind.CandidateList };
         DuplicateMergeCandidateList.SetTreeSelected(mode == MainViewUpdateMode.DuplicateFilterSelected && candidateListSelected);
         SplitPlacementMergeCandidateList.SetTreeSelected(mode == MainViewUpdateMode.SplitPlacementFilterSelected && candidateListSelected);

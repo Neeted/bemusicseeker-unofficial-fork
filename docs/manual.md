@@ -78,6 +78,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Smart Overwrite](#smart-overwrite)
     - [Advanced Features](#advanced-features)
 - [Maintenance](#maintenance)
+    - [Unregistered in chart viewer](#unregistered-in-chart-viewer)
     - [LR2 Compatibility Warnings](#lr2-compatibility-warnings)
     - [Zero-Note Search](#zero-note-search)
     - [Parse Errors](#parse-errors)
@@ -1314,6 +1315,12 @@ The pending tree provides advanced cleanup features.
 ## Maintenance
 
 `Maintenance` contains dedicated views for checking library state.
+
+### Unregistered in chart viewer
+
+Select `Maintenance > Unregistered in chart viewer` to find installed BMS charts that may still need registration. Use the search box and key-count filter to narrow the list, then click `Register all displayed charts`. The button includes matching charts below the visible portion of the table. If the same chart appears in several folders, it counts once in the confirmation.
+
+After you confirm, BeMusicSeeker checks each chart and uploads it only if the viewer reports it as unregistered. Charts already registered privately keep their visibility. You can switch screens and cancel the operation from the [status bar](#progress-display). If the list fails to load, select the tree item again to retry.
 
 ### LR2 Compatibility Warnings
 

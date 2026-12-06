@@ -258,6 +258,12 @@ internal interface IScoreViewerRegistrationInteraction
     /// <returns>登録を進めるなら true。</returns>
     Task<bool> ConfirmUploadAsync(ScoreViewerRegistrationPlan plan, bool showSingleTargetConfirmation, CancellationToken cancellationToken = default);
 
+    /// <summary>コピーできた表示譜面の候補件数を、個別照会の前に一回確認します。</summary>
+    /// <param name="candidateCount">コピーできた異なるMD5の候補件数。1件以上です。</param>
+    /// <param name="cancellationToken">終了時に、未表示の確認を取り消すためのトークン。</param>
+    /// <returns>登録を進めるなら true。</returns>
+    Task<bool> ConfirmDisplayedUploadAsync(int candidateCount, CancellationToken cancellationToken = default);
+
     /// <summary>確定した登録成功と失敗を通知し、終了時は未表示の通知を取り消します。</summary>
     Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default);
 
@@ -463,22 +469,23 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
     }
 
-    public async Task<bool> ConfirmUploadAsync(
+    /// <inheritdoc/>
+    public Task<bool> ConfirmUploadAsync(
         ScoreViewerRegistrationPlan plan,
         bool showSingleTargetConfirmation,
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            return false;
+            return Task.FromResult(false);
         }
         if (plan == null || !plan.HasUploadCandidates)
         {
-            return true;
+            return Task.FromResult(true);
         }
         if (plan.Mode == ScoreViewerMenuMode.Open && !showSingleTargetConfirmation)
         {
-            return true;
+            return Task.FromResult(true);
         }
         string message;
         if (plan.Mode == ScoreViewerMenuMode.Register)
@@ -506,6 +513,24 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
                 + BeMusicSeeker.Properties.Resources.Msg_hide_message
                 + ")";
         }
+        return ConfirmAsync(message, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> ConfirmDisplayedUploadAsync(int candidateCount, CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromResult(false);
+        }
+        return ConfirmAsync(string.Format(
+            CultureInfo.CurrentCulture,
+            Properties.Resources.Msg_RegisterDisplayedScoreViewerCandidates,
+            candidateCount), cancellationToken);
+    }
+
+    private async Task<bool> ConfirmAsync(string message, CancellationToken cancellationToken)
+    {
         UiDialogResult result = await dialogs.ConfirmAsync(new UiConfirmationRequest(
             message,
             BeMusicSeeker.Properties.Resources.Confirm,

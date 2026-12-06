@@ -858,6 +858,8 @@ internal sealed class MainWindowChildComposition
             installDestinationSettingsProvider ?? throw new ArgumentNullException(nameof(installDestinationSettingsProvider)),
             externalShellGateway: externalShellGateway,
             exitForUnrestoredDestination: ExitForUnrestoredDestinationAsync);
+        ScoreViewerRegistrationWorkflow = scoreViewerRegistrationWorkflow
+            ?? throw new ArgumentNullException(nameof(scoreViewerRegistrationWorkflow));
         RegularChartListOwner = new RegularChartListOwner(
             MainChartList,
             PlaylistWorkspace,
@@ -869,7 +871,8 @@ internal sealed class MainWindowChildComposition
             ChartMutationActivity,
             (IChartMutationPlaybackPort)PlaybackPanel,
             uiScheduler,
-            dialogService)
+            dialogService,
+            ScoreViewerRegistrationWorkflow)
         {
             DuplicateCandidateList = DuplicateMergeCandidateList,
             SplitPlacementCandidateList = SplitPlacementMergeCandidateList,
@@ -950,8 +953,6 @@ internal sealed class MainWindowChildComposition
             },
             dispatchPackageInstallUi ?? (_ => false),
             (exception, context) => NLogWrapper.FileLogger?.Warn(exception, context));
-        ScoreViewerRegistrationWorkflow = scoreViewerRegistrationWorkflow
-            ?? throw new ArgumentNullException(nameof(scoreViewerRegistrationWorkflow));
         ZeroNoteMaintenanceWorkflow = new ZeroNoteMaintenanceWorkflowOwner(
             zeroNoteLibraryProvider ?? (() => null),
             chartFileOperations,

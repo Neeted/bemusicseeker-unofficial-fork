@@ -45,6 +45,21 @@ internal sealed class NormalLibraryViewOrder
     internal int IndexOf(OwnedChartToken token) => token != null && entriesByToken.TryGetValue(token, out Entry entry)
         ? Find(entry) : -1;
 
+    /// <summary>同じ採用時点の順序とカタログ値から、各MD5の先頭表示パスを登録対象にします。</summary>
+    internal IReadOnlyList<ScoreViewerTarget> CaptureScoreViewerTargets()
+    {
+        ImmutableList<Entry> orderedEntries = entries;
+        CatalogChartCollectionSnapshot snapshot = Source.Snapshot;
+        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ImmutableArray<ScoreViewerTarget>.Builder targets = ImmutableArray.CreateBuilder<ScoreViewerTarget>();
+        foreach (Entry entry in orderedEntries)
+        {
+            if (snapshot.TryGetChart(entry.Token, out ChartFile chart, out _) && hashes.Add(chart.Md5))
+            { targets.Add(new ScoreViewerTarget(chart.Md5, chart.Path, chart.Title)); }
+        }
+        return targets.ToImmutable();
+    }
+
     /// <summary>値変更と順序変更の対象を旧比較規則で除去し、同commitの新snapshotで再挿入します。順序だけの生値は再投影せず、未知の版範囲・実全置換は局所更新として受理しません。</summary>
     internal bool TryApply(CatalogCommitReceipt commit, out bool orderChanged, NormalLibrarySourceRows nextSource = null)
     {

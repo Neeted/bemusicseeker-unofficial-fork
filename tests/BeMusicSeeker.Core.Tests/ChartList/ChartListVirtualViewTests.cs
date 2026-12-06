@@ -2745,14 +2745,15 @@ public sealed class ChartListVirtualViewTests
         }
     }
 
-    /// <summary>全mode組合せで通常folder・全走査に対応する要求だけ仮想経路へ配送し、別画面の更新を通常一覧として受理する誤りを検出します。</summary>
+    /// <summary>全モードの組合せを照合し、通常フォルダ・全走査・譜面ビューア未登録の選択と各画面の検索・鍵数・並べ替え等の更新が通常の仮想一覧を使うことを確認します。別画面の選択や更新をこの経路へ配送する誤りも検出します。</summary>
     [TestMethod]
-    public void VirtualNormalLibraryRequestModes_CoverRootAndFullScanTrees()
+    public void VirtualNormalLibraryRequestModes_CoverFolderFullScanAndScoreViewerTrees()
     {
         MainViewUpdateMode[] treeModes =
         [
             MainViewUpdateMode.FolderFilterSelected,
-            MainViewUpdateMode.FullScanAllChartsFilterSelected
+            MainViewUpdateMode.FullScanAllChartsFilterSelected,
+            MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected
         ];
         MainViewUpdateMode[] refreshModes =
         [
@@ -2782,12 +2783,13 @@ public sealed class ChartListVirtualViewTests
         }
     }
 
-    /// <summary>通常folderはfolder条件を適用し、全走査は適用しないことで全件表示へ残存条件を掛ける誤りを検出します。</summary>
+    /// <summary>通常フォルダではフォルダ条件を適用し、全走査と譜面ビューア未登録ではライブラリ全体を母集団にします。直前のフォルダ条件で全走査や登録候補が欠ける誤りを検出します。</summary>
     [TestMethod]
-    public void VirtualNormalLibraryFullScanTree_IgnoresFolderFilter()
+    public void VirtualNormalLibraryTreeModes_ApplyFolderFilterOnlyForFolderTree()
     {
         Assert.IsTrue(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.FolderFilterSelected));
         Assert.IsFalse(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.FullScanAllChartsFilterSelected));
+        Assert.IsFalse(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected));
     }
 
     /// <summary>全mode組合せで譜面集合とその検索・mode・sort更新だけを受理し、非対応画面へ部分一覧を配送する誤りを検出します。</summary>

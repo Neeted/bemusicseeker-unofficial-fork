@@ -3500,6 +3500,21 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Statusbar_progress_score_viewer_registration_upload_format" xml:space="preserve">
     <value>譜面ビューアへ送信 {0}/{1}件</value>
   </data>
+  <data name="ScoreViewerUnregisteredCharts" xml:space="preserve">
+    <value>譜面ビューア未登録</value>
+  </data>
+  <data name="RegisterDisplayedScoreViewerCharts" xml:space="preserve">
+    <value>表示譜面をすべて登録</value>
+  </data>
+  <data name="ScoreViewerCatalogueLoading" xml:space="preserve">
+    <value>譜面ビューアの登録状況を取得しています…</value>
+  </data>
+  <data name="Error_ScoreViewerCataloguePreparation" xml:space="preserve">
+    <value>譜面ビューアの未登録一覧を準備できませんでした。この項目をもう一度選択すると再試行できます。</value>
+  </data>
+  <data name="Msg_RegisterDisplayedScoreViewerCandidates" xml:space="preserve">
+    <value>{0} 件の候補の登録状況を確認し、未登録の譜面を送信しますか？</value>
+  </data>
   <data name="Warn_ScoreViewerExclusionStorage" xml:space="preserve">
     <value>譜面ビューアの登録除外リストを読み込むか保存する際にエラーが発生しました。今回確認した除外情報は、BeMusicSeeker を終了するまで有効です。</value>
   </data>

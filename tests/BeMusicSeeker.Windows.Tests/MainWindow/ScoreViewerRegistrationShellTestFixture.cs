@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -17,10 +18,17 @@ namespace BeMusicSeeker.Tests;
 internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegistrationGateway, IExternalShellGateway
 {
     private readonly List<string> queriedHashes = [];
-    private readonly List<string> uploadedPaths = [];
+    private readonly List<UploadRequest> uploads = [];
     private readonly System.Collections.Concurrent.ConcurrentQueue<ExternalShellRequest> shellRequests = new();
     private readonly TaskCompletionSource queryRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource uploadRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int publicHashRequestCount;
+
+    /// <summary>公開一覧の応答を返す通信窓口です。未指定の場合は公開一覧の照会を許しません。</summary>
+    internal Func<CancellationToken, Task<FrozenSet<string>>>? PublicHashesRequest { get; init; }
+
+    /// <summary>公開一覧の通信窓口が呼ばれた回数です。応答が保留中でも参照できます。</summary>
+    internal int PublicHashRequestCount => Volatile.Read(ref publicHashRequestCount);
 
     /// <summary>照会中に進捗を観測する場合に、保留する照会の通し番号を指定します。</summary>
     internal int? HeldQueryNumber { get; init; }
@@ -35,7 +43,13 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
     internal IReadOnlyList<string> QueriedHashes => queriedHashes;
 
     /// <summary>登録の実終端後に照合する送信要求です。</summary>
-    internal IReadOnlyList<string> UploadedPaths => uploadedPaths;
+    internal IReadOnlyList<string> UploadedPaths => uploads.Select(upload => upload.Path).ToArray();
+
+    /// <summary>実送信の終端後に、送信開始時点のファイル名と送信内容を照合するための記録です。</summary>
+    internal IReadOnlyList<UploadRequest> Uploads => uploads;
+
+    /// <summary>送信窓口でコピー先が削除される前に取得したパスとバイト列です。</summary>
+    internal sealed record UploadRequest(string Path, byte[] Bytes);
 
     /// <summary>ブラウザーなどを実際に起動せず、外部シェル窓口へ渡された要求を観測します。</summary>
     internal IReadOnlyList<ExternalShellRequest> ShellRequests => shellRequests.ToArray();
@@ -47,7 +61,9 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
     /// <summary>表示・終了・共有資源の復元を共通ハーネスで回収し、未解放の通信を終了前に解放します。</summary>
     internal void Run(TestWindowPresentationScope scope,
         Action<MainWindowViewModel, MainWindow, Task> test,
-        Action? observeShutdownRequest = null)
+        Action? observeShutdownRequest = null,
+        ApplicationPathSnapshot? paths = null,
+        Action<MainWindowViewModel, Settings>? beforeShow = null)
     {
         Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
         {
@@ -56,7 +72,7 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
         });
         var lifetime = new MainWindowPresentationTestHarness.PresentationApplicationLifetime(observeShutdownRequest);
         MainWindowViewModel viewModel = new ApplicationComposition(
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(paths),
             settingsEditSession: new NoOpSettingsEditSession(settings),
             uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             applicationLifetime: lifetime,
@@ -74,6 +90,7 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
                 MainWindowPresentationTestHarness.PrepareConstructorOnlyShell(viewModel);
                 viewModel.StartupUpdateWorkflow.NotifyClosing();
                 viewModel.ProgressHub.StartupProgress.SetStartupUiInteractionBlocked(false);
+                beforeShow?.Invoke(viewModel, settings);
                 MainWindow window = ownership.CreateWindow(() => new MainWindow(viewModel));
                 MainWindowViewHostTests.ShowMainWindow(scope, window);
                 test(viewModel, window, lifetime.ShutdownRequested.Task);
@@ -101,7 +118,11 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
     internal void ReleaseUpload() => uploadRelease.TrySetResult();
 
     Task<FrozenSet<string>> IScoreViewerRegistrationGateway.GetPublicHashesAsync(CancellationToken cancellationToken)
-        => throw new NotSupportedException("This test does not request the public list.");
+    {
+        Interlocked.Increment(ref publicHashRequestCount);
+        return PublicHashesRequest?.Invoke(cancellationToken)
+            ?? throw new NotSupportedException("このテストで公開一覧を照会する設定がありません。");
+    }
 
     ScoreViewerChartStatus IScoreViewerRegistrationGateway.QueryStatus(string hash)
     {
@@ -116,13 +137,13 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
 
     ScoreViewerUploadResponse IScoreViewerRegistrationGateway.Upload(string path)
     {
-        uploadedPaths.Add(path);
+        byte[] bytes = File.ReadAllBytes(path);
+        uploads.Add(new(path, bytes));
         if (UploadEntered.TrySetResult(path))
         {
             uploadRelease.Task.GetAwaiter().GetResult();
         }
-        return ScoreViewerUploadResponse.Success(
-            Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(File.ReadAllBytes(path))));
+        return ScoreViewerUploadResponse.Success(Convert.ToHexStringLower(MD5.HashData(bytes)));
     }
 
     void IExternalShellGateway.Open(ExternalShellRequest request) => shellRequests.Enqueue(request);

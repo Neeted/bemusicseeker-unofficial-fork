@@ -64,6 +64,7 @@ This section highlights representative improvements. See the [User Manual](docs/
   - Can export all playlists as aggregated `.bmt` table cache files under beatoraja's `table` directory. This is intended for environments where beatoraja's own level aggregation is slow.
 - **Maintenance improvements**
   - Adds and expands status-check screens such as LR2 compatibility warnings, zero-note search, parse errors, resource shortage check, and duplicate-file checking.
+  - Find installed BMS charts missing from the chart viewer, filter the list, and [register the displayed charts](docs/manual.md#unregistered-in-chart-viewer).
 - **UI, logs, and multilingual support**
   - Improves theme support, settings dialog organization, status-bar progress, log output, and multilingual resource handling.
 - **Play history**
@@ -75,11 +76,8 @@ This section highlights representative improvements. See the [User Manual](docs/
 
 These are rough notes. Priority is mixed, and completed items are removed over time.
 
-1. BMS Score Viewer screen for unregistered charts
-   - Should md5 values that could not be uploaded, for example because the chart was too large, be stored locally? Otherwise they may remain in the unregistered list indefinitely.
-   - The approach used by [bms-score-uploader](https://github.com/Neeted/bms-score-uploader) seems like a good reference.
-2. Download LR2IR rival data, import it into `song.db`, and create WIN/LOSE folders per difficulty table
-3. Course content display and ordering editor
+1. Download LR2IR rival data, import it into `song.db`, and create WIN/LOSE folders per difficulty table
+2. Course content display and ordering editor
 
 <div class="repository-only" markdown="1">
 

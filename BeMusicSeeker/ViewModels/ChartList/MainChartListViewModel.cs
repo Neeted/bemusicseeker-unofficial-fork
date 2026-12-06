@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
@@ -195,6 +196,7 @@ public sealed class MainChartListViewModel : ViewModel
                 visibility = Visibility.Visible;
                 break;
             case MainViewUpdateMode.FolderFilterSelected:
+            case MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected:
                 caseLabel = "standard";
                 columns = columnSettingsStore.GetMain(CustomTableColumnSettings.ViewKind.STANDARD, isInit);
                 break;
@@ -299,7 +301,7 @@ public sealed class MainChartListViewModel : ViewModel
         viewKind = mode switch
         {
             MainViewUpdateMode.PlaylistFilterSelected or MainViewUpdateMode.PlaylistNotOwnedFilterSelected => CustomTableColumnSettings.ViewKind.PLAYLIST,
-            MainViewUpdateMode.FolderFilterSelected => CustomTableColumnSettings.ViewKind.STANDARD,
+            MainViewUpdateMode.FolderFilterSelected or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected => CustomTableColumnSettings.ViewKind.STANDARD,
             MainViewUpdateMode.UnregisteredFilterSelected => CustomTableColumnSettings.ViewKind.UNREGISTERED,
             MainViewUpdateMode.ZeroNoteFilterSelected => CustomTableColumnSettings.ViewKind.ZERO_NOTE,
             MainViewUpdateMode.ChartInfoParseErrorFilterSelected => CustomTableColumnSettings.ViewKind.CHART_INFO_PARSE_ERROR,
@@ -313,6 +315,7 @@ public sealed class MainChartListViewModel : ViewModel
         return mode is MainViewUpdateMode.PlaylistFilterSelected
             or MainViewUpdateMode.PlaylistNotOwnedFilterSelected
             or MainViewUpdateMode.FolderFilterSelected
+            or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected
             or MainViewUpdateMode.UnregisteredFilterSelected
             or MainViewUpdateMode.ZeroNoteFilterSelected
             or MainViewUpdateMode.ChartInfoParseErrorFilterSelected
@@ -396,10 +399,55 @@ public sealed class MainChartListViewModel : ViewModel
             {
                 PrepareRowsReplacement();
                 DisposeRows(rows);
-                rows = value ?? new List<object>();
+                ReplaceRowsWithoutNotification(value ?? new List<object>());
                 RaisePropertyChanged(nameof(Rows));
+                RaisePropertyChanged(nameof(CanRegisterDisplayedScoreViewerCharts));
             }
         }
+    }
+
+    private void ReplaceRowsWithoutNotification(IList nextRows)
+    {
+        if (rows is ChartListVirtualView { IsScoreViewerUnregistered: true } previous)
+        { previous.CollectionChanged -= ScoreViewerRowsChanged; }
+        rows = nextRows;
+        if (rows is ChartListVirtualView { IsScoreViewerUnregistered: true } current)
+        { current.CollectionChanged += ScoreViewerRowsChanged; }
+    }
+
+    private void ScoreViewerRowsChanged(object sender, NotifyCollectionChangedEventArgs args)
+        => RaisePropertyChanged(nameof(CanRegisterDisplayedScoreViewerCharts));
+
+    /// <summary>表へ採用済みの譜面ビューア登録候補が一行以上あるかを返します。</summary>
+    public bool CanRegisterDisplayedScoreViewerCharts => IsScoreViewerViewSelected
+        && Rows is ChartListVirtualView { IsScoreViewerUnregistered: true, Count: > 0 };
+
+    /// <summary>譜面ビューア未登録画面のツールバーを表示する選択かを返します。</summary>
+    public bool IsScoreViewerViewSelected { get; private set; }
+
+    /// <summary>公開一覧と除外情報の取得を待つ状態かを返します。</summary>
+    public bool IsScoreViewerCatalogueLoading { get; private set; }
+
+    /// <summary>一覧取得の失敗を、取得済みの候補0件と区別して表示します。</summary>
+    public bool HasScoreViewerCataloguePreparationFailed { get; private set; }
+
+    /// <summary>現在のツリー選択を未登録画面の表示へ反映します。</summary>
+    internal void SetScoreViewerViewSelected(bool selected)
+    {
+        if (IsScoreViewerViewSelected == selected) { return; }
+        IsScoreViewerViewSelected = selected;
+        RaisePropertyChanged(nameof(IsScoreViewerViewSelected));
+        RaisePropertyChanged(nameof(CanRegisterDisplayedScoreViewerCharts));
+    }
+
+    /// <summary>現在の選択で採用した公開一覧の準備状態を公開します。</summary>
+    internal void SetScoreViewerCataloguePresentation(bool loading, bool failed)
+    {
+        if (IsScoreViewerCatalogueLoading == loading && HasScoreViewerCataloguePreparationFailed == failed) { return; }
+        IsScoreViewerCatalogueLoading = loading;
+        HasScoreViewerCataloguePreparationFailed = failed;
+        RaisePropertyChanged(nameof(IsScoreViewerCatalogueLoading));
+        RaisePropertyChanged(nameof(HasScoreViewerCataloguePreparationFailed));
     }
 
     /// <summary>
@@ -903,7 +951,7 @@ public sealed class MainChartListViewModel : ViewModel
                 DisposeRows(previousRows);
                 previousRows = null;
             }
-            rows = request.Rows;
+            ReplaceRowsWithoutNotification(request.Rows);
         }
         columnsSettings = request.ColumnsSettings;
         selectedIndex = prepared.NextSelectedIndex;
@@ -998,6 +1046,8 @@ public sealed class MainChartListViewModel : ViewModel
         if (prepared.RowsChanged && IsCurrentRowsCommit(commit))
         {
             TryPublish(() => RaisePropertyChanged(nameof(Rows)), publishExceptions);
+            if (IsScoreViewerViewSelected)
+            { TryPublish(() => RaisePropertyChanged(nameof(CanRegisterDisplayedScoreViewerCharts)), publishExceptions); }
         }
         if (prepared.ColumnsChanged && IsCurrentRowsCommit(commit))
         {

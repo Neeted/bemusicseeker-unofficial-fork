@@ -4891,6 +4891,50 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    private async void scoreViewerUnregisteredSelect(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ShouldBlockStartupUiInteraction("tree_score_viewer_unregistered_select")) { return; }
+        try
+        {
+            await maintenanceTreeTerminal.NavigateAsync(MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, nameof(scoreViewerUnregisteredSelect));
+        }
+    }
+
+    private void scoreViewerUnregisteredKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && sender is TreeViewItem { IsSelected: true } item)
+        {
+            e.Handled = true;
+            ForceRefreshMainTreeSelection(item);
+        }
+    }
+
+    private async void registerDisplayedScoreViewerChartsClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ShouldBlockStartupUiInteraction("register_displayed_score_viewer_charts")
+            || DataContext is not MainWindowViewModel viewModel) { return; }
+        try
+        {
+            await viewModel.RegularChartList.RegisterDisplayedScoreViewerChartsAsync(customTableView.ItemsSource);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, nameof(registerDisplayedScoreViewerChartsClick));
+        }
+    }
+
     private async void zeronoteFolderSelect(object sender, RoutedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("tree_zero_note_select"))

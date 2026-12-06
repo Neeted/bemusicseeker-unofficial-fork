@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
@@ -630,6 +631,193 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => interaction.PresentResultAsync(result));
     }
 
+    /// <summary>
+    /// コピーの処理済みに失敗を含め、確認件数はコピーできた異なるMD5だけを数えます。
+    /// 確認時にはLが空いており、拒否と全件コピー失敗では照会も送信も開始しません。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, DisplayName = "コピー成功候補を確認して辞退")]
+    [DataRow(true, DisplayName = "全件コピー失敗で確認なし")]
+    public async Task DisplayedRegistration_ConfirmsOnlyCopiedCandidatesAndDoesNotContactGatewayOnDecline(bool allCopiesFail)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate first = CreateOwned(workspace, "First");
+        ScoreViewerCandidate second = CreateOwned(workspace, "Second");
+        ScoreViewerCandidate missing = CreateOwned(workspace, "Missing");
+        File.Delete(missing.Path);
+        if (allCopiesFail)
+        {
+            File.Delete(first.Path);
+            File.Delete(second.Path);
+        }
+
+        var synchronizer = new ChartFileOperationSynchronizer();
+        var harness = new Harness(workspace, synchronizer: synchronizer);
+        ScoreViewerRegistrationProgress? copyProgress = null;
+        harness.Owner.ProgressChanged += () =>
+        {
+            if (harness.Owner.Progress is { Phase: ScoreViewerRegistrationPhase.Copy } progress)
+            {
+                copyProgress = progress;
+            }
+        };
+        bool? libraryAccepted = null;
+        harness.Dialogs.ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.No);
+        harness.Dialogs.OnConfirm = () =>
+        {
+            libraryAccepted = synchronizer.TryEnter(out IDisposable lease);
+            lease?.Dispose();
+        };
+
+        ScoreViewerRegistrationResult? result = await harness.Owner.RunDisplayedAsync([first.ToTarget(), missing.ToTarget(), second.ToTarget()]);
+
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(copyProgress);
+        Assert.AreEqual(3, copyProgress.Processed);
+        Assert.AreEqual(3, copyProgress.Total);
+        Assert.AreEqual(0, harness.Gateway.StatusHashes.Count);
+        Assert.AreEqual(0, harness.Gateway.UploadPaths.Count);
+        Assert.AreEqual(0, harness.Shell.Requests.Count);
+        if (allCopiesFail)
+        {
+            Assert.AreEqual(0, harness.Dialogs.ConfirmationRequests.Count);
+            Assert.IsNull(libraryAccepted);
+            Assert.AreEqual(3, result.FailureCount);
+        }
+        else
+        {
+            Assert.AreEqual(true, libraryAccepted);
+            UiConfirmationRequest request = harness.Dialogs.ConfirmationRequests.Single();
+            Assert.AreEqual(string.Format(CultureInfo.CurrentCulture, Resources.Msg_RegisterDisplayedScoreViewerCandidates, 2), request.MessageBoxText);
+            CollectionAssert.AreEqual(
+                new[] { ScoreViewerRegistrationItemStatus.UploadDeclined, ScoreViewerRegistrationItemStatus.CopyFailed, ScoreViewerRegistrationItemStatus.UploadDeclined },
+                result.Items.Select(item => item.Status).ToArray());
+        }
+
+        await AssertIdleAsync(harness.Owner, synchronizer);
+    }
+
+    /// <summary>表示譜面が1件でも設定無効時に件数を確認し、登録後にビューアを開かないことを確認します。</summary>
+    [TestMethod]
+    public async Task DisplayedRegistration_WithOneCandidate_ConfirmsAndUploadsWithoutOpening()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate source = CreateOwned(workspace, "Single");
+        var harness = new Harness(workspace, showSingleConfirmation: false);
+
+        ScoreViewerRegistrationResult? result = await harness.Owner.RunDisplayedAsync([source.ToTarget()]);
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual(ScoreViewerRegistrationItemStatus.Uploaded, result.Items.Single().Status);
+        UiConfirmationRequest request = harness.Dialogs.ConfirmationRequests.Single();
+        Assert.AreEqual(string.Format(CultureInfo.CurrentCulture, Resources.Msg_RegisterDisplayedScoreViewerCandidates, 1), request.MessageBoxText);
+        CollectionAssert.AreEqual(new[] { source.Md5 }, harness.Gateway.StatusHashes);
+        Assert.AreEqual(Path.GetFileName(source.Path), Path.GetFileName(harness.Gateway.UploadPaths.Single()));
+        Assert.AreEqual(0, harness.Shell.Requests.Count);
+        AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
+    }
+
+    /// <summary>
+    /// 承諾後に表示順で個別照会し、未登録の照会直後だけ元のファイル名と内容を保ったコピーを送信します。
+    /// 既登録と非公開を送る誤り、未知と照会失敗を未登録扱いする誤り、失敗で後続が止まる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public async Task DisplayedRegistration_QueriesEachCandidateAndUploadsOnlyExplicitlyUnregistered()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate first = CreateOwned(workspace, "First", Path.Combine("first", "譜面.bms"));
+        ScoreViewerCandidate registered = CreateOwned(workspace, "Registered");
+        ScoreViewerCandidate privateChart = CreateOwned(workspace, "Private");
+        ScoreViewerCandidate unknown = CreateOwned(workspace, "Unknown");
+        ScoreViewerCandidate queryFailure = CreateOwned(workspace, "Query failure");
+        ScoreViewerCandidate last = CreateOwned(workspace, "Last", Path.Combine("last", "譜面.bms"));
+        ScoreViewerCandidate[] candidates = [first, registered, privateChart, unknown, queryFailure, last];
+        var statuses = new Dictionary<string, ScoreViewerChartStatus>
+        {
+            [first.Md5] = ScoreViewerChartStatus.NotFound,
+            [registered.Md5] = ScoreViewerChartStatus.Registered,
+            [privateChart.Md5] = ScoreViewerChartStatus.Private,
+            [unknown.Md5] = ScoreViewerChartStatus.Unknown,
+            [last.Md5] = ScoreViewerChartStatus.NotFound,
+        };
+        var calls = new List<string>();
+        var phases = new List<ScoreViewerRegistrationProgress?>();
+        var sentNames = new List<string>();
+        var harness = new Harness(workspace);
+        harness.Dialogs.OnConfirm = () => calls.Add("confirm");
+        harness.Gateway.QueryResult = hash =>
+        {
+            calls.Add("query " + hash);
+            phases.Add(harness.Owner.Progress);
+            return statuses.TryGetValue(hash, out ScoreViewerChartStatus status)
+                ? status
+                : throw new IOException("query failure");
+        };
+        harness.Gateway.UploadResult = path =>
+        {
+            string md5 = Convert.ToHexStringLower(MD5.HashData(File.ReadAllBytes(path)));
+            calls.Add("upload " + md5);
+            phases.Add(harness.Owner.Progress);
+            sentNames.Add(Path.GetFileName(path));
+            return ScoreViewerUploadResponse.Success(md5);
+        };
+
+        ScoreViewerRegistrationResult? result = await harness.Owner.RunDisplayedAsync(candidates.Select(candidate => candidate.ToTarget()).ToArray());
+
+        Assert.IsNotNull(result);
+        CollectionAssert.AreEqual(new[]
+        {
+            "confirm",
+            "query " + first.Md5, "upload " + first.Md5,
+            "query " + registered.Md5, "query " + privateChart.Md5,
+            "query " + unknown.Md5, "query " + queryFailure.Md5,
+            "query " + last.Md5, "upload " + last.Md5,
+        }, calls);
+        CollectionAssert.AreEqual(new[]
+        {
+            ScoreViewerRegistrationItemStatus.Uploaded,
+            ScoreViewerRegistrationItemStatus.AlreadyRegistered,
+            ScoreViewerRegistrationItemStatus.AlreadyRegistered,
+            ScoreViewerRegistrationItemStatus.StatusCheckFailed,
+            ScoreViewerRegistrationItemStatus.StatusCheckFailed,
+            ScoreViewerRegistrationItemStatus.Uploaded,
+        }, result.Items.Select(item => item.Status).ToArray());
+        CollectionAssert.AreEqual(candidates.Select(candidate => candidate.Path).ToArray(), result.Items.Select(item => item.Target.Path).ToArray());
+        CollectionAssert.AreEqual(new[] { "譜面.bms", "譜面.bms" }, sentNames);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 0, 6, true), phases[0]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 0, 6, true), phases[1]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 1, 6, true), phases[2]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 5, 6, true), phases[^1]);
+        Assert.AreEqual(0, harness.Shell.Requests.Count);
+        AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
+    }
+
+    /// <summary>送信が開始された後の中断では応答が結果に残り、後続の候補は照会されず確定結果にも含まれません。</summary>
+    [TestMethod]
+    public async Task DisplayedRegistration_CancelDuringUploadPreservesTheStartedResultAndStopsBeforeTheNextQuery()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        ScoreViewerCandidate first = CreateOwned(workspace, "First");
+        ScoreViewerCandidate second = CreateOwned(workspace, "Second");
+        var harness = new Harness(workspace);
+        harness.Gateway.UploadResult = _ =>
+        {
+            harness.Owner.Cancel();
+            return ScoreViewerUploadResponse.Success(first.Md5);
+        };
+
+        ScoreViewerRegistrationResult? result = await harness.Owner.RunDisplayedAsync([first.ToTarget(), second.ToTarget()]);
+
+        Assert.IsNotNull(result);
+        Assert.IsTrue(result.WasCancelled);
+        ScoreViewerRegistrationItem item = result.Items.Single();
+        Assert.AreEqual(first.Path, item.Target.Path);
+        Assert.AreEqual(ScoreViewerRegistrationItemStatus.Uploaded, item.Status);
+        CollectionAssert.AreEqual(new[] { first.Md5 }, harness.Gateway.StatusHashes);
+        Assert.AreEqual(1, harness.Gateway.UploadPaths.Count);
+        AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
+    }
+
     public enum RegisterOutcome
     {
         AllUploaded,
@@ -698,14 +886,15 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
     /// <summary>実物の表示窓口・担当・判定を記録用の窓口とゲートウェイで束ね、クリック時の処理口から通します。</summary>
     private sealed class Harness
     {
-        internal Harness(TestWorkspace workspace, bool showSingleConfirmation = true)
+        internal Harness(
+            TestWorkspace workspace, bool showSingleConfirmation = true, ChartFileOperationSynchronizer? synchronizer = null)
         {
             Owner = new ScoreViewerRegistrationWorkflowOwner(
                 Gateway,
                 new WpfScoreViewerRegistrationInteraction((_, _) => { }, Shell, Dialogs),
                 () => showSingleConfirmation,
                 (_, _) => { },
-                new ChartFileOperationSynchronizer(),
+                synchronizer ?? new ChartFileOperationSynchronizer(),
                 new ScoreViewerRegistrationCatalogue(GetExclusionsPath(workspace)));
             Terminal = new MainWindowScoreViewerTerminal(Owner.RunAsync);
         }
@@ -729,6 +918,9 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         public Task<bool> ConfirmUploadAsync(ScoreViewerRegistrationPlan plan, bool showSingleTargetConfirmation, CancellationToken cancellationToken = default)
             => inner.ConfirmUploadAsync(plan, showSingleTargetConfirmation, cancellationToken);
 
+        public Task<bool> ConfirmDisplayedUploadAsync(int candidateCount, CancellationToken cancellationToken = default)
+            => inner.ConfirmDisplayedUploadAsync(candidateCount, cancellationToken);
+
         public Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default)
             => inner.PresentResultAsync(result, cancellationToken);
 
@@ -750,6 +942,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
     {
         internal Func<string, bool> RegistrationStatus { get; set; } = _ => false;
 
+        internal Func<string, ScoreViewerChartStatus>? QueryResult { get; set; }
+
         internal Func<string, ScoreViewerUploadResponse> UploadResult { get; set; } = _ => ScoreViewerUploadResponse.Success(string.Empty);
 
         internal List<string> StatusHashes { get; } = [];
@@ -762,7 +956,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         public ScoreViewerChartStatus QueryStatus(string hash)
         {
             StatusHashes.Add(hash);
-            return RegistrationStatus(hash) ? ScoreViewerChartStatus.Registered : ScoreViewerChartStatus.NotFound;
+            return QueryResult?.Invoke(hash)
+                ?? (RegistrationStatus(hash) ? ScoreViewerChartStatus.Registered : ScoreViewerChartStatus.NotFound);
         }
 
         public ScoreViewerUploadResponse Upload(string path)
@@ -812,6 +1007,9 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
                 : Task.FromException<bool>(ConfirmationException);
         }
 
+        public Task<bool> ConfirmDisplayedUploadAsync(int candidateCount, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("This interaction is used by the right-click registration tests.");
+
         public Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default)
         {
             PresentedResult = result;
@@ -856,6 +1054,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
 
         internal List<UiConfirmationRequest> ConfirmationRequests { get; } = [];
 
+        internal Action? OnConfirm { get; set; }
+
         internal List<UiMessageRequest> MessageRequests { get; } = [];
 
         public Task<UiDialogResult> ShowMessageAsync(UiMessageRequest request, System.Threading.CancellationToken cancellationToken = default)
@@ -867,6 +1067,7 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         public Task<UiDialogResult> ConfirmAsync(UiConfirmationRequest request, System.Threading.CancellationToken cancellationToken = default)
         {
             ConfirmationRequests.Add(request);
+            OnConfirm?.Invoke();
             return Task.FromResult(ConfirmationResult);
         }
 

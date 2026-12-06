@@ -591,6 +591,7 @@ hr {
 <li class="toc-level-3"><a href="#advanced-features">Advanced Features</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#maintenance">Maintenance</a></summary><ul>
+<li class="toc-level-3"><a href="#unregistered-in-chart-viewer">Unregistered in chart viewer</a></li>
 <li class="toc-level-3"><a href="#lr2-compatibility-warnings">LR2 Compatibility Warnings</a></li>
 <li class="toc-level-3"><a href="#zero-note-search">Zero-Note Search</a></li>
 <li class="toc-level-3"><a href="#parse-errors">Parse Errors</a></li>
@@ -770,6 +771,7 @@ hr {
 </ul>
 </li>
 <li><a href="#maintenance">Maintenance</a><ul>
+<li><a href="#unregistered-in-chart-viewer">Unregistered in chart viewer</a></li>
 <li><a href="#lr2-compatibility-warnings">LR2 Compatibility Warnings</a></li>
 <li><a href="#zero-note-search">Zero-Note Search</a></li>
 <li><a href="#parse-errors">Parse Errors</a></li>
@@ -2150,6 +2152,9 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p><code>Rename zero-note charts to invalid extensions (*.bmx/pmx)</code> reads pending chart files from disk and batch-processes only charts judged to have 0 notes. BMS-family extensions are renamed to <code>.bmx</code>, and PMS-family extensions are renamed to <code>.pmx</code>, then removed from the pending list. Files already ending in <code>.bmx</code> / <code>.pmx</code>, unsupported extensions, and charts that are not 0-note charts are skipped. Duplicate deletion or automatic numbering when the destination filename collides follows the same behavior as <a href="#rename-to-invalid-extension">Rename to invalid extension</a> in the library context menu.</p>
 <h2 id="maintenance">Maintenance</h2>
 <p><code>Maintenance</code> contains dedicated views for checking library state.</p>
+<h3 id="unregistered-in-chart-viewer">Unregistered in chart viewer</h3>
+<p>Select <code>Maintenance &gt; Unregistered in chart viewer</code> to find installed BMS charts that may still need registration. Use the search box and key-count filter to narrow the list, then click <code>Register all displayed charts</code>. The button includes matching charts below the visible portion of the table. If the same chart appears in several folders, it counts once in the confirmation.</p>
+<p>After you confirm, BeMusicSeeker checks each chart and uploads it only if the viewer reports it as unregistered. Charts already registered privately keep their visibility. You can switch screens and cancel the operation from the <a href="#progress-display">status bar</a>. If the list fails to load, select the tree item again to retry.</p>
 <h3 id="lr2-compatibility-warnings">LR2 Compatibility Warnings</h3>
 <p><img alt="LR2 Compatibility Warnings" src="img/manual/en/maintenance-lr2.png"/></p>
 <p><code>LR2 compatibility warnings</code> lists charts that may cause problems during song selection or playback in LR2. LR2 assumes CP932 / Shift_JIS filenames and old path-length limits in many parts of its processing, so BeMusicSeeker checks both the chart-file path itself and resource definitions inside BMS files, such as audio, image, and video references.</p>

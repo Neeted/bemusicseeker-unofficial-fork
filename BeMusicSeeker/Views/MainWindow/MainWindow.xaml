@@ -985,6 +985,27 @@
               <Button x:Name="pendingInstallClearButton" Click="pendingInstallClearClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_clear, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" />
             </StackPanel>
           </Border>
+          <Border x:Name="scoreViewerRegistrationBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
+            <Border.Style>
+              <Style TargetType="{x:Type Border}">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding MainChartList.IsScoreViewerViewSelected}" Value="True" />
+                      <Condition Binding="{Binding PlaylistWorkspace.IsPlaylistSummaryMode}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible" />
+                  </MultiDataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+              <Button x:Name="registerDisplayedScoreViewerChartsButton" Style="{StaticResource App.Canonical.CompactButtonStyle}" Click="registerDisplayedScoreViewerChartsClick" IsEnabled="{Binding MainChartList.CanRegisterDisplayedScoreViewerCharts}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RegisterDisplayedScoreViewerCharts, Mode=OneWay}" />
+              <TextBlock x:Name="scoreViewerCatalogueLoadingText" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" Visibility="{Binding MainChartList.IsScoreViewerCatalogueLoading, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.ScoreViewerCatalogueLoading, Mode=OneWay}" />
+              <TextBlock x:Name="scoreViewerCatalogueFailureText" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" Visibility="{Binding MainChartList.HasScoreViewerCataloguePreparationFailed, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Error_ScoreViewerCataloguePreparation, Mode=OneWay}" />
+            </StackPanel>
+          </Border>
            <Border x:Name="playHistorySummaryBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
              <Border.Visibility>
                <MultiBinding Converter="{StaticResource playHistorySummaryVisibilityConverter}">
@@ -1726,6 +1747,7 @@
                 </ResourceDictionary>
               </FrameworkElement.Resources>
               <TreeViewItem HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Unregistered_in_lr2_db, Mode=OneWay}" Selected="unregisteredToDBFolderSelect" />
+              <TreeViewItem x:Name="scoreViewerUnregisteredTreeItem" AutomationProperties.AutomationId="ScoreViewerUnregistered" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.ScoreViewerUnregisteredCharts, Mode=OneWay}" Selected="scoreViewerUnregisteredSelect" KeyDown="scoreViewerUnregisteredKeyDown" />
               <TreeViewItem HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceZeroNote}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Search_zero_note, Mode=OneWay}" Selected="zeronoteFolderSelect" ContextMenu="{StaticResource treeViewZeroNoteContextMenu}" />
               <TreeViewItem Name="treeViewItemChartInfoParseError" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Chart_info_parse_errors, Mode=OneWay}" Selected="chartInfoParseErrorFolderSelect" />
               <TreeViewItem Name="treeViewItemFullScanCheck" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceHealthStatus}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Full_scan_check, Mode=OneWay}" Selected="fullScanCheckFolderSelect">

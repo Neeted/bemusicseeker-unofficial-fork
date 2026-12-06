@@ -3007,6 +3007,21 @@ public class Resources
     /// <summary>譜面ビューアへの送信の処理済み件数と対象件数を表示します。</summary>
     public static string Statusbar_progress_score_viewer_registration_upload_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_upload_format", resourceCulture);
 
+    /// <summary>メンテナンスツリーに表示する未登録譜面の項目名です。</summary>
+    public static string ScoreViewerUnregisteredCharts => ResourceManager.GetString("ScoreViewerUnregisteredCharts", resourceCulture);
+
+    /// <summary>表示中の候補を一括登録するボタン名です。</summary>
+    public static string RegisterDisplayedScoreViewerCharts => ResourceManager.GetString("RegisterDisplayedScoreViewerCharts", resourceCulture);
+
+    /// <summary>譜面ビューアの初回準備中に表示する案内です。</summary>
+    public static string ScoreViewerCatalogueLoading => ResourceManager.GetString("ScoreViewerCatalogueLoading", resourceCulture);
+
+    /// <summary>未登録一覧の準備失敗と再試行の方法を知らせる文言です。</summary>
+    public static string Error_ScoreViewerCataloguePreparation => ResourceManager.GetString("Error_ScoreViewerCataloguePreparation", resourceCulture);
+
+    /// <summary>表示譜面の登録前に、照会する候補件数を示す確認文です。</summary>
+    public static string Msg_RegisterDisplayedScoreViewerCandidates => ResourceManager.GetString("Msg_RegisterDisplayedScoreViewerCandidates", resourceCulture);
+
     /// <summary>譜面ビューア登録の永続除外を読み込めないか保存できないときの通知です。</summary>
     public static string Warn_ScoreViewerExclusionStorage => ResourceManager.GetString("Warn_ScoreViewerExclusionStorage", resourceCulture);
 

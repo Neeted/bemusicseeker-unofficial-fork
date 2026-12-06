@@ -32,9 +32,11 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
         Func<ChartListSourceRow, LibraryChartRow> rowFactory, int distinctFolderCount = -1,
         Func<ChartListSourceRow, bool> normalFilter = null, ChartListScoreInput scoreInput = null,
         int? scorePosition = null, Action<string, int> observeWork = null,
-        ChartListReferenceInput referenceInput = null, int catalogRevision = 0, object selectionScope = null)
+        ChartListReferenceInput referenceInput = null, int catalogRevision = 0,
+        object selectionScope = null, bool isScoreViewerUnregistered = false)
     {
         this.selectionScope = selectionScope;
+        IsScoreViewerUnregistered = isScoreViewerUnregistered;
         string scopeKey = CustomTableAutomationId.Scope(selectionScope);
         automationScope = scopeKey == null ? null : CustomTableAutomationId.Part(scopeKey);
         if (referenceInput != null && sourceRows is not NormalLibrarySourceRows)
@@ -53,6 +55,13 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
     }
 
     public event NotifyCollectionChangedEventHandler CollectionChanged;
+
+    /// <summary>採用済み順序が譜面ビューア未登録の候補条件を使用するかを返します。</summary>
+    public bool IsScoreViewerUnregistered { get; }
+
+    /// <summary>採用済みの所持譜面を表の順で取得します。スクロール外も含めて行VMを実体化しません。</summary>
+    internal IReadOnlyList<ScoreViewerTarget> CaptureScoreViewerTargets() =>
+        IsScoreViewerUnregistered && normalOrder != null ? normalOrder.CaptureScoreViewerTargets() : [];
     /// <inheritdoc/>
     public event EventHandler SelectionUpdateStarting;
     /// <inheritdoc/>

@@ -130,7 +130,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
         ChartMutationActivityOwner chartMutationActivity,
         IChartMutationPlaybackPort playback,
         IUiScheduler normalLibraryRefreshUiScheduler,
-        IUiDialogService mutationDialogs = null)
+        IUiDialogService mutationDialogs = null,
+        ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration = null)
     {
         this.mainChartList = mainChartList ?? throw new ArgumentNullException(nameof(mainChartList));
         this.playlistWorkspace = playlistWorkspace ?? throw new ArgumentNullException(nameof(playlistWorkspace));
@@ -145,6 +146,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
         this.normalLibraryRefreshUiScheduler = normalLibraryRefreshUiScheduler
             ?? throw new ArgumentNullException(nameof(normalLibraryRefreshUiScheduler));
         this.mainChartList.AppliedColumnModeCommitted += MainChartListAppliedColumnModeCommitted;
+        this.scoreViewerRegistration = scoreViewerRegistration;
+        if (scoreViewerRegistration != null) { scoreViewerRegistration.Catalogue.Changed += ScoreViewerCatalogueChanged; }
     }
 
     /// <summary>現在の選択を保ってライブラリを接続・交換します。交換時は既存の構築番号と入力識別で旧一覧候補を失効させ、開始済みTaskは完了まで回収します。</summary>
@@ -152,6 +155,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
     {
         PropertyChangedEventListener previousListener = null;
         CancellationTokenSource previousRequest = null;
+        ScoreViewerViewPreparation scoreViewerPreparationToPresent = null;
         // 起動時は既にファイル操作の権限を持つため、接続のために同じ権限を再取得しない。
         // 通知購読と一覧の参照元をロック内で交換し、旧処理の取消と購読解除はロック外で行う。
         {
@@ -171,6 +175,11 @@ internal sealed partial class RegularChartListOwner : IDisposable
                     normalLibraryRefreshListener = null;
                     normalLibraryRefreshSource?.DisconnectDuplicateDataPreparation(PrepareAcceptedDuplicateDataAsync);
                     normalLibraryRefreshSource = library;
+                    if (scoreViewerPreparation != null)
+                    {
+                        scoreViewerPreparation = scoreViewerPreparation with { Library = library };
+                        if (library != null) { scoreViewerPreparationToPresent = scoreViewerPreparation; }
+                    }
                     normalLibraryRefreshHandledNotificationVersion = 0;
                     normalLibraryRefreshRequestedNotificationVersion = 0;
                     normalLibraryRefreshRequestedReason = null;
@@ -201,6 +210,11 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
         CancelAndDispose(previousRequest);
         previousListener?.Dispose();
+        if (scoreViewerPreparationToPresent != null)
+        {
+            StartViewPreparation((_, _) => PresentScoreViewerNavigationAsync(scoreViewerPreparationToPresent),
+                runOnWorker: false, acceptNavigation: false).ObserveFault("scoreViewerLibraryReplacement");
+        }
     }
 
     internal void QueueLatestNormalLibraryRefreshNotification(
@@ -553,6 +567,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             if (pendingNormalPresentation.HasValue)
             { pendingNormalPresentation.Value.Presentation.Completion?.TrySetResult(RegularChartListTerminalResult.Stale()); }
+            scoreViewerPreparation = null;
             return currentNavigation = new RegularChartNavigationRequest(this, duplicateContext);
         }
     }
@@ -667,7 +682,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 using (operationLease)
                 using (LibraryFileMutationCapability capability = operationLease == null ? null : chartFileOperations.CreateMutationCapability(operationLease))
                 { await ExecuteMaintenanceNavigation(navigation, library, mode, parameter, reason, capability).ConfigureAwait(false); }
-            }, runOnWorker: runOnWorker && mode != MainViewUpdateMode.DuplicateFilterSelected,
+            }, runOnWorker: runOnWorker && mode is not (MainViewUpdateMode.DuplicateFilterSelected
+                or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected),
                 duplicateContext: mode == MainViewUpdateMode.DuplicateFilterSelected ? (DuplicateViewContext)parameter : null);
         }
         catch { operationLease?.Dispose(); throw; }
@@ -698,6 +714,11 @@ internal sealed partial class RegularChartListOwner : IDisposable
     private async Task ExecuteMaintenanceNavigation(RegularChartNavigationRequest navigation, BMSLibrary library,
         MainViewUpdateMode mode, object parameter, string reason, LibraryFileMutationCapability capability)
     {
+        if (mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected)
+        {
+            await PrepareScoreViewerNavigationAsync(navigation).ConfigureAwait(false);
+            return;
+        }
         await DispatchNavigationAsync(navigation, () =>
         {
             bool keywordRefresh = playlistWorkspace.RequestPlaylistSummaryMode(enabled: false);
@@ -918,6 +939,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             or MainViewUpdateMode.GarbledFilterSelected
             or MainViewUpdateMode.GarbleFixedFilterSelected
             or MainViewUpdateMode.UnregisteredFilterSelected
+            or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected
             or MainViewUpdateMode.ZeroNoteFilterSelected
             or MainViewUpdateMode.ChartInfoParseErrorFilterSelected;
     }
@@ -1043,7 +1065,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out PlaylistSourceRetirementRequest detailSourceRetirement,
         long? expectedRequestId = null,
         RegularChartNavigationRequest navigation = null,
-        bool resetDerivedCaches = false)
+        bool resetDerivedCaches = false,
+        ScoreViewerRegistrationCatalogue scoreViewerCatalogue = null)
     {
         CancellationTokenSource previousRequest;
         CancellationTokenSource prewarmCancellation = null;
@@ -1075,6 +1098,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             currentRequestId = MainViewBuildRequestSequence.Next();
             regularRequestActive = true;
             normalBuildLibrary = library;
+            normalBuildScoreViewerCatalogue = scoreViewerCatalogue;
             normalBuildCommits = [];
             normalBuildScoreChanges = [];
             normalBuildReferenceCommits = [];
@@ -2901,12 +2925,15 @@ internal sealed partial class RegularChartListOwner : IDisposable
 
         if (IsDefaultVirtualRequest(request.Mode, request.CurrentTreeMode))
         {
+            bool scoreViewerView = request.CurrentTreeMode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected;
+            if (scoreViewerView && !IsScoreViewerCataloguePrepared(request.Navigation, request.Library)) { return null; }
             var input = new RegularVirtualNormalLibraryApplyRequest
             {
                 Navigation = request.Navigation,
                 Library = request.Library,
                 IncludeBmsonRows = request.IncludeBmsonRows,
                 TreeFilter = CaptureTreeFilter(ShouldApplyDefaultTreeFilter(request.CurrentTreeMode)),
+                ScoreViewerCatalogue = scoreViewerView ? scoreViewerRegistration.Catalogue : null,
                 KeywordFilter = keywordFilter,
                 ModeFilter = modeFilter,
                 SortColumnName = virtualSortColumn,
@@ -2920,7 +2947,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 Reason = request.Mode.ToString()
             };
             if (!TryBeginVirtualRequest(request.Library, true, out RegularChartListRequestLease lease,
-                    out PlaylistSourceRetirementRequest retirement, navigation: request.Navigation, resetDerivedCaches: true)) { return null; }
+                    out PlaylistSourceRetirementRequest retirement, navigation: request.Navigation, resetDerivedCaches: true,
+                    scoreViewerCatalogue: input.ScoreViewerCatalogue)) { return null; }
             input.DetailSourceRetirement = retirement;
             mainChartList.RowProjection.CaptureVersions(request.Library);
             RegularVirtualNormalLibraryApplyResult result = default;
@@ -3163,8 +3191,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
 
     internal static bool IsDefaultVirtualRequest(MainViewUpdateMode mode, MainViewUpdateMode treeMode)
     {
-        return (treeMode == MainViewUpdateMode.FolderFilterSelected
-                || treeMode == MainViewUpdateMode.FullScanAllChartsFilterSelected)
+        return (treeMode is MainViewUpdateMode.FolderFilterSelected
+                or MainViewUpdateMode.FullScanAllChartsFilterSelected
+                or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected)
             && (mode == treeMode
                 || mode == MainViewUpdateMode.TreeViewFilterNotChanged
                 || mode == MainViewUpdateMode.KeywordFilterUpdated
@@ -3206,7 +3235,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
 
     internal static bool ShouldApplyDefaultTreeFilter(MainViewUpdateMode treeMode)
     {
-        return treeMode != MainViewUpdateMode.FullScanAllChartsFilterSelected;
+        return treeMode is not (MainViewUpdateMode.FullScanAllChartsFilterSelected
+            or MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
     }
 
     internal static bool ShouldApplyResourceHealthProjection(MainViewUpdateMode treeMode)
@@ -3684,7 +3714,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
             request.Library,
             request.RetireDetailSource,
             out RegularChartListRequestLease lease,
-            out PlaylistSourceRetirementRequest detailSourceRetirement, navigation: request.Navigation, resetDerivedCaches: true))
+            out PlaylistSourceRetirementRequest detailSourceRetirement, navigation: request.Navigation, resetDerivedCaches: true,
+            scoreViewerCatalogue: request.ScoreViewerCatalogue))
         {
             return RegularVirtualNormalLibraryApplyResult.NotCommitted();
         }
@@ -3758,6 +3789,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
         long sortStageMs = stopwatch.ElapsedMilliseconds - stageStartMs;
 
+        ScoreViewerRegistrationCatalogueSnapshot scoreViewerSnapshot = request.ScoreViewerCatalogue?.Snapshot;
         int[] viewOrderedIndexes = ApplyVirtualNormalLibraryFilters(
             sourceRows,
             fullOrder.Indexes,
@@ -3769,7 +3801,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
             out int modeFilteredCount,
             out long folderStageMs,
             out long keywordStageMs,
-            out long modeStageMs);
+            out long modeStageMs,
+            scoreViewerSnapshot == null ? null : row => IsScoreViewerCandidate(row, scoreViewerSnapshot));
         if (lease.Token.IsCancellationRequested)
         {
             return RegularVirtualNormalLibraryApplyResult.NotCommitted();
@@ -3789,7 +3822,10 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 : mainChartList.RowProjection.CreateSubsetRow(request.Library, row, includeResourceHealth: true),
             distinctFolderCount,
             CreateNormalFilter(request), scorePosition: scorePosition,
-            selectionScope: (request.Library, request.IncludeBmsonRows, request.TreeFilter?.Kind, request.TreeFilter?.Term));
+            selectionScope: request.ScoreViewerCatalogue == null
+                ? (request.Library, request.IncludeBmsonRows, request.TreeFilter?.Kind, request.TreeFilter?.Term)
+                : (request.Library, MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected),
+            isScoreViewerUnregistered: request.ScoreViewerCatalogue != null);
         distinctFolderCount = rowsView.DistinctFolderCount;
         presentation = RegularChartListPresentationResult.ForVirtual(
                 new MainChartListRowsApplyRequest
@@ -4258,13 +4294,18 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out int modeFilteredCount,
         out long folderStageMs,
         out long keywordStageMs,
-        out long modeStageMs)
+        out long modeStageMs,
+        Func<ChartListSourceRow, bool> candidateFilter = null)
     {
         int[] indexes = [.. (orderedIndexes ?? []).Where(index => sourceRows != null && index >= 0 && index < sourceRows.Count)];
         var stageStopwatch = Stopwatch.StartNew();
-        if (treeFilter != null)
+        if (treeFilter != null || candidateFilter != null)
         {
-            indexes = [.. indexes.Where(index => treeFilter.Matches(sourceRows[index]))];
+            indexes = [.. indexes.Where(index =>
+            {
+                ChartListSourceRow row = sourceRows[index];
+                return (treeFilter == null || treeFilter.Matches(row)) && (candidateFilter == null || candidateFilter(row));
+            })];
         }
         folderFilteredCount = indexes.Length;
         folderStageMs = stageStopwatch.ElapsedMilliseconds;
@@ -4404,31 +4445,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
             }
         }
 
-        void PublishRelatedPresentation()
-        {
-            List<Exception> publishExceptions = [];
-            try
-            {
-                playlistWorkspace.PublishMainTablePresentation(mainTablePresentationCommit);
-            }
-            catch (Exception ex)
-            {
-                publishExceptions.Add(ex);
-            }
-            try
-            {
-                playlistWorkspace.PublishDetailSourceClearForRegularView(detailSourceClearCommit);
-            }
-            catch (Exception ex)
-            {
-                publishExceptions.Add(ex);
-            }
-            if (publishExceptions.Count > 0)
-            {
-                throw new AggregateException(publishExceptions);
-            }
-        }
-
         MainChartListPresentationApplyResult applied;
         try
         {
@@ -4441,7 +4457,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             applied = mainChartList.ApplyPresentation(
                 presentation.CreateRowsRequest(),
                 CommitRegularPresentation,
-                PublishRelatedPresentation);
+                () => PublishRegularPlaylistPresentation(mainTablePresentationCommit, detailSourceClearCommit));
         }
         catch (MainChartListPresentationPublishException ex)
         {
@@ -4469,6 +4485,33 @@ internal sealed partial class RegularChartListOwner : IDisposable
         return terminal;
     }
 
+    private void PublishRegularPlaylistPresentation(
+        PlaylistMainTablePresentationCommit mainTablePresentationCommit,
+        PlaylistSourceClearCommitResult detailSourceClearCommit)
+    {
+        List<Exception> publishExceptions = [];
+        try
+        {
+            playlistWorkspace.PublishMainTablePresentation(mainTablePresentationCommit);
+        }
+        catch (Exception ex)
+        {
+            publishExceptions.Add(ex);
+        }
+        try
+        {
+            playlistWorkspace.PublishDetailSourceClearForRegularView(detailSourceClearCommit);
+        }
+        catch (Exception ex)
+        {
+            publishExceptions.Add(ex);
+        }
+        if (publishExceptions.Count > 0)
+        {
+            throw new AggregateException(publishExceptions);
+        }
+    }
+
     internal Task StopAsync()
     {
         CancellationTokenSource requestCancellation;
@@ -4490,6 +4533,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 currentCancellation = null;
                 currentRequestId = 0L;
                 currentNavigation = null;
+                scoreViewerPreparation = null;
                 regularRequestActive = false;
                 normalLibraryRefreshListenerToDispose = normalLibraryRefreshListener;
                 normalLibraryRefreshListener = null;
@@ -4519,6 +4563,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
         mainChartList.AppliedColumnModeCommitted -= MainChartListAppliedColumnModeCommitted;
         normalLibraryRefreshListenerToDispose?.Dispose();
+        if (scoreViewerRegistration != null) { scoreViewerRegistration.Catalogue.Changed -= ScoreViewerCatalogueChanged; }
         CancelAndDispose(requestCancellation);
         Cancel(prewarmCancellation);
         return shutdownCompletion;
@@ -5330,6 +5375,8 @@ internal sealed class RegularVirtualNormalLibraryApplyRequest
     internal BMSLibrary Library { get; set; }
     internal bool IncludeBmsonRows { get; set; }
     internal RegularNormalLibraryTreeFilter TreeFilter { get; set; }
+    /// <summary>未登録画面の候補条件と、局所再判定用の現在情報を提供します。</summary>
+    internal ScoreViewerRegistrationCatalogue ScoreViewerCatalogue { get; set; }
     internal string KeywordFilter { get; set; }
     internal ChartModeFilter ModeFilter { get; set; }
     internal string SortColumnName { get; set; }

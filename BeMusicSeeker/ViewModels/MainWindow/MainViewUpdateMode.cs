@@ -22,6 +22,8 @@ internal enum MainViewUpdateMode
     SplitPlacementFilterSelected = 42,
     AudioDuplicateFilterSelected = 43,
     WavMissingFilterSelected = 44,
+    /// <summary>譜面ビューアへ登録できる通常所持BMSを表示します。</summary>
+    ScoreViewerUnregisteredFilterSelected = 45,
     NewlyInstalledFolderSelected = 49,
     PendingInstallFolderSelected = 50,
     KeywordFilterUpdated = 65,
