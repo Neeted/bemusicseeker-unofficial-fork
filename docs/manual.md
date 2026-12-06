@@ -540,6 +540,8 @@ When you reload the library, the status bar shows the current task. Here it is c
 
 ![Status bar showing “Reload file differences” at step 4 of 7](img/manual/en/progress.png)
 
+During chart viewer registration, one status bar row shows the current stage (copying, checking registration, or uploading), how many charts have been processed, and the total for that stage. Registration continues when you switch screens. You can start another registration after the current one finishes. To stop it, click the cancel button on that row. An upload that has already started waits for its response and records the result.
+
 ### Operations That Cannot Run Together
 
 Operations that change the library or playlists cannot run at the same time. While a process in the left column is running, the operations in the right column cannot start.
@@ -548,12 +550,13 @@ Operations that change the library or playlists cannot run at the same time. Whi
 | --- | --- |
 | Loading right after startup and chart information completion, library reload, re-running initialization | Deleting, moving, or renaming chart folders, duplicate cleanup, installation, starting a preview, and confirming settings that require library processing, such as BMS directories |
 | Destination estimation and installation after import | Additional imports, changes to pending packages, starting a preview |
+| Copying charts for the chart viewer | Installing, moving, or deleting charts, and previews that require placing files temporarily |
 | Full LR2 synchronization | Starting a preview, confirming settings that require library processing |
 | Saving, synchronizing, or importing playlists | Saving, synchronizing, or importing other playlists, editing or deleting playlists |
 
 An operation that cannot start is not performed, and "Another library operation is in progress." is shown. The operation is not queued. Your input is kept, so check the [progress display](#progress-display) and run the operation again after the process finishes.
 
-Browsing, searching, sorting, and selecting in lists, and changing settings unrelated to the running process, remain available.
+Browsing, searching, sorting, and selecting in lists, and changing settings unrelated to the running process, remain available. While charts are being copied for the chart viewer, you can preview and skip between charts that play from their existing folders. Once copying finishes and registration moves on to checking or uploading, you can install, move, or delete charts.
 
 ### Library Reload
 
@@ -634,7 +637,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 - `Open with default app`: Opens the chart file using the OS file association.
 - `Open with a program`: Runs a program configured in `Settings > Right-click settings` for a locally resolved chart.
 - `Open text file`: Opens document candidates such as readme files in the same folder from a submenu.
-- `Open in chart viewer` / `Register chart with the chart viewer`: Shows BMS charts in the chart viewer. With one row selected, the menu shows `Open in chart viewer`; a chart that is not yet registered with the chart viewer is registered and then opened. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows `Register chart with the chart viewer` and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart.
+- `Open in chart viewer` / `Register chart with the chart viewer`: Shows BMS charts in the chart viewer. With one row selected, the menu shows `Open in chart viewer`; a chart that is not yet registered with the chart viewer is registered and then opened. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows `Register chart with the chart viewer` and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart. You can cancel registration from the [progress display](#progress-display).
 
 #### Checking Encoding and File State
 

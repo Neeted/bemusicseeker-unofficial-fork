@@ -90,6 +90,8 @@ internal sealed class ShellShutdownWorkflowOwner
 
     private readonly StartupUpdateWorkflowOwner startupUpdateWorkflow;
 
+    private readonly ScoreViewerRegistrationWorkflowOwner scoreViewerRegistrationWorkflow;
+
     private readonly ElevatedProcessWarningWorkflowOwner elevatedProcessWarningWorkflow;
 
     private readonly StartupBackgroundTaskSchedulerOwner startupBackgroundTaskScheduler;
@@ -186,9 +188,10 @@ internal sealed class ShellShutdownWorkflowOwner
 
 
     /// <summary>
-    /// 構成の新規L/P受付を閉じ、終了準備、実終端の回収、最終的なApplication終了要求を調整します。
+    /// 構成の新規L/Pと譜面ビューア登録の受付を閉じ、終了準備、実終端の回収、最終的なApplication終了要求を調整します。
     /// </summary>
     /// <param name="startupUpdateWorkflow">終了準備を共有する起動更新処理。</param>
+    /// <param name="scoreViewerRegistrationWorkflow">終了時に受付を閉じ、一時コピーの回収まで待つ譜面ビューア登録処理。</param>
     /// <param name="elevatedProcessWarningWorkflow">終了開始を通知する昇格警告処理。</param>
     /// <param name="startupBackgroundTaskScheduler">受理済み起動処理の実終端を所有する主体。</param>
     /// <param name="regularChartListOwner">停止と背景処理の終端を待つ通常一覧。</param>
@@ -219,6 +222,7 @@ internal sealed class ShellShutdownWorkflowOwner
     internal ShellShutdownWorkflowOwner(
         ApplicationDatabaseScope databaseScope,
         StartupUpdateWorkflowOwner startupUpdateWorkflow,
+        ScoreViewerRegistrationWorkflowOwner scoreViewerRegistrationWorkflow,
         ElevatedProcessWarningWorkflowOwner elevatedProcessWarningWorkflow,
         StartupBackgroundTaskSchedulerOwner startupBackgroundTaskScheduler,
         RegularChartListOwner regularChartListOwner,
@@ -248,6 +252,7 @@ internal sealed class ShellShutdownWorkflowOwner
     {
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
         this.startupUpdateWorkflow = startupUpdateWorkflow ?? throw new ArgumentNullException(nameof(startupUpdateWorkflow));
+        this.scoreViewerRegistrationWorkflow = scoreViewerRegistrationWorkflow ?? throw new ArgumentNullException(nameof(scoreViewerRegistrationWorkflow));
         this.elevatedProcessWarningWorkflow = elevatedProcessWarningWorkflow ?? throw new ArgumentNullException(nameof(elevatedProcessWarningWorkflow));
         this.startupBackgroundTaskScheduler = startupBackgroundTaskScheduler ?? throw new ArgumentNullException(nameof(startupBackgroundTaskScheduler));
         this.regularChartListOwner = regularChartListOwner ?? throw new ArgumentNullException(nameof(regularChartListOwner));
@@ -361,6 +366,8 @@ internal sealed class ShellShutdownWorkflowOwner
         playbackPanel.BeginShutdown();
         TryShutdownStep("set_ui_unblocked", () => startupProgressWorkflowOwner.SetStartupUiInteractionBlocked(false));
         Task regularChartListStop = BeginShutdownRequested("terminal_close");
+        // 終了準備を経ずに終端処理へ到達する場合も、一時領域の回収より先に登録の実終端を待ちます。
+        await scoreViewerRegistrationWorkflow.WaitForIdleAsync().ConfigureAwait(true);
         try
         {
             await regularChartListStop.ConfigureAwait(true);
@@ -994,6 +1001,7 @@ internal sealed class ShellShutdownWorkflowOwner
     {
         stopwatch ??= Stopwatch.StartNew();
         var waitTracker = new ShutdownWaitTracker();
+        await WaitForScoreViewerRegistrationIdleAsync(waitTracker).ConfigureAwait(false);
         await WaitForTaskCompletionAsync(
             "regularChartListWarmup",
             regularChartListStopTask,
@@ -1042,6 +1050,7 @@ internal sealed class ShellShutdownWorkflowOwner
     {
         operationAdmission.CloseAdmission();
         playlistOperationAdmission.CloseAdmission();
+        scoreViewerRegistrationWorkflow.CloseAdmission();
     }
 
     private Task BeginShutdownRequested(string reason)
@@ -1110,6 +1119,18 @@ internal sealed class ShellShutdownWorkflowOwner
         {
             Interlocked.Exchange(ref slowWaitLogged, 1);
         }
+    }
+
+    private async Task WaitForScoreViewerRegistrationIdleAsync(ShutdownWaitTracker tracker)
+    {
+        Task registrationIdle = scoreViewerRegistrationWorkflow.WaitForIdleAsync();
+        await WaitForTaskCompletionAsync(
+            "scoreViewerRegistration",
+            registrationIdle,
+            ShutdownQueueDrainWarningThreshold,
+            tracker,
+            () => "idle=" + FormatBool(registrationIdle.IsCompleted)).ConfigureAwait(false);
+        await registrationIdle.ConfigureAwait(false);
     }
 
     private async Task WaitForDropInstallQueueIdleAsync(ShutdownWaitTracker tracker)

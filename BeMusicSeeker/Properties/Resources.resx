@@ -3491,6 +3491,18 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Error_PlaylistPropertiesInvalid" xml:space="preserve">
     <value>プレイリスト名・URI・出力先フォルダ名を確認してください。</value>
   </data>
+  <data name="Statusbar_progress_score_viewer_registration_copy_format" xml:space="preserve">
+    <value>譜面ビューア登録用のコピー {0}/{1}件</value>
+  </data>
+  <data name="Statusbar_progress_score_viewer_registration_query_format" xml:space="preserve">
+    <value>譜面ビューアの登録状況を照会 {0}/{1}件</value>
+  </data>
+  <data name="Statusbar_progress_score_viewer_registration_upload_format" xml:space="preserve">
+    <value>譜面ビューアへ送信 {0}/{1}件</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationBusy" xml:space="preserve">
+    <value>譜面ビューアへの登録を実行中です。現在の登録が終わってから、もう一度実行してください。</value>
+  </data>
   <data name="Error_ScoreViewerRegistrationPartialFailure" xml:space="preserve">
     <value>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</value>
   </data>

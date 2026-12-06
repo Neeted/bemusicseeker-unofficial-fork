@@ -2998,6 +2998,18 @@ public class Resources
     /// <summary>プレイリスト名・URI・出力先フォルダ名を確認してください。</summary>
     public static string Error_PlaylistPropertiesInvalid => ResourceManager.GetString("Error_PlaylistPropertiesInvalid", resourceCulture);
 
+    /// <summary>譜面ビューア登録用のコピーの処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_copy_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_copy_format", resourceCulture);
+
+    /// <summary>譜面ビューアの登録状況の照会の処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_query_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_query_format", resourceCulture);
+
+    /// <summary>譜面ビューアへの送信の処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_upload_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_upload_format", resourceCulture);
+
+    /// <summary>譜面ビューア登録の別の操作を受付できないことを表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationBusy => ResourceManager.GetString("Warn_ScoreViewerRegistrationBusy", resourceCulture);
+
     /// <summary>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</summary>
     public static string Error_ScoreViewerRegistrationPartialFailure => ResourceManager.GetString("Error_ScoreViewerRegistrationPartialFailure", resourceCulture);
 

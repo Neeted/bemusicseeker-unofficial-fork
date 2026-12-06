@@ -7,7 +7,7 @@ namespace BeMusicSeeker.Models;
 
 /// <summary>
 /// 一つのownerの論理受付を、受理から後片付けの終端まで所有します。共通ownerは譜面変更・推定・全体LR2・設定適用・必須背景入力更新、別の局所ownerはプレイリスト正本保存・管理出力を担当します。
-/// 共通ownerの保持中は新しい試聴開始を拒否し、試聴同士の受理済み開始は既存の順次実行を維持します。
+/// 共通ownerの保持中は新しい試聴開始を拒否します。譜面ビューアの登録用コピー中は通常の試聴を許可します。
 ///
 /// <para>受付は非待機とし、競合時は経路ごとの Busy 結果を返します。Busy の案内以外の確認、
 /// 再生停止、filesystem / catalog の変更は始めません。取り込みの自動推定は同じ受付の継続です。
@@ -18,6 +18,8 @@ internal sealed class ChartFileOperationSynchronizer
     private readonly object syncRoot = new();
 
     private TaskCompletionSource<bool> activeLease;
+
+    private bool scoreViewerCopyActive;
 
     private bool admissionClosed;
 
@@ -36,6 +38,9 @@ internal sealed class ChartFileOperationSynchronizer
     /// <summary>このownerの受理済み要求が実終端まで受付を所有しているかを返します。</summary>
     internal bool IsActive => Volatile.Read(ref activeLease) != null;
 
+    /// <summary>通常の試聴開始と競合する受付を保持しているかを返します。一時配置を伴う試聴は実受付で判定します。</summary>
+    internal bool BlocksOrdinaryPlayback { get { lock (syncRoot) { return activeLease != null && !scoreViewerCopyActive; } } }
+
     /// <summary>予約・取得せず、限定的な事前確認を開始できるか読み取ります。確認後の実受付はTryEnterで再判定します。</summary>
     internal bool CanEnter { get { lock (syncRoot) { return !admissionClosed && activeLease == null; } } }
 
@@ -44,7 +49,14 @@ internal sealed class ChartFileOperationSynchronizer
     /// </summary>
     /// <param name="lease">取得したリース。Busyまたは受付閉鎖では<see langword="null"/>。</param>
     /// <returns>この呼出しが受付を所有した場合だけ<see langword="true"/>。</returns>
-    internal bool TryEnter(out IDisposable lease)
+    internal bool TryEnter(out IDisposable lease) => TryEnter(scoreViewerCopy: false, out lease);
+
+    /// <summary>登録用の元譜面を保護するため、共通の論理受付を待たずに取得します。保持中も通常の試聴は開始できます。</summary>
+    /// <param name="lease">取得したリース。Busyまたは受付閉鎖では<see langword="null"/>。</param>
+    /// <returns>この呼出しが受付を所有した場合だけ<see langword="true"/>。</returns>
+    internal bool TryEnterScoreViewerCopy(out IDisposable lease) => TryEnter(scoreViewerCopy: true, out lease);
+
+    private bool TryEnter(bool scoreViewerCopy, out IDisposable lease)
     {
         lock (syncRoot)
         {
@@ -53,7 +65,7 @@ internal sealed class ChartFileOperationSynchronizer
                 lease = null;
                 return false;
             }
-            lease = CreateLeaseUnsafe();
+            lease = CreateLeaseUnsafe(scoreViewerCopy);
         }
         PublishAvailabilityChanged();
         return true;
@@ -69,9 +81,10 @@ internal sealed class ChartFileOperationSynchronizer
     /// <summary>終了による受付閉鎖を、他操作による一時的なBusyと区別します。新しい状態や予約は作りません。</summary>
     internal bool IsAdmissionClosed { get { lock (syncRoot) { return admissionClosed; } } }
 
-    private LibraryFileMutationLease CreateLeaseUnsafe()
+    private LibraryFileMutationLease CreateLeaseUnsafe(bool scoreViewerCopy)
     {
         var token = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scoreViewerCopyActive = scoreViewerCopy;
         activeLease = token;
         return new LibraryFileMutationLease(this, () => ReferenceEquals(Volatile.Read(ref activeLease), token), () => Release(token));
     }
@@ -86,7 +99,7 @@ internal sealed class ChartFileOperationSynchronizer
             lock (syncRoot)
             {
                 // この入口は登録済みの必須処理の継続であり、Close後の新規要求ではありません。
-                if (activeLease == null) { acquired = CreateLeaseUnsafe(); }
+                if (activeLease == null) { acquired = CreateLeaseUnsafe(scoreViewerCopy: false); }
                 completion = activeLease.Task;
             }
             if (acquired != null) { PublishAvailabilityChanged(); return acquired; }
@@ -125,6 +138,7 @@ internal sealed class ChartFileOperationSynchronizer
         {
             if (ReferenceEquals(activeLease, token))
             {
+                scoreViewerCopyActive = false;
                 activeLease = null;
                 token.TrySetResult(true);
                 released = true;

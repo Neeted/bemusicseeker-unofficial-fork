@@ -27,6 +27,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
     private bool duplicateMaintenanceProgressSourceAttached;
     private StartupUpdateProgressSnapshot startupUpdateProgress = StartupUpdateProgressSnapshot.Inactive;
     private bool startupUpdateProgressSourceAttached;
+    private ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration;
+    private int scoreViewerRegistrationFlushPosted;
     private bool workflowProgressSourcesAttached;
     private bool playlistProgressSourcesAttached;
     private long startupBackgroundOperationToken;
@@ -118,6 +120,42 @@ public sealed class OperationProgressHubViewModel : ViewModel
             startupUpdateProgress = snapshot ?? StartupUpdateProgressSnapshot.Inactive;
             RaiseRowsChanged();
         };
+    }
+
+    /// <summary>
+    /// 譜面ビューアの登録を一行に接続します。作業スレッドからの件数通知は一件のUI投入にまとめます。
+    /// 描画時点の正本を読み、遅れて実行した投入で終了済みの表示値を復元しません。
+    /// </summary>
+    internal void AttachScoreViewerRegistrationProgressSource(ScoreViewerRegistrationWorkflowOwner workflow, IUiScheduler uiScheduler)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        ArgumentNullException.ThrowIfNull(uiScheduler);
+        if (scoreViewerRegistration != null)
+        {
+            throw new InvalidOperationException("Chart viewer registration progress source is already attached.");
+        }
+
+        scoreViewerRegistration = workflow;
+        workflow.ProgressChanged += QueueRefresh;
+        if (workflow.Progress != null) { QueueRefresh(); }
+
+        void QueueRefresh()
+        {
+            if (Interlocked.Exchange(ref scoreViewerRegistrationFlushPosted, 1) != 0) { return; }
+            try
+            {
+                if (uiScheduler.Schedule(Refresh, UiSchedulePriority.Background)?.IsAccepted == true) { return; }
+            }
+            catch (Exception exception) { ReportPresentationFailureOnce(exception, "ScoreViewerRegistrationProgress"); }
+            Volatile.Write(ref scoreViewerRegistrationFlushPosted, 0);
+        }
+
+        void Refresh()
+        {
+            // 通知中の進捗変化は次の投入で拾い、その前の通知は最新の正本を読むことで集約します。
+            Volatile.Write(ref scoreViewerRegistrationFlushPosted, 0);
+            RaiseRowsChanged();
+        }
     }
 
     /// <summary>
@@ -460,6 +498,10 @@ public sealed class OperationProgressHubViewModel : ViewModel
             {
                 rows.Add(CreateStartupUpdateRow(startupUpdateProgress));
             }
+            if (scoreViewerRegistration?.Progress is { } registration)
+            {
+                rows.Add(CreateScoreViewerRegistrationRow(registration));
+            }
             if (playlistUrlDownloadStatus.IsActive)
             {
                 PlaylistUrlDownloadStatusSnapshot status = playlistUrlDownloadStatus;
@@ -594,6 +636,20 @@ public sealed class OperationProgressHubViewModel : ViewModel
 
     /// <summary>共通行の有無に応じてステータスバー全体を表示します。</summary>
     public bool HasRows => Rows.Count != 0;
+
+    private static OperationProgressRow CreateScoreViewerRegistrationRow(ScoreViewerRegistrationProgress progress)
+    {
+        string format = progress.Phase switch
+        {
+            ScoreViewerRegistrationPhase.Copy => Properties.Resources.Statusbar_progress_score_viewer_registration_copy_format,
+            ScoreViewerRegistrationPhase.Query => Properties.Resources.Statusbar_progress_score_viewer_registration_query_format,
+            ScoreViewerRegistrationPhase.Upload => Properties.Resources.Statusbar_progress_score_viewer_registration_upload_format,
+            _ => throw new ArgumentOutOfRangeException(nameof(progress))
+        };
+        return new("score_viewer_registration", string.Format(format, progress.Processed, progress.Total), string.Empty,
+            progress.Processed, Math.Max(1, progress.Total),
+            Action: progress.CanCancel ? OperationProgressAction.CancelScoreViewerRegistration : OperationProgressAction.None);
+    }
 
     /// <summary>操作種別から、件数ありの書式と件数なしの作業名を現在の資源で作ります。</summary>
     private static (string Format, string Single) GetPlaylistProgressLabels(PlaylistSyncProgressKind kind)

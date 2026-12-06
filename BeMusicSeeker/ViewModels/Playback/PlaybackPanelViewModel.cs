@@ -258,12 +258,14 @@ public sealed class PlaybackPanelViewModel : ViewModel,
 
     /// <summary>
     /// 一時コピー試聴の開始がLの使用中で拒否されたことを、同じ選曲の終端へ伝えます。
-    /// 試聴入力の受付（<see cref="playbackInputGate"/>）の保持中だけ読み書きし、警告は受付の解放後に表示します。
+    /// 試聴入力の受付（<see cref="playbackInputGate"/>）の保持中だけ読み書きします。
+    /// 初回候補の拒否では自然終了した元曲の再生状態を解除します。明示開始では受付の解放後に警告します。
     /// </summary>
     private bool temporaryAdmissionBusy;
 
     /// <summary>
     /// 試聴同士の受理済み開始は順次実行し、推定・変更中の新しい開始は副作用前に拒否します。
+    /// 譜面ビューアの登録用コピー中は通常の試聴を許可します。
     /// 明示的な開始（自然終了の次曲・<paramref name="stopIfBusy"/> の経路以外）がLの使用中で拒否された場合だけ、試聴入力の受付を解放した後に警告を一度表示します。
     /// </summary>
     private async Task RunPlaybackSelectionAsync(long acceptedStopEpoch, Func<long, Task> selectAndStart, bool stopIfBusy = false,
@@ -275,7 +277,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         {
             if (shutdownStarted || acceptedStopEpoch != playbackStopEpoch) { return; }
         }
-        if (!naturalExit.HasValue && chartFileOperations.IsActive)
+        if (!naturalExit.HasValue && chartFileOperations.BlocksOrdinaryPlayback)
         {
             if (stopIfBusy) { await CaptureStopPlayback(closeProcess: true, invalidateInputs: false)().ConfigureAwait(false); }
             else { await NotifyLibraryOperationBusyAsync().ConfigureAwait(false); }
@@ -315,7 +317,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                     || !ReferenceEquals(acceptedExit.File, NowPlayingChart)) { return false; }
             }
         }
-        if (chartFileOperations.IsActive)
+        if (chartFileOperations.BlocksOrdinaryPlayback)
         {
             if (naturalExit is { } busyExit)
             {
@@ -330,9 +332,18 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             return true;
         }
         await selectAndStart(previousGeneration).ConfigureAwait(false);
-        bool started;
-        lock (sessionGate) { started = previousGeneration != playbackGeneration; }
-        if (started)
+        bool generationChanged;
+        lock (sessionGate) { generationChanged = previousGeneration != playbackGeneration; }
+        if (temporaryAdmissionBusy)
+        {
+            // 入力不良で世代が進んだ候補は選曲側が処理します。初回候補の拒否だけ、自然終了の元曲をここで停止します。
+            if (!generationChanged && naturalExit is { } temporaryBusyExit)
+            {
+                await TryStopPlaybackForGeneration(temporaryBusyExit.Generation, temporaryBusyExit.File).ConfigureAwait(false);
+            }
+            return false;
+        }
+        if (generationChanged)
         {
             await PrepareNextSongAsync().ConfigureAwait(false);
         }
@@ -460,7 +471,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         {
             return null;
         }
-        if (chartFileOperations.IsActive)
+        if (chartFileOperations.BlocksOrdinaryPlayback)
         {
             rejectedBusy = !chartFileOperations.IsAdmissionClosed;
             return null;
@@ -1668,6 +1679,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             if (useInitialRow && (initial.Chart == null || initial.Chart.Kind == ChartFileKind.Bmson && !supportsBmson)) { return; }
             cursor = new(index, count, 1, modes, index, GetPlaybackFolderIdentity(initial.Chart), initial);
         }
+        ChartFile failedChart = null;
     ResolveCandidate:
         lock (sessionGate) { if (!IsCurrentPlaybackGeneration(generation)) { return; } }
         PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, supportsBmson);
@@ -1687,6 +1699,11 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             {
                 // 警告の要否は選曲の終端が明示開始かで判断し、受付の解放後に表示します。
                 temporaryAdmissionBusy = !chartFileOperations.IsAdmissionClosed;
+                if (failedChart != null)
+                {
+                    // 候補を続けて探す間だけ残した失敗曲を、同じ要求が開始した世代に限定して解除します。
+                    await TryStopPlaybackForGeneration(generation, failedChart).ConfigureAwait(false);
+                }
                 return;
             }
             (long startedGeneration, PlaybackStartObservation startedObservation, Exception failure) =
@@ -1750,6 +1767,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                 TryClearPlaybackForStartObservation(observation);
                 return;
             }
+            failedChart = bmsFile;
             goto ResolveCandidate;
         }
         catch (Exception ex)

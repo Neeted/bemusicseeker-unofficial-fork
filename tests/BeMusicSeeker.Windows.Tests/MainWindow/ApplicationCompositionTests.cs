@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
@@ -589,7 +590,7 @@ public sealed partial class ApplicationCompositionTests
         Assert.AreEqual("Configured LR2 playback player could not be created.", exception.Message);
     }
 
-    /// <summary>構成済みスコア登録を実譜面pathで開始し、確認・結果通知とhash照会・アップロード先を注入した窓口へ接続します。</summary>
+    /// <summary>構成済みスコア登録を実譜面で開始し、確認・結果通知とMD5照会・元のファイル名とバイト列を保ったコピーの送信を注入した窓口へ接続します。</summary>
     [TestMethod]
     public async Task CompositionScoreViewerWorkflowUsesInjectedDialogService()
     {
@@ -597,7 +598,8 @@ public sealed partial class ApplicationCompositionTests
         string tempDirectory = Path.Combine(migrationWorkspace.RootDirectory, nameof(ApplicationCompositionTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         string chartPath = Path.Combine(tempDirectory, "composition-score-viewer.bms");
-        File.WriteAllText(chartPath, "#PLAYER 1\n");
+        byte[] chartBytes = "#PLAYER 1\n"u8.ToArray();
+        File.WriteAllBytes(chartPath, chartBytes);
         try
         {
             Settings values = TestSettingsFactory.CreateIsolatedSettings(values =>
@@ -621,8 +623,8 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
 
             MainWindowViewModel viewModel = composition.CreateMainWindowViewModel();
-            string compositionHash = new('a', 32);
-            ScoreViewerRegistrationResult result = await viewModel.ScoreViewerRegistration.RunAsync(
+            string compositionHash = Convert.ToHexStringLower(MD5.HashData(chartBytes));
+            ScoreViewerRegistrationResult? result = await viewModel.ScoreViewerRegistration.RunAsync(
                 ScoreViewerMenuDecision.Resolve(
                 [
                     new ScoreViewerCandidate(ChartFileKind.Bms, compositionHash, chartPath, "Composition chart"),
@@ -633,7 +635,9 @@ public sealed partial class ApplicationCompositionTests
             Assert.IsNotNull(result);
             Assert.AreEqual(1, result.UploadedCount);
             CollectionAssert.AreEqual(new[] { compositionHash }, gateway.StatusHashes.ToArray());
-            CollectionAssert.AreEqual(new[] { chartPath }, gateway.UploadPaths.ToArray());
+            Assert.AreEqual("composition-score-viewer.bms", Path.GetFileName(gateway.UploadPaths.Single()));
+            Assert.AreNotEqual(chartPath, gateway.UploadPaths.Single());
+            CollectionAssert.AreEqual(chartBytes, gateway.UploadContents.Single());
             Assert.IsNotNull(dialogs.LastConfirmationRequest);
             Assert.IsNotNull(dialogs.LastMessageRequest);
         }
@@ -1507,6 +1511,8 @@ public sealed partial class ApplicationCompositionTests
 
         internal List<string> UploadPaths { get; } = [];
 
+        internal List<byte[]> UploadContents { get; } = [];
+
         public bool IsRegistered(string hash)
         {
             StatusHashes.Add(hash);
@@ -1516,6 +1522,7 @@ public sealed partial class ApplicationCompositionTests
         public ScoreViewerUploadResponse Upload(string path)
         {
             UploadPaths.Add(path);
+            UploadContents.Add(File.ReadAllBytes(path));
             return ScoreViewerUploadResponse.Success("composition-hash");
         }
     }

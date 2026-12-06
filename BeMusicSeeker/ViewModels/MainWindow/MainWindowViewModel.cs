@@ -69,6 +69,7 @@ public partial class MainWindowViewModel : ViewModel,
     /// </summary>
     internal FolderAutoRenameWorkflowOwner FolderAutoRenameWorkflow { get; private set; }
 
+    /// <summary>譜面ビューア登録の操作、進捗、中断と終了を共有する管理主体です。</summary>
     internal ScoreViewerRegistrationWorkflowOwner ScoreViewerRegistration { get; private set; }
 
     internal ZeroNoteMaintenanceWorkflowOwner ZeroNoteMaintenance { get; private set; }
@@ -2583,6 +2584,7 @@ public partial class MainWindowViewModel : ViewModel,
         ShellShutdownWorkflow = new ShellShutdownWorkflowOwner(
             applicationComposition.DatabaseScope,
             StartupUpdateWorkflow,
+            ScoreViewerRegistration,
             ElevatedProcessWarningWorkflow,
             startupBackgroundTaskScheduler,
             regularChartListOwner,
@@ -2614,6 +2616,7 @@ public partial class MainWindowViewModel : ViewModel,
             DispatchMainChartListAction,
             () => ShellShutdownWorkflow?.IsClosingOrClosed == true);
         ProgressHub.AttachChartInfoBackfillProgressSource(DispatchMainChartListAction);
+        ProgressHub.AttachScoreViewerRegistrationProgressSource(ScoreViewerRegistration, uiScheduler);
         PlayHistory.SortChanged += PlayHistorySortChanged;
         PlayHistory.SortRefreshRequested += ChartListOwnerSortRefreshRequested;
         PlayHistory.RestoreDisplayTargetIdentity(playHistoryDisplaySettingsStore.SelectedDisplayTargetIdentity);

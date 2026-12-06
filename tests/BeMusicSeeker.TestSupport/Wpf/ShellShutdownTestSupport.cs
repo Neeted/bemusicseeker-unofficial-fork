@@ -46,6 +46,7 @@ internal static class ShellShutdownTestSupport
         return new ShellShutdownWorkflowOwner(
             MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope,
             startupUpdate,
+            viewModel.ScoreViewerRegistration,
             new ElevatedProcessWarningWorkflowOwner(() => false),
             scheduler,
             viewModel.RegularChartList,

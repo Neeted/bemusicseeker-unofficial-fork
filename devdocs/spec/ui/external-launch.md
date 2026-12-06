@@ -8,6 +8,7 @@
 
 | 項目 | 内容 |
 | --- | --- |
+| [譜面ビューアの項目と登録結果の通知](#譜面ビューアの項目と登録結果の通知) | 可否の判定、押下時の対象、照会・確認・送信と通知。 |
 | [譜面ビューア登録時のファイル送信](#譜面ビューア登録時のファイル送信) | 登録先へ送る要求の形式。 |
 | [一覧再生の外部プレイヤー所有範囲](#一覧再生の外部プレイヤー所有範囲) | 一覧から起動した再生プレイヤーのプロセスを、アプリがどこまで所有するか。 |
 | [BMIIDXView2015とuBMplayのINI保全](#bmiidxview2015とubmplayのini保全) | 外部プレイヤーの設定ファイルを一時的に書き換えるときの保全と復元。 |
@@ -127,23 +128,27 @@ URLテンプレートへの置換では、規定の長さの16進のハッシュ
 
 ### 譜面ビューアの項目と登録結果の通知
 
-通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューは、譜面ビューアの項目の見出し・表示・可否とクリック時の処理を、`ScoreViewerMenuDecision` の一つの判定で決めます。各入口は選択行を譜面の種類・MD5・パス・タイトルの候補（`ScoreViewerCandidate`）へ写すだけで、判定の規則を持ちません。譜面ビューアの対象は、種類がBMSで有効なMD5（32桁の16進）を持つ譜面です。所持BMSは、対象のうち譜面ファイルが実在するものです。
+通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューは、譜面ビューアの項目の見出し・表示・可否と、クリック時の候補の絞込みに共通の `ScoreViewerMenuDecision` を使います。各入口は選択行を譜面の種類・MD5・パス・タイトルの候補（`ScoreViewerCandidate`）へ写すだけで、判定の規則を持ちません。譜面ビューアの対象は、種類がBMSで有効なMD5（32桁の16進）を持つ譜面です。所持BMSは、対象のうち譜面ファイルが実在するものです。
 
-| 選択 | 項目 | クリック時の処理 |
-| --- | --- | --- |
-| 1行で、譜面ビューアの対象（所持・未所持を問わない） | 「譜面ビューアで開く」を有効に表示する。 | ファイルが実在して未登録なら、設定「譜面ビューアへの登録時に確認メッセージを表示する」に従って1件の確認をしてから登録して開く。登録済みならそのまま開く。ファイルがなければ照会・登録をせず、MD5で開く。 |
-| 2行以上で、所持BMSを1件以上含む | 「譜面ビューアに登録する」を有効に表示する。 | 所持BMSだけを照会・登録し、ビューアは開かない。新しく登録する譜面が1件以上なら、その件数を示す確認を設定によらず表示する。0件なら確認しない。 |
-| それ以外（1行でBMSON・MD5なし・MD5が不正・種類不明、2行以上で所持BMSを含まない） | 表示しない。表示したまま無効にする状態は作らない。 | なし。 |
+| メニューを開く時点の選択 | 項目 |
+| --- | --- |
+| 1行で、譜面ビューアの対象（所持・未所持を問わない） | 「譜面ビューアで開く」を有効に表示する。 |
+| 2行以上で、所持BMSを1件以上含む | 「譜面ビューアに登録する」を有効に表示する。 |
+| それ以外（1行でBMSON・MD5なし・MD5が不正・種類不明、2行以上で所持BMSを含まない） | 表示しない。 |
 
 - 行数は選択行の数で数えます。譜面操作の対象へ解決できない選択行も、対象外の1行として数えます。選択行がなければ右クリックした行の1行です。プレイログは、複数選択中でも右クリックした行だけで判定します。
-- プレイログの候補は、譜面へ解決できた行ならその譜面の種類・MD5・パスです。未解決のLR2の行はBMSとして履歴のMD5を使い、パスを持ちません。未解決のbeatorajaの行は形式を確定できないため、譜面情報からMD5を得ていても対象外です。ファイルが消えた解決済みのBMSの行も「開く」を有効に表示し、MD5で開きます。
-- メニューを開くときは、所持BMSを1件見つけた時点で判定を打ち切り、UIスレッドで選択全件の実在を確認しません。クリック時は、その時点の選択（プレイログは右クリックした行）から同じ判定をやり直し、非表示に当たれば何もしません。同じMD5の重複は畳みません。
-- 「開く」で確認を拒否した場合、登録状態の照会やアップロードに失敗した場合はビューアを開きません。失敗は失敗の通知を一回表示します。アップロードに成功した場合は成功を通知してから開きます。登録済みの譜面やファイルのない譜面を開く場合は通知しません。
+- プレイログの候補は、譜面へ解決できた行ならその譜面の種類・MD5・パスです。未解決のLR2の行はBMSとして履歴のMD5を使い、パスを持ちません。未解決のbeatorajaの行は形式を確定できないため、譜面情報からMD5を得ていても対象外です。ファイルが消えた解決済みのBMSの行も「開く」を有効に表示します。
+- メニューを開くときは、所持BMSを1件見つけた時点で判定を打ち切り、UIスレッドで選択全件の実在を確認しません。クリック時は、その時点の選択（プレイログは右クリックした行）から、譜面の種類・MD5・パス・タイトルを固定します。実行時にパスを確認する操作は、[競合ポリシー](../core/operation-concurrency-policy.md#音声と独立した読取り)に従ってLを取得してから確認します。
+- 単一の「開く」は、有効なBMSのMD5を持つ行を対象にします。パスがない場合は直ちにMD5で開きます。パスがありLを取れた場合は、最初の実在確認でファイルがなければ、照会・登録なしでMD5で開きます。実在を確認できたら[管理一時領域にコピー](../core/managed-temp-files.md#譜面ビューア登録の一時コピー)して照会し、登録済みなら開きます。未登録なら「譜面ビューアへの登録時に確認メッセージを表示する」の設定に従って1件の確認を行い、登録してから開きます。
+- 複数の「登録」は、有効なBMSのMD5とパスを持つ行を固定し、同じMD5も別々の行として扱います。最初の実在確認ですでに消失している行も個別の失敗に数えます。コピーできた各行を照会し、新しく登録する譜面があれば、設定によらずその件数を示す確認を一回行ってから送信します。0件なら確認を出しません。ビューアは開きません。
+- 「開く」で確認を拒否した場合、コピー・登録状態の照会・アップロードに失敗した場合はビューアを開きません。失敗は失敗の通知を一回表示します。アップロードに成功した場合は成功を通知してから開きます。登録済みの譜面やファイルのない譜面を開く場合は通知しません。
 - 「登録」で新しく登録した譜面がなく（全件が登録済み）、失敗もアップロードの辞退もない場合は、新しく登録する譜面がない旨の情報メッセージを一回表示します。アップロードした場合は成功の通知、失敗がある場合は失敗の通知を表示し、両方あれば両方を表示します。アップロードの確認で「いいえ」を選んだ場合は追加の通知をしません。表示の失敗は、既存の結果通知と同じく失敗の通知へ渡します。
+
+登録の[進捗と中断](../runtime/progress.md#譜面ビューア登録の進捗と中断)はステータスバーで扱います。
 
 ### 譜面ビューア登録時のファイル送信
 
-譜面ビューアへの登録では、`AppScoreViewerRegistrationGateway` が `AppHttpClient.PostFile` を使い、登録先へ `multipart/form-data` のPOSTを送ります。
+譜面ビューアへの登録では、一時コピーを送信元として、`AppScoreViewerRegistrationGateway` が `AppHttpClient.PostFile` を使い、登録先へ `multipart/form-data` のPOSTを送ります。
 
 | 要素 | 契約 |
 | --- | --- |
@@ -275,8 +280,8 @@ LR2のウィンドウの装飾の変更は、有限時間だけ試みる操作�
 | 関連文書の対象と起動失敗、更新リンクの通知 | [`SelectedChartExternalActionWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartExternalActionWorkflowOwner.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[`UpdateAvailableDialog`](../../../BeMusicSeeker/Views/Dialogs/UpdateAvailableDialog.xaml.cs) | `SelectedChartExternalActionWorkflowOwnerTests.OpenRelatedDocument_RechecksPathAndPropagatesLauncherFailure`: パスの再確認、一回の起動、元原因の伝播。[`DialogPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Dialogs/DialogPresentationTests.cs) の `UpdateLinkLaunchFailureKeepsWindowAndDrainsCompiledEvent`: 失敗通知とウィンドウの維持。フォーカスによる閉鎖の抑止は [`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs)、全入口の局所終端は静的確認で分担する。 |
 | 履歴のハッシュ入力 | `PlayHistoryContextMenuState`、`PlayHistoryWorkflowOwner.ContextMenu` | `MainWindowContextMenuResourceTests.PlayHistoryContextMenuOwnerCreatesAssociatedTargetForResolvedRow`: 未解決履歴とパス・MD5欠落行の元のハッシュの保持とローカル操作の拒否。実メニューは[履歴の対応表](../playlist/play-history.md#実装とテストの対応)へ分担する。 |
 | 譜面ビューア登録のUTF-8ファイル名、本体、応答BOM | [`AppHttpClient.PostFile`](../../../BeMusicSeeker/Ribbit/Net/AppHttpClient.cs) | [`AppHttpClientTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/AppHttpClientTests.cs) の `PostFile_PreservesUtf8FileNameAndBytesAndStripsResponseBom`: 非ASCII名とASCII名のファイルをループバックへ送り、フィールド名・ファイル名の生バイト列、本体の一致、応答BOMだけの除去を確認する。 |
-| 譜面ビューア登録の応答解釈と結果通知 | [`ScoreViewerRegistration`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs) | [`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs)。`Accept` とHTTP失敗の経路は静的確認する。 |
-| 譜面ビューアの項目の判定（3つのメニューの見出し・表示・可否とクリック時の処理）、確認と通知 | [`ScoreViewerMenuDecision`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerMenuDecision.cs)、[`MainWindowScoreViewerTerminal`](../../../BeMusicSeeker/Views/MainWindow/MainWindowSelectedChartContextMenuTerminals.cs)、[`PlayHistoryContextMenuState`](../../../BeMusicSeeker/ViewModels/PlayHistory/PlayHistoryContextMenuState.cs)、[`ScoreViewerRegistrationWorkflowOwner.RunAsync`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs)、`WpfScoreViewerRegistrationInteraction` | [`ScoreViewerMenuDecisionTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerMenuDecisionTests.cs) は1行・2行以上の判定（ファイルの有無、BMSON、MD5なし・不正、種類不明、所持BMSだけの登録対象、ファイル・選択の変化後の判定）を実ファイルで確認する。[`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs) の `Open_*`・`Register_*`・`Click_*`・`WpfInteraction_SingleConfirmationSettingAppliesToOpenOnly` は、開く・登録の確認の件数と設定の適用、照会・アップロードの対象、通知の組合せ、ビューアを開くか、クリック時の判定のやり直しを確認する。[`MainWindowContextMenuResourceTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowContextMenuResourceTests.cs) は実際の履歴投影からプレイログの候補を、[`MainWindowSelectedChartContextMenuWpfTests.ScoreViewerMenu_FollowsTheSharedDecisionAndRedecidesOnClick`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) と [`MainWindowPlayHistoryWpfTests.PlayHistoryScoreViewerMenu_DecidesFromTheRightClickedRowOnly`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlayHistoryWpfTests.cs) は実メニューの見出し・表示・可否とクリックで渡す候補を確認する。 |
+| 譜面ビューア登録の応答解釈と結果通知 | [`AppScoreViewerRegistrationGateway`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs)、[`ScoreViewerRegistrationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistrationWorkflowOwner.cs) | [`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs)。`Accept` とHTTP失敗の経路は静的確認する。 |
+| 譜面ビューアの項目の判定（3つのメニューの見出し・表示・可否とクリック時の処理）、確認と通知 | [`ScoreViewerMenuDecision`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerMenuDecision.cs)、[`MainWindowScoreViewerTerminal`](../../../BeMusicSeeker/Views/MainWindow/MainWindowSelectedChartContextMenuTerminals.cs)、[`PlayHistoryContextMenuState`](../../../BeMusicSeeker/ViewModels/PlayHistory/PlayHistoryContextMenuState.cs)、[`ScoreViewerRegistrationWorkflowOwner.RunAsync`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistrationWorkflowOwner.cs)、[`WpfScoreViewerRegistrationInteraction`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs) | [`ScoreViewerMenuDecisionTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerMenuDecisionTests.cs) は表示時の実在判定と、クリック時の選択からBMS・有効MD5・パスの条件で候補を固定することを確認する。[`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs) の `Open_*`・`Register_*`・`Click_*`・`WpfInteraction_SingleConfirmationSettingAppliesToOpenOnly` は、開く・登録の確認の件数と設定の適用、照会・アップロードの対象、通知の組合せ、ビューアを開くか、ファイルがない単一行と複数行の場合の結果の違いを確認する。[コピーのケース](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationCopyTests.cs) は、同じMD5の別行に対する照会・確認件数・送信を確認する。[`MainWindowContextMenuResourceTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowContextMenuResourceTests.cs) は実際の履歴投影からプレイログの候補を、[`MainWindowSelectedChartContextMenuWpfTests.ScoreViewerMenu_FollowsTheSharedDecisionAndRedecidesOnClick`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) と [`MainWindowPlayHistoryWpfTests.PlayHistoryScoreViewerMenu_DecidesFromTheRightClickedRowOnly`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlayHistoryWpfTests.cs) は実メニューの見出し・表示・可否とクリックで渡す候補を確認する。 |
 | 一覧再生のプロセス所有、開始失敗時の状態解除、必須でないウィンドウ操作 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`Win32ExternalPlayerWindowHost`](../../../BeMusicSeeker/Models/Utils/Processes/ExternalPlayerWindowHost.cs) | [`PlaybackPanelViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)、[`PlaybackPanelViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)、[`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs) |
 | 有界待機とキー送信 | [`ExternalPlayerWaitPolicy`](../../../BeMusicSeeker/Models/Playback/ExternalPlayerWaitPolicy.cs)、`uBMplay`、`BMIIDXView2015` | `ExternalPlayerProcessGatewayTests`: 手動の時計で期限・中止・期限の半分での一回の強制終了と終了確認。`UbmplayUsesWindowHostForAttachAndKeyMapping`: キー送信の順序と回数。実OSでの終了の観測は [`ExternalPlayerProcessGatewayTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)。 |
 | INIの準備、旧バイト列の保全、開始前の置換、初回の不在 | [`BMIIDXView2015`](../../../BeMusicSeeker/Models/Playback/BMIIDXView2015.cs)、[`uBMplay`](../../../BeMusicSeeker/Models/Playback/uBMplay.cs)、[`AtomicFileWriter`](../../../BeMusicSeeker/Models/Utils/FileOperations/AtomicFileWriter.cs) | `ExternalPlayerProcessGatewayTests.ExternalViewerIniFailurePreservesBytesAndDoesNotReplaceProcess`: 読取り禁止・削除共有禁止・同名ディレクトリで起動せず、旧プロセスとバイト列を保ち、明示的に再試行できること。`ExternalViewerMissingIniPreservesCreationContract`: 初回の不在。一時ファイルの書込み・公開・回収の失敗は [`AtomicFileWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/AtomicFileWriterTests.cs)。 |

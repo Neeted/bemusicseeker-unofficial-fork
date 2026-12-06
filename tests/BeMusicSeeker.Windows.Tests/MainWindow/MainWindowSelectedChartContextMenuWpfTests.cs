@@ -868,10 +868,10 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
 
     /// <summary>
     /// 通常の譜面一覧と未所持のプレイリスト項目の実メニューが、本番の共通判定に従って見出し・表示・可否を決め、クリックで判定した対象を端末へ渡すことを確認します。
-    /// 代表は、1件ファイルなしは「譜面ビューアで開く」で有効、2件所持は「譜面ビューアに登録する」で有効（登録対象は所持の2件）、2件ファイルなしは非表示、
-    /// 未所持と所持の混在は登録で所持の1件だけを渡すことです。さらにメニューを開いた後で選択を1件へ変えてからクリックすると、
+    /// 代表は、1件ファイルなしは「譜面ビューアで開く」で有効、2件所持は「譜面ビューアに登録する」で有効（登録対象は所持の2件）、2件ファイルなしは非表示です。
+    /// 所持と実体のないパスの混在は両行を渡し、パスのない未所持行との混在はパスのある行を渡します。さらに表示後、選択を1件へ変えてからクリックすると、
     /// 表示時の判定を使い回さず、その時点の選択から判定し直した開く操作を渡します。
-    /// 件数だけで見出しを決める誤り、ファイルのない対象を登録対象へ渡す誤り、表示時の判定をクリックへ使い回す誤りを検出します。
+    /// 件数だけで見出しを決める誤り、実体がないパスを依頼前に除く誤り、表示時の判定をクリックへ使い回す誤りを検出します。
     /// </summary>
     [TestMethod]
     public void ScoreViewerMenu_FollowsTheSharedDecisionAndRedecidesOnClick()
@@ -954,7 +954,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 Check("通常・1件ファイルなし", normal, library, normalRows, [normalMissingA], Resources.Open_chart_viewer, [new string('c', 32)]);
                 Check("通常・2件所持", normal, library, normalRows, [normalOwnedA, normalOwnedB], Resources.Register_chart_with_viewer, [new string('a', 32), new string('b', 32)]);
                 Check("通常・2件ファイルなし", normal, library, normalRows, [normalMissingA, normalMissingB], null, []);
-                Check("通常・所持とファイルなしの混在", normal, library, normalRows, [normalMissingA, normalOwnedA], Resources.Register_chart_with_viewer, [new string('a', 32)]);
+                Check("通常・所持とファイルなしの混在", normal, library, normalRows, [normalMissingA, normalOwnedA], Resources.Register_chart_with_viewer, [new string('a', 32), new string('c', 32)]);
                 Check("未所持・1件ファイルなし", notOwned, playlistNotOwned, notOwnedRows, [missingA], Resources.Open_chart_viewer, [new string('e', 32)]);
                 Check("未所持・2件ファイルなし", notOwned, playlistNotOwned, notOwnedRows, [missingA, missingB], null, []);
                 Check("未所持・未所持と所持の混在", notOwned, playlistNotOwned, notOwnedRows, [missingA, playlistOwned], Resources.Register_chart_with_viewer, [new string('1', 32)]);

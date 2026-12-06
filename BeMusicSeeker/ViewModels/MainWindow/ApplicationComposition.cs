@@ -583,7 +583,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
                 externalShellGateway,
                 PlaylistWorkspaceDialogService),
             () => settingsEditSession.Values.ShowScoreViewerRegisterConfirmMsg,
-            warningLog);
+            warningLog,
+            OperationAdmission);
     }
 
     /// <summary>プレイヤーも構成が保持する採用済み正本を使います。</summary>

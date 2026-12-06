@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Views.Dialogs;
@@ -21,6 +22,7 @@ internal enum ScoreViewerRegistrationItemStatus
     AlreadyRegistered,
     NeedsUpload,
     Uploaded,
+    CopyFailed,
     StatusCheckFailed,
     UploadFailed,
     UploadDeclined,
@@ -58,7 +60,10 @@ internal sealed class ScoreViewerRegistrationItem
 
     internal bool IsUploadCandidate => Status == ScoreViewerRegistrationItemStatus.NeedsUpload;
 
-    internal bool IsFailure => Status is ScoreViewerRegistrationItemStatus.StatusCheckFailed or ScoreViewerRegistrationItemStatus.UploadFailed;
+    /// <summary>元譜面の確保、照会、送信のいずれかで処理を完了できなかった対象かを返します。</summary>
+    internal bool IsFailure => Status is ScoreViewerRegistrationItemStatus.CopyFailed
+        or ScoreViewerRegistrationItemStatus.StatusCheckFailed
+        or ScoreViewerRegistrationItemStatus.UploadFailed;
 
     internal bool IsUploaded => Status == ScoreViewerRegistrationItemStatus.Uploaded;
 
@@ -89,6 +94,12 @@ internal sealed class ScoreViewerRegistrationItem
         return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.StatusCheckFailed, hash, null, exception?.Message, exception);
     }
 
+    /// <summary>元譜面の確保またはMD5照合に失敗した結果を作ります。</summary>
+    internal static ScoreViewerRegistrationItem CopyFailed(ScoreViewerTarget target, Exception exception)
+    {
+        return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.CopyFailed, target.Hash, null, exception.Message, exception);
+    }
+
     internal static ScoreViewerRegistrationItem UploadFailed(ScoreViewerTarget target, string hash, string failureMessage, Exception exception = null)
     {
         return new ScoreViewerRegistrationItem(target, ScoreViewerRegistrationItemStatus.UploadFailed, hash, null, failureMessage, exception);
@@ -110,6 +121,7 @@ internal sealed class ScoreViewerRegistrationPlan
             throw new ArgumentOutOfRangeException(nameof(mode), mode, "A plan requires the open or register mode.");
         }
         Items = items ?? [];
+        UploadCandidates = [.. Items.Where(item => item.IsUploadCandidate)];
         Mode = mode;
     }
 
@@ -118,23 +130,27 @@ internal sealed class ScoreViewerRegistrationPlan
     /// <summary>開く操作か登録する操作かです。確認の文言と省略の可否はこれで決まります。</summary>
     internal ScoreViewerMenuMode Mode { get; }
 
-    internal int TargetCount => Items.Count;
+    /// <summary>コピーと照会に成功し、サーバーに未登録の対象です。</summary>
+    internal IReadOnlyList<ScoreViewerRegistrationItem> UploadCandidates { get; }
 
-    internal IReadOnlyList<ScoreViewerRegistrationItem> UploadCandidates => [.. Items.Where(item => item.IsUploadCandidate)];
-
-    internal int UploadCandidateCount => Items.Count(item => item.IsUploadCandidate);
+    internal int UploadCandidateCount => UploadCandidates.Count;
 
     internal bool HasUploadCandidates => UploadCandidateCount > 0;
 }
 
 internal sealed class ScoreViewerRegistrationResult
 {
-    internal ScoreViewerRegistrationResult(IReadOnlyList<ScoreViewerRegistrationItem> items)
+    /// <summary>確定済みの対象別の結果と、操作を中断したかどうかを保持します。</summary>
+    internal ScoreViewerRegistrationResult(IReadOnlyList<ScoreViewerRegistrationItem> items, bool wasCancelled = false)
     {
         Items = items ?? [];
+        WasCancelled = wasCancelled;
     }
 
     internal IReadOnlyList<ScoreViewerRegistrationItem> Items { get; }
+
+    /// <summary>中断された操作かを返します。中断した時点までの確定結果は <see cref="Items"/> に残ります。</summary>
+    internal bool WasCancelled { get; }
 
     internal string LastViewUrl => Items.LastOrDefault(item => !string.IsNullOrWhiteSpace(item.ViewUrl))?.ViewUrl;
 
@@ -151,10 +167,10 @@ internal sealed class ScoreViewerRegistrationResult
     internal bool HasUploadDeclined => UploadDeclinedCount > 0;
 
     /// <summary>
-    /// 新しく登録した譜面がなく、失敗もアップロードの辞退もないことを返します。
-    /// 全件が登録済み、または登録確認の後で譜面ファイルが消えた対象との混在がこれに当たります。
+    /// 中断せず、全件が登録済みだった場合の通知が必要かを返します。
     /// </summary>
-    internal bool HasNoNewRegistration => !HasUploadedRegistration && !HasFailures && !HasUploadDeclined;
+    internal bool HasNoNewRegistration => !WasCancelled && Items.Count > 0
+        && Items.All(item => item.Status == ScoreViewerRegistrationItemStatus.AlreadyRegistered);
 }
 
 internal sealed class ScoreViewerUploadResponse
@@ -197,178 +213,23 @@ internal interface IScoreViewerRegistrationInteraction
     /// </summary>
     /// <param name="plan">照会を終えた対象。</param>
     /// <param name="showSingleTargetConfirmation">設定の「1件用の確認を表示する」。開く操作だけに適用します。</param>
+    /// <param name="cancellationToken">終了時に、未表示の確認を取り消すためのトークン。</param>
     /// <returns>登録を進めるなら true。</returns>
-    Task<bool> ConfirmUploadAsync(ScoreViewerRegistrationPlan plan, bool showSingleTargetConfirmation);
+    Task<bool> ConfirmUploadAsync(ScoreViewerRegistrationPlan plan, bool showSingleTargetConfirmation, CancellationToken cancellationToken = default);
 
-    Task PresentResultAsync(ScoreViewerRegistrationResult result);
+    /// <summary>確定した登録成功と失敗を通知し、終了時は未表示の通知を取り消します。</summary>
+    Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default);
 
     /// <summary>登録する操作で、新しく登録する譜面がなかったことを一回だけ通知します。</summary>
-    Task PresentNoNewRegistrationAsync();
+    Task PresentNoNewRegistrationAsync(CancellationToken cancellationToken = default);
 
-    Task PresentFailureAsync(Exception exception);
+    /// <summary>操作全体が続行できなかったことを通知します。</summary>
+    Task PresentFailureAsync(Exception exception, CancellationToken cancellationToken = default);
+
+    /// <summary>受付の競合を一回通知します。共通の受付の競合では <paramref name="libraryBusy"/> を true にします。</summary>
+    Task PresentBusyAsync(bool libraryBusy, CancellationToken cancellationToken = default);
 
     void OpenViewer(string url);
-}
-
-internal sealed class ScoreViewerRegistrationWorkflowOwner
-{
-    private const string ViewUrl = "https://bms-score-viewer.pages.dev/view?md5=";
-    private readonly IScoreViewerRegistrationGateway gateway;
-    private readonly IScoreViewerRegistrationInteraction interaction;
-    private readonly Func<bool> showSingleTargetConfirmationProvider;
-    private readonly Action<Exception, string> warningLog;
-
-    internal ScoreViewerRegistrationWorkflowOwner(
-        IScoreViewerRegistrationGateway gateway,
-        IScoreViewerRegistrationInteraction interaction,
-        Func<bool> showSingleTargetConfirmationProvider,
-        Action<Exception, string> warningLog)
-    {
-        this.gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
-        this.interaction = interaction ?? throw new ArgumentNullException(nameof(interaction));
-        this.showSingleTargetConfirmationProvider = showSingleTargetConfirmationProvider
-            ?? throw new ArgumentNullException(nameof(showSingleTargetConfirmationProvider));
-        this.warningLog = warningLog ?? throw new ArgumentNullException(nameof(warningLog));
-    }
-
-    /// <summary>
-    /// 確定済みの判定に従って、開く操作または所持BMSだけの登録を行います。
-    /// 判定が非表示なら何もせず null を返します。開く操作は成功時にだけビューアを開き、登録する操作は開きません。
-    /// 新しく登録する件数が 0 の登録は確認せず、失敗も辞退もなければその旨を一回通知します。
-    /// </summary>
-    /// <param name="decision">クリック時の候補から求めた判定。</param>
-    /// <param name="logName">失敗の記録へ添える入口名。</param>
-    internal async Task<ScoreViewerRegistrationResult> RunAsync(
-        ScoreViewerMenuDecision decision,
-        string logName)
-    {
-        if (decision == null || decision.Mode == ScoreViewerMenuMode.Hidden || decision.Targets.Count == 0)
-        {
-            return null;
-        }
-        try
-        {
-            ScoreViewerRegistrationPlan plan = await Task.Run(() => Prepare(decision.Targets, decision.Mode));
-            if (plan.TargetCount == 0)
-            {
-                return null;
-            }
-            bool uploadConfirmed = await interaction.ConfirmUploadAsync(
-                plan,
-                showSingleTargetConfirmationProvider());
-            ScoreViewerRegistrationResult result = await Task.Run(() => Complete(plan, uploadConfirmed));
-            await interaction.PresentResultAsync(result);
-            if (decision.Mode == ScoreViewerMenuMode.Register && result.HasNoNewRegistration)
-            {
-                await interaction.PresentNoNewRegistrationAsync();
-            }
-            if (decision.Mode == ScoreViewerMenuMode.Open && !string.IsNullOrWhiteSpace(result.LastViewUrl))
-            {
-                interaction.OpenViewer(result.LastViewUrl);
-            }
-            return result;
-        }
-        catch (Exception ex)
-        {
-            warningLog(ex, "score_viewer_registration_failed route=" + (logName ?? string.Empty));
-            try
-            {
-                await interaction.PresentFailureAsync(ex);
-            }
-            catch (Exception notificationException)
-            {
-                warningLog(
-                    notificationException,
-                    "score_viewer_notification_failed route=Score Viewer registration failure notification");
-            }
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// 対象ごとに、ファイルのない対象はMD5だけ、ファイルのある対象は登録状況の照会を行って計画を作ります。
-    /// 登録する操作の対象は判定が所持BMSだけに絞っているため、ここでは絞り直しません。
-    /// </summary>
-    internal ScoreViewerRegistrationPlan Prepare(IReadOnlyList<ScoreViewerTarget> targets, ScoreViewerMenuMode mode)
-    {
-        if (targets == null)
-        {
-            throw new ArgumentNullException(nameof(targets));
-        }
-        var items = new List<ScoreViewerRegistrationItem>();
-        foreach (ScoreViewerTarget target in targets.Where(target => target != null && !string.IsNullOrWhiteSpace(target.Hash)))
-        {
-            string hash = target.Hash;
-            if (string.IsNullOrWhiteSpace(target.Path) || !LongPathFileSystem.FileExists(target.Path))
-            {
-                items.Add(ScoreViewerRegistrationItem.HashOnly(target, hash, ViewUrl + hash));
-                continue;
-            }
-            try
-            {
-                if (gateway.IsRegistered(hash))
-                {
-                    items.Add(ScoreViewerRegistrationItem.AlreadyRegistered(target, hash, ViewUrl + hash));
-                    continue;
-                }
-                items.Add(ScoreViewerRegistrationItem.NeedsUpload(target, hash));
-            }
-            catch (Exception ex)
-            {
-                warningLog(ex, "score_viewer_status_failed path=" + (target.Path ?? string.Empty) + " md5=" + hash);
-                items.Add(ScoreViewerRegistrationItem.StatusCheckFailed(target, hash, ex));
-            }
-        }
-        return new ScoreViewerRegistrationPlan(items, mode);
-    }
-
-    internal ScoreViewerRegistrationResult Complete(ScoreViewerRegistrationPlan plan, bool uploadConfirmed)
-    {
-        if (plan == null)
-        {
-            throw new ArgumentNullException(nameof(plan));
-        }
-        var items = new List<ScoreViewerRegistrationItem>();
-        foreach (ScoreViewerRegistrationItem item in plan.Items)
-        {
-            if (!item.IsUploadCandidate)
-            {
-                items.Add(item);
-                continue;
-            }
-            if (!uploadConfirmed)
-            {
-                items.Add(ScoreViewerRegistrationItem.UploadDeclined(item.Target, item.Hash));
-                continue;
-            }
-            try
-            {
-                ScoreViewerUploadResponse response = gateway.Upload(item.Target.Path);
-                if (response?.Accepted == true)
-                {
-                    string hash = string.IsNullOrWhiteSpace(response.Hash) ? item.Hash : response.Hash;
-                    items.Add(ScoreViewerRegistrationItem.Uploaded(item.Target, hash, ViewUrl + hash));
-                    continue;
-                }
-                string status = response?.Status;
-                string failureMessage = string.IsNullOrWhiteSpace(status)
-                    ? "Unexpected Score Viewer upload response."
-                    : "Score Viewer upload status: " + status;
-                warningLog(
-                    null,
-                    "score_viewer_upload_rejected path=" + (item.Target.Path ?? string.Empty)
-                    + " md5=" + (item.Hash ?? string.Empty)
-                    + " status=" + (status ?? string.Empty));
-                items.Add(ScoreViewerRegistrationItem.UploadFailed(item.Target, item.Hash, failureMessage));
-            }
-            catch (Exception ex)
-            {
-                warningLog(ex, "score_viewer_upload_failed path=" + (item.Target.Path ?? string.Empty) + " md5=" + (item.Hash ?? string.Empty));
-                items.Add(ScoreViewerRegistrationItem.UploadFailed(item.Target, item.Hash, ex.Message, ex));
-            }
-        }
-        return new ScoreViewerRegistrationResult(items);
-    }
 }
 
 internal sealed class AppScoreViewerRegistrationGateway : IScoreViewerRegistrationGateway
@@ -471,8 +332,13 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
 
     public async Task<bool> ConfirmUploadAsync(
         ScoreViewerRegistrationPlan plan,
-        bool showSingleTargetConfirmation)
+        bool showSingleTargetConfirmation,
+        CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
         if (plan == null || !plan.HasUploadCandidates)
         {
             return true;
@@ -511,7 +377,11 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
             message,
             BeMusicSeeker.Properties.Resources.Confirm,
             MessageBoxButton.YesNo,
-            MessageBoxImage.Asterisk));
+            MessageBoxImage.Asterisk), cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
         return result.Status switch
         {
             UiDialogStatus.Accepted => true,
@@ -525,7 +395,7 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
         };
     }
 
-    public async Task PresentResultAsync(ScoreViewerRegistrationResult result)
+    public async Task PresentResultAsync(ScoreViewerRegistrationResult result, CancellationToken cancellationToken = default)
     {
         if (result?.HasUploadedRegistration == true)
         {
@@ -533,7 +403,8 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
                 BeMusicSeeker.Properties.Resources.Msg_success_register_chart,
                 BeMusicSeeker.Properties.Resources.Information,
                 MessageBoxImage.Asterisk,
-                "Score Viewer registration success notification");
+                "Score Viewer registration success notification",
+                cancellationToken);
         }
         if (result?.HasFailures == true)
         {
@@ -541,26 +412,39 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
                 BeMusicSeeker.Properties.Resources.Error_ScoreViewerRegistrationPartialFailure,
                 BeMusicSeeker.Properties.Resources.Error,
                 MessageBoxImage.Exclamation,
-                "Score Viewer registration partial failure notification");
+                "Score Viewer registration partial failure notification",
+                cancellationToken);
         }
     }
 
-    public Task PresentNoNewRegistrationAsync()
+    public Task PresentNoNewRegistrationAsync(CancellationToken cancellationToken = default)
     {
         return ShowMessageAsync(
             BeMusicSeeker.Properties.Resources.Msg_score_viewer_no_new_registration,
             BeMusicSeeker.Properties.Resources.Information,
             MessageBoxImage.Asterisk,
-            "Score Viewer registration no new registration notification");
+            "Score Viewer registration no new registration notification",
+            cancellationToken);
     }
 
-    public Task PresentFailureAsync(Exception exception)
+    public Task PresentFailureAsync(Exception exception, CancellationToken cancellationToken = default)
     {
         return ShowMessageAsync(
             string.Format(BeMusicSeeker.Properties.Resources.Error_ScoreViewerRegistrationFailedFormat, exception?.Message),
             BeMusicSeeker.Properties.Resources.Error,
             MessageBoxImage.Hand,
-            "Score Viewer registration failure notification");
+            "Score Viewer registration failure notification",
+            cancellationToken);
+    }
+
+    public Task PresentBusyAsync(bool libraryBusy, CancellationToken cancellationToken = default)
+    {
+        return ShowMessageAsync(
+            libraryBusy ? Properties.Resources.Warn_LibraryOperationBusy : Properties.Resources.Warn_ScoreViewerRegistrationBusy,
+            Properties.Resources.Warning,
+            MessageBoxImage.Exclamation,
+            "Score Viewer registration busy notification",
+            cancellationToken);
     }
 
     public void OpenViewer(string url)
@@ -582,15 +466,21 @@ internal sealed class WpfScoreViewerRegistrationInteraction : IScoreViewerRegist
         string message,
         string caption,
         MessageBoxImage icon,
-        string routeName)
+        string routeName,
+        CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
         UiDialogResult result = await dialogs.ShowMessageAsync(new UiMessageRequest(
             message,
             caption,
             MessageBoxButton.OK,
             icon,
-            MessageBoxResult.OK));
-        if (result.Status is not (UiDialogStatus.Accepted or UiDialogStatus.CancelledByUser or UiDialogStatus.ClosedByUser))
+            MessageBoxResult.OK), cancellationToken);
+        if (result.Status is not (UiDialogStatus.Accepted or UiDialogStatus.CancelledByUser or UiDialogStatus.ClosedByUser)
+            && !cancellationToken.IsCancellationRequested)
         {
             throw new InvalidOperationException(
                 routeName + " failed: " + (result.Exception?.Message ?? result.Status.ToString()),

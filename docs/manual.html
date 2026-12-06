@@ -1439,6 +1439,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>The status bar shows startup progress such as settings and file checks, chart loading, and preparation for install-destination estimation. Chart information completion and playlist, score, and maintenance loading may continue after the application becomes usable.</p>
 <p>When you reload the library, the status bar shows the current task. Here it is checking and parsing changes to chart files.</p>
 <p><img alt="Status bar showing “Reload file differences” at step 4 of 7" src="img/manual/en/progress.png"/></p>
+<p>During chart viewer registration, one status bar row shows the current stage (copying, checking registration, or uploading), how many charts have been processed, and the total for that stage. Registration continues when you switch screens. You can start another registration after the current one finishes. To stop it, click the cancel button on that row. An upload that has already started waits for its response and records the result.</p>
 <h3 id="operations-that-cannot-run-together">Operations That Cannot Run Together</h3>
 <p>Operations that change the library or playlists cannot run at the same time. While a process in the left column is running, the operations in the right column cannot start.</p>
 <div class="table-scroll"><table>
@@ -1458,6 +1459,10 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>Additional imports, changes to pending packages, starting a preview</td>
 </tr>
 <tr>
+<td>Copying charts for the chart viewer</td>
+<td>Installing, moving, or deleting charts, and previews that require placing files temporarily</td>
+</tr>
+<tr>
 <td>Full LR2 synchronization</td>
 <td>Starting a preview, confirming settings that require library processing</td>
 </tr>
@@ -1468,7 +1473,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tbody>
 </table></div>
 <p>An operation that cannot start is not performed, and "Another library operation is in progress." is shown. The operation is not queued. Your input is kept, so check the <a href="#progress-display">progress display</a> and run the operation again after the process finishes.</p>
-<p>Browsing, searching, sorting, and selecting in lists, and changing settings unrelated to the running process, remain available.</p>
+<p>Browsing, searching, sorting, and selecting in lists, and changing settings unrelated to the running process, remain available. While charts are being copied for the chart viewer, you can preview and skip between charts that play from their existing folders. Once copying finishes and registration moves on to checking or uploading, you can install, move, or delete charts.</p>
 <h3 id="library-reload">Library Reload</h3>
 <p><code>Reload</code> from the library context menu reflects additions, removals, and updates in your owned files. It does not rebuild the entire DB or reload scores.</p>
 <p>Use it in cases such as these:</p>
@@ -1521,7 +1526,7 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <li><code>Open with default app</code>: Opens the chart file using the OS file association.</li>
 <li><code>Open with a program</code>: Runs a program configured in <code>Settings &gt; Right-click settings</code> for a locally resolved chart.</li>
 <li><code>Open text file</code>: Opens document candidates such as readme files in the same folder from a submenu.</li>
-<li><code>Open in chart viewer</code> / <code>Register chart with the chart viewer</code>: Shows BMS charts in the chart viewer. With one row selected, the menu shows <code>Open in chart viewer</code>; a chart that is not yet registered with the chart viewer is registered and then opened. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows <code>Register chart with the chart viewer</code> and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart.</li>
+<li><code>Open in chart viewer</code> / <code>Register chart with the chart viewer</code>: Shows BMS charts in the chart viewer. With one row selected, the menu shows <code>Open in chart viewer</code>; a chart that is not yet registered with the chart viewer is registered and then opened. Charts you do not own and charts whose file cannot be found are opened by MD5. With two or more rows selected, the menu shows <code>Register chart with the chart viewer</code> and registers only BMS charts whose files exist, without opening the viewer. The item is hidden when there is no applicable chart. You can cancel registration from the <a href="#progress-display">progress display</a>.</li>
 </ul>
 <h4 id="checking-encoding-and-file-state">Checking Encoding and File State</h4>
 <ul>

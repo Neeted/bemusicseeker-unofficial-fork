@@ -41,17 +41,14 @@ internal readonly record struct ScoreViewerCandidate(ChartFileKind? Kind, string
     /// <summary>種類がBMSで有効なMD5（32桁の16進）を持つ、譜面ビューアの対象かを返します。</summary>
     internal bool IsTarget => Kind == ChartFileKind.Bms && RightClickActionSettingsSerializer.IsValidMd5(Md5);
 
-    /// <summary>譜面ファイルが実在する所持BMSの対象かを返します。ファイルの実在を確認します。</summary>
-    internal bool IsOwnedTarget => IsTarget
-        && !string.IsNullOrWhiteSpace(Path)
-        && LongPathFileSystem.FileExists(Path);
+    /// <summary>元の譜面ファイルのパスを持つ対象かを返します。実在は登録処理の受付後に確認します。</summary>
+    internal bool HasSourcePath => IsTarget && !string.IsNullOrWhiteSpace(Path);
 
     internal ScoreViewerTarget ToTarget() => new(Md5, Path, Title);
 }
 
 /// <summary>
-/// 譜面ビューアの項目の判定結果です。通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューが、
-/// 見出し・表示・可否とクリック時の処理を同じこの判定で決めます。
+/// 通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューで使う、譜面ビューアの表示判定とクリック時の対象です。
 /// </summary>
 internal sealed class ScoreViewerMenuDecision
 {
@@ -67,31 +64,17 @@ internal sealed class ScoreViewerMenuDecision
     internal ScoreViewerMenuMode Mode { get; }
 
     /// <summary>
-    /// 処理する対象です。開く操作では1件、登録する操作では所持BMSだけで、非表示では空です。
+    /// 処理する対象です。開く操作では1件、登録する操作ではパスを持つBMSだけで、非表示では空です。
     /// 同じMD5の重複は畳みません。
     /// </summary>
     internal IReadOnlyList<ScoreViewerTarget> Targets { get; }
 
     /// <summary>
-    /// 選択行の候補から判定します。クリック時は、その時点の候補からこの関数で判定し直します。
-    /// 1行は、BMSで有効なMD5を持てば所持の有無によらず開く操作で、それ以外は非表示です。
-    /// 2行以上は、ファイルが実在する所持BMSを1件以上含むときだけ、その所持BMSを登録する操作で、含まなければ非表示です。
+    /// クリック時点の対象を固定します。1行では有効なBMSを開き、2行以上ではパスを持つ有効なBMSを登録します。
+    /// ファイルの実在は登録処理が共通の受付を取ってから確認します。
     /// </summary>
     /// <param name="candidates">選択した行ごとの候補。解決できない行も1行として含めます。</param>
     internal static ScoreViewerMenuDecision Resolve(IReadOnlyList<ScoreViewerCandidate> candidates)
-        => Evaluate(candidates, collectAllOwned: true);
-
-    /// <summary>
-    /// メニューを開くときの項目の扱いだけを返します。<see cref="Resolve"/> と同じ規則ですが、
-    /// 所持BMSを1件見つけた時点で打ち切り、UIスレッドで全件のファイルの実在を確認しません。
-    /// </summary>
-    /// <param name="candidates">選択した行ごとの候補。</param>
-    internal static ScoreViewerMenuMode ResolveMode(IReadOnlyList<ScoreViewerCandidate> candidates)
-        => Evaluate(candidates, collectAllOwned: false).Mode;
-
-    private static ScoreViewerMenuDecision Evaluate(
-        IReadOnlyList<ScoreViewerCandidate> candidates,
-        bool collectAllOwned)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         if (candidates.Count == 1)
@@ -100,21 +83,39 @@ internal sealed class ScoreViewerMenuDecision
                 ? new ScoreViewerMenuDecision(ScoreViewerMenuMode.Open, [candidates[0].ToTarget()])
                 : HiddenDecision;
         }
-        List<ScoreViewerTarget> owned = [];
+        var targets = new List<ScoreViewerTarget>();
         foreach (ScoreViewerCandidate candidate in candidates)
         {
-            if (!candidate.IsOwnedTarget)
+            if (candidate.HasSourcePath)
             {
-                continue;
-            }
-            owned.Add(candidate.ToTarget());
-            if (!collectAllOwned)
-            {
-                break;
+                targets.Add(candidate.ToTarget());
             }
         }
-        return owned.Count == 0
+        return targets.Count == 0
             ? HiddenDecision
-            : new ScoreViewerMenuDecision(ScoreViewerMenuMode.Register, owned);
+            : new ScoreViewerMenuDecision(ScoreViewerMenuMode.Register, targets.AsReadOnly());
+    }
+
+    /// <summary>
+    /// メニューを開くときの項目の扱いを返します。2行以上では実在する譜面を1件見つけた時点で表示を決めます。
+    /// </summary>
+    /// <param name="candidates">選択した行ごとの候補。</param>
+    internal static ScoreViewerMenuMode ResolveMode(IReadOnlyList<ScoreViewerCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (candidates.Count == 1)
+        {
+            return candidates[0].IsTarget
+                ? ScoreViewerMenuMode.Open
+                : ScoreViewerMenuMode.Hidden;
+        }
+        foreach (ScoreViewerCandidate candidate in candidates)
+        {
+            if (candidate.HasSourcePath && LongPathFileSystem.FileExists(candidate.Path))
+            {
+                return ScoreViewerMenuMode.Register;
+            }
+        }
+        return ScoreViewerMenuMode.Hidden;
     }
 }

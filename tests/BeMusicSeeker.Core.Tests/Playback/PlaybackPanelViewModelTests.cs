@@ -1403,6 +1403,222 @@ public sealed class PlaybackPanelViewModelTests
     }
 
     /// <summary>
+    /// 実際の登録用コピー受付を保持中も現在曲を止めず、選択からの開始・行起動・前後送り・自然次曲を受け入れます。
+    /// 配置先のない保留譜面も元のファイルから再生し、操作案内を出しません。
+    /// </summary>
+    [TestMethod]
+    public async Task ScoreViewerCopy_AllowsOrdinaryPlaybackThroughSelectionAndNaturalExit()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string[] paths = CreateNavigationChartFiles(workspace, 4);
+        ChartFile[] charts = paths.Select(path => ChartTestValues.Empty() with { Path = path }).ToArray();
+        ChartFile pending = ChartPackageTestExtensions.CreateEntryWithInstallDestination(
+            charts[2], workspace.GetPath("absent-destination")).Chart;
+        var rows = new MainChartListViewModel
+        {
+            Rows = new List<object> { charts[0], charts[1], LibraryChartRow.FromChartFile(pending), charts[3] }
+        };
+        var operations = new ChartFileOperationSynchronizer();
+        var player = new PreloadBmsPlayer();
+        var dialogs = new FakePlaybackDialogService();
+        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
+            new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("通常の試聴で失敗を通知しません。"), operations);
+        try
+        {
+            await panel.StartAtIndex(0);
+            ChartFile? first = panel.NowPlayingChart;
+            Assert.IsNotNull(first);
+            Assert.IsTrue(operations.TryEnterScoreViewerCopy(out IDisposable copy));
+            using (copy)
+            {
+                Assert.AreSame(first, panel.NowPlayingChart);
+                Assert.IsTrue(panel.IsPlaying);
+                rows.SelectedIndex = 1;
+                await panel.Start();
+                Assert.AreEqual(paths[1], panel.NowPlayingChart?.Path);
+                await panel.HandleTableRowActivation(0, rows.Rows[0]);
+                Assert.AreEqual(paths[0], panel.NowPlayingChart?.Path);
+                await panel.Next();
+                Assert.AreEqual(paths[1], panel.NowPlayingChart?.Path);
+                await panel.Previous();
+                Assert.AreEqual(paths[0], panel.NowPlayingChart?.Path);
+
+                var receipt = new PlaybackInputReceipt();
+                await panel.HandleTableRowActivation(2, rows.Rows[2], receipt: receipt);
+                PlaybackStartReceipt start = receipt.Start ?? throw new AssertFailedException("保留譜面の通常開始がありません。");
+                ChartFile current = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
+                Assert.AreEqual(paths[2], current.Path);
+                await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                Assert.AreEqual(paths[3], panel.NowPlayingChart?.Path);
+                Assert.IsTrue(panel.IsPlaying);
+                Assert.IsTrue(operations.IsActive, "試聴がコピーの受付を解放しません。");
+                Assert.AreEqual(0, player.CloseProcessCount);
+                Assert.AreEqual(0, dialogs.LibraryOperationBusyNotificationCount);
+                Assert.AreEqual(0, dialogs.TemporaryInstallConfirmationCount);
+                Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+                CollectionAssert.AreEqual(
+                    new[] { paths[0], paths[1], paths[0], paths[1], paths[0], paths[2], paths[3] },
+                    player.Starts.ToArray());
+            }
+        }
+        finally
+        {
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
+        }
+    }
+
+    /// <summary>
+    /// 登録用コピー中に前方の候補が一時配置を要するとき、手動送りは元曲を維持して一度警告し、自然終了は元曲の再生表示だけを警告なしで解除します。
+    /// 候補の飛ばし・受付解放後の自動開始・古い自然終了による新しい曲の停止を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ScoreViewerCopy_RejectsTemporaryPlaybackWithTheCorrectSessionOutcome(bool natural)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string[] paths = CreateNavigationChartFiles(workspace, 3);
+        string destination = workspace.GetPath("destination");
+        Directory.CreateDirectory(destination);
+        ChartFile[] charts = paths.Select(path => ChartTestValues.Empty() with { Path = path }).ToArray();
+        ChartFile pending = ChartPackageTestExtensions.CreateEntryWithInstallDestination(charts[1], destination).Chart;
+        var rows = new MainChartListViewModel { Rows = new List<object> { charts[0], LibraryChartRow.FromChartFile(pending), charts[2] } };
+        var operations = new ChartFileOperationSynchronizer();
+        var player = new PreloadBmsPlayer();
+        var dialogs = new FakePlaybackDialogService();
+        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
+            new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("受付拒否で再生の失敗を通知しません。"), operations);
+        var receipt = new PlaybackInputReceipt();
+        try
+        {
+            await panel.HandleTableRowActivation(0, rows.Rows[0], receipt: receipt);
+            PlaybackStartReceipt start = receipt.Start ?? throw new AssertFailedException("元曲の開始がありません。");
+            ChartFile current = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
+            Assert.IsTrue(operations.TryEnterScoreViewerCopy(out IDisposable copy));
+            using (copy)
+            {
+                if (natural)
+                {
+                    await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                    Assert.IsNull(panel.NowPlayingChart);
+                    Assert.IsFalse(panel.IsPlaying);
+                    Assert.AreEqual(ChartFileStatus.NONE, panel.GetPlaybackStatus(current));
+                }
+                else
+                {
+                    await panel.Next();
+                    Assert.AreSame(current, panel.NowPlayingChart);
+                    Assert.IsTrue(panel.IsPlaying);
+                    Assert.AreEqual(0, player.CloseProcessCount);
+                }
+
+                Assert.AreEqual(1, player.Starts.Count);
+                Assert.AreEqual(0, rows.SelectedIndex);
+                Assert.AreEqual(natural ? 0 : 1, dialogs.LibraryOperationBusyNotificationCount);
+                Assert.AreEqual(0, dialogs.TemporaryInstallConfirmationCount);
+                Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+                Assert.IsTrue(File.Exists(paths[1]));
+                Assert.AreEqual(0, Directory.GetFileSystemEntries(destination).Length);
+                Assert.IsTrue(operations.IsActive);
+            }
+
+            Assert.AreEqual(1, player.Starts.Count, "コピー受付の解放で、拒否済みの次曲を開始しません。");
+            if (natural)
+            {
+                await panel.StartAtIndex(2);
+                await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                Assert.AreEqual(paths[2], panel.NowPlayingChart?.Path);
+                Assert.IsTrue(panel.IsPlaying);
+            }
+        }
+        finally
+        {
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
+        }
+    }
+
+    /// <summary>
+    /// 手動送りと自然次曲で、通常の候補の準備が入力不良になり、次の一時配置候補がコピーと競合すると、失敗した候補の再生表示を解除します。
+    /// 入力不良の通知を一回保ち、競合の案内は手動時だけ一回表示し、一時配置候補をコピー中にも解放後にも開始しません。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ScoreViewerCopy_TemporaryRejectionClearsCandidateWithFailedReady(bool natural)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string[] paths = CreateNavigationChartFiles(workspace, 3);
+        string destination = workspace.GetPath("destination");
+        Directory.CreateDirectory(destination);
+        ChartFile[] charts = paths.Select(path => ChartTestValues.Empty() with { Path = path }).ToArray();
+        ChartFile pending = ChartPackageTestExtensions.CreateEntryWithInstallDestination(charts[2], destination).Chart;
+        var rows = new MainChartListViewModel { Rows = new List<object> { charts[0], charts[1], LibraryChartRow.FromChartFile(pending) } };
+        var readyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new InvalidDataException("次曲の譜面を読み込めません。");
+        var player = new PreloadBmsPlayer
+        {
+            BeginOperation = path =>
+            {
+                if (path != paths[1]) { return new PlaybackStartOperation(Task.CompletedTask, Task.CompletedTask); }
+                readyEntered.TrySetResult();
+                return new PlaybackStartOperation(ready.Task, ready.Task);
+            }
+        };
+        var operations = new ChartFileOperationSynchronizer();
+        var dialogs = new FakePlaybackDialogService();
+        var notices = new List<Exception>();
+        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
+            new InMemoryPlaybackSettingsStore(), dialogs, notices.Add, operations);
+        var receipt = new PlaybackInputReceipt();
+        try
+        {
+            await panel.HandleTableRowActivation(0, rows.Rows[0], receipt: receipt);
+            PlaybackStartReceipt start = receipt.Start ?? throw new AssertFailedException("元曲の開始がありません。");
+            ChartFile current = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
+            Assert.IsTrue(operations.TryEnterScoreViewerCopy(out IDisposable copy));
+            using (copy)
+            {
+                Task attempt = natural
+                    ? panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))()
+                    : panel.Next();
+                try
+                {
+                    await TestUiDispatcherHost.AwaitNotificationAsync(readyEntered.Task, attempt, "score-viewer-copy-next-ready");
+                    Assert.AreEqual(paths[1], panel.NowPlayingChart?.Path);
+                    Assert.AreEqual(ChartFileStatus.LOADING, panel.GetPlaybackStatus(charts[1]));
+                    ready.SetException(failure);
+                    await attempt;
+
+                    Assert.IsNull(panel.NowPlayingChart);
+                    Assert.AreEqual((int)ChartFileStatus.NONE, panel.PlaybackStatusValue);
+                    Assert.AreEqual(1, rows.SelectedIndex);
+                    Assert.AreEqual(1, notices.Count);
+                    Assert.AreSame(failure, notices[0]);
+                    Assert.AreEqual(natural ? 0 : 1, dialogs.LibraryOperationBusyNotificationCount);
+                    Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+                    Assert.AreEqual(0, Directory.GetFileSystemEntries(destination).Length);
+                    CollectionAssert.AreEqual(paths[..2], player.Starts.ToArray());
+                }
+                finally
+                {
+                    ready.TrySetCanceled();
+                    await attempt;
+                }
+            }
+            CollectionAssert.AreEqual(paths[..2], player.Starts.ToArray(), "コピーを解放しても候補を予約開始しません。");
+            Assert.IsNull(panel.NowPlayingChart);
+        }
+        finally
+        {
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
+        }
+    }
+
+    /// <summary>
     /// ファイル変更の受付中は再生を拒否し、現在曲の停止終端後だけ書込みを許可します。停止失敗時には物理変更と自動再開を行わないことも確認します。
     /// 変更受付中の明示開始の拒否は受付使用中の警告を一度だけ表示し、汎用の失敗通知を出しません。
     /// </summary>
