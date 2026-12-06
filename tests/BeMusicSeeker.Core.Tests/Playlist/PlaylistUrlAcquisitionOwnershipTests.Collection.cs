@@ -21,6 +21,127 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
     private static readonly string[] CollectionMd5s = [.. "abcdef".Select(value => new string(value, 32))];
 
+    /// <summary>自動収集の終端表示後に子を含む実行中の通知が届いても、親子行が復活しないことを確認します。</summary>
+    [TestMethod]
+    public async Task CollectionProgress_LateActivityCannotRestoreFinishedRows()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var body = new StagedBodyStream();
+        var headersEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHeaders = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            headersEntered.TrySetResult();
+            await releaseHeaders.Task;
+            return CollectionResponse(uri, body, uri, length: 2, mediaType: "application/zip");
+        });
+        var install = new CollectionInstall { Inspect = _ => CollectionArtifact("a", installable: true) };
+        PlaylistWorkspaceViewModel workspace = CreateCollectionWorkspace(gateway, install,
+            new RecordingPlaylistUrlDialogService(), () => CollectionOptions(1, "Urls"));
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        var pending = new ConcurrentStack<Action>();
+        hub.AttachPlaylistProgressSources(workspace, pending.Push, () => false);
+
+        Task operation = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], "https://files.invalid/a.zip")]);
+        try
+        {
+            await AwaitCollectionSignalAsync(headersEntered.Task, operation, "collection.progress-headers");
+            TakeLatestCollectionPresentation(pending)();
+            Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
+            Assert.AreEqual("url", hub.PlaylistCollectionRows.Single().ParentKey);
+
+            releaseHeaders.TrySetResult();
+            await AwaitCollectionSignalAsync(body.Started[0].Task, operation, "collection.progress-body");
+            Action lateActivity = TakeLatestCollectionPresentation(pending);
+            body.Release[0].TrySetResult(2);
+            body.Release[1].TrySetResult(0);
+            await operation.WaitAsync(TestContext.CancellationToken);
+
+            TakeLatestCollectionPresentation(pending)();
+            Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsEmpty(hub.PlaylistCollectionRows);
+
+            lateActivity();
+            Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"), "古い実行中の通知で親行が復活しました。");
+            Assert.IsEmpty(hub.PlaylistCollectionRows, "古い実行中の通知で子行が復活しました。");
+        }
+        finally
+        {
+            releaseHeaders.TrySetResult();
+            body.Release[0].TrySetResult(2);
+            body.Release[1].TrySetResult(0);
+            body.Terminal.TrySetResult();
+            await operation;
+        }
+    }
+
+    /// <summary>次の自動収集が表示された後に前回の終端通知が届いても、現在の件数・子行・取消可否を保ち、今回の終端で親子行を消します。</summary>
+    [TestMethod]
+    public async Task CollectionProgress_LateCompletionCannotClearNextRows()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var downloadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CollectionGateway(files.RootDirectory, async (uri, _) =>
+        {
+            if (uri.AbsolutePath == "/a.zip") { return CollectionResponse(uri, "a"); }
+            downloadEntered.TrySetResult();
+            await releaseDownload.Task;
+            return CollectionResponse(uri, "b");
+        });
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            optionsProvider: () => CollectionOptions(1, "Urls"),
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, _ => { }),
+            dialogService: new RecordingPlaylistUrlDialogService(), collectionInstall: _ => new CollectionInstall());
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        var pending = new ConcurrentStack<Action>();
+        hub.AttachPlaylistProgressSources(workspace, pending.Push, () => false);
+
+        Task first = workspace.RunPlaylistExternalPackageLookupAsync(
+            [CollectionRow(CollectionMd5s[0], "https://files.invalid/a.zip")]);
+        Task? second = null;
+        try
+        {
+            await first.WaitAsync(TestContext.CancellationToken);
+            Action lateCompletion = TakeLatestCollectionPresentation(pending);
+
+            second = workspace.RunPlaylistExternalPackageLookupAsync(
+                [CollectionRow(CollectionMd5s[1], "https://files.invalid/b.zip"), CollectionRow(CollectionMd5s[2])]);
+            await AwaitCollectionSignalAsync(downloadEntered.Task, second, "collection.next-progress-download");
+            TakeLatestCollectionPresentation(pending)();
+            OperationProgressRow parent = hub.Rows.Single(row => row.Key == "url");
+            Assert.AreEqual(0d, parent.Value);
+            Assert.AreEqual(2d, parent.Maximum);
+            Assert.IsTrue(parent.CanCancel);
+            OperationProgressRow child = hub.PlaylistCollectionRows.Single();
+            Assert.AreEqual(parent.Key, child.ParentKey);
+            StringAssert.Contains(child.Detail, "b.zip");
+
+            lateCompletion();
+            Assert.AreEqual(parent, hub.Rows.SingleOrDefault(row => row.Key == "url"), "前回の終端通知で今回の親行が変わりました。");
+            CollectionAssert.AreEqual(new[] { child }, hub.PlaylistCollectionRows.ToArray());
+
+            releaseDownload.TrySetResult();
+            await second.WaitAsync(TestContext.CancellationToken);
+            TakeLatestCollectionPresentation(pending)();
+            Assert.IsFalse(hub.Rows.Any(row => row.Key == "url"));
+            Assert.IsEmpty(hub.PlaylistCollectionRows);
+        }
+        finally
+        {
+            releaseDownload.TrySetResult();
+            await (second ?? first);
+        }
+    }
+
+    private static Action TakeLatestCollectionPresentation(ConcurrentStack<Action> pending)
+    {
+        Assert.IsTrue(pending.TryPop(out Action? apply), "表示へ渡す通知がありません。");
+        pending.Clear();
+        return apply;
+    }
+
     /// <summary>表の有効MD5を優先し、空または無効なMD5を解決済み譜面の有効MD5で補完します。重複行のURLの組を選択順に保ちます。確認辞退は通信と導入を開始しません。</summary>
     [TestMethod]
     public async Task CollectionSelection_SnapshotsRowPairsAndConfirmsBeforeSideEffects()

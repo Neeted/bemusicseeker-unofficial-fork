@@ -18,6 +18,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
     private DropInstallQueueStatusSnapshot dropInstallQueueStatus = new();
     private InstallEstimationProgressSnapshot installEstimationProgress = new();
     private PlaylistUrlDownloadStatusSnapshot playlistUrlDownloadStatus = PlaylistUrlDownloadStatusSnapshot.Inactive;
+    private PlaylistUrlDownloadStatusSnapshot latestPlaylistUrlDownloadStatus = PlaylistUrlDownloadStatusSnapshot.Inactive;
     private MaintenanceWorkflowProgress maintenanceProgress;
     private ChartMaintenanceKind maintenanceKind;
     private FolderAutoRenameProgressSnapshot renameProgress;
@@ -119,7 +120,10 @@ public sealed class OperationProgressHubViewModel : ViewModel
         };
     }
 
-    /// <summary>プレイリストの生産元別通知を、その画面の排出先へ接続します。</summary>
+    /// <summary>
+    /// プレイリストの生産元別通知を、その画面の排出先へ接続します。
+    /// URL取得と自動収集では最後に受信した通知だけを、親子行へまとめて反映します。
+    /// </summary>
     internal void AttachPlaylistProgressSources(PlaylistWorkspaceViewModel playlistWorkspace,
         Action<Action> dispatchPresentationAction, Func<bool> shellClosingPredicate)
     {
@@ -135,15 +139,20 @@ public sealed class OperationProgressHubViewModel : ViewModel
         isShellClosing = shellClosingPredicate;
         playlistProgressSourcesAttached = true;
         playlistWorkspace.PlaylistSyncProgressChanged += PlaylistWorkspacePlaylistSyncProgressChanged;
-        playlistWorkspace.PlaylistUrlDownloadStatusChanged += (_, snapshot) => dispatchPlaylistProgressAction(() =>
+        playlistWorkspace.PlaylistUrlDownloadStatusChanged += (_, snapshot) =>
         {
-            if (isShellClosing())
+            // 作業側で直列に発行される通知も、UIへの即時反映と予約の違いで適用順が逆転し得ます。
+            Volatile.Write(ref latestPlaylistUrlDownloadStatus, snapshot);
+            dispatchPlaylistProgressAction(() =>
             {
-                return;
-            }
+                if (isShellClosing() || !ReferenceEquals(snapshot, Volatile.Read(ref latestPlaylistUrlDownloadStatus)))
+                {
+                    return;
+                }
 
-            UpdatePlaylistUrlDownloadStatus(snapshot);
-        });
+                UpdatePlaylistUrlDownloadStatus(snapshot);
+            });
+        };
     }
 
     /// <summary>受信した親の件数と実作業の一覧をまとめて置換し、終了した作業を表示から取り除きます。</summary>
