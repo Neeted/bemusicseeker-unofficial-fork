@@ -21,19 +21,18 @@ LR2の個人成績は、選択したローカルのスコアDBから表示する
 
 ## 生成済みの UNSENT SONGS の扱い
 
-LR2の補助フォルダには引き続き `MY BEST`、`NEW SONGS`、`REMOVED SONGS` を出力する。`UNSENT SONGS` は生成対象から外し、旧版で生成したものは、その表が次に正常に再生成されたときに撤去する。[補助フォルダの仕様](../spec/playlist/lr2-custom-folders.md#出力除外と種類)
+LR2の補助フォルダから `UNSENT SONGS` の定義を外し、`MY BEST`、`NEW SONGS`、`REMOVED SONGS` を出力する。生成済みの定義の撤去は、既存の「LR2カスタムフォルダの出力修復」に任せる。[補助フォルダの仕様](../spec/playlist/lr2-custom-folders.md#出力除外と種類)・[修復と一括反映](../spec/playlist/lr2-custom-folders.md#修復と一括反映)
 
-定義ファイル（`.lr2folder`）の名前は連番である。旧 `UNSENT SONGS` と同じ番号に `REMOVED SONGS` が繰り上がる場合、末尾のファイルだけを消すと、古い未送信検索のSQLがディスクに残る。また、全体同期にはファイルの更新時刻が分かれば本文を再利用する経路がある。旧版で未送信出力をOFFにして同期した場合も、DBの出力状態だけでは古い本文の有無を判別できない。[定義の生成順](../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs)・[定義ファイルの再利用条件](../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputOwner.cs)
-
-- 補助フォルダの予定ファイル数、生成SQL、出力設定から未送信を外す。`playlist_custom_folder_output_status` から旧列 `enable_unsent` を外し、既存のスキーマ照合を使って旧形式の**出力状態表だけ**を作り直す。旧版でOFFだった表も、初回は出力を再確認する対象になる。プレイリスト本体・順位・楽曲の各表は引き継ぐ。[出力状態表の準備](../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs)
-- 単表の明示再出力、起動時の部分修復、全体同期のどの入口が先でも、現在の出力状態を確認できない対象表は、期待する定義の本文を書き直す。既存の出力・同期処理で余分な管理ファイルを取り除き、`song.db` の `folder` 行も新しい定義に揃える。処理に失敗した表を更新済み扱いにせず、次の通常の再生成に引き継ぐ。更新済みの表には従来の差分判定を使う。[出力の一括準備](../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputMaintenanceOwner.cs)
-- 対象は、登録済みの表から出力先を特定でき、既存の所有・衝突検査に通る範囲とする。管理外の同名ファイルやフォルダ行をタイトルで一括削除しない。[管理領域の整理](../spec/playlist/lr2-custom-folders.md#管理領域の整理)
+前回の出力状態は、表ごとに `playlist_custom_folder_output_status.enable_unsent` に記録されている。利用者向けの未送信検出設定を廃止した後もこの列を使い、新版が期待する値と正常出力後に保存する値をともに0とする。前回の保存値が1（ON）の表は、次の通常修復で出力内容の変更が検出される。前回の保存値が0（OFF）の表は、この項目が一致するため、ほかの出力条件だけで修復の要否が決まる。[出力状態の比較と保存](../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputStatusOwner.cs)
 
 ## 実装順と検証
 
 ### 1. 未送信フォルダの出力を終了する
 
-補助フォルダから本人IR用の表と設定への依存を外してから、上記の手順で旧出力を更新する。旧形式の状態行があるDBと、状態行のないDBで、それぞれ生成済みの定義を用意する。ファイルの更新時刻が分かっていても、同じ連番の本文が `REMOVED SONGS` に変わり、余ったファイルと旧DB行が消えることを確認する。管理外の同名定義と、次の無変更同期でのファイル更新時刻も照合する。[既存の出力・DB照合テスト](../../tests/BeMusicSeeker.Core.Tests/MainWindow/ApplicationCompositionAdmissionTests.cs)
+`UNSENT SONGS` 用の生成SQLと予定ファイル数への加算を外す。表の再読込みから通常修復を実行し、次の2点を確認する。[通常修復の既存テスト](../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs)
+
+1. **前回ONの表**では、定義ファイル（`.lr2folder`）の本文と `song.db` の `folder` 行が、新しい補助フォルダの定義に揃う。旧 `UNSENT SONGS` と同じ連番に繰り上がった `REMOVED SONGS` は、そのファイルを開いてタイトルと検索SQLも確認する。
+2. **前回OFFの表**では、ほかの出力条件に変更がなければファイルを書き直さない。修復前後で定義ファイルの更新時刻が変わらないことを確認する。
 
 ### 2. 本人IRの取得と未送信表示を廃止する
 
