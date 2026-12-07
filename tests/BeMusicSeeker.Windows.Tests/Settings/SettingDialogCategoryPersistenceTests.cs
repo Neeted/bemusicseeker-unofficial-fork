@@ -1225,7 +1225,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                 try
                 {
                     window = OpenSettingsWindow(scope, owner.SettingDialog);
-                    owner.SettingDialog.UseBeatorajaScoreDb = true;
+                    owner.SettingDialog.ScoreSource = ActiveScoreSource.Beatoraja;
                     var text = (TextBox)GetCategoryControl(window, "Install", "FolderNameFormat").Control;
                     text.SetCurrentValue(TextBox.TextProperty, "%ARTIST% - %TITLE%");
                     Assert.AreNotEqual("%ARTIST% - %TITLE%", TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config")).FolderNameFormat);
@@ -1242,7 +1242,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                     slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent, Source = slider });
                     Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config"));
                     Assert.AreEqual(31d, fresh.CustomTableRowHeight);
-                    Assert.IsFalse(fresh.UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Lr2, fresh.ScoreSource);
                     ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAbout");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     var about = (FrameworkElement)SettingsTabs.SelectedPage(window);

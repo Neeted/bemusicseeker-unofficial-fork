@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Processes;
+using BeMusicSeeker.ViewModels;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -279,7 +280,7 @@ internal static class DesktopScenarioUi
     {
         string[] ids =
         [
-            "SettingsCategoryGeneral", "SettingsCategoryAppearance", "SettingsCategoryPlayback", "SettingsCategoryAudio",
+            "SettingsCategoryGeneral", "SettingsCategoryPlayerIntegration", "SettingsCategoryAppearance", "SettingsCategoryPlayback", "SettingsCategoryAudio",
             "SettingsCategoryRecording", "SettingsCategoryPlaylist", "SettingsCategoryInstall", "SettingsCategoryBackup",
             "SettingsCategoryAdvanced", "SettingsCategoryRightClick", "SettingsCategoryAbout"
         ];
@@ -387,8 +388,8 @@ internal static class DesktopScenarioUi
             using (Keyboard.Pressing(modifier)) { input(); }
         }
 
-        const int appearance = 1;
-        const int about = 10;
+        const int appearance = (int)SettingsCategory.Appearance;
+        const int about = (int)SettingsCategory.About;
         items[appearance].Patterns.SelectionItem.Pattern.Select();
         _ = Retry.WhileFalse(() => items[appearance].Patterns.SelectionItem.Pattern.IsSelected.Value,
             timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false);
@@ -439,7 +440,7 @@ internal static class DesktopScenarioUi
         WaitSelected(about, "End");
         Gate("before Home");
         Keyboard.Type(VirtualKeyShort.HOME);
-        WaitSelected(0, "Home");
+        WaitSelected((int)SettingsCategory.General, "Home");
 
         // 本文から Ctrl+Tab / Ctrl+Shift+Tab: 次・前の有効なタブへ循環し、フォーカスは新しく選択したページの内側へ移る。
         // Ctrl+Tab の後もフォーカスは本文にあるため、続く Ctrl+Shift+Tab も本文からの操作になる。
@@ -453,7 +454,7 @@ internal static class DesktopScenarioUi
         WaitFocus(contentButton, "Ctrl+Tabの前");
         Gate("before Ctrl+Tab from content");
         WithModifier(VirtualKeyShort.CONTROL, () => Keyboard.Type(VirtualKeyShort.TAB));
-        WaitSelectedWithFocusInPage(0, "本文からのCtrl+Tab（末尾の次は先頭）");
+        WaitSelectedWithFocusInPage((int)SettingsCategory.General, "本文からのCtrl+Tab（末尾の次は先頭）");
         Gate("before Ctrl+Shift+Tab");
         WithModifier(VirtualKeyShort.CONTROL, () => WithModifier(VirtualKeyShort.SHIFT, () => Keyboard.Type(VirtualKeyShort.TAB)));
         WaitSelectedWithFocusInPage(about, "本文からのCtrl+Shift+Tab（先頭の前は末尾）");

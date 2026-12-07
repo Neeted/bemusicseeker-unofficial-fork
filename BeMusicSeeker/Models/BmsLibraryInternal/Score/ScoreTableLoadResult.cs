@@ -3,12 +3,15 @@ using System.Collections.Generic;
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 /// <summary>
-/// アプリ内で有効化されている score source を表します。
+/// 通常成績とプレイログの取得元です。
 /// </summary>
 internal enum ActiveScoreSource
 {
+    /// <summary>読込み時に利用可能な取得元がない状態です。</summary>
     None,
+    /// <summary>LR2の成績と履歴を使います。</summary>
     Lr2,
+    /// <summary>beatorajaの成績と履歴を使います。</summary>
     Beatoraja
 }
 

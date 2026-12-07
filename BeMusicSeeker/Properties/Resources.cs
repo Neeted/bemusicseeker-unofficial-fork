@@ -1523,7 +1523,9 @@ public class Resources
 
     public static string Beatoraja_integration => ResourceManager.GetString("Beatoraja_integration", resourceCulture);
 
-    public static string Use_beatoraja_scoreDB => ResourceManager.GetString("Use_beatoraja_scoreDB", resourceCulture);
+    public static string Player_integration => ResourceManager.GetString("Player_integration", resourceCulture);
+    public static string Score_and_play_history_source => ResourceManager.GetString("Score_and_play_history_source", resourceCulture);
+    public static string Settings_lr2_score_source_requires_linked_mode => ResourceManager.GetString("Settings_lr2_score_source_requires_linked_mode", resourceCulture);
 
     public static string Use_beatoraja_bmt_output => ResourceManager.GetString("Use_beatoraja_bmt_output", resourceCulture);
 
@@ -3116,7 +3118,7 @@ public class Resources
     /// <summary>保留パッケージの導入操作を案内するローカライズ済み文言を取得します。</summary>
     public static string Confirm_NewPackageInstall => ResourceManager.GetString("Confirm_NewPackageInstall", resourceCulture);
 
-    /// <summary>スコアDBが設定されていません。一般設定でプレイヤーとスコアDBを選択してください。</summary>
+    /// <summary>スコアDBが設定されていません。設定の「プレイヤー連携」で取得元を選んでください。beatorajaを使う場合は同じページでプレイヤーを選び、LR2を使う場合は「一般」で動作モードを「LR2 連携」にしてください。</summary>
     public static string Error_RecommendationScoreNotConfigured => ResourceManager.GetString("Error_RecommendationScoreNotConfigured", resourceCulture);
 
     /// <summary>選択中のスコアDBを読み込めませんでした。</summary>

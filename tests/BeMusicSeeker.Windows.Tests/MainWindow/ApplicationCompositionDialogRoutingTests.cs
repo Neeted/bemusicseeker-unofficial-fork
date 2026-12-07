@@ -259,7 +259,7 @@ public sealed class ApplicationCompositionDialogRoutingTests
             var others = new RecordingRootDialogService();
             Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaScoreDbPath = scoreDbPath;
             });
             var composition = new ApplicationComposition(

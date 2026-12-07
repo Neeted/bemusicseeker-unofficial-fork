@@ -211,7 +211,7 @@ public sealed class SettingsDialogBehaviorTests
             }
             Settings values = OpenPersistedSettings(directory.Path);
             values.BeatorajaRootPath = oldRoot;
-            values.UseBeatorajaScoreDb = oldUseScore;
+            values.ScoreSource = oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
             values.BeatorajaPlayerId = "old-player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "old-player", "score.db");
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "tables");
@@ -242,7 +242,7 @@ public sealed class SettingsDialogBehaviorTests
             harness.Dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = !keepFiles;
             harness.Dialog.RegisterBeatorajaBmtUrls = !registerUrls;
             harness.Dialog.BeatorajaBmtHashOutputMode = "PreferSha256Only";
-            harness.Dialog.UseBeatorajaScoreDb = draftUseScore;
+            harness.Dialog.ScoreSource = draftUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
             harness.Dialog.BeatorajaRootPath = newRoot;
             await harness.Dialog.CommitBeatorajaRootSettingsAsync();
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
@@ -260,8 +260,8 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(keepFiles, saved.KeepBeatorajaBmtFilesWhenOutputDisabled);
             Assert.AreEqual(registerUrls, saved.RegisterBeatorajaBmtUrls);
             Assert.AreEqual("new-player", saved.BeatorajaPlayerId);
-            Assert.AreEqual(oldUseScore, saved.UseBeatorajaScoreDb);
-            Assert.AreEqual(oldUseScore, harness.Dialog.UseBeatorajaScoreDb);
+            Assert.AreEqual(oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, saved.ScoreSource);
+            Assert.AreEqual(oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, harness.Dialog.ScoreSource);
             Assert.IsFalse(harness.Dialog.CanCancelBmtSettings);
             Assert.AreEqual(0, harness.State.InitializeCount);
             Assert.AreEqual(oldUseScore ? 1 : 0, harness.State.ScoreReloadCount);
@@ -303,7 +303,7 @@ public sealed class SettingsDialogBehaviorTests
             await harness.Dialog.CommitBmtSettingsAsync();
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             harness.Dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = !values.KeepBeatorajaBmtFilesWhenOutputDisabled;
-            harness.Dialog.UseBeatorajaScoreDb = true;
+            harness.Dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             harness.State.ThrowOnScoreReload = true;
             await harness.Dialog.CommitScoreSettingsAsync();
             Assert.IsTrue(harness.Dialog.IsScoreSelectionEnabled);
@@ -315,10 +315,22 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             Assert.AreEqual(0, dialogs.ConfirmationCount);
             harness.State.ThrowOnScoreReload = false;
-            harness.Dialog.UseBeatorajaScoreDb = false;
+            harness.Dialog.BeatorajaPlayerId = "missing-score";
+            Assert.IsFalse(harness.Dialog.IsScoreSelectionValid);
+            string settingsPath = Path.Combine(directory.Path, "user.config");
+            byte[] beforeInvalidPlayer = File.ReadAllBytes(settingsPath);
+            await harness.Dialog.CommitScoreSettingsAsync();
+            CollectionAssert.AreEqual(beforeInvalidPlayer, File.ReadAllBytes(settingsPath));
+            Assert.AreEqual(1, harness.State.ScoreReloadCount);
+            Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource);
+
+            harness.Dialog.ScoreSource = ActiveScoreSource.Lr2;
             await harness.Dialog.CommitScoreSettingsAsync();
             Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-            Assert.IsFalse(fresh.UseBeatorajaScoreDb);
+            Assert.AreEqual(ActiveScoreSource.Lr2, fresh.ScoreSource);
+            Assert.AreEqual("player", fresh.BeatorajaPlayerId);
+            Assert.AreEqual(Path.Combine(root, "player", "player", "score.db"), fresh.BeatorajaScoreDbPath);
+            Assert.AreEqual("missing-score", harness.Dialog.BeatorajaPlayerId);
             Assert.AreEqual(root, fresh.BeatorajaRootPath);
             Assert.IsTrue(harness.Dialog.CanCancelBmtSettings);
             Assert.AreEqual(2, harness.State.ScoreReloadCount);
@@ -328,7 +340,7 @@ public sealed class SettingsDialogBehaviorTests
             CollectionAssert.AreEqual(savedScoreSettings, File.ReadAllBytes(Path.Combine(directory.Path, "user.config")));
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             harness.Workspace.ThrowOnBmt = false;
-            harness.Dialog.UseBeatorajaScoreDb = true;
+            harness.Dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             harness.Dialog.BeatorajaPlayerId = "missing-score";
             Assert.IsFalse(harness.Dialog.IsScoreSelectionValid);
             await harness.Dialog.CommitBmtSettingsAsync();
@@ -339,7 +351,7 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(0, dialogs.ConfirmationCount);
             Assert.AreEqual(2, failures.Count);
             // 確定済みscoreが外部操作で不備となった場合も、BMTだけの明示更新を受け付けます。
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             File.Delete(values.BeatorajaScoreDbPath);
             int scoreCalls = harness.State.ScoreReloadCount;
@@ -348,9 +360,95 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(3, harness.Workspace.BmtRequests.Count);
             Assert.AreEqual("missing-score", harness.Dialog.BeatorajaPlayerId);
             Assert.AreEqual(otherRoot, harness.Dialog.BeatorajaRootPath);
-            Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UseBeatorajaScoreDb);
+            Assert.AreEqual(ActiveScoreSource.Beatoraja, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).ScoreSource);
             Assert.AreEqual(2, failures.Count);
         }, nameof(ScoreConfirmation_KeepsRootAndBmtCandidatesAndNeverRestartsBmt));
+    }
+
+    /// <summary>取得元の両方向の切替でuser.configの置換に失敗した場合、稼働中と再読込みの確定値が保たれ、再取得せず、未確定の入力を残して次の明示操作を受け付けます。</summary>
+    /// <remarks>実providerと設定の局所確定を接続します。成績処理は呼出し回数で観測し、画面の入力経路と成功時の保存範囲は別ケースが確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ScoreSourceCommit_SaveFailureKeepsConfirmedSettingsAndCandidate(bool selectBeatoraja)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "score-source-save-failure");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string settingsPath = Path.Combine(directory.Path, "user.config");
+            string root = CreateBeatorajaRoot(directory.Path, "saved");
+            ActiveScoreSource confirmedSource = selectBeatoraja ? ActiveScoreSource.Lr2 : ActiveScoreSource.Beatoraja;
+            ActiveScoreSource requestedSource = selectBeatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
+            const string confirmedPlayer = "player";
+            string confirmedScoreDb = Path.Combine(root, "player", confirmedPlayer, "score.db");
+            const string otherPlayer = "next-player";
+            string requestedPlayer = selectBeatoraja ? otherPlayer : confirmedPlayer;
+            string requestedScoreDb = confirmedScoreDb;
+            if (selectBeatoraja)
+            {
+                File.Delete(confirmedScoreDb);
+                string playerDirectory = Directory.CreateDirectory(Path.Combine(root, "player", otherPlayer)).FullName;
+                requestedScoreDb = Path.Combine(playerDirectory, "score.db");
+                File.WriteAllBytes(requestedScoreDb, []);
+            }
+            values.ScoreSource = confirmedSource;
+            values.BeatorajaRootPath = root;
+            values.BeatorajaPlayerId = confirmedPlayer;
+            values.BeatorajaScoreDbPath = confirmedScoreDb;
+            values.Save();
+
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            dialog.EnableBeatorajaBmtOutput = true;
+            dialog.ScoreSource = requestedSource;
+            if (selectBeatoraja)
+            {
+                // 旧プレイヤーでは選択が成立しないため、候補を保持した画面から別のプレイヤーを選べます。
+                Assert.IsFalse(dialog.IsScoreSelectionValid);
+                dialog.BeatorajaPlayerId = requestedPlayer;
+            }
+            Assert.IsTrue(dialog.IsScoreSelectionValid);
+            Assert.IsTrue(dialog.HasScoreSelectionChanges);
+
+            byte[] before = File.ReadAllBytes(settingsPath);
+            using (File.Open(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                await dialog.CommitScoreSettingsAsync();
+
+                Assert.AreEqual(1, failures.Count);
+                Assert.IsInstanceOfType<PortableSettingsException>(failures[0]);
+                var failure = (PortableSettingsException)failures[0];
+                Assert.AreEqual("Save", failure.Operation);
+                Assert.AreEqual(settingsPath, failure.FilePath);
+                foreach (Settings confirmed in new[] { values, TestSettingsFactory.OpenSettings(settingsPath) })
+                {
+                    Assert.AreEqual(confirmedSource, confirmed.ScoreSource);
+                    Assert.AreEqual(confirmedPlayer, confirmed.BeatorajaPlayerId);
+                    Assert.AreEqual(confirmedScoreDb, confirmed.BeatorajaScoreDbPath);
+                    Assert.IsFalse(confirmed.EnableBeatorajaBmtOutput);
+                }
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(settingsPath));
+            }
+
+            Assert.AreEqual(requestedSource, dialog.ScoreSource);
+            Assert.AreEqual(requestedPlayer, dialog.BeatorajaPlayerId);
+            Assert.AreEqual(requestedScoreDb, dialog.BeatorajaScoreDbPath);
+            Assert.IsTrue(dialog.EnableBeatorajaBmtOutput);
+            Assert.IsTrue(dialog.IsScoreSelectionEnabled);
+            Assert.IsTrue(dialog.HasScoreSelectionChanges);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(0, harness.State.ScoreReloadCount);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(settingsPath), "ロック解除だけでは再試行しません。");
+
+            dialog.ScoreSource = confirmedSource;
+            dialog.ScoreSource = requestedSource;
+            await dialog.CommitScoreSettingsAsync();
+            Assert.AreEqual(1, failures.Count);
+            Assert.AreEqual(1, harness.State.ScoreReloadCount);
+            Assert.AreEqual(requestedSource, TestSettingsFactory.OpenSettings(settingsPath).ScoreSource);
+        }, nameof(ScoreSourceCommit_SaveFailureKeepsConfirmedSettingsAndCandidate));
     }
 
     /// <summary>BMT/scoreの過去失敗後も通常LR2確定へ進み、確認中に要求した別の設定実操作だけを拒否します。独立score保存と無関係な同期保存も維持します。</summary>
@@ -378,7 +476,7 @@ public sealed class SettingsDialogBehaviorTests
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "table");
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             int restarts = 0;
             var failures = new List<Exception>();
@@ -406,9 +504,9 @@ public sealed class SettingsDialogBehaviorTests
                 if (bmtFails)
                 {
                     await harness.Dialog.CommitScoreSettingsAsync();
-                    harness.Dialog.UseBeatorajaScoreDb = false;
+                    harness.Dialog.ScoreSource = ActiveScoreSource.Lr2;
                     await harness.Dialog.CommitScoreSettingsAsync();
-                    Assert.IsFalse(values.UseBeatorajaScoreDb, "BMT未了でも独立したscore使用切替は保存できます。");
+                    Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource, "BMT未了でも独立したscore使用切替は保存できます。");
                     Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
                 }
                 else { Assert.IsTrue(harness.Dialog.IsScoreSelectionEnabled); }
@@ -472,7 +570,7 @@ public sealed class SettingsDialogBehaviorTests
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "table");
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             var failures = new List<Exception>();
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
@@ -1246,7 +1344,7 @@ public sealed class SettingsDialogBehaviorTests
             Task operation;
             switch (section)
             {
-                case "score": dialog.BeatorajaPlayerId = "next-player"; dialog.UseBeatorajaScoreDb = true; operation = dialog.CommitScoreSettingsAsync(); break;
+                case "score": dialog.BeatorajaPlayerId = "next-player"; dialog.ScoreSource = ActiveScoreSource.Beatoraja; operation = dialog.CommitScoreSettingsAsync(); break;
                 case "bmt": dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = true; operation = dialog.CommitBmtSettingsAsync(); break;
                 case "root": dialog.BeatorajaRootPath = nextRoot; operation = dialog.CommitBeatorajaRootSettingsAsync(); break;
                 default: dialog.LR2CustomFolderOutputDir = nextOutput; operation = dialog.CommitOutputSettingsAsync("normal"); break;
@@ -1271,7 +1369,7 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(dialog.UseExternalPanelImage);
                 Assert.IsFalse(values.UseExternalPanelImage);
                 Assert.AreEqual(values.BeatorajaRootPath, dialog.BeatorajaRootPath);
-                Assert.AreEqual(values.UseBeatorajaScoreDb, dialog.UseBeatorajaScoreDb);
+                Assert.AreEqual(values.ScoreSource, dialog.ScoreSource);
                 Assert.AreEqual(values.BeatorajaPlayerId, dialog.BeatorajaPlayerId);
                 Assert.AreEqual(values.BeatorajaScoreDbPath, dialog.BeatorajaScoreDbPath);
                 Assert.IsFalse(dialog.HasScoreSelectionChanges);
@@ -1279,11 +1377,11 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(values.LR2CustomFolderOutputBaseDir, dialog.LR2CustomFolderOutputDir);
                 if (section == "score")
                 {
-                    Assert.IsTrue(values.UseBeatorajaScoreDb); Assert.AreEqual(nextScore, values.BeatorajaScoreDbPath); Assert.IsTrue(dialog.IsScoreSelectionEnabled);
+                    Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource); Assert.AreEqual(nextScore, values.BeatorajaScoreDbPath); Assert.IsTrue(dialog.IsScoreSelectionEnabled);
                     harness.State.ThrowOnScoreReload = false;
-                    dialog.UseBeatorajaScoreDb = false;
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     await dialog.CommitScoreSettingsAsync();
-                    Assert.IsFalse(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Lr2, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).ScoreSource);
                 }
                 if (section == "bmt") { Assert.IsTrue(values.KeepBeatorajaBmtFilesWhenOutputDisabled); }
                 if (section == "root") { Assert.AreEqual(nextRoot, values.BeatorajaRootPath); }
@@ -2075,7 +2173,7 @@ public sealed class SettingsDialogBehaviorTests
         Settings values = TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config"));
         string bms = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
         values.OperationModeLR2DB = false; values.StandaloneBmsRootPaths = bms; values.BMSRootPath = bms; values.BMSInstallDir = bms;
-        values.BeatorajaRootPath = string.Empty; values.UseBeatorajaScoreDb = false; values.EnableBeatorajaBmtOutput = false;
+        values.BeatorajaRootPath = string.Empty; values.ScoreSource = ActiveScoreSource.Lr2; values.EnableBeatorajaBmtOutput = false;
         values.UseExternalPanelImage = false; values.UsePlayeruBMplay = false; values.UsePlayerLR2body = false; values.UsePlayerBMIIDXView = false;
         values.ScanBmsFilesOnStartup = false; values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
         values.Save(); return values;

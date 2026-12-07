@@ -4,27 +4,20 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using BeMusicSeeker.ViewModels;
 
 namespace BeMusicSeeker.Views.Settings.Pages;
 
 /// <summary>
-/// Hosts general, LR2, and beatoraja settings for the shared settings edit session.
+/// 言語、動作モード、LR2環境、BMSディレクトリを編集するページです。
 /// </summary>
 public partial class GeneralSettingsPage : UserControl
 {
     /// <summary>
-    /// Initializes the general settings page.
+    /// 一般ページを初期化します。
     /// </summary>
     public GeneralSettingsPage()
     {
         InitializeComponent();
-    }
-
-    private SettingsDialogViewModel GetViewModel()
-    {
-        return DataContext as SettingsDialogViewModel
-            ?? throw new InvalidOperationException("Setting dialog view model is unavailable.");
     }
 
     private SettingsWindow GetSettingsWindow()
@@ -49,32 +42,6 @@ public partial class GeneralSettingsPage : UserControl
         catch (Exception exception)
         {
             await settingsWindow.HandleSettingsRouteFailureAsync(exception, "operation mode selection");
-        }
-    }
-
-    private async void resyncLr2SongDbSyncDataButtonClicked(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            await settingsWindow.HandleLr2SongDbSyncDataResyncAsync(reportFailure: true);
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "LR2 manual resync");
-        }
-    }
-
-    private async void installOrRepairLr2PlayHistorySchemaButtonClicked(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            await settingsWindow.HandleInstallOrRepairLr2PlayHistorySchemaAsync(reportFailure: true);
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "LR2 play history schema installation");
         }
     }
 
@@ -127,32 +94,6 @@ public partial class GeneralSettingsPage : UserControl
         catch (Exception ex)
         {
             await settingsWindow.HandleSettingsRouteFailureAsync(ex, "LR2 configuration picker");
-        }
-    }
-
-    private async void browseBeatorajaRootPathButtonClick(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            await settingsWindow.HandleBrowseBeatorajaRootPathAsync(reportFailure: true);
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "beatoraja root folder picker");
-        }
-    }
-
-    private async void importBeatorajaTableUrlsButtonClick(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            await settingsWindow.HandleImportBeatorajaTableUrls(reportFailure: true);
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "beatoraja table URL import");
         }
     }
 

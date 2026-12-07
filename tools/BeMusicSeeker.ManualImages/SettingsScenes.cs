@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Localization;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Update;
@@ -36,7 +37,7 @@ internal static partial class SettingsScenes
             values.Lang = capture.Culture.Name;
             values.LangDisplayName = cultures.Cultures.First(entry => entry.Value == values.Lang).Key;
             values.OperationModeLR2DB = false;
-            values.UseBeatorajaScoreDb = false;
+            values.ScoreSource = ActiveScoreSource.Lr2;
             values.EnableBeatorajaBmtOutput = false;
             values.UseExternalPanelImage = false;
             values.UsePlayeruBMplay = false;
@@ -110,6 +111,10 @@ internal static partial class SettingsScenes
         UserControl general = SelectPage(window, "General", Resources.General);
         Require(VisualChildren<ListBox>(general).Any(list => list.Items.Contains(songs)), "確定済みの見本 BMS ディレクトリ");
         SavePage(capture, window, general, "settings-general", Resources.Settings_environment, Resources.Standalone_BMSDirectories);
+
+        UserControl integration = SelectPage(window, "PlayerIntegration", Resources.Player_integration);
+        Require(Find<RadioButton>(integration, "lr2ScoreSourceRadioButton").IsChecked == true, "取得元に選択された LR2");
+        SavePage(capture, window, integration, "settings-player-integration", Resources.Score_and_play_history_source, Resources.Lr2_song_db_sync_data_resync);
 
         UserControl appearance = SelectPage(window, "Appearance", Resources.Appearance);
         Require(Find<ComboBox>(appearance, "appearanceFontComboBox").SelectedItem is not null, "アプリのフォント選択値");

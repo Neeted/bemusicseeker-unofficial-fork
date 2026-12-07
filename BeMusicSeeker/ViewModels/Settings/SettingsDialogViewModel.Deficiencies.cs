@@ -197,12 +197,12 @@ public partial class SettingsDialogViewModel
         }
         bool beatorajaRootValid = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath);
         // スコアDBは確定ルートから解決するため、ルートが無効な間はルートの項目だけを示します。
-        if (settings.UseBeatorajaScoreDb && beatorajaRootValid && !IsBeatorajaScoreDbPathValid(settings.BeatorajaScoreDbPath))
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath); }
-        if ((settings.UseBeatorajaScoreDb || settings.EnableBeatorajaBmtOutput) && !beatorajaRootValid)
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath); }
+        if (settings.ScoreSource == ActiveScoreSource.Beatoraja && beatorajaRootValid && !IsBeatorajaScoreDbPathValid(settings.BeatorajaScoreDbPath))
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath); }
+        if ((settings.ScoreSource == ActiveScoreSource.Beatoraja || settings.EnableBeatorajaBmtOutput) && !beatorajaRootValid)
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath); }
         if (settings.EnableBeatorajaBmtOutput && beatorajaRootValid && string.IsNullOrWhiteSpace(BeatorajaConfigService.GetTablePath(settings.BeatorajaRootPath)))
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaBmtTablePath); }
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaBmtTablePath); }
         if (settings.UseExternalPanelImage && !IsStagefilePathValid(settings.StagefilePath))
         { Add(SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath); }
         if (settings.UsePlayeruBMplay && !IsuBMplayPathValid(settings.uBMplayPath))
@@ -331,7 +331,8 @@ public partial class SettingsDialogViewModel
     /// </summary>
     private string GetCandidateUnmetReason(SettingsDeficiencyField field) => field switch
     {
-        SettingsDeficiencyField.BeatorajaScoreDb => ScoreCandidateUnmetReason,
+        SettingsDeficiencyField.BeatorajaRoot or SettingsDeficiencyField.BeatorajaScoreDb
+            => GetScoreCandidateUnmetReason(out SettingsDeficiencyField unmetField) is string reason && field == unmetField ? reason : null,
         SettingsDeficiencyField.BeatorajaBmtOutput => BmtCandidateUnmetReason,
         SettingsDeficiencyField.ExternalImage => imageUseExternalPanelImage && !IsStagefilePathValid(imageStagefilePath) ? Resources.Error_InvalidStagefilePath : null,
         SettingsDeficiencyField.PlayeruBMplay => externalPlayerUsePlayeruBMplay ? ExternalPlayerValidationError : null,
@@ -343,9 +344,17 @@ public partial class SettingsDialogViewModel
     };
 
     /// <summary>スコアの候補が未成立の理由です。確定ルートが無効ならルート、それ以外はスコアDBの理由です。</summary>
-    private string ScoreCandidateUnmetReason => IsScoreSelectionValid ? null
-        : BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath)
-            ? Resources.Error_InvalidBeatorajaScoreDbPath : Resources.Error_InvalidBeatorajaRootPath;
+    private string GetScoreCandidateUnmetReason(out SettingsDeficiencyField field)
+    {
+        field = SettingsDeficiencyField.BeatorajaScoreDb;
+        if (!IsBeatorajaScoreSourceSelected) { return null; }
+        if (!BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath))
+        {
+            field = SettingsDeficiencyField.BeatorajaRoot;
+            return Resources.Error_InvalidBeatorajaRootPath;
+        }
+        return IsBeatorajaScoreDbPathValid(scoreBeatorajaScoreDbPath) ? null : Resources.Error_InvalidBeatorajaScoreDbPath;
+    }
 
     /// <summary>BMTの候補が未成立の理由です。確定ルートが無効ならルート、表の出力先が得られなければ表の出力先の理由です。確定ボタンの可否と確定時の検査も同じ条件を使います。</summary>
     private string BmtCandidateUnmetReason

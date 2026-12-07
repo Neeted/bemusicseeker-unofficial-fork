@@ -693,7 +693,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         history.Execute("CREATE TABLE scorelog (sha256 TEXT NOT NULL, mode INTEGER, clear INTEGER, oldclear INTEGER, score INTEGER, oldscore INTEGER, combo INTEGER, oldcombo INTEGER, minbp INTEGER, oldminbp INTEGER, date INTEGER)");
                         history.Execute("INSERT INTO scorelog VALUES (?, 0, 4, 3, 100, 90, 50, 40, 5, 6, 1700000000)", sha256);
                     }
-                    values.UseBeatorajaScoreDb = true;
+                    values.ScoreSource = ActiveScoreSource.Beatoraja;
                     values.BeatorajaRootPath = playerRoot;
                     values.BeatorajaPlayerId = "selection";
                     values.BeatorajaScoreDbPath = scorePath;
@@ -8220,7 +8220,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 values.EnablePlaylistUrlCompletion = false;
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
                 values.UsePlayeruBMplay = false;

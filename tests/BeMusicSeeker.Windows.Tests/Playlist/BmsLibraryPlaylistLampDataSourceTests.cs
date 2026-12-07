@@ -34,7 +34,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
             string h1 = new('1', 64), h2 = new('2', 64), outside = new('3', 64);
             string pathA = CreateBeatorajaSource(Path.Combine(root, "A"), h1, h2, outside, 100, 180, 80, ClearType.CLEAR, ClearType.CLEAR, 150, new DateTime(2026, 8, 1));
             string pathB = CreateBeatorajaSource(Path.Combine(root, "B"), h1, h2, outside, 200, 360, 240, ClearType.HARD, ClearType.HARD, 100, new DateTime(2026, 8, 10));
-            settings.UseBeatorajaScoreDb = true;
+            settings.ScoreSource = ActiveScoreSource.Beatoraja;
             settings.BeatorajaScoreDbPath = pathA;
             var library = new TestBmsLibrary(databaseScope, songDbPath, settings: settings) { BmsCharts = [] };
             try
@@ -90,7 +90,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
         {
             ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
             string h1 = new('1', 64), h2 = new('2', 64);
-            settings.UseBeatorajaScoreDb = true;
+            settings.ScoreSource = ActiveScoreSource.Beatoraja;
             settings.BeatorajaScoreDbPath = CreateBeatorajaSource(root, h1, h2, new string('3', 64), 100, 180, 80, ClearType.CLEAR, ClearType.CLEAR, 150, new DateTime(2026, 8, 1));
             var library = new TestBmsLibrary(databaseScope, songDbPath, settings: settings) { BmsCharts = [] };
             int workCount = 0, notificationCount = 0;
@@ -187,7 +187,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
             Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.OperationModeLR2DB = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.BeatorajaRootPath = string.Empty;
             });
             MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create(settings);

@@ -237,7 +237,7 @@ public sealed class ScoreSnapshotPublicationTests
             db.DeleteAll<LR2ScoreDB.score>();
             foreach (int index in indices) { db.Insert(new LR2ScoreDB.score { hash = Hash(index), perfect = perfect, totalnotes = 100 }); }
         }
-        internal void UseBeatoraja() => options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = beatorajaPath };
+        internal void UseBeatoraja() => options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = beatorajaPath };
         internal void ClearBeatoraja() { using SQLiteConnectionEx db = database.DatabaseScope.OpenProviderConnection(beatorajaPath); db.Execute("DELETE FROM score"); }
         public void Dispose()
         {

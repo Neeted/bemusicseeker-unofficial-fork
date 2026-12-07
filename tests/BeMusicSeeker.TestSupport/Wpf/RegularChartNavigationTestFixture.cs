@@ -169,7 +169,7 @@ internal static class RegularChartNavigationTestFixture
             {
                 values.OperationModeLR2DB = false;
                 values.StartupSelectInstallPending = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
             });
             var tasks = new ProjectionTaskCollector(scheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher));
             MainWindowViewModel vm = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new NoOpSettingsEditSession(settings), uiScheduler: tasks,

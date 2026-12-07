@@ -40,7 +40,7 @@ public sealed class StartupSettingsSnapshotTests
         bool previousSkipInitPlaylistLoad = testSettings.SkipInitPlaylistLoad;
         bool previousStartupSelectInstallPending = testSettings.StartupSelectInstallPending;
         bool previousShowDuplicateFileCheckConfirmMsg = testSettings.ShowDuplicateFileCheckConfirmMsg;
-        bool previousUseBeatorajaScoreDb = testSettings.UseBeatorajaScoreDb;
+        ActiveScoreSource previousScoreSource = testSettings.ScoreSource;
         string previousBeatorajaRootPath = testSettings.BeatorajaRootPath;
         string previousBeatorajaPlayerId = testSettings.BeatorajaPlayerId;
         string previousBeatorajaScoreDbPath = testSettings.BeatorajaScoreDbPath;
@@ -56,7 +56,7 @@ public sealed class StartupSettingsSnapshotTests
             testSettings.SkipInitPlaylistLoad = true;
             testSettings.StartupSelectInstallPending = true;
             testSettings.ShowDuplicateFileCheckConfirmMsg = true;
-            testSettings.UseBeatorajaScoreDb = true;
+            testSettings.ScoreSource = ActiveScoreSource.Beatoraja;
             testSettings.BeatorajaRootPath = "beatoraja-root";
             testSettings.BeatorajaPlayerId = "player-id";
             testSettings.BeatorajaScoreDbPath = "beatoraja-score.db";
@@ -72,7 +72,7 @@ public sealed class StartupSettingsSnapshotTests
             Assert.IsTrue(snapshot.SkipInitPlaylistLoad);
             Assert.IsTrue(snapshot.StartupSelectInstallPending);
             Assert.IsTrue(snapshot.ShowDuplicateFileCheckConfirmMsg);
-            Assert.IsTrue(snapshot.UseBeatorajaScoreDb);
+            Assert.AreEqual(ActiveScoreSource.Beatoraja, snapshot.ScoreSource);
             Assert.AreEqual("beatoraja-root", snapshot.BeatorajaRootPath);
             Assert.AreEqual("player-id", snapshot.BeatorajaPlayerId);
             Assert.AreEqual("beatoraja-score.db", snapshot.BeatorajaScoreDbPath);
@@ -88,7 +88,7 @@ public sealed class StartupSettingsSnapshotTests
             testSettings.SkipInitPlaylistLoad = previousSkipInitPlaylistLoad;
             testSettings.StartupSelectInstallPending = previousStartupSelectInstallPending;
             testSettings.ShowDuplicateFileCheckConfirmMsg = previousShowDuplicateFileCheckConfirmMsg;
-            testSettings.UseBeatorajaScoreDb = previousUseBeatorajaScoreDb;
+            testSettings.ScoreSource = previousScoreSource;
             testSettings.BeatorajaRootPath = previousBeatorajaRootPath;
             testSettings.BeatorajaPlayerId = previousBeatorajaPlayerId;
             testSettings.BeatorajaScoreDbPath = previousBeatorajaScoreDbPath;

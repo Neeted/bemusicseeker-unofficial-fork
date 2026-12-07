@@ -369,6 +369,23 @@ public sealed class DialogPresentationTests
                     settings.UpdateLayout();
                     Assert.IsTrue(FindVisualDescendants<RadioButton>(settings).Any(radio => radio.TemplatedParent == null));
                     AssertCanonicalRadioButtonRoles(fixture);
+                    ((TabControl)settings.FindName("settingsNavigation")).SelectedItem = settings.FindName("navigationPlayerIntegration");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    settings.UpdateLayout();
+                    AssertCanonicalRadioButtonRoles(fixture);
+                    foreach (ButtonExpectation expectation in new[]
+                    {
+                        ButtonWithAutomationId("SettingsResyncLr2SongDb", DialogButtonRole.Neutral, "settings resync song database"),
+                        ButtonWithAutomationId("SettingsInstallOrRepairLr2PlayHistorySchema", DialogButtonRole.Neutral, "settings install or repair schema"),
+                        ButtonWithAutomationId("SettingsImportBeatorajaTableUrls", DialogButtonRole.Quiet, "settings import table URLs"),
+                        ButtonWithAutomationId("SettingsConfirmbmt", DialogButtonRole.Primary, "settings confirm BMT output"),
+                        ButtonWithAutomationId("SettingsCancelbmt", DialogButtonRole.Quiet, "settings discard BMT candidates"),
+                    })
+                    {
+                        Button button = FindVisualDescendants<Button>(settings).Single(candidate =>
+                            AutomationProperties.GetAutomationId(candidate) == expectation.AutomationId);
+                        AssertCanonicalButtonRole(fixture, button, expectation);
+                    }
                     ((TabControl)settings.FindName("settingsNavigation")).SelectedItem = settings.FindName("navigationRightClick");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     settings.UpdateLayout();
@@ -1085,11 +1102,6 @@ public sealed class DialogPresentationTests
                 ButtonWithAutomationId("SettingsRemoveBmsSearchRoot", DialogButtonRole.Quiet, "settings remove BMS root"),
                 ButtonWithAutomationId("SettingsConfirmbms", DialogButtonRole.Primary, "settings confirm BMS roots"),
                 ButtonWithAutomationId("SettingsCancelbms", DialogButtonRole.Quiet, "settings discard BMS root candidates"),
-                ButtonWithAutomationId("SettingsResyncLr2SongDb", DialogButtonRole.Neutral, "settings resync song database"),
-                ButtonWithAutomationId("SettingsInstallOrRepairLr2PlayHistorySchema", DialogButtonRole.Neutral, "settings install or repair schema"),
-                ButtonWithAutomationId("SettingsImportBeatorajaTableUrls", DialogButtonRole.Quiet, "settings import table URLs"),
-                ButtonWithAutomationId("SettingsConfirmbmt", DialogButtonRole.Primary, "settings confirm BMT output"),
-                ButtonWithAutomationId("SettingsCancelbmt", DialogButtonRole.Quiet, "settings discard BMT candidates"),
             ],
             allowsSettingsControlAliases: true,
             cleanup: owner.SettingDialog.Dispose);

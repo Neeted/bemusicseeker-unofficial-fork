@@ -269,7 +269,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
                         if (!empty) { db.Insert(new LR2ScoreDB.score { hash = Md5, perfect = 10, totalnotes = 100 }); }
                     }
                 }
-                options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = beatoraja, BeatorajaScoreDbPath = configured ? scorePath : string.Empty };
+                options = new BmsLibraryOptionsSnapshot { ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, BeatorajaScoreDbPath = configured ? scorePath : string.Empty };
                 Library = new TestBmsLibrary(databaseScope, songPath, null, beatoraja || !configured ? null : scorePath,
                     fileMutationService: null, dialogService: Dialogs,
                     uiScheduler: new TestUiScheduler(() => null), optionsSnapshotProvider: () => options)
@@ -320,7 +320,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         {
             scorePath = Path.Combine(root, "other-score.db");
             using (SQLiteConnectionEx db = databaseScope.OpenProviderConnection(scorePath)) { db.Execute("CREATE TABLE unrelated (id INTEGER)"); }
-            options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scorePath };
+            options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scorePath };
         }
 
         internal void BreakScoreSelect()

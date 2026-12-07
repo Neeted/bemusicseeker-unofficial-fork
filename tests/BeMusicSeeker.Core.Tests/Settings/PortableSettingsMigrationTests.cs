@@ -1,5 +1,7 @@
 using System.Xml.Linq;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
@@ -53,6 +55,43 @@ public sealed class PortableSettingsMigrationTests
         Assert.IsNull(FindSetting(section, "UseExternalWebBrowser"));
         Assert.IsNotNull(FindSetting(section, "StandardCustomTableColumnSettings"));
         Assert.IsNotNull(FindSetting(section, "UnknownFutureSetting"));
+    }
+
+    /// <summary>既存媒体で旧ON/OFFを両方移行し、旧値と反対の新値が両方向とも優先されることを確認します。</summary>
+    [TestMethod]
+    [DataRow("True", null, "Beatoraja")]
+    [DataRow("False", null, "Lr2")]
+    [DataRow("True", "Lr2", "Lr2")]
+    [DataRow("False", "Beatoraja", "Beatoraja")]
+    public void ScoreSourceMigration_LoadsLegacyAndPrefersCurrentSelection(string legacy, string? current, string expected)
+    {
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        var values = new List<(string Name, string Value)> { ("UseBeatorajaScoreDb", legacy), ("UnknownFutureSetting", "keep") };
+        if (current != null) { values.Add(("ScoreSource", current)); }
+        CreateConfigDocument([.. values]).Save(path);
+        byte[] original = File.ReadAllBytes(path);
+
+        Assert.AreEqual(expected, TestSettingsFactory.OpenSettings(path).ScoreSource.ToString());
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(path), "別providerからの読取りは、保存できない媒体でも移行済みの値を使えます。");
+        Assert.AreEqual(1, PortableSettingsProvider.NormalizePortableConfig(path));
+
+        XElement persisted = GetSettingsSection(XDocument.Load(path));
+        Assert.IsNull(FindSetting(persisted, "UseBeatorajaScoreDb"));
+        Assert.AreEqual(expected, GetSettingValue(persisted, "ScoreSource"));
+        Assert.AreEqual("keep", GetSettingValue(persisted, "UnknownFutureSetting"));
+        Assert.AreEqual(expected, TestSettingsFactory.OpenSettings(path).ScoreSource.ToString());
+        Assert.AreEqual(0, PortableSettingsProvider.NormalizePortableConfig(path));
+    }
+
+    /// <summary>設定ファイルのない新規環境でLR2を選び、読取りだけではファイルを作らないことを確認します。</summary>
+    [TestMethod]
+    public void ScoreSourceMigration_NewSettingsDefaultToLr2()
+    {
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+
+        Assert.AreEqual(0, PortableSettingsProvider.NormalizePortableConfig(path));
+        Assert.AreEqual(ActiveScoreSource.Lr2, TestSettingsFactory.OpenSettings(path).ScoreSource);
+        Assert.IsFalse(File.Exists(path));
     }
 
     /// <summary>旧 MOVIE bit を BMS bit へ移し、単独・他 bit 併用・既存 BMS 併用の入力で無関係な bit を失う誤りを検出します。</summary>

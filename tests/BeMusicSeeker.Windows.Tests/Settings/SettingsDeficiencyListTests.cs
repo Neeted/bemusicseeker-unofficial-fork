@@ -175,20 +175,20 @@ public sealed class SettingsDeficiencyListTests
                         values.BeatorajaPlayerId = "player";
                         values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "player", "score.db");
                         File.Delete(values.BeatorajaScoreDbPath);
-                        values.UseBeatorajaScoreDb = true;
-                        expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath));
+                        values.ScoreSource = ActiveScoreSource.Beatoraja;
+                        expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath));
                         break;
                     }
                 case "beatoraja-root":
                     values.BeatorajaRootPath = missing;
-                    values.UseBeatorajaScoreDb = true;
+                    values.ScoreSource = ActiveScoreSource.Beatoraja;
                     // スコアDBはルートから解決するため、ルートが無効な間はルートの項目だけを出します。
-                    expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
+                    expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
                     break;
                 case "bmt-root":
                     values.BeatorajaRootPath = missing;
                     values.EnableBeatorajaBmtOutput = true;
-                    expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
+                    expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
                     break;
                 case "image":
                     values.UseExternalPanelImage = true;
@@ -336,7 +336,7 @@ public sealed class SettingsDeficiencyListTests
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "player", "score.db");
             File.Delete(values.BeatorajaScoreDbPath);
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             AddNestedSearchRoot(values.LR2ConfigXmlPath, Path.Combine(lr2Root, "Songs", "Child"));
             values.Save();
             // LR2環境が成立する間は、プレイリスト（出力先）とインストール（導入先）の行がページ順どおりに並びます。
@@ -345,7 +345,7 @@ public sealed class SettingsDeficiencyListTests
                 CollectionAssert.AreEqual(new[]
                 {
                     (SettingsCategory.General, SettingsDeficiencyField.BmsDirectories),
-                    (SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb),
+                    (SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb),
                     (SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage),
                     (SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay),
                     (SettingsCategory.Playlist, SettingsDeficiencyField.RootOutput),
@@ -354,7 +354,7 @@ public sealed class SettingsDeficiencyListTests
                 }, harness.Dialog.Deficiencies.Select(item => (item.Category, item.Field)).ToArray(),
                     SettingsDeficiency.FormatDiagnostic(harness.Dialog.Deficiencies));
             }
-            // LR2環境が不備なら先頭に加わり、一般ページ内はLR2環境 → BMSディレクトリ → beatorajaルートの順です（スコアDBに代わりルート）。
+            // 一般のLR2環境が先頭に加わり、プレイヤー連携にはスコアDBに代わってbeatorajaルートの理由が出ます。
             values.LR2SongDBPath = Path.Combine(missing, "song.db");
             values.BeatorajaRootPath = missing;
             values.EnableBeatorajaBmtOutput = true;
@@ -363,8 +363,11 @@ public sealed class SettingsDeficiencyListTests
             {
                 CollectionAssert.AreEqual(new[]
                 {
-                    SettingsDeficiencyField.Lr2Environment, SettingsDeficiencyField.BmsDirectories, SettingsDeficiencyField.BeatorajaRoot
-                }, harness.Dialog.Deficiencies.Where(item => item.Category == SettingsCategory.General).Select(item => item.Field).ToArray(),
+                    (SettingsCategory.General, SettingsDeficiencyField.Lr2Environment),
+                    (SettingsCategory.General, SettingsDeficiencyField.BmsDirectories),
+                    (SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot)
+                }, harness.Dialog.Deficiencies.Where(item => item.Category is SettingsCategory.General or SettingsCategory.PlayerIntegration)
+                    .Select(item => (item.Category, item.Field)).ToArray(),
                     SettingsDeficiency.FormatDiagnostic(harness.Dialog.Deficiencies));
             }
             return Task.CompletedTask;
@@ -496,7 +499,7 @@ public sealed class SettingsDeficiencyListTests
             SettingsDialogViewModel dialog = harness.Dialog;
             (SettingsDeficiencyField field, string reason) = kind switch
             {
-                "score-root" => (SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaRootPath),
+                "score-root" => (SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath),
                 "score-db" => (SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath),
                 "image" => (SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath),
                 "bmt-root" => (SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaRootPath),
@@ -508,7 +511,7 @@ public sealed class SettingsDeficiencyListTests
             Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);
             switch (kind)
             {
-                case "score-root": case "score-db": dialog.UseBeatorajaScoreDb = true; break;
+                case "score-root": case "score-db": dialog.ScoreSource = ActiveScoreSource.Beatoraja; break;
                 case "image": dialog.UseExternalPanelImage = true; break;
                 case "bmt-root": dialog.EnableBeatorajaBmtOutput = true; break;
                 case "ubmplay": dialog.UsePlayeruBMplay = true; break;
@@ -519,20 +522,20 @@ public sealed class SettingsDeficiencyListTests
             // 候補は保存せず、確定値だけから作る一覧も変えません。
             Assert.AreEqual(0, dialog.Deficiencies.Count);
             Settings saved = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-            Assert.IsFalse(saved.UseBeatorajaScoreDb || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.UsePlayeruBMplay || saved.UsePlayerBMIIDXView);
+            Assert.IsFalse(saved.ScoreSource == ActiveScoreSource.Beatoraja || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.UsePlayeruBMplay || saved.UsePlayerBMIIDXView);
             switch (kind)
             {
                 case "score-root":
                     await dialog.CommitScoreSettingsAsync();
                     Assert.AreEqual(1, dialogs.MessageCount);
                     Assert.AreEqual(reason, dialogs.LastMessageText, "確定時の検査は欄の理由と同じ理由を使います。");
-                    Assert.IsFalse(values.UseBeatorajaScoreDb);
-                    dialog.UseBeatorajaScoreDb = false;
+                    Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource);
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     break;
                 case "score-db":
                     File.WriteAllBytes(values.BeatorajaScoreDbPath, []);
                     await dialog.CommitScoreSettingsAsync();
-                    Assert.IsTrue(values.UseBeatorajaScoreDb, "前提を満たした候補は保存します。");
+                    Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource, "前提を満たした候補は保存します。");
                     break;
                 case "image":
                     {
@@ -598,7 +601,7 @@ public sealed class SettingsDeficiencyListTests
             switch (kind)
             {
                 case "bmt": values.BeatorajaRootPath = missing; values.EnableBeatorajaBmtOutput = true; break;
-                case "score": values.BeatorajaRootPath = beatoraja; File.Delete(values.BeatorajaScoreDbPath); values.UseBeatorajaScoreDb = true; break;
+                case "score": values.BeatorajaRootPath = beatoraja; File.Delete(values.BeatorajaScoreDbPath); values.ScoreSource = ActiveScoreSource.Beatoraja; break;
                 case "image": values.UseExternalPanelImage = true; values.StagefilePath = Path.Combine(missing, "stagefile.png"); break;
             }
             values.Save();
@@ -620,15 +623,15 @@ public sealed class SettingsDeficiencyListTests
                         Assert.IsFalse(values.EnableBeatorajaBmtOutput);
                         break;
                     case ("score", "uncheck"):
-                        dialog.UseBeatorajaScoreDb = false;
+                        dialog.ScoreSource = ActiveScoreSource.Lr2;
                         await dialog.CommitScoreSettingsAsync();
-                        Assert.IsFalse(values.UseBeatorajaScoreDb);
+                        Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource);
                         break;
                     case ("score", "repair-reopen"):
                         File.WriteAllBytes(values.BeatorajaScoreDbPath, []);
                         dialog.SetPresentationActive(false);
                         dialog.SetPresentationActive(true);
-                        Assert.IsTrue(values.UseBeatorajaScoreDb);
+                        Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource);
                         break;
                     case ("image", "uncheck"):
                         dialog.UseExternalPanelImage = false;

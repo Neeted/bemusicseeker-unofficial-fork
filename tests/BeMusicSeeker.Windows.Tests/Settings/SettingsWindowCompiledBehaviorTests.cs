@@ -11,6 +11,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Localization;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
@@ -68,7 +69,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.BMSInstallDir = Path.GetTempPath();
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UsePlayeruBMplay = false;
                 values.UsePlayerLR2body = false;
@@ -650,7 +651,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
             settings.BMSInstallDir = Path.GetTempPath();
             settings.ScanBmsFilesOnStartup = false;
             settings.SkipInitPlaylistLoad = true;
-            settings.UseBeatorajaScoreDb = false;
+            settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
             settings.UsePlayeruBMplay = false;
             settings.UsePlayerLR2body = false;
@@ -1219,9 +1220,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
         }
     }
 
-    /// <summary>実スコア使用選択を有効にして不正ルートを拒否し、文化変更が欄・hash 選択肢・通知へ届いて既存 option を再作成しないことを確認します。</summary>
+    /// <summary>支援技術で取得元を選び、不成立の候補をページ移動で保持します。取得元と連携ページの翻訳、およびBMTの既存選択肢を再作成せずに翻訳することも確認します。</summary>
     [TestMethod]
-    public void BeatorajaScoreDbControlsUseLocalizedResourcesAndValidation()
+    public void ScoreSourceControlsKeepInvalidCandidateAcrossNavigationAndLocalizePlayerIntegration()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -1239,7 +1240,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.BMSInstallDir = Path.GetTempPath();
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
             }));
@@ -1250,18 +1251,27 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 };
                 Materialize(window);
 
-                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationGeneral");
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
                 Materialize(window);
-                var generalPage = (FrameworkElement)SettingsTabs.SelectedPage(window);
-                var scoreDb = (CheckBox)generalPage.FindName("useBeatorajaScoreDbCheckBox");
-                var hashMode = (ComboBox)generalPage.FindName("beatorajaHashOutputModeComboBox");
-                var hashModeField = (SettingsField)generalPage.FindName("beatorajaHashOutputModeField");
+                var playerPage = (FrameworkElement)SettingsTabs.SelectedPage(window);
+                var navigation = (TabControl)window.FindName("settingsNavigation");
+                var playerTab = (TabItem)window.FindName("navigationPlayerIntegration");
+                Assert.AreEqual((int)SettingsCategory.PlayerIntegration, navigation.Items.IndexOf(playerTab));
+                Assert.AreEqual(Resources.Player_integration, playerTab.Header);
+                var lr2 = (RadioButton)playerPage.FindName("lr2ScoreSourceRadioButton");
+                var beatoraja = (RadioButton)playerPage.FindName("beatorajaScoreSourceRadioButton");
+                var player = (ComboBox)playerPage.FindName("beatorajaPlayerComboBox");
+                SettingsSection source = FindLogicalDescendants<SettingsSection>(playerPage).First();
+                TextBlock guidance = FindLogicalDescendants<TextBlock>(source).Single(element =>
+                    element.GetBindingExpression(TextBlock.VisibilityProperty)?.ParentBinding.Path.Path == nameof(SettingsDialogViewModel.ShowLr2ScoreSourceGuidance));
+                var hashMode = (ComboBox)playerPage.FindName("beatorajaHashOutputModeComboBox");
+                var hashModeField = (SettingsField)playerPage.FindName("beatorajaHashOutputModeField");
 
-                scoreDb.GetBindingExpression(ContentControl.ContentProperty)?.UpdateTarget();
+                source.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
                 hashMode.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.UpdateTarget();
                 hashModeField.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
 
-                Assert.AreEqual(Resources.Use_beatoraja_scoreDB, scoreDb.Content);
+                Assert.AreEqual(Resources.Score_and_play_history_source, source.Header);
                 Assert.AreEqual(Resources.Beatoraja_bmt_hash_output_mode, hashModeField.Header);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption.DisplayName), hashMode.DisplayMemberPath);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption.Key), hashMode.SelectedValuePath);
@@ -1283,16 +1293,35 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     };
                 }
 
-                scoreDb.IsChecked = true;
+                Assert.AreEqual(true, lr2.IsChecked);
+                Assert.AreEqual(false, beatoraja.IsChecked);
+                Assert.AreEqual(Visibility.Visible, guidance.Visibility);
+                Assert.AreEqual(Resources.Settings_lr2_score_source_requires_linked_mode, guidance.Text);
+                Assert.IsFalse(player.IsEnabled);
+                ((ISelectionItemProvider)new RadioButtonAutomationPeer(beatoraja)).Select();
                 Materialize(window);
-                Assert.IsFalse(MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().UseBeatorajaScoreDb, "スコア候補を選ぶだけでは確定値を変更しません。");
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, owner.SettingDialog.ScoreSource);
+                Assert.AreEqual(true, beatoraja.IsChecked);
+                Assert.AreEqual(false, lr2.IsChecked);
+                Assert.AreEqual(Visibility.Collapsed, guidance.Visibility);
+                Assert.IsTrue(player.IsEnabled);
+                Assert.AreEqual(Resources.Error_InvalidBeatorajaRootPath, owner.SettingDialog.FieldReasons[SettingsDeficiencyField.BeatorajaRoot.ToString()]);
+                navigation.SelectedItem = window.FindName("navigationGeneral");
+                Materialize(window);
+                Assert.IsInstanceOfType<GeneralSettingsPage>(SettingsTabs.SelectedPage(window));
+                navigation.SelectedItem = playerTab;
+                Materialize(window);
+                Assert.AreSame(playerPage, SettingsTabs.SelectedPage(window));
+                Assert.AreEqual(true, beatoraja.IsChecked);
+                Assert.AreEqual(ActiveScoreSource.Lr2, MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().ScoreSource, "スコア候補を選ぶだけでは確定値を変更しません。");
 
                 ResourceService.Current.ChangeCulture("ja-JP");
                 Materialize(window);
-                scoreDb.GetBindingExpression(ContentControl.ContentProperty)?.UpdateTarget();
+                source.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
                 hashModeField.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
+                Assert.AreEqual(Resources.Player_integration, playerTab.Header);
                 CollectionAssert.AreEquivalent(englishOptions, displayNameNotifications.ToArray());
-                Assert.AreEqual(Resources.Use_beatoraja_scoreDB, scoreDb.Content);
+                Assert.AreEqual(Resources.Score_and_play_history_source, source.Header);
                 Assert.AreEqual(Resources.Beatoraja_bmt_hash_output_mode, hashModeField.Header);
                 SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption[] japaneseOptions =
                     hashMode.Items.Cast<SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption>().ToArray();
@@ -1304,7 +1333,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 AssertHashOptionDisplayNames(japaneseOptions);
 
                 Materialize(window);
-                Assert.IsFalse(MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().UseBeatorajaScoreDb, "スコア候補を選ぶだけでは確定値を変更しません。");
+                Assert.AreEqual(ActiveScoreSource.Lr2, MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().ScoreSource, "スコア候補を選ぶだけでは確定値を変更しません。");
             }
             finally
             {
@@ -1376,7 +1405,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
 
     /// <summary>実 LR2 手動同期と履歴 schema の状態・修復操作がそれぞれの意味を持つ見出しの下に配置され、利用者が操作目的を取り違える配置を検出します。</summary>
     [TestMethod]
-    public void GeneralLr2MaintenanceActionsHaveDistinctSemanticSectionOwners()
+    public void PlayerIntegrationLr2MaintenanceActionsHaveDistinctSemanticSectionOwners()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -1391,7 +1420,12 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Materialize(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationGeneral");
                 Materialize(window);
-                var page = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
+                var general = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
+                Assert.IsFalse(FindLogicalDescendants<Button>(general).Any(button =>
+                    GetBindingPath(button, ContentControl.ContentProperty) == "Resources.Lr2_song_db_sync_data_resync"));
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                Materialize(window);
+                var page = (PlayerIntegrationSettingsPage)SettingsTabs.SelectedPage(window);
                 Button resyncButton = FindLogicalDescendants<Button>(page).Single(button =>
                     GetBindingPath(button, ContentControl.ContentProperty) == "Resources.Lr2_song_db_sync_data_resync");
                 SettingsStatusBanner schemaBanner = FindLogicalDescendants<SettingsStatusBanner>(page).Single(banner =>

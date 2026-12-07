@@ -36,7 +36,7 @@ public sealed partial class ApplicationCompositionTests
         values.ScanBmsFilesOnStartup = true;
         values.StartupSelectInstallPending = false;
         values.SkipInitPlaylistLoad = true;
-        values.UseBeatorajaScoreDb = false;
+        values.ScoreSource = ActiveScoreSource.Lr2;
         values.EnableBeatorajaBmtOutput = false;
         values.UseExternalPanelImage = false;
         values.UsePlayeruBMplay = false;

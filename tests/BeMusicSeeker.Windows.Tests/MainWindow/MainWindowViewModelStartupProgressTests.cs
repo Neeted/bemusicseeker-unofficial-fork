@@ -1278,7 +1278,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 (nameof(Settings.BeatorajaPlayerId), "saved-score-player"), (nameof(Settings.BeatorajaScoreDbPath), scorePath));
             dialog.SetPresentationActive(false);
             dialog.SetPresentationActive(true);
-            dialog.UseBeatorajaScoreDb = true;
+            dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             Assert.IsTrue(dialog.IsScoreSelectionValid);
             // 通常項目の確定をScoreへ混ぜず、後続が採用する既存の確定方針をfixtureへ与えます。
             fixture.Settings.EnablePlaylistUrlCompletion = true;
@@ -1343,7 +1343,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 AssertHistorySelection();
                 Assert.AreEqual(0, registrations);
                 Assert.AreEqual("saved-score-player", fixture.Settings.BeatorajaPlayerId);
-                Assert.IsTrue(fixture.Settings.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, fixture.Settings.ScoreSource);
                 Assert.AreEqual(scorePath, fixture.Settings.BeatorajaScoreDbPath);
                 Assert.IsTrue(fixture.Settings.EnablePlaylistUrlCompletion);
                 if (uiFails) { fixture.Ui.Release.TrySetException(uiFailure); }
@@ -1368,11 +1368,11 @@ public sealed class MainWindowViewModelStartupProgressTests
                 {
                     Assert.AreEqual(0, registrations, "保存済みURL変更でも必須UI失敗時は新規登録しません。");
                     dialog.RequestOpen();
-                    dialog.UseBeatorajaScoreDb = false;
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     Task retry = dialog.CommitScoreSettingsAsync();
                     fixture.Track(retry);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(retry, "settings-score-next-explicit-apply");
-                    Assert.IsFalse(fixture.Settings.UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Lr2, fixture.Settings.ScoreSource);
                     Assert.AreEqual(1, failures.Count);
                     Assert.AreEqual(1, notices.Count, "確定済み保存の案内を再試行で重ねません。");
                 }
@@ -1460,7 +1460,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 values.SkipInitPlaylistLoad = true;
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "A";
                 values.BeatorajaScoreDbPath = scorePath;
@@ -1632,7 +1632,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                     values.SkipInitPlaylistLoad = true;
                     values.EnablePlaylistUrlCompletion = false;
                     values.EnableBeatorajaBmtOutput = false;
-                    values.UseBeatorajaScoreDb = false;
+                    values.ScoreSource = ActiveScoreSource.Lr2;
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
                     values.UsePlayerBMIIDXView = false;

@@ -352,14 +352,14 @@ public sealed class SettingDialogEditCompletionTests
                     .GetField("playerSettingsGateway", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(composition)
                     ?? throw new AssertFailedException("実構成のplayer readerがありません。"));
                 Assert.AreEqual(50, composedGateway.CaptureSnapshot().PlayerVolume);
-                dialog.UseBeatorajaScoreDb = true; // 不正な別候補は音量確定の対象ではありません。
+                dialog.ScoreSource = ActiveScoreSource.Beatoraja; // 不正な別候補は音量確定の対象ではありません。
                 bool other = !dialog.ShowRecommUpdatedMsg;
                 dialog.ShowRecommUpdatedMsg = other;
                 values.Save();
                 Settings before = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(50, before.uBMplayVolume);
                 Assert.AreEqual(other, before.ShowRecommUpdatedMsg);
-                Assert.IsFalse(before.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Lr2, before.ScoreSource);
                 void CompleteInput()
                 {
                     switch (completion)
@@ -688,7 +688,7 @@ public sealed class SettingDialogEditCompletionTests
                     string playerPath = Directory.CreateDirectory(Path.Combine(path, "player", "player")).FullName;
                     File.WriteAllBytes(Path.Combine(playerPath, "score.db"), []);
                 }
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaPlayerId = "player";
                 values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
             }
@@ -2757,6 +2757,8 @@ public sealed class SettingDialogEditCompletionTests
             try
             {
                 scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 settings.BeatorajaRootPath = candidate;
                 settings.EnableBeatorajaBmtOutput = !fixture.Settings.EnableBeatorajaBmtOutput;
                 if (outcome == "busy") { Assert.IsTrue(fixture.Playlist.TryEnterPlaylistMutation(out held)); }
@@ -2863,7 +2865,7 @@ public sealed class SettingDialogEditCompletionTests
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 Settings values = CreateValidStandaloneSettings(music);
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "playerA";
                 values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "playerA", "score.db");
@@ -2928,6 +2930,8 @@ public sealed class SettingDialogEditCompletionTests
                     var rootDialogs = new RecordingRootDialogService();
                     window = new SettingsWindow(rootDialogs) { DataContext = viewModel.SettingDialog, PlaylistWorkspace = viewModel.PlaylistWorkspace };
                     scope.ShowAndWaitForContentRendered(window);
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
                     ComboBox playerSelection = FindDescendants<ComboBox>(window).Single(combo =>
                         combo.GetBindingExpression(ComboBox.SelectedItemProperty)?.ParentBinding.Path?.Path == nameof(SettingsDialogViewModel.BeatorajaPlayerId));
                     completionUi.Arm();
@@ -3022,7 +3026,7 @@ public sealed class SettingDialogEditCompletionTests
                 values.BeatorajaRootPath = oldRoot;
                 values.BeatorajaPlayerId = "player";
                 values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "table");
                 values.EnableBeatorajaBmtOutput = true;
                 values.RegisterBeatorajaBmtUrls = true;
@@ -3146,7 +3150,7 @@ public sealed class SettingDialogEditCompletionTests
             {
                 string settingsPath = Path.Combine(root, "settings", "user.config");
                 Settings values = CreateValidStandaloneSettings(music, TestSettingsFactory.OpenSettings(settingsPath));
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "A";
                 values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "profiles", "A", "score.db");
@@ -3226,7 +3230,7 @@ public sealed class SettingDialogEditCompletionTests
                         Settings fresh = TestSettingsFactory.OpenSettings(settingsPath);
                         Assert.AreEqual(player, fresh.BeatorajaPlayerId);
                         Assert.AreEqual(Path.Combine(beatoraja, "profiles", player, "score.db"), fresh.BeatorajaScoreDbPath);
-                        Assert.IsTrue(fresh.UseBeatorajaScoreDb);
+                        Assert.AreEqual(ActiveScoreSource.Beatoraja, fresh.ScoreSource);
                         Assert.AreEqual(beatoraja, fresh.BeatorajaRootPath);
                         Assert.AreEqual(oldOutput, fresh.BeatorajaBmtTablePath);
                         Assert.AreEqual("Original", fresh.BeatorajaBmtHashOutputMode);

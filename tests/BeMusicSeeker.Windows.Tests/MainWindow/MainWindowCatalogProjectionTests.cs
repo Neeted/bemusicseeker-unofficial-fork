@@ -68,7 +68,7 @@ public sealed class MainWindowCatalogProjectionTests
                 values.SkipInitPlaylistLoad = true;
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "fixture";
                 values.BeatorajaScoreDbPath = scorePath;
@@ -194,9 +194,9 @@ public sealed class MainWindowCatalogProjectionTests
                 finally { owner.MainChartList.PropertyChanged -= HistorySelectionAdopted; }
                 PlayHistoryViewRequest beforeScore = owner.PlayHistory.SnapshotActiveRequest();
                 owner.SettingDialog.SetPresentationActive(true);
-                owner.SettingDialog.UseBeatorajaScoreDb = true;
+                owner.SettingDialog.ScoreSource = ActiveScoreSource.Beatoraja;
                 Await(owner.SettingDialog.CommitScoreSettingsAsync(), "catalog-projection-history-source-settings");
-                Assert.IsTrue(settings.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, settings.ScoreSource);
                 Assert.IsTrue(owner.PlayHistory.IsViewActive);
                 Assert.AreNotEqual(beforeScore.RequestId, owner.PlayHistory.SnapshotActiveRequest().RequestId);
                 PlayHistoryRow history = owner.MainChartList.Rows.Cast<PlayHistoryRow>().Single();
@@ -342,7 +342,7 @@ public sealed class MainWindowCatalogProjectionTests
             {
                 values.OperationModeLR2DB = false;
                 values.StartupSelectInstallPending = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
             });
             var tasks = new RegularChartNavigationTestFixture.ProjectionTaskCollector(new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher));
             MainWindowViewModel viewModel = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),

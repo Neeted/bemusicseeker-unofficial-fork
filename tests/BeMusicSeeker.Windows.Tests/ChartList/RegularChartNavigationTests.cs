@@ -949,7 +949,7 @@ public sealed partial class RegularChartNavigationTests
             {
                 values.OperationModeLR2DB = false;
                 values.StartupSelectInstallPending = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
             });
             string directory = Path.GetDirectoryName(newSongDb) ?? throw new AssertFailedException();
             ChartFile NewChart(string folder, string title, string artist)

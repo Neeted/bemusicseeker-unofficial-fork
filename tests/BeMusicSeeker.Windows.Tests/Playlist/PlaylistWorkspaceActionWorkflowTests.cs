@@ -47,7 +47,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.BMSInstallDir = tempDirectory;
                 values.SkipInitPlaylistLoad = true;
                 values.ScanBmsFilesOnStartup = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
                 values.UsePlayeruBMplay = false;
@@ -226,7 +226,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.BMSInstallDir = tempDirectory;
                 values.SkipInitPlaylistLoad = true;
                 values.ScanBmsFilesOnStartup = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
                 values.UsePlayeruBMplay = false;

@@ -185,7 +185,7 @@ public sealed class BmsLibraryIrServiceTests
             env.CreateGateway(),
             new BmsLibraryOptionsSnapshot
             {
-                UseBeatorajaScoreDb = true,
+                ScoreSource = ActiveScoreSource.Beatoraja,
                 BeatorajaScoreDbPath = beatorajaScoreDbPath
             });
 
@@ -211,7 +211,7 @@ public sealed class BmsLibraryIrServiceTests
             env.CreateGateway(),
             new BmsLibraryOptionsSnapshot
             {
-                UseBeatorajaScoreDb = false
+                ScoreSource = ActiveScoreSource.Lr2
             });
 
         Assert.AreEqual(ActiveScoreSource.Lr2, result.ActiveScoreSource);
@@ -236,7 +236,7 @@ public sealed class BmsLibraryIrServiceTests
             env.CreateGateway(),
             new BmsLibraryOptionsSnapshot
             {
-                UseBeatorajaScoreDb = true,
+                ScoreSource = ActiveScoreSource.Beatoraja,
                 BeatorajaScoreDbPath = missingBeatorajaScoreDbPath
             });
 
@@ -275,7 +275,7 @@ public sealed class BmsLibraryIrServiceTests
         var service = new BmsLibraryInitializationService();
         ScoreTableLoadResult result = service.LoadScoreTable(env.CreateGateway(), new BmsLibraryOptionsSnapshot
         {
-            UseBeatorajaScoreDb = beatoraja,
+            ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2,
             BeatorajaScoreDbPath = beatoraja ? env.ScoreDbPath : null
         });
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, result.Status);
@@ -295,7 +295,7 @@ public sealed class BmsLibraryIrServiceTests
         using var env = TempIrEnvironment.Create();
         var service = new BmsLibraryInitializationService();
         ScoreTableLoadResult result = service.LoadScoreTable(new BmsLibraryDbGateway(env.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), env.SongDbPath, null),
-            new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = beatoraja });
+            new BmsLibraryOptionsSnapshot { ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2 });
         Assert.AreEqual(ScoreTableLoadStatus.NotConfigured, result.Status);
         Assert.AreEqual(0, result.Scores.Count + result.BeatorajaScoresBySha256.Count);
     }

@@ -403,7 +403,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2337,7 +2337,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2422,7 +2422,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = false,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2525,7 +2525,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1,
                 LR2CustomFolderOutputBaseDir = unrelatedNormalOutputRootUnderPlaylist ? managedDirectory : string.Empty
@@ -2714,7 +2714,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };

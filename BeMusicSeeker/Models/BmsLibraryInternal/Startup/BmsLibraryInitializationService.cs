@@ -1926,7 +1926,7 @@ internal sealed class BmsLibraryInitializationService
 
         var result = new ScoreTableLoadResult();
 
-        if (options?.UseBeatorajaScoreDb == true)
+        if (options?.ScoreSource == ActiveScoreSource.Beatoraja)
         {
             result.ActiveScoreSource = ActiveScoreSource.Beatoraja;
             result.ScoreDbPath = options.BeatorajaScoreDbPath ?? string.Empty;
@@ -1957,7 +1957,7 @@ internal sealed class BmsLibraryInitializationService
             return result;
         }
 
-        if (!string.IsNullOrWhiteSpace(dbGateway.ScoreDbPath))
+        if ((options == null || options.ScoreSource == ActiveScoreSource.Lr2) && !string.IsNullOrWhiteSpace(dbGateway.ScoreDbPath))
         {
             result.ActiveScoreSource = ActiveScoreSource.Lr2;
             result.ScoreDbPath = dbGateway.ScoreDbPath;
@@ -2041,7 +2041,7 @@ internal sealed class BmsLibraryInitializationService
 
     private static bool IsBeatorajaScoreDbEnabled(BmsLibraryOptionsSnapshot options)
     {
-        if (options?.UseBeatorajaScoreDb != true || string.IsNullOrWhiteSpace(options.BeatorajaScoreDbPath))
+        if (options?.ScoreSource != ActiveScoreSource.Beatoraja || string.IsNullOrWhiteSpace(options.BeatorajaScoreDbPath))
         {
             return false;
         }

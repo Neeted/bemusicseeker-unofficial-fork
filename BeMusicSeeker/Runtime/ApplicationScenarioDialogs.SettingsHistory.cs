@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
@@ -108,18 +109,19 @@ internal sealed partial class ApplicationScenarioDialogs
     /// <summary>実Windowが各候補setterで開始する保存・再読込の所有Taskを順に待ちます。受付中の次入力と二重commitを避け、同値や未受付を成功に補いません。</summary>
     private static async Task ApplyScoreSelectionAsync(SettingsDialogViewModel model, ScenarioSettingsSectionCommand command)
     {
-        bool useBeatoraja = command.Action == ScenarioSettingsSectionAction.BeatorajaScoreCommit;
-        if (!model.IsSettingsOperationAvailable || !model.IsScoreSelectionEnabled || model.UseBeatorajaScoreDb == useBeatoraja)
+        ActiveScoreSource source = command.Action == ScenarioSettingsSectionAction.BeatorajaScoreCommit
+            ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
+        if (!model.IsSettingsOperationAvailable || !model.IsScoreSelectionEnabled || model.ScoreSource == source)
         { throw new InvalidOperationException("A changed score provider input must be available."); }
         Task previous = model.SettingsOperationCompletionTask;
-        model.UseBeatorajaScoreDb = useBeatoraja;
+        model.ScoreSource = source;
         Task providerOperation = model.SettingsOperationCompletionTask;
         if (providerOperation is null || ReferenceEquals(previous, providerOperation))
         { throw new InvalidOperationException("The score provider input did not start its window-owned operation."); }
         await providerOperation;
-        if (!useBeatoraja) { return; }
+        if (source == ActiveScoreSource.Lr2) { return; }
 
-        if (!model.IsSettingsOperationAvailable || !model.IsScoreSelectionEnabled || !model.UseBeatorajaScoreDb
+        if (!model.IsSettingsOperationAvailable || !model.IsScoreSelectionEnabled || model.ScoreSource != ActiveScoreSource.Beatoraja
             || model.BeatorajaPlayerId == command.Path)
         { throw new InvalidOperationException("A changed score player input must be available."); }
         previous = model.SettingsOperationCompletionTask;

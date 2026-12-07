@@ -19,7 +19,9 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
 - [Settings Dialog](#settings-dialog)
     - [Settings That Need Attention](#settings-that-need-attention)
     - [General](#general)
+    - [Player Integration](#player-integration)
         - [LR2 Play Log](#lr2-play-log)
+        - [beatoraja Integration](#beatoraja-integration)
     - [Appearance](#appearance)
     - [Playback](#playback)
     - [Audio](#audio)
@@ -147,6 +149,8 @@ Start BeMusicSeeker after Everything has finished indexing your BMS-related fold
 
 In an environment where the traditional BeMusicSeeker is already installed, existing settings are copied automatically on first launch. The destination is `config/user.config` under the folder where this application is placed. The original BeMusicSeeker settings file is not modified.
 
+If you enabled “Load beatoraja scores” in an earlier version, [Player Integration](#player-integration) uses beatoraja as the source. If you left it off, the source is LR2.
+
 ### First Launch
 
 On first launch, an initial setup dialog with language selection is shown.
@@ -192,13 +196,13 @@ When a setting required to start using the library has a problem, `Settings that
 
 In LR2 linked mode, while the LR2 settings cannot be loaded, the LR2 directory entry is listed first. If the LR2 directory is not set, it reads `Set the LR2 directory.` The playlist output destinations, the install destination, and the entry asking you to add and confirm a BMS directory are not listed until the LR2 settings can be loaded. If no BMS directory is registered, a single entry on the General page's BMS directories field asks you to add a BMS directory, select a new install destination, and confirm.
 
-Using scores, external images, BMT output, and external players are not saved when checked until the required directory or file is available; the reason appears below the field. Select the required item or clear the check to remove the reason. Combinations saved by earlier versions that do not meet these conditions are also listed. Clear the check and save, or correct the setting so that it meets the conditions.
+If player integration, external images, BMT output, or external players require a file or directory, the field explains what is missing. Select the required file or directory, choose another score source, or disable the affected feature. If settings saved by an earlier version need attention, select an entry in the list to go directly to the field.
 
 ### General
 
 ![General Settings](img/manual/en/settings-general.png)
 
-Configure the language, operating mode, BMS directories, LR2 directory, beatoraja directory, and player to use.
+Configure the language, operating mode, LR2 directory, and BMS directories.
 
 #### Registering BMS Directories
 
@@ -230,6 +234,12 @@ Add or remove BMS directories through BeMusicSeeker's `General` category. LR2 da
 > [!CAUTION]
 > BeMusicSeeker also manages charts that LR2 cannot read. Check [LR2 Compatibility Warnings](#lr2-compatibility-warnings) and address charts that may cause problems during LR2 selection or playback.
 
+### Player Integration
+
+![Player integration settings and score source selection](img/manual/en/settings-player-integration.png)
+
+Choose one source for scores and play history. The default is LR2. In standalone mode you can start with LR2 selected and leave scores and play history empty. To use LR2 scores, enable LR2 linked mode on the General page.
+
 `Resync LR2 song.db data` is unnecessary during normal use. If you encounter problems with LR2 integration, see [LR2 Cannot Select a Chart](#lr2-cannot-select-a-chart).
 
 #### LR2 Play Log
@@ -245,7 +255,7 @@ Check the `LR2 Play Log` status and use the button beside it to install or repai
 
 Specify the beatoraja directory. BeMusicSeeker reads table and player locations from `config_sys.json` in that directory and reads scores from the selected player folder's `score.db`.
 
-Choose the directory under beatoraja integration at the bottom of the General page. A valid combination saves automatically and applies without restarting the application. Expand Details to check the player, score database, and table output location. If score reading is enabled, select a player with a valid score database in the new directory.
+First choose the beatoraja directory. Expand Details to check the player, score database, and table output location. To load scores and play history, choose `beatoraja` as the source. If you use several players, select the one you want. Once a valid score database is available, BeMusicSeeker saves the selection and updates scores and play history without a restart.
 
 See [Managing beatoraja Difficulty Tables](#managing-beatoraja-difficulty-tables) for table import and export. For updating beatoraja's song database, you can use the separate [songdata-updater](https://github.com/Neeted/songdata-updater) tool.
 
@@ -987,7 +997,7 @@ If historical scores are unavailable, see [Lamp Viewer Scores Are Unavailable](#
 
 ### Managing beatoraja Difficulty Tables
 
-Update difficulty tables in BeMusicSeeker and export `.bmt` caches for beatoraja. Specify the beatoraja directory in `General`. It must contain `config_sys.json` and either `beatoraja.jar` or `beatoraja.exe`. Output uses `tablepath` in `config_sys.json`.
+Update difficulty tables in BeMusicSeeker and export `.bmt` caches for beatoraja. Specify the beatoraja directory in `Player integration`. It must contain `config_sys.json` and either `beatoraja.jar` or `beatoraja.exe`. Output uses `tablepath` in `config_sys.json`.
 
 #### Importing Table URLs and Exporting
 
@@ -1042,7 +1052,7 @@ Right-click the playlist tree root, open `Import playlists`, and choose the `Bui
 
 Difficulty estimates have four types: EASY, NORMAL, HARD, and FC. To view each difficulty's star rating, right-click the chart list's column header and enable the `ENTRY LEVEL` column.
 
-Recommendations use the LR2 or beatoraja player and score database selected in `General` settings. Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same `ENTRY LEVEL` column.
+Recommendations use scores from the source you choose in [Player Integration](#player-integration) (LR2 or beatoraja). Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same `ENTRY LEVEL` column.
 
 | Recommendation type | Records used for estimation |
 | --- | --- |
@@ -1674,9 +1684,9 @@ The `Play Log` tree shows LR2 or beatoraja play history in the main list.
 
 ### Displayed History
 
-In LR2 linked mode, the view shows play logs recorded in LR2's score DB. To use LR2 play logs, install them first from [LR2 Play Log in the settings dialog](#lr2-play-log). **For LR2, only plays made after installation are shown. Past plays made before installation cannot be restored as play-log rows.**
+With LR2 selected as the source in LR2 linked mode, the view shows play logs recorded in LR2's score DB. To use LR2 play logs, install them first from [LR2 Play Log in the settings dialog](#lr2-play-log). **For LR2, only plays made after installation are shown. Past plays made before installation cannot be restored as play-log rows.**
 
-When beatoraja integration is loading scores, the view shows update history from the beatoraja player data used for score loading. LR2 and beatoraja history are not merged into one list.
+With beatoraja selected as the source, the view shows update history for the selected beatoraja player.
 
 Scores and play history are loaded together at startup and when the score source, player, or DB path changes. Installing, repairing, or deleting LR2 play logs also reloads them. Play Log and the lamp viewer use these loaded results. Changing periods, search conditions or display targets, or reinitializing the library does not reload external scores; new plays appear at the next load. Playlist membership and ownership continue to follow current library information.
 
@@ -1836,7 +1846,12 @@ IR and source searches depend on external services. Check whether the destinatio
 
 #### Cannot Generate Recommendations
 
-Check that the player and score database selected in `General` settings are correct and that the score database is accessible, then reload the relevant table.
+Check the score source in `Player integration` settings.
+
+- **LR2** — In `General`, check that LR2 linked mode is enabled and that the LR2 directory and configuration XML paths are correct. The ID of the player selected in LR2 determines which score database is used.
+- **beatoraja** — In `Player integration`, check the beatoraja directory and player. Open `Details` to see that player's score database path.
+
+Once you have confirmed the score database is readable, reload the table.
 
 #### Playlist `STATUS` Fails
 
@@ -1856,9 +1871,9 @@ Check the destination folders, write permissions, and free space. Close other ap
 
 Check whether the chart appears in `LR2 compatibility warnings`. Charts containing chart paths or resource definitions that cannot be represented in CP932 / Shift_JIS, or overly long chart paths / resource reference paths, may fail selection or playback in LR2.
 
-In LR2 linked mode, also check the `Syncing LR2 song.db` state in the status bar. If incomplete or failed work remains, LR2 may be reading an old `song.db`. Use `Resync LR2 song.db data` in the settings dialog and let synchronization finish before starting LR2.
+In LR2 linked mode, also check the `Syncing LR2 song.db` state in the status bar. If incomplete or failed work remains, LR2 may be reading an old `song.db`. Use `Resync LR2 song.db data` on the `Player integration` settings page and let synchronization finish before starting LR2.
 
-If you cannot browse folders or open custom folders in the LR2 song selection screen, use `Resync LR2 song.db data` in the settings dialog. This rebuilds all generated information in the `folder` / `song` tables and restores levels to the values defined in the charts.
+If you cannot browse folders or open custom folders in the LR2 song selection screen, use `Resync LR2 song.db data` on the `Player integration` settings page. This rebuilds all generated information in the `folder` / `song` tables and restores levels to the values defined in the charts.
 
 #### Table Output Stops Because Output Locations Overlap
 
@@ -1906,7 +1921,7 @@ If the cause appears to be a temporary read failure or a timeout under high load
 
 #### Lamp Viewer Scores Are Unavailable
 
-Check the score source, player, and database location in General settings. When historical scores are unavailable, choose `Latest` or another valid reference date. If an aggregation failure closed the viewer, check the log before reopening it.
+In [Player Integration](#player-integration), check that the selected source is the one whose scores you want to see. When historical scores are unavailable, choose `Latest` or another valid reference date. If an aggregation failure closed the viewer, check the log before reopening it.
 
 ### Search Troubleshooting
 

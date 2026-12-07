@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.Properties;
@@ -383,7 +384,7 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
             return 0;
         }
 
-        int normalizedSettings = RemoveObsoleteSettings(settingsSection);
+        int normalizedSettings = RemoveObsoleteSettings(settingsSection) + NormalizeScoreSource(settingsSection);
         XElement playerPanelState = settingsSection.Elements("setting")
             .FirstOrDefault(e => string.Equals((string)e.Attribute("name"), "PlayerPanelState", StringComparison.Ordinal));
         XElement valueElement = playerPanelState?.Element("value");
@@ -423,6 +424,26 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
         }
 
         return changed;
+    }
+
+    // 新しい項目が保存されていれば旧値に戻さず、旧項目は移行後の文書から取り除きます。
+    private static int NormalizeScoreSource(XElement section)
+    {
+        const string legacyName = "UseBeatorajaScoreDb";
+        const string selectionName = nameof(Settings.ScoreSource);
+        XElement selection = section.Elements("setting").LastOrDefault(e => (string)e.Attribute("name") == selectionName);
+        List<XElement> legacy = [.. section.Elements("setting").Where(e => (string)e.Attribute("name") == legacyName)];
+        if (selection == null && legacy.Count != 0)
+        {
+            XElement existing = legacy[^1];
+            bool enabled = bool.TryParse(existing.Element("value")?.Value, out bool oldValue) && oldValue;
+            existing.AddAfterSelf(new XElement("setting",
+                new XAttribute("name", selectionName),
+                new XAttribute("serializeAs", SettingsSerializeAs.String),
+                new XElement("value", enabled ? nameof(ActiveScoreSource.Beatoraja) : nameof(ActiveScoreSource.Lr2))));
+        }
+        foreach (XElement entry in legacy) { entry.Remove(); }
+        return legacy.Count;
     }
 
     private static string NormalizePlayerPanelStateValue(string value)

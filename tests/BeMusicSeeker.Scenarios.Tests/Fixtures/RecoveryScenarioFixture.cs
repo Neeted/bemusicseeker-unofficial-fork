@@ -120,7 +120,7 @@ internal sealed class RecoveryScenarioFixture : IAsyncDisposable
             settings.SkipInitPlaylistLoad = true;
             settings.EnablePlaylistUrlCompletion = false;
             settings.UpdateLr2IrRankingCacheOnStartup = false;
-            settings.UseBeatorajaScoreDb = false;
+            settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
             settings.UseExternalPanelImage = false;
             settings.UsePlayeruBMplay = false;

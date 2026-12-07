@@ -719,7 +719,7 @@ public sealed partial class MainWindowViewHostTests
         settings.EnablePlaylistUrlCompletion = false;
         settings.ScanBmsFilesOnStartup = false;
         settings.SkipInitPlaylistLoad = true;
-        settings.UseBeatorajaScoreDb = false;
+        settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
         settings.UsePlayeruBMplay = false;
@@ -1431,7 +1431,7 @@ public sealed partial class MainWindowViewHostTests
         settings.EnablePlaylistUrlCompletion = false;
         settings.ScanBmsFilesOnStartup = false;
         settings.SkipInitPlaylistLoad = true;
-        settings.UseBeatorajaScoreDb = false;
+        settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
         settings.UsePlayeruBMplay = false;

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.BMS;
@@ -184,18 +185,17 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>通常成績とプレイログの取得元。利用開始前に選択し、新規の設定ではLR2を使用します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UseBeatorajaScoreDb
+    [DefaultSettingValue(nameof(ActiveScoreSource.Lr2))]
+    public ActiveScoreSource ScoreSource
     {
-        get
-        {
-            return (bool)this["UseBeatorajaScoreDb"];
-        }
+        get => (ActiveScoreSource)this[nameof(ScoreSource)];
         set
         {
-            this["UseBeatorajaScoreDb"] = value;
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            this[nameof(ScoreSource)] = value;
         }
     }
 

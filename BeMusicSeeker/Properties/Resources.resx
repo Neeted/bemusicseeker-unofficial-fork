@@ -760,8 +760,14 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Import_beatoraja_table_urls_button" xml:space="preserve">
     <value>beatoraja の Table URL をインポートする</value>
   </data>
-  <data name="Use_beatoraja_scoreDB" xml:space="preserve">
-    <value>beatorajaのスコアを読み込む</value>
+  <data name="Player_integration" xml:space="preserve">
+    <value>プレイヤー連携</value>
+  </data>
+  <data name="Score_and_play_history_source" xml:space="preserve">
+    <value>スコア・プレイログの取得元</value>
+  </data>
+  <data name="Settings_lr2_score_source_requires_linked_mode" xml:space="preserve">
+    <value>LR2のスコアとプレイログを読み込むには、動作モードをLR2連携にしてください。</value>
   </data>
   <data name="Use_beatoraja_bmt_output" xml:space="preserve">
     <value>.bmtを出力する(難易度表読み込み互換処理)</value>
@@ -3631,7 +3637,7 @@ uBMplayが正常に動作するか確認してください。</value>
     <value>リコメンド (FAILEDを未プレイ扱い)</value>
   </data>
   <data name="Error_RecommendationScoreNotConfigured" xml:space="preserve">
-    <value>スコアDBが設定されていません。一般設定でプレイヤーとスコアDBを選択してください。</value>
+    <value>スコアDBが設定されていません。設定の「プレイヤー連携」で取得元を選んでください。beatorajaを使う場合は同じページでプレイヤーを選び、LR2を使う場合は「一般」で動作モードを「LR2 連携」にしてください。</value>
   </data>
   <data name="Error_RecommendationScoreReadFailed" xml:space="preserve">
     <value>選択中のスコアDBを読み込めませんでした。</value>

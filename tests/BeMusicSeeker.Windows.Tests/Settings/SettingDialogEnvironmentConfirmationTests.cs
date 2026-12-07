@@ -638,7 +638,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                     && FindLogicalDescendants<Button>(content).Any(button => Equals(button.Tag, "confirm:environment")));
                 details.IsExpanded = true;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                dialog.UseBeatorajaScoreDb = true;
+                dialog.ScoreSource = ActiveScoreSource.Beatoraja;
                 dialog.BeatorajaRootPath = Path.Combine(root, "unconfirmed-beatoraja");
                 string oldSong = values.LR2SongDBPath;
                 string oldConfig = values.LR2ConfigXmlPath;
@@ -657,7 +657,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                 Settings saved = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(song, saved.LR2SongDBPath);
                 Assert.AreEqual(config, saved.LR2ConfigXmlPath);
-                Assert.IsFalse(saved.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Lr2, saved.ScoreSource);
                 Assert.AreNotEqual(dialog.BeatorajaRootPath, saved.BeatorajaRootPath);
                 Assert.AreEqual(1, restarts);
                 Assert.AreEqual(3, dialogs.ConfirmationCount, "個別警告二回と一回の再起動確認です。");
@@ -857,7 +857,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
             values.BeatorajaPlayerId = "old-player";
             values.BeatorajaScoreDbPath = BeatorajaConfigService.GetScoreDbPath(oldRoot, "old-player");
             values.BeatorajaBmtTablePath = BeatorajaConfigService.GetTablePath(oldRoot);
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.EnableBeatorajaBmtOutput = true;
             values.Save();
             byte[] savedBytes = File.ReadAllBytes(settingsPath);
@@ -892,7 +892,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                     Assert.AreEqual(oldRoot, TestSettingsFactory.OpenSettings(settingsPath).BeatorajaRootPath);
                     Assert.IsFalse(Directory.Exists(BeatorajaConfigService.GetTablePath(newRoot)), "拒否では新環境の実BMT出力を開始しません。");
                     Assert.AreEqual(newRoot, owner.SettingDialog.BeatorajaRootPath);
-                    Assert.IsTrue(owner.SettingDialog.UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Beatoraja, owner.SettingDialog.ScoreSource);
                     Assert.AreEqual("invalid-score-candidate", owner.SettingDialog.BeatorajaPlayerId);
                 }
                 finally
@@ -915,7 +915,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
             Settings values = CreateValidStandaloneSettings(root, TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config")));
             values.OperationModeLR2DB = true;
             (values.LR2SongDBPath, values.LR2ConfigXmlPath) = CreateValidLr2Layout(Path.Combine(root, "lr2"));
-            values.UseBeatorajaScoreDb = false;
+            values.ScoreSource = ActiveScoreSource.Lr2;
             values.EnableBeatorajaBmtOutput = false;
             values.Save();
             MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(values);
@@ -1002,7 +1002,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                 values.BeatorajaPlayerId = "old-player";
                 values.BeatorajaScoreDbPath = BeatorajaConfigService.GetScoreDbPath(oldRoot, "old-player");
                 values.BeatorajaBmtTablePath = BeatorajaConfigService.GetTablePath(oldRoot);
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.Save();
                 var failures = new List<Exception>();
                 var dialogs = new RecordingRootDialogService { ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
@@ -1015,6 +1015,8 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                 SettingsDialogViewModel dialog = owner.SettingDialog;
                 window = new SettingsWindow(dialogs) { DataContext = dialog, PlaybackPanel = owner.PlaybackPanel };
                 scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 ComboBox scorePlayer = FindDescendants<ComboBox>(window).Single(item => item.GetBindingExpression(ComboBox.SelectedItemProperty)?.ParentBinding.Path?.Path == nameof(SettingsDialogViewModel.BeatorajaPlayerId));
                 SettingsPathPicker picker = FindDescendants<SettingsPathPicker>(window).Single(item => item.GetBindingExpression(SettingsPathPicker.PathProperty)?.ParentBinding.Path?.Path == nameof(SettingsDialogViewModel.BeatorajaRootPath));
                 byte[] originalSettings = File.ReadAllBytes(settingsPath);
@@ -1107,7 +1109,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                 Assert.AreEqual(saved.BeatorajaBmtTablePath, dialog.EnvironmentBeatorajaBmtTablePath);
                 Assert.AreEqual(expectedPlayer, dialog.BeatorajaPlayerId);
                 Assert.AreEqual(expectedPlayer, scorePlayer.SelectedItem);
-                Assert.IsTrue(saved.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, saved.ScoreSource);
                 Assert.IsFalse(saved.EnableBeatorajaBmtOutput);
                 Assert.IsFalse(dialog.EnableBeatorajaBmtOutput);
                 Assert.AreEqual(saved.BeatorajaBmtHashOutputMode, dialog.BeatorajaBmtHashOutputMode);

@@ -439,7 +439,7 @@ public sealed class PlaylistLampHistoricalScoreSnapshotTests
             byte[]? scoreLogBefore = File.Exists(scoreLogDbPath) ? File.ReadAllBytes(scoreLogDbPath) : null;
             ScoreTableLoadResult acquired = new BmsLibraryInitializationService().LoadScoreTable(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(directory, "song.db"), scoreDbPath),
-                new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scoreDbPath });
+                new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scoreDbPath });
             Assert.AreEqual(ScoreTableLoadStatus.Loaded, acquired.Status);
             Assert.AreEqual(2, acquired.BeatorajaScoresBySha256.Count);
             BeatorajaPlayHistoryReadResult raw = acquired.PlayHistorySnapshot.Beatoraja;

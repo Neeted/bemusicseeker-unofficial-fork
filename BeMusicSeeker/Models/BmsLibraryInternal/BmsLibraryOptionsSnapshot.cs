@@ -67,7 +67,8 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool UpdateLr2IrRankingCacheOnStartup { get; init; }
 
-    public bool UseBeatorajaScoreDb { get; init; }
+    /// <summary>成績・履歴の取得元を開始時に捕捉し、通常読込み・再取得・推薦で共有します。</summary>
+    public ActiveScoreSource ScoreSource { get; init; } = ActiveScoreSource.Lr2;
 
     public string BeatorajaScoreDbPath { get; init; }
 
@@ -173,7 +174,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             AutoNewInstallMinAudioHealth = settings.AutoNewInstallMinAudioHealth,
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
-            UseBeatorajaScoreDb = settings.UseBeatorajaScoreDb,
+            ScoreSource = settings.ScoreSource,
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)
                 : settings.BeatorajaScoreDbPath,

@@ -648,6 +648,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(IsStandaloneOperationMode));
         RaisePropertyChanged(nameof(IsOperationModeChanged));
         RaisePropertyChanged(nameof(CanUseLr2Features));
+        RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
         RaisePropertyChanged(nameof(CanUninstallApplicationData));
         RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
         RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
@@ -1557,24 +1558,37 @@ public partial class SettingsDialogViewModel : ViewModel
         return lr2ConfigSession.TryResolve(configPath, rootPath, out parsedConfig, adoptInitial: false);
     }
 
-    /// <summary>確定rootに対するスコア使用候補です。有効な実入力だけがスコア項目の自動確定を要求します。</summary>
-    public bool UseBeatorajaScoreDb
+    /// <summary>通常成績とプレイログの取得元候補です。有効な実入力を局所確定の入口へ渡します。</summary>
+    internal ActiveScoreSource ScoreSource
     {
-        get
-        {
-            return scoreUseBeatorajaScoreDb;
-        }
+        get => scoreSource;
         set
         {
-            if (scoreUseBeatorajaScoreDb != value)
-            {
-                scoreUseBeatorajaScoreDb = value;
-                RefreshBeatorajaDerivedSettings();
-                RaisePropertyChanged("UseBeatorajaScoreDb");
-                RaiseValidationStateChanged();
-                OnScoreSelectionChanged();
-            }
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (scoreSource == value) { return; }
+            scoreSource = value;
+            if (IsBeatorajaScoreSourceSelected) { RefreshBeatorajaDerivedSettings(); }
+            RaiseScoreSourceChanged();
+            RaiseValidationStateChanged();
+            OnScoreSelectionChanged();
         }
+    }
+
+    /// <summary>設定の取得元候補がLR2かを示します。</summary>
+    public bool IsLr2ScoreSourceSelected => scoreSource == ActiveScoreSource.Lr2;
+
+    /// <summary>設定の取得元候補がbeatorajaかを示します。</summary>
+    public bool IsBeatorajaScoreSourceSelected => scoreSource == ActiveScoreSource.Beatoraja;
+
+    /// <summary>スタンドアロンでLR2を選んだとき、LR2連携モードの案内を表示します。</summary>
+    public bool ShowLr2ScoreSourceGuidance => IsLr2ScoreSourceSelected && !CanUseLr2Features;
+
+    /// <summary>画面の選択を現在の候補と揃えます。受付を拒否した入力の復元にも使います。</summary>
+    internal void RaiseScoreSourceChanged()
+    {
+        RaisePropertyChanged(nameof(IsLr2ScoreSourceSelected));
+        RaisePropertyChanged(nameof(IsBeatorajaScoreSourceSelected));
+        RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
     }
 
     /// <summary>独立したroot候補です。同値入力は表記を保ち、選択しても確定rootを使うスコア候補を変更しません。</summary>

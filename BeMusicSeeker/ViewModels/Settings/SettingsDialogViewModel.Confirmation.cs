@@ -16,7 +16,7 @@ public partial class SettingsDialogViewModel
     private string environmentLR2SongDBPath;
     private string environmentLR2ConfigXmlPath;
     private string environmentBeatorajaRootPath;
-    private bool scoreUseBeatorajaScoreDb;
+    private ActiveScoreSource scoreSource;
     private string scoreBeatorajaPlayerId;
     private string scoreBeatorajaScoreDbPath;
     private string beatorajaBmtTablePath;
@@ -41,7 +41,7 @@ public partial class SettingsDialogViewModel
         environmentLR2SongDBPath = ApplicationSettings.LR2SongDBPath;
         environmentLR2ConfigXmlPath = ApplicationSettings.LR2ConfigXmlPath;
         environmentBeatorajaRootPath = ApplicationSettings.BeatorajaRootPath;
-        scoreUseBeatorajaScoreDb = ApplicationSettings.UseBeatorajaScoreDb;
+        scoreSource = ApplicationSettings.ScoreSource;
         scoreBeatorajaPlayerId = ApplicationSettings.BeatorajaPlayerId;
         scoreBeatorajaScoreDbPath = ApplicationSettings.BeatorajaScoreDbPath;
         bmtEnableBeatorajaBmtOutput = ApplicationSettings.EnableBeatorajaBmtOutput;
@@ -163,7 +163,7 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(LR2SongDBPath));
         RaisePropertyChanged(nameof(LR2ConfigXmlPath));
         RaisePropertyChanged(nameof(BeatorajaRootPath));
-        RaisePropertyChanged(nameof(UseBeatorajaScoreDb));
+        RaiseScoreSourceChanged();
         RaisePropertyChanged(nameof(BeatorajaPlayerId));
         RaisePropertyChanged(nameof(BeatorajaScoreDbPath));
         RaisePropertyChanged(nameof(BeatorajaBmtTablePath));
@@ -192,14 +192,14 @@ public partial class SettingsDialogViewModel
     internal event EventHandler ScoreSelectionChanged;
 
     /// <summary>確定rootを使うスコア候補だけに未保存差分があるかを示します。</summary>
-    public bool HasScoreSelectionChanges => scoreUseBeatorajaScoreDb != ApplicationSettings.UseBeatorajaScoreDb
-        || scoreBeatorajaPlayerId != ApplicationSettings.BeatorajaPlayerId
+    public bool HasScoreSelectionChanges => scoreSource != ApplicationSettings.ScoreSource
+        || IsBeatorajaScoreSourceSelected && HasBeatorajaPlayerChanges;
+
+    private bool HasBeatorajaPlayerChanges => scoreBeatorajaPlayerId != ApplicationSettings.BeatorajaPlayerId
         || scoreBeatorajaScoreDbPath != ApplicationSettings.BeatorajaScoreDbPath;
 
     /// <summary>確定rootに対するスコア候補が有効かを示します。BMT候補は検査しません。</summary>
-    public bool IsScoreSelectionValid => !scoreUseBeatorajaScoreDb
-        || BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath)
-            && IsBeatorajaScoreDbPathValid(scoreBeatorajaScoreDbPath);
+    public bool IsScoreSelectionValid => GetScoreCandidateUnmetReason(out _) == null;
 
     /// <summary>現在の実操作と競合しないときにroot変更を受け付けます。</summary>
     public bool IsBeatorajaSelectionEnabled => IsSettingsOperationAvailable && IsBeatorajaSelectionCoreEnabled;
@@ -330,32 +330,37 @@ public partial class SettingsDialogViewModel
         }
     }
 
-    /// <summary>確定rootで解決したスコア項目だけを保存し、スコア読込みと必須表示の実終端を待ちます。</summary>
+    /// <summary>取得元を保存します。beatorajaの選択時はプレイヤーとscore.dbも保存し、成績と全履歴の再読込みおよび表示を待ちます。</summary>
     internal Task CommitScoreSettingsAsync() => RunSettingsOperationAsync(() => CommitScoreSettingsCoreAsync());
 
     /// <summary>受理済み設定操作として実行し、設定の単一受付を再取得しません。</summary>
     internal async Task CommitScoreSettingsCoreAsync()
     {
         if (!IsSectionCompletionEnabled || statePort.IsLibraryOperationInProgress) { return; }
-        if (ScoreCandidateUnmetReason is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
+        if (GetScoreCandidateUnmetReason(out _) is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
         if (!HasScoreSelectionChanges) { return; }
-        bool useScore = scoreUseBeatorajaScoreDb;
+        ActiveScoreSource source = scoreSource;
         string player = scoreBeatorajaPlayerId;
         string scorePath = scoreBeatorajaScoreDbPath;
-        bool requiresReload = ApplicationSettings.UseBeatorajaScoreDb || useScore;
         IsEditCompletionInProgress = true;
         try
         {
             async Task<StartupInitializationResult> SaveAndReload(LibraryFileMutationCapability capability)
             {
-                if (useScore != ApplicationSettings.UseBeatorajaScoreDb || player != ApplicationSettings.BeatorajaPlayerId || scorePath != ApplicationSettings.BeatorajaScoreDbPath)
+                if (source == ActiveScoreSource.Beatoraja)
                 {
-                    ApplicationSettings.Commit((nameof(Settings.UseBeatorajaScoreDb), useScore),
+                    ApplicationSettings.Commit((nameof(Settings.ScoreSource), source),
                         (nameof(Settings.BeatorajaPlayerId), player),
                         (nameof(Settings.BeatorajaScoreDbPath), scorePath));
                     DiscardConflictingCandidates(ConflictingCandidates.BeatorajaScore);
                 }
-                return statePort.HasActiveLibraryProfile && requiresReload ? await statePort.ReloadScoresOnlyAsync(capability) : null;
+                else
+                {
+                    ApplicationSettings.Commit((nameof(Settings.ScoreSource), source));
+                    scoreSource = ApplicationSettings.ScoreSource;
+                    RaiseScoreSourceChanged();
+                }
+                return statePort.HasActiveLibraryProfile ? await statePort.ReloadScoresOnlyAsync(capability) : null;
             }
             if (statePort.HasActiveLibraryProfile) { await RunLibrarySettingsOperationAsync(SaveAndReload); }
             else if (operationAdmission.CanEnter && customFolderOutputPort.CanBeginOutputOperation) { await SaveAndReload(null); }
@@ -387,7 +392,7 @@ public partial class SettingsDialogViewModel
             RegisterBeatorajaBmtUrls = previous.RegisterBeatorajaBmtUrls,
             BeatorajaBmtHashOutputMode = previous.BeatorajaBmtHashOutputMode
         };
-        bool useScore = ApplicationSettings.UseBeatorajaScoreDb;
+        bool useScore = ApplicationSettings.ScoreSource == ActiveScoreSource.Beatoraja;
         if (!BeatorajaConfigService.IsBeatorajaRootPathValid(root)
             || target.EnableBeatorajaBmtOutput && string.IsNullOrWhiteSpace(tablePath))
         { ShowSettingValidationError(Resources.Error_InvalidBeatorajaRootPath); return; }
@@ -527,7 +532,7 @@ public partial class SettingsDialogViewModel
         ConflictingCandidates result = ConflictingCandidates.None;
         if (sections.HasFlag(ConflictingCandidates.Bms) && HasBmsRootOrInstallSelectionChanges) { result |= ConflictingCandidates.Bms; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Details) && (CaptureEnvironmentCandidate() with { OperationModeLR2DB = ApplicationSettings.OperationModeLR2DB }) != EnvironmentSettingsChange.Capture(ApplicationSettings)) { result |= ConflictingCandidates.Lr2Details; }
-        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore) && HasScoreSelectionChanges) { result |= ConflictingCandidates.BeatorajaScore; }
+        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore) && (HasScoreSelectionChanges || HasBeatorajaPlayerChanges)) { result |= ConflictingCandidates.BeatorajaScore; }
         if (sections.HasFlag(ConflictingCandidates.Bmt) && HasBmtSelectionChanges) { result |= ConflictingCandidates.Bmt; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Mode) && operationModeLR2DB != ApplicationSettings.OperationModeLR2DB) { result |= ConflictingCandidates.Lr2Mode; }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaRoot) && !string.Equals(environmentBeatorajaRootPath, ApplicationSettings.BeatorajaRootPath, StringComparison.OrdinalIgnoreCase)) { result |= ConflictingCandidates.BeatorajaRoot; }
@@ -545,7 +550,7 @@ public partial class SettingsDialogViewModel
         var names = new List<string>();
         if (conflicts.HasFlag(ConflictingCandidates.Bms)) { names.Add(Resources.Standalone_BMSDirectories.Trim().TrimEnd(':', '：')); }
         if (conflicts.HasFlag(ConflictingCandidates.Lr2Details)) { names.Add(Resources.Settings_lr2_detailed_paths); }
-        if (conflicts.HasFlag(ConflictingCandidates.BeatorajaScore)) { names.Add(Resources.Use_beatoraja_scoreDB); }
+        if (conflicts.HasFlag(ConflictingCandidates.BeatorajaScore)) { names.Add(Resources.Score_and_play_history_source); }
         if (conflicts.HasFlag(ConflictingCandidates.Bmt)) { names.Add(Resources.Use_beatoraja_bmt_output); }
         if (conflicts.HasFlag(ConflictingCandidates.Lr2Mode)) { names.Add(Resources.Operation_Mode_LR2); }
         if (conflicts.HasFlag(ConflictingCandidates.BeatorajaRoot)) { names.Add(Resources.FilePath_beatoraja_root); }
@@ -577,10 +582,10 @@ public partial class SettingsDialogViewModel
         }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaScore))
         {
-            scoreUseBeatorajaScoreDb = ApplicationSettings.UseBeatorajaScoreDb;
+            scoreSource = ApplicationSettings.ScoreSource;
             scoreBeatorajaPlayerId = ApplicationSettings.BeatorajaPlayerId;
             scoreBeatorajaScoreDbPath = ApplicationSettings.BeatorajaScoreDbPath;
-            RaisePropertyChanged(nameof(UseBeatorajaScoreDb));
+            RaiseScoreSourceChanged();
             RaiseEnvironmentBeatorajaCandidateChanged();
         }
         if (conflicts.HasFlag(ConflictingCandidates.Bmt)) { CancelBmtSettings(); }
@@ -954,6 +959,7 @@ public partial class SettingsDialogViewModel
                 ResetLr2PlayHistorySchemaStatus();
                 CancelBmsRoots();
                 RaisePropertyChanged(nameof(CanUseLr2Features));
+                RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
                 RaisePropertyChanged(nameof(LR2bodyPath));
                 RaiseValidationStateChanged();
             }

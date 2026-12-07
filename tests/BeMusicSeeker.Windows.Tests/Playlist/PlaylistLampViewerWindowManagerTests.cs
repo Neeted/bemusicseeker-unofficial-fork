@@ -799,7 +799,7 @@ public sealed class PlaylistLampViewerWindowManagerTests
                 values.EnablePlaylistUrlCompletion = false;
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
                 values.UsePlayeruBMplay = false;

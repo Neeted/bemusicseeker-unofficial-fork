@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 
@@ -63,7 +64,8 @@ internal sealed class StartupSettingsSnapshot
 
     public bool ShowDuplicateFileCheckConfirmMsg { get; init; }
 
-    public bool UseBeatorajaScoreDb { get; init; }
+    /// <summary>起動時に捕捉した成績・履歴の取得元です。</summary>
+    public ActiveScoreSource ScoreSource { get; init; } = ActiveScoreSource.Lr2;
 
     public string BeatorajaRootPath { get; init; }
 
@@ -102,7 +104,7 @@ internal sealed class StartupSettingsSnapshot
             TableListURL = settings.TableListURL,
             StartupSelectInstallPending = settings.StartupSelectInstallPending,
             ShowDuplicateFileCheckConfirmMsg = settings.ShowDuplicateFileCheckConfirmMsg,
-            UseBeatorajaScoreDb = settings.UseBeatorajaScoreDb,
+            ScoreSource = settings.ScoreSource,
             BeatorajaRootPath = settings.BeatorajaRootPath,
             BeatorajaPlayerId = settings.BeatorajaPlayerId,
             BeatorajaScoreDbPath = settings.BeatorajaScoreDbPath

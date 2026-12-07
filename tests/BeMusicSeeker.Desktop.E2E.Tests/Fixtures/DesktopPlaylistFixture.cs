@@ -264,7 +264,7 @@ internal sealed class DesktopPlaylistFixture : IAsyncDisposable
             Directory.CreateDirectory(Path.Combine(root, "LR2files", "Database", "Score"));
             settings.SkipInitPlaylistLoad = true;
             settings.UpdateLr2IrRankingCacheOnStartup = false;
-            settings.UseBeatorajaScoreDb = false;
+            settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
             settings.UseExternalPanelImage = false;
             settings.UsePlayeruBMplay = false;

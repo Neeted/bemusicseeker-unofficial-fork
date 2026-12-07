@@ -479,6 +479,8 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#general">General</a></summary><ul>
 <li class="toc-level-4"><a href="#registering-bms-directories">Registering BMS Directories</a></li>
 <li class="toc-level-4"><a href="#linked-with-lr2">Linked with LR2</a></li>
+</ul></details></li>
+<li class="toc-level-3"><details open><summary><a href="#player-integration">Player Integration</a></summary><ul>
 <li class="toc-level-4"><a href="#lr2-play-log">LR2 Play Log</a></li>
 <li class="toc-level-4"><a href="#beatoraja-integration">beatoraja Integration</a></li>
 </ul></details></li>
@@ -692,8 +694,10 @@ hr {
 </li>
 <li><a href="#settings-dialog">Settings Dialog</a><ul>
 <li><a href="#settings-that-need-attention">Settings That Need Attention</a></li>
-<li><a href="#general">General</a><ul>
+<li><a href="#general">General</a></li>
+<li><a href="#player-integration">Player Integration</a><ul>
 <li><a href="#lr2-play-log">LR2 Play Log</a></li>
+<li><a href="#beatoraja-integration">beatoraja Integration</a></li>
 </ul>
 </li>
 <li><a href="#appearance">Appearance</a></li>
@@ -831,6 +835,7 @@ hr {
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>When Everything is available, BeMusicSeeker treats Everything's search results as all of the charts in your BMS directories. Charts in locations that are not in Everything's index (such as drives or folders you have not added to the index, network drives, or junction targets that Everything does not follow) are not found and are removed from the library by the startup scan or a reload. In LR2-linked mode, they are also removed from <code>song.db</code>. The chart files themselves are not deleted, but information stored for each chart cannot be restored. If you register such a location as a BMS directory, add it to the index in Everything's options and confirm that Everything can search it, or exit Everything before using BeMusicSeeker. When Everything is unavailable, ordinary file searching is used and a warning says so.</p></div>
 <h3 id="migrating-existing-settings">Migrating Existing Settings</h3>
 <p>In an environment where the traditional BeMusicSeeker is already installed, existing settings are copied automatically on first launch. The destination is <code>config/user.config</code> under the folder where this application is placed. The original BeMusicSeeker settings file is not modified.</p>
+<p>If you enabled “Load beatoraja scores” in an earlier version, <a href="#player-integration">Player Integration</a> uses beatoraja as the source. If you left it off, the source is LR2.</p>
 <h3 id="first-launch">First Launch</h3>
 <p>On first launch, an initial setup dialog with language selection is shown.</p>
 <p><img alt="Initial setup" src="img/manual/en/initial-setup.png"/></p>
@@ -872,10 +877,10 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p><img alt="Settings that need attention and the corresponding field" src="img/manual/en/settings-guidance.png"/></p>
 <p>When a setting required to start using the library has a problem, <code>Settings that need attention</code> appears at the bottom of the Settings dialog and lists each problem as "Page: reason". Click an entry, or select it and press Enter or Space, to open that page and bring the field into view. Pages with problems show a <code>!</code> mark in the category list, and the reason also appears below the field.</p>
 <p>In LR2 linked mode, while the LR2 settings cannot be loaded, the LR2 directory entry is listed first. If the LR2 directory is not set, it reads <code>Set the LR2 directory.</code> The playlist output destinations, the install destination, and the entry asking you to add and confirm a BMS directory are not listed until the LR2 settings can be loaded. If no BMS directory is registered, a single entry on the General page's BMS directories field asks you to add a BMS directory, select a new install destination, and confirm.</p>
-<p>Using scores, external images, BMT output, and external players are not saved when checked until the required directory or file is available; the reason appears below the field. Select the required item or clear the check to remove the reason. Combinations saved by earlier versions that do not meet these conditions are also listed. Clear the check and save, or correct the setting so that it meets the conditions.</p>
+<p>If player integration, external images, BMT output, or external players require a file or directory, the field explains what is missing. Select the required file or directory, choose another score source, or disable the affected feature. If settings saved by an earlier version need attention, select an entry in the list to go directly to the field.</p>
 <h3 id="general">General</h3>
 <p><img alt="General Settings" src="img/manual/en/settings-general.png"/></p>
-<p>Configure the language, operating mode, BMS directories, LR2 directory, beatoraja directory, and player to use.</p>
+<p>Configure the language, operating mode, LR2 directory, and BMS directories.</p>
 <h4 id="registering-bms-directories">Registering BMS Directories</h4>
 <p>In either mode, edit the search-root list with <code>Add</code>, drag and drop, and removal, then press <code>Confirm BMS directories</code>. Until you confirm, the message "Changes are not confirmed yet." appears below the field and nothing is saved. Multiple edits apply once using the final list. In LR2 linked mode, the list cannot be edited while the LR2 settings cannot be loaded (for example, when the LR2 directory is not set); you are asked to set the LR2 directory first.</p>
 <p>While no new install destination is decided, a <code>New install destination</code> field appears only during list edits. If exactly one BMS directory is in the list, it is shown as already selected; if there are several, select one before confirming. Selection alone does not save changes. When removing the current install destination, check <code>Current install destination (to be removed)</code> and select a remaining BMS directory under <code>New install destination</code> before confirming. If no directories remain, add a BMS directory or use <code>Discard these changes</code> to restore the list and install destination.</p>
@@ -890,6 +895,9 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>To select files individually, open <code>Details</code> in the environment section. Select both paths, then use <code>Apply environment (restart when running)</code> in that Details section to apply them with one restart. During initial setup, this only saves the settings. Complete the required settings and press <code>Start with this environment</code> to begin initialization.</p>
 <p>Add or remove BMS directories through BeMusicSeeker's <code>General</code> category. LR2 database auto-update is set to manual-only when saving the initial setup and on startup.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>BeMusicSeeker also manages charts that LR2 cannot read. Check <a href="#lr2-compatibility-warnings">LR2 Compatibility Warnings</a> and address charts that may cause problems during LR2 selection or playback.</p></div>
+<h3 id="player-integration">Player Integration</h3>
+<p><img alt="Player integration settings and score source selection" src="img/manual/en/settings-player-integration.png"/></p>
+<p>Choose one source for scores and play history. The default is LR2. In standalone mode you can start with LR2 selected and leave scores and play history empty. To use LR2 scores, enable LR2 linked mode on the General page.</p>
 <p><code>Resync LR2 song.db data</code> is unnecessary during normal use. If you encounter problems with LR2 integration, see <a href="#lr2-cannot-select-a-chart">LR2 Cannot Select a Chart</a>.</p>
 <h4 id="lr2-play-log">LR2 Play Log</h4>
 <p>In LR2 linked mode, you can record plays made after installing this feature. Plays made before installation cannot be restored.</p>
@@ -897,7 +905,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Check the <code>LR2 Play Log</code> status and use the button beside it to install or repair the feature. View recorded history in <a href="#play-log">Play Log</a>. For stopping recording or deleting history, see <a href="#uninstalling-application-data">Uninstalling Application Data</a>.</p>
 <h4 id="beatoraja-integration">beatoraja Integration</h4>
 <p>Specify the beatoraja directory. BeMusicSeeker reads table and player locations from <code>config_sys.json</code> in that directory and reads scores from the selected player folder's <code>score.db</code>.</p>
-<p>Choose the directory under beatoraja integration at the bottom of the General page. A valid combination saves automatically and applies without restarting the application. Expand Details to check the player, score database, and table output location. If score reading is enabled, select a player with a valid score database in the new directory.</p>
+<p>First choose the beatoraja directory. Expand Details to check the player, score database, and table output location. To load scores and play history, choose <code>beatoraja</code> as the source. If you use several players, select the one you want. Once a valid score database is available, BeMusicSeeker saves the selection and updates scores and play history without a restart.</p>
 <p>See <a href="#managing-beatoraja-difficulty-tables">Managing beatoraja Difficulty Tables</a> for table import and export. For updating beatoraja's song database, you can use the separate <a href="https://github.com/Neeted/songdata-updater">songdata-updater</a> tool.</p>
 <h3 id="appearance">Appearance</h3>
 <p><img alt="Settings Appearance" src="img/manual/en/settings-appearance.png"/></p>
@@ -1773,7 +1781,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>When the active score source has history, dates range from the oldest recorded day through today. Day boundaries use system local time. Playlist membership, ownership, folders, and last update remain current. Each viewer has its own date selection; it is not saved for the next session.</p>
 <p>If historical scores are unavailable, see <a href="#lamp-viewer-scores-are-unavailable">Lamp Viewer Scores Are Unavailable</a>.</p>
 <h3 id="managing-beatoraja-difficulty-tables">Managing beatoraja Difficulty Tables</h3>
-<p>Update difficulty tables in BeMusicSeeker and export <code>.bmt</code> caches for beatoraja. Specify the beatoraja directory in <code>General</code>. It must contain <code>config_sys.json</code> and either <code>beatoraja.jar</code> or <code>beatoraja.exe</code>. Output uses <code>tablepath</code> in <code>config_sys.json</code>.</p>
+<p>Update difficulty tables in BeMusicSeeker and export <code>.bmt</code> caches for beatoraja. Specify the beatoraja directory in <code>Player integration</code>. It must contain <code>config_sys.json</code> and either <code>beatoraja.jar</code> or <code>beatoraja.exe</code>. Output uses <code>tablepath</code> in <code>config_sys.json</code>.</p>
 <h4 id="importing-table-urls-and-exporting">Importing Table URLs and Exporting</h4>
 <ol>
 <li>Click <code>Import beatoraja Table URLs</code> to import tables registered in beatoraja. Existing tables with the same URL are retained; if a new table cannot be retrieved, restoration from beatoraja's <code>.bmt</code> cache is attempted.</li>
@@ -1841,7 +1849,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>The built-in difficulty estimates and recommendations integrate <a href="https://github.com/naktazdim/walkure-offline/">Walkure Offline</a>, the offline version of <a href="http://walkure.net/hakkyou/index.html">Walkure's Insane BMS difficulty estimates and recommendations</a>. No internet connection, LR2 player ID, or score upload is required.</p>
 <p>Right-click the playlist tree root, open <code>Import playlists</code>, and choose the <code>Built-in tables</code> tab. Select multiple types to register them in one import.</p>
 <p>Difficulty estimates have four types: EASY, NORMAL, HARD, and FC. To view each difficulty's star rating, right-click the chart list's column header and enable the <code>ENTRY LEVEL</code> column.</p>
-<p>Recommendations use the LR2 or beatoraja player and score database selected in <code>General</code> settings. Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same <code>ENTRY LEVEL</code> column.</p>
+<p>Recommendations use scores from the source you choose in <a href="#player-integration">Player Integration</a> (LR2 or beatoraja). Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same <code>ENTRY LEVEL</code> column.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -2690,8 +2698,8 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p><img alt="Play Log" src="img/manual/en/play-history.png"/></p>
 <p>The <code>Play Log</code> tree shows LR2 or beatoraja play history in the main list.</p>
 <h3 id="displayed-history">Displayed History</h3>
-<p>In LR2 linked mode, the view shows play logs recorded in LR2's score DB. To use LR2 play logs, install them first from <a href="#lr2-play-log">LR2 Play Log in the settings dialog</a>. <strong>For LR2, only plays made after installation are shown. Past plays made before installation cannot be restored as play-log rows.</strong></p>
-<p>When beatoraja integration is loading scores, the view shows update history from the beatoraja player data used for score loading. LR2 and beatoraja history are not merged into one list.</p>
+<p>With LR2 selected as the source in LR2 linked mode, the view shows play logs recorded in LR2's score DB. To use LR2 play logs, install them first from <a href="#lr2-play-log">LR2 Play Log in the settings dialog</a>. <strong>For LR2, only plays made after installation are shown. Past plays made before installation cannot be restored as play-log rows.</strong></p>
+<p>With beatoraja selected as the source, the view shows update history for the selected beatoraja player.</p>
 <p>Scores and play history are loaded together at startup and when the score source, player, or DB path changes. Installing, repairing, or deleting LR2 play logs also reloads them. Play Log and the lamp viewer use these loaded results. Changing periods, search conditions or display targets, or reinitializing the library does not reload external scores; new plays appear at the next load. Playlist membership and ownership continue to follow current library information.</p>
 <h3 id="periods-and-unfinalized--diagnostics">Periods and Unfinalized / Diagnostics</h3>
 <p>Choose <code>All</code>, <code>Today</code>, <code>Yesterday</code>, <code>Recent 7 Days</code>, <code>Recent 30 Days</code>, <code>By Date</code>, or <code>Unfinalized / Diagnostics</code>. <code>By Date</code> lets you choose a year, month, or day. Periods use local midnight boundaries, and recent 7/30-day ranges include today.</p>
@@ -2791,7 +2799,12 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h4 id="cannot-retrieve-data-from-external-services">Cannot Retrieve Data from External Services</h4>
 <p>IR and source searches depend on external services. Check whether the destination is available and try again later for temporary problems. Service shutdowns or data-format changes can also prevent retrieval. Check the destination and cause recorded in the log.</p>
 <h4 id="cannot-generate-recommendations">Cannot Generate Recommendations</h4>
-<p>Check that the player and score database selected in <code>General</code> settings are correct and that the score database is accessible, then reload the relevant table.</p>
+<p>Check the score source in <code>Player integration</code> settings.</p>
+<ul>
+<li><strong>LR2</strong> — In <code>General</code>, check that LR2 linked mode is enabled and that the LR2 directory and configuration XML paths are correct. The ID of the player selected in LR2 determines which score database is used.</li>
+<li><strong>beatoraja</strong> — In <code>Player integration</code>, check the beatoraja directory and player. Open <code>Details</code> to see that player's score database path.</li>
+</ul>
+<p>Once you have confirmed the score database is readable, reload the table.</p>
 <h4 id="playlist-status-fails">Playlist <code>STATUS</code> Fails</h4>
 <p>The external difficulty-table URL may be returning 404, 403, timeout, or similar errors. Check the tooltip for <code>STATUS</code> in the playlist summary, or <code>playlist_reload_target_failed</code> in <code>log/application.log</code>.</p>
 <p>When beatoraja Table URL import restores a table from cache, <code>STATUS</code> still shows the retrieval result for the original URL. Import success and external-sync failure can therefore appear together.</p>
@@ -2801,8 +2814,8 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h3 id="lr2-integration">LR2 Integration</h3>
 <h4 id="lr2-cannot-select-a-chart">LR2 Cannot Select a Chart</h4>
 <p>Check whether the chart appears in <code>LR2 compatibility warnings</code>. Charts containing chart paths or resource definitions that cannot be represented in CP932 / Shift_JIS, or overly long chart paths / resource reference paths, may fail selection or playback in LR2.</p>
-<p>In LR2 linked mode, also check the <code>Syncing LR2 song.db</code> state in the status bar. If incomplete or failed work remains, LR2 may be reading an old <code>song.db</code>. Use <code>Resync LR2 song.db data</code> in the settings dialog and let synchronization finish before starting LR2.</p>
-<p>If you cannot browse folders or open custom folders in the LR2 song selection screen, use <code>Resync LR2 song.db data</code> in the settings dialog. This rebuilds all generated information in the <code>folder</code> / <code>song</code> tables and restores levels to the values defined in the charts.</p>
+<p>In LR2 linked mode, also check the <code>Syncing LR2 song.db</code> state in the status bar. If incomplete or failed work remains, LR2 may be reading an old <code>song.db</code>. Use <code>Resync LR2 song.db data</code> on the <code>Player integration</code> settings page and let synchronization finish before starting LR2.</p>
+<p>If you cannot browse folders or open custom folders in the LR2 song selection screen, use <code>Resync LR2 song.db data</code> on the <code>Player integration</code> settings page. This rebuilds all generated information in the <code>folder</code> / <code>song</code> tables and restores levels to the values defined in the charts.</p>
 <h4 id="table-output-stops-because-output-locations-overlap">Table Output Stops Because Output Locations Overlap</h4>
 <p>The warning "The LR2 folders of the following tables were not output because their output locations overlap with other tables." appears when a table saved by an older version with a hierarchical output name such as <code>A\B</code> now has an output location that is identical to, or nested with, another playlist's location under the current single-name rule (<code>AB</code>). Only the listed tables stop outputting. Startup, the other playlists' output, and LR2 synchronization continue.</p>
 <p>In the playlist <code>Properties</code> or the <code>FOLDER NAME</code> column of the playlist summary (hidden by default), change the output name of each listed table to a name that does not overlap other output locations. The changed table is output to its new location. The table it overlapped is output the next time its output is needed, such as the next startup, a change to that table, or a playlist reload.</p>
@@ -2826,7 +2839,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h4 id="retrying-metadata-parsing">Retrying Metadata Parsing</h4>
 <p>If the cause appears to be a temporary read failure or a timeout under high load, right-click the Parse Errors list and choose <code>Remove metadata parse failure record</code>. The next parsing run checks it again. If the same error persists, check the chart contents and supported parsing behavior.</p>
 <h4 id="lamp-viewer-scores-are-unavailable">Lamp Viewer Scores Are Unavailable</h4>
-<p>Check the score source, player, and database location in General settings. When historical scores are unavailable, choose <code>Latest</code> or another valid reference date. If an aggregation failure closed the viewer, check the log before reopening it.</p>
+<p>In <a href="#player-integration">Player Integration</a>, check that the selected source is the one whose scores you want to see. When historical scores are unavailable, choose <code>Latest</code> or another valid reference date. If an aggregation failure closed the viewer, check the log before reopening it.</p>
 <h3 id="search-troubleshooting">Search Troubleshooting</h3>
 <h4 id="search-syntax-is-unclear">Search Syntax Is Unclear</h4>
 <p>See the <a href="keyword-search-syntax-guide.html">Keyword Search Syntax Guide</a>. It explains field-qualified searches such as <code>title:</code>, <code>artist:</code>, <code>playlist:</code>, and <code>rate:</code>, as well as exclusion search, OR, regular expressions, and numeric range search.</p>

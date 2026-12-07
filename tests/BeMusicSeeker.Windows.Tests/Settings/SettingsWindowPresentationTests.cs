@@ -514,7 +514,7 @@ public sealed class SettingsWindowPresentationTests
     [DataRow(true, "accepted")]
     [DataRow(true, "failed-result")]
     [DataRow(true, "task-fault")]
-    public void GeneralSchema_InstallOrRepairActualButtonPreservesCancelAndSuccessOwnerContracts(bool accept, string noticeOutcome)
+    public void PlayerIntegrationSchema_InstallOrRepairActualButtonPreservesCancelAndSuccessOwnerContracts(bool accept, string noticeOutcome)
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
         {
@@ -548,8 +548,10 @@ public sealed class SettingsWindowPresentationTests
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = context.Settings };
                 windowTest.ShowAndWaitForContentRendered(window);
 
-                var generalPage = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
-                SettingsSection schemaSection = FindDescendants<SettingsSection>(generalPage)
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var playerPage = (PlayerIntegrationSettingsPage)SettingsTabs.SelectedPage(window);
+                SettingsSection schemaSection = FindDescendants<SettingsSection>(playerPage)
                     .Single(section => Equals(section.Header, Resources.Lr2_play_history_schema_label));
                 SettingsStatusBanner schemaBanner = FindDescendants<SettingsStatusBanner>(schemaSection)
                     .Single(candidate => candidate.GetBindingExpression(ContentControl.ContentProperty)?.ParentBinding.Path?.Path
@@ -559,7 +561,7 @@ public sealed class SettingsWindowPresentationTests
                         == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaInstallOrRepairButtonText));
 
                 Assert.IsTrue(installOrRepairButton.IsEnabled,
-                    "The compiled General page install/repair button must be enabled for a NotInstalled schema.");
+                    "The compiled Player integration page install/repair button must be enabled for a NotInstalled schema.");
                 installOrRepairButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, installOrRepairButton));
 
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(dialogs.ConfirmationStarted.Task, "settings-schema-confirmation");
@@ -645,6 +647,8 @@ public sealed class SettingsWindowPresentationTests
                     window.Owner = ownerWindow;
                     scope.ShowAndWaitForContentRendered(window);
                     settings.SelectLr2DetailPathAsync(nameof(SettingsDialogViewModel.LR2SongDBPath), draft).GetAwaiter().GetResult();
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
                     CheckBox BmtCheck(SettingsWindow current, string property) => FindDescendants<CheckBox>(current)
                         .Single(control => control.GetBindingExpression(ToggleButton.IsCheckedProperty)?.ParentBinding.Path.Path == property);
                     ComboBox BmtHash(SettingsWindow current) => FindDescendants<ComboBox>(current)
@@ -658,7 +662,7 @@ public sealed class SettingsWindowPresentationTests
                     var navigation = (TabControl)window.FindName("settingsNavigation");
                     navigation.SelectedItem = window.FindName("navigationPlaylist");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    navigation.SelectedItem = window.FindName("navigationGeneral");
+                    navigation.SelectedItem = window.FindName("navigationPlayerIntegration");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(!values.KeepBeatorajaBmtFilesWhenOutputDisabled, BmtCheck(window, nameof(settings.KeepBeatorajaBmtFilesWhenOutputDisabled)).IsChecked);
                     Button button = FindDescendants<Button>(window).Single(candidate => Equals(candidate.Content, Resources.Lr2_song_db_sync_data_resync));
@@ -712,6 +716,7 @@ public sealed class SettingsWindowPresentationTests
                     {
                         reopenedWindow = new SettingsWindow(dialogs) { DataContext = settings, Owner = ownerWindow };
                         scope.ShowAndWaitForContentRendered(reopenedWindow);
+                        ((TabControl)reopenedWindow.FindName("settingsNavigation")).SelectedItem = reopenedWindow.FindName("navigationPlayerIntegration");
                         TestUiDispatcherHost.ProcessQueuedPresentation();
                         Assert.AreEqual(values.EnableBeatorajaBmtOutput, settings.EnableBeatorajaBmtOutput);
                         Assert.AreEqual(values.KeepBeatorajaBmtFilesWhenOutputDisabled, settings.KeepBeatorajaBmtFilesWhenOutputDisabled);
@@ -2627,7 +2632,7 @@ public sealed class SettingsWindowPresentationTests
                 windowTest.ShowAndWaitForContentRendered(window);
                 var navigation = (TabControl)window.FindName("settingsNavigation");
                 // 同じ schema 状態を表示する General と Advanced の両配送先を確認する。
-                foreach (string categoryName in new[] { "navigationGeneral", "navigationAdvanced" })
+                foreach (string categoryName in new[] { "navigationPlayerIntegration", "navigationAdvanced" })
                 {
                     navigation.SelectedItem = window.FindName(categoryName);
                     TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -2651,7 +2656,7 @@ public sealed class SettingsWindowPresentationTests
                         Assert.AreSame(retainedSnapshot, context.Settings.Lr2PlayHistorySchemaStatusSnapshot);
                         Assert.AreEqual(Resources.Lr2_play_history_schema_status_repairable, banner.Content);
                         string detail = Resources.Lr2_play_history_schema_message_install_or_repair_available + Environment.NewLine + context.ScoreDbPath;
-                        if (categoryName == "navigationGeneral") { Assert.AreEqual(detail, banner.ToolTip); }
+                        if (categoryName == "navigationPlayerIntegration") { Assert.AreEqual(detail, banner.ToolTip); }
                         else
                         {
                             SettingsField field = FindDescendants<SettingsField>(page).Single(control => control.GetBindingExpression(SettingsField.DescriptionProperty)?.ParentBinding.Path.Path == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaDetailText));
@@ -3065,6 +3070,7 @@ public sealed class SettingsWindowPresentationTests
             (string Navigation, Type Page)[] pageRoutes =
             [
                 ("navigationGeneral", typeof(GeneralSettingsPage)),
+                ("navigationPlayerIntegration", typeof(PlayerIntegrationSettingsPage)),
                 ("navigationAppearance", typeof(AppearanceSettingsPage)),
                 ("navigationPlayback", typeof(PlaybackSettingsPage)),
                 ("navigationAudio", typeof(AudioSettingsPage)),
@@ -3716,7 +3722,8 @@ public sealed class SettingsWindowPresentationTests
                 }
                 foreach ((string categoryName, string[] headings) in new[]
                 {
-                    ("navigationGeneral", new[] { Resources.Language, Resources.Standalone_BMSDirectories, Resources.Lr2_play_history_schema_label }),
+                    ("navigationGeneral", new[] { Resources.Language, Resources.Standalone_BMSDirectories }),
+                    ("navigationPlayerIntegration", new[] { Resources.Score_and_play_history_source, Resources.Lr2_play_history_schema_label }),
                     ("navigationAppearance", new[] { Resources.Appearance_theme, Resources.Appearance_font }),
                     ("navigationAudio", new[] { Resources.Device_setting_volume }),
                     ("navigationInstall", new[] { Resources.Settings_install_destination_section }),
@@ -4819,11 +4826,10 @@ public sealed class SettingsWindowPresentationTests
                 var navigation = (TabControl)window.FindName("settingsNavigation");
                 SettingsPageHost pageHost = SettingsTabs.PageHost(window);
 
-                navigation.SelectedItem = navigation.Items.OfType<TabItem>().Single(item => item.Name == "navigationGeneral");
+                navigation.SelectedItem = window.FindName("navigationPlayerIntegration");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                var generalPage = (FrameworkElement)pageHost.Content;
-                SettingsPathPicker pathPicker = FindDescendants<SettingsPathPicker>(generalPage)
-                    .First(picker => !string.IsNullOrWhiteSpace(picker.Label));
+                var playerPage = (PlayerIntegrationSettingsPage)pageHost.Content;
+                SettingsPathPicker pathPicker = FindDescendants<SettingsPathPicker>(playerPage).Single();
                 TextBox pathEditor = FindDescendants<TextBox>(pathPicker).Single();
                 Button browseButton = FindDescendants<Button>(pathPicker)
                     .Single(button => Equals(button.Content, pathPicker.BrowseText));
@@ -4875,7 +4881,7 @@ public sealed class SettingsWindowPresentationTests
                 value.BMSRootPath = library; value.StandaloneBmsRootPaths = library; value.BMSInstallDir = library;
                 value.TableListURL = UnreachableHttpEndpoint.TableListUrl;
                 value.EnablePlaylistUrlCompletion = false; value.ScanBmsFilesOnStartup = false; value.SkipInitPlaylistLoad = true;
-                value.UseBeatorajaScoreDb = false; value.EnableBeatorajaBmtOutput = false; value.UseExternalPanelImage = false;
+                value.ScoreSource = ActiveScoreSource.Lr2; value.EnableBeatorajaBmtOutput = false; value.UseExternalPanelImage = false;
                 value.UsePlayeruBMplay = false; value.UsePlayerLR2body = false; value.UsePlayerBMIIDXView = false;
                 value.IsLR2BackupEnabled = false;
             });
@@ -5665,8 +5671,10 @@ public sealed class SettingsWindowPresentationTests
             try
             {
                 scope.ShowAndWaitForContentRendered(window);
-                var general = (FrameworkElement)SettingsTabs.SelectedPage(window);
-                FindDescendants<Button>(general).Single(button => Equals(button.Tag, "confirm:bmt"))
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var playerPage = (FrameworkElement)SettingsTabs.SelectedPage(window);
+                FindDescendants<Button>(playerPage).Single(button => Equals(button.Tag, "confirm:bmt"))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(entered.Task, "BMT-section-accepted-P");
                 join = settings.SettingsOperationCompletionTask;
@@ -5713,7 +5721,7 @@ public sealed class SettingsWindowPresentationTests
             values.BMSRootPath = root;
             values.StandaloneBmsRootPaths = root;
             values.BMSInstallDir = root;
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.EnableBeatorajaBmtOutput = false;
             values.KeepBeatorajaBmtFilesWhenOutputDisabled = true;
             values.Save();
@@ -5752,6 +5760,8 @@ public sealed class SettingsWindowPresentationTests
             {
                 window = new SettingsWindow(restoreDialogs) { DataContext = settings, PlaylistWorkspace = owner.PlaylistWorkspace };
                 scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsFalse(FindDescendants<Button>(window).Single(button => Equals(button.Tag, "cancel:bmt")).IsEnabled);
                 settings.KeepBeatorajaBmtFilesWhenOutputDisabled = false;
                 ClickConfirm();
@@ -5774,6 +5784,8 @@ public sealed class SettingsWindowPresentationTests
                 window.Close();
                 window = new SettingsWindow(restoreDialogs) { DataContext = settings, PlaylistWorkspace = owner.PlaylistWorkspace };
                 scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsFalse(FindDescendants<Button>(window).Single(button => Equals(button.Tag, "cancel:bmt")).IsEnabled);
                 Assert.IsTrue(FindDescendants<Button>(window).Single(button => Equals(button.Tag, "confirm:bmt")).IsEnabled, "差分なしでも現在設定から全表を明示更新できます。");
                 fail = false;
@@ -5820,7 +5832,7 @@ public sealed class SettingsWindowPresentationTests
             values.BeatorajaRootPath = beatoraja;
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = scorePath;
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(values);
             owner.SettingDialog.Dispose();
@@ -5843,12 +5855,30 @@ public sealed class SettingsWindowPresentationTests
             {
                 window = new SettingsWindow(restoreDialogs) { DataContext = settings, PlaylistWorkspace = owner.PlaylistWorkspace };
                 scope.ShowAndWaitForContentRendered(window);
-                FindDescendants<CheckBox>(window).Single(check => check.Name == "useBeatorajaScoreDbCheckBox")
-                    .SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var page = (FrameworkElement)SettingsTabs.SelectedPage(window);
+                var lr2 = (RadioButton)page.FindName("lr2ScoreSourceRadioButton");
+                var beatorajaSource = (RadioButton)page.FindName("beatorajaScoreSourceRadioButton");
+                byte[] before = File.ReadAllBytes(config);
+                statePort.SetLibraryOperationInProgress(true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(lr2.IsEnabled);
+                ClickScoreSource(lr2);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(true, beatorajaSource.IsChecked);
+                Assert.AreEqual(false, lr2.IsChecked);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, settings.ScoreSource);
+                Assert.AreEqual(0, operations);
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(config));
+                statePort.SetLibraryOperationInProgress(false);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                ClickScoreSource(lr2);
                 AwaitViewOperationTerminal(settings);
                 Assert.AreEqual(1, failures.Count);
                 Assert.AreEqual(1, operations);
-                Assert.IsFalse(TestSettingsFactory.OpenSettings(config).UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Lr2, TestSettingsFactory.OpenSettings(config).ScoreSource);
                 Assert.IsTrue(settings.IsScoreSelectionEnabled);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(window.HandlePlaylistRestoreAsync(), "restore after score failure");
                 Assert.AreEqual(1, restoreDialogs.ConfirmationRequests.Count);
@@ -5857,15 +5887,17 @@ public sealed class SettingsWindowPresentationTests
                 window.Close();
                 window = new SettingsWindow(restoreDialogs) { DataContext = settings, PlaylistWorkspace = owner.PlaylistWorkspace };
                 scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(1, operations, "再表示だけでは処理しません。");
-                CheckBox checkbox = FindDescendants<CheckBox>(window).Single(check => check.Name == "useBeatorajaScoreDbCheckBox");
-                Assert.IsTrue(checkbox.IsEnabled);
+                var beatorajaRadio = (RadioButton)((FrameworkElement)SettingsTabs.SelectedPage(window)).FindName("beatorajaScoreSourceRadioButton");
+                Assert.IsTrue(beatorajaRadio.IsEnabled);
                 fail = false;
-                checkbox.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                ClickScoreSource(beatorajaRadio);
                 AwaitViewOperationTerminal(settings);
                 Assert.AreEqual(2, operations);
                 Assert.AreEqual(1, failures.Count);
-                Assert.IsTrue(TestSettingsFactory.OpenSettings(config).UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, TestSettingsFactory.OpenSettings(config).ScoreSource);
             }
             finally
             {
@@ -5874,6 +5906,9 @@ public sealed class SettingsWindowPresentationTests
             }
         });
     }
+
+    private static void ClickScoreSource(RadioButton radio)
+        => typeof(RadioButton).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(radio, null);
 
     private static Grid CreateSettingsControlHost()
     {

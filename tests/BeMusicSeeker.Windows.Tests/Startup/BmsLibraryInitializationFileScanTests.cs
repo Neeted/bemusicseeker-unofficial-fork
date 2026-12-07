@@ -76,7 +76,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             LR2RootPath = lr2RootPath,
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
-            UseBeatorajaScoreDb = false,
+            ScoreSource = ActiveScoreSource.Lr2,
             EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
@@ -201,7 +201,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             OperationModeLR2DB = false,
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
-            UseBeatorajaScoreDb = false,
+            ScoreSource = ActiveScoreSource.Lr2,
             EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
@@ -260,7 +260,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             OperationModeLR2DB = false,
             ScanBmsFilesOnStartup = false,
             UpdateLr2IrRankingCacheOnStartup = false,
-            UseBeatorajaScoreDb = false,
+            ScoreSource = ActiveScoreSource.Lr2,
             EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
