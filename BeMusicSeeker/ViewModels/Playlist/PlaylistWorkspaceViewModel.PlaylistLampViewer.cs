@@ -333,8 +333,8 @@ internal static class PlaylistLampNavigationQuery
                 PlaylistLampRankCategory.C => "rank:c",
                 PlaylistLampRankCategory.D => "rank:d",
                 PlaylistLampRankCategory.E => "rank:e",
-                PlaylistLampRankCategory.F => "rank:f -clear:np|nosong",
-                PlaylistLampRankCategory.NP => "clear:np|nosong",
+                PlaylistLampRankCategory.F => "rank:f -rank:np",
+                PlaylistLampRankCategory.NP => "rank:np",
                 _ => string.Empty
             };
         }

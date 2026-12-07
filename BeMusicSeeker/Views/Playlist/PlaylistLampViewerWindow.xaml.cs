@@ -459,8 +459,8 @@ public sealed class PlaylistLampSegmentLabelConverter : IMultiValueConverter
 }
 
 /// <summary>
-/// 正の重みを横方向に配置します。外部尺度が正なら共通尺度、0なら自己正規化を使います。
-/// 最後の区間で行の占有幅までの端数を調整し、外部尺度で生じた余白は埋めません。
+/// 指定された分母を使い、正の重みに比例して区間を横に配置します。
+/// 最後の区間で端数を調整し、区間の重みが分母を下回る場合は余白を残します。
 /// </summary>
 public sealed class PlaylistLampWeightedStackPanel : Panel
 {
@@ -471,14 +471,14 @@ public sealed class PlaylistLampWeightedStackPanel : Panel
         typeof(PlaylistLampWeightedStackPanel),
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsParentArrange));
 
-    /// <summary>正の値で共通尺度を指定し、0で子の重みの合計へ自己正規化します。</summary>
+    /// <summary>曲数を幅へ換算する分母の依存関係プロパティです。</summary>
     public static readonly DependencyProperty ScaleProperty = DependencyProperty.Register(
         nameof(Scale),
         typeof(double),
         typeof(PlaylistLampWeightedStackPanel),
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsArrange));
 
-    /// <summary>曲数を幅に変換する外部尺度。全体バーと割合表示は0を使います。</summary>
+    /// <summary>グラフの全幅に相当する曲数です。0の場合は区間を配置しません。</summary>
     public double Scale
     {
         get => (double)GetValue(ScaleProperty);
@@ -526,7 +526,8 @@ public sealed class PlaylistLampWeightedStackPanel : Panel
             .Where(child => child.Visibility != Visibility.Collapsed && GetWeight(child) > 0d)
             .ToArray();
         double totalWeight = children.Sum(GetWeight);
-        if (children.Length == 0 || totalWeight <= 0d)
+        double denominator = Scale;
+        if (children.Length == 0 || denominator <= 0d)
         {
             foreach (UIElement child in InternalChildren.Cast<UIElement>())
             {
@@ -535,7 +536,6 @@ public sealed class PlaylistLampWeightedStackPanel : Panel
             return finalSize;
         }
 
-        double denominator = Scale > 0d ? Scale : totalWeight;
         double occupiedWidth = Math.Max(0d, finalSize.Width * totalWeight / denominator);
         double remaining = occupiedWidth;
         double x = 0d;

@@ -886,8 +886,7 @@ public sealed class PlaylistLampViewerWindowManagerTests
             RankType.A,
             100,
             0,
-            100,
-            1);
+            100);
         var scoreByHash = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase)
         {
             [score.Hash] = score

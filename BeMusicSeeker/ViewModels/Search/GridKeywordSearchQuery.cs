@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 
@@ -453,7 +454,7 @@ internal sealed class GridKeywordSearchQuery
         bool matched = IsChartInfoField(condition.Field) && !condition.IsRegex
             ? condition.Alternatives.Any(alternative => MatchesChartInfoAlternative(alternative, row.ChartInfo, condition.Field))
             : IsScoreField(condition.Field) && !condition.IsRegex
-                ? condition.Alternatives.Any(alternative => MatchesScoreAlternative(alternative, condition.Field, row.clear, row.rank, row.rateDouble, row.score, row.maxcombo, row.minbp))
+                ? MatchesScoreCondition(condition, row.Chart?.Score ?? ChartScoreSnapshot.MissingChart)
                 : IsResourceHealthField(condition.Field) && !condition.IsRegex
                     ? MatchesResourceHealthCondition(condition, GetResourceHealthFraction(condition.Field, row))
                     : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetLibraryChartRowValues(row, condition.Field)));
@@ -469,7 +470,7 @@ internal sealed class GridKeywordSearchQuery
         bool matched = IsChartInfoField(condition.Field) && !condition.IsRegex
             ? condition.Alternatives.Any(alternative => MatchesChartInfoAlternative(alternative, row.ChartInfo, condition.Field))
             : IsScoreField(condition.Field) && !condition.IsRegex
-                ? condition.Alternatives.Any(alternative => MatchesScoreAlternative(alternative, condition.Field, row.Clear, row.Rank, row.RateDouble, row.Score, row.MaxCombo, row.MinBp))
+                ? MatchesScoreCondition(condition, row.ScoreValue)
                 : IsResourceHealthField(condition.Field) && !condition.IsRegex
                     ? MatchesResourceHealthCondition(condition, GetResourceHealthFraction(condition.Field, row))
                     : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetChartListSourceRowValues(row, condition.Field)));
@@ -485,7 +486,7 @@ internal sealed class GridKeywordSearchQuery
         bool matched = IsChartInfoField(condition.Field) && !condition.IsRegex
             ? condition.Alternatives.Any(alternative => MatchesChartInfoAlternative(alternative, row.ChartInfo, condition.Field))
             : IsScoreField(condition.Field) && !condition.IsRegex
-                ? condition.Alternatives.Any(alternative => MatchesScoreAlternative(alternative, condition.Field, row.clear, row.rank, row.rateDouble, row.score, row.maxcombo, row.minbp))
+                ? MatchesScoreCondition(condition, row.ScoreSnapshot)
                 : IsResourceHealthField(condition.Field) && !condition.IsRegex
                     ? MatchesResourceHealthCondition(condition, GetResourceHealthFraction(condition.Field, row))
                     : string.Equals(condition.Field, "base", StringComparison.Ordinal) && !condition.IsRegex
@@ -926,7 +927,10 @@ internal sealed class GridKeywordSearchQuery
             .Where(name => name.Length > 0);
     }
 
-    private static bool MatchesScoreAlternative(SearchAlternative alternative, string field, ClearType clear, RankType rank, double? rate, int? score, int? combo, int? bp)
+    private static bool MatchesScoreCondition(SearchCondition condition, ChartScoreSnapshot score)
+        => condition.Alternatives.Any(alternative => MatchesScoreAlternative(alternative, condition.Field, score));
+
+    private static bool MatchesScoreAlternative(SearchAlternative alternative, string field, ChartScoreSnapshot score)
     {
         if (alternative.IsInvalid || alternative.IsEmpty)
         {
@@ -939,17 +943,21 @@ internal sealed class GridKeywordSearchQuery
             {
                 return clearDefined;
             }
-            return TryParseClearTerm(term, out ClearType expectedClear) && clear == expectedClear;
+            return TryParseClearTerm(term, out ClearType expectedClear) && score.Clear == expectedClear;
         }
         if (IsRankField(field))
         {
+            if (string.Equals(term, "np", StringComparison.OrdinalIgnoreCase))
+            {
+                return !score.IsPlayed;
+            }
             if (IsDefinedTerm(term, out bool rankDefined))
             {
-                return (rank != RankType.INVALID) == rankDefined;
+                return (score.Rank != RankType.INVALID) == rankDefined;
             }
-            return TryParseRankTerm(term, out RankType expectedRank) && rank == expectedRank;
+            return TryParseRankTerm(term, out RankType expectedRank) && score.Rank == expectedRank;
         }
-        return MatchesNumericOrDefinedTerm(GetScoreNumericValue(field, rate, score, combo, bp), term);
+        return MatchesNumericOrDefinedTerm(GetScoreNumericValue(field, score), term);
     }
 
     /// <summary>値の有無だけで定義済みかを決める数値項目の、<c>defined</c> / <c>undefined</c> と数値条件を評価します。</summary>
@@ -969,14 +977,14 @@ internal sealed class GridKeywordSearchQuery
             || string.Equals(field, "dj", StringComparison.Ordinal);
     }
 
-    private static double? GetScoreNumericValue(string field, double? rate, int? score, int? combo, int? bp)
+    private static double? GetScoreNumericValue(string field, ChartScoreSnapshot score)
     {
         return field switch
         {
-            "rate" => rate,
-            "score" => score,
-            "combo" => combo,
-            "bp" => bp,
+            "rate" => score.RateDouble,
+            "score" => score.Score,
+            "combo" => score.MaxCombo,
+            "bp" => score.MinBp,
             _ => null,
         };
     }

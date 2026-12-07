@@ -748,6 +748,91 @@ public sealed class PlaylistLampHistoricalScoreSnapshotTests
         Assert.IsTrue(result.DateRange.Contains(selectedDate));
     }
 
+    /// <summary>
+    /// BMZでは前日までの最高EXと当日の最高ランプを基準日に引き継ぎ、翌日0時ちょうどの観測は翌日分に入れます。
+    /// 当日分だけの集計、入力順で変わる成績、最新成績からの補完を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BuildBmz_ReconstructsIndependentBestsBeforeLocalCutoff(bool reverse)
+    {
+        string chart = new('1', 64), notObserved = new('2', 64);
+        DateTime day = new(2024, 3, 15);
+        var timeZone = TimeZoneInfo.CreateCustomTimeZone("UTC+09 test", TimeSpan.FromHours(9), "UTC+09 test", "UTC+09 test");
+        long cutoff = new DateTimeOffset(2024, 3, 16, 0, 0, 0, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
+        long previousDayPlay = new DateTimeOffset(2024, 3, 14, 12, 0, 0, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
+        PlaylistLampScoreSnapshot current = CurrentBmz(chart, notObserved);
+        BmzLampObservation[] observations =
+        [
+            new(chart, cutoff, ClearType.FC, 190, 100),
+            new(chart, cutoff - 1, ClearType.HARD, 80, 100),
+            new(chart, previousDayPlay, ClearType.EASY, 160, 100)
+        ];
+        if (reverse)
+        {
+            Array.Reverse(observations);
+        }
+
+        PlaylistLampHistoricalScoreSnapshotResult past = PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+            current, day, observations, day.AddDays(2), timeZone, default);
+        Assert.AreEqual(PlaylistLampHistoricalSnapshotStatus.Available, past.Status);
+        Assert.AreEqual(day.AddDays(-1), past.DateRange.EarliestLocalDate);
+        Assert.AreEqual(day.AddDays(2), past.DateRange.LatestLocalDate);
+        PlaylistLampScore best = past.ScoreSnapshot.ScoresBySha256[chart];
+        Assert.AreEqual(ClearType.HARD, best.Clear);
+        Assert.AreEqual(160, best.ExScore);
+        Assert.AreEqual(100, best.TotalNotes);
+        Assert.AreEqual(RankType.AA, best.Rank);
+        Assert.IsNull(past.ScoreSnapshot.ScoresBySha256[notObserved].HasPlayed);
+
+        PlaylistLampHistoricalScoreSnapshotResult nextDay = PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+            current, day.AddDays(1), observations, day.AddDays(2), timeZone, default);
+        Assert.AreEqual(ClearType.FC, nextDay.ScoreSnapshot.ScoresBySha256[chart].Clear);
+        Assert.AreEqual(190, nextDay.ScoreSnapshot.ScoresBySha256[chart].ExScore);
+
+        PlaylistLampHistoricalScoreSnapshotResult latest = PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+            current, null, observations, day.AddDays(2), timeZone, default);
+        Assert.AreSame(current, latest.ScoreSnapshot);
+        Assert.AreEqual(day.AddDays(-1), latest.DateRange.EarliestLocalDate);
+    }
+
+    /// <summary>
+    /// BMZの読取不可と正常0件はどちらも日付選択を無効にし、最新の利用可否には影響しません。
+    /// 過去日の要求を最新や全件未プレイへ置換する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BuildBmz_NoSelectableDateKeepsLatestAndDisablesPast(bool readFailed)
+    {
+        DateTime today = new(2024, 3, 17);
+        PlaylistLampScoreSnapshot current = CurrentBmz(new string('1', 64), new string('2', 64));
+        BmzLampObservation[]? observations = readFailed ? null : [];
+        PlaylistLampHistoricalScoreSnapshotResult latest = PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+            current, null, observations, today, TimeZoneInfo.Utc, default);
+        Assert.AreEqual(PlaylistLampHistoricalSnapshotStatus.Latest, latest.Status);
+        Assert.AreSame(current, latest.ScoreSnapshot);
+        Assert.IsFalse(latest.DateRange.HasHistoricalDates);
+        Assert.AreEqual(readFailed, latest.FailureMessage.Length > 0);
+
+        PlaylistLampHistoricalScoreSnapshotResult past = PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+            current, today.AddDays(-1), observations, today, TimeZoneInfo.Utc, default);
+        Assert.AreEqual(PlaylistLampHistoricalSnapshotStatus.Unavailable, past.Status);
+        Assert.IsFalse(past.ScoreSnapshot.IsScoreDataAvailable);
+    }
+
+    private static PlaylistLampScoreSnapshot CurrentBmz(string chart, string notObserved)
+    {
+        return new PlaylistLampScoreSnapshot(
+            ActiveScoreSource.Bmz, ScoreTableLoadStatus.Loaded, 1, 1, DateTime.UtcNow,
+            scoresBySha256: new Dictionary<string, PlaylistLampScore>
+            {
+                [chart] = PlaylistLampScore.FromBmzObservation(chart, ClearType.MAX, 200, 100),
+                [notObserved] = PlaylistLampScore.FromBmzObservation(notObserved, ClearType.FAILED, 18, 100)
+            });
+    }
+
     private static PlaylistLampScoreSnapshot CurrentLr2(
         string hash,
         ClearType clear,

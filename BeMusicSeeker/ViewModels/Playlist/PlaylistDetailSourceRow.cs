@@ -53,7 +53,8 @@ internal sealed class PlaylistDetailSourceRow
 
     private readonly Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProjectionProvider;
 
-    private ChartScoreSnapshot ScoreSnapshot => Chart?.Score ?? ChartScoreSnapshot.MissingChart;
+    /// <summary>この所属行の表示と検索に共通する現在成績です。</summary>
+    internal ChartScoreSnapshot ScoreSnapshot => Chart?.Score ?? ChartScoreSnapshot.MissingChart;
 
     /// <summary>
     /// 実体譜面を所持しているかどうかです。

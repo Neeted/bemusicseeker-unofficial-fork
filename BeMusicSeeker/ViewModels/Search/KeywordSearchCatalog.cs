@@ -73,7 +73,7 @@ internal static class KeywordSearchCatalog
         "nosong", "NP", "F", "AE", "LAE", "EC", "NC", "HC", "EXH", "FC", "PF", "MAX", "defined", "undefined");
 
     private static readonly IReadOnlyList<string> RankValues = ReadOnly(
-        "F", "E", "D", "C", "B", "A", "AA", "AAA", "MAX", "defined", "undefined");
+        "F", "E", "D", "C", "B", "A", "AA", "AAA", "MAX", "NP", "defined", "undefined");
 
     private static readonly IReadOnlyList<string> DifficultyValues = ReadOnly(
         "beginner", "normal", "hyper", "another", "insane", "defined", "undefined");
