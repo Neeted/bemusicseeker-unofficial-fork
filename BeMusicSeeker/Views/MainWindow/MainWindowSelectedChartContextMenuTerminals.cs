@@ -75,6 +75,7 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
     }
 }
 
+#nullable enable
 /// <summary>
 /// Narrows selected-chart mutation requests to the existing mutation workflow owner.
 /// </summary>
@@ -84,15 +85,21 @@ internal sealed class MainWindowSelectedChartMutationTerminal
     private readonly Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions;
     private readonly Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move;
 
+    /// <summary>譜面操作と、差し替える場合はメニューの一段の宛先取得を接続します。</summary>
     internal MainWindowSelectedChartMutationTerminal(
         Func<SelectedChartDeleteRequest, Task<SelectedChartMutationResult>> delete,
         Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions,
-        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move)
+        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move,
+        Func<string, string, Task<IReadOnlyList<string>>>? readMoveDestinationChildren = null)
     {
         this.delete = delete ?? throw new ArgumentNullException(nameof(delete));
         this.renameInvalidExtensions = renameInvalidExtensions ?? throw new ArgumentNullException(nameof(renameInvalidExtensions));
         this.move = move ?? throw new ArgumentNullException(nameof(move));
+        ReadMoveDestinationChildren = readMoveDestinationChildren;
     }
+
+    /// <summary>フォルダと登録ルートから一段の候補を返す差し替え先。未指定時は通常の取得を使います。</summary>
+    internal Func<string, string, Task<IReadOnlyList<string>>>? ReadMoveDestinationChildren { get; }
 
     internal Task<SelectedChartMutationResult> DeleteAsync(SelectedChartDeleteRequest request)
         => delete(request ?? throw new ArgumentNullException(nameof(request)));
@@ -103,6 +110,7 @@ internal sealed class MainWindowSelectedChartMutationTerminal
     internal Task<SelectedChartMutationResult> MoveAsync(SelectedChartMoveRequest request)
         => move(request ?? throw new ArgumentNullException(nameof(request)));
 }
+#nullable restore
 
 /// <summary>
 /// 選択譜面の文字コード操作（指定・修正済みとしてマーク・文字コード再判定）の要求を、共有の保守の管理主体へ渡す入口だけに絞ります。

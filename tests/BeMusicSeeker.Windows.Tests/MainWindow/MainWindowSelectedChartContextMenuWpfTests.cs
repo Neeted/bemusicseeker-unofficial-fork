@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -1061,7 +1062,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             values.StartupSelectInstallPending = false;
         });
         TestBmsFactory.CreateRootSettings([root], settings);
-        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(settings, (scope, viewModel, window) =>
+        MenuHeaderRenderProbe.WithApplicationStyles(() => MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(settings, (scope, viewModel, window) =>
         {
             ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
             string songDb = PlaylistTestFixture.CreateTempSongDbPath(databaseScope, workspace.RootDirectory);
@@ -1080,6 +1081,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             menu.Placement = PlacementMode.Bottom;
             menu.Tag = new CustomTableContextMenuContext(row, 0);
             MenuItem moveGroup = FindMenuItem(menu, "tableContextMenuItemMoveFile");
+            List<Task> openings = [];
             try
             {
                 MenuItem rootItem = OpenMoveMenu();
@@ -1087,48 +1089,24 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 Assert.AreEqual(root, rootItem.Header);
                 Assert.IsFalse(rootItem.IsSubmenuOpen);
 
-                // WPFのホバーで始まる展開を、読み込み項目が子の表示へ切り替わるまで待ちます。
-                MenuItem hovered = rootItem;
-                var childrenShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                INotifyCollectionChanged items = hovered.Items;
-                NotifyCollectionChangedEventHandler changed = (_, _) =>
-                {
-                    if (hovered.Items.Count == 1 && hovered.Items[0] is MenuItem { IsEnabled: true })
-                    {
-                        childrenShown.TrySetResult();
-                    }
-                };
-                items.CollectionChanged += changed;
-                try
-                {
-                    TestUiDispatcherHost.ProcessQueuedBackground();
-                    hovered.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
-                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(childrenShown.Task, "move root hover expansion");
-                }
-                finally
-                {
-                    items.CollectionChanged -= changed;
-                    hovered.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
-                }
+                AssertMoveSubmenuArrow(rootItem, Visibility.Visible);
+                OpenMoveDestinationWithRightKey(rootItem, openings);
                 MenuItem parentItem = rootItem.Items.OfType<MenuItem>().Single();
                 Assert.AreEqual("_group", parentItem.Header);
                 Assert.AreSame(LiteralMenuHeader.Template, parentItem.HeaderTemplate);
                 Assert.IsFalse(parentItem.IsSubmenuOpen);
-                Assert.IsFalse(((MenuItem)parentItem.Items[0]).IsEnabled, "孫はまだ読み込みません。");
+                AssertMoveSubmenuArrow(parentItem, Visibility.Visible);
                 Assert.AreEqual(0, moves.Count);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(parentItem.IsLoaded);
 
-                KeyEventArgs? right = null;
-                Task rightExpansion = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => right = SendKey(parentItem, Key.Right));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(rightExpansion, "move right expansion");
-                Assert.IsTrue(right?.Handled);
-                Assert.IsTrue(parentItem.IsSubmenuOpen, "右キーで対象の枝を開きます。");
+                OpenMoveDestinationWithRightKey(parentItem, openings);
                 MenuItem childItem = parentItem.Items.OfType<MenuItem>().Single();
                 Assert.AreEqual("a__b", childItem.Header);
                 Assert.AreSame(LiteralMenuHeader.Template, childItem.HeaderTemplate);
+                AssertMoveSubmenuArrow(childItem, Visibility.Collapsed);
+                Assert.IsFalse(SendMoveMenuKey(childItem, Key.Right).Handled);
+                Assert.IsFalse(childItem.IsSubmenuOpen, "候補のない行から空の枝を開きません。");
                 Assert.AreEqual(0, moves.Count);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(childItem.IsLoaded);
                 Assert.AreSame(row, table.GetSelectedRowsSnapshot().SingleOrDefault(), "選択済み譜面を表示した状態で子をクリックします。");
                 Assert.IsTrue(GridRowResolver.TryGetChartOperationTarget(row, viewModel.MainChartList.CurrentOperationContext.SourceScope, out ChartOperationTarget? rowTarget));
@@ -1146,7 +1124,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 Assert.IsFalse(menu.IsOpen);
 
                 rootItem = OpenMoveMenu();
-                Assert.IsTrue(SendKey(rootItem, Key.Enter).Handled);
+                Assert.IsTrue(SendMoveMenuKey(rootItem, Key.Enter).Handled);
                 Assert.IsFalse(menu.IsOpen);
                 CollectionAssert.AreEqual(new[] { child, root }, moves.Select(move => move.NewParentDirectory).ToArray());
 
@@ -1166,6 +1144,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             finally
             {
                 menu.IsOpen = false;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(openings), "move menu lookahead cleanup");
                 TestUiDispatcherHost.ProcessQueuedBackground();
             }
 
@@ -1175,20 +1154,482 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 menu.IsOpen = true;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(moveGroup.IsEnabled);
-                moveGroup.IsSubmenuOpen = true;
+                Task opened = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => moveGroup.IsSubmenuOpen = true);
+                openings.Add(opened);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(opened, "move root rows lookahead");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 return (MenuItem)moveGroup.Items[1];
             }
-
-            KeyEventArgs SendKey(MenuItem item, Key key)
-            {
-                PresentationSource source = PresentationSource.FromVisual(item) ?? throw new AssertFailedException("メニュー行を表示できませんでした。");
-                var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-                item.RaiseEvent(args);
-                return args;
-            }
         }, dialogService: dialogs, playlistWorkspaceDialogService: dialogs,
-            selectedChartContextMenuTerminals: CreateTerminals(mutation: terminal));
+            selectedChartContextMenuTerminals: CreateTerminals(mutation: terminal)));
+    }
+
+    private static void OpenMoveDestinationWithRightKey(MenuItem item, List<Task> openings)
+    {
+        bool opened = false;
+        item.SubmenuOpened += RecordOpening;
+        try
+        {
+            Task completion = MainWindowEventCompletion.CaptureAsyncEventCompletion(() =>
+                Assert.IsTrue(SendMoveMenuKey(item, Key.Right).Handled));
+            openings.Add(completion);
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(completion, "move right expansion");
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.IsTrue(opened, "右キーで対象行の SubmenuOpened が発生します。");
+            Assert.IsTrue(item.IsSubmenuOpen);
+        }
+        finally
+        {
+            item.SubmenuOpened -= RecordOpening;
+        }
+
+        void RecordOpening(object sender, RoutedEventArgs args) => opened |= ReferenceEquals(args.OriginalSource, item);
+    }
+
+    private static void AssertMoveSubmenuArrow(MenuItem item, Visibility expected)
+    {
+        Assert.IsTrue(item.IsLoaded, $"メニュー行を表示します。{item.Header}");
+        var arrow = item.Template.FindName("ArrowPanel", item) as FrameworkElement;
+        Assert.IsNotNull(arrow, "表示中のテーマの矢印を確認します。");
+        Assert.AreEqual(expected, arrow.Visibility, $"メニュー行の矢印状態。{item.Header}");
+    }
+
+    /// <summary>ホバーを続けた場合だけ適格な枝の展開・失敗案内が起こり、未判明・空の行は空ポップアップを開かないことを確認します。</summary>
+    [TestMethod]
+    [DataRow("branch", false, true)]
+    [DataRow("branch", false, false)]
+    [DataRow("failure", false, false)]
+    [DataRow("empty", false, false)]
+    [DataRow("branch", true, false)]
+    [DataRow("failure", true, false)]
+    public void CompiledMoveMenu_HoverRespectsEligibilityAndCurrentIntent(string result, bool leave, bool alreadyKnown)
+    {
+        const string root = @"C:\songs\root";
+        var rootRead = new MoveMenuRead(root);
+        var childRead = new MoveMenuRead(Path.Combine(root, "child"));
+        var dialogs = new RecordingRootDialogService();
+        if (alreadyKnown)
+        {
+            rootRead.Complete(childRead.Path);
+        }
+        childRead.Complete();
+        WithCompiledMoveMenuLookahead([root], [rootRead, childRead], (menu, opening, calls) =>
+        {
+            opening.Open();
+            rootRead.AssertStarted(root);
+            MenuItem item = Destination(menu, root);
+            AssertMoveSubmenuArrow(item, alreadyKnown ? Visibility.Visible : Visibility.Collapsed);
+            Assert.IsFalse(childRead.Started.Task.IsCompleted);
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int openedCount = 0;
+            RoutedEventHandler recordOpening = (_, args) =>
+            {
+                if (ReferenceEquals(args.OriginalSource, item))
+                {
+                    openedCount++;
+                    opened.TrySetResult();
+                }
+            };
+            item.SubmenuOpened += recordOpening;
+            try
+            {
+                item.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+                if (!alreadyKnown)
+                {
+                    WaitForMenuHoverDelay(item);
+                    Assert.IsFalse(rootRead.Result.Task.IsCompleted);
+                    Assert.AreEqual(0, openedCount, "未判明のままホバーの待ち時間を過ぎても空ポップアップを開きません。");
+                    if (leave)
+                    {
+                        item.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+                    }
+                    switch (result)
+                    {
+                        case "branch": rootRead.Complete(childRead.Path); break;
+                        case "failure": rootRead.Fail(); break;
+                        case "empty": rootRead.Complete(); break;
+                        default: Assert.Fail($"未対応の列挙結果です。{result}"); break;
+                    }
+                }
+
+                bool shouldOpen = result == "branch" && !leave;
+                if (shouldOpen)
+                {
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(opened.Task, "ホバーによる移動先の展開");
+                }
+                opening.AwaitAll();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.AreEqual(shouldOpen ? 1 : 0, openedCount);
+                Assert.AreEqual(shouldOpen, item.IsSubmenuOpen);
+                AssertMoveSubmenuArrow(item, result == "branch" ? Visibility.Visible : Visibility.Collapsed);
+                if (shouldOpen)
+                {
+                    AssertMoveSubmenuArrow(Destination(item, "child"), Visibility.Collapsed);
+                }
+                CollectionAssert.AreEqual(shouldOpen ? new[] { root, childRead.Path } : new[] { root }, calls.ToArray());
+                CollectionAssert.AreEqual(result == "failure" && !leave
+                    ? new[] { string.Format(Resources.MoveDestinationUnavailable, root) } : Array.Empty<string>(),
+                    dialogs.MessageRequests.Select(request => request.MessageBoxText).ToArray());
+            }
+            finally
+            {
+                item.SubmenuOpened -= recordOpening;
+                item.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            }
+        }, dialogs);
+    }
+
+    private static void WaitForMenuHoverDelay(MenuItem item)
+    {
+        // WPFの通常の展開タイマーより後に、列挙のゲートを解放できる時点を作ります。
+        // 空の展開の有無は、入力前に購読した実メニューのイベントで判定します。
+        var elapsed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timer = new DispatcherTimer(DispatcherPriority.Background, item.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(SystemParameters.MenuShowDelay)
+        };
+        timer.Tick += (_, _) => elapsed.TrySetResult();
+        timer.Start();
+        try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(elapsed.Task, "列挙を止めたままホバーの待ち時間を経過"); }
+        finally { timer.Stop(); }
+    }
+
+    /// <summary>候補の取得を待つ行も、クリックと Enter で行自身と選択譜面を渡し、取得完了より先にメニューを閉じることを確認します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CompiledMoveMenu_SelectsDestinationWhileLookaheadIsPending(bool useEnter)
+    {
+        const string root = @"C:\songs\pending_destination";
+        var read = new MoveMenuRead(root);
+        var moved = new TaskCompletionSource<(SelectedChartMoveRequest Request, string ChartPath)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        WithCompiledMoveMenuLookahead([root], [read], (menu, opening, calls) =>
+        {
+            opening.Open();
+            read.AssertStarted(root);
+            MenuItem item = Destination(menu, root);
+            AssertMoveSubmenuArrow(item, Visibility.Collapsed);
+            Assert.IsTrue(item.IsEnabled);
+            if (useEnter)
+            {
+                FocusMoveDestination(item);
+                opening.Capture(() => Assert.IsTrue(SendMoveMenuKey(item, Key.Enter).Handled));
+            }
+            else
+            {
+                Assert.IsTrue(RaiseMoveMouseEvent(item, UIElement.PreviewMouseLeftButtonDownEvent).Handled);
+                Assert.IsFalse(item.IsSubmenuOpen);
+                opening.Capture(() => Assert.IsTrue(RaiseMoveMouseEvent(item, UIElement.PreviewMouseLeftButtonUpEvent).Handled));
+            }
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(moved.Task, "先読みの完了前に移動要求を受け付ける");
+            (SelectedChartMoveRequest? request, string? chartPath) = moved.Task.GetAwaiter().GetResult();
+            Assert.AreEqual(root, request.NewParentDirectory);
+            Assert.AreEqual(chartPath, request.Targets.Single().Chart.Path);
+            Assert.IsFalse(opening.IsOpen);
+            Assert.IsFalse(read.Result.Task.IsCompleted);
+            CollectionAssert.AreEqual(new[] { root }, calls.ToArray());
+        }, moveObserved: (request, chartPath) => moved.TrySetResult((request, chartPath)));
+    }
+
+    /// <summary>兄弟を待たず矢印を表示し、開いていない枝には先読みを進めず、待機中の右キーで先頭の実子へ移ることを確認します。</summary>
+    [TestMethod]
+    public void CompiledMoveMenu_LooksAheadOnlyForVisibleRowsAndHonorsPendingRight()
+    {
+        string[] roots = [@"C:\songs\first", @"C:\songs\second"];
+        MoveMenuRead[] rootReads = roots.Select(path => new MoveMenuRead(path)).ToArray();
+        MoveMenuRead[] groupReads = roots.Select(path => new MoveMenuRead(Path.Combine(path, "group"))).ToArray();
+        MoveMenuRead[] childReads = groupReads.Select(read => new MoveMenuRead(Path.Combine(read.Path, "child"))).ToArray();
+        WithCompiledMoveMenuLookahead(roots, [.. rootReads, .. groupReads, .. childReads], (menu, opening, calls) =>
+        {
+            opening.Open();
+            int branchIndex = FirstMoveMenuRead(rootReads);
+            MoveMenuRead branchRead = rootReads[branchIndex];
+            MoveMenuRead leafRead = rootReads[1 - branchIndex];
+            MoveMenuRead groupRead = groupReads[branchIndex];
+            MoveMenuRead childRead = childReads[branchIndex];
+            string otherGroup = Path.Combine(branchRead.Path, "other");
+            string otherChild = Path.Combine(groupRead.Path, "other");
+            MenuItem branchItem = Destination(menu, branchRead.Path);
+            MenuItem leafItem = Destination(menu, leafRead.Path);
+            branchRead.AssertStarted(branchRead.Path);
+            Assert.IsTrue(branchItem.IsEnabled);
+            AssertMoveSubmenuArrow(branchItem, Visibility.Collapsed);
+            AssertMoveSubmenuArrow(leafItem, Visibility.Collapsed);
+
+            ObserveMoveMenuChange(branchItem, () => branchRead.Complete(groupRead.Path, otherGroup));
+            AssertMoveSubmenuArrow(branchItem, Visibility.Visible);
+            AssertMoveSubmenuArrow(leafItem, Visibility.Collapsed);
+            Assert.IsFalse(branchItem.IsSubmenuOpen);
+            Assert.IsFalse(groupRead.Started.Task.IsCompleted, "まだ表示していない孫は調べません。");
+
+            leafRead.Complete();
+            opening.AwaitAll();
+            FocusMoveDestination(branchItem);
+            IInputElement? focusTarget = null;
+            KeyboardFocusChangedEventHandler focusRequested = (_, args) => focusTarget = args.NewFocus;
+            branchItem.PreviewGotKeyboardFocus += focusRequested;
+            try
+            {
+                opening.Capture(() => Assert.IsTrue(SendMoveMenuKey(branchItem, Key.Right).Handled));
+                TestUiDispatcherHost.ProcessQueuedBackground();
+            }
+            finally
+            {
+                branchItem.PreviewGotKeyboardFocus -= focusRequested;
+            }
+            groupRead.AssertStarted(branchRead.Path);
+            MenuItem groupItem = Destination(branchItem, "group");
+            AssertMoveSubmenuArrow(groupItem, Visibility.Collapsed);
+            Assert.AreSame(groupItem, focusTarget, "既知の子へ右キーでフォーカスを要求します。");
+            FocusMoveDestination(groupItem);
+            Assert.IsTrue(SendMoveMenuKey(groupItem, Key.Right).Handled);
+            Assert.IsFalse(groupItem.IsSubmenuOpen);
+            Assert.IsFalse(childRead.Started.Task.IsCompleted);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            RoutedEventHandler recordOpening = (_, args) =>
+            {
+                if (ReferenceEquals(args.OriginalSource, groupItem)) { opened.TrySetResult(); }
+            };
+            groupItem.SubmenuOpened += recordOpening;
+            focusTarget = null;
+            groupItem.PreviewGotKeyboardFocus += focusRequested;
+            try
+            {
+                groupRead.Complete(childRead.Path, otherChild);
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(opened.Task, "待機中の右キーから枝を展開");
+                childRead.AssertStarted(branchRead.Path);
+                childRead.Complete();
+                opening.AwaitAll();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+            }
+            finally
+            {
+                groupItem.SubmenuOpened -= recordOpening;
+                groupItem.PreviewGotKeyboardFocus -= focusRequested;
+            }
+            MenuItem childItem = Destination(groupItem, "child");
+            Assert.AreSame(childItem, focusTarget, "待機中の右キーから先頭の実子へフォーカスを要求します。");
+            AssertMoveSubmenuArrow(childItem, Visibility.Collapsed);
+            AssertMoveSubmenuArrow(leafItem, Visibility.Collapsed);
+            CollectionAssert.AreEquivalent(
+                new[] { branchRead.Path, leafRead.Path, groupRead.Path, childRead.Path, otherGroup, otherChild }, calls.ToArray());
+        });
+    }
+
+    /// <summary>別行や開き直し後へ古い展開を持ち越さず、継続中の右キーによる列挙失敗だけを一度案内します。</summary>
+    [TestMethod]
+    public void CompiledMoveMenu_DiscardsOldIntentAndReportsOnlyCurrentExpansionFailure()
+    {
+        string[] roots = [@"C:\songs\first", @"C:\songs\second"];
+        MoveMenuRead[] initialReads = roots.Select(path => new MoveMenuRead(path)).ToArray();
+        var closedRead = new MoveMenuRead(roots[0]);
+        var closedFailure = new MoveMenuRead(roots[1]);
+        var reopenedRead = new MoveMenuRead(roots[0]);
+        var passiveFailure = new MoveMenuRead(roots[1]);
+        var dialogs = new RecordingRootDialogService();
+        WithCompiledMoveMenuLookahead(roots, [.. initialReads, closedRead, closedFailure, reopenedRead, passiveFailure],
+            (menu, opening, calls) =>
+        {
+            opening.Open();
+            int branchIndex = FirstMoveMenuRead(initialReads);
+            MoveMenuRead branchRead = initialReads[branchIndex];
+            MoveMenuRead activeFailure = initialReads[1 - branchIndex];
+            string branch = branchRead.Path;
+            string failed = activeFailure.Path;
+            MenuItem branchItem = Destination(menu, branch);
+            MenuItem failedItem = Destination(menu, failed);
+            FocusMoveDestination(branchItem);
+            Assert.IsTrue(SendMoveMenuKey(branchItem, Key.Right).Handled);
+            FocusMoveDestination(failedItem);
+            ObserveMoveMenuChange(branchItem, () => branchRead.Complete(Path.Combine(branch, "child")));
+            Assert.IsFalse(branchItem.IsSubmenuOpen, "他の行への移動で展開入力が失効します。");
+            Assert.AreEqual(0, dialogs.MessageRequests.Count);
+
+            Assert.IsTrue(SendMoveMenuKey(failedItem, Key.Right).Handled);
+            activeFailure.Fail();
+            opening.AwaitAll();
+            AssertMoveSubmenuArrow(failedItem, Visibility.Collapsed);
+            Assert.AreEqual(string.Format(Resources.MoveDestinationUnavailable, failed), dialogs.MessageRequests.Single().MessageBoxText);
+
+            opening.Close();
+            AssertReopening(closedRead, () => closedRead.Complete(Path.Combine(closedRead.Path, "child")),
+                () => reopenedRead.Complete(), Key.Left);
+            AssertReopening(closedFailure, closedFailure.Fail, passiveFailure.Fail, Key.Escape);
+            Assert.AreEqual(1, dialogs.MessageRequests.Count);
+            CollectionAssert.AreEquivalent(new[] { roots[0], roots[1], roots[0], roots[0], roots[1], roots[1] }, calls.ToArray());
+
+            void AssertReopening(MoveMenuRead oldRead, Action finishOld, Action finishNew, Key back)
+            {
+                opening.Open(oldRead.Path);
+                MenuItem oldItem = Destination(menu, oldRead.Path);
+                oldRead.AssertStarted(oldRead.Path);
+                FocusMoveDestination(oldItem);
+                Assert.IsTrue(SendMoveMenuKey(oldItem, Key.Right).Handled);
+                Assert.IsTrue(SendMoveMenuKey(oldItem, back).Handled);
+                Assert.IsFalse(menu.IsSubmenuOpen, "左キーまたは Escape で開いていたメニューを閉じます。");
+                opening.Close();
+                opening.Open(oldRead.Path);
+                MenuItem newItem = Destination(menu, oldRead.Path);
+                Assert.AreNotSame(oldItem, newItem);
+                finishOld();
+                finishNew();
+                opening.AwaitAll();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.IsFalse(oldItem.HasItems, "閉じた枝へ遅延した候補を表示しません。");
+                Assert.IsFalse(oldItem.IsSubmenuOpen);
+                AssertMoveSubmenuArrow(newItem, Visibility.Collapsed);
+                opening.Close();
+            }
+        }, dialogs);
+    }
+
+    private static int FirstMoveMenuRead(MoveMenuRead[] reads)
+    {
+        Task<Task<string>> beginning = Task.WhenAny(reads.Select(read => read.Started.Task));
+        TestUiDispatcherHost.AwaitPresentationOnDispatcher(beginning, "表示行の先読み開始");
+        return Array.FindIndex(reads, read => ReferenceEquals(read.Started.Task, beginning.GetAwaiter().GetResult()));
+    }
+
+    private static MenuItem Destination(MenuItem parent, string name)
+        => parent.Items.OfType<MenuItem>().Single(item => Equals(item.Header, name));
+
+    private static void FocusMoveDestination(MenuItem item)
+    {
+        // 非アクティブのテストウィンドウでは、メニュー内の論理フォーカスで入力先を決めます。
+        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(item), item);
+        Assert.IsTrue(item.IsFocused);
+    }
+
+    private static void ObserveMoveMenuChange(MenuItem item, Action completeRead)
+    {
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        INotifyCollectionChanged items = item.Items;
+        NotifyCollectionChangedEventHandler observe = (_, _) => changed.TrySetResult();
+        items.CollectionChanged += observe;
+        try
+        {
+            completeRead();
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(changed.Task, "移動先の行に取得結果を反映");
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+        }
+        finally
+        {
+            items.CollectionChanged -= observe;
+        }
+    }
+
+    private static void WithCompiledMoveMenuLookahead(
+        string[] roots, MoveMenuRead[] reads, Action<MenuItem, MoveMenuOpenings, List<string>> test,
+        RecordingRootDialogService? dialogs = null, Action<SelectedChartMoveRequest, string>? moveObserved = null)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chartPath = workspace.GetPath("chart.bms");
+        File.WriteAllText(chartPath, "#TITLE selected");
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('d', 32), chartPath);
+        List<string> calls = [];
+        var byPath = reads.GroupBy(read => read.Path).ToDictionary(group => group.Key, group => new Queue<MoveMenuRead>(group));
+        var terminal = new MainWindowSelectedChartMutationTerminal(
+            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            request =>
+            {
+                moveObserved?.Invoke(request, chartPath);
+                return Task.FromResult(SelectedChartMutationResult.Completed);
+            },
+            (path, root) =>
+            {
+                calls.Add(path);
+                if (byPath.TryGetValue(path, out Queue<MoveMenuRead>? queue) && queue.TryDequeue(out MoveMenuRead? read))
+                {
+                    read.Started.SetResult(root);
+                    return read.Result.Task;
+                }
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            });
+        MenuHeaderRenderProbe.WithApplicationStyles(() => MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(), (scope, viewModel, window) =>
+            {
+                foreach (string root in roots) { viewModel.LibraryFolderTree.BMSParentFolderList.Add(root); }
+                MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+                var table = (CustomTableView)window.FindName("customTableView");
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                table.ItemsSource = new[] { row };
+                table.SelectedIndex = 0;
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = table;
+                menu.Placement = PlacementMode.Bottom;
+                menu.Tag = new CustomTableContextMenuContext(row, 0);
+                MenuItem move = FindMenuItem(menu, "tableContextMenuItemMoveFile");
+                var openings = new MoveMenuOpenings(menu, move, viewModel.LibraryFolderTree.BMSParentFolderList);
+                try { test(move, openings, calls); }
+                finally
+                {
+                    openings.Close();
+                    foreach (MoveMenuRead read in reads) { read.Complete(); }
+                    openings.AwaitAll();
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                }
+            }, playlistWorkspaceDialogService: dialogs, selectedChartContextMenuTerminals: CreateTerminals(mutation: terminal)));
+    }
+
+    private sealed class MoveMenuRead(string path)
+    {
+        public string Path { get; } = path;
+        public TaskCompletionSource<string> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<IReadOnlyList<string>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Complete(params string[] children) => Result.TrySetResult(children);
+        public void Fail() => Result.SetException(new IOException(Path));
+
+        public void AssertStarted(string root)
+        {
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(Started.Task, $"移動先の先読み開始 {Path}");
+            Assert.AreEqual(root, Started.Task.GetAwaiter().GetResult());
+        }
+    }
+
+    private sealed class MoveMenuOpenings(ContextMenu menu, MenuItem move, ICollection<string> roots)
+    {
+        private readonly List<Task> openings = [];
+
+        public bool IsOpen => menu.IsOpen;
+
+        public void Open(string? onlyRoot = null)
+        {
+            if (onlyRoot != null)
+            {
+                roots.Clear();
+                roots.Add(onlyRoot);
+            }
+            menu.IsOpen = true;
+            TestUiDispatcherHost.ProcessQueuedBackground();
+            Capture(() => move.IsSubmenuOpen = true);
+            TestUiDispatcherHost.ProcessQueuedBackground();
+        }
+
+        public void Close()
+        {
+            move.IsSubmenuOpen = false;
+            menu.IsOpen = false;
+            TestUiDispatcherHost.ProcessQueuedBackground();
+        }
+
+        public void Capture(Action open) => openings.Add(MainWindowEventCompletion.CaptureAsyncEventCompletion(open));
+        public void AwaitAll() => TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(openings), "移動メニューの開始済み先読みを回収");
+    }
+
+    private static KeyEventArgs SendMoveMenuKey(MenuItem item, Key key)
+    {
+        PresentationSource source = PresentationSource.FromVisual(item) ?? throw new AssertFailedException("メニュー行を表示できませんでした。");
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        item.RaiseEvent(args);
+        if (!args.Handled)
+        {
+            args.RoutedEvent = Keyboard.KeyDownEvent;
+            item.RaiseEvent(args);
+        }
+        return args;
     }
 
     private static MouseButtonEventArgs RaiseMoveMouseEvent(MenuItem item, RoutedEvent routedEvent)

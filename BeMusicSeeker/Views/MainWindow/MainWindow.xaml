@@ -234,7 +234,7 @@
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_reinstall_estimation, Mode=OneWay}" Click="tableContextMenuRemoveInstallDestinationClick" />
         </MenuItem>
         <Separator Name="tableContextMenuSeparatorForFolderview" />
-        <MenuItem Name="tableContextMenuItemMoveFile" SubmenuOpened="ChartMoveMenuOpened">
+        <MenuItem Name="tableContextMenuItemMoveFile" SubmenuOpened="ChartMoveMenuOpened" SubmenuClosed="ChartMoveMenuClosed">
           <MenuItem.Header>
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Move_to, Mode=OneWay}" />
           </MenuItem.Header>

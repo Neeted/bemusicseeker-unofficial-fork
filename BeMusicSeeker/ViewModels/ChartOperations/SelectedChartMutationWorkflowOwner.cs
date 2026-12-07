@@ -575,7 +575,7 @@ internal sealed class SelectedChartMutationWorkflowOwner
         return result;
     }
 
-    /// <summary>表示中の枝を一段だけ作るため、モデルで候補を非同期に取得します。</summary>
+    /// <summary>表示中の宛先行の直下にある適格な候補を、モデルで一段だけ非同期に取得します。</summary>
     internal Task<IReadOnlyList<string>> GetMoveDestinationChildrenAsync(string parent, string root)
         => Task.Run(() => libraryProvider()?.GetChartMoveDestinationChildren(parent, root) ?? []);
 
