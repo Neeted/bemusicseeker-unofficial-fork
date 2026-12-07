@@ -117,7 +117,7 @@ BMSONを通常一覧に含める範囲は、通常のルート・フォルダ・
 | 表示する値 | 取得元と更新 |
 | --- | --- |
 | 譜面情報 | `BMSLibrary.ResolveChartInfo(...)` と `CatalogChartInfoOwner` のセッション索引。保存行に一時的な `ChartInfo` を付けて代用しない。 |
-| スコア・DJレベル・達成率 | `ChartScoreSnapshot` を介して譜面・表示行で解決する。ローカル成績の照合表・再読込み・取得元・版はライブラリが管理する。通常一覧とプレイリスト詳細は所持BMS・BMSONのLR2成績をMD5、beatoraja成績をSHA-256で照合する。一致する成績がない所持譜面はNO PLAYとする。通常一覧の表示・検索・整列は同じ値を使い、再読込みで変わったハッシュに対応する行へ反映する。 |
+| スコア・DJレベル・達成率 | `ChartScoreSnapshot` を介して譜面・表示行で解決する。ローカル成績の照合表・再読込み・取得元・版はライブラリが管理する。通常一覧とプレイリスト詳細は所持BMS・BMSONのLR2成績をMD5、beatoraja・BMZ Playerの成績をSHA-256で照合する。一致する成績がない所持譜面はNO PLAYとする。通常一覧の表示・検索・整列は同じ値を使い、再読込みで変わったハッシュに対応する行へ反映する。 |
 | LR2IR順位・更新日時 | 通常一覧のBMSとプレイリスト詳細で、現在の[順位キャッシュ](../integration/lr2-ranking.md#一覧への反映)をMD5で照合する。 |
 | 参照するプレイリスト | `PlaylistReferenceIndex` から捕捉した不変の入力と、参照の確定差分。[参照索引の契約](../playlist/storage-and-export.md#参照プレイリストの索引と表示)に従う。`RefTablesSymbols` / `RefTablesNames` は表示列名であり、BMS保存行の可変なキャッシュではない。 |
 | 警告 | `ChartWarning`（種類と事実だけを持ち、翻訳済みの文字列を持たない）と `ChartWarningProjectionFormatter`。要約・ハッシュ・ツールチップは、行側で読取り時に現在の表示言語で作る。 |
@@ -148,6 +148,12 @@ BMSONを通常一覧に含める範囲は、通常のルート・フォルダ・
 | 取得失敗 | `Failed` と、今回の対象の情報源・パスで公開する。同じ情報源・DBパスであっても、旧成績を今回の成功結果へ流用しない。 |
 
 旧スナップショット・取得時刻・実体の退避と復元は行いません。通常成績と履歴の成否は独立して扱い、失敗も次の許可された取得まで保持します。その場での再試行、別の情報源への切替え、恒久的な無効化状態は設けません。
+
+#### BMZ Playerの最新成績
+
+一回の取得開始時に、確定したデータフォルダとプロファイルIDから `library.db` と `profiles/<ID>/score.db` を解決し、`profile.toml` の採点ルールとLN設定を固定します。両DBを読み取り専用で開きます。選曲時の照合と同じく、`score_best` のSHA-256、採点ルール、譜面のLN構成と設定から決めたLN区分、通常のDOUBLE区分（Off・Flip共通）の4項目を使います。ライブラリに登録されていないSHA-256はBMZの未所持譜面と同じ `ForceLn` 区分で照合します。[BMZの選曲キー](https://github.com/hyrorre/bmz-player/blob/68320d6f1a215ccc964ea14b92de7ffe70330c43/crates/bmz-player/src/screens/select_model/enrichment.rs#L410-L421)
+
+同じ区分には取り込み済みの成績も含みます。最高ランプ・最高EX・最小BP・最大コンボにはそれぞれの保存値を、プレイ回数とクリア回数には取り込みを含む `chart_select_counts` の値を使用します。数値がすべて0なら、代表履歴IDまたはその区分で単曲ベストに算入される履歴がある場合に実績の0として扱います。ランプだけの成績では数値は欠損です。DJレベルと達成率の分母は `library.db` が持つLN区分別の採点ノーツ数で、分母を取得できない譜面でも記録済みEXは表示できます。[BMZのベストと回数](https://github.com/hyrorre/bmz-player/blob/68320d6f1a215ccc964ea14b92de7ffe70330c43/crates/bmz-player/src/storage/score_db/database_query.rs#L243-L309)
 
 #### 取得失敗の通知
 
@@ -273,6 +279,7 @@ UIからは、`ChartOperationTarget` に譜面、元の項目、所持・保留�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| BMZの選曲キー、独立ベスト・回数・採点ノーツ数の表示 | [BmzScoreDbLoader](../../../BeMusicSeeker/Models/BmsLibraryInternal/Score/BmzScoreDbLoader.cs)、[BmzChartMetadata](../../../BeMusicSeeker/Models/BmsLibraryInternal/Score/BmzChartMetadata.cs)、[ChartScoreSnapshot](../../../BeMusicSeeker/Models/Chart/ChartScoreSnapshot.cs) | [最新成績の読取り](../../../tests/BeMusicSeeker.Core.Tests/Score/BmzScoreDbLoaderTests.cs)で移行成績・LNの異なる分母・ランプのみと実績0・WALの確定済み行を確認。[再読込みと一覧表示](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmzScoreAvailabilityTests.cs)で選択の切替、未設定・空・失敗時の旧成績除去を確認。 |
 | 再復号のメタデータ限定保存と、詳細が付いていない起動直後の状態 | `CatalogMaintenanceOwner`、`CatalogMutationOwner`、`SongMetadataUpdate` | [LR2楽曲DBの対応表](../integration/lr2-song-db.md#実装とテストの対応)の `ChartEncodingWorkflowRealStoreTests.Assign_AfterDbLoadPreservesUnchangedSongColumns` と `Rescan_UndeterminedEncodingAfterDbLoadCompletesOnceAndThenOnlyPersistsResourceChanges` が、実際の操作・実DBの読込み・詳細の読込み後に、更新した5列と `date`、対象外の全列の保持を確認する。 |
 | 保留譜面の文字コード・修正印、所持譜面を含む要求と配置の保持 | `ChartMaintenanceWorkflowOwner`、`BMSLibrary.ApplyEncodingOperation`、`LibraryMutationOwner`、`PackageChartEntry` | 確認内容は[譜面ファイルの読取りの対応表](chart-file-reading.md#実装とテストの対応)の「保留文字コードの項目寿命内の保持、所持混在の保存成功境界」に集約する。同値の空指定・明示指定と修正済み状態の分岐は `BmsLibraryMaintenanceServiceTests.EncodingAssignment_MatchingMetadataAndEncodingOnlyCommitsMissingFixedMark` が担当する。 |
 | 保守による文字コード基本値の実変更と同値再評価 | [`CatalogMaintenanceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogMaintenanceOwner.cs)、[`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Common.cs) | [`RegularChartNormalLibraryRefreshTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNormalLibraryRefreshTests.cs)、[`RegularChartNormalLibraryRefreshTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartNormalLibraryRefreshTests.cs) の `MaintenanceMetadataChange_ReachesAttachedViewAndWarmPlaylistDeltaOnce` は、選択した二対象の保守で、DB・同じ識別の現在値・集合の版が一回だけ進むこと、基本の通知、候補索引を再構築しない局所性、接続済み一覧の絞込みとTitle順、同値の強制再評価を確認する。保守の実変更による新しい版と同値再評価、全所持の保存と通知の失敗、手動の文字コード適用は [`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs)、要求と再表示の順序は [`SelectedChartMutationWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) / [`SelectedChartMutationWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) と、文字コード操作の [`ChartEncodingWorkflowRealStoreTests`](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/ChartEncodingWorkflowRealStoreTests.cs) が分担する。 |

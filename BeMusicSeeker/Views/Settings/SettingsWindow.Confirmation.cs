@@ -18,9 +18,10 @@ public partial class SettingsWindow
 
     private async void ScoreSelectionChanged(object sender, EventArgs e)
     {
-        if (!presentationActivated || sender is not SettingsDialogViewModel settings || !settings.HasScoreSelectionChanges
-            || !settings.IsScoreSelectionValid || !settings.IsSettingsOperationAvailable || !settings.IsScoreSelectionEnabled) { return; }
-        try { await RunViewOperationAsync(settings.CommitScoreSettingsCoreAsync, reportFailure: true); }
+        if (!presentationActivated || sender is not SettingsDialogViewModel settings || !settings.IsScoreSelectionEnabled) { return; }
+        bool bmzSettingsChanged = e is SettingsDialogViewModel.BmzScoreSettingsChangedEventArgs;
+        if (bmzSettingsChanged ? !settings.CanCommitBmzScoreSettings : !settings.HasScoreSelectionChanges || !settings.IsScoreSelectionValid) { return; }
+        try { await RunViewOperationAsync(() => settings.CommitScoreSettingsCoreAsync(bmzSettingsChanged), reportFailure: true); }
         catch (Exception failure) { await HandleSettingsRouteFailureAsync(failure, "score selection confirmation"); }
     }
 

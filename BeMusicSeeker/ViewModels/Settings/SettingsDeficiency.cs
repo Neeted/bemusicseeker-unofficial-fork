@@ -66,7 +66,11 @@ public enum SettingsDeficiencyField
     /// <summary>インストールページのインストール先。</summary>
     InstallDirectory,
     /// <summary>バックアップページのLR2バックアップの出力先。</summary>
-    Lr2BackupOutput
+    Lr2BackupOutput,
+    /// <summary>プレイヤー連携ページのBMZ Playerデータフォルダ。</summary>
+    BmzDataDirectory,
+    /// <summary>プレイヤー連携ページのBMZ Playerプロファイル。</summary>
+    BmzProfileId
 }
 
 /// <summary>

@@ -52,7 +52,7 @@ public sealed class ManagedDependencyOutputPolicyTests
         JsonElement depsTarget = depsDocument.RootElement.GetProperty("targets").GetProperty(runtimeTargetName);
         foreach (string packageId in new[]
         {
-            "AngleSharp", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
+            "AngleSharp", "Tomlyn", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
             "ManagedBass.Enc", "ManagedBass.Asio", "ManagedBass.Wasapi"
         })
         {
@@ -74,6 +74,7 @@ public sealed class ManagedDependencyOutputPolicyTests
             "NLog.dll",
             "SevenZipExtractor.dll",
             "AngleSharp.dll",
+            "Tomlyn.dll",
             "ManagedBass.dll",
             "ManagedBass.Mix.dll",
             "ManagedBass.Fx.dll",

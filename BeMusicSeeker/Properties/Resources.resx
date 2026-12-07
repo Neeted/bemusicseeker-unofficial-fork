@@ -766,6 +766,21 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Score_and_play_history_source" xml:space="preserve">
     <value>スコア・プレイログの取得元</value>
   </data>
+  <data name="PlayerNameBmz" xml:space="preserve">
+    <value>BMZ Player</value>
+  </data>
+  <data name="Settings_bmz_data_directory" xml:space="preserve">
+    <value>データフォルダ</value>
+  </data>
+  <data name="Settings_bmz_profile" xml:space="preserve">
+    <value>プロファイル</value>
+  </data>
+  <data name="Error_InvalidBmzDataDirectory" xml:space="preserve">
+    <value>library.db がある BMZ Player のデータフォルダを選択してください。</value>
+  </data>
+  <data name="Error_InvalidBmzProfile" xml:space="preserve">
+    <value>有効な profile.toml と score.db がある BMZ Player のプロファイルを選択してください。</value>
+  </data>
   <data name="Settings_lr2_score_source_requires_linked_mode" xml:space="preserve">
     <value>LR2のスコアとプレイログを読み込むには、動作モードをLR2連携にしてください。</value>
   </data>

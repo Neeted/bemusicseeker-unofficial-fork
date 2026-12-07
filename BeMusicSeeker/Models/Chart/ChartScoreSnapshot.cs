@@ -19,9 +19,11 @@ internal sealed class ChartScoreSnapshot
         int? totalNotes = null,
         int? minBp = null,
         int? maxCombo = null,
-        Lr2IrRanking? ranking = null)
+        Lr2IrRanking? ranking = null,
+        bool? isPlayed = null)
     {
         Clear = clear;
+        IsPlayed = isPlayed ?? (clear is not (ClearType.NO_PLAY or ClearType.NO_SONG));
         Rank = rank;
         Score = score;
         Rate = rate;
@@ -40,6 +42,9 @@ internal sealed class ChartScoreSnapshot
     }
 
     internal ClearType Clear { get; }
+
+    /// <summary>本人のプレイ記録があるかを返します。BMZではランプのないプレイも含みます。</summary>
+    internal bool IsPlayed { get; }
 
     internal RankType Rank { get; }
 
@@ -70,7 +75,7 @@ internal sealed class ChartScoreSnapshot
 
     /// <summary>
     /// ローカル成績と順位を合成します。未記録の個人成績と記録された0点を区別し、本人不在の順位でも参加人数と更新日時を保持します。
-    /// 記録済み成績の未記録BPはnull、LR2のBP -1は従来どおり総ノーツ数とします。
+    /// 独立ベストの欠損値を保持します。LR2のBP -1は従来どおり総ノーツ数とします。
     /// </summary>
     internal static ChartScoreSnapshot FromBmsScore(BMSScore score, string chartPath, Lr2IrRanking? ranking = null)
     {
@@ -78,6 +83,21 @@ internal sealed class ChartScoreSnapshot
         {
             ChartScoreSnapshot empty = NoScore(chartPath);
             return ranking.HasValue ? new ChartScoreSnapshot(empty.Clear, ranking: ranking) : empty;
+        }
+
+        if (score.IndependentBest is { } best)
+        {
+            return new ChartScoreSnapshot(
+                score.clear,
+                score.rank,
+                best.ExScore,
+                best.ExScore.HasValue && best.TotalNotes is > 0 ? score.rate : null,
+                best.TotalNotes,
+                best.MinBp,
+                best.MaxCombo,
+                ranking,
+                isPlayed: score.clear is not (ClearType.NO_PLAY or ClearType.NO_SONG)
+                    || best.ExScore.HasValue || score.playcount > 0);
         }
 
         RankType rank = score.rank != RankType.INVALID ? score.rank : RankType.F;

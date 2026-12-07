@@ -441,7 +441,7 @@ public sealed class PlaylistLampHistoricalScoreSnapshotTests
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(directory, "song.db"), scoreDbPath),
                 new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scoreDbPath });
             Assert.AreEqual(ScoreTableLoadStatus.Loaded, acquired.Status);
-            Assert.AreEqual(2, acquired.BeatorajaScoresBySha256.Count);
+            Assert.AreEqual(2, acquired.ScoresBySha256.Count);
             BeatorajaPlayHistoryReadResult raw = acquired.PlayHistorySnapshot.Beatoraja;
             Assert.IsFalse(raw.HasErrors);
             Assert.IsFalse(raw.PlayerSnapshotsAvailable);
@@ -458,7 +458,7 @@ public sealed class PlaylistLampHistoricalScoreSnapshotTests
                 ActiveScoreSource = acquired.ActiveScoreSource,
                 LoadStatus = acquired.Status,
                 SourceGeneration = 1,
-                ScoresBySha256 = acquired.BeatorajaScoresBySha256,
+                ScoresBySha256 = acquired.ScoresBySha256,
                 PlayHistorySnapshot = acquired.PlayHistorySnapshot
             };
             var context = PlaylistLampHistoricalScoreSourceContext.FromSnapshot(batch);

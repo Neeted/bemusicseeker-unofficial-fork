@@ -112,6 +112,7 @@ public sealed class UpdaterDeploymentBoundaryTests
                 "libs/NLog.WindowsEventLog.dll",
                 "libs/QuickConverter.dll",
                 "libs/AngleSharp.dll",
+                "libs/Tomlyn.dll",
                 "libs/SgmlReaderDll.dll",
                 "SgmlReaderDll.dll",
                 "libs/System.Collections.Immutable.dll",

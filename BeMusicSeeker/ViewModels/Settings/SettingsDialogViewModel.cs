@@ -1564,10 +1564,11 @@ public partial class SettingsDialogViewModel : ViewModel
         get => scoreSource;
         set
         {
-            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja or ActiveScoreSource.Bmz)) { throw new ArgumentOutOfRangeException(nameof(value)); }
             if (scoreSource == value) { return; }
             scoreSource = value;
             if (IsBeatorajaScoreSourceSelected) { RefreshBeatorajaDerivedSettings(); }
+            if (IsBmzScoreSourceSelected) { RefreshBmzCandidate(); }
             RaiseScoreSourceChanged();
             RaiseValidationStateChanged();
             OnScoreSelectionChanged();
@@ -1588,6 +1589,7 @@ public partial class SettingsDialogViewModel : ViewModel
     {
         RaisePropertyChanged(nameof(IsLr2ScoreSourceSelected));
         RaisePropertyChanged(nameof(IsBeatorajaScoreSourceSelected));
+        RaisePropertyChanged(nameof(IsBmzScoreSourceSelected));
         RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
     }
 

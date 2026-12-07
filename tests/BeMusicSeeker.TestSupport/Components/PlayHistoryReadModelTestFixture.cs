@@ -89,7 +89,7 @@ internal static class PlayHistoryReadModelTestFixture
             ScoreDbPath = acquired.ScoreDbPath,
             LoadStatus = acquired.Status,
             Scores = acquired.Scores,
-            ScoresBySha256 = acquired.BeatorajaScoresBySha256,
+            ScoresBySha256 = acquired.ScoresBySha256,
             PlayHistorySnapshot = acquired.PlayHistorySnapshot,
             SourceGeneration = 1
         };

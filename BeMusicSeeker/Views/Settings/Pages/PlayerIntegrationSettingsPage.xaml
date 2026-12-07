@@ -22,6 +22,10 @@
           <RadioButton x:Name="beatorajaScoreSourceRadioButton" GroupName="ScoreSource" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlaylistLampViewer_source_beatoraja, Mode=OneWay}" Margin="16,0,0,0"
               IsChecked="{Binding IsBeatorajaScoreSourceSelected, Mode=OneWay}"
               AutomationProperties.AutomationId="SettingsScoreSourceBeatoraja" Checked="scoreSourceRadioButtonChecked" />
+          <RadioButton x:Name="bmzScoreSourceRadioButton" GroupName="ScoreSource" Margin="16,0,0,0"
+              Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlayerNameBmz, Mode=OneWay}"
+              IsChecked="{Binding IsBmzScoreSourceSelected, Mode=OneWay}"
+              AutomationProperties.AutomationId="SettingsScoreSourceBmz" Checked="scoreSourceRadioButtonChecked" />
         </StackPanel>
         <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
             Foreground="{DynamicResource App.DisabledTextBrush}"
@@ -99,6 +103,38 @@
           <Button Tag="confirm:bmt" Style="{StaticResource SettingsPrimaryButtonStyle}" IsEnabled="{Binding CanConfirmBmtSettings}" AutomationProperties.AutomationId="SettingsConfirmbmt" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_confirm_bmt, Mode=OneWay}" />
           <Button Tag="cancel:bmt" Style="{StaticResource SettingsQuietButtonStyle}" AutomationProperties.AutomationId="SettingsCancelbmt" Margin="8,0,0,0" IsEnabled="{Binding CanCancelBmtSettings}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_cancel_changes, Mode=OneWay}" />
         </StackPanel>
+      </StackPanel>
+    </settings:SettingsSection>
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlayerNameBmz, Mode=OneWay}">
+      <StackPanel>
+        <StackPanel IsEnabled="{Binding IsScoreSelectionEnabled}">
+          <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_bmz_data_directory, Mode=OneWay}"
+                                  settings:SettingsDeficiencyTarget.Field="BmzDataDirectory"
+                                  ValidationMessage="{Binding FieldReasons[BmzDataDirectory], Mode=OneWay}"
+                                  ValidationStatus="{Binding FieldReasonStatuses[BmzDataDirectory], Mode=OneWay}">
+            <DockPanel>
+              <Button x:Name="bmzBrowseDataDirectoryButton" DockPanel.Dock="Right" Margin="8,0,0,0" MinWidth="88"
+                      Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}"
+                      AutomationProperties.AutomationId="SettingsBrowseBmzDataDirectory" Click="browseBmzDataDirectoryButtonClick" />
+              <TextBox IsReadOnly="True" IsTabStop="False" Text="{Binding BmzDataDirectory, Mode=OneWay}"
+                       AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_bmz_data_directory, Mode=OneWay}" />
+            </DockPanel>
+          </settings:SettingsField>
+          <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_bmz_profile, Mode=OneWay}"
+                                  settings:SettingsDeficiencyTarget.Field="BmzProfileId"
+                                  ValidationMessage="{Binding FieldReasons[BmzProfileId], Mode=OneWay}"
+                                  ValidationStatus="{Binding FieldReasonStatuses[BmzProfileId], Mode=OneWay}">
+            <ComboBox x:Name="bmzProfileComboBox" ItemsSource="{Binding AvailableBmzProfileIds, Mode=OneWay}"
+                      SelectedItem="{Binding BmzProfileId, Mode=TwoWay}"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_bmz_profile, Mode=OneWay}"
+                      AutomationProperties.AutomationId="SettingsBmzProfile" />
+          </settings:SettingsField>
+        </StackPanel>
+        <Expander x:Name="bmzDetailsExpander" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details, Mode=OneWay}">
+          <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.FilePath_scoreDB, Mode=OneWay}">
+            <TextBox x:Name="bmzScoreDbTextBox" IsReadOnly="True" Text="{Binding BmzScoreDbPath, Mode=OneWay}" />
+          </settings:SettingsField>
+        </Expander>
       </StackPanel>
     </settings:SettingsSection>
   </StackPanel>

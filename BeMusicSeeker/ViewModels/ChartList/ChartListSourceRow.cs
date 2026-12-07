@@ -351,6 +351,7 @@ internal sealed class ChartListSourceRow
             return false;
         }
         return left.Clear == right.Clear
+            && left.IsPlayed == right.IsPlayed
             && left.Rank == right.Rank
             && left.Score == right.Score
             && left.Rate == right.Rate

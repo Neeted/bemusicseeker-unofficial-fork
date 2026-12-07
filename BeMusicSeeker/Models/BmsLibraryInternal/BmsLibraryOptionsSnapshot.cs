@@ -72,6 +72,12 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public string BeatorajaScoreDbPath { get; init; }
 
+    /// <summary>取得を始めるときに捕捉したBMZ Playerの確定データフォルダです。</summary>
+    public string BmzDataDirectory { get; init; } = string.Empty;
+
+    /// <summary>取得を始めるときに捕捉したBMZ Playerの確定プロファイルIDです。</summary>
+    public string BmzProfileId { get; init; } = string.Empty;
+
     public bool EnableReadOptimizedPragmas { get; init; }
 
     public bool ScanBmsFilesOnStartup { get; init; }
@@ -175,6 +181,8 @@ internal sealed record BmsLibraryOptionsSnapshot
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
             ScoreSource = settings.ScoreSource,
+            BmzDataDirectory = settings.BmzDataDirectory,
+            BmzProfileId = settings.BmzProfileId,
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)
                 : settings.BeatorajaScoreDbPath,

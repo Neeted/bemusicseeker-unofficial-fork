@@ -6,7 +6,7 @@ using BeMusicSeeker.ViewModels;
 
 namespace BeMusicSeeker.Views.Settings.Pages;
 
-/// <summary>スコア・プレイログの取得元と、LR2・beatorajaの連携設定を編集するページです。</summary>
+/// <summary>スコア・プレイログの取得元と、LR2・beatoraja・BMZ Playerの連携設定を編集するページです。</summary>
 public partial class PlayerIntegrationSettingsPage : UserControl
 {
     /// <summary>プレイヤー連携ページを初期化します。</summary>
@@ -24,8 +24,13 @@ public partial class PlayerIntegrationSettingsPage : UserControl
     private void scoreSourceRadioButtonChecked(object sender, RoutedEventArgs e)
     {
         if (DataContext is not SettingsDialogViewModel settings) { return; }
-        ActiveScoreSource source = ReferenceEquals(sender, lr2ScoreSourceRadioButton)
-            ? ActiveScoreSource.Lr2 : ActiveScoreSource.Beatoraja;
+        ActiveScoreSource source = sender switch
+        {
+            _ when ReferenceEquals(sender, lr2ScoreSourceRadioButton) => ActiveScoreSource.Lr2,
+            _ when ReferenceEquals(sender, beatorajaScoreSourceRadioButton) => ActiveScoreSource.Beatoraja,
+            _ when ReferenceEquals(sender, bmzScoreSourceRadioButton) => ActiveScoreSource.Bmz,
+            _ => throw new InvalidOperationException("Unexpected score source selection.")
+        };
         // UI Automationによる選択もCheckedへ届きます。モデルからの選択表示は候補と一致するため再確定しません。
         if (settings.ScoreSource == source) { return; }
         if (!settings.IsScoreSelectionEnabled)
@@ -73,6 +78,19 @@ public partial class PlayerIntegrationSettingsPage : UserControl
         catch (Exception exception)
         {
             await settingsWindow.HandleSettingsRouteFailureAsync(exception, "beatoraja root folder picker");
+        }
+    }
+
+    private async void browseBmzDataDirectoryButtonClick(object sender, RoutedEventArgs e)
+    {
+        SettingsWindow settingsWindow = GetSettingsWindow();
+        try
+        {
+            await settingsWindow.HandleBrowseBmzDataDirectoryAsync(reportFailure: true);
+        }
+        catch (Exception exception)
+        {
+            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "BMZ data directory picker");
         }
     }
 

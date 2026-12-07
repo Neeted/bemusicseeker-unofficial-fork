@@ -342,7 +342,7 @@ public partial class BMSLibrary : ObservableObject
         /// <summary>通常一覧とプレイリスト詳細で、取得元に対応するハッシュからローカル成績を解決します。</summary>
         /// <param name="path">所持譜面のパス。未所持の場合は空です。</param>
         /// <param name="md5">LR2の成績・順位を照合するMD5。</param>
-        /// <param name="sha256">beatorajaの成績を照合するSHA-256。</param>
+        /// <param name="sha256">beatoraja・BMZの成績を照合するSHA-256。</param>
         /// <param name="includeLr2Ranking">この表示対象へLR2IR順位も投影するかどうか。</param>
         /// <param name="observeWork">索引の照合と表示値の複写を観測する任意の通知先。</param>
         internal ChartScoreSnapshot ResolveChartScore(string path, string md5, string sha256, bool includeLr2Ranking, Action<string> observeWork)
@@ -358,7 +358,7 @@ public partial class BMSLibrary : ObservableObject
                     ranking = found;
                 }
             }
-            else if (ActiveScoreSource == ActiveScoreSource.Beatoraja && !string.IsNullOrWhiteSpace(sha256) && ScoresBySha256 != null)
+            else if (ActiveScoreSource.UsesSha256() && !string.IsNullOrWhiteSpace(sha256) && ScoresBySha256 != null)
             {
                 observeWork?.Invoke("score_projection_lookup");
                 ScoresBySha256.TryGetValue(sha256, out score);
@@ -667,7 +667,7 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly string lr2ScoreDBPath;
 
-    private Dictionary<string, BMSScore> beatorajaScoresBySha256 = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, BMSScore> scoresBySha256 = new(StringComparer.OrdinalIgnoreCase);
 
     private ActiveScoreSource activeScoreSource;
 
@@ -3102,9 +3102,9 @@ public partial class BMSLibrary : ObservableObject
         ScoreSnapshot snapshot = GetScoreSnapshotForLookup(allowOnDemandBuild: true);
         if (snapshot != null)
         {
-            if (snapshot.ActiveScoreSource == ActiveScoreSource.Beatoraja)
+            if (snapshot.ActiveScoreSource.UsesSha256())
             {
-                List<BMSScore> beatorajaScores = [];
+                List<BMSScore> scoresForOwnedBms = [];
                 if (snapshot.ScoresBySha256 != null && snapshot.ScoresBySha256.Count > 0)
                 {
                     List<ChartFile> charts = CreateOwnedChartInfoFullBackfillTargetSnapshot();
@@ -3113,13 +3113,13 @@ public partial class BMSLibrary : ObservableObject
                         if (chart.Kind == ChartFileKind.Bms
                             && !string.IsNullOrWhiteSpace(chart.Md5)
                             && !string.IsNullOrWhiteSpace(chart.Sha256)
-                            && snapshot.ScoresBySha256.TryGetValue(chart.Sha256, out BMSScore beatorajaScore))
+                            && snapshot.ScoresBySha256.TryGetValue(chart.Sha256, out BMSScore sha256Score))
                         {
-                            beatorajaScores.Add(beatorajaScore?.WithFileHash(chart.Md5));
+                            scoresForOwnedBms.Add(sha256Score?.WithFileHash(chart.Md5));
                         }
                     }
                 }
-                return beatorajaScores;
+                return scoresForOwnedBms;
             }
             if (snapshot.ActiveScoreSource == ActiveScoreSource.Lr2)
             {
@@ -4489,7 +4489,7 @@ public partial class BMSLibrary : ObservableObject
     private Action RefreshScoreSnapshotFromCurrentScores(ScoreTableLoadResult attempt = null)
     {
         List<BMSScore> scoresSnapshot;
-        Dictionary<string, BMSScore> beatorajaScoresSnapshot;
+        Dictionary<string, BMSScore> sha256ScoresSnapshot;
         ActiveScoreSource sourceSnapshot;
         ScoreTableLoadStatus loadStatusSnapshot;
         string loadFailureMessageSnapshot;
@@ -4507,10 +4507,10 @@ public partial class BMSLibrary : ObservableObject
                     ScoreSnapshotWorkObserver?.Invoke("score_lookup_reference_copied");
                 }
             }
-            beatorajaScoresSnapshot = new(StringComparer.OrdinalIgnoreCase);
-            foreach ((string key, BMSScore score) in beatorajaScoresBySha256 ?? [])
+            sha256ScoresSnapshot = new(StringComparer.OrdinalIgnoreCase);
+            foreach ((string key, BMSScore score) in scoresBySha256 ?? [])
             {
-                beatorajaScoresSnapshot.Add(key, score);
+                sha256ScoresSnapshot.Add(key, score);
                 ScoreSnapshotWorkObserver?.Invoke("score_lookup_source_enumerated");
                 ScoreSnapshotWorkObserver?.Invoke("score_lookup_reference_copied");
             }
@@ -4552,7 +4552,7 @@ public partial class BMSLibrary : ObservableObject
                 BuildElapsedMs = stopwatch.ElapsedMilliseconds,
                 Scores = scoresSnapshot,
                 ScoresByHash = scoresByHash,
-                ScoresBySha256 = beatorajaScoresSnapshot,
+                ScoresBySha256 = sha256ScoresSnapshot,
                 RankingsByHash = keepRankings ? previous.RankingsByHash : ImmutableDictionary<string, Lr2IrRanking>.Empty,
                 ActiveScoreSource = sourceSnapshot,
                 Lr2Id = lr2Id,
@@ -4570,13 +4570,13 @@ public partial class BMSLibrary : ObservableObject
             }
             normalLibraryRefreshPublisher.Register(new ScoreSnapshotChange(previous?.Version ?? 0, version,
                 [.. scoresByHash.Keys.Concat(previousHashes).Distinct(StringComparer.OrdinalIgnoreCase)],
-                [.. beatorajaScoresSnapshot.Keys.Concat((IEnumerable<string>)previous?.ScoresBySha256.Keys ?? []).Distinct(StringComparer.OrdinalIgnoreCase)]));
+                [.. sha256ScoresSnapshot.Keys.Concat((IEnumerable<string>)previous?.ScoresBySha256.Keys ?? []).Distinct(StringComparer.OrdinalIgnoreCase)]));
             bool wasReady = previous != null && previous.ActiveScoreSource != ActiveScoreSource.None
                 && previous.LoadStatus == ScoreTableLoadStatus.Loaded;
             readyChanged = wasReady != (next.ActiveScoreSource != ActiveScoreSource.None && next.LoadStatus == ScoreTableLoadStatus.Loaded);
         }
         string reason = attempt == null ? "on_demand" : "score_tbl_load";
-        LogInstallPerformance("score_snapshot_load completed reason=" + reason + " version=" + version + " source=" + sourceSnapshot + " count=" + scoresSnapshot.Count + " beatorajaCount=" + beatorajaScoresSnapshot.Count + " buildMs=" + stopwatch.ElapsedMilliseconds);
+        LogInstallPerformance("score_snapshot_load completed reason=" + reason + " version=" + version + " source=" + sourceSnapshot + " count=" + scoresSnapshot.Count + " sha256Count=" + sha256ScoresSnapshot.Count + " buildMs=" + stopwatch.ElapsedMilliseconds);
         return () =>
         {
             if (readyChanged)
@@ -5526,7 +5526,7 @@ public partial class BMSLibrary : ObservableObject
                 + " source=" + attempt.ActiveScoreSource
                 + " status=" + attempt.Status
                 + " rows=" + attempt.Scores.Count
-                + " beatorajaRows=" + attempt.BeatorajaScoresBySha256.Count
+                + " sha256Rows=" + attempt.ScoresBySha256.Count
                 + " lr2Id=" + attempt.LR2Id
                 + " failure=" + (attempt.FailureMessage ?? string.Empty)
                 + " lr2PlayHistorySchemaStatus=" + (attempt.Lr2PlayHistorySchemaCheckResult?.Status.ToString() ?? "Unknown"));
@@ -5534,24 +5534,9 @@ public partial class BMSLibrary : ObservableObject
             activeScoreSource = attempt.ActiveScoreSource;
             scoreTableLoadStatus = attempt.Status;
             scoreTableLoadFailureMessage = attempt.FailureMessage ?? string.Empty;
-            if (attempt.ActiveScoreSource == ActiveScoreSource.Beatoraja)
-            {
-                LR2ID = 0;
-                BMSScores = [];
-                beatorajaScoresBySha256 = new Dictionary<string, BMSScore>(attempt.BeatorajaScoresBySha256, StringComparer.OrdinalIgnoreCase);
-            }
-            else if (attempt.ActiveScoreSource == ActiveScoreSource.Lr2)
-            {
-                LR2ID = attempt.Status == ScoreTableLoadStatus.Loaded ? attempt.LR2Id : 0;
-                beatorajaScoresBySha256 = new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase);
-                BMSScores = attempt.Scores;
-            }
-            else
-            {
-                LR2ID = 0;
-                BMSScores = [];
-                beatorajaScoresBySha256 = new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase);
-            }
+            LR2ID = attempt.ActiveScoreSource == ActiveScoreSource.Lr2 && attempt.Status == ScoreTableLoadStatus.Loaded ? attempt.LR2Id : 0;
+            BMSScores = attempt.Scores;
+            scoresBySha256 = attempt.ScoresBySha256;
             // 先行した順位更新の世代を失効させ、今回の取得組を採用します。
             scoreSourceGeneration++;
         }
@@ -6229,7 +6214,7 @@ public partial class BMSLibrary : ObservableObject
                         }
                     }
                 }
-                else if (loaded.ActiveScoreSource == ActiveScoreSource.Beatoraja)
+                else if (loaded.ActiveScoreSource.UsesSha256())
                 {
                     PlaylistLibraryResolveIndexSnapshot index = GetPlaylistLibraryResolveIndexSnapshot(cancellationToken, out _, out _);
                     var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -6260,7 +6245,7 @@ public partial class BMSLibrary : ObservableObject
                         }
 
                         if (hashes.TryGetValue(entry.Md5, out string sha256)
-                            && loaded.BeatorajaScoresBySha256.TryGetValue(sha256, out BMSScore score)
+                            && loaded.ScoresBySha256.TryGetValue(sha256, out BMSScore score)
                             && NormalizeRecommendationLamp(score.clear) is WalkureLamp lamp)
                         {
                             scores[entry.Md5] = lamp;

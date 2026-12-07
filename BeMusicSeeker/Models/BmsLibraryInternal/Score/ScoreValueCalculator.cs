@@ -20,10 +20,17 @@ internal static class ScoreValueCalculator
         return Math.Max(0, perfect) * 2 + Math.Max(0, great);
     }
 
+    /// <summary>EXスコアから、表示・検索に使う整数の達成率を求めます。</summary>
+    /// <param name="exScore">記録されたEXスコア。負数は0点として扱います。</param>
+    /// <param name="totalNotes">採点対象のノーツ数。1ノーツの満点は2点です。</param>
+    /// <returns>小数点以下を切り捨てた0～100の百分率。入力が欠損するかノーツ数が0以下ならnull。</returns>
     internal static int? CalculateRatePercent(int? exScore, int? totalNotes)
     {
-        double? rate = CalculateRateDouble(exScore, totalNotes);
-        return rate.HasValue ? Math.Max(0, Math.Min(100, (int)Math.Floor(rate.Value * 100.0))) : null;
+        if (exScore is not int score || totalNotes is not int notes || notes <= 0)
+        {
+            return null;
+        }
+        return (int)Math.Clamp(score * 50L / notes, 0L, 100L);
     }
 
     internal static double? CalculateRateDouble(int? exScore, int? totalNotes)

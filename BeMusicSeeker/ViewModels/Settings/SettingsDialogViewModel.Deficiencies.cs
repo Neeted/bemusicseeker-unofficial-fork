@@ -203,6 +203,9 @@ public partial class SettingsDialogViewModel
         { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath); }
         if (settings.EnableBeatorajaBmtOutput && beatorajaRootValid && string.IsNullOrWhiteSpace(BeatorajaConfigService.GetTablePath(settings.BeatorajaRootPath)))
         { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaBmtTablePath); }
+        if (settings.ScoreSource == ActiveScoreSource.Bmz
+            && EvaluateBmzSettings(settings.BmzDataDirectory, settings.BmzProfileId).InvalidField is SettingsDeficiencyField bmzField)
+        { Add(SettingsCategory.PlayerIntegration, bmzField, GetBmzUnmetReason(bmzField)); }
         if (settings.UseExternalPanelImage && !IsStagefilePathValid(settings.StagefilePath))
         { Add(SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath); }
         if (settings.UsePlayeruBMplay && !IsuBMplayPathValid(settings.uBMplayPath))
@@ -334,6 +337,9 @@ public partial class SettingsDialogViewModel
         SettingsDeficiencyField.BeatorajaRoot or SettingsDeficiencyField.BeatorajaScoreDb
             => GetScoreCandidateUnmetReason(out SettingsDeficiencyField unmetField) is string reason && field == unmetField ? reason : null,
         SettingsDeficiencyField.BeatorajaBmtOutput => BmtCandidateUnmetReason,
+        SettingsDeficiencyField.BmzDataDirectory or SettingsDeficiencyField.BmzProfileId
+            => (IsBmzScoreSourceSelected || HasBmzScoreSettingsChanges) && bmzCandidate.InvalidField == field
+                ? GetBmzUnmetReason(field) : null,
         SettingsDeficiencyField.ExternalImage => imageUseExternalPanelImage && !IsStagefilePathValid(imageStagefilePath) ? Resources.Error_InvalidStagefilePath : null,
         SettingsDeficiencyField.PlayeruBMplay => externalPlayerUsePlayeruBMplay ? ExternalPlayerValidationError : null,
         SettingsDeficiencyField.PlayerBMIIDXView => externalPlayerUsePlayerBMIIDXView ? ExternalPlayerValidationError : null,

@@ -311,6 +311,17 @@ NET10で保持するx64セット: bass_fx.dll 2.4.12.6（API 0x02040C06、SHA-25
 再配布条件: 上流の著作権表示と MIT ライセンス全文を同梱します。
 
 ================================================================================
+25) Tomlyn
+================================================================================
+ステータス: GREEN
+コンポーネント: Tomlyn 2.11.1（Tomlyn.dll、BeMusicSeeker.exe に内包）
+著作権表示: Copyright (c) 2019-2026, Alexandre Mutel
+ライセンス: BSD 2-Clause
+ソース: https://www.nuget.org/packages/Tomlyn/2.11.1
+ライセンス本文: third_party/licenses/25-Tomlyn-BSD-2-Clause.txt
+再配布条件: 上流の著作権表示と BSD 2-Clause ライセンス全文を同梱します。
+
+================================================================================
 GitHub リリース準備状況におけるアクション・サマリー
 ================================================================================
 直ちに解決しなければならないブロッカー（RED）:
@@ -325,7 +336,7 @@ GitHub リリース準備状況におけるアクション・サマリー
   7z.dll, Livet, NLog, .NET の MIT ランタイム依存関係,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  AngleSharp, bms_vorbis.dll,
+  AngleSharp, Tomlyn, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   フォント "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 

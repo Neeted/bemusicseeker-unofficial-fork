@@ -1525,6 +1525,21 @@ public class Resources
 
     public static string Player_integration => ResourceManager.GetString("Player_integration", resourceCulture);
     public static string Score_and_play_history_source => ResourceManager.GetString("Score_and_play_history_source", resourceCulture);
+
+    /// <summary>BMZ Playerの表示名です。</summary>
+    public static string PlayerNameBmz => ResourceManager.GetString("PlayerNameBmz", resourceCulture);
+
+    /// <summary>BMZ Playerのデータフォルダ欄のラベルです。</summary>
+    public static string Settings_bmz_data_directory => ResourceManager.GetString("Settings_bmz_data_directory", resourceCulture);
+
+    /// <summary>BMZ Playerのプロファイル欄のラベルです。</summary>
+    public static string Settings_bmz_profile => ResourceManager.GetString("Settings_bmz_profile", resourceCulture);
+
+    /// <summary>BMZ Playerのデータフォルダが成立しないときに表示する理由です。</summary>
+    public static string Error_InvalidBmzDataDirectory => ResourceManager.GetString("Error_InvalidBmzDataDirectory", resourceCulture);
+
+    /// <summary>BMZ Playerのプロファイル設定が成立しないときに表示する理由です。</summary>
+    public static string Error_InvalidBmzProfile => ResourceManager.GetString("Error_InvalidBmzProfile", resourceCulture);
     public static string Settings_lr2_score_source_requires_linked_mode => ResourceManager.GetString("Settings_lr2_score_source_requires_linked_mode", resourceCulture);
 
     public static string Use_beatoraja_bmt_output => ResourceManager.GetString("Use_beatoraja_bmt_output", resourceCulture);

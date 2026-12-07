@@ -312,6 +312,17 @@ License Text: third_party/licenses/24-AngleSharp-MIT.txt
 Redistribution Notes: Include the upstream copyright notice and complete MIT license.
 
 ================================================================================
+25) Tomlyn
+================================================================================
+Status: GREEN
+Component: Tomlyn 2.11.1 (Tomlyn.dll, included in BeMusicSeeker.exe)
+Copyright: Copyright (c) 2019-2026, Alexandre Mutel
+License: BSD 2-Clause
+Source: https://www.nuget.org/packages/Tomlyn/2.11.1
+License Text: third_party/licenses/25-Tomlyn-BSD-2-Clause.txt
+Redistribution Notes: Include the upstream copyright notice and complete BSD 2-Clause license.
+
+================================================================================
 Action summary for GitHub release readiness
 ================================================================================
 Blockers that must be addressed immediately (RED):
@@ -326,7 +337,7 @@ Ready for release (GREEN):
   7z.dll, Livet, NLog, MIT runtime dependencies for .NET,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  AngleSharp, bms_vorbis.dll,
+  AngleSharp, Tomlyn, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   Fonts "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 

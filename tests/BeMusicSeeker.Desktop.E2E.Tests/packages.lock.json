@@ -236,6 +236,7 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.4, )",
           "SevenZipExtractor": "[1.0.19, )",
           "System.IO.Hashing": "[10.0.15, )",
+          "Tomlyn": "[2.11.1, )",
           "Vortice.Direct2D1": "[3.8.3, )",
           "Vortice.Direct3D11": "[3.8.3, )",
           "Vortice.Direct3D9": "[3.8.3, )",
@@ -382,6 +383,12 @@
         "requested": "[10.0.15, )",
         "resolved": "10.0.15",
         "contentHash": "8dyz8adVemyDILwoEFTCq2NsB6XgqOgVHbnv0XgnttQac76XUR3S5L2qcIkJJqOw97mjQttCTWccyk4DKtfm3Q=="
+      },
+      "Tomlyn": {
+        "type": "CentralTransitive",
+        "requested": "[2.11.1, )",
+        "resolved": "2.11.1",
+        "contentHash": "ePC5kPidQngNoOi7jCDeRo5hbXS5uV3o4CAzz5QaxkDo1IhgM0QtGinuI03tqj8/Dl/FigRG4gRiatUsV3pcrA=="
       },
       "Vortice.Direct2D1": {
         "type": "CentralTransitive",

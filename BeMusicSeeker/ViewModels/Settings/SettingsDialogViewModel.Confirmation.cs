@@ -136,6 +136,7 @@ public partial class SettingsDialogViewModel
     {
         operationModeLR2DB = ApplicationSettings.OperationModeLR2DB;
         RefreshSectionCandidates();
+        RefreshBmzCandidatesFromSettings();
         RefreshParsedLr2ConfigState(showSelectionError: false, useLr2Mode: ApplicationSettings.OperationModeLR2DB);
         RefreshBmsRootCandidatesFromSettings();
         CancelBmsRoots();
@@ -191,15 +192,17 @@ public partial class SettingsDialogViewModel
     /// <summary>実入力でスコア候補が変わったことを画面へ渡し、画面が非同期確定のTaskを所有します。</summary>
     internal event EventHandler ScoreSelectionChanged;
 
-    /// <summary>確定rootを使うスコア候補だけに未保存差分があるかを示します。</summary>
+    /// <summary>取得元または選択中の取得元に必要な候補に未保存差分があるかを示します。</summary>
     public bool HasScoreSelectionChanges => scoreSource != ApplicationSettings.ScoreSource
-        || IsBeatorajaScoreSourceSelected && HasBeatorajaPlayerChanges;
+        || IsBeatorajaScoreSourceSelected && HasBeatorajaPlayerChanges
+        || IsBmzScoreSourceSelected && HasBmzScoreSettingsChanges;
 
     private bool HasBeatorajaPlayerChanges => scoreBeatorajaPlayerId != ApplicationSettings.BeatorajaPlayerId
         || scoreBeatorajaScoreDbPath != ApplicationSettings.BeatorajaScoreDbPath;
 
-    /// <summary>確定rootに対するスコア候補が有効かを示します。BMT候補は検査しません。</summary>
-    public bool IsScoreSelectionValid => GetScoreCandidateUnmetReason(out _) == null;
+    /// <summary>選択した取得元に必要なスコア候補が成立しているかを示します。</summary>
+    public bool IsScoreSelectionValid => IsBmzScoreSourceSelected
+        ? IsBmzCandidateValid : GetScoreCandidateUnmetReason(out _) == null;
 
     /// <summary>現在の実操作と競合しないときにroot変更を受け付けます。</summary>
     public bool IsBeatorajaSelectionEnabled => IsSettingsOperationAvailable && IsBeatorajaSelectionCoreEnabled;
@@ -209,9 +212,9 @@ public partial class SettingsDialogViewModel
     /// <summary>スコア入力はBMTと過去の読込み失敗から独立し、現在の実操作中だけ制限します。</summary>
     public bool IsScoreSelectionEnabled => IsEnvironmentSelectionEnabled;
 
-    private void OnScoreSelectionChanged()
+    private void OnScoreSelectionChanged(bool bmzSettingsChanged = false)
     {
-        ScoreSelectionChanged?.Invoke(this, EventArgs.Empty);
+        ScoreSelectionChanged?.Invoke(this, bmzSettingsChanged ? BmzScoreSettingsChangedEventArgs.Instance : EventArgs.Empty);
     }
 
     /// <summary>音声出力の候補だけを確定し、現在の再生と譜面を維持します。</summary>
@@ -330,39 +333,46 @@ public partial class SettingsDialogViewModel
         }
     }
 
-    /// <summary>取得元を保存します。beatorajaの選択時はプレイヤーとscore.dbも保存し、成績と全履歴の再読込みおよび表示を待ちます。</summary>
-    internal Task CommitScoreSettingsAsync() => RunSettingsOperationAsync(() => CommitScoreSettingsCoreAsync());
+    /// <summary>取得元の切替またはBMZ設定の入力を受理し、必要なスコア読込みと必須表示の終端を待ちます。</summary>
+    /// <param name="bmzSettingsChanged">取得元の選択ではなくBMZ欄から確定する場合はtrueです。</param>
+    internal Task CommitScoreSettingsAsync(bool bmzSettingsChanged = false)
+        => RunSettingsOperationAsync(() => CommitScoreSettingsCoreAsync(bmzSettingsChanged));
 
-    /// <summary>受理済み設定操作として実行し、設定の単一受付を再取得しません。</summary>
-    internal async Task CommitScoreSettingsCoreAsync()
+    /// <summary>今回の入力に必要な項目を受理済みの設定操作で確定し、取得元に影響する変更を再読込みします。</summary>
+    /// <param name="bmzSettingsChanged">BMZ欄からの入力の場合は、別取得元の選択候補をそのまま保ちます。</param>
+    internal async Task CommitScoreSettingsCoreAsync(bool bmzSettingsChanged = false)
     {
         if (!IsSectionCompletionEnabled || statePort.IsLibraryOperationInProgress) { return; }
-        if (GetScoreCandidateUnmetReason(out _) is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
-        if (!HasScoreSelectionChanges) { return; }
-        ActiveScoreSource source = scoreSource;
-        string player = scoreBeatorajaPlayerId;
-        string scorePath = scoreBeatorajaScoreDbPath;
+
+        bool saveBmz = bmzSettingsChanged || IsBmzScoreSourceSelected;
+        if (saveBmz && !CanCommitBmzScoreSettings) { return; }
+        if (!saveBmz && GetScoreCandidateUnmetReason(out _) is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
+        if (!saveBmz && !HasScoreSelectionChanges) { return; }
+
+        ActiveScoreSource source = bmzSettingsChanged && !IsBmzScoreSourceSelected ? ApplicationSettings.ScoreSource : scoreSource;
+        bool requiresReload = statePort.HasActiveLibraryProfile && (!saveBmz || source == ActiveScoreSource.Bmz);
+        (string Name, object Value)[] changes = (saveBmz, source) switch
+        {
+            (true, ActiveScoreSource.Bmz) => [(nameof(Settings.ScoreSource), source),
+                (nameof(Settings.BmzDataDirectory), bmzDataDirectory), (nameof(Settings.BmzProfileId), bmzProfileId)],
+            (true, _) => [(nameof(Settings.BmzDataDirectory), bmzDataDirectory), (nameof(Settings.BmzProfileId), bmzProfileId)],
+            (false, ActiveScoreSource.Beatoraja) => [(nameof(Settings.ScoreSource), source),
+                (nameof(Settings.BeatorajaPlayerId), scoreBeatorajaPlayerId), (nameof(Settings.BeatorajaScoreDbPath), scoreBeatorajaScoreDbPath)],
+            _ => [(nameof(Settings.ScoreSource), source)]
+        };
+
         IsEditCompletionInProgress = true;
         try
         {
             async Task<StartupInitializationResult> SaveAndReload(LibraryFileMutationCapability capability)
             {
-                if (source == ActiveScoreSource.Beatoraja)
-                {
-                    ApplicationSettings.Commit((nameof(Settings.ScoreSource), source),
-                        (nameof(Settings.BeatorajaPlayerId), player),
-                        (nameof(Settings.BeatorajaScoreDbPath), scorePath));
-                    DiscardConflictingCandidates(ConflictingCandidates.BeatorajaScore);
-                }
-                else
-                {
-                    ApplicationSettings.Commit((nameof(Settings.ScoreSource), source));
-                    scoreSource = ApplicationSettings.ScoreSource;
-                    RaiseScoreSourceChanged();
-                }
-                return statePort.HasActiveLibraryProfile ? await statePort.ReloadScoresOnlyAsync(capability) : null;
+                ApplicationSettings.Commit(changes);
+                if (!saveBmz && source == ActiveScoreSource.Beatoraja)
+                { DiscardConflictingCandidates(ConflictingCandidates.BeatorajaScore); }
+                else if (!bmzSettingsChanged) { RaiseScoreSourceChanged(); }
+                return requiresReload ? await statePort.ReloadScoresOnlyAsync(capability) : null;
             }
-            if (statePort.HasActiveLibraryProfile) { await RunLibrarySettingsOperationAsync(SaveAndReload); }
+            if (requiresReload) { await RunLibrarySettingsOperationAsync(SaveAndReload); }
             else if (operationAdmission.CanEnter && customFolderOutputPort.CanBeginOutputOperation) { await SaveAndReload(null); }
         }
         catch (Exception exception) { if (!operationAdmission.IsAdmissionClosed) { reportApplyFailure(exception); } }
@@ -532,7 +542,9 @@ public partial class SettingsDialogViewModel
         ConflictingCandidates result = ConflictingCandidates.None;
         if (sections.HasFlag(ConflictingCandidates.Bms) && HasBmsRootOrInstallSelectionChanges) { result |= ConflictingCandidates.Bms; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Details) && (CaptureEnvironmentCandidate() with { OperationModeLR2DB = ApplicationSettings.OperationModeLR2DB }) != EnvironmentSettingsChange.Capture(ApplicationSettings)) { result |= ConflictingCandidates.Lr2Details; }
-        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore) && (HasScoreSelectionChanges || HasBeatorajaPlayerChanges)) { result |= ConflictingCandidates.BeatorajaScore; }
+        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore)
+            && (HasBeatorajaPlayerChanges || !IsBmzScoreSourceSelected && scoreSource != ApplicationSettings.ScoreSource))
+        { result |= ConflictingCandidates.BeatorajaScore; }
         if (sections.HasFlag(ConflictingCandidates.Bmt) && HasBmtSelectionChanges) { result |= ConflictingCandidates.Bmt; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Mode) && operationModeLR2DB != ApplicationSettings.OperationModeLR2DB) { result |= ConflictingCandidates.Lr2Mode; }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaRoot) && !string.Equals(environmentBeatorajaRootPath, ApplicationSettings.BeatorajaRootPath, StringComparison.OrdinalIgnoreCase)) { result |= ConflictingCandidates.BeatorajaRoot; }
@@ -582,7 +594,7 @@ public partial class SettingsDialogViewModel
         }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaScore))
         {
-            scoreSource = ApplicationSettings.ScoreSource;
+            if (!IsBmzScoreSourceSelected) { scoreSource = ApplicationSettings.ScoreSource; }
             scoreBeatorajaPlayerId = ApplicationSettings.BeatorajaPlayerId;
             scoreBeatorajaScoreDbPath = ApplicationSettings.BeatorajaScoreDbPath;
             RaiseScoreSourceChanged();

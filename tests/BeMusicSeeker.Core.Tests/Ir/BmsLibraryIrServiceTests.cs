@@ -193,8 +193,8 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, result.Status);
         Assert.AreEqual(0, result.Scores.Count);
         Assert.AreEqual(0, result.LR2Id);
-        Assert.AreEqual(1, result.BeatorajaScoresBySha256.Count);
-        Assert.IsTrue(result.BeatorajaScoresBySha256.ContainsKey("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        Assert.AreEqual(1, result.ScoresBySha256.Count);
+        Assert.IsTrue(result.ScoresBySha256.ContainsKey("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     }
 
     /// <summary>
@@ -218,7 +218,7 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, result.Status);
         Assert.AreEqual(1, result.Scores.Count);
         Assert.AreEqual(123, result.LR2Id);
-        Assert.AreEqual(0, result.BeatorajaScoresBySha256.Count);
+        Assert.AreEqual(0, result.ScoresBySha256.Count);
     }
 
     /// <summary>
@@ -244,7 +244,7 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(ScoreTableLoadStatus.Failed, result.Status);
         Assert.IsFalse(string.IsNullOrWhiteSpace(result.FailureMessage));
         Assert.AreEqual(0, result.Scores.Count);
-        Assert.AreEqual(0, result.BeatorajaScoresBySha256.Count);
+        Assert.AreEqual(0, result.ScoresBySha256.Count);
     }
 
     /// <summary>
@@ -279,7 +279,7 @@ public sealed class BmsLibraryIrServiceTests
             BeatorajaScoreDbPath = beatoraja ? env.ScoreDbPath : null
         });
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, result.Status);
-        Assert.AreEqual(0, result.Scores.Count + result.BeatorajaScoresBySha256.Count);
+        Assert.AreEqual(0, result.Scores.Count + result.ScoresBySha256.Count);
         using SQLiteConnectionEx writeAfterRead = env.DatabaseScope.OpenProviderConnection(env.ScoreDbPath);
         writeAfterRead.Execute("CREATE TABLE released_connection (value INTEGER)");
     }
@@ -297,7 +297,7 @@ public sealed class BmsLibraryIrServiceTests
         ScoreTableLoadResult result = service.LoadScoreTable(new BmsLibraryDbGateway(env.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), env.SongDbPath, null),
             new BmsLibraryOptionsSnapshot { ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2 });
         Assert.AreEqual(ScoreTableLoadStatus.NotConfigured, result.Status);
-        Assert.AreEqual(0, result.Scores.Count + result.BeatorajaScoresBySha256.Count);
+        Assert.AreEqual(0, result.Scores.Count + result.ScoresBySha256.Count);
     }
 
     private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

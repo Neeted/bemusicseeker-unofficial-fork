@@ -194,9 +194,29 @@ internal sealed class Settings : ApplicationSettingsBase
         get => (ActiveScoreSource)this[nameof(ScoreSource)];
         set
         {
-            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja or ActiveScoreSource.Bmz)) { throw new ArgumentOutOfRangeException(nameof(value)); }
             this[nameof(ScoreSource)] = value;
         }
+    }
+
+    /// <summary>成績の取得に使う、利用者が確定したBMZ Playerのデータフォルダです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string BmzDataDirectory
+    {
+        get => (string)this[nameof(BmzDataDirectory)];
+        set => this[nameof(BmzDataDirectory)] = value;
+    }
+
+    /// <summary>データフォルダの中で利用者が確定したBMZ PlayerのプロファイルIDです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string BmzProfileId
+    {
+        get => (string)this[nameof(BmzProfileId)];
+        set => this[nameof(BmzProfileId)] = value;
     }
 
     [UserScopedSetting]
