@@ -95,8 +95,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                 LR2RootPath = testSettings.LR2RootPath,
                 LR2CustomFolderOutputBaseDir = outputBaseDir,
                 LR2CustomFolderOutputBaseDirRootType = rootOutputBaseDir,
-                LR2CustomFolderAdditionalOutputBaseDirs = "[]",
-                EnableDownloadLr2IrScoreAndDetectUnsent = testSettings.EnableDownloadLr2IrScoreAndDetectUnsent
+                LR2CustomFolderAdditionalOutputBaseDirs = "[]"
             };
             Func<CustomFolderOutputSettingsSnapshot> getMigrationSettings = () =>
             {
@@ -335,8 +334,7 @@ public sealed class BmsPlaylistMigrationAndRegistrationTests
                 LR2RootPath = testSettings.LR2RootPath,
                 LR2CustomFolderOutputBaseDir = newOutputBaseDir,
                 LR2CustomFolderOutputBaseDirRootType = Path.Combine(tempDirectory, "RootOutput"),
-                LR2CustomFolderAdditionalOutputBaseDirs = "[]",
-                EnableDownloadLr2IrScoreAndDetectUnsent = testSettings.EnableDownloadLr2IrScoreAndDetectUnsent
+                LR2CustomFolderAdditionalOutputBaseDirs = "[]"
             };
             Func<CustomFolderOutputSettingsSnapshot> getMigrationSettings = () =>
             {

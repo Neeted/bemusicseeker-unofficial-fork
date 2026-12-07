@@ -22,13 +22,11 @@ internal sealed class CustomFolderOutputSettingsSnapshot
 
     public string LR2CustomFolderAdditionalOutputBaseDirs { get; init; }
 
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent { get; init; }
-
     public int PlaylistDefaultIgnoreFolderOutput { get; init; }
 
     public bool ShowRecommUpdatedMsg { get; init; }
 
-    /// <summary>確認済みprefixの変換だけを配置三項目へ適用し、モード・LR2環境・生成flagは保持します。</summary>
+    /// <summary>確認済みprefixの変換だけを配置三項目へ適用し、モード・LR2環境・表の既定値と通知設定は保持します。</summary>
     internal CustomFolderOutputSettingsSnapshot WithDirectoryPaths(Func<string, string> replace) => new()
     {
         OperationModeLR2DB = OperationModeLR2DB,
@@ -36,7 +34,6 @@ internal sealed class CustomFolderOutputSettingsSnapshot
         LR2CustomFolderOutputBaseDir = replace(LR2CustomFolderOutputBaseDir),
         LR2CustomFolderOutputBaseDirRootType = replace(LR2CustomFolderOutputBaseDirRootType),
         LR2CustomFolderAdditionalOutputBaseDirs = ReplaceAdditionalDirectories(replace),
-        EnableDownloadLr2IrScoreAndDetectUnsent = EnableDownloadLr2IrScoreAndDetectUnsent,
         PlaylistDefaultIgnoreFolderOutput = PlaylistDefaultIgnoreFolderOutput,
         ShowRecommUpdatedMsg = ShowRecommUpdatedMsg
     };
@@ -49,7 +46,7 @@ internal sealed class CustomFolderOutputSettingsSnapshot
             : CustomFolderOutputBaseRegistry.SerializeBaseDirectories(after);
     }
 
-    /// <param name="placement">標準構成が保存段階完了時に公開した配置。指定時は共有draftの配置を読み替えず、他の生成flagだけを現在値から捕捉します。</param>
+    /// <param name="placement">標準構成が保存段階完了時に公開した配置。指定時は共有draftの配置を読み替えず、表の既定値と通知設定だけを現在値から捕捉します。</param>
     internal static CustomFolderOutputSettingsSnapshot CreateCurrent(Settings settings, CustomFolderOutputSettingsSnapshot placement = null)
     {
         if (settings == null)
@@ -64,7 +61,6 @@ internal sealed class CustomFolderOutputSettingsSnapshot
             LR2CustomFolderOutputBaseDir = placement != null ? placement.LR2CustomFolderOutputBaseDir : settings.LR2CustomFolderOutputBaseDir,
             LR2CustomFolderOutputBaseDirRootType = placement != null ? placement.LR2CustomFolderOutputBaseDirRootType : settings.LR2CustomFolderOutputBaseDirRootType,
             LR2CustomFolderAdditionalOutputBaseDirs = placement != null ? placement.LR2CustomFolderAdditionalOutputBaseDirs : settings.LR2CustomFolderAdditionalOutputBaseDirs,
-            EnableDownloadLr2IrScoreAndDetectUnsent = settings.EnableDownloadLr2IrScoreAndDetectUnsent,
             PlaylistDefaultIgnoreFolderOutput = settings.PlaylistDefaultIgnoreFolderOutput,
             ShowRecommUpdatedMsg = settings.ShowRecommUpdatedMsg
         };

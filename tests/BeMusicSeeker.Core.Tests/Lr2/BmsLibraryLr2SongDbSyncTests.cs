@@ -5870,7 +5870,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string outputBase = Path.Combine(scope.DirectoryPath, "Output");
@@ -6134,7 +6133,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string rootDirectory = Path.Combine(scope.DirectoryPath, "BMS");
@@ -6226,7 +6224,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string rootDirectory = Path.Combine(scope.DirectoryPath, "BMS");

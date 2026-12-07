@@ -620,7 +620,7 @@
   "PlaylistProp_ftype_all": "채보 카테고리별 ALL",
   "PlaylistProp_ftype_all_tooltip": "LN, 판정 난이도 등 채보 카테고리별 ALL 폴더를 출력합니다.",
   "PlaylistProp_ftype_etc": "보조 폴더",
-  "PlaylistProp_ftype_etc_tooltip": "마이베스트, 신규, 미전송 등의 보조 폴더를 출력합니다.",
+  "PlaylistProp_ftype_etc_tooltip": "MY BEST, NEW SONGS, REMOVED SONGS 폴더를 출력합니다.",
   "Player_uBMplay_desc": "* Windows 8 이상에서는 별도 창에서 재생됩니다",
   "Failure": "실패",
   "Msg_init_settings_check": "설정된 항목이 올바른지 확인해 주십시오.",

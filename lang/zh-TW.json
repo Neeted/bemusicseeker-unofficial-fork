@@ -620,7 +620,7 @@
   "PlaylistProp_ftype_all": "譜面分類別ALL",
   "PlaylistProp_ftype_all_tooltip": "輸出 LN、判定難度等譜面分類別 ALL 資料夾。",
   "PlaylistProp_ftype_etc": "輔助資料夾",
-  "PlaylistProp_ftype_etc_tooltip": "輸出我的最佳、新增、未傳送等輔助資料夾。",
+  "PlaylistProp_ftype_etc_tooltip": "輸出 MY BEST、NEW SONGS 和 REMOVED SONGS 資料夾。",
   "Player_uBMplay_desc": "* 在 Windows 8 及更新版本中，會使用獨立視窗播放",
   "Failure": "失敗",
   "Msg_init_settings_check": "請確認設定內容是否正確。",

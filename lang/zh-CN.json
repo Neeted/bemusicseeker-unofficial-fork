@@ -620,7 +620,7 @@
   "PlaylistProp_ftype_all": "谱面分类别ALL",
   "PlaylistProp_ftype_all_tooltip": "输出 LN、判定难度等谱面分类别 ALL 文件夹。",
   "PlaylistProp_ftype_etc": "辅助文件夹",
-  "PlaylistProp_ftype_etc_tooltip": "输出我的最佳、新增、未发送等辅助文件夹。",
+  "PlaylistProp_ftype_etc_tooltip": "输出 MY BEST、NEW SONGS 和 REMOVED SONGS 文件夹。",
   "Player_uBMplay_desc": "* 在 Windows 8 及更高版本中，将使用独立窗口播放",
   "Failure": "失败",
   "Msg_init_settings_check": "请确认设置内容是否正确。",

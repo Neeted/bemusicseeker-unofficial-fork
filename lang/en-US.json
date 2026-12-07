@@ -620,7 +620,7 @@
   "PlaylistProp_ftype_all": "Chart category ALL",
   "PlaylistProp_ftype_all_tooltip": "Outputs chart category ALL folders such as LN and judge difficulty folders.",
   "PlaylistProp_ftype_etc": "Auxiliary folders",
-  "PlaylistProp_ftype_etc_tooltip": "Outputs auxiliary folders such as my best, new, and unsent.",
+  "PlaylistProp_ftype_etc_tooltip": "Outputs the MY BEST, NEW SONGS, and REMOVED SONGS folders.",
   "Player_uBMplay_desc": "* On Windows 8 or later, playback opens in a separate window",
   "Failure": "Failure",
   "Msg_init_settings_check": "Please check that the setting is correct.",

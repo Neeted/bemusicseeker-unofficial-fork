@@ -629,7 +629,7 @@
   "PlaylistProp_ftype_all": "譜面カテゴリ別ALL",
   "PlaylistProp_ftype_all_tooltip": "LN や判定難易度など、譜面カテゴリ別の ALL フォルダを出力します。",
   "PlaylistProp_ftype_etc": "補助フォルダ",
-  "PlaylistProp_ftype_etc_tooltip": "マイベスト、新規、未送信などの補助的なフォルダを出力します。",
+  "PlaylistProp_ftype_etc_tooltip": "MY BEST、NEW SONGS、REMOVED SONGS の各フォルダを出力します。",
   "Player_uBMplay_desc": "※Windows 8 以降では別ウィンドウで再生します",
   "Failure": "失敗",
   "Msg_init_settings_check": "設定が正しいことを確認してください。",

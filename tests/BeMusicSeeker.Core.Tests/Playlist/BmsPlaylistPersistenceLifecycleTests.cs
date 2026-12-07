@@ -1466,6 +1466,101 @@ public sealed class BmsPlaylistPersistenceLifecycleTests
         }
     }
 
+    /// <summary>旧ONと旧OFFの二表を通常修復し、同じ連番に移る削除済み譜面の実定義とDB行、旧OFFの全ファイルの更新時刻を確認します。</summary>
+    [TestMethod]
+    [TestCategory("Playlist")]
+    public async Task ReloadTables_RepairsPreviouslyEnabledUnsentOutputAndPreservesCurrentFiles()
+    {
+        await using var fixture = new PlaylistRestoreOutputFixture();
+        const int onId = 81;
+        const int offId = 82;
+        const string removedHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string otherRemovedHash = "cccccccccccccccccccccccccccccccc";
+        LR2SongDBExtended.playlist.CustomFolderType ignored = LR2SongDBExtended.playlist.CustomFolderType.AllFolders & ~LR2SongDBExtended.playlist.CustomFolderType.OtherFolder;
+        BMSTable on = PlaylistRestoreOutputFixture.Table(onId, "PreviouslyOn", ignored: ignored);
+        BMSTable off = PlaylistRestoreOutputFixture.Table(offId, "PreviouslyOff", ignored: ignored);
+        fixture.PersistAndOutput(on, off);
+        string onDirectory = fixture.OutputDirectory(on);
+        string offDirectory = fixture.OutputDirectory(off);
+        string reusedFile = Path.Combine(onDirectory, "0002.lr2folder");
+        string formerLastFile = Path.Combine(onDirectory, "0003.lr2folder");
+        string[] offFiles = Directory.GetFiles(offDirectory, "*.lr2folder");
+        var oldTime = new DateTime(2024, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+        Dictionary<string, DateTime> offTimes;
+        using (LR2SongDBExtended seed = fixture.DatabaseScope.OpenSongWrite(fixture.SongDb))
+        {
+            foreach ((int id, string hash) in new[] { (onId, removedHash), (offId, otherRemovedHash) })
+            {
+                seed.Insert(new LR2SongDB.song { hash = hash, path = hash + ".bms", title = hash });
+                seed.Execute("INSERT INTO playlist_entry (playlist_id, md5, is_removed) VALUES (?, ?, 1)", id, hash);
+            }
+
+            // 旧ONでは未送信が0002、削除済みが0003だった。実体とDB行をその並びに戻す。
+            LR2SongDB.folder removed = seed.Get<LR2SongDB.folder>(reusedFile);
+            File.Copy(reusedFile, formerLastFile);
+            removed.path = formerLastFile;
+            seed.Insert(removed);
+            const string unsentCommand = "song.hash IN (SELECT md5 FROM playlist_entry WHERE playlist_id = 81 AND ifnull(is_removed, 0) = 0)"
+                + " AND NOT EXISTS (SELECT hash FROM ir_score WHERE ir_score.hash = song.hash AND score.clear = ir_score.clear"
+                + " AND maxcombo = combo AND perfect = pg AND great = gr AND good = gd AND bad = bd AND poor = pr AND score.minbp = ir_score.minbp)"
+                + " AND score.clear IS NOT NULL ORDER BY UPPER(title) ASC";
+            string unsentText = ReadShiftJisText(reusedFile).Replace("#TITLE REMOVED SONGS", "#TITLE UNSENT SONGS").Replace(removed.command, unsentCommand);
+            File.WriteAllText(reusedFile, unsentText, Encoding.GetEncoding("shift_jis"));
+            seed.Execute("UPDATE folder SET title = 'UNSENT SONGS', command = ? WHERE path = ?", unsentCommand, reusedFile);
+
+            // 初期状態の日付と署名を実ファイルに揃え、旧ON以外の不整合を修復理由にしない。
+            var surface = new List<RootFileEnumerationEntry>();
+            foreach (string path in Directory.GetFiles(onDirectory, "*.lr2folder").Concat(offFiles))
+            {
+                File.SetLastWriteTimeUtc(path, oldTime);
+                var file = new FileInfo(path);
+                seed.Execute("UPDATE folder SET date = ? WHERE path = ?", file.LastWriteTimeUtc.ToUnixtime(), path);
+                surface.Add(new RootFileEnumerationEntry(path, file.LastWriteTimeUtc, file.Length));
+            }
+            offTimes = offFiles.ToDictionary(path => path, File.GetLastWriteTimeUtc);
+            PlaylistCustomFolderOutputOwner.CustomFolderOutputPhysicalMtimeSignatureIndex signatures = PlaylistCustomFolderOutputOwner.CreatePhysicalMtimeSignatureIndex([onDirectory, offDirectory],
+                CustomFolderOutputPhysicalSurface.FromEntries(surface, discoveryComplete: true));
+            foreach ((string directory, int id, int oldFlag) in new[] { (onDirectory, onId, 1), (offDirectory, offId, 0) })
+            {
+                seed.Execute("UPDATE folder SET date = ? WHERE path = ?", Directory.GetLastWriteTimeUtc(directory).ToUnixtime(), Lr2FolderPath.ToFolderPath(directory));
+                Assert.IsTrue(signatures.TryGetSignature(directory, out string signature));
+                Assert.AreEqual(1, seed.Execute("UPDATE playlist_custom_folder_output_status SET enable_unsent = ?, physical_mtime_signature = ? WHERE playlist_id = ?", oldFlag, signature, id));
+            }
+        }
+
+        // 現在の本人IRの設定がONでも、出力修復の判断には表ごとの前回状態を使う。
+        fixture.Settings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
+        await fixture.Playlist.ReloadTablesAsync(exportBeatorajaBmt: false);
+
+        string[] expectedFiles = ["0000.lr2folder", "0001.lr2folder", "0002.lr2folder"];
+        string[] expectedTitles = ["MY BEST", "NEW SONGS", "REMOVED SONGS"];
+        CollectionAssert.AreEquivalent(expectedFiles, Directory.GetFiles(onDirectory, "*.lr2folder").Select(Path.GetFileName).ToArray());
+        using LR2SongDBExtended verify = new BmsLibraryDbGateway(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDb).OpenSongDbReadOnly();
+        var rows = verify.Table<LR2SongDB.folder>().AsEnumerable()
+            .Where(row => row.path.StartsWith(onDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && row.path.EndsWith(".lr2folder", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(row => row.path);
+        CollectionAssert.AreEquivalent(expectedFiles.Select(name => Path.Combine(onDirectory, name)).ToArray(), rows.Keys.ToArray());
+        for (int i = 0; i < expectedFiles.Length; i++)
+        {
+            string path = Path.Combine(onDirectory, expectedFiles[i]);
+            string[] lines = File.ReadAllLines(path, Encoding.GetEncoding("shift_jis"));
+            CollectionAssert.Contains(lines, "#TITLE " + expectedTitles[i]);
+            Assert.AreEqual(expectedTitles[i], rows[path].title);
+            string sql = lines.Single(line => line.StartsWith("#COMMAND ", StringComparison.Ordinal))["#COMMAND ".Length..];
+            Assert.AreEqual(sql, rows[path].command);
+            if (path == reusedFile)
+            {
+                CollectionAssert.AreEqual(new[] { removedHash },
+                    verify.Query<LR2SongDB.song>("SELECT song.* FROM song WHERE " + sql).Select(song => song.hash).ToArray());
+            }
+        }
+        Assert.AreEqual(1, verify.ExecuteScalar<int>("SELECT COUNT(*) FROM playlist_custom_folder_output_status WHERE playlist_id = ? AND enable_unsent = 0", onId));
+        Assert.AreEqual(3, offTimes.Count);
+        CollectionAssert.AreEquivalent(offFiles, Directory.GetFiles(offDirectory, "*.lr2folder"));
+        foreach ((string path, DateTime timestamp) in offTimes) { Assert.AreEqual(timestamp, File.GetLastWriteTimeUtc(path), path); }
+    }
+
     /// <summary>二表の欠損出力と余分な出力を実ファイル・DBで修復し、現ファイル時刻を保ちながらreceipt、進捗の要求識別、失敗時の非active終端を確認します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]

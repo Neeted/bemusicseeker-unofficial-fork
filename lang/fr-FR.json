@@ -620,7 +620,7 @@
   "PlaylistProp_ftype_all": "Catégorie de chart ALL",
   "PlaylistProp_ftype_all_tooltip": "Produit des dossiers ALL par catégorie de chart, par exemple LN et difficulté de jugement.",
   "PlaylistProp_ftype_etc": "Dossiers auxiliaires",
-  "PlaylistProp_ftype_etc_tooltip": "Produit des dossiers auxiliaires tels que « my best », nouveaux et non envoyés.",
+  "PlaylistProp_ftype_etc_tooltip": "Génère les dossiers MY BEST, NEW SONGS et REMOVED SONGS.",
   "Player_uBMplay_desc": "* À partir de Windows 8, la lecture s’effectue dans une fenêtre séparée",
   "Failure": "Échec",
   "Msg_init_settings_check": "Merci de vérifier si le paramètre est correct.",

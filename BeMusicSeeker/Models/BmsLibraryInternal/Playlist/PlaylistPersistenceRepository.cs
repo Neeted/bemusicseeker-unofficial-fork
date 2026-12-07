@@ -25,6 +25,7 @@ internal sealed class CustomFolderOutputStatusRow
 
     public int FolderSortAscending { get; set; }
 
+    /// <summary>旧版の未送信フォルダの出力状態です。新版の出力は0を記録します。</summary>
     public int EnableUnsent { get; set; }
 
     public string HeaderSha256 { get; set; }

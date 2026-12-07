@@ -1317,7 +1317,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>補助フォルダ</value>
   </data>
   <data name="PlaylistProp_ftype_etc_tooltip" xml:space="preserve">
-    <value>マイベスト、新規、未送信などの補助的なフォルダを出力します。</value>
+    <value>MY BEST、NEW SONGS、REMOVED SONGS の各フォルダを出力します。</value>
   </data>
   <data name="Player_uBMplay_desc" xml:space="preserve">
     <value>※Windows 8 以降では別ウィンドウで再生します</value>

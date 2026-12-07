@@ -936,7 +936,7 @@ public partial class BMSPlaylist : ObservableObject
         externalSyncOwner = externalSyncOwnerLocal;
         customFolderOutputOwner = new PlaylistCustomFolderOutputOwner(
             this.customFolderOutputSettingsProvider,
-            (table, settings) => BuildCustomFolderDefinitions(table, settings),
+            BuildCustomFolderDefinitions,
             ResolveCustomFolderOutputDirectory,
             CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration,
             CreateCustomFolderDirectoryRowGenerationScopes,
@@ -944,8 +944,6 @@ public partial class BMSPlaylist : ObservableObject
             () => lr2config?.Capture().RegisteredRoots ?? []);
         customFolderOutputStatusOwner = new PlaylistCustomFolderOutputStatusOwner(
             playlistPersistenceRepository,
-            customFolderOutputOwner,
-            this.customFolderOutputSettingsProvider,
             LogPlaylistPerformance);
         customFolderOutputMaintenanceOwner = new PlaylistCustomFolderOutputMaintenanceOwner(
             customFolderOutputOwner,
@@ -1472,13 +1470,8 @@ public partial class BMSPlaylist : ObservableObject
         { PublishReferenceTables([table]); }
     }
 
-    private List<CustomFolderDefinition> makeCustomFolderDefinitionsOtherFolder(
-        BMSTable bmsTable,
-        CustomFolderOutputSettingsSnapshot settings = null)
+    private List<CustomFolderDefinition> makeCustomFolderDefinitionsOtherFolder(BMSTable bmsTable)
     {
-        settings ??= GetCustomFolderOutputSettings();
-        SQLiteTable<LR2ScoreDB.score>.GetColumnName(e => e.playcount);
-        SQLiteTable<LR2ScoreDB.score>.GetColumnName(e => e.playcount);
         var source = new Dictionary<string, LR2SongDBExtended.playlist.CustomFolderSortType>
         {
             {
@@ -1495,23 +1488,8 @@ public partial class BMSPlaylist : ObservableObject
         string columnNamePlaylistId = SQLiteTable<LR2SongDBExtended.playlist_entry>.GetColumnName(e => e.playlist_id);
         string columnNameIsRemoved = SQLiteTable<LR2SongDBExtended.playlist_entry>.GetColumnName(e => e.is_removed);
         List<CustomFolderDefinition> list = [.. source.Select(f => CreateFlatCustomFolderDefinition(((bmsTable.entry_type == LR2SongDBExtended.playlist.EntryUnitType.Folder) ? "song.folder in (SELECT folder FROM song WHERE hash in (" : "song.hash in (") + "SELECT " + columnNameMD5 + " FROM " + tblNameEntry + " WHERE " + columnNamePlaylistId + " = " + bmsTable.playlist_id + " AND ifnull(" + columnNameIsRemoved + ", 0) = 0)" + ((bmsTable.entry_type == LR2SongDBExtended.playlist.EntryUnitType.Folder) ? ")" : " ") + "ORDER BY " + makeCustomFolderCmdSort(f.Value, asc: false, bmsTable.playlist_id), bmsTable.name, f.Key, 40))];
-        if (settings.EnableDownloadLr2IrScoreAndDetectUnsent)
-        {
-            string tableName = SQLiteTable<LR2SongDBExtended.ir_score>.GetTableName();
-            string columnName = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.hash);
-            string columnName2 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.clear);
-            string columnName3 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.combo);
-            string columnName4 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.pg);
-            string columnName5 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.gr);
-            string columnName6 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.gd);
-            string columnName7 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.bd);
-            string columnName8 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.pr);
-            string columnName9 = SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.minbp);
-            CustomFolderDefinition customFolderText = CreateFlatCustomFolderDefinition("song.hash in (SELECT " + columnNameMD5 + " FROM " + tblNameEntry + " WHERE " + columnNamePlaylistId + " = " + bmsTable.playlist_id + " AND ifnull(" + columnNameIsRemoved + ", 0) = 0) AND NOT EXISTS (SELECT " + columnName + " FROM " + tableName + " WHERE song.hash = " + tableName + "." + columnName + " AND score.clear = " + tableName + "." + columnName2 + " AND maxcombo = " + columnName3 + " AND perfect = " + columnName4 + " AND great = " + columnName5 + " AND good = " + columnName6 + " AND bad = " + columnName7 + " AND poor = " + columnName8 + " AND score.minbp = " + tableName + "." + columnName9 + ") AND score.clear IS NOT NULL ORDER BY " + makeCustomFolderCmdSort(LR2SongDBExtended.playlist.CustomFolderSortType.TITLE, asc: true), bmsTable.name, "UNSENT SONGS");
-            list.Add(customFolderText);
-        }
-        CustomFolderDefinition customFolderText2 = CreateFlatCustomFolderDefinition("song.hash in (SELECT " + columnNameMD5 + " FROM " + tblNameEntry + " WHERE " + columnNamePlaylistId + " = " + bmsTable.playlist_id + " AND " + columnNameIsRemoved + " = 1) ORDER BY " + makeCustomFolderCmdSort(LR2SongDBExtended.playlist.CustomFolderSortType.TITLE, asc: true), bmsTable.name, "REMOVED SONGS");
-        list.Add(customFolderText2);
+        CustomFolderDefinition removedSongs = CreateFlatCustomFolderDefinition("song.hash in (SELECT " + columnNameMD5 + " FROM " + tblNameEntry + " WHERE " + columnNamePlaylistId + " = " + bmsTable.playlist_id + " AND " + columnNameIsRemoved + " = 1) ORDER BY " + makeCustomFolderCmdSort(LR2SongDBExtended.playlist.CustomFolderSortType.TITLE, asc: true), bmsTable.name, "REMOVED SONGS");
+        list.Add(removedSongs);
         return list;
     }
 
@@ -2618,7 +2596,7 @@ public partial class BMSPlaylist : ObservableObject
             int? playlistId = candidate?.Table?.playlist_id;
             if (playlistId.HasValue
                 && statusRows.TryGetValue(playlistId.Value, out CustomFolderOutputStatusRow status)
-                && customFolderOutputStatusOwner.IsConfigCurrent(candidate.Table, candidate.OutputDirectory, status, settings))
+                && PlaylistCustomFolderOutputStatusOwner.IsConfigCurrent(candidate.Table, candidate.OutputDirectory, status))
             {
                 configCurrentCount++;
                 physicalCheckCandidates.Add(candidate);
@@ -2659,7 +2637,7 @@ public partial class BMSPlaylist : ObservableObject
         {
             var signatureStopwatch = Stopwatch.StartNew();
             physicalSignatureIndex =
-                customFolderOutputOwner.CreatePhysicalMtimeSignatureIndex(
+                PlaylistCustomFolderOutputOwner.CreatePhysicalMtimeSignatureIndex(
                     physicalCheckCandidates.Select(candidate => candidate.OutputDirectory),
                     physicalSurface,
                     candidates.Select(candidate => candidate.OutputDirectory));
@@ -3718,11 +3696,8 @@ public partial class BMSPlaylist : ObservableObject
         }
     }
 
-    private List<CustomFolderDefinition> BuildCustomFolderDefinitions(
-        BMSTable bmsTable,
-        CustomFolderOutputSettingsSnapshot settings = null)
+    private List<CustomFolderDefinition> BuildCustomFolderDefinitions(BMSTable bmsTable)
     {
-        settings ??= GetCustomFolderOutputSettings();
         var definitions = new List<CustomFolderDefinition>();
         if (bmsTable == null)
         {
@@ -3740,7 +3715,7 @@ public partial class BMSPlaylist : ObservableObject
             new(LR2SongDBExtended.playlist.CustomFolderType.ClearFolder, makeCustomFolderDefinitionsClearFolder),
             new(LR2SongDBExtended.playlist.CustomFolderType.DJLevelFolder, makeCustomFolderDefinitionsDJLevelFolder),
             new(LR2SongDBExtended.playlist.CustomFolderType.CategoryAllFolder, table => makeCustomFolderDefinitionsCategoryAllFolder(table)),
-            new(LR2SongDBExtended.playlist.CustomFolderType.OtherFolder, table => makeCustomFolderDefinitionsOtherFolder(table, settings)),
+            new(LR2SongDBExtended.playlist.CustomFolderType.OtherFolder, makeCustomFolderDefinitionsOtherFolder),
             new(LR2SongDBExtended.playlist.CustomFolderType.BpmSortFolder, makeCustomFolderDefinitionsBpmSortFolder),
             new(LR2SongDBExtended.playlist.CustomFolderType.BpSortFolder, makeCustomFolderDefinitionsBpSortFolder),
             new(LR2SongDBExtended.playlist.CustomFolderType.PlayCountSortFolder, makeCustomFolderDefinitionsPlayCountSortFolder),
