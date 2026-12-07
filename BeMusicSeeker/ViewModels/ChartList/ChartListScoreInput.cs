@@ -39,7 +39,7 @@ internal sealed class ChartListScoreInput
         return true;
     }
 
-    /// <summary>捕捉lookupから既存のBMS/BMSON規則で一行の値だけを複写します。</summary>
+    /// <summary>捕捉した成績索引を行のハッシュで照合し、一行の表示値を返します。</summary>
     internal ChartScoreSnapshot Resolve(ChartListSourceRow row) => Library == null
         ? row.CapturedChart.Score
         : Library.ResolveChartScoreSnapshot(row.Kind, row.Path, row.Hash, row.Sha256, Volatile.Read(ref lookup));

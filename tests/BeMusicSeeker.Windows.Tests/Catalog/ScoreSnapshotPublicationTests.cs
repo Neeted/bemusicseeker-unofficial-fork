@@ -112,7 +112,7 @@ public sealed class ScoreSnapshotPublicationTests
         }
     }
 
-    /// <summary>実score.db再取得では、更新・追加・削除とLR2からSHA情報源への切替・正常空の版を登録します。</summary>
+    /// <summary>実score.db再取得では、更新・追加・削除と取得元切替・正常空の版を登録し、BMS・BMSONを各取得元のハッシュで照合します。</summary>
     [TestMethod]
     public void FullLookupPublication_RegistersOldNewKeysAndEmptyVersionPosition()
     {
@@ -142,7 +142,14 @@ public sealed class ScoreSnapshotPublicationTests
         Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "sha.bms", null, Fixture.Sha256).Score);
         Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "captured.bms", Fixture.Hash(1), null, before).Score);
         Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", Fixture.Hash(1), null).Score);
-        Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "bmson.bmson", Fixture.Hash(1), null, before).Score);
+        Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "owned.bmson", Fixture.Hash(1), null, before).Score);
+        ChartScoreSnapshot lr2Miss = fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "owned.bmson", Fixture.Hash(3), Fixture.Sha256, before);
+        Assert.AreEqual(ClearType.NO_PLAY, lr2Miss.Clear);
+        Assert.IsNull(lr2Miss.Score);
+        Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "owned.bmson", Fixture.Hash(3), Fixture.Sha256).Score);
+        ChartScoreSnapshot beatorajaMiss = fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "owned.bmson", Fixture.Hash(2), new string('a', 64));
+        Assert.AreEqual(ClearType.NO_PLAY, beatorajaMiss.Clear);
+        Assert.IsNull(beatorajaMiss.Score);
 
         fixture.ClearBeatoraja();
         handled = fixture.Library.NormalLibraryRefreshNotificationVersion;

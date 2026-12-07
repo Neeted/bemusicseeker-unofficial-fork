@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
 using static BeMusicSeeker.TestSupport.Components.RegularChartListOwnerTestSupport;
@@ -50,6 +51,48 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             finally { library.ScoreSnapshotWorkObserver = null; library.RequestShutdown("unprepared_score_view"); }
         });
     }
+
+    /// <summary>LR2成績の一致・変更・追加・消失をBMSとBMSONの表示、検索、EX順へ反映し、順位はBMSにだけ投影します。</summary>
+    [TestMethod]
+    public void ScoreReload_MixedChartFormatsUpdateFilteredRowsAndScoreOrder()
+    {
+        WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
+
+        static async Task RunAsync(string path)
+        {
+            using var fixture = new RegularScoreDeliveryTestFixture(path, count: 4);
+            ChartFile Bmson(int index, string title) => ChartTestValues.Empty(ChartFileKind.Bmson) with
+            {
+                Path = Path.ChangeExtension(path, title + ".bmson"),
+                Title = title,
+                Md5 = fixture.Hashes[index]
+            };
+            fixture.Library.BmsCharts = [fixture.Library.CaptureNormalLibraryChartSnapshot().BmsRows[2]];
+            fixture.Library.BmsonCharts = [Bmson(0, "A"), Bmson(1, "B"), Bmson(3, "D")];
+            fixture.ReloadScores((3, 26));
+            await DeliverReferencesAsync(fixture);
+            Assert.IsTrue(fixture.Build(keyword: "score:>=15", sortColumn: nameof(LibraryChartRow.score), includeBmsonRows: true));
+            ChartListVirtualView rows = fixture.View;
+            CollectionAssert.AreEqual(new[] { ("U", (int?)20), ("D", (int?)26), ("B", (int?)30) },
+                rows.Cast<LibraryChartRow>().Select(row => (row.Title, row.score)).ToArray());
+            var bms = (LibraryChartRow)rows[0];
+            Assert.AreEqual(20, bms.ranking);
+            Assert.IsNull(((LibraryChartRow)rows[2]).ranking);
+            fixture.Table.SelectedIndex = 0;
+
+            using (LR2ScoreDBExtended db = fixture.Library.DatabaseScope.OpenScoreWrite(fixture.Library.CaptureScoreSnapshotForView().ScoreDbPath))
+            {
+                db.Execute("DELETE FROM score WHERE hash = ?", fixture.Hashes[3]);
+            }
+            fixture.ReloadScores((0, 28), (1, 16));
+            await DeliverReferencesAsync(fixture);
+            Assert.AreSame(rows, fixture.Table.Rows);
+            CollectionAssert.AreEqual(new[] { ("B", (int?)16), ("U", (int?)20), ("A", (int?)28) },
+                rows.Cast<LibraryChartRow>().Select(row => (row.Title, row.score)).ToArray());
+            Assert.AreSame(bms, rows[fixture.Table.SelectedIndex]);
+        }
+    }
+
     /// <summary>16/128のwarm元集合でAの順位だけを配送して再配置し、個人成績フィルター・選択とU同一性を保ちます。実lookup/投影/順序/確保の仕事量と実操作Completionを観測します。</summary>
     [TestMethod]
     [DataRow(16, false)]

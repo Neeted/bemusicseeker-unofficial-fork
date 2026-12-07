@@ -338,6 +338,37 @@ public partial class BMSLibrary : ObservableObject
 
         /// <summary>同じ成績取得操作の全履歴。表示版の更新では同じ参照を引き継ぎます。</summary>
         internal ScorePlayHistorySnapshot PlayHistorySnapshot { get; set; }
+
+        /// <summary>通常一覧とプレイリスト詳細で、取得元に対応するハッシュからローカル成績を解決します。</summary>
+        /// <param name="path">所持譜面のパス。未所持の場合は空です。</param>
+        /// <param name="md5">LR2の成績・順位を照合するMD5。</param>
+        /// <param name="sha256">beatorajaの成績を照合するSHA-256。</param>
+        /// <param name="includeLr2Ranking">この表示対象へLR2IR順位も投影するかどうか。</param>
+        /// <param name="observeWork">索引の照合と表示値の複写を観測する任意の通知先。</param>
+        internal ChartScoreSnapshot ResolveChartScore(string path, string md5, string sha256, bool includeLr2Ranking, Action<string> observeWork)
+        {
+            BMSScore score = null;
+            Lr2IrRanking? ranking = null;
+            if (ActiveScoreSource == ActiveScoreSource.Lr2 && !string.IsNullOrWhiteSpace(md5))
+            {
+                observeWork?.Invoke("score_projection_lookup");
+                ScoresByHash?.TryGetValue(md5, out score);
+                if (includeLr2Ranking && RankingsByHash.TryGetValue(md5, out Lr2IrRanking found))
+                {
+                    ranking = found;
+                }
+            }
+            else if (ActiveScoreSource == ActiveScoreSource.Beatoraja && !string.IsNullOrWhiteSpace(sha256) && ScoresBySha256 != null)
+            {
+                observeWork?.Invoke("score_projection_lookup");
+                ScoresBySha256.TryGetValue(sha256, out score);
+            }
+            if (score != null || ranking.HasValue)
+            {
+                observeWork?.Invoke("score_projection_value_copied");
+            }
+            return ChartScoreSnapshot.FromBmsScore(score, path, ranking);
+        }
     }
 
     private sealed class RankingRefreshContext
@@ -4579,47 +4610,14 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    /// <summary>現在公開中のlookupからBMSのscoreを投影します。BMSONは既存どおりNoScoreです。</summary>
+    /// <summary>現在公開中の成績を譜面のハッシュで照合し、通常一覧のBMSにはLR2IR順位も投影します。</summary>
     internal ChartScoreSnapshot ResolveChartScoreSnapshot(ChartFileKind kind, string path, string md5, string sha256)
-        => ResolveChartScoreSnapshot(kind, path, md5, sha256,
-            kind == ChartFileKind.Bms ? GetScoreSnapshotForLookup(allowOnDemandBuild: false) : null);
+        => ResolveChartScoreSnapshot(kind, path, md5, sha256, GetScoreSnapshotForLookup(allowOnDemandBuild: false));
 
-    /// <summary>要求が最初の投影前に捕捉した同じlookupから値を投影し、後続lookupを取得し直しません。</summary>
-    /// <param name="kind">譜面形式。scoreはBMSだけに適用します。</param>
-    /// <param name="path">NoScoreを含む表示・操作用の譜面path。</param>
-    /// <param name="md5">LR2の検索key。</param>
-    /// <param name="sha256">beatorajaの検索key。</param>
-    /// <param name="snapshot">同じ要求が共有する既存lookupと基準版。nullはNoScoreで、現在lookupへ救済しません。</param>
+    /// <summary>要求開始時に捕捉した成績を同じ条件で投影します。未取得の場合はその時点の未記録表示を返します。</summary>
     internal ChartScoreSnapshot ResolveChartScoreSnapshot(ChartFileKind kind, string path, string md5, string sha256, ScoreSnapshot snapshot)
-    {
-        if (kind != ChartFileKind.Bms)
-        {
-            return ChartScoreSnapshot.NoScore(path);
-        }
-
-        if (snapshot == null)
-        {
-            return ChartScoreSnapshot.NoScore(path);
-        }
-
-        BMSScore score = null;
-        Lr2IrRanking? ranking = null;
-        if (snapshot.ActiveScoreSource == ActiveScoreSource.Beatoraja
-            && !string.IsNullOrWhiteSpace(sha256) && snapshot.ScoresBySha256 != null)
-        {
-            ScoreSnapshotWorkObserver?.Invoke("score_projection_lookup");
-            snapshot.ScoresBySha256.TryGetValue(sha256, out score);
-        }
-        else if (snapshot.ActiveScoreSource == ActiveScoreSource.Lr2
-            && !string.IsNullOrWhiteSpace(md5) && snapshot.ScoresByHash != null)
-        {
-            ScoreSnapshotWorkObserver?.Invoke("score_projection_lookup");
-            snapshot.ScoresByHash.TryGetValue(md5, out score);
-            if (snapshot.RankingsByHash.TryGetValue(md5, out Lr2IrRanking value)) { ranking = value; }
-        }
-        ScoreSnapshotWorkObserver?.Invoke("score_projection_value_copied");
-        return ChartScoreSnapshot.FromBmsScore(score, path, ranking);
-    }
+        => snapshot?.ResolveChartScore(path, md5, sha256, includeLr2Ranking: kind == ChartFileKind.Bms, ScoreSnapshotWorkObserver)
+            ?? ChartScoreSnapshot.NoScore(path);
 
     private void ReportLibraryInitializationProgress(
         LibraryInitializationProgressStage stage,

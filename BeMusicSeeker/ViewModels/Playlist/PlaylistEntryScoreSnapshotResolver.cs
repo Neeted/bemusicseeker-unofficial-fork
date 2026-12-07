@@ -23,31 +23,9 @@ internal static class PlaylistEntryScoreSnapshotResolver
             return ChartScoreSnapshot.NoScore(resolvedChart?.Path);
         }
 
-        BMSScore score = null;
-        Lr2IrRanking? ranking = null;
-        if (scoreSnapshot.ActiveScoreSource == ActiveScoreSource.Lr2)
-        {
-            string md5 = FirstNonEmpty(resolvedChart?.Md5, entry.Md5);
-            observeWork?.Invoke("score_projection_lookup");
-            scoreSnapshot.ScoresByHash?.TryGetValue(md5, out score);
-            if (scoreSnapshot.RankingsByHash.TryGetValue(md5, out Lr2IrRanking found))
-            {
-                ranking = found;
-            }
-        }
-        else if (scoreSnapshot.ActiveScoreSource == ActiveScoreSource.Beatoraja && scoreSnapshot.ScoresBySha256 != null)
-        {
-            string sha256 = FirstNonEmpty(resolvedChart?.Sha256, entry.Sha256, entryChartInfo?.sha256);
-            observeWork?.Invoke("score_projection_lookup");
-            scoreSnapshot.ScoresBySha256.TryGetValue(sha256, out score);
-        }
-
-        var projection = ChartScoreSnapshot.FromBmsScore(score, resolvedChart?.Path, ranking);
-        if (score != null || ranking.HasValue)
-        {
-            observeWork?.Invoke("score_projection_value_copied");
-        }
-        return projection;
+        string md5 = FirstNonEmpty(resolvedChart?.Md5, entry.Md5);
+        string sha256 = FirstNonEmpty(resolvedChart?.Sha256, entry.Sha256, entryChartInfo?.sha256);
+        return scoreSnapshot.ResolveChartScore(resolvedChart?.Path, md5, sha256, includeLr2Ranking: true, observeWork);
     }
 
     private static string FirstNonEmpty(string first, string second, string third = null)

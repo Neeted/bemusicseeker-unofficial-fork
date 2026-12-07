@@ -67,7 +67,7 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
     internal ChartListVirtualView View => Table.Rows as ChartListVirtualView ?? throw new InvalidOperationException("No virtual view was adopted.");
 
     /// <summary>通常一覧または専用subsetの正規要求を、同じ独立比較値と有効なEX score検索へ写像します。</summary>
-    internal bool Build(bool filtered = false, bool subset = false, string? keyword = null, string? sortColumn = null)
+    internal bool Build(bool filtered = false, bool subset = false, string? keyword = null, string? sortColumn = null, bool includeBmsonRows = false)
     {
         var columns = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
             MainViewUpdateMode.FullScanAllChartsFilterSelected, Visibility.Collapsed, new PlaylistSummaryColumnSettings());
@@ -92,6 +92,7 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
         return Owner.TryApplyVirtualNormalLibrary(new RegularVirtualNormalLibraryApplyRequest
         {
             Library = Library,
+            IncludeBmsonRows = includeBmsonRows,
             KeywordFilter = keyword ?? (filtered ? "score:>=20" : string.Empty),
             ModeFilter = ChartModeFilter.All,
             SortColumnName = sortColumn ?? nameof(LibraryChartRow.rankingLastupdate),
