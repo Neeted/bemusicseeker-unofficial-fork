@@ -334,7 +334,7 @@ public partial class BMSLibrary : ObservableObject
         internal ScorePlayHistorySnapshot PlayHistorySnapshot { get; set; }
     }
 
-    private sealed class RankingDownloadContext
+    private sealed class RankingRefreshContext
     {
         internal long ScoreSourceGeneration { get; init; }
 
@@ -536,7 +536,7 @@ public partial class BMSLibrary : ObservableObject
 
     internal bool IsShutdownRequested => GetLr2SynchronizationRuntimeState().IsShutdownRequested;
 
-    /// <summary>新規処理の受付を止め、IR 本文受信を含む終了対象へキャンセルを通知します。</summary>
+    /// <summary>新規処理の受付を止め、順位更新を含む終了対象へキャンセルを通知します。</summary>
     internal void RequestShutdown(string reason)
     {
         OperationAdmission.CloseAdmission();
@@ -544,12 +544,12 @@ public partial class BMSLibrary : ObservableObject
         RequestStop(reason);
     }
 
-    /// <summary>このモデルの通信と変更継続を停止します。サービス置換では構成が所有するL/P受付を閉鎖しません。</summary>
+    /// <summary>このモデルの順位更新と変更継続を停止します。サービス置換では構成が所有するL/P受付を閉鎖しません。</summary>
     internal void RequestStop(string reason)
     {
         Interlocked.Exchange(ref shutdownRequested, 1);
         GetLr2SynchronizationRuntimeState().RequestShutdown();
-        irScoreShutdownCancellation.Cancel();
+        rankingRefreshShutdownCancellation.Cancel();
         DetachScoreSubscriptions();
         bmsRootRegistrations.Published -= BmsRootRegistrationsPublished;
         string shutdownReason = "shutdown:" + (reason ?? "unknown");
@@ -563,7 +563,7 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    /// <summary>prefetch 通信と既存 worker の実完了前には終了を許可しません。</summary>
+    /// <summary>各 worker の実完了前には終了を許可しません。</summary>
     internal bool HasShutdownBlockingWork =>
         Lr2SongDbSyncRunning
         || ChartInfoHydrationRunning
@@ -864,7 +864,7 @@ public partial class BMSLibrary : ObservableObject
 
     private int deferredRankingRefreshLastCompletedVersion;
 
-    private readonly CancellationTokenSource irScoreShutdownCancellation = new();
+    private readonly CancellationTokenSource rankingRefreshShutdownCancellation = new();
 
     private readonly PropertyChangedSubscription listenerForRwlockBMSFilesInitializedAll;
 
@@ -1088,8 +1088,6 @@ public partial class BMSLibrary : ObservableObject
     private bool _IsWriteLockHeldInitializeBMSFilesEncodingInfo = true;
 
     private bool _IsWriteLockHeldInitializeBMSFilesZeroNote = true;
-
-    private static readonly Regex lr2IRScoreRegex = new("\\t<score>\\r?\\n\\t\\t<hash>([a-f0-9]+)</hash>\\r?\\n\\t\\t<clear>(\\d+)</clear>\\r?\\n\\t\\t<notes>(\\d+)</notes>\\r?\\n\\t\\t<combo>(\\d+)</combo>\\r?\\n\\t\\t<pg>(\\d+)</pg>\\r?\\n\\t\\t<gr>(\\d+)</gr>\\r?\\n\\t\\t<gd>(\\d+)</gd>\\r?\\n\\t\\t<bd>(\\d+)</bd>\\r?\\n\\t\\t<pr>(\\d+)</pr>\\r?\\n\\t\\t<minbp>(\\d+)</minbp>\\r?\\n\\t\\t<option>(\\d+)</option>\\r?\\n\\t\\t<lastupdate>(\\d+)</lastupdate>\\r?\\n\\t</score>\\r?\\n", RegexOptions.Compiled);
 
     private static readonly Regex customTrimStartRegex1 = new("^(\\d+(S|D)P|midi|bms|music)[.:・\\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -1586,7 +1584,7 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    /// <summary>通信・DB確定・画面公開の実終端を一つのscheduler workとして追跡します。</summary>
+    /// <summary>順位の準備・確定・画面通知の実終端を一つのscheduler workとして追跡します。</summary>
     private void ScheduleDeferredRankingRefreshWorker(string reason)
     {
         Task Work() => Task.Run(ProcessDeferredRankingRefreshRequests);
@@ -2496,8 +2494,6 @@ public partial class BMSLibrary : ObservableObject
 
     private ChartInfoBuildService chartInfoBuildService => catalogChartInfoOwner.BuildService;
 
-    private readonly IBmsLibraryIrClient irClient;
-
     private readonly BmsLibraryMaintenanceService maintenanceService = new();
 
     private readonly PackageLifecycleOwner packageLifecycleOwner;
@@ -2653,7 +2649,6 @@ public partial class BMSLibrary : ObservableObject
     /// <param name="installEstimationExecutionObserver">任意の診断観測。本番ではnullです。</param>
     /// <param name="chartFileScanner">固定入力を使う任意の譜面走査境界。本番ではnullです。</param>
     /// <param name="rootFileEnumerator">固定入力を使う任意のグループ列挙境界。本番ではnullです。</param>
-    /// <param name="irClient">IR 通信境界。省略時は本文まで期限を適用する通常クライアント。</param>
     /// <param name="bmsRootRegistrations">構成の確定登録readerと保存主体。standaloneの別可変一覧を持ちません。</param>
     /// <param name="operationAdmission">構成で共有するL受付。独立した内部利用では専用受付を作ります。</param>
     /// <param name="playlistOperationAdmission">再構築前後で構成が共有するP受付。独立構成は専用受付を作り、DB・処理・終了状態はこのライブラリへ個別に所有します。</param>
@@ -2675,7 +2670,6 @@ public partial class BMSLibrary : ObservableObject
         IInstallEstimationExecutionObserver installEstimationExecutionObserver = null,
         IChartFileScanner chartFileScanner = null,
         IRootFileEnumerator rootFileEnumerator = null,
-        IBmsLibraryIrClient irClient = null,
         ChartFileOperationSynchronizer operationAdmission = null,
         ChartFileOperationSynchronizer playlistOperationAdmission = null)
     {
@@ -2708,7 +2702,6 @@ public partial class BMSLibrary : ObservableObject
         this.applicationPathSnapshot = applicationPathSnapshot
             ?? throw new ArgumentNullException(nameof(applicationPathSnapshot));
         this.installEstimationExecutionObserver = installEstimationExecutionObserver;
-        this.irClient = irClient ?? new BmsLibraryIrClient();
         OperationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
         everythingNative = new EverythingNative(this.applicationPathSnapshot);
         audioDuplicateRootFileEnumerator = rootFileEnumerator;
@@ -5124,7 +5117,7 @@ public partial class BMSLibrary : ObservableObject
                             using (rwlockBMSFilesInitializedMin.GetWriterGuard())
                             {
                                 if (songTblLoad) { LoadSavedCatalog(options, leapYearRepairApproval, result => initialSongTableLoadResult = result, initializationPostLeaseEffects.Add, now); }
-                                if (scoreAttempt != null) { scoreNotification = AdoptSavedScores(options, scoreAttempt); }
+                                if (scoreAttempt != null) { scoreNotification = AdoptSavedScores(scoreAttempt); }
                                 if (songTblLoad)
                                 {
                                     packageLifecycleOwner.StartupReadiness.MarkCatalogLoaded();
@@ -5354,8 +5347,8 @@ public partial class BMSLibrary : ObservableObject
             QueueDeferredMaintenanceHydration(followUp.Reason);
             QueueDeferredInstallableMaintenance(followUp.Reason, followUp.CriticalElapsedMs, chartDependency + ",maintenance_hydration");
         }
-        StartupRankingRefreshWorkPlan plan = StartupRankingRefreshPolicy.CreateWorkPlan(CurrentOptionsSnapshot);
-        if (StartupRankingRefreshPolicy.ShouldQueue(true, activeScoreSource, lr2ScoreDBPath != null, plan))
+        if (StartupRankingRefreshPolicy.ShouldQueue(
+            true, activeScoreSource, lr2ScoreDBPath != null, CurrentOptionsSnapshot))
         {
             QueueDeferredRankingRefresh(followUp.Reason);
         }
@@ -5526,12 +5519,11 @@ public partial class BMSLibrary : ObservableObject
     /// <summary>
     /// 同じ取得操作で用意した通常成績とraw全履歴・player時系列を一組として採用し、取得世代を進めます。
     /// 通常成績と履歴の失敗は独立に公開し、一方が失敗しても他方の取得結果を破棄しません。
-    /// 旧結果へ戻さず、IRは後続の明示要求とします。この確定区間では外部DBを読みません。
+    /// 順位キャッシュ更新は後続の明示要求で実行します。この確定区間は取得済みの結果を使います。
     /// </summary>
-    /// <param name="options">今回の取得と共通の確定設定。</param>
     /// <param name="attempt">外部DBの接続を解放済みの通常成績・全履歴の局所取得結果。</param>
     /// <returns>実親解放後に実行するスコアの純通知と、今回の取得が失敗した場合の案内の事実。案内はここでは表示しません。</returns>
-    private ScoreAdoptionNotification AdoptSavedScores(BmsLibraryOptionsSnapshot options, ScoreTableLoadResult attempt)
+    private ScoreAdoptionNotification AdoptSavedScores(ScoreTableLoadResult attempt)
     {
         using (rwlockBMSScores.GetWriterGuard())
         {
@@ -5566,10 +5558,9 @@ public partial class BMSLibrary : ObservableObject
                 BMSScores = [];
                 beatorajaScoresBySha256 = new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase);
             }
-            // 先行したIR処理の世代を失効させ、今回の明示要求を終端します。
+            // 先行した順位更新の世代を失効させ、今回の取得組を採用します。
             scoreSourceGeneration++;
         }
-        if (!options.EnableDownloadLr2IrScoreAndDetectUnsent) { ClearScoreUnsentStatus(); }
         Action notification = RefreshScoreSnapshotFromCurrentScores("score_tbl_load", attempt.ScoreDbPath, attempt.PlayHistorySnapshot);
         if (attempt.Status != ScoreTableLoadStatus.Failed) { return new(notification, null); }
         return new(notification, new OperationDialogMessage(Resources.Error_RecommendationScoreReadFailed,
@@ -6778,25 +6769,11 @@ public partial class BMSLibrary : ObservableObject
             try
             {
                 LogInstallPerformance("ranking_refresh_deferred run version=" + requestVersion);
-                RankingRefreshRunResult result = RunDeferredRankingRefresh(requestVersion);
+                RunDeferredRankingRefresh(requestVersion);
                 stopwatch.Stop();
                 LogInstallPerformance("ranking_refresh_deferred done version=" + requestVersion
-                    + " irScoreMs=" + result.IrScoreMs
-                    + " irScoreSkipped=" + result.IrScoreSkipped
-                    + " irScoreSkipReason=" + result.IrScoreSkipReason
-                    + " irScoreXmlFetchMs=" + result.IrScoreXmlFetchMs
-                    + " irScoreXmlParseMs=" + result.IrScoreXmlParseMs
-                    + " irScoreDigestMs=" + result.IrScoreDigestMs
-                    + " irScoreDbLoadMs=" + result.IrScoreDbLoadMs
-                    + " irScoreDbLockWaitMs=" + result.IrScoreDbLockWaitMs
-                    + " irScoreDbReplaceMs=" + result.IrScoreDbReplaceMs
-                    + " irScoreMergeMs=" + result.IrScoreMergeMs
-                    + " irScoreParsedRows=" + result.IrScoreParsedRows
-                    + " irScoreLoadedRows=" + result.IrScoreLoadedRows
-                    + " irScoreMetadataUpdated=" + result.IrScoreMetadataUpdated
-                    + " cacheMs=" + result.CacheMs
                     + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
-                ReportStartupBackgroundTask("ranking_refresh_deferred", result.IrScoreFailed ? "unavailable" : "done", stopwatch.ElapsedMilliseconds, failed: result.IrScoreFailed, detail: result.IrScoreFailed ? result.IrScoreSkipReason : null);
+                ReportStartupBackgroundTask("ranking_refresh_deferred", "done", stopwatch.ElapsedMilliseconds, failed: false);
             }
             catch (OperationCanceledException)
             {
@@ -6871,119 +6848,6 @@ public partial class BMSLibrary : ObservableObject
         {
             return requestVersion != deferredScoreHydrationRequestedVersion;
         }
-    }
-
-    /// <summary>
-    /// 最新の ranking refresh 要求を実行し、score snapshot を更新します。
-    /// </summary>
-    private sealed class RankingRefreshRunResult
-    {
-        public long IrScoreMs { get; set; }
-
-        public long IrScoreXmlFetchMs { get; set; }
-
-        public long IrScoreXmlParseMs { get; set; }
-
-        public long IrScoreDigestMs { get; set; }
-
-        public long IrScoreDbLoadMs { get; set; }
-
-        public long IrScoreDbLockWaitMs { get; set; }
-
-        public long IrScoreDbReplaceMs { get; set; }
-
-        public long IrScoreMergeMs { get; set; }
-
-        public int IrScoreParsedRows { get; set; }
-
-        public int IrScoreLoadedRows { get; set; }
-
-        public bool IrScoreSkipped { get; set; }
-
-        public bool IrScoreFailed { get; set; }
-
-        public string IrScoreSkipReason { get; set; } = "unavailable";
-
-        public bool IrScoreMetadataUpdated { get; set; }
-
-        public long CacheMs { get; set; }
-    }
-
-    /// <summary>本人IRの取得・DB読取り失敗は採用せず報告し、独立した順位キャッシュ更新は継続します。</summary>
-    private RankingRefreshRunResult RunDeferredRankingRefresh(int requestVersion)
-    {
-        var result = new RankingRefreshRunResult();
-        if (activeScoreSource != ActiveScoreSource.Lr2 || lr2ScoreDBPath == null || LR2ID == 0)
-        {
-            return result;
-        }
-        RankingDownloadContext rankingContext = CaptureRankingDownloadContext();
-        var irScoreStopwatch = Stopwatch.StartNew();
-        BmsLibraryOptionsSnapshot optionsSnapshot = CurrentOptionsSnapshot;
-        StartupRankingRefreshWorkPlan workPlan = StartupRankingRefreshPolicy.CreateWorkPlan(optionsSnapshot);
-        if (workPlan.RefreshIrScore)
-        {
-            IrScorePrefetchResult fetched = irService.PrefetchIrScoreTableWithMetrics(
-                rankingContext.Lr2Id, irClient, lr2IRScoreRegex, irScoreShutdownCancellation.Token);
-            irScoreShutdownCancellation.Token.ThrowIfCancellationRequested();
-            IrScoreTableUpdateResult irScoreUpdateResult;
-            Action publishScores = null;
-            using (IDisposable lease = OperationAdmission.EnterAcceptedBackgroundAsync(irScoreShutdownCancellation.Token).GetAwaiter().GetResult())
-            {
-                irScoreShutdownCancellation.Token.ThrowIfCancellationRequested();
-                EnsureCurrentRankingDownloadContext(rankingContext);
-                if (IsDeferredRankingRefreshRequestSuperseded(requestVersion)) { throw new OperationCanceledException(); }
-                irScoreUpdateResult = irService.CommitPreparedIrScoreTableWithMetrics(rankingContext.Lr2Id, dbGateway, fetched, irScoreShutdownCancellation.Token);
-                if (irScoreUpdateResult.Succeeded)
-                {
-                    publishScores = ApplyIrScoresUnderAdmission(irScoreUpdateResult.ScoreTable, true, rankingContext);
-                }
-            }
-            if (publishScores != null)
-            {
-                uiScheduler.Invoke(publishScores);
-            }
-            result.IrScoreXmlFetchMs = irScoreUpdateResult.XmlFetchMs;
-            result.IrScoreXmlParseMs = irScoreUpdateResult.XmlParseMs;
-            result.IrScoreDigestMs = irScoreUpdateResult.DigestMs;
-            result.IrScoreDbLoadMs = irScoreUpdateResult.DbLoadMs;
-            result.IrScoreDbLockWaitMs = irScoreUpdateResult.DbLockWaitMs;
-            result.IrScoreDbReplaceMs = irScoreUpdateResult.DbReplaceMs;
-            result.IrScoreParsedRows = irScoreUpdateResult.ParsedRows;
-            result.IrScoreLoadedRows = irScoreUpdateResult.LoadedRows;
-            result.IrScoreSkipped = irScoreUpdateResult.Skipped;
-            result.IrScoreSkipReason = irScoreUpdateResult.SkipReason ?? "unavailable";
-            result.IrScoreMetadataUpdated = irScoreUpdateResult.MetadataUpdated;
-            result.IrScoreFailed = !irScoreUpdateResult.Succeeded;
-            irScoreShutdownCancellation.Token.ThrowIfCancellationRequested();
-            if (IsDeferredRankingRefreshRequestSuperseded(requestVersion))
-            {
-                throw new OperationCanceledException();
-            }
-        }
-        else
-        {
-            result.IrScoreSkipped = true;
-            result.IrScoreSkipReason = "disabled";
-        }
-        irScoreStopwatch.Stop();
-        result.IrScoreMs = irScoreStopwatch.ElapsedMilliseconds;
-        if (IsDeferredRankingRefreshRequestSuperseded(requestVersion))
-        {
-            throw new OperationCanceledException();
-        }
-        if (workPlan.RefreshRankingCache)
-        {
-            var cacheStopwatch = Stopwatch.StartNew();
-            setRankingScore(rankingContext);
-            cacheStopwatch.Stop();
-            result.CacheMs = cacheStopwatch.ElapsedMilliseconds;
-        }
-        else
-        {
-            LogInstallPerformance("ranking_cache_refresh skipped reason=disabled");
-        }
-        return result;
     }
 
     /// <summary>
@@ -7812,53 +7676,29 @@ public partial class BMSLibrary : ObservableObject
             logOverride ?? LogInstallPerformance);
     }
 
-    /// <summary>既存writer内でスコアを確定し、受付解放後に実行する表示公開を局所で返します。</summary>
-    private Action ApplyIrScoresUnderAdmission(List<LR2IRScore> scoreTable, bool detectUnsentScores, RankingDownloadContext context)
+    /// <summary>
+    /// 順位キャッシュを受付の外で準備し、同じ要求とスコア取得組にだけ確定します。
+    /// 画面への通知は受付とロックの解放後に行います。
+    /// </summary>
+    private void RunDeferredRankingRefresh(int requestVersion)
     {
-        if (scoreTable == null)
-        {
-            return () => { };
-        }
-        PlaylistLibraryResolveIndexSnapshot ownedIndex = GetPlaylistLibraryResolveIndexSnapshot(
-            CancellationToken.None, out _, out _);
-        using (rwlockBMSScores.GetWriterGuard())
-        {
-            EnsureCurrentRankingDownloadContext(context);
-            using (BMSScore.SuppressPropertyChangedScope())
-            {
-                BMSScores = irService.UpdateBmsScores(
-                    scoreTable, BMSScores, ownedIndex.ContainsBmsMd5, detectUnsentScores);
-            }
-        }
-        return () => RefreshScoreSnapshotFromCurrentScores("update_ir_score_table")();
-    }
-
-    /// <summary>未送信状態だけを解除し、実変更の有無を返します。AdoptSavedScoresの最終snapshotへまとめて公開します。</summary>
-    private bool ClearScoreUnsentStatus()
-    {
-        bool changed = false;
-        using (rwlockBMSScores.GetWriterGuard())
-        using (BMSScore.SuppressPropertyChangedScope())
-        {
-            foreach (BMSScore score in BMSScores ?? [])
-            {
-                if (score?.IsLr2IrScoreUnsent == true)
-                {
-                    score.IsLr2IrScoreUnsent = false;
-                    changed = true;
-                }
-            }
-        }
-        return changed;
-    }
-
-    private IrCacheRefreshResult setRankingScore(RankingDownloadContext context)
-    {
-        BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+        RankingRefreshContext context = TryCaptureRankingRefreshContext();
         if (context == null)
         {
-            throw new ArgumentNullException(nameof(context));
+            return;
         }
+        if (IsDeferredRankingRefreshRequestSuperseded(requestVersion))
+        {
+            throw new OperationCanceledException();
+        }
+
+        BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+        if (!options.UpdateLr2IrRankingCacheOnStartup)
+        {
+            LogInstallPerformance("ranking_cache_refresh skipped reason=disabled");
+            return;
+        }
+
         LogInstallPerformance("ranking_cache_refresh start lr2Id=" + context.Lr2Id);
         var stopwatch = Stopwatch.StartNew();
         BmsLibraryIrService.IrCacheRefreshPlan preparedPlan =
@@ -7868,16 +7708,19 @@ public partial class BMSLibrary : ObservableObject
                 dbGateway,
                 options.EstimateOfflineScoreRanking);
         IrCacheRefreshResult result;
-        using (IDisposable lease = OperationAdmission.EnterAcceptedBackgroundAsync(irScoreShutdownCancellation.Token).GetAwaiter().GetResult())
-        using (rwlockLR2IrDir.GetWriterGuard())
+        Action publishScores;
+        using (IDisposable lease = OperationAdmission.EnterAcceptedBackgroundAsync(rankingRefreshShutdownCancellation.Token).GetAwaiter().GetResult())
         {
+            using (rwlockLR2IrDir.GetWriterGuard())
             using (rwlockBMSScores.GetWriterGuard())
             {
-                EnsureCurrentRankingDownloadContext(context);
-                irScoreShutdownCancellation.Token.ThrowIfCancellationRequested();
+                rankingRefreshShutdownCancellation.Token.ThrowIfCancellationRequested();
+                if (IsDeferredRankingRefreshRequestSuperseded(requestVersion))
+                {
+                    throw new OperationCanceledException();
+                }
+                EnsureCurrentRankingRefreshContext(context);
                 irService.CommitPreparedRankingScoresRefreshPlan(preparedPlan, context.Lr2Id, dbGateway);
-
-
                 using (BMSScore.SuppressPropertyChangedScope())
                 {
                     result = irService.ApplyPreparedRankingScoresRefreshPlanForLibrary(
@@ -7886,8 +7729,8 @@ public partial class BMSLibrary : ObservableObject
                         BMSScores,
                         options.EstimateOfflineScoreRanking);
                 }
-
             }
+            publishScores = RefreshScoreSnapshotFromCurrentScores("refresh_ranking_cache");
         }
         stopwatch.Stop();
         result.ElapsedMs = stopwatch.ElapsedMilliseconds;
@@ -7912,11 +7755,10 @@ public partial class BMSLibrary : ObservableObject
             + " upsertMs=" + result.UpsertMs
             + " bulkInsertUsed=" + result.BulkInsertUsed
             + " offlineEstimateXmlLoads=" + result.OfflineEstimateXmlLoadCount);
-        uiScheduler.Invoke(() => RefreshScoreSnapshotFromCurrentScores("refresh_ranking_cache")());
-        return result;
+        uiScheduler.Invoke(publishScores);
     }
 
-    private RankingDownloadContext CaptureRankingDownloadContext()
+    private RankingRefreshContext TryCaptureRankingRefreshContext()
     {
         using (rwlockBMSScores.GetReaderGuard())
         {
@@ -7924,9 +7766,9 @@ public partial class BMSLibrary : ObservableObject
                 || lr2ScoreDBPath == null
                 || LR2ID == 0)
             {
-                throw new InvalidOperationException(Resources.Error_LR2ScoreDBNotConnected);
+                return null;
             }
-            return new RankingDownloadContext
+            return new RankingRefreshContext
             {
                 ScoreSourceGeneration = scoreSourceGeneration,
                 Lr2Id = LR2ID,
@@ -7935,10 +7777,9 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    private void EnsureCurrentRankingDownloadContext(RankingDownloadContext context)
+    private void EnsureCurrentRankingRefreshContext(RankingRefreshContext context)
     {
-        if (context == null
-            || activeScoreSource != ActiveScoreSource.Lr2
+        if (activeScoreSource != ActiveScoreSource.Lr2
             || scoreSourceGeneration != context.ScoreSourceGeneration
             || LR2ID != context.Lr2Id
             || !string.Equals(
@@ -7946,8 +7787,7 @@ public partial class BMSLibrary : ObservableObject
                 context.ScoreDbPath,
                 StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException(
-                "The LR2 score source changed while ranking cache data was being downloaded.");
+            throw new OperationCanceledException();
         }
     }
 

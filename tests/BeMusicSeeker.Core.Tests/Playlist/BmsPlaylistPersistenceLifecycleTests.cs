@@ -1528,8 +1528,6 @@ public sealed class BmsPlaylistPersistenceLifecycleTests
             }
         }
 
-        // 現在の本人IRの設定がONでも、出力修復の判断には表ごとの前回状態を使う。
-        fixture.Settings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
         await fixture.Playlist.ReloadTablesAsync(exportBeatorajaBmt: false);
 
         string[] expectedFiles = ["0000.lr2folder", "0001.lr2folder", "0002.lr2folder"];

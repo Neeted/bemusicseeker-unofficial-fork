@@ -142,14 +142,13 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(0, fixture.Dialogs.SyncShowCount, "モデルは失敗の案内を同期の表示で要求しません。");
     }
 
-    /// <summary>再読込み失敗は旧未送信表示を含む成績を外し、一回のsnapshot公開と一度の案内で非成功を投影します。</summary>
+    /// <summary>再読込み失敗は公開済みの成績を外し、一回のsnapshot公開と一度の案内で非成功を投影します。</summary>
     [TestMethod]
-    public void InitializeScoresOnly_FailedReloadStillClearsUnsentStatusWithOnePublication()
+    public void InitializeScoresOnly_FailedReloadClearsPreviousScoresWithOnePublication()
     {
         using var fixture = new ScoreFixture(beatoraja: false, empty: false);
         fixture.Library.InitializeScoresOnly(null);
-        BMSScore score = fixture.Library.GetBMSScores().Single();
-        score.IsLr2IrScoreUnsent = true;
+        Assert.AreEqual(1, fixture.Library.GetBMSScores().Count);
         BMSLibrary.ScoreSnapshot previous = fixture.Library.GetScoreSnapshotForDiagnostics();
         fixture.BreakScoreSelect();
         int publications = 0;

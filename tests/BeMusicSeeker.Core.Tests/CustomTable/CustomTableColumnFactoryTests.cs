@@ -975,7 +975,7 @@ public sealed class CustomTableColumnFactoryTests
             var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
             var row = new
             {
-                status = BeMusicSeeker.Models.ChartFileStatus.PLAY | BeMusicSeeker.Models.ChartFileStatus.SCORE_UNSENT,
+                status = BeMusicSeeker.Models.ChartFileStatus.PLAY | BeMusicSeeker.Models.ChartFileStatus.SEARCHING,
                 mode = 7,
                 rateDouble = 0.912345,
                 WAVHealth = 100,

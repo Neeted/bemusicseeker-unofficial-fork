@@ -123,8 +123,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                     lr2ScoreDbPath: null,
                     canWriteLr2Config: false,
                     canOutputLr2Folders: false,
-                    canUseLr2Backup: false,
-                    canUseLr2IrScore: false);
+                    canUseLr2Backup: false);
                 var applicationPort =
                     (IStartupLibraryApplicationPort)viewModel!;
                 applicationPort.AttachStartupLibrary(library);
@@ -327,8 +326,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                     lr2ScoreDbPath: null,
                     canWriteLr2Config: false,
                     canOutputLr2Folders: false,
-                    canUseLr2Backup: false,
-                    canUseLr2IrScore: false);
+                    canUseLr2Backup: false);
                 var applicationPort =
                     (IStartupLibraryApplicationPort)viewModel!;
                 applicationPort.AttachStartupLibrary(library);

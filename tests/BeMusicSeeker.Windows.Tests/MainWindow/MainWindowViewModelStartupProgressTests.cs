@@ -1102,8 +1102,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 lr2ScoreDbPath: null,
                 canWriteLr2Config: false,
                 canOutputLr2Folders: false,
-                canUseLr2Backup: false,
-                canUseLr2IrScore: false);
+                canUseLr2Backup: false);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1149,7 +1148,7 @@ public sealed class MainWindowViewModelStartupProgressTests
         TestBmsPlaylist playlist = MainWindowViewModelTestFactory.CreatePlaylist(library.DatabaseScope, scope.SongDbPath, settings, library: library);
         try
         {
-            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null, false, false, false, false);
+            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null, false, false, false);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));

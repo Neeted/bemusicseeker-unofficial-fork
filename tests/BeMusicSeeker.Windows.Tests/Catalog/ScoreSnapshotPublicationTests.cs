@@ -160,6 +160,109 @@ public sealed class ScoreSnapshotPublicationTests
         finally { fixture.Library.PropertyChanged -= wake; }
     }
 
+    /// <summary>同一MD5のローカル成績を再読込みすると購読先が置き換わり、通知の失敗後も採用済みlookupを保持して終了時に解除します。</summary>
+    [TestMethod]
+    public void LocalScoreSubscriptions_ReloadAndShutdownDetachPreviousScore()
+    {
+        using var fixture = new Fixture(1);
+        BMSLibrary library = fixture.Library;
+        string hash = Fixture.Hash(1);
+        library.InitializeScoresOnly(null);
+        BMSScore previous = library.GetBMSScores().Single();
+        fixture.ReplaceLr2Keys([1]);
+        library.InitializeScoresOnly(null);
+        BMSScore current = library.GetBMSScores().Single();
+        Assert.AreNotSame(previous, current);
+        Assert.AreEqual(1, library.ScoreSubscriptionCount);
+
+        var changes = new List<ScoreSnapshotChange>();
+        PropertyChangedEventHandler record = ScoreSnapshotTestSupport.CreateChangeHandler(library, changes.Add);
+        PropertyChangedEventHandler failVersion = (_, args) =>
+        {
+            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
+            {
+                throw new InvalidOperationException("controlled version notification failure");
+            }
+        };
+        PropertyChangedEventHandler failSnapshot = ScoreSnapshotTestSupport.CreateChangeHandler(library,
+            _ => throw new InvalidOperationException("controlled snapshot notification failure"));
+        library.PropertyChanged += record;
+        try
+        {
+            int version = library.ScoreSnapshotVersion;
+            previous.ranking = 1;
+            Assert.AreEqual(version, library.ScoreSnapshotVersion);
+            Assert.IsEmpty(changes);
+
+            library.PropertyChanged += failVersion;
+            try
+            {
+                current.ranking = 2;
+                Assert.AreEqual(version + 1, library.ScoreSnapshotVersion);
+                Assert.AreEqual(library.ScoreSnapshotVersion, library.GetScoreSnapshotForDiagnostics().Version);
+                ScoreSnapshotChange change = changes.Single();
+                Assert.AreEqual(version + 1, change.Version);
+                CollectionAssert.AreEqual(new[] { hash }, change.Md5Keys.ToArray());
+                Assert.AreEqual(2, library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", hash, null).Ranking);
+            }
+            finally { library.PropertyChanged -= failVersion; }
+
+            library.PropertyChanged += failSnapshot;
+            try
+            {
+                current.ranking = 3;
+                Assert.AreEqual(version + 2, library.ScoreSnapshotVersion);
+                Assert.AreEqual(3, library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", hash, null).Ranking);
+            }
+            finally { library.PropertyChanged -= failSnapshot; }
+
+            library.RequestShutdown("score-subscription-test");
+            current.ranking = 4;
+            Assert.AreEqual(version + 2, library.ScoreSnapshotVersion);
+            Assert.HasCount(2, changes);
+            Assert.AreEqual(0, library.ScoreSubscriptionCount);
+        }
+        finally { library.PropertyChanged -= record; }
+    }
+
+    /// <summary>成績元未設定時の初回lookupは、通知が失敗しても空snapshotを一度だけ採用し、閲覧可能な版を一致させます。</summary>
+    [TestMethod]
+    public void GetBMSScores_UnconfiguredSourcePublishesOneEmptySnapshotDespiteNotificationFailure()
+    {
+        using var database = Lr2SongDbSyncTestSupport.TestDatabaseScope.Create();
+        using (LR2SongDBExtended db = database.DatabaseScope.OpenSongWrite(database.SongDbPath))
+        {
+            db.CreateTable<LR2SongDB.song>();
+        }
+        var library = new TestBmsLibrary(database.DatabaseScope, database.SongDbPath);
+        int attempts = 0;
+        PropertyChangedEventHandler failVersion = (_, args) =>
+        {
+            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
+            {
+                attempts++;
+                throw new InvalidOperationException("controlled on-demand notification failure");
+            }
+        };
+        library.PropertyChanged += failVersion;
+        try
+        {
+            Assert.IsEmpty(library.GetBMSScores());
+            Assert.IsFalse(library.ScoreSnapshotReady);
+            int version = library.ScoreSnapshotVersion;
+            Assert.IsTrue(version > 0);
+            Assert.AreEqual(version, library.GetScoreSnapshotForDiagnostics().Version);
+            Assert.IsEmpty(library.GetBMSScores());
+            Assert.AreEqual(version, library.ScoreSnapshotVersion);
+            Assert.AreEqual(1, attempts);
+        }
+        finally
+        {
+            library.PropertyChanged -= failVersion;
+            library.RequestShutdown("on-demand-fixture-cleanup");
+        }
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly Lr2SongDbSyncTestSupport.TestDatabaseScope database = Lr2SongDbSyncTestSupport.TestDatabaseScope.Create();

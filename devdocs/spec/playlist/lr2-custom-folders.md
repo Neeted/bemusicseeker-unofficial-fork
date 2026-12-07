@@ -134,7 +134,7 @@ BP順と `CLEAR FOLDER` の通常版は、0を含む非負のBPを昇順に並�
 
 確定プレイリストと `Lr2FolderFileDefinition` を正本とし、同じ型定義から本文と内部folder行を派生させます。本文の項目順・改行・Shift_JISを維持し、DB行はディレクティブ値の端だけを従来のTrim相当で整えます。SQL内部の空白は変更しません。常に出す項目のnullは空文字、未出現のSubtitle・Banner等はnullです。生成本文の再parseや別編集できるText正本は保持しません。管理外と組込みの物理parse・特殊type・相対pathは維持します。
 
-コマンドはLR2/OpenLR2が `song LEFT JOIN score ON song.hash=score.hash` に適用できるWHERE句断片です。ファイル単位の表は所属MD5へ絞り、フォルダ単位の表は所属MD5から得た `song.folder` へ広げます。`playlist_entry`、`chart_info`、必要な `ir_score` と履歴表も参照します。
+コマンドはLR2/OpenLR2が `song LEFT JOIN score ON song.hash=score.hash` に適用できるWHERE句断片です。ファイル単位の表は所属MD5へ絞り、フォルダ単位の表は所属MD5から得た `song.folder` へ広げます。`playlist_entry`、`chart_info`、履歴表も参照します。
 
 所属範囲の指定は `null` だけを全所属（ALL）とし、非nullは空文字・受理済み空白名を含む実所属として扱います。LEVEL/ADDDATEのソート値も抽出と同じ所属範囲から参照し、同じhashの別所属にあるlevel/adddateを混ぜません。空文字・空白名の保存値は保持し、表示上の表名への置換とは区別します。ALLで同じhashが複数所属にある場合の代表値、スキーマ・索引・ランダムの規則は変更しません。
 

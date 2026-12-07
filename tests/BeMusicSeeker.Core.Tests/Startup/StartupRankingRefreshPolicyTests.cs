@@ -6,139 +6,44 @@ namespace BeMusicSeeker.Tests;
 public sealed class StartupRankingRefreshPolicyTests
 {
     /// <summary>
-    /// 保証：IR取得とランキングキャッシュ更新の四組合せを別々の要求へ写し、両方無効の場合だけ作業なしとして不要な同期を防ぐ。
+    /// 起動時順位更新がONでも、スコア更新要求、LR2取得元、スコアDBの設定がそろう場合だけ予約します。
     /// </summary>
     [TestMethod]
-    public void CreateWorkPlanMapsTheFourIndependentFlagCombinations()
+    public void ShouldQueueRequiresScoreUpdateLr2SourceAndDatabase()
     {
-        (bool RefreshIrScore, bool RefreshRankingCache, bool HasWork)[] cases =
-        [
-            (false, false, false),
-            (false, true, true),
-            (true, false, true),
-            (true, true, true)
-        ];
+        var options = new BmsLibraryOptionsSnapshot { UpdateLr2IrRankingCacheOnStartup = true };
 
-        foreach ((bool refreshIrScore, bool refreshRankingCache, bool hasWork) in cases)
-        {
-            BmsLibraryOptionsSnapshot options = new()
-            {
-                EnableDownloadLr2IrScoreAndDetectUnsent = refreshIrScore,
-                UpdateLr2IrRankingCacheOnStartup = refreshRankingCache
-            };
-
-            StartupRankingRefreshWorkPlan plan = StartupRankingRefreshPolicy.CreateWorkPlan(options);
-
-            Assert.AreEqual(refreshIrScore, plan.RefreshIrScore);
-            Assert.AreEqual(refreshRankingCache, plan.RefreshRankingCache);
-            Assert.AreEqual(hasWork, plan.HasWork);
-        }
+        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, options));
+        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(false, ActiveScoreSource.Lr2, true, options));
+        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.None, true, options));
+        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Beatoraja, true, options));
+        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, false, options));
     }
 
     /// <summary>
-    /// 保証：明示更新・LR2参照・LR2スコアDBがそろう場合だけ起動時ランキング処理を予約し、別スコア元やDB欠落で予約しない。
+    /// 順位更新設定がOFFなら予約せず、ONなら操作モードやオフライン推定によらず予約します。
     /// </summary>
     [TestMethod]
-    public void ShouldQueueRequiresOnlyTheExistingQueueInputs()
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void ShouldQueueUsesRankingSettingIndependentlyOfModeAndOfflineEstimate(bool linked, bool estimateOffline)
     {
-        StartupRankingRefreshWorkPlan plan = new(
-            RefreshIrScore: true,
-            RefreshRankingCache: false);
-
-        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: true,
-            activeScoreSource: ActiveScoreSource.Lr2,
-            hasLr2ScoreDatabase: true,
-            plan: plan));
-        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: false,
-            activeScoreSource: ActiveScoreSource.Lr2,
-            hasLr2ScoreDatabase: true,
-            plan: plan));
-        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: true,
-            activeScoreSource: ActiveScoreSource.None,
-            hasLr2ScoreDatabase: true,
-            plan: plan));
-        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: true,
-            activeScoreSource: ActiveScoreSource.Beatoraja,
-            hasLr2ScoreDatabase: true,
-            plan: plan));
-        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: true,
-            activeScoreSource: ActiveScoreSource.Lr2,
-            hasLr2ScoreDatabase: false,
-            plan: plan));
-    }
-
-    /// <summary>
-    /// 保証：両更新フラグが無効なら他の予約条件がそろっても作業を開始せず、無設定の外部同期を防ぐ。
-    /// </summary>
-    [TestMethod]
-    public void ShouldQueueSuppressesWhenBothRefreshFlagsAreDisabled()
-    {
-        StartupRankingRefreshWorkPlan plan = new(
-            RefreshIrScore: false,
-            RefreshRankingCache: false);
-
-        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(
-            updateRequested: true,
-            activeScoreSource: ActiveScoreSource.Lr2,
-            hasLr2ScoreDatabase: true,
-            plan: plan));
-    }
-
-    /// <summary>
-    /// 保証：IR取得のみ・キャッシュ更新のみを独立して予約でき、一方の設定を他方の前提として扱わない。
-    /// </summary>
-    [TestMethod]
-    public void EachRefreshFlagIsIndependent()
-    {
-        StartupRankingRefreshWorkPlan irOnly = StartupRankingRefreshPolicy.CreateWorkPlan(new BmsLibraryOptionsSnapshot
+        var disabled = new BmsLibraryOptionsSnapshot
         {
-            EnableDownloadLr2IrScoreAndDetectUnsent = true
-        });
-        StartupRankingRefreshWorkPlan cacheOnly = StartupRankingRefreshPolicy.CreateWorkPlan(new BmsLibraryOptionsSnapshot
-        {
-            UpdateLr2IrRankingCacheOnStartup = true
-        });
-
-        Assert.IsTrue(irOnly.RefreshIrScore);
-        Assert.IsFalse(irOnly.RefreshRankingCache);
-        Assert.IsFalse(cacheOnly.RefreshIrScore);
-        Assert.IsTrue(cacheOnly.RefreshRankingCache);
-        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, irOnly));
-        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, cacheOnly));
-    }
-
-    /// <summary>
-    /// 保証：操作モードとオフライン推定に左右されず更新フラグを再評価し、先の起動計画を後の要求へ流用しない。
-    /// </summary>
-    [TestMethod]
-    public void PlanIgnoresOperationModeAndOfflineEstimateAndCanBeReevaluated()
-    {
-        BmsLibraryOptionsSnapshot initialOptions = new()
-        {
-            OperationModeLR2DB = false,
-            EstimateOfflineScoreRanking = false,
-            EnableDownloadLr2IrScoreAndDetectUnsent = true
+            OperationModeLR2DB = linked,
+            EstimateOfflineScoreRanking = estimateOffline,
+            UpdateLr2IrRankingCacheOnStartup = false
         };
-        BmsLibraryOptionsSnapshot latestOptions = new()
+        var enabled = new BmsLibraryOptionsSnapshot
         {
-            OperationModeLR2DB = true,
-            EstimateOfflineScoreRanking = true,
+            OperationModeLR2DB = linked,
+            EstimateOfflineScoreRanking = estimateOffline,
             UpdateLr2IrRankingCacheOnStartup = true
         };
 
-        StartupRankingRefreshWorkPlan initialPlan = StartupRankingRefreshPolicy.CreateWorkPlan(initialOptions);
-        StartupRankingRefreshWorkPlan latestPlan = StartupRankingRefreshPolicy.CreateWorkPlan(latestOptions);
-
-        Assert.IsTrue(initialPlan.RefreshIrScore);
-        Assert.IsFalse(initialPlan.RefreshRankingCache);
-        Assert.IsFalse(latestPlan.RefreshIrScore);
-        Assert.IsTrue(latestPlan.RefreshRankingCache);
-        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, initialPlan));
-        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, latestPlan));
+        Assert.IsFalse(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, disabled));
+        Assert.IsTrue(StartupRankingRefreshPolicy.ShouldQueue(true, ActiveScoreSource.Lr2, true, enabled));
     }
 }

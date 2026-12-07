@@ -2980,7 +2980,7 @@ public sealed class PlaybackPanelViewModelTests
             changed);
     }
 
-    /// <summary>BMS・bmsonの共通キューで種類と大小文字を無視したpathに再生bitを投影し、元のスコア・検索bitを保全しながら終了通知で一回だけ送ることを確認します。</summary>
+    /// <summary>BMS・bmsonの共通キューで譜面の種類と、大文字・小文字を区別しないパスで再生対象を照合します。元の成績と検索状態を保ち、終了通知では一曲だけ進めます。</summary>
     [TestMethod]
     public async Task PlaybackPanelChartQueueKeepsIdentityStatusAndSingleAdvance()
     {
@@ -2996,7 +2996,7 @@ public sealed class PlaybackPanelViewModelTests
             settings, new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         chartList.RowProjection.SetPlaybackStatusProvider(panel.GetPlaybackStatus);
         ChartFile first = (ChartTestValues.Empty() with { Path = paths[0] });
-        first = ChartFileProjection.WithScore(first, ChartScoreSnapshot.FromBmsScore(new BMSScore { IsLr2IrScoreUnsent = true }, first.Path));
+        first = ChartFileProjection.WithScore(first, ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, first.Path));
         var entry = PackageChartEntry.FromChart((first));
         entry.SetSearchingStatus(isSearching: true);
         var firstRow = LibraryChartRow.FromChartFile(first);
@@ -3011,13 +3011,13 @@ public sealed class PlaybackPanelViewModelTests
         {
             await player.StartObserved.Task;
             Assert.AreEqual(ChartFileStatus.LOADING, firstRow.status & ChartFileStatus.PLAYALL);
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, first.Status);
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, firstRow.Chart.Status);
-            Assert.AreEqual(ChartFileStatus.LOADING | ChartFileStatus.SEARCHING | ChartFileStatus.SCORE_UNSENT, searchingRow.status);
+            Assert.AreEqual(ChartFileStatus.NONE, first.Status);
+            Assert.AreEqual(ChartFileStatus.NONE, firstRow.Chart.Status);
+            Assert.AreEqual(ChartFileStatus.LOADING | ChartFileStatus.SEARCHING, searchingRow.status);
             ready.SetResult();
             await start;
-            Assert.AreEqual(ChartFileStatus.PLAY | ChartFileStatus.SCORE_UNSENT, firstRow.status);
-            Assert.AreEqual(ChartFileStatus.PLAY | ChartFileStatus.SEARCHING | ChartFileStatus.SCORE_UNSENT, searchingRow.status);
+            Assert.AreEqual(ChartFileStatus.PLAY, firstRow.status);
+            Assert.AreEqual(ChartFileStatus.PLAY | ChartFileStatus.SEARCHING, searchingRow.status);
             Assert.AreEqual(ChartFileStatus.NONE, bmsonRow.status & ChartFileStatus.PLAYALL, "先読み候補に状態を付けません。");
             LibraryChartRow alias = chartList.RowProjection.CreateLibraryRow(null,
                 ((ChartTestValues.Empty() with { Path = paths[0].ToUpperInvariant() })));
@@ -3058,8 +3058,8 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual("[Another]", panel.PlayerHeaderSubtitle);
             Assert.AreEqual(ChartFileStatus.PLAY, bmsonRow.status & ChartFileStatus.PLAYALL);
             Assert.AreEqual(ChartFileStatus.NONE, alias.status & ChartFileStatus.PLAYALL);
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, firstRow.status);
-            Assert.AreEqual(ChartFileStatus.SEARCHING | ChartFileStatus.SCORE_UNSENT, searchingRow.status);
+            Assert.AreEqual(ChartFileStatus.NONE, firstRow.status);
+            Assert.AreEqual(ChartFileStatus.SEARCHING, searchingRow.status);
             panel.TogglePause();
             Assert.AreEqual(ChartFileStatus.PAUSE, bmsonRow.status & ChartFileStatus.PLAYALL);
             panel.TogglePause();
@@ -3070,7 +3070,9 @@ public sealed class PlaybackPanelViewModelTests
             CollectionAssert.AreEqual(paths, player.Starts.ToArray());
             await panel.StopPlayback(closeProcess: true);
             Assert.AreEqual(ChartFileStatus.NONE, panel.GetPlaybackStatus((last)));
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, first.Status);
+            Assert.AreEqual(212, firstRow.score);
+            Assert.AreEqual(212, searchingRow.score);
+            Assert.AreEqual(ChartFileStatus.NONE, first.Status);
         }
         finally
         {

@@ -377,7 +377,7 @@ public sealed class MainWindowCatalogProjectionTests
                     application.AttachStartupLibrary(library);
                     application.AttachStartupServices(new StartupLibraryServices(new LibraryProfile(false, songDb, [directory],
                         lr2ConfigOwner: null, lr2ScoreDbPath: null, canWriteLr2Config: false, canOutputLr2Folders: false,
-                        canUseLr2Backup: false, canUseLr2IrScore: false), library, playlist));
+                        canUseLr2Backup: false), library, playlist));
                     viewModel.MaintenanceTree.AttachLibrary(library);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(library, CancellationToken.None),
                         "full-replacement-initial-delivery");

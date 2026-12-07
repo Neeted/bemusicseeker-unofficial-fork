@@ -1482,7 +1482,6 @@ public sealed partial class BmsLibraryInitializationInstallTests
             LR2RootPath = lr2RootPath,
             ScanBmsFilesOnStartup = false,
             UpdateLr2IrRankingCacheOnStartup = false,
-            EnableDownloadLr2IrScoreAndDetectUnsent = false,
             UseBeatorajaScoreDb = false,
             EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1

@@ -403,7 +403,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
                 UseBeatorajaScoreDb = false,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
@@ -2338,7 +2337,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
                 UseBeatorajaScoreDb = false,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
@@ -2424,7 +2422,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = false,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
                 UseBeatorajaScoreDb = false,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
@@ -2528,7 +2525,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
                 UseBeatorajaScoreDb = false,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1,
@@ -2718,7 +2714,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
                 UseBeatorajaScoreDb = false,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
@@ -6068,7 +6063,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             LR2CustomFolderOutputBaseDir = string.Empty,
             LR2CustomFolderAdditionalOutputBaseDirs = [],
             LR2CustomFolderOutputBaseDirRootType = string.Empty,
-            EnableDownloadLr2IrScoreAndDetectUnsent = false
         };
         var library = new TestBmsLibrary(scope.DatabaseScope,
             scope.SongDbPath,

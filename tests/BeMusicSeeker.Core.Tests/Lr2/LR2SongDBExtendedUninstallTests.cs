@@ -26,7 +26,7 @@ public sealed class LR2SongDBExtendedUninstallTests
     /// <summary>このケースのモデルと接続で共有するDBの所有者です。</summary>
     private readonly ApplicationDatabaseScope databaseScope = new();
 
-    /// <summary>実起動・アプリスキーマ・IR保存・フォルダ索引の生成差分を実撤去し、LR2と未知の利用者スキーマ、行、sequence、譜面ファイルを新規接続で保全確認します。削除リストから期待対象を作りません。</summary>
+    /// <summary>実起動・アプリスキーマ・フォルダ索引の生成差分と旧本人IRの表を実撤去し、LR2と未知の利用者スキーマ、行、sequence、譜面ファイルを新規接続で保全確認します。削除リストから期待対象を作りません。</summary>
     /// <remarks>実起動用スキーマと撤去storeを使い、独立した新規読取り接続で利用者DB・譜面の保全を観測します。</remarks>
     [TestMethod]
     public void Uninstall_RemovesGeneratedApplicationSchemaAndPreservesUserData()
@@ -64,10 +64,13 @@ public sealed class LR2SongDBExtendedUninstallTests
             }
             gateway.EnsureLibraryStartupSchema();
             gateway.EnsureAppOwnedSchema();
-            gateway.UpsertIrScoreRefreshMetadata(1234, "digest");
             using (LR2SongDBExtended setup = databaseScope.OpenSongWrite(path))
             {
                 BmsLibraryDbGateway.EnsureFolderLookupIndexes(setup);
+                setup.Execute("CREATE TABLE ir_score (hash TEXT PRIMARY KEY, clear INTEGER, notes INTEGER, combo INTEGER, pg INTEGER, gr INTEGER, gd INTEGER, bd INTEGER, pr INTEGER, minbp INTEGER, option INTEGER, lastupdate INTEGER);");
+                setup.Execute("INSERT INTO ir_score VALUES (?, 3, 100, 90, 80, 20, 2, 1, 0, 12, 8, 123456);", new string('a', 32));
+                setup.Execute("CREATE TABLE ir_score_refresh_metadata (lr2id INTEGER PRIMARY KEY, score_digest_sha256 TEXT, updated_at INTEGER);");
+                setup.Execute("INSERT INTO ir_score_refresh_metadata VALUES (1234, 'digest', 639029198450000000);");
                 setup.Insert(new LR2SongDBExtended.playlist { name = "generated sequence" });
                 setup.Execute("INSERT INTO playlist_custom_folder_output_status VALUES (1, 'output', 0, 0, 0, 0, 1, 0, 'header', 'data', 1, 'signature');");
             }
@@ -79,6 +82,7 @@ public sealed class LR2SongDBExtendedUninstallTests
                 Assert.IsTrue(generated.Any(row => row.StartsWith("table:playlist_custom_folder_output_status:", StringComparison.Ordinal)));
                 Assert.IsTrue(generated.Any(row => row.StartsWith("index:folder_idx_path_nocase:", StringComparison.Ordinal)));
                 Assert.AreEqual(1L, read.ExecuteScalar<long>("SELECT COUNT(*) FROM playlist_custom_folder_output_status;"));
+                Assert.AreEqual(1L, read.ExecuteScalar<long>("SELECT COUNT(*) FROM ir_score WHERE hash=?;", new string('a', 32)));
                 Assert.AreEqual(1L, read.ExecuteScalar<long>("SELECT COUNT(*) FROM ir_score_refresh_metadata WHERE lr2id=1234;"));
                 Assert.AreEqual(1L, read.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_sequence WHERE name='playlist';"));
             }

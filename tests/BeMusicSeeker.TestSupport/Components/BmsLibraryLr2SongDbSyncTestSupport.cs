@@ -104,7 +104,6 @@ internal static class BmsLibraryLr2SongDbSyncTestSupport
         testSettings.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
         testSettings.LR2CustomFolderOutputBaseDirRootType = string.Empty;
         testSettings.LR2RootPath = string.Empty;
-        testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = false;
     }
 
     /// <summary>各実行区分が同じ準備と観測を使うための共通補助です。</summary>

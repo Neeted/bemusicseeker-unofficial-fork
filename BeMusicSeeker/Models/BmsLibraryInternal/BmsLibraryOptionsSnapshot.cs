@@ -69,8 +69,6 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool UpdateLr2IrRankingCacheOnStartup { get; init; }
 
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent { get; init; }
-
     public bool UseBeatorajaScoreDb { get; init; }
 
     public string BeatorajaScoreDbPath { get; init; }
@@ -178,7 +176,6 @@ internal sealed record BmsLibraryOptionsSnapshot
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
             EstimateOfflineScoreRanking = settings.EstimateOfflineScoreRanking,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
-            EnableDownloadLr2IrScoreAndDetectUnsent = settings.EnableDownloadLr2IrScoreAndDetectUnsent,
             UseBeatorajaScoreDb = settings.UseBeatorajaScoreDb,
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)

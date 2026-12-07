@@ -27,8 +27,9 @@ public sealed class LR2SongDBExtended : LR2SongDB
         SQLiteTable<bmson_song>.GetTableName(),
         SQLiteTable<app_schema_version>.GetTableName(),
         SQLiteTable<lr2_song_db_sync_status>.GetTableName(),
-        SQLiteTable<ir_score>.GetTableName(),
-        SQLiteTable<ir_score_refresh_metadata>.GetTableName(),
+        // 旧版の本人IRテーブルはアンインストールの対象です。
+        "ir_score",
+        "ir_score_refresh_metadata",
         SQLiteTable<ir_data>.GetTableName(),
         "playlist_custom_folder_output_status"
     ];
@@ -791,17 +792,6 @@ public sealed class LR2SongDBExtended : LR2SongDB
         public virtual DateTime? completed_at { get; set; }
     }
 
-    [Table("ir_score_refresh_metadata")]
-    public class ir_score_refresh_metadata : SQLiteTable<ir_score_refresh_metadata>
-    {
-        [PrimaryKey]
-        public virtual int lr2id { get; set; }
-
-        public virtual string score_digest_sha256 { get; set; }
-
-        public virtual DateTime updated_at { get; set; }
-    }
-
     /// <summary>
     /// 同梱 chart_info metadata bundle の import 済み履歴です。
     /// 同じ bundle を起動のたびに再 import しないために保持します。
@@ -1038,88 +1028,6 @@ public sealed class LR2SongDBExtended : LR2SongDB
 
         public DateTime updated_at { get; set; }
 
-    }
-
-    [Table("ir_score")]
-    public class ir_score : SQLiteTable<ir_score>
-    {
-        private string _hash;
-
-        protected ClearType _clear;
-
-        private int? lr2ClearValue;
-
-        [PrimaryKey]
-        [Indexed(Name = "hashidx_ir_score")]
-        public virtual string hash
-        {
-            get
-            {
-                return _hash;
-            }
-            set
-            {
-                if (LR2SongDB.md5HashRegex.IsMatch(value))
-                {
-                    if (!(_hash == value))
-                    {
-                        _hash = value.ToLowerInvariant();
-                    }
-                    return;
-                }
-                throw new FormatException(string.Format(BeMusicSeeker.Properties.Resources.Error_InvalidHashFormat, "MD5"));
-            }
-        }
-
-        [Column("clear")]
-        public int clearValue
-        {
-            get
-            {
-                return lr2ClearValue ?? ClearTypeStorageConverter.ToLr2Value(_clear);
-            }
-            set
-            {
-                lr2ClearValue = value;
-                _clear = ClearTypeStorageConverter.FromLr2Value(value);
-            }
-        }
-
-        [Ignore]
-        public ClearType clear
-        {
-            get
-            {
-                return lr2ClearValue.HasValue
-                    ? ClearTypeStorageConverter.FromLr2ScoreValue(lr2ClearValue.Value, option)
-                    : ClearTypeStorageConverter.ResolveInternalClear(_clear, option);
-            }
-            set
-            {
-                lr2ClearValue = null;
-                _clear = value;
-            }
-        }
-
-        public int notes { get; set; }
-
-        public int combo { get; set; }
-
-        public int pg { get; set; }
-
-        public int gr { get; set; }
-
-        public int gd { get; set; }
-
-        public int bd { get; set; }
-
-        public int pr { get; set; }
-
-        public int minbp { get; set; }
-
-        public int option { get; set; }
-
-        public int lastupdate { get; set; }
     }
 
     [Table("ir_data")]

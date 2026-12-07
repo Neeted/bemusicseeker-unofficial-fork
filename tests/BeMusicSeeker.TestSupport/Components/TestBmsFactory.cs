@@ -254,7 +254,6 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
     /// <param name="chartFileScanner">固定走査入力。nullでは選択したbridge経由の実走査を使います。</param>
     /// <param name="uiScheduler">実進捗公開へ接続するUI境界。</param>
     /// <param name="rootFileEnumerator">LR2候補を捕捉する既存の一括列挙境界。</param>
-    /// <param name="irClient">startup から終了までの IR 通信を所有する明示的な境界。</param>
     /// <param name="dialogService">本番入口の元警告を観測する通知境界。省略時は予期しない通知を例外にする窓口です。</param>
     /// <param name="operationAdmission">本番ownerと共有する論理受付。省略時は独立受付です。</param>
     /// <param name="playlistOperationAdmission">同compositionのプレイリスト局所受付。</param>
@@ -269,7 +268,6 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         IChartFileScanner chartFileScanner = null,
         IUiScheduler uiScheduler = null,
         IRootFileEnumerator rootFileEnumerator = null,
-        IBmsLibraryIrClient irClient = null,
         IBmsLibraryDialogService dialogService = null,
         ChartFileOperationSynchronizer operationAdmission = null,
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
@@ -290,7 +288,6 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
             installEstimationExecutionObserver: null,
             chartFileScanner: chartFileScanner,
             rootFileEnumerator: rootFileEnumerator,
-            irClient: irClient,
             operationAdmission: operationAdmission,
             playlistOperationAdmission: playlistOperationAdmission)
     {

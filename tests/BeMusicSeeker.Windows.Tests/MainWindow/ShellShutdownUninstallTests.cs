@@ -12,59 +12,116 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class ShellShutdownWorkflowOwnerTests
 {
-    /// <summary>実起動からIR通信中・保存L待ちで撤去終了を要求し、通信・受付の真の終端前にはdropせず、終了後に新規接続でschema不在を確認します。</summary>
-    /// <remarks>LR2・未知schemaの保全はLR2SongDBExtendedUninstallTestsに分担し、ここでは停止したworkerによる再作成を検出します。</remarks>
+    /// <summary>撤去の終了準備は実順位workerと共有受付の各終端を待ち、一回だけschemaを落とします。</summary>
+    /// <remarks>Shellと同じ実スケジューラーで順位を起動します。LR2・未知schemaの保全はDBの撤去試験に分担します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Uninstall_WaitsForActualIrAndAdmissionBeforeDroppingSchema(bool waitingForAdmission)
+    public async Task Uninstall_WaitsForActualRankingWorkerAndAdmissionBeforeDroppingSchema(bool waitingForAdmission)
     {
         MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
-        ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
-        await using var fixture = new IrStartupTestSupport.StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false);
-        await fixture.InitializeAsync();
-        await fixture.Client.Started.Task;
+        using SettingsDialogViewModel settings = viewModel.SettingDialog;
+        ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(viewModel);
+        ApplicationDatabaseScope databaseScope = composition.DatabaseScope;
+        await using var fixture = new IrStartupTestSupport.StartupFixture(databaseScope, composition.OperationAdmission);
+        StartupBackgroundTaskSchedulerOwner scheduler = GetPrivateField<StartupBackgroundTaskSchedulerOwner>(
+            viewModel, "startupBackgroundTaskScheduler");
+        scheduler.Reset(false);
+        fixture.Library.StartupBackgroundTaskScheduler = (name, reason, dependency, work) =>
+            name == IrStartupTestSupport.StartupFixture.RankingTaskName && scheduler.Queue(name, reason, dependency, work);
+        scheduler.MarkRequiredInitializationSchedulingComplete();
+        scheduler.MarkPostInitializationSchedulingComplete();
+        scheduler.Start();
+
         var dialogs = new FileDbReportRecordingDialogs();
         var store = new ActualUninstallStore(databaseScope);
         var uninstall = new ApplicationDataUninstallWorkflowOwner(dialogs, store);
-        ShellShutdownWorkflowOwner owner = CreateDirectOwner(viewModel, restartFailureDialogs: dialogs);
+        var waitForScheduler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waitForDatabase = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShellShutdownWorkflowOwner owner = CreateDirectOwner(viewModel, restartFailureDialogs: dialogs, logShutdown: message =>
+        {
+            if (message == "wait_start target=startupBackgroundTasks") { waitForScheduler.TrySetResult(); }
+            if (message == "wait_start target=lr2DbProcessLocks") { waitForDatabase.TrySetResult(); }
+        });
         owner.AttachLibrary(fixture.Library);
-        Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out IDisposable admission));
+
+        IDisposable? admission = null;
         Task<ShellShutdownWorkflowCompletionReceipt>? preparation = null;
+        var releaseDatabase = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task databaseGate = Task.CompletedTask;
         try
         {
+            await fixture.InitializeAsync();
+            Task workerTerminal = scheduler.WaitForFullyIdleAsync();
+            await TestUiDispatcherHost.AwaitNotificationAsync(fixture.FirstRankingStarted, workerTerminal, "撤去対象の実順位worker開始");
+            Assert.AreEqual(2, CountOwnedTables());
+
             if (waitingForAdmission)
             {
-                fixture.Client.Release.TrySetResult();
-                await fixture.Client.Completed.Task;
-                Assert.IsTrue(fixture.Library.RankingRefreshRunning);
+                Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out admission));
             }
             Assert.IsTrue(await owner.RequestApplicationDataUninstallAsync(uninstall, fixture.SongDbPath));
             Assert.IsFalse(await owner.RequestApplicationDataUninstallAsync(uninstall, fixture.SongDbPath));
-            preparation = owner.RequestWindowCloseAsync();
-            Assert.IsFalse(preparation.IsCompleted);
-            Assert.AreEqual(0, store.CallCount);
-            if (!waitingForAdmission)
+
+            if (waitingForAdmission)
             {
-                admission.Dispose();
-                Assert.IsFalse(preparation.IsCompleted, "通信が取消しを観測しても実終端までは削除しません。");
-                fixture.Client.Release.TrySetResult();
+                fixture.ReleaseRanking();
+                await workerTerminal;
+                Assert.IsFalse(fixture.Library.RankingRefreshRunning);
+                Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+                Assert.AreEqual(2, CountOwnedTables());
+
+                // 共有受付の次に進むDB待機を確実に観測できるよう、実DBのgateを短時間保持します。
+                var databaseHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                databaseGate = ConcurrencyProbe.StartDedicated(() =>
+                {
+                    using IDisposable lease = databaseScope.EnterSong();
+                    databaseHeld.TrySetResult();
+                    releaseDatabase.Task.GetAwaiter().GetResult();
+                });
+                await TestUiDispatcherHost.AwaitNotificationAsync(databaseHeld.Task, databaseGate, "撤去前のDB gate保持");
+                preparation = owner.RequestWindowCloseAsync();
+                Assert.IsFalse(waitForDatabase.Task.IsCompleted, "共有受付を解放するまで次のDB待機に進みません。");
+                Assert.IsFalse(preparation.IsCompleted);
+                Assert.AreEqual(0, store.CallCount);
+
+                admission?.Dispose();
+                await TestUiDispatcherHost.AwaitNotificationAsync(waitForDatabase.Task, preparation, "共有受付解放後のDB待機");
+                releaseDatabase.TrySetResult();
             }
-            else { admission.Dispose(); }
-            await preparation;
+            else
+            {
+                preparation = owner.RequestWindowCloseAsync();
+                await TestUiDispatcherHost.AwaitNotificationAsync(waitForScheduler.Task, preparation, "実順位workerの終了待機");
+                Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+                Assert.IsFalse(workerTerminal.IsCompleted);
+                Assert.IsFalse(preparation.IsCompleted);
+                Assert.AreEqual(0, store.CallCount);
+                Assert.AreEqual(2, CountOwnedTables());
+                fixture.ReleaseRanking();
+                await workerTerminal;
+            }
+
+            Assert.IsTrue((await preparation).PreparationSucceeded);
             await owner.CompleteTerminalShutdownAsync();
             await owner.CompleteTerminalShutdownAsync();
-            await fixture.WaitForWorkersAsync();
+            Assert.IsTrue(scheduler.IsFullyIdle);
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.AreEqual(1, store.CallCount);
-            using LR2SongDBExtended read = databaseScope.OpenSongReadOnly(fixture.SongDbPath);
-            Assert.AreEqual(0, read.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('ir_score','ir_score_refresh_metadata','playlist');"));
+            Assert.AreEqual(0, CountOwnedTables(), "実workerの終端後に撤去した順位schemaが再作成されません。");
         }
         finally
         {
-            admission.Dispose(); fixture.Client.Release.TrySetResult();
-            if (preparation != null) { await preparation; }
-            await fixture.WaitForWorkersAsync();
-            viewModel.SettingDialog.Dispose();
+            admission?.Dispose();
+            fixture.ReleaseRanking();
+            releaseDatabase.TrySetResult();
+            await Task.WhenAll(preparation ?? Task.CompletedTask, databaseGate, scheduler.WaitForFullyIdleAsync());
+        }
+
+        int CountOwnedTables()
+        {
+            using LR2SongDBExtended read = databaseScope.OpenSongReadOnly(fixture.SongDbPath);
+            return read.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ir_data', 'install');");
         }
     }
 

@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -50,7 +48,6 @@ public sealed class BmsLibraryIrServiceTests
         previous.rate = same ? 75 : lower ? 79 : scenario == "higher-zero-notes" ? 0 : 25;
         previous.maxcombo = 950;
         previous.ranking = 80;
-        previous.IsLr2IrScoreUnsent = true;
         List<BMSScore> scores = isNew ? [] : [previous];
         var updatedAt = new DateTime(2026, 1, 2, 3, 4, 5);
         var data = new LR2IRData(hash)
@@ -83,157 +80,23 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(lower ? 80 : 4, adopted.ranking);
         Assert.AreEqual(77, adopted.rankingNum);
         Assert.AreEqual(updatedAt, adopted.rankingLastupdate);
-        Assert.AreEqual(!isNew, adopted.IsLr2IrScoreUnsent);
     }
 
-    /// <summary>両IR上書きはnotes0を拒否や別notes補完にせず、旧AAA/90をINVALID/整数率0へ更新します。</summary>
+    /// <summary>順位キャッシュの成績採用でノーツ数が0なら、旧AAA・90%をDJレベルINVALID・整数率0に更新します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void BmsScoreOverwrite_ZeroNotesClearsStaleDerivedValues(bool rankingCache)
+    public void BmsScoreOverwrite_ZeroNotesClearsStaleDerivedValues()
     {
         const string hash = "92929292929292929292929292929292";
         BMSScore score = CreateScore(hash, ClearType.HARD, pg: 800, gr: 200, minbp: 12);
         score.rank = RankType.AAA;
         score.rate = 90;
-        if (rankingCache)
-        {
-            score.Overwrite(new LR2IRData(hash) { notes = 0, pg = 10, gr = 5, sigma = 1 });
-        }
-        else
-        {
-            score.Overwrite(new LR2IRScore(hash) { notes = 0, pg = 10, gr = 5 });
-        }
+
+        score.Overwrite(new LR2IRData(hash) { notes = 0, pg = 10, gr = 5, sigma = 1 });
+
         Assert.AreEqual(25, score.score);
         Assert.AreEqual(0, score.totalnotes);
         Assert.AreEqual(RankType.INVALID, score.rank);
         Assert.AreEqual(0, score.rate);
-    }
-
-    /// <summary>本人IRの新規成績も採用score/notesからAAA/90を持ち、所持対象の通常未送信判定へ同じ値を渡します。</summary>
-    [TestMethod]
-    public void UpdateBmsScores_NewIrScoreInitializesDerivedValues()
-    {
-        const string hash = "93939393939393939393939393939393";
-        LR2IRScore irScore = CreateIrScore(hash, ClearType.HARD, pg: 800, gr: 200, minbp: 12);
-
-        BMSScore adopted = new BmsLibraryIrService().UpdateBmsScores([irScore], [], _ => true).Single();
-
-        Assert.AreEqual(1800, adopted.score);
-        Assert.AreEqual(1000, adopted.totalnotes);
-        Assert.AreEqual(RankType.AAA, adopted.rank);
-        Assert.AreEqual(90, adopted.rate);
-        Assert.AreEqual(ClearType.HARD, adopted.clear);
-        Assert.AreEqual(12, adopted.minbp);
-        Assert.AreEqual(900, adopted.maxcombo);
-        Assert.IsFalse(adopted.IsLr2IrScoreUnsent);
-    }
-
-    /// <summary>実保存成績と取得内容が一致しlastupdateだけ異なる場合、未記録・不一致のmetadataだけを保存し、全score列と返却lastupdateを保持する。</summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void CommitPreparedIrScoreTable_MatchingScoresUpdatesOnlyMissingOrDifferentMetadata(bool missingMetadata)
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        var service = new BmsLibraryIrService();
-        const string hash = "12345678901234567890123456789012";
-        IrScorePrefetchResult saved = service.PrefetchIrScoreTableWithMetrics(123,
-            new FakeIrClient(BuildPlayerScoreXml(hash, 321, 45, lastUpdate: 20260504)), PlayerScoreRegex);
-        gateway.ReplaceIrScoreTableAndRefreshMetadata(saved.ScoreTable, 123, "old-digest");
-        if (missingMetadata)
-        {
-            using SQLiteConnectionEx db = env.DatabaseScope.OpenProviderConnection(env.SongDbPath);
-            db.Execute("DELETE FROM ir_score_refresh_metadata WHERE lr2id = 123;");
-        }
-        string beforeScores = CaptureRawIrDatabase(env.SongDbPath).Split('\n')[0];
-        IrScorePrefetchResult fetched = service.PrefetchIrScoreTableWithMetrics(123,
-            new FakeIrClient(BuildPlayerScoreXml(hash, 321, 45, lastUpdate: 20260505)), PlayerScoreRegex);
-
-        IrScoreTableUpdateResult result = service.CommitPreparedIrScoreTableWithMetrics(123, gateway, fetched);
-
-        Assert.IsTrue(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.None, result.Failure);
-        Assert.IsTrue(result.MetadataUpdated);
-        Assert.IsTrue(result.Skipped);
-        Assert.AreEqual(20260504, result.ScoreTable.Single().lastupdate);
-        Assert.AreEqual(saved.ScoreDigestSha256, BmsLibraryIrService.ComputeScoreDigest(result.ScoreTable));
-        Assert.AreEqual(beforeScores, CaptureRawIrDatabase(env.SongDbPath).Split('\n')[0]);
-        LR2SongDBExtended.ir_score_refresh_metadata metadata = gateway.LoadIrScoreRefreshMetadata(123);
-        Assert.AreEqual(fetched.ScoreDigestSha256, metadata.score_digest_sha256);
-        Assert.IsTrue(metadata.updated_at > DateTime.MinValue);
-    }
-
-    /// <summary>実score一致・metadata不一致の保存がDELETE journalのreaderでcommit Busyとなった場合、commit到達と失敗結果、全score列・全metadata・時刻の保持を確認する。</summary>
-    [TestMethod]
-    public void CommitPreparedIrScoreTable_MetadataOnlyCommitBusyPreservesDatabase()
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway setupGateway = env.CreateGateway();
-        var service = new BmsLibraryIrService();
-        IrScorePrefetchResult fetched = service.PrefetchIrScoreTableWithMetrics(123,
-            new FakeIrClient(BuildPlayerScoreXml("12345678901234567890123456789012", 321, 45)), PlayerScoreRegex);
-        setupGateway.ReplaceIrScoreTableAndRefreshMetadata(fetched.ScoreTable, 123, "old-digest");
-        setupGateway.UpsertIrScoreRefreshMetadata(456, "other-digest");
-        using (SQLiteConnectionEx db = env.DatabaseScope.OpenProviderConnection(env.SongDbPath))
-        {
-            Assert.AreEqual("delete", db.ExecuteScalar<string>("PRAGMA journal_mode=DELETE;"));
-        }
-        string before = CaptureRawIrDatabase(env.SongDbPath);
-        using var observation = new SqliteStatementObservation();
-        var gateway = new BmsLibraryDbGateway(env.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), env.SongDbPath, env.ScoreDbPath, writer =>
-        {
-            observation.Attach(writer);
-            writer.BusyTimeout = TimeSpan.Zero;
-        });
-        IrScoreTableUpdateResult result;
-        using (SQLiteConnectionEx reader = env.DatabaseScope.OpenProviderConnection(env.SongDbPath, SQLiteOpenFlags.ReadOnly))
-        {
-            reader.BeginTransaction();
-            try
-            {
-                Assert.AreEqual("old-digest", reader.ExecuteScalar<string>(
-                    "SELECT score_digest_sha256 FROM ir_score_refresh_metadata WHERE lr2id=123;"));
-                result = service.CommitPreparedIrScoreTableWithMetrics(123, gateway, fetched);
-            }
-            finally { reader.Rollback(); }
-        }
-
-        observation.ThrowIfCallbackFailed();
-        Assert.IsTrue(observation.Statements.Any(statement => statement.Sql.TrimStart()
-            .StartsWith("COMMIT", StringComparison.OrdinalIgnoreCase)), "statement失敗をcommit失敗として数えません。");
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.Unavailable, result.Failure);
-        Assert.IsNull(result.ScoreTable);
-        Assert.IsFalse(result.MetadataUpdated);
-        Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath));
-    }
-
-    /// <summary>異なる正常取得のmetadata書込みが実DB triggerで失敗したら、本人score全列と全IDのdigest・時刻を一体で保持し、取得値を返さない。</summary>
-    [TestMethod]
-    public void CommitPreparedIrScoreTable_MetadataStatementFailureRollsBackScoreAndAllMetadata()
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        gateway.ReplaceIrScoreTableAndRefreshMetadata([new LR2IRScore("12345678901234567890123456789012") { pg = 321, gr = 45 }], 123, "retained-digest");
-        gateway.UpsertIrScoreRefreshMetadata(456, "other-digest");
-        using (SQLiteConnectionEx db = env.DatabaseScope.OpenProviderConnection(env.SongDbPath))
-        {
-            db.Execute("CREATE TRIGGER reject_ir_metadata BEFORE INSERT ON ir_score_refresh_metadata BEGIN SELECT RAISE(ABORT, 'controlled metadata failure'); END;");
-        }
-        string before = CaptureRawIrDatabase(env.SongDbPath);
-        var service = new BmsLibraryIrService();
-        IrScorePrefetchResult fetched = service.PrefetchIrScoreTableWithMetrics(123,
-            new FakeIrClient(BuildPlayerScoreXml("12345678901234567890123456789012", 999, 1)), PlayerScoreRegex);
-
-        IrScoreTableUpdateResult result = service.CommitPreparedIrScoreTableWithMetrics(123, gateway, fetched);
-
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.Unavailable, result.Failure);
-        Assert.IsNull(result.ScoreTable);
-        Assert.IsFalse(result.MetadataUpdated);
-        Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath));
     }
 
     /// <summary>
@@ -301,210 +164,19 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(ClearType.EASY, score.clear);
     }
 
-    /// <summary>
-    /// IRスコアがlocalより低くてもclear改善はoption履歴を置換し、ASSISTからEASYへの更新を失わない。
-    /// </summary>
+    /// <summary>ローカルLR2のBPが-1なら、譜面への成績投影は総ノーツ数を使い、元の成績値は保持します。</summary>
     [TestMethod]
-    public void UpdateBmsScores_ClearOnlyIrScoreUpdateReplacesOptionHistory()
+    public void ChartScoreSnapshot_ProjectsLr2MinBpMinusOneAsTotalNotes()
     {
-        var service = new BmsLibraryIrService();
-        string hash = "15151515151515151515151515151515";
-        BMSScore score = CreateScore(hash, ClearType.EASY, pg: 300, gr: 0, minbp: 20);
-        score.clearValue = 2;
-        score.op_history = ClearTypeStorageConverter.OptionHistoryAssist;
-        score.rank = RankType.E;
-        score.rate = 30;
-        LR2IRScore irScore = CreateIrScore(hash, ClearType.EASY, pg: 100, gr: 0, minbp: 20);
-        irScore.notes = 2000;
-        irScore.option = ClearTypeStorageConverter.OptionHistoryEasy;
-
-        service.UpdateBmsScores([irScore], [score], _ => false);
-
-        Assert.AreEqual(ClearTypeStorageConverter.OptionHistoryEasy, score.op_history);
-        Assert.AreEqual(ClearType.EASY, score.clear);
-        Assert.AreEqual(600, score.score);
-        Assert.AreEqual(1000, score.totalnotes);
-        Assert.AreEqual(RankType.E, score.rank);
-        Assert.AreEqual(30, score.rate);
-    }
-
-    /// <summary>
-    /// 複数root断片・不正行・途中切断の混在でも有効行を採用し、clear2のoption区別と重複hashの先頭優先を保つ。
-    /// </summary>
-    [TestMethod]
-    public void UpdateIrScoreTable_ParsesLr2Clear2ByOptionHistory()
-    {
-        using var env = TempIrEnvironment.Create();
-        var service = new BmsLibraryIrService();
-        string assistHash = "16161616161616161616161616161616";
-        string easyHash = "17171717171717171717171717171717";
-        string xml = BuildPlayerScoreXml(assistHash, pg: 100, gr: 20, clear: 2, option: 0)
-            + BuildPlayerScoreXml("18181818181818181818181818181818", pg: 1, gr: 1).Replace("<pg>1</pg>", "<pg>2147483648</pg>")
-            + BuildPlayerScoreXml(assistHash, pg: 999, gr: 1, clear: 2, option: ClearTypeStorageConverter.OptionHistoryEasy)
-            + BuildPlayerScoreXml(easyHash, pg: 120, gr: 30, clear: 2, option: ClearTypeStorageConverter.OptionHistoryEasy)
-                .Replace("</root>\n", "")
-            + "\t<score>\n\t\t<hash>";
-        var client = new FakeIrClient(xml);
-
-        List<LR2IRScore> scores = service.UpdateIrScoreTable(123, env.CreateGateway(), client, PlayerScoreRegex);
-
-        Assert.AreEqual(2, scores.Count);
-        LR2IRScore assistScore = scores.Single(score => score.hash == assistHash);
-        LR2IRScore easyScore = scores.Single(score => score.hash == easyHash);
-        Assert.AreEqual(100, assistScore.pg);
-        Assert.AreEqual(20, assistScore.gr);
-        Assert.AreEqual(ClearType.INVALID, assistScore.clear);
-        Assert.AreEqual(ClearType.EASY, easyScore.clear);
-    }
-
-    /// <summary>
-    /// 固定タブ・LF文字列の独立SHA-256を異文化でも保ち、同じ得点のFAILEDとraw clear2/ASSISTを区別する。
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow("ja-JP")]
-    [DataRow("en-US")]
-    [DataRow("de-DE")]
-    [DataRow("fr-FR")]
-    [DataRow("th-TH")]
-    [DataRow("ar-SA")]
-    public void ComputeScoreDigestKeepsRawLr2Clear2DistinctFromFailed(string cultureName)
-    {
-        CultureInfo previousCulture = CultureInfo.CurrentCulture;
-        try
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
-            string hash = "18181818181818181818181818181818";
-            LR2IRScore failedScore = CreateIrScore(hash, ClearType.FAILED, pg: 100, gr: 20, minbp: 12);
-            LR2IRScore assistScore = CreateIrScore(hash, ClearType.EASY, pg: 100, gr: 20, minbp: 12);
-            assistScore.clearValue = 2;
-            assistScore.option = 0;
-
-            string failedDigest = BmsLibraryIrService.ComputeScoreDigest([failedScore]);
-            string assistDigest = BmsLibraryIrService.ComputeScoreDigest([assistScore]);
-
-            const string failedInput = "18181818181818181818181818181818\t1\t1000\t900\t100\t20\t0\t0\t0\t12\t0\n";
-            const string assistInput = "18181818181818181818181818181818\t2\t1000\t900\t100\t20\t0\t0\t0\t12\t0\n";
-            Assert.AreEqual(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(failedInput))), failedDigest);
-            Assert.AreEqual(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(assistInput))), assistDigest);
-            Assert.AreNotEqual(failedDigest, assistDigest);
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = previousCulture;
-        }
-    }
-
-    /// <summary>
-    /// local scoreだけがある所持譜面は未送信として判定し、更新後snapshotへ未送信とLR2のBP -1に対応する総ノーツ数を渡す。
-    /// </summary>
-    [TestMethod]
-    public void UpdateBmsScores_ProjectsMissingIrScoreAsUnsentChartStatus()
-    {
-        var service = new BmsLibraryIrService();
-        string hash = "13131313131313131313131313131313";
-        ChartFile file = CreateFile(hash);
+        const string hash = "13131313131313131313131313131313";
+        ChartFile file = ChartTestValues.Empty() with { Md5 = hash, Path = hash + ".bms" };
         BMSScore score = CreateScore(hash, ClearType.HARD, pg: 300, gr: 50, minbp: -1);
         score.totalnotes = 200;
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
 
-        service.UpdateBmsScores([], [score], candidate => string.Equals(candidate, hash, StringComparison.OrdinalIgnoreCase));
-
-        Assert.IsTrue(score.IsLr2IrScoreUnsent);
         ChartFile chart = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-        Assert.IsTrue(chart.Status.HasFlag(ChartFileStatus.SCORE_UNSENT));
+
         Assert.AreEqual(200, chart.Score.MinBp);
         Assert.AreEqual(-1, score.minbp);
-    }
-
-    /// <summary>
-    /// 同じIR成績が見つかれば古い未送信を消し、譜面statusに未送信表示を残さない。
-    /// </summary>
-    [TestMethod]
-    public void UpdateBmsScores_ClearsStaleUnsentProjectionWhenIrScoreMatches()
-    {
-        var service = new BmsLibraryIrService();
-        string hash = "14141414141414141414141414141414";
-        ChartFile file = CreateFile(hash);
-        BMSScore score = CreateScore(hash, ClearType.HARD, pg: 300, gr: 50, minbp: 12);
-        score.rank = RankType.E;
-        score.rate = 32;
-        score.IsLr2IrScoreUnsent = true;
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-
-        LR2IRScore irScore = CreateIrScore(hash, ClearType.HARD, pg: 300, gr: 50, minbp: 12);
-        irScore.notes = 2000;
-        service.UpdateBmsScores([irScore], [score], candidate => string.Equals(candidate, hash, StringComparison.OrdinalIgnoreCase));
-
-        Assert.IsFalse(score.IsLr2IrScoreUnsent);
-        Assert.AreEqual(650, score.score);
-        Assert.AreEqual(1000, score.totalnotes);
-        Assert.AreEqual(RankType.E, score.rank);
-        Assert.AreEqual(32, score.rate);
-        ChartFile chart = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-        Assert.IsFalse(chart.Status.HasFlag(ChartFileStatus.SCORE_UNSENT));
-    }
-
-    /// <summary>
-    /// 検出を明示無効にした要求はIR不在でも未送信を付けず、設定を無視して警告状態を作らない。
-    /// </summary>
-    [TestMethod]
-    public void UpdateBmsScores_DoesNotProjectUnsentWhenDetectionIsDisabled()
-    {
-        var service = new BmsLibraryIrService();
-        string hash = "15151515151515151515151515151515";
-        ChartFile file = CreateFile(hash);
-        BMSScore score = CreateScore(hash, ClearType.HARD, pg: 300, gr: 50, minbp: 12);
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-
-        service.UpdateBmsScores([], [score], candidate => string.Equals(candidate, hash, StringComparison.OrdinalIgnoreCase), detectUnsentScores: false);
-
-        Assert.IsFalse(score.IsLr2IrScoreUnsent);
-        ChartFile chart = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-        Assert.IsFalse(chart.Status.HasFlag(ChartFileStatus.SCORE_UNSENT));
-    }
-
-    /// <summary>
-    /// IR側のより良い得点/BPとnotesからAAA/90を採用し、未送信を残さず更新済みsnapshotへ状態を渡す。
-    /// </summary>
-    [TestMethod]
-    public void UpdateBmsScores_DoesNotLeaveUnsentAfterIrScoreOverwrite()
-    {
-        var service = new BmsLibraryIrService();
-        string hash = "16161616161616161616161616161616";
-        ChartFile file = CreateFile(hash);
-        BMSScore score = CreateScore(hash, ClearType.EASY, pg: 100, gr: 10, minbp: 50);
-        score.totalnotes = 0;
-        LR2IRScore irScore = CreateIrScore(hash, ClearType.HARD, pg: 800, gr: 200, minbp: 12);
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-
-        service.UpdateBmsScores([irScore], [score], candidate => string.Equals(candidate, hash, StringComparison.OrdinalIgnoreCase));
-
-        Assert.AreEqual(irScore.score, score.score);
-        Assert.AreEqual(1000, score.totalnotes);
-        Assert.AreEqual(RankType.AAA, score.rank);
-        Assert.AreEqual(90, score.rate);
-        Assert.AreEqual(12, score.minbp);
-        Assert.IsFalse(score.IsLr2IrScoreUnsent);
-        ChartFile chart = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-        Assert.IsFalse(chart.Status.HasFlag(ChartFileStatus.SCORE_UNSENT));
-    }
-
-    /// <summary>
-    /// local PAと同成績のIR FCは送信済みとして扱い、IRが持たないPA区別だけで未送信にしない。
-    /// </summary>
-    [TestMethod]
-    public void UpdateBmsScores_TreatsLocalPaAndIrFcAsSent()
-    {
-        var service = new BmsLibraryIrService();
-        string hash = "17171717171717171717171717171717";
-        ChartFile file = CreateFile(hash);
-        BMSScore score = CreateScore(hash, ClearType.PA, pg: 300, gr: 50, minbp: 12);
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(score, file.Path));
-
-        service.UpdateBmsScores([CreateIrScore(hash, ClearType.FC, pg: 300, gr: 50, minbp: 12)], [score], candidate => string.Equals(candidate, hash, StringComparison.OrdinalIgnoreCase));
-
-        Assert.IsFalse(score.IsLr2IrScoreUnsent);
     }
 
     /// <summary>
@@ -1432,355 +1104,11 @@ public sealed class BmsLibraryIrServiceTests
         Assert.AreEqual(0, score.ranking);
     }
 
-    /// <summary>
-    /// 初回の正常変更は全score列と対象metadataを保存し、同じ取得XMLの再処理では書込み接続を開かず保存値・時刻を保持して返す。
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow("ja-JP")]
-    [DataRow("en-US")]
-    [DataRow("de-DE")]
-    [DataRow("fr-FR")]
-    [DataRow("th-TH")]
-    [DataRow("ar-SA")]
-    public void UpdateIrScoreTableWithMetrics_SameScoreDigestSkipsReplaceForSameXml(string cultureName)
-    {
-        CultureInfo previousCulture = CultureInfo.CurrentCulture;
-        try
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
-            using var env = TempIrEnvironment.Create();
-            var service = new BmsLibraryIrService();
-            int writeConnections = 0;
-            var gateway = new BmsLibraryDbGateway(env.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), env.SongDbPath, env.ScoreDbPath, _ => writeConnections++);
-            string hash = "44444444444444444444444444444444";
-            var client = new FakeIrClient(BuildPlayerScoreXml(hash, pg: 700, gr: 50));
-
-            IrScoreTableUpdateResult first = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-            Assert.IsTrue(first.Succeeded);
-            Assert.AreEqual(1, first.ScoreTable.Count);
-            Assert.IsTrue(first.MetadataUpdated);
-            List<LR2IRScore> saved = gateway.LoadIrScoreRows();
-            Assert.AreEqual(1, saved.Count);
-            foreach (LR2IRScore score in first.ScoreTable.Concat(saved))
-            {
-                Assert.AreEqual(hash, score.hash);
-                CollectionAssert.AreEqual(new[] { 4, 1000, 900, 700, 50, 10, 2, 1, 12, 0, 20260505 },
-                    new[] { score.clearValue, score.notes, score.combo, score.pg, score.gr, score.gd, score.bd,
-                        score.pr, score.minbp, score.option, score.lastupdate });
-            }
-            LR2SongDBExtended.ir_score_refresh_metadata metadata = gateway.LoadIrScoreRefreshMetadata(123);
-            Assert.AreEqual(BmsLibraryIrService.ComputeScoreDigest(first.ScoreTable), metadata.score_digest_sha256);
-            Assert.IsTrue(metadata.updated_at > DateTime.MinValue);
-            string before = CaptureRawIrDatabase(env.SongDbPath);
-            writeConnections = 0;
-            IrScoreTableUpdateResult second = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-
-            Assert.AreEqual("changed", first.SkipReason);
-            Assert.IsFalse(first.Skipped);
-            Assert.AreEqual("score_digest_same", second.SkipReason);
-            Assert.IsTrue(second.Skipped);
-            Assert.AreEqual(1, second.ParsedRows);
-            Assert.AreEqual(1, second.LoadedRows);
-            Assert.AreEqual(hash, second.ScoreTable[0].hash);
-            Assert.IsFalse(second.MetadataUpdated);
-            Assert.AreEqual(0, writeConnections);
-            Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath));
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = previousCulture;
-        }
-    }
-
-    /// <summary>
-    /// 改行だけが増えたXMLは成績digest一致で置換/metadata更新を省き、表面的なXML差分で再保存しない。
-    /// </summary>
-    [TestMethod]
-    public void UpdateIrScoreTableWithMetrics_SameScoreDigestSkipsReplace()
-    {
-        using var env = TempIrEnvironment.Create();
-        var service = new BmsLibraryIrService();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        string hash = "55555555555555555555555555555555";
-        var client = new FakeIrClient(BuildPlayerScoreXml(hash, pg: 600, gr: 25));
-
-        IrScoreTableUpdateResult first = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-        client.PlayerScoreXml = BuildPlayerScoreXml(hash, pg: 600, gr: 25) + "\n";
-        IrScoreTableUpdateResult second = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-
-        Assert.AreEqual("changed", first.SkipReason);
-        Assert.AreEqual("score_digest_same", second.SkipReason);
-        Assert.IsTrue(second.Skipped);
-        Assert.AreEqual(1, second.ParsedRows);
-        Assert.AreEqual(1, second.LoadedRows);
-        Assert.AreEqual(0, second.DbReplaceMs);
-        Assert.IsFalse(second.MetadataUpdated);
-    }
-
-    /// <summary>
-    /// lastupdateだけが変わったXMLは成績一致でDB置換を省き、時刻差だけを成績変更にしない。
-    /// </summary>
-    [TestMethod]
-    public void UpdateIrScoreTableWithMetrics_LastupdateOnlyChangeSkipsReplace()
-    {
-        using var env = TempIrEnvironment.Create();
-        var service = new BmsLibraryIrService();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        string hash = "66666666666666666666666666666666";
-        var client = new FakeIrClient(BuildPlayerScoreXml(hash, pg: 600, gr: 25, lastUpdate: 20260505));
-
-        IrScoreTableUpdateResult first = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-        client.PlayerScoreXml = BuildPlayerScoreXml(hash, pg: 600, gr: 25, lastUpdate: 20260506);
-        IrScoreTableUpdateResult second = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-
-        Assert.AreEqual("changed", first.SkipReason);
-        Assert.AreEqual("score_digest_same", second.SkipReason);
-        Assert.IsTrue(second.Skipped);
-        Assert.AreEqual(1, second.ParsedRows);
-        Assert.AreEqual(1, second.LoadedRows);
-        Assert.AreEqual(0, second.DbReplaceMs);
-    }
-
-    /// <summary>
-    /// 先行取得の成績面を適用し、別clientを再要求/再解析しない。別取得hashで置き換わる誤りを検出する。
-    /// </summary>
-    [TestMethod]
-    public void UpdateIrScoreTableWithMetrics_UsesPrefetchedScoreSnapshotWithoutFetchingAgain()
-    {
-        using var env = TempIrEnvironment.Create();
-        var service = new BmsLibraryIrService();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        string hash = "77777777777777777777777777777777";
-        var prefetchClient = new FakeIrClient(BuildPlayerScoreXml(hash, pg: 500, gr: 100));
-        IrScorePrefetchResult prefetch = service.PrefetchIrScoreTableWithMetrics(123, prefetchClient, PlayerScoreRegex);
-        var fallbackClient = new FakeIrClient(BuildPlayerScoreXml("88888888888888888888888888888888", pg: 1, gr: 1));
-
-        IrScoreTableUpdateResult result = service.UpdateIrScoreTableWithMetrics(123, gateway, fallbackClient, PlayerScoreRegex, prefetch);
-
-        Assert.IsTrue(prefetch.Succeeded);
-        Assert.AreEqual(1, prefetchClient.PlayerScoreXmlRequestCount);
-        Assert.AreEqual(0, fallbackClient.PlayerScoreXmlRequestCount);
-        Assert.IsTrue(result.PrefetchUsed);
-        Assert.AreEqual(0, result.XmlFetchMs);
-        Assert.AreEqual(0, result.XmlParseMs);
-        Assert.AreEqual(0, result.DigestMs);
-        Assert.AreEqual(1, result.ParsedRows);
-        Assert.AreEqual(hash, result.ScoreTable[0].hash);
-    }
-
-    /// <summary>
-    /// 実取得の失敗・判別不能応答は再要求せず失敗を返し、成績全列と全IDのmetadata・保存時刻・構造を保持する。
-    /// 正常0件との判別条件はここへ集約し、起動試験は非採用・独立cache・次要求の接続を分担する。
-    /// </summary>
-    [TestMethod]
-    [DataRow("fetch_failure")]
-    [DataRow("null_body")]
-    [DataRow("empty_body")]
-    [DataRow("unknown_root")]
-    [DataRow("html_error")]
-    [DataRow("wrapped_empty_list")]
-    [DataRow("malformed_declaration")]
-    [DataRow("unreadable_rows")]
-    [DataRow("truncated_row")]
-    public void UpdateIrScoreTableWithMetrics_FailedPrefetchPreservesNonemptyDatabaseWithoutRetry(string responseKind)
-    {
-        using var env = TempIrEnvironment.Create();
-        var service = new BmsLibraryIrService();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        const string hash = "12345678901234567890123456789012";
-        gateway.ReplaceIrScoreTableAndRefreshMetadata([new LR2IRScore(hash)
-        {
-            clearValue = 4, notes = 1000, combo = 900, pg = 321, gr = 45,
-            gd = 10, bd = 2, pr = 1, minbp = 12, option = 32, lastupdate = 20261010
-        }], 123, "retained-digest");
-        gateway.UpsertIrScoreRefreshMetadata(456, "other-player-digest");
-        string before = CaptureRawIrDatabase(env.SongDbPath);
-        string? xml = responseKind switch
-        {
-            "fetch_failure" => null,
-            "null_body" => null,
-            "empty_body" => "",
-            "unknown_root" => "<root></root>",
-            "html_error" => "<html><body>Service unavailable</body></html>",
-            "wrapped_empty_list" => "<unknown><scorelist/></unknown>",
-            "malformed_declaration" => "<?xml garbage?><scorelist/>",
-            "unreadable_rows" => BuildPlayerScoreXml(hash, pg: 1, gr: 1).Replace("<pg>1</pg>", "<pg>2147483648</pg>"),
-            "truncated_row" => "<scorelist>\n\t<score>\n\t\t<hash>" + hash + "</hash>\n\t\t<clear>4</clear>",
-            _ => throw new AssertFailedException("未定義の応答条件です。")
-        };
-        var client = new FakeIrClient(xml);
-        if (responseKind == "fetch_failure")
-        {
-            client.FetchFailure = new IOException("controlled unavailable IR");
-        }
-        IrScorePrefetchResult prefetch = service.PrefetchIrScoreTableWithMetrics(123, client, PlayerScoreRegex);
-
-        IrScoreTableUpdateResult result = service.UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex, prefetch);
-
-        Assert.AreEqual(1, client.PlayerScoreXmlRequestCount, "失敗済みの同じ要求を再取得しない。");
-        Assert.IsFalse(prefetch.Succeeded);
-        Assert.AreEqual(responseKind == "fetch_failure" ? "fetch_failed" : "parse_failed", prefetch.FailureReason);
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.Unavailable, result.Failure);
-        Assert.IsTrue(result.PrefetchUsed);
-        Assert.IsNull(result.ScoreTable);
-        Assert.IsFalse(result.MetadataUpdated);
-        Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath));
-    }
-
-    /// <summary>
-    /// 取得取消はcaller token取消時だけCancelled、未取消ならTimedOutへ分類し、終了取消と期限失敗を混同しない。
-    /// </summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void PrefetchIrScoreTable_ClassifiesDeadlineAndShutdownSeparately(bool shutdown)
-    {
-        using var cancellation = new CancellationTokenSource();
-        var client = new FakeIrClient("") { FetchFailure = new OperationCanceledException() };
-        if (shutdown)
-        {
-            cancellation.Cancel();
-        }
-
-        var service = new BmsLibraryIrService();
-        IrScorePrefetchResult result = service.PrefetchIrScoreTableWithMetrics(123, client, PlayerScoreRegex, cancellation.Token);
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(shutdown ? IrScoreFailure.Cancelled : IrScoreFailure.TimedOut, result.Failure);
-    }
-
-    /// <summary>
-    /// 既知の空scorelist応答は実取得から採用し、空DBの未記録metadataを保存でき、旧成績があれば空へ置換して対象IDの履歴だけ更新する。
-    /// 自己終了・内部空白・BOM/#/XML宣言/rivalnameの代表を分担し、外枠の違いを取得失敗と混同しない。
-    /// </summary>
-    [TestMethod]
-    [DataRow(false, "<scorelist/>")]
-    [DataRow(true, "<scorelist> \r\n\t</scorelist>")]
-    [DataRow(true, "\uFEFF \n#\n<?xml version=\"1.0\" encoding=\"Shift_JIS\"?>\n<scorelist/>\n<rivalname>Player</rivalname>\n\uFEFF")]
-    public void UpdateIrScoreTableWithMetrics_RecognizedEmptyResponseCommitsEmptyScores(bool existingScores, string xml)
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        Assert.IsNull(gateway.LoadIrScoreRefreshMetadata(123));
-        if (existingScores)
-        {
-            gateway.ReplaceIrScoreTableAndRefreshMetadata(
-                [new LR2IRScore { hash = "12345678901234567890123456789012", pg = 321, gr = 45 }], 123, "retained-digest");
-        }
-        gateway.UpsertIrScoreRefreshMetadata(456, "other-player-digest");
-        LR2SongDBExtended.ir_score_refresh_metadata otherMetadata = gateway.LoadIrScoreRefreshMetadata(456);
-        var client = new FakeIrClient(xml);
-
-        IrScoreTableUpdateResult result = new BmsLibraryIrService()
-            .UpdateIrScoreTableWithMetrics(123, gateway, client, PlayerScoreRegex);
-
-        Assert.AreEqual(1, client.PlayerScoreXmlRequestCount);
-        Assert.IsTrue(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.None, result.Failure);
-        Assert.AreEqual(0, result.ScoreTable.Count);
-        Assert.AreEqual(0, gateway.LoadIrScoreRows().Count);
-        Assert.IsTrue(result.MetadataUpdated);
-        Assert.AreEqual(existingScores ? "changed" : "score_digest_same", result.SkipReason);
-        Assert.AreEqual(BmsLibraryIrService.ComputeScoreDigest([]), gateway.LoadIrScoreRefreshMetadata(123).score_digest_sha256);
-        Assert.AreEqual(otherMetadata.score_digest_sha256, gateway.LoadIrScoreRefreshMetadata(456).score_digest_sha256);
-        Assert.AreEqual(otherMetadata.updated_at, gateway.LoadIrScoreRefreshMetadata(456).updated_at);
-    }
-
-    /// <summary>metadata表の読取りが不成立なら異なる取得成績も採用せず、旧スコア・退避metadata・構造を保持する。</summary>
-    [TestMethod]
-    public void CommitPreparedIrScoreTable_MetadataReadFailurePreservesDatabase()
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        const string hash = "12345678901234567890123456789012";
-        gateway.ReplaceIrScoreTableAndRefreshMetadata([new LR2IRScore { hash = hash, pg = 321, gr = 45 }], 123, "retained-digest");
-        var service = new BmsLibraryIrService();
-        IrScorePrefetchResult fetched = service.PrefetchIrScoreTableWithMetrics(
-            123, new FakeIrClient(BuildPlayerScoreXml(hash, pg: 999, gr: 1)), PlayerScoreRegex);
-        Assert.IsTrue(fetched.Succeeded);
-        using (SQLiteConnectionEx db = env.DatabaseScope.OpenProviderConnection(env.SongDbPath))
-        {
-            db.Execute("ALTER TABLE ir_score_refresh_metadata RENAME TO retained_ir_score_refresh_metadata");
-        }
-        bool readFailed = false;
-        try { gateway.LoadIrScoreRefreshMetadata(123); }
-        catch (Exception) { readFailed = true; }
-        Assert.IsTrue(readFailed, "準備した故障が実metadata読取りで観測されません。");
-        string before = CaptureRawIrDatabase(env.SongDbPath, "retained_ir_score_refresh_metadata");
-
-        IrScoreTableUpdateResult result = service.CommitPreparedIrScoreTableWithMetrics(123, gateway, fetched);
-
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.Unavailable, result.Failure);
-        Assert.IsNull(result.ScoreTable);
-        Assert.IsFalse(result.MetadataUpdated);
-        Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath, "retained_ir_score_refresh_metadata"));
-    }
-
-    /// <summary>
-    /// 保存hashの実体化不能は更新失敗で全保存列とmetadata・構造を保持する。
-    /// 未記録metadata＋正常空取得と、metadata digest一致＋正常非空取得の両経路で空成功への変換を検出する。
-    /// </summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void CommitPreparedIrScoreTable_SavedScoreReadFailurePreservesDatabase(bool matchingMetadata)
-    {
-        using var env = TempIrEnvironment.Create();
-        BmsLibraryDbGateway gateway = env.CreateGateway();
-        var service = new BmsLibraryIrService();
-        string xml = matchingMetadata
-            ? BuildPlayerScoreXml("12345678901234567890123456789012", pg: 999, gr: 1)
-            : "<scorelist/>";
-        IrScorePrefetchResult fetched = service.PrefetchIrScoreTableWithMetrics(123, new FakeIrClient(xml), PlayerScoreRegex);
-        Assert.IsTrue(fetched.Succeeded);
-        if (matchingMetadata)
-        {
-            gateway.UpsertIrScoreRefreshMetadata(123, fetched.ScoreDigestSha256);
-        }
-        using (SQLiteConnectionEx db = env.DatabaseScope.OpenProviderConnection(env.SongDbPath))
-        {
-            db.Execute("INSERT INTO ir_score (hash, clear, notes, combo, pg, gr, gd, bd, pr, minbp, option, lastupdate) VALUES ('unmaterializable-hash', 4, 1000, 900, 321, 45, 10, 2, 1, 12, 0, 20261010)");
-        }
-        bool readFailed = false;
-        try { gateway.LoadIrScoreRows(); }
-        catch (Exception) { readFailed = true; }
-        Assert.IsTrue(readFailed, "準備した故障が実スコア読取りで観測されません。");
-        string before = CaptureRawIrDatabase(env.SongDbPath);
-
-        IrScoreTableUpdateResult result = service.CommitPreparedIrScoreTableWithMetrics(123, gateway, fetched);
-
-        Assert.IsFalse(result.Succeeded);
-        Assert.AreEqual(IrScoreFailure.Unavailable, result.Failure);
-        Assert.AreEqual("db_read_failed", result.SkipReason);
-        Assert.IsNull(result.ScoreTable);
-        Assert.IsFalse(result.MetadataUpdated);
-        Assert.AreEqual(before, CaptureRawIrDatabase(env.SongDbPath));
-    }
-
     private static string CaptureRawRankingDatabase(string path)
     {
         var databaseScope = new ApplicationDatabaseScope();
         using SQLiteConnectionEx db = databaseScope.OpenProviderConnection(path, SQLiteOpenFlags.ReadOnly);
         return db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(hash)||','||quote(rank)||','||quote(players_num)||','||quote(lr2id)||','||quote(clear)||','||quote(notes)||','||quote(combo)||','||quote(pg)||','||quote(gr)||','||quote(minbp)||','||quote(average)||','||quote(sigma)||','||quote(lastupdate)||','||quote(lastcacheupdate) AS value FROM ir_data ORDER BY lr2id, hash)");
-    }
-
-    private static string CaptureRawIrDatabase(string path, string metadataTable = "ir_score_refresh_metadata")
-    {
-        var databaseScope = new ApplicationDatabaseScope();
-        using SQLiteConnectionEx db = databaseScope.OpenProviderConnection(path, SQLiteOpenFlags.ReadOnly);
-        string scores = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(hash)||','||quote(clear)||','||quote(notes)||','||quote(combo)||','||quote(pg)||','||quote(gr)||','||quote(gd)||','||quote(bd)||','||quote(pr)||','||quote(minbp)||','||quote(option)||','||quote(lastupdate) AS value FROM ir_score ORDER BY hash)");
-        string metadata = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(lr2id)||','||quote(score_digest_sha256)||','||quote(updated_at) AS value FROM " + metadataTable + " ORDER BY lr2id)");
-        string schema = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(type)||','||quote(name)||','||quote(tbl_name)||','||quote(sql) AS value FROM sqlite_master ORDER BY type, name)");
-        return scores + "\n" + metadata + "\n" + schema;
-    }
-    private static ChartFile CreateFile(string hash)
-    {
-        ChartFile file = ChartTestValues.Empty();
-        file = file with { Md5 = hash };
-        file = file with { Path = hash + ".bms" };
-        return file;
     }
 
     private static BMSScore CreateScore(string hash, ClearType clear, int pg, int gr, int minbp)
@@ -1793,19 +1121,6 @@ public sealed class BmsLibraryIrServiceTests
             great = gr,
             totalnotes = 1000,
             maxcombo = 900,
-            minbp = minbp
-        };
-    }
-
-    private static LR2IRScore CreateIrScore(string hash, ClearType clear, int pg, int gr, int minbp)
-    {
-        return new LR2IRScore(hash)
-        {
-            clear = clear,
-            notes = 1000,
-            combo = 900,
-            pg = pg,
-            gr = gr,
             minbp = minbp
         };
     }
@@ -1850,28 +1165,6 @@ public sealed class BmsLibraryIrServiceTests
                 "INSERT INTO score (sha256, mode, clear, epg, lpg, egr, lgr, notes, combo, minbp, playcount, clearcount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0, 2, 100, 20, 30, 10, 200, 180, 5, 7, 3);
         });
-    }
-
-    private static readonly Regex PlayerScoreRegex = new("\\t<score>\\r?\\n\\t\\t<hash>([a-f0-9]+)</hash>\\r?\\n\\t\\t<clear>(\\d+)</clear>\\r?\\n\\t\\t<notes>(\\d+)</notes>\\r?\\n\\t\\t<combo>(\\d+)</combo>\\r?\\n\\t\\t<pg>(\\d+)</pg>\\r?\\n\\t\\t<gr>(\\d+)</gr>\\r?\\n\\t\\t<gd>(\\d+)</gd>\\r?\\n\\t\\t<bd>(\\d+)</bd>\\r?\\n\\t\\t<pr>(\\d+)</pr>\\r?\\n\\t\\t<minbp>(\\d+)</minbp>\\r?\\n\\t\\t<option>(\\d+)</option>\\r?\\n\\t\\t<lastupdate>(\\d+)</lastupdate>\\r?\\n\\t</score>\\r?\\n", RegexOptions.Compiled);
-
-    private static string BuildPlayerScoreXml(string hash, int pg, int gr, int lastUpdate = 20260505, int clear = 4, int option = 0)
-    {
-        return "<root>\n"
-            + "\t<score>\n"
-            + "\t\t<hash>" + hash + "</hash>\n"
-            + "\t\t<clear>" + clear + "</clear>\n"
-            + "\t\t<notes>1000</notes>\n"
-            + "\t\t<combo>900</combo>\n"
-            + "\t\t<pg>" + pg + "</pg>\n"
-            + "\t\t<gr>" + gr + "</gr>\n"
-            + "\t\t<gd>10</gd>\n"
-            + "\t\t<bd>2</bd>\n"
-            + "\t\t<pr>1</pr>\n"
-            + "\t\t<minbp>12</minbp>\n"
-            + "\t\t<option>" + option + "</option>\n"
-            + "\t\t<lastupdate>" + lastUpdate + "</lastupdate>\n"
-            + "\t</score>\n"
-            + "</root>\n";
     }
 
     private static string BuildRankingCacheXml(DateTime? lastUpdate, IEnumerable<RankingScoreRow> scores, bool appendNul = false)
@@ -1941,29 +1234,6 @@ public sealed class BmsLibraryIrServiceTests
         public int MinBp { get; set; }
     }
 
-    private sealed class FakeIrClient(string? playerScoreXml) : IBmsLibraryIrClient
-    {
-        public string? PlayerScoreXml { get; set; } = playerScoreXml;
-
-        public int PlayerScoreXmlRequestCount { get; private set; }
-
-        public Exception? FetchFailure { get; set; }
-
-        public string? GetPlayerScoresXml(int lr2Id, CancellationToken cancellationToken = default)
-        {
-            PlayerScoreXmlRequestCount++;
-            if (FetchFailure != null)
-            {
-                throw FetchFailure;
-            }
-
-            return PlayerScoreXml;
-        }
-
-
-    }
-
-
     private sealed class TempIrEnvironment : IDisposable
     {
         private readonly TestWorkspace workspace;
@@ -1982,8 +1252,6 @@ public sealed class BmsLibraryIrServiceTests
             songDb.RunInTransaction(() =>
             {
                 BmsLibraryDbGateway.EnsureIrDataSchema(songDb);
-                songDb.CreateTable<LR2SongDBExtended.ir_score>();
-                songDb.CreateTable<LR2SongDBExtended.ir_score_refresh_metadata>();
             });
         }
 

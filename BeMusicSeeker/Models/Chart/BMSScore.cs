@@ -1,7 +1,6 @@
 using System;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
-using SQLite;
 
 namespace BeMusicSeeker.Models;
 
@@ -36,8 +35,6 @@ public class BMSScore : LR2ScoreDB.score
     private double? _stddevVal;
 
     private double? _scoreDifficulty;
-
-    private bool isLr2IrScoreUnsent;
 
     internal static IDisposable SuppressPropertyChangedScope()
     {
@@ -135,31 +132,8 @@ public class BMSScore : LR2ScoreDB.score
         }
     }
 
-    [Ignore]
-    public bool IsLr2IrScoreUnsent
-    {
-        get
-        {
-            return isLr2IrScoreUnsent;
-        }
-        set
-        {
-            if (isLr2IrScoreUnsent != value)
-            {
-                isLr2IrScoreUnsent = value;
-                RaisePropertyChanged("IsLr2IrScoreUnsent");
-            }
-        }
-    }
-
     public BMSScore()
     {
-    }
-
-    /// <summary>本人IRの成績を採用し、その得点・ノート数に対応するDJレベルと整数率を持つ成績を作ります。</summary>
-    public BMSScore(LR2IRScore _lr2irScore)
-    {
-        Overwrite(_lr2irScore);
     }
 
     /// <summary>順位cacheの成績と順位を採用し、その得点・ノート数に対応するDJレベルと整数率を持つ成績を作ります。</summary>
@@ -190,23 +164,6 @@ public class BMSScore : LR2ScoreDB.score
         {
             scoreDifficulty = 100.0 * (1.0 - (average + sigma) / (double)(2 * base.totalnotes));
         }
-    }
-
-    /// <summary>本人IRの対象成績と派生値を採用します。順位・偏差値・未送信状態は既存の呼出側の判断に委ねます。</summary>
-    public void Overwrite(LR2IRScore _lr2irScore)
-    {
-        base.hash = _lr2irScore.hash;
-        base.clear = _lr2irScore.clear;
-        base.totalnotes = _lr2irScore.notes;
-        base.maxcombo = _lr2irScore.combo;
-        base.perfect = _lr2irScore.pg;
-        base.great = _lr2irScore.gr;
-        base.good = _lr2irScore.gd;
-        base.bad = _lr2irScore.bd;
-        base.poor = _lr2irScore.pr;
-        base.minbp = _lr2irScore.minbp;
-        base.op_history = _lr2irScore.option;
-        UpdateDerivedScoreValues();
     }
 
     /// <summary>順位cacheの成績と順位を採用し、採用後の得点・ノート数からDJレベルと整数率を揃えます。</summary>

@@ -74,7 +74,6 @@ internal sealed class SettingsScenarioFixture : IAsyncDisposable
             values.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
             values.PlaylistDefaultIgnoreFolderOutput = 4095;
             values.UpdateLr2IrRankingCacheOnStartup = false;
-            values.EnableDownloadLr2IrScoreAndDetectUnsent = false;
             values.UseBeatorajaScoreDb = false;
             values.EnableBeatorajaBmtOutput = false;
             values.UseExternalPanelImage = false;

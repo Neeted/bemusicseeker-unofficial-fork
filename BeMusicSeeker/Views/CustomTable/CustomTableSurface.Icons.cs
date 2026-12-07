@@ -170,9 +170,6 @@ internal sealed partial class CustomTableSurface
                         1.5f,
                         CustomTableRenderResources.RoundCapStroke);
                     break;
-                case CustomTableStatusIconKind.ScoreUnsent:
-                    DrawRefreshIcon(iconBrush, iconRect);
-                    break;
             }
         }
         finally
@@ -281,27 +278,6 @@ internal sealed partial class CustomTableSurface
         Pen pen = enabled ? palette.CheckBoxCheck : palette.CheckBoxDisabledCheck;
         D2D.ID2D1SolidColorBrush brush = display.GetBrush(pen.Brush) ?? ResolveTextBrush(null);
         return (brush, (float)pen.Thickness);
-    }
-
-    private void DrawRefreshIcon(D2D.ID2D1Brush brush, Rect rect)
-    {
-        Vector2 start = ToVector(rect.Right - 2d, rect.Top + rect.Height * 0.45d);
-        Vector2 end = ToVector(rect.Left + 2d, rect.Top + rect.Height * 0.58d);
-        using D2D.ID2D1PathGeometry arc = CreateGeometry(sink =>
-        {
-            sink.BeginFigure(start, D2D.FigureBegin.Hollow);
-            sink.AddArc(new D2D.ArcSegment
-            {
-                Point = end,
-                Size = new Vortice.Mathematics.Size((float)(rect.Width * 0.42d), (float)(rect.Height * 0.42d)),
-                RotationAngle = 0f,
-                SweepDirection = D2D.SweepDirection.CounterClockwise,
-                ArcSize = D2D.ArcSize.Large
-            });
-            sink.EndFigure(D2D.FigureEnd.Open);
-        });
-        target.DrawGeometry(arc, brush, 1.5f, CustomTableRenderResources.RoundCapStroke);
-        FillTriangle(brush, end, new Vector2(end.X + 4f, end.Y - 1f), new Vector2(end.X + 2f, end.Y + 3f));
     }
 
     private void DrawTrianglePair(D2D.ID2D1Brush brush, Rect rect, bool forward)

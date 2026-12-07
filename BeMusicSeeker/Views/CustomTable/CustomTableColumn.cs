@@ -121,6 +121,7 @@ internal sealed class CustomTableTextStyle
     }
 }
 
+/// <summary>譜面一覧で使う再生・検索状態のアイコンです。</summary>
 internal enum CustomTableStatusIconKind
 {
     None,
@@ -129,8 +130,7 @@ internal enum CustomTableStatusIconKind
     Play,
     Loading,
     Pause,
-    Searching,
-    ScoreUnsent
+    Searching
 }
 
 public sealed class CustomTableColumn
@@ -786,10 +786,6 @@ internal static class CustomTableColumnFactory
         {
             return CustomTableStatusIconKind.Searching;
         }
-        if (status.HasFlag(ChartFileStatus.SCORE_UNSENT))
-        {
-            return CustomTableStatusIconKind.ScoreUnsent;
-        }
         return CustomTableStatusIconKind.None;
     }
 
@@ -828,10 +824,6 @@ internal static class CustomTableColumnFactory
         if (status.HasFlag(ChartFileStatus.SEARCHING))
         {
             return Resources.Tooltip_searching;
-        }
-        if (status.HasFlag(ChartFileStatus.SCORE_UNSENT))
-        {
-            return Resources.Tooltip_score_unsent;
         }
         return null;
     }

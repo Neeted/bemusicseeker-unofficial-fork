@@ -195,7 +195,7 @@ internal static class ChartFileProjection
         };
     }
 
-    /// <summary>スコアを差し替え、同じ不変リソース結果を共有します。</summary>
+    /// <summary>スコアを差し替え、譜面の表示状態と不変リソース結果を引き継ぎます。</summary>
     internal static ChartFile WithScore(ChartFile source, ChartScoreSnapshot score)
     {
         if (source == null)
@@ -203,14 +203,9 @@ internal static class ChartFileProjection
             return null;
         }
 
-        score ??= source.Score;
-        ChartFileStatus status = score?.IsLr2IrScoreUnsent == true
-            ? source.Status | ChartFileStatus.SCORE_UNSENT
-            : source.Status & ~ChartFileStatus.SCORE_UNSENT;
         return source with
         {
-            Score = score,
-            Status = status
+            Score = score ?? source.Score
         };
     }
 

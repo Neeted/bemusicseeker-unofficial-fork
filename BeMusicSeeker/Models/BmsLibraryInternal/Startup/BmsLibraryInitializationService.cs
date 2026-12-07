@@ -1924,10 +1924,7 @@ internal sealed class BmsLibraryInitializationService
             };
         }
 
-        var result = new ScoreTableLoadResult
-        {
-            EnableDownloadLr2IrScoreAndDetectUnsent = options?.EnableDownloadLr2IrScoreAndDetectUnsent ?? false
-        };
+        var result = new ScoreTableLoadResult();
 
         if (options?.UseBeatorajaScoreDb == true)
         {

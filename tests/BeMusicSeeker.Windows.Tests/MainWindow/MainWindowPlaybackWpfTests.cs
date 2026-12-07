@@ -412,7 +412,7 @@ public sealed class MainWindowPlaybackWpfTests
                     ChartFile chart = (ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, Md5 = new string('a', 32), RawTitle = "Bmson" });
                     PlaylistDetailRow first = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry { memo = "original" }, chart,
-                        new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true }, null, null).CreateViewRow();
+                        new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, null, null).CreateViewRow();
                     PlaylistDetailRow duplicate = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry(), chart, null, null, null).CreateViewRow();
                     var rows = new List<object> { first, duplicate };
@@ -504,7 +504,7 @@ public sealed class MainWindowPlaybackWpfTests
                         Assert.AreSame(rows, viewModel.MainChartList.Rows);
                         Assert.AreSame(rows, table.ItemsSource);
                         Assert.AreEqual(212, first.score);
-                        Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, first.status);
+                        Assert.AreEqual(ChartFileStatus.NONE, first.status);
                         Assert.AreSame(first, rows[0]);
                         Assert.AreSame(duplicate, rows[1]);
                         Assert.AreEqual(selectedIndex, table.SelectedIndex);

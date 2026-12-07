@@ -51,7 +51,6 @@ internal static class StandaloneLibraryDatabase
         songDb.CreateTable<LR2SongDB.folder>();
         songDb.CreateTable<LR2SongDBExtended.install>();
         BmsLibraryDbGateway.EnsureMaintenanceSchema(songDb);
-        songDb.CreateTable<LR2SongDBExtended.ir_score>();
         BmsLibraryDbGateway.EnsureIrDataSchema(songDb);
     }
 }

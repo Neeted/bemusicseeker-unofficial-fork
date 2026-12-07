@@ -293,7 +293,7 @@ public sealed class CustomTableRenderingTests
         {
             var columns = new List<CustomTableColumn> { Column("Download", 40, text: _ => "d", foreground: _ => Brushes.Red, kind: CustomTableCellKind.DownloadIcon) };
             string[] kinds = [nameof(CustomTableStatusIconKind.Forward), nameof(CustomTableStatusIconKind.Backward), nameof(CustomTableStatusIconKind.Play), nameof(CustomTableStatusIconKind.Loading),
-                nameof(CustomTableStatusIconKind.Pause), nameof(CustomTableStatusIconKind.Searching), nameof(CustomTableStatusIconKind.ScoreUnsent)];
+                nameof(CustomTableStatusIconKind.Pause), nameof(CustomTableStatusIconKind.Searching)];
             columns.AddRange(kinds.Select(kind => Column(kind, 40, text: _ => kind, foreground: _ => Brushes.Red, kind: CustomTableCellKind.StatusIcon)));
             columns.Add(Column("On", 40, foreground: _ => Brushes.Red, kind: CustomTableCellKind.CheckBox, isChecked: _ => true));
             columns.Add(Column("Off", 40, foreground: _ => Brushes.Red, kind: CustomTableCellKind.CheckBox, isChecked: _ => false));

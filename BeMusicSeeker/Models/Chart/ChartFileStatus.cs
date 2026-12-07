@@ -2,9 +2,7 @@ using System;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>
-/// Represents chart-row runtime status flags used by list and playlist display rows.
-/// </summary>
+/// <summary>一覧とプレイリストの表示行で使う再生・検索の状態です。</summary>
 [Flags]
 internal enum ChartFileStatus
 {
@@ -15,6 +13,5 @@ internal enum ChartFileStatus
     FORWARD = 8,
     BACKWARD = 0x10,
     PLAYALL = 0x1F,
-    SEARCHING = 0x400,
-    SCORE_UNSENT = 0x800
+    SEARCHING = 0x400
 }

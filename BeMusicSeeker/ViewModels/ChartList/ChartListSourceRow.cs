@@ -367,8 +367,7 @@ internal sealed class ChartListSourceRow
             && string.Equals(left.RankingString, right.RankingString, StringComparison.Ordinal)
             && left.RankingLastUpdate == right.RankingLastUpdate
             && left.StdDevVal == right.StdDevVal
-            && left.ScoreDifficulty == right.ScoreDifficulty
-            && left.IsLr2IrScoreUnsent == right.IsLr2IrScoreUnsent;
+            && left.ScoreDifficulty == right.ScoreDifficulty;
     }
 
     private static bool HasWarningProjection(ChartFileTransientState state)

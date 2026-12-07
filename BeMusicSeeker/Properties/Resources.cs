@@ -414,8 +414,6 @@ public class Resources
 
     public static string Details_update_lr2ir_ranking_cache_on_startup => ResourceManager.GetString("Details_update_lr2ir_ranking_cache_on_startup", resourceCulture);
 
-    public static string Details_download_lr2ir_score_and_detect_unsent => ResourceManager.GetString("Details_download_lr2ir_score_and_detect_unsent", resourceCulture);
-
     public static string Details_test_notcheck_playlists => ResourceManager.GetString("Details_test_notcheck_playlists", resourceCulture);
 
     public static string Details_test_db_read_optimized_pragmas => ResourceManager.GetString("Details_test_db_read_optimized_pragmas", resourceCulture);
@@ -1501,8 +1499,6 @@ public class Resources
 
     public static string Tooltip_rewind => ResourceManager.GetString("Tooltip_rewind", resourceCulture);
 
-    public static string Tooltip_score_unsent => ResourceManager.GetString("Tooltip_score_unsent", resourceCulture);
-
     public static string Tooltip_searching => ResourceManager.GetString("Tooltip_searching", resourceCulture);
 
     public static string Tooltip_view_mode => ResourceManager.GetString("Tooltip_view_mode", resourceCulture);
@@ -1633,9 +1629,6 @@ public class Resources
     public static string MessageBoxTitle_Confirm => ResourceManager.GetString("MessageBoxTitle_Confirm", resourceCulture);
 
 
-
-
-    public static string Error_LR2ScoreDBNotConnected => ResourceManager.GetString("Error_LR2ScoreDBNotConnected", resourceCulture);
 
 
     public static string Warning_AlreadyInstalled => ResourceManager.GetString("Warning_AlreadyInstalled", resourceCulture);

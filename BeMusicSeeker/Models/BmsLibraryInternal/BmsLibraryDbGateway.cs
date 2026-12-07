@@ -803,8 +803,7 @@ internal sealed class BmsLibraryDbGateway(
     }
 
     /// <summary>
-    /// アプリ所有の表と索引を明示的に準備し、通常読取り前に本人スコアの刷新履歴表を用意します。
-    /// 既存の刷新履歴・本人スコア・楽曲行は保持します。
+    /// アプリが利用する表と索引を明示的に準備し、現行のスキーマ版を記録します。
     /// </summary>
     public void EnsureAppOwnedSchema()
     {
@@ -813,8 +812,7 @@ internal sealed class BmsLibraryDbGateway(
     }
 
     /// <summary>
-    /// ライブラリの起動後に必要な表と索引を明示的に準備します。
-    /// 初回の刷新履歴読取り前に保存先を作成し、繰返し準備しても既存の刷新履歴・本人スコア・楽曲行は保持します。
+    /// ライブラリの起動後の処理に必要な表と索引を準備し、通常処理で使う楽曲・メンテナンス・順位・譜面情報の構造を揃えます。
     /// </summary>
     /// <remarks>
     /// 同じ接続の一トランザクションで準備し、DDLごとの確定による共通DBロックの占有を減らします。
@@ -829,8 +827,6 @@ internal sealed class BmsLibraryDbGateway(
             connection.CreateTable<LR2SongDB.folder>();
             connection.CreateTable<LR2SongDBExtended.install>();
             EnsureMaintenanceSchema(connection);
-            connection.CreateTable<LR2SongDBExtended.ir_score>();
-            connection.CreateTable<LR2SongDBExtended.ir_score_refresh_metadata>();
             EnsureIrDataSchema(connection);
             EnsureChartInfoSchema(connection);
         });
@@ -856,8 +852,7 @@ internal sealed class BmsLibraryDbGateway(
     }
 
     /// <summary>
-    /// アプリ所有の構造を明示的に修復し、刷新履歴表がないDBでも初回読取り・保存を可能にします。
-    /// 既存の刷新履歴・本人スコア・楽曲行は保持します。
+    /// アプリが利用する表と索引を修復し、既存の対応表から再利用できる譜面ダイジェストを引き継いで現行のスキーマ版を記録します。
     /// </summary>
     public void RepairAppOwnedSchema()
     {
@@ -1891,53 +1886,6 @@ internal sealed class BmsLibraryDbGateway(
         return LoadIrDataWithMetrics(lr2Id).Rows;
     }
 
-    public List<LR2IRScore> LoadIrScoreRows()
-    {
-        return LoadIrScoreRowsWithMetrics().Rows;
-    }
-
-    public IrScoreRowsLoadResult LoadIrScoreRowsWithMetrics()
-    {
-        var result = new IrScoreRowsLoadResult();
-        using LR2SongDBExtended songDb = OpenSongDbReadOnly();
-        result.ReadOnly = songDb.IsReadOnlyConnection;
-        result.DbLockWaitMs = songDb.ProcessLockWaitMs;
-        result.Rows.AddRange(songDb.Query<LR2IRScore>("SELECT * FROM " + SQLiteTable<LR2SongDBExtended.ir_score>.GetTableName() + ";"));
-        return result;
-    }
-
-    public LR2SongDBExtended.ir_score_refresh_metadata LoadIrScoreRefreshMetadata(int lr2Id)
-    {
-        return LoadIrScoreRefreshMetadata(lr2Id, out _);
-    }
-
-    public LR2SongDBExtended.ir_score_refresh_metadata LoadIrScoreRefreshMetadata(int lr2Id, out long dbLockWaitMs)
-    {
-        using LR2SongDBExtended songDb = OpenSongDbReadOnly();
-        dbLockWaitMs = songDb.ProcessLockWaitMs;
-        return songDb.Table<LR2SongDBExtended.ir_score_refresh_metadata>().FirstOrDefault(row => row.lr2id == lr2Id);
-    }
-
-    /// <summary>実保存成績が同内容の場合に、対象IDの刷新履歴だけを専用transactionで確定します。</summary>
-    /// <param name="lr2Id">刷新履歴の対象プレイヤーID。</param>
-    /// <param name="scoreDigestSha256">実保存成績と一致を確認した取得成績のdigest。</param>
-    /// <remarks>他IDの履歴を保持し、通常の保存失敗は呼出元へ伝播します。</remarks>
-    public void UpsertIrScoreRefreshMetadata(int lr2Id, string scoreDigestSha256)
-    {
-        ExecuteSongDbTransaction(songDb => UpsertIrScoreRefreshMetadata(songDb, lr2Id, scoreDigestSha256));
-    }
-
-    private static void UpsertIrScoreRefreshMetadata(LR2SongDBExtended songDb, int lr2Id, string scoreDigestSha256)
-    {
-        songDb.CreateTable<LR2SongDBExtended.ir_score_refresh_metadata>();
-        songDb.InsertOrReplace(new LR2SongDBExtended.ir_score_refresh_metadata
-        {
-            lr2id = lr2Id,
-            score_digest_sha256 = scoreDigestSha256 ?? string.Empty,
-            updated_at = DateTime.UtcNow
-        }, typeof(LR2SongDBExtended.ir_score_refresh_metadata));
-    }
-
     public IrDataLoadResult LoadIrDataWithMetrics(int lr2Id)
     {
         var result = new IrDataLoadResult();
@@ -2006,38 +1954,6 @@ internal sealed class BmsLibraryDbGateway(
             deduplicated[entry.hash + "\u001f" + entry.lr2id] = entry;
         }
         return [.. deduplicated.Values];
-    }
-
-    /// <summary>本人スコア全体と対象IDの刷新履歴を同じ接続・transactionで一体保存します。</summary>
-    /// <param name="scoreTable">置換する本人スコア。正常空も保存します。</param>
-    /// <param name="lr2Id">刷新履歴の対象プレイヤーID。</param>
-    /// <param name="scoreDigestSha256">置換する取得成績のdigest。</param>
-    /// <remarks>他IDの履歴を保持し、statement・commitの通常失敗は呼出元へ伝播します。</remarks>
-    public void ReplaceIrScoreTableAndRefreshMetadata(IEnumerable<LR2IRScore> scoreTable, int lr2Id, string scoreDigestSha256)
-    {
-        List<LR2IRScore> entries = [.. (scoreTable ?? []).Where(score => score != null)];
-        ExecuteSongDbTransaction(delegate (LR2SongDBExtended songDb)
-        {
-            songDb.DropTable<LR2SongDBExtended.ir_score>();
-            songDb.CreateTable<LR2SongDBExtended.ir_score>();
-            if (entries.Count > 0)
-            {
-                songDb.InsertAll(entries, typeof(LR2SongDBExtended.ir_score));
-            }
-            songDb.CreateIndex("ir_score_idx_unsent", SQLiteTable<LR2SongDBExtended.ir_score>.GetTableName(),
-            [
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.hash),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.clear),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.combo),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.pg),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.gr),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.gd),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.bd),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.pr),
-                SQLiteTable<LR2SongDBExtended.ir_score>.GetColumnName(e => e.minbp)
-            ]);
-            UpsertIrScoreRefreshMetadata(songDb, lr2Id, scoreDigestSha256);
-        });
     }
 
     internal static void EnsureBmsonSchema(LR2SongDBExtended songDb)
@@ -2216,7 +2132,6 @@ internal sealed class BmsLibraryDbGateway(
 
     /// <summary>
     /// 借用済み song.db connection 上で app-owned schema を準備します。
-    /// 通常読取りが表を作成せずに済むよう、本人スコアの刷新履歴表もここで用意します。
     /// transaction の開始、commit、rollback は呼び出し側の owner が行います。
     /// </summary>
     internal static void EnsureAppOwnedSchema(LR2SongDBExtended songDb)
@@ -2234,7 +2149,6 @@ internal sealed class BmsLibraryDbGateway(
         EnsureBmsonSchema(songDb);
         EnsureMaintenanceSchema(songDb);
         EnsureChartInfoSchemaOnConnection(songDb, stampVersion);
-        songDb.CreateTable<LR2SongDBExtended.ir_score_refresh_metadata>();
         EnsureIrDataSchema(songDb);
         EnsureSongLookupIndexes(songDb);
         EnsureLr2SongDbSyncStatusSchema(songDb);

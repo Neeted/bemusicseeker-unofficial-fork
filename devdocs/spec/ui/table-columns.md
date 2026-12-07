@@ -329,7 +329,7 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 
 | 対象 | 説明 |
 | --- | --- |
-| メイン一覧の `Status` | `PLAY`、`LOADING`、`PAUSE`、`FORWARD`、`BACKWARD`、`SEARCHING`、`SCORE_UNSENT` の説明。`NONE` は出さない |
+| メイン一覧の `Status` | `PLAY`、`LOADING`、`PAUSE`、`FORWARD`、`BACKWARD`、`SEARCHING` の説明。`NONE` は出さない |
 | `Url1` / `Url2` | `UrlToolTipText` / `UrlDiffToolTipText` |
 | `Warning` | 詳細な `WarningTooltipText`。セルは短い `WarningDigestText` |
 | `Comment` / `Memo` | それぞれの文字列 |

@@ -3168,22 +3168,6 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent
-    {
-        get
-        {
-            return ApplicationSettings.EnableDownloadLr2IrScoreAndDetectUnsent;
-        }
-        set
-        {
-            if (ApplicationSettings.EnableDownloadLr2IrScoreAndDetectUnsent != value)
-            {
-                if (!TryCommitSetting(nameof(EnableDownloadLr2IrScoreAndDetectUnsent), (nameof(Settings.EnableDownloadLr2IrScoreAndDetectUnsent), value))) { return; }
-                RaisePropertyChanged("EnableDownloadLr2IrScoreAndDetectUnsent");
-            }
-        }
-    }
-
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get
