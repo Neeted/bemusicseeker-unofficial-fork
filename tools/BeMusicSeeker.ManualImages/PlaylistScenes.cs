@@ -20,22 +20,22 @@ internal static partial class PlaylistScenes
     private static readonly string[] Folders = ["Beginner", "Normal", "Hyper", "Another"];
     private static readonly SampleChart[] Charts =
     [
-        new("Alpenglow", "Nacre", 2, 0, 540, ClearType.FC, RankType.AAA, 96),
-        new("City in the Clouds", "Mosslight", 2, 0, 618, ClearType.HARD, RankType.AA, 87),
-        new("Paper Comet", "Sora Lane", 3, 0, 696, ClearType.CLEAR, RankType.A, 81),
-        new("Quiet Signal", "Field Unit", 3, 0, 742, ClearType.NO_PLAY, RankType.INVALID, 0),
-        new("Glass Current", "Aster Field", 4, 1, 836, ClearType.FC, RankType.AAA, 93),
-        new("Aurora Relay", "Mira Vale", 5, 1, 962, ClearType.HARD, RankType.AA, 86),
-        new("Harbor Lights", "North Quay", 5, 1, 1034, ClearType.EASY, RankType.A, 79),
-        new("Silver Meridian", "Lumen Drift", 6, 1, 1120, ClearType.NO_SONG, RankType.INVALID, 0),
-        new("Frostline Express", "Juniper Static", 7, 2, 1275, ClearType.HARD, RankType.AAA, 91),
-        new("After the Rain", "Nacre", 7, 2, 1328, ClearType.HARD, RankType.AA, 87),
-        new("Tidal Circuit", "Field Unit", 8, 2, 1480, ClearType.CLEAR, RankType.A, 80),
-        new("Lantern District", "Kite Harbour", 9, 2, 1534, ClearType.FAILED, RankType.B, 71),
-        new("Orbit Bloom", "Mira Vale", 10, 3, 1610, ClearType.EASY, RankType.A, 78),
-        new("Velvet Horizon", "North Quay", 10, 3, 1732, ClearType.FAILED, RankType.B, 70),
-        new("Midnight Atlas", "Sora Lane", 11, 3, 1875, ClearType.NO_PLAY, RankType.INVALID, 0),
-        new("Blue Hour Echo", "Aster Field", 12, 3, 2048, ClearType.NO_SONG, RankType.INVALID, 0)
+        new("Alpenglow", "Nacre", 2, 0, 540, ClearType.FC, 96),
+        new("City in the Clouds", "Mosslight", 2, 0, 618, ClearType.HARD, 87),
+        new("Paper Comet", "Sora Lane", 3, 0, 696, ClearType.CLEAR, 81),
+        new("Quiet Signal", "Field Unit", 3, 0, 742, ClearType.NO_PLAY, 0),
+        new("Glass Current", "Aster Field", 4, 1, 836, ClearType.FC, 93),
+        new("Aurora Relay", "Mira Vale", 5, 1, 962, ClearType.HARD, 86),
+        new("Harbor Lights", "North Quay", 5, 1, 1034, ClearType.EASY, 79),
+        new("Silver Meridian", "Lumen Drift", 6, 1, 1120, ClearType.NO_SONG, 0),
+        new("Frostline Express", "Juniper Static", 7, 2, 1275, ClearType.HARD, 91),
+        new("After the Rain", "Nacre", 7, 2, 1328, ClearType.HARD, 87),
+        new("Tidal Circuit", "Field Unit", 8, 2, 1480, ClearType.CLEAR, 80),
+        new("Lantern District", "Kite Harbour", 9, 2, 1534, ClearType.FAILED, 71),
+        new("Orbit Bloom", "Mira Vale", 10, 3, 1610, ClearType.EASY, 78),
+        new("Velvet Horizon", "North Quay", 10, 3, 1732, ClearType.FAILED, 70),
+        new("Midnight Atlas", "Sora Lane", 11, 3, 1875, ClearType.NO_PLAY, 0),
+        new("Blue Hour Echo", "Aster Field", 12, 3, 2048, ClearType.NO_SONG, 0)
     ];
 
     /// <summary>撮影対象の一覧と8場面の表示操作を、共有STA上で実行します。</summary>
@@ -274,7 +274,8 @@ internal static partial class PlaylistScenes
         SampleChart sample = Charts[index];
         ChartScoreSnapshot score = sample.Percent == 0
             ? new ChartScoreSnapshot(sample.Clear)
-            : new ChartScoreSnapshot(sample.Clear, sample.Rank, sample.ExScore, sample.Percent,
+            : new ChartScoreSnapshot(sample.Clear, ScoreValueCalculator.CalculateRank(sample.ExScore, sample.Notes),
+                sample.ExScore, ScoreValueCalculator.CalculateRatePercent(sample.ExScore, sample.Notes),
                 sample.Notes, 15 + index * 2, sample.Notes - 38 - index * 9);
         return new ChartFile(ChartFileKind.Bms, $@"C:\BMS\{sample.Title}\chart.bms", Hash(index),
             (index + 100).ToString("x64", CultureInfo.InvariantCulture), sample.Title, sample.Title, sample.Artist,
@@ -284,7 +285,7 @@ internal static partial class PlaylistScenes
 
     private static string Hash(int index) => (index + 100).ToString("x32", CultureInfo.InvariantCulture);
 
-    private sealed record SampleChart(string Title, string Artist, int Level, int Folder, int Notes, ClearType Clear, RankType Rank, int Percent)
+    private sealed record SampleChart(string Title, string Artist, int Level, int Folder, int Notes, ClearType Clear, int Percent)
     {
         internal int ExScore => Notes * 2 * Percent / 100;
     }

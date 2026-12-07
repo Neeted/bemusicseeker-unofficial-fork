@@ -118,7 +118,7 @@ SCORE・BP・COMBO・CLEAR更新とクリア内訳は、所持・metadata解決�
 | `hash:` | 取得元の生のハッシュ。LR2ではMD5、beatorajaとBMZではSHA-256。 |
 | `sha256:` | 履歴が持つSHA-256、または目録から対応付けたSHA-256。beatorajaとBMZは未所持の譜面でも検索できる。 |
 | `type:` / `kind:` | 更新種別（`Kind`）とLR2の `score_write_type`。主名は `type:`、互換の別名は `kind:`。 |
-| `clear:` / `oldclear:` / `newclear:` | LR2のベストクリアの、変更前後・変更前・変更後の表示。`HC` などの既存のクリア種別の別名を使える。 |
+| `clear:` / `oldclear:` / `newclear:` | 各取得元の履歴行のベストクリア。`clear:HC` は更新前後どちらか、`oldclear:HC` は更新前、`newclear:HC` は更新後がHARDの行に一致する。`defined` / `undefined` は `oldclear:` では更新前、ほかの2項目では更新後の値の有無を調べる。 |
 | `finalized:` | 確定状態。`true` / `false`、`1` / `0`、`finalized` / `unfinalized` / `pending` を真偽値として扱う。 |
 | `source:` | 取得元の表示名とパス。 |
 | `date:` / `year:` / `month:` | ローカルの日時。次の表の書式で完全一致する。 |

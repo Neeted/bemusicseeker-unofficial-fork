@@ -260,8 +260,8 @@ title:alpha|beta
 | `folder` | FOLDER欄の表示名 |
 | `playlist` / `ref` / `table` | 参照しているプレイリスト名 |
 | `md5` | MD5 |
-| `hash` | 履歴に記録されたハッシュ値。LR2ではMD5、beatorajaではSHA256 |
-| `sha256` | SHA256 |
+| `hash` | 履歴に記録されたハッシュ値。LR2 は MD5、beatoraja と BMZ Player は SHA-256。未所持の単曲も検索できます |
+| `sha256` | SHA-256。beatoraja と BMZ Player は未所持の履歴も検索できます |
 | `date` | プレイ日時 |
 | `year` | プレイ年 |
 | `month` | プレイ月。`2026-08`、`2026/08`、`8` など |
@@ -315,6 +315,10 @@ rank:undefined
 
 譜面解析やスコアの情報がまだない場合は `undefined` に一致します。メインの譜面一覧とプレイリスト詳細では、`clear` は NO SONG や NO PLAY も1つの状態として扱うため、`clear:undefined` には一致しません。プレイログの `clear:defined` は、更新後のクリア状態が記録されている行を表示します。
 
+たとえば BMZ Player のランプだけが残る譜面は、譜面一覧・プレイリスト詳細で `score:undefined` に一致します。EX スコアが記録された0点の譜面は `score:0` で探せます。EX スコアがあっても採点ノーツ数が分からず DJ レベルを計算できない場合は、`score:defined rank:undefined` に一致します。
+
+通常の譜面一覧とプレイリスト詳細で、`rank:np` は現在未プレイの譜面、`clear:np` はクリア状態が `NO PLAY` の譜面に一致します。たとえば BMZ Player の `NO PLAY` に記録済みの0点があり、ランクが F と分かる譜面は、`clear:np rank:f` で探せます。プレイ済みでランクが不明な譜面だけを探すときは `rank:undefined -rank:np` を使います。
+
 ### 候補から選べる主な検索値
 
 | 検索対象 | 主な検索値 |
@@ -322,7 +326,7 @@ rank:undefined
 | `difficulty` | `beginner`、`normal`、`hyper`、`another`、`insane` |
 | `judge` | `veryhard`、`hard`、`normal`、`easy`、`veryeasy` |
 | `feature` | `ln`、`mine`、`random`、`lnmode`、`cn`、`hcn`、`stop`、`scroll` |
-| `rank` / `djlevel` / `dj` | `F`、`E`、`D`、`C`、`B`、`A`、`AA`、`AAA`、`MAX` |
+| `rank` / `djlevel` / `dj` | `F`、`E`、`D`、`C`、`B`、`A`、`AA`、`AAA`、`MAX`、`NP` |
 | プレイログの `type` / `kind` | `score`、`bp`、`clear`、`combo`、`play` |
 | プレイログの `finalized` | `true`、`false` |
 | プレイリスト詳細の `base` | `true`、`false` |

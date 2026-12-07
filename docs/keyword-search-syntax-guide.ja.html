@@ -909,11 +909,11 @@ title:alpha|beta
 </tr>
 <tr>
 <td style="text-align: left;"><code>hash</code></td>
-<td style="text-align: left;">履歴に記録されたハッシュ値。LR2ではMD5、beatorajaではSHA256</td>
+<td style="text-align: left;">履歴に記録されたハッシュ値。LR2 は MD5、beatoraja と BMZ Player は SHA-256。未所持の単曲も検索できます</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>sha256</code></td>
-<td style="text-align: left;">SHA256</td>
+<td style="text-align: left;">SHA-256。beatoraja と BMZ Player は未所持の履歴も検索できます</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>date</code></td>
@@ -982,6 +982,8 @@ score:defined
 rank:undefined
 </code></pre></div>
 <p>譜面解析やスコアの情報がまだない場合は <code>undefined</code> に一致します。メインの譜面一覧とプレイリスト詳細では、<code>clear</code> は NO SONG や NO PLAY も1つの状態として扱うため、<code>clear:undefined</code> には一致しません。プレイログの <code>clear:defined</code> は、更新後のクリア状態が記録されている行を表示します。</p>
+<p>たとえば BMZ Player のランプだけが残る譜面は、譜面一覧・プレイリスト詳細で <code>score:undefined</code> に一致します。EX スコアが記録された0点の譜面は <code>score:0</code> で探せます。EX スコアがあっても採点ノーツ数が分からず DJ レベルを計算できない場合は、<code>score:defined rank:undefined</code> に一致します。</p>
+<p>通常の譜面一覧とプレイリスト詳細で、<code>rank:np</code> は現在未プレイの譜面、<code>clear:np</code> はクリア状態が <code>NO PLAY</code> の譜面に一致します。たとえば BMZ Player の <code>NO PLAY</code> に記録済みの0点があり、ランクが F と分かる譜面は、<code>clear:np rank:f</code> で探せます。プレイ済みでランクが不明な譜面だけを探すときは <code>rank:undefined -rank:np</code> を使います。</p>
 <h3 id="候補から選べる主な検索値">候補から選べる主な検索値</h3>
 <div class="table-scroll"><table>
 <thead>
@@ -1005,7 +1007,7 @@ rank:undefined
 </tr>
 <tr>
 <td style="text-align: left;"><code>rank</code> / <code>djlevel</code> / <code>dj</code></td>
-<td style="text-align: left;"><code>F</code>、<code>E</code>、<code>D</code>、<code>C</code>、<code>B</code>、<code>A</code>、<code>AA</code>、<code>AAA</code>、<code>MAX</code></td>
+<td style="text-align: left;"><code>F</code>、<code>E</code>、<code>D</code>、<code>C</code>、<code>B</code>、<code>A</code>、<code>AA</code>、<code>AAA</code>、<code>MAX</code>、<code>NP</code></td>
 </tr>
 <tr>
 <td style="text-align: left;">プレイログの <code>type</code> / <code>kind</code></td>

@@ -483,6 +483,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#player-integration">Player Integration</a></summary><ul>
 <li class="toc-level-4"><a href="#lr2-play-log">LR2 Play Log</a></li>
 <li class="toc-level-4"><a href="#beatoraja-integration">beatoraja Integration</a></li>
+<li class="toc-level-4"><a href="#bmz-player-integration">BMZ Player Integration</a></li>
 </ul></details></li>
 <li class="toc-level-3"><a href="#appearance">Appearance</a></li>
 <li class="toc-level-3"><a href="#playback">Playback</a></li>
@@ -616,7 +617,9 @@ hr {
 <li class="toc-level-2"><details open><summary><a href="#play-log">Play Log</a></summary><ul>
 <li class="toc-level-3"><a href="#displayed-history">Displayed History</a></li>
 <li class="toc-level-3"><a href="#periods-and-unfinalized--diagnostics">Periods and Unfinalized / Diagnostics</a></li>
-<li class="toc-level-3"><a href="#summary">Summary</a></li>
+<li class="toc-level-3"><details open><summary><a href="#summary">Summary</a></summary><ul>
+<li class="toc-level-4"><a href="#bmz-player-judgment-count-play-count-and-playtime">BMZ Player Judgment Count, Play Count, and Playtime</a></li>
+</ul></details></li>
 <li class="toc-level-3"><a href="#reading-rows">Reading Rows</a></li>
 <li class="toc-level-3"><a href="#display-target-and-folder">Display Target and FOLDER</a></li>
 <li class="toc-level-3"><a href="#play-log-context-menu">Play Log Context Menu</a></li>
@@ -654,6 +657,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#play-log-troubleshooting">Play Log Troubleshooting</a></summary><ul>
 <li class="toc-level-4"><a href="#past-lr2-plays-are-not-shown">Past LR2 Plays Are Not Shown</a></li>
 <li class="toc-level-4"><a href="#beatoraja-play-log-counts-or-summary-values-do-not-match-the-list">beatoraja Play-Log Counts or Summary Values Do Not Match the List</a></li>
+<li class="toc-level-4"><a href="#why-does-the-bmz-player-total-differ-from-the-sum-of-the-days">Why Does the BMZ Player Total Differ from the Sum of the Days?</a></li>
 <li class="toc-level-4"><a href="#what-is-unfinalized--diagnostics">What Is Unfinalized / Diagnostics ?</a></li>
 </ul></details></li>
 <li class="toc-level-3"><details open><summary><a href="#audio-playback-and-conversion">Audio Playback and Conversion</a></summary><ul>
@@ -698,6 +702,7 @@ hr {
 <li><a href="#player-integration">Player Integration</a><ul>
 <li><a href="#lr2-play-log">LR2 Play Log</a></li>
 <li><a href="#beatoraja-integration">beatoraja Integration</a></li>
+<li><a href="#bmz-player-integration">BMZ Player Integration</a></li>
 </ul>
 </li>
 <li><a href="#appearance">Appearance</a></li>
@@ -791,7 +796,10 @@ hr {
 <li><a href="#play-log">Play Log</a><ul>
 <li><a href="#displayed-history">Displayed History</a></li>
 <li><a href="#periods-and-unfinalized--diagnostics">Periods and Unfinalized / Diagnostics</a></li>
-<li><a href="#summary">Summary</a></li>
+<li><a href="#summary">Summary</a><ul>
+<li><a href="#bmz-player-judgment-count-play-count-and-playtime">BMZ Player Judgment Count, Play Count, and Playtime</a></li>
+</ul>
+</li>
 <li><a href="#reading-rows">Reading Rows</a></li>
 <li><a href="#display-target-and-folder">Display Target and FOLDER</a></li>
 <li><a href="#play-log-context-menu">Play Log Context Menu</a></li>
@@ -820,7 +828,7 @@ hr {
 <li><a href="#references">References</a></li>
 </ul>
 <h2 id="introduction">Introduction</h2>
-<p>BeMusicSeeker combines BMS / bmson library management, search, audio playback, installation, playlists, and maintenance. Choose standalone mode or link your library and scores with LR2. You can also read beatoraja scores and export difficulty tables for beatoraja.</p>
+<p>BeMusicSeeker combines BMS / bmson library management, search, audio playback, installation, playlists, and maintenance. Choose standalone mode or link your library with LR2. You can load scores and play history from LR2, beatoraja, or BMZ Player, and export difficulty tables for beatoraja.</p>
 <p>Start by registering your library in <a href="#initial-setup">Initial Setup</a>. Then use <a href="#search">Search</a> to find charts and <a href="#playback--recording">Playback / Recording</a> to preview or convert them. To add new works or additional charts, see <a href="#install--pending-packages">Install / Pending Packages</a>.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Installing and organizing charts can move, delete, or overwrite actual files. LR2 integration also updates databases and configuration files. Make a <a href="#backup--uninstall">backup</a> before major cleanup, and regularly keep a separate copy of your BMS library.</p></div>
 <h2 id="initial-setup">Initial Setup</h2>
@@ -864,7 +872,7 @@ hr {
 </tr>
 </tbody>
 </table></div>
-<p>Standalone mode does not use LR2 scores, custom folders, or IR integration. beatoraja integration and LR2body as a playback application can be configured separately.</p>
+<p>Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player and configure LR2body as a playback application.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Before saving your first LR2 linked setup, back up LR2's <code>song.db</code>, the selected LR2 configuration file (<code>config.xml</code> or <code>config.xmh</code>), and each player's <code>score.db</code>. BeMusicSeeker updates the LR2 library and configuration.</p></div>
 <p>In LR2 linked mode, <code>song.db</code> is updated when charts are installed or organized. bmson is managed within BeMusicSeeker. See <a href="#general">General</a> for setup and <a href="#custom-folder-output">Custom Folder Output</a> for destinations. Changing the operating mode or LR2 directory while the library is running opens a restart confirmation. Canceling restores the saved settings.</p>
 <h3 id="first-scan">First Scan</h3>
@@ -897,7 +905,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>BeMusicSeeker also manages charts that LR2 cannot read. Check <a href="#lr2-compatibility-warnings">LR2 Compatibility Warnings</a> and address charts that may cause problems during LR2 selection or playback.</p></div>
 <h3 id="player-integration">Player Integration</h3>
 <p><img alt="Player integration settings and score source selection" src="img/manual/en/settings-player-integration.png"/></p>
-<p>Choose one source for scores and play history. The default is LR2. In standalone mode you can start with LR2 selected and leave scores and play history empty. To use LR2 scores, enable LR2 linked mode on the General page.</p>
+<p>Choose LR2, beatoraja, or BMZ Player as the source for both scores and play history. The default is LR2. In standalone mode you can start with LR2 selected and leave scores and play history empty. To use LR2 scores, enable LR2 linked mode on the General page.</p>
 <p><code>Resync LR2 song.db data</code> is unnecessary during normal use. If you encounter problems with LR2 integration, see <a href="#lr2-cannot-select-a-chart">LR2 Cannot Select a Chart</a>.</p>
 <h4 id="lr2-play-log">LR2 Play Log</h4>
 <p>In LR2 linked mode, you can record plays made after installing this feature. Plays made before installation cannot be restored.</p>
@@ -907,6 +915,11 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Specify the beatoraja directory. BeMusicSeeker reads table and player locations from <code>config_sys.json</code> in that directory and reads scores from the selected player folder's <code>score.db</code>.</p>
 <p>First choose the beatoraja directory. Expand Details to check the player, score database, and table output location. To load scores and play history, choose <code>beatoraja</code> as the source. If you use several players, select the one you want. Once a valid score database is available, BeMusicSeeker saves the selection and updates scores and play history without a restart.</p>
 <p>See <a href="#managing-beatoraja-difficulty-tables">Managing beatoraja Difficulty Tables</a> for table import and export. For updating beatoraja's song database, you can use the separate <a href="https://github.com/Neeted/songdata-updater">songdata-updater</a> tool.</p>
+<h4 id="bmz-player-integration">BMZ Player Integration</h4>
+<p><img alt="Browse button for the BMZ Player data folder and the profile selector" src="img/manual/en/settings-bmz-player.png"/></p>
+<p>Scroll to <code>BMZ Player</code> and click <code>Browse</code> to select the data folder containing <code>library.db</code> and <code>profiles</code>. The default for an installer setup is <code>%APPDATA%\BMZ Player</code>. For a portable setup, select the <code>data</code> folder beside the executable.</p>
+<p>When you select a folder, the profile currently in use by BMZ Player is suggested if available. Choose the profile you want, then open <code>Details</code> to check its score database path. For example, a profile named <code>main</code> uses <code>profiles\main\score.db</code> inside the data folder.</p>
+<p>Choose <code>BMZ Player</code> as the source to load that profile’s best scores and play history. If you later switch profiles in BMZ Player, you can select the new profile here.</p>
 <h3 id="appearance">Appearance</h3>
 <p><img alt="Settings Appearance" src="img/manual/en/settings-appearance.png"/></p>
 <p>Change settings related to themes and display.</p>
@@ -1373,7 +1386,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p><img alt="Right-click Settings" src="img/manual/en/settings-context.png"/></p>
 <p>Edit <code>Open web pages</code> and <code>Open with a program</code> entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.</p>
 <h4 id="registering-web-pages">Registering Web Pages</h4>
-<p>Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one <code>{md5}</code> or <code>{sha256}</code> placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved beatoraja history, can use entries for any target chart type. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The six default entries below are all ON.</p>
+<p>Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one <code>{md5}</code> or <code>{sha256}</code> placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved history from beatoraja or BMZ Player, can use entries for any target chart type. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The six default entries below are all ON.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -1502,8 +1515,10 @@ Reloading an individual playlist, or reloading from a selection in the summary, 
 You can use field specifiers such as <code>title:</code>, <code>artist:</code>, <code>playlist:</code>, and <code>rate:</code>, as well as exclusion search, OR, regular expressions, and numeric range searches. Cells with background colors in columns such as <code>TOTAL</code> and <code>DIFFICULTY</code> indicate that the value was undefined. They can be searched with terms such as <code>total:undef</code>.</p>
 <p><img alt="Library search example" src="img/manual/en/library-search.png"/></p>
 <p>Click a column header to sort. Many columns can be displayed, including <code>TITLE</code>, <code>ARTIST</code>, <code>PATH</code>, <code>LEVEL</code>, and <code>CLEAR</code>. Column visibility and order can be changed from the header context menu.</p>
+<p>For both BMS and bmson charts, BeMusicSeeker matches LR2 scores by MD5 and beatoraja and BMZ Player scores by SHA-256. Playlist details, score searches, and sorting use the same results.</p>
+<p>BMZ Player shows the bests for normal song selection under the profile’s scoring rules and the chart’s long-note mode. DOUBLE OFF and FLIP share bests. BATTLE has separate records. The best clear lamp, highest EX score, lowest BP, and longest combo can each come from a different play, including an imported best. A lamp-only record leaves the numeric fields blank. A recorded EX score or BP of zero appears as <code>0</code>.</p>
 <h3 id="viewing-lr2ir-rankings">Viewing LR2IR Rankings</h3>
-<p>Go to <code>Advanced</code> → <code>LR2 Integration</code> and turn on <code>Update LR2IR ranking cache on startup</code>. If LR2’s <code>Ir</code> folder is present, BeMusicSeeker loads saved rankings and any new or updated cache files for the selected LR2 player after startup.</p>
+<p>Select LR2 as the score source, then go to <code>Advanced settings</code> → <code>LR2 integration</code> and turn on <code>Update LR2IR ranking cache on startup</code>. If LR2’s <code>Ir</code> folder is present, BeMusicSeeker loads saved rankings and any new or updated cache files for the selected LR2 player after startup.</p>
 <p>Right-click a column header in the library list or playlist details and check <code>RANKING</code> and <code>RANKING UPDATE</code>. A <code>RANKING</code> of <code>2/100</code> means 2nd out of 100 participants. If a cached ranking has no entry for the player, <code>RANKING</code> is blank and <code>RANK UPDATE</code> shows the date of that ranking.</p>
 <p>Clear lamps, scores, and other personal results come from the selected local score database. A ranking can appear even when the local database has no score for the chart.</p>
 <h3 id="selecting-and-editing-rows">Selecting and Editing Rows</h3>
@@ -1769,16 +1784,19 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <h4 id="screen-layout_1">Screen Layout</h4>
 <p>The top area shows total charts, owned, missing, ownership rate, active score source, and playlist last update. It also shows played, unplayed, play rate, average EX score rate, and whole-playlist clear rate.</p>
 <p>The graph area has clear lamps on the left and DJ levels on the right. Each normal folder appears in playlist order in one shared scrollable area. Both halves of a row use <code>folder name | stacked bar | chart count</code>. Empty ordinary folders remain visible with a count of zero.</p>
-<p>Use <code>Percentage</code> / <code>Song count</code> at the top right to switch the graph display. New windows start in <code>Percentage</code>: each folder fills the bar width and segments show percentages. In <code>Song count</code>, the largest normal folder fills the width and all other folders use the same scale, making their counts comparable. Segments show counts. Song count here means playlist chart entries. The overall bars fill the width in both modes; only their segment labels change.</p>
+<p>Use <code>Percentage</code> or <code>Song count</code> at the top right to change the graph. New windows start in <code>Percentage</code>, with 100% representing all entries in each folder. In <code>Song count</code>, all folders share a scale whose upper limit is the number of entries in the largest normal folder. The upper limit for the overall bars is the total number of playlist entries. Segment labels show percentages or chart counts according to the selected mode.</p>
 <p>A segment label appears only when it fits. Hover over a segment to see its count and percentage; the percentage always refers to that folder's own chart count. Each window keeps its own display mode through date changes and data updates. Newly opened windows start in <code>Percentage</code>.</p>
-<p>The clear order is <code>MAX</code>, <code>PERFECT</code>, <code>FC</code>, <code>EXHARD</code>, <code>HARD</code>, <code>NORMAL</code>, <code>EASY</code>, <code>ASSIST</code>, <code>FAILED</code>, <code>NP</code>. With an LR2 score source, <code>MAX</code> and <code>EXHARD</code> are omitted from every viewer surface. The DJ level order is <code>AAA</code>, <code>AA</code>, <code>A</code>, <code>B</code>, <code>C</code>, <code>D</code>, <code>E</code>, <code>F</code>, <code>NP</code>; value <code>MAX</code> is included in <code>AAA</code>. <code>ASSIST</code> includes the <code>INVALID</code> and <code>L_ASSIST</code> clear states. Check missing charts with the <code>Owned</code> and <code>Missing</code> cards; unplayed charts are counted as <code>NP</code>.</p>
+<p>The clear order is <code>MAX</code>, <code>PERFECT</code>, <code>FC</code>, <code>EXHARD</code>, <code>HARD</code>, <code>NORMAL</code>, <code>EASY</code>, <code>ASSIST</code>, <code>FAILED</code>, <code>NP</code>. With an LR2 score source, <code>MAX</code> and <code>EXHARD</code> are omitted from every viewer surface. The DJ level order is <code>AAA</code>, <code>AA</code>, <code>A</code>, <code>B</code>, <code>C</code>, <code>D</code>, <code>E</code>, <code>F</code>, <code>NP</code>; value <code>MAX</code> is included in <code>AAA</code>. <code>ASSIST</code> includes the <code>INVALID</code> and <code>L_ASSIST</code> clear states. The <code>Owned</code> and <code>Missing</code> cards show ownership. Unplayed charts count as <code>NP</code> on both sides. BMZ Player also counts a recorded <code>NO PLAY</code> lamp in the clear-side <code>NP</code> segment. For example, a play with that lamp, an EX score of zero, and a known positive scoring note count appears under clear <code>NP</code> and DJ level <code>F</code>.</p>
 <div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p>When LR2 is played with an option that disables score saving, the EASY clear lamp may remain even when an EASY-gauge clear history is not recorded. BeMusicSeeker treats that record as <code>ASSIST</code> in the viewer.</p></div>
-<p>Average EX score rate is the arithmetic mean over played charts. Whole-playlist clear rate is <code>(ASSIST or better) / total</code>. An empty denominator is shown as localized <code>Unavailable</code>, not <code>0%</code>.</p>
+<p>Average EX score rate includes entries with a recorded EX score and a positive scoring note count, including scores of zero. Whole-playlist clear rate is <code>(ASSIST or better) / total</code>. A zero denominator displays <code>Unavailable</code>.</p>
 <p>When scores are unavailable, only ownership and similar information is shown. See <a href="#lamp-viewer-scores-are-unavailable">Lamp Viewer Scores Are Unavailable</a>.</p>
-<p>Segments with at least one chart show their label and count. Click a segment with the mouse, or focus it and press Enter or Space. Its tooltip shows the label, count, and percentage; very small positive percentages use a lower-bound label instead of appearing as 0%. The selected segment is visibly marked by color, border, and text. Choosing a folder segment opens the same normal folder in the main window and filters the list by that segment. Choosing a top overall segment opens the playlist root and filters across its normal folders. The current keyword search is replaced by the selected segment's condition.</p>
+<p>Segments with at least one chart show their label and count. Click a segment with the mouse, or focus it and press Enter or Space. Its tooltip shows the label, count, and percentage; very small positive percentages use a lower-bound label instead of appearing as 0%. The selected segment is visibly marked by color, border, and text. Choosing a folder segment opens the same normal folder in the main window and filters the list by that segment. Choosing a top overall segment opens the playlist root and filters across its normal folders. The current keyword search is replaced by the selected segment's condition. In the latest view, clear-side <code>NP</code> uses <code>clear:np|nosong</code>, which includes unowned charts. On the DJ level side, <code>NP</code> uses <code>rank:np</code>, and <code>F</code> uses <code>rank:f -rank:np</code> to show played charts with rank F.</p>
 <h4 id="reproducing-past-clear-status">Reproducing Past Clear Status</h4>
 <p>Select an <code>As of</code> date in the header to show clear status through the end of that day in the cards and graphs. Choose <code>Latest</code> to return to current scores.</p>
 <p>When the active score source has history, dates range from the oldest recorded day through today. Day boundaries use system local time. Playlist membership, ownership, folders, and last update remain current. Each viewer has its own date selection; it is not saved for the next session.</p>
+<p>For BMZ Player, both <code>Latest</code> and past dates use the best clear lamp and best EX score independently. The EX score determines the DJ level. For a past date, the viewer uses the bests that records can confirm by the end of that day. For example, a chart cleared on EASY on Tuesday and HARD on Thursday shows EASY on Wednesday. An imported lamp without a known date may appear only under <code>Latest</code>.</p>
+<p>If only the lamp or DJ level is known, that side of the graph still shows it. Unknown values leave part of the bar blank. A recorded play counts as played even when both values are missing. If current scores show the chart has been played but no record establishes a play by the selected date, its status for that date is unknown and it is counted in neither the played nor the unplayed total. Play rate, clear rate, and segment percentages include all current entries in their denominators, even those with missing values.</p>
+<p>Selecting a segment on a past date opens a list filtered by current scores. On the DJ level side, <code>NP</code> shows charts that are currently unplayed, and <code>F</code> shows played charts currently ranked F.</p>
 <p>If historical scores are unavailable, see <a href="#lamp-viewer-scores-are-unavailable">Lamp Viewer Scores Are Unavailable</a>.</p>
 <h3 id="managing-beatoraja-difficulty-tables">Managing beatoraja Difficulty Tables</h3>
 <p>Update difficulty tables in BeMusicSeeker and export <code>.bmt</code> caches for beatoraja. Specify the beatoraja directory in <code>Player integration</code>. It must contain <code>config_sys.json</code> and either <code>beatoraja.jar</code> or <code>beatoraja.exe</code>. Output uses <code>tablepath</code> in <code>config_sys.json</code>.</p>
@@ -1849,7 +1867,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>The built-in difficulty estimates and recommendations integrate <a href="https://github.com/naktazdim/walkure-offline/">Walkure Offline</a>, the offline version of <a href="http://walkure.net/hakkyou/index.html">Walkure's Insane BMS difficulty estimates and recommendations</a>. No internet connection, LR2 player ID, or score upload is required.</p>
 <p>Right-click the playlist tree root, open <code>Import playlists</code>, and choose the <code>Built-in tables</code> tab. Select multiple types to register them in one import.</p>
 <p>Difficulty estimates have four types: EASY, NORMAL, HARD, and FC. To view each difficulty's star rating, right-click the chart list's column header and enable the <code>ENTRY LEVEL</code> column.</p>
-<p>Recommendations use scores from the source you choose in <a href="#player-integration">Player Integration</a> (LR2 or beatoraja). Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same <code>ENTRY LEVEL</code> column.</p>
+<p>Recommendations use scores from the source you choose in <a href="#player-integration">Player Integration</a>. Targets above the current lamp with at least a 20% clear probability appear under EASY, NORMAL, HARD, or FC, sorted by probability within each group. A chart can have multiple targets. The star rating in the table name is estimated player skill; the clear probability (%) is shown in the same <code>ENTRY LEVEL</code> column.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -2696,21 +2714,46 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p><code>Rescan all charts</code> is an explicit heavy operation. Ordinary startup does not revalidate resources for all charts. After adding missing resources externally, follow <a href="#maintenance-troubleshooting">Maintenance Troubleshooting</a> to update their status.</p>
 <h2 id="play-log">Play Log</h2>
 <p><img alt="Play Log" src="img/manual/en/play-history.png"/></p>
-<p>The <code>Play Log</code> tree shows LR2 or beatoraja play history in the main list.</p>
+<p>Open <code>Play Log</code> in the lower tree to see history from the source selected in <a href="#player-integration">Player Integration</a>.</p>
 <h3 id="displayed-history">Displayed History</h3>
 <p>With LR2 selected as the source in LR2 linked mode, the view shows play logs recorded in LR2's score DB. To use LR2 play logs, install them first from <a href="#lr2-play-log">LR2 Play Log in the settings dialog</a>. <strong>For LR2, only plays made after installation are shown. Past plays made before installation cannot be restored as play-log rows.</strong></p>
 <p>With beatoraja selected as the source, the view shows update history for the selected beatoraja player.</p>
+<p>BMZ Player shows single-chart plays from the selected profile with autoplay off. These include failed plays, plays that set no new best, plays under other rules or in BATTLE, and BMZ plays restored from IR. To find a chart you no longer own, enter <code>hash:</code> or <code>sha256:</code> followed by the SHA-256 saved with the play.</p>
 <p>Scores and play history are loaded together at startup and when the score source, player, or DB path changes. Installing, repairing, or deleting LR2 play logs also reloads them. Play Log and the lamp viewer use these loaded results. Changing periods, search conditions or display targets, or reinitializing the library does not reload external scores; new plays appear at the next load. Playlist membership and ownership continue to follow current library information.</p>
 <h3 id="periods-and-unfinalized--diagnostics">Periods and Unfinalized / Diagnostics</h3>
 <p>Choose <code>All</code>, <code>Today</code>, <code>Yesterday</code>, <code>Recent 7 Days</code>, <code>Recent 30 Days</code>, <code>By Date</code>, or <code>Unfinalized / Diagnostics</code>. <code>By Date</code> lets you choose a year, month, or day. Periods use local midnight boundaries, and recent 7/30-day ranges include today.</p>
 <p><code>Unfinalized / Diagnostics</code> is an LR2-only view of rows with potentially inconsistent history. See <a href="#what-is-unfinalized--diagnostics">What Is Unfinalized / Diagnostics?</a>.</p>
 <h3 id="summary">Summary</h3>
-<p>The dedicated summary row below the list header shows judge count, play count, playtime, SCORE / BP / COMBO / CLEAR updates, and a compact clear breakdown such as ASSIST, EASY, NORMAL, HARD, and FC. EXH is shown only when displaying beatoraja history. Clicking an update-type or clear-breakdown card filters the list by that condition.</p>
+<p>The dedicated summary row below the list header shows judgment count, play count, playtime, SCORE / BP / COMBO / CLEAR updates, and a compact clear breakdown such as ASSIST, EASY, NORMAL, HARD, and FC. beatoraja and BMZ Player also show an <code>EXH</code> card for EX HARD clear updates. Clicking an update-type or clear-breakdown card filters the list by that condition.</p>
 <p>Multiple selected cards are combined with OR, and the card filter is combined with the search box by AND. Selected cards are visually highlighted; click them again to clear the card filter.</p>
-<p>For LR2, playtime and judge count are calculated from eligible records remaining in the filtered list. For example, filtering 60-second and 120-second records down to the 60-second record changes playtime from 3:00 to 1:00.</p>
-<p>For beatoraja, judge count, play count, and playtime are values for the period selected on the screen. They do not change when the search box, summary cards, or the top-right drop-down reduces the visible row count. If beatoraja period-summary data cannot be read, the value is shown as <code>-</code>. For loading problems, check the <a href="#logs--bug-reports">logs</a>.</p>
+<p>For LR2, playtime and judgment count are calculated from eligible records remaining in the filtered list. For example, filtering 60-second and 120-second records down to the 60-second record changes playtime from 3:00 to 1:00.</p>
+<p>For beatoraja, judgment count, play count, and playtime are values for the period selected on the screen. They do not change when the search box, summary cards, or the top-right drop-down reduces the visible row count. If beatoraja period-summary data cannot be read, the value is shown as <code>-</code>. For loading problems, check the <a href="#logs--bug-reports">logs</a>.</p>
+<h4 id="bmz-player-judgment-count-play-count-and-playtime">BMZ Player Judgment Count, Play Count, and Playtime</h4>
+<p>The judgment count, play count, and playtime cards cover the entire profile for the selected period. Their values stay the same when you filter the list by a search, card, or display target. The judgment count includes all six judgments from PGREAT through empty POOR. Update cards count improvements recorded on single-chart plays.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Period</th>
+<th>Records included</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>All</code></td>
+<td>BMZ Player’s totals, including imported totals and assists that have no individual play records.</td>
+</tr>
+<tr>
+<td><code>Today</code>, <code>Recent 7 Days</code>, <code>By Date</code>, and other date ranges</td>
+<td>Recorded BMZ plays with autoplay off, plus daily totals imported from beatoraja and its variants for days wholly within the period. Each course stage counts once.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>By Date</code> lists days that have single-chart plays. When you open one of those days, the cards also include its course stages and imported daily totals.</p>
+<p>For a date range, BeMusicSeeker estimates playtime from the chart length for a completed play. Early exits and FAILED plays use the recorded ending position. It adjusts for the speed saved in the replay and assumes normal speed if none is available. For example, reaching the one-minute mark at double speed counts as 30 seconds.</p>
+<p>BMZ Player can mark a course stage that fell short of a full combo as <code>NO PLAY</code>. The stage counts as a play. If its ending position is missing, its duration is unknown. The card adds the durations it can determine and any playtime from imported daily totals. If there are plays in the period and neither source provides a duration, it shows <code>-</code>. A known total of zero seconds or a period with no plays displays <code>0:00</code>.</p>
 <h3 id="reading-rows">Reading Rows</h3>
 <p>Play-log rows show best-update transitions such as <code>old -&gt; new</code> for SCORE, BEST DJ, BEST RATE, BP, COMBO, and CLEAR. CLEAR uses compact labels such as <code>NP</code>, <code>EASY</code>, <code>NORMAL</code>, <code>HARD</code>, <code>EXH</code>, and <code>FC</code>; CLEAR and BEST DJ color the source, arrow, and destination separately when the row is not selected. Initial BP values are shown as the value only. <code>TYPE</code> can contain multiple update kinds, such as <code>score bp clear</code>; <code>play</code> is used only when no more specific update kind applies. LR2 <code>OP HISTORY</code> shows newly achieved option history by name.</p>
+<p>For BMZ Player, <code>PLAY CLEAR</code>, <code>PLAY EXSCORE</code>, <code>PLAY BP</code>, and <code>PLAY COMBO</code> show the result of that play. Right-click a column header to show any hidden columns.</p>
 <p>For beatoraja, only rows where a best value was updated are shown. Plays without an update, including interrupted plays, do not become list rows.</p>
 <h3 id="display-target-and-folder">Display Target and FOLDER</h3>
 <p>The drop-down menu at the top-right of the Play Log view switches the display target and how the FOLDER column is projected. <code>All</code> shows all history rows in the range selected in the period tree. <code>Preset: &lt;name&gt;</code> filters the rows to charts included in the playlists selected in <code>Play Log FOLDER Display Presets</code>, and the FOLDER column shows each playlist symbol plus level. <code>FOLDER: &lt;name&gt;</code> does not filter rows; it keeps the rows selected by the period tree and search box, and only projects the FOLDER column using that preset. Charts outside the preset have an empty FOLDER value. Selecting a single playlist filters to charts in that playlist and shows the playlist folder name in the FOLDER column. The last selected display target is saved and automatically selected again on the next startup when the same item is available.</p>
@@ -2720,7 +2763,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>Play-log rows that resolve to owned charts can be dragged onto a non-externally-synced playlist body or folder to add them. If the selection includes unresolved rows, that drag is not accepted as a playlist add operation.</p>
 <h3 id="notes-for-beatoraja">Notes for beatoraja</h3>
 <p>The selected score player's folder must contain <code>scorelog.db</code>. History is read-only and shows best updates for SCORE / CLEAR / BP / COMBO. BEST DJ / BEST RATE are shown when note counts are available.</p>
-<p>Judge count, play count, and playtime come from daily totals in <code>score.db</code> for the selected period. They may differ from the row count after searching or card filtering. These values are <code>-</code> under <code>Unfinalized / Diagnostics</code>.</p>
+<p>Judgment count, play count, and playtime come from daily totals in <code>score.db</code> for the selected period. They may differ from the row count after searching or card filtering. These values are <code>-</code> under <code>Unfinalized / Diagnostics</code>.</p>
 <h3 id="when-a-settings-operation-cannot-finish">When a settings operation cannot finish</h3>
 <p>If BMS directories or output locations report an incomplete save, return to that section and apply it again. You can revise the paths there if a folder has moved or disappeared. Unrelated normal settings can still be saved. Closing and reopening Settings keeps the information needed to finish that operation; it does not undo completed changes.</p>
 <p>If audio settings cannot be saved, the Audio page shows <code>Retry saving audio settings</code>. Resolve the problem with the settings destination, then press it. Current playback continues, and successfully saved settings apply to the next playback. If processing is incomplete after a beatoraja change, retry from that same section.</p>
@@ -2803,6 +2846,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <ul>
 <li><strong>LR2</strong> — In <code>General</code>, check that LR2 linked mode is enabled and that the LR2 directory and configuration XML paths are correct. The ID of the player selected in LR2 determines which score database is used.</li>
 <li><strong>beatoraja</strong> — In <code>Player integration</code>, check the beatoraja directory and player. Open <code>Details</code> to see that player's score database path.</li>
+<li><strong>BMZ Player</strong> — Check the data folder and profile under <a href="#bmz-player-integration">BMZ Player Integration</a>.</li>
 </ul>
 <p>Once you have confirmed the score database is readable, reload the table.</p>
 <h4 id="playlist-status-fails">Playlist <code>STATUS</code> Fails</h4>
@@ -2824,9 +2868,11 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h4 id="past-lr2-plays-are-not-shown">Past LR2 Plays Are Not Shown</h4>
 <p>The LR2 play log records only plays made in LR2 after the play-log feature has been installed. Plays made before installation cannot be restored in the Play Log view.</p>
 <h4 id="beatoraja-play-log-counts-or-summary-values-do-not-match-the-list">beatoraja Play-Log Counts or Summary Values Do Not Match the List</h4>
-<p>The beatoraja list shows only plays where a best value was updated. Judge count, play count, playtime, and similar summary values are calculated from player daily totals for the selected period. Because of this, they may not match the visible row count or search-result count.</p>
+<p>The beatoraja list shows only plays where a best value was updated. Judgment count, play count, playtime, and similar summary values are calculated from player daily totals for the selected period. Because of this, they may not match the visible row count or search-result count.</p>
+<h4 id="why-does-the-bmz-player-total-differ-from-the-sum-of-the-days">Why Does the BMZ Player Total Differ from the Sum of the Days?</h4>
+<p><code>All</code> includes imported totals without dates and assists for which no individual play records exist. A day shows only results that can be assigned to it. See <a href="#bmz-player-judgment-count-play-count-and-playtime">BMZ Player Judgment Count, Play Count, and Playtime</a>.</p>
 <h4 id="what-is-unfinalized--diagnostics">What Is <code>Unfinalized / Diagnostics</code>?</h4>
-<p>This is an LR2-only diagnostic period. It shows rows that may not be consistent as a single play history item, such as when LR2 exits after updating the score but before updating player data. It does not apply to beatoraja history.</p>
+<p>This is an LR2-only diagnostic period. It shows rows that may not be consistent as a single play history item, such as when LR2 exits after updating the score but before updating player data.</p>
 <h3 id="audio-playback-and-conversion">Audio Playback and Conversion</h3>
 <h4 id="audio-playback-or-conversion-fails">Audio Playback or Conversion Fails</h4>
 <p>For internal playback, check the driver and device in <code>Audio</code>, then use <code>Stop playback and test</code>. Increase the buffer and test again for dropouts. Check panel volume and mute, and Windows volume when using WASAPI Shared.</p>
@@ -2840,6 +2886,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>If the cause appears to be a temporary read failure or a timeout under high load, right-click the Parse Errors list and choose <code>Remove metadata parse failure record</code>. The next parsing run checks it again. If the same error persists, check the chart contents and supported parsing behavior.</p>
 <h4 id="lamp-viewer-scores-are-unavailable">Lamp Viewer Scores Are Unavailable</h4>
 <p>In <a href="#player-integration">Player Integration</a>, check that the selected source is the one whose scores you want to see. When historical scores are unavailable, choose <code>Latest</code> or another valid reference date. If an aggregation failure closed the viewer, check the log before reopening it.</p>
+<p>If a BMZ Player lamp or DJ level is missing only for a past date, check whether a dated record establishes the value by that day.</p>
 <h3 id="search-troubleshooting">Search Troubleshooting</h3>
 <h4 id="search-syntax-is-unclear">Search Syntax Is Unclear</h4>
 <p>See the <a href="keyword-search-syntax-guide.html">Keyword Search Syntax Guide</a>. It explains field-qualified searches such as <code>title:</code>, <code>artist:</code>, <code>playlist:</code>, and <code>rate:</code>, as well as exclusion search, OR, regular expressions, and numeric range search.</p>
