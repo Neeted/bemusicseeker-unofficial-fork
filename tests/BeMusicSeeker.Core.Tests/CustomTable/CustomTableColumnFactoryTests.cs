@@ -553,7 +553,10 @@ public sealed class CustomTableColumnFactoryTests
         Assert.AreEqual("clear", paths["Clear"]);
         Assert.AreEqual("rank", paths["Rank"]);
         Assert.AreEqual("rateDouble", paths["Rate"]);
-        Assert.AreEqual("stddevVal", paths["TScore"]);
+        Assert.AreEqual("rankingString", paths["Ranking"]);
+        Assert.AreEqual("rankingLastupdate", paths["RankingLastupdate"]);
+        Assert.IsFalse(paths.ContainsKey("TScore"));
+        Assert.IsFalse(paths.ContainsKey("ScoreDifficulty"));
         Assert.AreEqual("ChartLevelSortKey", paths["Level"]);
         Assert.AreEqual("ChartDifficultySortKey", paths["ChartDifficulty"]);
         Assert.AreEqual("ChartJudgeSortKey", paths["ChartJudge"]);
@@ -952,7 +955,7 @@ public sealed class CustomTableColumnFactoryTests
         Assert.IsFalse(mainColumns["Warning"].TooltipGrowsToContent);
     }
 
-    /// <summary>異文化と非Gregorian暦でも再生中の複合状態・キー数・率・健全率・統計値・日付を固定書式と既存丸めで表示することを確認し、状態分類や数値の尺度を変える誤りを検出します。</summary>
+    /// <summary>異文化と非Gregorian暦でも再生中の複合状態・キー数・率・健全率・順位の更新日を固定書式と既存丸めで表示することを確認し、状態分類や数値の尺度を変える誤りを検出します。</summary>
     [TestMethod]
     [DoNotParallelize]
     [DataRow("en-US")]
@@ -979,8 +982,6 @@ public sealed class CustomTableColumnFactoryTests
                 mode = 7,
                 rateDouble = 0.912345,
                 WAVHealth = 100,
-                stddevVal = 12.345,
-                scoreDifficulty = 6.789,
                 rankingLastupdate = new DateTime(2026, 4, 5, 13, 14, 15)
             };
 
@@ -988,8 +989,6 @@ public sealed class CustomTableColumnFactoryTests
             Assert.AreEqual("7KEYS", columns["Mode"].GetText(row));
             Assert.AreEqual("91.23%", columns["Rate"].GetText(row));
             Assert.AreEqual("100%", columns["WavHealth"].GetText(row));
-            Assert.AreEqual("12.35", columns["TScore"].GetText(row));
-            Assert.AreEqual("6.79", columns["ScoreDifficulty"].GetText(row));
             Assert.AreEqual("2026-04-05", columns["RankingLastupdate"].GetText(row));
         }
         finally

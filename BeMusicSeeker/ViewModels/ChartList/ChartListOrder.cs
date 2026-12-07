@@ -157,18 +157,6 @@ internal sealed class ChartListOrder
             typeof(DateTime?).Name,
             MainViewDataDependency.Score),
         ChartListOrderColumnDefinition.Comparable(
-            nameof(LibraryChartRow.stddevVal),
-            row => row?.StdDevVal,
-            "virtual_stddev_order",
-            typeof(double?).Name,
-            MainViewDataDependency.Score),
-        ChartListOrderColumnDefinition.Comparable(
-            nameof(LibraryChartRow.scoreDifficulty),
-            row => row?.ScoreDifficulty,
-            "virtual_score_difficulty_order",
-            typeof(double?).Name,
-            MainViewDataDependency.Score),
-        ChartListOrderColumnDefinition.Comparable(
             nameof(LibraryChartRow.ChartLevelSortKey),
             row => row?.ChartLevelSortKey,
             "virtual_chart_level_order",

@@ -225,10 +225,6 @@ internal sealed class ChartListSourceRow
 
     internal DateTime? RankingLastUpdate => ScoreSnapshot.RankingLastUpdate;
 
-    internal double? StdDevVal => ScoreSnapshot.StdDevVal;
-
-    internal double? ScoreDifficulty => ScoreSnapshot.ScoreDifficulty;
-
     private ChartScoreSnapshot ScoreSnapshot => GetScoreSnapshot();
 
     /// <summary>同じ入力へ接続した表示行にも、行単位のscore投影を共有します。</summary>
@@ -365,9 +361,7 @@ internal sealed class ChartListSourceRow
             && left.Ranking == right.Ranking
             && left.RankingNum == right.RankingNum
             && string.Equals(left.RankingString, right.RankingString, StringComparison.Ordinal)
-            && left.RankingLastUpdate == right.RankingLastUpdate
-            && left.StdDevVal == right.StdDevVal
-            && left.ScoreDifficulty == right.ScoreDifficulty;
+            && left.RankingLastUpdate == right.RankingLastUpdate;
     }
 
     private static bool HasWarningProjection(ChartFileTransientState state)

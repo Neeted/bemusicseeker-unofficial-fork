@@ -217,13 +217,14 @@ public sealed class CustomTableColumnSettingsTests
     }
 
     /// <summary>
-    /// 列設定の型を <c>BeMusicSeeker.ViewModels</c> に置いていた版が保存した列設定XMLを読んで保存し直した後も、ルート要素名・全要素の名前の経路・列挙名・serializeAsがその版と同じで、型名や名前空間を出さず、読み直しても同じ値になることを確認します。
+    /// 旧版が保存した列設定を再保存し、廃止したT-SCOREとΔMAXの要素が消え、残る列の幅・位置・表示状態を引き継ぐことを確認します。
+    /// ルートと残る要素の名前・列挙名・serializeAsも保ち、型名や名前空間を出さないことを確認します。
     /// 目印の値が保存XMLに現れることで、固定入力ではなく新しい直列化の出力を比較していることを確かめます。
     /// 新しい基底の公開プロパティの混入、XmlElementによる改名、列挙子の改名、TypeConverterの付与を検出します。
     /// 意図して列を追加するときは、固定入力を作り直さず、期待する要素の集合へ追加した列を明示的に足します。
     /// </summary>
     [TestMethod]
-    public void SavedColumnSettingsFromPreviousVersion_AreSavedAgainWithSameElementAndEnumNames()
+    public void SavedColumnSettingsFromPreviousVersion_ResaveRemainingElementsAndPreserveUserChoices()
     {
         string path = CopySavedColumnSettingsFixture();
         Settings settings = TestSettingsFactory.OpenSettings(path);
@@ -251,7 +252,15 @@ public sealed class CustomTableColumnSettingsTests
             Assert.AreEqual(expectedRoot.Name, actualRoot.Name, settingName);
             Assert.AreEqual(string.Empty, actualRoot.Name.NamespaceName, settingName);
             Assert.IsFalse(actualRoot.DescendantsAndSelf().Any(element => element.Attribute(xsi + "type") != null), settingName + " has xsi:type");
-            // 固定入力は作り直さず、意図して足した本体候補列（BaseCandidate）の要素だけを期待する集合へ明示的に加える。列設定の型を持つ全表示先が対象で、プレイリスト一覧の設定は対象外。
+            // 固定入力から、意図した廃止と追加だけを再保存の期待値へ反映します。
+            if (settingName != SavedPlaylistSummarySettingName)
+            {
+                foreach (string removedColumn in new[] { "TScore", "ScoreDifficulty" })
+                {
+                    Assert.IsNotNull(expectedRoot.Element(removedColumn), settingName + "/" + removedColumn);
+                    expectedRoot.Elements(removedColumn).Remove();
+                }
+            }
             List<string> expectedPaths = ElementPaths(expectedRoot);
             if (settingName != SavedPlaylistSummarySettingName)
             {
@@ -259,6 +268,19 @@ public sealed class CustomTableColumnSettingsTests
                 expectedPaths.AddRange(new[] { "BaseCandidate", "BaseCandidate/Width", "BaseCandidate/DisplayIndex", "BaseCandidate/Visibility" }.Select(path => rootPath + "/" + path));
             }
             CollectionAssert.AreEquivalent(expectedPaths, ElementPaths(actualRoot), settingName);
+            if (settingName == "StandardCustomTableColumnSettings")
+            {
+                foreach (XElement column in expectedRoot.Elements().Where(element => element.Element("Width") != null))
+                {
+                    XElement? saved = actualRoot.Element(column.Name);
+                    Assert.IsNotNull(saved, column.Name.ToString());
+                    foreach (XElement property in column.Elements())
+                    {
+                        if (column.Name == "Url1" && property.Name == "Width") { continue; }
+                        Assert.AreEqual(property.Value, (string?)saved.Element(property.Name), $"{column.Name}/{property.Name}");
+                    }
+                }
+            }
             foreach (string columnName in new[] { "Genre", "Memo", "PlayHistoryOption", "Hash", "FolderName", "Link" })
             {
                 Assert.AreEqual((string?)expectedRoot.Element(columnName)?.Element("Visibility"), (string?)actualRoot.Element(columnName)?.Element("Visibility"), settingName + "/" + columnName);

@@ -456,9 +456,7 @@ internal static class MainViewRefreshDecisionService
             || string.Equals(columnName, nameof(LibraryChartRow.ranking), StringComparison.Ordinal)
             || string.Equals(columnName, nameof(LibraryChartRow.rankingNum), StringComparison.Ordinal)
             || string.Equals(columnName, nameof(LibraryChartRow.rankingString), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.rankingLastupdate), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.stddevVal), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.scoreDifficulty), StringComparison.Ordinal);
+            || string.Equals(columnName, nameof(LibraryChartRow.rankingLastupdate), StringComparison.Ordinal);
     }
 
     private static bool IsChartInfoSortColumn(string columnName)

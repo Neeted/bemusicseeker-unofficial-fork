@@ -522,6 +522,7 @@ hr {
 </ul></details></li>
 <li class="toc-level-2"><a href="#screen-layout">Screen Layout</a></li>
 <li class="toc-level-2"><details open><summary><a href="#library-list">Library List</a></summary><ul>
+<li class="toc-level-3"><a href="#viewing-lr2ir-rankings">Viewing LR2IR Rankings</a></li>
 <li class="toc-level-3"><a href="#selecting-and-editing-rows">Selecting and Editing Rows</a></li>
 <li class="toc-level-3"><a href="#copy-operations">Copy Operations</a></li>
 <li class="toc-level-3"><details open><summary><a href="#context-menu">Context Menu</a></summary><ul>
@@ -729,6 +730,7 @@ hr {
 </li>
 <li><a href="#screen-layout">Screen Layout</a></li>
 <li><a href="#library-list">Library List</a><ul>
+<li><a href="#viewing-lr2ir-rankings">Viewing LR2IR Rankings</a></li>
 <li><a href="#selecting-and-editing-rows">Selecting and Editing Rows</a></li>
 <li><a href="#copy-operations">Copy Operations</a></li>
 <li><a href="#context-menu">Context Menu</a></li>
@@ -1239,13 +1241,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>LR2 Integration</td>
 <td>Update LR2IR ranking cache on startup</td>
 <td>OFF</td>
-<td>Reads LR2IR ranking data from existing local XML files after startup and updates display data such as <code>RANKING</code>, <code>RANK UPDATE</code>, <code>T-SCORE</code>, and <code>ΔMAX</code>. This may be heavy during the first build or after changing LR2ID, so enable it only when needed.</td>
-</tr>
-<tr>
-<td>LR2 Integration</td>
-<td>Estimate offline score rankings</td>
-<td>OFF</td>
-<td>Estimates ranks for charts whose local score is higher than the LR2IR score when LR2IR ranking cache data is applied. To apply this during startup, also enable <code>Update LR2IR ranking cache on startup</code>.</td>
+<td>Shows the selected LR2 player’s rankings and update dates after startup when LR2’s <code>Ir</code> folder is present. See <a href="#viewing-lr2ir-rankings">Viewing LR2IR Rankings</a>.</td>
 </tr>
 <tr>
 <td>Network</td>
@@ -1355,7 +1351,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 <tr>
 <td>All</td>
-<td><strong>In addition to Standard:</strong> <code>GENRE</code>, <code>KEYS</code>, <code>TAG</code>, <code>MD5 HASH</code>, <code>SHA256 HASH</code>, <code>INSTL DST</code>, <code>INSTL DST TITLE</code>, <code>INSTL DST ARTIST</code>, <code>PLAYLIST</code>, <code>SCORE</code>, <code>COMBO</code>, <code>RANKING</code>, <code>RANK UPDATE</code>, <code>T-SCORE</code>, <code>ΔMAX</code>, <code>LEVEL</code>, <code>DIFFICULTY</code>, <code>FEATURE</code>.</td>
+<td><strong>In addition to Standard:</strong> <code>GENRE</code>, <code>KEYS</code>, <code>TAG</code>, <code>MD5 HASH</code>, <code>SHA256 HASH</code>, <code>INSTL DST</code>, <code>INSTL DST TITLE</code>, <code>INSTL DST ARTIST</code>, <code>PLAYLIST</code>, <code>SCORE</code>, <code>COMBO</code>, <code>RANKING</code>, <code>RANK UPDATE</code>, <code>LEVEL</code>, <code>DIFFICULTY</code>, <code>FEATURE</code>.</td>
 </tr>
 </tbody>
 </table></div>
@@ -1498,6 +1494,10 @@ Reloading an individual playlist, or reloading from a selection in the summary, 
 You can use field specifiers such as <code>title:</code>, <code>artist:</code>, <code>playlist:</code>, and <code>rate:</code>, as well as exclusion search, OR, regular expressions, and numeric range searches. Cells with background colors in columns such as <code>TOTAL</code> and <code>DIFFICULTY</code> indicate that the value was undefined. They can be searched with terms such as <code>total:undef</code>.</p>
 <p><img alt="Library search example" src="img/manual/en/library-search.png"/></p>
 <p>Click a column header to sort. Many columns can be displayed, including <code>TITLE</code>, <code>ARTIST</code>, <code>PATH</code>, <code>LEVEL</code>, and <code>CLEAR</code>. Column visibility and order can be changed from the header context menu.</p>
+<h3 id="viewing-lr2ir-rankings">Viewing LR2IR Rankings</h3>
+<p>Go to <code>Advanced</code> → <code>LR2 Integration</code> and turn on <code>Update LR2IR ranking cache on startup</code>. If LR2’s <code>Ir</code> folder is present, BeMusicSeeker loads saved rankings and any new or updated cache files for the selected LR2 player after startup.</p>
+<p>Right-click a column header in the library list or playlist details and check <code>RANKING</code> and <code>RANKING UPDATE</code>. A <code>RANKING</code> of <code>2/100</code> means 2nd out of 100 participants. If a cached ranking has no entry for the player, <code>RANKING</code> is blank and <code>RANK UPDATE</code> shows the date of that ranking.</p>
+<p>Clear lamps, scores, and other personal results come from the selected local score database. A ranking can appear even when the local database has no score for the chart.</p>
 <h3 id="selecting-and-editing-rows">Selecting and Editing Rows</h3>
 <p>Click for one row, <code>Ctrl + click</code> to toggle individual rows, <code>Shift + click</code> for a range, and <code>Ctrl + A</code> for all rows. Use Up / Down to move between rows and <code>Shift + Up / Down</code> to extend the range. The arrow keys move the selected cell.</p>
 <p>Press F2 or type to start editing the current editable cell.</p>

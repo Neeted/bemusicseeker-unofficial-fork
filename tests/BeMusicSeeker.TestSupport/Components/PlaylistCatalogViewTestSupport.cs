@@ -26,11 +26,12 @@ internal static class PlaylistCatalogViewTestSupport
         internal ApplicationDatabaseScope DatabaseScope => databaseScope;
 
         private readonly string directory;
+        private readonly string? oracleScorePath;
         private readonly Queue<Action> deliveries = new();
         private readonly PropertyChangedEventHandler? notification;
         private readonly RegularChartListOwner? regularOwner;
         internal ScoreDeliveryUiScheduler DeliveryScheduler { get; } = new();
-        internal BMSScore[] OracleScores { get; } = [];
+        internal string[] ScoreHashes { get; } = [];
         internal TaskCompletionSource DeliveryRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task? RequestedLibraryDelivery { get; private set; }
         internal int DeliveryRequests { get; private set; }
@@ -55,7 +56,8 @@ internal static class PlaylistCatalogViewTestSupport
             Action<LR2SongDBExtended>? initializeEntryWriteConnection = null, Action<BMSTable, List<BMSTableEntry>>? prepareTable = null,
             Func<Action, Task>? entryDeliveryScheduler = null, IUiScheduler? modelUiScheduler = null,
             IUiDialogService? playlistWorkspaceDialogService = null,
-            Func<bool>? shutdownRequestedProvider = null)
+            Func<bool>? shutdownRequestedProvider = null,
+            bool firstRankingMissing = false)
         {
             try
             {
@@ -73,8 +75,13 @@ internal static class PlaylistCatalogViewTestSupport
                     ChartFileSnapshot input = ChartFileContentReader.ReadSnapshot(path);
                     charts.Add(bmson ? BmsonChartFileParser.ParseSnapshot(input) : BmsChartFileParser.ParseSnapshot(input));
                 }
-                Settings settings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-                string? scorePath = oracleScores ? Path.Combine(directory, "score.db") : null;
+                Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
+                {
+                    values.OperationModeLR2DB = false;
+                    values.UpdateLr2IrRankingCacheOnStartup = oracleScores;
+                });
+                oracleScorePath = oracleScores ? ScoreSnapshotTestSupport.PrepareLr2ScorePath(directory) : null;
+                string? scorePath = oracleScorePath;
                 if (scorePath != null)
                 {
                     using var db = new SQLite.SQLiteConnection(scorePath);
@@ -82,8 +89,21 @@ internal static class PlaylistCatalogViewTestSupport
                     {
                         db.CreateTable<LR2ScoreDB.player>();
                         db.CreateTable<LR2ScoreDB.score>();
+                        db.Insert(new LR2ScoreDB.player { id = "playlist-delivery", irid = 123 });
                         for (int index = 0; index < count; index++)
-                        { db.Insert(new LR2ScoreDB.score { hash = charts[index].Md5, great = index switch { 0 => 10, 1 => 30, 2 => 20, _ => 1 }, totalnotes = 100 }); }
+                        {
+                            db.Insert(new LR2ScoreDB.score
+                            {
+                                hash = charts[index].Md5,
+                                great = index switch { 0 => 10, 1 => 30, 2 => 20, _ => 1 },
+                                totalnotes = 100,
+                                clear = index == 1 ? ClearType.HARD : ClearType.EASY,
+                                rank = index == 1 ? RankType.AA : RankType.F,
+                                rate = index == 1 ? 15 : 1,
+                                minbp = index == 1 ? 7 : 10,
+                                maxcombo = index == 1 ? 24 : 20
+                            });
+                        }
                     });
                 }
                 Library = modelUiScheduler == null
@@ -92,13 +112,14 @@ internal static class PlaylistCatalogViewTestSupport
                 Library.BmsCharts = bmson ? [] : charts;
                 Library.BmsonCharts = bmson ? charts : [];
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), SongDb).UpsertSongs(charts);
-                if (oracleScores) { Library.InitializeScoresOnly(null); }
                 if (oracleScores)
                 {
-                    var byHash = Library.GetBMSScores().ToDictionary(score => score.hash);
-                    OracleScores = charts.Select(chart => byHash[chart.Md5]).ToArray();
-                    for (int index = 0; index < count; index++)
-                    { OracleScores[index].stddevVal = index switch { 0 => 10, 1 => 30, 2 => 20, _ => 100 + index }; }
+                    ScoreHashes = charts.Select(chart => chart.Md5).ToArray();
+                    Library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
+                    Library.InitializeScoresOnly(null);
+                    int firstRanked = firstRankingMissing ? 1 : 0;
+                    ChangeRankings(Enumerable.Range(firstRanked, count - firstRanked)
+                        .Select(i => (i, i switch { 0 => 10, 1 => 30, 2 => 20, _ => 100 + i })).ToArray());
                 }
                 Playlist = new TestBmsPlaylist(new BmsPlaylistLibraryBindings(Library), SongDb,
                     () => CustomFolderOutputSettingsSnapshot.CreateCurrent(settings),
@@ -200,17 +221,50 @@ internal static class PlaylistCatalogViewTestSupport
         internal Task Refresh() => Workspace.RequestDetailRefreshTask(MainViewUpdateMode.PlaylistFilterSelected,
             MainViewUpdateMode.PlaylistFilterSelected, MainViewUpdateMode.PlaylistFilterSelected, false, default);
 
-        internal void ChangeScore(int index, int value)
+        /// <summary>指定行の保存順位と更新日を本番の順位workerで読み込みます。</summary>
+        internal void ChangeRankings(params (int Index, int Value)[] changes)
+            => ChangeRankingsAsync(changes).GetAwaiter().GetResult();
+
+        /// <summary>順位採用後の通知を保留するテストへworkerの実終端を渡します。</summary>
+        internal Task ChangeRankingsAsync(params (int Index, int Value)[] changes)
         {
-            OracleScores[index].great = value;
-            OracleScores[index].stddevVal = value;
+            ScoreSnapshotTestSupport.SaveRankings(databaseScope, SongDb, changes.Select(change => new LR2SongDBExtended.ir_data
+            {
+                hash = ScoreHashes[change.Index],
+                lr2id = 123,
+                rank = change.Value,
+                players_num = 1000,
+                lastupdate = ScoreSnapshotTestSupport.RankingDate(change.Value)
+            }));
+            return ScoreSnapshotTestSupport.RefreshRankingsAsync(Library);
         }
 
         /// <summary>有効な実DBから対象の記録だけを消し、本番のscore-only再読込みで「記録なし」を公開します。</summary>
         internal void RemoveScoreAndReload(int index)
         {
-            using (var db = new SQLite.SQLiteConnection(Path.Combine(directory, "score.db")))
-            { db.Execute("DELETE FROM score WHERE hash = ?", OracleScores[index].hash); }
+            using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(oracleScorePath ?? throw new InvalidOperationException()))
+            { db.Execute("DELETE FROM score WHERE hash = ?", ScoreHashes[index]); }
+            Library.InitializeScoresOnly(null);
+        }
+
+        /// <summary>EXスコアの検索条件を実SQLiteの更新と成績再読込みで変えます。</summary>
+        internal void ReloadScores(params (int Index, int Score)[] changes)
+        {
+            using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(oracleScorePath ?? throw new InvalidOperationException()))
+            {
+                db.RunInTransaction(() =>
+                {
+                    foreach ((int index, int score) in changes) { db.Execute("UPDATE score SET great = ? WHERE hash = ?", score, ScoreHashes[index]); }
+                });
+            }
+            Library.InitializeScoresOnly(null);
+        }
+
+        /// <summary>同じDBの本人IDを切り替え、前のプレイヤーの順位を落とす成績公開を起こします。</summary>
+        internal void ReloadForDifferentPlayer()
+        {
+            using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(oracleScorePath ?? throw new InvalidOperationException()))
+            { db.Execute("UPDATE player SET irid = 456"); }
             Library.InitializeScoresOnly(null);
         }
 

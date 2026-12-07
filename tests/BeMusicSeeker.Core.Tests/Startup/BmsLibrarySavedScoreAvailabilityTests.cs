@@ -30,7 +30,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(fixture.ScorePath, snapshot.ScoreDbPath);
         Assert.AreEqual(beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, snapshot.ActiveScoreSource);
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
         Assert.AreEqual(Resources.Error_RecommendationScoreReadFailed, fixture.Dialogs.Messages.Single().Message);
         Assert.AreEqual(0, fixture.Dialogs.SyncShowCount, "モデルは失敗の案内を同期の表示で要求せず、解放後に投函します。");
@@ -55,7 +54,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
         Assert.AreEqual(0, snapshot.Scores.Count);
         Assert.AreEqual(0, snapshot.ScoresBySha256.Count);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
         fixture.AssertNoPlayProjection();
     }
@@ -79,7 +77,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         fixture.AssertNoPlayProjection();
     }
 
-    /// <summary>同じLR2・beatoraja DBのSELECT失敗は旧成績を流用せず、一度警告してNO PLAYへ投影します。次の正常空を採用し、旧実体のsetterを再購読しません。</summary>
+    /// <summary>同じLR2・beatoraja DBのSELECT失敗は旧成績を流用せず、一度警告してNO PLAYへ投影します。障害を除いた次の正常空を採用します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -87,8 +85,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
     {
         using var fixture = new ScoreFixture(beatoraja, empty: false);
         fixture.Library.InitializeScoresOnly(null);
-        BMSLibrary.ScoreSnapshot loaded = fixture.Library.GetScoreSnapshotForDiagnostics();
-        BMSScore score = beatoraja ? loaded.ScoresBySha256.Values.Single() : loaded.Scores.Single();
         Assert.AreEqual(20, fixture.Lookup().Score);
         fixture.BreakScoreSelect();
 
@@ -99,12 +95,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(fixture.ScorePath, failed.ScoreDbPath);
         Assert.AreEqual(beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, failed.ActiveScoreSource);
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
-        fixture.AssertNoPlayProjection();
-        int failedVersion = fixture.Library.ScoreSnapshotVersion;
-        score.ranking = 7;
-        Assert.AreEqual(failedVersion, fixture.Library.ScoreSnapshotVersion);
         fixture.AssertNoPlayProjection();
 
         fixture.RestoreEmptyScoreTable();
@@ -113,7 +104,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, fixture.Library.GetScoreSnapshotForDiagnostics().LoadStatus);
         Assert.IsTrue(fixture.Library.ScoreSnapshotReady);
         fixture.AssertNoPlayProjection();
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
     }
 

@@ -46,6 +46,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Playlist Reload](#playlist-reload)
 - [Screen Layout](#screen-layout)
 - [Library List](#library-list)
+    - [Viewing LR2IR Rankings](#viewing-lr2ir-rankings)
     - [Selecting and Editing Rows](#selecting-and-editing-rows)
     - [Copy Operations](#copy-operations)
     - [Context Menu](#context-menu)
@@ -438,8 +439,7 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Initialization | Set initial selection to Install > Pending at startup | ON | Opens the pending package screen as the initial view from the next startup. When OFF, the library root is selected. Changing the setting does not change the current selection. Intended for users who want to prioritize new installs and pending cleanup. |
 | Initialization | Enable song.db access optimization PRAGMAs | ON | Optimize database reading. Normally leave this ON. |
 | Initialization | Startup sort cache preparation | Basic only | Choose which columns to sort in advance after startup. See the [column comparison](#startup-sort-cache-preparation). Changes apply from the next application start. |
-| LR2 Integration | Update LR2IR ranking cache on startup | OFF | Reads LR2IR ranking data from existing local XML files after startup and updates display data such as `RANKING`, `RANK UPDATE`, `T-SCORE`, and `ΔMAX`. This may be heavy during the first build or after changing LR2ID, so enable it only when needed. |
-| LR2 Integration | Estimate offline score rankings | OFF | Estimates ranks for charts whose local score is higher than the LR2IR score when LR2IR ranking cache data is applied. To apply this during startup, also enable `Update LR2IR ranking cache on startup`. |
+| LR2 Integration | Update LR2IR ranking cache on startup | OFF | Shows the selected LR2 player’s rankings and update dates after startup when LR2’s `Ir` folder is present. See [Viewing LR2IR Rankings](#viewing-lr2ir-rankings). |
 | Network | Simultaneous external table downloads | 32 tables | How many external difficulty tables are fetched at the same time when registering or reloading. Enter `1` to `64`. |
 | Network | Maximum size per chart or archive file | 512 MiB | Upper limit for one chart or archive file downloaded from a URL. Larger files are not downloaded. Enter `1` to `16384`. |
 | Network | Distribution page size limit | 10 MiB | Maximum size of a page read when looking for download links during chart URL import or automatic BMS collection. Enter `1` to `512`. |
@@ -472,7 +472,7 @@ Both ascending and descending orders are prepared. `Standard` includes every col
 | None | No sorting is prepared in advance. |
 | Basic only (default) | `TITLE`, `FOLDER`, `PATH`, `ARTIST`. |
 | Standard | **In addition to Basic only:** `CLEAR`, `DJ LEVEL` / `RATE`, `BP`, `JUDGE` / `JUDGE%`, `NOTES`, `LONG`, `SCRATCH`, `MAINBPM`, `MINBPM`, `MAXBPM`, `SOFLAN`, `TOTAL`, `T/N`, `DURATION`, `DENSITY`, `PEAK`, `END`. |
-| All | **In addition to Standard:** `GENRE`, `KEYS`, `TAG`, `MD5 HASH`, `SHA256 HASH`, `INSTL DST`, `INSTL DST TITLE`, `INSTL DST ARTIST`, `PLAYLIST`, `SCORE`, `COMBO`, `RANKING`, `RANK UPDATE`, `T-SCORE`, `ΔMAX`, `LEVEL`, `DIFFICULTY`, `FEATURE`. |
+| All | **In addition to Standard:** `GENRE`, `KEYS`, `TAG`, `MD5 HASH`, `SHA256 HASH`, `INSTL DST`, `INSTL DST TITLE`, `INSTL DST ARTIST`, `PLAYLIST`, `SCORE`, `COMBO`, `RANKING`, `RANK UPDATE`, `LEVEL`, `DIFFICULTY`, `FEATURE`. |
 
 `DJ LEVEL` / `RATE` and `JUDGE` / `JUDGE%` are grouped because each pair uses the same sort order. Resource health columns `WAV`, `BGA`, and `MOVIE`, along with `ENCODING` and `WARNING`, are sorted when selected. Columns outside the prepared range, or all columns when `None` is selected, can still be sorted normally.
 
@@ -604,6 +604,14 @@ You can use field specifiers such as `title:`, `artist:`, `playlist:`, and `rate
 ![Library search example](img/manual/en/library-search.png)
 
 Click a column header to sort. Many columns can be displayed, including `TITLE`, `ARTIST`, `PATH`, `LEVEL`, and `CLEAR`. Column visibility and order can be changed from the header context menu.
+
+### Viewing LR2IR Rankings
+
+Go to `Advanced` → `LR2 Integration` and turn on `Update LR2IR ranking cache on startup`. If LR2’s `Ir` folder is present, BeMusicSeeker loads saved rankings and any new or updated cache files for the selected LR2 player after startup.
+
+Right-click a column header in the library list or playlist details and check `RANKING` and `RANKING UPDATE`. A `RANKING` of `2/100` means 2nd out of 100 participants. If a cached ranking has no entry for the player, `RANKING` is blank and `RANK UPDATE` shows the date of that ranking.
+
+Clear lamps, scores, and other personal results come from the selected local score database. A ranking can appear even when the local database has no score for the chart.
 
 ### Selecting and Editing Rows
 

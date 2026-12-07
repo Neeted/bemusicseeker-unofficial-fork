@@ -18,7 +18,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             using var fixture = new RegularScoreDeliveryTestFixture(path);
             Assert.IsTrue(BuildSelectionView(fixture, true, nameof(LibraryChartRow.Title), context: "group A"));
             ChartListVirtualView first = fixture.View;
-            Assert.IsTrue(BuildSelectionView(fixture, true, nameof(LibraryChartRow.stddevVal), context: "group A"));
+            Assert.IsTrue(BuildSelectionView(fixture, true, nameof(LibraryChartRow.rankingLastupdate), context: "group A"));
             Assert.IsTrue(first.SharesSelectionIdentityScope(fixture.View));
             Assert.IsTrue(BuildSelectionView(fixture, true, nameof(LibraryChartRow.Title), context: "group B"));
             Assert.IsFalse(first.SharesSelectionIdentityScope(fixture.View));

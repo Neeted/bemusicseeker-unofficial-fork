@@ -163,14 +163,14 @@ TXTの実際の差分は、同じ確定の中で、共通現在値とカタロ�
 
 #### スコアの公開
 
-スコアの既存のルックアップは可変な `BMSScore` を共有するもので、全スコアの値の変更不能なスナップショットではありません。
+スコアのスナップショットは、取得済みのローカル成績の照合表と、同じ取得元で利用できるLR2IR順位の照合表を持ちます。
 
-- 局所的なsetterと、全ルックアップの再公開は、同じ排他の順序で行います。新しいルックアップの公開前に必要な購読を接続し、`ScoreSnapshotVersion` の進行と `ScoreSnapshotChange(BaseVersion, Version, Md5Keys, Sha256Keys)` の通常の待ち行列への登録を、同じ排他の中で確定します。
-- 全再公開の対象は、旧新のキーの和集合です。空のキーによる版の進行も、結果として保持します。
-- 純粋な通知は、排他の解放後に通常の通知処理を起動します。スコア通知の別の配送経路は置きません。
+- ローカル成績と取得元の再公開では、旧新のキーの和集合を使います。空のキーによる版の進行も結果として保持します。
+- [順位だけの反映](../integration/lr2-ranking.md#一覧への反映)では、ローカル成績の照合表を共有し、順位が変わったMD5を通知範囲とします。
+- スナップショットの採用、表示用の `ScoreSnapshotVersion` の進行、`ScoreSnapshotChange(BaseVersion, Version, Md5Keys, Sha256Keys)` の通常の待ち行列への登録は、同じ排他の中で確定します。通知は排他の解放後に、通常の配送処理を起動します。
 - カタログの初期化に伴う整理と、未公開の旧い通知の破棄は、独立したスコアの範囲を削除しません。
 
-スコアの版は、表示へ反映済みの位置を表します。可変なルックアップから最新の値を読めても、その版までの全変更キーを反映していないソースを、最新の版として採用しません。通常一覧とワークスペースの反映済みの位置と待機は[一覧](../ui/table-view.md)に従います。
+スコアの版は、表示へ反映済みの位置を表します。照合表から新しい値を読めても、その版までの全変更キーを反映していないソースを、最新の版として採用しません。通常一覧とワークスペースの反映済みの位置と待機は[一覧](../ui/table-view.md#スコアの反映位置)に従います。
 
 #### 導入済みの項目の参照
 
@@ -408,14 +408,9 @@ WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数÷要�
 
 #### 順位のキャッシュ
 
-`ir_data` は、ローカルの順位XMLに由来するキャッシュです。`UpdateLr2IrRankingCacheOnStartup=false` なら、起動時に走査・読込み・更新をしません。
+`ir_data` はローカルの順位XMLから得た順位・参加人数・更新日時を、プレイヤーIDと譜面MD5ごとに保持します。互換性のため一意制約は加えず、`ir_data_idx(lr2id)` と非一意の `ir_data_idx_lr2id_hash(lr2id, hash)` を使います。差分の更新は `(hash, lr2id)` の削除と挿入で行います。
 
-- 順位XMLは共通の一回走査の解析器を使い、`id`、`clear`、`notes`、`combo`、`pg`、`gr`、`minbp` が0以上の整数である行だけを集計します。
-- ファイルの時刻と末尾の `lastupdate` で再読込みを判定します。
-- オフラインの順位の計算器は必要なときだけ作り、同じハッシュを起動時に読んでいれば再利用します。
-- 初回の順位の保存は、対象のLR2IDの既存の行がないことをトランザクションの中で確認し、重複を除いた行を一括で挿入します。差分の更新は `(hash, lr2id)` の削除と挿入を使います。
-- 互換性のため一意制約は加えず、`ir_data_idx(lr2id)` と非一意の `ir_data_idx_lr2id_hash(lr2id, hash)` を維持します。
-- 順位の取得・反映は、導入の準備の完了の待機条件にしません。
+[順位キャッシュの読取りと保存](../integration/lr2-ranking.md#順位キャッシュの読取りと保存)は導入の準備の待機条件に含めません。
 
 ### DBの読取り・スキーマ・削除
 
@@ -510,7 +505,7 @@ LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くとき�
 | 保存行の順序、移転、一定の差分の仕事量 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs)、[`CatalogStorageIndexedSequence`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogStorageIndexedSequence.cs)、[`CatalogMutationOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogMutationOwner.cs) | [`CatalogMutationOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) |
 | 範囲だけの取得と、通常一覧の形式の選択・捕捉の順 | [`CatalogStorageIndexedSequence`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogStorageIndexedSequence.cs)、[`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs)、[`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | [`CatalogMutationOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) の `FormatRangeOperations_VisitOnlyRequestedBmsonEntriesRegardlessOfBmsBackground`、`RangeEnumerationAndCapture_PreserveBoundsOrderAndCapturedValues`、`NormalSourceCaptureAndProjection_VisitEachIncludedEntryOnce` が、対象外のBMSの件数を変えた条件で、範囲内の訪問、相対位置、明示的なコピー、捕捉の前から本番の行の生成までの仕事量を確認する。[`OwnedChartCollectionProjectionTests.CaptureSnapshot_PreservesCatalogOrderAndExcludesPathlessRows`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionProjectionTests.cs) が、形式別の捕捉の順、内部移転後の位置・識別の継承、旧い捕捉値を確認する。 |
 | 所持集合の順序、完全一致の参照、未構築の索引 | [`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs)、[`LibraryChartRefIndexSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/LibraryChartRefIndexSnapshot.cs) | [`OwnedChartCollectionLookupMembershipTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionLookupMembershipTests.cs)、[`OwnedChartCollectionReferenceIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionReferenceIndexTests.cs) |
-| スコアのスナップショットの公開・購読・版の進行 | [`BMSLibrary.ScoreOwnership`](../../../BeMusicSeeker/Models/Library/BMSLibrary.ScoreOwnership.cs) | [`ScoreSnapshotPublicationTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/ScoreSnapshotPublicationTests.cs) が、実際のsetter、全ルックアップの公開、ソースの切替、空のキー、初期化の前後、件数を変えた条件でのルックアップ・複写の仕事量を確認する。購読の差替えと終了時の解除、純粋な通知の失敗後のスコアの保持は、[スコア公開のWindows試験](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/ScoreSnapshotPublicationTests.cs)、[`StartupRequiredInitializationTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupRequiredInitializationTests.cs)、[`BmsLibrarySavedScoreAvailabilityTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibrarySavedScoreAvailabilityTests.cs)、[`BmsLibraryIrServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Ir/BmsLibraryIrServiceTests.cs) が確認する。 |
+| スコアのスナップショットの公開と版の進行 | [`BMSLibrary.ScoreOwnership`](../../../BeMusicSeeker/Models/Library/BMSLibrary.ScoreOwnership.cs) | [Coreのスコア公開試験](../../../tests/BeMusicSeeker.Core.Tests/Catalog/ScoreSnapshotPublicationTests.cs)と[Windowsのスコア公開試験](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/ScoreSnapshotPublicationTests.cs)で、ローカル成績の公開と順位だけの変更での版・変更キー・参照の扱いを確認する。通知失敗とスコア採用の独立性は[起動](../runtime/startup.md#保存済みスコアの採用と通知)と[順位](../integration/lr2-ranking.md#一覧への反映)の検証で分担する。 |
 | 導入済みの索引、最後の所持主体、旧いスナップショット | [`InstalledChartLookupIndexState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/InstalledChartLookupIndexSnapshot.cs)、[`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs) | [`BmsLibraryInstallEstimationServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryInstallEstimationServiceTests.cs)、[`OwnedChartCollectionInstalledOverlayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionInstalledOverlayTests.cs)、[`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `OverwritePendingInstalledOnlyPackagesResources_UsesWarmCatalogWithoutChartDelta`、`InstallChartPackagesAuto_UsesPreflightDestinationAndWarmDelta`、`InstallPendingPackagesToEstimatedDestinations_UsesPreflightDestinationAndWarmDelta`、`ForceInstallPendingPackages_UsesPreflightDestinationAndWarmDelta` が、対象外の項目がある条件で全件の列挙が0件であること、譜面の差分を伴う経路ではMD5索引の更新が対象の件数に限られること、リソースだけの経路では既存のスナップショットを維持することを確認する。 |
 | 所持ハッシュとプレイリストの代表の差分・通知の順 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs)、[`PlaylistLibraryResolveIndexSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistLibraryResolveIndexSnapshot.cs) | [`PlaylistSummaryOwnedHashTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryOwnedHashTests.cs)、[`PlaylistSummaryMutationAndWarmTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryMutationAndWarmTests.cs)、[`PlaylistSummaryResolveIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryResolveIndexTests.cs)、[`OwnedChartCollectionInlineDigestTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionInlineDigestTests.cs) の `BuildInlineChartInfo_DispatchesDigestMutationToOwnedAdjacentIndexes`、`BuildInlineChartInfo_WarmDigestDeltaStaysLocalAcrossTwoOperations`、`BuildInlineChartInfo_ShaOnlyChangeUpdatesShaLookupAndResourceHealthWithoutPrimaryLookupRebuild`、[`BmsLibraryDuplicateServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) / [`BmsLibraryDuplicateServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) の `MergeChartDirectory_TwoWarmOperationsKeepIndexesCurrentWithoutFullRebuild` が、二回の局所的な差分、旧いスナップショット、通知時点のMD5・SHA-256の解決とSHA-256だけの更新、対象外の項目がある条件で全件の列挙が0件であること、MD5索引の更新が対象の件数に限られることを確認する。 |
 | 確定後の候補の変更、構築しない索引、重複警告の配送 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs) | `CatalogMaintenanceCurrentValueTests.ReceiptSnapshot_ResolvesCapturedCandidateAfterLaterCommit` と `CurrentCommit_DoesNotBuildColdIndexesAndTracksOnlyAnalysisInputs` が、確定後の候補の変更と後続の現在値の混在の防止、未構築・全置換時の非構築を確認する。`BmsLibraryDuplicateServiceTests.SearchDuplicateChartGroups_PublishesCommittedWarningsAfterLocksRelease` が重複警告の配送と通知先の失敗を、`CatalogMaintenanceCurrentValueTests.CommitQueue_KeptAfterApplyFailureAndLegacyNotificationClear` が確定後の例外と補助通知の削除を確認する。 |

@@ -1302,21 +1302,6 @@ internal sealed class Settings : ApplicationSettingsBase
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
-    public bool EstimateOfflineScoreRanking
-    {
-        get
-        {
-            return (bool)this["EstimateOfflineScoreRanking"];
-        }
-        set
-        {
-            this["EstimateOfflineScoreRanking"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get

@@ -68,9 +68,7 @@ public sealed partial class PlaylistWorkspaceViewModel
     {
         DetailWorkObserver?.Invoke("playlist_source_projection");
         BeMusicSeeker.Models.ChartDetails detail = current == null ? dataSource.ResolveChartInfo(value.Sha256, value.Md5) : null;
-        BMSScore score = PlaylistEntryScoreSnapshotResolver.Resolve(value, current, detail, scores,
-            scores?.ScoresByHash, scores?.ScoresBySha256, (dataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver);
-        if (score != null) { (dataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver?.Invoke("score_projection_value_copied"); }
+        ChartScoreSnapshot score = ResolveDetailScore(dataSource, value, current, detail, scores);
         PlaylistDetailSourceRow row = dataSource.CreateSourceRow(entry, current, score, detail, reference ?? LibraryChartRef.FromChartFile(current), value, order, referenceInput);
         return AttachBaseCandidateKey(row, previous, baseCandidateIndex);
     }
@@ -142,7 +140,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                     dependencyCount++;
                     BeMusicSeeker.Models.ChartDetails info = detailDataSource.ResolveChartInfo(row.sha256, row.hash);
                     if (AreSameChartInfoIdentity(row.EntryChartInfo, info)) { continue; }
-                    PlaylistDetailSourceRow next = row.WithEntryChartInfoAndScore(info, ResolveDetailScore(row, info, scores));
+                    ChartScoreSnapshot score = ResolveDetailScore(detailDataSource, row.EntryValue, row.OwnedCurrent, info, scores);
+                    PlaylistDetailSourceRow next = row.WithEntryChartInfoAndScore(info, score);
                     projection.Changes.Add((row, next));
                     patchedCount++;
                 }
@@ -178,12 +177,10 @@ public sealed partial class PlaylistWorkspaceViewModel
         return applied;
     }
 
-    private BMSScore ResolveDetailScore(PlaylistDetailSourceRow row, BeMusicSeeker.Models.ChartDetails info, BMSLibrary.ScoreSnapshot scores)
-    {
-        return PlaylistEntryScoreSnapshotResolver.Resolve(row.EntryValue, row.OwnedCurrent, info ?? row.EntryChartInfo, scores,
-            scores?.ScoresByHash, scores?.ScoresBySha256,
-            (detailDataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver);
-    }
+    private static ChartScoreSnapshot ResolveDetailScore(IPlaylistDetailDataSource dataSource, PlaylistEntryValue entry,
+        ChartFile current, ChartDetails info, BMSLibrary.ScoreSnapshot scores)
+        => PlaylistEntryScoreSnapshotResolver.Resolve(entry, current, info, scores,
+            (dataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver);
 
     private static bool AreSameChartInfoIdentity(BeMusicSeeker.Models.ChartDetails left, BeMusicSeeker.Models.ChartDetails right)
         => ReferenceEquals(left, right) || left != null && right != null && !string.IsNullOrWhiteSpace(left.sha256)

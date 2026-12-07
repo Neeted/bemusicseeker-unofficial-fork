@@ -4,7 +4,7 @@
 
 本書は、着手しない候補と既知の課題を保持する。以下の修正案は採用済み仕様ではなく、着手時に必要性・通常入口の到達・利用者向け保証を確認する。外部プレイヤー固有の試聴・再生は任意改善とし、LR2表出力・成績連携やbeatorajaのBMT出力へこの分類を広げない。
 
-共有URLのBMTは引き続き次の着手対象から除く。本人IR、順位表示、オフライン順位推定、T-SCOREの各項目は、[LR2IR成績連携の実装計画](lr2ir-ranking-only.md)の該当部分を実装・検証した時点で本書から外す。
+共有URLのBMTは引き続き次の着手対象から除く。
 
 ## 譜面プロパティの文字コード解釈
 
@@ -87,38 +87,6 @@ LR2Configの共通整数読取りはcustomfolder/titleflash/autoreloadから表�
 将来の採用案は短命なgestureまたは既存方向状態へ開始/終了の所有を揃え、一押下の終端を一回にする。停止・曲/player交換後の遅いUpが新playerへ作用しないことも同じ境界で扱う。Leaveで終端する既存操作は無断変更せず、BMIIDX Enter無効化・表示だけの補正・全音声queueや巨大共通状態機械は追加しない。位置sliderと同じView/VMを編集する場合は直列とし、原因と判定を分ける。
 
 判定案は `PlaybackPanelViewModelTests` と `ExternalPlayerProcessGatewayTests` へ分担し、両方向のDown→Up、Down→Leave→Enter→Up、出入り反復でStart/End各一回を確認する。実BMIIDX adapterと代替window hostでEnter送信一組を観測し、fake命令列だけで代替しない。内蔵flags/uBMplayキー解放と停止/曲交換後の旧Up無作用を維持する。
-
-## LR2本人IRキャッシュの存廃とプレイヤー復帰
-
-本人IRの取得、表示への反映、未送信判定は廃止する方針が決まった。現在の実装では次の二つの問題がある。
-
-### プレイヤーを戻したときのキャッシュ
-
-同じ楽曲DBでプレイヤーA、B、Aの順に起動し、毎回本人IRの取得に成功した場合を考える。最初はAの成績を保存するが、Bで起動すると同じ表の中身がBの成績に入れ替わる。最後にAで起動すると、アプリは「Aから前回と同じ成績を取得した」と判断して保存済みの表を使う。この時点で表に入っているのはBの成績なので、Aの一覧や未送信判定にBの成績が使われ得る。実サービスでの再現は未確認である。[保存済み成績を使う判断](../../BeMusicSeeker/Models/BmsLibraryInternal/Ir/BmsLibraryIrService.cs)
-
-### 高得点の本人IRによるクリア降格
-
-ローカルHARD・1000点、本人IREASY・1800点では、[IR更新](../../BeMusicSeeker/Models/BmsLibraryInternal/Ir/BmsLibraryIrService.cs)の得点優先の採用から [BMSScore.Overwrite](../../BeMusicSeeker/Models/Chart/BMSScore.cs) がクリアと達成時optionも上書きし、アプリ内でHARDがEASYへ下がり得る。統合後の値で未送信を判定するため表示も消え得る。影響は採用成績・一覧・検索・ランプ・未送信表示で、ローカルのスコアDBを書き換える問題ではない。
-
-## ランキング情報だけがある未プレイ曲の個人成績
-
-本人のローカル成績がなく、他者だけを含む正常な順位XMLがある所持譜面では、起動時の順位キャッシュ反映によって個人成績が空欄からDJ LEVEL F・SCORE 0・RATE 0・BP 0・COMBO 0へ変わる。CLEARのNO PLAYとランキング統計は保持されるが、個人成績の `undefined` 検索に一致しなくなる。新規通信は不要で、LR2のローカル成績DBを書き換える問題ではない。
-
-[順位解析](../../BeMusicSeeker/Models/Ir/Lr2IrRankingCacheParser.cs)は本人不在でも他者由来のノーツ数と順位-1を返し、[順位の適用](../../BeMusicSeeker/Models/BmsLibraryInternal/Ir/BmsLibraryIrService.cs)がローカル成績のない場合に [BMSScore](../../BeMusicSeeker/Models/Chart/BMSScore.cs)を作る。[共通投影](../../BeMusicSeeker/Models/Chart/ChartScoreSnapshot.cs)まで個人成績の既定値0が伝わる。
-
-## 本人の0点成績に対する同点順位の採用
-
-本人とローカルの成績がともに0点、他者が100点の正常な順位XMLを起動時に反映すると、オフライン順位推定が既定のOFFでは、本人の2人中2位を解析してもRANKINGが空欄に残る。RANKINGは更新されず、人数と更新日時は反映される。
-
-[順位解析](../../BeMusicSeeker/Models/Ir/Lr2IrRankingCacheParser.cs)は0点も有効な本人行として順位を返すが、[適用処理](../../BeMusicSeeker/Models/BmsLibraryInternal/Ir/BmsLibraryIrService.cs)がローカルと同点の順位を採用するのは `data.score > 0` の場合に限られる。
-
-## 正常に空のLR2スコアとプレイヤーID
-
-LR2のscore表が正常に空でplayer行に非ゼロのiridがある場合、[DB読取り](../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs)はIDを返すが、[スコア採用](../../BeMusicSeeker/Models/Library/BMSLibrary.cs)が成績0件を理由にLR2IDを0へ変える。起動時の順位更新がID 0で終了し、既存の正常な順位XMLも反映されない。本人IR通信を有効にした場合はその取得も行われない。
-
-## オフライン順位推定のXML先読み範囲
-
-オフライン順位推定を有効にすると、[更新準備](../../BeMusicSeeker/Models/BmsLibraryInternal/Ir/BmsLibraryIrService.cs)は保存済み順位行の全ハッシュについて不足するXMLを先読みする。XMLが未更新でローカル成績がIR以下の場合や、ローカル成績がない場合にも読込みが起こる。推定は既定で無効であり、利用者のキャッシュ規模での処理時間・一時保持量は未計測である。
 
 ## BMT混在フォルダ名と通常外部表の出力名
 
@@ -227,14 +195,6 @@ BMIIDX/LR2でAの捕捉済み終了通知がB開始後に届くと、Bのprocess
 - BmtTableExportServiceTestsとPlaylistBmtOutputOwnerの実接続へ分担する。既存の共有ファイル削除テストは同じJSONを2 IDへ与えており、異なる内容の競合条件を追加する。
 
 既知のBMT混在prefixフォルダ名、親MD5遅延解決、コース制約往復とは別原因である。
-
-## 標準偏差0のランキングのT-SCOREを算出不可として扱う
-
-参加者が1人、または全員が同じ非ゼロ得点の正常なLR2ランキングキャッシュでは、平均はその得点、標準偏差は0になる。例えば本人1800・平均1800なら0/0でNaN、ローカル1900・平均1800なら正の無限大になり、T-SCOREへ流れる。
-
-既存のローカルXMLから、起動時のランキングキャッシュ更新を通して到達する。新しい通信や壊れたキャッシュは不要である。rank/rateの更新漏れやキャッシュの所有・寿命とは別で、今回の偏差値計算そのものが原因である。
-
-根拠：[正常なランキングからsigma=0を生成](../../BeMusicSeeker/Models/Ir/Lr2IrRankingCacheParser.cs)、[起動後のキャッシュ反映](../../BeMusicSeeker/Models/Library/BMSLibrary.cs)、[標準偏差0を除外しない偏差値計算](../../BeMusicSeeker/Models/Chart/BMSScore.cs)、[非有限値のままF2整形する表示](../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs)。
 
 ## 履歴更新列の空欄と並べ替え
 

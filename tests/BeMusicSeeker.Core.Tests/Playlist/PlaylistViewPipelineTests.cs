@@ -1515,8 +1515,8 @@ public sealed class PlaylistViewPipelineTests
 
         var sourceRow = new PlaylistDetailSourceRow(
             entry,
-            (bmson),
-            scoreSnapshot: score);
+            bmson,
+            scoreSnapshot: ChartScoreSnapshot.FromBmsScore(score, bmson.Path));
 
         Assert.AreEqual(ClearType.HARD, sourceRow.clear);
         Assert.AreEqual(RankType.AA, sourceRow.rank);
@@ -3688,22 +3688,19 @@ public sealed class PlaylistViewPipelineTests
             }
         };
 
-        BMSScore resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
-            entry,
+        ChartScoreSnapshot resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
+            entry.CaptureValue(),
             representative,
             entryChartInfo: null,
-            snapshot,
-            scoresByHash: new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase),
-            scoresBySha256: snapshot.ScoresBySha256);
+            snapshot);
 
         Assert.IsNull(representative.Token);
         Assert.AreEqual(ChartFileKind.Bmson, representative.Kind);
         Assert.AreEqual(earlierBmson.Path, representative.Path);
         Assert.AreEqual(earlierBmson.Md5, representative.Md5);
         Assert.AreEqual(earlierBmson.Sha256, representative.Sha256);
-        Assert.IsNotNull(resolved);
-        Assert.AreEqual(earlierBmson.Md5, resolved.hash);
-        Assert.AreEqual(ClearType.HARD, resolved.clear);
+        Assert.AreEqual(ClearType.HARD, resolved.Clear);
+        Assert.AreEqual(1850, resolved.Score);
     }
 
     /// <summary>所持行は注入score snapshotのlamp・rank・EXscore・notes・BPを表示し、library全体のscore反映待ちで欠損表示しません。</summary>
@@ -3723,7 +3720,7 @@ public sealed class PlaylistViewPipelineTests
             rank = RankType.AA,
             minbp = 3
         };
-        var sourceRow = new PlaylistDetailSourceRow(entry, (file), scoreSnapshot: score);
+        var sourceRow = new PlaylistDetailSourceRow(entry, file, scoreSnapshot: ChartScoreSnapshot.FromBmsScore(score, file.Path));
 
         Assert.AreEqual(ClearType.HARD, sourceRow.clear);
         Assert.AreEqual(RankType.AA, sourceRow.rank);
@@ -3732,7 +3729,7 @@ public sealed class PlaylistViewPipelineTests
         Assert.AreEqual(3, sourceRow.minbp);
     }
 
-    /// <summary>MD5だけのentryでも解決BMSのSHA256からbeatoraja scoreを読み、entryのMD5表記へ変換してlampとEXscoreを返します。</summary>
+    /// <summary>MD5だけのentryでも、解決したBMSのSHA-256でbeatoraja成績を照合してランプとEXスコアを返します。</summary>
     [TestMethod]
     public void ResolvePlaylistEntryScoreSnapshot_BeatorajaUsesResolvedChartSha256ForMd5OnlyEntry()
     {
@@ -3758,18 +3755,14 @@ public sealed class PlaylistViewPipelineTests
             }
         };
 
-        BMSScore resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
-            entry,
-            (file),
+        ChartScoreSnapshot resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
+            entry.CaptureValue(),
+            file,
             entryChartInfo: null,
-            snapshot,
-            scoresByHash: new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase),
-            scoresBySha256: snapshot.ScoresBySha256);
+            snapshot);
 
-        Assert.IsNotNull(resolved);
-        Assert.AreEqual(file.Md5, resolved.hash);
-        Assert.AreEqual(ClearType.HARD, resolved.clear);
-        Assert.AreEqual(1700, resolved.score);
+        Assert.AreEqual(ClearType.HARD, resolved.Clear);
+        Assert.AreEqual(1700, resolved.Score);
     }
 
     /// <summary>LR2 scoreは解決譜面のMD5を古いentry MD5より優先し、旧entryのEASYではなく実譜面のHARDを採ります。</summary>
@@ -3806,19 +3799,17 @@ public sealed class PlaylistViewPipelineTests
             }
         };
 
-        BMSScore resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
-            entry,
-            (file),
+        ChartScoreSnapshot resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
+            entry.CaptureValue(),
+            file,
             entryChartInfo: null,
-            snapshot,
-            scoresByHash: snapshot.ScoresByHash,
-            scoresBySha256: new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase));
+            snapshot);
 
-        Assert.AreSame(fileScore, resolved);
-        Assert.AreEqual(ClearType.HARD, resolved.clear);
+        Assert.AreEqual(ClearType.HARD, resolved.Clear);
+        Assert.AreEqual(1700, resolved.Score);
     }
 
-    /// <summary>未所持でもentry chartInfoのSHA256からbeatoraja scoreを読み、entryのMD5表記でEX_HARDとEXscoreを返します。</summary>
+    /// <summary>未所持でもentryの譜面解析結果のSHA-256でbeatoraja成績を照合してEX_HARDとEXスコアを返します。</summary>
     [TestMethod]
     public void ResolvePlaylistEntryScoreSnapshot_BeatorajaUsesEntryChartInfoSha256ForMissingEntry()
     {
@@ -3842,26 +3833,23 @@ public sealed class PlaylistViewPipelineTests
             }
         };
 
-        BMSScore resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
-            entry,
+        ChartScoreSnapshot resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
+            entry.CaptureValue(),
             resolvedChart: null,
             entryChartInfo: chartInfo,
-            snapshot,
-            scoresByHash: new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase),
-            scoresBySha256: snapshot.ScoresBySha256);
+            snapshot);
 
-        Assert.IsNotNull(resolved);
-        Assert.AreEqual(entry.md5, resolved.hash);
-        Assert.AreEqual(ClearType.EX_HARD, resolved.clear);
-        Assert.AreEqual(1250, resolved.score);
+        Assert.AreEqual(ClearType.EX_HARD, resolved.Clear);
+        Assert.AreEqual(1250, resolved.Score);
     }
 
-    /// <summary>entry MD5と異なる所持bmsonは解決譜面SHA256からscoreを読み、実譜面MD5表記でlampとEXscoreを返します。</summary>
+    /// <summary>entryと解決譜面のSHA-256が異なる所持bmsonでは、解決譜面のbeatoraja成績を表示します。</summary>
     [TestMethod]
     public void ResolvePlaylistEntryScoreSnapshot_BeatorajaUsesBmsonChartSha256ForOwnedBmsonEntry()
     {
         var entry = new TestablePlaylistEntry();
         entry.SetMd5("dddddddddddddddddddddddddddddddd");
+        entry.SetSha256(new string('a', 64));
         ChartFile bmson = ChartTestValues.Empty(ChartFileKind.Bmson) with
         {
             Path = "C:\\Songs\\Bmson\\score.bmson",
@@ -3882,22 +3870,25 @@ public sealed class PlaylistViewPipelineTests
             ActiveScoreSource = ActiveScoreSource.Beatoraja,
             ScoresBySha256 = new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase)
             {
-                [bmson.Sha256] = score
+                [bmson.Sha256] = score,
+                [entry.sha256] = new BMSScore { hash = entry.sha256, clear = ClearType.EASY, great = 50 }
+            },
+            RankingsByHash = new Dictionary<string, Lr2IrRanking>(StringComparer.OrdinalIgnoreCase)
+            {
+                [bmson.Md5] = new(2, 10, new DateTime(2026, 2, 3))
             }
         };
 
-        BMSScore resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
-            entry,
-            (bmson),
+        ChartScoreSnapshot resolved = PlaylistEntryScoreSnapshotResolver.Resolve(
+            entry.CaptureValue(),
+            bmson,
             entryChartInfo: null,
-            snapshot,
-            scoresByHash: new Dictionary<string, BMSScore>(StringComparer.OrdinalIgnoreCase),
-            scoresBySha256: snapshot.ScoresBySha256);
+            snapshot);
 
-        Assert.IsNotNull(resolved);
-        Assert.AreEqual(bmson.Md5, resolved.hash);
-        Assert.AreEqual(ClearType.HARD, resolved.clear);
-        Assert.AreEqual(1500, resolved.score);
+        Assert.AreEqual(ClearType.HARD, resolved.Clear);
+        Assert.AreEqual(1500, resolved.Score);
+        Assert.IsNull(resolved.Ranking);
+        Assert.IsNull(resolved.RankingLastUpdate);
     }
 
     /// <summary>通常libraryのsort・keyword更新で前段cacheが欠ければfolder段階から再構築し、cacheが揃うsort更新は再構築を省きます。</summary>

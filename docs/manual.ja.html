@@ -523,6 +523,7 @@ hr {
 </ul></details></li>
 <li class="toc-level-2"><a href="#画面構成">画面構成</a></li>
 <li class="toc-level-2"><details open><summary><a href="#ライブラリ一覧">ライブラリ一覧</a></summary><ul>
+<li class="toc-level-3"><a href="#lr2ir順位を表示する">LR2IR順位を表示する</a></li>
 <li class="toc-level-3"><a href="#行の選択と編集">行の選択と編集</a></li>
 <li class="toc-level-3"><a href="#一覧のコピー操作">一覧のコピー操作</a></li>
 <li class="toc-level-3"><details open><summary><a href="#一覧の右クリックメニュー">一覧の右クリックメニュー</a></summary><ul>
@@ -731,6 +732,7 @@ hr {
 </li>
 <li><a href="#画面構成">画面構成</a></li>
 <li><a href="#ライブラリ一覧">ライブラリ一覧</a><ul>
+<li><a href="#lr2ir順位を表示する">LR2IR順位を表示する</a></li>
 <li><a href="#行の選択と編集">行の選択と編集</a></li>
 <li><a href="#一覧のコピー操作">一覧のコピー操作</a></li>
 <li><a href="#一覧の右クリックメニュー">一覧の右クリックメニュー</a></li>
@@ -1241,13 +1243,7 @@ hr {
 <td>LR2連携</td>
 <td>起動時にLR2IRランキングキャッシュを更新する</td>
 <td>OFF</td>
-<td>起動後に既存のローカルXMLから LR2IR ランキング情報を読み込み、<code>RANKING</code>、<code>RANK UPDATE</code>、<code>T-SCORE</code>、<code>ΔMAX</code> などの表示用データを更新します。初回構築や LR2ID 変更後は重くなる場合があるため、必要な場合だけ ON にしてください。</td>
-</tr>
-<tr>
-<td>LR2連携</td>
-<td>オフラインスコアのランキング推定を行う</td>
-<td>OFF</td>
-<td>LR2IR ranking cache の適用時に、ローカルスコアが LR2IR 上のスコアより高い譜面の順位を推定します。起動時に反映したい場合は <code>起動時にLR2IRランキングキャッシュを更新する</code> も ON にしてください。</td>
+<td>LR2 の <code>Ir</code> フォルダがあれば、選択中の LR2 プレイヤーの順位と更新日を起動後に表示します。<a href="#lr2ir順位を表示する">列の表示と見方</a>を参照してください。</td>
 </tr>
 <tr>
 <td>通信</td>
@@ -1357,7 +1353,7 @@ hr {
 </tr>
 <tr>
 <td>すべて</td>
-<td><strong>標準の対象に加えて</strong>、<code>GENRE</code>、<code>KEYS</code>、<code>TAG</code>、<code>MD5 HASH</code>、<code>SHA256 HASH</code>、<code>INSTL DST</code>、<code>INSTL DST TITLE</code>、<code>INSTL DST ARTIST</code>、<code>PLAYLIST</code>、<code>SCORE</code>、<code>COMBO</code>、<code>RANKING</code>、<code>RANK UPDATE</code>、<code>T-SCORE</code>、<code>ΔMAX</code>、<code>LEVEL</code>、<code>DIFFICULTY</code>、<code>FEATURE</code>。</td>
+<td><strong>標準の対象に加えて</strong>、<code>GENRE</code>、<code>KEYS</code>、<code>TAG</code>、<code>MD5 HASH</code>、<code>SHA256 HASH</code>、<code>INSTL DST</code>、<code>INSTL DST TITLE</code>、<code>INSTL DST ARTIST</code>、<code>PLAYLIST</code>、<code>SCORE</code>、<code>COMBO</code>、<code>RANKING</code>、<code>RANK UPDATE</code>、<code>LEVEL</code>、<code>DIFFICULTY</code>、<code>FEATURE</code>。</td>
 </tr>
 </tbody>
 </table></div>
@@ -1500,6 +1496,10 @@ hr {
 <code>title:</code>、<code>artist:</code>、<code>playlist:</code>、<code>rate:</code> などの field 指定や、除外検索、OR、正規表現、数値範囲検索を使えます。<code>TOTAL</code>、<code>DIFFICULTY</code> などのカラムで背景色が付いているセルは未定義だったことを表しています。<code>total:undef</code> などで検索可能です。</p>
 <p><img alt="ライブラリ検索例" src="img/manual/ja/library-search.png"/></p>
 <p>列ヘッダーをクリックするとソートできます。<code>TITLE</code>、<code>ARTIST</code>、<code>PATH</code>、<code>LEVEL</code>、<code>CLEAR</code> など、多くの列を表示できます。列の表示や順番はヘッダー右クリックメニューから変更できます。</p>
+<h3 id="lr2ir順位を表示する">LR2IR順位を表示する</h3>
+<p>設定画面の <code>詳細</code> → <code>LR2連携</code> で <code>起動時にLR2IRランキングキャッシュを更新する</code> を ON にします。LR2 の <code>Ir</code> フォルダがあれば、起動後に選択中の LR2 プレイヤーの保存済み順位と、追加・更新されたランキングキャッシュが読み込まれます。</p>
+<p>ライブラリ一覧やプレイリスト詳細の列ヘッダーを右クリックし、メニューの <code>RANKING</code> と <code>RANKING UPDATE</code> にチェックを入れます。<code>RANKING</code> の <code>2/100</code> は参加した100人中2位を表します。ランキングに本人が載っていない場合、<code>RANKING</code> は空欄で、<code>RANK UPDATE</code> にはそのランキングの更新日が表示されます。</p>
+<p>クリアランプやスコアなどの個人成績は、選択中のローカルスコア DB の内容を表示します。ローカル成績が記録されていない譜面でも、順位があれば表示されます。</p>
 <h3 id="行の選択と編集">行の選択と編集</h3>
 <p>クリックで1行、<code>Ctrl + クリック</code> で個別選択、<code>Shift + クリック</code> で範囲選択、<code>Ctrl + A</code> で全選択できます。上下キーで行を移動し、<code>Shift + ↑ / ↓</code> で範囲を伸ばせます。上下左右キーで選択セルを移動できます。</p>
 <p>編集できるセルでは F2 または文字入力で現在セルの編集を始められます。</p>

@@ -71,7 +71,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     Assert.AreSame(fixture.View, table.ItemsSource, "compiled ItemsSource Bindingで同じ仮想一覧を表示します。");
                     table.SelectedIndex = 1;
                     table.HandleKeyDown(System.Windows.Input.Key.Up, System.Windows.Input.ModifierKeys.Shift);
-                    fixture.Change(2, 40);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ChangeRankingsAsync((2, 40)), "compiled selection ranking worker");
                     Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
                     Task<ScheduledScoreOperation> next = fixture.Scheduler.NextAsync();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "compiled selection callback");

@@ -1030,6 +1030,7 @@ public sealed class LR2SongDBExtended : LR2SongDB
 
     }
 
+    /// <summary>song.db に保存するプレイヤーID・譜面MD5ごとの順位と再読込み判断用の時刻です。</summary>
     [Table("ir_data")]
     public class ir_data : SQLiteTable<ir_data>
     {
@@ -1037,8 +1038,7 @@ public sealed class LR2SongDBExtended : LR2SongDB
 
         private string _hash;
 
-        private ClearType _clear;
-
+        /// <summary>保存元と照合する小文字の譜面MD5です。</summary>
         public string hash
         {
             get
@@ -1061,54 +1061,19 @@ public sealed class LR2SongDBExtended : LR2SongDB
             }
         }
 
+        /// <summary>本人の順位です。XMLに本人がいない場合は-1です。</summary>
         public int rank { get; set; }
 
+        /// <summary>XMLの有効行数です。</summary>
         public int players_num { get; set; }
 
+        /// <summary>本人順位を集計したプレイヤーIDです。</summary>
         public int lr2id { get; set; }
 
-        [Column("clear")]
-        public int clearValue
-        {
-            get
-            {
-                return ClearTypeStorageConverter.ToLr2Value(_clear);
-            }
-            set
-            {
-                _clear = ClearTypeStorageConverter.FromLr2Value(value);
-            }
-        }
-
-        [Ignore]
-        public ClearType clear
-        {
-            get
-            {
-                return _clear;
-            }
-            set
-            {
-                _clear = value;
-            }
-        }
-
-        public int notes { get; set; }
-
-        public int combo { get; set; }
-
-        public int pg { get; set; }
-
-        public int gr { get; set; }
-
-        public int minbp { get; set; }
-
-        public double average { get; set; }
-
-        public double sigma { get; set; }
-
+        /// <summary>順位データの更新日時です。</summary>
         public DateTime lastupdate { get; set; }
 
+        /// <summary>集計したXMLのファイル更新時刻です。保存されていない旧行ではnullです。</summary>
         public DateTime? lastcacheupdate { get; set; }
     }
 

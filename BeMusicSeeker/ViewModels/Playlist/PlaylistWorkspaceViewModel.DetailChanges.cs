@@ -466,8 +466,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             DetailWorkObserver?.Invoke("playlist_detail_dependency_projection");
             // scoreだけの配送から、未配送の詳細による新SHA依存を先取りしません。
             ReportDetailWork("playlist_source_projection");
-            BMSScore score = ResolveDetailScore(row, row.EntryChartInfo, scores);
-            if (score != null) { (detailDataSource as PlaylistDetailDataSource)?.Library.ScoreSnapshotWorkObserver?.Invoke("score_projection_value_copied"); }
+            ChartScoreSnapshot score = ResolveDetailScore(detailDataSource, row.EntryValue, row.OwnedCurrent, row.EntryChartInfo, scores);
             PlaylistDetailSourceRow next = row.WithEntryChartInfoAndScore(row.EntryChartInfo, score);
             ReplaceDetailProjection(dependencies, row, next, view, identity);
         }

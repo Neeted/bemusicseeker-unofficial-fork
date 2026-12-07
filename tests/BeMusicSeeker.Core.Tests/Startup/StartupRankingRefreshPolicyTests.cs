@@ -21,25 +21,17 @@ public sealed class StartupRankingRefreshPolicyTests
     }
 
     /// <summary>
-    /// 順位更新設定がOFFなら予約せず、ONなら操作モードやオフライン推定によらず予約します。
+    /// 順位更新設定の既定値OFFでは予約せず、ONでは操作モードによらず予約します。
     /// </summary>
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(false, true)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public void ShouldQueueUsesRankingSettingIndependentlyOfModeAndOfflineEstimate(bool linked, bool estimateOffline)
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ShouldQueueUsesRankingSettingIndependentlyOfMode(bool linked)
     {
-        var disabled = new BmsLibraryOptionsSnapshot
-        {
-            OperationModeLR2DB = linked,
-            EstimateOfflineScoreRanking = estimateOffline,
-            UpdateLr2IrRankingCacheOnStartup = false
-        };
+        var disabled = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = linked };
         var enabled = new BmsLibraryOptionsSnapshot
         {
             OperationModeLR2DB = linked,
-            EstimateOfflineScoreRanking = estimateOffline,
             UpdateLr2IrRankingCacheOnStartup = true
         };
 

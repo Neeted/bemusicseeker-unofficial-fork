@@ -152,7 +152,7 @@ public sealed class MainWindowChartPresentationWpfTests
             Task delivery = Task.CompletedTask;
             try
             {
-                fixture.Change(2, 40);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ChangeRankingsAsync((2, 40)), "editor ranking worker");
                 delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
                 Task<ScheduledScoreOperation> next = fixture.Scheduler.NextAsync();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "editor score callback");

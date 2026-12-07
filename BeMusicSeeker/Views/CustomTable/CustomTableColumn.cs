@@ -529,8 +529,6 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Bp", "BP", settings.Bp, 47, "minbp", TextAlignment.Right, row => GetString(row, "minbp")),
             new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 48, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
             new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 49, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
-            new CustomTableColumn("TScore", "T-SCORE", settings.TScore, 50, "stddevVal", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "stddevVal"))),
-            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty"))),
             // 本体候補の列はプレイリスト詳細にだけ置く。並べ替えは、元行が持つ判定の値（Available、None、Owned の順）で行う。
             new CustomTableColumn(BaseCandidateColumnId, "BASE", settings.BaseCandidate, 52, nameof(PlaylistDetailSourceRow.BaseCandidateState), TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.BaseCandidateIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.BaseCandidateToolTipText)), minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.FolderIcon, autoTrimTooltip: false, tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true)
         ];
@@ -961,8 +959,6 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.minbp) => libraryRow.minbp,
                 nameof(LibraryChartRow.rankingString) => libraryRow.rankingString,
                 nameof(LibraryChartRow.rankingLastupdate) => libraryRow.rankingLastupdate,
-                nameof(LibraryChartRow.stddevVal) => libraryRow.stddevVal,
-                nameof(LibraryChartRow.scoreDifficulty) => libraryRow.scoreDifficulty,
                 nameof(LibraryChartRow.ChartMainBpmText) => libraryRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => libraryRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => libraryRow.ChartMinBpmText,
@@ -1011,8 +1007,6 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.minbp) => playlistRow.minbp,
                 nameof(LibraryChartRow.rankingString) => playlistRow.rankingString,
                 nameof(LibraryChartRow.rankingLastupdate) => playlistRow.rankingLastupdate,
-                nameof(LibraryChartRow.stddevVal) => playlistRow.stddevVal,
-                nameof(LibraryChartRow.scoreDifficulty) => playlistRow.scoreDifficulty,
                 nameof(LibraryChartRow.ChartMainBpmText) => playlistRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => playlistRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => playlistRow.ChartMinBpmText,
@@ -1060,11 +1054,6 @@ internal static class CustomTableColumnFactory
             return dateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
         return string.Empty;
-    }
-
-    private static string FormatFixedTwo(object value)
-    {
-        return value is IFormattable formattable ? formattable.ToString("F2", CultureInfo.InvariantCulture) : string.Empty;
     }
 
     private static string FormatDateTime(object value)

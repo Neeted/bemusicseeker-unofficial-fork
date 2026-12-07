@@ -133,7 +133,7 @@ public sealed class PlaylistCatalogViewChangeTests
         }
     }
 
-    /// <summary>初回A投影後/B投影前の実更新をworkerでrange適用し、rootではUI採用待ち中の別key差分も最初のRows公開へ含めます。</summary>
+    /// <summary>初回A投影後/B投影前の実順位更新をworkerでrange適用し、rootではUI採用待ち中の別key差分も最初のRows公開へ含めます。</summary>
     /// <remarks>folderは初回投影中の差分、rootは準備後のC差分も保証します。Windowなしの共有Dispatcherで、候補投影・scoreコピーのworker所属とRowsReplacing・Rows公開のUI所属を分担します。</remarks>
     [TestMethod]
     [DataRow(false)]
@@ -156,7 +156,7 @@ public sealed class PlaylistCatalogViewChangeTests
             });
         await fixture.DrainLibraryChanges();
         if (folder) { fixture.Workspace.RequestDetailSelection(fixture.Playlist.BMSTables.Single(), PlaylistFolderNode.CreateFolder("source")); }
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         int projected = 0, uiProjection = 0, uiScoreCopies = 0, publishedRows = 0;
@@ -190,14 +190,14 @@ public sealed class PlaylistCatalogViewChangeTests
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(reached.Task, refresh, "initial-score-projection");
-            fixture.ChangeScore(0, 40); fixture.ChangeScore(1, 5);
+            await fixture.ChangeRankingsAsync((0, 40), (1, 5));
             await fixture.DrainLibraryChanges();
             release.Set();
             if (!folder)
             {
                 await TestUiDispatcherHost.AwaitNotificationAsync(adoptionEntered.Task, refresh, "prepared-candidate-ui-adoption");
                 Assert.AreEqual(0, publishedRows);
-                fixture.ChangeScore(2, 1);
+                await fixture.ChangeRankingsAsync((2, 1));
                 await fixture.DrainLibraryChanges();
                 adoptionRelease.TrySetResult();
             }
@@ -205,8 +205,9 @@ public sealed class PlaylistCatalogViewChangeTests
             var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
             CollectionAssert.AreEqual(folder ? new[] { "entry 1", "entry 2", "entry 0" } : new[] { "entry 2", "entry 1", "entry 0" },
                 rows.Cast<PlaylistDetailRow>().Take(3).Select(row => row.Entry.title).ToArray());
-            Assert.AreEqual(folder ? 5 : 1, ((PlaylistDetailRow)rows[0]).score);
-            Assert.AreEqual(40, ((PlaylistDetailRow)rows[2]).score);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(folder ? 5 : 1), ((PlaylistDetailRow)rows[0]).rankingLastupdate);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), ((PlaylistDetailRow)rows[2]).rankingLastupdate);
+            Assert.AreEqual(10, ((PlaylistDetailRow)rows[2]).score);
             Assert.AreEqual(1, publishedRows);
             Assert.AreEqual(0, uiProjection, "初回候補と依存差分の投影をworkerに保ちます。");
             Assert.AreEqual(0, uiScoreCopies, "候補追随のscoreコピーをUIへ移しません。");

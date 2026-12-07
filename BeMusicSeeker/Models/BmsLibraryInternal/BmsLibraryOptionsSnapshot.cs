@@ -65,8 +65,6 @@ internal sealed record BmsLibraryOptionsSnapshot
     /// <summary>導入先の自動設定に各譜面が必要とする最低音源充足率を捕捉します。許可範囲は90～100で、範囲外は評価側で拒否します。</summary>
     public int InstallDestinationAutoApplyMinAudioHealth { get; init; } = 99;
 
-    public bool EstimateOfflineScoreRanking { get; init; }
-
     public bool UpdateLr2IrRankingCacheOnStartup { get; init; }
 
     public bool UseBeatorajaScoreDb { get; init; }
@@ -174,7 +172,6 @@ internal sealed record BmsLibraryOptionsSnapshot
             AutoInstallAfterAutomaticEstimation = settings.AutoInstallAfterAutomaticEstimation,
             AutoNewInstallMinAudioHealth = settings.AutoNewInstallMinAudioHealth,
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
-            EstimateOfflineScoreRanking = settings.EstimateOfflineScoreRanking,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
             UseBeatorajaScoreDb = settings.UseBeatorajaScoreDb,
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)

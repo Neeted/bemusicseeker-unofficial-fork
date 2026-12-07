@@ -179,7 +179,7 @@ public sealed class PlaylistViewPipelineTests
                         Path = "Owned.bmson",
                         RawTitle = "Owned",
                         ModeHint = "beat-7k"
-                    }), scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200 });
+                    }), scoreSnapshot: ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, "Owned.bmson"));
             }
             ChartFileStatus currentStatus = ChartFileStatus.NONE;
             source.PlaybackStatusProvider = _ => currentStatus;
@@ -191,7 +191,7 @@ public sealed class PlaylistViewPipelineTests
             var table = new BMSTable { entries = [source.Entry, duplicateEntry] };
             Assert.AreEqual(2, table.entries.Count, "同譜面でも別folderの独立entryは正規所属で保持されます。");
             var duplicateSource = new PlaylistDetailSourceRow(duplicateEntry, source.OwnedCurrent,
-                scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, entryOrder: 1);
+                scoreSnapshot: source.Chart.Score, entryOrder: 1);
             duplicateSource.PlaybackStatusProvider = _ => currentStatus;
             var view = new PlaylistDetailVirtualView([source, duplicateSource, missing]);
             try
@@ -242,7 +242,7 @@ public sealed class PlaylistViewPipelineTests
                         Path = "Unrealized.bmson",
                         RawTitle = "Unrealized",
                         ModeHint = "beat-7k"
-                    }), scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200 });
+                    }), scoreSnapshot: ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, "Unrealized.bmson"));
             }
             ChartFileStatus currentStatus = ChartFileStatus.PLAY;
             source.PlaybackStatusProvider = _ => currentStatus;
@@ -251,7 +251,7 @@ public sealed class PlaylistViewPipelineTests
             var table = new BMSTable { entries = [source.Entry, duplicateEntry] };
             Assert.AreEqual(2, table.entries.Count);
             var duplicateSource = new PlaylistDetailSourceRow(duplicateEntry, source.OwnedCurrent,
-                scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, entryOrder: 1);
+                scoreSnapshot: source.Chart.Score, entryOrder: 1);
             duplicateSource.PlaybackStatusProvider = _ => currentStatus;
             var view = new PlaylistDetailVirtualView([source, duplicateSource]);
             try

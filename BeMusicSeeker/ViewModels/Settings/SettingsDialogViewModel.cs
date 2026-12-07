@@ -3144,30 +3144,6 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    public bool EstimateOfflineScoreRanking
-    {
-        get
-        {
-            return ApplicationSettings.EstimateOfflineScoreRanking;
-        }
-        set
-        {
-            if (ApplicationSettings.EstimateOfflineScoreRanking == value)
-            {
-                return;
-            }
-            if (value)
-            {
-                if (!ShowUiConfirmation(BeMusicSeeker.Properties.Resources.Msg_confirm_enable_offline_score_ranking_estimation, BeMusicSeeker.Properties.Resources.Warning, MessageBoxImage.Exclamation, MessageBoxButton.OKCancel, "Offline score ranking estimation confirmation"))
-                {
-                    return;
-                }
-            }
-            if (!TryCommitSetting(nameof(EstimateOfflineScoreRanking), (nameof(Settings.EstimateOfflineScoreRanking), value))) { return; }
-            RaisePropertyChanged("EstimateOfflineScoreRanking");
-        }
-    }
-
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get

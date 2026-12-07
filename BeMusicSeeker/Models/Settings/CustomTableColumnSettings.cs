@@ -7,7 +7,8 @@ namespace BeMusicSeeker.Models;
 /// 表示先ごとのメイン一覧の列設定（幅・表示位置・表示状態）を表します。
 /// 設定として永続化される値で、Properties の設定と画面の両方が使うため、Models に置きます。
 /// クラス名・プロパティ名（綴り誤りの <c>CharcterEncoding</c> を含む）・<see cref="ViewKind"/> と Visibility の列挙名は
-/// user.config の XML の要素名・値になるため、変えません。
+/// user.config の XML の要素名・値になるため、引き続き表示できる列では保持します。
+/// 廃止した列の要素は読込み時に無視され、再保存時には残る列の設定だけを出力します。
 /// <c>XmlRoot</c>・<c>XmlType</c>・<c>XmlElement</c>・TypeConverter を付けず、公開の引数なしコンストラクターと setter を保ちます。
 /// </summary>
 public class CustomTableColumnSettings : ObservableObject
@@ -118,10 +119,6 @@ public class CustomTableColumnSettings : ObservableObject
     private ColumnLayout _Ranking;
 
     private ColumnLayout _RankingLastupdate;
-
-    private ColumnLayout _TScore;
-
-    private ColumnLayout _ScoreDifficulty;
 
     private ColumnLayout _Warning;
 
@@ -485,38 +482,6 @@ public class CustomTableColumnSettings : ObservableObject
             {
                 _RankingLastupdate = value;
                 RaisePropertyChanged("RankingLastupdate");
-            }
-        }
-    }
-
-    public ColumnLayout TScore
-    {
-        get
-        {
-            return _TScore;
-        }
-        set
-        {
-            if (_TScore != value)
-            {
-                _TScore = value;
-                RaisePropertyChanged("TScore");
-            }
-        }
-    }
-
-    public ColumnLayout ScoreDifficulty
-    {
-        get
-        {
-            return _ScoreDifficulty;
-        }
-        set
-        {
-            if (_ScoreDifficulty != value)
-            {
-                _ScoreDifficulty = value;
-                RaisePropertyChanged("ScoreDifficulty");
             }
         }
     }
@@ -1139,14 +1104,6 @@ public class CustomTableColumnSettings : ObservableObject
         ChartPeakDensity = CreateHiddenLayout(40);
         ChartEndDensity = CreateHiddenLayout(40);
         ChartSoflan = CreateHiddenLayout(40);
-        TScore = new ColumnLayout
-        {
-            Width = 40
-        };
-        ScoreDifficulty = new ColumnLayout
-        {
-            Width = 40
-        };
         Warning = new ColumnLayout
         {
             Width = 200
@@ -1442,8 +1399,6 @@ public class CustomTableColumnSettings : ObservableObject
             RankingLastupdate,
             Score,
             Combo,
-            TScore,
-            ScoreDifficulty,
             Bp,
             CharcterEncoding
         ];

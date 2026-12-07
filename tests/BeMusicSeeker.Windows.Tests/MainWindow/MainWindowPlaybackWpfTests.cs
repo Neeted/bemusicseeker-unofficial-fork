@@ -412,7 +412,8 @@ public sealed class MainWindowPlaybackWpfTests
                     ChartFile chart = (ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, Md5 = new string('a', 32), RawTitle = "Bmson" });
                     PlaylistDetailRow first = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry { memo = "original" }, chart,
-                        new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, null, null).CreateViewRow();
+                        ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, chart.Path),
+                        null, null).CreateViewRow();
                     PlaylistDetailRow duplicate = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry(), chart, null, null, null).CreateViewRow();
                     var rows = new List<object> { first, duplicate };

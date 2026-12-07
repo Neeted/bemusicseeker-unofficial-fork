@@ -32,7 +32,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 {
                     Library = library,
                     ModeFilter = ChartModeFilter.All,
-                    SortColumnName = nameof(LibraryChartRow.stddevVal),
+                    SortColumnName = nameof(LibraryChartRow.rankingLastupdate),
                     SortDirection = ListSortDirection.Ascending,
                     ColumnSelection = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
                         MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings()),
@@ -50,31 +50,31 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             finally { library.ScoreSnapshotWorkObserver = null; library.RequestShutdown("unprepared_score_view"); }
         });
     }
-    /// <summary>16/128のwarm元集合でAだけを実setterから配送し、値・再配置・選択とU同一性を保ちます。実lookup/投影/順序/確保の仕事量と実操作Completionを観測します。</summary>
+    /// <summary>16/128のwarm元集合でAの順位だけを配送して再配置し、個人成績フィルター・選択とU同一性を保ちます。実lookup/投影/順序/確保の仕事量と実操作Completionを観測します。</summary>
     [TestMethod]
     [DataRow(16, false)]
     [DataRow(128, false)]
     [DataRow(16, true)]
     [DataRow(128, true)]
-    public void ScoreCommit_ChangesOnlyDependentInputAndWaitsForScheduledCompletion(int count, bool filtered)
+    public void RankingCommit_ChangesOnlyDependentInputAndWaitsForScheduledCompletion(int count, bool filtered)
     {
         WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
         async Task RunAsync(string path)
         {
             using var fixture = new RegularScoreDeliveryTestFixture(path, count);
-            Assert.IsTrue(fixture.Build(filtered));
+            Assert.IsTrue(fixture.Build(keyword: filtered ? "score:>=10" : string.Empty));
             ChartListVirtualView rows = fixture.View;
-            LibraryChartRow? affected = filtered ? null : (LibraryChartRow)rows[0];
-            var unrelated = (LibraryChartRow)rows[filtered ? 0 : 1];
+            var affected = (LibraryChartRow)rows[0];
+            var unrelated = (LibraryChartRow)rows[1];
             ChartFile unrelatedProjection = unrelated.Chart;
-            fixture.Table.SelectedIndex = filtered ? 0 : 1;
+            fixture.Table.SelectedIndex = 1;
             int unrelatedNotifications = 0;
             unrelated.PropertyChanged += (_, _) => unrelatedNotifications++;
             var work = new ConcurrentDictionary<string, int>();
             fixture.Library.ScoreSnapshotWorkObserver = kind => work.AddOrUpdate(kind, 1, (_, old) => old + 1);
             fixture.Table.RowProjection.NormalInputWorkObserver = (kind, count) => work.AddOrUpdate(kind, count, (_, old) => old + count);
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            fixture.Change(0, 40);
+            fixture.ChangeRankings((0, 40));
             Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
             ScheduledScoreOperation operation = await fixture.Scheduler.NextAsync();
             operation.Run();
@@ -83,7 +83,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             Assert.AreSame(unrelated, rows[0]);
             Assert.AreEqual(0, fixture.Table.SelectedIndex);
             Assert.AreEqual(0, unrelatedNotifications);
-            Assert.AreEqual(filtered ? 1 : 2, rows.RealizedRowCount, "背景の未訪問行を実体化しません。");
+            Assert.AreEqual(2, rows.RealizedRowCount, "背景の未訪問行を実体化しません。");
             Assert.AreEqual(filtered ? 3 : count, rows.Count);
             Assert.AreEqual(2, rows.IndexOfNormalToken(fixture.Library.CaptureNormalLibraryChartSnapshot().BmsRows[0].Token));
             Assert.IsTrue(work.GetValueOrDefault("score_projection_lookup") <= 2);
@@ -103,19 +103,20 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             TestContext?.WriteLine("score warm count=" + count + " totalMs=" + stopwatch.ElapsedMilliseconds + " work="
                 + string.Join(",", work.OrderBy(pair => pair.Key).Select(pair => pair.Key + ":" + pair.Value)));
             Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, rows.ScorePosition);
-            affected ??= (LibraryChartRow)rows[2];
-            Assert.AreEqual(40, affected.score);
-            Assert.AreEqual(40d, affected.stddevVal);
+            Assert.AreSame(affected, rows[2]);
+            Assert.AreEqual(10, affected.score);
+            Assert.AreEqual(40, affected.ranking);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), affected.rankingLastupdate);
         }
     }
 
-    /// <summary>A/Bを同じ正本gateで確定し、両PropertyChanged起動を止めて片方だけ配送します。逆順起動・非表示加入離脱・同条件reuseも独立期待B,U,A/{U,A}へ収束します。</summary>
+    /// <summary>独立した成績再読込みと順位更新を使い、一方の通常通知を止めたまま、未配送の全範囲を同条件要求へ反映します。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public void ScoreCommits_PartialAndReverseWakeCoversAllKeysBeforeReuse(bool filtered, bool reverseWake)
+    public void ScoreAndRankingCommits_DelayedScoreWakeCoversBothVersionsBeforeReuse(bool filtered, bool localScoreFirst)
     {
         WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
         async Task RunAsync(string path)
@@ -123,30 +124,31 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             using var fixture = new RegularScoreDeliveryTestFixture(path);
             Assert.IsTrue(fixture.Build(filtered));
             ChartListVirtualView rows = fixture.View;
-            int unrelatedIndex = filtered ? 0 : 1;
-            var unrelated = (LibraryChartRow)rows[unrelatedIndex];
-            fixture.Table.SelectedIndex = unrelatedIndex;
-            using var aEntered = new ManualResetEventSlim();
-            using var bEntered = new ManualResetEventSlim();
-            using var aRelease = new ManualResetEventSlim();
-            using var bRelease = new ManualResetEventSlim();
-            int aThread = -1, bThread = -1;
+            var unrelated = (LibraryChartRow)rows[filtered ? 0 : 1];
+            fixture.Table.SelectedIndex = filtered ? 0 : 1;
+            using var release = new ManualResetEventSlim();
+            var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int localProducerThread = -1;
             PropertyChangedEventHandler gate = (_, args) =>
             {
-                if (args.PropertyName != nameof(BMSLibrary.ScoreSnapshotVersion)) { return; }
-                if (Environment.CurrentManagedThreadId == aThread) { aEntered.Set(); aRelease.Wait(); }
-                if (Environment.CurrentManagedThreadId == bThread) { bEntered.Set(); bRelease.Wait(); }
+                if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion)
+                    && Environment.CurrentManagedThreadId == Volatile.Read(ref localProducerThread))
+                { committed.TrySetResult(); release.Wait(); }
             };
             fixture.Library.PropertyChanged += gate;
-            Task a = ConcurrencyProbe.StartDedicated(() => { aThread = Environment.CurrentManagedThreadId; fixture.Change(0, 40); });
-            Task? b = null;
+            Task? producer = null;
             try
             {
-                aEntered.Wait();
-                b = ConcurrencyProbe.StartDedicated(() => { bThread = Environment.CurrentManagedThreadId; fixture.Change(1, 5); });
-                bEntered.Wait();
+                if (!localScoreFirst) { await fixture.ChangeRankingsAsync((0, 40), (1, 5)); }
+                producer = Task.Run(() =>
+                {
+                    Volatile.Write(ref localProducerThread, Environment.CurrentManagedThreadId);
+                    fixture.ReloadScores((0, 40), (1, 5));
+                });
+                await Task.WhenAny(committed.Task, producer);
+                Assert.IsTrue(committed.Task.IsCompletedSuccessfully, "成績差分を登録してから通常通知を保留します。");
+                if (localScoreFirst) { await fixture.ChangeRankingsAsync((0, 40), (1, 5)); }
                 Assert.IsTrue(rows.ScorePosition < fixture.Library.ScoreSnapshotVersion);
-                if (reverseWake) { bRelease.Set(); await b; } else { aRelease.Set(); await a; }
                 Assert.IsFalse(fixture.Build(filtered), "同条件の既存入力は、未配送rangeを最新版へ付け替えて採用しません。");
                 Assert.AreSame(rows, fixture.Table.Rows);
                 Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
@@ -161,8 +163,8 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, adopted.ScorePosition);
                 Assert.AreSame(unrelated, adopted[filtered ? 0 : 1]);
                 Assert.AreEqual(filtered ? 0 : 1, fixture.Table.SelectedIndex);
-                aRelease.Set(); bRelease.Set();
-                await a; await b;
+                release.Set();
+                await producer;
                 await fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
                 Assert.AreSame(adopted, fixture.Table.Rows);
                 Assert.IsTrue(fixture.Build(filtered), "同条件要求へ未反映の比較/filterを最新版としてreuseしません。");
@@ -172,10 +174,9 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             }
             finally
             {
-                aRelease.Set(); bRelease.Set();
+                release.Set();
                 fixture.Library.PropertyChanged -= gate;
-                await a;
-                if (b != null) { await b; }
+                if (producer != null) { await producer; }
             }
         }
     }
@@ -200,15 +201,15 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             using var fixture = new RegularScoreDeliveryTestFixture(path);
             Assert.IsTrue(fixture.Build());
             ChartListVirtualView displayed = fixture.View;
-            Assert.IsTrue(ChartListOrder.TryCreate(displayed.NormalInput, nameof(LibraryChartRow.stddevVal), ListSortDirection.Ascending, out ChartListOrder order));
+            Assert.IsTrue(ChartListOrder.TryCreate(displayed.NormalInput, nameof(LibraryChartRow.rankingLastupdate), ListSortDirection.Ascending, out ChartListOrder order));
             var oldCandidate = new ChartListVirtualView(displayed.NormalInput, order, LibraryChartRow.FromSourceRow,
                 scorePosition: displayed.ScorePosition);
-            fixture.Change(0, 40);
+            fixture.ChangeRankings((0, 40));
             Task delivered = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
             ScheduledScoreOperation operation = await fixture.Scheduler.NextAsync();
             operation.Run(); operation.Complete();
             await delivered;
-            // 要求内rangeを持たない採用境界を直接試す。生産/配送の条件網羅は上の実setter/gate caseが担う。
+            // 要求内rangeを持たない採用境界を直接試す。生産/配送の条件網羅は上の実順位公開/gate caseが担う。
             Assert.IsTrue(fixture.Owner.TryBeginVirtualRequest(fixture.Library, out RegularChartListRequestLease lease));
             var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using CancellationTokenRegistration registration = lease.Token.Register(() => cancelled.TrySetResult());
@@ -242,17 +243,17 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             ChartListVirtualView displayed = fixture.View;
             int initialScorePosition = displayed.ScorePosition;
             var unrelated = (LibraryChartRow)displayed[1];
-            Assert.IsTrue(ChartListOrder.TryCreate(displayed.NormalInput, nameof(LibraryChartRow.stddevVal), ListSortDirection.Ascending, out ChartListOrder order));
+            Assert.IsTrue(ChartListOrder.TryCreate(displayed.NormalInput, nameof(LibraryChartRow.rankingLastupdate), ListSortDirection.Ascending, out ChartListOrder order));
             var candidate = new ChartListVirtualView(displayed.NormalInput, order, LibraryChartRow.FromSourceRow,
                 scorePosition: displayed.ScorePosition);
             Assert.IsTrue(fixture.Owner.TryBeginVirtualRequest(fixture.Library, out RegularChartListRequestLease lease));
             var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using CancellationTokenRegistration cancellation = lease.Token.Register(() => cancelled.TrySetResult());
-            fixture.Change(0, 40);
+            fixture.ChangeRankings((0, 40));
             Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
             ScheduledScoreOperation operation = await fixture.Scheduler.NextAsync();
             int firstVersion = fixture.Library.NormalLibraryRefreshNotificationVersion;
-            fixture.Change(1, 5);
+            fixture.ChangeRankings((1, 5));
             int mergedVersion = fixture.Library.NormalLibraryRefreshNotificationVersion;
             Assert.IsTrue(mergedVersion > firstVersion);
             Assert.AreSame(delivery, fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None));
@@ -273,7 +274,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             Assert.IsFalse(delivery.IsCompleted, "適用失敗も実scheduler Completionまで同じ配送を所有します。");
             Assert.IsFalse(cancelled.Task.IsCompleted);
             Assert.AreSame(displayed, fixture.Table.Rows);
-            if (publishNewerRange) { fixture.Change(0, 45); }
+            if (publishNewerRange) { fixture.ChangeRankings((0, 45)); }
             Assert.AreEqual(0, fixture.Scheduler.Count, "実Completion前は追加wakeも同じ予約へ合流します。");
             operation.Complete();
             InvalidOperationException actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await delivery);
@@ -295,7 +296,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                         args.NotificationBatch.ScoreChanges.Select(change => change.BaseVersion).ToArray());
                     CollectionAssert.AreEqual(new[] { initialScorePosition + 1, initialScorePosition + 2, initialScorePosition + 3 },
                         args.NotificationBatch.ScoreChanges.Select(change => change.Version).ToArray());
-                    CollectionAssert.AreEqual(new[] { fixture.Scores[0].hash, fixture.Scores[1].hash, fixture.Scores[0].hash },
+                    CollectionAssert.AreEqual(new[] { fixture.Hashes[0], fixture.Hashes[1], fixture.Hashes[0] },
                         args.NotificationBatch.ScoreChanges.SelectMany(change => change.Md5Keys).ToArray());
                     Assert.IsTrue(args.NotificationBatch.LatestVersion > mergedVersion);
                 };
@@ -305,9 +306,9 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 await nextDelivery;
                 Assert.AreEqual(1, nextAttempts);
                 Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, displayed.ScorePosition);
-                // 初期A/B/U=10/30/20からA=40・B=5、次にA=45。比較値とEX scoreを二重換算せず独立期待として固定します。
-                CollectionAssert.AreEqual(new[] { ("B", (double?)5, (int?)5), ("U", (double?)20, (int?)20), ("A", (double?)45, (int?)45) },
-                    displayed.Cast<LibraryChartRow>().Select(row => (row.Title, row.stddevVal, row.score)).ToArray());
+                // 順位だけの更新なので、並び替え前からのEXスコアを保ちます。
+                CollectionAssert.AreEqual(new[] { ("B", (int?)5, (int?)30), ("U", (int?)20, (int?)20), ("A", (int?)45, (int?)10) },
+                    displayed.Cast<LibraryChartRow>().Select(row => (row.Title, row.ranking, row.score)).ToArray());
             }
             Assert.AreEqual(0, fixture.Scheduler.Count, "新しい実確定がない同位置の配送を繰り返しません。");
             Assert.AreSame(unrelated, displayed[1]);
@@ -329,7 +330,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             using var fixture = new RegularScoreDeliveryTestFixture(path);
             Assert.IsTrue(fixture.Build());
             if (outcome == "reject") { fixture.Scheduler.Reject = true; }
-            fixture.Change(0, 40);
+            fixture.ChangeRankings((0, 40));
             if (outcome == "reject")
             {
                 Task rejected = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);

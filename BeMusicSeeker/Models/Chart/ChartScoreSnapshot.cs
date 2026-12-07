@@ -4,9 +4,11 @@ using BeMusicSeeker.Models.LR2;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>一覧の表示、検索、並べ替えで共有する一譜面の個人成績と順位です。</summary>
 internal sealed class ChartScoreSnapshot
 {
     internal static readonly ChartScoreSnapshot MissingChart = new(ClearType.NO_SONG);
+    private static readonly ChartScoreSnapshot UnplayedChart = new(ClearType.NO_PLAY);
 
     /// <summary>一覧と検索で共通に使う個人成績と順位の表示値を作ります。</summary>
     internal ChartScoreSnapshot(
@@ -14,31 +16,27 @@ internal sealed class ChartScoreSnapshot
         RankType rank = RankType.INVALID,
         int? score = null,
         int? rate = null,
-        double? rateDouble = null,
         int? totalNotes = null,
         int? minBp = null,
         int? maxCombo = null,
-        int? ranking = null,
-        int? rankingNum = null,
-        string rankingString = "",
-        DateTime? rankingLastUpdate = null,
-        double? stdDevVal = null,
-        double? scoreDifficulty = null)
+        Lr2IrRanking? ranking = null)
     {
         Clear = clear;
         Rank = rank;
         Score = score;
         Rate = rate;
-        RateDouble = rateDouble;
+        RateDouble = score is int exScore && totalNotes is int notes && notes > 0
+            ? (double)exScore / 2.0 / notes
+            : null;
         TotalNotes = totalNotes;
         MinBp = minBp;
         MaxCombo = maxCombo;
-        Ranking = ranking;
-        RankingNum = rankingNum;
-        RankingString = rankingString ?? string.Empty;
-        RankingLastUpdate = rankingLastUpdate;
-        StdDevVal = stdDevVal;
-        ScoreDifficulty = scoreDifficulty;
+        Ranking = ranking?.Rank;
+        RankingNum = ranking?.PlayersNum;
+        RankingLastUpdate = ranking?.LastUpdate;
+        RankingString = ranking is { Rank: > 0 } ranked
+            ? FormatRanking(ranked)
+            : string.Empty;
     }
 
     internal ClearType Clear { get; }
@@ -49,6 +47,7 @@ internal sealed class ChartScoreSnapshot
 
     internal int? Rate { get; }
 
+    /// <summary>EXスコアと総ノーツ数から求めた達成率です。未記録または総ノーツ数が正でなければnullを返します。</summary>
     internal double? RateDouble { get; }
 
     internal int? TotalNotes { get; }
@@ -65,48 +64,37 @@ internal sealed class ChartScoreSnapshot
 
     internal DateTime? RankingLastUpdate { get; }
 
-    internal double? StdDevVal { get; }
-
-    internal double? ScoreDifficulty { get; }
-
+    /// <summary>個人成績も順位も記録されていない譜面の表示値を、所持の有無に応じて返します。</summary>
     internal static ChartScoreSnapshot NoScore(string chartPath)
-    {
-        return string.IsNullOrWhiteSpace(chartPath)
-            ? MissingChart
-            : new ChartScoreSnapshot(ClearType.NO_PLAY);
-    }
+        => string.IsNullOrWhiteSpace(chartPath) ? MissingChart : UnplayedChart;
 
     /// <summary>
-    /// 保存成績を表示・検索共通の値へ投影し、未記録BPはnull、LR2のBP -1は従来どおり総ノーツ数とします。
-    /// 元の成績は変更しません。
+    /// ローカル成績と順位を合成します。未記録の個人成績と記録された0点を区別し、本人不在の順位でも参加人数と更新日時を保持します。
+    /// 記録済み成績の未記録BPはnull、LR2のBP -1は従来どおり総ノーツ数とします。
     /// </summary>
-    internal static ChartScoreSnapshot FromBmsScore(BMSScore score, string chartPath)
+    internal static ChartScoreSnapshot FromBmsScore(BMSScore score, string chartPath, Lr2IrRanking? ranking = null)
     {
         if (score == null)
         {
-            return NoScore(chartPath);
+            ChartScoreSnapshot empty = NoScore(chartPath);
+            return ranking.HasValue ? new ChartScoreSnapshot(empty.Clear, ranking: ranking) : empty;
         }
 
         RankType rank = score.rank != RankType.INVALID ? score.rank : RankType.F;
-        ClearType clear = score.clear;
-        int? ranking = score.ranking != 0 ? score.ranking : null;
-        int? rankingNum = score.rankingNum != 0 ? score.rankingNum : null;
         return new ChartScoreSnapshot(
-            clear,
+            score.clear,
             rank,
             score.score,
             score.rate,
-            score.totalnotes > 0 ? (double)score.score / 2.0 / score.totalnotes : null,
             score.totalnotes,
             score.minbp == -1 ? score.totalnotes : ScoreValueCalculator.NormalizeMinBp(score.minbp),
             score.maxcombo,
-            ranking,
-            rankingNum,
-            ranking.HasValue && ranking != -1 && rankingNum.HasValue
-                ? score.ranking.ToString().PadLeft(score.rankingNum.ToString().Length) + "/" + score.rankingNum
-                : string.Empty,
-            score.rankingLastupdate,
-            score.stddevVal,
-            score.scoreDifficulty);
+            ranking);
+    }
+
+    private static string FormatRanking(Lr2IrRanking ranking)
+    {
+        string players = ranking.PlayersNum.ToString();
+        return ranking.Rank.ToString().PadLeft(players.Length) + "/" + players;
     }
 }

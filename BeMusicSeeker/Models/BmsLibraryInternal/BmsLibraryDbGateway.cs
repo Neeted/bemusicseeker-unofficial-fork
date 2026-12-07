@@ -1881,11 +1881,13 @@ internal sealed class BmsLibraryDbGateway(
         }
     }
 
-    public List<LR2IRData> LoadIrData(int lr2Id)
+    /// <summary>指定プレイヤーの保存済み順位を読みます。</summary>
+    public List<LR2SongDBExtended.ir_data> LoadIrData(int lr2Id)
     {
         return LoadIrDataWithMetrics(lr2Id).Rows;
     }
 
+    /// <summary>指定プレイヤーの順位と読取り診断を返します。読取り・変換の失敗は呼出元へ伝えます。</summary>
     public IrDataLoadResult LoadIrDataWithMetrics(int lr2Id)
     {
         var result = new IrDataLoadResult();
@@ -1895,33 +1897,34 @@ internal sealed class BmsLibraryDbGateway(
         string tableName = SQLiteTable<LR2SongDBExtended.ir_data>.GetTableName();
         string lr2IdColumn = SQLiteTable<LR2SongDBExtended.ir_data>.GetColumnName(row => row.lr2id);
         var stopwatch = Stopwatch.StartNew();
-        result.Rows.AddRange(songDb.Query<LR2IRData>("SELECT * FROM " + tableName + " WHERE " + lr2IdColumn + " = ?;", lr2Id));
+        result.Rows.AddRange(songDb.Query<LR2SongDBExtended.ir_data>("SELECT hash, rank, players_num, lr2id, lastupdate, lastcacheupdate FROM " + tableName + " WHERE " + lr2IdColumn + " = ?;", lr2Id));
         stopwatch.Stop();
         result.DbReadMs = stopwatch.ElapsedMilliseconds;
-        result.MaterializeMs = stopwatch.ElapsedMilliseconds;
         return result;
     }
 
-    public void UpsertIrData(IEnumerable<LR2IRData> irData)
+    /// <summary>指定されたIDとMD5の順位だけを一つのトランザクションで差し替えます。</summary>
+    public void UpsertIrData(IEnumerable<LR2SongDBExtended.ir_data> irData)
     {
-        List<LR2IRData> entries = DeduplicateIrData(irData);
+        List<LR2SongDBExtended.ir_data> entries = DeduplicateIrData(irData);
         if (entries.Count == 0)
         {
             return;
         }
         ExecuteSongDbTransaction(delegate (LR2SongDBExtended songDb)
         {
-            foreach (LR2IRData entry in entries)
+            foreach (LR2SongDBExtended.ir_data entry in entries)
             {
-                songDb.Execute("DELETE FROM " + SQLiteTable<LR2SongDBExtended.ir_data>.GetTableName() + " WHERE " + SQLiteTable<LR2SongDBExtended.ir_data>.GetColumnName(e => e.hash) + " = '" + entry.hash + "' AND " + SQLiteTable<LR2SongDBExtended.ir_data>.GetColumnName(e => e.lr2id) + " = " + entry.lr2id + ";");
+                songDb.Execute("DELETE FROM ir_data WHERE hash = ? AND lr2id = ?;", entry.hash, entry.lr2id);
                 songDb.InsertOrReplace(entry, typeof(LR2SongDBExtended.ir_data));
             }
         });
     }
 
-    public bool TryBulkInsertIrDataForEmptyLr2Id(int lr2Id, IEnumerable<LR2IRData> irData)
+    /// <summary>対象IDが空の場合だけ、重複を除いた順位を一括追加します。</summary>
+    public bool TryBulkInsertIrDataForEmptyLr2Id(int lr2Id, IEnumerable<LR2SongDBExtended.ir_data> irData)
     {
-        List<LR2IRData> entries = [.. DeduplicateIrData(irData).Where(entry => entry.lr2id == lr2Id)];
+        List<LR2SongDBExtended.ir_data> entries = [.. DeduplicateIrData(irData).Where(entry => entry.lr2id == lr2Id)];
         if (entries.Count == 0)
         {
             return true;
@@ -1942,10 +1945,10 @@ internal sealed class BmsLibraryDbGateway(
         return inserted;
     }
 
-    private static List<LR2IRData> DeduplicateIrData(IEnumerable<LR2IRData> irData)
+    private static List<LR2SongDBExtended.ir_data> DeduplicateIrData(IEnumerable<LR2SongDBExtended.ir_data> irData)
     {
-        var deduplicated = new Dictionary<string, LR2IRData>(StringComparer.OrdinalIgnoreCase);
-        foreach (LR2IRData entry in irData ?? [])
+        var deduplicated = new Dictionary<string, LR2SongDBExtended.ir_data>(StringComparer.OrdinalIgnoreCase);
+        foreach (LR2SongDBExtended.ir_data entry in irData ?? [])
         {
             if (entry == null || string.IsNullOrWhiteSpace(entry.hash))
             {

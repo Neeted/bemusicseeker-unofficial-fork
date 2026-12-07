@@ -305,10 +305,6 @@ internal sealed class LibraryChartRow : NotificationObject
 
     public DateTime? rankingLastupdate => Chart?.Score?.RankingLastUpdate;
 
-    public double? stddevVal => Chart?.Score?.StdDevVal;
-
-    public double? scoreDifficulty => Chart?.Score?.ScoreDifficulty;
-
     /// <summary>元の再生以外の状態を保ち、現在対象の再生bitを読取り時だけ合成します。</summary>
     public ChartFileStatus status => ((Chart?.Status ?? ChartFileStatus.NONE) & ~ChartFileStatus.PLAYALL)
         | (playbackStatusProvider?.Invoke(Chart) ?? ChartFileStatus.NONE);
@@ -478,8 +474,6 @@ internal sealed class LibraryChartRow : NotificationObject
         RaisePropertyChanged(nameof(rankingNum));
         RaisePropertyChanged(nameof(rankingString));
         RaisePropertyChanged(nameof(rankingLastupdate));
-        RaisePropertyChanged(nameof(stddevVal));
-        RaisePropertyChanged(nameof(scoreDifficulty));
         RaisePropertyChanged(nameof(status));
     }
 

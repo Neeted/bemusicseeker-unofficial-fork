@@ -20,7 +20,7 @@ BMSとBMSONを同じ画面・操作から扱うためのモデルと、形式ご
 
 | 対象 | 正本と責務 |
 | --- | --- |
-| BMSの保存行 | `LR2SongDB.song`。DB入出力の境界だけで生成・読取りを行い、解析結果・スコアの購読・アプリの状態を持たない。 |
+| BMSの保存行 | `LR2SongDB.song`。DB入出力の境界だけで生成・読取りを行い、解析結果やアプリの状態を持たない。 |
 | BMSONの保存行 | `LR2SongDBExtended.bmson_song`。LR2の `song` へ互換行を作らない。 |
 | 共通現在値 | 不変の `ChartFile`。形式、実パス、ハッシュ、生のメタデータと表示値、必要な期間だけのリソース結果を持つ。 |
 | 所持譜面の集合 | `OwnedChartCollectionState` が共通現在値と索引を持つ。`CatalogOwnedCollectionOwner` が排他、`CatalogRevision`、不変の確定結果、派生索引を所有する。 |
@@ -117,7 +117,8 @@ BMSONを通常一覧に含める範囲は、通常のルート・フォルダ・
 | 表示する値 | 取得元と更新 |
 | --- | --- |
 | 譜面情報 | `BMSLibrary.ResolveChartInfo(...)` と `CatalogChartInfoOwner` のセッション索引。保存行に一時的な `ChartInfo` を付けて代用しない。 |
-| スコア・DJレベル・達成率 | `ChartScoreSnapshot` を介して譜面・表示行で解決する。スコアの接続・購読・再読込み・有効な取得元・版は既存のライブラリ管理が所有し、スコアの実体ごとに一つだけ購読する。購読は差替え・再読込み・終了で解除し、譜面ごとの購読は作らない。通常のBMSはLR2をMD5、beatorajaをSHA-256で解決し、通常のBMSONはスコアなし（`NoScore`）とする。プレイリスト専用の所持・未所持の解決では、所持BMSONのSHA-256によるbeatorajaのスコアも使う。 |
+| スコア・DJレベル・達成率 | `ChartScoreSnapshot` を介して譜面・表示行で解決する。ローカル成績の照合表・再読込み・取得元・版はライブラリが管理する。通常のBMSはLR2をMD5、beatorajaをSHA-256で解決し、通常のBMSONはスコアなし（`NoScore`）とする。プレイリスト専用の所持・未所持の解決では、所持BMSONのSHA-256によるbeatorajaのスコアも使う。 |
+| LR2IR順位・更新日時 | 通常一覧のBMSとプレイリスト詳細で、現在の[順位キャッシュ](../integration/lr2-ranking.md#一覧への反映)をMD5で照合する。 |
 | 参照するプレイリスト | `PlaylistReferenceIndex` から捕捉した不変の入力と、参照の確定差分。[参照索引の契約](../playlist/storage-and-export.md#参照プレイリストの索引と表示)に従う。`RefTablesSymbols` / `RefTablesNames` は表示列名であり、BMS保存行の可変なキャッシュではない。 |
 | 警告 | `ChartWarning`（種類と事実だけを持ち、翻訳済みの文字列を持たない）と `ChartWarningProjectionFormatter`。要約・ハッシュ・ツールチップは、行側で読取り時に現在の表示言語で作る。 |
 | リソース健全性・文字コード | 不変の `ResourceHealthMaintenanceSnapshot` と一時的な投影。DBから読み込んだ値（`DbHydrated`）、計算済み（`Calculated`）、未計算を区別し、既存の通知へ変更対象を渡す。 |
@@ -138,7 +139,7 @@ BMSONを通常一覧に含める範囲は、通常のルート・フォルダ・
 
 #### 読取り結果の採用
 
-`ScoreTableLoadResult` は、通常成績と全履歴を合わせた今回の読取り結果です。`ScoreSnapshot` は、今回採用した成績、取得状態、同じ `PlayHistorySnapshot` への参照を表します。取得は最新の確定設定から行います。表示用の版の更新と取得世代は区別し、通常成績だけを局所的に更新しても、取得済みの履歴は保持します。
+`ScoreTableLoadResult` は、通常成績と全履歴を合わせた今回の読取り結果です。`ScoreSnapshot` は、今回採用した成績、取得状態、同じ `PlayHistorySnapshot` への参照を表します。取得は最新の確定設定から行います。表示用の版の更新と取得世代は区別し、順位だけを更新するときは、ローカル成績と取得済みの履歴を保持します。
 
 | 今回の結果 | 採用 |
 | --- | --- |
@@ -146,7 +147,7 @@ BMSONを通常一覧に含める範囲は、通常のルート・フォルダ・
 | 未設定 | 既存の未設定時の扱いに従う。 |
 | 取得失敗 | `Failed` と、今回の対象の情報源・パスで公開する。同じ情報源・DBパスであっても、旧成績を今回の成功結果へ流用しない。 |
 
-旧スナップショット・取得時刻・実体の退避と復元は行いません。旧実体の購読は、通常のスナップショット交換で解除します。通常成績と履歴の成否は独立して扱い、失敗も次の許可された取得まで保持します。その場での再試行、別の情報源への切替え、恒久的な無効化状態は設けません。
+旧スナップショット・取得時刻・実体の退避と復元は行いません。通常成績と履歴の成否は独立して扱い、失敗も次の許可された取得まで保持します。その場での再試行、別の情報源への切替え、恒久的な無効化状態は設けません。
 
 #### 取得失敗の通知
 
@@ -280,7 +281,7 @@ UIからは、`ChartOperationTarget` に譜面、元の項目、所持・保留�
 | 捕捉した入力と共通の受渡し値が保存行に依存しないこと | `BmsChartFileParser`、`BmsonChartFileParser`、`ChartFile`、共通の要求・結果 | [`BMSFileSnapshotTests`](../../../tests/BeMusicSeeker.Core.Tests/Chart/BMSFileSnapshotTests.cs) は、捕捉後にファイルを置き換えても変わらないハッシュ・時刻・生のメタデータを確認する。[`CommonChartPayloadContractTests`](../../../tests/BeMusicSeeker.Core.Tests/Chart/CommonChartPayloadContractTests.cs) は、代表的な型が持つ状態、公開境界の引数と戻り値、解析器の戻り値、内容を持たない所持項目の識別を確認する。 |
 | 所持項目の識別の寿命と、確認後に固定した対象 | `OwnedChartToken`、`LibraryChartRef`、`ChartStorageTargetSet` | [`OwnedChartTokenTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartTokenTests.cs) は、通常の現在値適用・移転での引継ぎ、新規の置換・DB再読込みでの再発行、同じパス・ハッシュでの置換による旧参照の退役と、捕捉した値の不変性を確認する。 |
 | 共通現在値・識別条件・所持集合 | [`ChartFile`](../../../BeMusicSeeker/Models/Chart/ChartFile.cs)、[`ChartFileProjection`](../../../BeMusicSeeker/Models/Chart/ChartFileProjection.cs)、[`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs) | [`OwnedChartCollectionProjectionTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionProjectionTests.cs)、[`OwnedChartCollectionLookupMembershipTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionLookupMembershipTests.cs) |
-| 保存成績の再読込みの失敗、成功でない投影、次の正常結果の採用 | [ライブラリの採用](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs)、[読取り結果](../../../BeMusicSeeker/Models/BmsLibraryInternal/Score/ScoreTableLoadResult.cs)、[初期化サービス](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs) | [保存成績の採用テスト](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibrarySavedScoreAvailabilityTests.cs)は、実DBの初回失敗と同種別のDBパス切替え後の失敗について、一回の通知、`Failed`・対象パス、旧値が混ざらないこと、通常一覧のNO PLAYを確認する。未設定・正常な0件で通知しないこと、同じDBで空でない成功の後の失敗と旧購読の解除、受付解放後の案内の配送、次の正常な0件の取得も確認する。一要求の読取りが一回で再試行しないことは、初期化サービスと呼出し経路の静的確認で分担する。[ランプ入力テスト（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsLibraryPlaylistLampDataSourceTests.cs) / [ランプ入力テスト（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsLibraryPlaylistLampDataSourceTests.cs)は、実際の読取り失敗後の明示捕捉が利用不可になり、次の成功で新しい成績を捕捉できることと、捕捉済みの不変入力が変わらないことを分担する。 |
+| 保存成績の再読込みの失敗、成功でない投影、次の正常結果の採用 | [ライブラリの採用](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs)、[読取り結果](../../../BeMusicSeeker/Models/BmsLibraryInternal/Score/ScoreTableLoadResult.cs)、[初期化サービス](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs) | [保存成績の採用テスト](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibrarySavedScoreAvailabilityTests.cs)は、実DBの初回失敗と同種別のDBパス切替え後の失敗について、一回の通知、`Failed`・対象パス、旧値が混ざらないこと、通常一覧のNO PLAYを確認する。未設定・正常な0件で通知しないこと、同じDBで空でない成功の後の失敗と旧成績の除去、受付解放後の案内の配送、次の正常な0件の取得も確認する。一要求の読取りが一回で再試行しないことは、初期化サービスと呼出し経路の静的確認で分担する。[ランプ入力テスト（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsLibraryPlaylistLampDataSourceTests.cs) / [ランプ入力テスト（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsLibraryPlaylistLampDataSourceTests.cs)は、実際の読取り失敗後の明示捕捉が利用不可になり、次の成功で新しい成績を捕捉できることと、捕捉済みの不変入力が変わらないことを分担する。 |
 | 未記録BPの共通null投影と、再読込み後の実績BP | [`ChartScoreSnapshot.FromBmsScore`](../../../BeMusicSeeker/Models/Chart/ChartScoreSnapshot.cs)、[`ScoreValueCalculator.NormalizeMinBp`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Score/ScoreValueCalculator.cs) | [`BmsLibraryIrServiceTests.BeatorajaScoreDbLoader_ReadsModeZeroScoresOnly`](../../../tests/BeMusicSeeker.Core.Tests/Ir/BmsLibraryIrServiceTests.cs)は、実DBのmode 0の特殊値・0・正の値から、通常一覧とプレイリストの読取り元・表示行への接続、CLEAR・回数・元の成績とDBの保持、外部更新後の再読込み・再投影を確認する。`ChartScoreSnapshot_ProjectsLr2MinBpMinusOneAsTotalNotes` はLR2のBPが-1のときの総ノーツ数への投影と元の成績の保持を確認する。検索の未定義・定義済み・数値比較は `GridKeywordSearchQueryTests`、null許容の値と列の整列キーへの接続は静的確認と既存の整列の回帰検証、再公開・再描画は既存の一覧の回帰検証で分担する。 |
 | 実パスの参照と導入先状態の分離 | [`LibraryChartRef`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/LibraryChartRef.cs)、[`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs) | [`OwnedChartCollectionReferenceIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionReferenceIndexTests.cs)、[`OwnedChartCollectionInstalledOverlayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionInstalledOverlayTests.cs) |
 | 変更・ハッシュ更新・通知 | [`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.cs) | [`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs)、[`OwnedChartCollectionInlineDigestTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionInlineDigestTests.cs)、[`OwnedChartCollectionRefreshTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionRefreshTests.cs) |

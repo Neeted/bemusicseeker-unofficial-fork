@@ -12,27 +12,30 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PortableSettingsPersistenceTests
 {
-    /// <summary>実際の旧設定ファイルで本人IR取得がONでも、起動用の順位キャッシュ更新は保存済みの順位設定に従います。</summary>
+    /// <summary>旧設定ファイルで本人IR取得とオフライン順位推定がONでも、起動用の順位キャッシュ更新は保存済みの順位設定に従います。</summary>
     /// <remarks>設定ファイルから起動用のオプションへの読取りを確認します。順位更新の実行条件は起動試験で確認します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void RetiredPersonalIrSettingAllowsStartupRankingPreferenceToLoad(bool updateRankingCache)
+    public void RetiredIrSettingsAllowStartupRankingPreferenceToLoad(bool updateRankingCache)
     {
         using var files = new SettingsFiles();
-        const string retiredSetting = "EnableDownloadLr2IrScoreAndDetectUnsent";
+        const string retiredPersonalIrSetting = "EnableDownloadLr2IrScoreAndDetectUnsent";
+        const string retiredOfflineRankingSetting = "EstimateOfflineScoreRanking";
         File.WriteAllText(files.Path, $"""
             <configuration>
               <userSettings>
                 <BeMusicSeeker.Properties.Settings>
-                  <setting name="{retiredSetting}" serializeAs="String"><value>True</value></setting>
+                  <setting name="{retiredPersonalIrSetting}" serializeAs="String"><value>True</value></setting>
+                  <setting name="{retiredOfflineRankingSetting}" serializeAs="String"><value>True</value></setting>
                   <setting name="UpdateLr2IrRankingCacheOnStartup" serializeAs="String"><value>{updateRankingCache}</value></setting>
                 </BeMusicSeeker.Properties.Settings>
               </userSettings>
             </configuration>
             """);
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
-        Assert.IsNull(settings.Properties[retiredSetting]);
+        Assert.IsNull(settings.Properties[retiredPersonalIrSetting]);
+        Assert.IsNull(settings.Properties[retiredOfflineRankingSetting]);
         Assert.AreEqual(updateRankingCache, BmsLibraryOptionsSnapshot.CreateCurrent(settings).UpdateLr2IrRankingCacheOnStartup);
     }
 

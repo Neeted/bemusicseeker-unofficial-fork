@@ -567,7 +567,7 @@ public sealed class SettingDialogEditCompletionTests
         });
     }
 
-    /// <summary>明示した起動走査・初期 playlist・offline・IR の変更が、それぞれに対応する翻訳済み確認要求へ届くことを確認し、異なる設定の警告を配送する誤りを検出します。</summary>
+    /// <summary>明示した起動走査・初期プレイリスト読込み・順位キャッシュ更新の変更が、それぞれに対応する翻訳済み確認要求へ届くことを確認し、異なる設定の警告を配送する誤りを検出します。</summary>
     [TestMethod]
     public void AdvancedStartupOptions_AcceptedChangesPublishLocalizedConfirmationRequestsInOrder()
     {
@@ -577,8 +577,7 @@ public sealed class SettingDialogEditCompletionTests
             Settings settings = CreateValidStandaloneSettings(root);
             settings.ScanBmsFilesOnStartup = true;
             settings.SkipInitPlaylistLoad = false;
-            settings.EstimateOfflineScoreRanking = false;
-            settings.UpdateLr2IrRankingCacheOnStartup = false;
+            Assert.IsFalse(settings.UpdateLr2IrRankingCacheOnStartup);
             var settingsSession = new CountingSettingsEditSession(settings);
             var dialogs = new RecordingRootDialogService
             {
@@ -590,7 +589,6 @@ public sealed class SettingDialogEditCompletionTests
 
             dialog.ScanBmsFilesOnStartup = false;
             dialog.SkipInitPlaylistLoad = true;
-            dialog.EstimateOfflineScoreRanking = true;
             dialog.UpdateLr2IrRankingCacheOnStartup = true;
 
             CollectionAssert.AreEqual(
@@ -598,7 +596,6 @@ public sealed class SettingDialogEditCompletionTests
                 {
                     Resources.Msg_confirm_disable_startup_file_scan,
                     Resources.Msg_confirm_skip_init_playlist_load,
-                    Resources.Msg_confirm_enable_offline_score_ranking_estimation,
                     Resources.Msg_confirm_enable_lr2ir_ranking_cache_startup_update
                 },
                 dialogs.ConfirmationRequests
@@ -617,7 +614,6 @@ public sealed class SettingDialogEditCompletionTests
 
             Assert.IsFalse(settings.ScanBmsFilesOnStartup);
             Assert.IsTrue(settings.SkipInitPlaylistLoad);
-            Assert.IsTrue(settings.EstimateOfflineScoreRanking);
             Assert.IsTrue(settings.UpdateLr2IrRankingCacheOnStartup);
         }
         finally
@@ -2890,7 +2886,7 @@ public sealed class SettingDialogEditCompletionTests
                 Task? apply = null;
                 SettingsWindow? window = null;
                 BMSLibrary? library = null;
-                var observations = new List<(bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int Subscriptions, int? Score, bool Closed)>();
+                var observations = new List<(bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int? Score, bool Closed)>();
                 PropertyChangedEventHandler observer = (_, args) =>
                 {
                     if (args.PropertyName != nameof(BMSLibrary.ScoreSnapshotVersion)) { return; }
@@ -2899,7 +2895,7 @@ public sealed class SettingDialogEditCompletionTests
                     observations.Add((!actual.IsWriteLockHeldInitializeAll, !actual.IsWriteLockHeldInitializeMin,
                         !composition.OperationAdmission.IsActive, !composition.PlaylistOperationAdmission.IsActive,
                         state.SnapshotReady && actual.ScoreSnapshotReady, actual.ScoreSnapshotVersion, state.SnapshotVersion,
-                        actual.ScoreSubscriptionCount, actual.ResolveChartScoreSnapshot(ChartFileKind.Bms, Path.Combine(music, "chart.bms"), string.Empty, hash).Score,
+                        actual.ResolveChartScoreSnapshot(ChartFileKind.Bms, Path.Combine(music, "chart.bms"), string.Empty, hash).Score,
                         presentation.Requests.Contains("close")));
                     published.TrySetResult();
                 };
@@ -2956,13 +2952,12 @@ public sealed class SettingDialogEditCompletionTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(library, CancellationToken.None), "score-only-real-score-delivery");
                     Assert.IsTrue(scoreDelivered.Task.IsCompleted);
                     Assert.IsTrue(observations.Count > 0);
-                    foreach ((bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int Subscriptions, int? Score, bool Closed) observation in observations)
+                    foreach ((bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int? Score, bool Closed) observation in observations)
                     {
                         Assert.IsTrue(observation.AllFree && observation.MinFree && observation.LibraryFree && observation.PlaylistFree, $"All={observation.AllFree}, Min={observation.MinFree}, L={observation.LibraryFree}, P={observation.PlaylistFree}, Ready={observation.Ready}, Version={observation.Version}");
                         Assert.IsTrue(observation.Ready && !observation.Closed);
                         Assert.IsTrue(observation.Version > 0);
                         Assert.AreEqual(observation.Version, observation.RuntimeVersion);
-                        Assert.AreEqual(1, observation.Subscriptions);
                         Assert.AreEqual(80, observation.Score);
                     }
                     CollectionAssert.DoesNotContain(presentation.Requests, "close");

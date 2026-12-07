@@ -103,16 +103,9 @@
 
 再起動後に変更が反映されます</value>
   </data>
-  <data name="Msg_confirm_enable_offline_score_ranking_estimation" xml:space="preserve">
-    <value>LR2IRランキングキャッシュ更新時に、未送信スコアのランキング推定を行います
-ローカルスコアがLR2IR上のスコアより高い譜面では、
-追加でランキングキャッシュXMLを読む場合があります
-
-再起動後に変更が反映されます</value>
-  </data>
   <data name="Msg_confirm_enable_lr2ir_ranking_cache_startup_update" xml:space="preserve">
     <value>起動後にLR2IRランキングキャッシュを更新します
-RANKING/RANK UPDATE/T-SCORE/ΔMAXの表示を更新できますが、
+RANKINGとRANK UPDATEの表示を更新できますが、
 初回構築やLR2ID変更後はCPU/DISK使用率が大きく上昇する可能性があります
 
 再起動後に変更が反映されます</value>
@@ -1188,9 +1181,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Msg_failed_playlist_restore" xml:space="preserve">
     <value>バックアップからの復元に失敗しました。
 復元したデータがすでに保存されている可能性があります。プレイリストの状態とエラーの詳細を確認してください。</value>
-  </data>
-  <data name="Details_estimate_offline_score_ranking" xml:space="preserve">
-    <value>オフラインスコアのランキング推定を行う</value>
   </data>
   <data name="Playback" xml:space="preserve">
     <value>再生</value>

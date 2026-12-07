@@ -1,74 +1,58 @@
 using System;
-using System.Collections.Generic;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.ViewModels;
 
+/// <summary>詳細の捕捉済みの譜面とエントリから、ローカル成績とLR2IR順位を独立に照合します。</summary>
 internal static class PlaylistEntryScoreSnapshotResolver
 {
-    internal static BMSScore Resolve(
-        BMSTableEntry entry,
-        ChartFile resolvedChart,
-        BeMusicSeeker.Models.ChartDetails entryChartInfo,
-        BMSLibrary.ScoreSnapshot scoreSnapshot,
-        IReadOnlyDictionary<string, BMSScore> scoresByHash,
-        IReadOnlyDictionary<string, BMSScore> scoresBySha256,
-        Action<string> observeWork = null)
-        => Resolve(entry?.CaptureValue(), resolvedChart, entryChartInfo, scoreSnapshot, scoresByHash, scoresBySha256, observeWork);
-
-    /// <summary>正本から捕捉した不変 hash だけで独立した score owner の値を解決します。</summary>
-    internal static BMSScore Resolve(
+    /// <summary>
+    /// LR2は所持譜面またはentryのMD5、beatorajaは所持譜面、entry、未所持譜面の解析詳細の順でSHA-256を照合します。
+    /// 初回と差分で同じ表示値を作り、元の成績やentryは変更しません。
+    /// </summary>
+    internal static ChartScoreSnapshot Resolve(
         PlaylistEntryValue entry,
         ChartFile resolvedChart,
-        BeMusicSeeker.Models.ChartDetails entryChartInfo,
+        ChartDetails entryChartInfo,
         BMSLibrary.ScoreSnapshot scoreSnapshot,
-        IReadOnlyDictionary<string, BMSScore> scoresByHash,
-        IReadOnlyDictionary<string, BMSScore> scoresBySha256,
         Action<string> observeWork = null)
     {
         if (entry == null || scoreSnapshot == null)
         {
-            return null;
+            return ChartScoreSnapshot.NoScore(resolvedChart?.Path);
         }
+
+        BMSScore score = null;
+        Lr2IrRanking? ranking = null;
         if (scoreSnapshot.ActiveScoreSource == ActiveScoreSource.Lr2)
         {
-            string hash = FirstNonEmpty(resolvedChart?.Md5, entry.Md5);
+            string md5 = FirstNonEmpty(resolvedChart?.Md5, entry.Md5);
             observeWork?.Invoke("score_projection_lookup");
-            if (scoresByHash != null && scoresByHash.TryGetValue(hash, out BMSScore lr2Score))
+            scoreSnapshot.ScoresByHash?.TryGetValue(md5, out score);
+            if (scoreSnapshot.RankingsByHash.TryGetValue(md5, out Lr2IrRanking found))
             {
-                return lr2Score;
+                ranking = found;
             }
-            return null;
         }
-        if (scoreSnapshot.ActiveScoreSource == ActiveScoreSource.Beatoraja && scoresBySha256 != null)
+        else if (scoreSnapshot.ActiveScoreSource == ActiveScoreSource.Beatoraja && scoreSnapshot.ScoresBySha256 != null)
         {
             string sha256 = FirstNonEmpty(resolvedChart?.Sha256, entry.Sha256, entryChartInfo?.sha256);
             observeWork?.Invoke("score_projection_lookup");
-            if (scoresBySha256.TryGetValue(sha256, out BMSScore beatorajaScore))
-            {
-                string hash = FirstNonEmpty(resolvedChart?.Md5, entry.Md5);
-                return string.IsNullOrWhiteSpace(hash)
-                    ? beatorajaScore
-                    : BmsLibraryIrService.CloneScoreForFileHash(beatorajaScore, hash);
-            }
+            scoreSnapshot.ScoresBySha256.TryGetValue(sha256, out score);
         }
-        return null;
+
+        var projection = ChartScoreSnapshot.FromBmsScore(score, resolvedChart?.Path, ranking);
+        if (score != null || ranking.HasValue)
+        {
+            observeWork?.Invoke("score_projection_value_copied");
+        }
+        return projection;
     }
 
-    private static string FirstNonEmpty(params string[] candidates)
-    {
-        if (candidates == null)
-        {
-            return string.Empty;
-        }
-        foreach (string candidate in candidates)
-        {
-            if (!string.IsNullOrWhiteSpace(candidate))
-            {
-                return candidate;
-            }
-        }
-        return string.Empty;
-    }
+    private static string FirstNonEmpty(string first, string second, string third = null)
+        => !string.IsNullOrWhiteSpace(first) ? first
+            : !string.IsNullOrWhiteSpace(second) ? second
+            : !string.IsNullOrWhiteSpace(third) ? third
+            : string.Empty;
 }

@@ -77,7 +77,6 @@ public sealed class StartupRequiredInitializationTests
             Assert.IsTrue(state.SnapshotVersion > 0);
             Assert.AreEqual(state.SnapshotVersion, fixture.Library.ScoreSnapshotVersion);
             Assert.IsTrue(fixture.Library.ScoreSnapshotReady);
-            Assert.AreEqual(1, fixture.Library.ScoreSubscriptionCount);
             Assert.AreEqual(246, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, fixture.ChartPath,
                 ChartFileContentReader.ReadSnapshot(fixture.ChartPath).Md5, fixture.Sha256).Score);
             Assert.AreEqual(0, scoreNotifications, "純通知は親L/Pの実解放後です。");
@@ -627,7 +626,7 @@ public sealed class StartupRequiredInitializationTests
     {
         using var fixture = new Fixture(withSavedScore: true);
         var observations = new ConcurrentQueue<(bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree,
-            bool Ready, int Version, int RuntimeVersion, int Subscriptions, int? Score)>();
+            bool Ready, int Version, int RuntimeVersion, int? Score)>();
         var primary = new IOException("controlled adopted-score continuation failure");
         bool continuationSawAdoption = false;
         void RecordAndFail()
@@ -636,7 +635,7 @@ public sealed class StartupRequiredInitializationTests
             observations.Enqueue((!fixture.Library.IsWriteLockHeldInitializeAll, !fixture.Library.IsWriteLockHeldInitializeMin,
                 !fixture.Library.OperationAdmission.IsActive, !fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive,
                 state.SnapshotReady && fixture.Library.ScoreSnapshotReady, fixture.Library.ScoreSnapshotVersion, state.SnapshotVersion,
-                fixture.Library.ScoreSubscriptionCount, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, fixture.ChartPath,
+                fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, fixture.ChartPath,
                     ChartFileContentReader.ReadSnapshot(fixture.ChartPath).Md5, fixture.Sha256).Score));
             throw new InvalidOperationException("controlled initial-score notification failure");
         }
@@ -653,7 +652,7 @@ public sealed class StartupRequiredInitializationTests
             List<Action> continuations = fault == "Continuation" ? [() =>
             {
                 BMSLibrary.ScoreRuntimeState state = fixture.Library.GetScoreRuntimeStateForDiagnostics();
-                continuationSawAdoption = state.SnapshotReady && state.SnapshotVersion > 0 && fixture.Library.ScoreSubscriptionCount == 1
+                continuationSawAdoption = state.SnapshotReady && state.SnapshotVersion > 0
                     && fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, fixture.ChartPath,
                         ChartFileContentReader.ReadSnapshot(fixture.ChartPath).Md5, fixture.Sha256).Score == 246;
                 throw primary;
@@ -670,19 +669,17 @@ public sealed class StartupRequiredInitializationTests
             }
             else { await operation; }
             Assert.IsTrue(observations.Count > 0);
-            foreach ((bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int Subscriptions, int? Score) observation in observations)
+            foreach ((bool AllFree, bool MinFree, bool LibraryFree, bool PlaylistFree, bool Ready, int Version, int RuntimeVersion, int? Score) observation in observations)
             {
                 Assert.IsTrue(observation.AllFree && observation.MinFree && observation.LibraryFree && observation.PlaylistFree);
                 Assert.IsTrue(observation.Ready);
                 Assert.IsTrue(observation.Version > 0);
                 Assert.AreEqual(observation.Version, observation.RuntimeVersion);
-                Assert.AreEqual(1, observation.Subscriptions);
                 Assert.AreEqual(246, observation.Score);
             }
             Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
             Assert.IsTrue(fixture.Library.ScoreSnapshotReady);
-            Assert.AreEqual(1, fixture.Library.ScoreSubscriptionCount);
         }
         finally
         {

@@ -221,7 +221,7 @@ public sealed class PlaylistCatalogViewChangeTests
                 Assert.IsFalse(fixture.Workspace.DetailViewState.Source.IsPlaylistCellEditing);
             }
             fixture.Workspace.RequestDetailSelection(other);
-            if (viaSummary) { fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending); }
+            if (viaSummary) { fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending); }
             await fixture.Refresh();
             IList rows = fixture.Workspace.DetailViewState.View.Rows;
             PlaylistDetailRow current = rows[0] as PlaylistDetailRow ?? throw new AssertFailedException();
@@ -231,10 +231,11 @@ public sealed class PlaylistCatalogViewChangeTests
             if (viaSummary)
             {
                 Assert.IsFalse(fixture.Workspace.DetailViewState.Source.IsPlaylistCellEditing, "新sourceの通常整列を先行保存gateで延期しません。");
-                fixture.ChangeScore(0, 40); fixture.Deliver();
+                fixture.ChangeRankings((0, 40)); fixture.Deliver();
                 Assert.IsFalse(edit.IsCompleted);
                 Assert.AreSame(current, rows[1]);
-                Assert.AreEqual(40, current.score);
+                Assert.AreEqual(10, current.score);
+                Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), current.rankingLastupdate);
                 PlaylistDetailRow firstAfterScore = rows[0] as PlaylistDetailRow
                     ?? throw new AssertFailedException("score配送後の先頭に詳細行がありません。");
                 Assert.AreSame(other.entries[1], firstAfterScore.Entry);
@@ -701,15 +702,15 @@ public sealed class PlaylistCatalogViewChangeTests
         for (int index = 1; index < count; index++) { Assert.AreSame(realized[index], rows[index - 1]); }
     }
 
-    /// <summary>実score ownerのA/B変更で対象行を更新し、memo draftと旧順序を保ってCompleteDetailEditのfinally後だけB/U/Aへ再配置します。</summary>
+    /// <summary>順位workerのA/B更新を対象行に届け、memo draftと旧順序を保ってCompleteDetailEditのfinally後だけB/U/Aへ再配置します。</summary>
     [TestMethod]
     [DataRow(16)]
     [DataRow(128)]
-    public async Task ScoreChanges_PatchDependentEntriesAndDeferPositionUntilDraftEnds(int count)
+    public async Task RankingChanges_PatchDependentEntriesAndDeferPositionUntilDraftEnds(int count)
     {
         await using var fixture = new Fixture(count, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
         await fixture.DrainLibraryChanges();
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         await fixture.Refresh();
         var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
         var target = (PlaylistDetailRow)rows[0];
@@ -721,13 +722,12 @@ public sealed class PlaylistCatalogViewChangeTests
         var work = new List<string>();
         fixture.Workspace.DetailWorkObserver = work.Add;
         long revision = fixture.Library.CatalogRevision;
-        fixture.ChangeScore(0, 40);
-        fixture.ChangeScore(1, 5);
+        fixture.ChangeRankings((0, 40), (1, 5));
         await fixture.DrainLibraryChanges();
         Assert.AreEqual(revision, fixture.Library.CatalogRevision);
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreSame(target, rows[0]);
-        Assert.AreEqual(40d, target.stddevVal);
+        Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), target.rankingLastupdate);
         Assert.AreEqual("unsaved draft", target.memo);
         Assert.AreEqual("entry memo", target.Entry.memo);
         Assert.AreEqual(2, work.Count(kind => kind == "playlist_source_projection"));
@@ -738,29 +738,24 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreSame(target, rows[2]);
         Assert.AreSame(other, rows[1]);
         Assert.AreEqual("entry 1", ((PlaylistDetailRow)rows[0]).Entry.title);
-        Assert.AreEqual(5, ((PlaylistDetailRow)rows[0]).score);
+        Assert.AreEqual(30, ((PlaylistDetailRow)rows[0]).score);
         Assert.AreEqual("entry memo", target.memo);
         using (LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.SongDb).OpenSongDbReadOnly())
         { Assert.AreEqual("entry memo", db.ExecuteScalar<string>("SELECT memo FROM playlist_entry WHERE title = 'entry 0';")); }
-        Assert.AreEqual(40d, target.stddevVal);
+        Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), target.rankingLastupdate);
         Assert.IsTrue(work.Count(kind => kind == "playlist_order_access") <= 12 * Math.Ceiling(Math.Log2(count)) + 12);
         Assert.AreEqual(0, work.Count(kind => kind == "playlist_order_buffer"));
     }
 
-    /// <summary>正常なscore再読込みで記録が消えた所持/未所持行は全成績を消去し、draftと位置を編集終端まで保持します。旧Chart.Scoreの再利用を検出します。</summary>
+    /// <summary>正常な成績再読込みで記録が消えた所持/未所持行は個人成績を消去し、同じIDの順位・draft・編集中の位置を保持します。ID変更では前の順位も消去します。</summary>
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task ScoreReload_MissingRecordClearsScoresAndDefersOrderUntilDraftEnds(bool owned)
+    public async Task ScoreReload_MissingRecordKeepsRankingUntilPlayerChangesAndDefersOrderUntilDraftEnds(bool owned)
     {
         await using var fixture = new Fixture(16, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
-        if (!owned) { fixture.Library.BmsCharts = fixture.Library.BmsCharts.Where(chart => chart.Md5 != fixture.OracleScores[1].hash).ToList(); }
-        BMSScore previous = fixture.OracleScores[1];
-        previous.clear = ClearType.HARD; previous.rank = RankType.AA; previous.rate = 15;
-        previous.minbp = 7; previous.maxcombo = 24;
-        previous.ranking = 2; previous.rankingNum = 10;
-        previous.rankingLastupdate = new DateTime(2026, 1, 2);
-        previous.scoreDifficulty = 12.5;
+        if (!owned) { fixture.Library.BmsCharts = fixture.Library.BmsCharts.Where(chart => chart.Md5 != fixture.ScoreHashes[1]).ToList(); }
+        DateTime savedRankingDate = ScoreSnapshotTestSupport.RankingDate(30);
         await fixture.DrainLibraryChanges();
         fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.score), ListSortDirection.Descending);
         await fixture.Refresh();
@@ -773,8 +768,8 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual(RankType.AA, target.rank);
         Assert.AreEqual(30, target.score); Assert.AreEqual(15d, target.rate); Assert.AreEqual(.15, target.rateDouble);
         Assert.AreEqual(100, target.totalnotes); Assert.AreEqual(7, target.minbp); Assert.AreEqual(24, target.maxcombo);
-        Assert.AreEqual(" 2/10", target.rankingString); Assert.AreEqual(previous.rankingLastupdate, target.rankingLastupdate);
-        Assert.AreEqual(30d, target.stddevVal); Assert.AreEqual(12.5, target.scoreDifficulty);
+        Assert.AreEqual("  30/1000", target.rankingString);
+        Assert.AreEqual(savedRankingDate, target.rankingLastupdate);
         var context = new MainChartListCellEditContext(target, nameof(PlaylistDetailRow.memo),
             owned ? ChartOperationSourceScope.PlaylistOwned : ChartOperationSourceScope.PlaylistMissing, MainViewOperationSection.Playlist);
         fixture.Workspace.BeginDetailEdit(context);
@@ -792,15 +787,25 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual(RankType.INVALID, target.rank);
         Assert.IsNull(target.score); Assert.IsNull(target.rate); Assert.IsNull(target.rateDouble);
         Assert.IsNull(target.totalnotes); Assert.IsNull(target.minbp); Assert.IsNull(target.maxcombo);
-        Assert.AreEqual(string.Empty, target.rankingString); Assert.IsNull(target.rankingLastupdate);
-        Assert.IsNull(target.stddevVal); Assert.IsNull(target.scoreDifficulty);
-        Assert.IsNull(target.Chart.Score.Ranking); Assert.IsNull(target.Chart.Score.RankingNum);
+        Assert.AreEqual("  30/1000", target.rankingString);
+        Assert.AreEqual(savedRankingDate, target.rankingLastupdate);
+        Assert.AreEqual(30, target.Chart.Score.Ranking);
+        Assert.AreEqual(1000, target.Chart.Score.RankingNum);
         Assert.IsNull(target.Chart.Score.Score);
         Assert.AreEqual(0, work.Count(kind => kind is "playlist_dependency_index_entry" or "playlist_order_buffer"));
         Assert.AreEqual(2, rows.RealizedRowCount);
         await fixture.Workspace.CompleteDetailEdit(new MainChartListCellEditEndedEventArgs(context, "unsaved draft", commit: false));
         Assert.AreSame(other, rows[0]); Assert.AreSame(target, rows[rows.Count - 1]);
         Assert.AreEqual("entry memo", target.memo);
+        fixture.ReloadForDifferentPlayer();
+        await fixture.DrainLibraryChanges();
+        Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
+        Assert.AreSame(target, rows[rows.Count - 1]);
+        Assert.AreEqual(string.Empty, target.rankingString);
+        Assert.IsNull(target.rankingLastupdate);
+        Assert.IsNull(target.Chart.Score.Ranking);
+        Assert.IsNull(target.Chart.Score.RankingNum);
+        Assert.IsNull(target.score);
         Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, fixture.Workspace.DetailViewState.Source.LastBuiltScoreSnapshotVersion);
     }
 
@@ -813,8 +818,7 @@ public sealed class PlaylistCatalogViewChangeTests
     public async Task ScoreReload_MissingRecordUpdatesFilterMembership(bool owned, bool includeMissing)
     {
         await using var fixture = new Fixture(3, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
-        if (!owned) { fixture.Library.BmsCharts = fixture.Library.BmsCharts.Where(chart => chart.Md5 != fixture.OracleScores[1].hash).ToList(); }
-        fixture.OracleScores[1].clear = ClearType.HARD;
+        if (!owned) { fixture.Library.BmsCharts = fixture.Library.BmsCharts.Where(chart => chart.Md5 != fixture.ScoreHashes[1]).ToList(); }
         await fixture.DrainLibraryChanges();
         fixture.Workspace.InitializePlaylistDetailFilter(new ChartListFilterSnapshot(
             includeMissing ? owned ? "clear:NP" : "clear:nosong" : "score:>=20", ChartModeFilter.All));
@@ -1409,17 +1413,17 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual(0, modelWork.Count(kind => kind == "reference_lookup"));
     }
 
-    /// <summary>A/Bの別キー確定後、片方のpure wakeを止めても単一drainが全rangeを覆い、同条件要求は混合入力をreuseしません。旧同キー逆順保証もここへ移管します。</summary>
+    /// <summary>別々に確定したA/Bの順位のうち二件目の通常通知を保留しても、単一drainが両方を適用します。初回と逆順の確定で同条件要求・局所仕事量・選択を確認します。</summary>
     [TestMethod]
     [DataRow(16, false)]
     [DataRow(128, false)]
     [DataRow(16, true)]
     [DataRow(128, true)]
-    public async Task ScoreRanges_DelayedDistinctWakeAndSameConditionRequestCoverAllKeys(int count, bool reverseWake)
+    public async Task RankingRanges_DelayedSecondWakeAndSameConditionRequestCoverBothKeys(int count, bool reverseCommit)
     {
         await using var fixture = new Fixture(count, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
         await fixture.DrainLibraryChanges();
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         await fixture.Refresh();
         var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
         var a = (PlaylistDetailRow)rows[0];
@@ -1431,31 +1435,25 @@ public sealed class PlaylistCatalogViewChangeTests
         var scoreWork = new List<string>();
         fixture.Workspace.DetailWorkObserver = work.Add;
         fixture.Library.ScoreSnapshotWorkObserver = scoreWork.Add;
-        using var reached = new ManualResetEventSlim();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
-        int producerThread = 0;
         PropertyChangedEventHandler gate = (_, args) =>
         {
-            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion)
-                && Environment.CurrentManagedThreadId == Volatile.Read(ref producerThread))
-            { reached.Set(); release.Wait(); }
+            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
+            { reached.TrySetResult(); release.Wait(); }
         };
-        // ScoreSnapshotVersionのpure通知は確定とqueue登録後、通常wakeの前です。
+        await fixture.ChangeRankingsAsync(reverseCommit ? (1, 5) : (0, 40));
+        // 二件目は版とreceiptの確定後、通常のwakeだけを保留します。
         fixture.Library.PropertyChanged += gate;
         Task? producer = null;
         Task? refresh = null;
         try
         {
-            if (!reverseWake) { fixture.ChangeScore(0, 40); }
-            producer = Task.Run(() =>
-            {
-                Volatile.Write(ref producerThread, Environment.CurrentManagedThreadId);
-                fixture.ChangeScore(reverseWake ? 0 : 1, reverseWake ? 40 : 5);
-            });
-            reached.Wait();
-            if (reverseWake) { fixture.ChangeScore(1, 5); }
-            Assert.AreEqual(10d, a.stddevVal);
-            Assert.AreEqual(30d, b.stddevVal);
+            producer = fixture.ChangeRankingsAsync(reverseCommit ? (0, 40) : (1, 5));
+            await Task.WhenAny(reached.Task, producer);
+            Assert.IsTrue(reached.Task.IsCompletedSuccessfully, "二件目の順位が確定されました。");
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(10), a.rankingLastupdate);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(30), b.rankingLastupdate);
             refresh = fixture.Refresh();
             await fixture.DeliveryRequested.Task;
             Assert.IsFalse(refresh.IsCompleted, "配送終端前に同条件要求を最新版として完了しません。");
@@ -1465,8 +1463,10 @@ public sealed class PlaylistCatalogViewChangeTests
             await producer;
             await fixture.DrainLibraryChanges();
             CollectionAssert.AreEqual(new[] { b, u, a }, rows.Cast<PlaylistDetailRow>().Take(3).ToArray());
-            Assert.AreEqual(40, a.score); Assert.AreEqual(5, b.score); Assert.AreEqual(20, u.score);
-            Assert.AreEqual(40d, a.stddevVal); Assert.AreEqual(5d, b.stddevVal); Assert.AreEqual(20d, u.stddevVal);
+            Assert.AreEqual(10, a.score); Assert.AreEqual(30, b.score); Assert.AreEqual(20, u.score);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), a.rankingLastupdate);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(5), b.rankingLastupdate);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(20), u.rankingLastupdate);
             Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
             Assert.AreEqual(1, fixture.MainTable.SelectedIndex);
             Assert.AreEqual(3, rows.RealizedRowCount);
@@ -1478,9 +1478,8 @@ public sealed class PlaylistCatalogViewChangeTests
             Assert.AreEqual(0, work.Count(kind => kind is "playlist_dependency_index_entry" or "playlist_order_buffer"));
             Assert.AreEqual(0, work.Count(kind => kind == "playlist_detail_materialized"));
             Assert.AreEqual(2, scoreWork.Count(kind => kind == "score_projection_lookup"));
-            Assert.AreEqual(2, scoreWork.Count(kind => kind == "score_subscription_lookup"));
             Assert.AreEqual(2, scoreWork.Count(kind => kind == "score_projection_value_copied"));
-            Assert.AreEqual(0, scoreWork.Count(kind => kind is "score_lookup_source_enumerated" or "score_lookup_reference_copied" or "score_subscription_key_enumerated"));
+            Assert.AreEqual(0, scoreWork.Count(kind => kind is "score_lookup_source_enumerated" or "score_lookup_reference_copied"));
             Assert.IsTrue(work.Count(kind => kind == "playlist_order_access") <= 12 * Math.Ceiling(Math.Log2(count)) + 12);
             Assert.AreEqual(work.Count(kind => kind == "playlist_order_access"), work.Count(kind => kind == "playlist_order_comparison"));
             Assert.IsTrue(work.Count(kind => kind == "playlist_notification_buffer") <= 6);
@@ -1495,26 +1494,34 @@ public sealed class PlaylistCatalogViewChangeTests
         }
     }
 
-    /// <summary>実folderのfilter前全entryを同じbaselineで構築し、非表示Aの加入・Bの離脱も一件ずつ更新します。Uと未訪問背景は維持します。</summary>
+    /// <summary>表とフォルダで順位差分は成績検索の集合を変えず、実成績の再読込みで初めて非表示Aが加入してBが離脱します。順位差分と検索更新の両方で同じ一覧を維持します。</summary>
     [TestMethod]
     [DataRow(16, false)]
     [DataRow(128, false)]
     [DataRow(16, true)]
     [DataRow(128, true)]
-    public async Task ScoreRanges_UpdateHiddenInputsBeforeFilteringAndCoverActualFolder(int count, bool folder)
+    public async Task RankingAndScoreChanges_ReorderThenUpdateFilterMembershipInRootAndFolder(int count, bool folder)
     {
         await using var fixture = new Fixture(count, firstFolder: folder ? "source" : null, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
         await fixture.DrainLibraryChanges();
         if (folder) { fixture.Workspace.RequestDetailSelection(fixture.Playlist.BMSTables.Single(), PlaylistFolderNode.CreateFolder("source")); }
         fixture.Workspace.InitializePlaylistDetailFilter(new ChartListFilterSnapshot("score:>=20", ChartModeFilter.All));
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         await fixture.Refresh();
         var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
         Assert.AreEqual(folder ? 3 : count, fixture.Workspace.DetailViewState.Source.Rows.Count);
         Assert.AreEqual(2, rows.Count);
         var u = (PlaylistDetailRow)rows[0];
         var work = new List<string>(); fixture.Workspace.DetailWorkObserver = work.Add;
-        fixture.ChangeScore(0, 40); fixture.ChangeScore(1, 5);
+        fixture.ChangeRankings((0, 40), (1, 5));
+        await fixture.DrainLibraryChanges();
+        Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
+        Assert.AreEqual(2, rows.Count);
+        Assert.AreEqual("entry 1", ((PlaylistDetailRow)rows[0]).Entry.title);
+        Assert.AreSame(u, rows[1]);
+        Assert.AreEqual(2, work.Count(kind => kind == "playlist_source_projection"));
+        Assert.AreEqual(0, work.Count(kind => kind is "playlist_dependency_index_entry" or "playlist_order_buffer"));
+        fixture.ReloadScores((0, 40), (1, 5));
         await fixture.DrainLibraryChanges();
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
         Assert.AreSame(u, rows[0]);
@@ -1522,8 +1529,6 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual("entry 2", ((PlaylistDetailRow)rows[0]).Entry.title);
         Assert.AreEqual("entry 0", ((PlaylistDetailRow)rows[1]).Entry.title);
         Assert.AreEqual(40, ((PlaylistDetailRow)rows[1]).score);
-        Assert.AreEqual(2, work.Count(kind => kind == "playlist_source_projection"));
-        Assert.AreEqual(0, work.Count(kind => kind is "playlist_dependency_index_entry" or "playlist_order_buffer"));
         Assert.AreEqual(fixture.Library.GetScoreSnapshotForDiagnostics().Version,
             fixture.Workspace.DetailViewState.Source.LastBuiltScoreSnapshotVersion);
     }
@@ -1544,7 +1549,7 @@ public sealed class PlaylistCatalogViewChangeTests
         fixture.FailWorkspaceDelivery = failure == "apply_failure";
         fixture.SkipWorkspaceDelivery = failure == "uncovered";
         fixture.DeliveryScheduler.Reject = failure == "reject";
-        fixture.ChangeScore(0, 40);
+        fixture.ChangeRankings((0, 40));
         Task refresh = fixture.Refresh();
         if (failure != "no_port")
         {
@@ -1577,34 +1582,45 @@ public sealed class PlaylistCatalogViewChangeTests
         await fixture.Workspace.WaitForDetailBuildIdleAsync();
     }
 
-    /// <summary>Δ=1のwarm変更はAだけを投影し、Uの参照・選択・背景未実体化を保持します。lookup列挙/複写と全source索引・順序bufferは作りません。</summary>
+    /// <summary>所持Aの順位変更と未所持Aへの順位追加は対象行だけを再投影し、Uの参照・選択・背景未実体化を保持します。lookup列挙/複写と全source索引・順序bufferは作りません。</summary>
     [TestMethod]
-    [DataRow(16)]
-    [DataRow(128)]
-    public async Task ScoreRange_OneKeyKeepsBackgroundWorkIndependent(int count)
+    [DataRow(16, true)]
+    [DataRow(128, true)]
+    [DataRow(16, false)]
+    [DataRow(128, false)]
+    public async Task RankingDelta_OneKeyKeepsBackgroundWorkIndependent(int count, bool owned)
     {
-        await using var fixture = new Fixture(count, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
+        await using var fixture = new Fixture(count, regularDelivery: true, oracleScores: true,
+            modelUiScheduler: new TestUiScheduler(() => null), firstRankingMissing: !owned);
+        if (!owned) { fixture.Library.BmsCharts = fixture.Library.BmsCharts.Skip(1).ToArray(); }
         await fixture.DrainLibraryChanges();
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         await fixture.Refresh();
         var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
         var a = (PlaylistDetailRow)rows[0]; var u = (PlaylistDetailRow)rows[1];
+        Assert.AreEqual("entry 0", a.Entry.title);
+        Assert.AreEqual(owned, a.IsOwned);
+        Assert.AreEqual(owned ? "  10/1000" : string.Empty, a.rankingString);
+        Assert.AreEqual(owned ? ScoreSnapshotTestSupport.RankingDate(10) : (DateTime?)null, a.rankingLastupdate);
+        Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(20), u.rankingLastupdate);
         var background = (PlaylistDetailRow)rows[count - 1];
         fixture.MainTable.SelectedIndex = count - 1;
         var work = new List<string>(); var model = new List<string>();
         fixture.Workspace.DetailWorkObserver = work.Add; fixture.Library.ScoreSnapshotWorkObserver = model.Add;
-        fixture.ChangeScore(0, 40); await fixture.DrainLibraryChanges();
+        fixture.ChangeRankings((0, 40)); await fixture.DrainLibraryChanges();
         Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
-        Assert.AreSame(u, rows[0]); Assert.AreSame(a, rows[2]); Assert.AreEqual(40, a.score);
+        Assert.AreSame(u, rows[0]); Assert.AreSame(a, rows[2]); Assert.AreEqual(10, a.score);
+        Assert.AreEqual("  40/1000", a.rankingString);
+        Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), a.rankingLastupdate);
+        Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(20), u.rankingLastupdate);
         Assert.AreEqual(count - 1, fixture.MainTable.SelectedIndex);
         Assert.AreSame(background, rows[count - 1]);
         Assert.AreEqual(3, rows.RealizedRowCount);
         Assert.AreEqual(1, work.Count(kind => kind == "playlist_source_projection"));
         Assert.AreEqual(1, work.Count(kind => kind == "playlist_dependency_index_write"));
         Assert.AreEqual(1, model.Count(kind => kind == "score_projection_lookup"));
-        Assert.AreEqual(1, model.Count(kind => kind == "score_subscription_lookup"));
         Assert.AreEqual(1, model.Count(kind => kind == "score_projection_value_copied"));
-        Assert.AreEqual(0, model.Count(kind => kind is "score_lookup_source_enumerated" or "score_lookup_reference_copied" or "score_subscription_key_enumerated"));
+        Assert.AreEqual(0, model.Count(kind => kind is "score_lookup_source_enumerated" or "score_lookup_reference_copied"));
         Assert.AreEqual(0, work.Count(kind => kind is "playlist_dependency_index_entry" or "playlist_order_buffer" or "playlist_detail_materialized"));
         Assert.IsTrue(work.Count(kind => kind == "playlist_order_access") <= 6 * Math.Ceiling(Math.Log2(count)) + 6);
         Assert.AreEqual(work.Count(kind => kind == "playlist_order_access"), work.Count(kind => kind == "playlist_order_comparison"));
@@ -1621,7 +1637,7 @@ public sealed class PlaylistCatalogViewChangeTests
         IList rows = fixture.Workspace.DetailViewState.View.Rows;
         if (rows[0] is not PlaylistDetailRow old)
         { throw new AssertFailedException("Playlist detail row was not materialized."); }
-        fixture.ChangeScore(0, 40);
+        fixture.ChangeRankings((0, 40));
         Task shared = fixture.GetLibraryDelivery();
         Task refresh = fixture.Refresh();
         ScheduledScoreOperation? operation = null;
@@ -1642,7 +1658,7 @@ public sealed class PlaylistCatalogViewChangeTests
             operation.Complete();
             await shared;
             Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
-            Assert.AreEqual(replace ? 10d : 40d, old.stddevVal);
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(replace ? 10 : 40), old.rankingLastupdate);
         }
         finally
         {
@@ -1660,12 +1676,12 @@ public sealed class PlaylistCatalogViewChangeTests
     {
         await using var fixture = new Fixture(16, regularDelivery: true, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null));
         await fixture.DrainLibraryChanges();
-        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.stddevVal), ListSortDirection.Ascending);
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.rankingLastupdate), ListSortDirection.Ascending);
         await fixture.Refresh();
         IList rows = fixture.Workspace.DetailViewState.View.Rows;
         var secondRequest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.LibraryDeliveryRequested += count => { if (count == 2) { secondRequest.TrySetResult(); } };
-        fixture.ChangeScore(0, 40);
+        fixture.ChangeRankings((0, 40));
         Task refresh = fixture.Refresh();
         ScheduledScoreOperation? first = null;
         ScheduledScoreOperation? second = null;
@@ -1674,13 +1690,13 @@ public sealed class PlaylistCatalogViewChangeTests
             await fixture.DeliveryRequested.Task;
             first = await fixture.DeliveryScheduler.NextAsync();
             first.Run();
-            fixture.ChangeScore(1, 5);
+            fixture.ChangeRankings((1, 5));
             first.Complete();
             await secondRequest.Task;
             second = await fixture.DeliveryScheduler.NextAsync();
             Assert.IsFalse(refresh.IsCompleted);
             Assert.IsTrue(fixture.Workspace.DetailViewState.Source.LastBuiltScoreSnapshotVersion < fixture.Library.GetScoreSnapshotForDiagnostics().Version);
-            Assert.AreEqual(30, fixture.Workspace.DetailViewState.Source.Rows.Single(row => row.Entry.title == "entry 1").score,
+            Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(30), fixture.Workspace.DetailViewState.Source.Rows.Single(row => row.Entry.title == "entry 1").rankingLastupdate,
                 "Bのrange配送前はB旧値のままで、そのsourceへB確定位置を付けません。");
             second.Run(); second.Complete();
             await refresh;

@@ -275,7 +275,7 @@ internal static partial class PlaylistScenes
         ChartScoreSnapshot score = sample.Percent == 0
             ? new ChartScoreSnapshot(sample.Clear)
             : new ChartScoreSnapshot(sample.Clear, sample.Rank, sample.ExScore, sample.Percent,
-                sample.Percent / 100d, sample.Notes, 15 + index * 2, sample.Notes - 38 - index * 9);
+                sample.Notes, 15 + index * 2, sample.Notes - 38 - index * 9);
         return new ChartFile(ChartFileKind.Bms, $@"C:\BMS\{sample.Title}\chart.bms", Hash(index),
             (index + 100).ToString("x64", CultureInfo.InvariantCulture), sample.Title, sample.Title, sample.Artist,
             "Electronic", sample.Title, string.Empty, sample.Level.ToString(CultureInfo.InvariantCulture),

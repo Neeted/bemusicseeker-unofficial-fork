@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO;
 using BeMusicSeeker.Models;
@@ -5,63 +6,120 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
+using static BeMusicSeeker.TestSupport.Components.IrStartupTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>実score setterと全lookup再公開から、独立rangeが通常queueへ登録されるmodel境界を検証します。</summary>
+/// <summary>ローカル成績の取得と順位の確定が、通常一覧への独立した変更範囲を登録する境界を検証します。</summary>
 [TestClass]
 [TestCategory("Windows.Library")]
 public sealed class ScoreSnapshotPublicationTests
 {
-    /// <summary>背景score16/128件で二つの実setterと二lookupの仕事を固定し、lookup全列挙・複製なしで連続rangeを登録する。</summary>
+    /// <summary>背景の成績16/128件を全件再構築せず、新規・変更のMD5だけを確定し、同じ順位では版と通知を増やしません。</summary>
     [TestMethod]
     [DataRow(16)]
     [DataRow(128)]
-    public void LocalSetters_RegisterContinuousRangesWithoutCloningScoreLookup(int count)
+    public async Task RankingRefresh_RegistersOnlyNewAndChangedKeysWithoutRebuildingLocalLookup(int count)
     {
-        using var fixture = new Fixture(count);
-        var work = new List<string>();
-        fixture.Library.ScoreSnapshotWorkObserver = work.Add;
-        fixture.Library.InitializeScoresOnly(null);
-        Assert.IsTrue(work.Count(value => value == "score_lookup_source_enumerated") >= count);
-        BMSLibrary.ScoreSnapshot before = fixture.Library.GetScoreSnapshotForDiagnostics();
-        int handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
-        int catalogRevision = fixture.Library.CatalogRevision;
-        work.Clear();
-        before.ScoresByHash[Fixture.Hash(1)].ranking = 40;
-        before.ScoresByHash[Fixture.Hash(2)].ranking = 5;
-        Assert.AreEqual(40, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "a.bms", Fixture.Hash(1), null).Ranking);
-        Assert.AreEqual(5, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "b.bms", Fixture.Hash(2), null).Ranking);
-        NormalLibraryRefreshNotificationBatch batch = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled);
-        Assert.AreEqual(2, batch.ScoreChanges.Count);
-        Assert.AreEqual(before.Version, batch.ScoreChanges[0].BaseVersion);
-        Assert.AreEqual(before.Version + 1, batch.ScoreChanges[0].Version);
-        Assert.AreEqual(before.Version + 1, batch.ScoreChanges[1].BaseVersion);
-        Assert.AreEqual(before.Version + 2, batch.ScoreChanges[1].Version);
-        CollectionAssert.AreEqual(new[] { Fixture.Hash(1) }, batch.ScoreChanges[0].Md5Keys.ToArray());
-        CollectionAssert.AreEqual(new[] { Fixture.Hash(2) }, batch.ScoreChanges[1].Md5Keys.ToArray());
-        Assert.AreEqual(catalogRevision, fixture.Library.CatalogRevision);
-        BMSLibrary.ScoreSnapshot after = fixture.Library.GetScoreSnapshotForDiagnostics();
-        Assert.AreSame(before.Scores, after.Scores);
-        Assert.AreSame(before.ScoresByHash, after.ScoresByHash);
-        Assert.AreSame(before.ScoresBySha256, after.ScoresBySha256);
-        Assert.AreEqual(before.SourceGeneration, after.SourceGeneration);
-        Assert.AreSame(before.PlayHistorySnapshot, after.PlayHistorySnapshot);
-        Assert.AreEqual(2, work.Count(value => value == "score_subscription_lookup"));
-        Assert.AreEqual(2, work.Count(value => value == "score_projection_lookup"));
-        Assert.AreEqual(2, work.Count(value => value == "score_projection_value_copied"));
-        Assert.AreEqual(0, work.Count(value => value.Contains("enumerated", StringComparison.Ordinal) || value.Contains("reference_copied", StringComparison.Ordinal)));
+        var database = new ApplicationDatabaseScope();
+        await using var fixture = new StartupFixture(database);
+        BMSLibrary library = fixture.Library;
+        fixture.SetLocalScores(Enumerable.Range(1, count - 1)
+            .Select(index => new LR2ScoreDB.score { hash = Fixture.Hash(index), perfect = 10, totalnotes = 100 }).ToArray());
+        await fixture.InitializeAsync();
+        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.FirstRankingStarted, fixture.WaitForWorkersAsync(), "初回順位worker開始");
+        fixture.ReleaseRanking();
+        await fixture.WaitForWorkersAsync();
+        BMSLibrary.ScoreSnapshot first = library.CaptureScoreSnapshotForView();
+        Assert.AreEqual(1, first.RankingsByHash[StartupFixture.Hash].Rank);
+
+        string addedHash = Fixture.Hash(count);
+        DateTime renewed = StartupFixture.XmlUpdate.AddDays(1);
+        fixture.WriteRankingXml(StartupFixture.Hash, renewed, (456, 950, 0), (StartupFixture.PlayerId, 800, 200));
+        fixture.WriteRankingXml(addedHash, renewed, (StartupFixture.PlayerId, 40, 0));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        library.StartupExecutionProgressReporterFactory = name => name == StartupFixture.RankingTaskName ? (_, running) =>
+        {
+            if (running && started.TrySetResult()) { release.Task.GetAwaiter().GetResult(); }
+        }
+        : null;
+        var work = new ConcurrentQueue<string>();
+        library.ScoreSnapshotWorkObserver = work.Enqueue;
+        try
+        {
+            await Task.Run(() => library.InitializeScoresOnly(null));
+            await TestUiDispatcherHost.AwaitNotificationAsync(started.Task, fixture.WaitForWorkersAsync(), "再取得後の順位worker開始");
+            BMSLibrary.ScoreSnapshot before = library.CaptureScoreSnapshotForView();
+            Assert.HasCount(count, before.ScoresByHash);
+            Assert.IsTrue(work.Count(value => value == "score_lookup_source_enumerated") >= count);
+            CollectionAssert.AreEquivalent(first.RankingsByHash.ToArray(), before.RankingsByHash.ToArray());
+            int handled = library.NormalLibraryRefreshNotificationVersion;
+            int catalogRevision = library.CatalogRevision;
+            work.Clear();
+            release.TrySetResult();
+            await fixture.WaitForWorkersAsync();
+
+            BMSLibrary.ScoreSnapshot after = library.CaptureScoreSnapshotForView();
+            ScoreSnapshotChange change = library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
+            Assert.AreEqual(before.Version, change.BaseVersion);
+            Assert.AreEqual(before.Version + 1, change.Version);
+            Assert.AreEqual(change.Version, after.Version);
+            CollectionAssert.AreEquivalent(new[] { StartupFixture.Hash, addedHash }, change.Md5Keys.ToArray());
+            Assert.IsEmpty(change.Sha256Keys);
+            Assert.AreEqual(new Lr2IrRanking(2, 2, renewed), after.RankingsByHash[StartupFixture.Hash]);
+            Assert.AreEqual(new Lr2IrRanking(1, 1, renewed), after.RankingsByHash[addedHash]);
+            Assert.AreEqual(before.RankingsByHash[StartupFixture.CacheHash], after.RankingsByHash[StartupFixture.CacheHash]);
+            Assert.AreEqual(1, before.RankingsByHash[StartupFixture.Hash].Rank);
+            Assert.IsFalse(before.RankingsByHash.ContainsKey(addedHash));
+            Assert.AreEqual(catalogRevision, library.CatalogRevision);
+            Assert.AreSame(before.Scores, after.Scores);
+            Assert.AreSame(before.ScoresByHash, after.ScoresByHash);
+            Assert.AreSame(before.ScoresBySha256, after.ScoresBySha256);
+            Assert.AreEqual(before.SourceGeneration, after.SourceGeneration);
+            Assert.AreSame(before.PlayHistorySnapshot, after.PlayHistorySnapshot);
+            Assert.IsFalse(work.Any(value => value is "score_lookup_source_enumerated" or "score_lookup_reference_copied"));
+
+            int requestVersion = library.RankingRefreshCompletedVersion;
+            int notificationVersion = library.NormalLibraryRefreshNotificationVersion;
+            int notifications = 0;
+            PropertyChangedEventHandler observe = (_, args) =>
+            {
+                if (args.PropertyName is nameof(BMSLibrary.ScoreSnapshotVersion) or nameof(BMSLibrary.NormalLibraryRefreshNotificationVersion))
+                {
+                    Interlocked.Increment(ref notifications);
+                }
+            };
+            library.PropertyChanged += observe;
+            try
+            {
+                // score.dbの再取得を経ず、順位だけの後続処理を実行します。
+                library.ScheduleInitializationFollowUp(new LibraryInitializationFollowUp("ranking_unchanged_test", false, 0));
+                await fixture.WaitForWorkersAsync();
+            }
+            finally { library.PropertyChanged -= observe; }
+
+            Assert.AreEqual(requestVersion + 1, library.RankingRefreshCompletedVersion);
+            CollectionAssert.AreEqual(new[] { ("done", false), ("done", false), ("done", false) }, fixture.TerminalReports);
+            Assert.AreEqual(after.Version, library.ScoreSnapshotVersion);
+            Assert.AreEqual(notificationVersion, library.NormalLibraryRefreshNotificationVersion);
+            Assert.AreEqual(0, notifications);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await fixture.WaitForWorkersAsync();
+        }
     }
 
-    /// <summary>全lookup採用は旧新keyのunionと新購読を同じ版で登録し、削除・LR2からSHA情報源切替・空lookup再公開も欠落させない。</summary>
+    /// <summary>実score.db再取得では、更新・追加・削除とLR2からSHA情報源への切替・正常空の版を登録します。</summary>
     [TestMethod]
     public void FullLookupPublication_RegistersOldNewKeysAndEmptyVersionPosition()
     {
         using var fixture = new Fixture(2);
         fixture.Library.InitializeScoresOnly(null);
         BMSLibrary.ScoreSnapshot before = fixture.Library.GetScoreSnapshotForDiagnostics();
-        BMSScore retired = before.ScoresByHash[Fixture.Hash(1)];
-        fixture.ReplaceLr2Keys([2, 3]);
+        fixture.ReplaceLr2Keys([2, 3], perfect: 30);
         int handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
         fixture.Library.InitializeScoresOnly(null);
         BMSLibrary.ScoreSnapshot reacquired = fixture.Library.GetScoreSnapshotForDiagnostics();
@@ -70,13 +128,8 @@ public sealed class ScoreSnapshotPublicationTests
         ScoreSnapshotChange replacement = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
         Assert.AreEqual(before.Version, replacement.BaseVersion);
         CollectionAssert.AreEquivalent(new[] { Fixture.Hash(1), Fixture.Hash(2), Fixture.Hash(3) }, replacement.Md5Keys.ToArray());
-        Assert.AreEqual(2, fixture.Library.ScoreSubscriptionCount);
-        int adoptedVersion = fixture.Library.ScoreSnapshotVersion;
-        retired.ranking = 99;
-        Assert.AreEqual(adoptedVersion, fixture.Library.ScoreSnapshotVersion);
-        BMSScore adopted = fixture.Library.GetScoreSnapshotForDiagnostics().ScoresByHash[Fixture.Hash(3)];
-        adopted.ranking = 7;
-        Assert.AreEqual(adoptedVersion + 1, fixture.Library.ScoreSnapshotVersion);
+        Assert.AreEqual(60, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", Fixture.Hash(2), null).Score);
+        Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "captured.bms", Fixture.Hash(2), null, before).Score);
 
         handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
         fixture.UseBeatoraja();
@@ -86,143 +139,22 @@ public sealed class ScoreSnapshotPublicationTests
         ScoreSnapshotChange switched = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
         CollectionAssert.AreEquivalent(new[] { Fixture.Hash(2), Fixture.Hash(3) }, switched.Md5Keys.ToArray());
         CollectionAssert.AreEqual(new[] { Fixture.Sha256 }, switched.Sha256Keys.ToArray());
-        Assert.AreEqual(1, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "sha.bms", null, Fixture.Sha256).Score);
         Assert.AreEqual(20, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "captured.bms", Fixture.Hash(1), null, before).Score);
         Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", Fixture.Hash(1), null).Score);
         Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "bmson.bmson", Fixture.Hash(1), null, before).Score);
-        adoptedVersion = fixture.Library.ScoreSnapshotVersion;
-        adopted.ranking = 8;
-        Assert.AreEqual(adoptedVersion, fixture.Library.ScoreSnapshotVersion);
-        handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
-        BMSScore shaScore = fixture.Library.GetScoreSnapshotForDiagnostics().ScoresBySha256[Fixture.Sha256];
-        shaScore.ranking = 9;
-        ScoreSnapshotChange shaChange = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
-        Assert.AreEqual(adoptedVersion, shaChange.BaseVersion);
-        Assert.AreEqual(adoptedVersion + 1, shaChange.Version);
-        Assert.AreEqual(0, shaChange.Md5Keys.Count);
-        CollectionAssert.AreEqual(new[] { Fixture.Sha256 }, shaChange.Sha256Keys.ToArray());
-        Assert.AreEqual(9, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "sha.bms", null, Fixture.Sha256).Ranking);
 
         fixture.ClearBeatoraja();
         handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
         fixture.Library.InitializeScoresOnly(null);
         ScoreSnapshotChange removed = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
         CollectionAssert.AreEqual(new[] { Fixture.Sha256 }, removed.Sha256Keys.ToArray());
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
         fixture.Library.InitializeScoresOnly(null);
         ScoreSnapshotChange empty = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled).ScoreChanges.Single();
         Assert.AreEqual(removed.Version, empty.BaseVersion);
         Assert.AreEqual(removed.Version + 1, empty.Version);
         Assert.AreEqual(0, empty.Md5Keys.Count + empty.Sha256Keys.Count);
-    }
-
-    /// <summary>実setterの前後にcatalog全置換があってもscore rangeを保ち、wakeを逆順にdrainしても登録順を欠落・逆転しない。</summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ScoreQueue_PreservesRangesAcrossCatalogResetAndReversedWake(bool scoreFirst)
-    {
-        using var fixture = new Fixture(2);
-        fixture.Library.InitializeScoresOnly(null);
-        BMSLibrary.ScoreSnapshot lookup = fixture.Library.GetScoreSnapshotForDiagnostics();
-        int handled = fixture.Library.NormalLibraryRefreshNotificationVersion;
-        var wakes = new List<Action>();
-        var delivered = new List<ScoreSnapshotChange>();
-        PropertyChangedEventHandler wake = (_, args) =>
-        {
-            if (args.PropertyName == nameof(BMSLibrary.NormalLibraryRefreshNotificationVersion))
-            {
-                wakes.Add(() =>
-                {
-                    NormalLibraryRefreshNotificationBatch batch = fixture.Library.GetNormalLibraryRefreshNotificationsAfter(handled);
-                    handled = batch.LatestVersion;
-                    delivered.AddRange(batch.ScoreChanges);
-                });
-            }
-        };
-        fixture.Library.PropertyChanged += wake;
-        try
-        {
-            if (scoreFirst) { lookup.ScoresByHash[Fixture.Hash(1)].ranking = 40; }
-            fixture.Library.BmsCharts = [ChartTestValues.Empty() with { Path = "replacement.bms", Md5 = Fixture.Hash(9) }];
-            if (!scoreFirst) { lookup.ScoresByHash[Fixture.Hash(1)].ranking = 40; }
-            lookup.ScoresByHash[Fixture.Hash(2)].ranking = 5;
-            for (int index = wakes.Count - 1; index >= 0; index--) { wakes[index](); }
-            Assert.AreEqual(2, delivered.Count);
-            Assert.AreEqual(lookup.Version, delivered[0].BaseVersion);
-            Assert.AreEqual(lookup.Version + 1, delivered[0].Version);
-            Assert.AreEqual(delivered[0].Version, delivered[1].BaseVersion);
-            Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, delivered[1].Version);
-            CollectionAssert.AreEqual(new[] { Fixture.Hash(1), Fixture.Hash(2) }, delivered.SelectMany(change => change.Md5Keys).ToArray());
-        }
-        finally { fixture.Library.PropertyChanged -= wake; }
-    }
-
-    /// <summary>同一MD5のローカル成績を再読込みすると購読先が置き換わり、通知の失敗後も採用済みlookupを保持して終了時に解除します。</summary>
-    [TestMethod]
-    public void LocalScoreSubscriptions_ReloadAndShutdownDetachPreviousScore()
-    {
-        using var fixture = new Fixture(1);
-        BMSLibrary library = fixture.Library;
-        string hash = Fixture.Hash(1);
-        library.InitializeScoresOnly(null);
-        BMSScore previous = library.GetBMSScores().Single();
-        fixture.ReplaceLr2Keys([1]);
-        library.InitializeScoresOnly(null);
-        BMSScore current = library.GetBMSScores().Single();
-        Assert.AreNotSame(previous, current);
-        Assert.AreEqual(1, library.ScoreSubscriptionCount);
-
-        var changes = new List<ScoreSnapshotChange>();
-        PropertyChangedEventHandler record = ScoreSnapshotTestSupport.CreateChangeHandler(library, changes.Add);
-        PropertyChangedEventHandler failVersion = (_, args) =>
-        {
-            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
-            {
-                throw new InvalidOperationException("controlled version notification failure");
-            }
-        };
-        PropertyChangedEventHandler failSnapshot = ScoreSnapshotTestSupport.CreateChangeHandler(library,
-            _ => throw new InvalidOperationException("controlled snapshot notification failure"));
-        library.PropertyChanged += record;
-        try
-        {
-            int version = library.ScoreSnapshotVersion;
-            previous.ranking = 1;
-            Assert.AreEqual(version, library.ScoreSnapshotVersion);
-            Assert.IsEmpty(changes);
-
-            library.PropertyChanged += failVersion;
-            try
-            {
-                current.ranking = 2;
-                Assert.AreEqual(version + 1, library.ScoreSnapshotVersion);
-                Assert.AreEqual(library.ScoreSnapshotVersion, library.GetScoreSnapshotForDiagnostics().Version);
-                ScoreSnapshotChange change = changes.Single();
-                Assert.AreEqual(version + 1, change.Version);
-                CollectionAssert.AreEqual(new[] { hash }, change.Md5Keys.ToArray());
-                Assert.AreEqual(2, library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", hash, null).Ranking);
-            }
-            finally { library.PropertyChanged -= failVersion; }
-
-            library.PropertyChanged += failSnapshot;
-            try
-            {
-                current.ranking = 3;
-                Assert.AreEqual(version + 2, library.ScoreSnapshotVersion);
-                Assert.AreEqual(3, library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "current.bms", hash, null).Ranking);
-            }
-            finally { library.PropertyChanged -= failSnapshot; }
-
-            library.RequestShutdown("score-subscription-test");
-            current.ranking = 4;
-            Assert.AreEqual(version + 2, library.ScoreSnapshotVersion);
-            Assert.HasCount(2, changes);
-            Assert.AreEqual(0, library.ScoreSubscriptionCount);
-        }
-        finally { library.PropertyChanged -= record; }
     }
 
     /// <summary>成績元未設定時の初回lookupは、通知が失敗しても空snapshotを一度だけ採用し、閲覧可能な版を一致させます。</summary>
@@ -290,13 +222,13 @@ public sealed class ScoreSnapshotPublicationTests
                 fileMutationService: null, dialogService: new UnexpectedBmsLibraryDialogService(), uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
                 optionsSnapshotProvider: () => options);
         }
-        internal void ReplaceLr2Keys(IEnumerable<int> indices)
+        internal void ReplaceLr2Keys(IEnumerable<int> indices, int perfect = 10)
         {
             using LR2ScoreDBExtended db = database.DatabaseScope.OpenScoreWrite(scorePath);
             db.CreateTable<LR2ScoreDB.player>();
             db.CreateTable<LR2ScoreDB.score>();
             db.DeleteAll<LR2ScoreDB.score>();
-            foreach (int index in indices) { db.Insert(new LR2ScoreDB.score { hash = Hash(index), perfect = 10, totalnotes = 100 }); }
+            foreach (int index in indices) { db.Insert(new LR2ScoreDB.score { hash = Hash(index), perfect = perfect, totalnotes = 100 }); }
         }
         internal void UseBeatoraja() => options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = beatorajaPath };
         internal void ClearBeatoraja() { using SQLiteConnectionEx db = database.DatabaseScope.OpenProviderConnection(beatorajaPath); db.Execute("DELETE FROM score"); }

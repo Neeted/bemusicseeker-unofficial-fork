@@ -4,11 +4,7 @@ internal sealed class IrCacheRefreshResult
 {
     public long ElapsedMs { get; set; }
 
-    public long DbReadMs { get; set; }
-
     public long IrDataDbReadMs { get; set; }
-
-    public long IrDataMaterializeMs { get; set; }
 
     public long IrDataDbLockWaitMs { get; set; }
 
@@ -30,17 +26,10 @@ internal sealed class IrCacheRefreshResult
 
     public int XmlParseFailedCount { get; set; }
 
-    public int XmlFallbackLoadCount { get; set; }
-
     public int IrDataUpsertCount { get; set; }
 
     public bool BulkInsertUsed { get; set; }
 
     public long UpsertMs { get; set; }
 
-    public int DbFallbackAppliedCount { get; set; }
-
-    public int XmlAppliedCount { get; set; }
-
-    public int OfflineEstimateXmlLoadCount { get; set; }
 }
