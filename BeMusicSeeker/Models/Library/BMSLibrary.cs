@@ -7051,34 +7051,22 @@ public partial class BMSLibrary : ObservableObject
             out staleRetryCount);
     }
 
+    /// <summary>履歴の出所に応じて、取得済みのMD5またはSHA-256を共通のカタログ索引へ照合します。</summary>
     internal PlayHistoryProjectionIndex CreatePlayHistoryProjectionIndex(
-        IEnumerable<Lr2PlayHistoryRecord> records,
+        IEnumerable<string> sourceHashes,
+        PlayHistoryProvider provider,
         CancellationToken cancellationToken,
         out bool cacheHit,
         out int staleRetryCount)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        List<string> md5s = [.. (records ?? [])
-            .Select(record => record?.hash)
+        List<string> hashes = [.. sourceHashes
             .Where(hash => !string.IsNullOrWhiteSpace(hash))
             .Select(hash => hash.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)];
-        return CreatePlayHistoryProjectionIndex(md5s, [], cancellationToken, out cacheHit, out staleRetryCount);
-    }
-
-    internal PlayHistoryProjectionIndex CreateBeatorajaPlayHistoryProjectionIndex(
-        IEnumerable<BeatorajaPlayHistoryRecord> records,
-        CancellationToken cancellationToken,
-        out bool cacheHit,
-        out int staleRetryCount)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        List<string> sha256s = [.. (records ?? [])
-            .Select(record => record?.sha256)
-            .Where(hash => !string.IsNullOrWhiteSpace(hash))
-            .Select(hash => hash.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)];
-        return CreatePlayHistoryProjectionIndex([], sha256s, cancellationToken, out cacheHit, out staleRetryCount);
+        return provider == PlayHistoryProvider.Lr2
+            ? CreatePlayHistoryProjectionIndex(hashes, [], cancellationToken, out cacheHit, out staleRetryCount)
+            : CreatePlayHistoryProjectionIndex([], hashes, cancellationToken, out cacheHit, out staleRetryCount);
     }
 
     private PlayHistoryProjectionIndex CreatePlayHistoryProjectionIndex(

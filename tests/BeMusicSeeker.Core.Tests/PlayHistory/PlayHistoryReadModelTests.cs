@@ -772,12 +772,12 @@ public sealed class PlayHistoryReadModelTests
             if (beatoraja)
             {
                 CollectionAssert.AreEqual(new long[] { 2, 1 }, captured.Beatoraja.Rows.Select(row => row.history_id).ToArray());
-                CollectionAssert.AreEqual(new[] { day + 86400, day }, cache.ReadBeatorajaPeriodIndex(captured, new(), CancellationToken.None, out _).PlayedAtUnixSeconds.ToArray());
+                CollectionAssert.AreEqual(new[] { day + 86400, day }, cache.ReadPeriodIndex(captured, CancellationToken.None, out _).PlayedAtUnixSeconds.ToArray());
             }
             else
             {
                 CollectionAssert.AreEqual(new long[] { 6, 2, 1 }, captured.Lr2.Rows.Select(row => row.history_id).ToArray());
-                CollectionAssert.AreEqual(new[] { day + 5 * 86400, day + 86400, day }, cache.ReadLr2PeriodIndex(captured, new(), CancellationToken.None, out _).PlayedAtUnixSeconds.ToArray());
+                CollectionAssert.AreEqual(new[] { day + 5 * 86400, day + 86400, day }, cache.ReadPeriodIndex(captured, CancellationToken.None, out _).PlayedAtUnixSeconds.ToArray());
             }
             using (SQLiteConnectionEx db = databaseScope.OpenProviderConnection(source)) { CollectionAssert.AreEqual(before, db.Query<HistorySourceValue>(sql).Select(row => row.value).ToArray()); }
         });
@@ -915,13 +915,8 @@ public sealed class PlayHistoryReadModelTests
             Assert.IsTrue(unfinalizedCacheHit);
             CollectionAssert.AreEqual(new long[] { 3L }, unfinalized.Rows.Select(row => row.history_id).ToArray());
 
-            Lr2PlayHistoryPeriodIndexResult periodIndex = cache.ReadLr2PeriodIndex(
+            PlayHistoryReadCache.PeriodIndexResult periodIndex = cache.ReadPeriodIndex(
                 captured,
-                new Lr2PlayHistoryPeriodIndexRequest
-                {
-                    ScoreDbPath = scoreDbPath,
-                    IsLr2LinkedProfile = true
-                },
                 CancellationToken.None,
                 out bool periodIndexCacheHit);
 
@@ -1037,12 +1032,8 @@ public sealed class PlayHistoryReadModelTests
             Assert.IsTrue(unfinalizedCacheHit);
             Assert.AreEqual(0, unfinalized.Rows.Count);
 
-            BeatorajaPlayHistoryPeriodIndexResult periodIndex = cache.ReadBeatorajaPeriodIndex(
+            PlayHistoryReadCache.PeriodIndexResult periodIndex = cache.ReadPeriodIndex(
                 captured,
-                new BeatorajaPlayHistoryPeriodIndexRequest
-                {
-                    ScoreDbPath = scoreDbPath,
-                },
                 CancellationToken.None,
                 out bool periodIndexCacheHit);
 
@@ -3238,9 +3229,8 @@ public sealed class PlayHistoryReadModelTests
                 InsertBeatorajaScoreLog(db, new string('b', 64), mode: 10000, date: UtcEpoch(2026, 1, 3, 1), oldClear: 4, clear: 9, oldScore: 1, score: 99, oldCombo: 1, combo: 20, oldMinBp: 5, minBp: 0);
             }
 
-            BeatorajaPlayHistoryPeriodIndexResult result = new PlayHistoryReadCache().ReadBeatorajaPeriodIndex(
+            PlayHistoryReadCache.PeriodIndexResult result = new PlayHistoryReadCache().ReadPeriodIndex(
                 AcquireHistorySnapshot(databaseScope, scoreDbPath, beatoraja: true).PlayHistorySnapshot,
-                new BeatorajaPlayHistoryPeriodIndexRequest { ScoreDbPath = scoreDbPath },
                 CancellationToken.None, out _);
 
             CollectionAssert.AreEqual(

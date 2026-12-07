@@ -214,6 +214,12 @@ public class CustomTableColumnSettings : ObservableObject
 
     private ColumnLayout _PlayHistoryPlayExscore;
 
+    private ColumnLayout _PlayHistoryPlayClear;
+
+    private ColumnLayout _PlayHistoryPlayBp;
+
+    private ColumnLayout _PlayHistoryPlayCombo;
+
     private ColumnLayout _PlayHistoryJudges;
 
     private ColumnLayout _PlayHistoryOption;
@@ -973,6 +979,27 @@ public class CustomTableColumnSettings : ObservableObject
         set { if (_PlayHistoryPlayExscore != value) { _PlayHistoryPlayExscore = value; RaisePropertyChanged("PlayHistoryPlayExscore"); } }
     }
 
+    /// <summary>そのプレイのクリアランプを示す履歴列の設定を保持します。</summary>
+    public ColumnLayout PlayHistoryPlayClear
+    {
+        get { return _PlayHistoryPlayClear ??= CreateHiddenLayout(110); }
+        set { if (_PlayHistoryPlayClear != value) { _PlayHistoryPlayClear = value; RaisePropertyChanged(nameof(PlayHistoryPlayClear)); } }
+    }
+
+    /// <summary>そのプレイのBPを示す履歴列の設定を保持します。</summary>
+    public ColumnLayout PlayHistoryPlayBp
+    {
+        get { return _PlayHistoryPlayBp ??= CreateHiddenLayout(90); }
+        set { if (_PlayHistoryPlayBp != value) { _PlayHistoryPlayBp = value; RaisePropertyChanged(nameof(PlayHistoryPlayBp)); } }
+    }
+
+    /// <summary>そのプレイの最大コンボを示す履歴列の設定を保持します。</summary>
+    public ColumnLayout PlayHistoryPlayCombo
+    {
+        get { return _PlayHistoryPlayCombo ??= CreateHiddenLayout(120); }
+        set { if (_PlayHistoryPlayCombo != value) { _PlayHistoryPlayCombo = value; RaisePropertyChanged(nameof(PlayHistoryPlayCombo)); } }
+    }
+
     public ColumnLayout PlayHistoryJudges
     {
         get { return _PlayHistoryJudges ??= CreateHiddenLayout(180); }
@@ -1428,7 +1455,10 @@ public class CustomTableColumnSettings : ObservableObject
             PlayHistorySource,
             PlayHistoryRawHash,
             PlayHistoryFinalized,
-            Hash
+            Hash,
+            PlayHistoryPlayClear,
+            PlayHistoryPlayBp,
+            PlayHistoryPlayCombo
         ];
     }
 
@@ -1447,7 +1477,10 @@ public class CustomTableColumnSettings : ObservableObject
             PlayHistoryKind,
             PlayHistoryOption,
             PlayHistoryOpHistory,
+            PlayHistoryPlayClear,
             PlayHistoryPlayExscore,
+            PlayHistoryPlayBp,
+            PlayHistoryPlayCombo,
             PlayHistoryJudges);
     }
 

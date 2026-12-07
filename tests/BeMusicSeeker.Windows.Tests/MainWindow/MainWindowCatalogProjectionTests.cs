@@ -1,3 +1,4 @@
+using System.Collections;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -20,6 +21,176 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize] // 標準構成の共有通知購読をshutdownで解放するまで所有します。
 public sealed class MainWindowCatalogProjectionTests
 {
+    /// <summary>確定済みBMZ設定で通常一覧と履歴を表示し、同秒プレイの選択が同じ取得組の再投影でだけ保持されることを確認します。</summary>
+    [TestMethod]
+    public void InitializeAsync_ProjectsBmzScoresAndPlayHistoryFromSavedSettings()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string music = Directory.CreateDirectory(workspace.GetPath("music")).FullName;
+        string chartPath = Path.Combine(music, "owned.bms");
+        File.WriteAllText(chartPath, "#PLAYER 1\n#TITLE Owned BMZ chart\n#ARTIST Fixture\n#BPM 120\n#00111:01\n");
+        string sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(chartPath)));
+        var fixture = new BmzPlayHistoryTestFixture(workspace, sha256);
+        var scanner = new ReloadScanner(music);
+        scanner.Capture(chartPath);
+        var paths = ApplicationPathSnapshot.FromExecutablePath(workspace.GetPath("BeMusicSeeker.exe"));
+        Directory.CreateDirectory(paths.DataDirectoryPath);
+        string settingsPath = workspace.GetPath("user.config");
+        Settings saved = TestSettingsFactory.OpenSettings(settingsPath);
+        saved.OperationModeLR2DB = false;
+        saved.StartupSelectInstallPending = false;
+        saved.BMSRootPath = music;
+        saved.StandaloneBmsRootPaths = music;
+        saved.BMSInstallDir = music;
+        saved.ScanBmsFilesOnStartup = true;
+        saved.SkipInitPlaylistLoad = true;
+        saved.EnablePlaylistUrlCompletion = false;
+        saved.EnableBeatorajaBmtOutput = false;
+        saved.ScoreSource = ActiveScoreSource.Bmz;
+        saved.BmzDataDirectory = fixture.DataDirectory;
+        saved.BmzProfileId = BmzPlayHistoryTestFixture.ProfileId;
+        saved.UsePlayeruBMplay = false;
+        saved.UsePlayerLR2body = false;
+        saved.UsePlayerBMIIDXView = false;
+        saved.IsLR2BackupEnabled = false;
+        saved.TableListURL = UnreachableHttpEndpoint.TableListUrl;
+        saved.Save();
+
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            var dialogs = new StartupCompletionTestFixture.CompletionDialogs();
+            Settings settings = TestSettingsFactory.OpenSettings(settingsPath);
+            var composition = new ApplicationComposition(settingsEditSession: new NoOpSettingsEditSession(settings),
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                applicationLifetime: new TestApplicationLifetime(firstStartup: false),
+                cultureCatalog: TestApplicationContext.CreateCultureCatalog(), runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(paths),
+                chartFileScanner: scanner, rootFileEnumerator: new FastRootFileEnumerator(),
+                fileDbMutationDialogService: dialogs, settingsDialogService: dialogs, playlistWorkspaceDialogService: dialogs,
+                dialogService: UndeclaredDialogs.Create());
+            StartupLibraryConstructionTestSupport.CreateSongDatabase(composition.DatabaseScope, paths.StandaloneSongDbPath);
+            PlaylistPersistenceRepository.EnsureSchema(composition.DatabaseScope, paths.StandaloneSongDbPath);
+            var owner = new MainWindowViewModel(composition, composition);
+            try
+            {
+                Task<bool> initialization = owner.InitializeAsync();
+                Await(initialization, "bmz-play-history-startup");
+                Assert.IsTrue(initialization.GetAwaiter().GetResult());
+                Await(StartupCompletionTestFixture.WaitForStartupBackgroundTerminalAsync(owner), "bmz-play-history-startup-background");
+
+                RegularChartListOwner regular = Field<RegularChartListOwner>(owner, "regularChartListOwner");
+                var arrived = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler<RegularChartTreeNavigationPresentationRequestedEventArgs> requested = (_, args) => arrived.TrySetResult(args.Presentation);
+                regular.TreeNavigationPresentationRequested += requested;
+                try
+                {
+                    Assert.IsTrue(regular.NavigateTree(null));
+                    Await(arrived.Task, "bmz-play-history-normal-request");
+                    Await(arrived.Task.GetAwaiter().GetResult(), "bmz-play-history-normal-presentation");
+                }
+                finally { regular.TreeNavigationPresentationRequested -= requested; }
+                LibraryChartRow normal = owner.MainChartList.Rows.Cast<LibraryChartRow>().Single();
+                Assert.AreEqual(chartPath, normal.path);
+                Assert.AreEqual(ClearType.HARD, normal.Chart.Score.Clear);
+                Assert.AreEqual(180, normal.Chart.Score.Score);
+                Assert.AreEqual(RankType.A, normal.Chart.Score.Rank);
+
+                var period = PlayHistoryPeriodRequest.CreateDay(2026, 11, 26, BmzPlayHistoryTestFixture.Zone);
+                PlayHistoryVirtualView historyView = ApplyHistoryRows(
+                    () => owner.PlayHistory.ActivatePeriod(period, string.Empty), "bmz-play-history-presentation");
+                PlayHistoryRow[] rows = historyView.Cast<PlayHistoryRow>().ToArray();
+                Assert.AreEqual(4, rows.Length);
+                Assert.AreEqual(chartPath, rows.Single(row => row.HistoryId == 11).Path);
+                Assert.AreEqual(chartPath, rows.Single(row => row.HistoryId == 12).Path);
+                Assert.IsNull(rows.Single(row => row.HistoryId == 14).ResolvedChart);
+                Assert.AreEqual("8", Card(Resources.Play_history_summary_play_count));
+                Assert.AreEqual("163", Card(Resources.Play_history_summary_judge_count));
+                Assert.AreEqual("2:28", Card(Resources.Play_history_summary_playtime));
+
+                ScorePlayHistorySnapshot acquisition = owner.PlayHistory.SnapshotActiveRequest().SourceSnapshot;
+                BmzPlayHistoryReadResult? history = acquisition.Bmz;
+                Assert.IsNotNull(history);
+                BmzPlayHistoryRecord first = history.Rows.Single(row => row.HistoryId == 11);
+                BmzPlayHistoryRecord selected = history.Rows.Single(row => row.HistoryId == 12);
+                Assert.AreEqual(first.PlayedAt, selected.PlayedAt);
+                Assert.AreEqual(first.Sha256, selected.Sha256);
+                Assert.AreSame(first, historyView.GetSelectionIdentity(Array.FindIndex(rows, row => row.HistoryId == 11)));
+                int selectedIndex = Array.FindIndex(rows, row => row.HistoryId == 12);
+                Assert.AreSame(selected, historyView.GetSelectionIdentity(selectedIndex));
+                owner.MainChartList.SelectedIndex = selectedIndex;
+
+                bool restorationWithinAcquisition = false;
+                void ObserveRestoration(object? sender, MainChartListSelectionRestoration args)
+                {
+                    restorationWithinAcquisition |= args.Rows is PlayHistoryVirtualView candidate
+                        && historyView.SharesSelectionIdentityScope(candidate);
+                }
+                string movedChartPath = Path.Combine(music, "moved.bms");
+                File.Move(chartPath, movedChartPath);
+                scanner.Capture(movedChartPath);
+                owner.MainChartList.RowsSelectionPreserving += ObserveRestoration;
+                PlayHistoryVirtualView reprojected;
+                try
+                {
+                    reprojected = ApplyHistoryRows(
+                        () => Await(owner.ReloadFileDiffAsync(), "bmz-selection-file-reload"), "bmz-selection-reprojection");
+                }
+                finally { owner.MainChartList.RowsSelectionPreserving -= ObserveRestoration; }
+
+                Assert.IsTrue(restorationWithinAcquisition);
+                Assert.AreSame(acquisition, owner.PlayHistory.SnapshotActiveRequest().SourceSnapshot);
+                int restoredIndex = reprojected.IndexOfSelectionIdentity(selected);
+                Assert.IsTrue(restoredIndex >= 0);
+                Assert.AreSame(selected, reprojected.GetSelectionIdentity(restoredIndex));
+                var restored = (PlayHistoryRow)reprojected[restoredIndex];
+                Assert.AreEqual(12L, restored.HistoryId);
+                Assert.AreEqual(movedChartPath, restored.Path);
+                Assert.AreEqual(restoredIndex, owner.MainChartList.SelectedIndex);
+
+                PlayHistoryVirtualView reacquired = ApplyHistoryRows(
+                    () => Await(owner.ReloadScoresOnlyAsync(), "bmz-selection-score-reload"), "bmz-selection-new-acquisition");
+                ScorePlayHistorySnapshot newAcquisition = owner.PlayHistory.SnapshotActiveRequest().SourceSnapshot;
+                Assert.AreNotSame(acquisition, newAcquisition);
+                Assert.AreEqual(4, reacquired.Count);
+                int newIndex = Array.FindIndex(reacquired.Cast<PlayHistoryRow>().ToArray(), row => row.HistoryId == 12);
+                Assert.IsTrue(newIndex >= 0);
+                var newRecord = (BmzPlayHistoryRecord)reacquired.GetSelectionIdentity(newIndex);
+                Assert.AreEqual(selected, newRecord);
+                Assert.AreNotSame(selected, newRecord);
+                Assert.AreEqual(-1, reacquired.IndexOfSelectionIdentity(selected));
+                Assert.AreEqual(-1, owner.MainChartList.SelectedIndex);
+
+                PlayHistoryVirtualView ApplyHistoryRows(Action update, string reason)
+                {
+                    var adopted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    IList previous = owner.MainChartList.Rows;
+                    void RowsAdopted(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                    {
+                        if (args.PropertyName == nameof(MainChartListViewModel.Rows)
+                            && owner.MainChartList.Rows is PlayHistoryVirtualView candidate && !ReferenceEquals(previous, candidate))
+                        {
+                            adopted.TrySetResult();
+                        }
+                    }
+                    owner.MainChartList.PropertyChanged += RowsAdopted;
+                    try
+                    {
+                        update();
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(adopted.Task, reason);
+                        return (PlayHistoryVirtualView)owner.MainChartList.Rows;
+                    }
+                    finally { owner.MainChartList.PropertyChanged -= RowsAdopted; }
+                }
+
+                string Card(string label) => owner.PlayHistory.SummaryCards.Single(card => card.Label == label).Value;
+            }
+            finally
+            {
+                try { Await(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "bmz-play-history-shutdown"); }
+                finally { owner.SettingDialog.Dispose(); }
+            }
+        });
+    }
+
     /// <summary>二配置の削除・最後の配置の削除・再加入が実手動リロードから全表示へ収束し、エントリー保存値を変えないことを確認します。</summary>
     /// <remarks>通知欠落と画面接続の誤りを観測するため、Windowなしの実Dispatcherで標準構成とDBを動かします。通常ルートの表示完了は要求が返すTaskから確認し、外部の譜面発見だけを完全な捕捉入力へ代替します。</remarks>
     [TestMethod]

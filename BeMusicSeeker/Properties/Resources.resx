@@ -1739,6 +1739,15 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Play_history_summary_clear_update" xml:space="preserve">
     <value>クリア</value>
   </data>
+  <data name="Play_history_column_play_clear" xml:space="preserve">
+    <value>プレイランプ</value>
+  </data>
+  <data name="Play_history_column_play_bp" xml:space="preserve">
+    <value>プレイBP</value>
+  </data>
+  <data name="Play_history_column_play_combo" xml:space="preserve">
+    <value>プレイコンボ</value>
+  </data>
   <data name="Play_history_display_target_set_format" xml:space="preserve">
     <value>プリセット: {0}</value>
   </data>

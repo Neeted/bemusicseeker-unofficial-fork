@@ -888,6 +888,15 @@ public class Resources
 
     public static string Play_history_summary_clear_update => ResourceManager.GetString("Play_history_summary_clear_update", resourceCulture);
 
+    /// <summary>そのプレイのクリアランプを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_clear => ResourceManager.GetString("Play_history_column_play_clear", resourceCulture);
+
+    /// <summary>そのプレイのBPを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_bp => ResourceManager.GetString("Play_history_column_play_bp", resourceCulture);
+
+    /// <summary>そのプレイの最大コンボを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_combo => ResourceManager.GetString("Play_history_column_play_combo", resourceCulture);
+
     public static string Play_history_display_target_set_format => ResourceManager.GetString("Play_history_display_target_set_format", resourceCulture);
 
     public static string Play_history_display_target_folder_only_set_format => ResourceManager.GetString("Play_history_display_target_folder_only_set_format", resourceCulture);

@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 
@@ -49,6 +50,80 @@ public sealed class CustomTableColumnSettingsTests
             Assert.AreSame(restored.Sha256, sha.Layout); Assert.AreEqual(279, sha.Width); Assert.AreEqual(101, sha.DisplayIndex);
         }
         finally { if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); } }
+    }
+
+    /// <summary>実ランプ・BP・コンボ列を持たない旧版の設定を読み、既存の列設定を保ったまま3列を非表示で末尾に補います。変更した新しい設定は本番の保存経路で再読込みでき、リセットで実3列が既定表示に戻ります。</summary>
+    [TestMethod]
+    public void PlayHistoryActualResultLayouts_AppendHiddenToSavedLayoutAndRestoreUserChoices()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = Path.Combine(workspace.RootDirectory, "user.config");
+        File.Copy(SavedColumnSettingsFixturePath, path);
+        Settings settings = TestSettingsFactory.OpenSettings(path);
+        CustomTableColumnSettings before = settings.PlayHistoryCustomTableColumnSettings;
+        var savedLayouts = GetActiveLayouts(before)
+            .Where(item => item.Name is not (nameof(CustomTableColumnSettings.PlayHistoryPlayClear)
+                or nameof(CustomTableColumnSettings.PlayHistoryPlayBp) or nameof(CustomTableColumnSettings.PlayHistoryPlayCombo)))
+            .ToDictionary(item => item.Name, item => (item.Layout.Width, item.Layout.DisplayIndex, item.Layout.Visibility));
+        int lastSavedIndex = savedLayouts.Values.Max(layout => layout.DisplayIndex);
+
+        Settings.EnsureColumnSettingDefaults(settings);
+        var store = new SettingsMainChartColumnSettingsStore(() => settings);
+        CustomTableColumnSettings migrated = store.GetMain(CustomTableColumnSettings.ViewKind.PLAY_HISTORY, reset: false);
+        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in GetActiveLayouts(migrated))
+        {
+            if (savedLayouts.TryGetValue(name, out (int Width, int DisplayIndex, Visibility Visibility) original))
+            {
+                Assert.AreEqual(original.Width, layout.Width, name);
+                Assert.AreEqual(original.Visibility, layout.Visibility, name);
+                if (original.DisplayIndex >= 0)
+                {
+                    Assert.AreEqual(original.DisplayIndex, layout.DisplayIndex, name);
+                }
+                else
+                {
+                    Assert.IsTrue(layout.DisplayIndex > lastSavedIndex, name);
+                }
+            }
+        }
+
+        string[] actualResultColumns = ["PlayClear", "PlayBp", "PlayCombo"];
+        CustomTableColumnSettings.ColumnLayout[] migratedLayouts = [migrated.PlayHistoryPlayClear, migrated.PlayHistoryPlayBp, migrated.PlayHistoryPlayCombo];
+        int lastExistingIndex = GetActiveLayouts(migrated)
+            .Where(item => savedLayouts.ContainsKey(item.Name))
+            .Max(item => item.Layout.DisplayIndex);
+        for (int index = 0; index < migratedLayouts.Length; index++)
+        {
+            Assert.AreEqual(Visibility.Hidden, migratedLayouts[index].Visibility);
+            Assert.AreEqual(lastExistingIndex + index + 1, migratedLayouts[index].DisplayIndex);
+        }
+        Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(migrated).Any(column => actualResultColumns.Contains(column.Id)));
+
+        migrated.PlayHistoryPlayClear.Width = 136;
+        migrated.PlayHistoryPlayClear.DisplayIndex = lastExistingIndex + 4;
+        migrated.PlayHistoryPlayClear.Visibility = Visibility.Visible;
+        migrated.PlayHistoryPlayBp.Width = 84;
+        migrated.PlayHistoryPlayBp.Visibility = Visibility.Visible;
+        migrated.PlayHistoryPlayCombo.Width = 117;
+        settings.Save();
+
+        Settings reopened = TestSettingsFactory.OpenSettings(path);
+        Settings.EnsureColumnSettingDefaults(reopened);
+        var reopenedStore = new SettingsMainChartColumnSettingsStore(() => reopened);
+        CustomTableColumnSettings restored = reopenedStore.GetMain(CustomTableColumnSettings.ViewKind.PLAY_HISTORY, reset: false);
+        Assert.AreEqual(117, restored.PlayHistoryPlayCombo.Width);
+        Assert.AreEqual(Visibility.Hidden, restored.PlayHistoryPlayCombo.Visibility);
+        (string Id, int Width, int DisplayIndex)[] actualColumns = CustomTableColumnFactory.CreateMainColumns(restored)
+            .Where(column => actualResultColumns.Contains(column.Id))
+            .Select(column => (column.Id, column.Width, column.DisplayIndex))
+            .ToArray();
+        CollectionAssert.AreEqual(
+            new[] { ("PlayBp", 84, lastExistingIndex + 2), ("PlayClear", 136, lastExistingIndex + 4) },
+            actualColumns);
+
+        CustomTableColumnSettings reset = reopenedStore.GetMain(CustomTableColumnSettings.ViewKind.PLAY_HISTORY, reset: true);
+        CollectionAssert.AreEqual(actualResultColumns,
+            CustomTableColumnFactory.CreateMainColumns(reset).Select(column => column.Id).Where(actualResultColumns.Contains).ToArray());
     }
 
     /// <summary>両URL列の異なる利用者幅を実providerへ保存し、新wrapperで読戻し・既定補完した後も幅だけからボタン/通常セルを復元します。別modeの保存に依存しません。</summary>
@@ -265,7 +340,17 @@ public sealed class CustomTableColumnSettingsTests
             if (settingName != SavedPlaylistSummarySettingName)
             {
                 string rootPath = expectedPaths[0];
-                expectedPaths.AddRange(new[] { "BaseCandidate", "BaseCandidate/Width", "BaseCandidate/DisplayIndex", "BaseCandidate/Visibility" }.Select(path => rootPath + "/" + path));
+                foreach (string column in new[]
+                {
+                    nameof(CustomTableColumnSettings.BaseCandidate),
+                    nameof(CustomTableColumnSettings.PlayHistoryPlayClear),
+                    nameof(CustomTableColumnSettings.PlayHistoryPlayBp),
+                    nameof(CustomTableColumnSettings.PlayHistoryPlayCombo)
+                })
+                {
+                    string columnPath = rootPath + "/" + column;
+                    expectedPaths.AddRange([columnPath, columnPath + "/Width", columnPath + "/DisplayIndex", columnPath + "/Visibility"]);
+                }
             }
             CollectionAssert.AreEquivalent(expectedPaths, ElementPaths(actualRoot), settingName);
             if (settingName == "StandardCustomTableColumnSettings")

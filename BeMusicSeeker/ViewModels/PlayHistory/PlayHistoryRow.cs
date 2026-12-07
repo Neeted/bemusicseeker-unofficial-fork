@@ -23,29 +23,27 @@ internal sealed class PlayHistoryProjectionResult
 internal sealed class PlayHistoryRow
 {
     private PlayHistoryRow(
-        Lr2PlayHistoryRecord raw,
         PlayHistorySourceProfile sourceProfile,
+        long historyId,
+        long playedAtUnix,
         string rawHash,
+        string md5,
         string sha256,
         LibraryChartRef chartRef,
         ChartFile chart,
         PlaylistReferenceDisplay playlistReference)
     {
-        Raw = raw ?? throw new ArgumentNullException(nameof(raw));
-        BeatorajaRaw = null;
-        SourceProfile = sourceProfile ?? PlayHistorySourceProfile.Lr2(string.Empty);
-        Provider = SourceProfile.Provider;
-        Source = SourceProfile.DisplayName;
-        SourcePath = SourceProfile.SourcePath;
-        SourceKey = Raw.history_id.ToString(CultureInfo.InvariantCulture);
-        HistoryId = Raw.history_id;
-        PlayedAtUnix = Raw.played_at;
-        PlayedAtWallClockSecond = PlayHistoryWallClockSecond.FromUnixSeconds(Raw.played_at, TimeZoneInfo.Local);
+        SourceProfile = sourceProfile;
+        Provider = sourceProfile.Provider;
+        Source = sourceProfile.DisplayName;
+        SourcePath = sourceProfile.SourcePath;
+        SourceKey = historyId.ToString(CultureInfo.InvariantCulture);
+        HistoryId = historyId;
+        PlayedAtUnix = playedAtUnix;
+        PlayedAtWallClockSecond = PlayHistoryWallClockSecond.FromUnixSeconds(playedAtUnix, TimeZoneInfo.Local);
         PlayedAt = ToLocalDateTime(PlayedAtWallClockSecond);
-        Finalized = Raw.finalized != 0;
-        ScoreWriteType = Raw.score_write_type ?? string.Empty;
         RawHash = rawHash ?? string.Empty;
-        Md5 = rawHash ?? string.Empty;
+        Md5 = md5 ?? string.Empty;
         Sha256 = sha256 ?? string.Empty;
         ResolvedChart = chart;
         ResolvedChartRef = chartRef;
@@ -54,28 +52,48 @@ internal sealed class PlayHistoryRow
         Path = chart?.Path ?? string.Empty;
         FolderLabels = ResolveFolderLabels(playlistReference);
         PlaylistNames = playlistReference?.Names ?? string.Empty;
-        OldPlaycount = Raw.old_playcount;
-        NewPlaycount = Raw.new_playcount;
-        PlaycountDelta = Raw.playcount_delta;
-        bool oldScoreDetailUnavailable = IsLr2ScoreDetailUnavailable(Raw.old_clear, Raw.old_op_history, Raw.old_minbp);
-        bool newScoreDetailUnavailable = IsLr2ScoreDetailUnavailable(Raw.new_clear, Raw.new_op_history, Raw.new_minbp);
-        OldBestExscore = oldScoreDetailUnavailable ? null : Raw.old_exscore;
-        NewBestExscore = newScoreDetailUnavailable ? null : Raw.new_exscore;
-        OldBestBp = NormalizeLr2MinBp(Raw.old_minbp);
-        NewBestBp = NormalizeLr2MinBp(Raw.new_minbp);
-        OldBestCombo = oldScoreDetailUnavailable ? null : Raw.old_maxcombo;
-        NewBestCombo = newScoreDetailUnavailable ? null : Raw.new_maxcombo;
-        JudgeTotal = Raw.judge_delta;
-        PlaytimeSeconds = Raw.playtime_delta;
-        Perfect = Raw.perfect_delta;
-        Great = Raw.great_delta;
-        Good = Raw.good_delta;
-        Bad = Raw.bad_delta;
-        Poor = Raw.poor_delta;
-        ResolveScoreProjection(Raw.old_clear, Raw.new_clear, Raw.old_op_history, Raw.new_op_history);
+    }
+
+    private PlayHistoryRow(
+        Lr2PlayHistoryRecord raw,
+        PlayHistorySourceProfile sourceProfile,
+        string md5,
+        string sha256,
+        LibraryChartRef chartRef,
+        ChartFile chart,
+        PlaylistReferenceDisplay playlistReference)
+        : this(sourceProfile, raw.history_id, raw.played_at, md5, md5, sha256, chartRef, chart, playlistReference)
+    {
+        RawIdentity = raw;
+        Finalized = raw.finalized != 0;
+        ScoreWriteType = raw.score_write_type ?? string.Empty;
+        OldPlaycount = raw.old_playcount;
+        NewPlaycount = raw.new_playcount;
+        PlaycountDelta = raw.playcount_delta;
+        bool oldScoreDetailUnavailable = IsLr2ScoreDetailUnavailable(raw.old_clear, raw.old_op_history, raw.old_minbp);
+        bool newScoreDetailUnavailable = IsLr2ScoreDetailUnavailable(raw.new_clear, raw.new_op_history, raw.new_minbp);
+        OldBestExscore = oldScoreDetailUnavailable ? null : raw.old_exscore;
+        NewBestExscore = newScoreDetailUnavailable ? null : raw.new_exscore;
+        OldBestBp = NormalizeLr2MinBp(raw.old_minbp);
+        NewBestBp = NormalizeLr2MinBp(raw.new_minbp);
+        OldBestCombo = oldScoreDetailUnavailable ? null : raw.old_maxcombo;
+        NewBestCombo = newScoreDetailUnavailable ? null : raw.new_maxcombo;
+        JudgeTotal = raw.judge_delta;
+        PlaytimeSeconds = raw.playtime_delta;
+        Perfect = raw.perfect_delta;
+        Great = raw.great_delta;
+        Good = raw.good_delta;
+        Bad = raw.bad_delta;
+        Poor = raw.poor_delta;
+        ResolveScoreProjection(
+            ConvertLr2Clear(raw.old_clear, raw.old_op_history),
+            ConvertLr2Clear(raw.new_clear, raw.new_op_history),
+            raw.new_totalnotes);
+        OpHistoryNewBits = (raw.new_op_history ?? 0) & ~(raw.old_op_history ?? 0);
+        OpHistoryRemovedBits = (raw.old_op_history ?? 0) & ~(raw.new_op_history ?? 0);
         ResolveActualResultProjection();
         Kind = ResolveKind();
-        Option = BestScoreUpdated ? DecodeLr2OpBest(Raw.new_op_best) : string.Empty;
+        Option = BestScoreUpdated ? DecodeLr2OpBest(raw.new_op_best) : string.Empty;
         OpHistory = FormatOpHistoryDelta(OpHistoryNewBits, OpHistoryRemovedBits);
     }
 
@@ -87,58 +105,88 @@ internal sealed class PlayHistoryRow
         LibraryChartRef chartRef,
         ChartFile chart,
         PlaylistReferenceDisplay playlistReference)
+        : this(sourceProfile, raw.history_id, raw.played_at, sha256, md5, sha256, chartRef, chart, playlistReference)
     {
-        BeatorajaRaw = raw ?? throw new ArgumentNullException(nameof(raw));
-        Raw = null;
-        SourceProfile = sourceProfile ?? PlayHistorySourceProfile.Beatoraja(string.Empty);
-        Provider = SourceProfile.Provider;
-        Source = SourceProfile.DisplayName;
-        SourcePath = SourceProfile.SourcePath;
-        SourceKey = BeatorajaRaw.history_id.ToString(CultureInfo.InvariantCulture);
-        HistoryId = BeatorajaRaw.history_id;
-        PlayedAtUnix = BeatorajaRaw.played_at;
-        PlayedAtWallClockSecond = PlayHistoryWallClockSecond.FromUnixSeconds(BeatorajaRaw.played_at, TimeZoneInfo.Local);
-        PlayedAt = ToLocalDateTime(PlayedAtWallClockSecond);
+        RawIdentity = raw;
         Finalized = true;
-        ScoreWriteType = BeatorajaRaw.HasBestDelta ? "best-update" : "play";
-        RawHash = sha256 ?? string.Empty;
-        Md5 = md5 ?? string.Empty;
-        Sha256 = sha256 ?? string.Empty;
-        ResolvedChart = chart;
-        ResolvedChartRef = chartRef;
-        Title = chart?.Title ?? string.Empty;
-        Artist = chart?.Artist ?? string.Empty;
-        Path = chart?.Path ?? string.Empty;
-        FolderLabels = ResolveFolderLabels(playlistReference);
-        PlaylistNames = playlistReference?.Names ?? string.Empty;
-        bool hasActualResult = BeatorajaRaw.has_actual_result;
-        OldPlaycount = hasActualResult && BeatorajaRaw.playcount > 0 ? BeatorajaRaw.playcount - 1 : null;
-        NewPlaycount = hasActualResult ? BeatorajaRaw.playcount : 0;
+        ScoreWriteType = raw.HasBestDelta ? "best-update" : "play";
+        bool hasActualResult = raw.has_actual_result;
+        OldPlaycount = hasActualResult && raw.playcount > 0 ? raw.playcount - 1 : null;
+        NewPlaycount = hasActualResult ? raw.playcount : 0;
         PlaycountDelta = hasActualResult ? 1 : 0;
-        OldBestExscore = BeatorajaRaw.old_exscore;
-        NewBestExscore = BeatorajaRaw.new_exscore;
-        OldBestBp = BeatorajaRaw.old_minbp;
-        NewBestBp = BeatorajaRaw.new_minbp;
-        OldBestCombo = BeatorajaRaw.old_maxcombo;
-        NewBestCombo = BeatorajaRaw.new_maxcombo;
-        Perfect = hasActualResult ? BeatorajaRaw.epg + BeatorajaRaw.lpg : null;
-        Great = hasActualResult ? BeatorajaRaw.egr + BeatorajaRaw.lgr : null;
-        Good = hasActualResult ? BeatorajaRaw.egd + BeatorajaRaw.lgd : null;
-        Bad = hasActualResult ? BeatorajaRaw.ebd + BeatorajaRaw.lbd : null;
-        Poor = hasActualResult ? BeatorajaRaw.epr + BeatorajaRaw.lpr + BeatorajaRaw.ems + BeatorajaRaw.lms : null;
+        OldBestExscore = raw.old_exscore;
+        NewBestExscore = raw.new_exscore;
+        OldBestBp = raw.old_minbp;
+        NewBestBp = raw.new_minbp;
+        OldBestCombo = raw.old_maxcombo;
+        NewBestCombo = raw.new_maxcombo;
+        Perfect = hasActualResult ? raw.epg + raw.lpg : null;
+        Great = hasActualResult ? raw.egr + raw.lgr : null;
+        Good = hasActualResult ? raw.egd + raw.lgd : null;
+        Bad = hasActualResult ? raw.ebd + raw.lbd : null;
+        Poor = hasActualResult ? raw.epr + raw.lpr + raw.ems + raw.lms : null;
         JudgeTotal = hasActualResult ? Perfect + Great + Good + Bad + Poor : null;
         PlaytimeSeconds = null;
-        ResolveScoreProjection(BeatorajaRaw.old_clear, BeatorajaRaw.new_clear, null, null);
+        PlayClear = hasActualResult ? ConvertBeatorajaClear(raw.clear) : null;
+        PlayBp = hasActualResult ? ScoreValueCalculator.NormalizeMinBp(raw.minbp) : null;
+        PlayCombo = hasActualResult ? raw.combo : null;
+        ResolveScoreProjection(
+            ConvertBeatorajaClear(raw.old_clear),
+            ConvertBeatorajaClear(raw.new_clear),
+            raw.notes);
         ResolveActualResultProjection();
         Kind = ResolveKind();
-        Option = hasActualResult ? FormatBeatorajaOption(BeatorajaRaw.option, BeatorajaRaw.random, BeatorajaRaw.seed) : string.Empty;
-        OpHistoryNewBits = 0;
+        Option = hasActualResult ? FormatBeatorajaOption(raw.option, raw.random, raw.seed) : string.Empty;
         OpHistory = string.Empty;
     }
 
-    internal Lr2PlayHistoryRecord Raw { get; }
+    private PlayHistoryRow(
+        BmzPlayHistoryRecord raw,
+        PlayHistorySourceProfile sourceProfile,
+        string md5,
+        string sha256,
+        LibraryChartRef chartRef,
+        ChartFile chart,
+        PlaylistReferenceDisplay playlistReference)
+        : this(sourceProfile, raw.HistoryId, raw.PlayedAt, sha256, md5, sha256, chartRef, chart, playlistReference)
+    {
+        RawIdentity = raw;
+        Finalized = true;
+        PlaycountDelta = 1;
+        PlayClear = raw.PlayClear;
+        PlayExscore = raw.PlayExscore;
+        PlayBp = raw.PlayBp;
+        PlayCombo = raw.PlayCombo;
+        Perfect = raw.Perfect;
+        Great = raw.Great;
+        Good = raw.Good;
+        Bad = raw.Bad;
+        Poor = raw.Poor;
+        EmptyPoor = raw.EmptyPoor;
+        JudgeTotal = Perfect + Great + Good + Bad + Poor + EmptyPoor;
+        PlaytimeSeconds = raw.PlaytimeSeconds;
+        Option = raw.Option ?? string.Empty;
+        OpHistory = string.Empty;
+        OldBestExscore = raw.OldExscore;
+        NewBestExscore = raw.NewExscore;
+        OldBestBp = raw.OldBp;
+        NewBestBp = raw.NewBp;
+        OldBestCombo = raw.OldCombo;
+        NewBestCombo = raw.NewCombo;
+        ResolveScoreProjection(raw.OldClear, raw.NewClear, raw.ScoredNotes);
+        ResolveActualResultProjection();
+        Kind = ResolveKind();
+        ScoreWriteType = Kind == "play" ? "play" : "best-update";
+    }
 
-    internal BeatorajaPlayHistoryRecord BeatorajaRaw { get; }
+    /// <summary>表示用のコピーや再投影をまたいで選択行を照合する生行の参照です。</summary>
+    internal object RawIdentity { get; }
+
+    /// <summary>この表示行が保持する取得時のLR2生行です。</summary>
+    internal Lr2PlayHistoryRecord Raw => RawIdentity as Lr2PlayHistoryRecord;
+
+    /// <summary>この表示行が保持する取得時のbeatoraja生行です。</summary>
+    internal BeatorajaPlayHistoryRecord BeatorajaRaw => RawIdentity as BeatorajaPlayHistoryRecord;
 
     internal PlayHistorySourceProfile SourceProfile { get; }
 
@@ -229,7 +277,16 @@ internal sealed class PlayHistoryRow
 
     public string BestCombo { get; private set; }
 
+    /// <summary>そのプレイのランプです。履歴に実値がなければ空です。</summary>
+    public ClearType? PlayClear { get; }
+
     public int? PlayExscore { get; private set; }
+
+    /// <summary>そのプレイのBPです。履歴に実値がなければ空です。</summary>
+    public int? PlayBp { get; }
+
+    /// <summary>そのプレイの最大コンボです。履歴に実値がなければ空です。</summary>
+    public int? PlayCombo { get; }
 
     public int? JudgeTotal { get; private set; }
 
@@ -244,6 +301,9 @@ internal sealed class PlayHistoryRow
     public int? Bad { get; private set; }
 
     public int? Poor { get; private set; }
+
+    /// <summary>個別に取得できる空POORの判定数です。</summary>
+    public int? EmptyPoor { get; }
 
     public string Judges { get; private set; }
 
@@ -301,22 +361,51 @@ internal sealed class PlayHistoryRow
         return new PlayHistoryProjectionResult(rows, diagnostics);
     }
 
+    /// <summary>beatorajaの更新ログを、SHA-256で照合して共通の表示行に投影します。</summary>
     internal static PlayHistoryProjectionResult ProjectBeatorajaRows(BeatorajaPlayHistoryReadResult readResult, PlayHistoryProjectionIndex projectionIndex)
+        => ProjectSha256Rows(
+            readResult?.Rows ?? [],
+            readResult?.Diagnostics ?? [],
+            readResult?.SourceProfile ?? PlayHistorySourceProfile.Beatoraja(string.Empty),
+            projectionIndex,
+            record => record?.sha256,
+            (record, source, md5, sha256, chartRef, chart, playlists) => new PlayHistoryRow(record, source, md5, sha256, chartRef, chart, playlists));
+
+    /// <summary>取得済みBMZ単曲プレイを、SHA-256で照合して共通の表示行に投影します。</summary>
+    internal static PlayHistoryProjectionResult ProjectBmzRows(
+        IReadOnlyList<BmzPlayHistoryRecord> records,
+        IReadOnlyList<PlayHistoryDiagnostic> readDiagnostics,
+        PlayHistorySourceProfile sourceProfile,
+        PlayHistoryProjectionIndex projectionIndex)
+        => ProjectSha256Rows(
+            records,
+            readDiagnostics,
+            sourceProfile,
+            projectionIndex,
+            record => record.Sha256,
+            (record, source, md5, sha256, chartRef, chart, playlists) => new PlayHistoryRow(record, source, md5, sha256, chartRef, chart, playlists));
+
+    private static PlayHistoryProjectionResult ProjectSha256Rows<TRecord>(
+        IReadOnlyList<TRecord> records,
+        IReadOnlyList<PlayHistoryDiagnostic> readDiagnostics,
+        PlayHistorySourceProfile sourceProfile,
+        PlayHistoryProjectionIndex projectionIndex,
+        Func<TRecord, string> getSha256,
+        Func<TRecord, PlayHistorySourceProfile, string, string, LibraryChartRef, ChartFile, PlaylistReferenceDisplay, PlayHistoryRow> createRow)
     {
-        var diagnostics = new List<PlayHistoryDiagnostic>(readResult?.Diagnostics ?? []);
-        var rows = new List<PlayHistoryRow>();
+        var diagnostics = new List<PlayHistoryDiagnostic>(readDiagnostics);
+        var rows = new List<PlayHistoryRow>(records.Count);
         PlayHistoryProjectionIndex safeIndex = projectionIndex ?? PlayHistoryProjectionIndex.Empty;
-        PlayHistorySourceProfile sourceProfile = readResult?.SourceProfile ?? PlayHistorySourceProfile.Beatoraja(string.Empty);
-        foreach (BeatorajaPlayHistoryRecord record in readResult?.Rows ?? [])
+        foreach (TRecord record in records)
         {
-            string sha256 = NormalizeHash(record?.sha256);
+            string sha256 = NormalizeHash(getSha256(record));
             if (string.IsNullOrWhiteSpace(sha256))
             {
                 diagnostics.Add(CreateProjectionDiagnostic(
-                    PlayHistoryProvider.Beatoraja,
+                    sourceProfile.Provider,
                     PlayHistoryDiagnosticSeverity.Warning,
                     "play_history_projection_empty_sha256",
-                    "beatoraja play history row has no SHA-256.",
+                    "Play history row has no SHA-256.",
                     sourceProfile.SourcePath));
             }
 
@@ -325,14 +414,7 @@ internal sealed class PlayHistoryRow
             BeMusicSeeker.Models.ChartDetails chartInfo = safeIndex.ResolveChartInfo(sha256, string.Empty);
             string resolvedMd5 = FirstNonEmpty(chartRef?.Md5, chartInfo?.md5);
             PlaylistReferenceDisplay playlistReference = safeIndex.ResolvePlaylistReference(resolvedMd5, sha256);
-            rows.Add(new PlayHistoryRow(
-                record,
-                sourceProfile,
-                resolvedMd5,
-                sha256,
-                chartRef,
-                chart,
-                playlistReference));
+            rows.Add(createRow(record, sourceProfile, resolvedMd5, sha256, chartRef, chart, playlistReference));
         }
 
         return new PlayHistoryProjectionResult(rows, diagnostics);
@@ -350,15 +432,14 @@ internal sealed class PlayHistoryRow
         return DateTime.SpecifyKind(wallClock.ToDateTime(), DateTimeKind.Local);
     }
 
-    private void ResolveScoreProjection(int? oldClear, int? newClear, int? oldOpHistory, int? newOpHistory)
+    private void ResolveScoreProjection(ClearType? oldClear, ClearType? newClear, int? bestTotalNotes)
     {
-        OldBestClear = ConvertClear(oldClear, oldOpHistory, Provider);
-        NewBestClear = ConvertClear(newClear, newOpHistory, Provider);
+        OldBestClear = oldClear;
+        NewBestClear = newClear;
         BestClearUpdated = NewBestClear.HasValue && OldBestClear != NewBestClear;
         BestClear = BestClearUpdated ? FormatClearDelta(OldBestClear, NewBestClear) : string.Empty;
 
         BestScoreUpdated = NewBestExscore.HasValue && OldBestExscore != NewBestExscore;
-        int? bestTotalNotes = ResolveBestTotalNotes();
         OldBestDjLevel = BestScoreUpdated
             ? ScoreValueCalculator.CalculateRank(OldBestExscore, bestTotalNotes)
             : RankType.INVALID;
@@ -376,9 +457,6 @@ internal sealed class PlayHistoryRow
 
         BestComboUpdated = NewBestCombo.HasValue && (!OldBestCombo.HasValue || NewBestCombo.Value > OldBestCombo.Value);
         BestCombo = BestComboUpdated ? FormatNullableDelta(OldBestCombo, NewBestCombo) : string.Empty;
-
-        OpHistoryNewBits = (newOpHistory ?? 0) & ~(oldOpHistory ?? 0);
-        OpHistoryRemovedBits = (oldOpHistory ?? 0) & ~(newOpHistory ?? 0);
     }
 
     private void ResolveActualResultProjection()
@@ -389,11 +467,15 @@ internal sealed class PlayHistoryRow
             return;
         }
 
-        if (Perfect.HasValue || Great.HasValue)
+        if (!PlayExscore.HasValue && (Perfect.HasValue || Great.HasValue))
         {
             PlayExscore = ScoreValueCalculator.CalculateExScore(Perfect ?? 0, Great ?? 0);
         }
         Judges = FormatJudges(Perfect, Great, Good, Bad, Poor);
+        if (EmptyPoor.HasValue)
+        {
+            Judges += " / EPR " + EmptyPoor.Value.ToString(CultureInfo.InvariantCulture);
+        }
     }
 
     private string ResolveKind()
@@ -423,28 +505,18 @@ internal sealed class PlayHistoryRow
         return playlistReference?.Symbols ?? string.Empty;
     }
 
-    private int? ResolveBestTotalNotes()
-    {
-        if (Provider == PlayHistoryProvider.Beatoraja)
-        {
-            return BeatorajaRaw?.notes;
-        }
-        return Raw?.new_totalnotes;
-    }
+    private static ClearType? ConvertLr2Clear(int? value, int? opHistory)
+        => value.HasValue ? ClearTypeStorageConverter.FromLr2ScoreValue(value.Value, opHistory ?? 0) : null;
 
-    private static ClearType? ConvertClear(int? value, int? opHistory, PlayHistoryProvider provider)
+    private static ClearType? ConvertBeatorajaClear(int? value)
     {
         if (!value.HasValue)
         {
             return null;
         }
-        if (provider == PlayHistoryProvider.Beatoraja)
-        {
-            return value.Value < (int)ClearType.NO_PLAY || value.Value > (int)ClearType.MAX
-                ? ClearType.NO_PLAY
-                : (ClearType)value.Value;
-        }
-        return ClearTypeStorageConverter.FromLr2ScoreValue(value.Value, opHistory ?? 0);
+        return value.Value is < (int)ClearType.NO_PLAY or > (int)ClearType.MAX
+            ? ClearType.NO_PLAY
+            : (ClearType)value.Value;
     }
 
     private static bool IsLr2ScoreDetailUnavailable(int? clear, int? opHistory, int? minBp)

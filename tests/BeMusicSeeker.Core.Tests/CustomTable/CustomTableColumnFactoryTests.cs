@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
@@ -6,7 +7,9 @@ using System.Xml.Linq;
 using System.Xml.Serialization;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 
@@ -153,6 +156,77 @@ public sealed class CustomTableColumnFactoryTests
             Assert.IsTrue(
                 PlayHistorySortEngine.TryNormalizeSortColumn(column.SortMemberPath, out _),
                 column.Id + " uses unsupported PlayHistory sort path " + column.SortMemberPath);
+        }
+    }
+
+    /// <summary>BMZのベスト未更新プレイの実績を表示・コピーし、ベスト差分を空欄のまま保持します。実EX・BP・コンボの0を更新履歴のみの行の空欄と区別し、実績を数値とランプ順で整列します。</summary>
+    [TestMethod]
+    public void PlayHistoryActualResultColumns_UsePlayedValuesForTextCopyAndSorting()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var fixture = new BmzPlayHistoryTestFixture(workspace);
+        BmzPlayHistoryReadResult history = new BmzPlayHistoryReader(new ApplicationDatabaseScope()).Read(null, fixture.ScoreDbPath);
+        IReadOnlyList<PlayHistoryRow> rows = PlayHistoryRow.ProjectBmzRows(
+            history.Rows, history.Diagnostics, history.SourceProfile, PlayHistoryProjectionIndex.Empty).Rows;
+        PlayHistoryRow failed = rows.Single(row => row.HistoryId == 12);
+        PlayHistoryRow hard = rows.Single(row => row.HistoryId == 11);
+        PlayHistoryRow easy = rows.Single(row => row.HistoryId == 10);
+        PlayHistoryRow zero = rows.Single(row => row.HistoryId == 902);
+        PlayHistoryRow deltaOnly = PlayHistoryRow.ProjectBeatorajaRows(
+            new BeatorajaPlayHistoryReadResult(
+                PlayHistorySourceProfile.Beatoraja("scorelog.db"),
+                [
+                    new BeatorajaPlayHistoryRecord
+                    {
+                        history_id = 1,
+                        sha256 = new string('d', 64),
+                        played_at = 1000,
+                        old_clear = 4, new_clear = 6,
+                        old_minbp = 6, new_minbp = 2,
+                        old_maxcombo = 19, new_maxcombo = 99
+                    }
+                ],
+                [],
+                Lr2PlayHistorySchemaStatus.Installed),
+            PlayHistoryProjectionIndex.Empty).Rows.Single();
+
+        Assert.AreEqual(ClearType.HARD, failed.OldBestClear);
+        Assert.AreEqual(2, failed.OldBestBp);
+        Assert.AreEqual(99, failed.OldBestCombo);
+        var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAY_HISTORY);
+        var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
+        CustomTableColumn[] actualResultColumns = [columns["PlayClear"], columns["PlayExscore"], columns["PlayBp"], columns["PlayCombo"]];
+        PlayHistoryRow[] comparedRows = [failed, zero, deltaOnly];
+        string[][] expectedCells =
+        [
+            ["FAILED", "80", "7", "21"],
+            ["FAILED", "0", "0", "0"],
+            [string.Empty, string.Empty, string.Empty, string.Empty]
+        ];
+        CollectionAssert.AreEqual(expectedCells.SelectMany(cells => cells).ToArray(),
+            comparedRows.SelectMany(row => actualResultColumns.Select(column => column.GetText(row))).ToArray());
+        Assert.IsTrue(CustomTableDataTransfer.TryBuildTsv(comparedRows, actualResultColumns, out string text));
+        Assert.AreEqual(string.Join("\r\n", expectedCells.Select(cells => string.Join('\t', cells))), text);
+        foreach (string id in new[] { "BestClear", "BestBp", "BestCombo" })
+        {
+            Assert.AreEqual(string.Empty, columns[id].GetText(failed), id);
+            Assert.IsFalse(string.IsNullOrEmpty(columns[id].GetText(deltaOnly)), id);
+        }
+
+        foreach ((string id, PlayHistoryRow lower, PlayHistoryRow upper) in new[]
+        {
+            ("PlayClear", failed, easy),
+            ("PlayBp", failed, hard),
+            ("PlayCombo", easy, failed)
+        })
+        {
+            var request = new ChartListSortParameters
+            {
+                ColumnsName = columns[id].SortMemberPath,
+                Direction = ListSortDirection.Ascending
+            };
+            Assert.IsTrue(PlayHistorySortEngine.TrySort([upper, lower, deltaOnly], request, out List<PlayHistoryRow> sorted, out _), id);
+            CollectionAssert.AreEqual(new[] { deltaOnly, lower, upper }, sorted, id);
         }
     }
 

@@ -1865,7 +1865,7 @@ internal sealed class BmsLibraryInitializationService
     }
 
     /// <summary>
-    /// 選択した情報源の通常成績、raw全履歴、beatorajaのplayer時系列と取得時ノーツを同じ取得操作で用意します。
+    /// 選択した情報源の通常成績・全履歴・期間実績と、過去日ランプに使う記録を同じ取得操作で用意します。
     /// 通常成績と履歴は別々に成否を判定し、正常0件・利用不可・失敗も今回の一組へ保持します。
     /// 複数DBをまたぐ原子的なsnapshotは保証せず、全接続を解放してから呼出元へ返します。
     /// </summary>
@@ -1882,7 +1882,9 @@ internal sealed class BmsLibraryInitializationService
         if (result.ActiveScoreSource == ActiveScoreSource.Bmz)
         {
             result.Lr2PlayHistorySchemaCheckResult = CheckLr2PlayHistorySchemaForScoreLoad(dbGateway, options);
-            result.PlayHistorySnapshot = new(result.ActiveScoreSource, result.ScoreDbPath);
+            BmzPlayHistoryReadResult history = new BmzPlayHistoryReader(dbGateway.DatabaseScope)
+                .Read(result.BmzContext, result.ScoreDbPath);
+            result.PlayHistorySnapshot = new(result.ActiveScoreSource, result.ScoreDbPath, bmz: history);
         }
         else if (result.ActiveScoreSource == ActiveScoreSource.Beatoraja)
         {

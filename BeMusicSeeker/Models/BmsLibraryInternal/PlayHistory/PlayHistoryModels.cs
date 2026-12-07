@@ -7,7 +7,8 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 internal enum PlayHistoryProvider
 {
     Lr2,
-    Beatoraja
+    Beatoraja,
+    Bmz
 }
 
 internal enum PlayHistoryDiagnosticSeverity
@@ -62,6 +63,12 @@ internal sealed class PlayHistorySourceProfile
     {
         return new PlayHistorySourceProfile(PlayHistoryProvider.Beatoraja, scoreLogDbPath, "beatoraja");
     }
+
+    /// <summary>今回の取得で固定したBMZプロファイルの成績DBを履歴の出所とします。</summary>
+    internal static PlayHistorySourceProfile Bmz(string scoreDbPath)
+    {
+        return new PlayHistorySourceProfile(PlayHistoryProvider.Bmz, scoreDbPath, Properties.Resources.PlayerNameBmz);
+    }
 }
 
 /// <summary>単曲履歴の取得元と期間・確定状態を指定します。件数上限は設けません。</summary>
@@ -78,38 +85,6 @@ internal sealed class BeatorajaPlayHistoryReadRequest
     internal long? PlayedAtToExclusive { get; set; }
 
     internal Lr2PlayHistoryFinalizationFilter FinalizationFilter { get; set; } = Lr2PlayHistoryFinalizationFilter.FinalizedOnly;
-}
-
-internal sealed class BeatorajaPlayHistoryPeriodIndexRequest
-{
-    internal string ScoreDbPath { get; set; }
-
-    internal string ScoreLogDbPath { get; set; }
-
-    internal int ScoreSnapshotVersion { get; set; }
-}
-
-internal sealed class BeatorajaPlayHistoryPeriodIndexResult
-{
-    internal BeatorajaPlayHistoryPeriodIndexResult(
-        PlayHistorySourceProfile sourceProfile,
-        IReadOnlyList<long> playedAtUnixSeconds,
-        IReadOnlyList<PlayHistoryDiagnostic> diagnostics,
-        Lr2PlayHistorySchemaStatus schemaStatus)
-    {
-        SourceProfile = sourceProfile;
-        PlayedAtUnixSeconds = playedAtUnixSeconds ?? [];
-        Diagnostics = diagnostics ?? [];
-        SchemaStatus = schemaStatus;
-    }
-
-    internal PlayHistorySourceProfile SourceProfile { get; }
-
-    internal IReadOnlyList<long> PlayedAtUnixSeconds { get; }
-
-    internal IReadOnlyList<PlayHistoryDiagnostic> Diagnostics { get; }
-
-    internal Lr2PlayHistorySchemaStatus SchemaStatus { get; }
 }
 
 internal sealed class BeatorajaPlayHistoryReadResult
@@ -293,36 +268,6 @@ internal sealed class Lr2PlayHistoryReadRequest
     /// installed definitions. This policy is independent from repairable index reads.
     /// </summary>
     internal bool RequireCompleteHistoryTriggers { get; set; } = false;
-}
-
-internal sealed class Lr2PlayHistoryPeriodIndexRequest
-{
-    internal string ScoreDbPath { get; set; }
-
-    internal bool IsLr2LinkedProfile { get; set; } = true;
-}
-
-internal sealed class Lr2PlayHistoryPeriodIndexResult
-{
-    internal Lr2PlayHistoryPeriodIndexResult(
-        PlayHistorySourceProfile sourceProfile,
-        IReadOnlyList<long> playedAtUnixSeconds,
-        IReadOnlyList<PlayHistoryDiagnostic> diagnostics,
-        Lr2PlayHistorySchemaStatus schemaStatus)
-    {
-        SourceProfile = sourceProfile;
-        PlayedAtUnixSeconds = playedAtUnixSeconds ?? [];
-        Diagnostics = diagnostics ?? [];
-        SchemaStatus = schemaStatus;
-    }
-
-    internal PlayHistorySourceProfile SourceProfile { get; }
-
-    internal IReadOnlyList<long> PlayedAtUnixSeconds { get; }
-
-    internal IReadOnlyList<PlayHistoryDiagnostic> Diagnostics { get; }
-
-    internal Lr2PlayHistorySchemaStatus SchemaStatus { get; }
 }
 
 internal sealed class Lr2PlayHistoryReadResult

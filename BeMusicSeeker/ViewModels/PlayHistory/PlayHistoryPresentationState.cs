@@ -221,7 +221,7 @@ internal sealed class PlayHistoryPresentationState
             CreateSummaryCard("NORMAL", summary.NormalClearUpdateCount.ToString("0", CultureInfo.InvariantCulture), selectedFilterKeys, compact: true, filterKey: "normal"),
             CreateSummaryCard("HARD", summary.HardClearUpdateCount.ToString("0", CultureInfo.InvariantCulture), selectedFilterKeys, compact: true, filterKey: "hard")
         ];
-        if (provider == PlayHistoryProvider.Beatoraja)
+        if (provider is PlayHistoryProvider.Beatoraja or PlayHistoryProvider.Bmz)
         {
             cards.Add(CreateSummaryCard("EXH", summary.ExHardClearUpdateCount.ToString("0", CultureInfo.InvariantCulture), selectedFilterKeys, compact: true, filterKey: "exhard"));
         }

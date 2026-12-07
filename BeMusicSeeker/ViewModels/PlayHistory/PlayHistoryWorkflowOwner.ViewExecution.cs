@@ -176,7 +176,7 @@ public sealed partial class PlayHistoryWorkflowOwner
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {
-            PlayHistoryDiagnostic diagnostic = CreateReadFailureDiagnostic(ResolveSourceProfile(source), "presentation", failure);
+            PlayHistoryDiagnostic diagnostic = CreateReadFailureDiagnostic(source.SourceProfile, "presentation", failure);
             readResult = new PlayHistoryReadWorkflowResult(false, string.Empty, request.Stopwatch.ElapsedMilliseconds,
                 read: null, periodIndex: null, projection: null, presentation: null,
                 failedStage: "presentation", diagnostics: [diagnostic]);
@@ -313,12 +313,6 @@ public sealed partial class PlayHistoryWorkflowOwner
         try { NLogWrapper.FileLogger?.Warn(failure, "play_history_read_failure_notification_failed"); }
         catch { /* 診断先の失敗を採用済みの失敗終端へ合成しません。 */ }
     }
-
-    private static PlayHistorySourceProfile ResolveSourceProfile(PlayHistoryReadSourceContext source)
-        => source.Provider == PlayHistoryProvider.Beatoraja
-            ? PlayHistorySourceProfile.Beatoraja(BeatorajaPlayHistoryReader.ResolveRequestPaths(
-                new BeatorajaPlayHistoryReadRequest { ScoreDbPath = source.ScoreDbPath }).ScoreLogDbPath)
-            : PlayHistorySourceProfile.Lr2(source.ScoreDbPath);
 
     private PlayHistoryViewExecutionResult ApplySortedRows(
         PlayHistoryViewExecutionRequest request,

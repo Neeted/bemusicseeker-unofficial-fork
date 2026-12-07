@@ -208,9 +208,11 @@ public sealed class MainWindowPlayHistoryWpfTests
         }
     }
 
-    /// <summary>実compiled履歴列メニューのMD5チェックが同じ設定の可視性と表の実列へ双方向反映されることを確認します。初期化と保存主体は既存列設定系列へ分担します。</summary>
+    /// <summary>コンパイル済み履歴列メニューのMD5列と実プレイBP列のチェックが、同じ設定の可視性と表の実列へ反映されることを確認します。保存と実値の表示はCoreの列テストへ分担します。</summary>
     [TestMethod]
-    public void PlayHistoryColumnMenu_TogglesMd5ColumnThroughCompiledBinding()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void PlayHistoryColumnMenu_TogglesColumnThroughCompiledBinding(bool actualPlayBp)
     {
         MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(), (scope, vm, window) =>
         {
@@ -227,14 +229,23 @@ public sealed class MainWindowPlayHistoryWpfTests
             TestUiDispatcherHost.ProcessQueuedPresentation();
             var table = (CustomTableView)window.FindName("customTableView");
             var menu = (ContextMenu)window.FindResource("playHistoryColumnHeaderContextMenu");
-            MenuItem md5 = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "MD5 HASH"));
-            Assert.IsTrue(System.Windows.Data.BindingOperations.IsDataBound(md5, MenuItem.IsCheckedProperty));
-            foreach (bool visible in new[] { true, false })
+            string header = actualPlayBp ? Resources.Play_history_column_play_bp : "MD5 HASH";
+            string columnId = actualPlayBp ? nameof(PlayHistoryRow.PlayBp) : "Hash";
+            CustomTableColumnSettings.ColumnLayout layout = actualPlayBp ? settings.PlayHistoryPlayBp : settings.Hash;
+            MenuItem menuItem = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header));
+            Assert.IsTrue(System.Windows.Data.BindingOperations.IsDataBound(menuItem, MenuItem.IsCheckedProperty));
+            foreach (bool visible in new[] { false, true })
             {
-                md5.SetCurrentValue(MenuItem.IsCheckedProperty, visible);
+                layout.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(visible ? Visibility.Visible : Visibility.Hidden, settings.Hash.Visibility);
-                Assert.AreEqual(visible, table.VisibleColumns.Any(column => column.Id == "Hash"));
+                Assert.AreEqual(visible, menuItem.IsChecked);
+            }
+            foreach (bool visible in new[] { false, true, false })
+            {
+                menuItem.SetCurrentValue(MenuItem.IsCheckedProperty, visible);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(visible ? Visibility.Visible : Visibility.Hidden, layout.Visibility);
+                Assert.AreEqual(visible, table.VisibleColumns.Any(column => column.Id == columnId));
                 Assert.AreSame(settings, table.ColumnsSettings);
             }
         });
