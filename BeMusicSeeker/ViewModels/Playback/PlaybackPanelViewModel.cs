@@ -19,7 +19,7 @@ namespace BeMusicSeeker.ViewModels;
 /// <summary>
 /// Owns the playback adapter and telemetry exposed by the playback panel.
 /// </summary>
-public sealed class PlaybackPanelViewModel : ViewModel,
+public sealed partial class PlaybackPanelViewModel : ViewModel,
     IChartMutationPlaybackPort,
     ISelectedChartAudioConversionPlaybackPort,
     ISettingsDialogPlaybackRuntimePort
@@ -194,6 +194,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         this.reportSettingsSaveFailure = reportSettingsSaveFailure ?? playbackDialogs.NotifySettingsSaveFailure;
         this.warnInvalidChart = warnInvalidChart ?? throw new ArgumentNullException(nameof(warnInvalidChart));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
+        viewerPreferences = playbackSettings.LoadViewerPreferences();
         InitializePlayer(player);
     }
 
@@ -399,6 +400,8 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         // sessionGate は通常の player control 中にも保持されるため、UI の終了受付では待たない。
         // observation の current 判定もこの flag を見るので、generation の更新は不要。
         shutdownStarted = true;
+        CaptureViewerPreparation()?.Cancel();
+        PublishViewerPlayback(null);
         CompleteVolumeAdjustment();
         ViewModelCommand[] commands = [nextCommand, previousCommand, restartCommand, startCommand,
             stopCommand, fastForwardStartCommand, fastForwardEndCommand, fastBackwardStartCommand,
@@ -411,7 +414,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
     }
 
     /// <summary>
-    /// 受付を閉じた後、先行する曲開始・停止へ合流し、現在曲と先読みを解放します。workerから呼びます。
+    /// 受付を閉じた後、先行する曲開始・停止へ合流し、現在曲・先読み・譜面準備を解放します。workerから呼びます。
     /// </summary>
     internal async Task CloseForShutdown()
     {
@@ -420,7 +423,14 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         {
             await CloseProcessCore(forShutdown: true).ConfigureAwait(false);
         }
-        finally { playbackInputGate.Release(); }
+        finally
+        {
+            playbackInputGate.Release();
+            if (CaptureViewerPreparation() is { } preparation)
+            {
+                await preparation.Work.ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>
@@ -999,7 +1009,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                     throw new InvalidOperationException(
                         "Playback player changed while a settings replacement was being prepared.");
                 }
-                replacementGeneration = ++playbackGeneration;
+                replacementGeneration = AdvancePlaybackGeneration();
             }
 
             return await ReplacePlayerAfterPreparationAsync(
@@ -1123,7 +1133,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                 return;
             }
 
-            stoppedGeneration = ++playbackGeneration;
+            stoppedGeneration = AdvancePlaybackGeneration();
             player = bmsPlayer;
         }
         await CloseCapturedPlayer(player, stoppedGeneration, forShutdown).ConfigureAwait(false);
@@ -1271,6 +1281,11 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             lock (sessionGate)
             {
                 if (!IsCurrentPlaybackObservation(observation)) { return false; }
+                if (player is InternalBMSAutoPlayerSoundOnly internalPlayer
+                    && internalPlayer.ReadViewerPlayer() is { } readyPlayer)
+                {
+                    PublishViewerPlayback(new PlaybackViewerPlayback(readyPlayer, observation.Generation));
+                }
                 PlaybackStatus &= ~ChartFileStatus.LOADING;
                 PlaybackStatus |= ChartFileStatus.PLAY;
                 RaisePlaybackStatusPropertiesChanged();
@@ -1406,7 +1421,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                 else if (observation.ExitRequested && !observation.ExitClaimed)
                 {
                     observation.ExitClaimed = true;
-                    exitGeneration = ++playbackGeneration;
+                    exitGeneration = AdvancePlaybackGeneration();
                     exitCallback = observation.OnExit;
                     exitSender = observation.ExitSender;
                     exitArgs = observation.ExitArgs;
@@ -1464,7 +1479,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             }
 
             observation.ExitClaimed = true;
-            exitGeneration = ++playbackGeneration;
+            exitGeneration = AdvancePlaybackGeneration();
             exitCallback = observation.OnExit;
         }
         if (exitCallback != null)
@@ -2272,8 +2287,8 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             {
                 return null;
             }
+            AdvancePlaybackGeneration();
             ClearCurrentPlaybackStatus();
-            playbackGeneration++;
             // 同じ内蔵プレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
             if (bmsPlayer is InternalBMSAutoPlayerSoundOnly) { CurrentlyPlayingDuration = TimeSpan.MinValue; }
             nowPlayingLocator = locator;
@@ -2316,7 +2331,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         IBMSPlayer playerToClose = closeProcess ? bmsPlayer : null;
         if (!closeProcess || playerToClose != null)
         {
-            playbackGeneration++;
+            AdvancePlaybackGeneration();
         }
         ClearCurrentPlaybackStatus();
         NowPlayingChart = null;
@@ -2670,12 +2685,17 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             RaisePropertyChanged(nameof(PlayerVolume));
             try { bmsPlayer?.VolumeChanged(playbackSettings.PlayerVolume); }
             catch (Exception restoreFailure) { Task.FromException(restoreFailure).ObserveFault("PlaybackPanel.VolumeRestore"); }
-            if (shutdownStarted) { Task.FromException(failure).ObserveFault("PlaybackPanel.VolumeSaveDuringShutdown"); }
-            else
-            {
-                try { reportSettingsSaveFailure(failure); }
-                catch (Exception notificationFailure) { Task.FromException(notificationFailure).ObserveFault("PlaybackPanel.VolumeSaveFailureNotification"); }
-            }
+            ReportPlaybackSettingsSaveFailure(failure);
+        }
+    }
+
+    private void ReportPlaybackSettingsSaveFailure(Exception failure)
+    {
+        if (shutdownStarted) { Task.FromException(failure).ObserveFault("PlaybackPanel.SettingsSaveDuringShutdown"); }
+        else
+        {
+            try { reportSettingsSaveFailure(failure); }
+            catch (Exception notificationFailure) { Task.FromException(notificationFailure).ObserveFault("PlaybackPanel.SettingsSaveFailureNotification"); }
         }
     }
 

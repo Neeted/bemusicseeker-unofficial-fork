@@ -445,7 +445,7 @@ title:re:^alpha
     <value>7日ごと</value>
   </data>
   <data name="Player_Name_Internal" xml:space="preserve">
-    <value>内蔵プレイヤー (音声のみ)</value>
+    <value>内蔵プレイヤー</value>
   </data>
   <data name="Target" xml:space="preserve">
     <value>対象</value>
@@ -692,7 +692,7 @@ title:re:^alpha
     <value>カスタムフォルダ</value>
   </data>
   <data name="Player_Internal_desc" xml:space="preserve">
-    <value>※オーディオ設定で設定してください。</value>
+    <value>再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示は歯車から、音声出力はオーディオ設定から調整できます。</value>
   </data>
   <data name="Advanced_settings" xml:space="preserve">
     <value>詳細設定</value>
@@ -5114,4 +5114,34 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_mbmplay_bmson" xml:space="preserve"><value>bmson も再生する</value></data>
   <data name="Settings_playback_mbmplay_description" xml:space="preserve"><value>BMS系の譜面を別窓で開きます。bmson 対応版を使う場合は、bmson も有効にできます。再生パネルの前・次・停止ボタンが使えます。</value></data>
   <data name="Settings_playback_custom_description" xml:space="preserve"><value>BMS系・bmsonの譜面を、指定したプレイヤーの別窓で開きます。</value></data>
+  <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
+  <data name="Playback_viewer_mode" xml:space="preserve"><value>表示方式</value></data>
+  <data name="Playback_viewer_game" xml:space="preserve"><value>演奏表示</value></data>
+  <data name="Playback_viewer_time" xml:space="preserve"><value>時間軸</value></data>
+  <data name="Playback_viewer_beat" xml:space="preserve"><value>拍軸</value></data>
+  <data name="Playback_viewer_key_width" xml:space="preserve"><value>鍵レーン幅 (DIP)</value></data>
+  <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿・ホイール幅 (DIP)</value></data>
+  <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅 (%)</value></data>
+  <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ (DIP)</value></data>
+  <data name="Playback_viewer_lane_line" xml:space="preserve"><value>レーン境界線 (DIP)</value></data>
+  <data name="Playback_viewer_measure_line" xml:space="preserve"><value>小節線 (DIP)</value></data>
+  <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線 (DIP)</value></data>
+  <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線の厚さ (DIP)</value></data>
+  <data name="Playback_viewer_view_height" xml:space="preserve"><value>譜面の表示高 (DIP)</value></data>
+  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置（上から %）</value></data>
+  <data name="Playback_viewer_game_speed" xml:space="preserve"><value>演奏表示の通過時間 (ms)</value></data>
+  <data name="Playback_viewer_time_speed" xml:space="preserve"><value>時間軸の速度 (DIP/秒)</value></data>
+  <data name="Playback_viewer_beat_speed" xml:space="preserve"><value>拍軸の速度 (DIP/拍)</value></data>
+  <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
+  <data name="Playback_viewer_bpm" xml:space="preserve"><value>BPM変化</value></data>
+  <data name="Playback_viewer_scroll" xml:space="preserve"><value>SCROLL変化</value></data>
+  <data name="Playback_viewer_stop" xml:space="preserve"><value>STOP</value></data>
+  <data name="Playback_viewer_invisible" xml:space="preserve"><value>不可視ノーツ</value></data>
+  <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
+  <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
+  <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
+  <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
+  <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
+  <data name="Playback_viewer_failed" xml:space="preserve"><value>譜面を表示できませんでした。</value></data>
+  <data name="Playback_viewer_density_failed" xml:space="preserve"><value>ノーツ密度を表示できませんでした。</value></data>
 </root>

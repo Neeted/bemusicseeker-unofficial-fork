@@ -32,6 +32,104 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 表示切替ボタンのツールチップは、実効状態と現在の言語のリソースから作ります。言語を変更しても表示面・再生・プレイヤーは変えず、文言だけを更新します。
 
+### 内蔵の譜面表示
+
+内蔵プレイヤーは、大型のプレイヤー面に現在曲の譜面を表示します。小型では画像とシークを表示します。パネルの歯車で設定した表示方式・寸法・速度・注記・密度の有無は全曲共通で、一時停止中を含めて確定した時点で反映します。数値は直接入力し、Enterまたはフォーカスを離れた時に範囲内の有限な値を保存します。選択・チェックは操作時に保存します。「既定値に戻す」は密度を含む表示設定をまとめて戻します。保存失敗時は以前の確定値を保ちます。[設定の項目保存](../runtime/settings.md#項目の保存)
+
+#### 3つの縦軸と時間の基準
+
+判定線の上を正の進行方向とします。音声が採用した同じ譜面の拍・曲内時刻・制御と、現在の再生位置を使います。各フレームで時刻を一度読み、描画とシークは音声の速度変更・一時停止・再開にも追従します。[音声の再生・シーク](../runtime/audio.md#一時停止とシーク)
+
+| 表示方式 | 位置と停止の扱い |
+| --- | --- |
+| 演奏（既定） | 拍の差に各区間のSCROLL倍率を掛けて積算します。主BPM・倍率1で表示上端から判定線に達するまでの時間が設定速度です。BPMが変わると実時間あたりの移動量が変わり、STOP中は拍が止まります。SCROLL 0の区間は同じ高さ、負倍率で下へ進みます。主BPMは再生枝の打点数と同数時の規則で選び、無打鍵では有効な初期BPMを使います。[主BPM](../library/parser-compatibility.md#分布密度速度主bpm) |
+| 時間軸 | 判定線からの距離は、ノーツと現在の曲内時刻の秒差×速度です。STOP中も曲内時刻に合わせて動きます。判定後の配置も見えます。 |
+| 拍軸 | 判定線からの距離は拍差×速度です。小節頭から1拍と1/4拍にグリッドを置きます。変拍子は実際の小節長、bmsonの小節線は譜面の指定に従います。STOP中の拍は固定します。 |
+
+演奏表示は現在以降の頭・LN終端・小節・制御を時刻順に扱い、初めて上端より「頭の厚さ＋24 DIP」を超えた点で探索を終えます。その先で逆走して画面へ戻る配置も、同じフレームでは描きません。下端を出た後の再入は表示します。保持中のLNは始端を判定線に置き、終端が始端より上にあるときに胴を描きます。終端が探索の打切り以降なら、胴は画面上端までです。演奏軸で保持中のLN終端を投影できない場合は判定線に頭だけを残します。時間軸・拍軸では判定線の上下で元の配置を確認でき、小節線・イベント線・拍補助線は線幅の一部が画面端に掛かる範囲まで表示します。[bms-info-extenderの演奏表示](https://github.com/Neeted/bms-info-extender/blob/9f46f482f1c80b7f6210afce01bbebc4080e578f/shared/preview-runtime/score-viewer-renderer.js#L984)
+
+#### 配置・色・寸法
+
+| 配置 | 入力と描画 |
+| --- | --- |
+| beat 5・7・10・14鍵 | 片側の奇数鍵は白灰 `#BEBEBE`、偶数鍵は青 `#5074FE`、皿は赤 `#E04A4A`。1P皿を左端、DPの2P皿を右端に置きます。5鍵と10鍵を含め、皿の物理入力は各側8・16です。DP中央余白は鍵幅×1.2の灰 `#808080`。 |
+| PMS・popn | 9列を白 `#C4C4C4`、黄 `#FFF500`、緑 `#99FF67`、青 `#30B9F9`、赤 `#FF6C6C`、青、緑、黄、白と並べます。BMS系のPMSは11～15・22～25、bmsonの明示popn-5kは先頭5色です。 |
+| keyboard-24k・keyboard-24k-double | 片側24鍵の白灰と青の黒鍵をピアノ順に配し、黒鍵は白鍵の境界中央に重ねます。1Pの25・26、2Pの51・52は同じ列に重なるホイールの上（青 `#0000FF`）・下（赤 `#FF0000`）。左右の外端に置き、48鍵中央は白線です。背景は各オクターブのCDEが `#1A1A45`、FGABとホイールが `#000030` です。 |
+
+beat・PMSの背景は黒、レーン境界は `#404040` です。レーン色は固定です。ノーツは下端を判定位置にそろえます。LN胴はレーン色の各RGB成分を0.42倍して四捨五入し、始端は通常色、CN・HCNは終端にも頭を置きます。地雷は暗赤 `#880000`。不可視ノーツを表示すると黄 `#FFFF00` の中抜き枠を頭の上に重ねます。[レーン配置の基準](https://github.com/Neeted/bms-info-extender/blob/9f46f482f1c80b7f6210afce01bbebc4080e578f/shared/preview-runtime/score-viewer-renderer.js#L29)
+
+| 設定 | 既定 | 有効範囲 |
+| --- | ---: | --- |
+| 鍵幅 / 皿・ホイール幅 | 15 / 30 DIP | 各1～64 DIP。境界幅を別途加算 |
+| ノーツ幅 / 厚さ | 100% / 4 DIP | レーン内幅の10～100%で中央揃え、厚さ1～32 DIP |
+| レーン境界 / 小節線 / イベント線 / 判定線 | 1 / 1 / 1 / 2 DIP | 各0～16 DIP |
+| 表示高 / 判定線位置 | 256 DIP / 上から75% | 80～1080 DIP / 5～95%。一覧と操作帯に使える高さを確保し、横幅が不足すると横方向に縮小 |
+| 演奏の通過時間 | 500 ms | 1～5000 ms |
+| 時間軸 / 拍軸の速度 | 80 DIP/秒 / 32 DIP/拍 | 各1～2160 |
+
+小節番号・BPM・SCROLL・STOPは別々に切り替えられ、いずれも既定オンです。小節番号は左の白い `#000` 形式、BPM値は右の緑、SCROLL倍率は左の黄、STOP秒数は左の紫で示します。設定をオフにしたイベントの印と文字を消し、小節番号をオフにしても小節線を保ちます。左の同時注記はまとめ、重なる文字を間引きます。不可視の既定はオフです。
+
+#### 密度シーク
+
+大型・小型のどちらも標準が既定です。密度を選ぶと高さ32 DIPのバーに、採用枝の可視の通常ノーツとLN始端を曲内時刻の1秒ごとに集計し、鍵と皿・ホイールの内訳を積み上げます。複数秒が同じ物理画素に入る場合は、合計打点数が最大の秒の内訳を表示します。地雷・不可視・LN終端・BGMは数えません。ライブラリに保存する分布の1,295件の上限は適用しません。
+
+現在の位置は縦線で示します。バーは既存つまみの可動範囲に合わせ、クリック・ドラッグ・キー操作は同じSliderが処理します。1秒内の任意の位置、および最後のノーツから音源の終端までシークできます。[共通シーク操作](#シークと音量)
+
+#### 索引の寿命と性能
+
+内蔵再生のReady後、譜面面または密度バーに必要になった時点で、その曲の一回の解析結果から索引をバックグラウンドで作ります。停止・曲替えで旧世代を失効させ、遅い準備を取り消します。描画は準備の完了を待たず、同じ曲・世代の結果だけを使います。非対応のレーン配置は現在曲の譜面面に説明を表示し、投影できない座標は描画から省きます。音声と使用可能なシークは継続します。
+
+レーン・種別ごとの画素行を索引から検索し、複数の頭や胴が重なる行をまとめて描きます。時間軸・拍軸は座標順に次の行へ飛びます。演奏軸は時系列を平方根の件数で区切り、各区間内では座標順に同じ行を飛ばします。範囲の両端は時刻で照合し、上端の打切りは全点の時系列の最大値索引で求めます。LNは各レーンの採用済みの始終端順に保持と打切りを判定します。
+
+2026年12月の同一Windows環境のRelease x64で、0倍・逆走・保持LNを含む同じ画素範囲へ打点と短いLNを配置し、3軸のフレーム抽出を各60回測定しました。値はWPF描画・音声を含まない索引の抽出時間です。[索引の測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerPerformanceTests.cs)
+
+| 配置の総数 | 準備 | 演奏 p95 / p99・最大 | 時間軸 p95 / p99・最大 | 拍軸 p95 / p99・最大 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,099 | 70.900 ms | 0.085 / 0.151 ms | 0.005 / 0.006 ms | 0.014 / 0.020 ms |
+| 524,291 | 815.179 ms | 1.798 / 2.795 ms | 0.001 / 0.002 ms | 0.002 / 0.003 ms |
+
+演奏の中央値は0.071 msから0.450 msでした。集中する各系列の時系列の区間数は45から512に増え、各区間で同じ1画素を検索します。音声のシーク復元については、[実音源の予約と表示の復元の測定](../runtime/audio.md#一時停止とシーク)を参照してください。
+
+#### 実パネルでの再生とシークの測定
+
+2026年12月、同じWindows環境のRelease x64で内蔵プレイヤーの実PCMを48 kHzの無音デバイスへ出し、再生倍率1で同一譜面を画像面（オフ）と譜面面（オン）で各1回再生しました。WPFのフレーム間隔は画面の更新イベント間の経過時間です。メモリは各回の再生中に100 ms間隔で取得したプロセス作業セットの標本最大です。同じプロセスで順に測定したため、メモリには先の回の割当も影響します。[実パネルの測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerPanelPerformanceTests.cs)
+
+| 入力 | フレーム間隔 オフ p95 / p99 / 最大（ms） | オン p95 / p99 / 最大（ms） | 開始から自然終了の回収 オフ / オン（秒） | 作業セット オフ / オン（MiB） |
+| --- | ---: | ---: | ---: | ---: |
+| SP | 48.0 / 51.8 / 58.7 | 32.2 / 35.1 / 47.1 | 5.47 / 5.14 | 223 / 233 |
+| DP | 33.5 / 36.4 / 39.1 | 36.3 / 40.4 / 47.6 | 5.05 / 5.13 | 235 / 238 |
+| 24鍵 | 32.0 / 37.0 / 39.8 | 32.5 / 36.0 / 46.9 | 5.06 / 5.06 | 243 / 249 |
+| 48鍵 | 34.3 / 38.2 / 47.2 | 31.3 / 39.1 / 46.8 | 5.05 / 5.06 | 244 / 248 |
+| BGM集中 | 32.2 / 35.6 / 58.6 | 32.0 / 46.8 / 57.9 | 11.47 / 9.79 | 826 / 1342 |
+| 可視集中-4096 | 32.3 / 36.4 / 48.1 | 32.9 / 36.3 / 64.2 | 9.32 / 9.45 | 1240 / 1278 |
+| 可視集中-524288 | 33.7 / 38.4 / 70.5 | 33.0 / 46.1 / 52.3 | 10.23 / 11.13 | 1401 / 1906 |
+
+開始と送りのPCM観測時間は、入力から音声の準備完了（Ready）を待ち、登録後の出力から対象曲を識別できる極性と振幅の信号を取得するまでの経過時間です。送りではPCM観測後、旧曲のノーツが消え、新しい譜面が描画されたことを確認しました。
+
+| 入力 | 開始からPCM観測 オフ / オン（ms） | 送りからPCM観測 オフ / オン（ms） | 送り後の譜面観測 オン（ms） | 停止後の回収 オフ / オン（ms） |
+| --- | ---: | ---: | ---: | ---: |
+| SP | 415.8 / 23.2 | 10.1 / 9.0 | 9.9 | 8.8 / 5.1 |
+| DP | 21.6 / 20.1 | 6.4 / 2.9 | 4.2 | 4.6 / 2.6 |
+| 24鍵 | 21.4 / 21.2 | 5.5 / 4.1 | 5.0 | 4.3 / 3.8 |
+| 48鍵 | 20.7 / 20.2 | 5.8 / 8.0 | 8.5 | 5.6 / 3.0 |
+| BGM集中 | 3346.3 / 1576.3 | 1808.4 / 1843.0 | 1850.8 | 3.8 / 3.5 |
+| 可視集中-4096 | 28.7 / 98.0 | 38.9 / 72.4 | 81.6 | 3.7 / 4.2 |
+| 可視集中-524288 | 967.1 / 1271.0 | 1081.1 / 981.1 | 1534.9 | 4.6 / 2.9 |
+
+前進と後退は別々のドラッグで行いました。画像面は一時停止した実曲内時計が目標に移るまで、譜面面は対応するノーツ矩形をWPFの描画から確認できるまでを測ります。最初の前進には表示索引のバックグラウンド準備も含まれます。各シーク位置の確認後、一時停止中に音声の観測を登録してドラッグを終了し、再開を要求してから対象曲のPCMを識別するまでを測りました。7入力と2表示を組み合わせた14回の再生で、前進・後退それぞれの再開後に計28回、音声出力へ渡ったPCMを受動的に確認しました。自然終了・送り・停止での回収と、音声コールバックのエラーや失敗通知がないことも確認しました。
+
+| 入力 | シーク位置の確認 前進 / 後退 オフ（ms） | 譜面の確認 前進 / 後退 オン（ms） | 再開からPCM観測 前進 / 後退 オフ（ms） | 再開からPCM観測 前進 / 後退 オン（ms） |
+| --- | ---: | ---: | ---: | ---: |
+| SP | 11.9 / 1.6 | 80.2 / 4.0 | 2.9 / 2.3 | 2.5 / 2.3 |
+| DP | 0.5 / 0.6 | 27.4 / 1.1 | 4.7 / 1.5 | 2.2 / 1.2 |
+| 24鍵 | 0.4 / 0.4 | 25.1 / 0.8 | 1.7 / 1.3 | 1.0 / 1.0 |
+| 48鍵 | 0.5 / 0.5 | 11.5 / 1.2 | 1.2 / 0.8 | 0.9 / 1.2 |
+| BGM集中 | 3.9 / 3.6 | 43.6 / 36.7 | 1.4 / 2.0 | 1.6 / 1.5 |
+| 可視集中-4096 | 6.7 / 0.7 | 39.2 / 44.7 | 2.0 / 1.1 | 2.5 / 1.8 |
+| 可視集中-524288 | 4.8 / 4.3 | 562.5 / 35.6 | 2.3 / 1.6 | 1.6 / 2.3 |
+
+BGM集中は546,003発音・可視判定2件です。可視集中は追加打点4,096件と524,288件で、どちらも前後のシーク先で64画素行を照合しました。
+
 ### 外部プレイヤーのホスト
 
 `ExternalPlayerHwndHost` は、WPFの `HwndHost` として、自プロセスのUIスレッド上に標準STATICクラスの黒い子ウィンドウを一つ所有します。
@@ -109,7 +207,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 #### 表示する内容
 
-題名・字幕・作者は、表示対象の共通の表示値を使います。
+題名・字幕・作者は、表示対象の共通の表示値を使います。内蔵の大型譜面面を開くと操作帯に現在曲の情報を移し、画像面に戻すと画像上に大きく表示します。
 
 現在曲がない停止中は、表の主行の変更を既存の選択通知から受け、題名・字幕・作者と `DisplayedChart` をその行へ更新します。Ctrl+Aの後のShift操作のように選択集合が変わらなくても同じです。再生中に同じ操作で主行が変わっても、現在曲の表示を優先します。通知の要否と、一回の入力につき一回の配送は、[一覧の選択とキー操作](table-view.md#選択とキー操作)の共通の選択モデルで判断します。
 
@@ -205,7 +303,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 | 値 | 小型 `TITLE_SMALL` | 拡大型 `TITLE_LARGE` |
 | --- | ---: | ---: |
-| パネルの高さ | 110 | 286 |
+| パネルの高さ | 110 DIP | 画像・外部は286 DIP。内蔵譜面は実際の表示高＋操作帯30 DIP。密度を選んだ場合は大小とも32 DIPを追加 |
 | ぼかし半径 | 20 | 0 |
 | 大きい題名の下余白 | -40 | 0 |
 | バナーの不透明度 | 1 | 0 |
@@ -402,6 +500,8 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| 内蔵譜面の3軸、配置、注記、密度、索引 | [表示索引](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs) | [座標と密度](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は実譜面の手計算座標、既定寸法、折返しと保持、画素ごとの打点を照合します。 |
+| 現曲・実時計への接続、歯車の項目保存と密度シーク | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネルと設定](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で曲切替・外部プレイヤーの表示、準備中の停止と終了処理への合流、設定保存、連続位置のシークを確認します。 |
 | 現在曲identity・現表示位置、行消失、FolderSkipの固定基準、Repeatの一巡と入力不良 | [`MainChartListPlaybackQueue`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackChartQueue.cs)、`PlaybackPanelViewModel.FindNextPlaybackCandidate` / `StartAtIndex` | `Navigation_CurrentIdentitySurvivesSortAndFilterWithoutMergingDuplicateCharts` は実通常/playlist viewで同hash別path・同chart別entryと並替・絞込後の送りを確認する。`Navigation_RemovedCurrentRowKeepsManualPlaybackAndSingleRepeatTarget` は行消失時の手動・自然終了・単曲反復/不良停止を、`Navigation_FolderSkipPreloadAndNextIgnoreUnownedRowsBeforeFolderComparison` は先読みと実Nextを確認する。`Navigation_FolderSkipKeepsSuccessfulOriginAcrossInputFailures` は同期例外/遅延Readyとfolder大小文字差、`Navigation_ExplicitStartPrioritizesInitialRowAndKeepsItsFolderAfterFailure` は明示初期優先、`Navigation_RepeatWrapContinuesAfterFirstInputFailureAndStopsAfterOneFailedCycle` は手動/自然折返しと全不良一巡を分担する。`MainChartListPlaybackQueue_RejectsAnotherEntryMovedToResolvedPosition` と `MainChartListPlaybackQueue_CapturesChartAndLocatorFromReturnedRowDuringReorder` は同chart別entryの並替え中の位置照合と同じ行からの捕捉を、`MainChartListPlaybackQueue_ResolvesTokenlessSubsetItemAtItsCurrentPosition` はtoken/packageなし実subsetの既存索引への接続を確認する。既存の候補長列・方向・次回player捕捉・queue交換寿命・自然終了callback・WPF activationケースは維持する。 |
 | UI受付時の停止境界、待機入力の取消、遅いCloseと新規入力 | `PlaybackPanelViewModel.AcceptTableRowActivation` / `AcceptStartPlayback` / `AcceptNextPlayback` / `AcceptPreviousPlayback` / `AcceptStopPlayback` / `RunPlaybackSelectionAsync` | `QueuedRowActivation_StopCancelsAcceptedRowsAndPreservesNextPlayer` は実HandleのReady待ちB/C→Stopと全Task終端・無通知・次回factoryの保全を確認する。`AcceptedStop_DoesNotCloseLaterStart` は同じ本番受付でD→旧Stop→B/Cの実行順と、旧Close先行時のBeginStart待機をClose呼出しと開始列で区別する。`EmptySelectionStart_AfterStopDoesNotInvalidateCapturedClose` は通常開始Aの停止受付後に空選択Playを制御し、再Stopなし・ありの両条件でPlay終端後もAのClose到達・実終端と受理済み面要求を維持する。`AcceptedRowActivations_KeepEachStartWithoutStop` と既存 `ReceivedNextRequests_KeepEachStartWhileEarlierReadyIsPending` は通常の逐次開始を保つ。既存 `TemporaryCopy_IsRetainedUntilReadyAndRemovedBeforeCompletion` のReady途中Stop代表はコピー・元名・非所有物・変更受付の回収と明示再試聴を確認する。compiled UIからHandleへの転送は既存 `PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` が分担する。 |
 | 次回playerのClose待ち・採用後UI待ちでの停止 | `PlaybackPanelViewModel.RunPlaybackSelectionAsync` / `ReplacePlayerCoreAsync` / `BeginPlaybackCore` | `PlaybackPanelViewModelTests.PendingPlayerReplacement_StopCancelsStartWithoutConsumingUnadoptedOrNewRequest` は通常/一時配置×採用前/後×新保存有無で、通知/開始なし、両Taskの終端、面要求、コピーなしとL解放、次の明示開始での保持/再利用を確認する。`PendingPlayerFactory_StopBeforeReturnKeepsRequestForExplicitStart` はfactory中の失効、`PendingPlayerReplacement_StopDoesNotSuppressOldCloseFailure` は実故障通知を分担する。受理済みNextと不正候補送りは既存の専用ケースを維持する。 |

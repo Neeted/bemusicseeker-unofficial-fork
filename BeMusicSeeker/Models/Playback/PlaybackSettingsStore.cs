@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using BeMusicSeeker.Properties;
 
 namespace BeMusicSeeker.Models;
@@ -25,6 +26,12 @@ internal interface IPlaybackSettingsStore
 
     /// <summary>音量候補だけを保存します。失敗時も候補を破棄し、最新の確定音量へ戻します。</summary>
     void CommitPlayerVolume();
+
+    /// <summary>保存済みの譜面と密度の設定を再生機能の初期化時に取得します。</summary>
+    PlaybackViewerPreferences LoadViewerPreferences();
+
+    /// <summary>譜面と密度の表示に関する設定だけを確定します。</summary>
+    void CommitViewerPreferences(PlaybackViewerPreferences value);
 }
 
 /// <summary>
@@ -77,6 +84,28 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         get => previewPlayerVolume ?? Values.uBMplayVolume;
         set => previewPlayerVolume = value;
     }
+
+    /// <inheritdoc />
+    public PlaybackViewerPreferences LoadViewerPreferences()
+    {
+        string json = Values.PlaybackViewerPreferencesJson;
+        if (string.IsNullOrEmpty(json)) { return PlaybackViewerPreferences.Default; }
+        try
+        {
+            PlaybackViewerPreferences saved = JsonSerializer.Deserialize<PlaybackViewerPreferences>(json);
+            return saved is null
+                ? PlaybackViewerPreferences.Default
+                : saved with { Chart = saved.Chart?.Normalize() ?? PlaybackChartViewerSettings.Default };
+        }
+        catch (JsonException)
+        {
+            return PlaybackViewerPreferences.Default;
+        }
+    }
+
+    /// <inheritdoc />
+    public void CommitViewerPreferences(PlaybackViewerPreferences value) =>
+        Values.Commit((nameof(Settings.PlaybackViewerPreferencesJson), JsonSerializer.Serialize(value)));
 
     /// <inheritdoc />
     public void CommitPlayerVolume()

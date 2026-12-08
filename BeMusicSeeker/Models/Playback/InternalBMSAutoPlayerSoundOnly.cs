@@ -383,6 +383,11 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
+#nullable enable annotations
+    /// <summary>VMがReadyと再生世代を照合した後、現在の採用譜面と時計を捕捉するために使います。</summary>
+    internal BMSAutoPlayer? ReadViewerPlayer() => Volatile.Read(ref _player);
+#nullable restore annotations
+
     /// <summary>現曲の再生位置です。現曲がなければ変更せず、seekの実故障はplayerの演奏Task終端と局所診断へ渡します。</summary>
     public TimeSpan CurrentTime
     {

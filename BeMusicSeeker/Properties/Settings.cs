@@ -1907,6 +1907,11 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>再生パネルの譜面面と密度シークの確定済み表示設定です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("")]
+    public string PlaybackViewerPreferencesJson => (string)this[nameof(PlaybackViewerPreferencesJson)];
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]

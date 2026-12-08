@@ -2510,6 +2510,7 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.IsTrue(surface.IsEnabled);
                 }
                 Assert.AreEqual(absoluteSeek, ((Slider)view.FindName("sliderPlayer")).IsVisible);
+                Assert.AreEqual(absoluteSeek, ((FrameworkElement)view.FindName("viewerSettingsEditor")).IsVisible);
                 Assert.IsFalse(((TextBlock)view.FindName("playerTimeTextBlock")).IsVisible);
                 AssertPlaybackSettingsVisibility(view, [.. commonSettings, .. chartSettings]);
 
@@ -2633,6 +2634,7 @@ public sealed class PlaybackPanelViewModelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 AssertPlaybackSettingsVisibility(view, "playerRepeatCheckBox", "playerFolderSkipCheckBox");
+                Assert.IsFalse(((FrameworkElement)view.FindName("viewerSettingsEditor")).IsVisible);
                 Assert.IsTrue(((CheckBox)view.FindName("playerRepeatCheckBox")).IsEnabled);
                 Assert.IsTrue(((CheckBox)view.FindName("playerFolderSkipCheckBox")).IsEnabled);
                 gear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, gear));

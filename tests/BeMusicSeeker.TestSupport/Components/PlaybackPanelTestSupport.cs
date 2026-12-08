@@ -136,6 +136,14 @@ internal static class PlaybackPanelTestSupport
     /// <summary>保存を伴わないパネル状態をケース単位で所有します。</summary>
     internal sealed class InMemoryPlaybackSettingsStore : IPlaybackSettingsStore
     {
+        /// <inheritdoc />
+        public PlaybackViewerPreferences LoadViewerPreferences() => viewerPreferences;
+
+        /// <inheritdoc />
+        public void CommitViewerPreferences(PlaybackViewerPreferences value) => viewerPreferences = value;
+
+        private PlaybackViewerPreferences viewerPreferences = PlaybackViewerPreferences.Default;
+
         /// <summary>保存先の代わりに保持するパネル表示状態です。</summary>
         public PlayerPanelState PlayerPanelState { get; set; }
 

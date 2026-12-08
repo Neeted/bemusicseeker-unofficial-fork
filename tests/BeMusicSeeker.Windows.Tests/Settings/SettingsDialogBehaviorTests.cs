@@ -694,7 +694,7 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest));
     }
 
-    /// <summary>実player選択を自動保存しても旧方式への操作と実効面を維持します。停止中は次回方式のHSが見えて無効で、次回の実開始後に操作がBMIIDXViewへ届きます。</summary>
+    /// <summary>プレイヤー選択を自動保存しても、現在曲の内蔵譜面面と再生操作を保ちます。停止中は次回方式のHSが無効で、次の新規開始で外部ホストへ切り替わり、HS操作がBMIIDXViewへ届きます。</summary>
     /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]
     [DoNotParallelize]
@@ -706,7 +706,8 @@ public sealed class SettingsDialogBehaviorTests
             Settings values = OpenPersistedSettings(directory.Path);
             values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
             File.WriteAllBytes(values.BMIIDXViewPath, []);
-            values.PlayerPanelState = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
+            const PlayerPanelState requestedSurface = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
+            values.PlayerPanelState = requestedSurface;
             values.UseExternalPanelImage = false;
             values.Save();
             string[] paths = [Path.Combine(directory.Path, "first.bms"), Path.Combine(directory.Path, "next.bms")];
@@ -747,6 +748,8 @@ public sealed class SettingsDialogBehaviorTests
             var menu = (Popup)playbackView.FindName("playerSettingsPopup");
             var highSpeed = (Button)playbackView.FindName("playerHighSpeedUpButton");
             var seek = (Slider)playbackView.FindName("sliderPlayer");
+            var internalHost = (FrameworkElement)playbackView.FindName("gridInternalPlayerHost");
+            var externalHost = (FrameworkElement)playbackView.FindName("externalPlayerHost");
             var forward = (Button)playbackView.FindName("buttonBMSPlayerControlsFastForwardButton");
             Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
             void ShowPlaybackSettings()
@@ -789,7 +792,9 @@ public sealed class SettingsDialogBehaviorTests
                 ShowPlaybackSettings();
                 Assert.IsFalse(highSpeed.IsVisible);
                 Assert.AreEqual(Visibility.Visible, seek.Visibility);
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(Visibility.Visible, internalHost.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
                 scope.ShowAndWaitForContentRendered(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
@@ -806,7 +811,9 @@ public sealed class SettingsDialogBehaviorTests
                 ShowPlaybackSettings();
                 Assert.IsFalse(highSpeed.IsVisible, "保存時点では現在曲の操作項目を維持します。");
                 Assert.AreEqual(Visibility.Visible, seek.Visibility);
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(Visibility.Visible, internalHost.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
                 Assert.IsTrue(forward.IsEnabled);
                 Task startedWinding = currentPlayer.WaitForCommandAsync("FastForwardStart");
                 forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
@@ -825,6 +832,9 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsNull(factory.LastConfiguredSettings, "停止中の設定表示に次回の生成は不要です。");
                 Assert.AreEqual(Visibility.Collapsed, seek.Visibility);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(requestedSurface, values.PlayerPanelState);
+                Assert.AreEqual(Visibility.Collapsed, internalHost.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
 
                 int oldCloseCount = currentPlayer.CloseProcessCount;
                 owner.PlaybackPanel.AttachWindowHost(windowHost);
@@ -837,7 +847,9 @@ public sealed class SettingsDialogBehaviorTests
                 StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
                 Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
                 Assert.AreEqual(values.BMIIDXViewPath, factory.LastConfiguredSettings.BMIIDXViewPath);
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
+                Assert.AreEqual(Visibility.Collapsed, internalHost.Visibility);
+                Assert.AreEqual(Visibility.Visible, externalHost.Visibility);
                 ((IInvokeProvider)new ButtonAutomationPeer(highSpeed).GetPattern(PatternInterface.Invoke)).Invoke();
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(highSpeedKeys.Task, "player-auto-bmi-high-speed");
                 CollectionAssert.AreEqual(new[] { "78:False:True", "78:False:False" },

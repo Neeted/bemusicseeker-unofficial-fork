@@ -1,0 +1,232 @@
+#nullable enable
+using System;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.ViewModels;
+using Ribbit.Logging;
+
+namespace BeMusicSeeker.Views;
+
+public partial class PlaybackPanelView
+{
+    private const double DensityHeight = 32;
+    private const double ControlsHeight = 30;
+    private const double MinimumChartHeight = 80;
+    private const double ReservedLibraryHeight = 160;
+
+    /// <summary>譜面の配置で一覧に必要な高さを引く前の、メイン画面の利用可能高を受け取ります。</summary>
+    public static readonly DependencyProperty ViewerAvailableHeightProperty = DependencyProperty.Register(
+        nameof(ViewerAvailableHeight), typeof(double), typeof(PlaybackPanelView),
+        new PropertyMetadata(double.PositiveInfinity, ViewerAvailableHeightChanged));
+
+    /// <summary>譜面面の拡大に使える高さを、配置元から指定します。</summary>
+    public double ViewerAvailableHeight
+    {
+        get => (double)GetValue(ViewerAvailableHeightProperty);
+        set => SetValue(ViewerAvailableHeightProperty, value);
+    }
+
+    private PlaybackViewerPlayback? viewerPlayback;
+    private PlaybackChartViewerData? viewerData;
+    private PlaybackViewerPreparation? viewerPreparation;
+    private bool viewerPreparationFailed;
+    private bool chartViewerRenderFailed;
+    private bool densityViewerRenderFailed;
+    private bool viewerFrameSubscribed;
+    private TimeSpan? viewerFrameTime;
+
+    private static void ViewerAvailableHeightChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is PlaybackPanelView { IsLoaded: true, subscribedPlaybackPanel: { } panel } view
+            && view.gridInternalPlayerHost.Visibility == Visibility.Visible)
+        {
+            view.ApplyViewerPresentation(panel, compact: false, useTransitions: true);
+        }
+    }
+
+    private void ApplyViewerPresentation(PlaybackPanelViewModel? panel, bool compact, bool useTransitions)
+    {
+        PlaybackViewerPreferences preferences = panel?.ViewerPreferences ?? PlaybackViewerPreferences.Default;
+        bool hasInternalChart = panel is { SupportsAbsoluteSeek: true, HasNowPlayingChart: true };
+        bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER);
+        bool useDensity = hasInternalChart && preferences.UseDensity;
+        if (!showChart) { chartViewerRenderFailed = false; }
+        if (!useDensity) { densityViewerRenderFailed = false; }
+        gridInternalPlayerHost.Visibility = showChart ? Visibility.Visible : Visibility.Collapsed;
+        viewerDensitySurface.Visibility = useDensity ? Visibility.Visible : Visibility.Collapsed;
+        // 現在の索引を表示へ接続する前に設定を同期します。
+        try { chartViewerSurface.Settings = preferences.Chart; }
+        catch (Exception failure) { ChartViewerRenderFailed(failure); }
+
+        double densityHeight = useDensity ? DensityHeight : 0;
+        sliderPlayer.Height = useDensity ? DensityHeight : double.NaN;
+        sliderPlayer.Margin = useDensity ? new Thickness(0) : new Thickness(0, -7, 0, -5);
+        gridBMSPlayerControls.Height = ControlsHeight + densityHeight;
+        gridBMSPlayerControls.MaxHeight = gridBMSPlayerControls.Height;
+        double height = compact ? CompactPanelHeight : ExpandedPanelHeight;
+        if (showChart)
+        {
+            double available = Math.Max(MinimumChartHeight, ViewerAvailableHeight - ReservedLibraryHeight - ControlsHeight - densityHeight);
+            height = Math.Min(preferences.Chart.ViewHeight, available) + ControlsHeight;
+        }
+
+        ApplyPlaybackPanelVisualState(compact, height + densityHeight, useTransitions);
+        RefreshViewerData();
+    }
+
+    private bool WantsViewerData => gridInternalPlayerHost.Visibility == Visibility.Visible
+        || viewerDensitySurface.Visibility == Visibility.Visible;
+
+    private void RefreshViewerData()
+    {
+        PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
+        if (!ReferenceEquals(viewerPlayback, current))
+        {
+            viewerPlayback = current;
+            viewerData = null;
+            viewerPreparationFailed = false;
+            chartViewerRenderFailed = false;
+            densityViewerRenderFailed = false;
+        }
+
+        bool needsData = current is not null && WantsViewerData;
+        if (viewerPreparation is { } active && (!needsData || !ReferenceEquals(active.Playback, current)))
+        {
+            active.Cancel();
+        }
+
+        if (current is not null && needsData && viewerPreparation is null && viewerData is null && !viewerPreparationFailed
+            && subscribedPlaybackPanel?.TryStartViewerPreparation(current) is { } preparation)
+        {
+            viewerPreparation = preparation;
+            AdoptViewerDataAsync(preparation).ObserveFault("PlaybackPanel.AdoptViewerData");
+        }
+
+        bool showChart = gridInternalPlayerHost.Visibility == Visibility.Visible;
+        try { chartViewerSurface.Data = showChart && !chartViewerRenderFailed ? viewerData : null; }
+        catch (Exception failure) { ChartViewerRenderFailed(failure); }
+        viewerDensitySurface.Data = viewerDensitySurface.Visibility == Visibility.Visible && !densityViewerRenderFailed
+            ? viewerData?.Density : null;
+        UpdateViewerNotices();
+        UpdateViewerFrameSubscription(needsData);
+    }
+
+    private void UpdateViewerNotices()
+    {
+        bool showChart = gridInternalPlayerHost.Visibility == Visibility.Visible;
+        bool chartFailed = viewerPreparationFailed || chartViewerRenderFailed;
+        chartViewerSurface.Visibility = chartFailed ? Visibility.Hidden : Visibility.Visible;
+        viewerUnsupportedNotice.Visibility = showChart && !chartFailed && viewerData is { IsSupported: false }
+            ? Visibility.Visible : Visibility.Collapsed;
+        viewerFailureNotice.Visibility = showChart && chartFailed ? Visibility.Visible : Visibility.Collapsed;
+        viewerDensitySurface.Opacity = densityViewerRenderFailed ? 0 : 1;
+        viewerDensityFailureNotice.Visibility = viewerDensitySurface.Visibility == Visibility.Visible
+            && (viewerPreparationFailed || densityViewerRenderFailed) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ChartViewerRenderFailed(Exception failure)
+    {
+        if (chartViewerRenderFailed) { return; }
+        chartViewerRenderFailed = true;
+        ReportViewerFailure(failure, "chart");
+        UpdateViewerNotices();
+    }
+
+    private void DensityViewerRenderFailed(Exception failure)
+    {
+        if (densityViewerRenderFailed) { return; }
+        densityViewerRenderFailed = true;
+        ReportViewerFailure(failure, "density");
+        UpdateViewerNotices();
+    }
+
+    private static void ReportViewerFailure(Exception failure, string stage)
+    {
+        try { NLogWrapper.FileLogger?.Warn(failure, "playback_viewer failed stage=" + stage); }
+        catch (Exception) { }
+    }
+
+    private async Task AdoptViewerDataAsync(PlaybackViewerPreparation preparation)
+    {
+        PlaybackChartViewerData? data = await preparation.Work.ConfigureAwait(false);
+        try
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                viewerPreparation = null;
+                // 取消中の処理が実際に終わってから、その時点の曲に必要な作業を始めます。
+                if (!preparation.Cancelled
+                    && WantsViewerData && ReferenceEquals(preparation.Playback, subscribedPlaybackPanel?.ViewerPlayback)
+                    && ReferenceEquals(preparation.Playback, viewerPlayback))
+                {
+                    viewerData = data;
+                    viewerPreparationFailed = data is null;
+                }
+                RefreshViewerData();
+            }, DispatcherPriority.DataBind);
+        }
+        catch (OperationCanceledException) when (Dispatcher.HasShutdownStarted)
+        {
+            // Dispatcherの終了時は、既に資源を回収した結果の配送だけが省略されます。
+        }
+    }
+
+    private void UpdateViewerFrameSubscription(bool needed)
+    {
+        if (viewerFrameSubscribed == needed) { return; }
+        viewerFrameSubscribed = needed;
+        viewerFrameTime = null;
+        if (needed) { CompositionTarget.Rendering += RenderViewerFrame; }
+        else { CompositionTarget.Rendering -= RenderViewerFrame; }
+    }
+
+    private void RenderViewerFrame(object? sender, EventArgs e)
+    {
+        if (e is RenderingEventArgs frame)
+        {
+            if (viewerFrameTime == frame.RenderingTime) { return; }
+            viewerFrameTime = frame.RenderingTime;
+        }
+
+        PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
+        if (!ReferenceEquals(current, viewerPlayback))
+        {
+            RefreshViewerData();
+            current = viewerPlayback;
+        }
+        if (current is null) { return; }
+
+        TimeSpan position = current.CurrentTime;
+        if (gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed)
+        {
+            chartViewerSurface.SetPosition(position);
+        }
+        if (viewerDensitySurface.Visibility == Visibility.Visible && !densityViewerRenderFailed)
+        {
+            viewerDensitySurface.SetPosition(position, current.Duration);
+        }
+    }
+
+    private void SeekBarLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (viewerDensitySurface.Visibility != Visibility.Visible
+            || sliderPlayer.Template?.FindName("PART_Track", sliderPlayer) is not Track { Thumb: { } thumb } track)
+        {
+            return;
+        }
+
+        Point origin = track.TranslatePoint(new Point(), gridBMSPlayerControls);
+        double halfThumb = thumb.ActualWidth / 2;
+        var margin = new Thickness(origin.X + halfThumb, 0,
+            Math.Max(0, gridBMSPlayerControls.ActualWidth - origin.X - track.ActualWidth + halfThumb), 0);
+        if (viewerDensitySurface.Margin != margin)
+        {
+            viewerDensitySurface.Margin = margin;
+        }
+    }
+}

@@ -4043,4 +4043,93 @@ public class Resources
 
     public static string Settings_playback_custom_description => ResourceManager.GetString("Settings_playback_custom_description", resourceCulture);
 
+    /// <summary>譜面ビューアの表示リソースを取得します。</summary>
+    public static string Playback_viewer_title => ResourceManager.GetString("Playback_viewer_title", resourceCulture);
+
+    /// <summary>表示方式の表示リソースを取得します。</summary>
+    public static string Playback_viewer_mode => ResourceManager.GetString("Playback_viewer_mode", resourceCulture);
+
+    /// <summary>演奏表示の表示リソースを取得します。</summary>
+    public static string Playback_viewer_game => ResourceManager.GetString("Playback_viewer_game", resourceCulture);
+
+    /// <summary>時間軸の表示リソースを取得します。</summary>
+    public static string Playback_viewer_time => ResourceManager.GetString("Playback_viewer_time", resourceCulture);
+
+    /// <summary>拍軸の表示リソースを取得します。</summary>
+    public static string Playback_viewer_beat => ResourceManager.GetString("Playback_viewer_beat", resourceCulture);
+
+    /// <summary>鍵レーン幅 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_key_width => ResourceManager.GetString("Playback_viewer_key_width", resourceCulture);
+
+    /// <summary>皿・ホイール幅 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_scratch_width => ResourceManager.GetString("Playback_viewer_scratch_width", resourceCulture);
+
+    /// <summary>ノーツ幅 (%)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_note_width => ResourceManager.GetString("Playback_viewer_note_width", resourceCulture);
+
+    /// <summary>ノーツ厚さ (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_note_thickness => ResourceManager.GetString("Playback_viewer_note_thickness", resourceCulture);
+
+    /// <summary>レーン境界線 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_lane_line => ResourceManager.GetString("Playback_viewer_lane_line", resourceCulture);
+
+    /// <summary>小節線 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_measure_line => ResourceManager.GetString("Playback_viewer_measure_line", resourceCulture);
+
+    /// <summary>イベント線 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_event_line => ResourceManager.GetString("Playback_viewer_event_line", resourceCulture);
+
+    /// <summary>判定線の厚さ (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_judgment_line => ResourceManager.GetString("Playback_viewer_judgment_line", resourceCulture);
+
+    /// <summary>譜面の表示高 (DIP)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_view_height => ResourceManager.GetString("Playback_viewer_view_height", resourceCulture);
+
+    /// <summary>判定線の位置（上から %）の表示リソースを取得します。</summary>
+    public static string Playback_viewer_judgment_position => ResourceManager.GetString("Playback_viewer_judgment_position", resourceCulture);
+
+    /// <summary>演奏表示の通過時間 (ms)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_game_speed => ResourceManager.GetString("Playback_viewer_game_speed", resourceCulture);
+
+    /// <summary>時間軸の速度 (DIP/秒)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_time_speed => ResourceManager.GetString("Playback_viewer_time_speed", resourceCulture);
+
+    /// <summary>拍軸の速度 (DIP/拍)の表示リソースを取得します。</summary>
+    public static string Playback_viewer_beat_speed => ResourceManager.GetString("Playback_viewer_beat_speed", resourceCulture);
+
+    /// <summary>小節番号の表示リソースを取得します。</summary>
+    public static string Playback_viewer_measure_numbers => ResourceManager.GetString("Playback_viewer_measure_numbers", resourceCulture);
+
+    /// <summary>BPM変化の表示リソースを取得します。</summary>
+    public static string Playback_viewer_bpm => ResourceManager.GetString("Playback_viewer_bpm", resourceCulture);
+
+    /// <summary>SCROLL変化の表示リソースを取得します。</summary>
+    public static string Playback_viewer_scroll => ResourceManager.GetString("Playback_viewer_scroll", resourceCulture);
+
+    /// <summary>STOPの表示リソースを取得します。</summary>
+    public static string Playback_viewer_stop => ResourceManager.GetString("Playback_viewer_stop", resourceCulture);
+
+    /// <summary>不可視ノーツの表示リソースを取得します。</summary>
+    public static string Playback_viewer_invisible => ResourceManager.GetString("Playback_viewer_invisible", resourceCulture);
+
+    /// <summary>シークバーの表示リソースを取得します。</summary>
+    public static string Playback_viewer_seek => ResourceManager.GetString("Playback_viewer_seek", resourceCulture);
+
+    /// <summary>標準の表示リソースを取得します。</summary>
+    public static string Playback_viewer_standard => ResourceManager.GetString("Playback_viewer_standard", resourceCulture);
+
+    /// <summary>ノーツ密度付きの表示リソースを取得します。</summary>
+    public static string Playback_viewer_density => ResourceManager.GetString("Playback_viewer_density", resourceCulture);
+
+    /// <summary>表示を既定に戻すの表示リソースを取得します。</summary>
+    public static string Playback_viewer_reset => ResourceManager.GetString("Playback_viewer_reset", resourceCulture);
+
+    /// <summary>この譜面のレーン配置は表示に対応していません。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_unsupported => ResourceManager.GetString("Playback_viewer_unsupported", resourceCulture);
+
+    /// <summary>譜面を表示できませんでした。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_failed => ResourceManager.GetString("Playback_viewer_failed", resourceCulture);
+
+    /// <summary>ノーツ密度を表示できませんでした。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_density_failed => ResourceManager.GetString("Playback_viewer_density_failed", resourceCulture);
 }
