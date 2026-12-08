@@ -13,7 +13,7 @@ namespace BeMusicSeeker.Views;
 /// <summary>再生設定のポップアップで、内蔵プレイヤーの表示設定を一項目ずつ確定します。</summary>
 public partial class PlaybackChartViewerSettingsEditor : UserControl
 {
-    private readonly List<Action<PlaybackChartViewerSettings>> updateFields = [];
+    private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
     private bool updating;
 
     /// <summary>数値の入力と確定、即時に確定する選択肢を接続します。</summary>
@@ -33,11 +33,12 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddNumber(GameTravelMilliseconds, chart => chart.GameTravelMilliseconds, (chart, value) => chart with { GameTravelMilliseconds = value });
         AddNumber(TimePixelsPerSecond, chart => chart.TimePixelsPerSecond, (chart, value) => chart with { TimePixelsPerSecond = value });
         AddNumber(BeatPixelsPerBeat, chart => chart.BeatPixelsPerBeat, (chart, value) => chart with { BeatPixelsPerBeat = value });
-        AddToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
-        AddToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
-        AddToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
-        AddToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
-        AddToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
+        AddToggle(viewerShowBga, preferences => preferences.ShowBga, (preferences, value) => preferences with { ShowBga = value });
+        AddChartToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
+        AddChartToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
+        AddChartToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
+        AddChartToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
+        AddChartToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
         DataContextChanged += (_, _) => RefreshFields();
     }
 
@@ -45,7 +46,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         Func<PlaybackChartViewerSettings, double, PlaybackChartViewerSettings> edit)
     {
         void UpdateText(PlaybackChartViewerSettings chart) => input.Text = read(chart).ToString(CultureInfo.CurrentCulture);
-        updateFields.Add(UpdateText);
+        updateFields.Add(preferences => UpdateText(preferences.Chart));
         void CommitNumber()
         {
             if (updating || DataContext is not PlaybackPanelViewModel panel) { return; }
@@ -69,17 +70,24 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         input.LostKeyboardFocus += (_, _) => CommitNumber();
     }
 
-    private void AddToggle(CheckBox input, Func<PlaybackChartViewerSettings, bool> read,
+    private void AddChartToggle(CheckBox input, Func<PlaybackChartViewerSettings, bool> read,
         Func<PlaybackChartViewerSettings, bool, PlaybackChartViewerSettings> edit)
     {
-        updateFields.Add(chart => input.IsChecked = read(chart));
+        AddToggle(input, preferences => read(preferences.Chart),
+            (preferences, value) => preferences with { Chart = edit(preferences.Chart, value) });
+    }
+
+    private void AddToggle(CheckBox input, Func<PlaybackViewerPreferences, bool> read,
+        Func<PlaybackViewerPreferences, bool, PlaybackViewerPreferences> edit)
+    {
+        updateFields.Add(preferences => input.IsChecked = read(preferences));
         RoutedEventHandler commit = (_, _) =>
         {
             if (updating || DataContext is not PlaybackPanelViewModel panel || input.IsChecked is not bool isChecked) { return; }
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            panel.CommitViewerPreferences(preferences with { Chart = edit(preferences.Chart, isChecked) });
+            panel.CommitViewerPreferences(edit(preferences, isChecked));
             updating = true;
-            input.IsChecked = read(panel.ViewerPreferences.Chart);
+            input.IsChecked = read(panel.ViewerPreferences);
             updating = false;
         };
         input.Checked += commit;
@@ -114,9 +122,9 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
         ViewerMode.SelectedIndex = (int)preferences.Chart.Mode;
         SeekDisplay.SelectedIndex = preferences.UseDensity ? 1 : 0;
-        foreach (Action<PlaybackChartViewerSettings> update in updateFields)
+        foreach (Action<PlaybackViewerPreferences> update in updateFields)
         {
-            update(preferences.Chart);
+            update(preferences);
         }
         updating = false;
     }

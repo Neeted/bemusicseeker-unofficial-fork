@@ -54,10 +54,13 @@ public partial class PlaybackPanelView
         PlaybackViewerPreferences preferences = panel?.ViewerPreferences ?? PlaybackViewerPreferences.Default;
         bool hasInternalChart = panel is { SupportsAbsoluteSeek: true, HasNowPlayingChart: true };
         bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER);
+        bool showBga = showChart && preferences.ShowBga;
         bool useDensity = hasInternalChart && preferences.UseDensity;
         if (!showChart) { chartViewerRenderFailed = false; }
         if (!useDensity) { densityViewerRenderFailed = false; }
         gridInternalPlayerHost.Visibility = showChart ? Visibility.Visible : Visibility.Collapsed;
+        viewerBgaColumn.Width = showBga ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        viewerBgaSurface.Visibility = showBga ? Visibility.Visible : Visibility.Collapsed;
         viewerDensitySurface.Visibility = useDensity ? Visibility.Visible : Visibility.Collapsed;
         // 現在の索引を表示へ接続する前に設定を同期します。
         try { chartViewerSurface.Settings = preferences.Chart; }
@@ -79,6 +82,17 @@ public partial class PlaybackPanelView
         RefreshViewerData();
     }
 
+    private void ViewerBgaVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!viewerBgaSurface.IsVisible) { ClearViewerBga(); }
+    }
+
+    private void ClearViewerBga()
+    {
+        viewerBgaSurface.SetFrames(PlaybackBgaFrames.Empty);
+        subscribedPlaybackPanel?.HideBga(viewerPlayback);
+    }
+
     private bool WantsViewerData => gridInternalPlayerHost.Visibility == Visibility.Visible
         || viewerDensitySurface.Visibility == Visibility.Visible;
 
@@ -87,6 +101,7 @@ public partial class PlaybackPanelView
         PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
         if (!ReferenceEquals(viewerPlayback, current))
         {
+            ClearViewerBga();
             viewerPlayback = current;
             viewerData = null;
             viewerPreparationFailed = false;
@@ -193,18 +208,22 @@ public partial class PlaybackPanelView
             viewerFrameTime = frame.RenderingTime;
         }
 
-        PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
+        PlaybackPanelViewModel? panel = subscribedPlaybackPanel;
+        PlaybackViewerPlayback? current = panel?.ViewerPlayback;
         if (!ReferenceEquals(current, viewerPlayback))
         {
             RefreshViewerData();
             current = viewerPlayback;
         }
-        if (current is null) { return; }
+        if (current is null || !current.TryGetPosition(out TimeSpan position, out long revision)) { return; }
 
-        TimeSpan position = current.CurrentTime;
         if (gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed)
         {
             chartViewerSurface.SetPosition(position);
+        }
+        if (viewerBgaSurface.IsVisible && panel is not null && viewerData is { } data)
+        {
+            viewerBgaSurface.SetFrames(panel.ReadBgaFrames(current, data.Bga, position, revision));
         }
         if (viewerDensitySurface.Visibility == Visibility.Visible && !densityViewerRenderFailed)
         {

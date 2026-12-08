@@ -22,7 +22,7 @@ namespace BeMusicSeeker.Tests;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class PlaybackViewerPanelTests
+public sealed partial class PlaybackViewerPanelTests
 {
     /// <summary>同じ歯車ポップアップで数値・方式・密度を続けて確定します。旧ファイルの既定、無効値・未確定・同値の保存抑止、実保存失敗からの表示復帰と全表示の既定復帰を検査します。</summary>
     [TestMethod]
@@ -552,8 +552,12 @@ public sealed class PlaybackViewerPanelTests
 
     private static PlaybackPanelViewModel CreateViewerPanel(IBMSPlayer player, IPlaybackSettingsStore settings,
         ChartFile? file = null, Action<Exception>? reportSettingsSaveFailure = null)
+        => CreateViewerPanel(player, settings, file is null ? [] : [file], reportSettingsSaveFailure);
+
+    private static PlaybackPanelViewModel CreateViewerPanel(IBMSPlayer player, IPlaybackSettingsStore settings,
+        List<object> files, Action<Exception>? reportSettingsSaveFailure = null)
     {
-        var rows = new MainChartListViewModel { Rows = file is null ? new List<object>() : new List<object> { file } };
+        var rows = new MainChartListViewModel { Rows = files };
         return new PlaybackPanelViewModel(player, new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
             new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
             _ => Assert.Fail("入力譜面の準備に失敗しました。"), new ChartFileOperationSynchronizer(), reportSettingsSaveFailure);

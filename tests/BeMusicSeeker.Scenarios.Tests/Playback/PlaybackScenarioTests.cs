@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Runtime;
@@ -12,8 +13,11 @@ namespace BeMusicSeeker.Scenarios.Tests.Playback;
 [TestClass]
 public sealed class PlaybackScenarioTests
 {
-    /// <summary>保証: 実AppのBMS activationから通常nextで別曲の実PCMへ進み、そのCompletionと明示Stop解放、再開始を独立に確認します。</summary>
-    [TestMethod(DisplayName = "[SC-12] 実BMSの通常選曲・自然完了・明示停止と再開始")]
+    /// <summary>
+    /// 保証: 大型PLAYER面で実BMSを選曲すると配布FFmpegがロードされ、破損層の復号失敗後に同じ曲の実PCMが出力されます。
+    /// 通常Nextで別曲へ進み、その自然完了・明示停止解放・再開始も確認します。
+    /// </summary>
+    [TestMethod(DisplayName = "[SC-12] 実BMSの通常選曲・BGAと発音・自然完了・明示停止と再開始")]
     [TestCategory("Full")]
     public async Task SC12_NativePlayback_NextCompletionStopAndStart()
     {
@@ -22,9 +26,7 @@ public sealed class PlaybackScenarioTests
             ScenarioLibrarySnapshot library = (await app.SnapshotAsync(deadline)).Snapshot;
             Assert.IsTrue(library.Visible.Any(chart => chart.Path == fixture.Bms));
             Assert.IsTrue(library.Visible.Any(chart => chart.Path == fixture.NextBms));
-            ScenarioPlaybackReceipt started = await app.PlaybackAsync(ScenarioPlaybackAction.Activate, fixture.Bms, deadline);
-            AssertStarted(started, fixture.Bms, temporary: false);
-            AssertPcm(started, second: false);
+            ScenarioPlaybackReceipt started = await ActivateWithBgaAsync(app, fixture, deadline);
             ScenarioPlaybackReceipt next = await app.PlaybackAsync(ScenarioPlaybackAction.Next, fixture.NextBms, deadline, waitForCompletion: true);
             Assert.AreEqual(fixture.NextBms, next.ChartPath);
             Assert.AreEqual(fixture.NextBms, next.PlaybackPath);
@@ -32,6 +34,8 @@ public sealed class PlaybackScenarioTests
             Assert.AreNotEqual(started.Generation, next.Generation);
             Assert.AreEqual("RanToCompletion", next.CompletionStatus);
             AssertPcm(next, second: true);
+            // 動画のある最初の譜面から切り替えた後に調べます。アプリはロード済みの動画APIをプロセス内に保持します。
+            AssertBundledVideoModules(app.ProcessId);
             AssertStopped(await app.PlaybackAsync(ScenarioPlaybackAction.Stop, fixture.NextBms, deadline), next);
             ScenarioPlaybackReceipt again = await app.PlaybackAsync(ScenarioPlaybackAction.Start, fixture.NextBms, deadline);
             AssertStarted(again, fixture.NextBms, temporary: false);
@@ -120,6 +124,54 @@ public sealed class PlaybackScenarioTests
         Assert.AreNotEqual("Canceled", value.CompletionStatus);
     }
 
+    private static async Task<ScenarioPlaybackReceipt> ActivateWithBgaAsync(
+        ApplicationScenarioDriver app, PlaybackScenarioFixture fixture, ProcessDeadline deadline)
+    {
+        Assert.IsFalse(fixture.HasBrokenBgaDiagnostic(), "選曲前に同じ破損層の診断が記録されています。");
+        Task<ScenarioPlaybackReceipt> activation = app.PlaybackAsync(ScenarioPlaybackAction.Activate, fixture.Bms,
+            deadline.LimitRemaining(TimeSpan.FromSeconds(20)));
+        long diagnosedAt;
+        try
+        {
+            diagnosedAt = await WaitForBgaDiagnosticAsync(fixture, activation);
+        }
+        catch (Exception diagnosticFailure)
+        {
+            // 読取りの異常時にも、この選曲要求の応答または外部プロセス用の期限まで合流します。
+            try { await activation; }
+            catch (Exception playbackFailure)
+            {
+                if (!ReferenceEquals(playbackFailure, diagnosticFailure))
+                {
+                    diagnosticFailure.Data["PlaybackActivationFailure"] = playbackFailure;
+                }
+            }
+            throw;
+        }
+        ScenarioPlaybackReceipt started = await activation;
+        AssertStarted(started, fixture.Bms, temporary: false);
+        PlaybackPcmSnapshot pcm = AssertPcm(started, second: false);
+        // パイプ応答の受信時刻ではなく、同一Windows起動の単調時計で実PCMの捕捉時刻を照合します。
+        Assert.IsTrue(pcm.CapturedAtTimestamp > diagnosedAt, "破損BGAの診断を観測する前に実PCMが捕捉されました。");
+        return started;
+    }
+
+    private static async Task<long> WaitForBgaDiagnosticAsync(
+        PlaybackScenarioFixture fixture, Task<ScenarioPlaybackReceipt> activation)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
+        while (!activation.IsCompleted)
+        {
+            if (fixture.HasBrokenBgaDiagnostic())
+            {
+                return Stopwatch.GetTimestamp();
+            }
+            await timer.WaitForNextTickAsync();
+        }
+        await activation;
+        throw new AssertFailedException("実PCMの捕捉までに、この選曲の破損BGA診断を確認できませんでした。");
+    }
+
     private static void AssertStopped(ScenarioPlaybackReceipt stopped, ScenarioPlaybackReceipt started)
     {
         Assert.AreEqual(started.Generation, stopped.Generation);
@@ -129,7 +181,7 @@ public sealed class PlaybackScenarioTests
         Assert.IsTrue(stopped.CompletionStatus is "RanToCompletion" or "Canceled", stopped.CompletionStatus);
     }
 
-    private static void AssertPcm(ScenarioPlaybackReceipt receipt, bool second)
+    private static PlaybackPcmSnapshot AssertPcm(ScenarioPlaybackReceipt receipt, bool second)
     {
         PlaybackPcmSnapshot pcm = receipt.Pcm ?? throw new AssertFailedException("開始後の実PCMがありません。");
         Assert.AreEqual(48000, pcm.SampleRate);
@@ -141,6 +193,23 @@ public sealed class PlaybackScenarioTests
         float expectedRight = (second ? 12288f : -4096f) / 32768f * 0.4f;
         Assert.IsTrue(pcm.Samples.Where((_, index) => index % 2 == 0).Any(value => Math.Abs(value - expectedLeft) < 0.0001f));
         Assert.IsTrue(pcm.Samples.Where((_, index) => index % 2 == 1).Any(value => Math.Abs(value - expectedRight) < 0.0001f));
+        return pcm;
+    }
+
+    private static void AssertBundledVideoModules(int processId)
+    {
+        string nativeDirectory = Path.Combine(ScenarioApplicationPaths.RootDirectory, "libs", "x64");
+        using var process = Process.GetProcessById(processId);
+        ProcessModule[] modules = process.Modules.Cast<ProcessModule>().ToArray();
+        string[] names = ["bms_video.dll", "avformat-63.dll", "avcodec-63.dll", "avutil-61.dll", "swscale-10.dll"];
+        foreach (string name in names)
+        {
+            ProcessModule[] matches = modules.Where(module => string.Equals(module.ModuleName, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            Assert.HasCount(1, matches, $"実Appのロード済みモジュール: {name}");
+            string expectedPath = Path.Combine(nativeDirectory, name);
+            Assert.IsTrue(string.Equals(expectedPath, matches[0].FileName, StringComparison.OrdinalIgnoreCase),
+                $"配布DLLの実ロード先: 期待 {expectedPath}、実際 {matches[0].FileName}");
+        }
     }
 
     private static void AssertFiles(string root, IReadOnlyDictionary<string, byte[]> expected)

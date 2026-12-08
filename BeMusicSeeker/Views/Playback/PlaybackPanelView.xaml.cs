@@ -58,6 +58,7 @@ public partial class PlaybackPanelView : UserControl
         InitializeComponent();
         chartViewerSurface.RenderFailed += ChartViewerRenderFailed;
         viewerDensitySurface.RenderFailed += DensityViewerRenderFailed;
+        viewerBgaSurface.IsVisibleChanged += ViewerBgaVisibilityChanged;
         DataContextChanged += PlaybackPanelDataContextChanged;
         Loaded += PlaybackPanelLoaded;
         Unloaded += PlaybackPanelUnloaded;
@@ -244,6 +245,7 @@ public partial class PlaybackPanelView : UserControl
         }
         if (subscribedPlaybackPanel != null)
         {
+            ClearViewerBga();
             subscribedPlaybackPanel.PropertyChanged -= subscribedPropertyChangedHandler;
             subscribedPlaybackPanel.PlaybackStarting -= subscribedPlaybackStartingHandler;
             subscribedPlaybackPanel.PlaybackStarted -= subscribedPlaybackStartedHandler;

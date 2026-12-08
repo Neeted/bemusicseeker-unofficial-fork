@@ -21,6 +21,7 @@
           <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_density, Mode=OneWay}" />
         </ComboBox>
       </DockPanel>
+    <CheckBox x:Name="viewerShowBga" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlaybackViewerShowBga, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
     <ScrollViewer MaxHeight="292" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel>
         <DockPanel Margin="0,1">

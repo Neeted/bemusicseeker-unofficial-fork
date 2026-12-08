@@ -2,7 +2,7 @@
 
 ## 目的と適用範囲
 
-bmsonの音声を、BMSと共通の事前復号、発音の予約、内蔵プレイヤー、先読み、音声書出しへ接続する契約です。1.0.0と旧0.21を対象とし、通常のbeatoraja・Bemuse向けの譜面の音声プレビューに必要な互換性を扱います。特定のプレイヤーの採点・不正入力の処理・PCMの完全な再現と、BGAの表示は保証しません。
+bmsonを、BMSと共通の事前復号、発音の予約、内蔵プレイヤーと譜面ビューア、先読み、音声書出しへ接続する契約です。1.0.0と旧0.21を対象とし、通常のbeatoraja・Bemuse向けの譜面のプレビューに必要な互換性を扱います。特定のプレイヤーの採点・不正入力の処理・PCMの完全な再現は保証しません。
 
 `chart_info` 用の解析とは別の経路です。再生用の解析の受理条件や時刻を、[譜面情報用の解析器](parser-compatibility.md)とDBの保存値へ適用しません。BMSの[時刻計算](ribbit-timing.md)と[発音規則](../runtime/audio.md#bms音声のframe予約)は維持します。採用理由と実譜面の測定は[設計判断](../../decisions/bmson-playback-boundaries.md)に分けます。
 
@@ -132,6 +132,14 @@ LNの種類は有効な `t` 1・2・3を優先し、次に有効な `info.ln_typ
 
 拍は pulse / resolution です。同じ `TimeAt` で判定時刻、小節線、制御時刻を求めます。小節線を省略（またはnull）した場合は #000 から4拍ごと、空配列の場合は線なしです。線を明示した場合はpulse順に並べ、pulse 0の線はすべて #000、正のpulseは重複も含めて一つずつ番号を進めます。STOPは位置ごとの合計秒を与え、同位置のBPM・STOP・SCROLLの順に渡します。`scroll_events` の0・負の倍率、`key_channels` の不可視、`mine_channels` の地雷を配置・制御に加えます。これらの表示専用イベントは境界・打鍵数・曲長へ加えず、無効な表示専用入力は除きます。表示データの組み立ては譜面の再読込みなしに取り消せます。
 
+#### BGAの発火
+
+`bga.bga_events` をベース、`bga.layer_events` をその上の層とします。両層は `bga.bga_header` の配列位置によらず `id` で素材を引き、宣言された名前と拡張子を使います。版を問わず旧名の `bgaNotes`、`layerNotes`、`bgaHeader` と、素材宣言・イベントの `ID` も受理します。新旧の名前が混在した場合はフィールドごとに現行名を優先し、現行名の明示nullもそのまま扱います。
+
+各層・各pulseの最後の有効なイベントを採用します。位置とIDが有効で対応する宣言がないイベントは層を空にします。`poor_events` と旧名の `poorNotes` はミス用で、通常再生のBGAでは使いません。レイヤーの透過は素材自体の透過情報を使います。
+
+各イベントの発火は音声と同じ `TimeAt` の制御前時刻です。照会時点までに最後に発火した素材と時刻を層ごとに返し、同じ素材の再発火でも時刻を更新します。壊れた任意のBGA入力や時計の範囲外の位置は省き、音声・進行・曲長に影響させません。解析の段階では素材ファイルを開きません。
+
 ### 不正LNの進行統計回復
 
 正常な重層の意味は[bmsonのLayered Notes](https://github.com/bemusic/bmson-spec/blob/master/doc/index.rst#layered-notes)を正本とします。同じ `(x,y)` の別のsound channelは融合し、異なる `l` は仕様上はエラーですが警告として扱えます。不正・曖昧な入力の回復は、[beatorajaの組込み](https://github.com/exch-bms2/beatoraja/blob/master/build.xml)が使う[jbms-parserの固定版](https://github.com/exch-bms2/jbms-parser/blob/f32572b91b60690f6fb322156b471a290b23643e/src/bms/model/BMSONDecoder.java#L176-L301)を第一の参照とし、[Bemuse](https://github.com/bemusic/bemuse/blob/master/README.md)は比較の参考にします。適用するのは次の進行統計の回復だけであり、参照プレイヤーの全挙動やゲームの音声は再現しません。
@@ -172,6 +180,7 @@ LNの種類は有効な `t` 1・2・3を優先し、次に有効な `info.ln_typ
 | 空でない発音だけによる音声の終端、通常のロード・準備済みの結果の採用・Writerの一致 | `BmsAudioFrameSchedule.Create`、`BMSAutoPlayer`、`BMSAutoPlayWriter` | `BMSAutoPlayWriterTests.BmsonAudioEndUsesOnlyNonemptyVoicesAcrossLoadPreparationAndWriter` は、後方の欠落・正常な0フレーム・空の音源窓で480フレーム・10ms、後方の再開・別のチャンネルで24480フレーム・510ms、空でない発音がない場合に0フレーム・0msを確認し、表示の終端・ノートの情報と既存のBMSの長さの検査を維持する。 |
 | 初期線の保持・小節数・量子化された正の線・音声の時計の不変 | `BmsonPlaybackParser` / `PlaybackControlKind.InitialBarLine` / `BMSPlayer` | [`BmsonPlaybackParserTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Chart/BmsonPlaybackParserTests.cs) / [`BmsonPlaybackParserTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Chart/BmsonPlaybackParserTests.cs) の `GlobalPulseAndDisplayLinesDoNotChangeAudioClock` は、初期線0・1・2本と、LastMeasure・全音声区間を確認する。[`BMSPlayerControlTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs) の `BmsonInitialLinesDoNotAdvanceMeasureButQuantizedPositiveLinesDo` は、実際の Start での前進と、公開する CurrentTime での戻りのシークを分け、通常のBPMと巨大なBPMを確認する。 |
 | 物理レーン・LN種別・小節番号・表示専用イベント、主BPM | [BmsonPlaybackParser.Display](../../../BeMusicSeeker/Ribbit/BMS/BmsonPlaybackParser.Display.cs)、[PlaybackChart](../../../BeMusicSeeker/Ribbit/BMS/PlaybackChart.cs) | [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) と `GlobalPulseAndDisplayLinesDoNotChangeAudioClock` が、表示上の配置・制御・小節線と音声・曲長・進行の維持を確認します。 |
+| BGAの不連続なID、時刻とイベントの順序、層を空にする発火、破損した任意情報、新旧の配列名・IDの混在 | [BmsonPlaybackParser.Display](../../../BeMusicSeeker/Ribbit/BMS/BmsonPlaybackParser.Display.cs)、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) の `BmsonBgaUsesHeaderIdsAndTheAudioClock`、`BmsonBgaReadsLegacyArraysAcrossVersions`、`BmsonBgaPrefersPresentModernFields`。 |
 
 ## 関連資料
 

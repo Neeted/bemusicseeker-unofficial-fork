@@ -1214,7 +1214,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         Action<object, EventArgs, long, IBMSPlayer, ChartFile> onExitEventHandler,
         out PlaybackStartObservation observation,
         bool waitForLegacyCompletion = false,
-        bool allowPreload = true, PlaybackInputReceipt receipt = null)
+        bool allowPreload = true, PlaybackInputReceipt receipt = null, PlaybackBgaResources temporaryBgaResources = null)
     {
         IBMSPlayer player;
         ChartFile file;
@@ -1242,7 +1242,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
         if (player is INextSongPreloadPlayer preloadPlayer)
         {
-            return StartWithReadyAsync(preloadPlayer, bmsFilePath, currentObservation, allowPreload, receipt);
+            return StartWithReadyAsync(preloadPlayer, bmsFilePath, currentObservation, allowPreload, receipt, temporaryBgaResources);
         }
 
         return StartLegacyAsync(bmsFilePath, currentObservation, waitForLegacyCompletion);
@@ -1317,7 +1317,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     }
 
     private async Task<bool> StartWithReadyAsync(INextSongPreloadPlayer player, string path,
-        PlaybackStartObservation observation, bool allowPreload, PlaybackInputReceipt receipt)
+        PlaybackStartObservation observation, bool allowPreload, PlaybackInputReceipt receipt, PlaybackBgaResources temporaryBgaResources)
     {
         await playerOperationGate.WaitAsync().ConfigureAwait(false);
         PlaybackStartOperation operation;
@@ -1341,7 +1341,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 if (player is InternalBMSAutoPlayerSoundOnly internalPlayer
                     && internalPlayer.ReadViewerPlayer() is { } readyPlayer)
                 {
-                    PublishViewerPlayback(new PlaybackViewerPlayback(readyPlayer, observation.Generation));
+                    PublishViewerPlayback(new PlaybackViewerPlayback(readyPlayer, observation.Generation, temporaryBgaResources));
                 }
                 PlaybackStatus &= ~ChartFileStatus.LOADING;
                 PlaybackStatus |= ChartFileStatus.PLAY;
@@ -2176,7 +2176,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                                 playbackPath,
                                 OnNaturalPlaybackExit,
                                 out playbackStartObservation,
-                                allowPreload: false, receipt: receipt);
+                                allowPreload: false, receipt: receipt,
+                                temporaryBgaResources: temporaryFiles.CreateBgaResources(playbackPath, sourceRoot, installDestination, directoryPackage));
                             if (!await playbackStartTask.ConfigureAwait(false))
                             {
                                 receipt?.CaptureFailure(new InvalidOperationException("The temporary playback start was rejected."));
@@ -2295,27 +2296,32 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         await playbackInputGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            IBMSPlayer player;
-            long stoppedGeneration;
-            await playerOperationGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                lock (sessionGate)
-                {
-                    if (shutdownStarted) { throw new OperationCanceledException(); }
-                    // Lと入力gateが新規開始を防ぎ、操作gateが置換旧playerの回収へ合流します。
-                    // UI Stopの世代変化によらず、この現playerの実Closeを変更前停止が所有します。
-                    player = bmsPlayer;
-                    stoppedGeneration = playbackGeneration;
-                }
-                await ClosePlayerAsync(player).ConfigureAwait(false);
-            }
-            finally { playerOperationGate.Release(); }
-            RefreshClosedPlayer(player, stoppedGeneration);
+            await Task.WhenAll(CaptureBgaRelease(), CloseActiveAudioForMutationAsync()).ConfigureAwait(false);
             // terminal側へ停止を委ねた場合は、変更側を成功として物理書込みへ進めません。
             if (shutdownStarted) { throw new OperationCanceledException(); }
         }
         finally { playbackInputGate.Release(); }
+    }
+
+    private async Task CloseActiveAudioForMutationAsync()
+    {
+        IBMSPlayer player;
+        long stoppedGeneration;
+        await playerOperationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            lock (sessionGate)
+            {
+                if (shutdownStarted) { throw new OperationCanceledException(); }
+                // Lと入力gateが新規開始を防ぎ、操作gateが置換旧playerの回収へ合流します。
+                // UI Stopの世代変化によらず、この現playerの実Closeを変更前停止が所有します。
+                player = bmsPlayer;
+                stoppedGeneration = playbackGeneration;
+            }
+            await ClosePlayerAsync(player).ConfigureAwait(false);
+        }
+        finally { playerOperationGate.Release(); }
+        RefreshClosedPlayer(player, stoppedGeneration);
     }
 
     /// <summary>旧表示を解除し、形式共通の譜面を新しい世代の現行選曲として所有します。終了受付後は状態を変更しません。</summary>
@@ -2395,7 +2401,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         return playerToClose;
     }
 
-    private async Task CloseCapturedPlayer(IBMSPlayer player, long stoppedGeneration, bool forShutdown = false)
+    private Task CloseCapturedPlayer(IBMSPlayer player, long stoppedGeneration, bool forShutdown = false)
+        => Task.WhenAll(CaptureBgaRelease(), CloseCapturedAudioPlayer(player, stoppedGeneration, forShutdown));
+
+    private async Task CloseCapturedAudioPlayer(IBMSPlayer player, long stoppedGeneration, bool forShutdown)
     {
         if (player == null)
         {

@@ -136,13 +136,20 @@
         </v:ExternalPlayerHwndHost>
       </Grid>
       <Grid x:Name="gridInternalPlayerHost" Background="{DynamicResource App.BackgroundBrush}" ClipToBounds="True" Visibility="Collapsed">
-        <v:PlaybackChartViewerSurface x:Name="chartViewerSurface" />
-        <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                   Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
-                   Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />
-        <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                   Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
-                   Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay}" />
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition x:Name="viewerBgaColumn" Width="0" />
+        </Grid.ColumnDefinitions>
+        <Grid ClipToBounds="True">
+          <v:PlaybackChartViewerSurface x:Name="chartViewerSurface" />
+          <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
+                     Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />
+          <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
+                     Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay}" />
+        </Grid>
+        <v:PlaybackBgaSurface x:Name="viewerBgaSurface" Grid.Column="1" Visibility="Collapsed" />
       </Grid>
       <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden">
         <TextBlock Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Foreground="White">

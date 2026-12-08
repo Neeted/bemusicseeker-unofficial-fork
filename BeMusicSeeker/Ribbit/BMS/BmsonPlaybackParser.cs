@@ -284,7 +284,7 @@ internal static partial class BmsonPlaybackParser
         ReadDisplayNotes(root, "key_channels", PlaybackNoteKind.Invisible, displayMode, displayNotes);
         ReadDisplayNotes(root, "mine_channels", PlaybackNoteKind.Mine, displayMode, displayNotes);
         var display = new DisplaySource(displayMode, initialBpm.ToDouble(), pulseClock, displayNotes.ToArray(),
-            displayLines?.ToArray(), generatedLineCount, ReadDisplayScrolls(root));
+            displayLines?.ToArray(), generatedLineCount, ReadDisplayScrolls(root), ReadDisplayBga(Get(root, "bga")));
         var chart = new PlaybackChart(path, hash, Text(Get(info, "title")), Text(Get(info, "subtitle")),
             Text(Get(info, "artist")), string.Join(" ", Array(Get(info, "subartists")).Select(Text)), Text(Get(info, "genre")),
             initialBpm, minBpm, maxBpm, OptionalNumber(Get(info, "total"), 100).ToDouble(),

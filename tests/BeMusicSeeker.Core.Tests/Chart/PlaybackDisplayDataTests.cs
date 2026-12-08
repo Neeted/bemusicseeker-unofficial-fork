@@ -95,6 +95,187 @@ public sealed class PlaybackDisplayDataTests
         Assert.AreEqual("a.wav", normal.ResourceNames[normal.AudioEvents.Single().ResourceIndex]);
     }
 
+    /// <summary>採用枝の素材、同じ時計の2・4・6秒、04・07・0Aの各層で同位置の最後の非00参照が巻き戻し後も選ばれることを確認します。</summary>
+    [TestMethod]
+    public void BmsBgaUsesSelectedDefinitionsAndRestoresLayersWhenSeeking()
+    {
+        const string source = """
+            #BPM 120
+            #BASE 62
+            #BPM01 60
+            #RANDOM 1
+            #IF 1
+            #WAV01 tone.wav
+            #BMP00 PoorDefault.png
+            #BMP01 First.png
+            #BMP02 Selected.PNG
+            #BMPaa Clip.AVI
+            #BMPAA Upper.PNG
+            #BMP03 PoorChannel.png
+            #00006:03
+            #00108:01
+            #00111:0101
+            #00104:01
+            #00104:0200
+            #00104:0000
+            #00104:0001
+            #00107:aa
+            #0010A:aa
+            #0010A:AA
+            #0010A:00
+            #00211:01
+            #00204:ZZ
+            #00207:AA
+            #00207:aa
+            #00207:00
+            #ELSE
+            #BMP02 Rejected.png
+            #00104:01
+            #ENDIF
+            #ENDRANDOM
+            """;
+        PlaybackChart chart = LoadBms(source);
+        PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
+        Assert.IsTrue(bga.HasEvents);
+        Assert.IsTrue(bga.BlackKeyLayers);
+        CollectionAssert.AreEqual(new[] { 2d, 4d, 6d },
+            chart.AudioEvents.Select(item => item.Start.ToTimeSpan().TotalSeconds).ToArray());
+        CollectionAssert.Contains(chart.Bms?.Resources.FilePaths.ToArray(), "selected.bmp");
+        Assert.IsNull(bga.GetEvent(0, TimeSpan.FromSeconds(1)));
+        Assert.AreEqual(BgaAt(2, "Selected.PNG"), bga.GetEvent(0, TimeSpan.FromSeconds(2)));
+        Assert.AreEqual(BgaAt(4, "First.png"), bga.GetEvent(0, TimeSpan.FromSeconds(4)));
+        Assert.AreEqual(BgaAt(6, null), bga.GetEvent(0, TimeSpan.FromSeconds(6)));
+        Assert.AreEqual(BgaAt(6, "Clip.AVI"), bga.GetEvent(1, TimeSpan.FromSeconds(6)));
+        Assert.AreEqual(BgaAt(2, "Clip.AVI"), bga.GetEvent(1, TimeSpan.FromSeconds(3)));
+        Assert.AreEqual(BgaAt(2, "Upper.PNG"), bga.GetEvent(2, TimeSpan.FromSeconds(3)));
+        Assert.AreEqual(BgaAt(2, "Selected.PNG"), bga.GetEvent(0, TimeSpan.FromSeconds(3)));
+    }
+
+    /// <summary>同じ小節の0AがBPM変更後の拍長で発火し、STOPの時間は同位置より後の発火だけに加わることを確認します。</summary>
+    [TestMethod]
+    public void BmsUpperLayerUsesTempoAndStopWithinTheMeasure()
+    {
+        const string source = """
+            #BPM 120
+            #BPM01 60
+            #STOP01 48
+            #BMP01 Before.png
+            #BMP02 AtStop.png
+            #BMP03 After.png
+            #00108:00010000
+            #00109:0001
+            #0010A:0000000102000300
+            """;
+        PlaybackBgaTimeline bga = LoadBms(source).CreateDisplayData().Bga;
+        // 小節は2秒から始まり、最初の1拍は0.5秒、以降は1秒/拍。2拍進んだ位置で1秒停止します。
+        Assert.AreEqual(BgaAt(3, "Before.png"), bga.GetEvent(2, TimeSpan.FromSeconds(3)));
+        Assert.AreEqual(BgaAt(3.5, "AtStop.png"), bga.GetEvent(2, TimeSpan.FromSeconds(3.5)));
+        Assert.AreEqual(BgaAt(5.5, "After.png"), bga.GetEvent(2, TimeSpan.FromSeconds(5.5)));
+    }
+
+    /// <summary>0Aだけの後続小節を最後のBPMで時刻化し、音声・曲長・小節線を延ばす誤りを検出します。</summary>
+    [TestMethod]
+    public void BmsUpperLayerAfterLastMeasureDoesNotExtendTheChart()
+    {
+        const string source = "#BPM 120\n#BPM01 60\n#WAV01 tone.wav\n#00011:01\n#00108:01\n#00111:01\n";
+        PlaybackChart baseline = LoadBms(source);
+        PlaybackChart chart = LoadBms(source + "#BMP01 Tail.png\n#0020A:0001\n#0040A:01\n");
+        PlaybackDisplayData display = chart.CreateDisplayData();
+        Assert.AreEqual(TimeSpan.FromSeconds(6), chart.Duration);
+        Assert.AreEqual(baseline.Duration, chart.Duration);
+        Assert.AreEqual(baseline.LastMeasure, chart.LastMeasure);
+        CollectionAssert.AreEqual(baseline.AudioEvents.ToArray(), chart.AudioEvents.ToArray());
+        CollectionAssert.AreEqual(baseline.CreateDisplayData().Measures.ToArray(), display.Measures.ToArray());
+        Assert.IsNull(display.Bga.GetEvent(2, chart.Duration));
+        Assert.AreEqual(BgaAt(8, "Tail.png"), display.Bga.GetEvent(2, TimeSpan.FromSeconds(8)));
+        Assert.AreEqual(BgaAt(14, "Tail.png"), display.Bga.GetEvent(2, TimeSpan.FromSeconds(14)));
+    }
+
+    /// <summary>最終位置でBPMが0になる場合、追加レイヤーのためだけに進行が必要になる位置を省きます。</summary>
+    [TestMethod]
+    public void BmsUpperLayerCannotInvalidateAudioAtTerminalZeroBpm()
+    {
+        PlaybackChart chart = LoadBms("#BPM 120\n#00011:01\n#00003:000\n#BMP01 Edge.png\n#0010A:0102\n#0020A:02\n");
+        Assert.AreEqual(TimeSpan.FromSeconds(2), chart.Duration);
+        Assert.AreEqual(0, chart.LastMeasure);
+        Assert.AreEqual(BgaAt(2, "Edge.png"), chart.CreateDisplayData().Bga.GetEvent(2, TimeSpan.MaxValue));
+    }
+
+    /// <summary>bmsonの不連続ID、同pulseの順序、制御前時刻、未定義・破損イベントと巻き戻しを実譜面入口で確認します。</summary>
+    [TestMethod]
+    public void BmsonBgaUsesHeaderIdsAndTheAudioClock()
+    {
+        const string audio = """
+            {"info":{"init_bpm":120,"resolution":240},
+             "bpm_events":[{"y":480,"bpm":240}],
+             "stop_events":[{"y":480,"duration":480}],
+             "sound_channels":[{"name":"tone.wav","notes":[{"x":1,"y":480},{"x":1,"y":720}]}]
+            """;
+        const string visual = """
+            ,"bga":{
+               "bga_header":[{"id":501,"name":"Base.PNG"},{"id":7,"name":"Layer.GIF"},{"id":0,"name":"First.png"},
+                 {"id":8,"name":[]},{"id":9,"name":"\ud800"}],
+               "bga_events":[{"y":960,"id":99},{"y":480,"id":0},{"y":480,"id":501},{"y":720,"id":501},
+                 {"y":480,"id":[]},{"y":-1,"id":0},{"y":"\ud800","id":7},{"y":7200000000000000000,"id":7}],
+               "layer_events":[{"y":0,"id":7},{"y":480,"id":501},{"y":480,"id":7}],
+               "poor_events":[{"y":0,"id":0}]}
+            """;
+        PlaybackChart baseline = Parse(audio + "}");
+        PlaybackChart chart = Parse(audio + visual + "}");
+        PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
+        Assert.IsTrue(bga.HasEvents);
+        Assert.IsFalse(bga.BlackKeyLayers);
+        Assert.AreEqual(baseline.Duration, chart.Duration);
+        Assert.AreEqual(baseline.LastMeasure, chart.LastMeasure);
+        CollectionAssert.AreEqual(baseline.AudioEvents.ToArray(), chart.AudioEvents.ToArray());
+        CollectionAssert.AreEqual(new[] { 1d, 1.75d }, chart.AudioEvents.Select(item => item.Start.ToTimeSpan().TotalSeconds).ToArray());
+        Assert.IsNull(bga.GetEvent(0, TimeSpan.Zero));
+        Assert.AreEqual(BgaAt(0, "Layer.GIF"), bga.GetEvent(1, TimeSpan.Zero));
+        Assert.IsNull(bga.GetEvent(2, TimeSpan.MaxValue));
+        Assert.AreEqual(BgaAt(2, null), bga.GetEvent(0, TimeSpan.MaxValue));
+        Assert.AreEqual(BgaAt(1.75, "Base.PNG"), bga.GetEvent(0, TimeSpan.FromSeconds(1.75)));
+        Assert.AreEqual(BgaAt(1, "Layer.GIF"), bga.GetEvent(1, TimeSpan.FromSeconds(1)));
+        Assert.AreEqual(BgaAt(1, "Base.PNG"), bga.GetEvent(0, TimeSpan.FromSeconds(1)));
+    }
+
+    /// <summary>1.0.0譜面の旧配列名と小文字id、0.21の大文字IDを受理し、各版の時計でベースとレイヤーだけを発火します。</summary>
+    [TestMethod]
+    [DataRow("1.0.0", "id", 0.25)]
+    [DataRow("0.21", "ID", 0.5)]
+    public void BmsonBgaReadsLegacyArraysAcrossVersions(string version, string idProperty, double layerSeconds)
+    {
+        string source = $$$"""
+            {"version":"{{{version}}}","info":{"init_bpm":120,"resolution":480},"bga":{
+             "bgaHeader":[{"{{{idProperty}}}":37,"name":"Layer.png"},{"{{{idProperty}}}":0,"name":"InfiniteFuture.mp4"}],
+             "bgaNotes":[{"y":0,"{{{idProperty}}}":0}],
+             "layerNotes":[{"y":240,"{{{idProperty}}}":37}],
+             "poorNotes":[{"y":480,"{{{idProperty}}}":37}]}}
+            """;
+        PlaybackBgaTimeline bga = Parse(source).CreateDisplayData().Bga;
+        Assert.AreEqual(BgaAt(0, "InfiniteFuture.mp4"), bga.GetEvent(0, TimeSpan.MaxValue));
+        Assert.AreEqual(BgaAt(layerSeconds, "Layer.png"), bga.GetEvent(1, TimeSpan.MaxValue));
+        Assert.IsNull(bga.GetEvent(2, TimeSpan.MaxValue));
+    }
+
+    /// <summary>新旧が混在したBGAでは現行の配列とidを優先し、旧配列の連結や明示nullからの復帰を検出します。</summary>
+    [TestMethod]
+    public void BmsonBgaPrefersPresentModernFields()
+    {
+        const string source = """
+            {"info":{"init_bpm":120,"resolution":240},"bga":{
+             "bga_header":[{"id":7,"ID":1,"name":"Current.png"},{"id":null,"ID":88,"name":"Hidden.png"}],
+             "bgaHeader":[{"ID":9,"name":"Legacy.png"}],
+             "bga_events":[{"y":0,"id":7,"ID":9},{"y":240,"id":88},{"y":480,"id":9},{"y":720,"id":null,"ID":7}],
+             "bgaNotes":[{"y":960,"ID":7}],
+             "layer_events":null,"layerNotes":[{"y":0,"ID":7}]}}
+            """;
+        PlaybackBgaTimeline bga = Parse(source).CreateDisplayData().Bga;
+        Assert.AreEqual(BgaAt(0, "Current.png"), bga.GetEvent(0, TimeSpan.Zero));
+        Assert.AreEqual(BgaAt(0.5, null), bga.GetEvent(0, TimeSpan.FromSeconds(0.5)));
+        Assert.AreEqual(BgaAt(1, null), bga.GetEvent(0, TimeSpan.MaxValue));
+        Assert.IsNull(bga.GetEvent(1, TimeSpan.MaxValue));
+    }
+
     /// <summary>拡張子でPMSを確定し、同じ生チャンネル22でもPMSとDPの物理レーンを区別します。</summary>
     [TestMethod]
     [DataRow(".pms", (int)PlaybackLaneMode.Popn9, 6)]
@@ -254,6 +435,7 @@ public sealed class PlaybackDisplayDataTests
     }
 
     private static PlaybackDisplayPoint Point(double beat, double seconds) => new(beat, TimeSpan.FromSeconds(seconds));
+    private static PlaybackBgaEvent BgaAt(double seconds, string? path) => new(TimeSpan.FromSeconds(seconds), path);
     private static PlaybackDisplayControl Control(double beat, double seconds, PlaybackDisplayControlKind kind, double value) =>
         new(Point(beat, seconds), kind, value);
     private static PlaybackDisplayNote Note(int lane, PlaybackNoteKind kind, double startBeat, double startTime, double endBeat, double endTime) =>

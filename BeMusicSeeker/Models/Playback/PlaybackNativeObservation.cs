@@ -19,4 +19,8 @@ internal interface IPlaybackNativeObservation
 }
 
 /// <summary>実processorを通った有限・非zeroの短いPCM窓です。全曲を蓄積しません。</summary>
-internal sealed record PlaybackPcmSnapshot(int SampleRate, int Channels, ImmutableArray<float> Samples);
+/// <param name="SampleRate">取得した出力のサンプルレートです。</param>
+/// <param name="Channels">取得した出力のチャンネル数です。</param>
+/// <param name="Samples">捕捉した実PCMです。</param>
+/// <param name="CapturedAtTimestamp">捕捉時の単調時計値です。同じWindows起動内の親プロセスの観測と前後を照合できます。</param>
+internal sealed record PlaybackPcmSnapshot(int SampleRate, int Channels, ImmutableArray<float> Samples, long CapturedAtTimestamp);

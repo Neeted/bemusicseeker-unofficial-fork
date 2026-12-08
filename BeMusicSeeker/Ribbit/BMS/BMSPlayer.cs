@@ -49,6 +49,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     private static bool HasBgaLoaders => typeof(TImageLoader) != typeof(NullImageLoader);
 
     private readonly BMSPlayerDisplayIndex displayIndex;
+    private long seekRevision;
 
     private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
 
@@ -184,6 +185,25 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     }
 
     private void ClearPracticeState() => Volatile.Write(ref practiceState, BMSPlaybackPracticeState.Empty);
+
+    /// <summary>譜面とBGAに渡す曲内位置と、その位置を採った時点のシーク回数を一緒に読みます。</summary>
+    /// <remarks>音声の操作中はそのフレームを見送り、UIでシークや出力の完了を待ちません。</remarks>
+    internal bool TryGetViewerPosition(out TimeSpan position, out long revision)
+    {
+        if (!Monitor.TryEnter(playbackControlSync))
+        {
+            position = default;
+            revision = default;
+            return false;
+        }
+        try
+        {
+            position = currentTime;
+            revision = seekRevision;
+            return true;
+        }
+        finally { Monitor.Exit(playbackControlSync); }
+    }
 
     public TimeSpan BmsDuration => Chart.Duration;
 
@@ -421,6 +441,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             timer.Stop();
             ResetPlaybackState();
             currentTime = time;
+            seekRevision++;
             ApplyDisplayControls();
             MoveBgaNotesToCurrentTime();
             timerOffset = currentTime;

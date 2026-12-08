@@ -1779,6 +1779,7 @@
   "Playback_viewer_scroll": "SCROLL 变化",
   "Playback_viewer_stop": "STOP",
   "Playback_viewer_invisible": "隐藏音符",
+  "PlaybackViewerShowBga": "显示 BGA",
   "Playback_viewer_seek": "进度条",
   "Playback_viewer_standard": "标准",
   "Playback_viewer_density": "显示音符密度",

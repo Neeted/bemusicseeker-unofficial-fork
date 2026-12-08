@@ -112,14 +112,22 @@ public partial class BMSFile
         return result;
     }
 
-    /// <summary>各小節の制御とノーツへ、小節内位置から確定した絶対時刻を設定します。</summary>
+    /// <summary>各小節の制御とノーツの絶対時刻を設定し、同じ時計から追加レイヤーの発火を返します。</summary>
     /// <remarks>
     /// 区間係数 <c>2,400,000,000 × L / b</c> は、0でない位置の進行に初めて必要になった時点で取得し、同じ有効BPMの区間で再利用します。
     /// BPMが変わったときは取得済みの係数を無効にするだけで先行計算しません。末尾のBPM 0のように係数を使わない小節を失敗させないためです。
     /// 小節ごとの作業状態は解析中のローカル変数に集約し、ノーツには元の位置と確定した絶対時刻だけを保持します。
     /// </remarks>
-    private void CalculateMeasureTiming()
+    private PlaybackBgaEvent[] CalculateMeasureTiming(List<ChartBga> upperBga)
     {
+        const long ticksPerMeasureAtBpmOne = 2_400_000_000L;
+        ChartBga[] bgaReferences = [.. upperBga.OrderBy(note => note.Measure).ThenBy(note => note.Position)];
+        var bgaEvents = new List<PlaybackBgaEvent>(bgaReferences.Length);
+        int bgaIndex = 0;
+
+        void AddBga(ChartBga note, TimeSpan time) =>
+            bgaEvents.Add(new PlaybackBgaEvent(time, BmpArray[IndexMapper[note.Id]]));
+
         BmsNumber currentBpm = Bpm.GetValueOrDefault();
         MinBpm = MaxBpm = currentBpm;
         for (int measureIndex = 0; measureIndex <= Measures.LastIndex; measureIndex++)
@@ -207,7 +215,7 @@ public partial class BMSFile
                     return accumulated;
                 }
 
-                Fraction ratio = coefficient ?? Ratio(2400000000L, measure.Length, report);
+                Fraction ratio = coefficient ?? Ratio(ticksPerMeasureAtBpmOne, measure.Length, report);
                 if (report)
                 {
                     coefficient = ratio;
@@ -228,6 +236,21 @@ public partial class BMSFile
                         ChartScroll scroll = scrolls[scrollIndex];
                         Fraction time = scroll.Position == control.Position ? groupTime : TimeAt(scroll.Position, report: false);
                         scrolls[scrollIndex++] = scroll with { Time = TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())) };
+                    }
+                    while (bgaIndex < bgaReferences.Length && bgaReferences[bgaIndex].Measure == measureIndex
+                        && bgaReferences[bgaIndex].Position <= control.Position)
+                    {
+                        ChartBga note = bgaReferences[bgaIndex++];
+                        // 音声・制御の処理を変えず、制御前の時刻を共有します。
+                        try
+                        {
+                            Fraction time = note.Position == control.Position ? groupTime : TimeAt(note.Position, report: false);
+                            AddBga(note, TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())));
+                        }
+                        catch (ArithmeticException)
+                        {
+                            // 追加レイヤーだけの位置の算術失敗は既存の時刻計算へ伝えません。
+                        }
                     }
                     // 同位置の全ノーツは制御前時刻です。制御自体には整数tickを逆流させません。
                     for (int laneIndex = 0; laneIndex < lanes.Length; laneIndex++)
@@ -297,6 +320,37 @@ public partial class BMSFile
                 Observe("control", accumulated);
             }
             Observe("measure-complete", accumulated);
+
+            if (measureIndex == Measures.LastIndex && bgaIndex < bgaReferences.Length)
+            {
+                // 追加レイヤーだけの後続小節は既存の終端を起点にし、小節を作らず通常の長さで時刻化します。
+                long lastBarLine = measure.BarLine[0].AbsoluteTime.Ticks;
+                Fraction? tailCoefficient = null;
+                while (bgaIndex < bgaReferences.Length)
+                {
+                    ChartBga note = bgaReferences[bgaIndex++];
+                    int fullMeasures = note.Measure - measureIndex - 1;
+                    try
+                    {
+                        long ticks = lastBarLine;
+                        if (fullMeasures != 0 || note.Position != Fraction.Zero)
+                        {
+                            Fraction ratio = tailCoefficient ??= Ratio(ticksPerMeasureAtBpmOne, 1L, report: false);
+                            if (fullMeasures != 0)
+                            {
+                                ticks = checked(ticks + fullMeasures * ratio.ToInt64());
+                            }
+                            ticks = checked(ticks + (note.Position * ratio).ToInt64());
+                        }
+                        AddBga(note, TimeSpan.FromTicks(ticks));
+                    }
+                    catch (ArithmeticException)
+                    {
+                        // 後続の表示だけでは到達できない時刻を除き、既存の曲終端を保持します。
+                    }
+                }
+            }
         }
+        return [.. bgaEvents];
     }
 }

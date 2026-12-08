@@ -14,8 +14,34 @@ public partial class BMSFile
     private bool displayHasSevenKeys;
     private PlaybackNoteKind displayLongNoteKind = PlaybackNoteKind.Long;
     private readonly Dictionary<int, List<ChartScroll>> displayScrolls = [];
+    private PlaybackBgaEvent[] displayBgaUpper = [];
 
     private readonly record struct ChartScroll(Fraction Position, double Value, TimeSpan Time = default);
+    private readonly record struct ChartBga(int Measure, Fraction Position, int Id);
+
+    private static void AddUpperBgaReferences(List<ChartBga> references, int measure, string data)
+    {
+        int count = data.Length / 2;
+        for (int i = 0; i < count; i++)
+        {
+            string id = data.Substring(i * 2, 2);
+            if (id != "00" && id.IsBMSBase64())
+            {
+                references.Add(new ChartBga(measure, new Fraction(i, count), BMSBase64.ToInt(id)));
+            }
+        }
+    }
+
+    private PlaybackBgaEvent[] CreateBgaLayer(Measure.AllNotes notes, CancellationToken cancellationToken)
+    {
+        var events = new List<PlaybackBgaEvent>();
+        foreach (Chart.Note note in notes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            events.Add(new PlaybackBgaEvent(note.AbsoluteTime, BmpArray[note.Index]));
+        }
+        return [.. events];
+    }
 
     private static int? GetDisplayScrollId(string id) =>
         id is not "00" && id.Length == 2 && char.IsAsciiLetterOrDigit(id[0]) && char.IsAsciiLetterOrDigit(id[1])
@@ -258,6 +284,11 @@ public partial class BMSFile
         }
 
         return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
-            notes.AsReadOnly(), measures.AsReadOnly(), controls.AsReadOnly());
+            notes.AsReadOnly(), measures.AsReadOnly(), controls.AsReadOnly())
+        {
+            Bga = new PlaybackBgaTimeline(blackKeyLayers: true,
+                CreateBgaLayer(Measures.BgaBaseNotes, cancellationToken),
+                CreateBgaLayer(Measures.BgaLayerNotes, cancellationToken), displayBgaUpper),
+        };
     }
 }

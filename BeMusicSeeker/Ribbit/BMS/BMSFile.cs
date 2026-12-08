@@ -1260,6 +1260,7 @@ public partial class BMSFile
 
     public string[] WavArray { get; private set; } = new string[4096];
 
+    /// <summary>採用した #BMP 定義の素材名です。宣言された拡張子を保ち、IDは他の資源と同じ基数で解決します。</summary>
     public string[] BmpArray { get; private set; } = new string[4096];
 
     /// <summary>拡張BPMの定義です。未定義はnullです。</summary>
@@ -1522,17 +1523,18 @@ public partial class BMSFile
         {
             throw new InvalidOperationException("Source cannot be null");
         }
-        bool preserveIndexCase = ParseMain(Source, randomPattern);
+        var upperBga = new List<ChartBga>();
+        bool preserveIndexCase = ParseMain(Source, randomPattern, upperBga);
         SetIndexEncoding(preserveIndexCase);
         ResolveNoteConflict();
-        CalculateTiming();
+        CalculateTiming(upperBga);
         if (Measures.LastIndex < 0)
         {
             throw new InvalidDataException("Invalid BMS File: " + Path);
         }
     }
 
-    private bool ParseMain(string source, Queue<int> pattern = null)
+    private bool ParseMain(string source, Queue<int> pattern, List<ChartBga> upperBga)
     {
         // 採用枝の最後の有効宣言を解析後へ渡し、宣言前の定義・ノート・LNOBJにも同じ解釈を適用します。
         bool preserveIndexCase = false;
@@ -1934,9 +1936,9 @@ public partial class BMSFile
                                                     if (s.IsBMSBase64())
                                                     {
                                                         int num3 = BMSBase64.ToInt(s);
-                                                        if (num3 != 0)
+                                                        if (num3 != 0 && Resources.AddFilePath(parameter) != null)
                                                         {
-                                                            BmpArray[num3] = Resources.AddFilePath(parameter) ?? BmpArray[num3];
+                                                            BmpArray[num3] = parameter;
                                                         }
                                                     }
                                                     break;
@@ -2025,6 +2027,9 @@ public partial class BMSFile
                                                                 list = Measures[num2].BgaLayer;
                                                                 type = Chart.Note.NoteType.BGA_LAYER;
                                                                 goto case "NOTE_COMMON";
+                                                            case "0A":
+                                                                AddUpperBgaReferences(upperBga, num2, parameter);
+                                                                goto end_IL_0c52;
                                                             case "01":
                                                                 list = Measures[num2].Bgm;
                                                                 type = Chart.Note.NoteType.BGM;
@@ -2773,7 +2778,7 @@ public partial class BMSFile
         }
     }
 
-    private void CalculateTiming()
+    private void CalculateTiming(List<ChartBga> upperBga)
     {
         if (Measures.LastIndex < 0)
         {
@@ -2858,7 +2863,7 @@ public partial class BMSFile
             NLogWrapper.GetLogger()?.Warn("BMS Parser: #BPM is not defined, set BPM=130");
             Bpm = new Fraction(130L);
         }
-        CalculateMeasureTiming();
+        displayBgaUpper = CalculateMeasureTiming(upperBga);
         if (MinBpm != Bpm || Bpm != MaxBpm)
         {
             Attribute |= Feature.SOFT_LANDING;

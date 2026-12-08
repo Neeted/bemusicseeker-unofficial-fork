@@ -69,4 +69,8 @@ internal sealed record PlaybackDisplayData(
     double MainBpm,
     IReadOnlyList<PlaybackDisplayNote> Notes,
     IReadOnlyList<PlaybackMeasureLine> Measures,
-    IReadOnlyList<PlaybackDisplayControl> Controls);
+    IReadOnlyList<PlaybackDisplayControl> Controls)
+{
+    /// <summary>採用した譜面と時計に対応する通常再生のBGAです。</summary>
+    internal PlaybackBgaTimeline Bga { get; init; } = PlaybackBgaTimeline.Empty;
+}

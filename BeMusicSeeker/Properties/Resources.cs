@@ -4122,6 +4122,9 @@ public class Resources
     /// <summary>不可視ノーツの表示リソースを取得します。</summary>
     public static string Playback_viewer_invisible => ResourceManager.GetString("Playback_viewer_invisible", resourceCulture);
 
+    /// <summary>BGAを表示する設定項目の文言を取得します。</summary>
+    public static string PlaybackViewerShowBga => ResourceManager.GetString("PlaybackViewerShowBga", resourceCulture);
+
     /// <summary>シークバーの表示リソースを取得します。</summary>
     public static string Playback_viewer_seek => ResourceManager.GetString("Playback_viewer_seek", resourceCulture);
 

@@ -68,6 +68,7 @@ internal sealed class PlaybackChartViewerData
     {
         cancellationToken.ThrowIfCancellationRequested();
         LaneMode = source.Mode;
+        Bga = source.Bga;
         Density = new PlaybackChartViewerDensity(source, cancellationToken);
         axes = new PlaybackChartViewerAxes(source, cancellationToken);
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
@@ -188,6 +189,9 @@ internal sealed class PlaybackChartViewerData
 
     /// <summary>描画面が採用する物理入力の配置です。</summary>
     internal PlaybackLaneMode LaneMode { get; }
+
+    /// <summary>表示中の譜面と同じ採用枝・時計で発火するBGAの時系列です。</summary>
+    internal PlaybackBgaTimeline Bga { get; }
 
     /// <summary>秒別密度です。グラフの横軸は再生の曲長に従います。</summary>
     internal PlaybackChartViewerDensity Density { get; }

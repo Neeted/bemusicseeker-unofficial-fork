@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -70,7 +71,8 @@ internal sealed class NullOutputPlaybackRuntime : IAudioPlaybackRuntime, IPlayba
                     }
                     if (first < 0) { return; }
                     int count = Math.Min(64 * channels, samples.Length - first);
-                    Completion.TrySetResult(new(rate, channels, ImmutableArray.Create(samples.Slice(first, count).ToArray())));
+                    long capturedAt = Stopwatch.GetTimestamp();
+                    Completion.TrySetResult(new(rate, channels, ImmutableArray.Create(samples.Slice(first, count).ToArray()), capturedAt));
                 }
                 catch (Exception failure) { Completion.TrySetException(failure); }
             }

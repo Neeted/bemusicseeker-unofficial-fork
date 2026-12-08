@@ -1,7 +1,7 @@
 #nullable enable
 namespace BeMusicSeeker.Models;
 
-/// <summary>譜面画面と既存シークの表示にだけ適用する共通設定です。</summary>
+/// <summary>内蔵の譜面・BGA・シークの表示に適用する全曲共通の設定です。</summary>
 internal sealed record PlaybackViewerPreferences
 {
     /// <summary>個別設定のない場合と既定値への復帰で用いる設定です。</summary>
@@ -12,4 +12,7 @@ internal sealed record PlaybackViewerPreferences
 
     /// <summary>標準シークの背面にノーツ密度を表示します。</summary>
     public bool UseDensity { get; init; }
+
+    /// <summary>大型の内蔵再生面で、譜面の右側にBGAを表示します。</summary>
+    public bool ShowBga { get; init; } = true;
 }

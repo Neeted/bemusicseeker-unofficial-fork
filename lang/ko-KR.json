@@ -1779,6 +1779,7 @@
   "Playback_viewer_scroll": "SCROLL 변화",
   "Playback_viewer_stop": "STOP",
   "Playback_viewer_invisible": "비가시 노트",
+  "PlaybackViewerShowBga": "BGA 표시",
   "Playback_viewer_seek": "탐색 막대",
   "Playback_viewer_standard": "표준",
   "Playback_viewer_density": "노트 밀도 표시",

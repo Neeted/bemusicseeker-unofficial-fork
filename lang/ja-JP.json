@@ -1779,6 +1779,7 @@
   "Playback_viewer_scroll": "SCROLL変化",
   "Playback_viewer_stop": "STOP",
   "Playback_viewer_invisible": "不可視ノーツ",
+  "PlaybackViewerShowBga": "BGAを表示",
   "Playback_viewer_seek": "シークバー",
   "Playback_viewer_standard": "標準",
   "Playback_viewer_density": "ノーツ密度付き",

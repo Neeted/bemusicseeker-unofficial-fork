@@ -61,7 +61,7 @@ internal static partial class BmsonPlaybackParser
             number = Number(value);
             return true;
         }
-        catch (Exception exception) when (exception is InvalidDataException or FormatException or ArithmeticException)
+        catch (Exception exception) when (exception is InvalidDataException or FormatException or ArithmeticException or InvalidOperationException)
         {
             // 表示にのみ使う値の不正は、パーサーの必須入力の失敗と分けます。
             return false;
@@ -121,12 +121,58 @@ internal static partial class BmsonPlaybackParser
         return [.. scrolls.OrderBy(scroll => scroll.Pulse)];
     }
 
+    private static BgaSource? ReadDisplayBga(JsonElement bga)
+    {
+        if (bga.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var names = new Dictionary<BigInteger, string>();
+        foreach (JsonElement header in DisplayArray(Alias(bga, "bga_header", "bgaHeader")))
+        {
+            JsonElement name = Get(header, "name");
+            if (name.ValueKind == JsonValueKind.String && TryDisplayPosition(Alias(header, "id", "ID"), out BigInteger id))
+            {
+                try
+                {
+                    if (name.GetString() is string fileName && !string.IsNullOrWhiteSpace(fileName))
+                    {
+                        names[id] = fileName;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // 宣言名の文字列を復号できない場合も、音声に必要な情報は有効です。
+                }
+            }
+        }
+
+        DisplayBgaEvent[] ReadLayer(JsonElement layer)
+        {
+            var events = new Dictionary<BigInteger, string?>();
+            foreach (JsonElement item in DisplayArray(layer))
+            {
+                if (TryDisplayPosition(Get(item, "y"), out BigInteger pulse)
+                    && TryDisplayPosition(Alias(item, "id", "ID"), out BigInteger id))
+                {
+                    events[pulse] = names.GetValueOrDefault(id);
+                }
+            }
+            return [.. events.OrderBy(entry => entry.Key).Select(entry => new DisplayBgaEvent(entry.Key, entry.Value))];
+        }
+
+        return new BgaSource(ReadLayer(Alias(bga, "bga_events", "bgaNotes")), ReadLayer(Alias(bga, "layer_events", "layerNotes")));
+    }
+
     private readonly record struct DisplayNote(int Lane, PlaybackNoteKind Kind, BigInteger Start, BigInteger End);
     private readonly record struct DisplayScroll(BigInteger Pulse, double Rate);
+    private readonly record struct DisplayBgaEvent(BigInteger Pulse, string? FileName);
+    private readonly record struct BgaSource(DisplayBgaEvent[] Base, DisplayBgaEvent[] Layer);
 
     // 解析済みの採否と時計を所有し、元のJSONやレーン競合の検索集合を再生中まで保持しません。
     private sealed class DisplaySource(PlaybackLaneMode mode, double initialBpm, PulseClock clock,
-        DisplayNote[] sourceNotes, BigInteger[]? linePulses, int generatedLineCount, DisplayScroll[] scrolls)
+        DisplayNote[] sourceNotes, BigInteger[]? linePulses, int generatedLineCount, DisplayScroll[] scrolls, BgaSource? bga)
     {
         private double BeatAt(BigInteger pulse) => (new Fraction(pulse, BigInteger.One) / clock.Resolution).ToDouble();
 
@@ -248,8 +294,31 @@ internal static partial class BmsonPlaybackParser
                 }
             }
 
+            PlaybackBgaEvent[] CreateBgaLayer(DisplayBgaEvent[] source)
+            {
+                var events = new List<PlaybackBgaEvent>(source.Length);
+                foreach (DisplayBgaEvent item in source)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        events.Add(new PlaybackBgaEvent(clock.TimeAt(item.Pulse).ToTimeSpan(), item.FileName));
+                    }
+                    catch (OverflowException)
+                    {
+                        // 音声の終端に含まれないBGAだけの位置は、再生可能な時計の範囲外なら省きます。
+                    }
+                }
+                return [.. events];
+            }
+
             return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
-                notes.AsReadOnly(), lines.AsReadOnly(), controls.AsReadOnly());
+                notes.AsReadOnly(), lines.AsReadOnly(), controls.AsReadOnly())
+            {
+                Bga = bga is BgaSource bgaSource
+                    ? new PlaybackBgaTimeline(blackKeyLayers: false, CreateBgaLayer(bgaSource.Base), CreateBgaLayer(bgaSource.Layer), [])
+                    : PlaybackBgaTimeline.Empty,
+            };
         }
     }
 }

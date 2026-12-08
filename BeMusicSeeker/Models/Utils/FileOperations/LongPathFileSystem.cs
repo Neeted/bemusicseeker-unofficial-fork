@@ -416,6 +416,69 @@ internal static class LongPathFileSystem
     private static extern bool ReadByHandleFileInformation(
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, out ByHandleFileInformation info);
 
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadDirectoryCaseSensitivity(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, int informationClass, out uint flags, uint size);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadVolumeFlags(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, IntPtr volumeName, uint volumeNameSize,
+        IntPtr serialNumber, IntPtr maximumComponentLength, out uint flags, IntPtr fileSystemName, uint fileSystemNameSize);
+
+    /// <summary>大小文字を無視して一致する正規化済みパスについて、表記が異なる要素だけ親ディレクトリの大小文字の規則を確認します。</summary>
+    /// <param name="requested">指定されたパスのうち、照合する全体またはディレクトリまでの部分です。</param>
+    /// <param name="knownPath">配置時に使った同じ長さのパスです。ドライブ名・UNC共有名はWindowsのルートとして照合済みです。</param>
+    internal static bool HasMatchingPathCasing(ReadOnlySpan<char> requested, string knownPath)
+    {
+        if (requested.SequenceEqual(knownPath)) { return true; }
+        int start = Path.GetPathRoot(knownPath).Length;
+        while (start < knownPath.Length)
+        {
+            int separator = knownPath.IndexOf(Path.DirectorySeparatorChar, start);
+            int end = separator < 0 ? knownPath.Length : separator;
+            if (!requested[start..end].SequenceEqual(knownPath.AsSpan(start, end - start))
+                && !AllowsCaseInsensitiveChildNames(Path.TrimEndingDirectorySeparator(knownPath[..start])))
+            {
+                return false;
+            }
+            start = end + 1;
+        }
+        return true;
+    }
+
+    /// <summary>Windowsで、子の名前を大小文字を区別せずに探せるディレクトリのときだけ真を返します。回収済みの一時子ディレクトリは、残る親から継承した規則を使います。</summary>
+    private static bool AllowsCaseInsensitiveChildNames(string directory)
+    {
+        const int fileCaseSensitiveInfo = 23;
+        const uint caseSensitiveDirectory = 1;
+        const uint volumeSupportsCaseSensitiveSearch = 1;
+
+        if (!OperatingSystem.IsWindows()) { return false; }
+        for (string current = directory; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+        {
+            using Microsoft.Win32.SafeHandles.SafeFileHandle handle = OpenDirectoryForIdentity(
+                ToExtendedPath(current), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                const int fileNotFound = 2;
+                const int pathNotFound = 3;
+                if (Marshal.GetLastWin32Error() is fileNotFound or pathNotFound) { continue; }
+                return false;
+            }
+            if (ReadDirectoryCaseSensitivity(handle, fileCaseSensitiveInfo, out uint directoryFlags, sizeof(uint)))
+            {
+                return (directoryFlags & caseSensitiveDirectory) == 0;
+            }
+
+            // FATなど、ディレクトリごとの規則を取得できなくても、大小を区別できないボリュームは判別できます。
+            return ReadVolumeFlags(handle, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint volumeFlags, IntPtr.Zero, 0)
+                && (volumeFlags & volumeSupportsCaseSensitiveSearch) == 0;
+        }
+        return false;
+    }
+
     /// <summary>
     /// ディレクトリのボリュームとファイルIDを読みます。既定は128bitのFileIdInfo(NTFS/ReFS)で、legacyではFileIdInfo非対応のFS(FAT・exFAT・一部のネットワーク共有)向けにBY_HANDLE_FILE_INFORMATIONの64bit索引を使います。
     /// 異なる方式の識別子は比較できないため、呼出し側が両パスを同じ方式で読みます。

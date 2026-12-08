@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Scenarios.Tests.Fixtures;
 using BeMusicSeeker.TestSupport.Files;
 using Ribbit.Media.Audio;
@@ -41,7 +42,14 @@ internal sealed class PlaybackScenarioFixture : IAsyncDisposable
         Directory.CreateDirectory(Root);
         Bms = Path.Combine(Root, "a.bms");
         NextBms = Path.Combine(Root, "b.bms");
-        File.WriteAllText(Bms, BmsText("A", "a.wav"));
+        if (temporaryPlayback)
+        {
+            File.WriteAllText(Bms, BmsText("A", "a.wav"));
+        }
+        else
+        {
+            WriteBmsWithBga(Bms);
+        }
         File.WriteAllText(NextBms, BmsText("B", "b.wav"));
         WriteWave(Path.Combine(Root, "a.wav"), 8192, -4096);
         WriteWave(Path.Combine(Root, "b.wav"), 4096, 12288);
@@ -67,6 +75,10 @@ internal sealed class PlaybackScenarioFixture : IAsyncDisposable
         startup = ScenarioStartupFixture.Create(Path.Combine(Profile, "config", "user.config"), Root, settings =>
         {
             settings.UsePlayeruBMplay = settings.UsePlayerBMIIDXView = settings.UsePlayerLR2body = false;
+            if (!temporaryPlayback)
+            {
+                settings.PlayerPanelState = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
+            }
             settings.AutoInstallAfterAutomaticEstimation = false;
             settings.DeletePendingPackageSourceAfterInstall = false;
             settings.SinglePlayMode = true;
@@ -76,8 +88,48 @@ internal sealed class PlaybackScenarioFixture : IAsyncDisposable
         });
     }
 
-    private static string BmsText(string title, string wave) =>
-        $"#PLAYER 1\n#TITLE {title}\n#ARTIST Playback fixture\n#BPM 120\n#PLAYLEVEL 1\n#RANK 2\n#WAV01 {wave}\n#00011:01\n#00111:01\n";
+    private static string BmsText(string title, string wave, string events = "#00011:01\n#00111:01\n") =>
+        $"#PLAYER 1\n#TITLE {title}\n#ARTIST Playback fixture\n#BPM 120\n#PLAYLEVEL 1\n#RANK 2\n#WAV01 {wave}\n{events}";
+
+    private static void WriteBmsWithBga(string chart)
+    {
+        string directory = Path.GetDirectoryName(chart) ?? throw new InvalidOperationException();
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "video", "rgb-h264.mp4"),
+            Path.Combine(directory, "rgb-h264.mp4"));
+        File.WriteAllBytes(Path.Combine(directory, "broken.png"), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        // 0秒の動画に0.5秒で破損と欠落の層を重ねます。実診断を観測してから最初のPCMを捕捉できるよう、唯一のキー音は8秒に置きます。
+        File.WriteAllText(chart, BmsText("A", "a.wav", """
+            #BMP01 rgb-h264.mp4
+            #BMP02 broken.png
+            #BMP03 missing.png
+            #00004:01
+            #00007:00020000
+            #0000A:00030000
+            #00411:01
+            """ + "\n"));
+    }
+
+    /// <summary>専有プロファイルで、0.5秒に始まる破損レイヤーの実復号エラーを確認します。</summary>
+    internal bool HasBrokenBgaDiagnostic()
+    {
+        const string marker = "playback_bga_decode_failed layer=1 start=00:00:00.5000000 ";
+        string path = Path.Combine(Profile, "log", "application.log");
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is string line)
+        {
+            if (line.Contains(marker, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static void WriteWave(string path, short left, short right)
     {

@@ -8,7 +8,10 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PlaybackViewerSettingsStoreTests
 {
-    /// <summary>譜面の寸法・注記と3方式の独立した速度を、一件の表示設定として新しい設定インスタンスから復元します。他の再生設定への上書きを検出します。</summary>
+    /// <summary>
+    /// 譜面の寸法・注記、3方式の速度とBGAの明示的なオフを保存し、新しい設定インスタンスから復元します。
+    /// BGAの項目がない旧設定は表示を既定のオンとし、旧設定の密度と他の再生設定を保ちます。
+    /// </summary>
     [TestMethod]
     public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
     {
@@ -20,10 +23,19 @@ public sealed class PlaybackViewerSettingsStoreTests
         settings.Save();
 
         var store = new SettingsPlaybackSettingsStore(() => settings);
-        Assert.AreEqual(PlaybackViewerPreferences.Default, store.LoadViewerPreferences());
+        PlaybackViewerPreferences initial = store.LoadViewerPreferences();
+        Assert.AreEqual(PlaybackViewerPreferences.Default, initial);
+        Assert.IsTrue(initial.ShowBga);
+        settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """{"UseDensity":true}"""));
+        Settings legacy = TestSettingsFactory.OpenSettings(path);
+        PlaybackViewerPreferences legacyPreferences = new SettingsPlaybackSettingsStore(() => legacy).LoadViewerPreferences();
+        Assert.IsTrue(legacyPreferences.UseDensity);
+        Assert.IsTrue(legacyPreferences.ShowBga);
+
         var requested = new PlaybackViewerPreferences
         {
             UseDensity = true,
+            ShowBga = false,
             Chart = new PlaybackChartViewerSettings
             {
                 Mode = PlaybackChartViewerMode.Beat,

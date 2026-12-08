@@ -12,6 +12,7 @@
   <ItemGroup>
     <Compile Include="../ModuleInitialization/UiModuleLifetime.cs" Link="Infrastructure/ModuleLifetime.cs" />
     <Compile Include="../ModuleInitialization/AssemblySettings.cs" Link="Infrastructure/AssemblySettings.cs" />
+    <None Include="../BeMusicSeeker.Windows.Tests/TestData/video/rgb-h264.mp4" Link="TestData/video/rgb-h264.mp4" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopyApplicationFixture" AfterTargets="Build">
     <Error Condition="'$(TargetDir)' == '' Or !$([System.IO.Path]::IsPathFullyQualified('$(TargetDir)'))" Text="Test output directory must be absolute and nonempty." />

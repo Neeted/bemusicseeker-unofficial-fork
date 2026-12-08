@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
+using Ribbit.BMS;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.ViewModels;
@@ -14,6 +15,8 @@ public sealed partial class PlaybackPanelViewModel
     private PlaybackViewerPreparation? viewerPreparation;
     private PlaybackViewerPlayback? viewerPlayback;
     private PlaybackViewerPreferences viewerPreferences;
+    private PlaybackBgaSession? bgaSession;
+    private Task bgaRelease = Task.CompletedTask;
 
     /// <summary>現在の再生に採用済みの内蔵譜面と時計です。準備中・停止中・別方式ではnullです。</summary>
     internal PlaybackViewerPlayback? ViewerPlayback
@@ -93,9 +96,10 @@ public sealed partial class PlaybackPanelViewModel
 
     private void PublishViewerPlayback(PlaybackViewerPlayback? playback)
     {
-        if (ReferenceEquals(Interlocked.Exchange(ref viewerPlayback, playback), playback))
+        lock (viewerPreparationGate)
         {
-            return;
+            if (ReferenceEquals(Interlocked.Exchange(ref viewerPlayback, playback), playback)) { return; }
+            ReleaseBgaSession();
         }
 
         try
@@ -108,5 +112,42 @@ public sealed partial class PlaybackPanelViewModel
             try { NLogWrapper.FileLogger?.Warn(failure, "playback_viewer notification failed"); }
             catch (Exception) { }
         }
+    }
+
+    /// <summary>大型パネルが表示中の曲と位置の画像を要求します。前曲の媒体を解放中は空で返します。</summary>
+    internal PlaybackBgaFrames ReadBgaFrames(PlaybackViewerPlayback playback, PlaybackBgaTimeline timeline, TimeSpan position, long revision)
+    {
+        lock (viewerPreparationGate)
+        {
+            if (!ReferenceEquals(playback, ViewerPlayback) || !timeline.HasEvents || !bgaRelease.IsCompleted)
+            {
+                return PlaybackBgaFrames.Empty;
+            }
+            bgaSession ??= new PlaybackBgaSession(timeline, playback.TemporaryBgaResources ?? new PlaybackBgaResources(playback.Chart.Path));
+            return bgaSession.Update(position, revision);
+        }
+    }
+
+    /// <summary>大パネルを閉じた曲の素材を解放します。旧Viewから遅れて届いた解除は新しい曲に作用しません。</summary>
+    internal void HideBga(PlaybackViewerPlayback? playback)
+    {
+        lock (viewerPreparationGate)
+        {
+            if (playback != null && ReferenceEquals(playback, viewerPlayback)) { ReleaseBgaSession(); }
+        }
+    }
+
+    // viewerPreparationGate 内でのみ呼びます。次の媒体を開く前に直前の読取りと解放が実際に終わるようにします。
+    private void ReleaseBgaSession()
+    {
+        if (bgaSession == null) { return; }
+        bgaRelease = bgaSession.CloseAsync();
+        bgaRelease.ObserveFault("PlaybackPanel.ReleaseBga");
+        bgaSession = null;
+    }
+
+    private Task CaptureBgaRelease()
+    {
+        lock (viewerPreparationGate) { return bgaRelease; }
     }
 }

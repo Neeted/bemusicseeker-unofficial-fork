@@ -5152,6 +5152,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_scroll" xml:space="preserve"><value>SCROLL変化</value></data>
   <data name="Playback_viewer_stop" xml:space="preserve"><value>STOP</value></data>
   <data name="Playback_viewer_invisible" xml:space="preserve"><value>不可視ノーツ</value></data>
+  <data name="PlaybackViewerShowBga" xml:space="preserve"><value>BGAを表示</value></data>
   <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
   <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
