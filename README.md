@@ -102,7 +102,7 @@ The project's first-party source code is distributed under the **MIT License**, 
 
 ### FFmpeg
 
-This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. The release package includes the corresponding source archive and build instructions in `third_party/ffmpeg/`. [FFmpeg source, license, and build instructions](https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/third_party/ffmpeg)
+This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. To get the corresponding source, license texts, and rebuild instructions, download `ffmpeg-9.1-source.zip` from **Assets** in the GitHub release with the same tag as your copy of BeMusicSeeker. [FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub Releases](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### Important Notice About BASS
 

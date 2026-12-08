@@ -12,7 +12,7 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class UpdaterDeploymentBoundaryTests
 {
-    /// <summary>実公開layoutの受理と全禁止配置の実混入・理由付き拒否を確認します。</summary>
+    /// <summary>実配布ZIPの必須資料とソースの分離、公開layoutの受理と禁止配置の理由付き拒否を確認します。</summary>
     [TestMethod]
     [TestCategory("ReleaseAcceptance")]
     public async Task PortablePackageLayoutValidatorAcceptsSelfContainedPublishOutput()
@@ -63,21 +63,17 @@ public sealed class UpdaterDeploymentBoundaryTests
             // publish出力にない配布資料は、検査対象のCurrent ZIPから展開する。
             using (ZipArchive package = ZipFile.OpenRead(catalog.Current.PackagePath))
             {
+                AssertNoFfmpegSourceEntries(package);
                 foreach (string relativePath in new[]
                 {
                     "ThirdPartyNotices.txt",
                     "ThirdPartyNotices.ja.txt",
                     "third_party/licenses/03-LGPL-2.1.txt",
-                    "third_party/ffmpeg/ffmpeg-9.1.tar.xz",
-                    "third_party/ffmpeg/build-sdk.sh",
-                    "third_party/ffmpeg/README.md",
-                    "third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt",
+                    "third_party/licenses/26-MinGW-w64-runtime.txt",
                 })
                 {
-                    if (package.GetEntry(relativePath) is not { } entry)
-                    {
-                        continue;
-                    }
+                    ZipArchiveEntry entry = package.GetEntry(relativePath)
+                        ?? throw new InvalidDataException("実配布ZIPに必須資料がありません: " + relativePath);
                     using CancellationTokenSource budget = DistributionValidation.CreateBudget(deadline, CancellationToken.None);
                     string path = Path.Combine(stagingDirectory, relativePath);
                     Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new InvalidDataException(relativePath));
@@ -85,6 +81,12 @@ public sealed class UpdaterDeploymentBoundaryTests
                     await using FileStream output = File.Create(path);
                     await input.CopyToAsync(output, budget.Token);
                 }
+            }
+            if (catalog.CurrentWithMetadata is { } metadata)
+            {
+                // ファイルの内容一致はcatalog側で検証済みです。空ディレクトリを含む配置を確認します。
+                using ZipArchive package = ZipFile.OpenRead(metadata.PackagePath);
+                AssertNoFfmpegSourceEntries(package);
             }
 
             // CreateProcessWのapplication指定はPATH探索しないため、元のpwshを同じ環境から絶対pathへ解決します。
@@ -176,7 +178,8 @@ public sealed class UpdaterDeploymentBoundaryTests
                 "x64/bassenc.dll",
                 "x64/bassmix.dll",
                 "x64/basswasapi.dll",
-                "OggVorbis.NET.dll"
+                "OggVorbis.NET.dll",
+                "ffmpeg-9.1-source.zip"
             };
             (string Path, bool IsDirectory, string MembershipPath, string FailurePath)[] forbiddenCases = forbiddenPaths
                 .Select(path => (
@@ -191,7 +194,8 @@ public sealed class UpdaterDeploymentBoundaryTests
                 .Concat(new[]
                 {
                     (Path: "x86/user-added.dll", IsDirectory: false, MembershipPath: "x86", FailurePath: "x86"),
-                    (Path: "libs/x86/user-added.dll", IsDirectory: false, MembershipPath: "libs/x86", FailurePath: "libs/x86")
+                    (Path: "libs/x86/user-added.dll", IsDirectory: false, MembershipPath: "libs/x86", FailurePath: "libs/x86"),
+                    (Path: "third_party/ffmpeg/extra/source.patch", IsDirectory: false, MembershipPath: "third_party/ffmpeg", FailurePath: "third_party/ffmpeg")
                 })
                 .ToArray();
             string forbiddenCaseExpression = "@("
@@ -275,6 +279,20 @@ public sealed class UpdaterDeploymentBoundaryTests
             await process.WaitForExitAsync(deadline);
         }
     }
+
+    private static void AssertNoFfmpegSourceEntries(ZipArchive package)
+    {
+        foreach (ZipArchiveEntry entry in package.Entries)
+        {
+            string name = entry.FullName.Replace('\\', '/').Trim('/');
+            Assert.IsFalse(name.Equals("third_party/ffmpeg", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("third_party/ffmpeg/", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("ffmpeg-9.1-source.zip", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("ffmpeg-9.1-source.zip/", StringComparison.OrdinalIgnoreCase),
+                "アプリZIPにFFmpegの対応ソース専用の配置が含まれています: " + entry.FullName);
+        }
+    }
+
     private static string EscapePowerShellLiteral(string value)
     {
         return value.Replace("'", "''", StringComparison.Ordinal);

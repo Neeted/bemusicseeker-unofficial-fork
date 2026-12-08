@@ -355,9 +355,12 @@ Copyright: FFmpeg contributors (see CREDITS and individual source notices)
 License: GNU Lesser General Public License version 2.1 or later (LGPL-2.1-or-later)
 License Text: third_party/licenses/03-LGPL-2.1.txt
 Upstream Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-Corresponding Source: third_party/ffmpeg/ffmpeg-9.1.tar.xz (unmodified)
-Build and replacement instructions, configuration, DLL versions and hashes:
-  third_party/ffmpeg/README.md
+Corresponding Source: Download ffmpeg-9.1-source.zip from Assets in the GitHub
+  release with the same tag as your copy of BeMusicSeeker.
+  https://github.com/Neeted/bemusicseeker-unofficial-fork/releases
+  The ZIP contains the unmodified third_party/ffmpeg/ffmpeg-9.1.tar.xz and
+  third_party/ffmpeg/README.md with build and replacement instructions,
+  configuration, DLL versions and hashes.
 Redistribution Notes:
 - BeMusicSeeker uses these FFmpeg libraries through the dynamically linked bms_video.dll.
   Users may replace the four FFmpeg DLLs with interface-compatible builds. Users
@@ -366,4 +369,4 @@ Redistribution Notes:
   The IJG-derived files jfdctfst.c, jfdctint_template.c and jrevdct.c are included
   as released by FFmpeg. Their headers carry the copyright and license notices.
 - The DLLs include portions of the MinGW-w64 runtime. See
-  third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt for the associated notices.
+  third_party/licenses/26-MinGW-w64-runtime.txt for the associated notices.

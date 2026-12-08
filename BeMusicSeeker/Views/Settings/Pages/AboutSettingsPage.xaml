@@ -12,7 +12,7 @@
           <Hyperlink NavigateUri="https://opensource.org/license/mit" RequestNavigate="hyperlinkRequestNavigate"><TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.About_mit_license_link, Mode=OneWay}" /></Hyperlink>
         </TextBlock>
         <TextBlock Margin="0,8,0,0" TextWrapping="Wrap">
-          <Hyperlink NavigateUri="https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/third_party/ffmpeg" RequestNavigate="hyperlinkRequestNavigate"><Run Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.About_ffmpeg_license_link, Mode=OneWay}" /></Hyperlink>
+          <Hyperlink NavigateUri="https://github.com/Neeted/bemusicseeker-unofficial-fork/releases" RequestNavigate="hyperlinkRequestNavigate"><Run Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.About_ffmpeg_license_link, Mode=OneWay}" /></Hyperlink>
         </TextBlock>
       </StackPanel>
     </settings:SettingsSection>

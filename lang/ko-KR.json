@@ -1109,7 +1109,7 @@
   "About_original_credit": "원작: Copyright © 2018 ribbit.xyz",
   "About_fork_credit": "포크 수정: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ",
   "About_mit_license_link": "MIT 라이선스 보기",
-  "About_ffmpeg_license_link": "LGPL 2.1 이상에 따라 FFmpeg 라이브러리를 사용합니다. 소스 코드 및 라이선스 보기",
+  "About_ffmpeg_license_link": "LGPL 2.1 이상에 따라 FFmpeg 라이브러리(© FFmpeg contributors)를 사용합니다. 라이선스 전문은 third_party/licenses/03-LGPL-2.1.txt에서 확인할 수 있습니다. 사용 중인 BeMusicSeeker와 태그가 같은 GitHub 릴리스의 Assets에서 ffmpeg-9.1-source.zip을 다운로드하세요.",
   "About_links": "링크",
   "About_project_link": "프로젝트 페이지",
   "About_original_site_link": "원본 사이트",

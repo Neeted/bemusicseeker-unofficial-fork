@@ -102,7 +102,7 @@
 
 ### FFmpeg
 
-このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。配布パッケージの `third_party/ffmpeg/` に対応ソースのアーカイブと再ビルド手順を同梱しています。[FFmpeg のソース、ライセンス、再ビルド手順](https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/third_party/ffmpeg)
+このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。対応ソース、ライセンス、再ビルド手順は、入手したアプリと同じタグの GitHub リリースの **Assets** から `ffmpeg-9.1-source.zip` をダウンロードして確認できます。[FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### BASSに関する重要事項
 

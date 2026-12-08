@@ -31,10 +31,7 @@ $script:RequiredThirdPartyFiles = @(
     "ThirdPartyNotices.txt",
     "ThirdPartyNotices.ja.txt",
     "third_party/licenses/03-LGPL-2.1.txt",
-    "third_party/ffmpeg/ffmpeg-9.1.tar.xz",
-    "third_party/ffmpeg/build-sdk.sh",
-    "third_party/ffmpeg/README.md",
-    "third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt"
+    "third_party/licenses/26-MinGW-w64-runtime.txt"
 )
 
 $script:RequiredLanguageFiles = @(
@@ -176,7 +173,9 @@ function Get-PortableForbiddenPaths {
         "update_backup",
         "update_work",
         "imported_metadata",
-        "chart-info-metadata.db"
+        "chart-info-metadata.db",
+        "third_party/ffmpeg",
+        "ffmpeg-9.1-source.zip"
     )
 }
 

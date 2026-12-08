@@ -354,9 +354,12 @@ GitHub リリース準備状況におけるアクション・サマリー
 ライセンス: GNU Lesser General Public License バージョン 2.1 以降（LGPL-2.1-or-later）
 ライセンス本文: third_party/licenses/03-LGPL-2.1.txt
 配布元のソース: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-対応ソース: third_party/ffmpeg/ffmpeg-9.1.tar.xz（無改変）
-再ビルド手順、差し替え方法、構成、各 DLL のバージョンとハッシュ:
-  third_party/ffmpeg/README.md
+対応ソース: 入手したアプリと同じタグの GitHub リリースの Assets から
+  ffmpeg-9.1-source.zip をダウンロードしてください。
+  https://github.com/Neeted/bemusicseeker-unofficial-fork/releases
+  ZIP に無改変の third_party/ffmpeg/ffmpeg-9.1.tar.xz が入っています。
+  再ビルド手順、差し替え方法、構成、各 DLL のバージョンとハッシュは、
+  ZIP 内の third_party/ffmpeg/README.md を参照してください。
 再配布時の注意:
 - BeMusicSeeker は bms_video.dll を介して FFmpeg のライブラリを動的リンクで使用します。
   利用者は4本の FFmpeg DLL をインターフェース互換のビルドに差し替えられます。
@@ -365,4 +368,4 @@ GitHub リリース準備状況におけるアクション・サマリー
   同グループ由来の jfdctfst.c、jfdctint_template.c、jrevdct.c は FFmpeg の配布元の版を使用しています。
   著作権とライセンスは各ファイルの冒頭を参照してください。
 - DLL には MinGW-w64 ランタイムの一部が含まれます。
-  著作権とライセンスは third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt を参照してください。
+  著作権とライセンスは third_party/licenses/26-MinGW-w64-runtime.txt を参照してください。

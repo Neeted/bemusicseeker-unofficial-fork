@@ -1109,7 +1109,7 @@
   "About_original_credit": "原作：Copyright © 2018 ribbit.xyz",
   "About_fork_credit": "分支修改：Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ",
   "About_mit_license_link": "檢視 MIT 授權",
-  "About_ffmpeg_license_link": "本軟體使用以 LGPL 2.1 或更新版本授權的 FFmpeg 函式庫。檢視原始碼與授權條款。",
+  "About_ffmpeg_license_link": "本軟體使用以 LGPL 2.1 或更新版本授權的 FFmpeg 函式庫（© FFmpeg contributors）。授權條款全文見 third_party/licenses/03-LGPL-2.1.txt。請開啟與您取得的 BeMusicSeeker 具有相同標籤的 GitHub 發行版本，在 Assets 中下載 ffmpeg-9.1-source.zip。",
   "About_links": "連結",
   "About_project_link": "專案頁面",
   "About_original_site_link": "原始網站",

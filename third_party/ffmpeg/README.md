@@ -1,10 +1,10 @@
 # FFmpeg 9.1 の対応ソースと再ビルド
 
-BeMusicSeeker は、動画の復号と画素形式の変換に FFmpeg 9.1 の Windows x64 共有ライブラリを使用します。配布 DLL には GNU Lesser General Public License バージョン 2.1 以降（LGPL-2.1-or-later）が適用されます。出典、著作権表示、ライセンス本文を参照できます。[FFmpeg のライセンス案内](https://ffmpeg.org/legal.html)、[同梱 LGPL 2.1 本文](../licenses/03-LGPL-2.1.txt)、[第三者通知](../../ThirdPartyNotices.ja.txt)
+BeMusicSeeker は、動画の復号と画素形式の変換に FFmpeg 9.1 の Windows x64 共有ライブラリを使用します。配布 DLL には GNU Lesser General Public License バージョン 2.1 以降（LGPL-2.1-or-later）が適用されます。出典と著作権表示は対応ソース内で確認できます。[FFmpeg のライセンス案内](https://ffmpeg.org/legal.html)、[同梱 LGPL 2.1 本文](../licenses/03-LGPL-2.1.txt)
 
 ## 配布ファイルと対応ソース
 
-配布パッケージの `libs/x64/` には次の4本が入ります。
+アプリの ZIP の `libs/x64/` には次の4本と `bms_video.dll` が入ります。対応ソースと再ビルドに必要なファイルは、入手したアプリと同じタグの GitHub リリースの **Assets** にある `ffmpeg-9.1-source.zip` で配布します。[GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 | DLL | ライブラリのバージョン | サイズ (B) | SHA-256 |
 | --- | --- | ---: | --- |
@@ -17,16 +17,18 @@ BeMusicSeeker は、動画の復号と画素形式の変換に FFmpeg 9.1 の Wi
 
 採用したビルドでは、ローカルファイルから動画を読み込み、ソフトウェアで復号します。FFmpeg の GPL・バージョン3・nonfree オプションと外部ライブラリの自動検出を無効にしています。有効な入力形式、デコーダー、パーサーと、その他の構成オプションはスクリプト内の `configure` 呼び出しに記載しています。[ビルドスクリプト](build-sdk.sh)
 
-DLL に含まれる MinGW-w64 ランタイムの著作権表示とライセンスを同梱しています。ソースのリビジョンは llvm-mingw 20240619 のビルドスクリプトで指定されています。[ランタイムのライセンス](COPYING.MinGW-w64-runtime.txt)、[MinGW-w64 のソース](https://github.com/mingw-w64/mingw-w64/tree/7c9cfe6708cafc83c14a2654308b2db62b126eae)、[llvm-mingw のビルドスクリプト](https://github.com/mstorsjo/llvm-mingw/blob/20240619/build-mingw-w64.sh)
+DLL に含まれる MinGW-w64 ランタイムの著作権表示とライセンスを同梱しています。ソースのリビジョンは llvm-mingw 20240619 のビルドスクリプトで指定されています。[ランタイムのライセンス](../licenses/26-MinGW-w64-runtime.txt)、[MinGW-w64 のソース](https://github.com/mingw-w64/mingw-w64/tree/7c9cfe6708cafc83c14a2654308b2db62b126eae)、[llvm-mingw のビルドスクリプト](https://github.com/mstorsjo/llvm-mingw/blob/20240619/build-mingw-w64.sh)
 
 ## 再ビルド
 
-Ubuntu 20.04 x86_64 で Bash、GNU make、GCC、tar、xz、Perl を使用します。空の作業ディレクトリに、同梱の `ffmpeg-9.1.tar.xz` と `build-sdk.sh`、次の2つのアーカイブを置きます。
+Ubuntu 20.04 x86_64 で Bash、GNU make、GCC、tar、xz、Perl を使用します。空の作業ディレクトリに、ソース ZIP 内の `third_party/ffmpeg/` から `ffmpeg-9.1.tar.xz` と `build-sdk.sh` をコピーし、次の2つのアーカイブも置きます。
 
 | 入力 | SHA-256 |
 | --- | --- |
 | [llvm-mingw 20240619 UCRT Ubuntu 20.04 x86_64](https://github.com/mstorsjo/llvm-mingw/releases/download/20240619/llvm-mingw-20240619-ucrt-ubuntu-20.04-x86_64.tar.xz) | `27d33157cc252c29ad6f777a96a0d94176fea1b534ff09b5071485def143b90e` |
 | [NASM 2.16.03](https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz) | `1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148` |
+
+作業ディレクトリで次を実行します。
 
 ```sh
 tar --no-same-owner -xf ffmpeg-9.1.tar.xz
@@ -43,6 +45,6 @@ JOBS=2 bash build-sdk.sh build
 
 ## DLL の差し替え
 
-アプリを終了し、配布パッケージの `libs/x64/` にある4本の FFmpeg DLL を、元のファイル名を保ってインターフェース互換の Windows x64 ビルドで置き換えてからアプリを再起動します。アプリは同じディレクトリの `bms_video.dll` を介して FFmpeg を動的にリンクします。ブリッジの再ビルドに必要なソースと手順はプロジェクトのリポジトリにあります。[VideoBridge のソースと手順](https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/native/VideoBridge)
+アプリを終了し、配布パッケージの `libs/x64/` にある4本の FFmpeg DLL を、元のファイル名を保ってインターフェース互換の Windows x64 ビルドで置き換えてからアプリを再起動します。アプリは同じディレクトリの `bms_video.dll` を介して FFmpeg を動的にリンクします。ブリッジのソースと再ビルド手順も、展開したソース ZIP で確認できます。[VideoBridge のソースと手順](../../native/VideoBridge/README.md)
 
 利用者自身の使用を目的とする改変と、その改変のデバッグに必要なリバースエンジニアリングが認められています。
