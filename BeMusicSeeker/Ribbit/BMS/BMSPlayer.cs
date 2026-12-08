@@ -15,9 +15,11 @@ namespace Ribbit.BMS;
 /// <typeparam name="TImageLoader">譜面画像を表示・解放するloader。</typeparam>
 public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader : class, IImageLoader
 {
-    private sealed class BgaNoteQueue(IEnumerable<BMSFile.Chart.Note> source)
+    private sealed class BgaNoteQueue(IEnumerable<BMSFile.Chart.Note> source, Lr2PlaybackClock lr2Clock)
     {
-        private readonly BMSFile.Chart.Note[] notes = [.. source];
+        private readonly BMSFile.Chart.Note[] notes = lr2Clock == null
+            ? [.. source]
+            : [.. source.Where(note => lr2Clock.IsDispatched(note.AbsoluteTime)).OrderBy(note => note.AbsoluteTime)];
         private int index;
 
         public void Reset() => index = 0;
@@ -323,9 +325,10 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         displayIndex = new BMSPlayerDisplayIndex(chart);
         // 音声専用プレイヤーでは画像イベントを処理するローダーが作られません。
         BMSFile.Measure bgaMeasures = HasBgaLoaders ? Bms?.Measures : null;
-        bgaBaseNotes = new BgaNoteQueue(bgaMeasures?.BgaBaseNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        bgaPoorNotes = new BgaNoteQueue(bgaMeasures?.BgaPoorNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        bgaLayerNotes = new BgaNoteQueue(bgaMeasures?.BgaLayerNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
+        Lr2PlaybackClock lr2Clock = Bms?.Lr2Clock;
+        bgaBaseNotes = new BgaNoteQueue(bgaMeasures?.BgaBaseNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
+        bgaPoorNotes = new BgaNoteQueue(bgaMeasures?.BgaPoorNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
+        bgaLayerNotes = new BgaNoteQueue(bgaMeasures?.BgaLayerNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
         InitializeLoaders();
         durationProvider = () => TimeSpan.FromTicks(System.Math.Max(BmsDuration.Ticks, System.Math.Max(BgaDuration.Ticks, MusicDuration.Ticks)));
         MusicDuration = TimeSpan.Zero;

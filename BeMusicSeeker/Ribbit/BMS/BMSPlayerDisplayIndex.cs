@@ -15,20 +15,28 @@ internal sealed class BMSPlayerDisplayIndex
     private readonly ControlState[] controls;
     private readonly TimeSpan[] measureStarts;
 
-    /// <summary>解析で確定したレーンの時刻と、元の制御順での適用結果を索引にします。</summary>
+    /// <summary>採用時計の判定・制御と移動可能な小節頭を、曲内時刻で検索できるようにします。</summary>
     internal BMSPlayerDisplayIndex(PlaybackChart chart)
     {
-        InitialBpm = chart.DisplayBpm;
+        Lr2PlaybackClock? clock = chart.Bms?.Lr2Clock;
+        InitialBpm = clock == null ? chart.DisplayBpm : GetLr2DisplayBpm(chart.DisplayBpm);
         if (chart.Bms is BMSFile bms)
         {
             BMSFile.Measure measures = bms.Measures;
-            // 解析後の各レーンは時刻順です。DPの同時打点とLNの両端も一件ずつ保持します。
-            countTimesByLane = measures.VisibleNotes1P.Concat(measures.VisibleNotes2P)
-                .Concat(measures.LongNotes1P).Concat(measures.LongNotes2P)
-                .Select(lane => lane.Select(note => note.AbsoluteTime).ToArray())
-                .Where(times => times.Length != 0).ToArray();
-            controls = IndexBmsControls(measures);
-            measureStarts = measures.Select(measure => measure.Time).ToArray();
+            IEnumerable<BMSFile.Measure.AllNotes> lanes = measures.VisibleNotes1P.Concat(measures.VisibleNotes2P)
+                .Concat(measures.LongNotes1P).Concat(measures.LongNotes2P);
+            // DPの同時打点とLNの両端も一件ずつ保持します。負STOPの後は譜面順と時刻順が異なります。
+            countTimesByLane = clock == null
+                ? lanes.Select(lane => lane.Select(note => note.AbsoluteTime).ToArray())
+                    .Where(times => times.Length != 0).ToArray()
+                : [lanes.SelectMany(lane => lane).Select(note => note.AbsoluteTime)
+                    .Where(clock.IsDispatched).Order().ToArray()];
+            controls = IndexBmsControls(measures, clock);
+            IEnumerable<TimeSpan> starts = measures.Select(measure => measure.Time);
+            // 負STOPで曲の先頭より前へずれた線にはシークできません。
+            measureStarts = clock == null
+                ? starts.ToArray()
+                : starts.Where(time => time >= TimeSpan.Zero && clock.IsDispatched(time)).Order().ToArray();
         }
         else
         {
@@ -67,8 +75,11 @@ internal sealed class BMSPlayerDisplayIndex
         }
 
         ControlState state = controls[count - 1];
-        TimeSpan elapsed = time - state.Time;
-        TimeSpan stopRemaining = state.StopRemaining > elapsed ? state.StopRemaining - elapsed : TimeSpan.Zero;
+        // 負STOPの結果、制御時刻が負でも、正の経過時間全体をTimeSpanとして作る必要はありません。
+        ulong elapsedTicks = unchecked((ulong)(time.Ticks - state.Time.Ticks));
+        TimeSpan stopRemaining = state.StopRemaining.Ticks > 0 && (ulong)state.StopRemaining.Ticks > elapsedTicks
+            ? TimeSpan.FromTicks(state.StopRemaining.Ticks - (long)elapsedTicks)
+            : TimeSpan.Zero;
         return (state.Bpm, state.Measure, stopRemaining);
     }
 
@@ -80,27 +91,43 @@ internal sealed class BMSPlayerDisplayIndex
         return index >= 0 && index < measureStarts.Length ? measureStarts[index] : null;
     }
 
-    private ControlState[] IndexBmsControls(BMSFile.Measure measures)
+    private static double GetLr2DisplayBpm(double bpm) => System.Math.Truncate(System.Math.Abs(bpm));
+
+    private ControlState[] IndexBmsControls(BMSFile.Measure measures, Lr2PlaybackClock? clock)
     {
+        IEnumerable<Note> ordered = measures.ControlNotes;
+        if (clock != null)
+        {
+            ordered = ordered.Where(control => clock.IsDispatched(control.AbsoluteTime))
+                .OrderBy(control => control.AbsoluteTime);
+        }
+
         var states = new List<ControlState>();
         int measure = 0;
         double bpm = InitialBpm;
-        foreach (Note control in measures.ControlNotes)
+        foreach (Note control in ordered)
         {
             TimeSpan stop = TimeSpan.Zero;
             switch (control.Type)
             {
                 case Note.NoteType.BAR_LINE:
-                    if (measure < measures.LastIndex)
+                    if (clock == null)
                     {
-                        measure++;
+                        if (measure < measures.LastIndex)
+                        {
+                            measure++;
+                        }
+                    }
+                    else if (control.Measure.Index < measures.LastIndex)
+                    {
+                        measure = control.Measure.Index + 1;
                     }
                     break;
                 case Note.NoteType.BPM when control.Value is int standardBpm:
                     bpm = standardBpm;
                     break;
                 case Note.NoteType.EX_BPM when control.Value is BmsNumber extendedBpm:
-                    bpm = extendedBpm.ToDouble();
+                    bpm = clock == null ? extendedBpm.ToDouble() : GetLr2DisplayBpm(extendedBpm.ToDouble());
                     break;
                 case Note.NoteType.STOP when control.Value is TimeSpan duration:
                     stop = duration;

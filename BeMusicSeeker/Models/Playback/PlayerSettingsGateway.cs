@@ -1,6 +1,7 @@
 using System;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using Ribbit.BMS;
 using Ribbit.Media.Audio;
 
 namespace BeMusicSeeker.Models;
@@ -156,6 +157,7 @@ internal sealed class PlayerSettingsSnapshot
     /// <summary>通常再生開始時の設定を捕捉し、変更不能な出力要求を作成します。</summary>
     /// <param name="sampleRateConversionQuality">捕捉するSRC品質です。</param>
     /// <param name="playerMixerThreadCount">捕捉する1～4のnativeミキサーthread数です。</param>
+    /// <param name="internalBmsPlaybackTimingMode">捕捉する内蔵プレイヤーのBMS系譜面の再生タイミングです。</param>
     internal PlayerSettingsSnapshot(
         AudioDriver playerDriver,
         string playerDevice,
@@ -169,7 +171,8 @@ internal sealed class PlayerSettingsSnapshot
         bool isSaveLr2bodyWindowPosition,
         WindowPlacement lr2bodyWindowPlacement,
         int sampleRateConversionQuality = AudioResamplingQuality.Default,
-        int playerMixerThreadCount = BassMixerThreadConfigurator.RealtimeDefaultThreadCount)
+        int playerMixerThreadCount = BassMixerThreadConfigurator.RealtimeDefaultThreadCount,
+        BmsPlaybackTimingMode internalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard)
     {
         AudioOutputSelection normalized = AudioDriverPolicy.NormalizePersistedSelection(
             new AudioOutputSelection(playerDriver, playerDevice, playerDeviceName));
@@ -181,6 +184,7 @@ internal sealed class PlayerSettingsSnapshot
         PlayerBufferSize = playerBufferSize;
         PlayerWASAPIParam = playerWasapiParam;
         PlayerVolume = playerVolume;
+        InternalBmsPlaybackTimingMode = internalBmsPlaybackTimingMode;
         SampleRateConversionQuality = AudioResamplingQuality.Validate(sampleRateConversionQuality);
         PlayerMixerThreadCount = BassMixerThreadConfigurator.ValidateRealtimeThreadCount(playerMixerThreadCount);
         AudioOutputRequest = new AudioOutputRequest(
@@ -214,6 +218,9 @@ internal sealed class PlayerSettingsSnapshot
     internal bool PlayerWASAPIParam { get; }
 
     internal int PlayerVolume { get; }
+
+    /// <summary>再生開始または先読みの準備時に捕捉した、内蔵プレイヤーのBMS系譜面の再生タイミングです。</summary>
+    internal BmsPlaybackTimingMode InternalBmsPlaybackTimingMode { get; }
 
     /// <summary>再生session用に捕捉したサンプルレート変換品質を取得します。</summary>
     internal int SampleRateConversionQuality { get; }
@@ -277,7 +284,8 @@ internal sealed class SettingsPlayerSettingsGateway : IPlayerSettingsGateway
             values.IsSaveLR2bodyWindowPosition,
             Win32WindowPlacementAdapter.FromNative(values.LR2bodyWindowPlacement),
             values.PlayerResamplingQuality,
-            values.PlayerMixerThreadCount);
+            values.PlayerMixerThreadCount,
+            values.InternalBmsPlaybackTimingMode);
     }
 
     /// <summary>Updates runtime placement without requesting persistence during player cleanup.</summary>

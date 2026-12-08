@@ -41,11 +41,20 @@ internal sealed class PlaybackChartViewerAxes
     private readonly ClockAnchor[] clock;
     private readonly ScrollAnchor[] scroll;
     private readonly double mainBpm;
+    private readonly Lr2PlaybackClock? lr2Clock;
 
     /// <summary>制御は元譜面の拍順で受け取ります。</summary>
     internal PlaybackChartViewerAxes(PlaybackDisplayData source, CancellationToken cancellationToken)
     {
         mainBpm = source.MainBpm;
+        lr2Clock = source.Lr2Clock;
+        if (lr2Clock != null)
+        {
+            clock = [];
+            scroll = [];
+            return;
+        }
+
         var clockAnchors = new List<ClockAnchor> { new(0, TimeSpan.Zero, 0, source.InitialBpm) };
         var scrollAnchors = new List<ScrollAnchor> { new(0, 0, 1) };
         foreach (PlaybackDisplayControl control in source.Controls)
@@ -146,6 +155,11 @@ internal sealed class PlaybackChartViewerAxes
 
     private double BeatAt(TimeSpan position)
     {
+        if (lr2Clock != null)
+        {
+            return lr2Clock.GetBeatAt(position);
+        }
+
         int left = 0;
         int right = clock.Length;
         while (left < right)
@@ -192,6 +206,11 @@ internal sealed class PlaybackChartViewerAxes
         if (!double.IsFinite(beat))
         {
             return double.NaN;
+        }
+
+        if (lr2Clock != null)
+        {
+            return beat;
         }
 
         int left = 0;

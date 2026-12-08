@@ -15,6 +15,9 @@ internal enum PlaybackControlKind { Bpm, Stop, BarLine, InitialBarLine }
 /// <summary>表示専用の時刻確定済み制御です。音声時計を再計算しません。</summary>
 internal readonly record struct PlaybackControl(PlaybackTime Time, PlaybackControlKind Kind, double Bpm, PlaybackTime Stop);
 
+/// <summary>BMSを内蔵再生するときに選ぶ時計です。bmsonは専用時計を使います。</summary>
+internal enum BmsPlaybackTimingMode { Standard, Lr2 }
+
 /// <summary>BMSとbmsonの一回の解析結果を、音声・表示・書出しへ渡す変更不能の境界です。</summary>
 public sealed class PlaybackChart
 {
@@ -89,8 +92,12 @@ public sealed class PlaybackChart
     }
 
     /// <summary>実pathの形式を選択し、一回だけ解析します。metadata用parserは使いません。</summary>
-    public static PlaybackChart Load(string path) => string.Equals(System.IO.Path.GetExtension(path), ".bmson", StringComparison.OrdinalIgnoreCase)
-        ? BmsonPlaybackParser.Load(path) : FromBms(new BMSFile(path));
+    public static PlaybackChart Load(string path) => Load(path, BmsPlaybackTimingMode.Standard);
+
+    /// <summary>BMS系は曲開始時に選んだ時計を使い、bmsonは専用時計で一回だけ解析します。</summary>
+    internal static PlaybackChart Load(string path, BmsPlaybackTimingMode mode) =>
+        string.Equals(System.IO.Path.GetExtension(path), ".bmson", StringComparison.OrdinalIgnoreCase)
+            ? BmsonPlaybackParser.Load(path) : FromBms(new BMSFile(path, mode));
     /// <summary>既存BMSの時刻と五群の列挙順を変更せず共通境界へ投影します。</summary>
     public static PlaybackChart FromBms(BMSFile bms)
     {

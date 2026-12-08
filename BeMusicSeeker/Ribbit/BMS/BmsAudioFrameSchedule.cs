@@ -316,15 +316,23 @@ internal sealed class BmsAudioFrameSchedule
         return low;
     }
 
-    /// <summary>発音対象五群をBMSPlayerの進行順・lane順で一度だけ列挙します。</summary>
+    /// <summary>採用時計で配送される発音対象五群を、譜面順・レーン順で列挙します。</summary>
     internal static IEnumerable<BMSFile.Chart.Note> EnumerateAudioNotes(BMSFile bms)
     {
         ArgumentNullException.ThrowIfNull(bms);
-        foreach (BMSFile.Chart.Note note in bms.Measures.BgmNotes)
+        IEnumerable<BMSFile.Chart.Note> notes = EnumerateBmsAudioNotes(bms.Measures);
+        return bms.Lr2Clock is Lr2PlaybackClock clock
+            ? notes.Where(note => clock.IsDispatched(note.AbsoluteTime))
+            : notes;
+    }
+
+    private static IEnumerable<BMSFile.Chart.Note> EnumerateBmsAudioNotes(BMSFile.Measure measures)
+    {
+        foreach (BMSFile.Chart.Note note in measures.BgmNotes)
         {
             yield return note;
         }
-        foreach (BMSFile.Measure.AllNotes lane in bms.Measures.LongNotes1P)
+        foreach (BMSFile.Measure.AllNotes lane in measures.LongNotes1P)
         {
             foreach (BMSFile.Chart.Note note in lane)
             {
@@ -334,7 +342,7 @@ internal sealed class BmsAudioFrameSchedule
                 }
             }
         }
-        foreach (BMSFile.Measure.AllNotes lane in bms.Measures.LongNotes2P)
+        foreach (BMSFile.Measure.AllNotes lane in measures.LongNotes2P)
         {
             foreach (BMSFile.Chart.Note note in lane)
             {
@@ -344,14 +352,14 @@ internal sealed class BmsAudioFrameSchedule
                 }
             }
         }
-        foreach (BMSFile.Measure.AllNotes lane in bms.Measures.VisibleNotes1P)
+        foreach (BMSFile.Measure.AllNotes lane in measures.VisibleNotes1P)
         {
             foreach (BMSFile.Chart.Note note in lane)
             {
                 yield return note;
             }
         }
-        foreach (BMSFile.Measure.AllNotes lane in bms.Measures.VisibleNotes2P)
+        foreach (BMSFile.Measure.AllNotes lane in measures.VisibleNotes2P)
         {
             foreach (BMSFile.Chart.Note note in lane)
             {

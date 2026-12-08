@@ -73,6 +73,27 @@ public sealed class BMSAutoPlayWriterTests
         failure?.Throw();
     }
 
+    /// <summary>特殊STOPの譜面も書き出しは標準時刻を使い、発音位置と最後の音源EOFを出力WAVに保ちます。</summary>
+    [TestMethod]
+    public void WriterKeepsStandardTimingForLr2SpecialStop()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("special-stop.bms");
+        Lr2SpecialStopAudioFixture.Write(path);
+        const string outputName = "standard";
+        using var writer = new BMSAutoPlayWriter(PlaybackChart.Load(path));
+        writer.LoadResources();
+        writer.Write(EncoderType.WAVE, 0.4f, directory.File(outputName), BMSAutoPlayWriter.Normalization.NONE);
+        AudioTestWaveFile wave = AudioTestWaveFileReader.Read(File.ReadAllBytes(directory.File(outputName + ".wav")));
+        Assert.AreEqual(58800, wave.DataLength / (wave.Channels * sizeof(float)));
+        foreach ((int start, float sample) in new[] { (45600, 0.0625f), (46800, 0.125f), (48000, 0.1875f), (49200, 0.25f) })
+        {
+            Assert.AreEqual(0f, ReadFloatSample(wave, start - 1, 0), 1e-6f);
+            Assert.AreEqual(sample * 0.16f, ReadFloatSample(wave, start, 0), 1e-6f);
+        }
+        Assert.AreEqual(0.04f, ReadFloatSample(wave, 58799, 0), 1e-6f);
+    }
+
     /// <summary>bmson継続ノートの挿入は昇降rateでも物理PCMとEOFを変えず、最初の継続指定と後続継続で二重発音しない。</summary>
     /// <remarks>実NULL_DEVICEの共通譜面読込み・描画・encoder保存を接続し、native PCMと出力副作用を検査するため共有native状態を直列所有する。</remarks>
     [TestMethod]

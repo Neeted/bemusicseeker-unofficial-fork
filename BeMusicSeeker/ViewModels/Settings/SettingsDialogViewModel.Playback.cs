@@ -4,6 +4,7 @@ using System.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using BmsPlaybackTimingMode = Ribbit.BMS.BmsPlaybackTimingMode;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -11,6 +12,22 @@ public partial class SettingsDialogViewModel
 {
     /// <summary>一覧試聴で内蔵プレイヤーを選択します。</summary>
     public bool UseInternalPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Internal; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Internal); }
+
+    /// <summary>内蔵プレイヤーで次のBMS系譜面から使う再生タイミングを選択し、当該項目だけを保存します。</summary>
+    public int InternalBmsPlaybackTimingIndex
+    {
+        get => ApplicationSettings.InternalBmsPlaybackTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
+        set
+        {
+            if (value is not (0 or 1) || !IsIndependentSectionEnabled) { return; }
+            BmsPlaybackTimingMode mode = value == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard;
+            if (ApplicationSettings.InternalBmsPlaybackTimingMode != mode
+                && TryCommitSetting(nameof(InternalBmsPlaybackTimingIndex), (nameof(Settings.InternalBmsPlaybackTimingMode), mode)))
+            {
+                RaisePropertyChanged(nameof(InternalBmsPlaybackTimingIndex));
+            }
+        }
+    }
 
     /// <summary>一覧試聴でmBMplayを選択します。</summary>
     public bool UsePlayerMbmplay { get => playbackPlayerCandidate == PlaybackPlayerKind.Mbmplay; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Mbmplay); }

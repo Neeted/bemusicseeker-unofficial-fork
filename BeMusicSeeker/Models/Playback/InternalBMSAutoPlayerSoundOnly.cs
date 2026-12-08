@@ -87,7 +87,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     /// <param name="audioPlaybackRuntime">音声出力runtimeです。</param>
     /// <param name="exitEventDispatcher">指定時は捕捉した終了callbackをdispatchします。未指定なら直接呼び出します。</param>
     /// <param name="songPreparation">解析と復号の準備境界です。未指定なら現在のsessionで共通loaderを使います。</param>
-    /// <param name="autoPlayerFactory">指定時は曲pathからplayerを作成します。未指定なら通常のBMS parserとplayerを使います。</param>
+    /// <param name="autoPlayerFactory">指定時は譜面パスからプレイヤーを作成します。未指定なら開始時のタイミング方式で譜面を読み込みます。</param>
     /// <param name="outputReadyTimeout">初回出力観測だけの待機上限です。通常は10秒、期限失敗の検査でのみ差し替えます。</param>
     internal InternalBMSAutoPlayerSoundOnly(
         IPlayerSettingsGateway playerSettingsGateway,
@@ -103,13 +103,12 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             ?? throw new ArgumentNullException(nameof(audioPlaybackRuntime));
         this.exitEventDispatcher = exitEventDispatcher;
         this.outputReadyTimeout = outputReadyTimeout ?? TimeSpan.FromSeconds(10);
-        this.autoPlayerFactory = autoPlayerFactory
-            ?? new Func<string, BMSAutoPlayer>(path => new BMSAutoPlayer(PlaybackChart.Load(path)));
+        this.autoPlayerFactory = autoPlayerFactory;
         preload = new NextSongPreloadOwner(songPreparation ?? ((input, token) =>
         {
             Ribbit.Media.Audio.BassAudioSession session = BmsAudioResourceLoader.CaptureActiveSession();
             token.ThrowIfCancellationRequested();
-            var chart = PlaybackChart.Load(input.Path);
+            var chart = PlaybackChart.Load(input.Path, input.TimingMode);
             return PreparedBmsSong.Prepare(chart, Ribbit.Media.BassAudioPlayer.DefaultVolume, token, session);
         }));
         _playbackThreadAction = CreatePlaybackThreadAction();
@@ -584,7 +583,8 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         try
         {
             lock (_sharedObjectLock) { if (_player == null) { return; } }
-            Task<PreparedBmsSong> preparation = preload.Request(input);
+            BmsPlaybackTimingMode timingMode = playerSettingsGateway.CaptureSnapshot().InternalBmsPlaybackTimingMode;
+            Task<PreparedBmsSong> preparation = preload.Request(input.WithTimingMode(timingMode));
             ObservePreloadFailureAsync(preparation, onFailure).ObserveFault("InternalPlayer.NextSong");
         }
         finally { startStopGate.Release(); }
@@ -777,18 +777,21 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             // 旧曲を外した時点で曲長を無効にします。旧曲の停止合流や先読みの取得を待ちません。
             Duration = TimeSpan.MinValue;
             await Task.Run(() => previousPlayer?.DisposeBeforeNextSong()).ConfigureAwait(false);
+            PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
+            BmsPlaybackTimingMode timingMode = settings.InternalBmsPlaybackTimingMode;
             PreparedBmsSong prepared = await preload.TakeAsync(
-                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath) : null).ConfigureAwait(false);
+                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath, timingMode) : null).ConfigureAwait(false);
             await Task.Run(() =>
             {
-                PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
                 MusicDuration = TimeSpan.MinValue;
                 BmsDuration = TimeSpan.MinValue;
                 NotifyCurrentTimeChanged();
                 _ = audioPlaybackRuntime.Initialize(settings);
                 if (prepared == null)
                 {
-                    bMSAutoPlayer = autoPlayerFactory(bmsFilePath);
+                    bMSAutoPlayer = autoPlayerFactory != null
+                        ? autoPlayerFactory(bmsFilePath)
+                        : new BMSAutoPlayer(PlaybackChart.Load(bmsFilePath, timingMode));
                     bMSAutoPlayer.LoadResources();
                 }
                 else

@@ -57,6 +57,7 @@ internal sealed class PlaybackChartViewerFrame
 internal sealed class PlaybackChartViewerData
 {
     private readonly PlaybackChartViewerAxes axes;
+    private readonly TimeSpan? reverseTime;
     private readonly PlaybackChartViewerGameCutoff cutoff;
     private readonly PlaybackChartViewerPointIndex[] points;
     private readonly PlaybackChartViewerLongIndex[] longs;
@@ -69,6 +70,7 @@ internal sealed class PlaybackChartViewerData
         cancellationToken.ThrowIfCancellationRequested();
         LaneMode = source.Mode;
         Bga = source.Bga;
+        reverseTime = source.Lr2Clock?.ReverseTime;
         Density = new PlaybackChartViewerDensity(source, cancellationToken);
         axes = new PlaybackChartViewerAxes(source, cancellationToken);
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
@@ -168,7 +170,7 @@ internal sealed class PlaybackChartViewerData
         foreach ((int lane, List<PlaybackChartViewerLong> group) in longGroups)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            longs[i++] = new PlaybackChartViewerLongIndex(lane, group, cancellationToken);
+            longs[i++] = new PlaybackChartViewerLongIndex(lane, group, source.Lr2Clock != null, cancellationToken);
         }
 
         void AddMark(int lane, PlaybackChartViewerMarkKind kind, PlaybackChartViewerPoint point, double value = 0)
@@ -206,14 +208,17 @@ internal sealed class PlaybackChartViewerData
             return;
         }
 
-        var start = PlaybackChartViewerKey.StartOf(position);
+        // 逆走中も未到達の配置を保持し、判定線の拍だけを逆向きに動かします。
+        PlaybackChartViewerKey start = reverseTime is TimeSpan reverse && position > reverse
+            ? PlaybackChartViewerKey.EndOf(reverse)
+            : PlaybackChartViewerKey.StartOf(position);
         PlaybackChartViewerKey upper = view.Mode == PlaybackChartViewerMode.Game
             ? cutoff.Find(start, view.Coordinate(-view.HeadThickness - 24))
             : PlaybackChartViewerGameCutoff.NoCutoff;
 
         foreach (PlaybackChartViewerLongIndex index in longs)
         {
-            index.Collect(view, position, upper, frame);
+            index.Collect(view, start, upper, frame);
         }
 
         foreach (PlaybackChartViewerPointIndex index in points)

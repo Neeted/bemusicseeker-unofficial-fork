@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -273,6 +275,162 @@ public sealed partial class PlaybackViewerPanelTests
                     if (newPrepareEntered.Task.IsCompleted) { TestUiDispatcherHost.AwaitPresentationOnDispatcher(newPrepareEnded.Task, "viewer-new-test-gate-cleanup"); }
                 }
                 finally { ClosePanel(panel, view, previousDispatcher); }
+            }
+        });
+    }
+
+    /// <summary>
+    /// 設定を標準へ変えても、LR2の現曲の小節移動・A/B・折返し・先頭シークには現曲の時計を使います。
+    /// 折返しで小節とコンボを復元し、新規開始で譜面と密度を標準へ切り替えます。
+    /// </summary>
+    /// <remarks>実ロードと無音出力で開始し、実パネルへ接続された譜面面と密度面から、異なる開始の時計を混ぜる誤りを検出します。</remarks>
+    [TestMethod]
+    public void ViewerAndDensityKeepTheCurrentTimingUntilANewStart()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = workspace.GetPath("timing.bms");
+        // BPM25の1小節9.6秒を96等分し、0.5秒に未定義STOP、1秒に鍵を置きます。
+        // LR2では50msだけ時計が戻ります。末尾の配置は操作中の自然終了を防ぎます。
+        string TimingRow(int slot) => string.Concat(Enumerable.Range(0, 96).Select(index => index == slot ? "01" : "00"));
+        File.WriteAllText(path, "#PLAYER 1\n#TITLE timing\n#BPM 25\n"
+            + $"#00009:{TimingRow(5)}\n#00011:{TimingRow(10)}\n"
+            + "#00111:01\n#00211:01\n#01011:01\n");
+        Settings values = TestSettingsFactory.OpenSettings(workspace.GetPath("user.config"));
+        values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Lr2;
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), new NullOutputPlaybackRuntime());
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                UseDensity = true,
+                Chart = PlaybackChartViewerSettings.Default with { Mode = PlaybackChartViewerMode.Time },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                var slider = (Slider)view.FindName("sliderPlayer");
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-timing-lr2-start");
+                AwaitSurfaceData(surface);
+                PlaybackViewerPlayback? lr2 = panel.ViewerPlayback;
+                Assert.IsNotNull(lr2);
+                values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-timing-pause");
+                Assert.IsTrue(panel.IsPaused);
+                Seek(0.5);
+                Assert.AreEqual(0.5, lr2.CurrentTime.TotalSeconds, 0.0001);
+                AssertViewerClock(lr2.CurrentTime, 0.95, notesInFirstSecond: 1, notesInSecondSecond: 0);
+
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                var firstMeasure = TimeSpan.FromSeconds(9.55);
+                var secondMeasure = TimeSpan.FromSeconds(19.15);
+                InvokePracticeButton("playerPracticeNextMeasureButton");
+                Assert.AreEqual(firstMeasure, lr2.CurrentTime);
+                InvokePracticeButton("playerPracticeSetAButton");
+                InvokePracticeButton("playerPracticeNextMeasureButton");
+                Assert.AreEqual(secondMeasure, lr2.CurrentTime);
+                InvokePracticeButton("playerPracticeSetBButton");
+                InvokePracticeButton("playerPracticePreviousMeasureButton");
+                Assert.AreEqual(firstMeasure, lr2.CurrentTime);
+                Assert.AreEqual<TimeSpan?>(firstMeasure, panel.LoopStart);
+                Assert.AreEqual<TimeSpan?>(secondMeasure, panel.LoopEnd);
+
+                var loop = (CheckBox)view.FindName("playerPracticeLoopCheckBox");
+                ((IToggleProvider)new ToggleButtonAutomationPeer(loop)).Toggle();
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                InvokePracticeButton("playerPracticeNextMeasureButton");
+                Assert.AreEqual(secondMeasure, lr2.CurrentTime);
+                Assert.IsTrue(panel.IsPaused && panel.IsPracticeLoopEnabled);
+                AwaitStatistics(measure: 2, combo: 3);
+                popup.IsOpen = false;
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-timing-resume");
+                AwaitStatistics(measure: 1, combo: 2);
+                Assert.IsTrue(panel.IsPlaying && panel.IsPracticeLoopEnabled);
+                Assert.IsTrue(lr2.CurrentTime >= firstMeasure && lr2.CurrentTime < secondMeasure);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-timing-pause-after-resume");
+                Seek(0);
+                Assert.IsTrue(panel.IsPaused);
+                Assert.AreSame(lr2, panel.ViewerPlayback);
+                Assert.AreEqual(TimeSpan.Zero, lr2.CurrentTime);
+                AssertViewerClock(lr2.CurrentTime, 0.95, notesInFirstSecond: 1, notesInSecondSecond: 0);
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestStopPlayback(), "viewer-timing-stop");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-timing-standard-start");
+                AwaitSurfaceData(surface);
+                AssertViewerClock(TimeSpan.Zero, 1, notesInFirstSecond: 0, notesInSecondSecond: 1);
+
+                void InvokePracticeButton(string name)
+                {
+                    var button = (Button)view.FindName(name);
+                    ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+
+                void AwaitStatistics(int measure, int combo)
+                {
+                    var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void Observe(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                    {
+                        if (panel.CurrentlyPlayingMeasure == measure && panel.CurrentlyPlayingCombo == combo)
+                        {
+                            observed.TrySetResult();
+                        }
+                    }
+
+                    panel.PropertyChanged += Observe;
+                    try
+                    {
+                        if (panel.CurrentlyPlayingMeasure == measure && panel.CurrentlyPlayingCombo == combo) { return; }
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(observed.Task, "viewer-loop-measure-and-combo");
+                    }
+                    finally { panel.PropertyChanged -= Observe; }
+                }
+
+                void Seek(double seconds)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    slider.ApplyTemplate();
+                    var track = (Track)slider.Template.FindName("PART_Track", slider);
+                    double thumbWidth = track.Thumb.ActualWidth;
+                    double x = thumbWidth / 2 + (track.ActualWidth - thumbWidth) * seconds / slider.Maximum;
+                    view.SeekFromPoint(track.TranslatePoint(new Point(x, track.ActualHeight / 2), slider));
+                }
+
+                void AssertViewerClock(TimeSpan position, double expectedNoteTime, int notesInFirstSecond, int notesInSecondSecond)
+                {
+                    Assert.IsTrue(surface.IsVisible && density.IsVisible);
+                    PlaybackChartViewerData? data = surface.Data;
+                    PlaybackChartViewerDensity? densityData = density.Data;
+                    Assert.IsNotNull(data);
+                    Assert.IsNotNull(densityData);
+                    var frame = new PlaybackChartViewerFrame();
+                    data.Collect(position, surface.ActualHeight, 1, surface.Settings, frame);
+                    PlaybackChartViewerMarkAt key = frame.Marks.Single(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal);
+                    Assert.AreEqual(expectedNoteTime, key.Key.Time.TotalSeconds, 0.0000001);
+                    var twoSeconds = TimeSpan.FromSeconds(2);
+                    Assert.AreEqual(notesInFirstSecond, densityData.GetColumn(twoSeconds, 0, 2).Keys);
+                    Assert.AreEqual(notesInSecondSecond, densityData.GetColumn(twoSeconds, 1, 2).Keys);
+                }
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
             }
         });
     }

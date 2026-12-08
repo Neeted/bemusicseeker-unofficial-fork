@@ -28,6 +28,7 @@ using NLog;
 using NLog.Config;
 using NLog.Targets;
 using Ribbit.Media.Audio;
+using BmsPlaybackTimingMode = Ribbit.BMS.BmsPlaybackTimingMode;
 
 namespace BeMusicSeeker.Tests;
 
@@ -290,6 +291,46 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 owner?.SettingDialog.Dispose();
                 ResourceService.Current.ChangeCulture(previousCulture);
             }
+        });
+    }
+
+    /// <summary>時計設定のない既存ファイルでは標準を表示し、再生設定で選んだLR2方式を保存して新しい画面に復元します。</summary>
+    /// <remarks>実ページの選択を入力し、Bindingの誤りによる保存漏れと、再読込み後の表示の取り違えを検出します。</remarks>
+    [TestMethod]
+    public void PlaybackPage_TimingSelectionPersistsAcrossReopen()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        string path = CaseWorkspace.GetPath("user.config");
+        Settings values = SettingsMediaTestFixture.CreateValidStandaloneSettings(root, TestSettingsFactory.OpenSettings(path));
+        values.Save();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            void ShowPlaybackSettings(Action<ComboBox> verify)
+            {
+                IUiDialogService dialogs = UndeclaredDialogs.Create();
+                using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
+                var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
+                try
+                {
+                    scope.ShowAndWaitForContentRendered(window);
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    var page = (PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
+                    verify((ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"));
+                }
+                finally { window.CloseForOwnerShutdown(); }
+            }
+
+            ShowPlaybackSettings(combo =>
+            {
+                Assert.IsTrue(combo.IsVisible && combo.IsEnabled);
+                Assert.AreEqual(0, combo.SelectedIndex);
+                combo.SetCurrentValue(Selector.SelectedIndexProperty, 1);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
+            });
+
+            ShowPlaybackSettings(combo => Assert.AreEqual(1, combo.SelectedIndex));
         });
     }
 
@@ -1433,7 +1474,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Button schemaButton = FindLogicalDescendants<Button>(page).Single(button =>
                     GetBindingPath(button, ContentControl.ContentProperty) == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaInstallOrRepairButtonText));
 
-                var sections = ((StackPanel)page.Content).Children.OfType<SettingsSection>().ToArray();
+                SettingsSection[] sections = ((StackPanel)page.Content).Children.OfType<SettingsSection>().ToArray();
                 CollectionAssert.AreEqual(
                     new[] { Resources.Score_and_play_history_source, Resources.PlayerNameLr2, Resources.PlaylistLampViewer_source_beatoraja, Resources.PlayerNameBmz },
                     sections.Select(section => section.Header?.ToString()).ToArray());

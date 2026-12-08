@@ -450,8 +450,23 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
         audioSchedule = schedule;
         directVoices = voiceTable;
         durationProvider = () => base.MusicDuration;
-        base.MusicDuration = base.Bms != null
-            ? base.Bms.Measures.SelectMany(measure =>
+        if (base.Bms is BMSFile bms)
+        {
+            base.MusicDuration = GetBmsMusicDuration(bms);
+        }
+        else
+        {
+            base.MusicDuration = AudioFrameMath.FrameToTime(
+                schedule.Events.Select(item => item.EndFrame ?? item.StartFrame).DefaultIfEmpty(0).Max(), schedule.SampleRate);
+        }
+        base.BgaDuration = TimeSpan.Zero;
+    }
+
+    private TimeSpan GetBmsMusicDuration(BMSFile bms)
+    {
+        Lr2PlaybackClock? clock = bms.Lr2Clock;
+        // BMSの曲長には発音対象外のLN末端と、音源が欠落している配置の時刻も含めます。
+        return bms.Measures.SelectMany(measure =>
             new ReadOnlyCollection<Func<IList<BMSFile.Chart.Note>>>[5]
             {
                 measure.GetPropertiesAllBgmNotes,
@@ -461,12 +476,16 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
                 measure.GetPropertiesAll2PLngNotes
             }
             .SelectMany(properties => properties)
-            .SelectMany(getter => getter())
-            .Select(note => note.AbsoluteTime + (audioResourcesByIndex[note.Index]?.Duration ?? TimeSpan.Zero)))
+            .SelectMany(getter => getter()))
+            .Where(note => clock == null || clock.IsDispatched(note.AbsoluteTime))
+            .Select(note =>
+            {
+                // 互換方式の負時刻の発音は、予約表と同じく曲の先頭に配置します。
+                TimeSpan start = clock != null && note.AbsoluteTime < TimeSpan.Zero ? TimeSpan.Zero : note.AbsoluteTime;
+                return start + (audioResourcesByIndex[note.Index]?.Duration ?? TimeSpan.Zero);
+            })
             .DefaultIfEmpty(TimeSpan.Zero)
-            .Max()
-            : AudioFrameMath.FrameToTime(schedule.Events.Select(item => item.EndFrame ?? item.StartFrame).DefaultIfEmpty(0).Max(), schedule.SampleRate);
-        base.BgaDuration = TimeSpan.Zero;
+            .Max();
     }
 
     /// <summary>次曲の出力接続前に旧曲sourceを停止・解放し、未確認をSourceReleaseで通知します。</summary>

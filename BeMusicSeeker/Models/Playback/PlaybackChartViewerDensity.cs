@@ -27,7 +27,8 @@ internal sealed class PlaybackChartViewerDensity
         foreach (PlaybackDisplayNote note in source.Notes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (note.Start.Time < TimeSpan.Zero || note.Kind is PlaybackNoteKind.Invisible or PlaybackNoteKind.Mine)
+            if (note.Start.Time < TimeSpan.Zero || note.Kind is PlaybackNoteKind.Invisible or PlaybackNoteKind.Mine
+                || source.Lr2Clock?.IsDispatched(note.Start.Time) == false)
             {
                 continue;
             }

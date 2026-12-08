@@ -1320,14 +1320,19 @@ public partial class BMSFile
     public BMSFile(string path, Queue<int>? randomPattern = null)
         : this(path, randomPattern, null) { }
 
+    /// <summary>内蔵再生が選んだ時計で、採用枝を一度だけ読み取ります。</summary>
+    internal BMSFile(string path, BmsPlaybackTimingMode mode)
+        : this(path, null, null, mode) { }
+
     private readonly BmsParseOptions? parseOptions;
 
-    private BMSFile(string path, Queue<int>? randomPattern, BmsParseOptions? options)
+    private BMSFile(string path, Queue<int>? randomPattern, BmsParseOptions? options,
+        BmsPlaybackTimingMode mode = BmsPlaybackTimingMode.Standard)
     {
         parseOptions = options;
         try
         {
-            Create(path, randomPattern);
+            Create(path, randomPattern, mode);
         }
         catch (Exception ex)
         {
@@ -1473,7 +1478,7 @@ public partial class BMSFile
         return new BMSFile(Path, Source, Encode, Md5, randomPattern);
     }
 
-    private void Create(string path, Queue<int> randomPattern = null)
+    private void Create(string path, Queue<int> randomPattern, BmsPlaybackTimingMode mode)
     {
         if (path == null)
         {
@@ -1485,7 +1490,7 @@ public partial class BMSFile
         }
         Path = path;
         Source = LoadFile(path);
-        Analyze(randomPattern);
+        Analyze(randomPattern, mode);
     }
 
     private string LoadFile(string filePath)
@@ -1517,24 +1522,27 @@ public partial class BMSFile
         return source;
     }
 
-    private void Analyze(Queue<int> randomPattern = null)
+#nullable enable annotations
+    private void Analyze(Queue<int>? randomPattern = null, BmsPlaybackTimingMode mode = BmsPlaybackTimingMode.Standard)
     {
         if (Source == null)
         {
             throw new InvalidOperationException("Source cannot be null");
         }
         var upperBga = new List<ChartBga>();
-        bool preserveIndexCase = ParseMain(Source, randomPattern, upperBga);
+        Lr2TimingDefinitions? lr2 = mode == BmsPlaybackTimingMode.Lr2 ? new Lr2TimingDefinitions() : null;
+        bool preserveIndexCase = ParseMain(Source, randomPattern, upperBga, lr2);
         SetIndexEncoding(preserveIndexCase);
-        ResolveNoteConflict();
-        CalculateTiming(upperBga);
+        ResolveNoteConflict(lr2 != null);
+        CalculateTiming(upperBga, lr2);
         if (Measures.LastIndex < 0)
         {
             throw new InvalidDataException("Invalid BMS File: " + Path);
         }
     }
 
-    private bool ParseMain(string source, Queue<int> pattern, List<ChartBga> upperBga)
+    private bool ParseMain(string source, Queue<int>? pattern, List<ChartBga> upperBga, Lr2TimingDefinitions? lr2)
+#nullable restore annotations
     {
         // 採用枝の最後の有効宣言を解析後へ渡し、宣言前の定義・ノート・LNOBJにも同じ解釈を適用します。
         bool preserveIndexCase = false;
@@ -1833,7 +1841,11 @@ public partial class BMSFile
                                 break;
                             case "#BPM":
                                 {
-                                    if (TryParseNumber(parameter, false, out BmsNumber result6))
+                                    if (lr2 != null)
+                                    {
+                                        lr2.InitialBpm = Lr2TimingDefinitions.ParseBpm(parameter);
+                                    }
+                                    else if (TryParseNumber(parameter, false, out BmsNumber result6))
                                     {
                                         Bpm = result6;
                                     }
@@ -1903,7 +1915,7 @@ public partial class BMSFile
                             default:
                                 if (command.Length == 9 && command.StartsWith("#SCROLL", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    if (GetDisplayScrollId(command[7..]) is int id
+                                    if (lr2 == null && GetDisplayScrollId(command[7..]) is int id
                                         && double.TryParse(parameter, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double scroll)
                                         && double.IsFinite(scroll))
                                     {
@@ -1946,6 +1958,7 @@ public partial class BMSFile
                                             case "#BPM":
                                                 {
                                                     string s = command.ReplaceFromStart("#BPM", string.Empty, isIgnoreCase: true);
+                                                    lr2?.DefineBpm(s, parameter);
                                                     if (s.IsBMSBase64())
                                                     {
                                                         int num5 = BMSBase64.ToInt(s);
@@ -1955,7 +1968,7 @@ public partial class BMSFile
                                                             {
                                                                 BpmArray[num5] = result4;
                                                             }
-                                                            else
+                                                            else if (lr2 == null)
                                                             {
                                                                 NLogWrapper.GetLogger()?.Warn("BMS Parser: Invalid #BPMxx l:" + lineNum + "|" + command + " " + parameter);
                                                             }
@@ -1976,7 +1989,10 @@ public partial class BMSFile
                                                         switch (text4)
                                                         {
                                                             case "SC":
-                                                                AddDisplayScrollReferences(scrollReferences, num2, parameter);
+                                                                if (lr2 == null)
+                                                                {
+                                                                    AddDisplayScrollReferences(scrollReferences, num2, parameter);
+                                                                }
                                                                 goto end_IL_0c52;
                                                             case "02":
                                                                 {
@@ -2359,17 +2375,19 @@ public partial class BMSFile
                                                                 Attribute |= Feature.MINE_NOTE;
                                                                 break;
                                                             case "NOTE_COMMON":
+                                                                bool useLr2Id = lr2 != null && IsLr2TimingReference(type);
                                                                 foreach (var item5 in parameter.Split(2).Select((idx, pos) => new
                                                                 {
                                                                     Idx = idx,
                                                                     Pos = pos
                                                                 }))
                                                                 {
-                                                                    if (!(item5.Idx == "00") && item5.Idx.Length != 1 && item5.Idx.IsBMSBase64())
+                                                                    if (item5.Idx != "00" && item5.Idx.Length == 2
+                                                                        && (useLr2Id ? item5.Idx.IsBMSBase36() : item5.Idx.IsBMSBase64()))
                                                                     {
                                                                         var item = new Chart.Note(Measures[num2], type)
                                                                         {
-                                                                            Index = BMSBase64.ToInt(item5.Idx),
+                                                                            Index = useLr2Id ? BMSBase36.ToInt(item5.Idx) : BMSBase64.ToInt(item5.Idx),
                                                                             Position = new Fraction(item5.Pos, parameter.Length / 2)
                                                                         };
                                                                         ObserveDisplayLane(type);
@@ -2413,6 +2431,7 @@ public partial class BMSFile
                                             if (text2 == "#STOP")
                                             {
                                                 string s = command.ReplaceFromStart("#STOP", string.Empty, isIgnoreCase: true);
+                                                lr2?.DefineStop(s, parameter);
                                                 if (s.IsBMSBase64() && TryParseNumber(parameter, false, out BmsNumber result))
                                                 {
                                                     StopArray[BMSBase64.ToInt(s)] = result;
@@ -2439,7 +2458,10 @@ public partial class BMSFile
         {
             enumerator?.Dispose();
         }
-        PrepareDisplayScrolls(scrollDefinitions, scrollReferences, preserveIndexCase);
+        if (lr2 == null)
+        {
+            PrepareDisplayScrolls(scrollDefinitions, scrollReferences, preserveIndexCase);
+        }
         return preserveIndexCase;
     }
 
@@ -2523,7 +2545,7 @@ public partial class BMSFile
         }
     }
 
-    private void ResolveNoteConflict()
+    private void ResolveNoteConflict(bool lr2Timing)
     {
         if (Measures.LastIndex < 0)
         {
@@ -2542,6 +2564,11 @@ public partial class BMSFile
             Measures[i].SortAllNotes();
             foreach (Chart.Note item in Measures[i].GetPropertiesAllNotes.SelectMany(d => d()))
             {
+                if (lr2Timing && IsLr2TimingReference(item.Type))
+                {
+                    // 08/09の参照は採用枝を読む時点で36進へ変換済みです。
+                    continue;
+                }
                 item.Index = IndexMapper[item.Index];
                 if (item.Index == _lnObj)
                 {
@@ -2778,7 +2805,9 @@ public partial class BMSFile
         }
     }
 
-    private void CalculateTiming(List<ChartBga> upperBga)
+#nullable enable annotations
+    private void CalculateTiming(List<ChartBga> upperBga, Lr2TimingDefinitions? lr2)
+#nullable restore annotations
     {
         if (Measures.LastIndex < 0)
         {
@@ -2858,12 +2887,19 @@ public partial class BMSFile
             Measures.Sum(m => m.Note2PBom09.Count)
         }.AsReadOnly();
         Keys = DetectKeyNum();
-        if (!Bpm.HasValue)
+        if (lr2 == null)
         {
-            NLogWrapper.GetLogger()?.Warn("BMS Parser: #BPM is not defined, set BPM=130");
-            Bpm = new Fraction(130L);
+            if (!Bpm.HasValue)
+            {
+                NLogWrapper.GetLogger()?.Warn("BMS Parser: #BPM is not defined, set BPM=130");
+                Bpm = new Fraction(130L);
+            }
+            displayBgaUpper = CalculateMeasureTiming(upperBga);
         }
-        displayBgaUpper = CalculateMeasureTiming(upperBga);
+        else
+        {
+            (Lr2Clock, displayBgaUpper) = CalculateLr2MeasureTiming(lr2, upperBga);
+        }
         if (MinBpm != Bpm || Bpm != MaxBpm)
         {
             Attribute |= Feature.SOFT_LANDING;

@@ -1652,6 +1652,94 @@ public sealed class BmsRealtimeAudioSchedulerTests
         player.DisposeAudioSourcesAfterUse();
     }
 
+    /// <summary>特殊STOPの四つの予約と、1.05秒へのシークで復元する長音の実PCMを方式ごとに照合します。</summary>
+    /// <remarks>実プレイヤーの一時停止中に入力mixerを取得し、1.025秒と0.975秒の発火差を波形の目印で区別します。</remarks>
+    [TestMethod]
+    [DataRow(false, 46800L, 48000L, 49200L, 0.375f)]
+    [DataRow(true, 44400L, 45600L, 46800L, -0.375f)]
+    public async Task Lr2SpecialStopReservationsAndSeekUseSelectedClock(bool lr2, long bFrame, long cFrame,
+        long dFrame, float seekSample)
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("special-stop.bms");
+        Lr2SpecialStopAudioFixture.Write(path);
+        PlaybackChart chart = lr2 ? PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2) : PlaybackChart.Load(path);
+        using var player = new BMSAutoPlayer(chart);
+        player.LoadResources();
+        Assert.AreEqual(0, player.OmittedAudioSources.Count);
+        CollectionAssert.AreEquivalent(new[] { ("a.wav", 45600L), ("b.wav", bFrame), ("c.wav", cFrame), ("d.wav", dFrame) },
+            player.AudioSchedule.Events.Select(item => (chart.ResourceNames[item.WavIndex], item.StartFrame)).ToArray());
+
+        Task playback = player.Start();
+        try
+        {
+            player.Pause();
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            player.CurrentTime = TimeSpan.FromSeconds(1.05);
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            var renderer = new AudioPcmRenderer(player.ResourceSession.MixerHandle, 48000, 2);
+            float[] pcm = new float[4];
+            Assert.AreEqual(2, renderer.ReadFrames(pcm, 2).FramesRead);
+            CollectionAssert.AreEqual(new[] { seekSample, seekSample, 0.25f, 0.25f }, pcm);
+        }
+        finally
+        {
+            try { player.Stop(); }
+            finally
+            {
+                try { await playback; }
+                catch (OperationCanceledException) { }
+            }
+        }
+    }
+
+    /// <summary>負BPMの手前から入力mixerを進め、再生済み長音の継続と後続BGM・キー音の抑止をPCMで確認します。</summary>
+    [TestMethod]
+    public async Task Lr2ReverseKeepsAnAlreadyPlayingSource()
+    {
+        using var directory = new TemporaryDirectory();
+        File.WriteAllBytes(directory.File("first.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 2, 0.125f)));
+        File.WriteAllBytes(directory.File("later.wav"), BuildFloatWave(48000, BuildConstantSamples(4800, 0.25f)));
+        string path = directory.File("reverse.bms");
+        WriteChart(path, "#BPM01 -120\n#WAV01 first.wav\n#WAV02 later.wav\n"
+            + "#00001:01000002\n#00008:00010000\n#00011:00000200\n");
+        using var player = new BMSAutoPlayer(PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2));
+        player.LoadResources();
+        Task playback = player.Start();
+        try
+        {
+            player.Pause();
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            player.CurrentTime = TimeSpan.FromMilliseconds(490);
+            BmsRealtimeAudioScheduler scheduler = player.RealtimeScheduler
+                ?? throw new AssertFailedException("再生開始時に予約が作られませんでした。");
+            var renderer = new AudioPcmRenderer(player.ResourceSession.MixerHandle, 48000, 2);
+            float[] pcm = new float[480 * 2];
+            float[] expected = new float[pcm.Length];
+            for (int frame = 0; frame < 480; frame++)
+            {
+                expected[frame * 2] = 0.125f;
+                expected[frame * 2 + 1] = -0.125f;
+            }
+            // 490msから1600msまで進め、500msの反転と後続の発火候補（1秒、1.5秒）をまたぎます。
+            for (int block = 0; block < 111; block++)
+            {
+                scheduler.TickWithoutNullOutputAdvance();
+                Assert.AreEqual(480, renderer.ReadFrames(pcm, 480).FramesRead);
+                CollectionAssert.AreEqual(expected, pcm, $"block {block} のPCM");
+            }
+        }
+        finally
+        {
+            try { player.Stop(); }
+            finally
+            {
+                try { await playback; }
+                catch (OperationCanceledException) { }
+            }
+        }
+    }
+
     /// <summary>一時停止中のrestartが現在のmixer時計を新しい起点にし、譜面先頭の音を人工的な無音なしで出力することを確認します。</summary>
     /// <remarks>実NULL deviceのmixer・tempo・音源所有を通すため、nativeの時計・PCM・回収まで観測します。</remarks>
     [TestMethod]

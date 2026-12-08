@@ -1621,6 +1621,16 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>内蔵プレイヤーが次のBMS系譜面の開始時に使う再生タイミングの方式です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(nameof(BmsPlaybackTimingMode.Standard))]
+    public BmsPlaybackTimingMode InternalBmsPlaybackTimingMode
+    {
+        get => (BmsPlaybackTimingMode)this[nameof(InternalBmsPlaybackTimingMode)];
+        set => this[nameof(InternalBmsPlaybackTimingMode)] = value;
+    }
+
     /// <summary>通常再生とデバイステストで使うSRCミキサーthread数を取得または設定します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]

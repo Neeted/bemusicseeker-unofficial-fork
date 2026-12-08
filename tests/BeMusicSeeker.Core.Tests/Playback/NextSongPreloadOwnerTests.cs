@@ -69,7 +69,8 @@ public sealed class NextSongPreloadOwnerTests
     }
 
     /// <summary>
-    /// 保証：新旧bmsonの先読み結果を一度だけ採用し、不正入力の失敗は採用まで保持して再解析や別入力への読み替えをしない。
+    /// 保証：新旧bmsonは時計設定が変わっても実効方式を標準に保ち、先読み結果を一度だけ採用する。
+    /// 不正入力の失敗は採用まで保持し、再解析や別入力への読み替えをしない。
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -80,10 +81,12 @@ public sealed class NextSongPreloadOwnerTests
         string path = fixture.Input("next.bmson").Path;
         File.WriteAllText(path, legacy ? "{\"version\":\"0.21\",\"info\":{\"initBPM\":120},\"soundChannel\":[]}"
             : "{\"info\":{\"init_bpm\":120},\"sound_channels\":[]}");
-        var owner = new NextSongPreloadOwner((input, token) => PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 0.4f, token));
-        var input = NextSongPreloadInput.Capture(path);
+        var owner = new NextSongPreloadOwner((input, token) =>
+            PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, token));
+        var input = NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Lr2);
+        Assert.AreEqual(BmsPlaybackTimingMode.Standard, input.TimingMode);
         PreparedBmsSong prepared = await owner.Request(input);
-        Assert.AreSame(prepared, await owner.TakeAsync(input));
+        Assert.AreSame(prepared, await owner.TakeAsync(NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Standard)));
         Assert.IsNull(prepared.Chart.Bms);
         File.WriteAllText(path, "{\"info\":{\"init_bpm\":0}}");
         input = NextSongPreloadInput.Capture(path);
@@ -250,6 +253,55 @@ public sealed class NextSongPreloadOwnerTests
         await owner.Request(original);
         File.AppendAllText(original.Path, "#TITLE changed\n");
         Assert.IsNull(await owner.TakeAsync(NextSongPreloadInput.Capture(original.Path)));
+    }
+
+    /// <summary>同じBMSのファイル属性でも時計方式が異なれば、完了済み・準備中の先読みを採用しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ChangedTimingMode_DiscardsCompletedOrPendingPreparation(bool pending)
+    {
+        using var fixture = new ChartFixture();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(!pending);
+        var owner = new NextSongPreloadOwner((input, token) =>
+        {
+            using CancellationTokenRegistration registration = token.Register(() => cancelled.TrySetResult());
+            entered.SetResult();
+            release.Wait();
+            return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, token);
+        });
+        NextSongPreloadInput original = fixture.Input("next.bms");
+        var next = NextSongPreloadInput.Capture(original.Path, BmsPlaybackTimingMode.Lr2);
+        Task<PreparedBmsSong> preparation = owner.Request(original);
+        Task<PreparedBmsSong?>? discard = null;
+        try
+        {
+            if (pending)
+            {
+                await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, preparation, "timing-preparation-entered");
+            }
+            else
+            {
+                await preparation;
+            }
+
+            discard = owner.TakeAsync(next);
+            if (pending)
+            {
+                await TestUiDispatcherHost.AwaitNotificationAsync(cancelled.Task, discard, "timing-preparation-cancelled");
+                Assert.IsFalse(discard.IsCompleted, "不一致の先読みは後片付けの終端まで待ちます。");
+                release.Set();
+            }
+            Assert.IsNull(await discard);
+        }
+        finally
+        {
+            release.Set();
+            if (discard != null) { await discard; }
+            await owner.InvalidateAsync();
+        }
     }
 
     private sealed class ChartFixture : IDisposable

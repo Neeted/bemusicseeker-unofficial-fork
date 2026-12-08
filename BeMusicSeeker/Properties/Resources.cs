@@ -4036,6 +4036,21 @@ public class Resources
 
     public static string Settings_playback_install_notice => ResourceManager.GetString("Settings_playback_install_notice", resourceCulture);
 
+    /// <summary>内蔵プレイヤーのBMS再生タイミングを選ぶ欄の見出しです。</summary>
+    public static string Settings_playback_bms_timing => ResourceManager.GetString("Settings_playback_bms_timing", resourceCulture);
+
+    /// <summary>再生タイミングの変更が適用される時機の案内です。</summary>
+    public static string Settings_playback_bms_timing_description => ResourceManager.GetString("Settings_playback_bms_timing_description", resourceCulture);
+
+    /// <summary>既定のBMS再生タイミングの選択肢です。</summary>
+    public static string Settings_playback_bms_timing_standard => ResourceManager.GetString("Settings_playback_bms_timing_standard", resourceCulture);
+
+    /// <summary>LR2 (100201) 互換のBMS再生タイミングの選択肢です。</summary>
+    public static string Settings_playback_bms_timing_lr2 => ResourceManager.GetString("Settings_playback_bms_timing_lr2", resourceCulture);
+
+    /// <summary>LR2互換の再生時刻を確定できないときに表示します。{0}は確定できなかった値の説明です。</summary>
+    public static string Lr2PlaybackTimingUnsupportedValue => ResourceManager.GetString("Lr2PlaybackTimingUnsupportedValue", resourceCulture);
+
     public static string Settings_playback_arguments => ResourceManager.GetString("Settings_playback_arguments", resourceCulture);
 
     public static string Settings_playback_executable_invalid => ResourceManager.GetString("Settings_playback_executable_invalid", resourceCulture);

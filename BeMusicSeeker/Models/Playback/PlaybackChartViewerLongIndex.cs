@@ -19,40 +19,71 @@ internal sealed class PlaybackChartViewerLongIndex
     private readonly Interval[] time;
     private readonly Interval[] beat;
     private readonly PlaybackChartViewerLong[] game;
-    private readonly Interval[][] blocks;
+    private readonly GameBlock[] blocks;
     private readonly int blockSize;
+    private readonly bool usesLr2Clock;
 
-    /// <summary>時間・拍は自然区間の和集合、演奏軸は開始順のブロックごとに和集合を作ります。</summary>
-    internal PlaybackChartViewerLongIndex(int lane, List<PlaybackChartViewerLong> notes, CancellationToken cancellationToken)
+    /// <summary>時間・拍は両端の区間、演奏は実時刻の開始順に区切った各ブロックの区間を索引にします。</summary>
+    /// <param name="lane">物理レーンです。</param>
+    /// <param name="notes">譜面順で対にしたLNの両端です。</param>
+    /// <param name="usesLr2Clock">負STOPによる同時刻・逆順の端点も描画対象にします。</param>
+    /// <param name="cancellationToken">準備の取消を受け取ります。</param>
+    internal PlaybackChartViewerLongIndex(int lane, List<PlaybackChartViewerLong> notes, bool usesLr2Clock,
+        CancellationToken cancellationToken)
     {
         this.lane = lane;
+        this.usesLr2Clock = usesLr2Clock;
         game = notes.ToArray();
         Array.Sort(game, static (a, b) =>
         {
             int startOrder = a.Start.Key.CompareTo(b.Start.Key);
             return startOrder != 0 ? startOrder : a.End.Key.CompareTo(b.End.Key);
         });
-        time = Unite(game, PlaybackChartViewerMode.Time, cancellationToken);
-        beat = Unite(game, PlaybackChartViewerMode.Beat, cancellationToken);
+        time = Unite(game, PlaybackChartViewerMode.Time, usesLr2Clock, cancellationToken);
+        beat = Unite(game, PlaybackChartViewerMode.Beat, allowReversed: false, cancellationToken);
         blockSize = Math.Max(32, (int)Math.Ceiling(Math.Sqrt(game.Length)));
-        blocks = new Interval[(game.Length + blockSize - 1) / blockSize][];
+        blocks = new GameBlock[(game.Length + blockSize - 1) / blockSize];
+        TimeSpan latestEndThroughBlock = TimeSpan.MinValue;
         for (int i = 0; i < blocks.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int start = i * blockSize;
-            blocks[i] = Unite(game.AsSpan(start, Math.Min(blockSize, game.Length - start)), PlaybackChartViewerMode.Game, cancellationToken);
+            ReadOnlySpan<PlaybackChartViewerLong> blockNotes = game.AsSpan(start, Math.Min(blockSize, game.Length - start));
+            PlaybackChartViewerKey latestEnd = blockNotes[0].End.Key;
+            TimeSpan earliestEnd = latestEnd.Time;
+            foreach (PlaybackChartViewerLong note in blockNotes)
+            {
+                PlaybackChartViewerKey end = note.End.Key;
+                if (end.CompareTo(latestEnd) > 0)
+                {
+                    latestEnd = end;
+                }
+                if (end.Time < earliestEnd)
+                {
+                    earliestEnd = end.Time;
+                }
+            }
+
+            if (latestEnd.Time > latestEndThroughBlock)
+            {
+                latestEndThroughBlock = latestEnd.Time;
+            }
+
+            blocks[i] = new GameBlock(
+                Unite(blockNotes, PlaybackChartViewerMode.Game, allowReversed: false, cancellationToken),
+                earliestEnd, latestEnd, latestEndThroughBlock);
         }
     }
 
     /// <summary>同一レーンで重なる胴は、見えている幾何区間として合成します。</summary>
-    internal void Collect(PlaybackChartViewerProjection view, TimeSpan position, PlaybackChartViewerKey cutoff,
+    internal void Collect(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
         PlaybackChartViewerFrame frame)
     {
         List<PlaybackChartViewerBody> bodies = frame.BodyScratch;
         bodies.Clear();
         if (view.Mode == PlaybackChartViewerMode.Game)
         {
-            CollectGame(view, position, cutoff, frame, bodies);
+            CollectGame(view, start, cutoff, frame, bodies);
         }
         else
         {
@@ -83,58 +114,85 @@ internal sealed class PlaybackChartViewerLongIndex
         frame.Bodies.Add(current);
     }
 
-    private void CollectGame(PlaybackChartViewerProjection view, TimeSpan position, PlaybackChartViewerKey cutoff,
+    private void CollectGame(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
         PlaybackChartViewerFrame frame, List<PlaybackChartViewerBody> bodies)
     {
-        // BMSは各レーンの始端と次の終端を対応付け、bmsonは重なる判定区間を除外済みです。
-        // 採用されたLNの始端順は終端順でもあるため、現在を含むLNと打切りをまたぐLNは各一件です。
         bool hasCutoff = cutoff != PlaybackChartViewerGameCutoff.NoCutoff;
-        int firstFuture = LowerBound(PlaybackChartViewerKey.StartOf(position), byEnd: false);
-        if (firstFuture > 0 && game[firstFuture - 1].End.Key.Time > position)
+        TimeSpan position = start.Time;
+        int firstFuture = LowerBoundStart(start);
+        int last = LowerBoundStart(cutoff);
+        // 負STOPがあると早い頭のLNが先に終わるとは限りません。
+        // 頭が過去のブロックは、末端の最大時刻で保持中の候補を飛ばします。
+        int firstBlock = Math.Min(firstFuture / blockSize, FindFirstBlockWithEndAfter(position));
+        int blockLimit = (int)((last + (long)blockSize - 1) / blockSize);
+        for (int blockIndex = firstBlock; blockIndex < blockLimit; blockIndex++)
         {
-            PlaybackChartViewerLong held = game[firstFuture - 1];
-            frame.AddMark(new PlaybackChartViewerMarkAt(lane, held.Kind, view.Judge, PlaybackChartViewerKey.StartOf(position), 0));
-            double top = hasCutoff && held.End.Key.CompareTo(cutoff) >= 0 ? 0 : view.Y(held.End.Game);
-            AddClipped(top, view.Judge, view.Height, bodies);
-        }
-
-        int first = Math.Max(firstFuture, LowerBound(PlaybackChartViewerKey.EndOf(position), byEnd: true));
-        int end = LowerBound(cutoff, byEnd: true);
-        for (int index = first; index < end;)
-        {
-            int blockEnd = Math.Min(game.Length, (index / blockSize + 1) * blockSize);
-            if (index % blockSize == 0 && blockEnd <= end)
+            int blockStart = blockIndex * blockSize;
+            int blockEnd = blockStart + Math.Min(blockSize, game.Length - blockStart);
+            GameBlock block = blocks[blockIndex];
+            if (blockEnd <= firstFuture && block.LatestEnd.Time <= position)
             {
-                AddVisible(blocks[index / blockSize], view, bodies);
-                index = blockEnd;
+                continue;
             }
-            else
+
+            if (blockStart >= firstFuture && blockEnd <= last
+                && (usesLr2Clock || block.EarliestEnd > position) && block.LatestEnd.CompareTo(cutoff) < 0)
             {
-                // 時刻の境界にかかるブロックだけ、索引を作る前の端点を照合します。
-                PlaybackChartViewerLong note = game[index++];
-                if (IsNatural(note.Start.Game, note.End.Game))
+                AddVisible(block.Intervals, view, bodies);
+                continue;
+            }
+
+            for (int index = blockStart; index < Math.Min(blockEnd, last); index++)
+            {
+                PlaybackChartViewerLong note = game[index];
+                bool held = index < firstFuture;
+                if (note.End.Key.Time <= position && (held || !usesLr2Clock))
                 {
-                    AddClipped(view.Y(note.End.Game), view.Y(note.Start.Game), view.Height, bodies);
+                    continue;
+                }
+
+                bool endBeyondCutoff = hasCutoff && note.End.Key.CompareTo(cutoff) >= 0;
+                if (held)
+                {
+                    frame.AddMark(new PlaybackChartViewerMarkAt(lane, note.Kind, view.Judge, start, 0));
+                    AddClipped(endBeyondCutoff ? 0 : view.Y(note.End.Game), view.Judge, view.Height, bodies);
+                }
+                else if (endBeyondCutoff || IsNatural(note.Start.Game, note.End.Game))
+                {
+                    AddClipped(endBeyondCutoff ? 0 : view.Y(note.End.Game), view.Y(note.Start.Game), view.Height, bodies);
                 }
             }
         }
-
-        int crossing = Math.Max(first, end);
-        if (hasCutoff && crossing < game.Length && game[crossing].Start.Key.CompareTo(cutoff) < 0)
-        {
-            AddClipped(0, view.Y(game[crossing].Start.Game), view.Height, bodies);
-        }
     }
 
-    private int LowerBound(PlaybackChartViewerKey key, bool byEnd)
+    private int LowerBoundStart(PlaybackChartViewerKey key)
     {
         int left = 0;
         int right = game.Length;
         while (left < right)
         {
             int mid = left + (right - left) / 2;
-            PlaybackChartViewerKey candidate = byEnd ? game[mid].End.Key : game[mid].Start.Key;
-            if (candidate.CompareTo(key) < 0)
+            if (game[mid].Start.Key.CompareTo(key) < 0)
+            {
+                left = mid + 1;
+            }
+            else
+            {
+                right = mid;
+            }
+        }
+
+        return left;
+    }
+
+    private int FindFirstBlockWithEndAfter(TimeSpan position)
+    {
+        int left = 0;
+        int right = blocks.Length;
+        while (left < right)
+        {
+            int mid = left + (right - left) / 2;
+            if (blocks[mid].LatestEndThroughBlock <= position)
             {
                 left = mid + 1;
             }
@@ -150,7 +208,7 @@ internal sealed class PlaybackChartViewerLongIndex
     private static bool IsNatural(double start, double end) => double.IsFinite(start) && double.IsFinite(end) && end > start;
 
     private static Interval[] Unite(ReadOnlySpan<PlaybackChartViewerLong> notes, PlaybackChartViewerMode mode,
-        CancellationToken cancellationToken)
+        bool allowReversed, CancellationToken cancellationToken)
     {
         var intervals = new List<Interval>(notes.Length);
         foreach (PlaybackChartViewerLong note in notes)
@@ -158,6 +216,10 @@ internal sealed class PlaybackChartViewerLongIndex
             cancellationToken.ThrowIfCancellationRequested();
             double start = note.Start.Coordinate(mode);
             double end = note.End.Coordinate(mode);
+            if (allowReversed && end < start)
+            {
+                (start, end) = (end, start);
+            }
             if (IsNatural(start, end))
             {
                 intervals.Add(new Interval(start, end));
@@ -252,6 +314,9 @@ internal sealed class PlaybackChartViewerLongIndex
             bodies.Add(new PlaybackChartViewerBody(0, top, bottom));
         }
     }
+
+    private readonly record struct GameBlock(Interval[] Intervals, TimeSpan EarliestEnd,
+        PlaybackChartViewerKey LatestEnd, TimeSpan LatestEndThroughBlock);
 
     private readonly record struct Interval(double Start, double End);
 }

@@ -173,13 +173,15 @@ public sealed class PlaybackDisplayDataTests
         Assert.AreEqual(BgaAt(5.5, "After.png"), bga.GetEvent(2, TimeSpan.FromSeconds(5.5)));
     }
 
-    /// <summary>0Aだけの後続小節を最後のBPMで時刻化し、音声・曲長・小節線を延ばす誤りを検出します。</summary>
+    /// <summary>標準とLR2互換の両方で、0Aだけの後続小節を最後のBPMで時刻化し、音声・曲長・小節線を延ばす誤りを検出します。</summary>
     [TestMethod]
-    public void BmsUpperLayerAfterLastMeasureDoesNotExtendTheChart()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BmsUpperLayerAfterLastMeasureDoesNotExtendTheChart(bool useLr2)
     {
         const string source = "#BPM 120\n#BPM01 60\n#WAV01 tone.wav\n#00011:01\n#00108:01\n#00111:01\n";
-        PlaybackChart baseline = LoadBms(source);
-        PlaybackChart chart = LoadBms(source + "#BMP01 Tail.png\n#0020A:0001\n#0040A:01\n");
+        PlaybackChart baseline = LoadBms(source, useLr2: useLr2);
+        PlaybackChart chart = LoadBms(source + "#BMP01 Tail.png\n#0020A:0001\n#0040A:01\n", useLr2: useLr2);
         PlaybackDisplayData display = chart.CreateDisplayData();
         Assert.AreEqual(TimeSpan.FromSeconds(6), chart.Duration);
         Assert.AreEqual(baseline.Duration, chart.Duration);
@@ -424,14 +426,14 @@ public sealed class PlaybackDisplayDataTests
         Assert.AreEqual(240d, chart.CreateDisplayData().MainBpm);
     }
 
-    private static PlaybackChart LoadBms(string source, string extension = ".bms", int? randomChoice = null)
+    private static PlaybackChart LoadBms(string source, string extension = ".bms", int? randomChoice = null, bool useLr2 = false)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = Path.Combine(workspace.RootDirectory, "display" + extension);
         File.WriteAllText(path, source);
         return randomChoice is int choice
             ? PlaybackChart.FromBms(new BMSFile(path, new Queue<int>([choice])))
-            : PlaybackChart.Load(path);
+            : useLr2 ? PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2) : PlaybackChart.Load(path);
     }
 
     private static PlaybackDisplayPoint Point(double beat, double seconds) => new(beat, TimeSpan.FromSeconds(seconds));

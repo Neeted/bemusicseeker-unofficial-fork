@@ -32,15 +32,31 @@ public partial class BMSFile
         }
     }
 
-    private PlaybackBgaEvent[] CreateBgaLayer(Measure.AllNotes notes, CancellationToken cancellationToken)
+    private PlaybackBgaTimeline CreateBgaTimeline(CancellationToken cancellationToken)
     {
-        var events = new List<PlaybackBgaEvent>();
-        foreach (Chart.Note note in notes)
+        Lr2PlaybackClock? clock = Lr2Clock;
+        return new PlaybackBgaTimeline(blackKeyLayers: true, CreateLayer(Measures.BgaBaseNotes),
+            CreateLayer(Measures.BgaLayerNotes), clock == null ? displayBgaUpper : OrderDispatchedEvents(displayBgaUpper, clock));
+
+        PlaybackBgaEvent[] CreateLayer(Measure.AllNotes notes)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            events.Add(new PlaybackBgaEvent(note.AbsoluteTime, BmpArray[note.Index]));
+            IEnumerable<PlaybackBgaEvent> events = notes.Select(note =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new PlaybackBgaEvent(note.AbsoluteTime, BmpArray[note.Index]);
+            });
+            return clock == null ? events.ToArray() : OrderDispatchedEvents(events, clock);
         }
-        return [.. events];
+
+        PlaybackBgaEvent[] OrderDispatchedEvents(IEnumerable<PlaybackBgaEvent> events, Lr2PlaybackClock lr2Clock)
+        {
+            // 負STOPで発火順が入れ替わります。同時刻は譜面順を保ち、素材未定義の発火も層の消去に使います。
+            return events.Where(item =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return lr2Clock.IsDispatched(item.Start);
+            }).OrderBy(item => item.Start).ToArray();
+        }
     }
 
     private static int? GetDisplayScrollId(string id) =>
@@ -149,7 +165,7 @@ public partial class BMSFile
             measures.Add(new PlaybackMeasureLine(measure.Index, Point(Fraction.Zero, measure.Time)));
             double measureBpm = currentBpm;
             bpmChanges.Clear();
-            displayScrolls.TryGetValue(measure.Index, out List<ChartScroll>? scrolls);
+            List<ChartScroll>? scrolls = Lr2Clock == null ? displayScrolls.GetValueOrDefault(measure.Index) : null;
             int scrollIndex = 0;
             for (int controlIndex = 0; controlIndex < measure.Control.Count; controlIndex++)
             {
@@ -194,15 +210,15 @@ public partial class BMSFile
             }
             void AddBpm(double bpm, Fraction position, PlaybackDisplayPoint point)
             {
-                currentBpm = bpm;
+                currentBpm = Lr2Clock == null ? bpm : System.Math.Abs(bpm);
                 controls.Add(new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Bpm, bpm));
                 if (bpmChanges.Count > 0 && bpmChanges[^1].Position == position)
                 {
-                    bpmChanges[^1] = (position, bpm);
+                    bpmChanges[^1] = (position, currentBpm);
                 }
                 else
                 {
-                    bpmChanges.Add((position, bpm));
+                    bpmChanges.Add((position, currentBpm));
                 }
             }
 
@@ -286,9 +302,8 @@ public partial class BMSFile
         return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
             notes.AsReadOnly(), measures.AsReadOnly(), controls.AsReadOnly())
         {
-            Bga = new PlaybackBgaTimeline(blackKeyLayers: true,
-                CreateBgaLayer(Measures.BgaBaseNotes, cancellationToken),
-                CreateBgaLayer(Measures.BgaLayerNotes, cancellationToken), displayBgaUpper),
+            Bga = CreateBgaTimeline(cancellationToken),
+            Lr2Clock = Lr2Clock,
         };
     }
 }

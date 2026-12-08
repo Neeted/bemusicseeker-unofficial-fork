@@ -106,6 +106,89 @@ public sealed class PlaybackChartViewerTests
         CollectionAssert.AreEqual(new[] { new PlaybackChartViewerBody(1, 122, 202) }, time.Bodies);
     }
 
+    /// <summary>特殊STOPで末端の時刻が頭より早いCNも、時間軸は両端と胴を残し、演奏軸は未到達の印と頭が残る間の胴を描きます。</summary>
+    [TestMethod]
+    public void Lr2SpecialStopKeepsChargeNotePairAcrossSeek()
+    {
+        // BPM25の1/8小節を48分割した38枠目は950msです。同位置の特殊STOPで次の枠から50ms戻します。
+        string beforeHead = new('0', 76);
+        PlaybackChart chart = Load($"""
+            #BPM 25
+            #STOP01 -1
+            #LNMODE 2
+            #WAV01 charge.wav
+            #00002:0.125
+            #00009:{beforeHead}01{new string('0', 18)}
+            #00051:{beforeHead}0101{new string('0', 16)}
+            """, ".bms", useLr2: true);
+        PlaybackDisplayData source = chart.CreateDisplayData();
+        PlaybackDisplayNote note = source.Notes.Single();
+        Assert.AreEqual(1, note.Lane);
+        Assert.AreEqual(PlaybackNoteKind.Charge, note.Kind);
+        Assert.AreEqual(19d / 48, note.Start.Beat, 1e-9);
+        Assert.AreEqual(13d / 32, note.End.Beat, 1e-9);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(950), note.Start.Time);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(925), note.End.Time);
+        PlaybackAudioEvent sound = chart.AudioEvents.Single();
+        Assert.AreEqual("charge.wav", chart.ResourceNames[sound.ResourceIndex]);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(950), sound.Start.ToTimeSpan());
+
+        var data = new PlaybackChartViewerData(source);
+        var frame = new PlaybackChartViewerFrame();
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            JudgmentPercent = 75,
+            TimePixelsPerSecond = 800,
+            GameTravelMilliseconds = 500,
+        };
+        AssertBeforeBothEnds();
+        AssertBetweenEnds();
+        AssertFrame(PlaybackChartViewerMode.Time, 975, [(950, 260), (925, 280)], (260, 280));
+        AssertFrame(PlaybackChartViewerMode.Game, 975, [], null);
+        AssertBetweenEnds();
+        AssertBeforeBothEnds();
+
+        void AssertBeforeBothEnds()
+        {
+            AssertFrame(PlaybackChartViewerMode.Time, 900, [(950, 200), (925, 220)], (200, 220));
+            AssertFrame(PlaybackChartViewerMode.Game, 900, [(950, 216), (925, 204)], (204, 216));
+        }
+
+        void AssertBetweenEnds()
+        {
+            AssertFrame(PlaybackChartViewerMode.Time, 937.5, [(950, 230), (925, 250)], (230, 250));
+            AssertFrame(PlaybackChartViewerMode.Game, 937.5, [(950, 234)], (222, 234));
+        }
+
+        void AssertFrame(PlaybackChartViewerMode mode, double milliseconds,
+            (int AtMilliseconds, double Y)[] expectedMarks, (double Top, double Bottom)? expectedBody)
+        {
+            data.Collect(TimeSpan.FromMilliseconds(milliseconds), 320, 1, settings with { Mode = mode }, frame);
+            string context = $"{mode} {milliseconds}ms";
+            PlaybackChartViewerMarkAt[] marks = frame.Marks.Where(mark => mark.Lane != 0).ToArray();
+            Assert.AreEqual(expectedMarks.Length, marks.Length, context);
+            foreach ((int atMilliseconds, double y) in expectedMarks)
+            {
+                PlaybackChartViewerMarkAt mark = marks.Single(item => item.Key.Time == TimeSpan.FromMilliseconds(atMilliseconds));
+                Assert.AreEqual(1, mark.Lane, context);
+                Assert.AreEqual(PlaybackChartViewerMarkKind.Charge, mark.Kind, context);
+                Assert.AreEqual(y, mark.Y, 1e-8, context);
+            }
+
+            if (expectedBody is { } expected)
+            {
+                PlaybackChartViewerBody body = frame.Bodies.Single();
+                Assert.AreEqual(1, body.Lane, context);
+                Assert.AreEqual(expected.Top, body.Top, 1e-8, context);
+                Assert.AreEqual(expected.Bottom, body.Bottom, 1e-8, context);
+            }
+            else
+            {
+                Assert.IsEmpty(frame.Bodies, context);
+            }
+        }
+    }
+
     /// <summary>時間・拍の両軸で、枠の外の小節・イベントは太さの半分が届く種類だけ残り、同じ点のノーツは頭の実寸に従います。</summary>
     [TestMethod]
     [DataRow((int)PlaybackChartViewerMode.Time)]
@@ -273,12 +356,12 @@ public sealed class PlaybackChartViewerTests
         Assert.AreEqual(PlaybackChartViewerMode.Game, normalized.Mode);
     }
 
-    private static PlaybackChart Load(string source, string extension = ".bmson")
+    private static PlaybackChart Load(string source, string extension = ".bmson", bool useLr2 = false)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = workspace.GetPath("viewer" + extension);
         File.WriteAllText(path, source);
-        return PlaybackChart.Load(path);
+        return useLr2 ? PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2) : PlaybackChart.Load(path);
     }
 
     private static PlaybackChartViewerFrame Read(PlaybackChartViewerData data, PlaybackChartViewerMode mode, double seconds, double dpi = 1)

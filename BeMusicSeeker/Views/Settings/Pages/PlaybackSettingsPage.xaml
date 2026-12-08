@@ -9,7 +9,19 @@
                               Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Use, Mode=OneWay}"><StackPanel>
       <StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}"><RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Internal_desc, Mode=OneWay}" x:Name="radioButtonInternalPlayer" GroupName="Player" IsChecked="{Binding UseInternalPlayer}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Name_Internal, Mode=OneWay}" />
-          <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonInternalPlayer, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" /></StackPanel>
+          <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonInternalPlayer, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
+          <settings:SettingsField x:Name="InternalBmsPlaybackTimingField" Margin="26,8,0,0"
+                                  Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                  Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing, Mode=OneWay}"
+                                  Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_description, Mode=OneWay}">
+            <ComboBox x:Name="InternalBmsPlaybackTimingComboBox" IsReadOnly="True" SelectedIndex="{Binding InternalBmsPlaybackTimingIndex, Mode=TwoWay}"
+                      AutomationProperties.Name="{Binding Header, ElementName=InternalBmsPlaybackTimingField}"
+                      AutomationProperties.HelpText="{Binding Description, ElementName=InternalBmsPlaybackTimingField}">
+              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_standard, Mode=OneWay}" />
+              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_lr2, Mode=OneWay}" />
+            </ComboBox>
+          </settings:SettingsField>
+        </StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}">
           <RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_mbmplay_description, Mode=OneWay}" x:Name="radioButtonMbmplay" GroupName="Player" IsChecked="{Binding UsePlayerMbmplay}" Content="mBMplay" />
           <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonMbmplay, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
