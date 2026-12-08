@@ -256,8 +256,9 @@ public sealed class PlaybackPanelViewModel : ViewModel,
 
     private NextPlaybackPlayerRequest nextPlayerRequest;
 
-    /// <summary>同じ保存済み設定から捕捉したfactoryと形式能力を、実置換成功まで保持します。</summary>
-    private sealed record NextPlaybackPlayerRequest(Func<IBMSPlayer> CreatePlayer, bool SupportsBmson, bool AllowsTemporaryInstall, ExternalPlaybackProgram Program = null);
+    /// <summary>同じ保存済み設定から捕捉した方式、生成手段、形式能力を保持します。</summary>
+    private sealed record NextPlaybackPlayerRequest(
+        PlaybackPlayerKind Kind, Func<IBMSPlayer> CreatePlayer, bool SupportsBmson, bool AllowsTemporaryInstall, ExternalPlaybackProgram Program = null);
 
     /// <summary>
     /// 一時コピー試聴の開始がLの使用中で拒否されたことを、同じ選曲の終端へ伝えます。
@@ -550,13 +551,18 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                 return;
             }
 
-            bool availabilityChanged = (nowPlayingBmsFile == null) != (value == null) && nextPlayerRequest?.Program != null;
+            bool hasChartChanged = (nowPlayingBmsFile == null) != (value == null);
             nowPlayingBmsFile = value;
             PlaybackStatusChanged?.Invoke();
             RaisePropertyChanged(nameof(NowPlayingChart));
             RaisePropertyChanged(nameof(HasNowPlayingChart));
             RaisePlaybackStatusPropertiesChanged();
-            if (availabilityChanged) { NotifyPlaybackControlAvailabilityChanged(); }
+            if (hasChartChanged)
+            {
+                if (nextPlayerRequest != null) { NotifyCurrentPlaybackControlsChanged(); }
+                else { RaisePropertyChanged(nameof(CanSeekToPosition)); }
+                if (nextPlayerRequest?.Program != null) { NotifyAttachedPlayerAvailabilityChanged(); }
+            }
         }
     }
 
@@ -618,6 +624,9 @@ public sealed class PlaybackPanelViewModel : ViewModel,
     public bool IsPaused => NowPlayingChart != null && playbackStatus.HasFlag(ChartFileStatus.PAUSE);
 
     public bool IsStoppedOrPaused => NowPlayingChart == null || IsPaused;
+
+    /// <summary>現在曲に再生中または一時停止中の操作を行える状態です。</summary>
+    public bool IsPlaybackReady => IsPlaying || IsPaused;
 
     public PlayerPanelState PlayerPanelState
     {
@@ -709,10 +718,20 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         set => SetPlaybackSetting(playbackSettings.SinglePlay, value, v => playbackSettings.SinglePlay = v, nameof(SinglePlayMode));
     }
 
-    /// <summary>現在曲の操作、または停止中の従来方式の操作を扱えるかを示します。</summary>
-    public bool CanControlPlaybackSession => NowPlayingChart != null || nextPlayerRequest?.Program == null;
+    /// <summary>現在曲があれば実プレイヤー、停止中に保留があれば次回方式の操作項目を表示します。</summary>
+    internal PlaybackPlayerKind ControlsPlayerKind =>
+        (HasNowPlayingChart ? null : nextPlayerRequest?.Kind) ?? bmsPlayer switch
+        {
+            uBMplay => PlaybackPlayerKind.Ubmplay,
+            BMIIDXView2015 => PlaybackPlayerKind.BmiIdxView,
+            LR2body => PlaybackPlayerKind.Lr2,
+            _ => PlaybackPlayerKind.Internal
+        };
 
-    /// <summary>現在曲の停止、またはmBMplayへの停止要求を扱えるかを示します。</summary>
+    /// <summary>内蔵またはレガシー方式の音量など、パネルで扱う設定を表示できるかを示します。</summary>
+    public bool CanControlPlaybackSession => HasNowPlayingChart || nextPlayerRequest?.Program == null;
+
+    /// <summary>現在の再生や受理済み開始を中止できる方式、またはmBMplayで停止を扱います。</summary>
     public bool CanStopPlayback => CanControlPlaybackSession || UsesMbmplayNavigation;
 
     /// <summary>この先の前後送りを扱えるかを示します。</summary>
@@ -724,41 +743,63 @@ public sealed class PlaybackPanelViewModel : ViewModel,
     /// <summary>終了後の自動選曲を設定できる方式かを示します。</summary>
     public bool CanConfigureAutomaticPlayback => nextPlayerRequest?.Program == null;
 
-    /// <summary>現在playerがseek操作を扱えるかを取得します。</summary>
-    public bool CanSeek => CanControlPlaybackSession && !UsesLr2Body;
+    /// <summary>操作欄の方式が早送り・巻き戻しに対応するかを示します。</summary>
+    public bool CanSeek => ControlsPlayerKind is PlaybackPlayerKind.Internal or PlaybackPlayerKind.Ubmplay or PlaybackPlayerKind.BmiIdxView;
 
-    /// <summary>現在playerがハイスピード変更を扱えるかを取得します。</summary>
-    public bool CanChangeHighSpeed => UsesUbMplay || UsesBmiIdxView;
+    /// <summary>操作欄の方式が曲内の指定時刻へのシークに対応するかを示します。</summary>
+    public bool SupportsAbsoluteSeek => ControlsPlayerKind == PlaybackPlayerKind.Internal;
 
-    /// <summary>現在playerが譜面情報表示を扱えるかを取得します。</summary>
-    public bool CanShowInfo => CanControlPlaybackSession && !UsesLr2Body && !UsesBmiIdxView;
+    /// <summary>現在の内蔵再生で正の曲長を取得済みなら、準備中でも指定時刻へシークできます。</summary>
+    public bool CanSeekToPosition => HasNowPlayingChart && SupportsAbsoluteSeek && currentlyPlayingDuration > TimeSpan.Zero;
 
-    /// <summary>現在playerがエフェクト表示を扱えるかを取得します。</summary>
-    public bool CanShowEffect => UsesUbMplay;
+    /// <summary>操作欄の方式がハイスピード変更に対応するかを示します。</summary>
+    public bool CanChangeHighSpeed => ControlsPlayerKind is PlaybackPlayerKind.Ubmplay or PlaybackPlayerKind.BmiIdxView;
 
-    /// <summary>現在playerがプレイサイド変更を扱えるかを取得します。</summary>
-    public bool CanChangePlayside => UsesUbMplay;
+    /// <summary>操作欄の方式が譜面情報表示に対応するかを示します。</summary>
+    public bool CanShowInfo => ControlsPlayerKind is PlaybackPlayerKind.Internal or PlaybackPlayerKind.Ubmplay;
+
+    /// <summary>内蔵の情報欄は常時、uBMplayの情報表示は再生または一時停止中に切り替えられます。</summary>
+    public bool IsInfoAvailable => ControlsPlayerKind switch
+    {
+        PlaybackPlayerKind.Internal => true,
+        PlaybackPlayerKind.Ubmplay => IsPlaybackReady,
+        _ => false
+    };
+
+    /// <summary>操作欄の方式がエフェクト表示に対応するかを示します。</summary>
+    public bool CanShowEffect => ControlsPlayerKind == PlaybackPlayerKind.Ubmplay;
+
+    /// <summary>操作欄の方式がプレイサイド変更に対応するかを示します。</summary>
+    public bool CanChangePlayside => ControlsPlayerKind == PlaybackPlayerKind.Ubmplay;
 
     public bool UseExternalPanelImage => playbackSettings.UseExternalPanelImage;
 
     public string StagefilePath => playbackSettings.StagefilePath;
 
-    /// <summary>現在接続済みのplayerがuBMplayであるかを取得します。</summary>
+    /// <summary>外部プレイヤーの表示面に使う親ホストが、メイン画面から接続されたかを示します。</summary>
+    internal bool HasAttachedWindowHost => windowHost != null;
+
+    /// <summary>表示面の判定に使う、現在利用できる実プレイヤーがuBMplayかを示します。</summary>
     internal bool UsesUbMplay => CanControlPlaybackSession && bmsPlayer is uBMplay;
 
-    /// <summary>現在接続済みのplayerがLR2bodyであるかを取得します。</summary>
+    /// <summary>表示面の判定に使う、現在利用できる実プレイヤーがLR2かを示します。</summary>
     internal bool UsesLr2Body => CanControlPlaybackSession && bmsPlayer is LR2body;
 
-    /// <summary>現在接続済みのplayerがBMIIDXViewであるかを取得します。</summary>
+    /// <summary>表示面の判定に使う、現在利用できる実プレイヤーがBMIIDXView2015かを示します。</summary>
     internal bool UsesBmiIdxView => CanControlPlaybackSession && bmsPlayer is BMIIDXView2015;
 
-    /// <summary>
-    /// Gets the current player duration used by the progress controls.
-    /// </summary>
+    /// <summary>接続中の実プレイヤーが通知した曲長です。別窓方式の待機中はゼロです。</summary>
     public TimeSpan CurrentlyPlayingDuration
     {
         get => CanControlPlaybackSession ? currentlyPlayingDuration : TimeSpan.Zero;
-        private set => SetPlaybackValue(ref currentlyPlayingDuration, value, nameof(CurrentlyPlayingDuration));
+        private set
+        {
+            if (currentlyPlayingDuration == value) { return; }
+            bool positiveDurationChanged = (currentlyPlayingDuration > TimeSpan.Zero) != (value > TimeSpan.Zero);
+            currentlyPlayingDuration = value;
+            RaisePropertyChanged(nameof(CurrentlyPlayingDuration));
+            if (positiveDurationChanged) { RaisePropertyChanged(nameof(CanSeekToPosition)); }
+        }
     }
 
     /// <summary>
@@ -929,7 +970,11 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             }
             if (samePlayer)
             {
-                await uiDispatcher.DispatchAsync(() => RefreshPlayerState(player)).ConfigureAwait(false);
+                await uiDispatcher.DispatchAsync(() =>
+                {
+                    RefreshPlayerState(player);
+                    NotifyCurrentPlaybackControlsChanged();
+                }).ConfigureAwait(false);
                 lock (sessionGate) { return expectedGeneration ?? playbackGeneration; }
             }
 
@@ -1040,7 +1085,8 @@ public sealed class PlaybackPanelViewModel : ViewModel,
                 }
                 ApplyPlayerState(preparedState);
                 RaisePropertyChanged(nameof(CurrentlyPlayingTime));
-                NotifyPlayerCapabilitiesChanged();
+                NotifyCurrentPlaybackControlsChanged();
+                NotifyAttachedPlayerAvailabilityChanged();
             }
         }).ConfigureAwait(false);
         return replacementGeneration;
@@ -2228,6 +2274,8 @@ public sealed class PlaybackPanelViewModel : ViewModel,
             }
             ClearCurrentPlaybackStatus();
             playbackGeneration++;
+            // 同じ内蔵プレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
+            if (bmsPlayer is InternalBMSAutoPlayerSoundOnly) { CurrentlyPlayingDuration = TimeSpan.MinValue; }
             nowPlayingLocator = locator;
             NowPlayingChart = bmsFile;
             PlaybackStatus = ChartFileStatus.NONE;
@@ -2687,6 +2735,8 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(IsPlaying));
         RaisePropertyChanged(nameof(IsPaused));
         RaisePropertyChanged(nameof(IsStoppedOrPaused));
+        RaisePropertyChanged(nameof(IsPlaybackReady));
+        RaisePropertyChanged(nameof(IsInfoAvailable));
     }
 
     private void SetPlaybackSetting(bool currentValue, bool newValue, Action<bool> assign, string propertyName)
@@ -2711,28 +2761,43 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         RaisePlayerHeaderPropertiesChanged();
     }
 
-    private void NotifyPlaybackControlAvailabilityChanged()
+    private void NotifyCurrentPlaybackControlsChanged()
     {
+        RaisePropertyChanged(nameof(ControlsPlayerKind));
         RaisePropertyChanged(nameof(CanControlPlaybackSession));
-        RaisePropertyChanged(nameof(CurrentlyPlayingDuration));
         RaisePropertyChanged(nameof(CanStopPlayback));
-        RaisePropertyChanged(nameof(CanNavigatePlayback));
-        RaisePropertyChanged(nameof(UsesMbmplayNavigation));
-        RaisePropertyChanged(nameof(CanConfigureAutomaticPlayback));
-        NotifyPlayerCapabilitiesChanged();
-    }
-
-    /// <summary>現在画面で扱えるプレイヤーの能力を通知します。</summary>
-    private void NotifyPlayerCapabilitiesChanged()
-    {
         RaisePropertyChanged(nameof(CanSeek));
+        RaisePropertyChanged(nameof(SupportsAbsoluteSeek));
+        RaisePropertyChanged(nameof(CanSeekToPosition));
         RaisePropertyChanged(nameof(CanChangeHighSpeed));
         RaisePropertyChanged(nameof(CanShowInfo));
+        RaisePropertyChanged(nameof(IsInfoAvailable));
         RaisePropertyChanged(nameof(CanShowEffect));
         RaisePropertyChanged(nameof(CanChangePlayside));
+    }
+
+    private void NotifyAttachedPlayerAvailabilityChanged()
+    {
+        RaisePropertyChanged(nameof(CurrentlyPlayingDuration));
         RaisePropertyChanged(nameof(UsesUbMplay));
         RaisePropertyChanged(nameof(UsesLr2Body));
         RaisePropertyChanged(nameof(UsesBmiIdxView));
+    }
+
+    private void SetNextPlaybackPlayerRequest(NextPlaybackPlayerRequest request)
+    {
+        bool attachedPlayerAvailabilityChanged;
+        lock (sessionGate)
+        {
+            bool couldUseAttachedPlayer = CanControlPlaybackSession;
+            nextPlayerRequest = request;
+            attachedPlayerAvailabilityChanged = couldUseAttachedPlayer != CanControlPlaybackSession;
+        }
+        RaisePropertyChanged(nameof(CanNavigatePlayback));
+        RaisePropertyChanged(nameof(UsesMbmplayNavigation));
+        RaisePropertyChanged(nameof(CanConfigureAutomaticPlayback));
+        NotifyCurrentPlaybackControlsChanged();
+        if (attachedPlayerAvailabilityChanged) { NotifyAttachedPlayerAvailabilityChanged(); }
     }
 
     private bool SupportsBmsonForNextPlayback()
@@ -2751,19 +2816,18 @@ public sealed class PlaybackPanelViewModel : ViewModel,
     /// <summary>同じ開始要求が保持する世代だけを有効とし、停止済みの要求を新世代へ乗り換えません。</summary>
     private bool IsCurrentPlaybackGeneration(long generation) => !shutdownStarted && generation == playbackGeneration;
 
-    void ISettingsDialogPlaybackRuntimePort.UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall)
+    void ISettingsDialogPlaybackRuntimePort.UsePlayerForNextPlayback(
+        PlaybackPlayerKind kind, Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall)
     {
         ArgumentNullException.ThrowIfNull(createPlayer);
-        lock (sessionGate) { nextPlayerRequest = new NextPlaybackPlayerRequest(createPlayer, supportsBmson, allowsTemporaryInstall); }
-        NotifyPlaybackControlAvailabilityChanged();
+        SetNextPlaybackPlayerRequest(new(kind, createPlayer, supportsBmson, allowsTemporaryInstall));
     }
 
     /// <summary>別窓起動を次回の新規開始に設定します。すでに進行中の演奏は維持します。</summary>
     internal void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program)
     {
         ArgumentNullException.ThrowIfNull(program);
-        lock (sessionGate) { nextPlayerRequest = new NextPlaybackPlayerRequest(null, program.SupportsBmson, AllowsTemporaryInstall: false, program); }
-        NotifyPlaybackControlAvailabilityChanged();
+        SetNextPlaybackPlayerRequest(new(program.Kind, null, program.SupportsBmson, AllowsTemporaryInstall: false, program));
     }
 
     void ISettingsDialogPlaybackRuntimePort.UseExternalProgramForNextPlayback(ExternalPlaybackProgram program) =>
@@ -2885,6 +2949,23 @@ public sealed class PlaybackPanelViewModel : ViewModel,
 
     private void BmsPlayerPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
+        if (sender is InternalBMSAutoPlayerSoundOnly internalPlayer && e?.PropertyName == nameof(IBMSPlayer.Duration))
+        {
+            // 同じ実プレイヤーの旧曲長が、UI配送待ちの間に新曲の曲長として復元されるのを防ぎます。
+            long generation = Volatile.Read(ref playbackGeneration);
+            DispatchToUi(() =>
+            {
+                lock (sessionGate)
+                {
+                    if (generation == playbackGeneration && ReferenceEquals(internalPlayer, bmsPlayer))
+                    {
+                        CurrentlyPlayingDuration = internalPlayer.Duration;
+                    }
+                }
+            });
+            return;
+        }
+
         DispatchToUi(() =>
         {
             if (!ReferenceEquals(sender, bmsPlayer))

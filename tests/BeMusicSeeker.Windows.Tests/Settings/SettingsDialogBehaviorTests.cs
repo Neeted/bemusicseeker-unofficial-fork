@@ -3,10 +3,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
-using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -691,8 +694,8 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest));
     }
 
-    /// <summary>実player選択の自動保存は現在曲・操作能力・実効面を維持し、次回開始で実BMIIDXViewへ置換した通知がcompiled controlと実効面を変えます。</summary>
-    /// <remarks>実BMIIDXViewの曲開始まで通し、processとwindow操作は既存gatewayで代替します。実Viewはcompiled controlと実効面の通知を担当します。</remarks>
+    /// <summary>実player選択を自動保存しても旧方式への操作と実効面を維持します。停止中は次回方式のHSが見えて無効で、次回の実開始後に操作がBMIIDXViewへ届きます。</summary>
+    /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]
     [DoNotParallelize]
     public void CompiledPlayerSelection_AutomaticallySavesAndDefersFactoryUntilNextPlayback()
@@ -720,40 +723,72 @@ public sealed class SettingsDialogBehaviorTests
             var processGateway = new RecordingExternalPlayerProcessGateway();
             processGateway.Session.KeepRunning = true;
             processGateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
+            var windowHost = new RecordingExternalPlayerWindowHost(default)
+            {
+                ForegroundWindow = new ExternalWindowHandle(new IntPtr(22))
+            };
+            var highSpeedKeys = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wait = new ExternalPlayerWaitPolicy(TimeSpan.FromSeconds(10), wait: _ =>
+            {
+                // フォーカスを元の窓へ戻す経路で、キーの押下と解放が両方届いた時点を観測します。
+                if (windowHost.KeyEvents.Count == 2) { highSpeedKeys.TrySetResult(windowHost.KeyEvents.ToArray()); }
+            });
             var factory = new TestSettingsDialogPlayerFactoryPort
             {
                 ConfiguredPlayerFactory = snapshot => new BMIIDXView2015(snapshot.BMIIDXViewPath,
-                    new RecordingPlayerSettingsGateway(),
-                    processGateway)
+                    new RecordingPlayerSettingsGateway(), processGateway, wait)
             };
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition,
                 playerFactory: factory, playbackRuntime: owner.PlaybackPanel);
             SettingsWindow? window = null;
             var playbackView = new PlaybackPanelView { DataContext = owner.PlaybackPanel };
             var playbackWindow = new Window { Content = playbackView, Width = 640d, Height = 360d, ShowInTaskbar = false };
-            ContextMenu? menu = null;
-            IEnumerable<DependencyObject> Descendants(DependencyObject item)
+            var gear = (Button)playbackView.FindName("playerSettingsButton");
+            var menu = (Popup)playbackView.FindName("playerSettingsPopup");
+            var highSpeed = (Button)playbackView.FindName("playerHighSpeedUpButton");
+            var seek = (Slider)playbackView.FindName("sliderPlayer");
+            var forward = (Button)playbackView.FindName("buttonBMSPlayerControlsFastForwardButton");
+            Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            void ShowPlaybackSettings()
             {
-                for (int index = 0; index < VisualTreeHelper.GetChildrenCount(item); index++)
+                if (!menu.IsOpen)
                 {
-                    DependencyObject child = VisualTreeHelper.GetChild(item, index);
-                    yield return child;
-                    foreach (DependencyObject descendant in Descendants(child)) { yield return descendant; }
+                    gear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, gear));
                 }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(menu.IsOpen);
+            }
+            void ChangePlaybackAndObserveHighSpeed(Func<Task> changePlayback, bool enabled, string observation)
+            {
+                var availabilityChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                DependencyPropertyChangedEventHandler onAvailabilityChanged = (_, change) =>
+                {
+                    if (change.NewValue is bool value && value == enabled) { availabilityChanged.TrySetResult(); }
+                };
+                highSpeed.IsEnabledChanged += onAvailabilityChanged;
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(changePlayback(), observation);
+                    ShowPlaybackSettings();
+                    Assert.IsTrue(highSpeed.IsVisible, "次回のBMIIDXViewが使用するHS操作を表示します。");
+                    if (highSpeed.IsEnabled != enabled)
+                    {
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(availabilityChanged.Task, observation + "-hs");
+                    }
+                    Assert.AreEqual(enabled, highSpeed.IsEnabled);
+                }
+                finally { highSpeed.IsEnabledChanged -= onAvailabilityChanged; }
             }
             try
             {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
                 owner.MainChartList.Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(0), "player-auto-initial-playback");
                 ChartFile? current = owner.PlaybackPanel.NowPlayingChart;
                 scope.ShowAndWaitForContentRendered(playbackWindow);
-                DropDownMenuButton dropdown = Descendants(playbackView).OfType<DropDownMenuButton>().Single();
-                menu = dropdown.DropDownContextMenu;
-                menu.PlacementTarget = dropdown;
-                menu.IsOpen = true;
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Button highSpeed = Descendants(menu).OfType<Button>().Single(button => Equals(button.Content, "HS UP"));
-                Assert.IsFalse(highSpeed.IsEnabled);
+                ShowPlaybackSettings();
+                Assert.IsFalse(highSpeed.IsVisible);
+                Assert.AreEqual(Visibility.Visible, seek.Visibility);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
                 scope.ShowAndWaitForContentRendered(window);
@@ -766,34 +801,63 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
                 Assert.AreEqual(0, currentPlayer.CloseProcessCount);
                 Assert.IsNull(factory.LastConfiguredSettings);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsFalse(highSpeed.IsEnabled, "保存時点では現在playerの操作能力を維持します。");
+                window.CloseForOwnerShutdown();
+                window = null;
+                ShowPlaybackSettings();
+                Assert.IsFalse(highSpeed.IsVisible, "保存時点では現在曲の操作項目を維持します。");
+                Assert.AreEqual(Visibility.Visible, seek.Visibility);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
-                owner.PlaybackPanel.AttachWindowHost(new RecordingExternalPlayerWindowHost(default));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(1), "player-auto-next-playback");
-                Assert.AreEqual(1, currentPlayer.CloseProcessCount);
+                Assert.IsTrue(forward.IsEnabled);
+                Task startedWinding = currentPlayer.WaitForCommandAsync("FastForwardStart");
+                forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(startedWinding, "player-auto-wind-start");
+                Task finishedWinding = currentPlayer.WaitForCommandAsync("FastForwardEnd");
+                forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(finishedWinding, "player-auto-wind-end");
+                CollectionAssert.AreEqual(new[] { "FastForwardStart", "FastForwardEnd" },
+                    currentPlayer.Commands.Where(command => command.StartsWith("FastForward", StringComparison.Ordinal)).ToArray());
+
+                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StopPlayback(), enabled: false, "player-auto-stop");
+                Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
+                Assert.IsFalse(owner.PlaybackPanel.IsPlaybackReady);
+                Assert.IsNull(factory.LastConfiguredSettings, "停止中の設定表示に次回の生成は不要です。");
+                Assert.AreEqual(Visibility.Collapsed, seek.Visibility);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
+
+                int oldCloseCount = currentPlayer.CloseProcessCount;
+                owner.PlaybackPanel.AttachWindowHost(windowHost);
+                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StartAtIndex(1), enabled: true, "player-auto-next-playback");
+                Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
+                Assert.AreEqual(oldCloseCount + 1, currentPlayer.CloseProcessCount);
                 Assert.IsNotNull(factory.LastConfiguredSettings);
                 Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, factory.LastConfiguredSettings.PlaybackPlayer);
                 Assert.IsTrue(processGateway.Session.Started);
                 StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
                 Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
-                Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
                 Assert.AreEqual(values.BMIIDXViewPath, factory.LastConfiguredSettings.BMIIDXViewPath);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsTrue(highSpeed.IsEnabled, "実playerの置換完了通知でcompiled controlを更新します。");
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER, playbackView.EffectivePlayerPanelState);
+                ((IInvokeProvider)new ButtonAutomationPeer(highSpeed).GetPattern(PatternInterface.Invoke)).Invoke();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(highSpeedKeys.Task, "player-auto-bmi-high-speed");
+                CollectionAssert.AreEqual(new[] { "78:False:True", "78:False:False" },
+                    highSpeedKeys.Task.GetAwaiter().GetResult());
             }
             finally
             {
-                processGateway.Session.KeepRunning = false;
-                playing.TrySetResult();
-                if (menu != null) { menu.IsOpen = false; }
-                window?.CloseForOwnerShutdown();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");
-                owner.SettingDialog.Dispose();
-                playbackView.DisposePlayerHost();
-                playbackWindow.Content = null;
-                playbackWindow.Close();
+                try
+                {
+                    processGateway.Session.KeepRunning = false;
+                    playing.TrySetResult();
+                    menu.IsOpen = false;
+                    window?.CloseForOwnerShutdown();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");
+                    owner.SettingDialog.Dispose();
+                    playbackView.DisposePlayerHost();
+                    playbackWindow.Content = null;
+                    playbackWindow.Close();
+                }
+                finally { Livet.DispatcherHelper.UIDispatcher = priorDispatcher; }
             }
         });
     }

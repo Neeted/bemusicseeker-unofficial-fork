@@ -7,6 +7,7 @@ using BeMusicSeeker.Desktop.E2E.Tests.Fixtures;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
+using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.EventHandlers;
@@ -25,7 +26,11 @@ namespace BeMusicSeeker.Desktop.E2E.Tests.Playlist;
 [TestClass]
 public sealed class VirtualPlaylistRowDesktopTests
 {
-    /// <summary>専有syncOFF表の画面外検索で投影・選択・scrollを保ち、実F2編集と削除のTask・DB・旧peer失効、言語/テーマの即時保存と再表示を確認します。</summary>
+    /// <summary>
+    /// 専有syncOFF表の画面外検索で投影・選択・scrollを保ち、実F2編集と削除のTask・DB・旧peer失効、言語/テーマの即時保存と再表示を確認します。
+    /// 再生設定は歯車への一回のクリックで非モーダルに開き、同じ位置、Esc、一覧への入力でそれぞれ閉じます。
+    /// 開き直しに複数回の入力が要る、同じ位置の再クリックで閉じない、全体設定のモーダルを妨げる誤りを検出します。
+    /// </summary>
     [TestMethod(DisplayName = "[DT-03] 仮想playlist行の実編集・削除と設定保存")]
     [TestCategory("Daily")]
     public async Task FindAndRealize_UseExternalUiaForAnInitiallyOffscreenPlaylistRow()
@@ -161,7 +166,7 @@ public sealed class VirtualPlaylistRowDesktopTests
                 Step("after row metadata/selection checks; before real edit/delete");
                 await EditAndDeleteAsync(session, fixture, table, target, targetChart, deadline, Step, InputGate);
                 Step("after real edit/delete");
-                ChangeSettingsAndReopen(session, fixture, table, deadline, Step);
+                ChangeSettingsAndReopen(session, fixture, table, deadline, Step, InputGate);
                 Step("before session CloseAsync");
                 await session.CloseAsync(deadline);
                 Step("after session CloseAsync");
@@ -466,9 +471,80 @@ public sealed class VirtualPlaylistRowDesktopTests
             ?? throw new InvalidOperationException("削除menuを取得できませんでした。");
     }
 
+    /// <summary>再生設定の実入力による開閉を、所有プロセスだけに公開される可視の音量項目で確認します。</summary>
+    private static void VerifyPlaybackSettingsInput(DesktopApplicationSession session, AutomationElement table,
+        ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
+    {
+        AutomationElement gear = FindUnique(session.Window, "PlaybackSettings", deadline, step);
+        Point gearPoint = gear.GetClickablePoint();
+        Rectangle tableBounds = table.BoundingRectangle;
+        // 再生設定が右側に開くため、一覧内の左寄りを外側クリックの位置にします。
+        var outsidePoint = new Point(tableBounds.Left + tableBounds.Width / 4, tableBounds.Top + tableBounds.Height / 2);
+        int ownedPid = session.Driver.ProcessId;
+        AutomationElement desktop = session.Automation.GetDesktop();
+        ITreeWalker walker = session.Automation.TreeWalkerFactory.GetRawViewWalker();
+
+        OpenPlaybackSettings();
+        Click(gear, gearPoint, "再生設定の歯車の同じ位置");
+        WaitForVolumeCount(0, "同じ位置のクリック");
+
+        OpenPlaybackSettings();
+        inputGate("再生設定をEscで閉じる");
+        EnsureInputDeadline(deadline);
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+        WaitForVolumeCount(0, "Esc");
+
+        OpenPlaybackSettings();
+        Click(table, outsidePoint, "再生設定の外側の一覧");
+        WaitForVolumeCount(0, "外側の一覧クリック");
+
+        void OpenPlaybackSettings()
+        {
+            Click(gear, gearPoint, "再生設定の歯車");
+            WaitForVolumeCount(1, "歯車の一回のクリック");
+            Assert.AreEqual(0, session.Window.ModalWindows.Length, "再生設定はモーダルを開きません。");
+        }
+
+        void Click(AutomationElement target, Point point, string phase)
+        {
+            inputGate(phase);
+            EnsureInputDeadline(deadline);
+            for (AutomationElement? hit = session.Automation.FromPoint(point);
+                hit != null && hit.Properties.ProcessId.ValueOrDefault == ownedPid; hit = walker.GetParent(hit))
+            {
+                if (!target.Equals(hit)) { continue; }
+                step($"playback settings input {phase} point={point}");
+                EnsureInputDeadline(deadline);
+                Mouse.Click(point);
+                return;
+            }
+            Assert.Fail($"{phase}の座標 {point} が所有する対象を指していません。");
+        }
+
+        void WaitForVolumeCount(int expected, string phase)
+        {
+            // PopupのUIA要素は別HWNDにも現れるため、MainWindowだけに検索範囲を絞らない。
+            _ = Retry.WhileFalse(() =>
+            {
+                try
+                {
+                    int count = desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
+                        .SelectMany(root => root.FindAllDescendants(cf => cf.ByAutomationId("PlaybackVolume")))
+                        .Count(element => !element.IsOffscreen);
+                    Assert.IsLessThanOrEqualTo(1, count, "可視の音量項目が重複しています。");
+                    return count == expected;
+                }
+                catch (FlaUI.Core.Exceptions.ElementNotAvailableException) { return false; }
+                catch (COMException failure) when (failure.HResult == unchecked((int)0x80040201)) { return false; }
+            }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: $"{phase}後に可視の再生設定の音量項目が{expected}件になりませんでした。");
+            step($"playback settings {phase} volume count={expected}");
+        }
+    }
+
     /// <summary>同梱辞書の一意な候補を実UIAで選び、Settings singletonを使わず保存fileと再表示結果を照合します。</summary>
     private static void ChangeSettingsAndReopen(DesktopApplicationSession session, DesktopPlaylistFixture fixture,
-        AutomationElement table, ProcessDeadline deadline, Action<string> step)
+        AutomationElement table, ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
     {
         string assets = Path.GetDirectoryName(DesktopPlaylistFixture.ExecutablePath)
             ?? throw new InvalidOperationException("実製品assetsの親がありません。");
@@ -480,7 +556,9 @@ public sealed class VirtualPlaylistRowDesktopTests
         step("before MainChartTable original Name read");
         string originalTableName = table.Name;
         step("after MainChartTable original Name read");
+        VerifyPlaybackSettingsInput(session, table, deadline, step, inputGate);
         Window settings = OpenSettings(session.Window, deadline, step);
+        Assert.AreEqual(1, session.Window.ModalWindows.Length, "全体設定は唯一の所有モーダルとして開きます。");
         string settingsHandle = settings.Properties.NativeWindowHandle.Value.ToString();
         void SettingsStep(string message) => step($"settingsHwnd={settingsHandle} {message}");
         SelectCategory(settings, "SettingsCategoryGeneral", deadline, SettingsStep);
@@ -524,6 +602,7 @@ public sealed class VirtualPlaylistRowDesktopTests
         CloseSettings(session.Window, settings, deadline, SettingsStep);
 
         settings = OpenSettings(session.Window, deadline, step);
+        Assert.AreEqual(1, session.Window.ModalWindows.Length, "再表示した全体設定は唯一の所有モーダルです。");
         settingsHandle = settings.Properties.NativeWindowHandle.Value.ToString();
         SelectCategory(settings, "SettingsCategoryGeneral", deadline, SettingsStep);
         language = FindUnique(settings, "SettingsLanguage", deadline, SettingsStep);

@@ -220,8 +220,8 @@ public sealed class MainWindowPlaybackWpfTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    /// <summary>実再生パネルの操作可否Bindingと表の選択・Enterが構成済み再生入口へ行とindexを一回渡すことを確認し、画面の状態参照や再生操作接続の欠落を検出します。</summary>
-    /// <remarks>再生状態の判断はPlaybackPanelの下位ケース、Loadedの表とcompiled Binding・編集維持への配送は実WPFで分担します。</remarks>
+    /// <summary>停止中の内蔵方式では実再生パネルに早巻き・早戻しが見えて無効で、表の選択・Enterは構成済み再生入口へ行とindexを一回渡します。</summary>
+    /// <remarks>方式別の条件はPlaybackPanelのケース、構成済みのMainWindowでの操作表示とLoadedの表からの配送はこのケースで確認します。</remarks>
     [TestMethod]
     public void PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner()
     {
@@ -252,12 +252,12 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.IsNull(surface.Effect);
                 }
 
-                IReadOnlyList<Button> seekButtons = FindVisualChildren<Button>(panel)
-                    .Where(button => BindingOperations.GetBindingBase(button, UIElement.IsEnabledProperty) is Binding binding
-                        && string.Equals(binding.Path?.Path, "CanSeek", StringComparison.Ordinal))
-                    .ToArray();
-                Assert.IsTrue(seekButtons.Count > 0);
-                Assert.IsTrue(seekButtons.All(button => button.IsEnabled == viewModel.PlaybackPanel.CanSeek));
+                foreach (string name in new[] { "buttonBMSPlayerControlsFastBackwardButton", "buttonBMSPlayerControlsFastForwardButton" })
+                {
+                    var button = (Button)panel.FindName(name);
+                    Assert.AreEqual(Visibility.Visible, button.Visibility, name);
+                    Assert.IsFalse(button.IsEnabled, name);
+                }
 
                 object row = new object();
                 var table = (CustomTableView)window.FindName("customTableView");

@@ -104,7 +104,7 @@ public partial class SettingsDialogViewModel
             {
                 var settings = StartupSettingsSnapshot.CreateCurrent(ApplicationSettings);
                 bool usesInternalPlayer = settings.PlaybackPlayer == PlaybackPlayerKind.Internal;
-                playbackRuntimePort.UsePlayerForNextPlayback(() => playerFactoryPort.CreateBmsPlayerForSettings(settings),
+                playbackRuntimePort.UsePlayerForNextPlayback(settings.PlaybackPlayer, () => playerFactoryPort.CreateBmsPlayerForSettings(settings),
                     supportsBmson: usesInternalPlayer, allowsTemporaryInstall: usesInternalPlayer);
             }
         }

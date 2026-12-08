@@ -24,6 +24,8 @@ public partial class PlaybackPanelView : UserControl
 {
     private const double CompactPanelHeight = 110d;
     private const double ExpandedPanelHeight = 286d;
+    private static readonly bool SupportsUbmplaySurface =
+        !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
     public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed));
     public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelState), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelState.TITLE_LARGE));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
@@ -56,6 +58,70 @@ public partial class PlaybackPanelView : UserControl
         DataContextChanged += PlaybackPanelDataContextChanged;
         Loaded += PlaybackPanelLoaded;
         Unloaded += PlaybackPanelUnloaded;
+    }
+
+    private void PlayerSettingsButtonClicked(object sender, RoutedEventArgs e)
+    {
+        if (playerSettingsPopup.IsOpen)
+        {
+            playerSettingsPopup.IsOpen = false;
+            return;
+        }
+
+        // 開くときにだけ接続し、未使用の設定コマンドを画面表示だけで生成しない。
+        playerSettingsPopup.DataContext = DataContext;
+        playerSettingsPopup.IsOpen = true;
+    }
+
+    private void PlayerSettingsButtonIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false && playerSettingsPopup != null)
+        {
+            playerSettingsPopup.IsOpen = false;
+        }
+    }
+
+    private void PlayerSettingsPopupOpened(object sender, EventArgs e)
+    {
+        // HWND の破棄を待つ間に開き直した場合も、購読は一つに保つ。
+        InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
+        InputManager.Current.PreProcessInput += PlayerSettingsPopupPreProcessInput;
+        playerSettingsContent.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+    }
+
+    private void PlayerSettingsPopupClosed(object sender, EventArgs e)
+    {
+        InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
+        CompletePlayerVolumeInput(playerVolumeSlider);
+        playerSettingsPopup.DataContext = null;
+    }
+
+    private void PlayerSettingsPopupPreProcessInput(object sender, PreProcessInputEventArgs e)
+    {
+        if (!playerSettingsPopup.IsOpen
+            || e.StagingItem.Input is not MouseButtonEventArgs { ChangedButton: MouseButton.Left } mouse
+            || mouse.RoutedEvent != Mouse.PreviewMouseDownEvent
+            || playerSettingsContent.IsMouseOver
+            || !playerSettingsButton.IsVisible
+            || playerSettingsButton.InputHitTest(mouse.GetPosition(playerSettingsButton)) == null)
+        {
+            return;
+        }
+
+        // Popup の捕捉が解除される前に歯車への押下を消費し、同じ入力で開き直すのを防ぐ。
+        e.Cancel();
+        playerSettingsPopup.IsOpen = false;
+        playerSettingsButton.Focus();
+    }
+
+    private void PlayerSettingsPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && playerSettingsPopup.IsOpen)
+        {
+            e.Handled = true;
+            playerSettingsPopup.IsOpen = false;
+            playerSettingsButton.Focus();
+        }
     }
 
     private void PlayerVolumeDragCompleted(object sender, DragCompletedEventArgs e) => CompletePlayerVolumeInput(sender);
@@ -123,6 +189,7 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelUnloaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = true;
+        playerSettingsPopup.IsOpen = false;
         EndSeekDrag();
         CancelPreviousButtonGesture();
         ApplyPlaybackPanelVisualState(
@@ -133,6 +200,8 @@ public partial class PlaybackPanelView : UserControl
 
     private void PlaybackPanelDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        // Popup は閉じるまで操作を始めた DataContext を保持し、その音量を確定する。
+        playerSettingsPopup.IsOpen = false;
         // 終了は、替わった後のDataContextではなく、ドラッグの開始を伝えた再生パネルへ送ります。
         EndSeekDrag();
         if (IsLoaded)
@@ -263,6 +332,10 @@ public partial class PlaybackPanelView : UserControl
         if (e.PropertyName == nameof(PlaybackPanelViewModel.DisplayedChart))
         {
             RefreshArtwork(expectedPanel.DisplayedChart);
+        }
+        if (e.PropertyName == nameof(PlaybackPanelViewModel.ControlsPlayerKind))
+        {
+            ApplySurfaceButtonAvailability(expectedPanel, IsBmsPlayerSurfaceAvailable(expectedPanel));
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.UsesUbMplay)
             || e.PropertyName == nameof(PlaybackPanelViewModel.UsesLr2Body)
@@ -576,29 +649,18 @@ public partial class PlaybackPanelView : UserControl
         PlayerPanelState.BMS_PLAYER,
         IsBmsPlayerSurfaceAvailable(PlaybackPanel));
 
-    private bool IsBmsPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel)
+    private bool IsBmsPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
+        externalPlayerHost?.IsEnabled == true
+        && playbackPanel?.HasAttachedWindowHost == true
+        && (playbackPanel.UsesBmiIdxView || (SupportsUbmplaySurface && playbackPanel.UsesUbMplay));
+
+    private void ApplySurfaceButtonAvailability(PlaybackPanelViewModel playbackPanel, bool bmsPlayerSurfaceAvailable)
     {
-        if (playbackPanel == null || externalPlayerHost == null || !externalPlayerHost.IsEnabled)
-        {
-            return false;
-        }
-
-        if (Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012) && playbackPanel.UsesUbMplay)
-        {
-            return false;
-        }
-
-        if (!Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012) && playbackPanel.UsesUbMplay)
-        {
-            return true;
-        }
-
-        if (playbackPanel.UsesLr2Body)
-        {
-            return false;
-        }
-
-        return playbackPanel.UsesBmiIdxView;
+        // 停止中は次回の方式を表示する。面を選べるのは実際のプレイヤーとホストも対応している場合だけ。
+        bool providesSurface = playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.BmiIdxView
+            || (SupportsUbmplaySurface && playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.Ubmplay);
+        buttonBMSPlayerControlsRotatePanelState.Visibility = providesSurface ? Visibility.Visible : Visibility.Collapsed;
+        buttonBMSPlayerControlsRotatePanelState.IsEnabled = providesSurface && bmsPlayerSurfaceAvailable;
     }
 
     /// <summary>
@@ -621,9 +683,9 @@ public partial class PlaybackPanelView : UserControl
 
     private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel, PlayerPanelState state)
     {
-        PlayerPanelState resolvedState = ResolveSurfaceState(
-            state,
-            IsBmsPlayerSurfaceAvailable(playbackPanel));
+        bool bmsPlayerSurfaceAvailable = IsBmsPlayerSurfaceAvailable(playbackPanel);
+        ApplySurfaceButtonAvailability(playbackPanel, bmsPlayerSurfaceAvailable);
+        PlayerPanelState resolvedState = ResolveSurfaceState(state, bmsPlayerSurfaceAvailable);
         EffectivePlayerPanelState = resolvedState;
         if (resolvedState.HasFlag(PlayerPanelState.BMS_PLAYER))
         {
@@ -636,7 +698,7 @@ public partial class PlaybackPanelView : UserControl
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked(object sender = null, RoutedEventArgs e = null)
     {
-        if (isClosingOrClosed)
+        if (isClosingOrClosed || !buttonBMSPlayerControlsRotatePanelState.IsEnabled)
         {
             return;
         }
@@ -862,7 +924,11 @@ public partial class PlaybackPanelView : UserControl
 
     private void gridBMSPlayerControlsShowInfoButtonClicked(object sender, RoutedEventArgs e)
     {
-        if (DataContext is PlaybackPanelViewModel viewModel && viewModel.UsesUbMplay)
+        if (DataContext is not PlaybackPanelViewModel { IsInfoAvailable: true } viewModel)
+        {
+            return;
+        }
+        if (viewModel.ControlsPlayerKind == PlaybackPlayerKind.Ubmplay)
         {
             viewModel.ShowInfoCommand.Execute();
         }

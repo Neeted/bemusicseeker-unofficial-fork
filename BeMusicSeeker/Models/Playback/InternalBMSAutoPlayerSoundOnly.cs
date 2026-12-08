@@ -740,13 +740,14 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 _fastForwarding = false;
                 _fastBackwarding = false;
             }
+            // 旧曲を外した時点で曲長を無効にします。旧曲の停止合流や先読みの取得を待ちません。
+            Duration = TimeSpan.MinValue;
             await Task.Run(() => previousPlayer?.DisposeBeforeNextSong()).ConfigureAwait(false);
             PreparedBmsSong prepared = await preload.TakeAsync(
                 allowPreload ? NextSongPreloadInput.Capture(bmsFilePath) : null).ConfigureAwait(false);
             await Task.Run(() =>
             {
                 PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
-                Duration = TimeSpan.MinValue;
                 MusicDuration = TimeSpan.MinValue;
                 BmsDuration = TimeSpan.MinValue;
                 NotifyCurrentTimeChanged();
