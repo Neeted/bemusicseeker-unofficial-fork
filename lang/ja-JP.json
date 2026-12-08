@@ -493,7 +493,7 @@
   "Record_setting_encoder_desc": "※対応する実行ファイル: lame.exe|neroAacEnc.exe|opusenc.exe|flac.exe|oggenc2.exe",
   "Download": "ダウンロード",
   "Use_LR2_DB": "LR2と連携する",
-  "Beatoraja_integration": "beatoraja連携",
+  "PlayerNameLr2": "Lunatic Rave 2",
   "Import_beatoraja_table_urls_button": "beatoraja の Table URL をインポートする",
   "Player_integration": "プレイヤー連携",
   "Score_and_play_history_source": "スコア・プレイログの取得元",

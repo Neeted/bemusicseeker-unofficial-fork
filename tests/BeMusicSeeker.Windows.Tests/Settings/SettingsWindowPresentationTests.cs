@@ -551,12 +551,12 @@ public sealed class SettingsWindowPresentationTests
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var playerPage = (PlayerIntegrationSettingsPage)SettingsTabs.SelectedPage(window);
-                SettingsSection schemaSection = FindDescendants<SettingsSection>(playerPage)
-                    .Single(section => Equals(section.Header, Resources.Lr2_play_history_schema_label));
-                SettingsStatusBanner schemaBanner = FindDescendants<SettingsStatusBanner>(schemaSection)
+                SettingsField schemaField = FindDescendants<SettingsField>(playerPage)
+                    .Single(field => Equals(field.Header, Resources.Lr2_play_history_schema_label));
+                SettingsStatusBanner schemaBanner = FindDescendants<SettingsStatusBanner>(schemaField)
                     .Single(candidate => candidate.GetBindingExpression(ContentControl.ContentProperty)?.ParentBinding.Path?.Path
                         == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaStatusText));
-                Button installOrRepairButton = FindDescendants<Button>(schemaSection)
+                Button installOrRepairButton = FindDescendants<Button>(schemaField)
                     .Single(candidate => candidate.GetBindingExpression(ContentControl.ContentProperty)?.ParentBinding.Path?.Path
                         == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaInstallOrRepairButtonText));
 
@@ -3723,7 +3723,7 @@ public sealed class SettingsWindowPresentationTests
                 foreach ((string categoryName, string[] headings) in new[]
                 {
                     ("navigationGeneral", new[] { Resources.Language, Resources.Standalone_BMSDirectories }),
-                    ("navigationPlayerIntegration", new[] { Resources.Score_and_play_history_source, Resources.Lr2_play_history_schema_label }),
+                    ("navigationPlayerIntegration", new[] { Resources.Score_and_play_history_source, Resources.PlayerNameLr2, Resources.PlaylistLampViewer_source_beatoraja, Resources.PlayerNameBmz }),
                     ("navigationAppearance", new[] { Resources.Appearance_theme, Resources.Appearance_font }),
                     ("navigationAudio", new[] { Resources.Device_setting_volume }),
                     ("navigationInstall", new[] { Resources.Settings_install_destination_section }),

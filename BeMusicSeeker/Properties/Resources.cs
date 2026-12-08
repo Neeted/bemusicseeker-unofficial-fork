@@ -1530,7 +1530,8 @@ public class Resources
 
     public static string Use_LR2_DB => ResourceManager.GetString("Use_LR2_DB", resourceCulture);
 
-    public static string Beatoraja_integration => ResourceManager.GetString("Beatoraja_integration", resourceCulture);
+    /// <summary>プレイヤー連携の見出しに使うLR2の名称です。</summary>
+    public static string PlayerNameLr2 => ResourceManager.GetString("PlayerNameLr2", resourceCulture);
 
     public static string Player_integration => ResourceManager.GetString("Player_integration", resourceCulture);
     public static string Score_and_play_history_source => ResourceManager.GetString("Score_and_play_history_source", resourceCulture);

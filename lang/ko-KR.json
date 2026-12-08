@@ -485,7 +485,7 @@
   "Record_setting_encoder_desc": "* 지원 실행 파일: lame.exe|neroAacEnc.exe|opusenc.exe|flac.exe|oggenc2.exe",
   "Download": "다운로드",
   "Use_LR2_DB": "LR2와 연동",
-  "Beatoraja_integration": "beatoraja 연동",
+  "PlayerNameLr2": "Lunatic Rave 2",
   "Import_beatoraja_table_urls_button": "beatoraja Table URL 가져오기",
   "Player_integration": "플레이어 연동",
   "Score_and_play_history_source": "점수 및 플레이 기록 가져오기",

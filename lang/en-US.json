@@ -485,7 +485,7 @@
   "Record_setting_encoder_desc": "* Supported executables: lame.exe|neroAacEnc.exe|opusenc.exe|flac.exe|oggenc2.exe",
   "Download": "Download",
   "Use_LR2_DB": "Link with LR2",
-  "Beatoraja_integration": "beatoraja integration",
+  "PlayerNameLr2": "Lunatic Rave 2",
   "Import_beatoraja_table_urls_button": "Import beatoraja Table URLs",
   "Player_integration": "Player integration",
   "Score_and_play_history_source": "Score and play history source",

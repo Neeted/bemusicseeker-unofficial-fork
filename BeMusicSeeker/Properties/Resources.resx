@@ -754,8 +754,8 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Use_LR2_DB" xml:space="preserve">
     <value>LR2と連携する</value>
   </data>
-  <data name="Beatoraja_integration" xml:space="preserve">
-    <value>beatoraja連携</value>
+  <data name="PlayerNameLr2" xml:space="preserve">
+    <value>Lunatic Rave 2</value>
   </data>
   <data name="Import_beatoraja_table_urls_button" xml:space="preserve">
     <value>beatoraja の Table URL をインポートする</value>

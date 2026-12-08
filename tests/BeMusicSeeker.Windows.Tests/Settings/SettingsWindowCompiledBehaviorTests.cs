@@ -1403,9 +1403,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>実 LR2 手動同期と履歴 schema の状態・修復操作がそれぞれの意味を持つ見出しの下に配置され、利用者が操作目的を取り違える配置を検出します。</summary>
+    /// <summary>各プレイヤーの見出しとセクション間隔が揃い、LR2の再同期とプレイログをそれぞれの項目から操作できることを確認します。</summary>
     [TestMethod]
-    public void PlayerIntegrationLr2MaintenanceActionsHaveDistinctSemanticSectionOwners()
+    public void PlayerIntegrationGroupsMaintenanceActionsUnderPlayerHeadings()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -1433,19 +1433,23 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Button schemaButton = FindLogicalDescendants<Button>(page).Single(button =>
                     GetBindingPath(button, ContentControl.ContentProperty) == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaInstallOrRepairButtonText));
 
-                SettingsSection? resyncSection = FindNearestSettingsSection(resyncButton);
-                SettingsSection? schemaSection = FindNearestSettingsSection(schemaBanner);
-                Assert.IsNotNull(resyncSection);
-                Assert.IsNotNull(schemaSection);
-                Assert.AreNotSame(resyncSection, schemaSection);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(resyncSection!.Header?.ToString()));
-                Assert.IsFalse(string.IsNullOrWhiteSpace(schemaSection!.Header?.ToString()));
-                Assert.AreNotEqual(resyncSection!.Header?.ToString(), schemaSection!.Header?.ToString());
-                Assert.AreSame(schemaSection, FindNearestSettingsSection(schemaButton));
-                Assert.AreEqual("Resources.Lr2_song_db_sync_data_resync",
-                    GetBindingPath(resyncSection!, HeaderedContentControl.HeaderProperty));
-                Assert.AreEqual("Resources.Lr2_play_history_schema_label",
-                    GetBindingPath(schemaSection!, HeaderedContentControl.HeaderProperty));
+                var sections = ((StackPanel)page.Content).Children.OfType<SettingsSection>().ToArray();
+                CollectionAssert.AreEqual(
+                    new[] { Resources.Score_and_play_history_source, Resources.PlayerNameLr2, Resources.PlaylistLampViewer_source_beatoraja, Resources.PlayerNameBmz },
+                    sections.Select(section => section.Header?.ToString()).ToArray());
+                var sectionMargin = (Thickness)page.FindResource("App.Layout.SectionMargin");
+                foreach (SettingsSection section in sections)
+                {
+                    Assert.AreEqual(sectionMargin, section.Margin, section.Header?.ToString());
+                }
+
+                SettingsField resyncField = FindNearestSettingsField(resyncButton);
+                SettingsField schemaField = FindNearestSettingsField(schemaBanner);
+                Assert.AreSame(sections[1], FindNearestSettingsSection(resyncButton));
+                Assert.AreSame(sections[1], FindNearestSettingsSection(schemaBanner));
+                Assert.AreSame(schemaField, FindNearestSettingsField(schemaButton));
+                Assert.AreEqual(Resources.Lr2_song_db_sync_data_resync, resyncField.Header);
+                Assert.AreEqual(Resources.Lr2_play_history_schema_label, schemaField.Header);
             }
             finally
             {

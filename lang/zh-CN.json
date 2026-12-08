@@ -485,7 +485,7 @@
   "Record_setting_encoder_desc": "* 支持的可执行文件：lame.exe|neroAacEnc.exe|opusenc.exe|flac.exe|oggenc2.exe",
   "Download": "下载",
   "Use_LR2_DB": "与 LR2 联动",
-  "Beatoraja_integration": "beatoraja 联动",
+  "PlayerNameLr2": "Lunatic Rave 2",
   "Import_beatoraja_table_urls_button": "导入 beatoraja 的 Table URL",
   "Player_integration": "播放器联动",
   "Score_and_play_history_source": "分数与游玩记录来源",

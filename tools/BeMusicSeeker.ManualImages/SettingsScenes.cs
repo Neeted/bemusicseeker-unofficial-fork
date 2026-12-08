@@ -115,7 +115,7 @@ internal static partial class SettingsScenes
         UserControl integration = SelectPage(window, "PlayerIntegration", Resources.Player_integration);
         Require(Find<RadioButton>(integration, "lr2ScoreSourceRadioButton").IsChecked == true, "取得元に選択された LR2");
         SavePage(capture, window, integration, "settings-player-integration", Resources.Score_and_play_history_source,
-            Resources.PlayerNameBmz, Resources.Lr2_song_db_sync_data_resync);
+            Resources.PlayerNameBmz, Resources.PlayerNameLr2, Resources.Lr2_song_db_sync_data_resync);
         double pageHeight = window.Height;
         window.Height = window.MinHeight;
         TestUiDispatcherHost.ProcessQueuedPresentation();

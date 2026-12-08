@@ -34,35 +34,39 @@
       </StackPanel>
     </settings:SettingsSection>
 
-    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync, Mode=OneWay}"
-        Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync_description, Mode=OneWay}">
-      <StackPanel IsEnabled="{Binding CanUseLr2Features}">
-        <Button HorizontalAlignment="Left" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync, Mode=OneWay}" IsEnabled="{Binding CanRequestLr2SongDbSyncDataResync, Mode=OneWay}" AutomationProperties.AutomationId="SettingsResyncLr2SongDb" Click="resyncLr2SongDbSyncDataButtonClicked" />
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlayerNameLr2, Mode=OneWay}">
+      <StackPanel>
+        <settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync, Mode=OneWay}"
+            Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync_description, Mode=OneWay}">
+          <StackPanel IsEnabled="{Binding CanUseLr2Features}">
+            <Button HorizontalAlignment="Left" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_song_db_sync_data_resync, Mode=OneWay}" IsEnabled="{Binding CanRequestLr2SongDbSyncDataResync, Mode=OneWay}" AutomationProperties.AutomationId="SettingsResyncLr2SongDb" Click="resyncLr2SongDbSyncDataButtonClicked" />
+          </StackPanel>
+        </settings:SettingsField>
+
+        <settings:SettingsField Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_play_history_schema_label, Mode=OneWay}">
+          <StackPanel IsEnabled="{Binding CanUseLr2Features}">
+            <settings:SettingsStatusBanner Content="{Binding Lr2PlayHistorySchemaStatusText, Mode=OneWay}" ToolTip="{Binding Lr2PlayHistorySchemaDetailText, Mode=OneWay}">
+              <settings:SettingsStatusBanner.Style>
+                <Style TargetType="{x:Type settings:SettingsStatusBanner}" BasedOn="{StaticResource {x:Type settings:SettingsStatusBanner}}">
+                  <Setter Property="Icon" Value="i" />
+                  <Setter Property="Status" Value="Information" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding CanInstallOrRepairLr2PlayHistorySchema, Mode=OneWay}" Value="True">
+                      <Setter Property="Icon" Value="!" />
+                      <Setter Property="Status" Value="Warning" />
+                      <Setter Property="Foreground" Value="{DynamicResource App.WarningTextBrush}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </settings:SettingsStatusBanner.Style>
+            </settings:SettingsStatusBanner>
+            <Button HorizontalAlignment="Left" Content="{Binding Lr2PlayHistorySchemaInstallOrRepairButtonText, Mode=OneWay}" IsEnabled="{Binding CanInstallOrRepairLr2PlayHistorySchema, Mode=OneWay}" AutomationProperties.AutomationId="SettingsInstallOrRepairLr2PlayHistorySchema" Click="installOrRepairLr2PlayHistorySchemaButtonClicked" />
+          </StackPanel>
+        </settings:SettingsField>
       </StackPanel>
     </settings:SettingsSection>
 
-    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Lr2_play_history_schema_label, Mode=OneWay}">
-      <StackPanel IsEnabled="{Binding CanUseLr2Features}">
-        <settings:SettingsStatusBanner Content="{Binding Lr2PlayHistorySchemaStatusText, Mode=OneWay}" ToolTip="{Binding Lr2PlayHistorySchemaDetailText, Mode=OneWay}">
-          <settings:SettingsStatusBanner.Style>
-            <Style TargetType="{x:Type settings:SettingsStatusBanner}" BasedOn="{StaticResource {x:Type settings:SettingsStatusBanner}}">
-              <Setter Property="Icon" Value="i" />
-              <Setter Property="Status" Value="Information" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding CanInstallOrRepairLr2PlayHistorySchema, Mode=OneWay}" Value="True">
-                  <Setter Property="Icon" Value="!" />
-                  <Setter Property="Status" Value="Warning" />
-                  <Setter Property="Foreground" Value="{DynamicResource App.WarningTextBrush}" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </settings:SettingsStatusBanner.Style>
-        </settings:SettingsStatusBanner>
-        <Button HorizontalAlignment="Left" Content="{Binding Lr2PlayHistorySchemaInstallOrRepairButtonText, Mode=OneWay}" IsEnabled="{Binding CanInstallOrRepairLr2PlayHistorySchema, Mode=OneWay}" AutomationProperties.AutomationId="SettingsInstallOrRepairLr2PlayHistorySchema" Click="installOrRepairLr2PlayHistorySchemaButtonClicked" />
-      </StackPanel>
-    </settings:SettingsSection>
-
-    <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Beatoraja_integration, Mode=OneWay}">
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlaylistLampViewer_source_beatoraja, Mode=OneWay}">
       <StackPanel>
         <StackPanel IsEnabled="{Binding IsBeatorajaSelectionEnabled}">
           <settings:SettingsPathPicker Label="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.FilePath_beatoraja_root, Mode=OneWay}" Path="{Binding BeatorajaRootPath, Mode=OneWay}" IsPathReadOnly="True" BrowseText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}" settings:SettingsDeficiencyTarget.Field="BeatorajaRoot" ValidationMessage="{Binding FieldReasons[BeatorajaRoot], Mode=OneWay}" ValidationStatus="{Binding FieldReasonStatuses[BeatorajaRoot], Mode=OneWay}" BrowseRequested="browseBeatorajaRootPathButtonClick" />
@@ -105,6 +109,7 @@
         </StackPanel>
       </StackPanel>
     </settings:SettingsSection>
+
     <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlayerNameBmz, Mode=OneWay}">
       <StackPanel>
         <StackPanel IsEnabled="{Binding IsScoreSelectionEnabled}">
