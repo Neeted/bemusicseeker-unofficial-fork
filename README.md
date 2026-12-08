@@ -49,7 +49,7 @@ This section highlights representative improvements. See the [User Manual](docs/
   - The main list view has been reorganized around a custom table view with column settings, sorting, tooltips, and playlist summaries that remain usable in large environments.
 - **bmson support**
   - bmson files can be handled as chart files alongside BMS / PMS in the library, installation, duplicate checking, and playlist display.
-  - Built-in audio playback and audio conversion support bmson 1.0.0 and legacy 0.21. See [Playback / Recording](docs/manual.md#playback--recording).
+  - The internal player can show the chart and its BGA during playback of bmson 1.0.0 and legacy 0.21. Both versions also support audio file conversion. See [Playback / Recording](docs/manual.md#playback--recording).
 
 ### Other notable improvements
 

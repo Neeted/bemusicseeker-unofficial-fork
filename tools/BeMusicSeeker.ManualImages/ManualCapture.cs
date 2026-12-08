@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -91,6 +92,19 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
 
     private static void Paint(DrawingContext context, FrameworkElement element, Rect destination)
     {
+        if (element is Adorner)
+        {
+            // 装飾層は親の座標変換を持つ。表示時に描かれた図形を、背景上の実位置へ写す。
+            DrawingGroup drawing = VisualTreeHelper.GetDrawing(element);
+            if (drawing is null || drawing.Bounds.IsEmpty)
+            {
+                throw new InvalidOperationException("画面の装飾がまだ描画されていません。");
+            }
+            context.PushTransform(new TranslateTransform(destination.X, destination.Y));
+            context.DrawDrawing(drawing);
+            context.Pop();
+            return;
+        }
         var brush = new VisualBrush(element)
         {
             ViewboxUnits = BrushMappingMode.Absolute,

@@ -547,6 +547,8 @@ hr {
 <li class="toc-level-2"><details open><summary><a href="#playback--recording">Playback / Recording</a></summary><ul>
 <li class="toc-level-3"><a href="#playing-charts">Playing Charts</a></li>
 <li class="toc-level-3"><a href="#playback-panel-controls">Playback Panel Controls</a></li>
+<li class="toc-level-3"><a href="#viewing-the-chart-and-bga">Viewing the Chart and BGA</a></li>
+<li class="toc-level-3"><a href="#finding-and-looping-a-dense-passage">Finding and Looping a Dense Passage</a></li>
 <li class="toc-level-3"><a href="#converting-to-audio-files">Converting to Audio Files</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#playlists">Playlists</a></summary><ul>
@@ -756,6 +758,8 @@ hr {
 <li><a href="#playback--recording">Playback / Recording</a><ul>
 <li><a href="#playing-charts">Playing Charts</a></li>
 <li><a href="#playback-panel-controls">Playback Panel Controls</a></li>
+<li><a href="#viewing-the-chart-and-bga">Viewing the Chart and BGA</a></li>
+<li><a href="#finding-and-looping-a-dense-passage">Finding and Looping a Dense Passage</a></li>
 <li><a href="#converting-to-audio-files">Converting to Audio Files</a></li>
 </ul>
 </li>
@@ -938,8 +942,8 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </thead>
 <tbody>
 <tr>
-<td>Internal player (sound only)</td>
-<td>Preview BMS and bmson audio. Select this option to preview a pending chart that needs temporary placement in its <code>INSTL DST</code> folder.</td>
+<td>Internal player</td>
+<td>Listen to BMS, BME, BML, PMS, and bmson charts and <a href="#viewing-the-chart-and-bga">view the chart and its BGA</a>. Also select this option to preview a pending chart that needs temporary placement in its <code>INSTL DST</code> folder.</td>
 </tr>
 <tr>
 <td>mBMplay</td>
@@ -953,6 +957,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </table></div>
 <p>List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.</p>
 <p>Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.</p>
+<p>For ordinary playback, leave <strong>BMS playback timing</strong> on <strong>Standard (default)</strong>. To preview a chart that uses a negative extended BPM for reverse scrolling or a special STOP with LR2 timing, select <strong>LR2 (100201)</strong>. Double-click the chart in the list, or select it and press Enter, to start playback with the new setting. The next BMS, BME, BML, or PMS chart you start uses LR2 timing for audio, chart display, BGA, and seeking. This mode ignores SCROLL events. The setting does not affect bmson playback or audio file conversion.</p>
 <h3 id="audio">Audio</h3>
 <p><img alt="Audio Settings" src="img/manual/en/settings-audio.png"/></p>
 <p>Configure the internal player's output driver, device, sample rate, format, and volume. Choose <code>WASAPI (Shared)</code> (default), <code>WASAPI (Exclusive)</code>, or <code>ASIO</code>. Selecting a driver and device displays their capabilities. Changing the driver or device resets sample rate and format to Auto; changing the sample rate resets only the format to Auto.</p>
@@ -1676,12 +1681,11 @@ playlist:"Satellite Sub"
 For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword Search Syntax Guide</a>.</p>
 <h2 id="playback--recording">Playback / Recording</h2>
 <h3 id="playing-charts">Playing Charts</h3>
-<p>Double-click a chart or press Enter to play it. Select the player in <a href="#playback">Playback settings</a>. The internal player provides BMS / bmson audio previews and supports bmson <code>1.0.0</code> and legacy <code>0.21</code>. BGA, empty-hit sounds, and mine sounds are excluded from the preview. Note-progress statistics are for preview use and may differ from game scoring.</p>
+<p>Double-click a chart or select it and press Enter to start playback. Choose the player in <a href="#playback">Playback settings</a>. The internal player automatically plays BMS, BME, BML, PMS, and bmson charts (versions <code>1.0.0</code> and legacy <code>0.21</code>). Empty-hit and mine sounds are silent. Note progress and combo counts are preview statistics.</p>
 <p>With mBMplay, Play opens the selected chart. Click Previous or Next once to open the previous or next chart in the list. Stop closes mBMplay. Use the mBMplay window to seek or adjust the volume. With a custom external player, use that player’s controls after opening the chart.</p>
 <h3 id="playback-panel-controls">Playback Panel Controls</h3>
-<p><img alt="Chart playback panel and seek bar" src="img/manual/en/playback-panel.png"/></p>
-<p>Panel buttons provide play / pause, stop, previous / next track, and rewind / fast-forward while held. Click or drag the position slider to seek. Buttons on the right change panel size and switch between artwork and player display. Available operations depend on the selected player.</p>
-<p>The panel menu provides volume, <code>HS UP</code> / <code>HS DOWN</code>, <code>Info</code>, <code>Effect</code>, and <code>1P/2P</code>. Supported players let you change high speed, information display, effects, and play side.</p>
+<p>The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.</p>
+<p>Click <strong>Player settings</strong> (the wrench with a down arrow) to adjust the volume, toggle playback statistics with <code>Info</code>, or change how the player moves through the list. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as <code>HS UP</code> / <code>HS DOWN</code>, <code>Effect</code>, and <code>1P/2P</code>.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -1705,6 +1709,43 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </tbody>
 </table></div>
 <p>The built-in player normally advances to the next playable chart when a chart finishes. Use search and sorting to choose the charts and order you want to hear.</p>
+<h3 id="viewing-the-chart-and-bga">Viewing the Chart and BGA</h3>
+<p>Start a chart in the internal player. If the panel is compact, expand it with <strong>Show / hide player panel</strong>. If you see the artwork, click <strong>View mode</strong> to show the chart on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.</p>
+<p><img alt="Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar" src="img/manual/en/playback-panel.png"/></p>
+<p>In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note, with a cap at the end for CN and HCN notes. In double play, the second scratch is on the far right. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.</p>
+<p>Open <strong>Player settings</strong>, then choose a <strong>View mode</strong> under <strong>Chart viewer</strong>. You can switch views at the same position while playing or paused.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>View mode</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Play view (default)</td>
+<td>Follow the notes as they would move during play, including changes in speed or direction from BPM, STOP, and SCROLL events. A shorter travel time makes the notes move faster.</td>
+</tr>
+<tr>
+<td>Time axis</td>
+<td>Equal gaps represent equal lengths of time. Use it to see the time between notes across a STOP.</td>
+</tr>
+<tr>
+<td>Beat axis</td>
+<td>Read note placement against a grid of beats and sixteenth notes. Beat spacing stays constant across BPM changes.</td>
+</tr>
+</tbody>
+</table></div>
+<p><img alt="Player settings with Beat axis and With note density selected" src="img/manual/en/playback-viewer-settings.png"/></p>
+<p>Use the scroll bar at the right to browse detailed chart options, including chart height, key and scratch or wheel widths, note size, and judgment line position. Use the up and down arrows beside a number, or type a value and press Enter or move to another field to save it. Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on <strong>Invisible notes</strong> to show them as yellow outlines. The settings apply to all charts, and each view keeps its own speed. <strong>Reset display settings</strong> restores the defaults, including the seek bar.</p>
+<p><strong>Show BGA</strong> is on by default. Turn it off to give the chart the full panel width. The background and its layers appear together as specified by the chart. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.</p>
+<h3 id="finding-and-looping-a-dense-passage">Finding and Looping a Dense Passage</h3>
+<ol>
+<li>In <strong>Player settings → Chart viewer</strong>, set <strong>Seek bar</strong> to <strong>With note density</strong>. Taller bars mean more notes in that second. Blue represents keys and red represents scratches or wheels. The vertical red line marks the current position. In either panel size, click or drag anywhere in the graph to seek.</li>
+<li>Pause near a peak. Use <strong>Previous measure</strong> and <strong>Next measure</strong> in <strong>Player settings</strong> to move to a measure line and inspect the notes while paused. From the middle of a measure, <strong>Previous measure</strong> takes you to the start of that measure.</li>
+<li>Seek to the start of the passage and click <strong>Set A</strong>, then seek to its end and click <strong>Set B</strong>. When A comes before B, turn on <strong>Loop A–B</strong>. The seek bar shows the endpoints and range. During playback, the player returns to A each time it reaches B.</li>
+</ol>
+<p>The loop works independently of the list's REPEAT and SINGLE PLAY options. Seeking outside the range turns looping off and keeps the markers. Stopping playback or starting a new chart, including restarting the same chart, clears both endpoints.</p>
 <h3 id="converting-to-audio-files">Converting to Audio Files</h3>
 <p>Export selected owned charts to audio files without waiting for real-time playback. Both BMS / bmson and their referenced audio resources are required.</p>
 <ol>

@@ -474,6 +474,7 @@ hr {
 </ul></details></li>
 <li class="toc-level-2"><a href="#todo">TODO</a></li>
 <li class="toc-level-2"><details open><summary><a href="#license-scope">License Scope</a></summary><ul>
+<li class="toc-level-3"><a href="#ffmpeg">FFmpeg</a></li>
 <li class="toc-level-3"><a href="#important-notice-about-bass">Important Notice About BASS</a></li>
 </ul></details></li>
 </ul></details></li>
@@ -524,7 +525,7 @@ hr {
 <li>The main list view has been reorganized around a custom table view with column settings, sorting, tooltips, and playlist summaries that remain usable in large environments.</li>
 <li><strong>bmson support</strong></li>
 <li>bmson files can be handled as chart files alongside BMS / PMS in the library, installation, duplicate checking, and playlist display.</li>
-<li>Built-in audio playback and audio conversion support bmson 1.0.0 and legacy 0.21. See <a href="manual.html#playback--recording">Playback / Recording</a>.</li>
+<li>The internal player can show the chart and its BGA during playback of bmson 1.0.0 and legacy 0.21. Both versions also support audio file conversion. See <a href="manual.html#playback--recording">Playback / Recording</a>.</li>
 </ul>
 <h3 id="other-notable-improvements">Other notable improvements</h3>
 <ul>
@@ -566,6 +567,8 @@ hr {
 <li><a href="ThirdPartyNotices.txt"><code>ThirdPartyNotices.txt</code></a>: notices and legal-risk notes for bundled dependencies.</li>
 <li><a href="third_party/licenses/"><code>third_party/licenses/</code></a>: original license texts for bundled proprietary components, fonts, and similar assets.</li>
 </ul>
+<h3 id="ffmpeg">FFmpeg</h3>
+<p>This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. To get the corresponding source, license texts, and rebuild instructions, download <code>ffmpeg-9.1-source.zip</code> from <strong>Assets</strong> in the GitHub release with the same tag as your copy of BeMusicSeeker. <a href="https://ffmpeg.org/">FFmpeg</a> · <a href="https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html">GNU LGPL 2.1</a> · <a href="https://github.com/Neeted/bemusicseeker-unofficial-fork/releases">GitHub Releases</a></p>
 <h3 id="important-notice-about-bass">Important Notice About BASS</h3>
 <p>The release package includes <code>BASS</code>-related audio components that are outside the scope of the MIT License.
 These native binaries are not open source. The current release is non-commercial, non-revenue end-user software and is classified GREEN for the BASS core and official add-ons, BASSASIO, and BASS_FX under their upstream terms. BASS_FX is a third-party add-on attributed to JOBnik / Arthur Aminov. If a future release becomes commercial or monetized, review the applicable upstream terms before distribution; that future trigger is not a current YELLOW condition. The ManagedBass bindings are MIT licensed; see the third-party notices for the separate terms.</p>

@@ -62,6 +62,8 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
 - [Playback / Recording](#playback--recording)
     - [Playing Charts](#playing-charts)
     - [Playback Panel Controls](#playback-panel-controls)
+    - [Viewing the Chart and BGA](#viewing-the-chart-and-bga)
+    - [Finding and Looping a Dense Passage](#finding-and-looping-a-dense-passage)
     - [Converting to Audio Files](#converting-to-audio-files)
 - [Playlists](#playlists)
     - [Playlist Summary](#playlist-summary)
@@ -291,13 +293,15 @@ Choose how to play charts from the list.
 
 | Player | When to use it |
 | --- | --- |
-| Internal player (sound only) | Preview BMS and bmson audio. Select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. |
+| Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. |
 | mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
 
 List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.
 
 Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
+
+For ordinary playback, leave **BMS playback timing** on **Standard (default)**. To preview a chart that uses a negative extended BPM for reverse scrolling or a special STOP with LR2 timing, select **LR2 (100201)**. Double-click the chart in the list, or select it and press Enter, to start playback with the new setting. The next BMS, BME, BML, or PMS chart you start uses LR2 timing for audio, chart display, BGA, and seeking. This mode ignores SCROLL events. The setting does not affect bmson playback or audio file conversion.
 
 ### Audio
 
@@ -823,17 +827,15 @@ For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax
 
 ### Playing Charts
 
-Double-click a chart or press Enter to play it. Select the player in [Playback settings](#playback). The internal player provides BMS / bmson audio previews and supports bmson `1.0.0` and legacy `0.21`. BGA, empty-hit sounds, and mine sounds are excluded from the preview. Note-progress statistics are for preview use and may differ from game scoring.
+Double-click a chart or select it and press Enter to start playback. Choose the player in [Playback settings](#playback). The internal player automatically plays BMS, BME, BML, PMS, and bmson charts (versions `1.0.0` and legacy `0.21`). Empty-hit and mine sounds are silent. Note progress and combo counts are preview statistics.
 
 With mBMplay, Play opens the selected chart. Click Previous or Next once to open the previous or next chart in the list. Stop closes mBMplay. Use the mBMplay window to seek or adjust the volume. With a custom external player, use that player’s controls after opening the chart.
 
 ### Playback Panel Controls
 
-![Chart playback panel and seek bar](img/manual/en/playback-panel.png)
+The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.
 
-Panel buttons provide play / pause, stop, previous / next track, and rewind / fast-forward while held. Click or drag the position slider to seek. Buttons on the right change panel size and switch between artwork and player display. Available operations depend on the selected player.
-
-The panel menu provides volume, `HS UP` / `HS DOWN`, `Info`, `Effect`, and `1P/2P`. Supported players let you change high speed, information display, effects, and play side.
+Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
 
 | Playback mode | Behavior |
 | --- | --- |
@@ -842,6 +844,36 @@ The panel menu provides volume, `HS UP` / `HS DOWN`, `Info`, `Effect`, and `1P/2
 | SINGLE PLAY | Stop when the chart finishes. Manual previous / next controls remain available. |
 
 The built-in player normally advances to the next playable chart when a chart finishes. Use search and sorting to choose the charts and order you want to hear.
+
+### Viewing the Chart and BGA
+
+Start a chart in the internal player. If the panel is compact, expand it with **Show / hide player panel**. If you see the artwork, click **View mode** to show the chart on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.
+
+![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
+
+In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note, with a cap at the end for CN and HCN notes. In double play, the second scratch is on the far right. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
+
+Open **Player settings**, then choose a **View mode** under **Chart viewer**. You can switch views at the same position while playing or paused.
+
+| View mode | What it shows |
+| --- | --- |
+| Play view (default) | Follow the notes as they would move during play, including changes in speed or direction from BPM, STOP, and SCROLL events. A shorter travel time makes the notes move faster. |
+| Time axis | Equal gaps represent equal lengths of time. Use it to see the time between notes across a STOP. |
+| Beat axis | Read note placement against a grid of beats and sixteenth notes. Beat spacing stays constant across BPM changes. |
+
+![Player settings with Beat axis and With note density selected](img/manual/en/playback-viewer-settings.png)
+
+Use the scroll bar at the right to browse detailed chart options, including chart height, key and scratch or wheel widths, note size, and judgment line position. Use the up and down arrows beside a number, or type a value and press Enter or move to another field to save it. Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. The settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
+
+**Show BGA** is on by default. Turn it off to give the chart the full panel width. The background and its layers appear together as specified by the chart. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+
+### Finding and Looping a Dense Passage
+
+1. In **Player settings → Chart viewer**, set **Seek bar** to **With note density**. Taller bars mean more notes in that second. Blue represents keys and red represents scratches or wheels. The vertical red line marks the current position. In either panel size, click or drag anywhere in the graph to seek.
+2. Pause near a peak. Use **Previous measure** and **Next measure** in **Player settings** to move to a measure line and inspect the notes while paused. From the middle of a measure, **Previous measure** takes you to the start of that measure.
+3. Seek to the start of the passage and click **Set A**, then seek to its end and click **Set B**. When A comes before B, turn on **Loop A–B**. The seek bar shows the endpoints and range. During playback, the player returns to A each time it reaches B.
+
+The loop works independently of the list's REPEAT and SINGLE PLAY options. Seeking outside the range turns looping off and keeps the markers. Stopping playback or starting a new chart, including restarting the same chart, clears both endpoints.
 
 ### Converting to Audio Files
 
