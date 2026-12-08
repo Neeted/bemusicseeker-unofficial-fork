@@ -27,6 +27,12 @@ public sealed class BmsonPlaybackParserTests
         Assert.AreEqual(0, empty.LastMeasure);
         Assert.IsFalse(empty.Controls.Any(item => item.Kind is PlaybackControlKind.BarLine or PlaybackControlKind.InitialBarLine));
         Assert.AreEqual(1, omitted.LastMeasure);
+        Assert.AreEqual(0, empty.CreateDisplayData().Measures.Count);
+        CollectionAssert.AreEqual(new[]
+        {
+            new PlaybackMeasureLine(0, new PlaybackDisplayPoint(0, TimeSpan.Zero)),
+            new PlaybackMeasureLine(1, new PlaybackDisplayPoint(4, TimeSpan.FromSeconds(2))),
+        }, omitted.CreateDisplayData().Measures.ToArray());
         CollectionAssert.AreEqual(omitted.Controls.ToArray(), nullLines.Controls.ToArray());
         Assert.AreEqual(omitted.LastMeasure, nullLines.LastMeasure);
         foreach (int initialLines in new[] { 0, 1, 2 })
@@ -186,6 +192,7 @@ public sealed class BmsonPlaybackParserTests
 
     /// <summary>
     /// 旧版・版なし・未知版の受理を保ち、旧キーと新キー併記では新形式を優先して互換入力を誤解する誤りを検出する。
+    /// 旧版の解像度240が表示にも適用され、pulse 240のノートが1拍・0.5秒へ配置されることを確認する。
     /// </summary>
     [TestMethod]
     public void LegacyAndVersionlessAdaptersShareModernTimingAndModernKeysWin()
@@ -193,8 +200,10 @@ public sealed class BmsonPlaybackParserTests
         PlaybackChart modern = Parse(Chart("120", "[{\"y\":240}]"));
         foreach (string version in new[] { "", "\"version\":\"0.21\"," })
         {
-            PlaybackChart legacy = Parse("{" + version + "\"info\":{\"initBPM\":120,\"resolution\":480},\"soundChannel\":[{\"name\":\"a.wav\",\"notes\":[{\"y\":240}]}]}");
+            PlaybackChart legacy = Parse("{" + version + "\"info\":{\"initBPM\":120,\"resolution\":480},\"soundChannel\":[{\"name\":\"a.wav\",\"notes\":[{\"x\":2,\"y\":240}]}]}");
             Assert.AreEqual(modern.AudioEvents[0].Start, legacy.AudioEvents[0].Start);
+            var point = new PlaybackDisplayPoint(1, TimeSpan.FromSeconds(0.5));
+            Assert.AreEqual(new PlaybackDisplayNote(2, PlaybackNoteKind.Normal, point, point), legacy.CreateDisplayData().Notes.Single());
         }
         foreach (string version in new[] { "", "\"version\":\"future\"," })
         {

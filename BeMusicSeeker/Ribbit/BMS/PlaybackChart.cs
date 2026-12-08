@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Ribbit.Math;
 
 namespace Ribbit.BMS;
@@ -17,16 +18,20 @@ internal readonly record struct PlaybackControl(PlaybackTime Time, PlaybackContr
 /// <summary>BMSとbmsonの一回の解析結果を、音声・表示・書出しへ渡す変更不能の境界です。</summary>
 public sealed class PlaybackChart
 {
+    private readonly Func<CancellationToken, PlaybackDisplayData>? createDisplayData;
+
     internal PlaybackChart(string path, string hash, string title, string subtitle, string artist, string subartist,
         string genre, Fraction bpm, Fraction minBpm, Fraction maxBpm, double total, string modeHint,
         PlaybackTime duration, string[] resourceNames, PlaybackAudioEvent[] audioEvents,
-        PlaybackControl[] controls, PlaybackTime[] countTimes, BMSFile? bms = null)
+        PlaybackControl[] controls, PlaybackTime[] countTimes, BMSFile? bms = null,
+        Func<CancellationToken, PlaybackDisplayData>? createDisplayData = null)
     {
         Path = path; Hash = hash; Title = title; Subtitle = subtitle; Artist = artist; Subartist = subartist;
         Genre = genre; Bpm = bpm; MinBpm = minBpm; MaxBpm = maxBpm; Total = total; ModeHint = modeHint;
         Duration = duration.ToTimeSpan(); ResourceNames = Array.AsReadOnly(resourceNames);
         AudioEvents = Array.AsReadOnly(audioEvents); Controls = Array.AsReadOnly(controls);
         CountTimes = Array.AsReadOnly(countTimes); Bms = bms;
+        this.createDisplayData = createDisplayData;
         LastMeasure = bms?.Measures.LastIndex ?? controls.Count(control => control.Kind == PlaybackControlKind.BarLine);
     }
     /// <summary>入力譜面の実pathです。</summary>
@@ -75,6 +80,14 @@ public sealed class PlaybackChart
     internal IReadOnlyList<PlaybackControl> Controls { get; }
     /// <summary>layerをまとめたプレビュー判定位置の時系列です。</summary>
     internal IReadOnlyList<PlaybackTime> CountTimes { get; }
+    /// <summary>解析済みの採用枝と再生時計から、表示用の配置と制御を取り出します。</summary>
+    internal PlaybackDisplayData CreateDisplayData(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Bms?.CreateDisplayData(cancellationToken) ?? createDisplayData?.Invoke(cancellationToken)
+            ?? new PlaybackDisplayData(PlaybackLaneMode.Unsupported, DisplayBpm, DisplayBpm, [], [], []);
+    }
+
     /// <summary>実pathの形式を選択し、一回だけ解析します。metadata用parserは使いません。</summary>
     public static PlaybackChart Load(string path) => string.Equals(System.IO.Path.GetExtension(path), ".bmson", StringComparison.OrdinalIgnoreCase)
         ? BmsonPlaybackParser.Load(path) : FromBms(new BMSFile(path));

@@ -88,6 +88,16 @@ STOP増分 = 12,500,000 × STOP値 / b
 
 その後に計算がなければ、通常の小節の終端時刻を維持し、次の小節の位置0で03・08から正のBPMへ戻せます。戻らないまま0でない位置の進行が必要になれば、ゼロ除算を表に出します。奇数長を新しい構文の検査で拒否しません。LNや重複したノーツの解決規則は、既存の `ResolveNoteConflict` を使います。
 
+### 譜面ビューアに渡す配置と制御
+
+BMS/BME/BML/PMSの表示は、音声と同じ採用枝の確定済みノーツ・絶対時刻を使います。譜面を再読込み・再抽選せず、ロード時は表示に必要な宣言だけを保持し、表示を求めたときに配置を組み立てます。拍は各小節長の4倍を前小節までの拍に加算して求めます。小節線は元の番号で #000 から最終小節の先頭までを渡します。
+
+通常・不可視・地雷・LNには同じ物理レーンの割当てを使います。BMS系では使用チャンネルの末尾8・9から7鍵、2Pチャンネルから両側と判定します。片側の鍵盤1～5は1～5、8・9は6・7、皿6は8とし、2Pは8を加えます。PMSは9鍵で、11～15と22～25の順に1～9を割り当てます。表示先のモードにないレーンは、配置から省きます。LNOBJと5x・6xは採用済みの始点と終点をレーンごとに結び、終点のないLNは始点だけを渡します。採用枝の `#LNMODE` 1・2・3で通常LN・CN・HCNを分け、省略時は通常LNです。
+
+制御は拍順で、同位置のBPM・拡張BPMの順とSCの元の順序を保ちます。STOPは同位置の最後の参照が実際に作用した秒数だけを渡します。最後のSTOPが未定義ならその位置のSTOPは渡しません。採用枝の `#SCROLLxx` は有限な倍率（0・負値を含む）を受理し、`SC` の位置に割り当てます。IDは通常は36進の大小同一、明示 `#BASE 62` では大小を区別し、音声・画像・BPM・STOPのID判定には含めません。SCは既存小節の時計を観測し、同位置ではBPM・STOP前の時刻を使います。SCを追加しても区間の分割、STOPの作用、端数の切捨て、音声の曲長は変わりません。SCだけがある後方小節は追加しません。
+
+表示の主BPMは[打鍵数と同点の規則](parser-compatibility.md#分布密度速度主bpm)を採用枝に適用します。通常ノーツと全LNの始点、CN・HCNの終点を、その位置で有効になるBPMに数えます。無打鍵なら初期BPMを使います。
+
 ### 任意の解析診断
 
 `ParseForAudit` は解析1回分の `BmsParseOptions` を受け、実際に読んだ入力のMD5・バイト数・採用した文字コードを、解析の前にコールバックで通知します。追加の読取りは行いません。乱数源を明示的に指定でき、既存のQueueの入口の選択規則を維持します。各RANDOMを履歴へ追加した直後に、Range・Value・Used の一件の値を `RandomChoice` で一度だけ通知します。全履歴の反復のコピーや、終了時の重複した通知は行わず、途中で失敗しても完了済みの選択を回収できます。通知を指定しない本番では、通知用のコピーを作りません。
@@ -110,6 +120,7 @@ STOP増分 = 12,500,000 × STOP値 / b
 | 明示的な正の無限大のSTOP・小節長の失敗理由の表示言語 | [BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs)、[表示リソース](../../../BeMusicSeeker/Properties/Resources.resx)、[言語辞書](../../../lang) | [LocalizationResourceParityTests](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs) の全件の検査で、アクセサー・6言語のキーと空でない値・日本語の正本との一致を確認する。上の有限でない参照のテストで、失敗の条件と例外の種類を維持する。 |
 | 実際の入力の識別、指定した乱数・途中の履歴、任意の診断 | [BmsParseOptions](../../../BeMusicSeeker/Ribbit/BMS/BmsParseOptions.cs)、`BMSFile.ParseForAudit` | 同じ時刻のテストの `AuditReportsEachUsedAndSkippedRandomChoiceOnceInOrder` と `AuditKeepsOnlyCompletedRandomChoicesWhenTheNextSelectionFails` が、本番の監査APIの順序・回数と途中の失敗での回収を直接検査する。比較ツールの準備済み本文の入口は、対象の実行ツールのビルドと差分の点検で確認する。実譜面の比較に基づく性能・受理の互換性の評価は[採用判断](../../decisions/ribbit-exact-timing-adoption.md)を参照する。 |
 | 乱数の上限の既存の拒否と通常の入力失敗の分類、任意の乱数の故障の保持 | [BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs)、[NextSongPreloadOwner](../../../BeMusicSeeker/Models/Playback/NextSongPreloadOwner.cs) | [NextSongPreloadOwnerTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/NextSongPreloadOwnerTests.cs) の `InputFailure_IsReturnedOnAdoptionWithoutRetry` と `DiscardedFailure_SuppressesOnlyOrdinaryInputErrors` が、上限であふれる入力を実際の解析器で確認する。[RibbitBmsFileTimingTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/RibbitBmsFileTimingTests.cs) の `AuditKeepsOnlyCompletedRandomChoicesWhenTheNextSelectionFails` は、通常の範囲での分類されない故障・任意の引数の例外を入力不良に変換しないことを確認する。 |
+| 採用枝の表示配置、LN種別、小節線、SCのIDと時刻、実効STOP | [BMSFileDisplay](../../../BeMusicSeeker/Ribbit/BMS/BMSFileDisplay.cs)、[BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs) | [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) のBMS用のケースが、選択枝・物理レーン・拍・時刻・発音と曲長の維持を確認します。上記の `SamePositionControlsStampNotesBeforeChangesAndOnlyLastStopAffectsLaterTime` は実効STOPだけを表示へ渡す条件も確認します。 |
 
 ## 関連資料
 

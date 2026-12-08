@@ -1737,8 +1737,7 @@ internal static partial class ChartInfoParser
         {
             var speedText = new StringBuilder();
             double lastSpeedTime = 0.0;
-            Dictionary<double, int> bpmNoteCounts = [];
-            List<double> bpmInsertionOrder = [];
+            var mainBpm = new Ribbit.BMS.MainBpmSelection();
             double currentSpeed = model.InitialBpm;
             AppendSpeed(speedText, currentSpeed, 0.0);
             int speedChangeCount = 0;
@@ -1746,12 +1745,7 @@ internal static partial class ChartInfoParser
             foreach (ChartTimeline timeline in model.Timelines)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(++timelineIndex, "calculate_speed");
-                bpmNoteCounts.TryGetValue(timeline.Bpm, out int noteCount);
-                if (!bpmNoteCounts.ContainsKey(timeline.Bpm))
-                {
-                    bpmInsertionOrder.Add(timeline.Bpm);
-                }
-                bpmNoteCounts[timeline.Bpm] = noteCount + model.Summary.TimelineNoteCounts[timelineIndex - 1];
+                mainBpm.Add(timeline.Bpm, model.Summary.TimelineNoteCounts[timelineIndex - 1]);
                 if (timeline.StopMilliseconds > 0)
                 {
                     if (Math.Abs(currentSpeed) > double.Epsilon)
@@ -1778,7 +1772,7 @@ internal static partial class ChartInfoParser
             {
                 AppendSpeed(speedText, currentSpeed, model.Timelines[model.Timelines.Count - 1].TimeMilliseconds);
             }
-            result.MainBpm = SelectMainBpmInJavaHashMapOrder(bpmNoteCounts, bpmInsertionOrder);
+            result.MainBpm = mainBpm.SelectMainBpmInJavaHashMapOrder();
             result.SpeedChange = speedText.ToString();
             result.SpeedChangeCount = speedChangeCount;
         }
@@ -1790,45 +1784,6 @@ internal static partial class ChartInfoParser
                 text.Append(',');
             }
             text.Append(FormatDouble(speed)).Append(',').Append(FormatDouble(time));
-        }
-
-        private static double SelectMainBpmInJavaHashMapOrder(IDictionary<double, int> bpmNoteCounts, IReadOnlyList<double> insertionOrder)
-        {
-            if (bpmNoteCounts.Count == 0)
-            {
-                return 0.0;
-            }
-            int capacity = 16;
-            int threshold = 12;
-            while (bpmNoteCounts.Count > threshold)
-            {
-                capacity *= 2;
-                threshold = (int)(capacity * 0.75);
-            }
-            double result = 0.0;
-            int maxCount = 0;
-            foreach (double bpm in insertionOrder
-                .Select((bpm, index) => new { Bpm = bpm, Index = index, Bucket = JavaHashMapBucket(bpm, capacity) })
-                .OrderBy((item) => item.Bucket)
-                .ThenBy((item) => item.Index)
-                .Select((item) => item.Bpm))
-            {
-                int count = bpmNoteCounts[bpm];
-                if (count > maxCount)
-                {
-                    maxCount = count;
-                    result = bpm;
-                }
-            }
-            return result;
-        }
-
-        private static int JavaHashMapBucket(double value, int capacity)
-        {
-            long bits = BitConverter.DoubleToInt64Bits(value);
-            int hash = unchecked((int)(bits ^ ((long)((ulong)bits >> 32))));
-            hash ^= (int)((uint)hash >> 16);
-            return hash & (capacity - 1);
         }
 
         private static string EncodeDistribution(DistributionBuckets values, ParseTimeoutGuard timeoutGuard)

@@ -124,6 +124,14 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 
 表示の統計は、論理音声区間の数や発音の数ではなく、採用した演奏ノートの演奏位置を数えます。同じレーン・同じ始点の通常ノートどうしと、同じ長さのLNどうしは正常な重層として一つにまとめ、LNは採用した開始・終端を各一つとします。別のレーンは独立です。`up=true` は演奏ノートとして登録せず、LNの終端の二重加算や、孤立したupの追加の判定をしません。BGM、空打ち、地雷は通常ノートに加算しません。これはプレビューの進行表示であり、ゲームの採点値の完全な再現ではありません。
 
+#### 譜面ビューアに渡す配置と制御
+
+表示は同じ一回の解析で採用したノーツの物理入力番号 `x`、始点と終点のpulseを使います。モードに属する `x` だけを配置に渡します。5鍵は1～5・8、10鍵はそれに9～13・16を加えた番号です。7鍵・14鍵・popnの有効範囲は1から各モードの入力数まで、keyboard-24k・keyboard-24k-doubleの範囲はホイールを含む1～26・1～52です。未対応モードは音声と進行を持ち、レーンの配置を持ちません。
+
+LNの種類は有効な `t` 1・2・3を優先し、次に有効な `info.ln_type`、その指定もなければ通常LNです。同じ長さで重層するLNの種類は最初に採用したものを使います。明示のupは配置に新たな打点を作りません。表示に使う主BPMは[打鍵数と同点の規則](parser-compatibility.md#分布密度速度主bpm)に従い、通常ノーツと全LNの始点、CN・HCNの終点をそのpulseで有効になるBPMに数えます。打鍵がなければ初期BPMを使います。
+
+拍は pulse / resolution です。同じ `TimeAt` で判定時刻、小節線、制御時刻を求めます。小節線を省略（またはnull）した場合は #000 から4拍ごと、空配列の場合は線なしです。線を明示した場合はpulse順に並べ、pulse 0の線はすべて #000、正のpulseは重複も含めて一つずつ番号を進めます。STOPは位置ごとの合計秒を与え、同位置のBPM・STOP・SCROLLの順に渡します。`scroll_events` の0・負の倍率、`key_channels` の不可視、`mine_channels` の地雷を配置・制御に加えます。これらの表示専用イベントは境界・打鍵数・曲長へ加えず、無効な表示専用入力は除きます。表示データの組み立ては譜面の再読込みなしに取り消せます。
+
 ### 不正LNの進行統計回復
 
 正常な重層の意味は[bmsonのLayered Notes](https://github.com/bemusic/bmson-spec/blob/master/doc/index.rst#layered-notes)を正本とします。同じ `(x,y)` の別のsound channelは融合し、異なる `l` は仕様上はエラーですが警告として扱えます。不正・曖昧な入力の回復は、[beatorajaの組込み](https://github.com/exch-bms2/beatoraja/blob/master/build.xml)が使う[jbms-parserの固定版](https://github.com/exch-bms2/jbms-parser/blob/f32572b91b60690f6fb322156b471a290b23643e/src/bms/model/BMSONDecoder.java#L176-L301)を第一の参照とし、[Bemuse](https://github.com/bemusic/bemuse/blob/master/README.md)は比較の参考にします。適用するのは次の進行統計の回復だけであり、参照プレイヤーの全挙動やゲームの音声は再現しません。
@@ -138,7 +146,7 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 | 後のチャンネルから前方のLNが来て、新しいLNの `(始点,終点]` に登録済みの演奏位置がある | 新しいLNを採用せず、登録済みの位置を置き換えない。 |
 | 別のレーン、up、BGM、key・mine | 別のレーンは独立。up・BGMなどは演奏ノートの登録と競合の件数から除く。 |
 
-不採用を適用するのは演奏ノートの進行統計だけです。全sound channelの音源の参照と音声のイベント、元のチャンネル・yの共有、`c` による再開・継続・音源窓、孤立したupの音、論理的な表示の終端・制御は保持します。不採用のLNの終点も表示の終端に含めます。通常のロード・準備済みの結果の採用・Writerの音声へ、統計の採否を渡しません。音を維持して進行の集計を回復し、仕様違反だけを理由に入力を拒否する条件は増やしません。
+不採用は演奏ノートの進行統計とビューアの演奏ノーツ配置に適用します。全sound channelの音源の参照と音声のイベント、元のチャンネル・yの共有、`c` による再開・継続・音源窓、孤立したupの音、論理的な表示の終端・制御は保持します。不採用のLNの終点も表示の終端に含めます。通常のロード・準備済みの結果の採用・Writerの音声へ、統計の採否を渡しません。音を維持して進行の集計を回復し、仕様違反だけを理由に入力を拒否する条件は増やしません。
 
 解析を正常に完了した一譜面に衝突があれば、`NLogWrapper` 経由で警告ログ（WARN）を一回出します。集約する件数は、演奏ノートとして登録しなかった通常ノート・LNの数です。正常な重層やup・BGMを件数に含めず、衝突がなければこの警告ログは出しません。解析が失敗した場合は元の失敗を保持し、競合の警告ログを先に出しません。事前解析でも警告ログを出せます。音源の入力を省略したときの採用時の警告ログとUIの通知の契約は変えません。
 
@@ -163,6 +171,7 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 | 形式の入口・外部プレイヤーの権限・保存の権限の境界 | 共通モデルへの投影、外部プレイヤーの選択、操作の権限 | [再生パネルの外部権限の検査](../ui/playback-panel.md#実装とテストの対応)、[共通モデルの権限・メニューのテスト](chart-model.md#実装とテストの対応)、[音声変換の選択入口の検査](../runtime/audio-conversion.md#実装とテストの対応)を参照する。 |
 | 空でない発音だけによる音声の終端、通常のロード・準備済みの結果の採用・Writerの一致 | `BmsAudioFrameSchedule.Create`、`BMSAutoPlayer`、`BMSAutoPlayWriter` | `BMSAutoPlayWriterTests.BmsonAudioEndUsesOnlyNonemptyVoicesAcrossLoadPreparationAndWriter` は、後方の欠落・正常な0フレーム・空の音源窓で480フレーム・10ms、後方の再開・別のチャンネルで24480フレーム・510ms、空でない発音がない場合に0フレーム・0msを確認し、表示の終端・ノートの情報と既存のBMSの長さの検査を維持する。 |
 | 初期線の保持・小節数・量子化された正の線・音声の時計の不変 | `BmsonPlaybackParser` / `PlaybackControlKind.InitialBarLine` / `BMSPlayer` | [`BmsonPlaybackParserTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Chart/BmsonPlaybackParserTests.cs) / [`BmsonPlaybackParserTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Chart/BmsonPlaybackParserTests.cs) の `GlobalPulseAndDisplayLinesDoNotChangeAudioClock` は、初期線0・1・2本と、LastMeasure・全音声区間を確認する。[`BMSPlayerControlTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs) の `BmsonInitialLinesDoNotAdvanceMeasureButQuantizedPositiveLinesDo` は、実際の Start での前進と、公開する CurrentTime での戻りのシークを分け、通常のBPMと巨大なBPMを確認する。 |
+| 物理レーン・LN種別・小節番号・表示専用イベント、主BPM | [BmsonPlaybackParser.Display](../../../BeMusicSeeker/Ribbit/BMS/BmsonPlaybackParser.Display.cs)、[PlaybackChart](../../../BeMusicSeeker/Ribbit/BMS/PlaybackChart.cs) | [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) と `GlobalPulseAndDisplayLinesDoNotChangeAudioClock` が、表示上の配置・制御・小節線と音声・曲長・進行の維持を確認します。 |
 
 ## 関連資料
 

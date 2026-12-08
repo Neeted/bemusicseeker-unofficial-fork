@@ -443,11 +443,17 @@ public sealed class RibbitBmsFileTimingTests
             Assert.AreEqual(10000000L, bms.Measures[0].Note1PVis01[0].AbsoluteTime.Ticks);
             Assert.AreEqual(17500000L, bms.Measures[0].Note1PVis01[1].AbsoluteTime.Ticks);
             Assert.AreEqual(20000000L, bms.Duration.Ticks);
+            PlaybackDisplayControl stop = PlaybackChart.FromBms(bms).CreateDisplayData().Controls
+                .Single(control => control.Kind == PlaybackDisplayControlKind.Stop);
+            Assert.AreEqual(new PlaybackDisplayControl(new PlaybackDisplayPoint(2, TimeSpan.FromSeconds(1)),
+                PlaybackDisplayControlKind.Stop, 0.5), stop);
         });
         WithChart(source.Replace("#STOP02 96\n", string.Empty), bms =>
         {
             Assert.AreEqual(12500000L, bms.Measures[0].Note1PVis01[1].AbsoluteTime.Ticks);
             Assert.IsNull(bms.Measures[0].Stop[1].Value);
+            Assert.IsFalse(PlaybackChart.FromBms(bms).CreateDisplayData().Controls
+                .Any(control => control.Kind == PlaybackDisplayControlKind.Stop));
         });
     }
 

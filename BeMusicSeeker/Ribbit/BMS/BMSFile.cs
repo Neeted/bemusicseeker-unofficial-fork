@@ -1536,6 +1536,8 @@ public partial class BMSFile
     {
         // 採用枝の最後の有効宣言を解析後へ渡し、宣言前の定義・ノート・LNOBJにも同じ解釈を適用します。
         bool preserveIndexCase = false;
+        List<(int Id, double Value)> scrollDefinitions = [];
+        List<(int Measure, Fraction Position, int Id)> scrollReferences = [];
         randomPattern.Clear();
         Random genRan = parseOptions?.RandomSource ?? new Random();
         object[] selector(string s, int n)
@@ -1806,6 +1808,13 @@ public partial class BMSFile
                                     preserveIndexCase = indexBase == 62;
                                 }
                                 break;
+                            case "#LNMODE":
+                                if (int.TryParse(parameter, NumberStyles.Integer, NumericCulture, out int lnMode)
+                                    && lnMode is >= 1 and <= 3)
+                                {
+                                    displayLongNoteKind = PlaybackDisplayNote.GetLongKind(lnMode);
+                                }
+                                break;
                             case "#LNOBJ":
                                 if (parameter.IsBMSBase64())
                                 {
@@ -1890,6 +1899,17 @@ public partial class BMSFile
                                     break;
                                 }
                             default:
+                                if (command.Length == 9 && command.StartsWith("#SCROLL", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (GetDisplayScrollId(command[7..]) is int id
+                                        && double.TryParse(parameter, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double scroll)
+                                        && double.IsFinite(scroll))
+                                    {
+                                        scrollDefinitions.Add((id, scroll));
+                                    }
+                                    break;
+                                }
+
                                 switch (command.Length)
                                 {
                                     case 6:
@@ -1953,6 +1973,9 @@ public partial class BMSFile
                                                     {
                                                         switch (text4)
                                                         {
+                                                            case "SC":
+                                                                AddDisplayScrollReferences(scrollReferences, num2, parameter);
+                                                                goto end_IL_0c52;
                                                             case "02":
                                                                 {
                                                                     if (TryParseNumber(parameter, false, out BmsNumber result2))
@@ -2344,6 +2367,7 @@ public partial class BMSFile
                                                                             Index = BMSBase64.ToInt(item5.Idx),
                                                                             Position = new Fraction(item5.Pos, parameter.Length / 2)
                                                                         };
+                                                                        ObserveDisplayLane(type);
                                                                         list.Add(item);
                                                                     }
                                                                 }
@@ -2367,6 +2391,7 @@ public partial class BMSFile
                                                                     Value = BMSBase36.ToInt(item6.Idx),
                                                                     Position = new Fraction(item6.Pos, parameter.Length / 2)
                                                                 };
+                                                                ObserveDisplayLane(type);
                                                                 list.Add(item3);
                                                             }
                                                         }
@@ -2409,6 +2434,7 @@ public partial class BMSFile
         {
             enumerator?.Dispose();
         }
+        PrepareDisplayScrolls(scrollDefinitions, scrollReferences, preserveIndexCase);
         return preserveIndexCase;
     }
 

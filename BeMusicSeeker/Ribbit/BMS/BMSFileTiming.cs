@@ -143,9 +143,9 @@ public partial class BMSFile
                     BigInteger.Abs(result.Numerator).GetBitLength(), result.Denominator.GetBitLength()));
                 }
             }
-            Fraction Operate(string operation, Fraction left, Fraction right)
+            Fraction Operate(string operation, Fraction left, Fraction right, bool report = true)
             {
-                if (diagnostic != null)
+                if (report && diagnostic != null)
                 {
                     long ln = BigInteger.Abs(left.Numerator).GetBitLength(), ld = left.Denominator.GetBitLength();
                     long rn = BigInteger.Abs(right.Numerator).GetBitLength(), rd = right.Denominator.GetBitLength();
@@ -158,10 +158,13 @@ public partial class BMSFile
                     diagnostic(new BmsTimingDiagnostic(measureIndex, "before-" + operation, 0, 0, upper));
                 }
                 Fraction result = operation switch { "add" => left + right, "multiply" => left * right, _ => left / right };
-                Observe("result", result);
+                if (report)
+                {
+                    Observe("result", result);
+                }
                 return result;
             }
-            Fraction Ratio(long ticks, BmsNumber numerator)
+            Fraction Ratio(long ticks, BmsNumber numerator, bool report = true)
             {
                 // 旧STOP×係数の順序では、正∞STOPでも正∞BPMの係数ゼロが優先されます。
                 if (currentBpm.IsPositiveInfinity)
@@ -180,7 +183,7 @@ public partial class BMSFile
                     throw new ArithmeticException(BeMusicSeeker.Properties.Resources.BmsInfiniteStopTimingFailure);
                 }
                 Fraction bpm = currentBpm.FiniteValue.GetValueOrDefault();
-                return Operate("multiply", Operate("divide", ticks, bpm), numerator.FiniteValue.GetValueOrDefault());
+                return Operate("multiply", Operate("divide", ticks, bpm, report), numerator.FiniteValue.GetValueOrDefault(), report);
             }
             Fraction accumulated = Fraction.Zero;
             Fraction previousPosition = Fraction.Zero;
@@ -195,23 +198,37 @@ public partial class BMSFile
                 throw new ArithmeticException(BeMusicSeeker.Properties.Resources.BmsInfiniteMeasureLengthTimingFailure);
             }
 
-            Fraction TimeAt(Fraction position)
+            Fraction TimeAt(Fraction position, bool report = true)
             {
-                Fraction distance = Operate("add", position, -previousPosition);
+                Fraction distance = Operate("add", position, -previousPosition, report);
                 // 旧処理では距離0の時刻は変わらず、末尾BPM0や次小節先頭での復帰に係数は不要です。
                 if (distance == Fraction.Zero)
                 {
                     return accumulated;
                 }
 
-                coefficient ??= Ratio(2400000000L, measure.Length);
-                return Operate("add", accumulated, Operate("multiply", distance, coefficient.Value));
+                Fraction ratio = coefficient ?? Ratio(2400000000L, measure.Length, report);
+                if (report)
+                {
+                    coefficient = ratio;
+                }
+
+                return Operate("add", accumulated, Operate("multiply", distance, ratio, report), report);
             }
+            displayScrolls.TryGetValue(measureIndex, out List<ChartScroll>? scrolls);
+            int scrollIndex = 0;
             foreach (Chart.Note control in measure.Control)
             {
                 if (firstControl || control.Position != groupPosition)
                 {
                     groupTime = TimeAt(control.Position);
+                    // 制御前の時刻を観測します。SCは区間・STOPの累積や解析診断を変えません。
+                    while (scrolls != null && scrollIndex < scrolls.Count && scrolls[scrollIndex].Position <= control.Position)
+                    {
+                        ChartScroll scroll = scrolls[scrollIndex];
+                        Fraction time = scroll.Position == control.Position ? groupTime : TimeAt(scroll.Position, report: false);
+                        scrolls[scrollIndex++] = scroll with { Time = TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())) };
+                    }
                     // 同位置の全ノーツは制御前時刻です。制御自体には整数tickを逆流させません。
                     for (int laneIndex = 0; laneIndex < lanes.Length; laneIndex++)
                     {
