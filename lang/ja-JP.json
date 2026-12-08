@@ -1104,6 +1104,7 @@
   "About_original_credit": "Original work: Copyright © 2018 ribbit.xyz",
   "About_fork_credit": "Fork modifications: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ",
   "About_mit_license_link": "MIT ライセンスを表示",
+  "About_ffmpeg_license_link": "FFmpeg のライブラリを LGPL 2.1 以降で使用しています。ソースとライセンスを表示",
   "About_links": "リンク",
   "About_project_link": "プロジェクトページ",
   "About_original_site_link": "オリジナルサイト",

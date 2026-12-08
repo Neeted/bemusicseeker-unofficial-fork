@@ -12,7 +12,7 @@
 | [ライブラリ](library/README.md) | BMS・BMSON、譜面解析、変更セッション、導入先推定、重複・警告。 |
 | [プレイリスト](playlist/README.md) | 保存・出力、URL取込み、履歴、ランプ集計。 |
 | [画面](ui/README.md) | 一覧、検索支援、外観、ダイアログ、再生表示、外部起動。 |
-| [実行時の管理](runtime/README.md) | 起動、進捗、設定、終了、音声。 |
+| [実行時の管理](runtime/README.md) | 起動、進捗、設定、終了、音声、動画。 |
 | [外部連携と配布](integration/README.md) | LR2の楽曲DB・バックアップ、ポータブル更新。 |
 | [開発運用](development/README.md) | エージェント、テスト設計・検証、リリース。 |
 

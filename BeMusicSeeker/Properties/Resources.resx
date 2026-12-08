@@ -3179,6 +3179,7 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="About_original_credit" xml:space="preserve"><value>Original work: Copyright © 2018 ribbit.xyz</value></data>
   <data name="About_fork_credit" xml:space="preserve"><value>Fork modifications: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ</value></data>
   <data name="About_mit_license_link" xml:space="preserve"><value>MIT ライセンスを表示</value></data>
+  <data name="About_ffmpeg_license_link" xml:space="preserve"><value>FFmpeg のライブラリを LGPL 2.1 以降で使用しています。ソースとライセンスを表示</value></data>
   <data name="About_links" xml:space="preserve"><value>リンク</value></data>
   <data name="About_project_link" xml:space="preserve"><value>プロジェクトページ</value></data>
   <data name="About_original_site_link" xml:space="preserve"><value>オリジナルサイト</value></data>

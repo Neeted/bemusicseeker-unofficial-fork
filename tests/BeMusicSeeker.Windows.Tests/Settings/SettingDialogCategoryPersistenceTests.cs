@@ -1247,7 +1247,8 @@ public sealed class SettingDialogCategoryPersistenceTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     var about = (FrameworkElement)SettingsTabs.SelectedPage(window);
                     System.Windows.Documents.Hyperlink inline = FindDescendants<TextBlock>(about)
-                        .SelectMany(block => block.Inlines.OfType<System.Windows.Documents.Hyperlink>()).Single();
+                        .SelectMany(block => block.Inlines.OfType<System.Windows.Documents.Hyperlink>())
+                        .Single(link => link.NavigateUri?.OriginalString == "https://opensource.org/license/mit");
                     inline.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
                     { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
                     Assert.IsTrue(window.IsVisible, "共通slider終端handlerは非VisualのHyperlink入力を妨げません。");

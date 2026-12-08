@@ -19,6 +19,24 @@ $script:RequiredBassNativeFiles = @(
     "libs/x64/bms_vorbis.dll"
 )
 
+$script:RequiredVideoNativeFiles = @(
+    "libs/x64/bms_video.dll",
+    "libs/x64/avcodec-63.dll",
+    "libs/x64/avformat-63.dll",
+    "libs/x64/avutil-61.dll",
+    "libs/x64/swscale-10.dll"
+)
+
+$script:RequiredThirdPartyFiles = @(
+    "ThirdPartyNotices.txt",
+    "ThirdPartyNotices.ja.txt",
+    "third_party/licenses/03-LGPL-2.1.txt",
+    "third_party/ffmpeg/ffmpeg-9.1.tar.xz",
+    "third_party/ffmpeg/build-sdk.sh",
+    "third_party/ffmpeg/README.md",
+    "third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt"
+)
+
 $script:RequiredLanguageFiles = @(
     "lang/en-US.json",
     "lang/fr-FR.json",
@@ -44,7 +62,7 @@ function Get-PortableMainAppRequiredFiles {
         "libs/x64/7z.dll",
         "native/Everything3_x64.dll",
         "native/EverythingBridge_x64.dll"
-    ) + $script:RequiredBassNativeFiles + $script:RequiredLanguageFiles + $script:RequiredSdkNativeRootFiles
+    ) + $script:RequiredBassNativeFiles + $script:RequiredVideoNativeFiles + $script:RequiredLanguageFiles + $script:RequiredSdkNativeRootFiles
 }
 
 function Get-PortableRequiredFiles {
@@ -219,6 +237,13 @@ function Assert-PortableSingleFilePayloadLayout($targetDirectory) {
 function Assert-PortableStagingLayout($targetStagingDirectory, [bool]$requiresMetadataArchive) {
     Assert-PortableSingleFilePayloadLayout $targetStagingDirectory
 
+    foreach ($relativePath in $script:RequiredThirdPartyFiles) {
+        $path = Join-PortablePackageRelativePath $targetStagingDirectory $relativePath
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "release package の必須ファイルが見つかりません: $relativePath"
+        }
+    }
+
     foreach ($relativePath in Get-PortableForbiddenPaths) {
         $path = Join-PortablePackageRelativePath $targetStagingDirectory $relativePath
         if (Test-Path $path) {
@@ -270,7 +295,7 @@ function Assert-PortableReleasePackageLayout($assetPath) {
     $asset = Get-Item $assetPath
     $entryNames = Get-PortableZipEntryNames $asset.FullName
 
-    foreach ($relativePath in (Get-PortableRequiredFiles) + "update-managed-files.txt") {
+    foreach ($relativePath in (Get-PortableRequiredFiles) + $script:RequiredThirdPartyFiles + "update-managed-files.txt") {
         if (-not $entryNames.Contains($relativePath)) {
             throw "release asset に必須ファイルがありません: $($asset.Name): $relativePath"
         }

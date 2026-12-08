@@ -779,6 +779,11 @@ public sealed class ReleaseScriptVersionSourceTests
             "libs/x64/basswasapi.dll",
             "libs/x64/bass_fx.dll",
             "libs/x64/bms_vorbis.dll",
+            "libs/x64/bms_video.dll",
+            "libs/x64/avcodec-63.dll",
+            "libs/x64/avformat-63.dll",
+            "libs/x64/avutil-61.dll",
+            "libs/x64/swscale-10.dll",
             "lang/en-US.json",
             "lang/fr-FR.json",
             "lang/ja-JP.json",
@@ -792,6 +797,13 @@ public sealed class ReleaseScriptVersionSourceTests
             "vcruntime140_cor3.dll",
             "wpfgfx_cor3.dll",
             "BeMusicSeeker.Updater.exe",
+            "ThirdPartyNotices.txt",
+            "ThirdPartyNotices.ja.txt",
+            "third_party/licenses/03-LGPL-2.1.txt",
+            "third_party/ffmpeg/ffmpeg-9.1.tar.xz",
+            "third_party/ffmpeg/build-sdk.sh",
+            "third_party/ffmpeg/README.md",
+            "third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt",
             "update-managed-files.txt"
         ];
 

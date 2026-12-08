@@ -1104,6 +1104,7 @@
   "About_original_credit": "원작: Copyright © 2018 ribbit.xyz",
   "About_fork_credit": "포크 수정: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ",
   "About_mit_license_link": "MIT 라이선스 보기",
+  "About_ffmpeg_license_link": "LGPL 2.1 이상에 따라 FFmpeg 라이브러리를 사용합니다. 소스 코드 및 라이선스 보기",
   "About_links": "링크",
   "About_project_link": "프로젝트 페이지",
   "About_original_site_link": "원본 사이트",

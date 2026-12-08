@@ -100,6 +100,10 @@ The project's first-party source code is distributed under the **MIT License**, 
 - [`ThirdPartyNotices.txt`](ThirdPartyNotices.txt): notices and legal-risk notes for bundled dependencies.
 - [`third_party/licenses/`](third_party/licenses/): original license texts for bundled proprietary components, fonts, and similar assets.
 
+### FFmpeg
+
+This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. The release package includes the corresponding source archive and build instructions in `third_party/ffmpeg/`. [FFmpeg source, license, and build instructions](https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/third_party/ffmpeg)
+
 ### Important Notice About BASS
 
 The release package includes `BASS`-related audio components that are outside the scope of the MIT License.

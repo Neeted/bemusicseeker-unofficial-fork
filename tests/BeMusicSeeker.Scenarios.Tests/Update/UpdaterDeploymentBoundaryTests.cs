@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.ExceptionServices;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
@@ -58,6 +59,33 @@ public sealed class UpdaterDeploymentBoundaryTests
             string updaterPath = Path.Combine(updaterPublishDirectory, "BeMusicSeeker.Updater.exe");
             Assert.IsTrue(File.Exists(updaterPath), "The self-contained updater publish output must exist.");
             File.Copy(updaterPath, Path.Combine(stagingDirectory, "BeMusicSeeker.Updater.exe"));
+
+            // publish出力にない配布資料は、検査対象のCurrent ZIPから展開する。
+            using (ZipArchive package = ZipFile.OpenRead(catalog.Current.PackagePath))
+            {
+                foreach (string relativePath in new[]
+                {
+                    "ThirdPartyNotices.txt",
+                    "ThirdPartyNotices.ja.txt",
+                    "third_party/licenses/03-LGPL-2.1.txt",
+                    "third_party/ffmpeg/ffmpeg-9.1.tar.xz",
+                    "third_party/ffmpeg/build-sdk.sh",
+                    "third_party/ffmpeg/README.md",
+                    "third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt",
+                })
+                {
+                    if (package.GetEntry(relativePath) is not { } entry)
+                    {
+                        continue;
+                    }
+                    using CancellationTokenSource budget = DistributionValidation.CreateBudget(deadline, CancellationToken.None);
+                    string path = Path.Combine(stagingDirectory, relativePath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new InvalidDataException(relativePath));
+                    await using Stream input = entry.Open();
+                    await using FileStream output = File.Create(path);
+                    await input.CopyToAsync(output, budget.Token);
+                }
+            }
 
             // CreateProcessWのapplication指定はPATH探索しないため、元のpwshを同じ環境から絶対pathへ解決します。
             string powershell = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

@@ -180,7 +180,7 @@ public sealed record DistributionCatalog(DistributionArtifact Legacy, Distributi
 internal static class DistributionValidation
 {
     private const string ManifestName = "update-managed-files.txt";
-    // 採用済み音声部品と既存Everything資産だけを固定する。一般依存のhash台帳へ広げない。
+    // 採用済みの音声・映像・Everythingのネイティブ部品を固定する。
     private static readonly IReadOnlyDictionary<string, string> NativePins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["libs/x64/bass.dll"] = "FEBB2CF1882D554C3A958280777DA0B69F07DE6E262DF271DE11C56E4A54AFD4",
@@ -190,6 +190,11 @@ internal static class DistributionValidation
         ["libs/x64/bass_fx.dll"] = "A6E1847EEF52D882B4137AF514D834C2E220DACEB417C821D1E502FB7A34C84A",
         ["libs/x64/bassasio.dll"] = "73BF79C8ECCD63DEA8EB3E3E9B5FFE6F9406DEB9BBCCCC7557CA54F5013B4B96",
         ["libs/x64/bms_vorbis.dll"] = "403287F5E79580C4987F5018AF7FFE5B180F63819B10D09EA744AF5465D360C9",
+        ["libs/x64/bms_video.dll"] = "A3793CCC126400625481F0EB6CBD8DD00E179E0E0885BE9C1FFEA0FB35AC8EF1",
+        ["libs/x64/avcodec-63.dll"] = "04607D448CEE1F4B16800A46EE359E1997C765216B59908D56A297C3E68327FA",
+        ["libs/x64/avformat-63.dll"] = "7E3D3E6EAE273B08A28BAE8B6CF9AA7A2BED67B22E6F5C351863B72CE1133B1E",
+        ["libs/x64/avutil-61.dll"] = "FD3C160F876F7798055B1FC9A8C93D455868B2F4352D72618125528EF8567460",
+        ["libs/x64/swscale-10.dll"] = "D05D402C5C4B6FC5E9F4AA7164C1A73D6122A9D46A79138B71BEDAFEB4C85D8E",
         ["native/Everything3_x64.dll"] = "BE25B01C73BBF359B50DDF30255133225F93B4BC40A8D208173319373BCDAA5C",
         ["native/EverythingBridge_x64.dll"] = "24D166164EC7A7A163FE02ACA15F64F6A463BBFD7ECAB9C9BC5051B117FFB4A0",
     };

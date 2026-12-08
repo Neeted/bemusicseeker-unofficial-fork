@@ -2477,6 +2477,10 @@ public class Resources
     public static string About_original_credit => ResourceManager.GetString("About_original_credit", resourceCulture);
     public static string About_fork_credit => ResourceManager.GetString("About_fork_credit", resourceCulture);
     public static string About_mit_license_link => ResourceManager.GetString("About_mit_license_link", resourceCulture);
+
+    /// <summary>アプリが利用する FFmpeg のライセンスと対応ソースへの案内を取得します。</summary>
+    public static string About_ffmpeg_license_link => ResourceManager.GetString("About_ffmpeg_license_link", resourceCulture);
+
     public static string About_links => ResourceManager.GetString("About_links", resourceCulture);
     public static string About_project_link => ResourceManager.GetString("About_project_link", resourceCulture);
     public static string About_original_site_link => ResourceManager.GetString("About_original_site_link", resourceCulture);

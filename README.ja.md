@@ -100,6 +100,10 @@
 - [`ThirdPartyNotices.ja.txt`](ThirdPartyNotices.ja.txt): 各依存コンポーネントごとの注意事項や法的リスク状態のリスト
 - [`third_party/licenses/`](third_party/licenses/): 同梱されている、プロプライエタリなコンポーネントやフォント等の利用許諾条項の原文ファイル
 
+### FFmpeg
+
+このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。配布パッケージの `third_party/ffmpeg/` に対応ソースのアーカイブと再ビルド手順を同梱しています。[FFmpeg のソース、ライセンス、再ビルド手順](https://github.com/Neeted/bemusicseeker-unofficial-fork/tree/main/third_party/ffmpeg)
+
 ### BASSに関する重要事項
 
 本プロジェクトのリリースパッケージには、MITライセンスの適用範囲外となる `BASS` 関連のオーディオコンポーネントが含まれています。

@@ -1,6 +1,6 @@
 BeMusicSeeker サードパーティ・ノーティス
 
-最終更新: 2026-11-16
+最終更新: 2026-12-08
 適用範囲: 現行の .NET 10 x64 プロジェクトによって参照され、self-contained x64 publish/package 出力、native/、および BeMusicSeeker/Assets/ 下で配布されるサードパーティ製ファイル。
 
 ステータスの凡例:
@@ -344,3 +344,25 @@ GitHub リリース準備状況におけるアクション・サマリー
 - 現行リリースは非商用・非収益のエンドユーザー向けです。
 - 将来、商用または収益化する場合はアップストリーム条項を再確認します。
   これは現行のYELLOW理由ではありません。
+
+================================================================================
+26) FFmpeg 9.1（Windows x64 動画復号用共有ライブラリ）
+================================================================================
+ステータス: GREEN
+コンポーネント: libs/x64/avcodec-63.dll、avformat-63.dll、avutil-61.dll、swscale-10.dll
+著作権: FFmpeg の貢献者（ソース内の CREDITS と各ファイルの著作権表示を参照）
+ライセンス: GNU Lesser General Public License バージョン 2.1 以降（LGPL-2.1-or-later）
+ライセンス本文: third_party/licenses/03-LGPL-2.1.txt
+配布元のソース: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+対応ソース: third_party/ffmpeg/ffmpeg-9.1.tar.xz（無改変）
+再ビルド手順、差し替え方法、構成、各 DLL のバージョンとハッシュ:
+  third_party/ffmpeg/README.md
+再配布時の注意:
+- BeMusicSeeker は bms_video.dll を介して FFmpeg のライブラリを動的リンクで使用します。
+  利用者は4本の FFmpeg DLL をインターフェース互換のビルドに差し替えられます。
+  利用者自身の使用を目的とする改変と、その改変のデバッグに必要なリバースエンジニアリングが認められています。
+- 本ソフトウェアの一部は Independent JPEG Group の成果に基づきます。
+  同グループ由来の jfdctfst.c、jfdctint_template.c、jrevdct.c は FFmpeg の配布元の版を使用しています。
+  著作権とライセンスは各ファイルの冒頭を参照してください。
+- DLL には MinGW-w64 ランタイムの一部が含まれます。
+  著作権とライセンスは third_party/ffmpeg/COPYING.MinGW-w64-runtime.txt を参照してください。

@@ -287,6 +287,12 @@ function New-ZipPackage($version, $packageSuffix, $metadataInfo) {
     }
 
     Assert-PortableStagingLayout $targetStagingDir ($metadataInfo -ne $null)
+    $ffmpegSourcePath = Join-Path $targetStagingDir 'third_party/ffmpeg/ffmpeg-9.1.tar.xz'
+    # FFmpegのリリース署名で照合した公式原本を、そのまま配布します。
+    $ffmpegSourceHash = (Get-FileHash -LiteralPath $ffmpegSourcePath -Algorithm SHA256).Hash
+    if ($ffmpegSourceHash -cne '1A4D394AE63D190A526CD052EB4415C156B5C5E2DF37EFAB41A7DE0B8FDE2433') {
+        throw "FFmpeg 対応ソースのSHA-256が一致しません: $ffmpegSourcePath"
+    }
     New-ManagedFilesManifest $targetStagingDir
 
     $zipName = "bemusicseeker-unofficial-fork-v$version$packageSuffix.zip"

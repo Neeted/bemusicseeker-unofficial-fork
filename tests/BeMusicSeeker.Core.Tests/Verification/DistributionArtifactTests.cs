@@ -10,7 +10,7 @@ using BeMusicSeeker.TestSupport.Verification;
 
 namespace BeMusicSeeker.Core.Tests.Verification;
 
-/// <summary>小さい実ZIPと採用済みPEを使い、配布入力の検査境界を保証します。実publish受入はFullが担当します。</summary>
+/// <summary>最小限の実ZIPと採用済みPEを使い、配布入力の検査境界を保証します。実publish受入はFullが担当します。</summary>
 [TestClass]
 public sealed class DistributionArtifactTests
 {
@@ -88,33 +88,39 @@ public sealed class DistributionArtifactTests
             artifact.PackagePath, fixture.App("v"), fixture.PathFor("v/updater"), artifact.Version, Deadline(), default));
     }
 
-    /// <summary>既存Everything二資産の欠落・hash変更・誤アーキテクチャを、manifest自体は整合したZIPで一条件ずつ拒否します。</summary>
+    /// <summary>Everything二資産と映像bridge・代表FFmpegライブラリの欠落・SHA-256不一致・誤アーキテクチャを、manifest自体は整合したZIPでそれぞれの理由により拒否します。</summary>
     [TestMethod]
-    [DataRow("Everything3_x64.dll", "missing")]
-    [DataRow("Everything3_x64.dll", "hash")]
-    [DataRow("Everything3_x64.dll", "machine")]
-    [DataRow("EverythingBridge_x64.dll", "missing")]
-    [DataRow("EverythingBridge_x64.dll", "hash")]
-    [DataRow("EverythingBridge_x64.dll", "machine")]
-    public async Task ExistingEverythingAssetsAreRequiredWithTheirPinnedHashAndAmd64(string fileName, string mutation)
+    [DataRow("native/Everything3_x64.dll", "missing")]
+    [DataRow("native/Everything3_x64.dll", "hash")]
+    [DataRow("native/Everything3_x64.dll", "machine")]
+    [DataRow("native/EverythingBridge_x64.dll", "missing")]
+    [DataRow("native/EverythingBridge_x64.dll", "hash")]
+    [DataRow("native/EverythingBridge_x64.dll", "machine")]
+    [DataRow("libs/x64/bms_video.dll", "missing")]
+    [DataRow("libs/x64/bms_video.dll", "hash")]
+    [DataRow("libs/x64/bms_video.dll", "machine")]
+    [DataRow("libs/x64/avformat-63.dll", "missing")]
+    [DataRow("libs/x64/avformat-63.dll", "hash")]
+    [DataRow("libs/x64/avformat-63.dll", "machine")]
+    public async Task EverythingAndVideoAssetsAreRequiredWithTheirPinnedHashAndAmd64(string name, string mutation)
     {
         using var fixture = new DistributionFixture();
         DistributionArtifact artifact = fixture.Create("v");
-        string name = "native/" + fileName;
         using (ZipArchive archive = ZipFile.Open(artifact.PackagePath, ZipArchiveMode.Update))
         {
             ZipArchiveEntry entry = archive.GetEntry(name) ?? throw new InvalidDataException();
-            byte[] bytes;
-            using (Stream input = entry.Open()) { using var copy = new MemoryStream(); input.CopyTo(copy); bytes = copy.ToArray(); }
-            entry.Delete();
             if (mutation == "missing")
             {
+                entry.Delete();
                 archive.GetEntry("update-managed-files.txt")?.Delete();
                 using var writer = new StreamWriter(archive.CreateEntry("update-managed-files.txt").Open());
                 writer.Write(string.Join("\n", artifact.ManagedFiles.Where(path => path != name)));
             }
             else
             {
+                byte[] bytes;
+                using (Stream input = entry.Open()) { using var copy = new MemoryStream(); input.CopyTo(copy); bytes = copy.ToArray(); }
+                entry.Delete();
                 if (mutation == "hash") { bytes[^1] ^= 1; }
                 else { int pe = BitConverter.ToInt32(bytes, 0x3c); bytes[pe + 4] = 0x4c; bytes[pe + 5] = 0x01; }
                 using Stream output = archive.CreateEntry(name).Open();
@@ -123,7 +129,14 @@ public sealed class DistributionArtifactTests
         }
         InvalidDataException error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionValidation.ValidateZipAsync(
             artifact.PackagePath, fixture.App("v"), fixture.PathFor("v/updater"), artifact.Version, Deadline(), default));
-        StringAssert.Contains(error.Message, name);
+        string expected = mutation switch
+        {
+            "missing" => "ZIPにnative部品がありません: ",
+            "hash" => "採用済みnative部品のSHA-256が一致しません: ",
+            "machine" => "native部品がAMD64ではありません: ",
+            _ => throw new InvalidOperationException(mutation),
+        };
+        Assert.AreEqual(expected + name, error.Message);
     }
 
     /// <summary>manifestまで自己整合したZIPでも、公開用の代表HTMLが欠落・空ならconsumerが拒否します。</summary>
@@ -145,7 +158,7 @@ public sealed class DistributionArtifactTests
             writer.Write(string.Join("\n", managed));
         }
         var changed = new DistributionArtifact(current.Version, current.AppPublishRoot, current.UpdaterPublishRoot, current.PackagePath,
-            new FileInfo(current.PackagePath).Length, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(current.PackagePath))), managed);
+            new FileInfo(current.PackagePath).Length, DistributionFixture.GetSha256(current.PackagePath), managed);
         File.WriteAllText(prepared.Path, JsonSerializer.Serialize(prepared.Catalog with { Current = changed }));
         InvalidDataException error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => DistributionCatalog.ReadAsync(prepared.Path, fixture.Root, Deadline()));
         StringAssert.Contains(error.Message, name);
@@ -585,7 +598,7 @@ internal sealed class DistributionFixture : IDisposable
             artifactPath = "legacy.zip",
             downloadUrl = "https://example.invalid/legacy.zip",
             sizeBytes = new FileInfo(path).Length,
-            sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))),
+            sha256 = GetSha256(path),
             @sealed = true,
         }));
     }
@@ -641,12 +654,14 @@ internal sealed class DistributionFixture : IDisposable
         {
             foreach (string name in files)
             {
-                archive.CreateEntryFromFile(name == "BeMusicSeeker.Updater.exe" ? System.IO.Path.Combine(updater, name) : System.IO.Path.Combine(app, name), name);
+                string source = System.IO.Path.Combine(name == "BeMusicSeeker.Updater.exe" ? updater : app, name);
+                // ZIPの圧縮率は検査対象外なので、ケースごとの同じネイティブ部品の再圧縮を省きます。
+                archive.CreateEntryFromFile(source, name, CompressionLevel.NoCompression);
             }
             using var writer = new StreamWriter(archive.CreateEntry("update-managed-files.txt").Open());
             writer.Write(string.Join("\r\n", files.Reverse()));
         }
-        return new(version, app, updater, zip, new FileInfo(zip).Length, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(zip))), files);
+        return new(version, app, updater, zip, new FileInfo(zip).Length, GetSha256(zip), files);
     }
 
     /// <summary>通常ZIPをそのまま基にmetadataと対応するmanifestだけを追加し、指定時だけ独立した改変を混ぜます。</summary>
@@ -675,7 +690,14 @@ internal sealed class DistributionFixture : IDisposable
             manifest.Write(string.Join("\n", managed));
         }
         return new(current.Version, current.AppPublishRoot, current.UpdaterPublishRoot, package, new FileInfo(package).Length,
-            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(package))), managed);
+            GetSha256(package), managed);
+    }
+
+    /// <summary>fixtureのZIP全体を一括確保せず、記録用のSHA-256を算出します。</summary>
+    internal static string GetSha256(string path)
+    {
+        using FileStream input = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(input));
     }
 
     private static string FindRepository()
