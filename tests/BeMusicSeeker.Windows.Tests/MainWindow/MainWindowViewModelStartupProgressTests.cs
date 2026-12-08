@@ -848,8 +848,16 @@ public sealed class MainWindowViewModelStartupProgressTests
                 await fixture.WaitForBackgroundTerminalAsync();
                 Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
                 Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
+                var reentrantRequest = new AsyncLocal<bool>();
+                StartupBackgroundTaskSchedulerOwner scheduler = fixture.Scheduler;
+                long previousGeneration = scheduler.CurrentGeneration;
+                // 新要求の受付前と、旧要求から遅れて届く表示の両方を必須UIの到着から除きます。
+                fixture.Ui.IsCompletionBoundary = () => reentrantRequest.Value && scheduler.CurrentGeneration > previousGeneration
+                    && !fixture.Composition.OperationAdmission.IsActive && !fixture.Composition.PlaylistOperationAdmission.IsActive;
                 fixture.Ui.Arm();
-                next = fixture.Start();
+                reentrantRequest.Value = true;
+                try { next = fixture.Start(); }
+                finally { reentrantRequest.Value = false; }
                 await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Ui.Entered.Task, next, "startup-warning-reentrant-ui");
             };
             Task<bool> previous = fixture.Start();
