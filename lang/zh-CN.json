@@ -472,7 +472,7 @@
   "Full_scan_all_charts": "全部谱面",
   "Wav_missing": "音频不足",
   "Custom_folder": "自定义文件夹",
-  "Player_Internal_desc": "展开播放面板并切换到播放器视图，即可查看谱面。点击齿轮按钮可调整显示，音频输出可在音频设置中调整。",
+  "Player_Internal_desc": "展开播放面板并切换到播放器视图，即可查看谱面。在播放器设置中可调整显示，音频输出可在音频设置中调整。",
   "Advanced_settings": "高级设置",
   "Settings_window_title": "设置",
   "Advanced_features": "高级功能",

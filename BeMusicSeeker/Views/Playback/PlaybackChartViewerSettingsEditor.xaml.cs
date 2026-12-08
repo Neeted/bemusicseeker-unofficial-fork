@@ -42,22 +42,45 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         DataContextChanged += (_, _) => RefreshFields();
     }
 
-    private void AddNumber(TextBox input, Func<PlaybackChartViewerSettings, double> read,
+    private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
         Func<PlaybackChartViewerSettings, double, PlaybackChartViewerSettings> edit)
     {
+        TextBox input = numberInput.TextEditor;
         void UpdateText(PlaybackChartViewerSettings chart) => input.Text = read(chart).ToString(CultureInfo.CurrentCulture);
         updateFields.Add(preferences => UpdateText(preferences.Chart));
+        bool TryReadNumber(out double value) =>
+            double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
+
         void CommitNumber()
         {
             if (updating || DataContext is not PlaybackPanelViewModel panel) { return; }
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            if (double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value))
+            if (TryReadNumber(out double value))
             {
                 panel.CommitViewerPreferences(preferences with { Chart = edit(preferences.Chart, value) });
             }
             UpdateText(panel.ViewerPreferences.Chart);
         }
 
+        numberInput.StepRequested += direction =>
+        {
+            if (updating || DataContext is not PlaybackPanelViewModel panel || !TryReadNumber(out double value))
+            {
+                return;
+            }
+
+            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            PlaybackChartViewerSettings chart = preferences.Chart;
+            PlaybackChartViewerSettings entered = edit(chart, value);
+            PlaybackChartViewerSettings candidate = edit(chart, value + direction);
+            if (entered != entered.Normalize() || candidate != candidate.Normalize())
+            {
+                return;
+            }
+
+            panel.CommitViewerPreferences(preferences with { Chart = candidate });
+            UpdateText(panel.ViewerPreferences.Chart);
+        };
         input.PreviewKeyDown += (_, args) =>
         {
             if (args.Key == Key.Enter)

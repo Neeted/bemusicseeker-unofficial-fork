@@ -105,6 +105,7 @@ public sealed partial class PlaybackPanelViewModel
         try
         {
             RaisePropertyChanged(nameof(ViewerPlayback));
+            RaisePropertyChanged(nameof(ShowSeekBar));
         }
         catch (Exception failure)
         {

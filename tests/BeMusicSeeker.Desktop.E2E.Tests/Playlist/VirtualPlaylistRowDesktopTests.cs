@@ -28,7 +28,8 @@ public sealed class VirtualPlaylistRowDesktopTests
 {
     /// <summary>
     /// 専有syncOFF表の画面外検索で投影・選択・scrollを保ち、実F2編集と削除のTask・DB・旧peer失効、言語/テーマの即時保存と再表示を確認します。
-    /// 再生設定は歯車への一回のクリックで非モーダルに開き、同じ位置、Esc、一覧への入力でそれぞれ閉じます。
+    /// 再生設定は再生設定ボタンへの一回のクリックで非モーダルに開き、同じ位置、Esc、一覧への入力でそれぞれ閉じます。
+    /// 音量からShift+Tabで譜面設定の末尾を表示し、Tabで音量へ戻れることを実フォーカスで確認します。
     /// 開き直しに複数回の入力が要る、同じ位置の再クリックで閉じない、全体設定のモーダルを妨げる誤りを検出します。
     /// </summary>
     [TestMethod(DisplayName = "[DT-03] 仮想playlist行の実編集・削除と設定保存")]
@@ -471,12 +472,12 @@ public sealed class VirtualPlaylistRowDesktopTests
             ?? throw new InvalidOperationException("削除menuを取得できませんでした。");
     }
 
-    /// <summary>再生設定の実入力による開閉を、所有プロセスだけに公開される可視の音量項目で確認します。</summary>
+    /// <summary>再生設定の実入力による開閉と譜面設定のキーボード移動を、所有プロセスの音量とフォーカスで確認します。</summary>
     private static void VerifyPlaybackSettingsInput(DesktopApplicationSession session, AutomationElement table,
         ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
     {
-        AutomationElement gear = FindUnique(session.Window, "PlaybackSettings", deadline, step);
-        Point gearPoint = gear.GetClickablePoint();
+        AutomationElement playbackSettings = FindUnique(session.Window, "PlaybackSettings", deadline, step);
+        Point settingsPoint = playbackSettings.GetClickablePoint();
         Rectangle tableBounds = table.BoundingRectangle;
         // 再生設定が右側に開くため、一覧内の左寄りを外側クリックの位置にします。
         var outsidePoint = new Point(tableBounds.Left + tableBounds.Width / 4, tableBounds.Top + tableBounds.Height / 2);
@@ -485,7 +486,8 @@ public sealed class VirtualPlaylistRowDesktopTests
         ITreeWalker walker = session.Automation.TreeWalkerFactory.GetRawViewWalker();
 
         OpenPlaybackSettings();
-        Click(gear, gearPoint, "再生設定の歯車の同じ位置");
+        VerifyKeyboardReach();
+        Click(playbackSettings, settingsPoint, "再生設定ボタンの同じ位置");
         WaitForVolumeCount(0, "同じ位置のクリック");
 
         OpenPlaybackSettings();
@@ -500,9 +502,58 @@ public sealed class VirtualPlaylistRowDesktopTests
 
         void OpenPlaybackSettings()
         {
-            Click(gear, gearPoint, "再生設定の歯車");
-            WaitForVolumeCount(1, "歯車の一回のクリック");
+            Click(playbackSettings, settingsPoint, "再生設定ボタン");
+            WaitForVolumeCount(1, "再生設定ボタンの一回のクリック");
             Assert.AreEqual(0, session.Window.ModalWindows.Length, "再生設定はモーダルを開きません。");
+        }
+
+        void VerifyKeyboardReach()
+        {
+            AutomationElement volume = FindVisibleVolumes().Single();
+            inputGate("再生設定の音量をキーボード移動の起点にする");
+            EnsureInputDeadline(deadline);
+            volume.Focus();
+            _ = Retry.WhileFalse(() => volume.Properties.HasKeyboardFocus.Value, timeout: deadline.Remaining,
+                throwOnTimeout: true, ignoreException: false, timeoutMessage: "再生設定の音量にフォーカスがありません。");
+
+            AutomationElement focused = volume;
+            int steps = 0;
+            while (focused.Properties.AutomationId.ValueOrDefault != "ResetViewer" && steps < 3)
+            {
+                focused = TabFrom(focused, reverse: true);
+                steps++;
+            }
+            Assert.AreEqual("ResetViewer", focused.Properties.AutomationId.ValueOrDefault);
+            _ = Retry.WhileFalse(() => !focused.IsOffscreen, timeout: deadline.Remaining,
+                throwOnTimeout: true, ignoreException: false, timeoutMessage: "Shift+Tabで移動した譜面設定の末尾が表示されません。");
+            WaitForVolumeCount(1, "Shift+Tabによる譜面設定の末尾への移動");
+            while (steps > 0)
+            {
+                focused = TabFrom(focused, reverse: false);
+                steps--;
+            }
+            Assert.AreEqual(volume, focused, "Tabで固定の音量へ戻ります。");
+        }
+
+        AutomationElement TabFrom(AutomationElement previous, bool reverse)
+        {
+            string key = reverse ? "Shift+Tab" : "Tab";
+            inputGate($"再生設定で{key}");
+            EnsureInputDeadline(deadline);
+            if (reverse)
+            {
+                using (Keyboard.Pressing(VirtualKeyShort.SHIFT)) { Keyboard.Type(VirtualKeyShort.TAB); }
+            }
+            else { Keyboard.Type(VirtualKeyShort.TAB); }
+
+            return Retry.WhileNull(() =>
+            {
+                AutomationElement? current = session.Automation.FocusedElement();
+                return current != null && current.Properties.ProcessId.ValueOrDefault == ownedPid && !current.Equals(previous)
+                    ? current : null;
+            }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: $"再生設定の{key}で次の項目へフォーカスが移りません。").Result
+                ?? throw new InvalidOperationException("再生設定のフォーカス先を取得できませんでした。");
         }
 
         void Click(AutomationElement target, Point point, string phase)
@@ -521,23 +572,27 @@ public sealed class VirtualPlaylistRowDesktopTests
             Assert.Fail($"{phase}の座標 {point} が所有する対象を指していません。");
         }
 
+        // PopupのUIA要素は別HWNDにも現れるため、MainWindowだけに検索範囲を絞らない。
+        AutomationElement[] FindVisibleVolumes() =>
+            desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
+                .SelectMany(root => root.FindAllDescendants(cf => cf.ByAutomationId("PlaybackVolume")))
+                .Where(element => !element.IsOffscreen)
+                .ToArray();
+
         void WaitForVolumeCount(int expected, string phase)
         {
-            // PopupのUIA要素は別HWNDにも現れるため、MainWindowだけに検索範囲を絞らない。
             _ = Retry.WhileFalse(() =>
             {
                 try
                 {
-                    int count = desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
-                        .SelectMany(root => root.FindAllDescendants(cf => cf.ByAutomationId("PlaybackVolume")))
-                        .Count(element => !element.IsOffscreen);
+                    int count = FindVisibleVolumes().Length;
                     Assert.IsLessThanOrEqualTo(1, count, "可視の音量項目が重複しています。");
                     return count == expected;
                 }
                 catch (FlaUI.Core.Exceptions.ElementNotAvailableException) { return false; }
                 catch (COMException failure) when (failure.HResult == unchecked((int)0x80040201)) { return false; }
             }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
-                timeoutMessage: $"{phase}後に可視の再生設定の音量項目が{expected}件になりませんでした。");
+                timeoutMessage: $"{phase}後に可視の音量項目が{expected}件になりませんでした。");
             step($"playback settings {phase} volume count={expected}");
         }
     }

@@ -123,7 +123,7 @@ public sealed partial class PlaybackViewerPanelTests
                 var slider = (Slider)view.FindName("sliderPlayer");
                 try
                 {
-                    AwaitBgaObservation(window, () => slider.IsEnabled && slider.Maximum >= position, "BGA表示中のシーク受付");
+                    AwaitViewerObservation(window, () => slider.IsEnabled && slider.Maximum >= position, "BGA表示中のシーク受付");
                 }
                 catch (TimeoutException failure)
                 {
@@ -173,7 +173,7 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsFalse(bga.IsVisible);
                 Assert.AreEqual(host.ActualWidth, chart.ActualWidth, 1d);
-                AwaitBgaObservation(window, () => CanOpenBgaVideoExclusively(video), "BGAを消した後の動画回収");
+                AwaitViewerObservation(window, () => CanOpenBgaVideoExclusively(video), "BGAを消した後の動画回収");
                 toggle.Toggle();
                 popup.IsOpen = false;
                 AwaitBgaPixels(window, bga, "表示を戻した後の同じ曲内位置", upperMovie);
@@ -251,7 +251,7 @@ public sealed partial class PlaybackViewerPanelTests
         PlaybackViewerPlayback? playback = panel.ViewerPlayback;
         Assert.IsNotNull(playback);
         long revisionAtB = 0;
-        AwaitBgaObservation(window, () =>
+        AwaitViewerObservation(window, () =>
             playback.TryGetPosition(out TimeSpan position, out revisionAtB) && position == loopEnd, "bmsonのB地点の時計");
 
         popup.IsOpen = false;
@@ -278,7 +278,7 @@ public sealed partial class PlaybackViewerPanelTests
         string? actual = null;
         try
         {
-            AwaitBgaObservation(window, () =>
+            AwaitViewerObservation(window, () =>
             {
                 if (!surface.IsVisible || surface.ActualWidth < 1 || surface.ActualHeight < 1) { return false; }
 
@@ -329,7 +329,7 @@ public sealed partial class PlaybackViewerPanelTests
         }
     }
 
-    private static void AwaitBgaObservation(Window window, Func<bool> condition, string stage)
+    private static void AwaitViewerObservation(Window window, Func<bool> condition, string stage)
     {
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         DispatcherOperation? sample = null;

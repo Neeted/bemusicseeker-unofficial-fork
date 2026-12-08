@@ -90,6 +90,7 @@ public partial class PlaybackPanelView : UserControl
         // HWND の破棄を待つ間に開き直した場合も、購読は一つに保つ。
         InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
         InputManager.Current.PreProcessInput += PlayerSettingsPopupPreProcessInput;
+        viewerSettingsScroll.ScrollToTop();
         playerSettingsContent.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
     }
 
@@ -112,7 +113,7 @@ public partial class PlaybackPanelView : UserControl
             return;
         }
 
-        // Popup の捕捉が解除される前に歯車への押下を消費し、同じ入力で開き直すのを防ぐ。
+        // Popup の捕捉が解除される前に再生設定ボタンへの押下を消費し、同じ入力で開き直すのを防ぐ。
         e.Cancel();
         playerSettingsPopup.IsOpen = false;
         playerSettingsButton.Focus();
@@ -358,7 +359,7 @@ public partial class PlaybackPanelView : UserControl
         {
             RefreshViewerData();
         }
-        if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPreferences))
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar))
         {
             ApplyViewerPresentation(expectedPanel,
                 EffectivePlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL), useTransitions: true);

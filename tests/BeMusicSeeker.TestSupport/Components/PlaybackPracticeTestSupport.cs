@@ -18,6 +18,67 @@ internal static class PlaybackPracticeTestSupport
             autoPlayerFactory: path => new PracticePlayer(PlaybackChart.Load(path)));
     }
 
+    /// <summary>実シークの座標と時刻を比較するため、自然経過で進まない時計を使う内蔵アダプターです。</summary>
+    internal static (InternalBMSAutoPlayerSoundOnly Player, SeekClockPlayer Clock) CreateSeekPlayer(
+        string path, Func<Task>? outputReady = null, Action? beforeReady = null, List<string>? audioEvents = null)
+    {
+        var clock = new SeekClockPlayer(PlaybackChart.Load(path), beforeReady);
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime(audioEvents ?? [])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+            OutputReady = outputReady
+        };
+        var player = new InternalBMSAutoPlayerSoundOnly(new RecordingPlayerSettingsGateway(), runtime, autoPlayerFactory: _ => clock);
+        return (player, clock);
+    }
+
+    /// <summary>曲内時刻は実シークで変更し、検証中に進行した実時間の誤差を入れません。</summary>
+    internal sealed class SeekClockPlayer(PlaybackChart chart, Action? beforeReady) : BMSAutoPlayer(chart)
+    {
+        /// <summary>同じ演奏の開始操作が重複しないことを観測します。</summary>
+        internal int Starts { get; private set; }
+
+        /// <summary>エンジンへ実際に届いた一時停止・再開の回数です。</summary>
+        internal int PauseToggles { get; private set; }
+
+        /// <inheritdoc/>
+        public override void LoadResources() => Duration = TimeSpan.FromSeconds(120);
+
+        /// <inheritdoc/>
+        protected override void MoveTo(TimeSpan time)
+        {
+            lock (playbackControlSync)
+            {
+                base.MoveTo(time);
+                timer.Reset();
+            }
+        }
+
+        /// <inheritdoc/>
+        public override void Pause()
+        {
+            lock (playbackControlSync)
+            {
+                PauseToggles++;
+                base.Pause();
+                timer.Reset();
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override void OnPlaybackStarting()
+        {
+            Starts++;
+            beforeReady?.Invoke();
+        }
+
+        /// <inheritdoc/>
+        protected override void OnPlaybackTick(TimeSpan playbackTime) => timer.Reset();
+
+        /// <inheritdoc/>
+        protected override void OnPlaybackStopping() { }
+    }
+
     private sealed class PracticePlayer(PlaybackChart chart) : BMSAutoPlayer(chart)
     {
         /// <inheritdoc/>

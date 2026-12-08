@@ -34,7 +34,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 ### 内蔵の譜面表示
 
-内蔵プレイヤーは、大型のプレイヤー面に現在曲の譜面とBGAを表示します。小型では画像とシークを表示します。パネルの歯車で設定した表示方式・寸法・速度・注記・BGAと密度の有無は全曲共通で、一時停止中を含めて確定した時点で反映します。数値は直接入力し、Enterまたはフォーカスを離れた時に範囲内の有限な値を保存します。選択・チェックは操作時に保存します。「表示を既定に戻す」はBGAと密度を含む表示設定をまとめて戻します。保存失敗時は以前の確定値を保ちます。[設定の項目保存](../runtime/settings.md#項目の保存)
+内蔵プレイヤーは、大型のプレイヤー面に現在曲の譜面とBGAを表示します。小型では画像とシークを表示します。再生設定で選んだ表示方式・寸法・速度・注記・BGAと密度の有無は全曲共通で、一時停止中を含めて確定した時点で反映します。数値を直接入力した場合は、Enterまたはフォーカスを離れたときに範囲内の有限な値を保存します。各欄の上下ボタン、上下キー、その欄にフォーカスがある間のマウスホイールでは、入力中の値を1ずつ増減して保存します。小数部は保ち、入力値が無効な場合や増減後に範囲を超える場合は変更しません。選択・チェックは操作時に保存します。「表示を既定に戻す」はBGAと密度を含む表示設定をまとめて戻します。保存失敗時は以前の確定値を保ちます。[設定の項目保存](../runtime/settings.md#項目の保存)
 
 #### 3つの縦軸と時間の基準
 
@@ -73,7 +73,7 @@ beat・PMSの背景は黒、レーン境界は `#404040` です。レーン色�
 
 #### BGA表示
 
-大型の内蔵再生面では左に譜面、右にBGAを表示します。歯車の「BGAを表示」は既定でオンです。曲にBGAがない場合や発火前も、右側に黒い表示領域を確保します。オフにすると譜面が全幅を使います。小型表示、画像面、停止中および外部プレイヤーでは、BGAの表示と復号を行いません。各素材は縦横比を保って領域内に収め、黒い背景の中央で下の層から重ねます。
+大型の内蔵再生面では左に譜面、右にBGAを表示します。再生設定の「BGAを表示」は既定でオンです。曲にBGAがない場合や発火前も、右側に黒い表示領域を確保します。オフにすると譜面が全幅を使います。小型表示、画像面、停止中および外部プレイヤーでは、BGAの表示と復号を行いません。各素材は縦横比を保って領域内に収め、黒い背景の中央で下の層から重ねます。
 
 - BMSは採用枝の04をベース、07を中段、0Aを上段とします。同じ位置・同じ層では最後の00以外を採用します。06と画像定義のBMP00はミス用です。未定義IDへの発火は該当層を空にします。[BMSのBGAの発火](../library/ribbit-timing.md#bgaの発火)
 - bmsonはヘッダーのIDを使って素材を引き、baseイベント列の上にlayerイベント列を重ねます。同じpulse・同じ層では最後の有効なイベントを採用します。宣言にないIDへの発火は該当層を空にします。poorイベントはミス用です。[bmsonのBGAの発火](../library/bmson-playback.md#bgaの発火)
@@ -89,7 +89,7 @@ BGAの時系列は採用された譜面の表示データに含めます。素�
 
 大型・小型のどちらも標準が既定です。密度を選ぶと高さ32 DIPのバーに、採用枝の可視の通常ノーツとLN始端を曲内時刻の1秒ごとに集計し、鍵と皿・ホイールの内訳を積み上げます。複数秒が同じ物理画素に入る場合は、合計打点数が最大の秒の内訳を表示します。地雷・不可視・LN終端・BGMは数えません。ライブラリに保存する分布の1,295件の上限は適用しません。
 
-現在の位置は縦線で示します。バーは既存つまみの可動範囲に合わせ、クリック・ドラッグ・キー操作は同じSliderが処理します。1秒内の任意の位置、および最後のノーツから音源の終端までシークできます。[共通シーク操作](#シークと音量)
+密度表示では、現在位置に純赤（`#FF0000`）の幅3 DIPの縦線を描きます。縦線は両端でもバー内に収めます。密度の集計中や集計・棒の描画に失敗した場合も、黒いバーに現在位置を描き、シーク操作を受け付けます。失敗の通知はこの黒い背景に白い文字で表示します。標準表示の軌道・塗り・つまみは描かず、密度バーは実際のつまみの可動範囲に合わせます。どちらの表示でも同じSliderがクリック・ドラッグ・キー操作を処理し、A・Bの目印も同じ時刻の位置を指します。1秒内の任意の位置、および最後のノーツから音源の終端までシークできます。[共通シーク操作](#シークと音量)
 
 #### 索引の寿命と性能
 
@@ -307,7 +307,9 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 #### 再生設定と方式別の操作
 
-再生設定の歯車を一度押すと設定が開きます。音量や再生モードは続けて変更でき、外側をクリックするか、Escキーを押すか、歯車をもう一度押すと閉じます。全体設定は隣のボタンから開きます。
+操作帯の歯車ボタンは全体設定を開きます。隣の工具アイコンに下向きの三角が付いたボタンを押すと、再生設定が開きます。音量や再生モードは続けて変更でき、外側をクリックするか、Escキーを押すか、同じボタンをもう一度押すと閉じます。
+
+内蔵プレイヤーの再生設定を開いた直後には、譜面の表示方式とシークバーの選択、音量、A・Bなどの共通操作を表示します。譜面の設定項目が収まらない場合は、外枠の右内縁に沿った縦スクロールバーでその欄を動かします。キーボードでも末尾の項目まで移動でき、譜面の設定欄をスクロールしても共通操作の位置を保ちます。表示方式やシークバーのラベルには共通の余白を設け、右隣の選択欄との間を空けます。
 
 大小どちらのパネルでも、次の表に従って操作帯と再生設定の項目を表示します。再生ボタン、パネルの大小切替、全体設定は全方式で使えます。
 
@@ -320,20 +322,20 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | mBMplay | 停止 | 前後送り、REPEAT、FOLDER SKIP |
 | 任意の外部プレイヤー | なし | なし |
 
-- 一覧の送りと再生モードは、次の新規開始に使う方式に従います。例えば、内蔵で再生中に次回の方式をmBMplayに変えると、シーク・一時停止はその内蔵再生に届き、前後送りはmBMplayで次の対象を開きます。設定項目が一つもないときは再生設定の歯車も隠します。
-- 準備中など、その時点で受け付けられない項目は同じ位置で無効にします。再生／一時停止ボタンは準備中も入力を受け付け、準備完了後に順に処理します。内蔵の絶対シークは、曲替えで旧曲の長さを消し、新しい曲の長さが判明すると準備中から使えます。内蔵のInfoはパネルの統計表示を切り替えます。レガシーの音量は次のプレイヤー起動に反映します。
+- 一覧の送りと再生モードは、次の新規開始に使う方式に従います。例えば、内蔵で再生中に次回の方式をmBMplayに変えると、シーク・一時停止はその内蔵再生に届き、前後送りはmBMplayで次の対象を開きます。設定項目が一つもないときは再生設定ボタンも隠します。
+- 準備中など、その時点で受け付けられない設定項目は同じ位置で無効にします。再生／一時停止ボタンは準備中も入力を受け付け、準備完了後に順に処理します。シークバーは時刻指定に対応する方式で現在曲の長さが正となり、再生中または一時停止中のときに表示します。開始前、準備中、曲替え直後、停止後および自然終了後は標準・密度のどちらも隠します。自然終了の受理でその曲の再生世代が失効した時点でバーを隠し、次曲の探索中に旧曲の情報が残っていてもシークバーは再表示しません。内蔵のInfoはパネルの統計表示を切り替えます。レガシーの音量は次のプレイヤー起動に反映します。
 - 外部プレイヤーの面切替は埋込みに対応する方式・OSで表示します。初期化中に親ホストを接続するまでは無効です。接続後は停止中でも空のホストを選択できます。面を表示できない間も保存された要求面を保持し、利用可能になった時点で適用します。
 
 #### シークと音量
 
-シークと音量のSliderは、設定と同じ `App.Canonical.CompactSliderStyle` の軌道とつまみを使い、輪郭線とつまみ周囲の余白を設けません。未再生の軌道は `App.BorderBrush`、再生済みの軌道とつまみは `App.AccentBrush` を使い、状態色は[共通外観の通常版と省スペース版](appearance.md#通常版と省スペース版)に従います。
+標準表示のシークと音量のSliderは、設定と同じ `App.Canonical.CompactSliderStyle` の軌道とつまみを使い、輪郭線とつまみ周囲の余白を設けません。未再生の軌道は `App.BorderBrush`、再生済みの軌道とつまみは `App.AccentBrush` を使い、状態色は[共通外観の通常版と省スペース版](appearance.md#通常版と省スペース版)に従います。
 
 シークの時刻は通常は表示せず、つまみのホバー中とドラッグ中だけ、背景・枠・影のない白文字で表示します。シークの操作は次のとおりです。
 
 - 座標は、実際の軌道とつまみの配置に基づいて時刻へ換算し、上下限に丸めます。値を反映しても双方向のデータ連結を保ちます。
 - アイコンボタンのホバー背景と重なる範囲でも、軌道とつまみを含むシーク全体を描画と入力の最前面に置きます。
 - 左ボタンを押したままポインターを動かす連続したシーク（軌道を押してからの移動と、つまみを掴んだ移動）を、シークのドラッグとして扱います。連続したシークは移動ごとに音声の予約を作り直すため、再生したままでは移動の合間に短い音が出ます。
-- 再生中にドラッグを始めると、最初の移動で一時停止へ切り替えます。ドラッグ中は一時停止のまま位置だけを変え、以降の移動では再生状態を切り替えません。準備中に始めたドラッグは位置だけを変えます。
+- 再生中にドラッグを始めると、最初の移動で一時停止へ切り替えます。ドラッグ中は一時停止のまま位置だけを変え、以降の移動では再生状態を切り替えません。
 - ドラッグは、ボタンを離したとき、押したまま領域を出たとき、マウスの捕捉を失ったとき、パネルが画面から外れたとき、パネルのデータコンテキストが替わったときに終わります。終了時は、ドラッグの開始で一時停止した同じ再生がまだ一時停止中の場合だけ、一回だけ再開します。終了の通知が重複しても再開は一回です。
 - ドラッグ中に曲の切替・停止が起きた場合と、利用者が再生・一時停止を明示的に切り替えた場合は、その状態を保ち、ドラッグの終了では切り替えません。同じ譜面を再び開始した場合も、別の再生として扱います。
 - 明示的に一時停止した状態でのクリックとドラッグは位置だけを変え、ドラッグが終わっても一時停止を保ちます。再生中のクリックだけのシークは、操作の後も再生を保ちます。
@@ -346,7 +348,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 #### 曲内反復と小節移動
 
-内蔵プレイヤーでは、歯車の共通音量行の直後に、A・Bの設定、A–Bループ、前後の小節への移動を表示します。現曲の開始が成功し、曲長が正で、再生中または一時停止中のときにAとBを設定できます。設定ボタンは押したときの曲内時刻を片端ずつ採ります。シークバーは実際の軌道とつまみの配置に合わせて、現在の候補を個別に示します。AがBより前なら区間も示し、反復の有効状態を濃さで区別します。表示を重ねた箇所でもシークの入力は従来の軌道とつまみに届きます。パネルが切り離されたときは表示を外し、接続時の現曲から描き直します。
+内蔵プレイヤーでは、再生設定の共通音量行の直後に、A・Bの設定、A–Bループ、前後の小節への移動を表示します。現曲の開始が成功し、曲長が正で、再生中または一時停止中のときにAとBを設定できます。設定ボタンは押したときの曲内時刻を片端ずつ採ります。シークバーは実際の軌道とつまみの配置に合わせて、現在の候補を個別に示します。AがBより前なら区間も示し、反復の有効状態を濃さで区別します。表示を重ねた箇所でもシークの入力は従来の軌道とつまみに届きます。パネルが切り離されたときは表示を外し、接続時の現曲から描き直します。
 
 - `0 ≤ A < B ≤ 曲長` のときに反復を切り替えられます。閉区間の内側で有効にすると現在位置を保ち、外側では直ちにAへ移動します。一時停止中の有効化や無効化で再生は始まりません。端を再設定すると、順序が正しい間は有効状態を保ちます。同値または逆順になった場合は候補を残して無効になります。
 - 再生時刻がBに到達または超過した周期で、自然終了の判定より先にAへシークします。Bが曲長に一致しても同じ演奏が続きます。既存シークと同じ経路で音源の途中、LN、譜面・BGAの時計を復元します。
@@ -561,7 +563,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 内蔵譜面の3軸、配置、注記、密度、索引 | [表示索引](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs) | [座標と密度](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は実譜面の手計算座標、既定寸法、折返しと保持、画素ごとの打点を照合します。 |
-| 現曲・実時計への接続、歯車の項目保存と密度シーク | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネルと設定](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で曲切替・外部プレイヤーの表示、準備中の停止と終了処理への合流、設定保存、連続位置のシークを確認します。 |
+| 現曲・実時計への接続、再生設定の項目保存と密度シーク | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネルと設定](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerPopupScrollsChartSettingsAndKeepsPlaybackControlsVisible` と `ViewerNumberButtonsChangeEachOfTheThirteenSettings` が設定ボタンの外観と操作、スクロール範囲、選択欄の間隔、数値欄の増減を確認します。同じテストクラスで曲切替・外部プレイヤー・設定保存・停止と終了処理への合流を、`ViewerAdoptsOnlyReadyGenerationAndSharesTheDensityTrack` で密度の現在位置の幅と色、軌道の外観、同じシーク位置への入力を確認します。 |
 | BGAの発火、層と同位置の優先、採用枝と音声時計 | [PlaybackDisplayData](../../../BeMusicSeeker/Ribbit/BMS/PlaybackDisplayData.cs) の `Bga`、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | Coreの [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) はBMSとbmsonの定義・層・時刻・巻戻しと曲長の独立を確認します。 |
 | BGAの発火時の素材解決と一時配置 | [PlaybackBgaResources](../../../BeMusicSeeker/Models/Playback/PlaybackBgaResources.cs) | Coreの [PlaybackBgaResourcesTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackBgaResourcesTests.cs) は配置先の優先、静止画の拡張子探索、コピー回収後も続く原本の解決、原本探索の範囲を確認します。 |
 | BGAの透過、素材内時刻、再発火・巻戻し、欠落・破損時の層の独立と回収 | [PlaybackBgaSession](../../../BeMusicSeeker/Models/Playback/PlaybackBgaSession.cs)、[動画デコーダー](../runtime/video.md#時刻と画素) | Windowsの [PlaybackBgaSessionTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackBgaSessionTests.cs) は素材の画素と時刻を照合します。動画の読取り中にシーク・再発火した際の旧画像の破棄と、停止時に読取りが終わって動画を排他的に開き直せることも確認します。[FfmpegVideoDecoderTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/FfmpegVideoDecoderTests.cs) は実ファイルを用いた形式別の復号、順方向・後方シーク、動画末尾の画素を確認します。 |
@@ -583,8 +585,8 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | 再生候補採用による現在セルと編集・コピーの対象追従 | `PlaybackPanelViewModel` の候補採用から `MainChartList.SelectedIndex` / `CustomTableView.OnSelectedIndexChanged` への既存Binding | `MainWindowPlaybackWpfTests.NextPlayback_FollowsCurrentCellThroughBindingForDisplayEditAndCopy` は標準terminalとfake backendの実Next Taskとcompiled BindingのB主行到達、`IsCurrentCell` と `GetCurrentCellColumn` によるB列の現在セルと表示値、実F2とCtrl+Cから同じB列への接続を分けて確認する。現在セルの描画は `CustomTablePhase6CacheTests.CustomTableView_RendersCellTextRunsAndPreservesRunsForSelection` が表示面の物理画素で確認する。旧A入力の一回終端、同期詳細整列と最新主行の保持、画面外可視化と同値保持は `CustomTableEditingTests` / `CustomTableNavigationTests`、Next/Previous/自然終了の候補採用条件は既存 `PlaybackPanelViewModelTests` に分担する。主行不変時の現在セル・未確定editor・確定0回は `PlaybackStateChangesRefreshLoadedTableWithoutReplacingRowsOrCommittingEditor` が確認する。 |
 | 正常Aから破損パネル画像・破損バナー・両素材の破損/欠落、設定外部画像の欠落/破損 | [`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) の `RefreshArtwork` / `ApplyPanelImage` / `ReadOptionalArtwork` | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs) の `PlaybackPanelView_ArtworkFailureKeepsCurrentSelectionAndPlayback` は実選曲・コンパイル済み画面・実復号処理から前曲除去、同曲パネル画像または既定画像の画素、背景と伸縮方式、元パス・原因の診断と現在曲・`PLAY`・一回の開始を確認する。バナーbrushの二次故障と診断の独立、`DataContext`検査の位置は静的に確認する。 |
 | フラット描画、操作色と共通のフォーカス枠 | [`PlaybackPanelView.xaml`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml)、各テーマ辞書 | `PlaybackPanelView_CompiledTreeMaterializesCurrentSurfaceAndHeader` は実効操作前景、統計・曲名の背景と白文字、影なし、共通のフォーカス枠とフォーカス条件の描画の不在、入力可能性を確認する。全テーマの独立キー・色値、hover/pressedの接続は静的確認する。 |
-| 再生設定の開閉、連続した設定変更、音量の固定配置と保存 | [再生パネル](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml)と音量の入力完了イベント | [Windowsの再生パネルテスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)で歯車から異なる設定を続けて変更し、音量の桁数ごとの配置、即時反映、操作完了と終了時の保存を確認する。[プレイリストと設定を操作するDesktopテスト](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Playlist/VirtualPlaylistRowDesktopTests.cs)は、歯車の再押下、Esc、外側クリックで閉じて再び開けることを実入力で確認する。 |
-| 現在曲と次回方式に応じた表示、準備中のシーク | [再生パネルの管理主体](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[内蔵再生](../../../BeMusicSeeker/Models/Playback/InternalBMSAutoPlayerSoundOnly.cs) | Windowsの `PlaybackPanelView_OnlyShowsControlsOfferedByPlaybackMethod` と別窓のテストは方式ごとの表示、`PlaybackPanelView_SeekPreservesTrackBindingAndPlaybackState` は準備中の曲長通知によるシークの有効化を確認する。[Coreの再生パネルテスト](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の `PlaybackPanel_UsesPendingControlsOnlyAfterCurrentChartStops` と `PlaybackPanel_AbsoluteSeekUsesOnlyTheIncomingChartDuration` は、停止前後の方式の切替、旧曲長の失効と配送待ちの通知を確認する。 |
+| 再生設定の開閉、連続した設定変更、音量の固定配置と保存 | [再生パネル](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml)と音量の入力完了イベント | [Windowsの再生パネルテスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)で工具ボタンを押して異なる設定を続けて変更し、音量の桁数ごとの配置、即時反映、操作完了と終了時の保存を確認する。[プレイリストと設定を操作するDesktopテスト](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Playlist/VirtualPlaylistRowDesktopTests.cs)は、音量が見えること、TabとShift+Tabで共通操作と譜面設定の末尾を行き来できること、同じ工具ボタンの再押下・Esc・外側クリックで閉じて再び開けることを実入力で確認する。 |
+| 現在曲と次回方式に応じた表示、シークバーを表示する条件 | [再生パネルの管理主体](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[内蔵再生](../../../BeMusicSeeker/Models/Playback/InternalBMSAutoPlayerSoundOnly.cs) | Windowsの `PlaybackPanelView_OnlyShowsControlsOfferedByPlaybackMethod` と別窓のテストは方式ごとの表示、`PlaybackPanelView_SeekPreservesTrackBindingAndPlaybackState` は曲長が届いた準備中と再生可能になった後のシークバーの表示と操作を確認する。[Coreの再生パネルテスト](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の `PlaybackPanel_UsesPendingControlsOnlyAfterCurrentChartStops` と `PlaybackPanel_AbsoluteSeekUsesOnlyTheIncomingChartDuration` は、停止前後の方式の切替、旧曲長の失効と配送待ちの通知を確認する。 |
 | 実Trackによる時刻換算、前面の描画・入力、双方向Binding、明示的な一時停止とクリックだけのシークでの再生状態の維持 | `PlaybackPanelView.xaml` のseek前面化、`PlaybackPanelView.SeekFromPoint` / `SeekDragFromPoint` / `EndSeekDrag` | `PlaybackPanelView_SeekPreservesTrackBindingAndPlaybackState` は実配置でのつまみ以外のInputHitTest・重なり画素、幅とthumb幅の差・端点・範囲丸め、player通知と双方向Bindingを確認する。PLAY中のクリックだけのseekとmouse-upの後も再生中であること、明示Pause後のclick・連続seek・反復mouse-upと、ドラッグの経路での位置の反映・Bindingの維持、mouse-up・領域外への移動・捕捉の喪失の後も一時停止を保つことを確認する。既存の `PlaybackPanelView_ReloadRejectsEventsQueuedByThePreviousSubscription` と `PlaybackPanelView_UnloadedCancelsPendingPreviousButtonRestart` が購読と捕捉済み入力の寿命を、[`BmsRealtimeAudioSchedulerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs) の `PauseSeekAndRateChangesKeepTheRealtimeGraphFrozenUntilResume` と `RealtimeTickAndControlsAreSerializedThroughChartStateApplication` がengineの状態・時計保持を分担する。 |
 | シークのドラッグによる一時停止と再開、曲の切替・停止・明示的な切替の後の状態の維持、終了受付と切替の失敗 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) の `BeginSeekDrag` / `EndSeekDrag` / `TogglePause`、`PlaybackPanelView` の `sliderPlayerMouseMove` / `sliderPlayerSeekDragEnded` と `Unloaded`・`DataContextChanged` | Coreの[`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)が切替の判断を担う。`SeekDragPausesOnceAndResumesOnceOnlyWhenItStartedWhilePlaying` は再生中と明示的な一時停止の二条件で、移動の反復でも切替が一回、終了の重複でも再開が一回、次のドラッグで再び一時停止すること、明示的な一時停止を保つことを確認する。`SeekDragEndKeepsStateAfterPlaybackTargetOrExplicitToggleChanges` は次の曲・停止・同じ譜面の再開始とその後の明示的な一時停止、利用者による再開と再度の一時停止の各条件で、以降の移動と終了が切り替えないことを確認する。`SeekDragDoesNotOperateAfterShutdownAndReportsToggleFailureOnce` は終了受付の後にplayerを操作しないこと、切替の失敗で例外を送出せず元の例外を一回だけ通知して再試行しないことを確認する。Windowsの `PlaybackPanelView_SeekDragEndsReachThePanelThatStartedTheDrag` は、mouse-up・領域外への移動・捕捉の喪失・Unloaded・DataContextの変更のそれぞれでドラッグを始めた再生パネルへ終了が一回だけ届くこと、替わった後の再生パネルと表示面を変えないことを確認する。左ボタン押下中の `MouseMove` から `SeekDragFromPoint` への接続は実入力を作れないため静的に確認し、実際のマウス操作と音声は実機確認で扱う。 |
 | 再生方式の次回適用、形式能力、現在の操作能力と表示面 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[設定の局所確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) | `PlaybackPanelViewModelTests.ConfirmedPlayerFactoryIsUsedOnlyAtNextPlaybackStart`と非対応bmsonの直接起動ケースが選曲・現在再生の維持を、`PendingPlayerReplacementRetainsFailuresAndNewerRequests`が置換失敗・後続要求保持を、`QueuedRowActivationRechecksPendingCapabilityWithoutChangingCurrentHeader`が実行順を待った後の明示行拒否、現在曲・選択・ヘッダー・面の維持と後続bms開始での要求残存を、`InternalReady_InvalidInputNotifiesAndSkipsOnce`が同じ開始のskip中に次回要求を消費しないことを確認する。[`SettingsDialogBehaviorTests.CompiledPlayerSelection_AutomaticallySavesAndDefersFactoryUntilNextPlayback`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs)が実選択から実置換時のcontrol/表示面更新を分担する。 |

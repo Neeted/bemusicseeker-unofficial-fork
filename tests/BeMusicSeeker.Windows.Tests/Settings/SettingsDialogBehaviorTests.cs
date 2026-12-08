@@ -710,10 +710,13 @@ public sealed class SettingsDialogBehaviorTests
             values.PlayerPanelState = requestedSurface;
             values.UseExternalPanelImage = false;
             values.Save();
-            string[] paths = [Path.Combine(directory.Path, "first.bms"), Path.Combine(directory.Path, "next.bms")];
-            foreach (string path in paths) { File.WriteAllText(path, "#TITLE test"); }
-            var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var currentPlayer = new PreloadBmsPlayer { Completion = playing.Task };
+            string[] paths =
+            [
+                AudioContractFixture.WritePlaybackChart(directory.Path, "first.bms", 120, 4),
+                AudioContractFixture.WritePlaybackChart(directory.Path, "next.bms", 120, 4)
+            ];
+            List<string> audioEvents = [];
+            (InternalBMSAutoPlayerSoundOnly? currentPlayer, PlaybackPracticeTestSupport.SeekClockPlayer? clock) = PlaybackPracticeTestSupport.CreateSeekPlayer(paths[0], audioEvents: audioEvents);
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
                 defaultBmsPlayerFactory: () => currentPlayer, audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 reportSettingsApplyFailure: exception => Assert.Fail(exception.ToString()),
@@ -785,9 +788,14 @@ public sealed class SettingsDialogBehaviorTests
             try
             {
                 Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
-                owner.MainChartList.Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList();
+                var rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList();
+                owner.MainChartList.Rows = new List<object> { rows[0] };
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(0), "player-auto-initial-playback");
+                owner.MainChartList.Rows = rows;
                 ChartFile? current = owner.PlaybackPanel.NowPlayingChart;
+                PlaybackViewerPlayback? playback = owner.PlaybackPanel.ViewerPlayback;
+                Assert.IsNotNull(playback);
+                int initialFreeCount = audioEvents.Count(value => value == "free");
                 scope.ShowAndWaitForContentRendered(playbackWindow);
                 ShowPlaybackSettings();
                 Assert.IsFalse(highSpeed.IsVisible);
@@ -804,7 +812,8 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UsePlayerBMIIDXView);
                 Assert.AreSame(current, owner.PlaybackPanel.NowPlayingChart);
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.AreEqual(0, currentPlayer.CloseProcessCount);
+                Assert.AreSame(playback, owner.PlaybackPanel.ViewerPlayback);
+                Assert.AreEqual(initialFreeCount, audioEvents.Count(value => value == "free"));
                 Assert.IsNull(factory.LastConfiguredSettings);
                 window.CloseForOwnerShutdown();
                 window = null;
@@ -814,17 +823,45 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
                 Assert.AreEqual(Visibility.Visible, internalHost.Visibility);
                 Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
+                Assert.IsTrue(owner.PlaybackPanel.IsPlaybackReady);
+                if (!forward.IsEnabled)
+                {
+                    var windingAvailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    DependencyPropertyChangedEventHandler onWindingAvailable = (_, change) =>
+                    {
+                        if (change.NewValue is true) { windingAvailable.TrySetResult(); }
+                    };
+                    forward.IsEnabledChanged += onWindingAvailable;
+                    try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(windingAvailable.Task, "player-auto-internal-winding"); }
+                    finally { forward.IsEnabledChanged -= onWindingAvailable; }
+                }
                 Assert.IsTrue(forward.IsEnabled);
-                Task startedWinding = currentPlayer.WaitForCommandAsync("FastForwardStart");
-                forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
-                TestUiDispatcherHost.AwaitPresentationOnDispatcher(startedWinding, "player-auto-wind-start");
-                Task finishedWinding = currentPlayer.WaitForCommandAsync("FastForwardEnd");
-                forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
-                TestUiDispatcherHost.AwaitPresentationOnDispatcher(finishedWinding, "player-auto-wind-end");
-                CollectionAssert.AreEqual(new[] { "FastForwardStart", "FastForwardEnd" },
-                    currentPlayer.Commands.Where(command => command.StartsWith("FastForward", StringComparison.Ordinal)).ToArray());
+                TimeSpan oldPosition = clock.CurrentTime;
+                Assert.IsGreaterThanOrEqualTo(oldPosition + TimeSpan.FromSeconds(1),
+                    ChangeWinding(UIElement.PreviewMouseLeftButtonDownEvent, enabled: true, "player-auto-wind-start"));
+                ChangeWinding(UIElement.PreviewMouseLeftButtonUpEvent, enabled: false, "player-auto-wind-end");
+
+                TimeSpan ChangeWinding(RoutedEvent input, bool enabled, string observation)
+                {
+                    var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void ObserveStatus()
+                    {
+                        if (((ChartFileStatus)owner.PlaybackPanel.PlaybackStatusValue).HasFlag(ChartFileStatus.FORWARD) == enabled)
+                        {
+                            changed.TrySetResult();
+                        }
+                    }
+
+                    owner.PlaybackPanel.PlaybackStatusChanged += ObserveStatus;
+                    try
+                    {
+                        forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = input });
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(changed.Task, observation);
+                        // 状態通知を出す操作と同じ排他の時計を読み、実プレイヤーへ操作が届いた後の値を採ります。
+                        return owner.PlaybackPanel.CurrentlyPlayingTime;
+                    }
+                    finally { owner.PlaybackPanel.PlaybackStatusChanged -= ObserveStatus; }
+                }
 
                 ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StopPlayback(), enabled: false, "player-auto-stop");
                 Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
@@ -836,11 +873,10 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(Visibility.Collapsed, internalHost.Visibility);
                 Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
 
-                int oldCloseCount = currentPlayer.CloseProcessCount;
+                Assert.AreEqual(initialFreeCount + 1, audioEvents.Count(value => value == "free"));
                 owner.PlaybackPanel.AttachWindowHost(windowHost);
                 ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StartAtIndex(1), enabled: true, "player-auto-next-playback");
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.AreEqual(oldCloseCount + 1, currentPlayer.CloseProcessCount);
                 Assert.IsNotNull(factory.LastConfiguredSettings);
                 Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, factory.LastConfiguredSettings.PlaybackPlayer);
                 Assert.IsTrue(processGateway.Session.Started);
@@ -860,7 +896,6 @@ public sealed class SettingsDialogBehaviorTests
                 try
                 {
                     processGateway.Session.KeepRunning = false;
-                    playing.TrySetResult();
                     menu.IsOpen = false;
                     window?.CloseForOwnerShutdown();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");

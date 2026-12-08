@@ -786,6 +786,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>現在の内蔵再生で正の曲長を取得済みなら、準備中でも指定時刻へシークできます。</summary>
     public bool CanSeekToPosition => HasNowPlayingChart && SupportsAbsoluteSeek && currentlyPlayingDuration > TimeSpan.Zero;
 
+    /// <summary>現在の世代に開始済みの譜面と時計があり、時刻を指定できる間だけシークバーを表示します。</summary>
+    internal bool ShowSeekBar => ViewerPlayback is not null && IsPlaybackReady && CanSeekToPosition;
+
     /// <summary>現曲を実内蔵プレイヤーで再生中または一時停止中で、反復候補を採れる状態です。</summary>
     public bool CanSetLoopPoint => !shutdownStarted && PracticeState.CanSetLoopPoint;
 
@@ -863,6 +866,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             if (positiveDurationChanged)
             {
                 RaisePropertyChanged(nameof(CanSeekToPosition));
+                RaisePropertyChanged(nameof(ShowSeekBar));
                 RefreshPracticeState();
             }
         }
@@ -2907,6 +2911,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(IsPaused));
         RaisePropertyChanged(nameof(IsStoppedOrPaused));
         RaisePropertyChanged(nameof(IsPlaybackReady));
+        RaisePropertyChanged(nameof(ShowSeekBar));
         RaisePropertyChanged(nameof(IsInfoAvailable));
         RefreshPracticeState();
     }
@@ -2941,6 +2946,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(CanSeek));
         RaisePropertyChanged(nameof(SupportsAbsoluteSeek));
         RaisePropertyChanged(nameof(CanSeekToPosition));
+        RaisePropertyChanged(nameof(ShowSeekBar));
         RaisePropertyChanged(nameof(CanChangeHighSpeed));
         RaisePropertyChanged(nameof(CanShowInfo));
         RaisePropertyChanged(nameof(IsInfoAvailable));

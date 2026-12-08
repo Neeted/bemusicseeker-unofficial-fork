@@ -692,7 +692,7 @@ title:re:^alpha
     <value>カスタムフォルダ</value>
   </data>
   <data name="Player_Internal_desc" xml:space="preserve">
-    <value>再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示は歯車から、音声出力はオーディオ設定から調整できます。</value>
+    <value>再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示はプレイヤー設定から、音声出力はオーディオ設定から調整できます。</value>
   </data>
   <data name="Advanced_settings" xml:space="preserve">
     <value>詳細設定</value>

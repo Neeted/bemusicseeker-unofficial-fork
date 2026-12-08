@@ -480,7 +480,7 @@
   "Full_scan_all_charts": "全譜面",
   "Wav_missing": "音源不足",
   "Custom_folder": "カスタムフォルダ",
-  "Player_Internal_desc": "再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示は歯車から、音声出力はオーディオ設定から調整できます。",
+  "Player_Internal_desc": "再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示はプレイヤー設定から、音声出力はオーディオ設定から調整できます。",
   "Advanced_settings": "詳細設定",
   "Settings_window_title": "設定",
   "Advanced_features": "高度な機能",

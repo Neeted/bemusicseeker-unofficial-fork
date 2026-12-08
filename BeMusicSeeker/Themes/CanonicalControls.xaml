@@ -324,10 +324,12 @@
   <!-- 寸法だけを上書きし、通常版と省スペース版の描画・入力経路を共有する。 -->
   <s:Double x:Key="App.Canonical.SliderThumbSize">16</s:Double>
   <s:Double x:Key="App.Canonical.SliderRailThickness">4</s:Double>
+  <!-- 密度など別の描画を重ねる場合も、透明の入力領域と時刻の表示は保ちます。 -->
+  <s:Double x:Key="App.Canonical.SliderChromeOpacity">1</s:Double>
   <DataTemplate x:Key="App.Canonical.SliderThumbOverlay"><Grid /></DataTemplate>
   <ControlTemplate x:Key="App.Canonical.SliderThumbTemplate" TargetType="{x:Type Thumb}">
     <Grid Background="Transparent">
-      <Ellipse x:Name="ThumbChrome" Fill="{TemplateBinding Foreground}" />
+      <Ellipse x:Name="ThumbChrome" Fill="{TemplateBinding Foreground}" Opacity="{DynamicResource App.Canonical.SliderChromeOpacity}" />
       <!-- シークの時刻等、用途固有の表示だけを差し込む。Trackは共通のまま保つ。 -->
       <ContentPresenter Content="{Binding RelativeSource={RelativeSource AncestorType={x:Type Slider}}}"
                         ContentTemplate="{DynamicResource App.Canonical.SliderThumbOverlay}"
@@ -889,7 +891,7 @@
 
   <ControlTemplate x:Key="App.Canonical.SliderRailButtonTemplate" TargetType="{x:Type RepeatButton}">
     <Grid Background="Transparent">
-      <Border x:Name="RailChrome" Background="{TemplateBinding Tag}"
+      <Border x:Name="RailChrome" Background="{TemplateBinding Tag}" Opacity="{DynamicResource App.Canonical.SliderChromeOpacity}"
               Height="{DynamicResource App.Canonical.SliderRailThickness}" VerticalAlignment="Center" />
     </Grid>
     <ControlTemplate.Triggers>
@@ -955,6 +957,47 @@
   <Style x:Key="App.Canonical.CompactButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.ButtonStyle}">
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="8,2" />
+  </Style>
+
+  <!-- 数値の入力欄の内側に増減ボタンを重ね、フォーカス枠と欄の高さを保ちます。 -->
+  <Style x:Key="App.Canonical.NumberStepButtonsPanelStyle" TargetType="{x:Type UniformGrid}" BasedOn="{x:Null}">
+    <Setter Property="Rows" Value="2" />
+    <Setter Property="Columns" Value="1" />
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Margin" Value="2" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style x:Key="App.Canonical.NumberStepButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.ButtonStyle}">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}" />
+  </Style>
+
+  <Style x:Key="App.Canonical.NumberIncreaseButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.NumberStepButtonStyle}">
+    <Setter Property="AutomationProperties.Name" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_increase, Mode=OneWay}" />
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <Path Width="8" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 4 L 4 0 L 8 4 Z" />
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="App.Canonical.NumberDecreaseButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.NumberStepButtonStyle}">
+    <Setter Property="AutomationProperties.Name" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_integer_decrease, Mode=OneWay}" />
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <Path Width="8" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 0 L 4 4 L 8 0 Z" />
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <Style x:Key="App.Canonical.PrimaryButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource App.Canonical.ButtonStyle}">

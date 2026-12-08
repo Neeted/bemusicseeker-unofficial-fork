@@ -15,7 +15,8 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     private DrawingGroup? bars;
     private Size barsSize;
 
-    private bool renderFailed;
+    /// <summary>現在の索引で棒の描画に失敗した状態です。背景と進行線の描画は継続します。</summary>
+    internal bool BarsRenderFailed { get; private set; }
 
     /// <summary>表示中の索引の描画に失敗したとき、所有するパネルへ一度だけ通知します。</summary>
     internal event Action<Exception>? RenderFailed;
@@ -35,7 +36,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
             if (!ReferenceEquals(value, data))
             {
                 data = value;
-                renderFailed = false;
+                BarsRenderFailed = false;
                 bars = null;
                 InvalidateVisual();
             }
@@ -74,33 +75,40 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
-        if (renderFailed) { return; }
-        try { DrawFrame(dc); }
-        catch (Exception failure)
+        if (ActualWidth <= 0 || ActualHeight <= 0) { return; }
+        if (!TryDrawBars(dc))
         {
-            renderFailed = true;
-            RenderFailed?.Invoke(failure);
+            dc.DrawRectangle(Brushes.Black, null, new Rect(RenderSize));
         }
+        if (duration <= TimeSpan.Zero) { return; }
+
+        double lineWidth = Math.Min(3, ActualWidth);
+        double center = (double)position.Ticks / duration.Ticks * ActualWidth;
+        double left = Math.Clamp(center - lineWidth / 2, 0, ActualWidth - lineWidth);
+        dc.DrawRectangle(Brushes.Red, null, new Rect(left, 0, lineWidth, ActualHeight));
     }
 
-    private void DrawFrame(DrawingContext dc)
+    private bool TryDrawBars(DrawingContext dc)
     {
-        if (ActualWidth <= 0 || ActualHeight <= 0 || duration <= TimeSpan.Zero || data is null)
-        {
-            return;
-        }
+        if (data is not { } density || duration <= TimeSpan.Zero || BarsRenderFailed) { return false; }
 
-        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double lineWidth = Math.Min(1 / dpi, ActualWidth);
-        if (bars is null || barsSize != RenderSize)
+        try
         {
-            barsSize = RenderSize;
-            bars = BuildBars(data, dpi);
-        }
+            if (bars is null || barsSize != RenderSize)
+            {
+                bars = BuildBars(density, VisualTreeHelper.GetDpi(this).DpiScaleX);
+                barsSize = RenderSize;
+            }
 
-        dc.DrawDrawing(bars);
-        double x = Math.Clamp((double)position.Ticks / duration.Ticks, 0, 1) * (ActualWidth - lineWidth);
-        dc.DrawRectangle(Brushes.White, null, new Rect(x, 0, lineWidth, ActualHeight));
+            dc.DrawDrawing(bars);
+            return true;
+        }
+        catch (Exception failure)
+        {
+            BarsRenderFailed = true;
+            RenderFailed?.Invoke(failure);
+            return false;
+        }
     }
 
     private DrawingGroup BuildBars(PlaybackChartViewerDensity density, double dpi)
