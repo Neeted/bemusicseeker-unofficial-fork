@@ -2745,7 +2745,7 @@ public sealed class AudioContractsTests
         internal TaskCompletionSource<Exception> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Notifications { get; private set; }
         internal int TemporaryFilesRemainNotifications { get; private set; }
-        public bool ConfirmTemporaryInstallPlayback() => throw new AssertFailedException("Temporary copy is outside this input.");
+        public Task NotifyTemporaryPlaybackRequiresInternalPlayerAsync() => throw new AssertFailedException("Temporary copy is outside this input.");
         public Task NotifyTemporaryFilesRemainAsync(string directory)
         {
             TemporaryFilesRemainNotifications++;

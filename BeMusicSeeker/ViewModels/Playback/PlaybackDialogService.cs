@@ -8,7 +8,8 @@ namespace BeMusicSeeker.ViewModels;
 /// </summary>
 internal interface IPlaybackDialogService
 {
-    bool ConfirmTemporaryInstallPlayback();
+    /// <summary>仮配置の必要な譜面を外部方式で明示再生したときに、内蔵への切替を一度案内します。</summary>
+    Task NotifyTemporaryPlaybackRequiresInternalPlayerAsync();
 
     void NotifyPlaybackFailure(Exception exception);
 

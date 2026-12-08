@@ -18,26 +18,12 @@ internal sealed class WpfPlaybackDialogService : IPlaybackDialogService
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
     }
 
-    public bool ConfirmTemporaryInstallPlayback()
+    /// <inheritdoc />
+    public async Task NotifyTemporaryPlaybackRequiresInternalPlayerAsync()
     {
-        UiDialogResult result = dialogs
-            .ConfirmAsync(new UiConfirmationRequest(
-                Resources.Msg_warn_play_temp_install,
-                Resources.Warning,
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Exclamation,
-                MessageBoxResult.None))
-            .GetAwaiter()
-            .GetResult();
-        if (result.Status is UiDialogStatus.Accepted)
-        {
-            return true;
-        }
-        if (result.Status is UiDialogStatus.Rejected or UiDialogStatus.CancelledByUser or UiDialogStatus.ClosedByUser)
-        {
-            return false;
-        }
-        throw result.Exception ?? new InvalidOperationException("Temporary install playback confirmation was not shown: " + result.Status);
+        UiDialogResult result = await dialogs.ShowMessageAsync(UiMessageRequest.CreateWarning(
+            Resources.Playback_external_requires_internal, Resources.Warning)).ConfigureAwait(false);
+        UiDialogRoute.ThrowIfNotShown(result, "Temporary playback requires internal player");
     }
 
     /// <inheritdoc />

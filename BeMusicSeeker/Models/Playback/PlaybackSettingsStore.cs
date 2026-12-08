@@ -25,8 +25,6 @@ internal interface IPlaybackSettingsStore
 
     /// <summary>音量候補だけを保存します。失敗時も候補を破棄し、最新の確定音量へ戻します。</summary>
     void CommitPlayerVolume();
-
-    bool UsesLr2Database { get; }
 }
 
 /// <summary>
@@ -87,6 +85,4 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         try { Values.Commit((nameof(Settings.uBMplayVolume), volume)); }
         finally { previewPlayerVolume = null; }
     }
-
-    public bool UsesLr2Database => Values.OperationModeLR2DB;
 }

@@ -12,7 +12,7 @@
 
 | 用語 | 意味 |
 | --- | --- |
-| プレイヤー | 再生を担う実装。内蔵プレイヤーと、外部プレイヤー（BMIIDXView2015、uBMplay、LR2）を区別する。 |
+| プレイヤー | 再生を担う実装。内蔵プレイヤー、別窓を起動するmBMplayと任意の外部プレイヤー、レガシーのuBMplay、BMIIDXView2015、LR2を区別する。 |
 | 表示面 | パネルに表示する画像面と、内蔵・外部プレイヤーの再生面。 |
 | 要求状態・実効状態 | 保存された表示の要求（`PlayerPanelState`）と、利用可能な表示面を考慮した実際の表示（`EffectivePlayerPanelState`）。 |
 | 再生世代 | 開始・停止・送りの要求が現在のものかを判定するための、`PlaybackPanelViewModel` が進める番号。 |
@@ -69,7 +69,18 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 - bmson行の直接起動は、次回の再生方式があればその形式能力で副作用の前に判定し、非対応なら現在曲とヘッダーを変えずに拒否します。直列化の順番を待った後も、明示した行の条件を確認し、別の行へ読み替えません。ヘッダーは受理した開始に合わせて更新し、順番待ちの行で先に変えません。
 - 先読みは、現在のプレイヤーの能力に従います。
 
-シークなどの操作能力、外部プレイヤーの表示面、一時試聴のLR2専用の確認は、現在の実際のプレイヤーから求めます。設定の保存や画像設定の通知だけで将来の方式へ切り替えず、実際の置換に成功した時点で関連する表示を更新します。
+現在曲のシークなどの操作能力と表示面は、実際に演奏しているプレイヤーから求めます。内蔵・レガシーの新規開始では、置換の成功後に表示を更新します。
+
+#### 別窓を起動する方式
+
+| 選択 | 対象と一覧からの操作 |
+| --- | --- |
+| mBMplay | ローカルの `.bms`、`.bme`、`.bml`、`.pms` を開く。前へ・次へは現在の一覧選択を起点にフォルダ送りとREPEATを使って対応行を探し、その行へ選択を移して開く。未選択なら何もしない。停止ボタンは譜面の選択にかかわらずmBMplayに停止を要求する。 |
+| 任意の外部プレイヤー | ローカルのBMS・bmsonを開く。現在曲がない間は、再生ボタンと行の起動だけが使える。 |
+
+行のダブルクリック・Enterと、現在曲がないときの再生ボタンは、指定した行の譜面を別窓に一回開きます。再度の明示入力は改めて起動します。行が消えた場合、対応しない場合、起動に失敗した場合は他の行を開きません。対応する行の実ファイルがない場合は、明示入力では一度案内し、送りの探索ではその候補を飛ばします。対応する別の譜面の明示開始では、内蔵またはレガシーで進行中の演奏を従来の停止経路で終えてから開きます。旧プレイヤーの終了処理が先に排他を取得した場合は、現在曲の表示が消えた後もその終端まで別窓起動が待ちます。設定変更後も、進行中の旧演奏の一時停止・再開・停止は、その演奏の方式で扱います。
+
+別窓の起動は現在曲や準備中・再生中の状態を割り当てません。曲長・位置の表示、シーク、一時停止、速度変更、埋込み、自動次曲は別窓へ接続しません。現在曲がない間は画像面・プレイヤー面の切替を無効にし、保存済みの面の選択を保ちます。パネルの大小は引き続き切り替えられます。内蔵・レガシーの演奏が自然終了した時点で別窓方式を選択していれば、その演奏の終了までを処理します。実行ファイル、引数、起動の終端は[外部起動](external-launch.md#一覧再生の外部プレイヤー所有範囲)に従います。
 
 | 状況 | 次回の再生方式 |
 | --- | --- |
@@ -199,7 +210,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 ### 前曲ボタンの遅延判定
 
-単クリックは500ms後に現在曲を最初から再生し直し、ダブルクリックは前曲へ移ります。判定の時計は、画面と同じDispatcherの `Background` 優先度で動きます。
+内蔵とレガシーでは、単クリックは500ms後に現在曲を最初から再生し直し、ダブルクリックは前曲へ移ります。mBMplayでは、最初のクリックで前の譜面へ進み、同一ダブルクリックの2打目は無視します。判定の時計は、画面と同じDispatcherの `Background` 優先度で動きます。
 
 画面が時計の開始・停止と購読を所有します。`DataContext` の交換と `Unloaded` では、時計を止めて購読を解除し、判定中のジェスチャーを無効にします。交換後や再接続後は新しいクリックから判定し、以前の表示期間の遅延通知を持ち越しません。
 
@@ -207,7 +218,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 #### 面の要求とフォーカス
 
-表の行の起動と再生ボタンは、入力時に停止または一時停止であれば、受理後にプレイヤーの表示面を要求します。
+内蔵・レガシーの行起動と再生ボタンは、入力時に停止または一時停止であれば、受理後にプレイヤーの表示面を要求します。進行中の旧演奏の再開も同じ手順を使います。
 
 | 入力・結果 | 面の要求 |
 | --- | --- |
@@ -229,7 +240,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 #### 一時配置と受付の拒否
 
-一時配置が必要な保留譜面では、候補を解決した後にLを待たずに取得してから、その候補に関する再生状態・選択・表示・開始イベントを更新します。Lの取得を拒否された候補のためにプレイヤーの生成や交換は行いません。明示的な開始・次へ・前へ・行の起動で、同じ要求でまだ候補の再生開始を試していない場合は、次を保ちます。
+保留譜面の `INSTL DST` が存在するディレクトリなら仮配置が必要です。内蔵では候補を解決した後にLを待たずに取得してから、その候補に関する再生状態・選択・表示・開始イベントを更新します。Lの取得を拒否された候補のためにプレイヤーの生成や交換は行いません。明示的な開始・次へ・前へ・行の起動で、同じ要求でまだ候補の再生開始を試していない場合は、次を保ちます。
 
 - 旧曲、位置、ヘッダー、`PLAY`、選択、終了コールバック
 - 面と保存された表示設定
@@ -238,6 +249,8 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 同じ要求でまだ再生開始を試していない自然次曲で一時配置が競合した場合は、終了した曲の再生表示を解除します。同じ要求で通常の候補の再生開始を試して入力不良になり、その後の候補の一時配置が競合した場合は、手動送り・自然次曲のどちらも最後に失敗した候補の再生表示を解除して停止します。表示の解除は、該当する曲と再生世代に限ります。
 
 明示操作の競合は[競合の案内](../core/operation-concurrency-policy.md#明示要求の競合の案内)を一回表示し、自然次曲の競合は案内を表示しません。拒否した要求の予約や自動再開は行いません。
+
+外部方式を選択中に仮配置が必要な行を直接起動するか、再生ボタンで明示開始した場合は、内蔵に切り替えれば試聴できると一度案内します。その行も別の行も起動せず、ファイルも現在曲も変更しません。外部方式の前後送りとレガシーの自然次曲では、仮配置が必要な候補を飛ばします。配置先が未設定、または存在しない場合は元のパスを試聴対象にします。
 
 一時試聴の配置先、譜面名の決定、コピーの公開と回収、Lの保持期間は、[音声の一時導入試聴](../runtime/audio.md#一時導入試聴)を正本とします。
 
@@ -289,7 +302,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 - 準備完了での開始失敗を完了（Completion）から再通知しません。短い曲でも、終了コールバックと完了をそれぞれ一回だけ扱います。
 - 自然終了を受け付けた時点の世代・プレイヤー・譜面を保持し、曲開始の直列化を待った後に再確認します。先行する手動送りで現在曲が変わっていれば、古い自然終了は次曲送りも、変更中の停止も行いません。手動送りの受付順は保ちます。
 
-外部プレイヤーには先読みの能力を要求しません。旧プレイヤーの操作が終わった後、`PlayStart` の同期呼出しを終えた時点を選曲側の開始の境界とします。返された未完了のTaskは終了・失敗の観測へつなぎますが、選曲の入力や一時コピーをその終了まで保持しません。内蔵プレイヤーの一時コピーは、準備完了の終端まで保持します。
+レガシープレイヤーは、旧プレイヤーの操作が終わった後、`PlayStart` の同期呼出しを終えた時点を選曲側の開始の境界とします。返された未完了のTaskは終了・失敗の観測へつなぎます。内蔵プレイヤーの一時コピーは、準備完了の終端まで保持します。
 
 開始に失敗した場合も、コピーの除去と元パスの復元を行います。
 
@@ -374,7 +387,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 | UI受付時の停止境界、待機入力の取消、遅いCloseと新規入力 | `PlaybackPanelViewModel.AcceptTableRowActivation` / `AcceptStartPlayback` / `AcceptNextPlayback` / `AcceptPreviousPlayback` / `AcceptStopPlayback` / `RunPlaybackSelectionAsync` | `QueuedRowActivation_StopCancelsAcceptedRowsAndPreservesNextPlayer` は実HandleのReady待ちB/C→Stopと全Task終端・無通知・次回factoryの保全を確認する。`AcceptedStop_DoesNotCloseLaterStart` は同じ本番受付でD→旧Stop→B/Cの実行順と、旧Close先行時のBeginStart待機をClose呼出しと開始列で区別する。`EmptySelectionStart_AfterStopDoesNotInvalidateCapturedClose` は通常開始Aの停止受付後に空選択Playを制御し、再Stopなし・ありの両条件でPlay終端後もAのClose到達・実終端と受理済み面要求を維持する。`AcceptedRowActivations_KeepEachStartWithoutStop` と既存 `ReceivedNextRequests_KeepEachStartWhileEarlierReadyIsPending` は通常の逐次開始を保つ。既存 `TemporaryCopy_IsRetainedUntilReadyAndRemovedBeforeCompletion` のReady途中Stop代表はコピー・元名・非所有物・変更受付の回収と明示再試聴を確認する。compiled UIからHandleへの転送は既存 `PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` が分担する。 |
 | 次回playerのClose待ち・採用後UI待ちでの停止 | `PlaybackPanelViewModel.RunPlaybackSelectionAsync` / `ReplacePlayerCoreAsync` / `BeginPlaybackCore` | `PlaybackPanelViewModelTests.PendingPlayerReplacement_StopCancelsStartWithoutConsumingUnadoptedOrNewRequest` は通常/一時配置×採用前/後×新保存有無で、通知/開始なし、両Taskの終端、面要求、コピーなしとL解放、次の明示開始での保持/再利用を確認する。`PendingPlayerFactory_StopBeforeReturnKeepsRequestForExplicitStart` はfactory中の失効、`PendingPlayerReplacement_StopDoesNotSuppressOldCloseFailure` は実故障通知を分担する。受理済みNextと不正候補送りは既存の専用ケースを維持する。 |
 | 次の明示再生へのplayer方式の採用・失敗時保持 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) の `UsePlayerForNextPlayback` / `ApplyPlayerForNextPlaybackAsync` | `PlaybackPanelViewModelTests.ConfirmedPlayerFactoryIsUsedOnlyAtNextPlaybackStart` は一時停止での現再生維持と次の明示開始での一回採用、`ConfirmedPlayerFactory_ApplyFailureKeepsCandidateForNextExplicitStart` は通常/一時配置の実交換準備失敗後の候補保持・通知/要求終端・自動再試行なし・L解放と次明示開始での再採用を確認する。`TemporaryCopy_AdmissionRacePreservesExistingSessionUntilExplicitInput` は受付拒否でfactoryを消費せず旧playerを終了しない保証、既存の直接交換失敗ケースは旧session/購読の保全を分担する。 |
-| 面要求の入力条件、非待機配送、標準画面への接続 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | `PlaybackPanelViewModelTests.SurfaceRequest_UsesInputStateAndKeepsAcceptedIntent` は停止開始・再開・Pause・受理後故障/取消・空選択、`SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface` は通常配置の両入口と一時配置の行起動で、旧playerの解放待機中に実Dispatcherを動かしてから実BMIIDXViewへ交換し、実Viewによる一回の面配送・実効面/保存状態・対象pathの一回開始を確認する。`SurfaceRequest_PlayButtonKeepsInputConditionWhileEarlierReadyIsPending` は先行Ready待ち中の入力条件、`SurfaceRequest_QueuedFifoAndOptionalFailureDoNotChangePlayback` はUI未配送での後続完了・FIFO・任意通知故障、既存InternalReadyとReloadRejectsケースはReady/skip/接続期間との独立を確認する。[`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) の `PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput` は標準terminal/実Dispatcher/compiled画面を使い、両入口の実Task終端での競合拒否後も面・保存値が不変で、L解放後の次の明示入力だけが切り替えることを確認する。`PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` はcompiled表のキーから同じ行activationへの行とindexの転送を担う。 |
+| 面要求の入力条件、非待機配送、標準画面への接続 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | `PlaybackPanelViewModelTests.SurfaceRequest_UsesInputStateAndKeepsAcceptedIntent` は停止開始・再開・Pause・受理後故障/取消・空選択、`SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface` は通常配置の両入口で、旧playerの解放待機中に実Dispatcherを動かしてから実BMIIDXViewへ交換し、実Viewによる一回の面配送・実効面/保存状態・対象pathの一回開始を確認する。`SurfaceRequest_PlayButtonKeepsInputConditionWhileEarlierReadyIsPending` は先行Ready待ち中の入力条件、`SurfaceRequest_QueuedFifoAndOptionalFailureDoNotChangePlayback` はUI未配送での後続完了・FIFO・任意通知故障、既存InternalReadyとReloadRejectsケースはReady/skip/接続期間との独立を確認する。[`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) の `PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput` は標準terminal/実Dispatcher/compiled画面を使い、両入口の実Task終端での競合拒否後も面・保存値が不変で、L解放後の次の明示入力だけが切り替えることを確認する。`PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` はcompiled表のキーから同じ行activationへの行とindexの転送を担う。 |
 | 譜面ビューア登録のコピー中の試聴 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) が実際のLを使い、通常の開始・前後送り・自然次曲の継続と、候補の開始を試す前の拒否で手動時は現在曲を維持し、自然終了時は再生表示を解除することを確認する。`ScoreViewerCopy_TemporaryRejectionClearsCandidateWithFailedReady` は手動送りと自然次曲の両方で、通常の候補の開始が入力不良になった後の拒否で失敗曲の表示を解除すること、案内の有無、予約なしを確認する。 |
 | 一時試聴の受付拒否、自然終了復元故障 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | `PlaybackPanelViewModelTests.TemporaryCopy_AdmissionRacePreservesExistingSessionUntilExplicitInput` は候補解決中の実L先取りによる各入口の状態・面要求保全（行activationはPause、再生ボタンは現在曲なし）、`NaturalExit_UbmplayRestoreFailureNotifiesOnceWithoutAdvancing` は実uBMplayとの自然終了単独・旧main通知未配送での新曲開始・現開始中の同期終了、実復元故障後の返却前Stop/Shutdownによる失効の一通知/一主診断、元原因/path、起動阻止と明示再試行、`NaturalExit_StaleFailurePreservesReplacementAndStillNotifies` は旧世代の表示保全と故障通知を確認する。 |
 | 異なるDPIの実モニターでの描画・入力 | [`ExternalPlayerHwndHost`](../../../BeMusicSeeker/Views/Playback/ExternalPlayerHwndHost.cs)、[`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | 下記の自動テストは実行時DPIで配置・寸法・HWND寿命を検証する。異なるDPIのモニターでの描画・入力位置とモニター移動後の操作は[利用者に推奨する実機確認](../development/testing.md#利用者に推奨する実機確認)へ分ける。 |
@@ -398,12 +411,13 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 | 停止で表示が失効した後の採用済み準備故障の通知 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`AdoptedPreloadFailure_AfterStopNotifiesOnceWithoutRestarting`でB開始が準備中にStopを受けた後の元原因の一回通知、次へ・停止の終端、自動再開なしと停止表示を確認する。 |
 | 手動送り待ちの後に残った旧曲の自然終了 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`NaturalExit_QueuedBehindManualNextDoesNotAdvanceTheReplacementSong`でA候補解決中に手動・自然終了・手動を受け付け、A・B・Cだけを開始することを確認する。 |
 | 前曲の除外・開始時入力不良後の方向と、一開始内の次回方式捕捉 | `PlaybackPanelViewModel.NavigatePlayback` / `FindNextPlaybackCandidate` / `StartAtIndex` | `PlaybackPanelViewModelTests.Navigation_UnavailableCandidatesKeepRequestedDirection` は未所持・非対応BMSON・欠落・連続除外・候補なしを実一覧と非BMSON player能力で、`Navigation_InitialEmptyKeepsManualPlaybackAndPendingPlayerButNaturalExitStops` は同folder正常曲中央からの前後送りと自然終了、未所持・別folder欠落・非対応形式の手動候補ゼロ、混在の自然終了を確認し、手動ではPLAY/PAUSEと追加Start/Closeなし・次回factory未実行を保ち、次の正常な明示Startで要求を一回採用する。`PlaybackPanel_StopsAfterAllRepeatCandidatesAreUnavailable` は正常再生後の明示Startで一万件全利用不能の有限停止と現在曲解除を、`Previous_LegacyInvalidStartContinuesBackward` は外部と同じ開始Task境界と入力不良後に後続が欠落だけとなる停止を、`Previous_InvalidReadyContinuesBackwardWithoutRecapturingPlayer` は同期・非同期Readyと新しい次回方式の保持を実開始列で確認する。前方向のReady通知・面要求は既存の `InternalReady_InvalidInputNotifiesAndSkipsOnce`、単クリックRestart・二重クリック前曲は `PlaybackPreviousButtonGestureTests` が分担する。 |
+| 別窓起動、mBMplayの手動送りと停止、仮配置の拒否 | [再生の管理主体](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[起動窓口](../../../BeMusicSeeker/Models/Utils/Processes/ExternalProgramLaunchGateway.cs)、[再生View](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | Coreの `PlaybackPanelViewModelTests.ExternalPlayback_*` が、形式、元パス、引数の境界、明示入力と移動・停止、仮配置拒否で起動・コピーなし、旧演奏の自然終了、旧Closeの終端を待った後の一回の起動、実ファイルの欠落時と起動失敗の通知を確認する。Windowsの `PlaybackPanelView_MbmplayPreviousClickAndStopLaunchExternalCommands` が実Viewの前・停止ボタン、面切替の無効化と大小の継続操作を確認する。 |
 | 前曲ボタンの時計とViewの接続期間 | `PlaybackPanelView.HandlePreviousButtonClick` / `CancelPreviousButtonGesture` | Windowsの `PlaybackPanelView_UnloadedCancelsPendingPreviousButtonRestart` は実WindowのLoaded・DataContext交換・Unloaded・再接続を通し、明示時計の停止と購読解除、旧時計からの配送受信ゼロ、新旧VMと再接続後の正のRestart、旧通知の排除、バナー除去、背景通知のUI配送を確認する。停止だけで購読を消す代替時計や固定時間の負の観測は使わない。`PlaybackPanelView_DefaultPreviousButtonTimerRestartsPlayback` は公開既定構成の実時計からRestart通知への接続を確認し、500ms・優先度・Dispatcherの指定は静的に確認する。クリック回数と遅延経過の判定はCoreの `PlaybackPreviousButtonGestureTests` が分担する。 |
 | 前曲の有限探索とStop・終了、捕捉したモード | `PlaybackPanelViewModel.NavigatePlayback` / `FindNextPlaybackCandidate` | `PlaybackPanelViewModelTests.Previous_ListShrinkAndInvalidationTerminateNavigation` は実queueの行取得とrowGate解放後に5→3行の縮小とStopまたは終了を挿入し、元要求・次明示開始・Closeの終端と新曲・開始イベント・通知なしを確認する。`Previous_FolderTraversalUsesCapturedModes` は後方最寄りの別実フォルダ、前後方向の全行同フォルダの一回開始、探索中のモード変更が次要求へ適用されることを確認する。先頭の無作用・次回方式非消費、Next版の終了・queue寿命は既存ケースで分担する。 |
 | 自然終了の停止へ渡った先読み故障の一回通知 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`NaturalSinglePlayStop_NotifiesPreloadCleanupFailureOnceWithoutStartingNextSong`でA開始後のB準備、自然終了callbackとCompletionからの単曲停止、元原因の一回通知、B開始なしと停止表示を確認する。 |
-| 外部playerの停止中に受け付けた開始、一時コピー寿命、開始呼出しと返却Taskの失敗 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`LegacyStart_WaitsForPreviousCloseAndRetainsInputUntilInvocation`で通常・一時配置の双方について旧playerの終了前の開始禁止、呼出し時の入力保持、未完了Taskを待たない選曲完了、開始呼出し失敗・開始後の失敗の一回通知を確認する。 |
+| レガシーの停止中に受け付けた開始、開始呼出しと返却Taskの失敗 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`LegacyStart_WaitsForPreviousCloseAndRetainsInputUntilInvocation`で通常配置で旧playerの終了前の開始禁止、呼出し時の入力保持、未完了Taskを待たない選曲完了、開始呼出し失敗・開始後の失敗の一回通知を確認する。 |
 | 一時改名時の配置先維持、元ファイルの復元、一時コピーの除去 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs)の`PlaybackPanel_StartAtIndexUsesChartInstallDestinationWhenTemporaryRenameChangesPath`で共通Dispatcherを使い、開始Taskの完了後に再生先pathとファイルの復元・除去を確認する。 |
-| 相対素材・同名別フォルダ・既存素材の保持、再試聴、外部開始後の読取り | `PlaybackPanelViewModel.StartTemporarilyInstalledChart`、`temporarilyCopyFiles` | `PlaybackPanelViewModelTests.TemporaryCopy_IsRetainedUntilReadyAndRemovedBeforeCompletion` は通常発見した入れ子パッケージで衝突なし・入力元兄弟・両側複数・ディレクトリ占有からの開始名、元・兄弟・既存宛先のバイト内容、相対素材・別フォルダの同名素材・パッケージ外素材の保全、`Ready` 前の実要求TaskとLの保持、`Completion` 前の回収を確認する。衝突なしの停止後とディレクトリ占有の代表での `Ready` 故障後には明示再試聴を確認し、故障の元原因を一度だけ通知する。`TemporaryCopy_ExternalDelayedReadKeepsNestedChartAndRestoresOriginalName` は外部実開始後のgateで入れ子譜面と相対音源を読み、元名の復元と既存宛先保全を確認する。`TemporaryCopy_ResidueNotifiesOnceAfterCleanupWithoutChangingPlayback` は開始主原因と元名衝突の二次診断、非所有の元名fileと退避元の保全、L解放後の残留通知を確認する。`TemporaryCopy_CopyFailurePreservesPrimaryWhenStopAlsoFails` は実素材の読取り禁止と停止故障が重なってもcopy元原因・対象pathを保持して回収することを確認する。`TemporaryCopyFilesTests.Dispose_PreservesRelativeStructureExistingMaterialsAndUnownedFiles` と `CopyFailure_JoinsCopiesAndRemovesOnlyOwnedDestinations` は所有範囲と失敗回収を分担し、多数のファイルの並列追跡を確認する。 |
+| 相対素材・同名別フォルダ・既存素材の保持、再試聴 | `PlaybackPanelViewModel.StartTemporarilyInstalledChart`、`temporarilyCopyFiles` | `PlaybackPanelViewModelTests.TemporaryCopy_IsRetainedUntilReadyAndRemovedBeforeCompletion` は通常発見した入れ子パッケージで衝突なし・入力元兄弟・両側複数・ディレクトリ占有からの開始名、元・兄弟・既存宛先のバイト内容、相対素材・別フォルダの同名素材・パッケージ外素材の保全、`Ready` 前の実要求TaskとLの保持、`Completion` 前の回収を確認する。衝突なしの停止後とディレクトリ占有の代表での `Ready` 故障後には明示再試聴を確認し、故障の元原因を一度だけ通知する。`TemporaryCopy_ResidueNotifiesOnceAfterCleanupWithoutChangingPlayback` は開始主原因と元名衝突の二次診断、非所有の元名fileと退避元の保全、L解放後の残留通知を確認する。`TemporaryCopy_CopyFailurePreservesPrimaryWhenStopAlsoFails` は実素材の読取り禁止と停止故障が重なってもcopy元原因・対象pathを保持して回収することを確認する。`TemporaryCopyFilesTests.Dispose_PreservesRelativeStructureExistingMaterialsAndUnownedFiles` と `CopyFailure_JoinsCopiesAndRemovesOnlyOwnedDestinations` は所有範囲と失敗回収を分担し、多数のファイルの並列追跡を確認する。 |
 | Pause・シーク・一覧・モード変更では準備を差し替えず、実際の送り先を優先すること | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`SongStart_PreparesOnceAndUsesLiveTargetAfterListAndModeChanges`でAの次にBを準備した後、現在の一覧からCへ進み、Cの開始で次候補を準備することを確認する。 |
 | 関連する画面状態と更新 | [`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | [`PlaylistWorkspacePresentationStateTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) / [`PlaylistWorkspacePresentationStateTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs)、[`PlaylistWorkspaceDetailRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceDetailRefreshTests.cs) |
 | ルート画面への再生管理主体の接続と表示の能力 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) |

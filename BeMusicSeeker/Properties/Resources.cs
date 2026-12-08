@@ -1123,8 +1123,6 @@ public class Resources
 
     public static string Msg_unregister_root_folder => ResourceManager.GetString("Msg_unregister_root_folder", resourceCulture);
 
-    public static string Msg_warn_play_temp_install => ResourceManager.GetString("Msg_warn_play_temp_install", resourceCulture);
-
     public static string Msg_warn_playlist_backup => ResourceManager.GetString("Msg_warn_playlist_backup", resourceCulture);
 
     public static string Msg_warn_preview => ResourceManager.GetString("Msg_warn_preview", resourceCulture);
@@ -4016,4 +4014,26 @@ public class Resources
     public static string Network_collection_source_Lr2Ir => ResourceManager.GetString("Network_collection_source_Lr2Ir", resourceCulture);
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
+    public static string Settings_playback_custom_player => ResourceManager.GetString("Settings_playback_custom_player", resourceCulture);
+
+    public static string Settings_playback_legacy_players => ResourceManager.GetString("Settings_playback_legacy_players", resourceCulture);
+
+    public static string Settings_playback_legacy_players_description => ResourceManager.GetString("Settings_playback_legacy_players_description", resourceCulture);
+
+    public static string Settings_playback_install_notice => ResourceManager.GetString("Settings_playback_install_notice", resourceCulture);
+
+    public static string Settings_playback_arguments => ResourceManager.GetString("Settings_playback_arguments", resourceCulture);
+
+    public static string Settings_playback_executable_invalid => ResourceManager.GetString("Settings_playback_executable_invalid", resourceCulture);
+
+    public static string Playback_external_requires_internal => ResourceManager.GetString("Playback_external_requires_internal", resourceCulture);
+
+    public static string Tooltip_play_external => ResourceManager.GetString("Tooltip_play_external", resourceCulture);
+
+    public static string Tooltip_mbmplay_previous => ResourceManager.GetString("Tooltip_mbmplay_previous", resourceCulture);
+
+    public static string Settings_playback_mbmplay_description => ResourceManager.GetString("Settings_playback_mbmplay_description", resourceCulture);
+
+    public static string Settings_playback_custom_description => ResourceManager.GetString("Settings_playback_custom_description", resourceCulture);
+
 }

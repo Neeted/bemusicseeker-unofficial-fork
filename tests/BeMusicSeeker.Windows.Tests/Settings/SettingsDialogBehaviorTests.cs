@@ -1,9 +1,11 @@
 using System.Configuration;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Xml.Linq;
 using BeMusicSeeker.Models;
@@ -771,7 +773,7 @@ public sealed class SettingsDialogBehaviorTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(1), "player-auto-next-playback");
                 Assert.AreEqual(1, currentPlayer.CloseProcessCount);
                 Assert.IsNotNull(factory.LastConfiguredSettings);
-                Assert.IsTrue(factory.LastConfiguredSettings.UsePlayerBMIIDXView);
+                Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, factory.LastConfiguredSettings.PlaybackPlayer);
                 Assert.IsTrue(processGateway.Session.Started);
                 StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
                 Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
@@ -794,6 +796,167 @@ public sealed class SettingsDialogBehaviorTests
                 playbackWindow.Close();
             }
         });
+    }
+
+    /// <summary>再生ページの実コントロールで二群の排他選択と案内を確認します。独立したexe・引数を検証し、自動保存失敗からの再試行、再読込みと次の起動への反映を確認します。</summary>
+    [TestMethod]
+    public void CompiledExternalPlayerSettings_EditValidateRetryAndLaunchSavedCommand()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "external-playback");
+            string configPath = Path.Combine(directory.Path, "user.config");
+            Settings values = OpenPersistedSettings(directory.Path);
+            values.Save();
+            string executable = Path.Combine(directory.Path, "custom player.exe");
+            string chart = Path.Combine(directory.Path, "preview song.bms");
+            File.WriteAllBytes(executable, []);
+            File.WriteAllText(chart, "#TITLE preview");
+            var failures = new List<Exception>();
+            var starter = new PlaybackPanelTestSupport.RecordingExternalProgramStarter();
+            var composition = new ApplicationComposition(MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                settingsEditSession: new SettingsEditSession(values), defaultBmsPlayerFactory: () => new FakeBmsPlayer(),
+                externalProgramLaunchGateway: starter.Gateway, audioDeviceCatalog: new TestAudioDeviceCatalog(),
+                reportSettingsApplyFailure: failures.Add,
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+                dialogService: UndeclaredDialogs.Create());
+            MainWindowViewModel owner = composition.CreateMainWindowViewModelForTest();
+            using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition,
+                playbackRuntime: owner.PlaybackPanel);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var page = (BeMusicSeeker.Views.Settings.Pages.PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
+                var normal = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("standardPlayerSection");
+                var legacy = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("legacyPlayerSection");
+                Assert.AreEqual(Resources.Player, normal.Header);
+                Assert.AreEqual(Resources.Settings_playback_legacy_players, legacy.Header);
+                Assert.AreEqual(Resources.Settings_playback_legacy_players_description, legacy.Description);
+                Assert.AreEqual(Resources.Settings_playback_install_notice, ((TextBlock)page.FindName("temporaryPreviewNotice")).Text);
+                var internalPlayer = (RadioButton)page.FindName("radioButtonInternalPlayer");
+                var mbmplay = (RadioButton)page.FindName("radioButtonMbmplay");
+                var custom = (RadioButton)page.FindName("radioButtonCustomPlayback");
+                var legacyPlayer = (RadioButton)page.FindName("radioButtonPlayBMIIDXView");
+                Assert.AreEqual(internalPlayer.GroupName, legacyPlayer.GroupName);
+                legacyPlayer.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.IsFalse(internalPlayer.IsChecked == true);
+                mbmplay.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.IsFalse(legacyPlayer.IsChecked == true);
+                var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
+                Assert.AreEqual("{filePath}", mbmplayArguments.Text);
+                EditField(mbmplayArguments, "--mBMplay {filePath}");
+                custom.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(mbmplay.IsChecked == true);
+                Assert.IsTrue(custom.IsChecked == true);
+                var picker = (BeMusicSeeker.Views.Settings.SettingsPathPicker)page.FindName("CustomPlaybackExecutablePicker");
+                var arguments = (TextBox)page.FindName("CustomPlaybackArgumentsEditor");
+                picker.ApplyTemplate();
+                var executableEditor = (TextBox)picker.Template.FindName("PART_PathEditor", picker);
+                Assert.IsFalse(executableEditor.IsReadOnly);
+                Assert.AreEqual("{filePath}", arguments.Text);
+                EditField(arguments, "--missing-path");
+                EditField(executableEditor, "relative.exe");
+                Assert.AreEqual("relative.exe", harness.Dialog.CustomPlaybackExecutablePath);
+                Assert.AreEqual(Resources.RightClick_executable_absolute_required, harness.Dialog.FieldReasons[nameof(SettingsDeficiencyField.CustomPlaybackExecutable)]);
+                Assert.IsFalse(string.IsNullOrEmpty(harness.Dialog.FieldReasons[nameof(SettingsDeficiencyField.CustomPlaybackArguments)]));
+                EditField(executableEditor, executable);
+                Assert.AreEqual(PlaybackPlayerKind.Internal, PlaybackPlayerSelection.Read(TestSettingsFactory.OpenSettings(configPath)));
+
+                const string validArguments = "--preview {filePath}";
+                using (File.Open(configPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    EditField(arguments, validArguments);
+                    Assert.AreEqual(1, failures.Count);
+                    Assert.AreEqual(PlaybackPlayerKind.Internal, PlaybackPlayerSelection.Read(values));
+                    Assert.AreEqual(validArguments, harness.Dialog.CustomPlaybackArguments);
+                }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var retry = (Button)page.FindName("retryPlayerSettings");
+                Assert.IsTrue(retry.IsVisible);
+                retry.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, retry));
+
+                Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+                Assert.AreEqual(PlaybackPlayerKind.Custom, PlaybackPlayerSelection.Read(reloaded));
+                Assert.AreEqual("{filePath}", reloaded.MbmplayArguments, "別方式に入力した候補は便乗保存しません。");
+                using var restored = SettingsDialogHarness.Create(reloaded);
+                Assert.IsTrue(restored.Dialog.UseCustomPlaybackPlayer);
+                Assert.AreEqual(executable, restored.Dialog.CustomPlaybackExecutablePath);
+                Assert.AreEqual(validArguments, restored.Dialog.CustomPlaybackArguments);
+                var startup = StartupSettingsSnapshot.CreateCurrent(reloaded);
+                Assert.AreEqual(executable, startup.ExternalPlaybackProgram.ExecutablePath);
+                CollectionAssert.AreEqual(new[] { "--preview", chart }, startup.ExternalPlaybackProgram.Arguments.Expand(chart).ToArray());
+
+                owner.MainChartList.Rows = new List<object> { ChartTestValues.Empty() with { Path = chart } };
+                owner.MainChartList.SelectedIndex = 0;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.HandlePlayButton(null), "saved external playback");
+                ProcessStartInfo started = starter.Starts.Single();
+                Assert.AreEqual(executable, started.FileName);
+                CollectionAssert.AreEqual(new[] { "--preview", chart }, started.ArgumentList.ToArray());
+                Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "external playback settings shutdown");
+                owner.SettingDialog.Dispose();
+            }
+        });
+
+        static void EditField(TextBox editor, string text)
+        {
+            editor.SetCurrentValue(TextBox.TextProperty, text);
+            BindingExpression binding = editor.GetBindingExpression(TextBox.TextProperty)
+                ?? throw new AssertFailedException("編集欄に入力バインディングがありません。");
+            binding.UpdateSource();
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+        }
+    }
+
+    /// <summary>追加設定の存在しない旧XMLから、四つの選択とそれぞれの実行ファイル設定を実際の設定画面と起動用設定へ復元します。</summary>
+    [TestMethod]
+    [DataRow("Internal")]
+    [DataRow("Ubmplay")]
+    [DataRow("BmiIdxView")]
+    [DataRow("Lr2")]
+    public void ExternalPlayerSettings_RestoresLegacySelectionFromOldXml(string kindName)
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "old-playback");
+            string configPath = Path.Combine(directory.Path, "user.config");
+            Settings values = OpenPersistedSettings(directory.Path);
+            PlaybackPlayerKind kind = Enum.Parse<PlaybackPlayerKind>(kindName);
+            values.UsePlayeruBMplay = kind == PlaybackPlayerKind.Ubmplay;
+            values.UsePlayerBMIIDXView = kind == PlaybackPlayerKind.BmiIdxView;
+            values.UsePlayerLR2body = kind == PlaybackPlayerKind.Lr2;
+            values.uBMplayPath = Path.Combine(directory.Path, "uBMplay.exe");
+            values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
+            values.LR2RootPath = directory.Path;
+            values.Save();
+            var document = XDocument.Load(configPath);
+            document.Descendants("setting").Where(setting => (string?)setting.Attribute("name")
+                is nameof(Settings.ExternalPlaybackPlayer) or nameof(Settings.MbmplayExecutablePath) or nameof(Settings.MbmplayArguments)
+                or nameof(Settings.CustomPlaybackExecutablePath) or nameof(Settings.CustomPlaybackArguments)).Remove();
+            document.Save(configPath);
+
+            Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+            using var harness = SettingsDialogHarness.Create(reloaded);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Internal, harness.Dialog.UseInternalPlayer);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Ubmplay, harness.Dialog.UsePlayeruBMplay);
+            Assert.AreEqual(kind == PlaybackPlayerKind.BmiIdxView, harness.Dialog.UsePlayerBMIIDXView);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Lr2, harness.Dialog.UsePlayerLR2body);
+            Assert.IsFalse(harness.Dialog.UsePlayerMbmplay);
+            Assert.IsFalse(harness.Dialog.UseCustomPlaybackPlayer);
+            Assert.AreEqual(values.uBMplayPath, harness.Dialog.uBMplayPath);
+            Assert.AreEqual(values.BMIIDXViewPath, harness.Dialog.BMIIDXViewPath);
+            Assert.AreEqual(kind, StartupSettingsSnapshot.CreateCurrent(reloaded).PlaybackPlayer);
+            return Task.CompletedTask;
+        }, nameof(ExternalPlayerSettings_RestoresLegacySelectionFromOldXml));
     }
 
     /// <summary>複数カテゴリの未確定候補を持った通常項目保存から、実XML・標準composition・次回音声要求へ候補が漏れないことを確認します。</summary>

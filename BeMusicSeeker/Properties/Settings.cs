@@ -339,6 +339,56 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>従来方式では空の、追加外部プレイヤーの選択です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string ExternalPlaybackPlayer
+    {
+        get => (string)this[nameof(ExternalPlaybackPlayer)];
+        set => this[nameof(ExternalPlaybackPlayer)] = value;
+    }
+
+    /// <summary>mBMplayの実行ファイルのパスです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string MbmplayExecutablePath
+    {
+        get => (string)this[nameof(MbmplayExecutablePath)];
+        set => this[nameof(MbmplayExecutablePath)] = value;
+    }
+
+    /// <summary>mBMplayの再生引数テンプレートです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("{filePath}")]
+    public string MbmplayArguments
+    {
+        get => (string)this[nameof(MbmplayArguments)];
+        set => this[nameof(MbmplayArguments)] = value;
+    }
+
+    /// <summary>任意の外部プレイヤーの実行ファイルのパスです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string CustomPlaybackExecutablePath
+    {
+        get => (string)this[nameof(CustomPlaybackExecutablePath)];
+        set => this[nameof(CustomPlaybackExecutablePath)] = value;
+    }
+
+    /// <summary>任意の外部プレイヤーの再生引数テンプレートです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("{filePath}")]
+    public string CustomPlaybackArguments
+    {
+        get => (string)this[nameof(CustomPlaybackArguments)];
+        set => this[nameof(CustomPlaybackArguments)] = value;
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]

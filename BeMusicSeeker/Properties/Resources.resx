@@ -432,11 +432,6 @@ title:re:^alpha
   <data name="File_scan" xml:space="preserve">
     <value>リソーススキャン</value>
   </data>
-  <data name="Msg_warn_play_temp_install" xml:space="preserve">
-    <value>既にインストールされているBMSファイルを新たに推定先のパスで再生する場合
-LR2をプレイヤーとして使用すると再生できない場合があります
-続行しますか?</value>
-  </data>
   <data name="Msg_merge_bms_destination" xml:space="preserve">
     <value>マージ先（上書きされる場合があります）</value>
   </data>
@@ -5106,4 +5101,15 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_setting_range_error_format" xml:space="preserve">
     <value>{0}～{1}の整数で入力してください。</value>
   </data>
+  <data name="Settings_playback_custom_player" xml:space="preserve"><value>任意の外部プレイヤー</value></data>
+  <data name="Settings_playback_legacy_players" xml:space="preserve"><value>プレイヤー (レガシー)</value></data>
+  <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
+  <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
+  <data name="Settings_playback_arguments" xml:space="preserve"><value>再生引数</value></data>
+  <data name="Settings_playback_executable_invalid" xml:space="preserve"><value>存在する .exe ファイルを指定してください。</value></data>
+  <data name="Playback_external_requires_internal" xml:space="preserve"><value>この譜面の試聴には INSTL DST への仮配置が必要です。設定の「再生」で内蔵プレイヤーに切り替えると試聴できます。</value></data>
+  <data name="Tooltip_play_external" xml:space="preserve"><value>選択した譜面を別窓で開く</value></data>
+  <data name="Tooltip_mbmplay_previous" xml:space="preserve"><value>前の譜面へ</value></data>
+  <data name="Settings_playback_mbmplay_description" xml:space="preserve"><value>BMS系の譜面を別窓で開きます。再生パネルの前・次・停止ボタンが使えます。</value></data>
+  <data name="Settings_playback_custom_description" xml:space="preserve"><value>BMS系・bmsonの譜面を、指定したプレイヤーの別窓で開きます。</value></data>
 </root>

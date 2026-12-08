@@ -5,11 +5,47 @@
              HorizontalContentAlignment="Stretch">
   <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../SettingsControls.xaml" /></ResourceDictionary.MergedDictionaries><BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" /></ResourceDictionary></UserControl.Resources>
   <StackPanel>
-    <settings:SettingsSection Margin="0" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player, Mode=OneWay}"
+    <settings:SettingsSection x:Name="standardPlayerSection" Margin="0" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player, Mode=OneWay}"
                               Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Use, Mode=OneWay}"><StackPanel>
       <StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}"><RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Internal_desc, Mode=OneWay}" x:Name="radioButtonInternalPlayer" GroupName="Player" IsChecked="{Binding UseInternalPlayer}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Name_Internal, Mode=OneWay}" />
           <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonInternalPlayer, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" /></StackPanel>
+        <StackPanel Margin="{StaticResource App.Layout.FieldMargin}">
+          <RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_mbmplay_description, Mode=OneWay}" x:Name="radioButtonMbmplay" GroupName="Player" IsChecked="{Binding UsePlayerMbmplay}" Content="mBMplay" />
+          <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonMbmplay, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
+          <StackPanel Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonMbmplay, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <settings:SettingsPathPicker x:Name="MbmplayExecutablePicker" Margin="0,0,0,8" settings:SettingsDeficiencyTarget.Field="MbmplayExecutable"
+                                         Label="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_player_executable_path, Mode=OneWay}" Path="{Binding MbmplayExecutablePath, Mode=TwoWay}" IsPathReadOnly="False" BrowseText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}"
+                                         ValidationMessage="{Binding FieldReasons[MbmplayExecutable], Mode=OneWay}" ValidationStatus="{Binding FieldReasonStatuses[MbmplayExecutable], Mode=OneWay}"
+                                         Tag="MbmplayExecutablePath" BrowseRequested="BrowseExternalPlaybackExecutable" />
+            <settings:SettingsField Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_arguments, Mode=OneWay}"
+                                    settings:SettingsDeficiencyTarget.Field="MbmplayArguments" ValidationMessage="{Binding FieldReasons[MbmplayArguments], Mode=OneWay}"
+                                    ValidationStatus="{Binding FieldReasonStatuses[MbmplayArguments], Mode=OneWay}">
+              <TextBox x:Name="MbmplayArgumentsEditor" Text="{Binding MbmplayArguments, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+            </settings:SettingsField>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Margin="{StaticResource App.Layout.FieldMargin}">
+          <RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_custom_description, Mode=OneWay}" x:Name="radioButtonCustomPlayback" GroupName="Player" IsChecked="{Binding UseCustomPlaybackPlayer}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_custom_player, Mode=OneWay}" />
+          <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonCustomPlayback, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
+          <StackPanel Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonCustomPlayback, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <settings:SettingsPathPicker x:Name="CustomPlaybackExecutablePicker" Margin="0,0,0,8" settings:SettingsDeficiencyTarget.Field="CustomPlaybackExecutable"
+                                         Label="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_player_executable_path, Mode=OneWay}" Path="{Binding CustomPlaybackExecutablePath, Mode=TwoWay}" IsPathReadOnly="False" BrowseText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Browse, Mode=OneWay}"
+                                         ValidationMessage="{Binding FieldReasons[CustomPlaybackExecutable], Mode=OneWay}" ValidationStatus="{Binding FieldReasonStatuses[CustomPlaybackExecutable], Mode=OneWay}"
+                                         Tag="CustomPlaybackExecutablePath" BrowseRequested="BrowseExternalPlaybackExecutable" />
+            <settings:SettingsField Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_arguments, Mode=OneWay}"
+                                    settings:SettingsDeficiencyTarget.Field="CustomPlaybackArguments" ValidationMessage="{Binding FieldReasons[CustomPlaybackArguments], Mode=OneWay}"
+                                    ValidationStatus="{Binding FieldReasonStatuses[CustomPlaybackArguments], Mode=OneWay}">
+              <TextBox x:Name="CustomPlaybackArgumentsEditor" Text="{Binding CustomPlaybackArguments, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+            </settings:SettingsField>
+          </StackPanel>
+        </StackPanel>
+        <TextBlock x:Name="temporaryPreviewNotice" Margin="{StaticResource App.Layout.FieldMargin}" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_install_notice, Mode=OneWay}" TextWrapping="Wrap" />
+      </StackPanel>
+    </StackPanel></settings:SettingsSection>
+    <settings:SettingsSection x:Name="legacyPlayerSection" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_legacy_players, Mode=OneWay}"
+                              Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_legacy_players_description, Mode=OneWay}">
+      <StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}" settings:SettingsDeficiencyTarget.Field="PlayeruBMplay"><RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_uBMplay_desc, Mode=OneWay}" x:Name="radioButtonPlayuBMplay" GroupName="Player" IsChecked="{Binding UsePlayeruBMplay}" Content="uBMplay" />
           <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=radioButtonPlayuBMplay, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
             <settings:SettingsPathPicker Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonPlayuBMplay, Converter={StaticResource BooleanToVisibilityConverter}}"
@@ -31,6 +67,7 @@
             </StackPanel>
           </StackPanel>
       </StackPanel>
-    <Button Tag="retry:player" Style="{StaticResource SettingsQuietButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" IsEnabled="{Binding IsIndependentSectionEnabled}" Visibility="{Binding CanRetryExternalPlayerSettings, Converter={StaticResource BooleanToVisibilityConverter}}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_retry, Mode=OneWay}" /></StackPanel></settings:SettingsSection>
+    </settings:SettingsSection>
+    <Button x:Name="retryPlayerSettings" Tag="retry:player" Style="{StaticResource SettingsQuietButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" IsEnabled="{Binding IsIndependentSectionEnabled}" Visibility="{Binding CanRetryExternalPlayerSettings, Converter={StaticResource BooleanToVisibilityConverter}}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_retry, Mode=OneWay}" />
   </StackPanel>
 </UserControl>

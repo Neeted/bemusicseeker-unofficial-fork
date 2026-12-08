@@ -748,6 +748,20 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
             PathToDirectoryOrSelf(settingDialogViewModel.StagefilePath));
     }
 
+    /// <summary>再生ページで別窓プレイヤーの実行ファイルを選び、直接入力と同じ候補へ反映します。</summary>
+    internal void HandleBrowseExternalPlaybackExecutable(string propertyName)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string path = propertyName switch
+        {
+            nameof(SettingsDialogViewModel.MbmplayExecutablePath) => settings.MbmplayExecutablePath,
+            nameof(SettingsDialogViewModel.CustomPlaybackExecutablePath) => settings.CustomPlaybackExecutablePath,
+            _ => throw new ArgumentOutOfRangeException(nameof(propertyName))
+        };
+        PickFileForSetting(propertyName, BeMusicSeeker.Properties.Resources.RightClick_executable_picker_title, null,
+            BeMusicSeeker.Properties.Resources.RightClick_executable_filter, PathToDirectoryOrSelf(path));
+    }
+
     /// <summary>Owns the uBMplay executable picker route for the Playback page.</summary>
     internal void HandleBrowseUbmplayPath()
     {

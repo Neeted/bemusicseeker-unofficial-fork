@@ -928,7 +928,30 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Both settings use fonts installed on Windows. Characters missing from the selected font use the default for that setting. Icons, clear lamps, and DJ LEVEL indicators use their own fonts.</p>
 <h3 id="playback">Playback</h3>
 <p><img alt="Playback Settings" src="img/manual/en/settings-playback.png"/></p>
-<p>Select the player used to play charts. The built-in player is for simple audio-only preview playback. When using external players such as uBMplay, BMIIDXView2015, or LR2, specify the executable path.</p>
+<p>Choose how to play charts from the list.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Player</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Internal player (sound only)</td>
+<td>Preview BMS and bmson audio. Select this option to preview a pending chart that needs temporary placement in its <code>INSTL DST</code> folder.</td>
+</tr>
+<tr>
+<td>mBMplay</td>
+<td>Select <code>mBMplay.exe</code> to open BMS, BME, BML, and PMS charts in a separate window. The default arguments are <code>{filePath}</code>. Use <code>-nobga {filePath}</code> to skip loading BGA.</td>
+</tr>
+<tr>
+<td>Custom external player</td>
+<td>Set the executable and its arguments on this page. BeMusicSeeker replaces <code>{filePath}</code> with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts.</td>
+</tr>
+</tbody>
+</table></div>
+<p>List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.</p>
 <p>Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.</p>
 <h3 id="audio">Audio</h3>
 <p><img alt="Audio Settings" src="img/manual/en/settings-audio.png"/></p>
@@ -1654,7 +1677,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <h2 id="playback--recording">Playback / Recording</h2>
 <h3 id="playing-charts">Playing Charts</h3>
 <p>Double-click a chart or press Enter to play it. Select the player in <a href="#playback">Playback settings</a>. The internal player provides BMS / bmson audio previews and supports bmson <code>1.0.0</code> and legacy <code>0.21</code>. BGA, empty-hit sounds, and mine sounds are excluded from the preview. Note-progress statistics are for preview use and may differ from game scoring.</p>
-<p>For external playback, specify the appropriate executable. To open bmson in an external application, use an application that supports it through <code>Open with default app</code> or a similar operation.</p>
+<p>With mBMplay, Play opens the selected chart. Click Previous or Next once to open the previous or next chart in the list. Stop closes mBMplay. Use the mBMplay window to seek or adjust the volume. With a custom external player, use that player’s controls after opening the chart.</p>
 <h3 id="playback-panel-controls">Playback Panel Controls</h3>
 <p><img alt="Chart playback panel and seek bar" src="img/manual/en/playback-panel.png"/></p>
 <p>Panel buttons provide play / pause, stop, previous / next track, and rewind / fast-forward while held. Click or drag the position slider to seek. Buttons on the right change panel size and switch between artwork and player display. Available operations depend on the selected player.</p>
@@ -1681,7 +1704,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </tr>
 </tbody>
 </table></div>
-<p>Normally, playback advances to the next playable chart in list order. Use search and sorting to choose the charts and order you want to hear.</p>
+<p>The built-in player normally advances to the next playable chart when a chart finishes. Use search and sorting to choose the charts and order you want to hear.</p>
 <h3 id="converting-to-audio-files">Converting to Audio Files</h3>
 <p>Export selected owned charts to audio files without waiting for real-time playback. Both BMS / bmson and their referenced audio resources are required.</p>
 <ol>

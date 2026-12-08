@@ -366,7 +366,7 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
             var settings = new StartupSettingsSnapshot
             {
-                UsePlayeruBMplay = true,
+                PlaybackPlayer = PlaybackPlayerKind.Ubmplay,
                 uBMplayPath = executablePath
             };
 
@@ -398,7 +398,7 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
             var settings = new StartupSettingsSnapshot
             {
-                UsePlayerBMIIDXView = true,
+                PlaybackPlayer = PlaybackPlayerKind.BmiIdxView,
                 BMIIDXViewPath = executablePath
             };
 
@@ -434,7 +434,7 @@ public sealed partial class ApplicationCompositionTests
             var settings = new StartupSettingsSnapshot
             {
                 OperationModeLR2DB = false,
-                UsePlayerLR2body = true,
+                PlaybackPlayer = PlaybackPlayerKind.Lr2,
                 LR2bodyPath = executablePath
             };
 

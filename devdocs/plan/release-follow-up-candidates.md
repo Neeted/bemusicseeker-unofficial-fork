@@ -54,14 +54,6 @@
 
 判定案は実LR2/BMIIDX adapter＋process/window代替とpanelを接続した `Start→Pause→Restart→Resume→Pause` とする。表示・現在曲と実Start/終了を対で確認し、playing Restart、別選択と次回方式非消費も代表フローへ分担する。BMIIDXは実INI公開失敗→PAUSE保持→次の明示Resume成功、および旧process終了→起動失敗→停止→別行の通常Play成功で、元原因の一通知と自動次曲なしを確認する。`PlaybackPanelViewModelTests` を上位接続、`ExternalPlayerProcessGatewayTests` をINI保全・startup cleanupへ分担し、fake playerの命令列だけで代用しない。FF/BW End後にplaying Restart→Pauseを行う代表で、Pause情報の誤反転も識別する。
 
-### 一時試聴の再開・再起動
-
-初回一時配置の回収後、LR2のResume/RestartとBMIIDXのRestartが保持した回収済みpathを直接再投入する。[LR2body](../../BeMusicSeeker/Models/LR2/LR2body.cs)と[BMIIDXView2015](../../BeMusicSeeker/Models/Playback/BMIIDXView2015.cs)の再読込み経路の問題であり、内蔵Pauseは既存engineのPause、Restartは既存CurrentTimeの先頭移動でpathを読み直さない。uBMplayのHOME/KEY0に同じ原因があることは未確認であり、一括断定しない。
-
-将来採用する場合は、上記の一時停止と共通の入力元名衝突の確定版へ合流し、初回と再読込みを同じ一時配置所有処理へ統合する。現在曲・実playerの必要文脈だけを保持し、選択や次回factoryから再解決しない。副作用前に必要Lを非待機取得し、Busyでは状態/processを保つ。開始・cleanup Taskを既存寿命へ接続し、曲全体で一時物・Lを保持しない。
-
-判定案は実保留→導入先編集→実adapter＋process代替とし、各起動時のファイル存在/内容と再回収を確認する。別選択、次回方式予約、Busy、停止/終了も同じ `PlaybackPanelViewModelTests` 系列へ分担し、命令列だけのfake playerで代用しない。
-
 ### 試聴専用設定の数値文字列
 
 数値・日時の[共通契約](../spec/playlist/storage-and-export.md)に対し、外部3playerの試聴専用INI/XMLの数値入口・往復だけを任意で扱う。改善・調査候補であり、未実装・実症状未検証の箇所を一律に不具合と断定しない。

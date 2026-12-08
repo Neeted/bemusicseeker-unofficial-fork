@@ -287,7 +287,15 @@ Both settings use fonts installed on Windows. Characters missing from the select
 
 ![Playback Settings](img/manual/en/settings-playback.png)
 
-Select the player used to play charts. The built-in player is for simple audio-only preview playback. When using external players such as uBMplay, BMIIDXView2015, or LR2, specify the executable path.
+Choose how to play charts from the list.
+
+| Player | When to use it |
+| --- | --- |
+| Internal player (sound only) | Preview BMS and bmson audio. Select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. |
+| mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
+| Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
+
+List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.
 
 Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
 
@@ -817,7 +825,7 @@ For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax
 
 Double-click a chart or press Enter to play it. Select the player in [Playback settings](#playback). The internal player provides BMS / bmson audio previews and supports bmson `1.0.0` and legacy `0.21`. BGA, empty-hit sounds, and mine sounds are excluded from the preview. Note-progress statistics are for preview use and may differ from game scoring.
 
-For external playback, specify the appropriate executable. To open bmson in an external application, use an application that supports it through `Open with default app` or a similar operation.
+With mBMplay, Play opens the selected chart. Click Previous or Next once to open the previous or next chart in the list. Stop closes mBMplay. Use the mBMplay window to seek or adjust the volume. With a custom external player, use that player’s controls after opening the chart.
 
 ### Playback Panel Controls
 
@@ -833,7 +841,7 @@ The panel menu provides volume, `HS UP` / `HS DOWN`, `Info`, `Effect`, and `1P/2
 | FOLDER SKIP | When moving between tracks, skip adjacent charts in the same actual folder. Use it to avoid playing another chart of the same work immediately afterward. |
 | SINGLE PLAY | Stop when the chart finishes. Manual previous / next controls remain available. |
 
-Normally, playback advances to the next playable chart in list order. Use search and sorting to choose the charts and order you want to hear.
+The built-in player normally advances to the next playable chart when a chart finishes. Use search and sorting to choose the charts and order you want to hear.
 
 ### Converting to Audio Files
 

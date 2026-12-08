@@ -138,14 +138,13 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>停止中に確定した次回BMIIDXViewへ明示開始すると、旧playerの解放中にDispatcherが動いても面要求を失わず、通常・一時配置で実効面と保存状態を一回切り替えます。</summary>
+    /// <summary>停止中に確定した次回BMIIDXViewへ明示開始すると、旧playerの解放中にDispatcherが動いても面要求を失わず、通常配置で実効面と保存状態を一回切り替えます。</summary>
     /// <remarks>実owner・View・DispatcherとBMIIDXViewを接続し、processとwindow操作だけを既存gatewayで代替します。旧Closeの待機中に実UI操作を回収し、要求Taskと面callback自身、後置したUI操作の終端を別々に待ちます。共有WPF資源を回収まで所有するため非並列です。</remarks>
     [TestMethod]
     [DoNotParallelize]
-    [DataRow(false, true)]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    public void SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface(bool temporaryInstall, bool playButton)
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface(bool playButton)
     {
         var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         bool workspaceDisposed = false;
@@ -157,12 +156,10 @@ public sealed class PlaybackPanelViewModelTests
         }
         try
         {
-            var databaseScope = new ApplicationDatabaseScope();
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 string directory = workspace.RootDirectory;
                 string path = Path.Combine(directory, "chart.bms");
-                string destination = Directory.CreateDirectory(Path.Combine(directory, "destination")).FullName;
                 File.WriteAllText(path, "#TITLE 次回方式の明示再生");
                 var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -178,19 +175,12 @@ public sealed class PlaybackPanelViewModelTests
                 processGateway.Session.BeforeStart = () => Interlocked.Increment(ref starts);
                 BMIIDXView2015 replacement = CreateBmiPlayer(directory, processGateway);
                 ChartFile chart = ChartTestValues.Empty() with { Path = path, RawTitle = "次回方式の明示再生" };
-                if (temporaryInstall) { chart = ChartPackageTestExtensions.CreateEntryWithInstallDestination(chart, destination).Chart; }
                 var rows = new MainChartListViewModel { Rows = new List<object> { chart }, SelectedIndex = 0 };
                 var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE };
                 var dialogs = new FakePlaybackDialogService();
                 var panel = new PlaybackPanelViewModel(previous,
                     new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                     new MainChartListPlaybackQueue(rows), settings, dialogs, _ => Assert.Fail("入力不良へ読み替えません。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-                if (temporaryInstall)
-                {
-                    string songDb = Path.Combine(directory, "song.db");
-                    File.WriteAllBytes(songDb, []);
-                    panel.AttachLibrary(new TestBmsLibrary(databaseScope, songDb, settings: testSettings));
-                }
                 var view = new PlaybackPanelView { DataContext = panel };
                 var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
                 Task? request = null;
@@ -203,7 +193,7 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.IsTrue(panel.IsStoppedOrPaused);
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, view.EffectivePlayerPanelState);
-                    ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement, supportsBmson: false);
+                    ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement, supportsBmson: false, allowsTemporaryInstall: false);
                     Action selectSurface = view.CaptureBmsPlayerSurfaceRequest();
                     void ReceiveSurface()
                     {
@@ -237,8 +227,7 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.IsTrue(settings.PlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
                     Assert.AreSame(chart, panel.NowPlayingChart);
                     Assert.AreEqual(1, starts);
-                    string playbackPath = temporaryInstall ? Path.Combine(destination, Path.GetFileName(path)) : path;
-                    StringAssert.Contains(processGateway.LaunchRequest.Arguments, playbackPath);
+                    StringAssert.Contains(processGateway.LaunchRequest.Arguments, path);
                     Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
                 }
                 finally
@@ -2304,6 +2293,101 @@ public sealed class PlaybackPanelViewModelTests
                     {
                         try { window.Close(); }
                         finally { Livet.DispatcherHelper.UIDispatcher = previousDispatcher; }
+                    }
+                }
+            }
+        });
+    }
+
+    /// <summary>実Viewの前ボタンの1クリックで前の一覧譜面を開き、2打目は重ねません。停止は選択なしで -t だけを送り、別窓方式で面を切り替えられないときも表示サイズを変更できます。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void PlaybackPanelView_MbmplayPreviousClickAndStopLaunchExternalCommands()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string executable = workspace.GetPath("mBMplay.exe");
+        string first = workspace.GetPath("first.bms");
+        string current = workspace.GetPath("current.pms");
+        foreach (string path in new[] { executable, first, current }) { File.WriteAllBytes(path, []); }
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            var rows = new MainChartListViewModel
+            {
+                Rows = new List<object> { ChartTestValues.Empty() with { Path = first }, ChartTestValues.Empty() with { Path = current } },
+                SelectedIndex = 1
+            };
+            var starter = new RecordingExternalProgramStarter();
+            var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(),
+                new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
+                new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
+                _ => Assert.Fail("Unexpected invalid chart."), new ChartFileOperationSynchronizer(), externalProgramLaunchGateway: starter.Gateway);
+            Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
+            panel.UseExternalProgramForNextPlayback(new(PlaybackPlayerKind.Mbmplay, executable, arguments));
+            var view = new PlaybackPanelView(_ => throw new AssertFailedException("mBMplayは遅延判定を使いません。")) { DataContext = panel };
+            var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
+            Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                var controls = (DockPanel)view.FindName("gridBMSPlayerControls");
+                Button previous = controls.Children.OfType<StackPanel>().SelectMany(bar => bar.Children.OfType<Button>())
+                    .Single(button => Equals(button.Content, "backback"));
+                Button stop = controls.Children.OfType<StackPanel>().SelectMany(bar => bar.Children.OfType<Button>())
+                    .Single(button => Equals(button.Content, "stop"));
+                var surface = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
+                var compact = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState2");
+                Assert.IsFalse(surface.IsEnabled);
+                Assert.IsTrue(compact.IsEnabled);
+                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, settings.PlayerPanelState);
+                surface.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, surface));
+                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, settings.PlayerPanelState);
+                compact.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, compact));
+                Assert.AreEqual(PlayerPanelState.BMS_PLAYER | PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+                Assert.IsTrue(previous.IsEnabled);
+                Assert.IsTrue(stop.IsEnabled);
+                Assert.AreEqual(Resources.Tooltip_mbmplay_previous, previous.ToolTip);
+                previous.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(starter.WaitForStartAsync(), "mBMplay previous");
+                Assert.AreEqual(0, rows.SelectedIndex);
+                CollectionAssert.AreEqual(new[] { "--play", first }, starter.Starts.Single().ArgumentList.ToArray());
+
+                view.HandlePreviousButtonClick(2);
+                rows.SelectedIndex = -1;
+                stop.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(starter.WaitForStartAsync(), "mBMplay stop");
+                Assert.AreEqual(2, starter.Starts.Length);
+                Assert.AreEqual(executable, starter.Starts[1].FileName);
+                CollectionAssert.AreEqual(new[] { "-t" }, starter.Starts[1].ArgumentList.ToArray());
+                Assert.IsNull(panel.NowPlayingChart);
+
+                panel.UseExternalProgramForNextPlayback(new(PlaybackPlayerKind.Custom, executable, arguments));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(surface.IsEnabled);
+                Assert.IsTrue(compact.IsEnabled);
+                Assert.AreEqual(PlayerPanelState.BMS_PLAYER | PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+            }
+            finally
+            {
+                try
+                {
+                    panel.BeginShutdown();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.CloseForShutdown(), "external playback panel shutdown");
+                }
+                finally
+                {
+                    try { view.DisposePlayerHost(); }
+                    finally
+                    {
+                        try
+                        {
+                            window.Content = null;
+                            window.Close();
+                        }
+                        finally { Livet.DispatcherHelper.UIDispatcher = priorDispatcher; }
                     }
                 }
             }

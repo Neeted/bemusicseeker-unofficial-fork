@@ -3853,6 +3853,10 @@ public partial class MainWindowViewModel : ViewModel,
             {
                 await PlaybackPanel.ReplacePlayerAsync(configuredBmsPlayer, deferWindowHostAttachment: true);
             }
+            if (startupSettings.ExternalPlaybackProgram is { } externalProgram)
+            {
+                PlaybackPanel.UseExternalProgramForNextPlayback(externalProgram);
+            }
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             operationToken = startupProgressWorkflowOwner.StartStartupProgressOperation(
                 StartupProgressOperationKind.Startup);

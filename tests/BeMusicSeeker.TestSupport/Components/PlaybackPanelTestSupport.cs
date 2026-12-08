@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -12,7 +13,7 @@ internal static class PlaybackPanelTestSupport
 {
     /// <summary>
     /// 保持の長さそのものを検査しないケースが使う一時試聴の保持時間です。開始境界・保持・回収の順序は変えず、製品既定2秒の実時間だけを短くします。
-    /// 保持中の読取りと所有を観測するケースは製品既定の値を明示し、製品の構成が既定値を使うことは構成経由のケースで確認します。
+    /// 製品の構成が既定値を使うことは構成経由のケースで確認します。
     /// </summary>
     internal static readonly TimeSpan ShortTemporaryPreviewHold = TimeSpan.FromMilliseconds(100);
 
@@ -159,8 +160,6 @@ internal static class PlaybackPanelTestSupport
         /// <summary>永続化を持たないstoreの音量確定を受け付けます。</summary>
         public void CommitPlayerVolume() { }
 
-        /// <summary>LR2 DBを使う場合の条件を保持します。</summary>
-        public bool UsesLr2Database { get; set; }
     }
 
     /// <summary>確認・通知の結果と故障をケースから制御し、配送回数を観測します。</summary>
@@ -192,14 +191,15 @@ internal static class PlaybackPanelTestSupport
             return Task.CompletedTask;
         }
 
-        /// <summary>一時導入再生の確認に返す選択です。</summary>
-        internal bool TemporaryInstallConfirmationResult { get; set; } = true;
+        /// <summary>外部方式から内蔵へ切り替える案内の回数です。</summary>
+        internal int TemporaryPlaybackRequiresInternalPlayerCount { get; private set; }
 
-        /// <summary>確認を失敗させる元例外です。</summary>
-        internal Exception? TemporaryInstallConfirmationException { get; set; }
-
-        /// <summary>一時導入確認の呼出し回数です。</summary>
-        internal int TemporaryInstallConfirmationCount { get; private set; }
+        /// <summary>外部方式から内蔵への切替案内を記録します。</summary>
+        public Task NotifyTemporaryPlaybackRequiresInternalPlayerAsync()
+        {
+            TemporaryPlaybackRequiresInternalPlayerCount++;
+            return Task.CompletedTask;
+        }
 
         /// <summary>直近の再生失敗通知で受け取った元例外です。</summary>
         internal Exception? LastPlaybackFailure { get; private set; }
@@ -219,17 +219,6 @@ internal static class PlaybackPanelTestSupport
         /// <summary>通知自身を失敗させる元例外です。</summary>
         internal Exception? PlaybackFailureException { get; set; }
 
-        /// <summary>確認を数え、指定した選択または元例外を返します。</summary>
-        public bool ConfirmTemporaryInstallPlayback()
-        {
-            TemporaryInstallConfirmationCount++;
-            if (TemporaryInstallConfirmationException != null)
-            {
-                throw TemporaryInstallConfirmationException;
-            }
-            return TemporaryInstallConfirmationResult;
-        }
-
         /// <summary>元例外と回数を記録し、待機を終端してから指定した通知故障を返します。</summary>
         public void NotifyPlaybackFailure(Exception exception)
         {
@@ -241,6 +230,29 @@ internal static class PlaybackPanelTestSupport
             {
                 throw PlaybackFailureException;
             }
+        }
+    }
+
+    /// <summary>本番の起動窓口で解決された要求を、OSに渡す境界で記録します。</summary>
+    internal sealed class RecordingExternalProgramStarter
+    {
+        private readonly ConcurrentQueue<ProcessStartInfo> starts = new();
+        private readonly SemaphoreSlim startObserved = new(0);
+
+        internal WindowsExternalProgramLaunchGateway Gateway => new(starter: Start);
+
+        internal ProcessStartInfo[] Starts => starts.ToArray();
+
+        internal Exception? Failure { get; set; }
+
+        internal Task WaitForStartAsync() => startObserved.WaitAsync();
+
+        private Process Start(ProcessStartInfo request)
+        {
+            starts.Enqueue(request);
+            startObserved.Release();
+            if (Failure != null) { throw Failure; }
+            return new Process();
         }
     }
 

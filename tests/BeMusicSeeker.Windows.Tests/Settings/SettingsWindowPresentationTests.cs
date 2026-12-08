@@ -2227,7 +2227,7 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
-    /// <summary>General の standalone 選択、Playback の internal／LR2 説明と Backup の保存先注意が実ページの対象controlへ届くことを確認します。</summary>
+    /// <summary>Generalのスタンドアローン選択、Playbackの各方式の説明とBackupの保存先注意が実ページの対象controlへ届くことを確認します。</summary>
     /// <remarks>実Windowのページ遷移とcontrolへのBinding反映を確認し、保存や削除範囲の判断はBackupTestsへ分担します。</remarks>
     [TestMethod]
     public void SettingsWindow_OperationAndPlayerDescriptionsAppearOnTheirOwningPages()
@@ -2258,6 +2258,10 @@ public sealed class SettingsWindowPresentationTests
                 var lr2Player = (RadioButton)playbackPage.FindName("radioButtonPlayLR2body");
                 Assert.AreEqual(Resources.Player_Internal_desc, AutomationProperties.GetHelpText(internalPlayer));
                 Assert.AreEqual(Resources.Settings_player_lr2_description, AutomationProperties.GetHelpText(lr2Player));
+                var mbmplay = (RadioButton)playbackPage.FindName("radioButtonMbmplay");
+                var custom = (RadioButton)playbackPage.FindName("radioButtonCustomPlayback");
+                Assert.AreEqual(Resources.Settings_playback_mbmplay_description, AutomationProperties.GetHelpText(mbmplay));
+                Assert.AreEqual(Resources.Settings_playback_custom_description, AutomationProperties.GetHelpText(custom));
                 foreach (RadioButton player in FindDescendants<RadioButton>(playbackPage))
                 {
                     Assert.AreEqual(1, FindDescendants<TextBlock>(playbackPage).Count(text => text.IsVisible && Equals(text.Text, player.Content)));
@@ -3529,7 +3533,7 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
-    /// <summary>実 Playback ページを開くだけでは選択を変えず、radio click は対応 player と詳細だけを表示して非表示 player の保存 path を変更しないことを確認します。</summary>
+    /// <summary>実 Playback ページを開くだけでは選択を変えず、radio click は対応 player と詳細だけを表示して非表示の方式の実行ファイル・再生引数の候補 を変更しないことを確認します。</summary>
     [TestMethod]
     public void SettingsWindow_PlaybackPageAttachAndRadioClickPresentOnlySelectedPlayerWithoutChangingHiddenDrafts()
     {
@@ -3538,8 +3542,13 @@ public sealed class SettingsWindowPresentationTests
             MainWindowViewModel mainViewModel = MainWindowViewModelTestFactory.Create();
             using SettingsDialogViewModel ownedDialogLifetime = mainViewModel.SettingDialog;
             SettingsDialogViewModel settings = mainViewModel.SettingDialog;
-            bool[] beforeFlags = [settings.UseInternalPlayer, settings.UsePlayeruBMplay, settings.UsePlayerBMIIDXView, settings.UsePlayerLR2body];
-            string[] beforePaths = [settings.uBMplayPath, settings.BMIIDXViewPath, settings.LR2RootPath];
+            bool[] ReadFlags() => [settings.UseInternalPlayer, settings.UsePlayerMbmplay, settings.UseCustomPlaybackPlayer,
+                settings.UsePlayeruBMplay, settings.UsePlayerBMIIDXView, settings.UsePlayerLR2body];
+            string[] ReadPaths() => [settings.MbmplayExecutablePath, settings.CustomPlaybackExecutablePath,
+                settings.uBMplayPath, settings.BMIIDXViewPath, settings.LR2RootPath];
+            bool[] beforeFlags = ReadFlags();
+            string[] beforePaths = ReadPaths();
+            string customArguments = settings.CustomPlaybackArguments;
             var window = new SettingsWindow(UndeclaredDialogs.Create())
             {
                 DataContext = settings,
@@ -3555,29 +3564,48 @@ public sealed class SettingsWindowPresentationTests
                 RadioButton[] radios =
                 [
                     (RadioButton)page.FindName("radioButtonInternalPlayer"),
+                    (RadioButton)page.FindName("radioButtonMbmplay"),
+                    (RadioButton)page.FindName("radioButtonCustomPlayback"),
                     (RadioButton)page.FindName("radioButtonPlayuBMplay"),
                     (RadioButton)page.FindName("radioButtonPlayBMIIDXView"),
                     (RadioButton)page.FindName("radioButtonPlayLR2body")
                 ];
-                CollectionAssert.AreEqual(beforeFlags, new[] { settings.UseInternalPlayer, settings.UsePlayeruBMplay, settings.UsePlayerBMIIDXView, settings.UsePlayerLR2body });
+                CollectionAssert.AreEqual(beforeFlags, ReadFlags());
                 Assert.AreEqual(1, radios.Count(radio => radio.IsChecked == true));
 
+                var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
+                var customArgumentsEditor = (TextBox)page.FindName("CustomPlaybackArgumentsEditor");
                 SettingsPathPicker[] details = FindDescendants<SettingsPathPicker>(page).ToArray();
-                Assert.AreEqual(3, details.Length);
+                Assert.AreEqual(5, details.Length);
                 Assert.AreEqual(beforeFlags[0] ? 0 : 1, details.Count(detail => detail.IsVisible));
-                int targetIndex = beforeFlags[1] ? 2 : 1;
-                typeof(RadioButton).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(radios[targetIndex], null);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
+                int legacyIndex = beforeFlags[3] ? 4 : 3;
+                ClickAndCheck(legacyIndex, legacyIndex == 3 ? nameof(settings.uBMplayPath) : nameof(settings.BMIIDXViewPath));
+                Assert.IsFalse(mbmplayArguments.IsVisible);
+                Assert.IsFalse(customArgumentsEditor.IsVisible);
 
-                bool[] expectedFlags = [false, targetIndex == 1, targetIndex == 2, targetIndex == 3];
-                CollectionAssert.AreEqual(expectedFlags, new[] { settings.UseInternalPlayer, settings.UsePlayeruBMplay, settings.UsePlayerBMIIDXView, settings.UsePlayerLR2body });
-                CollectionAssert.AreEqual(beforePaths, new[] { settings.uBMplayPath, settings.BMIIDXViewPath, settings.LR2RootPath });
-                Assert.AreEqual(1, details.Count(detail => detail.IsVisible));
-                SettingsPathPicker expectedDetail = details.Single(detail =>
-                    detail.GetBindingExpression(SettingsPathPicker.PathProperty)?.ParentBinding.Path?.Path
-                    == (targetIndex == 1 ? "uBMplayPath" : "BMIIDXViewPath"));
-                Assert.IsTrue(expectedDetail.IsVisible);
-                Assert.IsTrue(details.Where(detail => !ReferenceEquals(detail, expectedDetail)).All(detail => !detail.IsVisible));
+                ClickAndCheck(1, nameof(settings.MbmplayExecutablePath));
+                Assert.IsTrue(mbmplayArguments.IsVisible);
+                Assert.IsFalse(customArgumentsEditor.IsVisible);
+                const string pendingArguments = "--pending {filePath}";
+                settings.MbmplayArguments = pendingArguments;
+
+                ClickAndCheck(2, nameof(settings.CustomPlaybackExecutablePath));
+                Assert.IsFalse(mbmplayArguments.IsVisible);
+                Assert.IsTrue(customArgumentsEditor.IsVisible);
+                Assert.AreEqual(pendingArguments, settings.MbmplayArguments);
+                Assert.AreEqual(customArguments, settings.CustomPlaybackArguments);
+                CollectionAssert.AreEqual(beforePaths, ReadPaths());
+
+                void ClickAndCheck(int targetIndex, string propertyName)
+                {
+                    typeof(RadioButton).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(radios[targetIndex], null);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    int[] checkedIndices = Enumerable.Range(0, radios.Length).Where(index => radios[index].IsChecked == true).ToArray();
+                    CollectionAssert.AreEqual(new[] { targetIndex }, checkedIndices);
+                    CollectionAssert.AreEqual(Enumerable.Range(0, radios.Length).Select(index => index == targetIndex).ToArray(), ReadFlags());
+                    SettingsPathPicker visibleDetail = details.Single(detail => detail.IsVisible);
+                    Assert.AreEqual(propertyName, visibleDetail.GetBindingExpression(SettingsPathPicker.PathProperty)?.ParentBinding.Path?.Path);
+                }
             }
             finally
             {

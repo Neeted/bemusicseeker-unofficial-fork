@@ -153,18 +153,40 @@
       </Grid>
     </Grid>
     <DockPanel Background="{DynamicResource Playback.ControlBackgroundBrush}" Name="gridBMSPlayerControls" Grid.Row="1" Margin="0" MaxHeight="30" Height="30">
-      <Slider Name="sliderPlayer" Panel.ZIndex="1" DockPanel.Dock="Top" Margin="0,-7,0,-5" VerticalAlignment="Top" Style="{DynamicResource SliderStylePlayer}" IsMoveToPointEnabled="True" LargeChange="0.1" Maximum="{Binding CurrentlyPlayingDuration, Converter={StaticResource timeSpanToDoubleSecConverter}}" Value="{Binding CurrentlyPlayingTime, Mode=TwoWay, Converter={StaticResource timeSpanToDoubleSecConverter}}" Visibility="{Binding CurrentlyPlayingDuration, Converter={StaticResource positiveTimeSpanToVisibilityHiddenConverter}}" MouseMove="sliderPlayerMouseMove" PreviewMouseLeftButtonUp="sliderPlayerSeekDragEnded" MouseLeave="sliderPlayerSeekDragEnded" LostMouseCapture="sliderPlayerSeekDragEnded" />
+      <Slider Name="sliderPlayer" IsEnabled="{Binding CanControlPlaybackSession}" Panel.ZIndex="1" DockPanel.Dock="Top" Margin="0,-7,0,-5" VerticalAlignment="Top" Style="{DynamicResource SliderStylePlayer}" IsMoveToPointEnabled="True" LargeChange="0.1" Maximum="{Binding CurrentlyPlayingDuration, Converter={StaticResource timeSpanToDoubleSecConverter}}" Value="{Binding CurrentlyPlayingTime, Mode=TwoWay, Converter={StaticResource timeSpanToDoubleSecConverter}}" Visibility="{Binding CurrentlyPlayingDuration, Converter={StaticResource positiveTimeSpanToVisibilityHiddenConverter}}" MouseMove="sliderPlayerMouseMove" PreviewMouseLeftButtonUp="sliderPlayerSeekDragEnded" MouseLeave="sliderPlayerSeekDragEnded" LostMouseCapture="sliderPlayerSeekDragEnded" />
       <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="4,0,0,0">
-        <Button Name="buttonBMSPlayerControlsPlayAndPauseButton" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="17" Margin="0,1,0,0" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_pause, Mode=OneWay}" Content="{Binding PlaybackStatusValue, Converter={StaticResource nowPlayingBMStoPlayButtonStringComverter}, FallbackValue=play}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStartButtonClicked" />
-        <Button Content="stop" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_stop, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStopButtonClicked" />
-        <Button Content="backback" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_previous_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPreviousButtonClicked" />
-        <Button Content="nextnext" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_next_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsNextButtonClicked" />
+        <Button Name="buttonBMSPlayerControlsPlayAndPauseButton" FontSize="17" Margin="0,1,0,0" Content="{Binding PlaybackStatusValue, Converter={StaticResource nowPlayingBMStoPlayButtonStringComverter}, FallbackValue=play}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStartButtonClicked">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource stylePlayerButtonSymbol}">
+              <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_pause, Mode=OneWay}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding CanControlPlaybackSession}" Value="False">
+                  <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_external, Mode=OneWay}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Content="stop" IsEnabled="{Binding CanStopPlayback}" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_stop, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStopButtonClicked" />
+        <Button Content="backback" IsEnabled="{Binding CanNavigatePlayback}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPreviousButtonClicked">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource stylePlayerButtonSymbol}">
+              <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_previous_track, Mode=OneWay}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding UsesMbmplayNavigation}" Value="True">
+                  <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_mbmplay_previous, Mode=OneWay}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Content="nextnext" IsEnabled="{Binding CanNavigatePlayback}" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_next_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsNextButtonClicked" />
         <Button Content="leftleft" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_rewind, Mode=OneWay}" IsEnabled="{Binding CanSeek}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastBackwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastBackwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastBackwardButtonReleased" />
         <Button Content="rightright" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_fast_forward, Mode=OneWay}" IsEnabled="{Binding CanSeek}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastForwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastForwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastForwardButtonReleased" />
       </StackPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" FlowDirection="RightToLeft" Margin="0,0,4,0">
         <Button Name="buttonBMSPlayerControlsRotatePanelState2" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_toggle_player_panel, Mode=OneWay}" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter2}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked2" />
-        <Button Name="buttonBMSPlayerControlsRotatePanelState" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
+        <Button Name="buttonBMSPlayerControlsRotatePanelState" IsEnabled="{Binding CanControlPlaybackSession}" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
           <Button.ToolTip>
             <MultiBinding Mode="OneWay" Converter="{StaticResource panelStateToTooltipConverter}">
               <Binding Path="EffectivePlayerPanelState" ElementName="playbackPanelView" Mode="OneWay" />
@@ -204,14 +226,14 @@
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="40" /></Grid.ColumnDefinitions>
                     <TextBlock x:Name="playerVolumePercentage" Grid.Column="1" Foreground="{DynamicResource App.TextBrush}" VerticalAlignment="Center" TextAlignment="Right" Text="{Binding PlayerVolume, Converter={StaticResource addStringToEndConverter}, ConverterParameter=%|}" />
-                    <Slider x:Name="playerVolumeSlider" Thumb.DragCompleted="PlayerVolumeDragCompleted" PreviewMouseLeftButtonUp="PlayerVolumeMouseLeftButtonUp" PreviewKeyUp="PlayerVolumeKeyUp" LostKeyboardFocus="PlayerVolumeLostKeyboardFocus" Unloaded="PlayerVolumeUnloaded" Style="{StaticResource App.Canonical.CompactSliderStyle}" Grid.Column="0" VerticalAlignment="Center" Margin="0" AutoToolTipPlacement="TopLeft" Maximum="100" LargeChange="10" SmallChange="1" RenderTransformOrigin="0.5,0.5" Value="{Binding PlayerVolume, Mode=TwoWay}" />
+                    <Slider x:Name="playerVolumeSlider" IsEnabled="{Binding CanControlPlaybackSession}" Thumb.DragCompleted="PlayerVolumeDragCompleted" PreviewMouseLeftButtonUp="PlayerVolumeMouseLeftButtonUp" PreviewKeyUp="PlayerVolumeKeyUp" LostKeyboardFocus="PlayerVolumeLostKeyboardFocus" Unloaded="PlayerVolumeUnloaded" Style="{StaticResource App.Canonical.CompactSliderStyle}" Grid.Column="0" VerticalAlignment="Center" Margin="0" AutoToolTipPlacement="TopLeft" Maximum="100" LargeChange="10" SmallChange="1" RenderTransformOrigin="0.5,0.5" Value="{Binding PlayerVolume, Mode=TwoWay}" />
                   </Grid>
                 </HeaderedItemsControl.Header>
               </MenuItem>
               <Separator />
-              <MenuItem Header="REPEAT" IsCheckable="True" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
-              <MenuItem Header="FOLDER SKIP" IsCheckable="True" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
-              <MenuItem Header="SINGLE PLAY" IsCheckable="True" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
+              <MenuItem Header="REPEAT" IsEnabled="{Binding CanNavigatePlayback}" IsCheckable="True" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
+              <MenuItem Header="FOLDER SKIP" IsEnabled="{Binding CanNavigatePlayback}" IsCheckable="True" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
+              <MenuItem Header="SINGLE PLAY" IsEnabled="{Binding CanConfigureAutomaticPlayback}" IsCheckable="True" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
             </ContextMenu>
           </v:DropDownMenuButton.DropDownContextMenu>
         </v:DropDownMenuButton>

@@ -26,9 +26,11 @@ public partial class SettingsDialogViewModel
     private bool bmtRegisterBeatorajaBmtUrls;
     private string externalPlayeruBMplayPath;
     private string externalPlayerBMIIDXViewPath;
-    private bool externalPlayerUsePlayeruBMplay;
-    private bool externalPlayerUsePlayerLR2body;
-    private bool externalPlayerUsePlayerBMIIDXView;
+    private PlaybackPlayerKind playbackPlayerCandidate;
+    private string mbmplayExecutablePath;
+    private string mbmplayArguments;
+    private string customPlaybackExecutablePath;
+    private string customPlaybackArguments;
     private bool imageUseExternalPanelImage;
     private string imageStagefilePath;
     private string outputLR2CustomFolderOutputBaseDir;
@@ -50,9 +52,9 @@ public partial class SettingsDialogViewModel
         bmtRegisterBeatorajaBmtUrls = ApplicationSettings.RegisterBeatorajaBmtUrls;
         externalPlayeruBMplayPath = ApplicationSettings.uBMplayPath;
         externalPlayerBMIIDXViewPath = ApplicationSettings.BMIIDXViewPath;
-        externalPlayerUsePlayeruBMplay = ApplicationSettings.UsePlayeruBMplay;
-        externalPlayerUsePlayerLR2body = ApplicationSettings.UsePlayerLR2body;
-        externalPlayerUsePlayerBMIIDXView = ApplicationSettings.UsePlayerBMIIDXView;
+        playbackPlayerCandidate = PlaybackPlayerSelection.Read(ApplicationSettings);
+        (mbmplayExecutablePath, mbmplayArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Mbmplay);
+        (customPlaybackExecutablePath, customPlaybackArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Custom);
         imageUseExternalPanelImage = ApplicationSettings.UseExternalPanelImage;
         imageStagefilePath = ApplicationSettings.StagefilePath;
         lr2BackupEnabledCandidate = ApplicationSettings.IsLR2BackupEnabled;
@@ -173,10 +175,11 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(EnvironmentBeatorajaBmtTablePath));
         RaisePropertyChanged(nameof(uBMplayPath));
         RaisePropertyChanged(nameof(BMIIDXViewPath));
-        RaisePropertyChanged(nameof(UsePlayeruBMplay));
-        RaisePropertyChanged(nameof(UsePlayerLR2body));
-        RaisePropertyChanged(nameof(UsePlayerBMIIDXView));
-        RaisePropertyChanged(nameof(UseInternalPlayer));
+        RaisePlaybackPlayerSelectionChanged();
+        RaisePropertyChanged(nameof(MbmplayExecutablePath));
+        RaisePropertyChanged(nameof(MbmplayArguments));
+        RaisePropertyChanged(nameof(CustomPlaybackExecutablePath));
+        RaisePropertyChanged(nameof(CustomPlaybackArguments));
         RaisePropertyChanged(nameof(UseExternalPanelImage));
         RaisePropertyChanged(nameof(StagefilePath));
         RaisePropertyChanged(nameof(IsLR2BackupEnabled));
@@ -1057,44 +1060,6 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(EnvironmentBeatorajaBmtTablePath));
         RaiseEnvironmentAvailabilityChanged();
     }
-
-    /// <summary>再生方式と必要な実行ファイルだけを確定し、次の再生開始へ渡します。</summary>
-    internal void CommitExternalPlayerSettings()
-    {
-        if (!IsIndependentSectionEnabled) { return; }
-        if (ExternalPlayerValidationError != null) { return; }
-        bool changed = ApplicationSettings.UsePlayeruBMplay != externalPlayerUsePlayeruBMplay
-            || ApplicationSettings.UsePlayerLR2body != externalPlayerUsePlayerLR2body
-            || ApplicationSettings.UsePlayerBMIIDXView != externalPlayerUsePlayerBMIIDXView
-            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath;
-        if (!changed) { return; }
-        if (!TryCommitSetting(nameof(UseInternalPlayer),
-            (nameof(Settings.UsePlayeruBMplay), externalPlayerUsePlayeruBMplay),
-            (nameof(Settings.UsePlayerLR2body), externalPlayerUsePlayerLR2body),
-            (nameof(Settings.UsePlayerBMIIDXView), externalPlayerUsePlayerBMIIDXView),
-            (nameof(Settings.uBMplayPath), externalPlayeruBMplayPath), (nameof(Settings.BMIIDXViewPath), externalPlayerBMIIDXViewPath))) { return; }
-        var settings = StartupSettingsSnapshot.CreateCurrent(ApplicationSettings);
-        if (changed && statePort.HasActiveLibraryProfile)
-        {
-            playbackRuntimePort.UsePlayerForNextPlayback(() => playerFactoryPort.CreateBmsPlayerForSettings(settings),
-                supportsBmson: !settings.UsePlayeruBMplay && !settings.UsePlayerLR2body && !settings.UsePlayerBMIIDXView);
-        }
-        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
-    }
-
-    private string ExternalPlayerValidationError => externalPlayerUsePlayeruBMplay && !IsuBMplayPathValid(externalPlayeruBMplayPath) ? Resources.Error_InvalidUBMPlayExecutablePath
-            : externalPlayerUsePlayerBMIIDXView && !IsBMIIDXViewPathValid(externalPlayerBMIIDXViewPath) ? Resources.Error_InvalidBMIIDXViewPath
-            : externalPlayerUsePlayerLR2body && (!IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath)
-                || !lr2ConfigSession.TryResolve(ApplicationSettings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _)
-                || !System.IO.File.Exists(StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath)) ? Resources.Error_InvalidLR2RootPath : null;
-    /// <summary>成立した再生方式の保存が未完了であることを示します。</summary>
-    public bool CanRetryExternalPlayerSettings => ExternalPlayerValidationError == null
-        && (ApplicationSettings.UsePlayeruBMplay != externalPlayerUsePlayeruBMplay
-            || ApplicationSettings.UsePlayerLR2body != externalPlayerUsePlayerLR2body
-            || ApplicationSettings.UsePlayerBMIIDXView != externalPlayerUsePlayerBMIIDXView
-            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath);
-
-
 
     /// <summary>初期設定の段階訂正では未設定・旧予約領域だけを他区分の衝突根拠から外し、有効な既存基点の一般検査を維持します。</summary>
     private CustomFolderOutputSettingsSnapshot CaptureOutputValidationPlacement(CustomFolderOutputSettingsSnapshot target, string section)

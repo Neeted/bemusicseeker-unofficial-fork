@@ -33,7 +33,7 @@ public sealed partial class ApplicationCompositionTests
             uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher), externalPlayerProcessGateway: gateway,
             applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             dialogService: UndeclaredDialogs.Create());
-        var settings = new StartupSettingsSnapshot { OperationModeLR2DB = false, UsePlayerLR2body = true, LR2bodyPath = executable, LR2ConfigXmlPath = path };
+        var settings = new StartupSettingsSnapshot { OperationModeLR2DB = false, PlaybackPlayer = PlaybackPlayerKind.Lr2, LR2bodyPath = executable, LR2ConfigXmlPath = path };
         try
         {
             Lr2ConfigOwner owner = composition.ResolveLr2Config(path);

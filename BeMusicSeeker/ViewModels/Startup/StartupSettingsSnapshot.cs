@@ -34,15 +34,15 @@ internal sealed class StartupSettingsSnapshot
         init => standaloneBmsRootPaths = Array.AsReadOnly(value?.ToArray() ?? Array.Empty<string>());
     }
 
-    public bool UsePlayeruBMplay { get; init; }
+    /// <summary>起動または次の新規再生に使う一覧プレイヤーの選択です。</summary>
+    internal PlaybackPlayerKind PlaybackPlayer { get; init; }
+
+    /// <summary>選択した別窓プレイヤーの起動条件です。</summary>
+    internal ExternalPlaybackProgram ExternalPlaybackProgram { get; init; }
 
     public string uBMplayPath { get; init; }
 
-    public bool UsePlayerBMIIDXView { get; init; }
-
     public string BMIIDXViewPath { get; init; }
-
-    public bool UsePlayerLR2body { get; init; }
 
     public string LR2bodyPath { get; init; }
 
@@ -80,6 +80,7 @@ internal sealed class StartupSettingsSnapshot
             throw new ArgumentNullException(nameof(settings));
         }
         string effectiveLr2RootPath = Lr2EffectiveRoot.Resolve(settings);
+        PlaybackPlayerKind player = PlaybackPlayerSelection.Read(settings);
         return new StartupSettingsSnapshot
         {
             OperationModeLR2DB = settings.OperationModeLR2DB,
@@ -89,11 +90,10 @@ internal sealed class StartupSettingsSnapshot
             LR2CustomFolderOutputBaseDir = settings.LR2CustomFolderOutputBaseDir,
             LR2CustomFolderAdditionalOutputBaseDirs = settings.LR2CustomFolderAdditionalOutputBaseDirs,
             StandaloneBmsRootPaths = BmsRootRegistrationStore.CaptureStandaloneRoots(settings),
-            UsePlayeruBMplay = settings.UsePlayeruBMplay,
+            PlaybackPlayer = player,
+            ExternalPlaybackProgram = PlaybackPlayerSelection.IsLaunchOnly(player) ? ExternalPlaybackProgram.Read(settings, player) : null,
             uBMplayPath = settings.uBMplayPath,
-            UsePlayerBMIIDXView = settings.UsePlayerBMIIDXView,
             BMIIDXViewPath = settings.BMIIDXViewPath,
-            UsePlayerLR2body = settings.UsePlayerLR2body,
             LR2bodyPath = ResolveLr2bodyPath(effectiveLr2RootPath, settings.LR2ConfigXmlPath),
             IsLR2BackupEnabled = settings.IsLR2BackupEnabled,
             LR2BackupTarget = settings.LR2BackupTarget,

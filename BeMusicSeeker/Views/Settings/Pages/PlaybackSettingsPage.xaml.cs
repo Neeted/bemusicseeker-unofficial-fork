@@ -23,6 +23,22 @@ public partial class PlaybackSettingsPage : UserControl
             ?? throw new InvalidOperationException("Playback settings page is not hosted by SettingsWindow.");
     }
 
+    private async void BrowseExternalPlaybackExecutable(object sender, RoutedEventArgs e)
+    {
+        SettingsWindow settingsWindow = GetSettingsWindow();
+        try
+        {
+            if (sender is SettingsPathPicker { Tag: string propertyName })
+            {
+                settingsWindow.HandleBrowseExternalPlaybackExecutable(propertyName);
+            }
+        }
+        catch (Exception exception)
+        {
+            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "external playback executable picker");
+        }
+    }
+
     private async void browseUbmplayPathButtonClick(object sender, RoutedEventArgs e)
     {
         SettingsWindow settingsWindow = GetSettingsWindow();

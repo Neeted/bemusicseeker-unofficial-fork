@@ -198,7 +198,11 @@ internal interface ISettingsDialogPlaybackRuntimePort : IAudioDeviceTestPlayback
     /// <summary>現再生を維持し、次の明示再生またはNext開始で捕捉済みの方式へ切り替えます。</summary>
     /// <param name="createPlayer">次回の新規開始時にだけ実行する、確定済み設定を捕捉したfactory。</param>
     /// <param name="supportsBmson">factoryと同じ方式の形式能力。実置換前の明示行の受付に使います。</param>
-    void UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer, bool supportsBmson);
+    /// <param name="allowsTemporaryInstall">内蔵の一時配置を利用できるかを示します。</param>
+    void UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall = true);
+
+    /// <summary>現在の再生を維持し、以降の明示開始に別窓の起動方式を使います。</summary>
+    void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program);
 
     void NotifySettingsChanged();
 }

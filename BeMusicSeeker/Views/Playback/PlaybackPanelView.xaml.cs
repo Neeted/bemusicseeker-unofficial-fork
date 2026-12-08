@@ -673,8 +673,15 @@ public partial class PlaybackPanelView : UserControl
     /// <summary>前曲ボタンのクリック回数を受け、単クリックの遅延判定または前曲への移動を開始します。</summary>
     internal void HandlePreviousButtonClick(int clickCount)
     {
-        if (DataContext is not PlaybackPanelViewModel viewModel)
+        if (DataContext is not PlaybackPanelViewModel viewModel || !viewModel.CanNavigatePlayback)
         {
+            return;
+        }
+        if (viewModel.UsesMbmplayNavigation)
+        {
+            StopPreviousButtonTimer();
+            previousButtonGesture.HandleDelayElapsed();
+            if (clickCount == 1) { viewModel.PreviousCommand.Execute(); }
             return;
         }
         PlaybackPreviousButtonAction action = previousButtonGesture.HandleClick(clickCount);
@@ -694,7 +701,7 @@ public partial class PlaybackPanelView : UserControl
     {
         StopPreviousButtonTimer();
         if (previousButtonGesture.HandleDelayElapsed() == PlaybackPreviousButtonAction.Restart
-            && DataContext is PlaybackPanelViewModel viewModel)
+            && DataContext is PlaybackPanelViewModel { CanControlPlaybackSession: true, UsesMbmplayNavigation: false } viewModel)
         {
             viewModel.RestartCommand.Execute();
         }

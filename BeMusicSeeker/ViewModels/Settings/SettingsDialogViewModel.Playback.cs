@@ -1,0 +1,175 @@
+using System;
+using System.IO;
+using System.Linq;
+using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
+
+namespace BeMusicSeeker.ViewModels;
+
+public partial class SettingsDialogViewModel
+{
+    /// <summary>一覧試聴で内蔵プレイヤーを選択します。</summary>
+    public bool UseInternalPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Internal; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Internal); }
+
+    /// <summary>一覧試聴でmBMplayを選択します。</summary>
+    public bool UsePlayerMbmplay { get => playbackPlayerCandidate == PlaybackPlayerKind.Mbmplay; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Mbmplay); }
+
+    /// <summary>一覧試聴で任意の外部プレイヤーを選択します。</summary>
+    public bool UseCustomPlaybackPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Custom; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Custom); }
+
+    /// <summary>一覧試聴でレガシーのuBMplayを選択します。</summary>
+    public bool UsePlayeruBMplay { get => playbackPlayerCandidate == PlaybackPlayerKind.Ubmplay; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Ubmplay); }
+
+    /// <summary>一覧試聴でレガシーのBMIIDXView2015を選択します。</summary>
+    public bool UsePlayerBMIIDXView { get => playbackPlayerCandidate == PlaybackPlayerKind.BmiIdxView; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.BmiIdxView); }
+
+    /// <summary>一覧試聴でレガシーのLR2を選択します。</summary>
+    public bool UsePlayerLR2body { get => playbackPlayerCandidate == PlaybackPlayerKind.Lr2; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Lr2); }
+
+    /// <summary>mBMplayの実行ファイル候補です。</summary>
+    public string MbmplayExecutablePath { get => mbmplayExecutablePath; set => EditPlaybackProgramValue(ref mbmplayExecutablePath, value, nameof(MbmplayExecutablePath)); }
+
+    /// <summary>mBMplayの再生引数候補です。</summary>
+    public string MbmplayArguments { get => mbmplayArguments; set => EditPlaybackProgramValue(ref mbmplayArguments, value, nameof(MbmplayArguments)); }
+
+    /// <summary>任意の外部プレイヤーの実行ファイル候補です。</summary>
+    public string CustomPlaybackExecutablePath { get => customPlaybackExecutablePath; set => EditPlaybackProgramValue(ref customPlaybackExecutablePath, value, nameof(CustomPlaybackExecutablePath)); }
+
+    /// <summary>任意の外部プレイヤーの再生引数候補です。</summary>
+    public string CustomPlaybackArguments { get => customPlaybackArguments; set => EditPlaybackProgramValue(ref customPlaybackArguments, value, nameof(CustomPlaybackArguments)); }
+
+    private void SelectPlaybackPlayer(bool selected, PlaybackPlayerKind kind)
+    {
+        if (selected)
+        {
+            if (playbackPlayerCandidate == kind) { return; }
+            playbackPlayerCandidate = kind;
+            CommitExternalPlayerSettings();
+        }
+        else
+        {
+            if (kind == PlaybackPlayerKind.Internal || playbackPlayerCandidate != kind) { return; }
+            // 明示的に選び直すまで、解除による内蔵候補を保存しません。
+            playbackPlayerCandidate = PlaybackPlayerKind.Internal;
+        }
+        RaisePlaybackPlayerSelectionChanged();
+        RaiseValidationStateChanged();
+    }
+
+    private void RaisePlaybackPlayerSelectionChanged()
+    {
+        RaisePropertyChanged(nameof(UseInternalPlayer));
+        RaisePropertyChanged(nameof(UsePlayerMbmplay));
+        RaisePropertyChanged(nameof(UseCustomPlaybackPlayer));
+        RaisePropertyChanged(nameof(UsePlayeruBMplay));
+        RaisePropertyChanged(nameof(UsePlayerBMIIDXView));
+        RaisePropertyChanged(nameof(UsePlayerLR2body));
+        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
+    }
+
+    private void EditPlaybackProgramValue(ref string storage, string value, string propertyName)
+    {
+        if (storage == value) { return; }
+        storage = value;
+        CommitExternalPlayerSettings();
+        RaisePropertyChanged(propertyName);
+        RaiseValidationStateChanged();
+        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
+    }
+
+    /// <summary>成立した一覧試聴の組を自動保存し、次の新規開始で使う方式として公開します。</summary>
+    internal void CommitExternalPlayerSettings()
+    {
+        if (!IsIndependentSectionEnabled || !TryGetPlaybackPlayerChanges(out (string Name, object Value)[] changes, out ExternalPlaybackProgram program)) { return; }
+        bool selectionChanged = changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value));
+        bool legacyPathsChanged = ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath
+            || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath;
+        if (!selectionChanged && !legacyPathsChanged) { return; }
+
+        if (!TryCommitSetting(nameof(UseInternalPlayer),
+            [.. changes, (nameof(Settings.uBMplayPath), externalPlayeruBMplayPath), (nameof(Settings.BMIIDXViewPath), externalPlayerBMIIDXViewPath)]))
+        {
+            RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
+            return;
+        }
+
+        if (statePort.HasActiveLibraryProfile)
+        {
+            if (program != null) { playbackRuntimePort.UseExternalProgramForNextPlayback(program); }
+            else
+            {
+                var settings = StartupSettingsSnapshot.CreateCurrent(ApplicationSettings);
+                bool usesInternalPlayer = settings.PlaybackPlayer == PlaybackPlayerKind.Internal;
+                playbackRuntimePort.UsePlayerForNextPlayback(() => playerFactoryPort.CreateBmsPlayerForSettings(settings),
+                    supportsBmson: usesInternalPlayer, allowsTemporaryInstall: usesInternalPlayer);
+            }
+        }
+        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
+    }
+
+    private (string Path, string Arguments) GetProgramCandidate(PlaybackPlayerKind kind) => kind switch
+    {
+        PlaybackPlayerKind.Mbmplay => (mbmplayExecutablePath, mbmplayArguments),
+        PlaybackPlayerKind.Custom => (customPlaybackExecutablePath, customPlaybackArguments),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private bool TryGetPlaybackPlayerChanges(out (string Name, object Value)[] changes, out ExternalPlaybackProgram program)
+    {
+        program = null;
+        changes = [];
+        if (ExternalPlayerValidationError != null) { return false; }
+        changes = PlaybackPlayerSelection.GetChanges(playbackPlayerCandidate);
+        if (PlaybackPlayerSelection.IsLaunchOnly(playbackPlayerCandidate))
+        {
+            (string path, string arguments) = GetProgramCandidate(playbackPlayerCandidate);
+            if (GetPlaybackExecutableError(path) != null ||
+                RightClickProgramActionValidator.ParseArgumentTemplate(arguments, out ExternalProgramArgumentTemplate parsed)
+                    != RightClickProgramActionValidationErrorKind.None) { return false; }
+
+            changes = [.. changes, .. PlaybackPlayerSelection.GetProgramChanges(playbackPlayerCandidate, path, arguments)];
+            program = new(playbackPlayerCandidate, path, parsed);
+        }
+        return true;
+    }
+
+    /// <summary>有効になった再生方式の保存が未完了で、再試行できることを示します。</summary>
+    public bool CanRetryExternalPlayerSettings => TryGetPlaybackPlayerChanges(out (string Name, object Value)[] changes, out _)
+        && (changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value))
+            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath
+            || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath);
+
+    private string ExternalPlayerValidationError => playbackPlayerCandidate switch
+    {
+        PlaybackPlayerKind.Ubmplay when !IsuBMplayPathValid(externalPlayeruBMplayPath) => Resources.Error_InvalidUBMPlayExecutablePath,
+        PlaybackPlayerKind.BmiIdxView when !IsBMIIDXViewPathValid(externalPlayerBMIIDXViewPath) => Resources.Error_InvalidBMIIDXViewPath,
+        PlaybackPlayerKind.Lr2 when !IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath)
+            || !lr2ConfigSession.TryResolve(ApplicationSettings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _)
+            || !File.Exists(StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath) => Resources.Error_InvalidLR2RootPath,
+        _ => null
+    };
+
+    private static string GetPlaybackExecutableError(string path)
+    {
+        RightClickProgramActionValidationErrorKind error = RightClickProgramActionValidator.ValidateExecutablePath(path);
+        if (error != RightClickProgramActionValidationErrorKind.None)
+        {
+            return RightClickProgramActionEditorRow.GetValidationMessage(error);
+        }
+        return string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)
+            && LongPathFileSystem.FileExists(path) ? null : Resources.Settings_playback_executable_invalid;
+    }
+
+    private static string GetPlaybackArgumentsError(string arguments)
+    {
+        RightClickProgramActionValidationErrorKind error = RightClickProgramActionValidator.ParseArgumentTemplate(arguments, out _);
+        return error == RightClickProgramActionValidationErrorKind.None
+            ? null : RightClickProgramActionEditorRow.GetValidationMessage(error);
+    }
+
+    private static (SettingsDeficiencyField Path, SettingsDeficiencyField Arguments) GetPlaybackProgramFields(PlaybackPlayerKind kind) =>
+        kind == PlaybackPlayerKind.Mbmplay
+            ? (SettingsDeficiencyField.MbmplayExecutable, SettingsDeficiencyField.MbmplayArguments)
+            : (SettingsDeficiencyField.CustomPlaybackExecutable, SettingsDeficiencyField.CustomPlaybackArguments);
+}

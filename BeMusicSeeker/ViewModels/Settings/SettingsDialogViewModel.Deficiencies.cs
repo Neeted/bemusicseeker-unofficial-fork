@@ -208,11 +208,19 @@ public partial class SettingsDialogViewModel
         { Add(SettingsCategory.PlayerIntegration, bmzField, GetBmzUnmetReason(bmzField)); }
         if (settings.UseExternalPanelImage && !IsStagefilePathValid(settings.StagefilePath))
         { Add(SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath); }
-        if (settings.UsePlayeruBMplay && !IsuBMplayPathValid(settings.uBMplayPath))
+        PlaybackPlayerKind playbackPlayer = PlaybackPlayerSelection.Read(settings);
+        if (PlaybackPlayerSelection.IsLaunchOnly(playbackPlayer))
+        {
+            (string path, string arguments) = PlaybackPlayerSelection.ReadProgram(settings, playbackPlayer);
+            (SettingsDeficiencyField pathField, SettingsDeficiencyField argumentsField) = GetPlaybackProgramFields(playbackPlayer);
+            if (GetPlaybackExecutableError(path) is string pathError) { Add(SettingsCategory.Playback, pathField, pathError); }
+            if (GetPlaybackArgumentsError(arguments) is string argumentsError) { Add(SettingsCategory.Playback, argumentsField, argumentsError); }
+        }
+        if (playbackPlayer == PlaybackPlayerKind.Ubmplay && !IsuBMplayPathValid(settings.uBMplayPath))
         { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay, Resources.Error_InvalidUBMPlayExecutablePath); }
-        if (settings.UsePlayerBMIIDXView && !IsBMIIDXViewPathValid(settings.BMIIDXViewPath))
+        if (playbackPlayer == PlaybackPlayerKind.BmiIdxView && !IsBMIIDXViewPathValid(settings.BMIIDXViewPath))
         { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerBMIIDXView, Resources.Error_InvalidBMIIDXViewPath); }
-        if (settings.UsePlayerLR2body)
+        if (playbackPlayer == PlaybackPlayerKind.Lr2)
         {
             if (!IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath) || !lr2ConfigSession.TryResolve(settings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _))
             { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, Resources.Error_InvalidLR2RootPath); }
@@ -341,9 +349,13 @@ public partial class SettingsDialogViewModel
             => (IsBmzScoreSourceSelected || HasBmzScoreSettingsChanges) && bmzCandidate.InvalidField == field
                 ? GetBmzUnmetReason(field) : null,
         SettingsDeficiencyField.ExternalImage => imageUseExternalPanelImage && !IsStagefilePathValid(imageStagefilePath) ? Resources.Error_InvalidStagefilePath : null,
-        SettingsDeficiencyField.PlayeruBMplay => externalPlayerUsePlayeruBMplay ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerBMIIDXView => externalPlayerUsePlayerBMIIDXView ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerLR2body => externalPlayerUsePlayerLR2body ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.MbmplayExecutable => UsePlayerMbmplay ? GetPlaybackExecutableError(mbmplayExecutablePath) : null,
+        SettingsDeficiencyField.MbmplayArguments => UsePlayerMbmplay ? GetPlaybackArgumentsError(mbmplayArguments) : null,
+        SettingsDeficiencyField.CustomPlaybackExecutable => UseCustomPlaybackPlayer ? GetPlaybackExecutableError(customPlaybackExecutablePath) : null,
+        SettingsDeficiencyField.CustomPlaybackArguments => UseCustomPlaybackPlayer ? GetPlaybackArgumentsError(customPlaybackArguments) : null,
+        SettingsDeficiencyField.PlayeruBMplay => UsePlayeruBMplay ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.PlayerBMIIDXView => UsePlayerBMIIDXView ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.PlayerLR2body => UsePlayerLR2body ? ExternalPlayerValidationError : null,
         SettingsDeficiencyField.Lr2BackupOutput => lr2BackupEnabledCandidate && ApplicationSettings.OperationModeLR2DB
             && !IsLR2BackupPathValid(ApplicationSettings.LR2BackupPath) ? Resources.Error_LR2BackupPathNotSet : null,
         _ => null

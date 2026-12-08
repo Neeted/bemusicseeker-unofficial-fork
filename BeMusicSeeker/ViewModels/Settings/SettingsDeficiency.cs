@@ -57,6 +57,14 @@ public enum SettingsDeficiencyField
     PlayerBMIIDXView,
     /// <summary>再生ページのLR2本体。</summary>
     PlayerLR2body,
+    /// <summary>mBMplayの実行ファイル欄です。</summary>
+    MbmplayExecutable,
+    /// <summary>mBMplayの再生引数欄です。</summary>
+    MbmplayArguments,
+    /// <summary>任意の外部プレイヤーの実行ファイル欄です。</summary>
+    CustomPlaybackExecutable,
+    /// <summary>任意の外部プレイヤーの再生引数欄です。</summary>
+    CustomPlaybackArguments,
     /// <summary>プレイリストページの通常出力先。</summary>
     NormalOutput,
     /// <summary>プレイリストページのROOT出力先。</summary>

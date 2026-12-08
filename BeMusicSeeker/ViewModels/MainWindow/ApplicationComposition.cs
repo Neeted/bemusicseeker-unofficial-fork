@@ -600,15 +600,15 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         {
             throw new ArgumentNullException(nameof(startupSettings));
         }
-        if (startupSettings.UsePlayeruBMplay)
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Ubmplay)
         {
             return new uBMplay(startupSettings.uBMplayPath, playerSettingsGateway, externalPlayerProcessGateway);
         }
-        if (startupSettings.UsePlayerBMIIDXView)
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.BmiIdxView)
         {
             return new BMIIDXView2015(startupSettings.BMIIDXViewPath, playerSettingsGateway, externalPlayerProcessGateway);
         }
-        if (startupSettings.UsePlayerLR2body && File.Exists(startupSettings.LR2bodyPath))
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Lr2 && File.Exists(startupSettings.LR2bodyPath))
         {
             if (createLr2PlayerConfig == null)
             {
@@ -638,7 +638,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         {
             return player;
         }
-        if (settings.UsePlayerLR2body)
+        if (settings.PlaybackPlayer == PlaybackPlayerKind.Lr2)
         {
             throw new InvalidOperationException("Configured LR2 playback player could not be created.");
         }
@@ -813,7 +813,8 @@ internal sealed class MainWindowChildComposition
             new WpfPlaybackDialogService(dialogService),
             exception => NLogWrapper.TraceLogger?.Warn(exception),
             chartFileOperations,
-            reportPlaybackSettingsSaveFailure);
+            reportPlaybackSettingsSaveFailure,
+            externalProgramLaunchGateway: externalProgramLaunchGateway);
         ChartFilters = new ChartListFilterViewModel(
             keywordSearchHistorySettingsStore,
             keywordSearchFavoritesSettingsStore);
