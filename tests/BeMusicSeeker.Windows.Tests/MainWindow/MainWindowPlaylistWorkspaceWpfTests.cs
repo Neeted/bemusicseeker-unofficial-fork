@@ -5397,7 +5397,11 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 if (system == "Summary")
                 {
                     table = (CustomTableView)fixture.Window.FindName("customTablePlaylistSummary");
-                    workspace.SetPlaylistSummaryMode(true);
+                    // 実際のツリー選択で保留中の通常一覧を失効させ、概要表の集計と表示反映を待ちます。
+                    var playlistRoot = (TreeViewItem)fixture.Window.FindName("treeViewItemPlaylist");
+                    playlistRoot.IsSelected = true;
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForPlaylistSummaryDataBuildIdleAsync(), "header-sort.summary-build");
                     viewModelSort = () => (workspace.PlaylistSummarySortParameters?.ColumnsName, workspace.PlaylistSummarySortParameters?.Direction);
                     sortOwner = workspace;
                     sortPropertyName = nameof(PlaylistWorkspaceViewModel.PlaylistSummarySortParameters);
