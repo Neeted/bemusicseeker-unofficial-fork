@@ -197,6 +197,7 @@ public partial class PlaybackPanelView : UserControl
         CancelPreviousButtonGesture();
         bool compact = subscribedPlaybackPanel?.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL) ?? false;
         SubscribePlaybackPanel(null);
+        UpdatePracticeLoopAdorner(null);
         ApplyViewerPresentation(null, compact, useTransitions: false);
     }
 
@@ -222,6 +223,7 @@ public partial class PlaybackPanelView : UserControl
         }
         var playbackPanel = dataContext as PlaybackPanelViewModel;
         SubscribePlaybackPanel(playbackPanel);
+        UpdatePracticeLoopAdorner(playbackPanel);
         ApplyPlaybackPanelState(
             playbackPanel,
             playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
@@ -320,6 +322,13 @@ public partial class PlaybackPanelView : UserControl
         if (!IsCurrentPlaybackPanelSubscription(expectedPanel, subscriptionVersion, sender))
         {
             return;
+        }
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.LoopStart)
+            or nameof(PlaybackPanelViewModel.LoopEnd)
+            or nameof(PlaybackPanelViewModel.IsPracticeLoopEnabled)
+            or nameof(PlaybackPanelViewModel.CurrentlyPlayingDuration))
+        {
+            UpdatePracticeLoopAdorner(expectedPanel);
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.PlayerPanelState))
         {

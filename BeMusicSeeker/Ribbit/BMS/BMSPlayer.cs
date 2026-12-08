@@ -50,6 +50,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
     private readonly BMSPlayerDisplayIndex displayIndex;
 
+    private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
+
     private readonly BgaNoteQueue bgaBaseNotes;
     private readonly BgaNoteQueue bgaPoorNotes;
     private readonly BgaNoteQueue bgaLayerNotes;
@@ -74,6 +76,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     /// <summary>一回だけ解析した形式共通の再生入力です。</summary>
     public PlaybackChart Chart { get; }
 
+    /// <summary>現在の曲内時刻です。手動シークの移動先が閉区間外なら曲内反復を解除します。</summary>
     public TimeSpan CurrentTime
     {
         get
@@ -85,6 +88,102 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             MoveTo(value);
         }
     }
+
+    private bool CanPractice => Duration > TimeSpan.Zero && PlayState is PlayState.Playing or PlayState.Paused;
+
+    private bool IsInsideLoop(TimeSpan time) => time >= practiceState.LoopStart && time <= practiceState.LoopEnd;
+
+    /// <summary>確定済みの反復候補と操作可否を、再生制御や音声出力を待たずに取得します。</summary>
+    internal BMSPlaybackPracticeState GetPracticeState() => Volatile.Read(ref practiceState);
+
+    private void PublishPracticeState() =>
+        PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, practiceState.IsLoopEnabled);
+
+    private void PublishPracticeState(TimeSpan? loopStart, TimeSpan? loopEnd, bool enabled)
+    {
+        if (!CanPractice)
+        {
+            ClearPracticeState();
+            return;
+        }
+
+        bool canSeekPrevious = FindMeasureDestination(forward: false).HasValue;
+        bool canSeekNext = FindMeasureDestination(forward: true).HasValue;
+        if (!practiceState.CanSetLoopPoint
+            || practiceState.LoopStart != loopStart || practiceState.LoopEnd != loopEnd
+            || practiceState.IsLoopEnabled != enabled
+            || practiceState.CanSeekPreviousMeasure != canSeekPrevious || practiceState.CanSeekNextMeasure != canSeekNext)
+        {
+            // 制御lock内で確定した値だけを公開し、表示側の読取りと定期通知はnativeの終了を待たない。
+            Volatile.Write(ref practiceState, new(loopStart, loopEnd, enabled, CanSetLoopPoint: true,
+                CanSeekPreviousMeasure: canSeekPrevious, CanSeekNextMeasure: canSeekNext));
+        }
+    }
+
+    /// <summary>再生中または一時停止中の現在時刻を、AまたはBの候補に確定します。</summary>
+    internal void SetLoopPoint(bool isStart)
+    {
+        lock (playbackControlSync)
+        {
+            if (!CanPractice)
+            {
+                return;
+            }
+            TimeSpan? loopStart = isStart ? currentTime : practiceState.LoopStart;
+            TimeSpan? loopEnd = isStart ? practiceState.LoopEnd : currentTime;
+            PublishPracticeState(loopStart, loopEnd, practiceState.IsLoopEnabled && loopStart < loopEnd);
+        }
+    }
+
+    /// <summary>順序が正しいA・Bの反復を指定状態にします。区間外で有効にするとAへ移動します。</summary>
+    internal void SetLoopEnabled(bool enabled)
+    {
+        lock (playbackControlSync)
+        {
+            if (!CanPractice || !practiceState.HasLoopRange || enabled == practiceState.IsLoopEnabled)
+            {
+                return;
+            }
+            if (enabled && !IsInsideLoop(currentTime) && practiceState.LoopStart is TimeSpan start)
+            {
+                MoveTo(start);
+            }
+            PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, enabled);
+        }
+    }
+
+    private TimeSpan? FindMeasureDestination(bool forward)
+    {
+        if (PlayState != PlayState.Paused)
+        {
+            return null;
+        }
+        TimeSpan? destination = displayIndex.FindAdjacentMeasure(currentTime, forward);
+        return destination <= Duration ? destination : null;
+    }
+
+    /// <summary>一時停止を保って、指定方向の最寄りの小節頭へ手動シークします。</summary>
+    internal void SeekAdjacentMeasure(bool forward)
+    {
+        lock (playbackControlSync)
+        {
+            if (CanPractice && FindMeasureDestination(forward) is TimeSpan destination)
+            {
+                CurrentTime = destination;
+            }
+        }
+    }
+
+    /// <summary>制御tickと同じ境界で現在時刻を取得し、その時刻を基準に手動シークします。</summary>
+    internal void SeekBy(TimeSpan offset)
+    {
+        lock (playbackControlSync)
+        {
+            CurrentTime = currentTime + offset;
+        }
+    }
+
+    private void ClearPracticeState() => Volatile.Write(ref practiceState, BMSPlaybackPracticeState.Empty);
 
     public TimeSpan BmsDuration => Chart.Duration;
 
@@ -317,6 +416,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 time = TimeSpan.Zero;
             }
+            // 自動反復は常に区間の始点へ戻るため、区間外へのシークだけが反復を解除します。
+            bool keepLoop = practiceState.IsLoopEnabled && IsInsideLoop(time);
             timer.Stop();
             ResetPlaybackState();
             currentTime = time;
@@ -330,6 +431,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 SuspendLoaders();
             }
             ApplyNoteStatistics();
+            PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, keepLoop);
         }
     }
 
@@ -407,6 +509,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         bool resetPlaybackState;
         lock (playbackControlSync)
         {
+            ClearPracticeState();
             resetPlaybackState = PlayState != PlayState.Stopped;
             if (resetPlaybackState)
             {
@@ -494,6 +597,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 PlayState = PlayState.Playing;
             }
             SuspendLoaders();
+            PublishPracticeState();
         }
     }
 
@@ -556,6 +660,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             try
             {
                 playbackControlFailure = null;
+                ClearPracticeState();
                 OnPlaybackStarting();
                 PlayState = PlayState.Playing;
                 taskTokenSource = new CancellationTokenSource();
@@ -564,6 +669,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 playbackCompletion = new Task(() => RunPlaybackAndCleanup(token));
                 playTask = playbackCompletion;
                 playbackCompletion.Start();
+                PublishPracticeState();
             }
             catch (Exception playbackFailure)
             {
@@ -579,6 +685,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 }
                 finally
                 {
+                    ClearPracticeState();
                     PlayState = PlayState.Stopped;
                     ResetTimer();
                 }
@@ -622,10 +729,20 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
                         TimeSpan wallClockTime = timerOffset
                             + TimeSpan.FromTicks((long)((float)timer.Elapsed.Ticks * playbackRate));
-                        completed = wallClockTime >= Duration;
-                        TimeSpan playbackTime = completed ? Duration : wallClockTime;
-                        OnPlaybackTick(playbackTime);
-                        ForwardTo(playbackTime);
+                        if (practiceState.IsLoopEnabled && wallClockTime >= practiceState.LoopEnd
+                            && practiceState.LoopStart is TimeSpan start)
+                        {
+                            // シーク後の時刻で出力を確認し、折返し前の時刻を譜面へ再適用しません。
+                            MoveTo(start);
+                            OnPlaybackTick(start);
+                        }
+                        else
+                        {
+                            completed = wallClockTime >= Duration;
+                            TimeSpan playbackTime = completed ? Duration : wallClockTime;
+                            OnPlaybackTick(playbackTime);
+                            ForwardTo(playbackTime);
+                        }
                     }
                 }
                 catch (OperationCanceledException exception)
@@ -653,6 +770,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                     }
                     finally
                     {
+                        ClearPracticeState();
                         PlayState = PlayState.Stopped;
                         ResetTimer();
                     }

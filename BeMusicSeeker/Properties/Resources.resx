@@ -1143,6 +1143,21 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="PlaylistProp_make_root" xml:space="preserve">
     <value>ルートフォルダにする</value>
   </data>
+  <data name="Player_PracticeSetA" xml:space="preserve">
+    <value>A を設定</value>
+  </data>
+  <data name="Player_PracticeSetB" xml:space="preserve">
+    <value>B を設定</value>
+  </data>
+  <data name="Player_PracticeRepeat" xml:space="preserve">
+    <value>A–B ループ</value>
+  </data>
+  <data name="Player_PracticePreviousMeasure" xml:space="preserve">
+    <value>前の小節</value>
+  </data>
+  <data name="Player_PracticeNextMeasure" xml:space="preserve">
+    <value>次の小節</value>
+  </data>
   <data name="Player_Use" xml:space="preserve">
     <value>使用するBMSプレイヤー: </value>
   </data>

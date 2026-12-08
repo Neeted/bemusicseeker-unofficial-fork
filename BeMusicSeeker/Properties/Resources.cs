@@ -1202,6 +1202,16 @@ public class Resources
 
     public static string Player_uBMplay_desc => ResourceManager.GetString("Player_uBMplay_desc", resourceCulture);
 
+    public static string Player_PracticeSetA => ResourceManager.GetString("Player_PracticeSetA", resourceCulture);
+
+    public static string Player_PracticeSetB => ResourceManager.GetString("Player_PracticeSetB", resourceCulture);
+
+    public static string Player_PracticeRepeat => ResourceManager.GetString("Player_PracticeRepeat", resourceCulture);
+
+    public static string Player_PracticePreviousMeasure => ResourceManager.GetString("Player_PracticePreviousMeasure", resourceCulture);
+
+    public static string Player_PracticeNextMeasure => ResourceManager.GetString("Player_PracticeNextMeasure", resourceCulture);
+
     public static string Player_Use => ResourceManager.GetString("Player_Use", resourceCulture);
 
     public static string Playlist => ResourceManager.GetString("Playlist", resourceCulture);

@@ -11,7 +11,7 @@ using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
 using Livet;
 using Livet.Commands;
-
+using Ribbit.BMS;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.ViewModels;
@@ -72,6 +72,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     private TimeSpan currentlyPlayingDuration;
 
+    private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
+
     private TimeSpan currentlyPlayingStopTime;
 
     private TimeSpan currentlyPlayingBmsDuration;
@@ -122,6 +124,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     private ViewModelCommand changePlaysideCommand;
     private ViewModelCommand increaseHighSpeedCommand;
     private ViewModelCommand decreaseHighSpeedCommand;
+    private ViewModelCommand setLoopStartCommand;
+    private ViewModelCommand setLoopEndCommand;
+    private ViewModelCommand seekPreviousMeasureCommand;
+    private ViewModelCommand seekNextMeasureCommand;
 
     private sealed class PlaybackStartObservation
     {
@@ -216,6 +222,22 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     public ViewModelCommand ChangePlaysideCommand => changePlaysideCommand ??= CreateBackgroundCommand(ChangePlayside, "PlaybackPanel.ChangePlayside");
     public ViewModelCommand IncreaseHighSpeedCommand => increaseHighSpeedCommand ??= CreateBackgroundCommand(IncreaseHighSpeed, "PlaybackPanel.IncreaseHighSpeed");
     public ViewModelCommand DecreaseHighSpeedCommand => decreaseHighSpeedCommand ??= CreateBackgroundCommand(DecreaseHighSpeed, "PlaybackPanel.DecreaseHighSpeed");
+
+    /// <summary>現曲の時刻を曲内反復のAに設定します。</summary>
+    public ViewModelCommand SetLoopStartCommand =>
+        setLoopStartCommand ??= new(() => SetLoopPoint(isStart: true), () => !shutdownStarted);
+
+    /// <summary>現曲の時刻を曲内反復のBに設定します。</summary>
+    public ViewModelCommand SetLoopEndCommand =>
+        setLoopEndCommand ??= new(() => SetLoopPoint(isStart: false), () => !shutdownStarted);
+
+    /// <summary>一時停止中に手前の小節頭へシークします。</summary>
+    public ViewModelCommand SeekPreviousMeasureCommand =>
+        seekPreviousMeasureCommand ??= new(() => SeekAdjacentMeasure(forward: false), () => !shutdownStarted);
+
+    /// <summary>一時停止中に先の小節頭へシークします。</summary>
+    public ViewModelCommand SeekNextMeasureCommand =>
+        seekNextMeasureCommand ??= new(() => SeekAdjacentMeasure(forward: true), () => !shutdownStarted);
 
     private ViewModelCommand CreateAcceptedPlaybackCommand(Func<Func<Task>> accept, string routeName) =>
         new(() => StartBackgroundPlaybackAction(accept(), routeName).ObserveFault(routeName), () => !shutdownStarted);
@@ -403,10 +425,12 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         CaptureViewerPreparation()?.Cancel();
         PublishViewerPlayback(null);
         CompleteVolumeAdjustment();
+        RaisePropertyChanged(nameof(CanToggleLoop));
         ViewModelCommand[] commands = [nextCommand, previousCommand, restartCommand, startCommand,
             stopCommand, fastForwardStartCommand, fastForwardEndCommand, fastBackwardStartCommand,
             fastBackwardEndCommand, showInfoCommand, showEffectCommand, changePlaysideCommand,
-            increaseHighSpeedCommand, decreaseHighSpeedCommand];
+            increaseHighSpeedCommand, decreaseHighSpeedCommand, setLoopStartCommand, setLoopEndCommand,
+            seekPreviousMeasureCommand, seekNextMeasureCommand];
         foreach (ViewModelCommand command in commands)
         {
             command?.RaiseCanExecuteChanged();
@@ -762,6 +786,34 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>現在の内蔵再生で正の曲長を取得済みなら、準備中でも指定時刻へシークできます。</summary>
     public bool CanSeekToPosition => HasNowPlayingChart && SupportsAbsoluteSeek && currentlyPlayingDuration > TimeSpan.Zero;
 
+    /// <summary>現曲を実内蔵プレイヤーで再生中または一時停止中で、反復候補を採れる状態です。</summary>
+    public bool CanSetLoopPoint => !shutdownStarted && PracticeState.CanSetLoopPoint;
+
+    /// <summary>反復の始点候補です。</summary>
+    public TimeSpan? LoopStart => PracticeState.LoopStart;
+
+    /// <summary>反復の終点候補です。</summary>
+    public TimeSpan? LoopEnd => PracticeState.LoopEnd;
+
+    /// <summary>現在のAとBで曲内反復を切り替えられる状態です。</summary>
+    public bool CanToggleLoop => !shutdownStarted && PracticeState.HasLoopRange;
+
+    /// <summary>現在のAとBの間の曲内反復を取得・変更します。</summary>
+    public bool IsPracticeLoopEnabled
+    {
+        get => PracticeState.IsLoopEnabled;
+        set => SetLoopEnabled(value);
+    }
+
+    /// <summary>一時停止を保って手前の小節頭へ移動できる状態です。</summary>
+    public bool CanSeekPreviousMeasure => PracticeState.CanSeekPreviousMeasure;
+
+    /// <summary>一時停止を保って先の小節頭へ移動できる状態です。</summary>
+    public bool CanSeekNextMeasure => PracticeState.CanSeekNextMeasure;
+
+    /// <summary>一回の演奏から読み取った反復候補と移動方向を、画面がまとめて使うための値です。</summary>
+    internal BMSPlaybackPracticeState PracticeState => Volatile.Read(ref practiceState);
+
     /// <summary>操作欄の方式がハイスピード変更に対応するかを示します。</summary>
     public bool CanChangeHighSpeed => ControlsPlayerKind is PlaybackPlayerKind.Ubmplay or PlaybackPlayerKind.BmiIdxView;
 
@@ -808,7 +860,11 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             bool positiveDurationChanged = (currentlyPlayingDuration > TimeSpan.Zero) != (value > TimeSpan.Zero);
             currentlyPlayingDuration = value;
             RaisePropertyChanged(nameof(CurrentlyPlayingDuration));
-            if (positiveDurationChanged) { RaisePropertyChanged(nameof(CanSeekToPosition)); }
+            if (positiveDurationChanged)
+            {
+                RaisePropertyChanged(nameof(CanSeekToPosition));
+                RefreshPracticeState();
+            }
         }
     }
 
@@ -836,6 +892,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
                 bmsPlayer.CurrentTime = value;
                 RaisePropertyChanged(nameof(CurrentlyPlayingTime));
+                RefreshPracticeState();
             }
         }
     }
@@ -2476,7 +2533,89 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 RaisePlaybackStatusPropertiesChanged();
             }
             RequirePlayer().PausePlayingBMSfileToggle();
+            RefreshPracticeState();
         }
+    }
+
+    private void SetLoopPoint(bool isStart) =>
+        RunPracticeOperation(() => CanSetLoopPoint, player => player.CaptureLoopPointSetting(isStart), changesTime: false);
+
+    private void SetLoopEnabled(bool enabled) =>
+        RunPracticeOperation(() => CanToggleLoop, player => player.CaptureLoopSwitch(enabled), changesTime: true);
+
+    private void SeekAdjacentMeasure(bool forward) =>
+        RunPracticeOperation(() => CanSetLoopPoint && IsPaused,
+            player => player.CaptureAdjacentMeasureSeek(forward), changesTime: true);
+
+#nullable enable annotations
+    private void RunPracticeOperation(Func<bool> canOperate, Func<InternalBMSAutoPlayerSoundOnly, Action?> capture, bool changesTime)
+    {
+        InternalBMSAutoPlayerSoundOnly? player;
+        Action? operation;
+        long generation;
+        lock (sessionGate)
+        {
+            player = bmsPlayer as InternalBMSAutoPlayerSoundOnly;
+            if (shutdownStarted || player == null || !canOperate())
+            {
+                return;
+            }
+            generation = playbackGeneration;
+            operation = capture(player);
+        }
+        if (operation == null)
+        {
+            return;
+        }
+
+        // 同じ内蔵アダプターで曲を替えても、受付時のエンジンだけを操作します。
+        operation();
+        lock (sessionGate)
+        {
+            if (!IsCurrentPlaybackGeneration(generation) || !ReferenceEquals(player, bmsPlayer))
+            {
+                return;
+            }
+            if (changesTime)
+            {
+                RaisePropertyChanged(nameof(CurrentlyPlayingTime));
+            }
+            RefreshPracticeState();
+        }
+    }
+#nullable restore annotations
+
+    private BMSPlaybackPracticeState ReadSessionPracticeState() =>
+        IsPlaybackReady && CanSeekToPosition && bmsPlayer is InternalBMSAutoPlayerSoundOnly player
+            ? player.GetPracticeState() : BMSPlaybackPracticeState.Empty;
+
+    private void RefreshPracticeState()
+    {
+        // 定期時刻通知は反復・小節の公開値が変化した場合だけ、現曲の状態を確定し直します。
+        if (ReferenceEquals(PracticeState, ReadSessionPracticeState()))
+        {
+            return;
+        }
+
+        BMSPlaybackPracticeState previous;
+        BMSPlaybackPracticeState state;
+        lock (sessionGate)
+        {
+            previous = practiceState;
+            state = ReadSessionPracticeState();
+            if (ReferenceEquals(previous, state))
+            {
+                return;
+            }
+            Volatile.Write(ref practiceState, state);
+        }
+        if (previous.LoopStart != state.LoopStart) { RaisePropertyChanged(nameof(LoopStart)); }
+        if (previous.LoopEnd != state.LoopEnd) { RaisePropertyChanged(nameof(LoopEnd)); }
+        if (previous.CanSetLoopPoint != state.CanSetLoopPoint) { RaisePropertyChanged(nameof(CanSetLoopPoint)); }
+        if (previous.HasLoopRange != state.HasLoopRange) { RaisePropertyChanged(nameof(CanToggleLoop)); }
+        if (previous.IsLoopEnabled != state.IsLoopEnabled) { RaisePropertyChanged(nameof(IsPracticeLoopEnabled)); }
+        if (previous.CanSeekPreviousMeasure != state.CanSeekPreviousMeasure) { RaisePropertyChanged(nameof(CanSeekPreviousMeasure)); }
+        if (previous.CanSeekNextMeasure != state.CanSeekNextMeasure) { RaisePropertyChanged(nameof(CanSeekNextMeasure)); }
     }
 
     /// <summary>再生位置を先頭へ戻す。終了受付後は player を操作しない。</summary>
@@ -2489,6 +2628,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 return;
             }
             RequirePlayer().RestartPlayingBMSfile();
+            RefreshPracticeState();
         }
     }
 
@@ -2507,6 +2647,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 RaisePlaybackStatusPropertiesChanged();
             }
             RequirePlayer().FastForwardPlayingBMSfileStart();
+            RefreshPracticeState();
         }
     }
 
@@ -2543,6 +2684,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 RaisePlaybackStatusPropertiesChanged();
             }
             RequirePlayer().FastBackwardPlayingBMSfileStart();
+            RefreshPracticeState();
         }
     }
 
@@ -2757,6 +2899,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(IsStoppedOrPaused));
         RaisePropertyChanged(nameof(IsPlaybackReady));
         RaisePropertyChanged(nameof(IsInfoAvailable));
+        RefreshPracticeState();
     }
 
     private void SetPlaybackSetting(bool currentValue, bool newValue, Action<bool> assign, string propertyName)
@@ -2794,6 +2937,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(IsInfoAvailable));
         RaisePropertyChanged(nameof(CanShowEffect));
         RaisePropertyChanged(nameof(CanChangePlayside));
+        RefreshPracticeState();
     }
 
     private void NotifyAttachedPlayerAvailabilityChanged()
@@ -3031,6 +3175,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         if (string.IsNullOrWhiteSpace(propertyName) || propertyName == nameof(IBMSPlayer.CurrentTime))
         {
             RaisePropertyChanged(nameof(CurrentlyPlayingTime));
+            RefreshPracticeState();
         }
         if (string.IsNullOrWhiteSpace(propertyName) || propertyName == nameof(IBMSPlayer.StopTime))
         {

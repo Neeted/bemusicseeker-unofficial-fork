@@ -416,6 +416,34 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
+    /// <summary>現曲のエンジンが所有する反復候補と小節移動の可否を返します。</summary>
+    internal BMSPlaybackPracticeState GetPracticeState() => _player?.GetPracticeState() ?? BMSPlaybackPracticeState.Empty;
+
+#nullable enable annotations
+    /// <summary>受付時の演奏にAまたはBを設定する操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureLoopPointSetting(bool isStart)
+    {
+        BMSAutoPlayer? player = _player;
+        return player == null ? null : () => player.SetLoopPoint(isStart);
+    }
+
+    /// <summary>受付時の演奏で反復を切り替える操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureLoopSwitch(bool enabled) => CapturePracticeSeek(player => player.SetLoopEnabled(enabled));
+
+    /// <summary>受付時の演奏で隣の小節頭へシークする操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureAdjacentMeasureSeek(bool forward) => CapturePracticeSeek(player => player.SeekAdjacentMeasure(forward));
+
+    private Action? CapturePracticeSeek(Action<BMSAutoPlayer> seek)
+    {
+        BMSAutoPlayer? player = _player;
+        return player == null ? null : () =>
+        {
+            try { seek(player); }
+            catch (Exception failure) { LogPlaybackDiagnostic(failure, "seek"); }
+        };
+    }
+#nullable restore annotations
+
     private void NotifyCurrentTimeChanged() => NotifyPropertyChangedBestEffort(nameof(CurrentTime));
 
     private void NotifyPropertyChangedBestEffort(string propertyName)
@@ -468,11 +496,11 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                                 }
                                 if (_fastForwarding)
                                 {
-                                    _player.CurrentTime += TimeSpan.FromSeconds((double)num2 * num);
+                                    _player.SeekBy(TimeSpan.FromSeconds(num2 * num));
                                 }
                                 else
                                 {
-                                    _player.CurrentTime -= TimeSpan.FromSeconds((double)num2 * num);
+                                    _player.SeekBy(TimeSpan.FromSeconds(-num2 * num));
                                 }
                                 timeSpan = elapsed;
                                 continue;
@@ -483,7 +511,6 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                             num2 = 5;
                             timeSpan = elapsed;
                         }
-                        NotifyPropertyChangedBestEffort(nameof(CurrentTime));
                         StopTime = _player.StopTime;
                         CurrentVoices = audioPlaybackRuntime.CurrentVoices;
                         MaxVoices = audioPlaybackRuntime.MaxVoices;
@@ -501,6 +528,8 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 }
                 break;
             IL_01ff:
+                // シークの表示は現曲の状態を読み直すため、監視lockの外で通知します。
+                NotifyCurrentTimeChanged();
                 Thread.Sleep(40);
             }
             while (_fastForwarding || _fastBackwarding)
@@ -662,7 +691,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             _fastBackwarding = true;
             if (_player != null)
             {
-                _player.CurrentTime -= TimeSpan.FromSeconds(1.0);
+                _player.SeekBy(TimeSpan.FromSeconds(-1.0));
             }
         }
     }
@@ -684,7 +713,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             _fastForwarding = true;
             if (_player != null)
             {
-                _player.CurrentTime += TimeSpan.FromSeconds(1.0);
+                _player.SeekBy(TimeSpan.FromSeconds(1.0));
             }
         }
     }

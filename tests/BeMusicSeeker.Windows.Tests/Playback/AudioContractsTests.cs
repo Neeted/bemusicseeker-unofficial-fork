@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -457,13 +458,13 @@ public sealed class AudioContractsTests
     }
 
     /// <summary>停止中に現曲故障と先読みfatalが重なっても両原因を保持し、実cleanup終端後に一回だけ通知する。</summary>
-    /// <remarks>実NULL_DEVICEの現曲・先読みとpanelを接続し、故障の所有と通知終端を検査する。</remarks>
+    /// <remarks>実NULL_DEVICEの現曲・先読みとpanelを接続し、tick保持中の開始・表示通知の独立と、故障の所有・通知終端を検査する。</remarks>
     [TestMethod]
     public Task CompletionOwnedPreloadFatal_AfterStopNotifiesOnceWithBothCauses() =>
         VerifyOwnedPlaybackFailureNotificationAsync(backgroundOwnsFailure: false);
 
     /// <summary>先読みfatalが故障終端を所有する場合も現曲cleanup失敗を併記し、二重通知と再開始を防ぐ。</summary>
-    /// <remarks>実NULL_DEVICEの先読みと現曲cleanupを接続し、独立原因が同じ通知へ渡ることを検査する。</remarks>
+    /// <remarks>実NULL_DEVICEの先読みと現曲cleanupを接続し、tick保持中の開始・表示通知の独立と、両原因が同じ通知へ渡ることを検査する。</remarks>
     [TestMethod]
     public Task BackgroundPreloadFatal_WithPlaybackCleanupFailureNotifiesOnce() =>
         VerifyOwnedPlaybackFailureNotificationAsync(backgroundOwnsFailure: true);
@@ -501,6 +502,8 @@ public sealed class AudioContractsTests
             var native = new ScheduledAudioFixture.FaultInjectingScheduledNativeBoundary(0, false,
                 failRemoveChannel: backgroundOwnsFailure, failStreamFree: backgroundOwnsFailure);
             CompletionObservedBmsAutoPlayer? active = null;
+            BassAudioSession? playbackSession = null;
+            bool sessionReleasedAtNotification = false;
             int starts = 0;
             SampleRate originalFrequency = BassAudioPlayer.Frequency;
             var runtime = new RecordingAudioPlaybackRuntime(events)
@@ -526,7 +529,7 @@ public sealed class AudioContractsTests
                     preparationEntered.TrySetResult();
                     preparationGate.Wait();
                     throw preloadFailure;
-                });
+                }, tickEntered.Task);
             player.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName == nameof(player.Duration) && player.Duration == TimeSpan.MinValue)
@@ -538,19 +541,34 @@ public sealed class AudioContractsTests
             {
                 Rows = new List<object> { ChartTestValues.Empty() with { Path = firstPath }, ChartTestValues.Empty() with { Path = nextPath } }
             };
-            var dialogs = new ObservedPlaybackDialogs(events);
+            var dialogs = new ObservedPlaybackDialogs(events,
+                () => sessionReleasedAtNotification = playbackSession?.IsReleased == true);
             testSettings.FolderSkipPlayMode = false;
             testSettings.SinglePlayMode = false;
             var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackDispatcher(), new MainChartListPlaybackQueue(rows),
                 new SettingsPlaybackSettingsStore(() => testSettings), dialogs, _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount),
                 new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
+            var practiceStateObserved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PropertyChangedEventHandler observeTimeAfterPanel = (_, args) =>
+            {
+                if (args.PropertyName == nameof(IBMSPlayer.CurrentTime) && !practiceStateObserved.Task.IsCompleted)
+                {
+                    practiceStateObserved.TrySetResult(panel.CanSetLoopPoint);
+                }
+            };
             Task start = panel.StartAtIndex(0);
             Task? stop = null;
             try
             {
-                await start;
+                await ObserveSignalOrFailureAsync(tickEntered.Task, start);
                 PlaybackStartOperation operation = player.Operation ?? throw new AssertFailedException("実開始操作が必要です。");
-                await ObserveSignalOrFailureAsync(tickEntered.Task, operation.Completion);
+                await ConcurrencyProbe.AssertCompletesWhileHeldAsync(start, "制御tickの保持中にも実開始が完了します。", operation.Completion);
+                playbackSession = active?.ResourceSession ?? throw new AssertFailedException("実sessionが必要です。");
+                // 開始処理がパネルの購読を確定した後に登録し、最初の時刻通知をパネルが処理した直後の値を採る。
+                player.PropertyChanged += observeTimeAfterPanel;
+                await ConcurrencyProbe.AssertCompletesWhileHeldAsync(practiceStateObserved.Task,
+                    "制御tickの保持中にもパネルが時刻通知から反復操作可否を読み取れます。", operation.Completion);
+                Assert.IsTrue(await practiceStateObserved.Task, "保持中も再生可能状態を観測できます。");
                 await ObserveSignalOrFailureAsync(preparationEntered.Task, operation.Completion);
                 if (backgroundOwnsFailure)
                 {
@@ -561,13 +579,12 @@ public sealed class AudioContractsTests
                 }
                 else
                 {
-                    BassAudioSession session = active?.ResourceSession ?? throw new AssertFailedException("実sessionが必要です。");
-                    session.PublishCallbackOutputHandle(session.MixerHandle);
-                    session.CallbackPcmRenderer = new AudioPcmRenderer(session.MixerHandle, 44100, 2,
+                    playbackSession.PublishCallbackOutputHandle(playbackSession.MixerHandle);
+                    playbackSession.CallbackPcmRenderer = new AudioPcmRenderer(playbackSession.MixerHandle, 44100, 2,
                         new CallbackPcmFixture.CallbackPcmNative { Fail = true });
-                    session.OutputProcessor = new AudioOutputProcessor(44100, 1d);
+                    playbackSession.OutputProcessor = new AudioOutputProcessor(44100, 1d);
                     IntPtr buffer = Marshal.AllocHGlobal(16);
-                    try { Assert.AreEqual(16, BassAudioPlayer.ReadPublishedCallbackOutput(session, buffer, 16)); }
+                    try { Assert.AreEqual(16, BassAudioPlayer.ReadPublishedCallbackOutput(playbackSession, buffer, 16)); }
                     finally { Marshal.FreeHGlobal(buffer); }
                     tickGate.Set();
                     await ObserveSignalOrFailureAsync(preparationCancelled.Task, operation.Completion);
@@ -580,6 +597,7 @@ public sealed class AudioContractsTests
                 Exception completionFailure = await GetTaskFailureAsync(operation.Completion);
                 if (stop != null) { await stop; }
                 Exception reported = await dialogs.Failure.Task;
+                Assert.IsTrue(sessionReleasedAtNotification, "故障した曲の実sessionを解放してから通知します。");
                 Exception[] causes = ExceptionCauses(reported).ToArray();
                 Assert.IsTrue(causes.Any(cause => ReferenceEquals(cause, preloadFailure)));
                 if (backgroundOwnsFailure)
@@ -603,8 +621,11 @@ public sealed class AudioContractsTests
             catch (Exception failure) { failures.Add(failure); }
             finally
             {
+                player.PropertyChanged -= observeTimeAfterPanel;
                 tickGate.Set();
                 preparationGate.Set();
+                tickEntered.TrySetCanceled();
+                practiceStateObserved.TrySetCanceled();
                 await CaptureTaskCompletionAsync(start, failures);
                 if (stop != null) { await CaptureTaskCompletionAsync(stop, failures); }
                 await CaptureTaskCompletionAsync(player.CloseAsync(), failures, failure => ExceptionCauses(failure).Any(cause =>
@@ -2681,7 +2702,8 @@ public sealed class AudioContractsTests
     }
 
     private sealed class ObservedInternalBmsPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime,
-        Func<string, BMSAutoPlayer> factory, Func<NextSongPreloadInput, CancellationToken, PreparedBmsSong> preparation)
+        Func<string, BMSAutoPlayer> factory, Func<NextSongPreloadInput, CancellationToken, PreparedBmsSong> preparation,
+        Task? tickEntered = null)
         : InternalBMSAutoPlayerSoundOnly(settings, runtime, autoPlayerFactory: factory, songPreparation: preparation), INextSongPreloadPlayer
     {
         internal PlaybackStartOperation? Operation { get; private set; }
@@ -2689,7 +2711,14 @@ public sealed class AudioContractsTests
             bool allowPreload, Action<Exception>? onPlaybackFailure)
         {
             Operation = BeginStart(path, onExit, allowPreload, onPlaybackFailure);
-            return Operation;
+            return tickEntered == null ? Operation : Operation with { Ready = ReadyDuringTickAsync(Operation, tickEntered) };
+        }
+
+        private static async Task ReadyDuringTickAsync(PlaybackStartOperation operation, Task tickEntered)
+        {
+            // パネルの開始後半を、実際のReadyと最初の制御tickが両方成立した時点から実行する。
+            await operation.Ready;
+            await ObserveSignalOrFailureAsync(tickEntered, operation.Completion);
         }
     }
 
@@ -2739,7 +2768,7 @@ public sealed class AudioContractsTests
         public Task DispatchAsync(Action action) { action(); return Task.CompletedTask; }
     }
 
-    private sealed class ObservedPlaybackDialogs(List<string> events) : IPlaybackDialogService
+    private sealed class ObservedPlaybackDialogs(List<string> events, Action? observeFailure = null) : IPlaybackDialogService
     {
         public void NotifySettingsSaveFailure(Exception exception) => throw new AssertFailedException("Unexpected volume save failure.", exception);
         internal TaskCompletionSource<Exception> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2754,6 +2783,7 @@ public sealed class AudioContractsTests
         public Task NotifyLibraryOperationBusyAsync() => throw new AssertFailedException("Library operation admission is outside this input.");
         public void NotifyPlaybackFailure(Exception exception)
         {
+            observeFailure?.Invoke();
             Notifications++;
             events.Add("notify");
             Failure.TrySetResult(exception);

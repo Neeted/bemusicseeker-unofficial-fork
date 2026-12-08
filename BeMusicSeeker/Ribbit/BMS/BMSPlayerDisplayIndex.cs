@@ -13,6 +13,7 @@ internal sealed class BMSPlayerDisplayIndex
 
     private readonly TimeSpan[][] countTimesByLane;
     private readonly ControlState[] controls;
+    private readonly TimeSpan[] measureStarts;
 
     /// <summary>解析で確定したレーンの時刻と、元の制御順での適用結果を索引にします。</summary>
     internal BMSPlayerDisplayIndex(PlaybackChart chart)
@@ -27,11 +28,15 @@ internal sealed class BMSPlayerDisplayIndex
                 .Select(lane => lane.Select(note => note.AbsoluteTime).ToArray())
                 .Where(times => times.Length != 0).ToArray();
             controls = IndexBmsControls(measures);
+            measureStarts = measures.Select(measure => measure.Time).ToArray();
         }
         else
         {
             countTimesByLane = [chart.CountTimes.Select(time => time.ToTimeSpan()).ToArray()];
             controls = IndexBmsonControls(chart.Controls);
+            measureStarts = chart.Controls
+                .Where(control => control.Kind is PlaybackControlKind.BarLine or PlaybackControlKind.InitialBarLine)
+                .Select(control => control.Time.ToTimeSpan()).ToArray();
         }
     }
 
@@ -65,6 +70,14 @@ internal sealed class BMSPlayerDisplayIndex
         TimeSpan elapsed = time - state.Time;
         TimeSpan stopRemaining = state.StopRemaining > elapsed ? state.StopRemaining - elapsed : TimeSpan.Zero;
         return (state.Bpm, state.Measure, stopRemaining);
+    }
+
+    /// <summary>指定方向にある最寄りの小節頭を返します。同じ時刻の小節頭はまとめて飛ばします。</summary>
+    internal TimeSpan? FindAdjacentMeasure(TimeSpan time, bool forward)
+    {
+        int boundary = FindBoundary(measureStarts, time, includeTime: forward, static item => item);
+        int index = forward ? boundary : boundary - 1;
+        return index >= 0 && index < measureStarts.Length ? measureStarts[index] : null;
     }
 
     private ControlState[] IndexBmsControls(BMSFile.Measure measures)

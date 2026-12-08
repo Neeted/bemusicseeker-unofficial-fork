@@ -816,6 +816,113 @@ public sealed class BmsRealtimeAudioSchedulerTests
         }
     }
 
+    /// <summary>曲末BからAへの最初の再生tickで、実シークが長いBGMとLNを音源途中から予約し、同じ再生が続きます。折返し内の再入pullには無音を返し、明示停止を回収します。</summary>
+    [TestMethod]
+    public async Task LoopAtDurationRestoresLongVoicesThroughNativeSeek()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("loop-at-end.bms");
+        WriteChart(path, "#WAV01 bgm.wav\n#WAV02 long-note.wav\n#00001:01\n#00051:00020002\n");
+        File.WriteAllBytes(directory.File("bgm.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 6, 0.05f)));
+        File.WriteAllBytes(directory.File("long-note.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 4, 0.1f)));
+
+        BassAudioSession session = ownedSession!;
+        const int callbackBytes = 32 * 2 * sizeof(float);
+        int originalOutputHandle = session.CallbackOutputHandle;
+        AudioPcmRenderer? originalRenderer = session.CallbackPcmRenderer;
+        AudioOutputProcessor? originalProcessor = session.OutputProcessor;
+        IntPtr buffer = IntPtr.Zero;
+        int pullCount = 0;
+        bool observeFold = false;
+        var native = new RecordingScheduledNativeBoundary(() =>
+        {
+            if (observeFold)
+            {
+                // 折返しの音声位置確定中に同じ出力境界へ再入し、新旧グラフともに聞こえないことを観測します。
+                Assert.IsTrue(session.IsCallbackOutputPaused);
+                Marshal.WriteInt32(buffer, unchecked((int)0x7fc00000));
+                int bytes = BassAudioPlayer.ReadPublishedCallbackOutput(session, buffer, callbackBytes, out int processedFrames);
+                Assert.AreEqual(callbackBytes, bytes);
+                Assert.AreEqual(0, processedFrames, "折返しの位置確定は出力を止めたまま行います。");
+                Assert.AreEqual(0, Marshal.ReadInt32(buffer));
+                pullCount++;
+            }
+        });
+        using var player = new TickObservedBmsAutoPlayer(new BMSFile(path), native);
+        Task? playback = null;
+        PlaybackTickGate? gate = null;
+        try
+        {
+            buffer = Marshal.AllocHGlobal(callbackBytes);
+            player.LoadResources();
+            Assert.AreEqual(TimeSpan.FromSeconds(6), player.Duration);
+            session.CallbackPcmRenderer = new AudioPcmRenderer(session.MixerHandle, 48000, 2);
+            session.OutputProcessor = new AudioOutputProcessor(48000, 1d);
+            session.PublishCallbackOutputHandle(session.MixerHandle);
+            Task<PlaybackStateSnapshot> firstTick = player.ArmNextStateApplication();
+            playback = player.Start();
+            await AwaitTickOrPlaybackCompletion(firstTick, playback).WaitAsync(TimeSpan.FromSeconds(5));
+            player.Pause();
+            var a = TimeSpan.FromSeconds(1);
+            player.CurrentTime = a;
+            player.SetLoopPoint(isStart: true);
+            player.CurrentTime = player.Duration;
+            player.SetLoopPoint(isStart: false);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(player.Duration, player.CurrentTime);
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+
+            int priorPositions = native.SnapshotSourcePositions().Length;
+            gate = player.BlockNextTickBeforeStateApplication();
+            Task<PlaybackStateSnapshot> applied = player.ArmSeekStateApplication(a);
+            observeFold = true;
+            player.Pause();
+
+            Task transition = await Task.WhenAny(gate.Entered, playback).WaitAsync(TimeSpan.FromSeconds(5));
+            if (transition == playback) { await playback; }
+            Assert.AreSame(gate.Entered, transition, "曲末の自然終了より先に同じ再生のtickで折り返します。");
+            Assert.AreEqual(a, await gate.Entered, "音声の健康確認を折返し後の時刻で実行します。");
+            Assert.AreEqual(a, player.CurrentTime);
+            Assert.AreEqual(PlayState.Playing, player.PlayState);
+            Assert.IsFalse(playback.IsCompleted);
+            gate.Release();
+
+            PlaybackStateSnapshot next = await AwaitStateApplicationOrPlaybackCompletion(applied, playback)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(a, next.CurrentTime, "折返し後に旧tickの曲末時刻を適用しません。");
+            long[] positions = native.SnapshotSourcePositions().Skip(priorPositions).ToArray();
+            // 48kHzのステレオfloat。BGMは0秒、LN始端は0.5秒なので、Aからの差は1秒と0.5秒です。
+            CollectionAssert.AreEquivalent(new long[] { 48000 * 2 * sizeof(float), 24000 * 2 * sizeof(float) }, positions);
+            Assert.AreEqual(2, pullCount, "折返し後に再入したpullと、二音源の位置設定が一回ずつ完了します。");
+            Assert.IsFalse(session.HasCallbackOutputFailure);
+
+            await Task.Run(player.Stop).WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+            Assert.AreEqual(PlayState.Stopped, player.PlayState);
+            Assert.IsNull(player.RealtimeScheduler);
+        }
+        finally
+        {
+            gate?.Release();
+            try
+            {
+                if (playback != null && !playback.IsCompleted)
+                {
+                    await Task.Run(player.Stop).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+            }
+            finally
+            {
+                session.SetCallbackOutputPaused(true);
+                session.PublishCallbackOutputHandle(originalOutputHandle);
+                session.CallbackPcmRenderer = originalRenderer;
+                session.OutputProcessor = originalProcessor;
+                gate?.Dispose();
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+    }
+
     /// <summary>一時停止中のスライダーseekでnative位置変更が失敗すると、再生ownerが回収を終えるまで出力を凍結し元の予約失敗で終端することを確認します。</summary>
     /// <remarks>実NULL deviceのmixer・tempo・音源所有を通すため、nativeの時計・PCM・回収まで観測します。</remarks>
     [TestMethod]
@@ -2952,7 +3059,9 @@ public sealed class BmsRealtimeAudioSchedulerTests
             "tickの時計取得後から譜面状態反映まで、制御操作は完了してはいけません。");
     }
 
-    private sealed class TickObservedBmsAutoPlayer(Ribbit.BMS.BMSFile bms) : BMSAutoPlayer(bms)
+    private sealed class TickObservedBmsAutoPlayer(
+        Ribbit.BMS.BMSFile bms, IBassScheduledMixerNativeBoundary? native = null)
+        : BMSAutoPlayer(bms, native ?? new BassMixerSourceNativeBoundary())
     {
         public CancellationToken PlaybackCancellationToken =>
             taskTokenSource?.Token ?? throw new InvalidOperationException("Playback has not started.");
@@ -3223,7 +3332,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
         public Errors LastError => inner.LastError;
     }
 
-    private sealed class RecordingScheduledNativeBoundary : IBassScheduledMixerNativeBoundary
+    private sealed class RecordingScheduledNativeBoundary(Action? afterSetPosition = null) : IBassScheduledMixerNativeBoundary
     {
         private readonly object sync = new();
         private readonly BassMixerSourceNativeBoundary inner = new();
@@ -3311,6 +3420,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
                 {
                     sourcePositions.Add(position);
                 }
+                afterSetPosition?.Invoke();
             }
             return result;
         }

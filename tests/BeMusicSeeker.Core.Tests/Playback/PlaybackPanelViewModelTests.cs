@@ -5603,6 +5603,140 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
+    /// <summary>実内蔵プレイヤーで曲替えや同じ譜面の再開始を行うと反復候補が消え、旧曲から捕捉した操作が同じアダプターの新曲へ届かないことを確認します。</summary>
+    [TestMethod]
+    public async Task PlaybackPanel_LoopCandidatesAreClearedOnChartSwitchAndStop()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string firstPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "first.bms", 120, 4);
+        string secondPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "second.bms", 120, 4);
+        ChartFile first = ChartTestValues.Empty() with { Path = firstPath };
+        ChartFile second = ChartTestValues.Empty() with { Path = secondPath };
+        var rows = new MainChartListViewModel { Rows = new List<object> { first } };
+        var dispatcher = new QueuedPlaybackUiDispatcher();
+        var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true };
+        var dialogs = new FakePlaybackDialogService();
+        InternalBMSAutoPlayerSoundOnly player = PlaybackPracticeTestSupport.CreatePlayer();
+        var panel = new PlaybackPanelViewModel(player, dispatcher,
+            new MainChartListPlaybackQueue(rows), settings, dialogs, _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
+        try
+        {
+            await panel.ExecuteTableRowActivation(0, first);
+            dispatcher.RunAll();
+            Assert.IsTrue(panel.CanSetLoopPoint);
+            panel.TogglePause();
+            Assert.IsTrue(panel.IsPaused);
+            panel.RepeatPlayMode = true;
+            panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(1);
+            Assert.AreEqual(TimeSpan.FromSeconds(1), panel.CurrentlyPlayingTime);
+            panel.SetLoopStartCommand.Execute();
+            Assert.AreEqual(TimeSpan.FromSeconds(1), panel.LoopStart);
+            panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(3);
+            panel.SetLoopEndCommand.Execute();
+            Assert.AreEqual(TimeSpan.FromSeconds(3), panel.LoopEnd);
+            Assert.IsTrue(panel.CanToggleLoop);
+            panel.IsPracticeLoopEnabled = true;
+            Assert.IsTrue(panel.IsPracticeLoopEnabled);
+            Assert.IsTrue(settings.RepeatPlay && settings.SinglePlay, "曲内反復を有効にしても一覧モードを変えません。");
+
+            Action acceptedLoopEndSetting = player.CaptureLoopPointSetting(isStart: false)
+                ?? throw new AssertFailedException("現曲の候補設定を捕捉できません。");
+            // 次曲の事前準備を使わず、候補の寿命と通常の開始・停止だけを観測します。
+            panel.RepeatPlayMode = false;
+            rows.Rows = new List<object> { first, second };
+            await panel.ExecuteTableRowActivation(1, second);
+            acceptedLoopEndSetting();
+            Assert.IsNull(player.GetPracticeState().LoopEnd, "旧曲の受付で捕捉した操作は、同じアダプターの新曲を変更しません。");
+            dispatcher.RunAll();
+            Assert.IsTrue(panel.CanSetLoopPoint);
+            Assert.IsNull(panel.LoopStart);
+            Assert.IsNull(panel.LoopEnd);
+            Assert.IsFalse(panel.IsPracticeLoopEnabled);
+            panel.SetLoopEndCommand.Execute();
+            Assert.IsNotNull(panel.LoopEnd);
+
+            Func<Task> stop = panel.AcceptStopPlayback();
+            Assert.IsNull(panel.LoopEnd, "明示停止の受付で旧演奏の候補表示が消えます。");
+            Assert.IsFalse(panel.CanSetLoopPoint);
+            await stop();
+            await panel.ExecuteTableRowActivation(1, second);
+            dispatcher.RunAll();
+            Assert.IsTrue(panel.CanSetLoopPoint);
+            Assert.IsNull(panel.LoopStart);
+            Assert.IsNull(panel.LoopEnd);
+            Assert.IsFalse(settings.RepeatPlay);
+            Assert.IsTrue(settings.SinglePlay);
+            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+        }
+        finally
+        {
+            await panel.StopPlayback();
+            dispatcher.RunAll();
+        }
+    }
+
+    /// <summary>反復OFFでA・Bを持つ内蔵演奏が単曲再生で自然終了すると、演奏の正常完了に続きパネルの候補表示と操作可否が消えます。</summary>
+    [TestMethod]
+    public async Task PlaybackPanel_LoopCandidatesAreClearedOnNaturalSinglePlayEnd()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "natural-end.bms", 120, 4);
+        ChartFile chart = ChartTestValues.Empty() with { Path = path };
+        var rows = new MainChartListViewModel { Rows = new List<object> { chart } };
+        var dispatcher = new QueuedPlaybackUiDispatcher();
+        var dialogs = new FakePlaybackDialogService();
+        var panel = new PlaybackPanelViewModel(PlaybackPracticeTestSupport.CreatePlayer(), dispatcher,
+            new MainChartListPlaybackQueue(rows), new InMemoryPlaybackSettingsStore { SinglePlay = true },
+            dialogs, _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
+        var receipt = new PlaybackInputReceipt();
+        var removedStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var removedEnd = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PropertyChangedEventHandler displayChanged = (_, e) =>
+        {
+            if (e.PropertyName == nameof(PlaybackPanelViewModel.LoopStart) && panel.LoopStart == null) { removedStart.TrySetResult(); }
+            if (e.PropertyName == nameof(PlaybackPanelViewModel.LoopEnd) && panel.LoopEnd == null) { removedEnd.TrySetResult(); }
+            if (e.PropertyName == nameof(PlaybackPanelViewModel.HasNowPlayingChart) && !panel.HasNowPlayingChart) { stopped.TrySetResult(); }
+        };
+        panel.PropertyChanged += displayChanged;
+        try
+        {
+            await panel.ExecuteTableRowActivation(0, chart, receipt: receipt);
+            dispatcher.RunAll();
+            Assert.IsNotNull(receipt.Start);
+            Assert.IsTrue(panel.CanSetLoopPoint);
+            panel.TogglePause();
+            panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(1);
+            panel.SetLoopStartCommand.Execute();
+            panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(3);
+            panel.SetLoopEndCommand.Execute();
+            panel.CurrentlyPlayingTime = panel.CurrentlyPlayingDuration;
+            Assert.AreEqual(TimeSpan.FromSeconds(1), panel.LoopStart);
+            Assert.AreEqual(TimeSpan.FromSeconds(3), panel.LoopEnd);
+            Assert.IsTrue(panel.CanToggleLoop);
+            Assert.IsFalse(panel.IsPracticeLoopEnabled);
+            Assert.IsTrue(panel.IsPaused);
+            Assert.IsFalse(receipt.Start.Completion.IsCompleted, "曲末への手動シークだけでは、一時停止中の演奏は終わりません。");
+
+            panel.TogglePause();
+            await receipt.Start.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAll(removedStart.Task, removedEnd.Task, stopped.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            dispatcher.RunAll();
+            Assert.IsNull(panel.NowPlayingChart);
+            Assert.IsNull(panel.LoopStart);
+            Assert.IsNull(panel.LoopEnd);
+            Assert.IsFalse(panel.CanSetLoopPoint || panel.CanToggleLoop || panel.CanSeekPreviousMeasure || panel.CanSeekNextMeasure);
+            Assert.IsFalse(panel.IsPracticeLoopEnabled);
+            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+        }
+        finally
+        {
+            panel.PropertyChanged -= displayChanged;
+            await panel.StopPlayback();
+            dispatcher.RunAll();
+        }
+    }
+
     /// <summary>同じ内蔵プレイヤーが次曲を準備するとき、旧曲長は表示済みでもUI配送待ちでも失効し、新曲長は開始完了前からシークに使えます。</summary>
     [TestMethod]
     [DataRow(false)]

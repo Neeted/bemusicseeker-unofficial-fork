@@ -257,6 +257,7 @@ internal static partial class BmsonPlaybackParser
         {
             BigInteger step = resolution * 4;
             generatedLineCount = checked((int)(lastPulse / step));
+            controls.Add(new PlaybackControl(pulseClock.TimeAt(BigInteger.Zero), PlaybackControlKind.InitialBarLine, 0, default));
             for (int i = 1; i <= generatedLineCount; i++)
             {
                 controls.Add(new PlaybackControl(pulseClock.TimeAt(step * i), PlaybackControlKind.BarLine, 0, default));

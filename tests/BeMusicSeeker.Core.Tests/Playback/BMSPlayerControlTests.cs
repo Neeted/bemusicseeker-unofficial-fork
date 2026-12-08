@@ -453,6 +453,206 @@ public sealed class BMSPlayerControlTests
         return path;
     }
 
+    /// <summary>BMSの小節頭へ厳密に前後移動し、#000を含め、同時刻の二つの頭を越えます。曲長に余裕があっても最終小節末を移動先に含めません。</summary>
+    [TestMethod]
+    public async Task BmsMeasureJumpsUseHeadsAndSkipCoincidentTimes()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("measure-heads.bms");
+        File.WriteAllText(path, """
+            #PLAYER 1
+            #BPM 120
+            #00011:01
+            #00102:0.00000001
+            #00111:01
+            #00211:01
+            #00311:01
+            """, Encoding.ASCII);
+
+        await CheckMeasureJumps(PlaybackChart.Load(path), hasLines: true);
+    }
+
+    /// <summary>bmsonの欠落・nullの初期線と4拍間隔を実パーサー経由で確認し、明示空は線を追加せず、明示線が同時刻なら一操作で越えます。</summary>
+    [TestMethod]
+    [DataRow("", true)]
+    [DataRow(",\"lines\":null", true)]
+    [DataRow(",\"lines\":[]", false)]
+    [DataRow(",\"lines\":[{\"y\":0},{\"y\":960},{\"y\":960},{\"y\":1920}]", true)]
+    public async Task BmsonMeasureJumpsDistinguishMissingAndExplicitLines(string lines, bool hasLines)
+    {
+        PlaybackChart chart = BmsonPlaybackFixture.Parse(
+            "{\"info\":{\"init_bpm\":120,\"resolution\":240},\"sound_channels\":[{\"notes\":[{\"x\":1,\"y\":2160}]}]"
+            + lines + "}");
+        await CheckMeasureJumps(chart, hasLines);
+    }
+
+    private static async Task CheckMeasureJumps(PlaybackChart chart, bool hasLines)
+    {
+        using var player = new PlaybackProbe(chart, playbackDuration: TimeSpan.FromSeconds(7), initialClockTime: TimeSpan.Zero);
+        player.PlaybackRate = float.Epsilon;
+        Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
+        Task playback = player.Start();
+        try
+        {
+            Assert.IsFalse(player.GetPracticeState().CanSeekNextMeasure, "Playingのときは小節移動を無効にします。");
+            player.SeekAdjacentMeasure(forward: true);
+            Assert.AreEqual(TimeSpan.Zero, player.CurrentTime);
+            player.Pause();
+            player.CurrentTime = TimeSpan.Zero;
+            Assert.IsFalse(player.GetPracticeState().CanSeekPreviousMeasure);
+            Assert.AreEqual(hasLines, player.GetPracticeState().CanSeekNextMeasure);
+            if (hasLines)
+            {
+                player.SeekAdjacentMeasure(forward: true);
+                Assert.AreEqual(TimeSpan.FromSeconds(2), player.CurrentTime);
+                player.SeekAdjacentMeasure(forward: true);
+                Assert.AreEqual(TimeSpan.FromSeconds(4), player.CurrentTime, "同時刻の線を全部越えます。");
+                Assert.IsFalse(player.GetPracticeState().CanSeekNextMeasure, "末尾には次の小節頭がありません。");
+                player.SeekAdjacentMeasure(forward: true);
+                Assert.AreEqual(TimeSpan.FromSeconds(4), player.CurrentTime);
+                player.SeekAdjacentMeasure(forward: false);
+                Assert.AreEqual(TimeSpan.FromSeconds(2), player.CurrentTime);
+                player.SeekAdjacentMeasure(forward: false);
+                Assert.AreEqual(TimeSpan.Zero, player.CurrentTime, "前方から初期線へ戻れます。");
+                player.CurrentTime = TimeSpan.FromSeconds(3);
+                player.SeekAdjacentMeasure(forward: false);
+                Assert.AreEqual(TimeSpan.FromSeconds(2), player.CurrentTime, "小節途中からは現在小節の頭です。");
+            }
+            else
+            {
+                player.CurrentTime = TimeSpan.FromSeconds(3);
+                Assert.IsFalse(player.GetPracticeState().CanSeekPreviousMeasure);
+                Assert.IsFalse(player.GetPracticeState().CanSeekNextMeasure);
+                player.SeekAdjacentMeasure(forward: false);
+                player.SeekAdjacentMeasure(forward: true);
+                Assert.AreEqual(TimeSpan.FromSeconds(3), player.CurrentTime);
+            }
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+        }
+        finally
+        {
+            player.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+        }
+    }
+
+    /// <summary>正曲長のPlay/Pauseで採った候補は片端ずつ表示でき、区間の両境界・反転・区間外シーク・明示停止・同一譜面の再開始で契約どおりに変わります。</summary>
+    [TestMethod]
+    public async Task LoopCandidatesAndManualSeekFollowTheClosedInterval()
+    {
+        using var directory = new TemporaryDirectory();
+        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)),
+            playbackDuration: TimeSpan.FromSeconds(10), initialClockTime: TimeSpan.Zero);
+        player.PlaybackRate = float.Epsilon;
+        player.SetLoopPoint(isStart: true);
+        Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
+        Task playback = player.Start();
+        var a = TimeSpan.FromSeconds(2);
+        var b = TimeSpan.FromSeconds(4);
+        try
+        {
+            player.CurrentTime = a;
+            player.SetLoopPoint(isStart: true);
+            Assert.AreEqual(a, player.GetPracticeState().LoopStart);
+            Assert.IsNull(player.GetPracticeState().LoopEnd);
+            player.SetLoopEnabled(true);
+            Assert.IsFalse(player.GetPracticeState().IsLoopEnabled);
+
+            player.Pause();
+            player.CurrentTime = b;
+            player.SetLoopPoint(isStart: false);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(b, player.CurrentTime, "閉区間のBからONにしても、一時停止中は時刻を変えません。");
+            player.CurrentTime = a;
+            Assert.IsTrue(player.GetPracticeState().IsLoopEnabled);
+            player.CurrentTime = b;
+            Assert.IsTrue(player.GetPracticeState().IsLoopEnabled);
+            player.CurrentTime = TimeSpan.FromSeconds(3);
+            player.SetLoopPoint(isStart: true);
+            Assert.IsTrue(player.GetPracticeState().IsLoopEnabled, "正順の再設定で反復を維持します。");
+            player.CurrentTime = b;
+            player.SetLoopPoint(isStart: true);
+            Assert.IsFalse(player.GetPracticeState().IsLoopEnabled, "同値の候補は保持して反復を解除します。");
+            Assert.AreEqual(b, player.GetPracticeState().LoopStart);
+            player.CurrentTime = TimeSpan.FromSeconds(5);
+            player.SetLoopPoint(isStart: true);
+            Assert.AreEqual(TimeSpan.FromSeconds(5), player.GetPracticeState().LoopStart);
+            Assert.AreEqual(b, player.GetPracticeState().LoopEnd);
+            Assert.IsFalse(player.GetPracticeState().HasLoopRange, "逆順の候補は保持します。");
+
+            player.CurrentTime = a;
+            player.SetLoopPoint(isStart: true);
+            Assert.IsFalse(player.GetPracticeState().IsLoopEnabled, "正順に戻しても再度ONにする操作が必要です。");
+            player.SetLoopEnabled(true);
+            player.SeekBy(TimeSpan.FromSeconds(-1));
+            Assert.AreEqual(TimeSpan.FromSeconds(1), player.CurrentTime);
+            Assert.IsFalse(player.GetPracticeState().IsLoopEnabled);
+            Assert.AreEqual(a, player.GetPracticeState().LoopStart);
+            Assert.AreEqual(b, player.GetPracticeState().LoopEnd);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(a, player.CurrentTime, "範囲外からONにした時だけ直ちにAへ移動します。");
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            player.SetLoopEnabled(false);
+            Assert.IsFalse(player.GetPracticeState().IsLoopEnabled);
+            Assert.AreEqual(a, player.CurrentTime);
+
+            player.Pause();
+            player.CurrentTime = TimeSpan.FromSeconds(5);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(a, player.CurrentTime);
+            Assert.AreEqual(PlayState.Playing, player.PlayState, "区間外からの有効化でも再生中の状態を保ちます。");
+        }
+        finally
+        {
+            player.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+        }
+
+        Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
+        playback = player.Start();
+        try
+        {
+            BMSPlaybackPracticeState restarted = player.GetPracticeState();
+            Assert.IsTrue(restarted.CanSetLoopPoint);
+            Assert.IsNull(restarted.LoopStart);
+            Assert.IsNull(restarted.LoopEnd);
+            Assert.IsFalse(restarted.IsLoopEnabled);
+        }
+        finally
+        {
+            player.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+        }
+    }
+
+    /// <summary>演奏時計が動作中でも曲長0なら端点設定と小節移動を受け付けません。</summary>
+    [TestMethod]
+    public async Task PracticeActionsRequirePositiveDuration()
+    {
+        using var directory = new TemporaryDirectory();
+        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)),
+            playbackDuration: TimeSpan.Zero, initialClockTime: TimeSpan.FromSeconds(-1));
+        player.PlaybackRate = float.Epsilon;
+        Task playback = player.Start();
+        try
+        {
+            Assert.AreEqual(PlayState.Playing, player.PlayState);
+            player.SetLoopPoint(isStart: true);
+            player.SetLoopPoint(isStart: false);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
+            player.Pause();
+            player.SeekAdjacentMeasure(forward: true);
+            Assert.AreEqual(TimeSpan.Zero, player.CurrentTime);
+            Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
+        }
+        finally
+        {
+            player.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+        }
+    }
+
     private sealed class PlaybackProbe(
         PlaybackChart bms,
         Exception? playbackFailure = null,
