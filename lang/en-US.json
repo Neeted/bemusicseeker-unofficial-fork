@@ -1,5 +1,6 @@
 {
-  "Settings_playback_mbmplay_description": "Opens BMS charts in a separate window. Use Previous, Next, and Stop in the playback panel.",
+  "Settings_playback_mbmplay_bmson": "Also play bmson charts",
+  "Settings_playback_mbmplay_description": "Opens BMS charts in a separate window. If your version supports bmson, you can enable it below. Use Previous, Next, and Stop in the playback panel.",
   "Settings_playback_custom_description": "Opens BMS and bmson charts in a separate window using the player you specify.",
   "Settings_playback_custom_player": "Custom external player",
   "Settings_playback_legacy_players": "Players (legacy)",

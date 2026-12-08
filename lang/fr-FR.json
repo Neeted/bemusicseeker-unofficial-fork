@@ -1,5 +1,6 @@
 {
-  "Settings_playback_mbmplay_description": "Ouvre les partitions BMS dans une fenêtre séparée. Les boutons Précédent, Suivant et Arrêter du panneau de lecture sont disponibles.",
+  "Settings_playback_mbmplay_bmson": "Lire aussi les partitions bmson",
+  "Settings_playback_mbmplay_description": "Ouvre les partitions BMS dans une fenêtre séparée. Si votre version prend en charge le format bmson, vous pouvez aussi activer sa lecture. Les boutons Précédent, Suivant et Arrêter du panneau de lecture sont disponibles.",
   "Settings_playback_custom_description": "Ouvre les partitions BMS et bmson dans une fenêtre séparée avec le lecteur que vous indiquez.",
   "Settings_playback_custom_player": "Lecteur externe personnalisé",
   "Settings_playback_legacy_players": "Lecteurs (anciens)",

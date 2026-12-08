@@ -848,6 +848,9 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsFalse(legacyPlayer.IsChecked == true);
                 var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
                 Assert.AreEqual("{filePath}", mbmplayArguments.Text);
+                var bmsonCheck = (CheckBox)page.FindName("MbmplayPlaysBmsonCheckBox");
+                Assert.AreEqual(false, bmsonCheck.IsChecked);
+                bmsonCheck.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 EditField(mbmplayArguments, "--mBMplay {filePath}");
                 custom.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -883,6 +886,7 @@ public sealed class SettingsDialogBehaviorTests
                 Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
                 Assert.AreEqual(PlaybackPlayerKind.Custom, PlaybackPlayerSelection.Read(reloaded));
                 Assert.AreEqual("{filePath}", reloaded.MbmplayArguments, "別方式に入力した候補は便乗保存しません。");
+                Assert.IsFalse(reloaded.MbmplayPlaysBmson);
                 using var restored = SettingsDialogHarness.Create(reloaded);
                 Assert.IsTrue(restored.Dialog.UseCustomPlaybackPlayer);
                 Assert.AreEqual(executable, restored.Dialog.CustomPlaybackExecutablePath);
@@ -898,6 +902,36 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(executable, started.FileName);
                 CollectionAssert.AreEqual(new[] { "--preview", chart }, started.ArgumentList.ToArray());
                 Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
+
+                mbmplay.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(true, bmsonCheck.IsChecked);
+                var mbmplayPicker = (BeMusicSeeker.Views.Settings.SettingsPathPicker)page.FindName("MbmplayExecutablePicker");
+                mbmplayPicker.ApplyTemplate();
+                EditField((TextBox)mbmplayPicker.Template.FindName("PART_PathEditor", mbmplayPicker), executable);
+                string bmsonPath = Path.Combine(directory.Path, "preview song.bmson");
+                File.WriteAllText(bmsonPath, "{}");
+                ChartFile bmsonChart = ChartTestValues.Empty() with { Path = bmsonPath, Kind = ChartFileKind.Bmson };
+                owner.MainChartList.Rows = new List<object> { bmsonChart };
+                owner.MainChartList.SelectedIndex = 0;
+                int expectedStarts = starter.Starts.Length;
+                foreach (bool enabled in new[] { true, false })
+                {
+                    bmsonCheck.SetCurrentValue(ToggleButton.IsCheckedProperty, enabled);
+                    Settings saved = TestSettingsFactory.OpenSettings(configPath);
+                    using var reopened = SettingsDialogHarness.Create(saved);
+                    Assert.IsTrue(reopened.Dialog.UsePlayerMbmplay);
+                    Assert.AreEqual(enabled, reopened.Dialog.MbmplayPlaysBmson);
+                    Assert.AreEqual(enabled, StartupSettingsSnapshot.CreateCurrent(saved).ExternalPlaybackProgram.CanOpen(bmsonChart));
+                    Assert.AreEqual(expectedStarts, starter.Starts.Length);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.HandlePlayButton(null), "bmson playback after settings change");
+                    if (enabled)
+                    {
+                        expectedStarts++;
+                        CollectionAssert.AreEqual(new[] { "--mBMplay", bmsonPath }, starter.Starts.Last().ArgumentList.ToArray());
+                    }
+                    Assert.AreEqual(expectedStarts, starter.Starts.Length);
+                }
             }
             finally
             {
@@ -915,6 +949,27 @@ public sealed class SettingsDialogBehaviorTests
             binding.UpdateSource();
             TestUiDispatcherHost.ProcessQueuedPresentation();
         }
+    }
+
+    /// <summary>bmson再生設定がない既存のmBMplay設定は、プレイヤーの選択を保ってbmsonを無効にします。</summary>
+    [TestMethod]
+    public void ExternalPlayerSettings_MbmplayWithoutBmsonSettingDefaultsToOff()
+    {
+        using var directory = new TemporaryDirectory(CaseWorkspace, "old-mbmplay");
+        string configPath = Path.Combine(directory.Path, "user.config");
+        Settings values = OpenPersistedSettings(directory.Path);
+        values.ExternalPlaybackPlayer = nameof(PlaybackPlayerKind.Mbmplay);
+        values.MbmplayExecutablePath = Path.Combine(directory.Path, "mBMplay.exe");
+        values.MbmplayPlaysBmson = true;
+        values.Save();
+        var document = XDocument.Load(configPath);
+        document.Descendants("setting").Single(setting => (string?)setting.Attribute("name") == nameof(Settings.MbmplayPlaysBmson)).Remove();
+        document.Save(configPath);
+
+        var startup = StartupSettingsSnapshot.CreateCurrent(TestSettingsFactory.OpenSettings(configPath));
+        Assert.AreEqual(PlaybackPlayerKind.Mbmplay, startup.PlaybackPlayer);
+        Assert.AreEqual(values.MbmplayExecutablePath, startup.ExternalPlaybackProgram.ExecutablePath);
+        Assert.IsFalse(startup.ExternalPlaybackProgram.SupportsBmson);
     }
 
     /// <summary>追加設定の存在しない旧XMLから、四つの選択とそれぞれの実行ファイル設定を実際の設定画面と起動用設定へ復元します。</summary>
@@ -941,7 +996,7 @@ public sealed class SettingsDialogBehaviorTests
             var document = XDocument.Load(configPath);
             document.Descendants("setting").Where(setting => (string?)setting.Attribute("name")
                 is nameof(Settings.ExternalPlaybackPlayer) or nameof(Settings.MbmplayExecutablePath) or nameof(Settings.MbmplayArguments)
-                or nameof(Settings.CustomPlaybackExecutablePath) or nameof(Settings.CustomPlaybackArguments)).Remove();
+                or nameof(Settings.MbmplayPlaysBmson) or nameof(Settings.CustomPlaybackExecutablePath) or nameof(Settings.CustomPlaybackArguments)).Remove();
             document.Save(configPath);
 
             Settings reloaded = TestSettingsFactory.OpenSettings(configPath);

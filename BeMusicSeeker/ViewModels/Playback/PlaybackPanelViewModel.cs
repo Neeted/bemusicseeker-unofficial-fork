@@ -1711,7 +1711,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
         PlaybackModeSnapshot modes = CapturePlaybackModes();
         int index = MovePlaybackIndex(origin, direction, count, modes.RepeatPlay);
         var cursor = new PlaybackCandidateCursor(index, count, direction, modes, origin, GetPlaybackFolderIdentity(selected.Chart));
-        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, supportsBmson: false, allowsTemporaryInstall: false, program);
+        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, program.SupportsBmson, allowsTemporaryInstall: false, program);
         if (candidate.Chart != null)
         {
             await LaunchExternalPlaybackAsync(program, candidate, generation, acceptedStopEpoch).ConfigureAwait(false);
@@ -2762,7 +2762,7 @@ public sealed class PlaybackPanelViewModel : ViewModel,
     internal void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program)
     {
         ArgumentNullException.ThrowIfNull(program);
-        lock (sessionGate) { nextPlayerRequest = new NextPlaybackPlayerRequest(null, !program.IsMbmplay, AllowsTemporaryInstall: false, program); }
+        lock (sessionGate) { nextPlayerRequest = new NextPlaybackPlayerRequest(null, program.SupportsBmson, AllowsTemporaryInstall: false, program); }
         NotifyPlaybackControlAvailabilityChanged();
     }
 

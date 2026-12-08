@@ -3869,9 +3869,11 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>追加方式の明示入力はmBMplayの四形式と任意方式のbmsonを起動し、ファイル位置を独立の引数へ展開します。対応しない行を別行へ置き換えません。</summary>
+    /// <summary>mBMplayのbmson再生設定を行起動と再生ボタンに適用します。任意の外部プレイヤーでは常にbmsonを開けます。</summary>
     [TestMethod]
-    public async Task ExternalPlayback_ExplicitLaunchUsesOnlyRequestedChartAndExpandsArguments()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExternalPlayback_ExplicitLaunchUsesOnlyRequestedChartAndExpandsArguments(bool mbmplayPlaysBmson)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string executable = workspace.GetPath("external player.exe");
@@ -3891,23 +3893,26 @@ public sealed class PlaybackPanelViewModelTests
         PlaybackPanelViewModel panel = CreateExternalPlaybackPanel(player, list, starter, dialogs);
         try
         {
-            panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}"));
+            panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}", mbmplayPlaysBmson));
             for (int index = 0; index < 4; index++)
             {
                 await panel.HandleTableRowActivation(index, charts[index]);
             }
             await panel.HandleTableRowActivation(4, charts[4]);
+            list.SelectedIndex = 4;
+            await panel.HandlePlayButton(null);
             list.SelectedIndex = 5;
             await panel.HandlePlayButton(null);
-            CollectionAssert.AreEqual(paths[..4], starter.Starts.Select(info => info.ArgumentList.Single()).ToArray());
+            string[] expectedMbmplayPaths = mbmplayPlaysBmson ? [.. paths[..4], paths[4], paths[4]] : paths[..4];
+            CollectionAssert.AreEqual(expectedMbmplayPaths, starter.Starts.Select(info => info.ArgumentList.Single()).ToArray());
 
             panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Custom, executable,
                 "--input=\"{filePath}\" \"two words\" \"\""));
             list.SelectedIndex = 4;
             await panel.HandlePlayButton(null);
             await panel.HandlePlayButton(null);
-            Assert.AreEqual(6, starter.Starts.Length);
-            foreach (ProcessStartInfo? request in starter.Starts.Skip(4))
+            Assert.AreEqual(expectedMbmplayPaths.Length + 2, starter.Starts.Length);
+            foreach (ProcessStartInfo? request in starter.Starts.Skip(expectedMbmplayPaths.Length))
             {
                 Assert.AreEqual(executable, request.FileName);
                 Assert.AreEqual(workspace.RootDirectory, request.WorkingDirectory);
@@ -3918,7 +3923,7 @@ public sealed class PlaybackPanelViewModelTests
             Func<Task> accepted = panel.AcceptStartPlayback(forceNewPlay: false);
             list.Rows = charts.Where(chart => chart != charts[4]).Cast<object>().ToList();
             await accepted();
-            Assert.AreEqual(6, starter.Starts.Length);
+            Assert.AreEqual(expectedMbmplayPaths.Length + 2, starter.Starts.Length);
             Assert.IsNull(panel.NowPlayingChart);
             Assert.IsFalse(panel.IsPlaying);
             Assert.AreEqual(TimeSpan.Zero, panel.CurrentlyPlayingDuration);
@@ -3936,14 +3941,16 @@ public sealed class PlaybackPanelViewModelTests
 
     /// <summary>mBMplayの前後送りは現在選択、フォルダ送り、端のrepeatを使い、明示停止は譜面なしで -t だけを送ります。</summary>
     [TestMethod]
-    public async Task ExternalPlayback_MbmplayNavigationAndExplicitStopUseSeparateArguments()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExternalPlayback_MbmplayNavigationAndExplicitStopUseSeparateArguments(bool mbmplayPlaysBmson)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string executable = workspace.GetPath("mBMplay.exe");
         File.WriteAllBytes(executable, []);
         string install = workspace.GetPath("install");
         Directory.CreateDirectory(install);
-        string[] paths = [.. new[] { "a/first.bms", "b/second.bme", "b/same.pms", "c/pending.bms", "d/last.bml" }
+        string[] paths = [.. new[] { "a/first.bms", "b/second.bme", "b/same.pms", "c/pending.bmson", "d/optional.bmson", "e/last.bml" }
             .Select(path => workspace.GetPath(path))];
         foreach (string path in paths)
         {
@@ -3955,6 +3962,7 @@ public sealed class PlaybackPanelViewModelTests
             Rows = paths.Select((path, index) => (object)(ChartTestValues.Empty() with
             {
                 Path = path,
+                Kind = index is 3 or 4 ? ChartFileKind.Bmson : ChartFileKind.Bms,
                 InstallDestination = index == 3 ? install : null
             })).ToList()
         };
@@ -3964,30 +3972,37 @@ public sealed class PlaybackPanelViewModelTests
         PlaybackPanelViewModel panel = CreateExternalPlaybackPanel(new FakeBmsPlayer(), list, starter, dialogs, modes);
         try
         {
-            panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "--preview {filePath}"));
+            panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "--preview {filePath}", mbmplayPlaysBmson));
             list.SelectedIndex = -1;
             await panel.Next();
             await panel.Previous();
             Assert.AreEqual(0, starter.Starts.Length);
             list.SelectedIndex = 1;
             await panel.Next();
-            Assert.AreEqual(4, list.SelectedIndex);
+            int forwardIndex = mbmplayPlaysBmson ? 4 : 5;
+            Assert.AreEqual(forwardIndex, list.SelectedIndex);
+            list.SelectedIndex = 5;
+            await panel.Previous();
+            int backwardIndex = mbmplayPlaysBmson ? 4 : 2;
+            Assert.AreEqual(backwardIndex, list.SelectedIndex);
+            list.SelectedIndex = 5;
             await panel.Next();
-            Assert.AreEqual(1, starter.Starts.Length);
+            Assert.AreEqual(2, starter.Starts.Length);
             modes.RepeatPlay = true;
             await panel.Next();
             Assert.AreEqual(0, list.SelectedIndex);
             await panel.Previous();
-            Assert.AreEqual(4, list.SelectedIndex);
+            Assert.AreEqual(5, list.SelectedIndex);
             list.SelectedIndex = -1;
             await panel.HandleStopButton();
             await panel.StopPlayback(closeProcess: true);
-            CollectionAssert.AreEqual(new[] { "--preview", paths[4] }, starter.Starts[0].ArgumentList.ToArray());
-            CollectionAssert.AreEqual(new[] { "--preview", paths[0] }, starter.Starts[1].ArgumentList.ToArray());
-            CollectionAssert.AreEqual(new[] { "--preview", paths[4] }, starter.Starts[2].ArgumentList.ToArray());
-            CollectionAssert.AreEqual(new[] { "-t" }, starter.Starts[3].ArgumentList.ToArray());
+            CollectionAssert.AreEqual(new[] { "--preview", paths[forwardIndex] }, starter.Starts[0].ArgumentList.ToArray());
+            CollectionAssert.AreEqual(new[] { "--preview", paths[backwardIndex] }, starter.Starts[1].ArgumentList.ToArray());
+            CollectionAssert.AreEqual(new[] { "--preview", paths[0] }, starter.Starts[2].ArgumentList.ToArray());
+            CollectionAssert.AreEqual(new[] { "--preview", paths[5] }, starter.Starts[3].ArgumentList.ToArray());
+            CollectionAssert.AreEqual(new[] { "-t" }, starter.Starts[4].ArgumentList.ToArray());
             Assert.IsTrue(starter.Starts.All(request => request.FileName == executable));
-            Assert.AreEqual(4, starter.Starts.Length);
+            Assert.AreEqual(5, starter.Starts.Length);
             Assert.AreEqual(0, dialogs.TemporaryPlaybackRequiresInternalPlayerCount);
         }
         finally
@@ -3995,23 +4010,24 @@ public sealed class PlaybackPanelViewModelTests
             panel.BeginShutdown();
             await panel.CloseForShutdown();
         }
-        Assert.AreEqual(4, starter.Starts.Length, "終了処理はmBMplayへ -t を送らない。");
+        Assert.AreEqual(5, starter.Starts.Length, "終了処理はmBMplayへ -t を送らない。");
     }
 
     /// <summary>追加二方式では仮配置必須の行を通知一件で拒否し、別行を開きません。配置先が不在の保留譜面は元パスを開きます。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ExternalPlayback_ExplicitTemporaryChartRejectsWithoutCopyOrAlternateStart(bool mbmplay)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ExternalPlayback_ExplicitTemporaryChartRejectsWithoutCopyOrAlternateStart(bool mbmplay, bool playBmson)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string executable = workspace.GetPath("external.exe");
-        string path = workspace.GetPath("pending.bms");
+        string path = workspace.GetPath(playBmson ? "pending.bmson" : "pending.bms");
         string nextPath = workspace.GetPath("next.bms");
         string destination = workspace.GetPath("install");
         Directory.CreateDirectory(destination);
         foreach (string file in new[] { executable, path, nextPath }) { File.WriteAllBytes(file, []); }
-        ChartFile pending = ChartTestValues.Empty() with { Path = path, InstallDestination = destination };
+        ChartFile pending = ChartTestValues.Empty() with { Path = path, Kind = playBmson ? ChartFileKind.Bmson : ChartFileKind.Bms, InstallDestination = destination };
         ChartFile next = ChartTestValues.Empty() with { Path = nextPath };
         var list = new MainChartListViewModel { Rows = new List<object> { pending, next }, SelectedIndex = 0 };
         var starter = new RecordingExternalProgramStarter();
@@ -4020,7 +4036,7 @@ public sealed class PlaybackPanelViewModelTests
         try
         {
             panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(
-                mbmplay ? PlaybackPlayerKind.Mbmplay : PlaybackPlayerKind.Custom, executable, "{filePath}"));
+                mbmplay ? PlaybackPlayerKind.Mbmplay : PlaybackPlayerKind.Custom, executable, "{filePath}", playBmson));
             await panel.HandleTableRowActivation(0, pending);
             Assert.AreEqual(1, dialogs.TemporaryPlaybackRequiresInternalPlayerCount);
             await panel.HandlePlayButton(null);
@@ -4217,10 +4233,10 @@ public sealed class PlaybackPanelViewModelTests
         new(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(list), settings ?? new(),
             dialogs, _ => Assert.Fail("Unexpected invalid chart."), new ChartFileOperationSynchronizer(), externalProgramLaunchGateway: starter.Gateway);
 
-    private static ExternalPlaybackProgram CreateExternalPlaybackProgram(PlaybackPlayerKind kind, string executablePath, string arguments)
+    private static ExternalPlaybackProgram CreateExternalPlaybackProgram(PlaybackPlayerKind kind, string executablePath, string arguments, bool mbmplayPlaysBmson = false)
     {
         Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse(arguments, out ExternalProgramArgumentTemplate template, out _));
-        return new(kind, executablePath, template);
+        return new(kind, executablePath, template, mbmplayPlaysBmson);
     }
 
     /// <summary>行起動からの一時改名が共有禁止handleで失敗すると一回通知し、開始通知なしで停止して元入力と既存宛先を保全することを確認します。</summary>

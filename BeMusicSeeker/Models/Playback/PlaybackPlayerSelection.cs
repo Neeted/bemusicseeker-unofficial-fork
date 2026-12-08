@@ -48,13 +48,14 @@ internal static class PlaybackPlayerSelection
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
-    /// <summary>指定した方式の実行ファイルと引数だけを保存対象にします。</summary>
-    internal static (string Name, object Value)[] GetProgramChanges(PlaybackPlayerKind kind, string path, string arguments) => kind switch
+    /// <summary>選択中の方式の実行ファイル・引数と、mBMplayでのbmson再生設定を保存対象にします。</summary>
+    internal static (string Name, object Value)[] GetProgramChanges(PlaybackPlayerKind kind, string path, string arguments, bool mbmplayPlaysBmson) => kind switch
     {
         PlaybackPlayerKind.Mbmplay =>
         [
             (nameof(Settings.MbmplayExecutablePath), path),
-            (nameof(Settings.MbmplayArguments), arguments)
+            (nameof(Settings.MbmplayArguments), arguments),
+            (nameof(Settings.MbmplayPlaysBmson), mbmplayPlaysBmson)
         ],
         PlaybackPlayerKind.Custom =>
         [
@@ -65,17 +66,20 @@ internal static class PlaybackPlayerSelection
     };
 }
 
-/// <summary>次の別窓起動に使う確定済みの実行ファイルと解析済みの再生引数です。</summary>
-internal sealed record ExternalPlaybackProgram(PlaybackPlayerKind Kind, string ExecutablePath, ExternalProgramArgumentTemplate Arguments)
+/// <summary>次の別窓起動に使う確定済みの実行ファイル、解析済みの再生引数、対応形式の設定です。</summary>
+internal sealed record ExternalPlaybackProgram(PlaybackPlayerKind Kind, string ExecutablePath, ExternalProgramArgumentTemplate Arguments, bool MbmplayPlaysBmson = false)
 {
     /// <summary>譜面を指定せず操作できるmBMplayの停止と、一覧からの手動送りを扱えるかを示します。</summary>
     internal bool IsMbmplay => Kind == PlaybackPlayerKind.Mbmplay;
+
+    /// <summary>任意の外部プレイヤー、またはbmsonを有効にしたmBMplayでbmsonを開けます。</summary>
+    internal bool SupportsBmson => !IsMbmplay || MbmplayPlaysBmson;
 
     /// <summary>別窓で開けるローカル譜面の形式とファイル拡張子を確認します。</summary>
     internal bool CanOpen(ChartFile chart) =>
         ChartFileKindResolver.IsSupportedChartFilePath(chart.Path)
         && (chart.Kind == ChartFileKind.Bmson
-            ? !IsMbmplay && ChartFileKindResolver.IsBmsonFilePath(chart.Path)
+            ? SupportsBmson && ChartFileKindResolver.IsBmsonFilePath(chart.Path)
             : !ChartFileKindResolver.IsBmsonFilePath(chart.Path));
 
     /// <summary>保存済みの再生引数を起動時に読み込みます。無効な引数では指定の方式の起動を拒否します。</summary>
@@ -83,6 +87,6 @@ internal sealed record ExternalPlaybackProgram(PlaybackPlayerKind Kind, string E
     {
         (string path, string arguments) = PlaybackPlayerSelection.ReadProgram(settings, kind);
         RightClickProgramActionValidator.ParseArgumentTemplate(arguments, out ExternalProgramArgumentTemplate parsed);
-        return new(kind, path, parsed);
+        return new(kind, path, parsed, settings.MbmplayPlaysBmson);
     }
 }

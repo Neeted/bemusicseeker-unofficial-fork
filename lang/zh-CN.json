@@ -1,5 +1,6 @@
 {
-  "Settings_playback_mbmplay_description": "在单独的窗口中打开 BMS 系列谱面。可以使用播放面板上的上一张、下一张和停止按钮。",
+  "Settings_playback_mbmplay_bmson": "也播放 bmson 谱面",
+  "Settings_playback_mbmplay_description": "在单独的窗口中打开 BMS 系列谱面。如果所用版本支持 bmson，也可以启用 bmson 播放。可以使用播放面板上的上一张、下一张和停止按钮。",
   "Settings_playback_custom_description": "在指定播放器的单独窗口中打开 BMS 系列及 bmson 谱面。",
   "Settings_playback_custom_player": "自定义外部播放器",
   "Settings_playback_legacy_players": "播放器（旧版）",

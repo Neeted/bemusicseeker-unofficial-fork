@@ -4032,6 +4032,9 @@ public class Resources
 
     public static string Tooltip_mbmplay_previous => ResourceManager.GetString("Tooltip_mbmplay_previous", resourceCulture);
 
+    /// <summary>mBMplayでbmsonも再生する選択肢の表示名です。</summary>
+    public static string Settings_playback_mbmplay_bmson => ResourceManager.GetString("Settings_playback_mbmplay_bmson", resourceCulture);
+
     public static string Settings_playback_mbmplay_description => ResourceManager.GetString("Settings_playback_mbmplay_description", resourceCulture);
 
     public static string Settings_playback_custom_description => ResourceManager.GetString("Settings_playback_custom_description", resourceCulture);

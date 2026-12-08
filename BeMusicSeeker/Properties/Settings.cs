@@ -369,6 +369,16 @@ internal sealed class Settings : ApplicationSettingsBase
         set => this[nameof(MbmplayArguments)] = value;
     }
 
+    /// <summary>bmson対応版のmBMplayへbmson譜面を渡すかを示します。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("False")]
+    public bool MbmplayPlaysBmson
+    {
+        get => (bool)this[nameof(MbmplayPlaysBmson)];
+        set => this[nameof(MbmplayPlaysBmson)] = value;
+    }
+
     /// <summary>任意の外部プレイヤーの実行ファイルのパスです。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]

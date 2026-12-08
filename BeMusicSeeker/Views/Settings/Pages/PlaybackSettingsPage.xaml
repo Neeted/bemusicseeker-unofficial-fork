@@ -23,6 +23,8 @@
                                     ValidationStatus="{Binding FieldReasonStatuses[MbmplayArguments], Mode=OneWay}">
               <TextBox x:Name="MbmplayArgumentsEditor" Text="{Binding MbmplayArguments, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
             </settings:SettingsField>
+            <CheckBox x:Name="MbmplayPlaysBmsonCheckBox" Margin="0,8,0,0" IsChecked="{Binding MbmplayPlaysBmson, Mode=TwoWay}"
+                      Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_mbmplay_bmson, Mode=OneWay}" />
           </StackPanel>
         </StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}">

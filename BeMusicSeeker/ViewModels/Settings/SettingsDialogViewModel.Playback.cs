@@ -33,6 +33,9 @@ public partial class SettingsDialogViewModel
     /// <summary>mBMplayの再生引数候補です。</summary>
     public string MbmplayArguments { get => mbmplayArguments; set => EditPlaybackProgramValue(ref mbmplayArguments, value, nameof(MbmplayArguments)); }
 
+    /// <summary>mBMplayへbmson譜面を渡すかを選ぶ設定候補です。</summary>
+    public bool MbmplayPlaysBmson { get => mbmplayPlaysBmson; set => EditPlaybackProgramValue(ref mbmplayPlaysBmson, value, nameof(MbmplayPlaysBmson)); }
+
     /// <summary>任意の外部プレイヤーの実行ファイル候補です。</summary>
     public string CustomPlaybackExecutablePath { get => customPlaybackExecutablePath; set => EditPlaybackProgramValue(ref customPlaybackExecutablePath, value, nameof(CustomPlaybackExecutablePath)); }
 
@@ -68,9 +71,9 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
     }
 
-    private void EditPlaybackProgramValue(ref string storage, string value, string propertyName)
+    private void EditPlaybackProgramValue<T>(ref T storage, T value, string propertyName)
     {
-        if (storage == value) { return; }
+        if (Equals(storage, value)) { return; }
         storage = value;
         CommitExternalPlayerSettings();
         RaisePropertyChanged(propertyName);
@@ -128,8 +131,8 @@ public partial class SettingsDialogViewModel
                 RightClickProgramActionValidator.ParseArgumentTemplate(arguments, out ExternalProgramArgumentTemplate parsed)
                     != RightClickProgramActionValidationErrorKind.None) { return false; }
 
-            changes = [.. changes, .. PlaybackPlayerSelection.GetProgramChanges(playbackPlayerCandidate, path, arguments)];
-            program = new(playbackPlayerCandidate, path, parsed);
+            changes = [.. changes, .. PlaybackPlayerSelection.GetProgramChanges(playbackPlayerCandidate, path, arguments, mbmplayPlaysBmson)];
+            program = new(playbackPlayerCandidate, path, parsed, mbmplayPlaysBmson);
         }
         return true;
     }

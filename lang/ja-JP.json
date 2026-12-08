@@ -1,5 +1,6 @@
 {
-  "Settings_playback_mbmplay_description": "BMS系の譜面を別窓で開きます。再生パネルの前・次・停止ボタンが使えます。",
+  "Settings_playback_mbmplay_bmson": "bmson も再生する",
+  "Settings_playback_mbmplay_description": "BMS系の譜面を別窓で開きます。bmson 対応版を使う場合は、bmson も有効にできます。再生パネルの前・次・停止ボタンが使えます。",
   "Settings_playback_custom_description": "BMS系・bmsonの譜面を、指定したプレイヤーの別窓で開きます。",
   "Settings_playback_custom_player": "任意の外部プレイヤー",
   "Settings_playback_legacy_players": "プレイヤー (レガシー)",

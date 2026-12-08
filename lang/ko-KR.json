@@ -1,5 +1,6 @@
 {
-  "Settings_playback_mbmplay_description": "BMS 계열 채보를 별도 창에서 엽니다. 재생 패널의 이전, 다음, 정지 버튼을 사용할 수 있습니다.",
+  "Settings_playback_mbmplay_bmson": "bmson 채보도 재생",
+  "Settings_playback_mbmplay_description": "BMS 계열 채보를 별도 창에서 엽니다. bmson을 지원하는 버전에서는 bmson 재생도 켤 수 있습니다. 재생 패널의 이전, 다음, 정지 버튼을 사용할 수 있습니다.",
   "Settings_playback_custom_description": "BMS 계열 및 bmson 채보를 지정한 플레이어의 별도 창에서 엽니다.",
   "Settings_playback_custom_player": "사용자 지정 외부 플레이어",
   "Settings_playback_legacy_players": "플레이어 (레거시)",

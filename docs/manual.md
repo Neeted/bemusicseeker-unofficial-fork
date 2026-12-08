@@ -292,7 +292,7 @@ Choose how to play charts from the list.
 | Player | When to use it |
 | --- | --- |
 | Internal player (sound only) | Preview BMS and bmson audio. Select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. |
-| mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
+| mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
 
 List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.

@@ -29,6 +29,7 @@ public partial class SettingsDialogViewModel
     private PlaybackPlayerKind playbackPlayerCandidate;
     private string mbmplayExecutablePath;
     private string mbmplayArguments;
+    private bool mbmplayPlaysBmson;
     private string customPlaybackExecutablePath;
     private string customPlaybackArguments;
     private bool imageUseExternalPanelImage;
@@ -54,6 +55,7 @@ public partial class SettingsDialogViewModel
         externalPlayerBMIIDXViewPath = ApplicationSettings.BMIIDXViewPath;
         playbackPlayerCandidate = PlaybackPlayerSelection.Read(ApplicationSettings);
         (mbmplayExecutablePath, mbmplayArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Mbmplay);
+        mbmplayPlaysBmson = ApplicationSettings.MbmplayPlaysBmson;
         (customPlaybackExecutablePath, customPlaybackArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Custom);
         imageUseExternalPanelImage = ApplicationSettings.UseExternalPanelImage;
         imageStagefilePath = ApplicationSettings.StagefilePath;
@@ -178,6 +180,7 @@ public partial class SettingsDialogViewModel
         RaisePlaybackPlayerSelectionChanged();
         RaisePropertyChanged(nameof(MbmplayExecutablePath));
         RaisePropertyChanged(nameof(MbmplayArguments));
+        RaisePropertyChanged(nameof(MbmplayPlaysBmson));
         RaisePropertyChanged(nameof(CustomPlaybackExecutablePath));
         RaisePropertyChanged(nameof(CustomPlaybackArguments));
         RaisePropertyChanged(nameof(UseExternalPanelImage));

@@ -293,7 +293,7 @@ beatoraja ディレクトリを指定すると、直下の `config_sys.json` か
 | プレイヤー | 用途と設定 |
 | --- | --- |
 | 内蔵プレイヤー（音声のみ） | BMS・bmson の音声を試聴します。保留画面で譜面を `INSTL DST` に仮配置して試聴するときは、この方式を選びます。 |
-| mBMplay | `mBMplay.exe` を指定すると、BMS・BME・BML・PMS を別ウィンドウで開きます。通常の引数は `{filePath}` です。BGA を読み込まない場合は `-nobga {filePath}` を指定します。 |
+| mBMplay | `mBMplay.exe` を指定すると、BMS・BME・BML・PMS を別ウィンドウで開きます。bmson 対応版を使う場合は「bmson も再生する」をオンにすると、bmson 譜面も開けます。既定はオフです。通常の引数は `{filePath}` です。BGA を読み込まない場合は `-nobga {filePath}` を指定します。 |
 | 任意の外部プレイヤー | この画面で実行ファイルと引数を指定します。`{filePath}` は選択譜面の絶対パスに置き換わります。bmson も、指定したプログラムが対応していれば開けます。 |
 
 「プレイヤー (レガシー)」の uBMplay、BMIIDXView2015、LR2 による一覧再生は非推奨です。今後、この連携に不具合が見つかっても修正する予定はありません。可能であれば mBMplay などに移行してください。
