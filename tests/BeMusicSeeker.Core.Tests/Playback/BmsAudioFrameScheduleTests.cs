@@ -115,7 +115,7 @@ public sealed class BmsAudioFrameScheduleTests
         Assert.AreEqual(TimeSpan.FromTicks(-20), atFrameZero[0].AbsoluteTime);
         Assert.AreEqual(0L, atFrameZero[0].StartFrame);
 
-        BmsAudioFrameEvent[] wavTwo = schedule.GetEventsForWavIndex(2).ToArray();
+        BmsAudioFrameEvent[] wavTwo = schedule.Events.Where(item => item.WavIndex == 2).ToArray();
         Assert.AreEqual(3, wavTwo.Length);
         Assert.AreEqual(0L, wavTwo[0].StartFrame);
         Assert.AreEqual(1L, wavTwo[0].NextSameIndexStartFrame);
@@ -130,6 +130,51 @@ public sealed class BmsAudioFrameScheduleTests
         Assert.AreEqual(TimeSpan.FromTicks(-20), schedule.Events[0].AbsoluteTime);
         Assert.AreEqual(300, wavTwo[1].AbsoluteTime.Ticks);
     }
+
+    /// <summary>
+    /// 過去の長音とシーク直前の別音を、途中に多数の終了済み短音があっても発音順に復元する。
+    /// 物理EOFと同WAVの打切りがシーク位置に一致する音は除き、同位置から始まる複数の音は先行予約側だけに残す。
+    /// </summary>
+    [TestMethod]
+    public void SeekCandidatesKeepStableOverlapsAcrossExpiredBlocksAndSplitAtTheSeekFrame()
+    {
+        const int rate = 10000;
+        const int ticksPerFrame = 1000;
+        (TemporaryDirectory directory, BMSFile bms) = CreateChart();
+        using TemporaryDirectory directoryCleanup = directory;
+        BMSFile.Chart chart = bms.Measures[0];
+        chart.Note1PVis01.Clear();
+        Add(chart.Bgm, chart, 2, BMSFile.Chart.Note.NoteType.BGM, 0);
+        Add(chart.Bgm, chart, 1, BMSFile.Chart.Note.NoteType.BGM, 0);
+        Add(chart.Bgm, chart, 4, BMSFile.Chart.Note.NoteType.BGM, 0);
+        for (int frame = 1; frame <= 270; frame++)
+        {
+            Add(chart.Bgm, chart, 3, BMSFile.Chart.Note.NoteType.BGM, frame * ticksPerFrame);
+        }
+        Add(chart.Bgm, chart, 5, BMSFile.Chart.Note.NoteType.BGM, 280 * ticksPerFrame);
+        Add(chart.Bgm, chart, 7, BMSFile.Chart.Note.NoteType.BGM, 290 * ticksPerFrame);
+        Add(chart.Bgm, chart, 4, BMSFile.Chart.Note.NoteType.BGM, 300 * ticksPerFrame);
+        Add(chart.Bgm, chart, 6, BMSFile.Chart.Note.NoteType.BGM, 300 * ticksPerFrame);
+
+        BmsAudioResource sustain = CreateAudioResource(rate, 450);
+        BmsAudioResource shortSound = CreateAudioResource(rate, 1);
+        BmsAudioResource physicalEof = CreateAudioResource(rate * 2, 39); // 20出力frameなので、280からframe 300で終わる。
+        BmsAudioResource recent = CreateAudioResource(rate, 20);
+        var schedule = BmsAudioFrameSchedule.Create(PlaybackChart.FromBms(bms), rate,
+            [null, sustain, sustain, shortSound, sustain, physicalEof, sustain, recent]);
+
+        CollectionAssert.AreEqual(new[] { (2, 0L), (1, 0L), (4, 0L), (5, 280L), (7, 290L) },
+            schedule.GetSeekCandidates(299).Select(item => (item.WavIndex, item.StartFrame)).ToArray());
+        CollectionAssert.AreEqual(new[] { (2, 0L), (1, 0L), (7, 290L) },
+            schedule.GetSeekCandidates(300).Select(item => (item.WavIndex, item.StartFrame)).ToArray());
+        CollectionAssert.AreEqual(new[] { 4, 6 }, schedule.Events.Skip(schedule.LowerBoundStartFrame(300))
+            .TakeWhile(item => item.StartFrame == 300).Select(item => item.WavIndex).ToArray());
+        CollectionAssert.AreEqual(new[] { (2, 0L), (1, 0L), (7, 290L), (4, 300L), (6, 300L) },
+            schedule.GetSeekCandidates(301).Select(item => (item.WavIndex, item.StartFrame)).ToArray());
+    }
+
+    private static BmsAudioResource CreateAudioResource(int rate, int frameCount) =>
+        new("test.wav", new DecodedAudio(rate, AudioChannelLayout.CreateBassOutput(1), new float[frameCount]), 1);
 
     private static (TemporaryDirectory Directory, BMSFile Bms) CreateChart()
     {

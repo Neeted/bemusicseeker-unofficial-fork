@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.TestSupport.Wpf;
 using Ribbit.BMS;
 using Ribbit.Media;
 
@@ -10,6 +11,121 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class BMSPlayerControlTests
 {
+    /// <summary>実BMSの通常前進・前後シークで、DP同時打点・LN両端・密度窓・BPMとSTOP・終端小節を時刻の手計算と照合します。</summary>
+    [TestMethod]
+    public async Task BmsDisplayRestoresStatisticsAndControlsDuringPlaybackAndSeek()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("display-chart.bms");
+        File.WriteAllText(path, """
+            #PLAYER 3
+            #BPM 120
+            #BPM01 60
+            #STOP01 24
+            #WAV01 key.wav
+            #00011:0001000000000100
+            #00021:0001000000000000
+            #00052:00010001
+            #00031:0100
+            #000D1:0100
+            #00008:00000100
+            #00009:00000100
+            #00111:01
+            #00103:7800
+            #00202:0.00000001
+            #00211:01
+            #00208:01
+            """, Encoding.ASCII);
+        // 1小節目の半分で60 BPMに変化し、STOP24が0.5秒続きます。
+        // 次の小節の始点は3.5秒で120 BPM、最後の微小小節は丸めにより全体が5.5秒の同一tickです。
+        var expected = new (long Ticks, int Combo, int Density, int Measure, double Bpm, long StopTicks)[]
+        {
+            (0, 0, 0, 0, 120, 0),
+            (2_499_999, 0, 0, 0, 120, 0),
+            (2_500_000, 2, 2, 0, 120, 0),
+            (5_000_000, 3, 3, 0, 120, 0),
+            (9_999_999, 3, 3, 0, 120, 0),
+            (10_000_000, 3, 3, 0, 60, 5_000_000),
+            (12_500_000, 3, 3, 0, 60, 2_500_000),
+            (12_500_001, 3, 1, 0, 60, 2_499_999),
+            (14_999_999, 3, 1, 0, 60, 1),
+            (15_000_000, 3, 1, 0, 60, 0),
+            (15_000_001, 3, 0, 0, 60, 0),
+            (25_000_000, 5, 2, 0, 60, 0),
+            (35_000_000, 6, 3, 1, 120, 0),
+            (35_000_001, 6, 1, 1, 120, 0),
+            (54_999_999, 6, 0, 1, 120, 0),
+            (55_000_000, 7, 1, 2, 60, 0)
+        };
+        var chart = PlaybackChart.Load(path);
+        Assert.AreEqual(TimeSpan.FromTicks(expected[^1].Ticks), chart.Duration);
+        using var player = new PlaybackProbe(chart, playbackDuration: chart.Duration, initialClockTime: TimeSpan.Zero);
+        player.PlaybackRate = float.Epsilon;
+        int expectedPeak = 0;
+
+        void AssertDisplay(int row)
+        {
+            (long ticks, int combo, int density, int measure, double bpm, long stopTicks) = expected[row];
+            string context = $"曲内時刻 {ticks} ticks";
+            expectedPeak = Math.Max(expectedPeak, density);
+            Assert.AreEqual(TimeSpan.FromTicks(ticks), player.CurrentTime, context);
+            Assert.AreEqual(combo, player.Combo, context);
+            Assert.AreEqual((double)density, player.NoteDensity, context);
+            Assert.AreEqual((double)expectedPeak, player.NoteDensityMax, context);
+            Assert.AreEqual(measure, player.CurrentMeasure, context);
+            Assert.AreEqual(bpm, player.CurrentBpm, context);
+            Assert.AreEqual(TimeSpan.FromTicks(stopTicks), player.StopTime, context);
+        }
+
+        Task<TimeSpan> initial = player.ArmNextTimeApplication();
+        Task playback = player.Start();
+
+        Task AwaitClockApplicationAsync(long ticks)
+        {
+            Task application = player.SetClockAndArmNextTimeApplication(TimeSpan.FromTicks(ticks));
+            return TestUiDispatcherHost.AwaitNotificationAsync(application, playback, $"曲内時刻 {ticks} ticks の反映");
+        }
+
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(initial, playback, "曲内時刻 0 ticks の初回反映");
+            AssertDisplay(0);
+            for (int i = 1; i < expected.Length - 1; i++)
+            {
+                await AwaitClockApplicationAsync(expected[i].Ticks);
+                AssertDisplay(i);
+            }
+
+            foreach (int i in new[] { 6, 2, 12, 7 })
+            {
+                player.CurrentTime = TimeSpan.FromTicks(expected[i].Ticks);
+                AssertDisplay(i);
+            }
+            await AwaitClockApplicationAsync(expected[9].Ticks);
+            AssertDisplay(9);
+
+            await AwaitClockApplicationAsync(chart.Duration.Ticks);
+            await playback;
+            AssertDisplay(expected.Length - 1);
+
+            player.CurrentTime = TimeSpan.Zero;
+            AssertDisplay(0);
+            player.CurrentTime = chart.Duration + TimeSpan.FromTicks(1);
+            AssertDisplay(expected.Length - 1);
+        }
+        finally
+        {
+            player.Stop();
+            try
+            {
+                await playback;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+
     /// <summary>bmsonの通常／LN衝突を登録順で数え、時刻境界の前後と後退seekでもcomboを二重加算・欠落させない。</summary>
     [TestMethod]
     [DataRow("normal-ln", new long[] { 4800000 })]
@@ -31,6 +147,24 @@ public sealed class BMSPlayerControlTests
             Assert.AreEqual(expectedTicks.Count(tick => tick < boundary), player.Combo, "境界直前と戻りseekの進行");
             player.CurrentTime = TimeSpan.FromTicks(boundary);
             Assert.AreEqual(expectedTicks.Count(tick => tick <= boundary), player.Combo, "境界の進行");
+        }
+    }
+
+    /// <summary>bmsonの半tickの打点を表示上の偶数tickへ丸め、曲末の同tick打点を漏らさず巻き戻します。</summary>
+    [TestMethod]
+    public void BmsonDisplayRoundsCountTimesToEvenTicksBeforeSeek()
+    {
+        PlaybackChart chart = BmsonPlaybackFixture.Parse("""
+            {"info":{"init_bpm":5000000},"sound_channels":[{"notes":[{"x":1,"y":1},{"x":1,"y":3},{"x":1,"y":5}]}]}
+            """);
+        // 1pulseが0.5 tickなので、打点の実時刻0.5、1.5、2.5 tickは表示上の0、2、2 tickになります。
+        using var player = new PlaybackProbe(chart, playbackDuration: chart.Duration);
+        player.LoadResources();
+        foreach ((long ticks, int combo) in new[] { (0L, 1), (1L, 1), (2L, 3), (0L, 1) })
+        {
+            player.CurrentTime = TimeSpan.FromTicks(ticks);
+            Assert.AreEqual(combo, player.Combo, $"曲内時刻 {ticks} ticks");
+            Assert.AreEqual((double)combo, player.NoteDensity, $"曲内時刻 {ticks} ticks");
         }
     }
 
@@ -137,11 +271,11 @@ public sealed class BMSPlayerControlTests
         }
     }
 
-    /// <summary>bmsonの論理ノート・BPM・STOPを進行と戻りseekへ反映し、自然終了は表示終端を保ったまま実cleanup完了まで待つ。</summary>
+    /// <summary>bmsonの論理ノートと、同時刻のBPM・STOP・小節線を巻き戻しでも復元し、自然終了は表示終端を保ったまま実cleanup完了まで待ちます。</summary>
     [TestMethod]
     public async Task BmsonDisplayCountsLogicalPositionsAndNaturalCompletionWaitsForCleanup()
     {
-        PlaybackChart chart = BmsonPlaybackFixture.Parse("{\"info\":{\"init_bpm\":120},\"sound_channels\":[{\"notes\":[{\"x\":1,\"y\":0,\"l\":240},{\"x\":2,\"y\":120}]}],\"bpm_events\":[{\"y\":240,\"bpm\":60}],\"stop_events\":[{\"y\":240,\"duration\":240}]}");
+        PlaybackChart chart = BmsonPlaybackFixture.Parse("{\"info\":{\"init_bpm\":120},\"sound_channels\":[{\"notes\":[{\"x\":1,\"y\":0,\"l\":240},{\"x\":2,\"y\":120}]}],\"bpm_events\":[{\"y\":240,\"bpm\":60}],\"stop_events\":[{\"y\":240,\"duration\":240}],\"lines\":[{\"y\":240}]}");
         using var cleanupGate = new ManualResetEventSlim(initialState: false);
         using var player = new PlaybackProbe(chart, playbackDuration: chart.Duration, initialClockTime: chart.Duration,
             cleanupGate: cleanupGate);
@@ -152,8 +286,12 @@ public sealed class BMSPlayerControlTests
         Assert.AreEqual(3, player.Combo);
         Assert.AreEqual(60d, player.CurrentBpm);
         Assert.AreEqual(TimeSpan.FromSeconds(1), player.StopTime);
+        Assert.AreEqual(1, player.CurrentMeasure);
         player.CurrentTime = TimeSpan.FromSeconds(0.25);
         Assert.AreEqual(2, player.Combo);
+        Assert.AreEqual(120d, player.CurrentBpm);
+        Assert.AreEqual(TimeSpan.Zero, player.StopTime);
+        Assert.AreEqual(0, player.CurrentMeasure);
         player.PlaybackRate = float.Epsilon;
         Task playback = player.Start();
         try
@@ -171,6 +309,8 @@ public sealed class BMSPlayerControlTests
 
         Assert.AreEqual(chart.Duration, player.CurrentTime);
         Assert.AreEqual(3, player.Combo);
+        Assert.AreEqual(1, player.CurrentMeasure);
+        Assert.AreEqual(TimeSpan.Zero, player.StopTime);
         Assert.AreEqual(1, player.CleanupCount);
         Assert.AreEqual(PlayState.Stopped, player.PlayState);
     }

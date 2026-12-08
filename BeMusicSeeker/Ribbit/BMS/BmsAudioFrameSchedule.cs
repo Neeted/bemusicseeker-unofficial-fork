@@ -15,7 +15,7 @@ namespace Ribbit.BMS;
 /// <param name="StableOrder">同frameでの解析順です。</param>
 /// <param name="SourceStartFrame">共有PCM内の絶対開始位置です。</param>
 /// <param name="SourceEndFrame">bmsonの有限source終端です。BMSのnullは元EOFです。</param>
-/// <param name="EndFrame">bmsonで一度解決した実出力終端です。予約・seek・長さ・Writerで共用します。</param>
+/// <param name="EndFrame">音源の準備時に解決した排他的な出力終端です。bmsonでは曲長とWriterにも使います。</param>
 internal readonly record struct BmsAudioFrameEvent(
     int WavIndex,
     TimeSpan AbsoluteTime,
@@ -29,18 +29,38 @@ internal readonly record struct BmsAudioFrameEvent(
 /// <summary>譜面の発音対象を実効sample rateへ一度だけ量子化した変更不能scheduleです。</summary>
 internal sealed class BmsAudioFrameSchedule
 {
+    private const int SeekBlockSize = 32;
     private readonly BmsAudioFrameEvent[] events;
     private readonly ReadOnlyCollection<BmsAudioFrameEvent> readOnlyEvents;
-    private readonly IReadOnlyDictionary<int, BmsAudioFrameEvent[]> eventsByWavIndex;
+    private readonly int seekLeafBase;
+    private readonly long[] latestSeekFrameByNode;
 
     private BmsAudioFrameSchedule(int sampleRate, BmsAudioFrameEvent[] events)
     {
         SampleRate = sampleRate;
         this.events = events;
         readOnlyEvents = Array.AsReadOnly(events);
-        eventsByWavIndex = events
-            .GroupBy(item => item.WavIndex)
-            .ToDictionary(group => group.Key, group => group.ToArray());
+
+        // 固定長ブロックごとの最大値を木にする。古いBGMが鳴り続けても、途中の終了済みブロックはまとめて飛ばせる。
+        int blockCount = (int)((events.Length + (long)SeekBlockSize - 1) / SeekBlockSize);
+        seekLeafBase = 1;
+        while (seekLeafBase < blockCount)
+        {
+            seekLeafBase *= 2;
+        }
+        latestSeekFrameByNode = new long[2 * seekLeafBase];
+        Array.Fill(latestSeekFrameByNode, -1L);
+        for (int index = 0; index < events.Length; index++)
+        {
+            int leaf = seekLeafBase + index / SeekBlockSize;
+            // 終端を解決できなかった発音は、復元時の音源判定と既存の診断を残す。
+            long latestFrame = events[index].EndFrame is long end ? end - 1 : long.MaxValue;
+            latestSeekFrameByNode[leaf] = System.Math.Max(latestSeekFrameByNode[leaf], latestFrame);
+        }
+        for (int node = seekLeafBase - 1; node > 0; node--)
+        {
+            latestSeekFrameByNode[node] = System.Math.Max(latestSeekFrameByNode[2 * node], latestSeekFrameByNode[2 * node + 1]);
+        }
     }
 
     /// <summary>このscheduleを量子化した実効input mixer sample rateです。</summary>
@@ -61,7 +81,9 @@ internal sealed class BmsAudioFrameSchedule
     /// <param name="bms">分岐解決済みの譜面。</param>
     /// <param name="sampleRate">実際のinput mixer sample rate。</param>
     /// <returns>衝突を正規化した不変発音schedule。</returns>
-    internal static BmsAudioFrameSchedule Create(BMSFile bms, int sampleRate)
+    internal static BmsAudioFrameSchedule Create(BMSFile bms, int sampleRate) => Create(bms, sampleRate, resources: null);
+
+    private static BmsAudioFrameSchedule Create(BMSFile bms, int sampleRate, IReadOnlyList<BmsAudioResource?>? resources)
     {
         ArgumentNullException.ThrowIfNull(bms);
         if (sampleRate <= 0)
@@ -115,21 +137,31 @@ internal sealed class BmsAudioFrameSchedule
             long? nextStart = nextStartByIndex.TryGetValue(item.WavIndex, out long nextFrame)
                 ? nextFrame
                 : null;
-            normalized[index] = item with { NextSameIndexStartFrame = nextStart };
+            item = item with { NextSameIndexStartFrame = nextStart };
+            if (resources != null && (uint)item.WavIndex < (uint)resources.Count)
+            {
+                long frameCount = resources[item.WavIndex]?.GetOutputFrameCount(sampleRate) ?? 0;
+                // 元のchecked加算が失敗する場合は、予約または波形準備まで診断を遅らせる。
+                if (item.StartFrame <= long.MaxValue - frameCount)
+                {
+                    item = item with { EndFrame = GetBmsEndFrame(item, frameCount) };
+                }
+            }
+            normalized[index] = item;
             nextStartByIndex[item.WavIndex] = item.StartFrame;
         }
 
         return new BmsAudioFrameSchedule(sampleRate, normalized);
     }
 
-    /// <summary>bmsonの継続列を量子化前に連結し、独立voiceのsource窓と実EOFを一回だけ解決します。実出力のないvoiceは除きます。</summary>
+    /// <summary>準備済みの音源から発音の終端を解決します。bmsonでは継続列を量子化前に連結し、実出力のないvoiceを除きます。</summary>
     internal static BmsAudioFrameSchedule Create(PlaybackChart chart, int sampleRate, IReadOnlyList<BmsAudioResource?> resources)
     {
         ArgumentNullException.ThrowIfNull(chart);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
         if (chart.Bms is BMSFile bms)
         {
-            return Create(bms, sampleRate);
+            return Create(bms, sampleRate, resources);
         }
 
         var resolved = new List<BmsAudioFrameEvent>(chart.AudioEvents.Count);
@@ -189,7 +221,7 @@ internal sealed class BmsAudioFrameSchedule
     /// <param name="audioEvent">対象の発音イベントです。</param>
     /// <param name="resource">発音に使う復号済み音源です。</param>
     /// <param name="sampleRate">実効mixer rateです。</param>
-    /// <returns>排他的な終端mixer frameです。解決済みのbmson終端、または元EOFと次の同index発音の早い方です。</returns>
+    /// <returns>排他的な終端mixer frameです。未解決のBMSでは、元EOFと次の同index発音の早い方です。</returns>
     internal static long GetEndFrame(BmsAudioFrameEvent audioEvent, BmsAudioResource resource, int sampleRate)
     {
         if (audioEvent.EndFrame is long resolvedEnd)
@@ -197,17 +229,71 @@ internal sealed class BmsAudioFrameSchedule
             return resolvedEnd;
         }
 
-        long naturalEnd = checked(audioEvent.StartFrame + resource.GetOutputFrameCount(sampleRate));
+        return GetBmsEndFrame(audioEvent, resource.GetOutputFrameCount(sampleRate));
+    }
+
+    private static long GetBmsEndFrame(in BmsAudioFrameEvent audioEvent, long frameCount)
+    {
+        long naturalEnd = checked(audioEvent.StartFrame + frameCount);
         return audioEvent.NextSameIndexStartFrame is long nextStart
             ? System.Math.Min(naturalEnd, nextStart)
             : naturalEnd;
     }
 
-    /// <summary>指定indexの量子化済みイベントをframe昇順で取得します。</summary>
-    internal IReadOnlyList<BmsAudioFrameEvent> GetEventsForWavIndex(int wavIndex) =>
-        eventsByWavIndex.TryGetValue(wavIndex, out BmsAudioFrameEvent[]? values)
-            ? Array.AsReadOnly(values)
-            : Array.Empty<BmsAudioFrameEvent>();
+    /// <summary>指定frameより前に始まり、指定frameで発音中か終端が未解決のイベントを既存の安定順で返します。</summary>
+    internal IEnumerable<BmsAudioFrameEvent> GetSeekCandidates(long frame)
+    {
+        int firstFutureIndex = LowerBoundStartFrame(frame);
+        int blockLimit = (int)((firstFutureIndex + (long)SeekBlockSize - 1) / SeekBlockSize);
+        for (int nextBlock = 0; nextBlock < blockLimit;)
+        {
+            int block = FindNextSeekBlock(nextBlock, frame);
+            if (block >= blockLimit)
+            {
+                yield break;
+            }
+
+            int blockStart = block * SeekBlockSize;
+            int blockEnd = blockStart + System.Math.Min(SeekBlockSize, firstFutureIndex - blockStart);
+            for (int index = blockStart; index < blockEnd; index++)
+            {
+                BmsAudioFrameEvent item = events[index];
+                if (item.EndFrame is not long end || frame < end)
+                {
+                    yield return item;
+                }
+            }
+            nextBlock = block + 1;
+        }
+    }
+
+    private int FindNextSeekBlock(int firstBlock, long frame)
+    {
+        int node = seekLeafBase + firstBlock;
+        while (latestSeekFrameByNode[node] < frame)
+        {
+            // 除外できる部分木を飛ばし、右に兄弟を持つ最も近い祖先から探索を続ける。
+            while (node > 1 && (node & 1) != 0)
+            {
+                node /= 2;
+            }
+            if (node == 1)
+            {
+                return seekLeafBase;
+            }
+            node++;
+        }
+
+        while (node < seekLeafBase)
+        {
+            node *= 2;
+            if (latestSeekFrameByNode[node] < frame)
+            {
+                node++;
+            }
+        }
+        return node - seekLeafBase;
+    }
 
     /// <summary>指定frame以上の最初のイベント位置を二分探索で取得します。</summary>
     internal int LowerBoundStartFrame(long frame)

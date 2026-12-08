@@ -474,13 +474,8 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         var pending = new List<PendingVoice>();
         // BMSでは次の同index発音で打切り済み、bmsonでは同channelのEOF tailも重なります。
         // 最後のpriorだけを選ばず、半開区間に含まれるすべての独立voiceを復元します。
-        foreach (BmsAudioFrameEvent activeEvent in schedule.Events)
+        foreach (BmsAudioFrameEvent activeEvent in schedule.GetSeekCandidates(segmentStartSongFrame))
         {
-            if (activeEvent.StartFrame >= segmentStartSongFrame)
-            {
-                break;
-            }
-
             if ((uint)activeEvent.WavIndex >= (uint)resourcesByIndex.Count)
             {
                 throw CreateFailure("resource index", activeEvent, 0, currentMixerFrame: null);
