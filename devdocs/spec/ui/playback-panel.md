@@ -64,7 +64,7 @@ BMS/BME/BML/PMSでは、次の曲の開始時に[設定した時刻方式](../li
 
 | 配置 | 入力と描画 |
 | --- | --- |
-| beat 5・7・10・14鍵 | 片側の奇数鍵は白灰 `#BEBEBE`、偶数鍵は青 `#5074FE`、皿は赤 `#E04A4A`。SPの皿は左端が既定で右端へ変更できます。DPの皿は左右の外端に置きます。5鍵と10鍵を含め、皿の物理入力は各側8・16です。DP中央余白は白鍵幅×1.2の灰 `#808080`。 |
+| beat 5・7・10・14鍵 | 片側の奇数鍵は白灰 `#BEBEBE`、偶数鍵は青 `#5074FE`、皿は赤 `#E04A4A`。SPの皿は左端が既定で右端へ変更できます。DPの皿は左右の外端に置きます。5鍵と10鍵を含め、皿の物理入力は各側8・16です。10・14鍵の両プレイ面の左右端にはそれぞれ境界線があり、中央の間隔は黒地です。 |
 | PMS・popn | 9列を白 `#C4C4C4`、黄 `#FFF500`、緑 `#99FF67`、青 `#30B9F9`、赤 `#FF6C6C`、青、緑、黄、白と並べます。BMS系のPMSは11～15・22～25、bmsonの明示popn-5kは先頭5色です。 |
 | keyboard-24k・keyboard-24k-double | 片側24鍵の白灰と青の黒鍵をピアノ順に配し、黒鍵は白鍵の境界中央に重ねます。1Pの25・26、2Pの51・52は同じ列に重なるホイールの上（青 `#0000FF`）・下（赤 `#FF0000`）。24鍵は左端が既定で上下ホイールをまとめて右端へ変更できます。48鍵は左右の外端に置き、中央は白線です。背景は各オクターブのCDEが `#1A1A45`、FGABとホイールが `#000030` です。 |
 
@@ -75,6 +75,9 @@ beat・PMSの背景は黒、レーン境界は `#404040` です。ノーツとLN
 | 白鍵・PMS鍵幅 / 黒鍵幅 / 皿・ホイール幅 | 22 / 17 / 41 DIP | 各1～64 DIP。境界幅を別途加算 |
 | ノーツ幅 / 厚さ | 100% / 4 DIP | レーン内幅の10～100%で中央揃え、厚さ1～32 DIP |
 | レーン境界 / 小節線 / イベント線 / 判定線 | 2 / 1 / 1 / 4 DIP | 各0～16 DIP |
+| beat DPの中央間隔 | 42 DIP | 0～256 DIP。0で両面の境界が接する |
+| ボムの最大径 / キービームの長さ | 100 / 255 DIP | 1～512 / 1～1080 DIP |
+| 判定の上下補正 / 倍率 | 0 DIP / 100% | −1080～1080 DIP、正で上へ / 25～400% |
 | 表示高 / 判定線位置 | 321 DIP / 上から100% | 80～1080 DIP / 1～100%。一覧と操作帯に使える高さを確保し、横幅が不足すると横方向に縮小 |
 | 演奏の通過時間 | 500 ms | 1～5000 ms |
 | 時間軸 / 拍軸の速度 | 256 DIP/秒 / 64 DIP/拍 | 各1～2160 |
@@ -87,7 +90,20 @@ Ready後の鍵配置設定は採用した譜面のレーンモードに従いま
 
 小節番号・BPM・SCROLL・STOPは別々に切り替えられ、いずれも既定オンです。小節番号は左の白い `#000` 形式、BPM値は右の緑、SCROLL倍率は左の黄、STOP秒数は左の紫で示します。設定をオフにしたイベントの印と文字を消し、小節番号をオフにしても小節線を保ちます。BPMはレーン右外、SCROLLとSTOPは左外に短線を置き、注記は短線よりさらに外側に表示します。小節線と拍補助線はレーン内に置き、小節番号はレーン左へ表示します。左の同時注記はまとめ、重なる文字を間引きます。不可視の既定はオフです。
 
-演奏表示は保持中のLNの強調、ボム、キービーム、判定文字、グローを個別に切り替えられます。保持中のLN、ボム、キービームは既定オン、判定文字とグローは既定オフです。タップはキービームが減衰します。配送済みの始端を持つ自然順のLN、CN、HCNは、始端から終端の直前までキービームが持続します。LNの強調も同じ保持期間に従い、キービームとは独立して切り替えられます。同じレーンの複数の押下が重なるときは表示中の最新の押下を使います。タップ・すべてのLN終端・CN/HCN始端でボムとPERFECTの判定文字、グローを表示します。判定線が上端に近い場合も、判定文字は譜面枠内に収めます。演出は曲内時刻と各レーンの直近の配送点から復元します。SCROLLでの再通過とLR2で配送されない端点は発火に使いません。
+beat 10・14鍵では全軸で小節線・拍補助線・判定線をプレイ面ごとに描き、中央の間隔には描きません。外側の印・注記とBGAの配置は、間隔を含めた譜面の自然幅に従います。48鍵の中央は単一の白い境界線を使います。
+
+#### 演奏の演出
+
+演奏軸では保持中のLNの強調、ボム、キービーム、判定とコンボ、拍同期グローを個別に切り替えられます。保持中のLNの強調、ボム、キービームは既定オン、判定とグローは既定オフです。
+
+- キービームは配置先のレーン内容幅いっぱいに描き、上端を透明、下端を発光色とします。beatとkeyboardでは白鍵 `#4F9FFF`、黒鍵 `#9FFEFF`、皿・上下ホイール `#AEFFFF`、PMSではマゼンタです。通常打鍵は約120 msで減衰します。配送済みの始端を持つ自然順のLN・CN・HCNは、始端から終端直前まで持続します。LNの強調も同じ保持期間を使います。配送された始端が終端以前に保持を開始できないときは短いキービームを描きます。同じレーンで表示期間が重なると最新の押下を使います。
+- ボムは通常タップ・通常LNの終点・CN/HCNの両端のうち配送された点で、約250 msの間、入力の幾何学的な中央と判定線の下端を中心に、水色 `#64DEFF` の光輪・光条と白い核を描きます。最大径はDIPで指定し、レーン幅、ノーツ幅率や譜面の横縮小にかかわらず円を保ちます。全プレイ面の外周で切り、beat DPの間隔や相手側の面にも広がります。
+- グローは各プレイ面の判定線上端から約20 DIP上へ、上端を透明、下端を青緑 `#00E1D8` として描きます。打鍵の有無を問わず、現在拍の直前の小節頭から数える四分拍ごとに最も明るくなり、0.7拍で約23%へ減衰して次の拍まで保ちます。小節線がない場合の起点は0拍です。非整数の小節頭でもその位置から数え直します。STOP中は明るさを保ち、LR2逆走時はその時刻の譜面拍に従います。
+- 判定対象はボムと同じ配送点です。不可視、地雷、LR2で配送されない点は含めません。一曲の共有コンボは同時刻の点を実配置後の画面左から数えます。同じ中央位置ではレーンの配置順を使い、上下ホイールは上を先に数えます。同レーンに重なる各点も数えます。判定は群の最新点から500 ms未満の間表示します。
+- beat・keyboardは各プレイ面の中央にGREATとその面の最新打点時点の共有コンボを横並びで置きます。基準は文字77×35 DIP、数字1桁17×35 DIP、間隔3 DIP、文字の上端は判定線下端の86 DIP上です。PMSは9鍵を3・3・3、5鍵を2・1・2の三群に分け、群中央にCOOL!!を置きます。共有コンボの数字は最後の判定群だけに表示します。基準は文字98×19 DIP、数字1桁16×19 DIP、文字の上端は判定線下端の74 DIP上、数字の上端は文字の上端の20 DIP下です。文字と数字は青からピンク、赤から薄緑の二つの色の組を125 ms周期の二相で交互に描きます。
+- 判定の倍率は文字と数字を合わせた中心を保ち、上下補正は中心を縦へ動かします。利用可能な幅・高さが基準寸法や拡大後の寸法に足りない場合は、群の横方向の中心を保って全体を縮めます。判定線が上端に近い場合や上下補正の端でも、描画の上下端を譜面枠内に収めます。
+
+表示の切替・シーク・反復では、到着した曲内時刻の譜面拍と各レーンの配送点の時刻から演出を復元します。SCROLLでの再通過や提示間隔による飛び越しは発火に使いません。通常LNの始点を使うINFOの統計は[主BPMと打点](../library/parser-compatibility.md#分布密度速度主bpm)に従います。
 
 #### BGA表示
 
@@ -119,7 +135,7 @@ BGAの時系列は採用された譜面の表示データに含めます。素�
 
 内蔵再生のReady後、譜面面または密度バーに必要になった時点で、その曲の一回の解析結果から索引をバックグラウンドで作ります。停止・曲替えで旧世代を失効させ、遅い準備を取り消します。描画は準備の完了を待たず、同じ曲・世代の結果だけを使います。非対応のレーン配置は現在曲の譜面面に説明を表示し、投影できない座標は描画から省きます。音声と使用可能なシークは継続します。
 
-レーン・種別ごとの画素行を索引から検索し、複数の頭や胴が重なる行をまとめて描きます。時間軸・拍軸は座標順に次の行へ飛びます。演奏軸は時系列を平方根の件数で区切り、各区間内では座標順に同じ行を飛ばします。範囲の両端は時刻で照合し、上端の打切りは全点の時系列の最大値索引で求めます。LNは各レーンの採用済みの始終端順に保持と打切りを判定します。
+レーン・種別ごとの画素行を索引から検索し、複数の頭や胴が重なる行をまとめて描きます。時間軸・拍軸は座標順に次の行へ飛びます。演奏軸は時系列を平方根の件数で区切り、各区間内では座標順に同じ行を飛ばします。範囲の両端は時刻で照合し、上端の打切りは全点の時系列の最大値索引で求めます。LNは各レーンの採用済みの始終端順に保持と打切りを判定します。演奏判定は既存のレーン別配送時刻から二分探索で最新点を選び、表示中の各群についてその点までの打点数を同じ索引から求めます。グローの位相は現在拍と小節頭の索引から求めます。
 
 2026年12月の同一Windows環境のRelease x64で、0倍・逆走・保持LNを含む同じ画素範囲へ打点と短いLNを配置し、3軸のフレーム抽出を各60回測定しました。値はWPF描画・音声を含まない索引の抽出時間です。旧版と比較できるよう判定線の位置を75%、時間軸を80 DIP/秒、拍軸を32 DIP/拍に固定し、保持強調と演出をオフにします。[索引の測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerPerformanceTests.cs)
 
@@ -128,11 +144,13 @@ BGAの時系列は採用された譜面の表示データに含めます。素�
 | 4,099 | 70.900 ms | 0.085 / 0.151 ms | 0.005 / 0.006 ms | 0.014 / 0.020 ms |
 | 524,291 | 815.179 ms | 1.798 / 2.795 ms | 0.001 / 0.002 ms | 0.002 / 0.003 ms |
 
+演奏の同じ可視範囲で判定とグローを有効にした場合も、打点・LN胴の件数を維持してフレームの抽出時間と割当を測ります。別の条件では直近と可視範囲を固定して過去の配送点を4,096件、524,288件とし、各面のコンボ・位相・抽出時間・割当を比べます。
+
 演奏の中央値は0.071 msから0.450 msでした。集中する各系列の時系列の区間数は45から512に増え、各区間で同じ1画素を検索します。音声のシーク復元については、[実音源の予約と表示の復元の測定](../runtime/audio.md#一時停止とシーク)を参照してください。
 
 #### 通常再生中の譜面描画の測定
 
-通常再生の表示周期は、同じ長さ・テンポの7鍵SPを使い、標準的な密度（毎秒8打点）と集中配置（毎秒4,096打点）の曲内3秒以上7秒未満で測ります。48 kHzの無音デバイス・1倍・BGAオフ・演奏表示を使い、共有テスト用ウィンドウの譜面面で、異なる `RenderingTime` の受信間隔と曲位置を採取します。シークや起動・終了の待ち時間は区間に含めません。描画の所要時間は、採取した曲位置列を同じサイズ・DPI・設定・索引で画面外の譜面面へ再入力し、`SetPosition` から配置とWPF描画命令の記録までを測ります。ラスタライズ、GPU提示、モニターに実際に出たフレームの間隔はこの計測範囲の外です。[通常再生の測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerFramePacingTests.cs)
+通常再生の表示周期は、同じ長さ・テンポの7鍵SPを使い、標準的な密度（毎秒8打点）と集中配置（毎秒4,096打点）の曲内3秒以上7秒未満で測ります。48 kHzの無音デバイス・1倍・BGAオフ・演奏表示を使い、共有テスト用ウィンドウの譜面面で、異なる `RenderingTime` の受信間隔と曲位置を採取します。シークや起動・終了の待ち時間は区間に含めません。描画の所要時間は、採取した曲位置列を同じサイズ・DPI・設定・索引で画面外の譜面面へ再入力し、`SetPosition` から配置とWPF描画命令の記録までを測ります。同じ位置列を判定・グローを追加した場合にも再入力して、描画命令の記録時間とフレームごとの割当を比べます。ラスタライズ、GPU提示、モニターに実際に出たフレームの間隔はこの計測範囲の外です。[通常再生の測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerFramePacingTests.cs)
 
 2026年12月、Windows・Release x64、GeForce GTX 1080 Ti、3,840×2,160・60 Hzの環境で、打点を7レーンに順に置き、移動時間500 ms、既定のレーン寸法・演出、譜面面366×321 DIP・96 DPIで採取しました。表はそれぞれの標本の p50／p95／p99／最大です。
 
@@ -601,9 +619,10 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | --- | --- | --- |
 | 描画時の曲内時計、シーク世代、フレーム購読の寿命 | [再生時計](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[パネルのフレーム更新](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs) | [Coreの時計試験](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs)の `FrameClockUsesTotalMonotonicElapsedDuringBusyTick` は制御中の120・240 Hz相当の時刻と倍率・一時停止を、`FrameClockHoldsLoopEndUntilControlTickFoldsToStart` は曲末より早いBでの上限と新世代のAを確認します。[実音声の反復](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)の `LoopAtDurationRestoresLongVoicesThroughNativeSeek` は再構築中の位置・世代の保持を、[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerReadsTheClockOnlyDuringVisibleConnection` は非表示・最小化・切り離しでの購読解除と復帰後の位置を確認します。 |
 | 内蔵譜面の3軸、配置、注記、密度、索引 | [表示索引](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs) | [座標と密度](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は実譜面の手計算座標、既定寸法、折返しと保持、画素ごとの打点を照合します。 |
-| 譜面表示の設定と鍵配置、レーン外の印 | [表示設定](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerSettings.cs)、[鍵配置](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerLanes.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs) | [旧設定と往復](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackViewerSettingsStoreTests.cs)はKeyWidthと既定を保存経路で確認します。[配置・時間・演出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は基準BPMごとの距離、部分可視と非自己逆の数列、行き先の色、左右とFLIP、保持と配送点を照合します。[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerCommitsNumericArrangementAndDrawsOutsideEventLines` は数列の確定、棄却と実描画を、`ViewerAndDensityKeepTheCurrentTimingUntilANewStart` はシーク・反復と面の再表示で同じランダム配置を使うことを確認します。`ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces` は小型・画像面のDP・PMS設定と索引構築回数を確認します。 |
+| 演奏の演出とbeat DPの分割 | [実配置と寸法](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerLanes.cs)、[配送点と位相](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[演出描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs) | [配置と復元](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.Skin.cs)は両面の幅と境界、FLIP・同時打鍵・PMS群・配送外・時効・拍位相を照合します。[実描画](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.ChartEffects.cs)は個別切替、描画範囲、グラデーション、文字寸法、コンボ位置、枠内補正、間隔変更時の譜面幅とBGAの再配置を照合します。 |
+| 譜面表示の設定と鍵配置、レーン外の印 | [表示設定](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerSettings.cs)、[鍵配置](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerLanes.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs) | [旧設定と往復](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackViewerSettingsStoreTests.cs)はKeyWidthの互換性、新しい寸法・補正値の既定値と保存・復元を確認します。[配置・時間・演出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は基準BPMごとの距離、部分可視と非自己逆の数列、行き先の色、左右とFLIP、保持と配送点を照合します。[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerCommitsNumericArrangementAndDrawsOutsideEventLines` は数列の確定、棄却と実描画を、`ViewerAndDensityKeepTheCurrentTimingUntilANewStart` はシーク・反復と面の再表示で同じランダム配置を使うことを確認します。`ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces` は小型・画像面のDP・PMS設定と索引構築回数を確認します。 |
 | 譜面の配置先に従う打点・LN・地雷・不可視の描画と各演出の切替 | [WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs) | [実パネルの譜面と演出](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.ChartEffects.cs)は数値配置を採用した譜面で各ノーツの列と色を照合し、保持・打鍵が同時に見える時刻で5種のスイッチが操作対象の描画だけを切り替えることを確認します。判定線1%では判定文字の表示を切り替えて枠内の画素を比較します。 |
-| 現曲・実時計への接続、再生設定の項目保存と密度シーク | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネルと設定](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerPopupScrollsChartSettingsAndKeepsPlaybackControlsVisible` と `ViewerNumberButtonsChangeEachOfTheFourteenSettings` が設定ボタンの外観と操作、スクロール範囲、選択欄の間隔、数値欄の増減を確認します。同じテストクラスで曲切替・外部プレイヤー・設定保存・停止と終了処理への合流を、`ViewerAdoptsOnlyReadyGenerationAndSharesTheDensityTrack` で密度の現在位置の幅と色、軌道の外観、同じシーク位置への入力を確認します。 |
+| 現曲・実時計への接続、再生設定の項目保存と密度シーク | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネルと設定](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerPopupScrollsChartSettingsAndKeepsPlaybackControlsVisible` と `ViewerNumberButtonsChangeEachChartAndBackgroundSetting` が設定ボタンの外観と操作、スクロール範囲、選択欄の間隔、数値欄の増減と新しい項目の範囲外入力の棄却を確認します。同じテストクラスで曲切替・外部プレイヤー・設定保存・停止と終了処理への合流を、`ViewerAdoptsOnlyReadyGenerationAndSharesTheDensityTrack` で密度の現在位置の幅と色、軌道の外観、同じシーク位置への入力を確認します。 |
 | BGAの発火、層と同位置の優先、採用枝と音声時計 | [PlaybackDisplayData](../../../BeMusicSeeker/Ribbit/BMS/PlaybackDisplayData.cs) の `Bga`、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | Coreの [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) はBMSとbmsonの定義・層・時刻・巻戻しと曲長の独立を確認します。 |
 | BGAの発火時の素材解決と一時配置 | [PlaybackBgaResources](../../../BeMusicSeeker/Models/Playback/PlaybackBgaResources.cs) | Coreの [PlaybackBgaResourcesTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackBgaResourcesTests.cs) は配置先の優先、静止画の拡張子探索、コピー回収後も続く原本の解決、原本探索の範囲を確認します。 |
 | BGAの透過、素材内時刻、再発火・巻戻し、欠落・破損時の層の独立と回収 | [PlaybackBgaSession](../../../BeMusicSeeker/Models/Playback/PlaybackBgaSession.cs)、[動画デコーダー](../runtime/video.md#時刻と画素) | Windowsの [PlaybackBgaSessionTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackBgaSessionTests.cs) は素材の画素と時刻を照合します。動画の読取り中にシーク・再発火した際の旧画像の破棄と、停止時に読取りが終わって動画を排他的に開き直せることも確認します。[FfmpegVideoDecoderTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/FfmpegVideoDecoderTests.cs) は実ファイルを用いた形式別の復号、順方向・後方シーク、動画末尾の画素を確認します。 |

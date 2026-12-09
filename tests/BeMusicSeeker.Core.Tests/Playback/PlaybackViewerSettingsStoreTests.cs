@@ -50,6 +50,11 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.IsFalse(legacyPreferences.Chart.ScratchOnRight || legacyPreferences.Chart.FlipDouble);
         Assert.IsTrue(legacyPreferences.Chart.HighlightHeldLong && legacyPreferences.Chart.ShowHitExplosion && legacyPreferences.Chart.ShowKeyBeam);
         Assert.IsFalse(legacyPreferences.Chart.ShowJudgmentText || legacyPreferences.Chart.ShowHitGlow);
+        Assert.AreEqual(42d, legacyPreferences.Chart.BeatDoubleGap);
+        Assert.AreEqual(100d, legacyPreferences.Chart.BombDiameter);
+        Assert.AreEqual(255d, legacyPreferences.Chart.KeyBeamLength);
+        Assert.AreEqual(0d, legacyPreferences.Chart.JudgmentOffsetY);
+        Assert.AreEqual(100d, legacyPreferences.Chart.JudgmentScalePercent);
         Assert.AreEqual(22d, initial.Chart.KeyWidth);
         Assert.AreEqual(41d, initial.Chart.ScratchWidth);
         Assert.AreEqual(321d, initial.Chart.ViewHeight);
@@ -76,6 +81,11 @@ public sealed class PlaybackViewerSettingsStoreTests
                 NoteWidthPercent = 85,
                 NoteThickness = 3.25,
                 LaneLineThickness = 0.5,
+                BeatDoubleGap = 0,
+                BombDiameter = 512,
+                KeyBeamLength = 1,
+                JudgmentOffsetY = -1080,
+                JudgmentScalePercent = 400,
                 MeasureLineThickness = 1.5,
                 EventLineThickness = 2.5,
                 JudgmentLineThickness = 3.5,
@@ -116,6 +126,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(requested, freshStore.LoadViewerPreferences());
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, freshStore.BmsTimingMode);
         freshStore.CommitViewerPreferences(PlaybackViewerPreferences.Default);
+        Assert.AreEqual(PlaybackViewerPreferences.Default,
+            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences());
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
         Assert.AreEqual(29, fresh.uBMplayVolume);
         Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, fresh.PlayerPanelState);

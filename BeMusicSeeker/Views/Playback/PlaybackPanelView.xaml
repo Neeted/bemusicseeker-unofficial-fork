@@ -141,7 +141,8 @@
         <v:PlaybackChartViewerLayout x:Name="viewerLayout">
           <Grid x:Name="viewerChartFrame" Background="Black" ClipToBounds="True">
             <v:PlaybackChartViewerSurface x:Name="chartViewerSurface"
-                  JudgmentLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_perfect, Mode=OneWay}" />
+                  GreatLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_great, Mode=OneWay}"
+                  CoolLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_cool, Mode=OneWay}" />
             <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="White" TextWrapping="Wrap" Margin="8"
                        Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />

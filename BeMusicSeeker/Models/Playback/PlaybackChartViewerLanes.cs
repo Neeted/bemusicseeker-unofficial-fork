@@ -30,6 +30,16 @@ internal readonly record struct PlaybackChartViewerLane(int Input, double X, dou
 /// <summary>描画面を塗り分ける縦帯です。</summary>
 internal readonly record struct PlaybackChartViewerLaneBand(double X, double Width, int Color);
 
+/// <summary>プレイ面または判定群が占める譜面内の横範囲です。</summary>
+internal readonly record struct PlaybackChartViewerLaneSpan(double X, double Width)
+{
+    /// <summary>横範囲の中央です。</summary>
+    internal double Center => X + Width / 2;
+}
+
+/// <summary>判定に使う配置先の群と、同時刻での画面左からの順序です。</summary>
+internal readonly record struct PlaybackChartViewerJudgmentLane(int Group, int Order);
+
 /// <summary>一回の再生で使う左右の置換を保持し、その側の方式が変わったときにだけ乱数を引きます。</summary>
 internal sealed class PlaybackChartViewerPlacement(PlaybackLaneMode mode)
 {
@@ -138,6 +148,7 @@ internal sealed class PlaybackChartViewerLanes
     private const int KeyboardDark = 0x000030;
     private const int KeyboardLight = 0x1a1a45;
     private static readonly int[] PopnColors = [0xc4c4c4, 0xfff500, 0x99ff67, 0x30b9f9, 0xff6c6c, 0x30b9f9, 0x99ff67, 0xfff500, 0xc4c4c4];
+    private readonly Dictionary<int, PlaybackChartViewerJudgmentLane> judgmentLanes = [];
     private static readonly bool[] WhiteKeys = [true, false, true, false, true, true, false, true, false, true, false, true];
 
     /// <summary>初期の寸法はDIPで、狭いビューに合わせる横縮小は描画面に委ねます。</summary>
@@ -152,6 +163,11 @@ internal sealed class PlaybackChartViewerLanes
 
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
         bool flip = isDouble && settings.FlipDouble;
+        IsPopn = mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9;
+        HasSeparatedFields = mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14;
+        double leftFieldEnd = 0;
+        double rightFieldStart = 0;
+        int rightLaneStart = 0;
         if (mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48)
         {
             if (isDouble || !settings.ScratchOnRight)
@@ -162,6 +178,8 @@ internal sealed class PlaybackChartViewerLanes
             if (isDouble)
             {
                 AddBand(x - settings.LaneLineThickness, settings.LaneLineThickness, 0xffffff);
+                leftFieldEnd = rightFieldStart = x - settings.LaneLineThickness / 2;
+                rightLaneStart = lanes.Count;
                 Keys(flip ? 1 : 27, placement.SourceKeys(true));
                 Wheel(flip ? 25 : 51);
             }
@@ -170,7 +188,7 @@ internal sealed class PlaybackChartViewerLanes
                 Wheel(25);
             }
         }
-        else if (mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9)
+        else if (IsPopn)
         {
             ReadOnlySpan<int> keys = placement.SourceKeys(false);
             for (int i = 0; i < keys.Length; i++)
@@ -187,9 +205,12 @@ internal sealed class PlaybackChartViewerLanes
             BeatKeys(flip ? 8 : 0, placement.SourceKeys(false));
             if (isDouble)
             {
-                double gap = settings.KeyWidth * 1.2;
-                AddBand(x, gap, 0x808080);
-                x += gap;
+                leftFieldEnd = x;
+                x += settings.BeatDoubleGap;
+                rightFieldStart = x;
+                rightLaneStart = lanes.Count;
+                AddBand(x, settings.LaneLineThickness, Border);
+                x += settings.LaneLineThickness;
                 BeatKeys(flip ? 0 : 8, placement.SourceKeys(true));
                 Disc(flip ? 8 : 16);
             }
@@ -202,6 +223,31 @@ internal sealed class PlaybackChartViewerLanes
         Width = lanes.Count > 0 ? x : 0;
         Lanes = lanes.AsReadOnly();
         Bands = bands.AsReadOnly();
+        PlayFields = isDouble
+            ? [new(0, leftFieldEnd), new(rightFieldStart, Width - rightFieldStart)]
+            : [new(0, Width)];
+        if (IsPopn)
+        {
+            int outerCount = mode == PlaybackLaneMode.Popn9 ? 3 : 2;
+            int lastGroupStart = lanes.Count - outerCount;
+            double firstBreak = lanes[outerCount].X - settings.LaneLineThickness / 2;
+            double secondBreak = lanes[lastGroupStart].X - settings.LaneLineThickness / 2;
+            JudgmentGroups = [new(0, firstBreak), new(firstBreak, secondBreak - firstBreak), new(secondBreak, Width - secondBreak)];
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                int group = i < outerCount ? 0 : i < lastGroupStart ? 1 : 2;
+                judgmentLanes.Add(lanes[i].Input, new(group, i));
+            }
+        }
+        else
+        {
+            JudgmentGroups = PlayFields;
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                // 上下ホイールは同じ中央位置なので、追加順の上→下で判定します。
+                judgmentLanes.Add(lanes[i].Input, new(isDouble && i >= rightLaneStart ? 1 : 0, i));
+            }
+        }
 
         void AddBand(double left, double width, int color)
         {
@@ -266,6 +312,22 @@ internal sealed class PlaybackChartViewerLanes
 
     /// <summary>黒鍵を重ねる前に描く背景と境界線です。</summary>
     internal IReadOnlyList<PlaybackChartViewerLaneBand> Bands { get; }
+
+    /// <summary>beat DPは両面の間で横線を分けます。間隔ゼロでも両面の縁を保ちます。</summary>
+    internal bool HasSeparatedFields { get; }
+
+    /// <summary>PMS系ではプレイ面の判定位置を三群に分けます。</summary>
+    internal bool IsPopn { get; }
+
+    /// <summary>左右の境界を含む各プレイ面の横範囲です。</summary>
+    internal IReadOnlyList<PlaybackChartViewerLaneSpan> PlayFields { get; }
+
+    /// <summary>配置先の判定文字を中心揃えする横範囲です。</summary>
+    internal IReadOnlyList<PlaybackChartViewerLaneSpan> JudgmentGroups { get; }
+
+    /// <summary>配置済みの入力について、判定群と群をまたぐ同時打鍵の順序を取得します。</summary>
+    internal bool TryGetJudgmentLane(int input, out PlaybackChartViewerJudgmentLane lane)
+        => judgmentLanes.TryGetValue(input, out lane);
 
     /// <summary>物理入力のうち鍵と分けて密度を数える皿またはホイールです。</summary>
     internal static bool IsScratch(PlaybackLaneMode mode, int input) => mode switch

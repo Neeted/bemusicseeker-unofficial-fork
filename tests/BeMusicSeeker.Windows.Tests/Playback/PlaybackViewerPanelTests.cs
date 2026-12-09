@@ -524,9 +524,9 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>14の欄で共通の上下ボタンが選んだ項目だけを増減し、編集欄の枠内に収まることを実Popupで確認します。</summary>
+    /// <summary>19の欄で共通の上下ボタンが選んだ項目だけを増減し、編集欄の枠内に収まることを実Popupで確認します。</summary>
     [TestMethod]
-    public void ViewerNumberButtonsChangeEachOfTheFourteenSettings()
+    public void ViewerNumberButtonsChangeEachChartAndBackgroundSetting()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = workspace.GetPath("user.config");
@@ -547,7 +547,12 @@ public sealed partial class PlaybackViewerPanelTests
             ("JudgmentPercent", initial with { JudgmentPercent = 99 }, true),
             ("GameTravelMilliseconds", initial with { GameTravelMilliseconds = 501 }, false),
             ("TimePixelsPerSecond", initial with { TimePixelsPerSecond = 257 }, false),
-            ("BeatPixelsPerBeat", initial with { BeatPixelsPerBeat = 65 }, false)
+            ("BeatPixelsPerBeat", initial with { BeatPixelsPerBeat = 65 }, false),
+            ("BeatDoubleGap", initial with { BeatDoubleGap = 43 }, false),
+            ("BombDiameter", initial with { BombDiameter = 101 }, false),
+            ("KeyBeamLength", initial with { KeyBeamLength = 256 }, false),
+            ("JudgmentOffsetY", initial with { JudgmentOffsetY = 1 }, false),
+            ("JudgmentScalePercent", initial with { JudgmentScalePercent = 101 }, false),
         ];
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -589,6 +594,22 @@ public sealed partial class PlaybackViewerPanelTests
                     Assert.AreEqual(expected, ReadSavedChart(), name);
                     Click(decreaseFirst ? increase : decrease);
                     Assert.AreEqual(initial, ReadSavedChart(), name);
+                }
+
+                foreach ((string name, string invalid) in new[]
+                {
+                    ("BeatDoubleGap", "-1"),
+                    ("BombDiameter", "0"),
+                    ("KeyBeamLength", "1081"),
+                    ("JudgmentOffsetY", "-1081"),
+                    ("JudgmentScalePercent", "24"),
+                })
+                {
+                    var field = (PlaybackViewerNumberInput)editor.FindName(name);
+                    field.TextEditor.Text = invalid;
+                    PressKey(field.TextEditor, Key.Enter);
+                    Assert.AreEqual(initial, ReadSavedChart(), name);
+                    Assert.AreNotEqual(invalid, field.TextEditor.Text, name);
                 }
             }
             finally

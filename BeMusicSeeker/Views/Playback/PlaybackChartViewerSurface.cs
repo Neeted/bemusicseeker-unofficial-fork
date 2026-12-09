@@ -21,19 +21,32 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private const double LabelSpace = 84;
     private static readonly Typeface LabelTypeface = new("Consolas");
 
-    /// <summary>表示言語から取得した判定文字です。</summary>
-    public static readonly DependencyProperty JudgmentLabelProperty = DependencyProperty.Register(
-        nameof(JudgmentLabel), typeof(string), typeof(PlaybackChartViewerSurface),
+    /// <summary>beatとkeyboardに表示する判定文字です。</summary>
+    public static readonly DependencyProperty GreatLabelProperty = DependencyProperty.Register(
+        nameof(GreatLabel), typeof(string), typeof(PlaybackChartViewerSurface),
         new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>演奏中の自動判定に使う表示文字です。</summary>
-    public string JudgmentLabel
+    /// <summary>PMSに表示する判定文字です。</summary>
+    public static readonly DependencyProperty CoolLabelProperty = DependencyProperty.Register(
+        nameof(CoolLabel), typeof(string), typeof(PlaybackChartViewerSurface),
+        new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>beatとkeyboardに表示する、リソースから取得した判定文字です。</summary>
+    public string GreatLabel
     {
-        get => (string)GetValue(JudgmentLabelProperty);
-        set => SetValue(JudgmentLabelProperty, value);
+        get => (string)GetValue(GreatLabelProperty);
+        set => SetValue(GreatLabelProperty, value);
+    }
+
+    /// <summary>PMSに表示する、リソースから取得した判定文字です。</summary>
+    public string CoolLabel
+    {
+        get => (string)GetValue(CoolLabelProperty);
+        set => SetValue(CoolLabelProperty, value);
     }
 
     private readonly PlaybackChartViewerFrame frame = new();
+    private readonly PlaybackChartViewerSkin skin = new();
     private readonly PlaybackChartViewerLane[] lanes = new PlaybackChartViewerLane[53];
     private readonly Dictionary<int, Brush> brushes = [];
     private readonly Dictionary<PlaybackChartViewerKey, LabelLine> leftLabels = [];
@@ -43,10 +56,9 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private PlaybackChartViewerLanes? layout;
     private DrawingGroup? background;
     private RectangleGeometry frameClip = new();
+    private RectangleGeometry laneClip = new();
     private Size backgroundSize;
     private double textPixelsPerDip;
-    private string? lastJudgmentLabel;
-    private DrawnLabel? judgmentText;
     private PlaybackChartViewerData? data;
     private PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default;
     private TimeSpan position;
@@ -64,6 +76,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         {
             if (!ReferenceEquals(value, data))
             {
+                double previousWidth = NaturalLaneWidth;
                 data = value;
                 if (value is { IsSupported: true } && placement?.Mode != value.LaneMode)
                 {
@@ -71,7 +84,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                 }
                 renderFailed = false;
                 UpdateLanes();
-                InvalidateMeasure();
+                InvalidateChartMeasure(previousWidth);
                 InvalidateVisual();
             }
         }
@@ -88,9 +101,10 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         {
             if (value != settings)
             {
+                double previousWidth = NaturalLaneWidth;
                 settings = value;
                 UpdateLanes();
-                InvalidateMeasure();
+                InvalidateChartMeasure(previousWidth);
                 InvalidateVisual();
             }
         }
@@ -108,9 +122,20 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
     /// <summary>レーンと両側の注記欄を含む幅を要求します。準備中と非対応譜面には7鍵幅を使います。</summary>
     protected override Size MeasureOverride(Size availableSize)
+        => new(Math.Min(NaturalLaneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(settings.ViewHeight, availableSize.Height));
+
+    private double NaturalLaneWidth
+        => layout?.Width ?? (4 * settings.KeyWidth + 3 * settings.BlackKeyWidth + settings.ScratchWidth + 9 * settings.LaneLineThickness);
+
+    private void InvalidateChartMeasure(double previousWidth)
     {
-        double laneWidth = layout?.Width ?? (4 * settings.KeyWidth + 3 * settings.BlackKeyWidth + settings.ScratchWidth + 9 * settings.LaneLineThickness);
-        return new Size(Math.Min(laneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(settings.ViewHeight, availableSize.Height));
+        InvalidateMeasure();
+        // 幅を増やしても現在の枠の制約でDesiredSizeが変わらないことがあるため、譜面とBGAの配分も測り直します。
+        if (NaturalLaneWidth != previousWidth && VisualTreeHelper.GetParent(this) is FrameworkElement frame
+            && VisualTreeHelper.GetParent(frame) is PlaybackChartViewerLayout panel)
+        {
+            panel.InvalidateMeasure();
+        }
     }
 
     /// <summary>異なるDPIのディスプレイへ移動したら、画素行を取り直します。</summary>
@@ -147,13 +172,15 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         double right = left + width;
         double height = ActualHeight;
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        data.Collect(position, height, dpi.DpiScaleY, settings, frame);
+        data.Collect(position, height, dpi.DpiScaleY, settings, frame, layout);
 
         if (background is null || backgroundSize != RenderSize)
         {
             backgroundSize = RenderSize;
             frameClip = new RectangleGeometry(new Rect(RenderSize));
             frameClip.Freeze();
+            laneClip = new RectangleGeometry(new Rect(left, 0, width, height));
+            laneClip.Freeze();
             background = new DrawingGroup();
             using (DrawingContext staticDrawing = background.Open())
             {
@@ -172,13 +199,12 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         if (textPixelsPerDip != dpi.PixelsPerDip || annotationText.Count > 512)
         {
             annotationText.Clear();
-            judgmentText = null;
             textPixelsPerDip = dpi.PixelsPerDip;
         }
 
         foreach (PlaybackChartViewerGridLine line in frame.Grid)
         {
-            Line(dc, line.IsBeat ? 0x808080 : 0x404040, left, width, line.Y, settings.MeasureLineThickness);
+            DrawLaneLine(line.IsBeat ? 0x808080 : 0x404040, line.Y, settings.MeasureLineThickness);
         }
 
         double markerWidth = 8 * xScale;
@@ -187,7 +213,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             switch (mark.Kind)
             {
                 case PlaybackChartViewerMarkKind.Measure:
-                    Line(dc, White, left, width, mark.Y, settings.MeasureLineThickness);
+                    DrawLaneLine(White, mark.Y, settings.MeasureLineThickness);
                     break;
                 case PlaybackChartViewerMarkKind.Bpm:
                     Line(dc, BpmColor, right, markerWidth, mark.Y, settings.EventLineThickness);
@@ -201,12 +227,24 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             }
         }
 
-        Line(dc, 0xff0000, left, width, frame.Projection.Judge, settings.JudgmentLineThickness);
+        double judge = frame.Projection.Judge;
+        if (frame.GlowPhase is double phase)
+        {
+            PlaybackChartViewerSkin.DrawGlow(dc, layout, left, xScale, judge - settings.JudgmentLineThickness, phase);
+        }
+
+        DrawLaneLine(0xff0000, judge, settings.JudgmentLineThickness);
         DrawBodies(frame.Bodies, false, held: false);
         DrawBodies(frame.HeldLongs, false, held: true);
         DrawBodies(frame.Bodies, true, held: false);
         DrawBodies(frame.HeldLongs, true, held: true);
-        DrawEffects(dc, left, xScale, textOnly: false);
+        foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
+        {
+            PlaybackChartViewerLane lane = lanes[effect.Lane];
+            PlaybackChartViewerSkin.DrawBeam(dc, effect, lane, settings, layout.IsPopn,
+                left + lane.X * xScale, lane.Width * xScale, judge);
+        }
+
         DrawHeads(false);
         DrawHeads(true);
 
@@ -218,9 +256,38 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             }
         }
 
-        DrawEffects(dc, left, xScale, textOnly: true);
+        if (settings.ShowHitExplosion && frame.Effects.Count > 0)
+        {
+            dc.PushClip(laneClip);
+            foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
+            {
+                PlaybackChartViewerLane lane = lanes[effect.Lane];
+                double center = left + (lane.X + lane.Width / 2) * xScale;
+                PlaybackChartViewerSkin.DrawBomb(dc, effect.HitAge, settings.BombDiameter, center, judge);
+            }
+
+            dc.Pop();
+        }
+
+        skin.DrawJudgments(dc, frame, layout, laneClip.Rect, xScale,
+            layout.IsPopn ? CoolLabel : GreatLabel, dpi.PixelsPerDip);
         DrawAnnotationLabels(dc, left - markerWidth, right + markerWidth, height);
         dc.Pop();
+
+        void DrawLaneLine(int color, double y, double thickness)
+        {
+            if (layout.HasSeparatedFields)
+            {
+                foreach (PlaybackChartViewerLaneSpan field in layout.PlayFields)
+                {
+                    Line(dc, color, left + field.X * xScale, field.Width * xScale, y, thickness);
+                }
+            }
+            else
+            {
+                Line(dc, color, left, width, y, thickness);
+            }
+        }
 
         void DrawBodies(List<PlaybackChartViewerBody> bodies, bool overlay, bool held)
         {
@@ -404,71 +471,6 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             }
 
             return label;
-        }
-    }
-
-    private void DrawEffects(DrawingContext dc, double left, double xScale, bool textOnly)
-    {
-        double judge = frame.Projection.Judge;
-        foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
-        {
-            PlaybackChartViewerLane lane = lanes[effect.Lane];
-            double width = lane.NoteWidth(settings) * xScale;
-            double x = left + lane.NoteX(settings) * xScale;
-            double center = x + width / 2;
-            if (textOnly)
-            {
-                if (settings.ShowJudgmentText && effect.HitAge < 0.35 && !string.IsNullOrEmpty(JudgmentLabel))
-                {
-                    if (judgmentText is null || JudgmentLabel != lastJudgmentLabel)
-                    {
-                        lastJudgmentLabel = JudgmentLabel;
-                        judgmentText = CreateLabel(JudgmentLabel, White, 10);
-                    }
-
-                    DrawnLabel label = judgmentText.Value;
-                    double growth = effect.HitAge / 0.35;
-                    double y = Math.Clamp(judge - 32 - growth * 8, 0, Math.Max(0, ActualHeight - label.Height));
-                    double scale = Math.Min(1, (lane.Width + settings.LaneLineThickness) * xScale / label.Width);
-                    dc.PushOpacity(1 - growth);
-                    dc.PushTransform(new MatrixTransform(scale, 0, 0, 1, center - label.Width * scale / 2, y));
-                    dc.DrawDrawing(label.Drawing);
-                    dc.Pop();
-                    dc.Pop();
-                }
-                continue;
-            }
-
-            if (settings.ShowKeyBeam && double.IsFinite(effect.PressAge))
-            {
-                double remaining = 1 - effect.PressAge / PlaybackChartViewerEffectAt.TransientPressSeconds;
-                if (effect.IsHeld)
-                {
-                    remaining = Math.Max(0.45, remaining);
-                }
-                double length = Math.Min(96, judge) * remaining;
-                dc.PushOpacity(remaining * 0.32);
-                Fill(dc, lane.Color, x + width * 0.15, judge - length, width * 0.7, length);
-                dc.Pop();
-            }
-
-            if (settings.ShowHitGlow && effect.HitAge < 0.18)
-            {
-                double remaining = 1 - effect.HitAge / 0.18;
-                dc.PushOpacity(remaining * 0.22);
-                dc.DrawEllipse(GetBrush(lane.Color), null, new Point(center, judge), width * 0.8, 28);
-                dc.Pop();
-            }
-
-            if (settings.ShowHitExplosion && effect.HitAge < 0.16)
-            {
-                double progress = effect.HitAge / 0.16;
-                var burst = new Point(center, judge - 3 - progress * 8);
-                dc.PushOpacity((1 - progress) * 0.62);
-                dc.DrawEllipse(GetBrush(lane.Color), null, burst, width * (0.28 + progress * 0.3), 5 + progress * 11);
-                dc.DrawEllipse(GetBrush(White), null, burst, width * 0.14, 2.5);
-                dc.Pop();
-            }
         }
     }
 

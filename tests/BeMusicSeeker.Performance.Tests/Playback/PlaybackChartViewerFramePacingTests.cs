@@ -68,7 +68,6 @@ public sealed class PlaybackChartViewerFramePacingTests
 
             TestUiDispatcherHost.Invoke(() =>
             {
-                List<double> drawingTimes = MeasureDrawing(capture, cancellation.Token);
                 IReadOnlyList<FrameSample> samples = capture.Samples;
                 var intervals = new List<double>(samples.Count - 1);
                 for (int index = 1; index < samples.Count; index++)
@@ -79,10 +78,16 @@ public sealed class PlaybackChartViewerFramePacingTests
                 TestContext.WriteLine(FormattableString.Invariant(
                     $"SP {name}, notesPerSecond={notesPerSecond}, chartDurationSec={capture.Duration.TotalSeconds:F3}, NULL_DEVICE {SampleRateHz}Hz, playbackRate=1, largePanel=true, bga=false, axis={capture.Settings.Mode}, gameTravelMs={capture.Settings.GameTravelMilliseconds:F0}, sizeDIP={capture.Size.Width:F2}x{capture.Size.Height:F2}, dpi={capture.Dpi.PixelsPerInchX:F2}x{capture.Dpi.PixelsPerInchY:F2}, sampleWindowSec=[3,7), sampledSongPositionSec={samples[0].Position.TotalSeconds:F6}..{samples[^1].Position.TotalSeconds:F6}"));
                 TestContext.WriteLine(Describe("WPF CompositionTarget.Rendering受信間隔（画面外HWND）", intervals));
-                TestContext.WriteLine(Describe("譜面面 SetPosition+Arrange の描画命令記録までの同期経過（ラスタライズ・GPUは計時外）", drawingTimes)
-                    + FormattableString.Invariant($", over8.33ms={ShareAbove(8.33):P2}, over4.17ms={ShareAbove(4.17):P2}"));
+                foreach (bool skin in new[] { false, true })
+                {
+                    (List<double> drawingTimes, long[] allocated) = MeasureDrawing(capture, skin, cancellation.Token);
+                    Array.Sort(allocated);
+                    TestContext.WriteLine(Describe($"譜面面 SetPosition+Arrange の描画命令記録までの同期経過 (judgmentAndGlow={skin})", drawingTimes)
+                        + FormattableString.Invariant($", over8.33ms={ShareAbove(8.33):P2}, over4.17ms={ShareAbove(4.17):P2}")
+                        + $", allocatedBytesPerFrame p50={allocated[(allocated.Length - 1) / 2]}, max={allocated[^1]}");
 
-                double ShareAbove(double milliseconds) => drawingTimes.Count(time => time > milliseconds) / (double)drawingTimes.Count;
+                    double ShareAbove(double milliseconds) => drawingTimes.Count(time => time > milliseconds) / (double)drawingTimes.Count;
+                }
             });
         }
     }
@@ -280,9 +285,14 @@ public sealed class PlaybackChartViewerFramePacingTests
         }
     }
 
-    private static List<double> MeasureDrawing(FrameCapture capture, CancellationToken token)
+    private static (List<double> Times, long[] Allocated) MeasureDrawing(FrameCapture capture, bool skin, CancellationToken token)
     {
-        var surface = new PlaybackChartViewerSurface { Data = capture.Data, Settings = capture.Settings };
+        var surface = new PlaybackChartViewerSurface
+        {
+            Data = capture.Data,
+            Settings = capture.Settings with { ShowJudgmentText = skin, ShowHitGlow = skin },
+            GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great,
+        };
         VisualTreeHelper.SetRootDpi(surface, capture.Dpi);
         surface.Measure(capture.Size);
         var bounds = new Rect(capture.Size);
@@ -298,20 +308,24 @@ public sealed class PlaybackChartViewerFramePacingTests
         Assert.IsFalse(first.AsSpan().SequenceEqual(second), "曲位置を変えても実譜面面の画像が変わりません。");
 
         var times = new List<double>(capture.Samples.Count);
+        var allocated = new List<long>(capture.Samples.Count);
         TimeSpan? previous = null;
         foreach (FrameSample sample in capture.Samples)
         {
             token.ThrowIfCancellationRequested();
             if (previous == sample.Position) { continue; }
             previous = sample.Position;
+            long before = GC.GetAllocatedBytesForCurrentThread();
             long started = Stopwatch.GetTimestamp();
             surface.SetPosition(sample.Position);
             surface.Arrange(bounds);
-            times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            allocated.Add(GC.GetAllocatedBytesForCurrentThread() - before);
+            times.Add(elapsed);
             ThrowIfRenderFailed();
         }
         Assert.IsTrue(HasDrawing(surface), "同期測定後の譜面面の描画が空です。");
-        return times;
+        return (times, allocated.ToArray());
 
         byte[] ReadPixels()
         {

@@ -4143,14 +4143,32 @@ public class Resources
     /// <summary>押されたレーンにキービームを表示する設定の表示名を取得します。</summary>
     public static string Playback_viewer_key_beam => ResourceManager.GetString("Playback_viewer_key_beam", resourceCulture);
 
-    /// <summary>演奏表示で判定文字を表示する設定の表示名を取得します。</summary>
-    public static string Playback_viewer_judgment_text => ResourceManager.GetString("Playback_viewer_judgment_text", resourceCulture);
+    /// <summary>beat DPの余白の表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_beat_double_gap => ResourceManager.GetString("Playback_viewer_beat_double_gap", resourceCulture);
 
-    /// <summary>判定時のグローを表示する設定の表示名を取得します。</summary>
+    /// <summary>ボムの最大径の表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_bomb_diameter => ResourceManager.GetString("Playback_viewer_bomb_diameter", resourceCulture);
+
+    /// <summary>キービームの長さの表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_key_beam_length => ResourceManager.GetString("Playback_viewer_key_beam_length", resourceCulture);
+
+    /// <summary>判定の上下補正の表示名・単位・範囲・正方向を取得します。</summary>
+    public static string Playback_viewer_judgment_offset_y => ResourceManager.GetString("Playback_viewer_judgment_offset_y", resourceCulture);
+
+    /// <summary>判定の倍率の表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_judgment_scale => ResourceManager.GetString("Playback_viewer_judgment_scale", resourceCulture);
+
+    /// <summary>拍に合わせて発光するグローの設定名を取得します。</summary>
     public static string Playback_viewer_hit_glow => ResourceManager.GetString("Playback_viewer_hit_glow", resourceCulture);
 
-    /// <summary>演奏表示で判定時に描画するPERFECTの判定文字列を取得します。</summary>
-    public static string Playback_viewer_perfect => ResourceManager.GetString("Playback_viewer_perfect", resourceCulture);
+    /// <summary>判定文字とコンボを表示する設定名を取得します。</summary>
+    public static string Playback_viewer_judgment_text => ResourceManager.GetString("Playback_viewer_judgment_text", resourceCulture);
+
+    /// <summary>beatとkeyboardに表示するGREATを取得します。</summary>
+    public static string Playback_viewer_great => ResourceManager.GetString("Playback_viewer_great", resourceCulture);
+
+    /// <summary>PMSに表示するCOOL!!を取得します。</summary>
+    public static string Playback_viewer_cool => ResourceManager.GetString("Playback_viewer_cool", resourceCulture);
 
     /// <summary>皿・ホイール幅 (DIP)の表示リソースを取得します。</summary>
     public static string Playback_viewer_scratch_width => ResourceManager.GetString("Playback_viewer_scratch_width", resourceCulture);

@@ -148,7 +148,7 @@ internal sealed class PlaybackChartViewerAxes
             _ when double.IsFinite(referenceBpm) && referenceBpm > 0 => judge / (referenceBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
             _ => double.NaN,
         };
-        return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.NoteThickness);
+        return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.NoteThickness, beat);
     }
 
     private double BeatAt(TimeSpan position)
@@ -242,7 +242,7 @@ internal sealed class PlaybackChartViewerAxes
 
 /// <summary>軸の単位とDIPを変換し、画素をまとめるときだけ物理画素行を使います。</summary>
 internal readonly record struct PlaybackChartViewerProjection(
-    PlaybackChartViewerMode Mode, double Height, double Dpi, double Judge, double Origin, double Scale, double HeadThickness)
+    PlaybackChartViewerMode Mode, double Height, double Dpi, double Judge, double Origin, double Scale, double HeadThickness, double Beat)
 {
     /// <summary>現在位置と縦方向の尺度を有限値で確定できるかを返します。</summary>
     internal bool IsValid => double.IsFinite(Origin) && double.IsFinite(Scale) && Scale > 0;

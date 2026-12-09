@@ -177,6 +177,9 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>レーンを区切る縦線の幅です。</summary>
     public double LaneLineThickness { get; init; } = 2;
 
+    /// <summary>beat DPの両面境界の間に確保する黒い余白のDIPです。</summary>
+    public double BeatDoubleGap { get; init; } = 42;
+
     /// <summary>小節線と拍グリッドを引く基準幅です。</summary>
     public double MeasureLineThickness { get; init; } = 1;
 
@@ -222,13 +225,25 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>演奏表示のボムを表示します。</summary>
     public bool ShowHitExplosion { get; init; } = true;
 
+    /// <summary>ボムが最も広がったときの直径のDIPです。</summary>
+    public double BombDiameter { get; init; } = 100;
+
     /// <summary>演奏表示のキービームを表示します。</summary>
     public bool ShowKeyBeam { get; init; } = true;
 
-    /// <summary>演奏表示の判定文字を表示します。</summary>
+    /// <summary>キービームが判定線から伸びる長さのDIPです。</summary>
+    public double KeyBeamLength { get; init; } = 255;
+
+    /// <summary>演奏表示の判定文字とコンボを表示します。</summary>
     public bool ShowJudgmentText { get; init; }
 
-    /// <summary>演奏表示の打鍵位置にグローを重ねます。</summary>
+    /// <summary>判定文字とコンボ全体の中心を正の値で上へ動かすDIPです。</summary>
+    public double JudgmentOffsetY { get; init; }
+
+    /// <summary>判定文字とコンボ全体の、既定寸法に対する百分率です。</summary>
+    public double JudgmentScalePercent { get; init; } = 100;
+
+    /// <summary>拍に同期して明るさが変わるグローを各面の判定線上に描きます。</summary>
     public bool ShowHitGlow { get; init; }
 
     /// <summary>小節線に番号を表示します。</summary>
@@ -259,6 +274,11 @@ internal sealed record PlaybackChartViewerSettings
         NoteWidthPercent = InRange(NoteWidthPercent, 10, 100, Default.NoteWidthPercent),
         NoteThickness = InRange(NoteThickness, 1, 32, Default.NoteThickness),
         LaneLineThickness = InRange(LaneLineThickness, 0, 16, Default.LaneLineThickness),
+        BeatDoubleGap = InRange(BeatDoubleGap, 0, 256, Default.BeatDoubleGap),
+        BombDiameter = InRange(BombDiameter, 1, 512, Default.BombDiameter),
+        KeyBeamLength = InRange(KeyBeamLength, 1, 1080, Default.KeyBeamLength),
+        JudgmentOffsetY = InRange(JudgmentOffsetY, -1080, 1080, Default.JudgmentOffsetY),
+        JudgmentScalePercent = InRange(JudgmentScalePercent, 25, 400, Default.JudgmentScalePercent),
         MeasureLineThickness = InRange(MeasureLineThickness, 0, 16, Default.MeasureLineThickness),
         EventLineThickness = InRange(EventLineThickness, 0, 16, Default.EventLineThickness),
         JudgmentLineThickness = InRange(JudgmentLineThickness, 0, 16, Default.JudgmentLineThickness),

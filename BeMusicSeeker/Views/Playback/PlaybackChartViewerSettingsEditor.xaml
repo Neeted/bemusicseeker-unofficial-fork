@@ -121,6 +121,11 @@
              Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
     </DockPanel>
     <DockPanel Margin="0,1">
+      <v:PlaybackViewerNumberInput x:Name="BeatDoubleGap" DockPanel.Dock="Right" />
+      <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_beat_double_gap, Mode=OneWay}" Target="{Binding ElementName=BeatDoubleGap, Path=TextEditor}"
+             Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+    </DockPanel>
+    <DockPanel Margin="0,1">
       <v:PlaybackViewerNumberInput x:Name="MeasureLineThickness" DockPanel.Dock="Right" />
       <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_measure_line, Mode=OneWay}" Target="{Binding ElementName=MeasureLineThickness, Path=TextEditor}"
              Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
@@ -167,8 +172,28 @@
     <CheckBox x:Name="ShowInvisible" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_invisible, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
     <CheckBox x:Name="HighlightHeldLong" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_held_long, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
     <CheckBox x:Name="ShowHitExplosion" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_hit_explosion, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
+    <DockPanel Margin="0,1">
+      <v:PlaybackViewerNumberInput x:Name="BombDiameter" DockPanel.Dock="Right" />
+      <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bomb_diameter, Mode=OneWay}" Target="{Binding ElementName=BombDiameter, Path=TextEditor}"
+             Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+    </DockPanel>
     <CheckBox x:Name="ShowKeyBeam" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_beam, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
+    <DockPanel Margin="0,1">
+      <v:PlaybackViewerNumberInput x:Name="KeyBeamLength" DockPanel.Dock="Right" />
+      <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_beam_length, Mode=OneWay}" Target="{Binding ElementName=KeyBeamLength, Path=TextEditor}"
+             Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+    </DockPanel>
     <CheckBox x:Name="ShowJudgmentText" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_text, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
+    <DockPanel Margin="0,1">
+      <v:PlaybackViewerNumberInput x:Name="JudgmentOffsetY" DockPanel.Dock="Right" />
+      <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_offset_y, Mode=OneWay}" Target="{Binding ElementName=JudgmentOffsetY, Path=TextEditor}"
+             Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+    </DockPanel>
+    <DockPanel Margin="0,1">
+      <v:PlaybackViewerNumberInput x:Name="JudgmentScalePercent" DockPanel.Dock="Right" />
+      <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_scale, Mode=OneWay}" Target="{Binding ElementName=JudgmentScalePercent, Path=TextEditor}"
+             Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+    </DockPanel>
     <CheckBox x:Name="ShowHitGlow" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_hit_glow, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
     <Button x:Name="ResetViewer" Style="{StaticResource App.Canonical.CompactButtonStyle}" Click="ResetClicked"
             Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reset, Mode=OneWay}" Margin="0,4,0,0" HorizontalAlignment="Left" />

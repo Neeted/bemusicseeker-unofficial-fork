@@ -7,7 +7,7 @@ using Ribbit.BMS;
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
-public sealed class PlaybackChartViewerTests
+public sealed partial class PlaybackChartViewerTests
 {
     // 旧寸法で計算した座標を参照するケースでは測定条件として明示します。
     private static readonly PlaybackChartViewerSettings CoordinateSettings = PlaybackChartViewerSettings.Default with
@@ -344,11 +344,10 @@ public sealed class PlaybackChartViewerTests
         var keyboard = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard24, defaults);
         var keyboardDouble = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard48, defaults);
         Assert.AreEqual(198d, seven.Width);
-        Assert.AreEqual(420.4d, fourteen.Width, 1e-9);
+        Assert.AreEqual(438d, fourteen.Width);
         Assert.AreEqual(381d, keyboard.Width);
         Assert.AreEqual(760d, keyboardDouble.Width);
-        Assert.AreEqual(26.4d, fourteen.Bands.Single(band => band.Color == 0x808080).Width, 1e-9);
-        Assert.AreEqual(377.4d, fourteen.Lanes.Single(lane => lane.Input == 16).X, 1e-9);
+        Assert.AreEqual(395d, fourteen.Lanes.Single(lane => lane.Input == 16).X, 1e-9);
         Assert.AreEqual(2d, keyboard.Lanes.Single(lane => lane.Input == 25).X);
         Assert.AreEqual(2d, keyboard.Lanes.Single(lane => lane.Input == 26).X);
         Assert.AreEqual(45d, keyboard.Lanes.Single(lane => lane.Input == 1).X);

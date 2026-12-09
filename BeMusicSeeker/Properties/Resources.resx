@@ -5159,9 +5159,15 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_held_long" xml:space="preserve"><value>保持中のロングノーツを強調</value></data>
   <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボムを表示</value></data>
   <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービームを表示</value></data>
-  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字を表示</value></data>
-  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>グローを表示</value></data>
-  <data name="Playback_viewer_perfect" xml:space="preserve"><value>PERFECT</value></data>
+  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定とコンボを表示</value></data>
+  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グローを表示</value></data>
+  <data name="Playback_viewer_beat_double_gap" xml:space="preserve"><value>beat DPの間隔 (DIP、0～256、0で接する)</value></data>
+  <data name="Playback_viewer_bomb_diameter" xml:space="preserve"><value>ボムの最大径 (DIP、1～512)</value></data>
+  <data name="Playback_viewer_key_beam_length" xml:space="preserve"><value>キービームの長さ (DIP、1～1080)</value></data>
+  <data name="Playback_viewer_judgment_offset_y" xml:space="preserve"><value>判定の上下補正 (DIP、±1080、正で上へ)</value></data>
+  <data name="Playback_viewer_judgment_scale" xml:space="preserve"><value>判定の倍率 (25～400%)</value></data>
+  <data name="Playback_viewer_great" xml:space="preserve"><value>GREAT</value></data>
+  <data name="Playback_viewer_cool" xml:space="preserve"><value>COOL!!</value></data>
   <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿・ホイール幅 (DIP)</value></data>
   <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅 (%)</value></data>
   <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ (DIP)</value></data>

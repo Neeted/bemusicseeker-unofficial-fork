@@ -14,6 +14,16 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
 {
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
     internal const double TransientPressSeconds = 0.12;
+
+    /// <summary>ボムが見える秒数です。</summary>
+    internal const double BombSeconds = 0.25;
+}
+
+/// <summary>判定群の最新打点からの秒数と、この時点で表示する共通コンボ値です。</summary>
+internal readonly record struct PlaybackChartViewerJudgmentAt(int Group, double Age, long? Combo)
+{
+    /// <summary>判定文字と数字が見える秒数です。</summary>
+    internal const double VisibleSeconds = 0.5;
 }
 
 /// <summary>一回の描画に使う作業領域です。譜面索引や曲内時計の状態を所有しません。</summary>
@@ -40,6 +50,12 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>演奏軸で現在表示する押下・判定の経過時間です。</summary>
     internal List<PlaybackChartViewerEffectAt> Effects { get; } = [];
 
+    /// <summary>演奏軸で表示する各群の判定です。</summary>
+    internal List<PlaybackChartViewerJudgmentAt> Judgments { get; } = [];
+
+    /// <summary>グローを描く場合の、小節頭を起点とする現在の拍内位相です。</summary>
+    internal double? GlowPhase { get; set; }
+
     private readonly HashSet<(int Lane, PlaybackChartViewerMarkKind Kind, int Row)> occupiedRows = [];
 
     /// <summary>同じレーン・種別の点を各物理画素行へ一度だけ登録します。</summary>
@@ -65,6 +81,8 @@ internal sealed class PlaybackChartViewerFrame
         occupiedRows.Clear();
         HeldLongs.Clear();
         Effects.Clear();
+        Judgments.Clear();
+        GlowPhase = null;
     }
 }
 
@@ -78,6 +96,7 @@ internal sealed class PlaybackChartViewerData
     private readonly LaneNotes[] lanes;
     private readonly double[] gridStarts;
     private readonly double[] gridEnds;
+    private readonly double[] measureBeats;
 
     /// <summary>再生側から得た譜面だけを使用し、準備中の曲替えに伴う取消を受けます。</summary>
     internal PlaybackChartViewerData(PlaybackDisplayData source, CancellationToken cancellationToken = default, TimeSpan? duration = null)
@@ -94,6 +113,7 @@ internal sealed class PlaybackChartViewerData
 
         var starts = new List<double>();
         var ends = new List<double>();
+        var measureStarts = new List<double>();
         double previousMeasure = double.NaN;
         foreach (PlaybackMeasureLine measure in source.Measures)
         {
@@ -108,6 +128,7 @@ internal sealed class PlaybackChartViewerData
                     ends.Add(beat);
                 }
 
+                measureStarts.Add(beat);
                 previousMeasure = beat;
             }
         }
@@ -118,6 +139,7 @@ internal sealed class PlaybackChartViewerData
             ends.Add(double.PositiveInfinity);
         }
 
+        measureBeats = measureStarts.ToArray();
         gridStarts = starts.ToArray();
         gridEnds = ends.ToArray();
         foreach (PlaybackDisplayControl control in source.Controls)
@@ -243,8 +265,9 @@ internal sealed class PlaybackChartViewerData
     /// <summary>演奏の基準表示に使う、採用譜面の元BPMです。</summary>
     internal PlaybackChartViewerSpeeds Speeds => Density.SpeedTimeline.Speeds;
 
-    /// <summary>最新時刻の描画に必要な幾何だけを、再利用可能な出力に集めます。</summary>
-    internal void Collect(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings, PlaybackChartViewerFrame frame)
+    /// <summary>最新時刻の描画に必要な幾何だけを、再利用可能な出力に集めます。判定の群と同時打点の順序には描画時の実配置を使います。</summary>
+    internal void Collect(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings,
+        PlaybackChartViewerFrame frame, PlaybackChartViewerLanes? layout = null)
     {
         double referenceBpm = settings.ReferenceBpm switch
         {
@@ -271,7 +294,17 @@ internal sealed class PlaybackChartViewerData
         bool gameMode = view.Mode == PlaybackChartViewerMode.Game;
         bool showBeam = gameMode && settings.ShowKeyBeam;
         bool showHeld = gameMode && settings.HighlightHeldLong;
-        bool showHits = gameMode && (settings.ShowHitExplosion || settings.ShowJudgmentText || settings.ShowHitGlow);
+        bool showBomb = gameMode && settings.ShowHitExplosion;
+        PlaybackChartViewerLanes? judgmentLayout = gameMode && settings.ShowJudgmentText ? layout : null;
+        Span<JudgedHit> latestHits = stackalloc JudgedHit[judgmentLayout?.JudgmentGroups.Count ?? 0];
+        latestHits.Clear();
+        if (gameMode && settings.ShowHitGlow)
+        {
+            int measure = LatestIndex(measureBeats, view.Beat);
+            double offset = view.Beat - (measure >= 0 ? measureBeats[measure] : 0);
+            frame.GlowPhase = offset - Math.Floor(offset);
+        }
+
         foreach (LaneNotes lane in lanes)
         {
             PlaybackChartViewerLong? held = null;
@@ -301,11 +334,28 @@ internal sealed class PlaybackChartViewerData
             double heldAge = showBeam && held is { } active
                 ? (position - active.Start.Key.Time).TotalSeconds : double.PositiveInfinity;
             bool isHeld = double.IsFinite(heldAge) && heldAge <= press;
-            double hit = showHits ? LastAge(lane.Hits, position) : double.PositiveInfinity;
-            if (isHeld || double.IsFinite(press) || hit <= 0.35)
+            int hitIndex = showBomb || judgmentLayout != null ? LatestIndex(lane.Hits, position) : -1;
+            double hitAge = hitIndex >= 0 ? (position - lane.Hits[hitIndex]).TotalSeconds : double.PositiveInfinity;
+            if (isHeld || double.IsFinite(press) || (showBomb && hitAge < PlaybackChartViewerEffectAt.BombSeconds))
             {
-                frame.Effects.Add(new PlaybackChartViewerEffectAt(lane.Lane, isHeld ? heldAge : press, hit, isHeld));
+                frame.Effects.Add(new PlaybackChartViewerEffectAt(
+                    lane.Lane, isHeld ? heldAge : press, showBomb ? hitAge : double.PositiveInfinity, isHeld));
             }
+
+            if (judgmentLayout != null && hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds
+                && judgmentLayout.TryGetJudgmentLane(lane.Lane, out PlaybackChartViewerJudgmentLane target))
+            {
+                var hit = new JudgedHit(lane.Hits[hitIndex], target.Order + 1);
+                if (hit.IsLaterThan(latestHits[target.Group]))
+                {
+                    latestHits[target.Group] = hit;
+                }
+            }
+        }
+
+        if (judgmentLayout != null)
+        {
+            AddJudgments(position, judgmentLayout, latestHits, frame.Judgments);
         }
 
         foreach (PlaybackChartViewerPointIndex index in points)
@@ -319,17 +369,89 @@ internal sealed class PlaybackChartViewerData
         }
     }
 
-    // 時刻の逆戻りや飛び越しでも、直近の配送点を索引から直接復元します。
-    private static double LastAge(TimeSpan[] times, TimeSpan position)
+    private void AddJudgments(TimeSpan position, PlaybackChartViewerLanes layout, ReadOnlySpan<JudgedHit> hits,
+        List<PlaybackChartViewerJudgmentAt> judgments)
     {
-        int i = Array.BinarySearch(times, position);
-        if (i >= 0)
+        int lastGroup = -1;
+        if (layout.IsPopn)
         {
-            return 0;
+            JudgedHit last = default;
+            for (int group = 0; group < hits.Length; group++)
+            {
+                if (hits[group].IsLaterThan(last))
+                {
+                    lastGroup = group;
+                    last = hits[group];
+                }
+            }
         }
 
-        int previous = ~i - 1;
+        for (int group = 0; group < hits.Length; group++)
+        {
+            JudgedHit hit = hits[group];
+            if (hit.Order == 0)
+            {
+                continue;
+            }
+
+            long? combo = !layout.IsPopn || group == lastGroup ? CountCombo(hit, layout) : null;
+            judgments.Add(new PlaybackChartViewerJudgmentAt(group, (position - hit.Time).TotalSeconds, combo));
+        }
+    }
+
+    private long CountCombo(JudgedHit hit, PlaybackChartViewerLanes layout)
+    {
+        // 左側と当該レーンの同時刻打点は全件含め、右側では同時刻直前までを数えます。
+        // 累計や直近の打点の列を別途保持せず、既存のレーン別索引から復元します。
+        long count = 0;
+        foreach (LaneNotes lane in lanes)
+        {
+            if (layout.TryGetJudgmentLane(lane.Lane, out PlaybackChartViewerJudgmentLane target))
+            {
+                count += CountUntil(lane.Hits, hit.Time, includeSameTime: target.Order + 1 <= hit.Order);
+            }
+        }
+
+        return count;
+    }
+
+    private static int CountUntil(TimeSpan[] times, TimeSpan position, bool includeSameTime)
+    {
+        int left = 0;
+        int right = times.Length;
+        while (left < right)
+        {
+            int mid = left + (right - left) / 2;
+            if (times[mid] < position || (includeSameTime && times[mid] == position))
+            {
+                left = mid + 1;
+            }
+            else
+            {
+                right = mid;
+            }
+        }
+
+        return left;
+    }
+
+    // 時刻の逆戻りや飛び越しでも、その時刻までの直近の配送点を索引から復元します。
+    private static int LatestIndex<T>(T[] values, T value)
+    {
+        int index = Array.BinarySearch(values, value);
+        return index >= 0 ? index : ~index - 1;
+    }
+
+    private static double LastAge(TimeSpan[] times, TimeSpan position)
+    {
+        int previous = LatestIndex(times, position);
         return previous >= 0 ? (position - times[previous]).TotalSeconds : double.PositiveInfinity;
+    }
+
+    private readonly record struct JudgedHit(TimeSpan Time, int Order)
+    {
+        internal bool IsLaterThan(JudgedHit other) => Order != 0
+            && (other.Order == 0 || Time > other.Time || (Time == other.Time && Order > other.Order));
     }
 
     private readonly record struct LaneNotes(int Lane, TimeSpan[] Presses, TimeSpan[] Hits, PlaybackChartViewerLongIndex? LongIndex);
