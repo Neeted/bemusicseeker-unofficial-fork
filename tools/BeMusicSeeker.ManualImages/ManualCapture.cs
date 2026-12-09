@@ -35,8 +35,8 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
         if (!condition) { throw new InvalidOperationException(message); }
     }
 
-    /// <summary>実際の表示要素を、その内容が占める範囲で保存します。</summary>
-    internal void Save(string id, FrameworkElement visual) => SaveWithPopups(id, visual);
+    /// <summary>実際の表示要素を撮影し、子要素を指定した場合は画面内に見えるその部分を保存します。</summary>
+    internal void Save(string id, FrameworkElement visual, FrameworkElement? region = null) => Render(id, visual, region, []);
 
     /// <summary>別の表示ツリーを持つメニュー等を、背景上の指定位置に重ねて保存します。</summary>
     internal void SaveWithPopup(string id, FrameworkElement background, FrameworkElement popup, Point anchor)
@@ -44,6 +44,9 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
 
     /// <summary>階層メニューの各表示ツリーを背景からの DIP 座標に順に描きます。</summary>
     internal void SaveWithPopups(string id, FrameworkElement background, params (FrameworkElement Popup, Point Anchor)[] overlays)
+        => Render(id, background, null, overlays);
+
+    private void Render(string id, FrameworkElement background, FrameworkElement? region, (FrameworkElement Popup, Point Anchor)[] overlays)
     {
         Console.WriteLine($"{Culture.Name} {id}");
         TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -54,8 +57,12 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
         FrameworkElement content = ContentOf(background);
         var drawing = new DrawingVisual();
         var bounds = new Rect(content.RenderSize);
+        Rect area = region is null ? bounds : new Rect(region.TranslatePoint(new Point(), content), region.RenderSize);
+        area.Intersect(bounds);
+        Require(!area.IsEmpty && area.Width > 0 && area.Height > 0, $"撮影範囲 {id} が表示されていません。");
         using (DrawingContext context = drawing.RenderOpen())
         {
+            context.PushTransform(new TranslateTransform(-area.X, -area.Y));
             context.DrawRectangle(Brushes.White, null, bounds);
             Paint(context, content, bounds);
             foreach ((FrameworkElement? popup, Point anchor) in overlays)
@@ -73,8 +80,9 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
                 }
                 Paint(context, overlay, overlayBounds);
             }
+            context.Pop();
         }
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height),
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(area.Width), (int)Math.Ceiling(area.Height),
             96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
         var encoder = new PngBitmapEncoder();

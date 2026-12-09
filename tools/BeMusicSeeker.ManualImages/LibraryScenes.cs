@@ -180,18 +180,22 @@ internal static class LibraryScenes
             Find<Button>(panel, "buttonBMSPlayerControlsRotatePanelState").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Button settingsButton = Find<Button>(panel, "playerSettingsButton");
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            // 768 DIPの作業領域と同じ上限で、詳細欄のスクロールと固定の小節・反復操作を一枚に収める。
+            // 一般的な1080 DIPの作業領域を想定し、共通操作と譜面設定をそれぞれ実際の配置から切り出す。
             Border settingsFrame = Find<Border>(panel, "playerSettingsContent");
-            settingsFrame.SetCurrentValue(FrameworkElement.MaxHeightProperty, Math.Min(settingsFrame.MaxHeight, 576d));
+            settingsFrame.SetCurrentValue(FrameworkElement.MaxHeightProperty, 810d);
+            Find<Slider>(panel, "playerBgmVolumeSlider").SetCurrentValue(RangeBase.ValueProperty, 0d);
+            Find<Slider>(panel, "playerPlaybackSpeedSlider").SetCurrentValue(RangeBase.ValueProperty, 0.75d);
             TestUiDispatcherHost.ProcessQueuedPresentation();
+            capture.Save("playback-audio-settings", settingsFrame, Find<StackPanel>(panel, "playerSettingsCommon"));
             PlaybackChartViewerSettingsEditor editor = Find<PlaybackChartViewerSettingsEditor>(panel, "viewerSettingsEditor");
             Find<ComboBox>(editor, "ViewerMode").SelectedIndex = (int)PlaybackChartViewerMode.Beat;
             Find<ComboBox>(editor, "SeekDisplay").SelectedIndex = 1;
+            ScrollViewer menuScroll = Find<ScrollViewer>(panel, "playerSettingsScroll");
+            menuScroll.ScrollToVerticalOffset(editor.TranslatePoint(new Point(), menuScroll).Y + menuScroll.VerticalOffset);
             TestUiDispatcherHost.ProcessQueuedPresentation();
             Require(Find<Popup>(panel, "playerSettingsPopup").IsOpen && model.ViewerPreferences.UseDensity
-                && Find<ScrollViewer>(panel, "viewerSettingsScroll").ComputedVerticalScrollBarVisibility == Visibility.Visible
                 && model.ViewerPreferences.Chart.Mode == PlaybackChartViewerMode.Beat, "譜面設定の選択を表示できません。");
-            capture.Save("playback-viewer-settings", settingsFrame);
+            capture.Save("playback-viewer-settings", settingsFrame, editor);
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             WaitForPlaybackDrawing(panel);
             Require(model.IsPaused && model.IsPracticeLoopEnabled && model.LoopStart < position && position < model.LoopEnd
@@ -201,6 +205,22 @@ internal static class LibraryScenes
             PlaybackLoopAdorner range = AdornerLayer.GetAdornerLayer(slider)?.GetAdorners(slider)?.OfType<PlaybackLoopAdorner>().Single()
                 ?? throw new InvalidOperationException("シークバーの反復範囲が表示されていません。");
             capture.SaveWithPopup("playback-panel", panel, range, range.TranslatePoint(new Point(), panel));
+
+            PlaybackViewerPreferences preferences = model.ViewerPreferences;
+            model.CommitViewerPreferences(preferences with
+            {
+                Chart = preferences.Chart with
+                {
+                    Mode = PlaybackChartViewerMode.Game,
+                    ShowJudgmentText = true,
+                    ShowHitGlow = true,
+                    JudgmentPercent = 80,
+                },
+            });
+            // #004 の中間で皿と複数の鍵が同時に鳴る。発光の途中を一時停止したまま写す。
+            model.CurrentlyPlayingTime = position + TimeSpan.FromMilliseconds(48);
+            WaitForPlaybackDrawing(panel);
+            capture.Save("playback-hit-effects", panel, Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface"));
         }
         finally
         {
