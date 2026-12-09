@@ -64,6 +64,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Playback Panel Controls](#playback-panel-controls)
     - [Adjusting Key Sounds, BGM, Speed, and Pitch](#adjusting-key-sounds-bgm-speed-and-pitch)
     - [Viewing the Chart and BGA](#viewing-the-chart-and-bga)
+    - [Adjusting the Chart Skin and Hit Effects](#adjusting-the-chart-skin-and-hit-effects)
     - [Finding and Looping a Dense Passage](#finding-and-looping-a-dense-passage)
     - [Converting to Audio Files](#converting-to-audio-files)
 - [Playlists](#playlists)
@@ -852,9 +853,13 @@ The built-in player normally advances to the next playable chart when a chart fi
 
 Open **Player settings** in the internal player to change the master volume or adjust the balance between sounds assigned to playable notes and the background music. For example, set BGM to 0% to hear the key sounds alone. The player remembers all three levels when you restart the app.
 
-To hear a fast passage at its original pitch, turn down SPEED. At 0.50× it plays at half speed, and at 2.00× it plays at double speed. The chart and BGA follow the audio. PITCH raises or lowers the music in one-semitone steps, up to 12 semitones in either direction, while the song keeps its speed. Both settings carry over to the next song. Restarting the app restores the original speed and pitch.
+To hear a fast passage at its original pitch, leave **Link speed and pitch** off (the default) and lower SPEED. At 0.50× the chart, BGA, and audio play at half speed, and at 2.00× they play at double speed. Adjust PITCH on its own to transpose the music in one-semitone steps, up to 12 semitones in either direction, at the same speed.
 
-![Player settings with BGM at 0 percent and speed at 0.75 times to hear the key sounds alone at their original pitch](img/manual/en/playback-audio-settings.png)
+Turn on **Link speed and pitch** to change both together, as on a record player. The pitch first adjusts to the current speed. From then on, changing either control adjusts the other. At 0.50×, for example, the music plays one octave lower. Turning the link off keeps both values, and both carry over to the next song. The app remembers whether the link is on. Restarting resets speed to 1.00× and pitch to 0 semitones.
+
+The current, minimum, and maximum BPM shown in the playback panel’s `Info` display follow the playback speed. For example, a 160 BPM passage shows 120 BPM at 0.75×. The BPM marker alongside the chart still reads 160.
+
+![Player settings with BGM at 0 percent, speed at 0.75×, pitch at 0, and Link speed and pitch off](img/manual/en/playback-audio-settings.png)
 
 ### Viewing the Chart and BGA
 
@@ -862,25 +867,19 @@ Start a chart in the internal player. If the panel is compact, expand it with **
 
 ![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
 
-In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note, with a cap at the end for CN and HCN notes. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
+In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note (LN), with a cap at the end for CN and HCN notes. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
 
 Open **Player settings**, then choose a **View mode** under **Chart viewer**. You can switch views at the same position while playing or paused.
 
 | View mode | What it shows |
 | --- | --- |
-| Play view (default) | Follow the notes as they would move during play, including changes in speed or direction from BPM, STOP, and SCROLL events. A shorter travel time makes the notes move faster. |
-| Time axis | Equal gaps represent equal lengths of time. Use it to see the time between notes across a STOP. |
-| Beat axis | Read note placement against a grid of beats and sixteenth notes. Beat spacing stays constant across BPM changes. |
+| Play view (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten the travel time to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change playback speed. |
+| Time axis | Set the distance for one second of playback. At half speed, the gap between the same two notes doubles. This view also shows the time between hits across a STOP. |
+| Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and playback speed changes. |
 
-![Player settings with Beat axis and With note density selected](img/manual/en/playback-viewer-settings.png)
+For **Play view reference BPM**, choose MAIN (main BPM), START (initial), MAX (fastest), or MIN (slowest). For example, choose MAX to make the fastest passage easier to follow.
 
-Scroll within **Skin** to adjust the chart height, white and black key widths, scratch or wheel width, and note size. On 10- and 14-key charts, you can also adjust the gap between the two sides (42 DIP by default). The 48-key layout uses a center line. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to save it. Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. Settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
-
-In Play view, choose which BPM sets the travel time. MAIN uses the main BPM, START the initial BPM, MAX the fastest, and MIN the slowest. For example, choose MAX to make the fastest passage easier to follow.
-
-To make hits easier to follow, change the diameter of hit explosions or the length of the key beams that light up the active lanes. Turn on glow to see each beat pulse above the judgment line, even when there are no notes. With judgment text enabled, keyboard charts show GREAT and the combo together in the center of each play area. PMS shows COOL!! on the left, in the center, or on the right according to the keys hit. The combo appears below the most recent hit group. You can adjust the vertical position and size of the judgment and combo and switch each effect and held long-note highlighting on or off.
-
-![Play view with the judgment line at 80 percent, showing cyan explosions, key beams, GREAT and the combo after a simultaneous scratch and key hit](img/manual/en/playback-hit-effects.png)
+![Player settings with Beat axis and With note density selected, followed by the Skin controls for dimensions and speed](img/manual/en/playback-viewer-settings.png)
 
 In single play, choose which side of the keys shows the scratch (five- and seven-key charts) or both wheel directions (24-key charts). In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
 
@@ -889,6 +888,27 @@ Choose the original key layout (default), MIRROR, RANDOM, or R-RANDOM. RANDOM an
 Enter the original key numbers in the order you want to see them from left to right. For example, `1357246` on a seven-key chart places the original second key in the fifth lane. On a 24-key chart, separate the numbers with spaces or commas. Press Enter or move to another field to apply the order. Seeking and A–B looping preserve the current arrangement.
 
 **Show BGA** is on by default. The chart and BGA are centered together in the panel. You can swap their positions and choose square (default) or 16:9 under **BGA frame ratio**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+
+### Adjusting the Chart Skin and Hit Effects
+
+Under **Player settings → Skin**, the first controls set the chart height, judgment line position, travel time from the top to the judgment line in Play view, time-axis speed, and beat-axis speed. White key and PMS button width comes next. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom.
+
+Scroll down to adjust black key width, scratch or wheel width, and the width and thickness of notes (6 DIP thick by default). On 10- and 14-key charts, you can also adjust the gap between the two sides (42 DIP by default). The 48-key layout uses a center line. Use the arrows beside a number, or type a value and press Enter or move to another field to save it.
+
+| Part | Choices |
+| --- | --- |
+| Notes | Solid (the default) uses the lane color. Default has a metallic sheen, Pastel uses soft colors and beveled edges, and Light has a bright center and a dark border. |
+| Hit explosion | Choose Standard (the default cyan explosion) or ninth(100%) for each hit. |
+| Held LN explosion | Choose None (default) or Smog-Star, which repeats while the long note is held. The regular hit explosion appears at the end. |
+| Judgment text | Standard (the default) shows GREAT. Howan’s Default shows “すごーい！” and Tricolor shows GREAT. Default and Tricolor cycle through three colors. Their “Not glow” versions keep the first color. |
+
+In Play view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts show the judgment and combo together in the center of each play area. With any judgment style, PMS shows a rainbow COOL!! on the left, in the center, or on the right according to the keys hit. The white combo appears below the most recent hit group.
+
+You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the size and vertical position of the judgment and combo. The hit explosion switch controls both types of explosions. Key beams and held long-note highlighting have separate switches. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed. Turn on **Show double lines at LN ends** (off by default) to mark the ends of regular long notes, CNs, and HCNs with double lines.
+
+Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. These settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
+
+![Play view with the judgment line at 80 percent, showing cyan explosions, key beams, GREAT and the combo after a simultaneous scratch and key hit](img/manual/en/playback-hit-effects.png)
 
 ### Finding and Looping a Dense Passage
 
