@@ -62,9 +62,14 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
             {
                 FrameworkElement overlay = ContentOf(popup);
                 var overlayBounds = new Rect(anchor, overlay.RenderSize);
-                if (!bounds.Contains(overlayBounds))
+                // 反復区間の装飾は、つまみの半幅だけ撮影範囲を越えるシーク部品の上に描かれる。
+                // 画面に写るのは装飾が実際に描いた範囲だけなので、その範囲を背景と照合する。
+                Rect localBounds = overlay is Adorner ? VisualTreeHelper.GetContentBounds(overlay) : new Rect(overlay.RenderSize);
+                Rect captureBounds = bounds;
+                captureBounds.Offset(-anchor.X, -anchor.Y);
+                if (localBounds.IsEmpty || !captureBounds.Contains(localBounds))
                 {
-                    throw new InvalidOperationException($"{id}: ポップアップ {overlayBounds} が撮影範囲 {bounds} に収まりません。");
+                    throw new InvalidOperationException($"{id}: 重ねる表示 {localBounds} が撮影範囲 {captureBounds} に収まりません。");
                 }
                 Paint(context, overlay, overlayBounds);
             }

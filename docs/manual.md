@@ -301,7 +301,7 @@ List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no 
 
 Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
 
-For ordinary playback, leave **BMS playback timing** on **Standard (default)**. To preview a chart that uses a negative extended BPM for reverse scrolling or a special STOP with LR2 timing, select **LR2 (100201)**. Double-click the chart in the list, or select it and press Enter, to start playback with the new setting. The next BMS, BME, BML, or PMS chart you start uses LR2 timing for audio, chart display, BGA, and seeking. This mode ignores SCROLL events. The setting does not affect bmson playback or audio file conversion.
+You can change **BMS playback timing** in the application settings or in **Player settings** on the playback panel. For ordinary playback, use **Standard (default)**. **LR2-style** timing skips ahead on a negative STOP, reverses on a negative extended BPM, and ignores SCROLL events. The setting applies to audio, the chart display, BGA, and seeking the next time you start a BMS, BME, BML, or PMS chart. To try it on the current chart, double-click the chart in the list to start it again. The setting does not affect bmson playback or audio file conversion.
 
 ### Audio
 
@@ -851,7 +851,7 @@ Start a chart in the internal player. If the panel is compact, expand it with **
 
 ![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
 
-In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note, with a cap at the end for CN and HCN notes. In double play, the second scratch is on the far right. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
+In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note, with a cap at the end for CN and HCN notes. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
 
 Open **Player settings**, then choose a **View mode** under **Chart viewer**. You can switch views at the same position while playing or paused.
 
@@ -863,17 +863,27 @@ Open **Player settings**, then choose a **View mode** under **Chart viewer**. Yo
 
 ![Player settings with Beat axis and With note density selected](img/manual/en/playback-viewer-settings.png)
 
-Use the scroll bar at the right to browse detailed chart options, including chart height, key and scratch or wheel widths, note size, and judgment line position. Use the up and down arrows beside a number, or type a value and press Enter or move to another field to save it. Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. The settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
+Scroll below the volume and SINGLE PLAY controls to adjust the chart height, white and black key widths, scratch or wheel width, and note size. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to save it. Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. Settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
 
-**Show BGA** is on by default. Turn it off to give the chart the full panel width. The background and its layers appear together as specified by the chart. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+In Play view, choose which BPM sets the travel time. MAIN uses the main BPM, START the initial BPM, MAX the fastest, and MIN the slowest. For example, choose MAX to make the fastest passage easier to follow. You can toggle held long-note highlighting, hit explosions, key beams, judgment text, and glow individually.
+
+In single play, choose which side of the keys shows the scratch (five- and seven-key charts) or both wheel directions (24-key charts). In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
+
+Choose the original key layout (default), MIRROR, RANDOM, or R-RANDOM. To set your own layout, select **Enter key order** for the side you want to change. In the field that appears, type the original key numbers in the order you want to see them from left to right. For example, `1357246` on a seven-key chart places the original second key in the fifth lane. On a 24-key chart, separate the numbers with spaces or commas. Press Enter or move to another field to apply the order. Seeking and A–B looping preserve the current arrangement.
+
+**Show BGA** is on by default. The chart and BGA are centered together in the panel. You can swap their positions and choose square (default) or 16:9 under **BGA frame ratio**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
 
 ### Finding and Looping a Dense Passage
 
-1. In **Player settings → Chart viewer**, set **Seek bar** to **With note density**. Taller bars mean more notes in that second. Blue represents keys and red represents scratches or wheels. The vertical red line marks the current position. In either panel size, click or drag anywhere in the graph to seek.
+1. In **Player settings → Chart viewer**, set **Seek bar** to **With note density**. Taller bars mean more notes in that second. Blue represents keys and red represents scratches or wheels. The vertical red line marks the current position. In either panel size, click or drag anywhere from the left edge to the right edge of the graph to seek.
 2. Pause near a peak. Use **Previous measure** and **Next measure** in **Player settings** to move to a measure line and inspect the notes while paused. From the middle of a measure, **Previous measure** takes you to the start of that measure.
 3. Seek to the start of the passage and click **Set A**, then seek to its end and click **Set B**. When A comes before B, turn on **Loop A–B**. The seek bar shows the endpoints and range. During playback, the player returns to A each time it reaches B.
 
 The loop works independently of the list's REPEAT and SINGLE PLAY options. Seeking outside the range turns looping off and keeps the markers. Stopping playback or starting a new chart, including restarting the same chart, clears both endpoints.
+
+On charts with speed changes, turn on **Speed lines** to show the effective speed of each section. Standard timing multiplies BPM by the SCROLL value. LR2-style timing ignores SCROLL and follows skips and reversals on the playback clock. Speed is zero during a positive STOP.
+
+Zero and negative speeds appear in magenta at the bottom. The graph shows positive speeds on a logarithmic scale from one eighth to eight times the main BPM. Speeds below this range appear at the bottom, and speeds above it appear at the top. A speed matching the main BPM appears in green at the center, even if it is the lowest or highest. Otherwise, blue marks the chart’s lowest positive speed, red its highest positive speed, and yellow all others. If the lowest and highest positive speeds are equal, blue takes precedence over red.
 
 ### Converting to Audio Files
 
