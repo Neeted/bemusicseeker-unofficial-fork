@@ -68,46 +68,29 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     /// <summary>表示中の索引の描画に失敗したとき、所有するパネルへ一度だけ通知します。</summary>
     internal event Action<Exception>? RenderFailed;
 
-    /// <summary>パネルが現在曲に対応する完成済みの索引を渡します。</summary>
-    internal PlaybackChartViewerData? Data
-    {
-        get => data;
-        set
-        {
-            if (!ReferenceEquals(value, data))
-            {
-                double previousWidth = NaturalLaneWidth;
-                data = value;
-                if (value is { IsSupported: true } && placement?.Mode != value.LaneMode)
-                {
-                    placement = new PlaybackChartViewerPlacement(value.LaneMode);
-                }
-                renderFailed = false;
-                UpdateLanes();
-                InvalidateChartMeasure(previousWidth);
-                InvalidateVisual();
-            }
-        }
-    }
+    /// <summary>パネルから受け取った現在曲の完成済み索引です。</summary>
+    internal PlaybackChartViewerData? Data => data;
 
-    /// <summary>新しい再生で乱数を確定し直すため、直前の置換を破棄します。</summary>
-    internal void ResetPlacement() => placement = null;
+    /// <summary>現在描画に適用している表示設定です。</summary>
+    internal PlaybackChartViewerSettings Settings => settings;
 
-    /// <summary>確定した表示設定を現在の時刻へ即時適用します。</summary>
-    internal PlaybackChartViewerSettings Settings
+    /// <summary>現在曲の完成済み索引と採用した鍵配置を、表示設定と一緒に受け取ります。</summary>
+    internal void SetPresentation(PlaybackChartViewerData? value, PlaybackChartViewerSettings nextSettings,
+        PlaybackChartViewerPlacement? nextPlacement)
     {
-        get => settings;
-        set
+        if (ReferenceEquals(value, data) && nextSettings == settings && ReferenceEquals(nextPlacement, placement))
         {
-            if (value != settings)
-            {
-                double previousWidth = NaturalLaneWidth;
-                settings = value;
-                UpdateLanes();
-                InvalidateChartMeasure(previousWidth);
-                InvalidateVisual();
-            }
+            return;
         }
+
+        double previousWidth = NaturalLaneWidth;
+        if (!ReferenceEquals(value, data)) { renderFailed = false; }
+        data = value;
+        settings = nextSettings;
+        placement = nextPlacement;
+        UpdateLanes();
+        InvalidateChartMeasure(previousWidth);
+        InvalidateVisual();
     }
 
     /// <summary>最新の音声時刻を設定します。描画までに届いた更新は最後の時刻にまとまります。</summary>
@@ -346,16 +329,9 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
     private void UpdateLanes()
     {
-        // 表示面を隠している間も、確定した方式変更を現在の再生に適用します。
-        if (data is { IsSupported: true })
-        {
-            layout = new PlaybackChartViewerLanes(data.LaneMode, settings, placement);
-        }
-        else
-        {
-            placement?.Apply(settings);
-            layout = null;
-        }
+        layout = data is { IsSupported: true } && placement is not null
+            ? new PlaybackChartViewerLanes(placement, settings)
+            : null;
         background = null;
         Array.Clear(lanes);
         if (layout != null)

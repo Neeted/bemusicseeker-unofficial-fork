@@ -11,7 +11,7 @@ public sealed class PlaybackViewerSettingsStoreTests
 {
     /// <summary>
     /// 譜面の寸法・注記、3方式の速度とBGAの明示的なオフを保存し、新しい設定インスタンスから復元します。
-    /// BGAの項目がない旧設定は表示を既定のオンとし、旧設定の密度と他の再生設定を保ちます。
+    /// BGAと密度の項目がない旧設定は表示を既定のオンとし、明示保存した密度と他の再生設定を保ちます。
     /// </summary>
     [TestMethod]
     public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
@@ -27,8 +27,9 @@ public sealed class PlaybackViewerSettingsStoreTests
         PlaybackViewerPreferences initial = store.LoadViewerPreferences();
         Assert.AreEqual(PlaybackViewerPreferences.Default, initial);
         Assert.IsTrue(initial.ShowBga);
+        Assert.IsTrue(initial.UseDensity);
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
-            {"UseDensity":true,"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
+            {"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
             """));
         Settings legacy = TestSettingsFactory.OpenSettings(path);
         PlaybackViewerPreferences legacyPreferences = new SettingsPlaybackSettingsStore(() => legacy).LoadViewerPreferences();
@@ -125,6 +126,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         var freshStore = new SettingsPlaybackSettingsStore(() => fresh);
         Assert.AreEqual(requested, freshStore.LoadViewerPreferences());
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, freshStore.BmsTimingMode);
+        freshStore.CommitViewerPreferences(requested with { UseDensity = false });
+        Assert.IsFalse(new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().UseDensity);
         freshStore.CommitViewerPreferences(PlaybackViewerPreferences.Default);
         Assert.AreEqual(PlaybackViewerPreferences.Default,
             new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences());

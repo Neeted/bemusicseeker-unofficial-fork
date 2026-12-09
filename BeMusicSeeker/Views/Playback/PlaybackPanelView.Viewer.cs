@@ -63,10 +63,16 @@ public partial class PlaybackPanelView
         viewerLayout.SetArrangement(preferences.WidescreenBga ? 16d / 9 : 1, preferences.SwapBga);
         viewerOuterBackground.Opacity = 1 - preferences.OuterBackgroundTransparency / 100;
         viewerBgaSurface.Visibility = showBga ? Visibility.Visible : Visibility.Collapsed;
+        if (showSeekBar)
+        {
+            // 曲長のBindingと操作可否は別経路で届くため、入力を受け付ける前に同じ世代の上限を反映します。
+            sliderPlayer.GetBindingExpression(RangeBase.MaximumProperty)?.UpdateTarget();
+        }
         // Sliderと密度面を同じ表示更新で切り替え、見えている操作領域を一つに保ちます。
         sliderPlayer.Visibility = showSeekBar ? Visibility.Visible : useDensity ? Visibility.Hidden : Visibility.Collapsed;
         viewerDensitySurface.ShowSpeedLines = preferences.ShowSpeedLines;
         sliderPlayer.IsEnabled = showSeekBar;
+        if (!showSeekBar) { UpdatePracticeLoopAdorner(null); }
         if (useDensity != (viewerDensitySurface.Visibility == Visibility.Visible))
         {
             viewerDensitySurface.Visibility = useDensity ? Visibility.Visible : Visibility.Collapsed;
@@ -77,13 +83,8 @@ public partial class PlaybackPanelView
             else
             {
                 sliderPlayer.Resources.Remove(SeekChromeOpacityKey);
-                viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
             }
         }
-
-        // 現在の索引を表示へ接続する前に設定を同期します。
-        try { chartViewerSurface.Settings = preferences.Chart; }
-        catch (Exception failure) { ChartViewerRenderFailed(failure); }
 
         double densityHeight = useDensity ? DensityHeight : 0;
         sliderPlayer.Height = useDensity ? DensityHeight : double.NaN;
@@ -126,8 +127,6 @@ public partial class PlaybackPanelView
         {
             ClearViewerBga();
             viewerPlayback = current;
-            viewerSettingsEditor.LaneMode = current?.Chart.LaneMode;
-            chartViewerSurface.ResetPlacement();
             viewerData = null;
             viewerPreparationFailed = false;
             chartViewerRenderFailed = false;
@@ -148,17 +147,32 @@ public partial class PlaybackPanelView
             AdoptViewerDataAsync(preparation).ObserveFault("PlaybackPanel.AdoptViewerData");
         }
 
-        bool showChart = gridInternalPlayerHost.Visibility == Visibility.Visible;
-        try { chartViewerSurface.Data = showChart && !chartViewerRenderFailed ? viewerData : null; }
-        catch (Exception failure) { ChartViewerRenderFailed(failure); }
-        viewerDensitySurface.Data = viewerDensitySurface.Visibility == Visibility.Visible
+        RefreshViewerPlacement();
+        bool showDensity = viewerDensitySurface.Visibility == Visibility.Visible && subscribedPlaybackPanel is { ShowSeekBar: true };
+        viewerDensitySurface.Data = showDensity
             ? viewerData?.Density : null;
-        if (updateDensityPosition && CanRenderViewer && viewerDensitySurface.IsVisible && current is not null)
+        if (!showDensity)
+        {
+            viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
+        }
+        else if (updateDensityPosition && CanRenderViewer && viewerDensitySurface.IsVisible && current is not null)
         {
             viewerDensitySurface.SetPosition(current.GetPosition().Position, current.Duration);
         }
         UpdateViewerNotices();
         UpdateViewerFrameSubscription();
+    }
+
+    private void RefreshViewerPlacement()
+    {
+        PlaybackChartViewerPlacement? placement = viewerPlayback?.Placement;
+        viewerSettingsEditor.SetPlayback(viewerPlayback, placement);
+
+        PlaybackChartViewerData? data = gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed
+            ? viewerData : null;
+        PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Chart ?? PlaybackChartViewerSettings.Default;
+        try { chartViewerSurface.SetPresentation(data, settings, data is not null ? placement : null); }
+        catch (Exception failure) { ChartViewerRenderFailed(failure); }
     }
 
     private void UpdateViewerNotices()
@@ -169,7 +183,7 @@ public partial class PlaybackPanelView
         viewerUnsupportedNotice.Visibility = showChart && !chartFailed && viewerData is { IsSupported: false }
             ? Visibility.Visible : Visibility.Collapsed;
         viewerFailureNotice.Visibility = showChart && chartFailed ? Visibility.Visible : Visibility.Collapsed;
-        viewerDensityFailureNotice.Visibility = viewerDensitySurface.Visibility == Visibility.Visible
+        viewerDensityFailureNotice.Visibility = viewerDensitySurface.Visibility == Visibility.Visible && subscribedPlaybackPanel is { ShowSeekBar: true }
             && (viewerPreparationFailed || viewerDensitySurface.BarsRenderFailed) ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -271,7 +285,7 @@ public partial class PlaybackPanelView
         {
             viewerBgaSurface.SetFrames(panel.ReadBgaFrames(current, data.Bga, position, revision));
         }
-        if (viewerDensitySurface.Visibility == Visibility.Visible)
+        if (viewerDensitySurface.Visibility == Visibility.Visible && panel is { ShowSeekBar: true })
         {
             viewerDensitySurface.SetPosition(position, current.Duration);
         }

@@ -5737,7 +5737,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>同じ内蔵プレイヤーが次曲を準備するとき、旧曲長は表示済みでもUI配送待ちでも失効し、新曲長は開始完了前からシークに使えます。</summary>
+    /// <summary>内蔵再生はReadyで採用した曲の長さを確定します。同じプレイヤーで次曲へ移ると、旧曲長はUI通知の配送前後を問わず失効し、新曲長の表示が可能になってもシークの受付はReadyまで待ちます。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -5787,7 +5787,9 @@ public sealed class PlaybackPanelViewModelTests
             await panel.ExecuteTableRowActivation(0, first, receipt: firstReceipt);
             Assert.AreEqual(firstDuration, player.Duration);
             if (!queuedOldDuration) { dispatcher.RunAll(); }
-            Assert.AreEqual(!queuedOldDuration, panel.CanSeekToPosition);
+            else { Assert.IsTrue(dispatcher.PendingCount > 0, "初曲のUI通知を未配送のまま保持します。"); }
+            Assert.AreEqual(firstDuration, panel.CurrentlyPlayingDuration, "Readyで初曲の曲長を確定します。");
+            Assert.IsTrue(panel.CanSeekToPosition && panel.ShowSeekBar, "Ready後はUI通知の配送前後を問わずシークを受け付けます。");
 
             // 次曲を選ぶ前に先読みを開始させず、同じ実プレイヤーで通常の新規開始を行います。
             rows.Rows = new List<object> { first, second };
@@ -5801,6 +5803,7 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(firstDuration, player.Duration, "プレイヤーが旧曲を外す前に新曲が確定します。");
                 Assert.IsFalse(panel.CanSeekToPosition, "新曲確定時に、パネルが旧曲長を使わなくなります。");
                 dispatcher.RunAll();
+                Assert.AreEqual(TimeSpan.MinValue, panel.CurrentlyPlayingDuration, "旧曲長の通知を配送しても、新曲に曲長は入りません。");
                 Assert.IsFalse(panel.CanSeekToPosition, "同じプレイヤーから遅れて届いた旧曲長も使いません。");
             };
             switching = panel.ExecuteTableRowActivation(1, second, receipt: secondReceipt);
@@ -5814,11 +5817,19 @@ public sealed class PlaybackPanelViewModelTests
             dispatcher.RunAll();
             Assert.IsFalse(panel.IsPlaybackReady, "新曲の開始はまだ終わっていません。");
             Assert.AreEqual(secondDuration, panel.CurrentlyPlayingDuration);
-            Assert.IsTrue(panel.CanSeekToPosition, "新曲の正の曲長はReady完了前にも使用できます。");
+            Assert.IsTrue(panel.CanSeekToPosition, "新曲の正の曲長はReady完了前から表示できます。");
+            Assert.IsFalse(panel.ShowSeekBar, "曲長がわかっても、Ready前のシーク操作は無効です。");
+            var seekTime = TimeSpan.FromSeconds(31);
+            panel.CurrentlyPlayingTime = seekTime;
+            Assert.AreEqual(TimeSpan.Zero, player.CurrentTime, "Ready前のシーク要求は実プレイヤーへ届きません。");
 
             releaseSecondStart.SetResult();
             await switching;
             Assert.IsTrue(panel.IsPlaybackReady);
+            Assert.AreEqual(secondDuration, panel.CurrentlyPlayingDuration);
+            Assert.IsTrue(panel.ShowSeekBar);
+            panel.CurrentlyPlayingTime = seekTime;
+            Assert.AreEqual(seekTime, player.CurrentTime, "Ready後のシーク要求を実プレイヤーへ反映します。");
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
         }
         finally

@@ -58,9 +58,11 @@ public sealed class PlaybackPanelViewModelTests
                 return releaseReady.Task;
             });
             var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
+            var settings = new InMemoryPlaybackSettingsStore();
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
             var panel = new PlaybackPanelViewModel(player,
                 new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
-                new MainChartListPlaybackQueue(rows), new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(),
+                new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
                 _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
             var view = new PlaybackPanelView { DataContext = panel };
             var window = new Window { Content = view, Width = 800, Height = 360, ShowInTaskbar = false };
@@ -999,9 +1001,11 @@ public sealed class PlaybackPanelViewModelTests
                         outputReady: () => { outputEntered.TrySetResult(); return releaseOutput.Task; },
                         beforeReady: () => releaseReady.Task.GetAwaiter().GetResult());
                     var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
+                    var settings = new InMemoryPlaybackSettingsStore();
+                    settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
                     panel = new PlaybackPanelViewModel(player,
                         new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
-                        new MainChartListPlaybackQueue(rows), new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(),
+                        new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
                         _ => Assert.Fail("Unexpected playback failure."), new ChartFileOperationSynchronizer(),
                         temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
                     view = new PlaybackPanelView();
@@ -1056,6 +1060,11 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.AreEqual(30d, controls.ActualHeight);
                     Assert.IsTrue(panel.CanSeekToPosition, "正の曲長の取得と画面でのシーク開始は別の条件です。");
                     Assert.AreEqual((int)ChartFileStatus.LOADING, panel.PlaybackStatusValue);
+                    view.SeekDragFromPoint(new Point(200, 9));
+                    view.SeekFromPoint(new Point(200, 9));
+                    panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(30);
+                    view.EndSeekDrag();
+                    Assert.AreEqual(TimeSpan.Zero, clock.CurrentTime, "Ready前の座標入力とシーク値は時計を動かしません。");
                     Assert.AreEqual(0, clock.PauseToggles);
                     Assert.IsFalse(selection.IsCompleted);
                     var windingEnabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1273,8 +1282,10 @@ public sealed class PlaybackPanelViewModelTests
             {
                 (InternalBMSAutoPlayerSoundOnly? player, PlaybackPracticeTestSupport.SeekClockPlayer? clock) = PlaybackPracticeTestSupport.CreateSeekPlayer(path);
                 var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
+                var settings = new InMemoryPlaybackSettingsStore();
+                settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
                 var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
-                    new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("Unexpected invalid chart warning."),
+                    settings, new FakePlaybackDialogService(), _ => Assert.Fail("Unexpected invalid chart warning."),
                     new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
                 panels.Add(panel);
                 Task start = panel.StartAtIndex(0);
@@ -2871,8 +2882,9 @@ public sealed class PlaybackPanelViewModelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 AssertPlaybackSettingsVisibility(view, "playerRepeatCheckBox", "playerFolderSkipCheckBox");
-                var viewerSettingsScroll = (ScrollViewer)view.FindName("viewerSettingsScroll");
-                Assert.IsFalse(viewerSettingsScroll.IsVisible, "外部方式の共通操作だけを表示する設定には縦バーを表示しません。");
+                var menuScroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+                Assert.AreEqual(Visibility.Collapsed, menuScroll.ComputedVerticalScrollBarVisibility,
+                    "外部方式の共通操作が収まる場合は縦バーを表示しません。");
                 Assert.IsFalse(((FrameworkElement)view.FindName("viewerSettingsEditor")).IsVisible);
                 Assert.IsTrue(((CheckBox)view.FindName("playerRepeatCheckBox")).IsEnabled);
                 Assert.IsTrue(((CheckBox)view.FindName("playerFolderSkipCheckBox")).IsEnabled);

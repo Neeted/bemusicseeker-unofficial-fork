@@ -14,7 +14,7 @@ public sealed partial class PlaybackPanelViewModel
     private readonly object viewerPreparationGate = new();
     private PlaybackViewerPreparation? viewerPreparation;
     private PlaybackViewerPlayback? viewerPlayback;
-    private long viewerAcceptedGeneration = -1;
+    private bool viewerSessionAccepted;
     private PlaybackViewerPreferences viewerPreferences;
     private PlaybackBgaSession? bgaSession;
     private Task bgaRelease = Task.CompletedTask;
@@ -29,12 +29,17 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    /// <summary>受付から失効までの内蔵再生です。Ready前も黒い密度面を確保します。</summary>
-    internal bool HasAcceptedViewerSession => !shutdownStarted
-        && Volatile.Read(ref viewerAcceptedGeneration) == Volatile.Read(ref playbackGeneration);
+    /// <summary>内蔵再生の受付から停止まで黒い密度面を確保します。自然終了から次のReadyまでを含みます。</summary>
+    internal bool HasAcceptedViewerSession => !shutdownStarted && Volatile.Read(ref viewerSessionAccepted);
+
+    // sessionGate 内で参照します。自然終了で時計を失効した後、次曲の受付が旧PLAY・PAUSEを消すまでの状態です。
+    private bool IsViewerContinuationPending => HasAcceptedViewerSession && ViewerPlayback is null && IsPlaybackReady;
 
     /// <summary>保存に成功した譜面とシークの設定です。</summary>
     internal PlaybackViewerPreferences ViewerPreferences => viewerPreferences;
+
+    /// <summary>設定欄と譜面面が共有する現在曲の実配置です。</summary>
+    internal PlaybackChartViewerPlacement? ViewerPlacement => ViewerPlayback?.Placement;
 
     /// <summary>有効な候補を保存し、成功した場合だけ現在の表示へ通知します。</summary>
     internal void CommitViewerPreferences(PlaybackViewerPreferences candidate)
@@ -54,9 +59,73 @@ public sealed partial class PlaybackPanelViewModel
             ReportPlaybackSettingsSaveFailure(failure);
             return;
         }
-        viewerPreferences = candidate;
+        // Readyでの配置生成と確定値の更新を同じ境界で順序付けます。保存と通知はロック外です。
+        lock (sessionGate)
+        {
+            if (ViewerPlayback is { } playback)
+            {
+                playback.Placement = playback.Placement.WithSettings(viewerPreferences.Chart, candidate.Chart);
+            }
+            viewerPreferences = candidate;
+        }
         RaisePropertyChanged(nameof(ViewerPreferences));
     }
+
+    /// <summary>表示中の曲と対応する側の方式を保存します。数値指定では実配置も同時に保存します。</summary>
+    internal void CommitViewerArrangement(PlaybackViewerPlayback? expected, bool isRight, PlaybackChartViewerArrangement arrangement)
+    {
+        if (!ReferenceEquals(expected, ViewerPlayback)
+            || (isRight && (expected == null || expected.Placement.SourceKeys(true).IsEmpty)))
+        {
+            return;
+        }
+
+        PlaybackViewerPreferences preferences = viewerPreferences;
+        PlaybackChartViewerSideSettings side = ViewerSide(preferences.Chart, isRight);
+        if (side.Arrangement == arrangement) { return; }
+        if (arrangement == PlaybackChartViewerArrangement.Numeric && expected is not null)
+        {
+            side = expected.Placement.CaptureSequence(isRight, side);
+        }
+        CommitViewerSide(preferences, isRight, side with { Arrangement = arrangement });
+    }
+
+    /// <summary>画面に表示した曲が引き続き有効なときだけ、その側の数値指定を保存します。</summary>
+    internal void CommitViewerSequence(PlaybackViewerPlayback expected, bool isRight, string text)
+    {
+        if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
+        int count = expected.Placement.SourceKeys(isRight).Length;
+        PlaybackViewerPreferences preferences = viewerPreferences;
+        PlaybackChartViewerSideSettings side = ViewerSide(preferences.Chart, isRight);
+        if (count > 0 && side.Arrangement == PlaybackChartViewerArrangement.Numeric)
+        {
+            CommitViewerSide(preferences, isRight, side.WithSequence(count, text));
+        }
+    }
+
+    /// <summary>表示中の曲の片側だけを再抽選し、保存済みの方式と数値指定を維持します。</summary>
+    internal void RerollViewerArrangement(PlaybackViewerPlayback expected, bool isRight)
+    {
+        lock (sessionGate)
+        {
+            if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
+            PlaybackChartViewerPlacement next = expected.Placement.Reroll(isRight, ViewerSide(viewerPreferences.Chart, isRight));
+            if (ReferenceEquals(next, expected.Placement)) { return; }
+            expected.Placement = next;
+        }
+        RaisePropertyChanged(nameof(ViewerPlacement));
+    }
+
+    private static PlaybackChartViewerSideSettings ViewerSide(PlaybackChartViewerSettings chart, bool isRight)
+        => isRight ? chart.Right : chart.Left;
+
+    private void CommitViewerSide(PlaybackViewerPreferences preferences, bool isRight, PlaybackChartViewerSideSettings side)
+        => CommitViewerPreferences(preferences with
+        {
+            Chart = isRight
+            ? preferences.Chart with { Right = side }
+            : preferences.Chart with { Left = side }
+        });
 
     /// <summary>次の内蔵再生が読む、保存済みのBMS時計です。</summary>
     internal BmsPlaybackTimingMode ViewerBmsTimingMode => playbackSettings.BmsTimingMode;
@@ -107,18 +176,26 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    private long AdvancePlaybackGeneration(bool beginningInternalPlayback = false)
+    private long AdvancePlaybackGeneration(bool keepDensityBand = false)
     {
         bool hadAcceptedSession = HasAcceptedViewerSession;
         long generation = Interlocked.Increment(ref playbackGeneration);
-        if (beginningInternalPlayback)
-        {
-            Volatile.Write(ref viewerAcceptedGeneration, generation);
-        }
+        Volatile.Write(ref viewerSessionAccepted, keepDensityBand);
 
         CaptureViewerPreparation()?.Cancel();
-        PublishViewerPlayback(null, hadAcceptedSession != beginningInternalPlayback);
+        PublishViewerPlayback(null, hadAcceptedSession != keepDensityBand);
+        RefreshPracticeState();
         return generation;
+    }
+
+    private void ReleaseDensityBand(long generation)
+    {
+        lock (sessionGate)
+        {
+            if (!IsCurrentPlaybackGeneration(generation) || !IsViewerContinuationPending) { return; }
+            Volatile.Write(ref viewerSessionAccepted, false);
+            PublishViewerPlayback(null, sessionChanged: true);
+        }
     }
 
     private void PublishViewerPlayback(PlaybackViewerPlayback? playback, bool sessionChanged = false)

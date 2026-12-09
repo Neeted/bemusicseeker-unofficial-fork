@@ -63,7 +63,8 @@ public sealed class PlaybackChartViewerPerformanceTests
                 ShowJudgmentText = skin,
                 ShowHitGlow = skin,
             };
-            var layout = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, settings);
+            var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat7, settings);
+            var layout = new PlaybackChartViewerLanes(placement, settings);
             double[] times = new double[60];
             long[] allocated = new long[times.Length];
             for (int i = -5; i < times.Length; i++)
@@ -110,7 +111,8 @@ public sealed class PlaybackChartViewerPerformanceTests
             ShowHitExplosion = false,
             ShowKeyBeam = false,
         };
-        var layout = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, settings);
+        var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat14, settings);
+        var layout = new PlaybackChartViewerLanes(placement, settings);
         var notes = new PlaybackDisplayNote[history + 3];
         for (int i = 0; i < history; i++)
         {

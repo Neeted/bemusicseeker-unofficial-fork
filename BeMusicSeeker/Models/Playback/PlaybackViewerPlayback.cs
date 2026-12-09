@@ -4,14 +4,18 @@ using Ribbit.BMS;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>Readyを通過した一回の内蔵再生から、採用譜面と音声の時計を取得します。</summary>
-internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generation, PlaybackBgaResources? temporaryBgaResources = null)
+/// <summary>Readyを通過した一回の内蔵再生の、採用譜面・音声の時計・現在の鍵配置です。</summary>
+internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generation, PlaybackChartViewerSettings settings,
+    PlaybackBgaResources? temporaryBgaResources = null)
 {
     /// <summary>同じ譜面とプレイヤーで再開しても開始を区別する再生世代です。</summary>
     internal long Generation { get; } = generation;
 
     /// <summary>音声が採用した解析済みの譜面です。</summary>
     internal PlaybackChart Chart => player.Chart;
+
+    /// <summary>表示面と設定欄が共有する実配置です。再生パネルが保存成功または再抽選時に差し替えます。</summary>
+    internal PlaybackChartViewerPlacement Placement { get; set; } = new(player.Chart.LaneMode, settings);
 
     /// <summary>最終ノーツ以後の発音も含んだシーク可能な曲長です。</summary>
     internal TimeSpan Duration { get; } = player.Duration;

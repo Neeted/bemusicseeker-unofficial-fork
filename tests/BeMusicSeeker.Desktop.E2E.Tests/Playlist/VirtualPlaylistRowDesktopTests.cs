@@ -524,15 +524,26 @@ public sealed class VirtualPlaylistRowDesktopTests
                 steps++;
             }
             Assert.AreEqual("ResetViewer", focused.Properties.AutomationId.ValueOrDefault);
-            _ = Retry.WhileFalse(() => !focused.IsOffscreen, timeout: deadline.Remaining,
-                throwOnTimeout: true, ignoreException: false, timeoutMessage: "Shift+Tabで移動した譜面設定の末尾が表示されません。");
-            WaitForVolumeCount(1, "Shift+Tabによる譜面設定の末尾への移動");
+            VerifyFocusedItemIsVisible(focused, "表示を既定に戻す");
+            AutomationElement reset = focused;
+            focused = TabFrom(reset, reverse: true);
+            Assert.AreEqual("ShowHitGlow", focused.Properties.AutomationId.ValueOrDefault);
+            VerifyFocusedItemIsVisible(focused, "スキンの末尾のグロー");
+            focused = TabFrom(focused, reverse: false);
+            Assert.AreEqual(reset, focused, "Tabでスキンの外のリセットへ移動できます。");
+            WaitForVolumeCount(1, "Shift+Tabによるスキンの末尾への移動");
             while (steps > 0)
             {
                 focused = TabFrom(focused, reverse: false);
                 steps--;
             }
             Assert.AreEqual(volume, focused, "Tabで固定の音量へ戻ります。");
+        }
+
+        void VerifyFocusedItemIsVisible(AutomationElement element, string label)
+        {
+            _ = Retry.WhileFalse(() => !element.IsOffscreen, timeout: deadline.Remaining,
+                throwOnTimeout: true, ignoreException: false, timeoutMessage: $"キーボードで移動した{label}が表示されません。");
         }
 
         AutomationElement TabFrom(AutomationElement previous, bool reverse)

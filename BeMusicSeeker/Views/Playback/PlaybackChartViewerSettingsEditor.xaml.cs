@@ -16,7 +16,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 {
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
     private bool updating;
-    private PlaybackLaneMode? laneMode;
+    private PlaybackViewerPlayback? playback;
+    private PlaybackChartViewerPlacement? placement;
 
     /// <summary>数値の入力と確定、即時に確定する選択肢を接続します。</summary>
     public PlaybackChartViewerSettingsEditor()
@@ -58,51 +59,49 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
         AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
         AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
-        AddSequence(LeftSequence, chart => chart.Left, (chart, side) => chart with { Left = side });
-        AddSequence(RightSequence, chart => chart.Right, (chart, side) => chart with { Right = side });
+        AddSequence(LeftSequenceRow, LeftSequence, LeftReroll, isRight: false);
+        AddSequence(RightSequenceRow, RightSequence, RightReroll, isRight: true);
         DataContextChanged += (_, _) => RefreshFields();
     }
 
-    /// <summary>現在曲のモードに合わせて、設定する鍵数と対応する操作を切り替えます。</summary>
-    internal PlaybackLaneMode? LaneMode
+    /// <summary>画面が採用した再生と、その描画にも使う確定済みの鍵配置を受け取ります。</summary>
+    internal void SetPlayback(PlaybackViewerPlayback? current, PlaybackChartViewerPlacement? currentPlacement)
     {
-        get => laneMode;
-        set
-        {
-            if (laneMode != value)
-            {
-                laneMode = value;
-                RefreshFields();
-            }
-        }
+        if (ReferenceEquals(playback, current) && ReferenceEquals(placement, currentPlacement)) { return; }
+        playback = current;
+        placement = currentPlacement;
+        RefreshFields();
     }
 
-    private int KeyCount => PlaybackChartViewerPlacement.KeyCount(laneMode.GetValueOrDefault());
-
-    private void AddSequence(TextBox input, Func<PlaybackChartViewerSettings, PlaybackChartViewerSideSettings> read,
-        Func<PlaybackChartViewerSettings, PlaybackChartViewerSideSettings, PlaybackChartViewerSettings> edit)
+    private void AddSequence(FrameworkElement row, TextBox input, Button reroll, bool isRight)
     {
-        void UpdateText(PlaybackChartViewerSettings chart)
-            => input.Text = KeyCount > 0 ? read(chart).Sequence(KeyCount) : "";
-
-        updateFields.Add(preferences => UpdateText(preferences.Chart));
+        void UpdateSequence(PlaybackViewerPreferences preferences)
+        {
+            PlaybackChartViewerSideSettings side = isRight ? preferences.Chart.Right : preferences.Chart.Left;
+            bool numeric = side.Arrangement == PlaybackChartViewerArrangement.Numeric;
+            string text = numeric || side.UsesRandomArrangement ? placement?.Sequence(isRight) ?? "" : "";
+            row.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            input.IsReadOnly = !numeric;
+            input.Text = text;
+            reroll.IsEnabled = side.UsesRandomArrangement && text.Length > 0;
+            reroll.Visibility = reroll.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        }
+        updateFields.Add(UpdateSequence);
 
         void CommitSequence()
         {
-            if (updating || KeyCount == 0 || DataContext is not PlaybackPanelViewModel panel)
+            if (updating || input.IsReadOnly || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
             {
                 return;
             }
 
-            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            PlaybackChartViewerSideSettings entered = read(preferences.Chart).WithSequence(KeyCount, input.Text);
-            panel.CommitViewerPreferences(preferences with { Chart = edit(preferences.Chart, entered) });
-            UpdateText(panel.ViewerPreferences.Chart);
+            panel.CommitViewerSequence(current, isRight, input.Text);
+            UpdateSequence(panel.ViewerPreferences);
         }
 
         input.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Enter)
+            if (args.Key == Key.Enter && !input.IsReadOnly)
             {
                 args.Handled = true;
                 CommitSequence();
@@ -110,6 +109,13 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         };
         input.LostFocus += (_, _) => CommitSequence();
         input.LostKeyboardFocus += (_, _) => CommitSequence();
+        reroll.Click += (_, _) =>
+        {
+            if (!updating && reroll.IsEnabled && playback is { } current && DataContext is PlaybackPanelViewModel panel)
+            {
+                panel.RerollViewerArrangement(current, isRight);
+            }
+        };
     }
 
     private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
@@ -203,6 +209,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         {
             panel.CommitViewerBmsTimingMode(selected == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
         }
+        else if (ReferenceEquals(choice, LeftArrangement) || ReferenceEquals(choice, RightArrangement))
+        {
+            panel.CommitViewerArrangement(playback, ReferenceEquals(choice, RightArrangement), (PlaybackChartViewerArrangement)selected);
+        }
         else
         {
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
@@ -213,8 +223,6 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
                 nameof(BgaAspectRatio) => preferences with { WidescreenBga = selected == 1 },
                 nameof(ViewerMode) => preferences with { Chart = chart with { Mode = (PlaybackChartViewerMode)selected } },
                 nameof(ReferenceBpm) => preferences with { Chart = chart with { ReferenceBpm = (PlaybackChartViewerReferenceBpm)selected } },
-                nameof(LeftArrangement) => preferences with { Chart = chart with { Left = chart.Left with { Arrangement = (PlaybackChartViewerArrangement)selected } } },
-                nameof(RightArrangement) => preferences with { Chart = chart with { Right = chart.Right with { Arrangement = (PlaybackChartViewerArrangement)selected } } },
                 _ => preferences,
             };
             panel.CommitViewerPreferences(candidate);
@@ -241,16 +249,12 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         ReferenceBpm.SelectedIndex = (int)preferences.Chart.ReferenceBpm;
         LeftArrangement.SelectedIndex = (int)preferences.Chart.Left.Arrangement;
         RightArrangement.SelectedIndex = (int)preferences.Chart.Right.Arrangement;
-        PlaybackLaneMode mode = laneMode.GetValueOrDefault();
+        PlaybackLaneMode mode = placement?.Mode ?? PlaybackLaneMode.Unsupported;
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
         bool isPms = mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9;
         RightArrangementRow.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
         FlipDouble.Visibility = RightArrangementRow.Visibility;
-        LeftSequence.Visibility = KeyCount > 0 && preferences.Chart.Left.Arrangement == PlaybackChartViewerArrangement.Numeric
-            ? Visibility.Visible : Visibility.Collapsed;
-        RightSequence.Visibility = isDouble && preferences.Chart.Right.Arrangement == PlaybackChartViewerArrangement.Numeric
-            ? Visibility.Visible : Visibility.Collapsed;
-        ScratchOnRight.Visibility = laneMode is null || PlaybackChartViewerPlacement.SupportsScratchSide(mode)
+        ScratchOnRight.Visibility = playback is null || PlaybackChartViewerPlacement.SupportsScratchSide(mode)
             ? Visibility.Visible : Visibility.Collapsed;
         ScratchWidthRow.Visibility = isPms ? Visibility.Collapsed : Visibility.Visible;
         foreach (Action<PlaybackViewerPreferences> update in updateFields)

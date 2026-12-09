@@ -21,7 +21,7 @@ public sealed partial class PlaybackChartViewerTests
         bool beat = keys != 48;
         foreach (double gap in new[] { 0d, 42d, 256d })
         {
-            var layout = new PlaybackChartViewerLanes(mode, PlaybackChartViewerSettings.Default with { BeatDoubleGap = gap });
+            PlaybackChartViewerLanes layout = CreateLayout(mode, PlaybackChartViewerSettings.Default with { BeatDoubleGap = gap });
             double expectedGap = beat ? gap : 0;
             Assert.AreEqual(2 * sideWidth + expectedGap, layout.Width);
             Assert.AreEqual(new PlaybackChartViewerLaneSpan(0, sideWidth), layout.PlayFields[0]);
@@ -43,7 +43,7 @@ public sealed partial class PlaybackChartViewerTests
             }
         }
 
-        var withoutBorders = new PlaybackChartViewerLanes(mode,
+        PlaybackChartViewerLanes withoutBorders = CreateLayout(mode,
             PlaybackChartViewerSettings.Default with { LaneLineThickness = 0, BeatDoubleGap = 256 });
         Assert.AreEqual(beat ? mode == PlaybackLaneMode.Beat10 ? 538d : 616d : 698d, withoutBorders.Width);
         Assert.IsFalse(withoutBorders.Bands.Any(band => band.Color == 0xffffff));
@@ -54,7 +54,7 @@ public sealed partial class PlaybackChartViewerTests
     public void JudgmentsRestoreSharedComboInArrangedOrder()
     {
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { ShowJudgmentText = true, FlipDouble = true };
-        var layout = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, settings);
+        PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Beat14, settings);
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat14, 120, 120,
             [Tap(2, 0.1), Tap(1, 1), Tap(9, 1), Tap(9, 1), Tap(9, 1.25)], [], []));
         var frame = new PlaybackChartViewerFrame();
@@ -88,7 +88,7 @@ public sealed partial class PlaybackChartViewerTests
             ShowJudgmentText = true,
             Left = new PlaybackChartViewerSideSettings { Arrangement = PlaybackChartViewerArrangement.Numeric }.WithSequence(keys, sequence),
         };
-        var layout = new PlaybackChartViewerLanes(mode, settings);
+        PlaybackChartViewerLanes layout = CreateLayout(mode, settings);
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(mode, 120, 120,
             [Tap(right, 1), Tap(middle, 1), Tap(left, 0.9), Tap(left, 1.2)], [], []));
         var frame = new PlaybackChartViewerFrame();
@@ -105,7 +105,7 @@ public sealed partial class PlaybackChartViewerTests
     public void JudgmentCountsOnlyPlayableDispatchedPoints()
     {
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { ShowJudgmentText = true };
-        var layout = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, settings);
+        PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Beat7, settings);
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120,
             [Tap(1, 0.1), new(1, PlaybackNoteKind.Long, Point(0.5), Point(1.5)),
              new(2, PlaybackNoteKind.Charge, Point(0.5), Point(1.5)),
@@ -140,7 +140,7 @@ public sealed partial class PlaybackChartViewerTests
     public void GlowUsesMeasureRelativeSongBeatAndOnlyGameAxis()
     {
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { ShowHitGlow = true, ShowJudgmentText = true };
-        var layout = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, settings);
+        PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Beat7, settings);
         var withoutMeasures = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120,
             [], [], [new PlaybackDisplayControl(Point(0), PlaybackDisplayControlKind.Scroll, 0)]));
         var withMeasures = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120,

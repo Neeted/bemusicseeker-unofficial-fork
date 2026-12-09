@@ -333,16 +333,16 @@ public sealed partial class PlaybackChartViewerTests
         foreach (PlaybackChart chart in new[] { Load(beat5), Load("#BPM 120\n#00016:01\n", ".bms") })
         {
             PlaybackDisplayData source = chart.CreateDisplayData();
-            var layout = new PlaybackChartViewerLanes(source.Mode, defaults);
+            PlaybackChartViewerLanes layout = CreateLayout(source.Mode, defaults);
             Assert.AreEqual(8, source.Notes.Single().Lane);
             Assert.AreEqual(2d, layout.Lanes.Single(lane => lane.Input == 8).X);
             Assert.AreEqual(0xe04a4a, layout.Lanes.Single(lane => lane.Input == 8).Color);
         }
 
-        var seven = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, defaults);
-        var fourteen = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, defaults);
-        var keyboard = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard24, defaults);
-        var keyboardDouble = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard48, defaults);
+        PlaybackChartViewerLanes seven = CreateLayout(PlaybackLaneMode.Beat7, defaults);
+        PlaybackChartViewerLanes fourteen = CreateLayout(PlaybackLaneMode.Beat14, defaults);
+        PlaybackChartViewerLanes keyboard = CreateLayout(PlaybackLaneMode.Keyboard24, defaults);
+        PlaybackChartViewerLanes keyboardDouble = CreateLayout(PlaybackLaneMode.Keyboard48, defaults);
         Assert.AreEqual(198d, seven.Width);
         Assert.AreEqual(438d, fourteen.Width);
         Assert.AreEqual(381d, keyboard.Width);
@@ -361,8 +361,8 @@ public sealed partial class PlaybackChartViewerTests
 
         PlaybackDisplayData pms = Load("#BPM 120\n#00022:01\n", ".pms").CreateDisplayData();
         Assert.AreEqual(6, pms.Notes.Single().Lane);
-        Assert.AreEqual(0x30b9f9, new PlaybackChartViewerLanes(pms.Mode, defaults).Lanes[5].Color);
-        Assert.AreEqual(0xff6c6c, new PlaybackChartViewerLanes(PlaybackLaneMode.Popn5, defaults).Lanes[^1].Color);
+        Assert.AreEqual(0x30b9f9, CreateLayout(pms.Mode, defaults).Lanes[5].Color);
+        Assert.AreEqual(0xff6c6c, CreateLayout(PlaybackLaneMode.Popn5, defaults).Lanes[^1].Color);
 
         PlaybackDisplayData unsupported = Load("""
             {"info":{"init_bpm":120,"mode_hint":"unknown"},
@@ -381,62 +381,103 @@ public sealed partial class PlaybackChartViewerTests
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror },
             ScratchOnRight = true,
         };
-        var single = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, settings);
+        PlaybackChartViewerLanes single = CreateLayout(PlaybackLaneMode.Beat7, settings);
         CollectionAssert.AreEqual(new[] { 1, 3, 5, 7, 2, 4, 6, 8 }, single.Lanes.Select(lane => lane.Input).ToArray());
         Assert.AreEqual(0x5074fe, single.Lanes[1].Color);
         Assert.AreEqual(17d, single.Lanes[1].Width);
         Assert.AreEqual(0xbebebe, single.Lanes[4].Color);
         Assert.AreEqual(22d, single.Lanes[4].Width);
-        var dual = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, settings with { FlipDouble = true });
+        PlaybackChartViewerLanes dual = CreateLayout(PlaybackLaneMode.Beat14, settings with { FlipDouble = true });
         CollectionAssert.AreEqual(new[] { 16, 9, 11, 13, 15, 10, 12, 14, 7, 6, 5, 4, 3, 2, 1, 8 },
             dual.Lanes.Select(lane => lane.Input).ToArray());
-        var wheelSingle = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard24, settings);
+        PlaybackChartViewerLanes wheelSingle = CreateLayout(PlaybackLaneMode.Keyboard24, settings);
         CollectionAssert.AreEqual(new[] { 25, 26 }, wheelSingle.Lanes.TakeLast(2).Select(lane => lane.Input).ToArray());
-        var wheelDouble = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard48, settings with { FlipDouble = true });
+        PlaybackChartViewerLanes wheelDouble = CreateLayout(PlaybackLaneMode.Keyboard48, settings with { FlipDouble = true });
         CollectionAssert.AreEqual(new[] { 51, 52 }, wheelDouble.Lanes.Take(2).Select(lane => lane.Input).ToArray());
         CollectionAssert.AreEqual(new[] { 25, 26 }, wheelDouble.Lanes.TakeLast(2).Select(lane => lane.Input).ToArray());
         Assert.AreEqual(wheelDouble.Lanes[0].X, wheelDouble.Lanes[1].X);
     }
 
-    /// <summary>24鍵はカンマ・空白で指定でき、重複・欠落を拒否して先に確定した他の鍵数を維持します。</summary>
+    private static PlaybackChartViewerLanes CreateLayout(PlaybackLaneMode mode, PlaybackChartViewerSettings settings) =>
+        new(new PlaybackChartViewerPlacement(mode, settings), settings);
+
+    /// <summary>5・7・9鍵は連続数字、24鍵はカンマ・空白で指定でき、重複・欠落を拒否して他の鍵数の確定値を維持します。</summary>
     [TestMethod]
     public void NumericSequenceKeepsIndependentKeyCountsAndRejectsInvalidInput()
     {
         var initial = new PlaybackChartViewerSideSettings { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "1357246" };
         Assert.AreEqual(initial, initial.WithSequence(24, initial.Sequence(24)));
         PlaybackChartViewerSideSettings confirmed = initial.WithSequence(24,
-            "24, 1, 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23");
+            "24, 1, 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23")
+            .WithSequence(5, "23154").WithSequence(9, "234567891");
         Assert.AreEqual("24 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23", confirmed.Sequence(24));
+        Assert.AreEqual("23154", confirmed.Sequence(5));
         Assert.AreEqual("1357246", confirmed.Sequence(7));
+        Assert.AreEqual("234567891", confirmed.Sequence(9));
         Assert.AreEqual(confirmed, confirmed.WithSequence(24, confirmed.Sequence(24).Replace("24 1", "24 24")));
         Assert.AreEqual(confirmed, confirmed.WithSequence(24, confirmed.Sequence(24).Replace("24 1", "24,,1")));
         Assert.AreEqual(confirmed, confirmed.WithSequence(7, "135724"));
+        Assert.AreEqual(confirmed, confirmed.WithSequence(5, "23164"));
+        Assert.AreEqual(confirmed, confirmed.WithSequence(9, "234567892"));
     }
 
-    /// <summary>R-RANDOMは正逆どちらかの循環列で、正規列とMIRRORを出さず、寸法と他方の設定を変えても同じ列を保持します。</summary>
+    /// <summary>各鍵数のR-RANDOMは正規・MIRRORを除く正逆循環です。再抽選の対象側だけが直前と異なり、FLIP・寸法・他方の変更では保持します。</summary>
     [TestMethod]
     public void RotationalRandomUsesOnlyNontrivialRotationsAndRetainsEachSide()
     {
-        var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat14);
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
-        };
-        placement.Apply(settings);
-        int[] keys = placement.SourceKeys(false).ToArray();
-        Assert.AreEqual(7, keys.Distinct().Count());
-        int direction = (keys[1] - keys[0] + 7) % 7;
-        Assert.IsTrue(direction is 1 or 6);
-        Assert.IsTrue(keys.Zip(keys.Skip(1)).All(pair => (pair.Second - pair.First + 7) % 7 == direction));
-        Assert.AreNotEqual(direction == 1 ? 1 : 7, keys[0]);
-
-        placement.Apply(settings with
-        {
-            KeyWidth = 27,
-            FlipDouble = true,
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Random },
-        });
-        CollectionAssert.AreEqual(keys, placement.SourceKeys(false).ToArray());
+        };
+        foreach ((PlaybackLaneMode mode, int count) in new[]
+        {
+            (PlaybackLaneMode.Beat10, 5), (PlaybackLaneMode.Beat14, 7),
+            (PlaybackLaneMode.Popn9, 9), (PlaybackLaneMode.Keyboard48, 24),
+        })
+        {
+            var placement = new PlaybackChartViewerPlacement(mode, settings);
+            int[] left = placement.SourceKeys(false).ToArray();
+            int[] right = placement.SourceKeys(true).ToArray();
+            AssertRotation(left, count);
+
+            PlaybackChartViewerPlacement leftRerolled = placement.Reroll(false, settings.Left);
+            int[] nextLeft = leftRerolled.SourceKeys(false).ToArray();
+            AssertRotation(nextLeft, count);
+            CollectionAssert.AreNotEqual(left, nextLeft);
+            CollectionAssert.AreEqual(right, leftRerolled.SourceKeys(true).ToArray());
+            CollectionAssert.AreEqual(left, placement.SourceKeys(false).ToArray());
+
+            PlaybackChartViewerPlacement rightRerolled = leftRerolled.Reroll(true, settings.Right);
+            CollectionAssert.AreEqual(nextLeft, rightRerolled.SourceKeys(false).ToArray());
+            if (mode == PlaybackLaneMode.Popn9)
+            {
+                Assert.AreSame(leftRerolled, rightRerolled);
+            }
+            else
+            {
+                int[] nextRight = rightRerolled.SourceKeys(true).ToArray();
+                CollectionAssert.AreNotEqual(right, nextRight);
+                CollectionAssert.AreEquivalent(Enumerable.Range(1, count).ToArray(), nextRight);
+            }
+
+            PlaybackChartViewerPlacement resized = rightRerolled.WithSettings(settings, settings with
+            {
+                KeyWidth = 27,
+                FlipDouble = true,
+                Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror },
+            });
+            CollectionAssert.AreEqual(nextLeft, resized.SourceKeys(false).ToArray());
+        }
+
+        static void AssertRotation(int[] keys, int count)
+        {
+            CollectionAssert.AreEquivalent(Enumerable.Range(1, count).ToArray(), keys);
+            int direction = (keys[1] - keys[0] + count) % count;
+            Assert.IsTrue(direction == 1 || direction == count - 1);
+            Assert.IsTrue(keys.Zip(keys.Skip(1)).All(pair => (pair.Second - pair.First + count) % count == direction));
+            Assert.AreNotEqual(direction == 1 ? 1 : count, keys[0]);
+        }
     }
 
     /// <summary>通常LNの頭は押下時刻、端は判定時刻です。CN・HCNの両端とタップは判定し、逆シーク・密集・SCROLL再通過でも押下と終端を曲内時刻から復元します。キービームとLNの強調は独立です。</summary>

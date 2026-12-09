@@ -91,15 +91,59 @@ public partial class PlaybackPanelView : UserControl
         // HWND の破棄を待つ間に開き直した場合も、購読は一つに保つ。
         InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
         InputManager.Current.PreProcessInput += PlayerSettingsPopupPreProcessInput;
-        viewerSettingsScroll.ScrollToTop();
+        playerSettingsScroll.LayoutUpdated -= FitSkinSettingsHeight;
+        playerSettingsScroll.LayoutUpdated += FitSkinSettingsHeight;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel -= PlayerSettingsSkinMouseWheel;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel += PlayerSettingsSkinMouseWheel;
+        playerSettingsScroll.ScrollToTop();
+        playerSettingsScroll.ScrollToLeftEnd();
+        viewerSettingsEditor.SkinSettingsScroll.ScrollToTop();
         playerSettingsContent.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
     }
 
     private void PlayerSettingsPopupClosed(object sender, EventArgs e)
     {
         InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
+        playerSettingsScroll.LayoutUpdated -= FitSkinSettingsHeight;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel -= PlayerSettingsSkinMouseWheel;
         CompletePlayerVolumeInput(playerVolumeSlider);
         playerSettingsPopup.DataContext = null;
+    }
+
+    private void FitSkinSettingsHeight(object sender, EventArgs e)
+    {
+        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
+        if (!skin.IsVisible)
+        {
+            return;
+        }
+
+        Thickness border = playerSettingsContent.BorderThickness;
+        Thickness padding = playerSettingsContent.Padding;
+        double height = playerSettingsContent.MaxHeight - border.Top - border.Bottom - padding.Top - padding.Bottom
+            - playerSettingsScroll.Padding.Bottom;
+        double fixedHeight = playerSettingsCommon.DesiredSize.Height
+            + viewerSettingsEditor.ViewerSettingsFields.DesiredSize.Height
+            + viewerSettingsEditor.ResetViewer.DesiredSize.Height;
+        // 一項目を表示する高さを残し、それでも収まらない場合は外側のスクロールで到達できるようにします。
+        skin.MaxHeight = Math.Clamp(height - fixedHeight, 32d, 230d);
+    }
+
+    private void PlayerSettingsSkinMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
+        if (playerSettingsScroll.ScrollableHeight <= 0
+            || (e.Delta < 0 ? skin.VerticalOffset < skin.ScrollableHeight : skin.VerticalOffset > 0))
+        {
+            return;
+        }
+
+        // WPFの内側のScrollViewerは端でもホイールを消費するため、外側で同じスクロール入力を処理します。
+        e.Handled = true;
+        playerSettingsScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent,
+        });
     }
 
     private void PlayerSettingsPopupPreProcessInput(object sender, PreProcessInputEventArgs e)
@@ -334,7 +378,7 @@ public partial class PlaybackPanelView : UserControl
             or nameof(PlaybackPanelViewModel.IsPracticeLoopEnabled)
             or nameof(PlaybackPanelViewModel.CurrentlyPlayingDuration))
         {
-            UpdatePracticeLoopAdorner(expectedPanel);
+            UpdatePracticeLoopAdorner(expectedPanel.ShowSeekBar ? expectedPanel : null);
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.PlayerPanelState))
         {
@@ -360,7 +404,13 @@ public partial class PlaybackPanelView : UserControl
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlayback))
         {
+            EndSeekDrag();
             RefreshViewerData();
+        }
+        else if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlacement)
+            && ReferenceEquals(viewerPlayback, expectedPanel.ViewerPlayback))
+        {
+            RefreshViewerPlacement();
         }
         if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar)
             or nameof(PlaybackPanelViewModel.HasAcceptedViewerSession))
@@ -990,10 +1040,14 @@ public partial class PlaybackPanelView : UserControl
     /// <remarks>開始を伝えた再生パネルを保持し、DataContextが替わっても同じ相手へ終了を伝えられるようにします。</remarks>
     internal void SeekDragFromPoint(Point position)
     {
-        if (seekDragPlaybackPanel == null && DataContext is PlaybackPanelViewModel viewModel)
+        if (!sliderPlayer.IsEnabled || subscribedPlaybackPanel is not { ShowSeekBar: true } panel)
         {
-            seekDragPlaybackPanel = viewModel;
-            viewModel.BeginSeekDrag();
+            return;
+        }
+        if (seekDragPlaybackPanel == null)
+        {
+            seekDragPlaybackPanel = panel;
+            panel.BeginSeekDrag();
         }
         SeekFromPoint(position);
     }
@@ -1012,7 +1066,8 @@ public partial class PlaybackPanelView : UserControl
     /// <remarks>範囲外はSliderの上下限へ丸めます。位置だけを変更し、再生状態の切替は<see cref="SeekDragFromPoint"/>と<see cref="EndSeekDrag"/>が担います。</remarks>
     internal void SeekFromPoint(Point position)
     {
-        if (sliderPlayer.Template.FindName("PART_Track", sliderPlayer) is not Track track)
+        if (!sliderPlayer.IsEnabled || subscribedPlaybackPanel is not { ShowSeekBar: true }
+            || sliderPlayer.Template?.FindName("PART_Track", sliderPlayer) is not Track track)
         {
             return;
         }

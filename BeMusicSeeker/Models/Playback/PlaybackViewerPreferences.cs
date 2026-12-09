@@ -11,8 +11,8 @@ internal sealed record PlaybackViewerPreferences
     /// <summary>各軸の速度を含む譜面面の表示設定です。</summary>
     public PlaybackChartViewerSettings Chart { get; init; } = PlaybackChartViewerSettings.Default;
 
-    /// <summary>標準シークの背面にノーツ密度を表示します。</summary>
-    public bool UseDensity { get; init; }
+    /// <summary>シークの背面にノーツ密度を表示します。既定はオンです。</summary>
+    public bool UseDensity { get; init; } = true;
 
     /// <summary>密度面に、実効速度の変化を表す横線を重ねます。</summary>
     public bool ShowSpeedLines { get; init; } = true;

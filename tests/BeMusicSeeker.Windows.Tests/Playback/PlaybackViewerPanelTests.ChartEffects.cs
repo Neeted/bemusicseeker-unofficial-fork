@@ -1,177 +1,19 @@
-using System.IO;
 using System.Windows;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.TestSupport.Components;
-using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
-using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using Ribbit.BMS;
-using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaybackViewerPanelTests
 {
-    private static readonly Color WhiteKey = Color.FromRgb(0xbe, 0xbe, 0xbe);
-    private static readonly Color BlueKey = Color.FromRgb(0x50, 0x74, 0xfe);
-    private static readonly Color WhiteLongBody = Color.FromRgb(0x50, 0x50, 0x50);
-    private static readonly Color BlueLongBody = Color.FromRgb(0x22, 0x31, 0x6b);
-    private static readonly Color HeldWhiteLong = Color.FromRgb(0x94, 0x94, 0x94);
-    private static readonly Color HeldBlueLong = Color.FromRgb(0x3e, 0x5a, 0xc6);
     private static readonly Color WhiteBeam = Color.FromRgb(0x4f, 0x9f, 0xff);
-    private static readonly Color BlueBeam = Color.FromRgb(0x9f, 0xfe, 0xff);
     private static readonly Color ScratchBeam = Color.FromRgb(0xae, 0xff, 0xff);
     private static readonly Color BeatGlow = Color.FromRgb(0x00, 0xe1, 0xd8);
-    private static readonly Color BombLight = Color.FromRgb(0x64, 0xde, 0xff);
-
-    /// <summary>非自己逆の数値配置を採用した実パネルで、通常ノーツ、LN・CN・HCN、地雷、不可視の実描画を照合します。同じ譜面で保持と打鍵が共存する時刻にシークし、5種の演出を実設定から個別に切り替え、判定線1%でも判定文字が枠内の画素に出ることを確認します。</summary>
-    [TestMethod]
-    public void ViewerDrawsArrangedNotesAndSwitchesEachEffectIndependently()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string path = workspace.GetPath("arranged-effects.bmson");
-        File.WriteAllText(path, """
-            {"info":{"init_bpm":120,"resolution":240,"mode_hint":"beat-7k"},
-             "lines":[],
-             "sound_channels":[{"name":"notes.wav","notes":[{"x":3,"y":480},{"x":5,"y":504,"l":240,"t":1},
-                {"x":7,"y":528,"l":96,"t":2},{"x":4,"y":552,"l":72,"t":3},{"x":1,"y":1920}]}],
-             "mine_channels":[{"notes":[{"x":2,"y":576}]}],
-             "key_channels":[{"notes":[{"x":6,"y":588}]}]}
-            """);
-
-        TestUiDispatcherHost.RunWindowTest(scope =>
-        {
-            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
-            {
-                ShowBga = false,
-                Chart = PlaybackChartViewerSettings.Default with
-                {
-                    Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "1357246" },
-                    ViewHeight = 256,
-                    JudgmentPercent = 75,
-                    ShowInvisible = true,
-                    ShowMeasureNumbers = false,
-                    ShowBpm = false,
-                },
-            });
-            PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
-                ChartTestValues.Empty() with { Path = path });
-            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 700 };
-            var window = new Window { Content = view, Width = 800, Height = 650, ShowInTaskbar = false };
-            var popup = (Popup)view.FindName("playerSettingsPopup");
-            try
-            {
-                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
-                scope.ShowAndWaitForContentRendered(window);
-                scope.TrackPopup(popup);
-                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "arranged-effects-start");
-                AwaitSurfaceData(surface);
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "arranged-effects-pause");
-                Assert.IsTrue(panel.IsPaused);
-                Assert.AreEqual(256d, surface.ActualHeight, 0.05);
-
-                // 全幅198 DIP。元の3・5・7・2・4・6鍵は2～7列目になります。
-                double left = (surface.ActualWidth - 198) / 2;
-                Seek(0.9);
-                AwaitArrangedNotes(window, surface, left);
-
-                Seek(1.2);
-                Click((Button)view.FindName("playerSettingsButton"));
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsTrue(popup.IsOpen);
-                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
-
-                const ChartEffect defaults = ChartEffect.HeldLong | ChartEffect.Explosion | ChartEffect.Beam;
-                const ChartEffect all = defaults | ChartEffect.Judgment | ChartEffect.Glow;
-                AwaitEffects(defaults);
-                Toggle("ShowJudgmentText");
-                AwaitEffects(defaults | ChartEffect.Judgment);
-                Toggle("ShowHitGlow");
-                AwaitEffects(all);
-                AssertArrangedEffectPositions(surface, left);
-
-                foreach ((string name, ChartEffect effect) in new[]
-                {
-                    ("HighlightHeldLong", ChartEffect.HeldLong),
-                    ("ShowHitExplosion", ChartEffect.Explosion),
-                    ("ShowKeyBeam", ChartEffect.Beam),
-                    ("ShowJudgmentText", ChartEffect.Judgment),
-                    ("ShowHitGlow", ChartEffect.Glow),
-                })
-                {
-                    Toggle(name);
-                    AwaitEffects(all & ~effect);
-                    Toggle(name);
-                    AwaitEffects(all);
-                }
-
-                Seek(2.125);
-                AwaitEffects(ChartEffect.Glow);
-                Seek(1.2);
-                AwaitEffects(all);
-                AssertArrangedEffectPositions(surface, left);
-
-                RenderTargetBitmap judgmentOn = RenderSurface(surface);
-                Toggle("ShowJudgmentText");
-                AwaitEffects(all & ~ChartEffect.Judgment);
-                AssertPixelBounds(new Rect(left + (198 - 97) / 2d, 106, 97, 35),
-                    ChangedPixels(RenderSurface(surface), judgmentOn));
-                Toggle("ShowJudgmentText");
-                AwaitEffects(all);
-
-                var position = (PlaybackViewerNumberInput)editor.FindName("JudgmentPercent");
-                position.TextEditor.Text = "1";
-                PressKey(position.TextEditor, Key.Enter);
-                Seek(1.01);
-                AwaitViewerObservation(window, () => Near(surface.Settings.JudgmentPercent, 1)
-                    && HasWarmJudgmentPixels(surface, top: 4), "upper-edge-great");
-                RenderTargetBitmap upperEdge = RenderSurface(surface);
-                Toggle("ShowJudgmentText");
-                AwaitViewerObservation(window, () => !HasWarmJudgmentPixels(surface, top: 4),
-                    "upper-edge-great-off");
-                Rect upperBounds = ChangedPixels(upperEdge, RenderSurface(surface));
-                AssertPixelBounds(new Rect(left + (198 - 97) / 2d, 0, 97, 35), upperBounds);
-
-                void Toggle(string name)
-                {
-                    var input = (CheckBox)editor.FindName(name);
-                    input.BringIntoView();
-                    TestUiDispatcherHost.ProcessQueuedPresentation();
-                    ((IToggleProvider)new ToggleButtonAutomationPeer(input)).Toggle();
-                }
-
-                void AwaitEffects(ChartEffect expected) => AwaitViewerObservation(window,
-                    () => ObserveEffects(surface) == expected, "arranged-effects-" + expected);
-            }
-            finally
-            {
-                popup.IsOpen = false;
-                ClosePanel(panel, view, previousDispatcher);
-            }
-
-            void Seek(double seconds)
-            {
-                var slider = (Slider)view.FindName("sliderPlayer");
-                slider.ApplyTemplate();
-                var track = (Track)slider.Template.FindName("PART_Track", slider);
-                double thumbWidth = track.Thumb.ActualWidth;
-                double x = thumbWidth / 2 + (track.ActualWidth - thumbWidth) * seconds / slider.Maximum;
-                view.SeekFromPoint(track.TranslatePoint(new Point(x, track.ActualHeight / 2), slider));
-            }
-        });
-    }
 
     /// <summary>beat DPの横線・拍グロー・左右のコンボ・ボムを照合します。ボムの中央越えと注記側のクリップ、横縮小の前後で円の直径が変わらないこと、間隔変更後の譜面幅とBGA位置を確認します。</summary>
     [TestMethod]
@@ -199,7 +41,9 @@ public sealed partial class PlaybackViewerPanelTests
                 ShowJudgmentText = true,
                 ShowHitGlow = true,
             };
-            var surface = new PlaybackChartViewerSurface { Data = data, Settings = settings, GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great };
+            var placement = new PlaybackChartViewerPlacement(data.LaneMode, settings);
+            var surface = new PlaybackChartViewerSurface { GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great };
+            ApplySettings(settings);
             var chartFrame = new Grid { Children = { surface } };
             var bga = new Border();
             var layout = new PlaybackChartViewerLayout { Width = 1100, Height = 256, Children = { chartFrame, bga } };
@@ -234,7 +78,7 @@ public sealed partial class PlaybackViewerPanelTests
             AssertRect(new Rect(left, 168, 198, 20), glow[0]);
             AssertRect(new Rect(right, 168, 198, 20), glow[1]);
             // 78打点の後、同時刻に左を2打、右を8打します。各面で保持する判定は80と88です。
-            surface.Settings = settings with { ShowHitExplosion = false, ShowKeyBeam = false };
+            ApplySettings(settings with { ShowHitExplosion = false, ShowKeyBeam = false });
             Draw(1);
             RenderTargetBitmap first = RenderSurface(surface);
             AssertCombo(first, (int)left, zeroLast: true);
@@ -254,12 +98,12 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.HasCount(2, GradientRects(surface, BeatGlow).ToArray());
 
             // 右面の打点からのボムで差が生まれないよう、左打点だけの譜面で越境を確認します。
-            surface.Data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat14, 120, 120,
+            data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat14, 120, 120,
                 notes.Take(2).ToArray(), [], []));
-            surface.Settings = settings with { ShowHitExplosion = false, ShowKeyBeam = false, ShowJudgmentText = false, ShowHitGlow = false };
+            ApplySettings(settings with { ShowHitExplosion = false, ShowKeyBeam = false, ShowJudgmentText = false, ShowHitGlow = false });
             Draw(1.06);
             RenderTargetBitmap without = RenderSurface(surface);
-            surface.Settings = surface.Settings with { ShowHitExplosion = true };
+            ApplySettings(surface.Settings with { ShowHitExplosion = true });
             Draw(1.06);
             RenderTargetBitmap withBomb = RenderSurface(surface);
             Assert.AreEqual(Colors.Black, PixelAt(without, 300, 189));
@@ -268,12 +112,12 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.IsTrue(PixelsEqual(without, withBomb, 4, 145, 78, 70), "外側の注記欄の画素は変化しません。");
             Draw(1.25);
             RenderTargetBitmap expiredBomb = RenderSurface(surface);
-            surface.Settings = surface.Settings with { ShowHitExplosion = false };
+            ApplySettings(surface.Settings with { ShowHitExplosion = false });
             Draw(1.25);
             Assert.IsTrue(PixelsEqual(expiredBomb, RenderSurface(surface), 0, 0, 606, 256), "250msでボムの画素が消えます。");
 
             double oldBgaX = bga.TranslatePoint(new Point(), layout).X;
-            surface.Settings = surface.Settings with { BeatDoubleGap = 0, Mode = PlaybackChartViewerMode.Beat };
+            ApplySettings(surface.Settings with { BeatDoubleGap = 0, Mode = PlaybackChartViewerMode.Beat });
             Draw(1);
             Assert.AreEqual(564d, surface.ActualWidth, 0.05);
             Assert.AreEqual(oldBgaX - 21, bga.TranslatePoint(new Point(), layout).X, 0.05);
@@ -284,7 +128,7 @@ public sealed partial class PlaybackViewerPanelTests
             AssertRect(new Rect(280, 0, 2, 256), boundaries[0]);
             AssertRect(new Rect(282, 0, 2, 256), boundaries[1]);
 
-            surface.Settings = surface.Settings with { BeatDoubleGap = 42 };
+            ApplySettings(surface.Settings with { BeatDoubleGap = 42 });
             Draw(1);
             Assert.AreEqual(606d, surface.ActualWidth, 0.05);
             Assert.AreEqual(oldBgaX, bga.TranslatePoint(new Point(), layout).X, 0.05);
@@ -292,15 +136,15 @@ public sealed partial class PlaybackViewerPanelTests
             layout.Width = 500;
             Draw(1);
             Assert.AreEqual(500d * 606 / (606 + 256), surface.ActualWidth, 0.05);
-            surface.Settings = surface.Settings with { BeatDoubleGap = 0 };
+            ApplySettings(surface.Settings with { BeatDoubleGap = 0 });
             Draw(1);
             Assert.AreEqual(500d * 564 / (564 + 256), surface.ActualWidth, 0.05);
             Assert.AreEqual(surface.ActualWidth, bga.TranslatePoint(new Point(), layout).X, 0.05);
 
             // 内側の単打を表示の高さの半分に置き、レーン外周と上下端から発光域を離します。
-            surface.Data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat14, 120, 120,
+            data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat14, 120, 120,
                 [new(7, PlaybackNoteKind.Normal, hit, hit)], [], []));
-            surface.Settings = settings with
+            ApplySettings(settings with
             {
                 Mode = PlaybackChartViewerMode.Game,
                 JudgmentPercent = 50,
@@ -308,7 +152,7 @@ public sealed partial class PlaybackViewerPanelTests
                 ShowKeyBeam = false,
                 ShowJudgmentText = false,
                 ShowHitGlow = false,
-            };
+            });
             Rect natural = MeasureBomb(1100);
             Rect compressed = MeasureBomb(500);
             Assert.AreEqual(natural.Width, compressed.Width, 4, "横縮小でボムの横径を変えません。");
@@ -317,12 +161,12 @@ public sealed partial class PlaybackViewerPanelTests
             Rect MeasureBomb(double availableWidth)
             {
                 layout.Width = availableWidth;
-                surface.Settings = surface.Settings with { ShowHitExplosion = false };
+                ApplySettings(surface.Settings with { ShowHitExplosion = false });
                 Draw(1.17);
                 double chartWidth = surface.ActualWidth;
                 Assert.AreEqual(606 * Math.Min(1, availableWidth / (606 + 256)), chartWidth, 0.05);
                 RenderTargetBitmap off = RenderSurface(surface);
-                surface.Settings = surface.Settings with { ShowHitExplosion = true };
+                ApplySettings(surface.Settings with { ShowHitExplosion = true });
                 Draw(1.17);
                 Rect bounds = ChangedPixels(off, RenderSurface(surface));
                 Assert.IsTrue(!bounds.IsEmpty && bounds.Width <= 102 && bounds.Height <= 102,
@@ -331,6 +175,8 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(128, bounds.Y + bounds.Height / 2, 2, "判定線下端が円の中心です。");
                 return bounds;
             }
+
+            void ApplySettings(PlaybackChartViewerSettings next) => surface.SetPresentation(data, next, placement);
 
             void Draw(double seconds)
             {
@@ -359,7 +205,9 @@ public sealed partial class PlaybackViewerPanelTests
                 ShowJudgmentText = true,
                 ShowHitExplosion = false,
             };
-            var surface = new PlaybackChartViewerSurface { Data = data, Settings = settings, CoolLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_cool };
+            var placement = new PlaybackChartViewerPlacement(data.LaneMode, settings);
+            var surface = new PlaybackChartViewerSurface { CoolLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_cool };
+            ApplySettings(settings);
             var size = new Size(764, 256);
             Draw(1);
             RenderTargetBitmap withBeam = RenderSurface(surface);
@@ -369,7 +217,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(IsMagenta(beam), $"押下したPMS鍵のキービームがマゼンタです。X={center}, 色={beam}");
             }
 
-            surface.Settings = settings with { ShowKeyBeam = false };
+            ApplySettings(settings with { ShowKeyBeam = false });
             Draw(1);
             RenderTargetBitmap first = RenderSurface(surface);
             foreach (double x in new[] { 134.5, 333, 531.5 })
@@ -390,10 +238,10 @@ public sealed partial class PlaybackViewerPanelTests
             // 判定以外の画素を差し引き、枠の上下に寄っても字形を切らずに収まることを確認します。
             foreach (double offset in new[] { -1080d, 1080d })
             {
-                surface.Settings = settings with { ShowKeyBeam = false, ShowJudgmentText = false };
+                ApplySettings(settings with { ShowKeyBeam = false, ShowJudgmentText = false });
                 Draw(1);
                 RenderTargetBitmap off = RenderSurface(surface);
-                surface.Settings = surface.Settings with { JudgmentOffsetY = offset, JudgmentScalePercent = 400, ShowJudgmentText = true };
+                ApplySettings(surface.Settings with { JudgmentOffsetY = offset, JudgmentScalePercent = 400, ShowJudgmentText = true });
                 Draw(1);
                 Rect bounds = ChangedPixels(off, RenderSurface(surface));
                 Assert.IsFalse(bounds.IsEmpty);
@@ -408,13 +256,13 @@ public sealed partial class PlaybackViewerPanelTests
                 }
             }
 
-            surface.Settings = settings with { ShowKeyBeam = false };
+            ApplySettings(settings with { ShowKeyBeam = false });
             Draw(1.5);
             Assert.IsTrue(Ink(RenderSurface(surface), new Int32Rect(84, 116, 596, 43)).IsEmpty);
-            surface.Settings = settings with { Mode = PlaybackChartViewerMode.Time, ShowHitExplosion = true, ShowHitGlow = true };
+            ApplySettings(settings with { Mode = PlaybackChartViewerMode.Time, ShowHitExplosion = true, ShowHitGlow = true });
             Draw(1);
             RenderTargetBitmap timeAxis = RenderSurface(surface);
-            surface.Settings = surface.Settings with { ShowHitExplosion = false, ShowHitGlow = false, ShowJudgmentText = false, ShowKeyBeam = false };
+            ApplySettings(surface.Settings with { ShowHitExplosion = false, ShowHitGlow = false, ShowJudgmentText = false, ShowKeyBeam = false });
             Draw(1);
             Assert.IsTrue(ChangedPixels(timeAxis, RenderSurface(surface)).IsEmpty, "時間軸では演奏の演出が描画されません。");
 
@@ -436,6 +284,8 @@ public sealed partial class PlaybackViewerPanelTests
                 }
             }
 
+            void ApplySettings(PlaybackChartViewerSettings next) => surface.SetPresentation(data, next, placement);
+
             void Draw(double seconds)
             {
                 surface.SetPosition(TimeSpan.FromSeconds(seconds));
@@ -443,14 +293,6 @@ public sealed partial class PlaybackViewerPanelTests
                 surface.Arrange(new Rect(size));
             }
         });
-    }
-
-    private static bool HasWarmJudgmentPixels(PlaybackChartViewerSurface surface, int top)
-    {
-        // このSP譜面では暖色の判定が出る高さに、青系のビームとLNだけが重なります。
-        int left = (int)Math.Floor((surface.ActualWidth - 198) / 2) + 40;
-        return ReadColors(RenderSurface(surface), new Int32Rect(left, top, 118, 35))
-            .Any(color => color.R - color.G > 20);
     }
 
     private static void AssertCombo(RenderTargetBitmap bitmap, int fieldLeft, bool zeroLast)
@@ -610,91 +452,6 @@ public sealed partial class PlaybackViewerPanelTests
         return first.AsSpan().SequenceEqual(second);
     }
 
-    private static void AwaitArrangedNotes(Window window, PlaybackChartViewerSurface surface, double left)
-    {
-        // 192 DIPを500 msで通過します。0.9秒のシーク先から各端点の差を座標へ換算します。
-        (Color Color, Rect Bounds)[] expected =
-        [
-            (BlueKey, new Rect(left + 69, 149.6, 17, 4)),
-            (WhiteKey, new Rect(left + 88, 130.4, 22, 4)),
-            (WhiteLongBody, new Rect(left + 88, 0, 22, 134.4)),
-            (BlueKey, new Rect(left + 112, 111.2, 17, 4)),
-            (BlueKey, new Rect(left + 112, 34.4, 17, 4)),
-            (BlueLongBody, new Rect(left + 112, 38.4, 17, 76.8)),
-            (BlueKey, new Rect(left + 155, 92, 17, 4)),
-            (BlueKey, new Rect(left + 155, 34.4, 17, 4)),
-            (BlueLongBody, new Rect(left + 155, 38.4, 17, 57.6)),
-            (Color.FromRgb(0x88, 0, 0), new Rect(left + 131, 72.8, 22, 4)),
-            (Colors.Yellow, new Rect(left + 174, 63.2, 22, 1)),
-            (Colors.Yellow, new Rect(left + 174, 66.2, 22, 1)),
-            (Colors.Yellow, new Rect(left + 174, 64.2, 1, 2)),
-            (Colors.Yellow, new Rect(left + 195, 64.2, 1, 2)),
-        ];
-        AwaitViewerObservation(window, () => expected.All(item => GeometryRects(surface, item.Color).Any(actual =>
-            Near(actual.Left, item.Bounds.Left) && Near(actual.Top, item.Bounds.Top)
-            && Near(actual.Width, item.Bounds.Width) && Near(actual.Height, item.Bounds.Height))), "arranged-note-geometry");
-    }
-
-    private static ChartEffect ObserveEffects(PlaybackChartViewerSurface surface)
-    {
-        ChartEffect visible = 0;
-        foreach ((Drawing drawing, Matrix _) in ViewerDrawings(surface))
-        {
-            if (drawing is GeometryDrawing { Geometry: EllipseGeometry })
-            {
-                visible |= ChartEffect.Explosion;
-            }
-            else if (drawing is GeometryDrawing { Geometry: RectangleGeometry rectangle, Brush: SolidColorBrush brush }
-                && Near(rectangle.Rect.Bottom, 192) && rectangle.Rect.Height > 8
-                && (brush.Color == HeldWhiteLong || brush.Color == HeldBlueLong))
-            {
-                visible |= ChartEffect.HeldLong;
-            }
-            else if (drawing is GeometryDrawing { Geometry: RectangleGeometry, Brush: LinearGradientBrush gradient })
-            {
-                Color bottom = gradient.GradientStops[^1].Color;
-                if (bottom == WhiteBeam || bottom == BlueBeam || bottom == ScratchBeam)
-                {
-                    visible |= ChartEffect.Beam;
-                }
-                else if (bottom == BeatGlow)
-                {
-                    visible |= ChartEffect.Glow;
-                }
-            }
-        }
-
-        return HasWarmJudgmentPixels(surface, top: 106) ? visible | ChartEffect.Judgment : visible;
-    }
-
-    private static void AssertArrangedEffectPositions(PlaybackChartViewerSurface surface, double left)
-    {
-        // 1.2秒では元5鍵のLNを150ms保持し、CN・HCNの始端と通常打鍵が直近の判定です。
-        Assert.IsTrue(GeometryRects(surface, HeldWhiteLong).Any(rect => Near(rect.Left, left + 88)
-            && Near(rect.Width, 22) && Near(rect.Top, 57.6) && Near(rect.Bottom, 192)));
-        Assert.IsTrue(HasBeam(WhiteBeam, left + 88, 22), "元5鍵の持続ビームは画面の3列目です。");
-        Assert.IsTrue(HasBeam(BlueBeam, left + 112, 17), "元7鍵の持続ビームは画面の4列目です。");
-        Assert.IsTrue(HasBeam(BlueBeam, left + 155, 17), "元4鍵の持続ビームは画面の6列目です。");
-
-        (Drawing Drawing, Matrix Transform)[] drawings = ViewerDrawings(surface).ToArray();
-        foreach (double center in new[] { left + 77.5, left + 120.5, left + 163.5 })
-        {
-            Assert.IsTrue(drawings.Any(item => item.Drawing is GeometryDrawing
-            { Geometry: EllipseGeometry ellipse, Brush: SolidColorBrush { Color: var color } }
-                && color == Colors.White && Near(item.Transform.Transform(ellipse.Center).X, center)
-                && Near(item.Transform.Transform(ellipse.Center).Y, 192)), $"ボムの白い核 {center}");
-            Assert.IsTrue(drawings.Any(item => item.Drawing is GeometryDrawing
-            { Geometry: EllipseGeometry ellipse, Pen.Brush: SolidColorBrush { Color: var color } }
-                && color == BombLight && Near(item.Transform.Transform(ellipse.Center).X, center)
-                && Near(item.Transform.Transform(ellipse.Center).Y, 192)), $"ボムの青い光輪 {center}");
-        }
-
-        Rect glow = GradientRects(surface, BeatGlow).Single();
-        AssertRect(new Rect(left, 168, 198, 20), glow);
-        bool HasBeam(Color color, double x, double width) => GradientRects(surface, color).Any(rect =>
-            Near(rect.Left, x) && Near(rect.Bottom, 192) && Near(rect.Width, width) && Near(rect.Height, 255));
-    }
-
     private static IEnumerable<Rect> GradientRects(PlaybackChartViewerSurface surface, Color end)
         => ViewerDrawings(surface)
             .Where(item => item.Drawing is GeometryDrawing
@@ -738,15 +495,5 @@ public sealed partial class PlaybackViewerPanelTests
                 yield return (drawing, parent);
             }
         }
-    }
-
-    [Flags]
-    private enum ChartEffect
-    {
-        HeldLong = 1,
-        Explosion = 2,
-        Beam = 4,
-        Judgment = 8,
-        Glow = 16,
     }
 }

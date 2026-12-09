@@ -4071,6 +4071,15 @@ public class Resources
     /// <summary>譜面ビューアの表示リソースを取得します。</summary>
     public static string Playback_viewer_title => ResourceManager.GetString("Playback_viewer_title", resourceCulture);
 
+    /// <summary>スキン設定の見出しを取得します。</summary>
+    public static string Playback_viewer_skin => ResourceManager.GetString("Playback_viewer_skin", resourceCulture);
+
+    /// <summary>画面左側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
+    public static string Playback_viewer_reroll_left => ResourceManager.GetString("Playback_viewer_reroll_left", resourceCulture);
+
+    /// <summary>画面右側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
+    public static string Playback_viewer_reroll_right => ResourceManager.GetString("Playback_viewer_reroll_right", resourceCulture);
+
     /// <summary>表示方式の表示リソースを取得します。</summary>
     public static string Playback_viewer_mode => ResourceManager.GetString("Playback_viewer_mode", resourceCulture);
 

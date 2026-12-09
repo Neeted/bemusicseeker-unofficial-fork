@@ -39,6 +39,9 @@ internal sealed record PlaybackChartViewerSideSettings
     /// <summary>その側の配置方式です。</summary>
     public PlaybackChartViewerArrangement Arrangement { get; init; }
 
+    /// <summary>現在の方式が再抽選に対応する自動配置かを判定します。</summary>
+    internal bool UsesRandomArrangement => Arrangement is PlaybackChartViewerArrangement.Random or PlaybackChartViewerArrangement.RotationalRandom;
+
     /// <summary>左から順に並べる元の5鍵の番号です。未指定なら正規列を使います。</summary>
     public string? Keys5 { get; init; }
 
@@ -70,7 +73,14 @@ internal sealed record PlaybackChartViewerSideSettings
             return this;
         }
 
-        return count switch
+        return SetSequence(count, sequence);
+    }
+
+    /// <summary>実配置の元鍵番号を、数値指定への切替時の確定値として記録します。</summary>
+    internal PlaybackChartViewerSideSettings CaptureSequence(int[] keys) => SetSequence(keys.Length, FormatSequence(keys));
+
+    private PlaybackChartViewerSideSettings SetSequence(int count, string sequence) =>
+        count switch
         {
             5 => this with { Keys5 = sequence },
             7 => this with { Keys7 = sequence },
@@ -78,7 +88,6 @@ internal sealed record PlaybackChartViewerSideSettings
             24 => this with { Keys24 = sequence },
             _ => throw new ArgumentOutOfRangeException(nameof(count)),
         };
-    }
 
     /// <summary>確定済みの数列を左から順に元鍵の番号へ変換します。</summary>
     internal int[] SourceKeys(int count) => ReadNumbers(Sequence(count), count)
@@ -148,6 +157,9 @@ internal sealed record PlaybackChartViewerSideSettings
 
     private static string Format(IEnumerable<int> keys, int count)
         => string.Join(count == 24 ? " " : "", keys.Select(static key => key.ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>確定済みの鍵番号を鍵数に応じた数列書式にします。</summary>
+    internal static string FormatSequence(int[] keys) => Format(keys, keys.Length);
 }
 
 /// <summary>音声の時計と独立した、全曲共通の表示設定です。</summary>

@@ -103,6 +103,7 @@ public sealed class PlaybackChartViewerFramePacingTests
         };
         settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
         {
+            UseDensity = false,
             ShowBga = false,
             Chart = PlaybackChartViewerSettings.Default with { Mode = PlaybackChartViewerMode.Game },
         });
@@ -204,7 +205,7 @@ public sealed class PlaybackChartViewerFramePacingTests
                 "異なる描画イベントと進行する曲位置を採取できませんでした。");
             Assert.IsTrue(HasDrawing(surface), "採取後の譜面面の描画が空です。");
             audio.ThrowIfCallbackOutputFailed();
-            capture = new FrameCapture(data, chartSettings, size, dpi, playback.Duration, samples);
+            capture = new FrameCapture(data, chartSettings, playback.Placement, size, dpi, playback.Duration, samples);
         }
         catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }
         finally
@@ -289,10 +290,9 @@ public sealed class PlaybackChartViewerFramePacingTests
     {
         var surface = new PlaybackChartViewerSurface
         {
-            Data = capture.Data,
-            Settings = capture.Settings with { ShowJudgmentText = skin, ShowHitGlow = skin },
             GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great,
         };
+        surface.SetPresentation(capture.Data, capture.Settings with { ShowJudgmentText = skin, ShowHitGlow = skin }, capture.Placement);
         VisualTreeHelper.SetRootDpi(surface, capture.Dpi);
         surface.Measure(capture.Size);
         var bounds = new Rect(capture.Size);
@@ -388,7 +388,7 @@ public sealed class PlaybackChartViewerFramePacingTests
         return ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, RawTitle = name };
     }
 
-    private sealed record FrameCapture(PlaybackChartViewerData Data, PlaybackChartViewerSettings Settings,
+    private sealed record FrameCapture(PlaybackChartViewerData Data, PlaybackChartViewerSettings Settings, PlaybackChartViewerPlacement Placement,
         Size Size, DpiScale Dpi, TimeSpan Duration, IReadOnlyList<FrameSample> Samples);
 
     private readonly record struct FrameSample(TimeSpan Position, long Timestamp);
