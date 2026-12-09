@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
@@ -13,6 +14,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     private TimeSpan position;
     private TimeSpan duration;
     private DrawingGroup? bars;
+    private bool showSpeedLines = true;
     private Size barsSize;
 
     /// <summary>現在の索引で棒の描画に失敗した状態です。背景と進行線の描画は継続します。</summary>
@@ -37,6 +39,21 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
             {
                 data = value;
                 BarsRenderFailed = false;
+                bars = null;
+                InvalidateVisual();
+            }
+        }
+    }
+
+    /// <summary>密度の棒に実効速度の横線を重ねます。</summary>
+    internal bool ShowSpeedLines
+    {
+        get => showSpeedLines;
+        set
+        {
+            if (showSpeedLines != value)
+            {
+                showSpeedLines = value;
                 bars = null;
                 InvalidateVisual();
             }
@@ -147,9 +164,64 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
                     }
                 }
             }
+
+            if (ShowSpeedLines)
+            {
+                DrawSpeedLines(dc, density.SpeedTimeline);
+            }
         }
 
         drawing.Freeze();
         return drawing;
+    }
+
+    private void DrawSpeedLines(DrawingContext dc, PlaybackChartViewerSpeedTimeline timeline)
+    {
+        IReadOnlyList<PlaybackChartViewerSpeedChange> changes = timeline.Changes;
+        if (changes.Count < 2 || changes[1].Start >= duration) { return; }
+
+        int count = 0;
+        double minimum = double.PositiveInfinity;
+        double maximum = 0;
+        while (count < changes.Count && changes[count].Start < duration)
+        {
+            double speed = changes[count++].Speed;
+            if (double.IsFinite(speed) && speed > 0)
+            {
+                minimum = Math.Min(minimum, speed);
+                maximum = Math.Max(maximum, speed);
+            }
+        }
+
+        double main = timeline.Speeds.MainBpm;
+        double thickness = Math.Min(1, ActualHeight);
+        double usableHeight = ActualHeight - thickness;
+        double mainLog = Math.Log2(main);
+        for (int i = 0; i < count; i++)
+        {
+            PlaybackChartViewerSpeedChange change = changes[i];
+            double speed = change.Speed;
+            if (double.IsNaN(speed) || (speed > 0 && (!double.IsFinite(speed) || double.IsNaN(main))))
+            {
+                continue;
+            }
+
+            Brush brush = speed switch
+            {
+                <= 0 => Brushes.Magenta,
+                _ when speed == main => Brushes.Lime,
+                _ when speed == minimum => Brushes.Blue,
+                _ when speed == maximum => Brushes.Red,
+                _ => Brushes.Yellow,
+            };
+            double y = speed <= 0 ? usableHeight
+                : usableHeight * (3 - Math.Clamp(Math.Log2(speed) - mainLog, -3, 3)) / 6;
+            double left = (double)change.Start.Ticks / duration.Ticks * ActualWidth;
+            double end = i + 1 < count ? (double)changes[i + 1].Start.Ticks / duration.Ticks * ActualWidth : ActualWidth;
+            if (end > left)
+            {
+                dc.DrawRectangle(brush, null, new Rect(left, y, end - left, thickness));
+            }
+        }
     }
 }

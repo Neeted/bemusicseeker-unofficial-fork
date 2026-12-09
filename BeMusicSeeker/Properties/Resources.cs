@@ -4045,7 +4045,7 @@ public class Resources
     /// <summary>既定のBMS再生タイミングの選択肢です。</summary>
     public static string Settings_playback_bms_timing_standard => ResourceManager.GetString("Settings_playback_bms_timing_standard", resourceCulture);
 
-    /// <summary>LR2 (100201) 互換のBMS再生タイミングの選択肢です。</summary>
+    /// <summary>LR2風のBMS再生タイミングの選択肢です。</summary>
     public static string Settings_playback_bms_timing_lr2 => ResourceManager.GetString("Settings_playback_bms_timing_lr2", resourceCulture);
 
     /// <summary>LR2互換の再生時刻を確定できないときに表示します。{0}は確定できなかった値の説明です。</summary>
@@ -4160,4 +4160,19 @@ public class Resources
 
     /// <summary>ノーツ密度を表示できませんでした。の表示リソースを取得します。</summary>
     public static string Playback_viewer_density_failed => ResourceManager.GetString("Playback_viewer_density_failed", resourceCulture);
+    /// <summary>速度線の設定に使用する文言です。</summary>
+    public static string Playback_viewer_speed_lines => ResourceManager.GetString("Playback_viewer_speed_lines", resourceCulture);
+
+    /// <summary>BGA枠の縦横比の設定に使用する文言です。</summary>
+    public static string Playback_viewer_bga_ratio => ResourceManager.GetString("Playback_viewer_bga_ratio", resourceCulture);
+
+    /// <summary>正方形（既定）の設定に使用する文言です。</summary>
+    public static string Playback_viewer_bga_square => ResourceManager.GetString("Playback_viewer_bga_square", resourceCulture);
+
+    /// <summary>譜面とBGAを左右交換の設定に使用する文言です。</summary>
+    public static string Playback_viewer_swap_bga => ResourceManager.GetString("Playback_viewer_swap_bga", resourceCulture);
+
+    /// <summary>外側背景の透明度（%）の設定に使用する文言です。</summary>
+    public static string Playback_viewer_outer_transparency => ResourceManager.GetString("Playback_viewer_outer_transparency", resourceCulture);
+
 }

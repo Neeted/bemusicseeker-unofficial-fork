@@ -5,6 +5,7 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.ViewModels;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
@@ -143,6 +144,12 @@ internal static class PlaybackPanelTestSupport
         public void CommitViewerPreferences(PlaybackViewerPreferences value) => viewerPreferences = value;
 
         private PlaybackViewerPreferences viewerPreferences = PlaybackViewerPreferences.Default;
+
+        /// <inheritdoc />
+        public BmsPlaybackTimingMode BmsTimingMode { get; private set; }
+
+        /// <inheritdoc />
+        public void CommitBmsTimingMode(BmsPlaybackTimingMode value) => BmsTimingMode = value;
 
         /// <summary>保存先の代わりに保持するパネル表示状態です。</summary>
         public PlayerPanelState PlayerPanelState { get; set; }

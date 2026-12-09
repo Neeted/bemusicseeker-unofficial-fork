@@ -184,7 +184,7 @@ public partial class BMSFile
                 double arrivalBeat = measureBeat + group.Key.ToDouble() * beatsPerMeasure;
                 if (arrival > time)
                 {
-                    segments.Add(new Lr2PlaybackClock.Segment(time, arrival, beat, arrivalBeat));
+                    segments.Add(new Lr2PlaybackClock.Segment(time, arrival, beat, arrivalBeat, bpm));
                 }
                 beat = arrivalBeat;
                 previousPosition = group.Key;
@@ -225,7 +225,7 @@ public partial class BMSFile
                 time = stopTicks == 0 ? arrival : ToLr2Time(ticks, stopCommand);
                 if (time > arrival)
                 {
-                    segments.Add(new Lr2PlaybackClock.Segment(arrival, time, beat, beat));
+                    segments.Add(new Lr2PlaybackClock.Segment(arrival, time, beat, beat, 0));
                 }
             }
         }
@@ -238,7 +238,7 @@ public partial class BMSFile
             AddBga(note, ticks + (offset * 4 / bpm) * TicksPerBeatAtOneBpm);
         }
 
-        return (new Lr2PlaybackClock(segments, time, beat, bpm, reverseTime), [.. bgaEvents]);
+        return (new Lr2PlaybackClock(segments, time, beat, bpm, reverseTime, definitions.InitialBpm), [.. bgaEvents]);
 
         void AddBga(ChartBga note, double eventTicks)
         {

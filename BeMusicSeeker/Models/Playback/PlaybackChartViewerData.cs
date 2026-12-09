@@ -65,13 +65,13 @@ internal sealed class PlaybackChartViewerData
     private readonly double[] gridEnds;
 
     /// <summary>再生側から得た譜面だけを使用し、準備中の曲替えに伴う取消を受けます。</summary>
-    internal PlaybackChartViewerData(PlaybackDisplayData source, CancellationToken cancellationToken = default)
+    internal PlaybackChartViewerData(PlaybackDisplayData source, CancellationToken cancellationToken = default, TimeSpan? duration = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LaneMode = source.Mode;
         Bga = source.Bga;
         reverseTime = source.Lr2Clock?.ReverseTime;
-        Density = new PlaybackChartViewerDensity(source, cancellationToken);
+        Density = new PlaybackChartViewerDensity(source, cancellationToken, duration ?? source.Duration);
         axes = new PlaybackChartViewerAxes(source, cancellationToken);
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
         var markGroups = new Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind), List<PlaybackChartViewerMark>>();
@@ -197,6 +197,9 @@ internal sealed class PlaybackChartViewerData
 
     /// <summary>秒別密度です。グラフの横軸は再生の曲長に従います。</summary>
     internal PlaybackChartViewerDensity Density { get; }
+
+    /// <summary>演奏の基準表示に使う、採用譜面の元BPMです。</summary>
+    internal PlaybackChartViewerSpeeds Speeds => Density.SpeedTimeline.Speeds;
 
     /// <summary>最新時刻の描画に必要な幾何だけを、再利用可能な出力に集めます。</summary>
     internal void Collect(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings, PlaybackChartViewerFrame frame)

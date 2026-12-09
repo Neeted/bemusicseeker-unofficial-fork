@@ -164,6 +164,13 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.AreSame(slider, view.FindName("sliderPlayer"));
 
                     var currentTrack = (Track)slider.Template.FindName("PART_Track", slider);
+                    if (useDensity)
+                    {
+                        double radius = currentTrack.Thumb.ActualWidth / 2;
+                        Assert.AreEqual(0d, currentTrack.TranslatePoint(new Point(radius, 0), density).X, 0.05);
+                        Assert.AreEqual(density.ActualWidth,
+                            currentTrack.TranslatePoint(new Point(currentTrack.ActualWidth - radius, 0), density).X, 0.05);
+                    }
                     panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(16);
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Point b = ThumbCenter(currentTrack);
@@ -192,6 +199,12 @@ public sealed class PlaybackPanelViewModelTests
                     AssertSeekTrackHit(window, slider, currentTrack, rangeCenter);
                     view.SeekFromPoint(rangeCenter);
                     Assert.AreEqual(12d, panel.CurrentlyPlayingTime.TotalSeconds, 0.1);
+                    if (useDensity)
+                    {
+                        view.SeekDragFromPoint(new Point((a.X + rangeCenter.X) / 2, a.Y));
+                        view.EndSeekDrag();
+                        Assert.AreEqual(10d, panel.CurrentlyPlayingTime.TotalSeconds, 0.1);
+                    }
                     Assert.AreEqual(TimeSpan.FromSeconds(8), panel.LoopStart);
                     Assert.AreEqual(TimeSpan.FromSeconds(16), panel.LoopEnd);
                     Assert.IsTrue(panel.IsPaused && panel.IsPracticeLoopEnabled);

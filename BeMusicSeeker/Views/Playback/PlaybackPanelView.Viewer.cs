@@ -56,13 +56,15 @@ public partial class PlaybackPanelView
         bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER);
         bool showBga = showChart && preferences.ShowBga;
         bool showSeekBar = panel is { ShowSeekBar: true };
-        bool useDensity = showSeekBar && preferences.UseDensity;
+        bool useDensity = panel is { HasAcceptedViewerSession: true } && preferences.UseDensity;
         if (!showChart) { chartViewerRenderFailed = false; }
         gridInternalPlayerHost.Visibility = showChart ? Visibility.Visible : Visibility.Collapsed;
-        viewerBgaColumn.Width = showBga ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        viewerLayout.SetArrangement(preferences.WidescreenBga ? 16d / 9 : 1, preferences.SwapBga);
+        viewerOuterBackground.Opacity = 1 - preferences.OuterBackgroundTransparency / 100;
         viewerBgaSurface.Visibility = showBga ? Visibility.Visible : Visibility.Collapsed;
         // Sliderと密度面を同じ表示更新で切り替え、見えている操作領域を一つに保ちます。
-        sliderPlayer.Visibility = showSeekBar ? Visibility.Visible : Visibility.Collapsed;
+        sliderPlayer.Visibility = showSeekBar ? Visibility.Visible : useDensity ? Visibility.Hidden : Visibility.Collapsed;
+        viewerDensitySurface.ShowSpeedLines = preferences.ShowSpeedLines;
         sliderPlayer.IsEnabled = showSeekBar;
         if (useDensity != (viewerDensitySurface.Visibility == Visibility.Visible))
         {
@@ -84,7 +86,8 @@ public partial class PlaybackPanelView
 
         double densityHeight = useDensity ? DensityHeight : 0;
         sliderPlayer.Height = useDensity ? DensityHeight : double.NaN;
-        sliderPlayer.Margin = useDensity ? new Thickness(0) : new Thickness(0, -7, 0, -5);
+        if (useDensity) { AlignSeekTrack(); }
+        else { sliderPlayer.Margin = new Thickness(0, -7, 0, -5); }
         gridBMSPlayerControls.Height = ControlsHeight + densityHeight;
         gridBMSPlayerControls.MaxHeight = gridBMSPlayerControls.Height;
         double height = compact ? CompactPanelHeight : ExpandedPanelHeight;
@@ -122,6 +125,7 @@ public partial class PlaybackPanelView
             viewerData = null;
             viewerPreparationFailed = false;
             chartViewerRenderFailed = false;
+            chartViewerSurface.SetPosition(TimeSpan.Zero);
             viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
         }
 
@@ -143,6 +147,11 @@ public partial class PlaybackPanelView
         catch (Exception failure) { ChartViewerRenderFailed(failure); }
         viewerDensitySurface.Data = viewerDensitySurface.Visibility == Visibility.Visible
             ? viewerData?.Density : null;
+        if (viewerDensitySurface.Visibility == Visibility.Visible && current is not null
+            && current.TryGetPosition(out TimeSpan position, out _))
+        {
+            viewerDensitySurface.SetPosition(position, current.Duration);
+        }
         UpdateViewerNotices();
         UpdateViewerFrameSubscription(needsData);
     }
@@ -246,19 +255,20 @@ public partial class PlaybackPanelView
 
     private void SeekBarLayoutUpdated(object? sender, EventArgs e)
     {
-        if (viewerDensitySurface.Visibility != Visibility.Visible
-            || sliderPlayer.Template?.FindName("PART_Track", sliderPlayer) is not Track { Thumb: { } thumb } track)
-        {
-            return;
-        }
+        if (viewerDensitySurface.Visibility == Visibility.Visible) { AlignSeekTrack(); }
+    }
 
-        Point origin = track.TranslatePoint(new Point(), gridBMSPlayerControls);
+    private void AlignSeekTrack()
+    {
+        if (sliderPlayer.Template?.FindName("PART_Track", sliderPlayer) is not Track { Thumb: { } thumb }) { return; }
+
+        // WPFの操作範囲はThumbの中心間です。入力用のThumbを保って上下限だけを密度面の端に合わせます。
         double halfThumb = thumb.ActualWidth / 2;
-        var margin = new Thickness(origin.X + halfThumb, 0,
-            Math.Max(0, gridBMSPlayerControls.ActualWidth - origin.X - track.ActualWidth + halfThumb), 0);
-        if (viewerDensitySurface.Margin != margin)
+        var margin = new Thickness(-halfThumb, 0, -halfThumb, 0);
+        if (sliderPlayer.Margin != margin)
         {
-            viewerDensitySurface.Margin = margin;
+            sliderPlayer.Margin = margin;
+            practiceLoopAdorner?.InvalidateVisual();
         }
     }
 }

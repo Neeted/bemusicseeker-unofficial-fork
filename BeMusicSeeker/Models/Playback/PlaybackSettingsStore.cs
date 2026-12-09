@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using BeMusicSeeker.Properties;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.Models;
 
@@ -32,6 +33,12 @@ internal interface IPlaybackSettingsStore
 
     /// <summary>譜面と密度の表示に関する設定だけを確定します。</summary>
     void CommitViewerPreferences(PlaybackViewerPreferences value);
+
+    /// <summary>アプリの設定と共有する、次回の内蔵再生用BMS時計です。</summary>
+    BmsPlaybackTimingMode BmsTimingMode { get; }
+
+    /// <summary>BMS時計だけを保存します。</summary>
+    void CommitBmsTimingMode(BmsPlaybackTimingMode value);
 }
 
 /// <summary>
@@ -95,7 +102,7 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
             PlaybackViewerPreferences saved = JsonSerializer.Deserialize<PlaybackViewerPreferences>(json);
             return saved is null
                 ? PlaybackViewerPreferences.Default
-                : saved with { Chart = saved.Chart?.Normalize() ?? PlaybackChartViewerSettings.Default };
+                : saved.Normalize();
         }
         catch (JsonException)
         {
@@ -106,6 +113,13 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
     /// <inheritdoc />
     public void CommitViewerPreferences(PlaybackViewerPreferences value) =>
         Values.Commit((nameof(Settings.PlaybackViewerPreferencesJson), JsonSerializer.Serialize(value)));
+
+    /// <inheritdoc />
+    public BmsPlaybackTimingMode BmsTimingMode => Values.InternalBmsPlaybackTimingMode;
+
+    /// <inheritdoc />
+    public void CommitBmsTimingMode(BmsPlaybackTimingMode value) =>
+        Values.Commit((nameof(Settings.InternalBmsPlaybackTimingMode), value));
 
     /// <inheritdoc />
     public void CommitPlayerVolume()

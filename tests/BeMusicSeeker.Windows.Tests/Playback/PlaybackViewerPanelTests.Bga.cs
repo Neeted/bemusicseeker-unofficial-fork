@@ -25,7 +25,7 @@ public sealed partial class PlaybackViewerPanelTests
     /// <summary>
     /// 実再生パネルを一時停止してシークし、右側でBMSの静止画・動画とbmsonの元アルファを合成することを確認します。
     /// bmsonの小節移動とA–B反復で移動先の画素へ切り替わり、旧時刻の画素が残らないことを確認します。
-    /// 表示設定を切ると譜面が全幅に戻って動画の読取ハンドルが閉じ、曲替えと停止で旧画素が再表示されないことを検査します。
+    /// 枠の比率と左右交換、黒い譜面枠と外側の透明度を確認します。BGAを切ると自然幅の譜面が中央に戻り、動画が回収されます。
     /// </summary>
     /// <remarks>音声fixtureは実音源セッションを開かないため、音源の復号と先読みを置換します。譜面解析、再生時計、シーク入力、動画復号、WPF描画は製品経路です。</remarks>
     [TestMethod]
@@ -149,8 +149,33 @@ public sealed partial class PlaybackViewerPanelTests
                 AwaitBgaPixels(window, bga, "BMS静止画の黒抜き・元アルファ・上層", stillImage, checkMargins: true);
                 Rect chartInHost = chart.TransformToAncestor(host).TransformBounds(new Rect(chart.RenderSize));
                 Rect bgaInHost = bga.TransformToAncestor(host).TransformBounds(new Rect(bga.RenderSize));
-                Assert.IsTrue(chartInHost.Width > 0 && chartInHost.Right <= bgaInHost.Left + 1,
-                    $"譜面={chartInHost}、BGA={bgaInHost}。BGAは譜面の右に配置されます。");
+                Assert.AreEqual(280d, chartInHost.Width, 1d);
+                Assert.AreEqual(bgaInHost.Width, bgaInHost.Height, 1d);
+                Assert.AreEqual(chartInHost.Right, bgaInHost.Left, 1d);
+                Assert.AreEqual(host.ActualWidth, chartInHost.Left + bgaInHost.Right, 1d);
+                var outer = (Border)view.FindName("viewerOuterBackground");
+                Assert.AreEqual(0.5d, outer.Opacity);
+                panel.CommitViewerPreferences(panel.ViewerPreferences with
+                {
+                    WidescreenBga = true,
+                    SwapBga = true,
+                    OuterBackgroundTransparency = 100,
+                });
+                view.Width = 410;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Rect narrowChart = chart.TransformToAncestor(host).TransformBounds(new Rect(chart.RenderSize));
+                Rect narrowBga = bga.TransformToAncestor(host).TransformBounds(new Rect(bga.RenderSize));
+                Assert.AreEqual(16d / 9, narrowBga.Width / narrowBga.Height, 0.02);
+                Assert.AreEqual(narrowBga.Right, narrowChart.Left, 1d);
+                Assert.AreEqual(host.ActualWidth, narrowBga.Left + narrowChart.Right, 1d);
+                Assert.IsLessThan(chartInHost.Width, narrowChart.Width);
+                Assert.AreEqual(0d, outer.Opacity);
+                RenderTargetBitmap frames = RenderPlaybackWindow(window);
+                AssertPixel(frames, chart.TranslatePoint(new Point(2, 2), window), Colors.Black);
+                AssertPixel(frames, bga.TranslatePoint(new Point(2, 2), window), Colors.Black);
+                view.Width = double.NaN;
+                panel.CommitViewerPreferences(panel.ViewerPreferences with { WidescreenBga = false, SwapBga = false });
+                TestUiDispatcherHost.ProcessQueuedPresentation();
 
                 // 25fpsの番号付き素材を別々のフレームで止め、前の動画の画素では通らないようにします。
                 // 第1フレームは帯0、第2フレームは帯1が明帯（128以上）。純黒の帯7がどちらも下層を隠します。
@@ -172,7 +197,9 @@ public sealed partial class PlaybackViewerPanelTests
                 toggle.Toggle();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsFalse(bga.IsVisible);
-                Assert.AreEqual(host.ActualWidth, chart.ActualWidth, 1d);
+                Rect chartAlone = chart.TransformToAncestor(host).TransformBounds(new Rect(chart.RenderSize));
+                Assert.AreEqual(chartInHost.Width, chartAlone.Width, 1d);
+                Assert.AreEqual(host.ActualWidth, chartAlone.Left + chartAlone.Right, 1d);
                 AwaitViewerObservation(window, () => CanOpenBgaVideoExclusively(video), "BGAを消した後の動画回収");
                 toggle.Toggle();
                 popup.IsOpen = false;
@@ -182,6 +209,8 @@ public sealed partial class PlaybackViewerPanelTests
                 StartPausedAt(1, 0.06);
                 BgaSample[] empty = [new(0, Colors.Black), new(3, Colors.Black), new(7, Colors.Black)];
                 AwaitBgaPixels(window, bga, "曲替え後の最初のBGA発火前", empty);
+                Assert.AreEqual(bgaInHost.Width, bga.ActualWidth, 1d);
+                Assert.AreEqual(bgaInHost.Height, bga.ActualHeight, 1d);
                 SeekPausedTo(2.06);
                 AssertBmsonBgaDuringPractice(window, view, panel, popup, bga);
 

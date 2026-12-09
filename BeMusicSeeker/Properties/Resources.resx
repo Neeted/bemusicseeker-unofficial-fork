@@ -5122,9 +5122,9 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
   <data name="Settings_playback_bms_timing" xml:space="preserve"><value>BMS再生タイミング</value></data>
-  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。</value></data>
+  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。</value></data>
   <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
-  <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2 (100201)</value></data>
+  <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
   <data name="Lr2PlaybackTimingUnsupportedValue" xml:space="preserve"><value>LR2互換の再生時刻を確定できません（{0}）。</value></data>
   <data name="Settings_playback_arguments" xml:space="preserve"><value>再生引数</value></data>
   <data name="Settings_playback_executable_invalid" xml:space="preserve"><value>存在する .exe ファイルを指定してください。</value></data>
@@ -5163,6 +5163,11 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
   <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
   <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
+  <data name="Playback_viewer_speed_lines" xml:space="preserve"><value>速度線</value></data>
+  <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>BGA枠の縦横比</value></data>
+  <data name="Playback_viewer_bga_square" xml:space="preserve"><value>正方形（既定）</value></data>
+  <data name="Playback_viewer_swap_bga" xml:space="preserve"><value>譜面とBGAを左右交換</value></data>
+  <data name="Playback_viewer_outer_transparency" xml:space="preserve"><value>外側背景の透明度（%）</value></data>
   <data name="Playback_viewer_failed" xml:space="preserve"><value>譜面を表示できませんでした。</value></data>
   <data name="Playback_viewer_density_failed" xml:space="preserve"><value>ノーツ密度を表示できませんでした。</value></data>
 </root>

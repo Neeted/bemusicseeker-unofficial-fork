@@ -7,9 +7,9 @@
   "Settings_playback_legacy_players_description": "レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。",
   "Settings_playback_install_notice": "保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。",
   "Settings_playback_bms_timing": "BMS再生タイミング",
-  "Settings_playback_bms_timing_description": "変更は次に開始するBMS系譜面の再生から適用されます。",
+  "Settings_playback_bms_timing_description": "変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。",
   "Settings_playback_bms_timing_standard": "標準（既定）",
-  "Settings_playback_bms_timing_lr2": "LR2 (100201)",
+  "Settings_playback_bms_timing_lr2": "LR2風",
   "Lr2PlaybackTimingUnsupportedValue": "LR2互換の再生時刻を確定できません（{0}）。",
   "Settings_playback_arguments": "再生引数",
   "Settings_playback_executable_invalid": "存在する .exe ファイルを指定してください。",
@@ -1790,6 +1790,11 @@
   "Playback_viewer_density": "ノーツ密度付き",
   "Playback_viewer_reset": "表示を既定に戻す",
   "Playback_viewer_unsupported": "この譜面のレーン配置は表示に対応していません。",
+  "Playback_viewer_speed_lines": "速度線",
+  "Playback_viewer_bga_ratio": "BGA枠の縦横比",
+  "Playback_viewer_bga_square": "正方形（既定）",
+  "Playback_viewer_swap_bga": "譜面とBGAを左右交換",
+  "Playback_viewer_outer_transparency": "外側背景の透明度（%）",
   "Playback_viewer_failed": "譜面を表示できませんでした。",
   "Playback_viewer_density_failed": "ノーツ密度を表示できませんでした。"
 }

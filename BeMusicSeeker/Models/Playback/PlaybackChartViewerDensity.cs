@@ -21,8 +21,9 @@ internal sealed class PlaybackChartViewerDensity
     private readonly int leafCount;
 
     /// <summary>末端位置はこの索引から推定せず、実際の再生曲長を描画時に受け取ります。</summary>
-    internal PlaybackChartViewerDensity(PlaybackDisplayData source, CancellationToken cancellationToken)
+    internal PlaybackChartViewerDensity(PlaybackDisplayData source, CancellationToken cancellationToken, TimeSpan? duration = null)
     {
+        SpeedTimeline = new PlaybackChartViewerSpeedTimeline(source, duration ?? source.Duration, cancellationToken);
         var counts = new SortedDictionary<long, PlaybackChartViewerDensityCount>();
         foreach (PlaybackDisplayNote note in source.Notes)
         {
@@ -63,6 +64,9 @@ internal sealed class PlaybackChartViewerDensity
             maximum[i] = EarlierMaximum(maximum[2 * i], maximum[2 * i + 1]);
         }
     }
+
+    /// <summary>採用した再生時計に沿う速度の区間です。</summary>
+    internal PlaybackChartViewerSpeedTimeline SpeedTimeline { get; }
 
     /// <summary>一画素にかかる秒区間のうち合計が最大の内訳を返します。同率なら手前の秒です。</summary>
     internal PlaybackChartViewerDensityCount GetColumn(TimeSpan duration, int column, double widthInPixels)

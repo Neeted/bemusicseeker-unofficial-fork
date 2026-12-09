@@ -356,6 +356,141 @@ public sealed class PlaybackChartViewerTests
         Assert.AreEqual(PlaybackChartViewerMode.Game, normalized.Mode);
     }
 
+    /// <summary>bmsonのBPMとSCROLLを同じ実時刻で合成し、正STOPと逆向きの区間だけを実効速度へ反映します。</summary>
+    [TestMethod]
+    public void DensitySpeedsUseTheAdoptedClockAndCoalesceSimultaneousChanges()
+    {
+        var data = new PlaybackChartViewerData(Load("""
+            {"info":{"init_bpm":120,"resolution":240},
+             "bpm_events":[{"y":480,"bpm":240},{"y":1440,"bpm":60},{"y":1440,"bpm":180}],
+             "stop_events":[{"y":720,"duration":0},{"y":960,"duration":960}],
+             "scroll_events":[{"y":480,"rate":0.5},{"y":1200,"rate":-1},{"y":1440,"rate":1}],
+             "sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":1920}]}]}
+            """).CreateDisplayData());
+
+        Assert.AreEqual(120d, data.Speeds.StartBpm);
+        Assert.AreEqual(120d, data.Speeds.MinimumBpm);
+        Assert.AreEqual(240d, data.Speeds.MaximumBpm);
+        AssertSpeedChanges(data, (0, 120), (1.5, 0), (2.5, 120), (2.75, -240), (3, 180));
+    }
+
+    /// <summary>実採用RANDOM枝でBPMとSCROLLを相殺した区間は一定速度にまとめ、元BPMの範囲は保持します。</summary>
+    [TestMethod]
+    public void DensitySpeedsUseOnlyTheChosenRandomBranch()
+    {
+        var data = new PlaybackChartViewerData(Load("""
+            #BPM 120
+            #RANDOM 1
+            #IF 1
+            #BPM01 240
+            #SCROLL01 0.5
+            #00008:00010000
+            #000SC:00010000
+            #ELSE
+            #BPM01 960
+            #SCROLL01 -8
+            #00008:00010000
+            #000SC:00010000
+            #ENDIF
+            #ENDRANDOM
+            #WAV01 beat.wav
+            #00111:01
+            """, ".bms").CreateDisplayData());
+        Assert.AreEqual(120d, data.Speeds.StartBpm);
+        Assert.AreEqual(120d, data.Speeds.MinimumBpm);
+        Assert.AreEqual(240d, data.Speeds.MaximumBpm);
+        AssertSpeedChanges(data, (0, 120));
+    }
+
+    /// <summary>LR2風の0起動、特殊STOPとSCROLLの無視、正STOPと逆走を実採用の拍時計と照合します。</summary>
+    [TestMethod]
+    public void DensitySpeedsUseLr2FirstReachedIntervalsAndReverse()
+    {
+        PlaybackDisplayData source = Load("""
+            #BPM 0
+            #BPM01 25
+            #BPM02 -50
+            #BPM03 100
+            #STOP01 -1
+            #STOP02 48
+            #SCROLL01 0.5
+            #WAV01 beat.wav
+            #00008:01000203
+            #00009:00010002
+            #000SC:00010000
+            #00111:01
+            """, ".bms", useLr2: true).CreateDisplayData();
+        var data = new PlaybackChartViewerData(source);
+        Assert.AreEqual(25d, data.Speeds.StartBpm);
+        Assert.AreEqual(25d, data.Speeds.MinimumBpm);
+        Assert.AreEqual(100d, data.Speeds.MaximumBpm);
+        AssertSpeedChanges(data, (0, 25), (4.75, -50), (5.95, 0), (6.55, -100));
+        Lr2PlaybackClock? clock = source.Lr2Clock;
+        Assert.IsNotNull(clock);
+        Assert.AreEqual(clock.GetBeatAt(TimeSpan.FromSeconds(5.95)), clock.GetBeatAt(TimeSpan.FromSeconds(6.25)), 1e-9);
+        Assert.AreEqual(-0.5d, clock.GetBeatAt(TimeSpan.FromSeconds(5.35)) - clock.GetBeatAt(TimeSpan.FromSeconds(4.75)), 1e-9);
+    }
+
+    /// <summary>十進入力の積が同じ区間を一つにまとめ、doubleで区別できる微小な差を残します。</summary>
+    [TestMethod]
+    [DataRow("1.1", 110d)]
+    [DataRow("1.0999999999999999", 109.99999999999999)]
+    public void DensitySpeedsDistinguishDecimalProductsFromFloatingPointRounding(string scroll, double expected)
+    {
+        PlaybackDisplayData source = Load($"""
+            #BPM 110
+            #BPM01 100
+            #SCROLL01 {scroll}
+            #00008:0001
+            #000SC:0001
+            #WAV01 beat.wav
+            #00111:01
+            """, ".bms").CreateDisplayData();
+        var data = new PlaybackChartViewerData(source);
+        if (expected == 110)
+        {
+            AssertSpeedChanges(data, (0, 110));
+        }
+        else
+        {
+            AssertSpeedChanges(data, (0, 110), (120d / 110, expected));
+        }
+    }
+
+    /// <summary>LR2風の冒頭で即上書きされたBPMを、無打鍵時の主BPMにも元BPMの範囲にも使いません。</summary>
+    [TestMethod]
+    [DataRow("", 120d)]
+    [DataRow("#00111:01", 180d)]
+    public void Lr2MainBpmWithoutKeysUsesTheFirstAdoptedBpm(string key, double expectedMain)
+    {
+        PlaybackDisplayData source = Load($"""
+            #BPM 0
+            #BPM01 120
+            #BPM02 180
+            #00003:3C
+            #00008:01
+            #00108:02
+            #WAV01 beat.wav
+            #00101:01
+            {key}
+            """, ".bms", useLr2: true).CreateDisplayData();
+        Assert.AreEqual(expectedMain, source.MainBpm);
+        var data = new PlaybackChartViewerData(source);
+        Assert.AreEqual(new PlaybackChartViewerSpeeds(120, expectedMain, 120, 180), data.Speeds);
+        AssertSpeedChanges(data, (0, 120), (2, 180));
+    }
+
+    private static void AssertSpeedChanges(PlaybackChartViewerData data, params (double Seconds, double Speed)[] expected)
+    {
+        IReadOnlyList<PlaybackChartViewerSpeedChange> actual = data.Density.SpeedTimeline.Changes;
+        Assert.HasCount(expected.Length, actual);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.AreEqual(expected[i].Seconds, actual[i].Start.TotalSeconds, 1e-7);
+            Assert.AreEqual(expected[i].Speed, actual[i].Speed);
+        }
+    }
+
     private static PlaybackChart Load(string source, string extension = ".bmson", bool useLr2 = false)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);

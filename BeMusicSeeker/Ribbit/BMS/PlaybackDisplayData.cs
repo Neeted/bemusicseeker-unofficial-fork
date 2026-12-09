@@ -71,6 +71,9 @@ internal sealed record PlaybackDisplayData(
     IReadOnlyList<PlaybackMeasureLine> Measures,
     IReadOnlyList<PlaybackDisplayControl> Controls)
 {
+    /// <summary>譜面の制御とノーツによる末端です。復号による延長は表示の準備時に受け取ります。</summary>
+    internal TimeSpan Duration { get; init; } = TimeSpan.MaxValue;
+
     /// <summary>採用した譜面と時計に対応する通常再生のBGAです。</summary>
     internal PlaybackBgaTimeline Bga { get; init; } = PlaybackBgaTimeline.Empty;
 

@@ -8,7 +8,7 @@ namespace Ribbit.BMS;
 internal sealed class Lr2PlaybackClock
 {
     /// <summary>制御と制御の間、または正のSTOP中の補間区間です。</summary>
-    internal readonly record struct Segment(TimeSpan Start, TimeSpan End, double StartBeat, double EndBeat);
+    internal readonly record struct Segment(TimeSpan Start, TimeSpan End, double StartBeat, double EndBeat, double Bpm);
 
     private readonly Segment[] segments;
     private readonly double finalBeat;
@@ -19,10 +19,14 @@ internal sealed class Lr2PlaybackClock
     /// <summary>負の拡張BPMが最初に発火する実時刻です。負の発火がなければnullです。</summary>
     internal TimeSpan? ReverseTime { get; }
 
+    /// <summary>譜面の初期BPMです。定義が0なら最初に到達する移動区間の元BPMを使います。</summary>
+    internal double StartBpm { get; }
+
     /// <summary>実時刻が重なるときに譜面順で最初に到達する補間区間を索引化します。</summary>
-    internal Lr2PlaybackClock(List<Segment> chartOrder, TimeSpan finalTime, double finalBeat, double finalBpm, TimeSpan? reverseTime)
+    internal Lr2PlaybackClock(List<Segment> chartOrder, TimeSpan finalTime, double finalBeat, double finalBpm, TimeSpan? reverseTime, double initialBpm)
     {
         var firstReached = new List<Segment>(chartOrder.Count);
+        double startBpm = initialBpm;
         TimeSpan latest = TimeSpan.Zero;
         foreach (Segment segment in chartOrder)
         {
@@ -32,6 +36,10 @@ internal sealed class Lr2PlaybackClock
             {
                 firstReached.Add(segment);
                 latest = segment.End;
+                if (startBpm == 0 && segment.Bpm > 0)
+                {
+                    startBpm = segment.Bpm;
+                }
             }
         }
         segments = [.. firstReached];
@@ -39,6 +47,7 @@ internal sealed class Lr2PlaybackClock
         this.finalBeat = finalBeat;
         this.finalBpm = finalBpm;
         ReverseTime = reverseTime;
+        StartBpm = startBpm == 0 ? finalBpm : startBpm;
         reverseBeat = reverseTime is TimeSpan time ? GetRawBeatAt(time) : 0;
     }
 
@@ -50,6 +59,33 @@ internal sealed class Lr2PlaybackClock
     {
         double beat = GetRawBeatAt(time);
         return IsDispatched(time) ? beat : reverseBeat - (beat - reverseBeat);
+    }
+
+    /// <summary>拍の補間と同じ到達区間で、STOPと逆走を適用した進行速度を返します。</summary>
+    internal IEnumerable<(TimeSpan Start, double Bpm)> EnumerateSpeeds()
+    {
+        TimeSpan start = TimeSpan.Zero;
+        for (int i = 0; i <= segments.Length; i++)
+        {
+            TimeSpan end = i < segments.Length ? segments[i].End : TimeSpan.MaxValue;
+            double bpm = i < segments.Length ? segments[i].Bpm : finalBpm;
+            if (ReverseTime is TimeSpan reverse && reverse < end && bpm != 0)
+            {
+                if (start < reverse)
+                {
+                    yield return (start, bpm);
+                    start = reverse;
+                }
+
+                yield return (start, -bpm);
+            }
+            else
+            {
+                yield return (start, bpm);
+            }
+
+            start = end;
+        }
     }
 
     private double GetRawBeatAt(TimeSpan time)

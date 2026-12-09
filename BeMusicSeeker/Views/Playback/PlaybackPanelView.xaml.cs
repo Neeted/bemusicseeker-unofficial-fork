@@ -359,7 +359,8 @@ public partial class PlaybackPanelView : UserControl
         {
             RefreshViewerData();
         }
-        if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar))
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar)
+            or nameof(PlaybackPanelViewModel.HasAcceptedViewerSession))
         {
             ApplyViewerPresentation(expectedPanel,
                 EffectivePlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL), useTransitions: true);

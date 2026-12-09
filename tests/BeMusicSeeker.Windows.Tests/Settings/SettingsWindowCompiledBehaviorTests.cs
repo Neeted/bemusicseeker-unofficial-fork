@@ -294,7 +294,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>時計設定のない既存ファイルでは標準を表示し、再生設定で選んだLR2方式を保存して新しい画面に復元します。</summary>
+    /// <summary>既存ファイルでは標準を表示し、LR2風の説明と選択肢を表示して、選択を新しい画面に復元します。</summary>
     /// <remarks>実ページの選択を入力し、Bindingの誤りによる保存漏れと、再読込み後の表示の取り違えを検出します。</remarks>
     [TestMethod]
     public void PlaybackPage_TimingSelectionPersistsAcrossReopen()
@@ -325,6 +325,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
             {
                 Assert.IsTrue(combo.IsVisible && combo.IsEnabled);
                 Assert.AreEqual(0, combo.SelectedIndex);
+                Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.Items[1]).Content);
+                Assert.AreEqual(Resources.Settings_playback_bms_timing_description, AutomationProperties.GetHelpText(combo));
+                Assert.IsTrue(Resources.Settings_playback_bms_timing_description.Contains("SCROLL", StringComparison.Ordinal));
                 combo.SetCurrentValue(Selector.SelectedIndexProperty, 1);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);

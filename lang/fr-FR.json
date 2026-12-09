@@ -7,9 +7,9 @@
   "Settings_playback_legacy_players_description": "Les anciens lecteurs sont déconseillés. Il n’est pas prévu de corriger leurs éventuels problèmes. Si possible, passez à un lecteur tel que mBMplay.",
   "Settings_playback_install_notice": "Seul le lecteur intégré peut préécouter les partitions en attente qui doivent être placées temporairement dans INSTL DST.",
   "Settings_playback_bms_timing": "Calcul du timing BMS",
-  "Settings_playback_bms_timing_description": "Les modifications s’appliquent au prochain démarrage de la lecture d’une partition BMS.",
+  "Settings_playback_bms_timing_description": "Les modifications s’appliquent à la prochaine lecture BMS. Le mode de style LR2 avance lors d’un STOP négatif, défile à l’envers lors d’un BPM négatif et ignore SCROLL.",
   "Settings_playback_bms_timing_standard": "Standard (par défaut)",
-  "Settings_playback_bms_timing_lr2": "LR2 (100201)",
+  "Settings_playback_bms_timing_lr2": "Style LR2",
   "Lr2PlaybackTimingUnsupportedValue": "Impossible de déterminer le timing de lecture compatible avec LR2 ({0}).",
   "Settings_playback_arguments": "Arguments de lecture",
   "Settings_playback_executable_invalid": "Sélectionnez un fichier .exe existant.",
@@ -1790,6 +1790,11 @@
   "Playback_viewer_density": "Avec densité de notes",
   "Playback_viewer_reset": "Rétablir les réglages d’affichage",
   "Playback_viewer_unsupported": "La disposition des pistes de cette partition n’est pas prise en charge.",
+  "Playback_viewer_speed_lines": "Lignes de vitesse",
+  "Playback_viewer_bga_ratio": "Proportions du cadre BGA",
+  "Playback_viewer_bga_square": "Carré (par défaut)",
+  "Playback_viewer_swap_bga": "Inverser la partition et le BGA",
+  "Playback_viewer_outer_transparency": "Transparence du fond extérieur (%)",
   "Playback_viewer_failed": "La partition n’a pas pu être affichée.",
   "Playback_viewer_density_failed": "La densité de notes n’a pas pu être affichée."
 }

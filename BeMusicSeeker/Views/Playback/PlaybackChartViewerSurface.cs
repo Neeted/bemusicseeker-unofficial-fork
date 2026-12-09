@@ -18,6 +18,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private const int ScrollColor = 0xffff00;
     private const int StopColor = 0xff00ff;
     private const double LabelGap = 12;
+    private const double LabelSpace = 84;
     private static readonly Typeface LabelTypeface = new("Consolas");
 
     private readonly PlaybackChartViewerFrame frame = new();
@@ -46,6 +47,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                 data = value;
                 renderFailed = false;
                 UpdateLanes();
+                InvalidateMeasure();
                 InvalidateVisual();
             }
         }
@@ -77,8 +79,12 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         }
     }
 
-    /// <summary>設定された高さを要求し、横幅は親の配置に従います。</summary>
-    protected override Size MeasureOverride(Size availableSize) => new(0, Math.Min(settings.ViewHeight, availableSize.Height));
+    /// <summary>レーンと両側の注記欄を含む幅を要求します。準備中と非対応譜面には7鍵幅を使います。</summary>
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        double laneWidth = layout?.Width ?? (7 * settings.KeyWidth + settings.ScratchWidth + 9 * settings.LaneLineThickness);
+        return new Size(Math.Min(laneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(settings.ViewHeight, availableSize.Height));
+    }
 
     /// <summary>異なるDPIのディスプレイへ移動したら、画素行を取り直します。</summary>
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -107,8 +113,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             return;
         }
 
-        const double labelSpace = 84;
-        double padding = Math.Min(ActualWidth * 0.18, labelSpace);
+        double padding = Math.Min(ActualWidth * 0.18, LabelSpace);
         double width = Math.Min(layout.Width, ActualWidth - 2 * padding);
         double xScale = width / layout.Width;
         double left = (ActualWidth - width) / 2;

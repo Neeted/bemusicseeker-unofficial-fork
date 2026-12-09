@@ -7,9 +7,9 @@
   "Settings_playback_legacy_players_description": "不建议使用旧版播放器。我们没有计划修复这些播放器可能存在的问题。如有可能，请改用 mBMplay 等播放器。",
   "Settings_playback_install_notice": "需要临时放入 INSTL DST 的待处理谱面只能用内置播放器试听。",
   "Settings_playback_bms_timing": "BMS 播放时序",
-  "Settings_playback_bms_timing_description": "更改将在下次开始播放 BMS 类谱面时生效。",
+  "Settings_playback_bms_timing_description": "更改将在下次开始播放 BMS 类谱面时生效。LR2 风格会在负数 STOP 时跳过一段时间，在负数 BPM 时反向滚动，并忽略 SCROLL。",
   "Settings_playback_bms_timing_standard": "标准（默认）",
-  "Settings_playback_bms_timing_lr2": "LR2 (100201)",
+  "Settings_playback_bms_timing_lr2": "LR2 风格",
   "Lr2PlaybackTimingUnsupportedValue": "无法确定与 LR2 兼容的播放时序（{0}）。",
   "Settings_playback_arguments": "播放参数",
   "Settings_playback_executable_invalid": "请选择现有的 .exe 文件。",
@@ -1790,6 +1790,11 @@
   "Playback_viewer_density": "显示音符密度",
   "Playback_viewer_reset": "恢复默认显示设置",
   "Playback_viewer_unsupported": "暂不支持显示此谱面的轨道布局。",
+  "Playback_viewer_speed_lines": "速度线",
+  "Playback_viewer_bga_ratio": "BGA 框宽高比",
+  "Playback_viewer_bga_square": "正方形（默认）",
+  "Playback_viewer_swap_bga": "交换谱面与 BGA 的左右位置",
+  "Playback_viewer_outer_transparency": "外部背景透明度（%）",
   "Playback_viewer_failed": "无法显示谱面。",
   "Playback_viewer_density_failed": "无法显示音符密度。"
 }

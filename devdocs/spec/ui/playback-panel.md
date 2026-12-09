@@ -34,7 +34,7 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 ### 内蔵の譜面表示
 
-内蔵プレイヤーは、大型のプレイヤー面に現在曲の譜面とBGAを表示します。小型では画像とシークを表示します。再生設定で選んだ表示方式・寸法・速度・注記・BGAと密度の有無は全曲共通で、一時停止中を含めて確定した時点で反映します。数値を直接入力した場合は、Enterまたはフォーカスを離れたときに範囲内の有限な値を保存します。各欄の上下ボタン、上下キー、その欄にフォーカスがある間のマウスホイールでは、入力中の値を1ずつ増減して保存します。小数部は保ち、入力値が無効な場合や増減後に範囲を超える場合は変更しません。選択・チェックは操作時に保存します。「表示を既定に戻す」はBGAと密度を含む表示設定をまとめて戻します。保存失敗時は以前の確定値を保ちます。[設定の項目保存](../runtime/settings.md#項目の保存)
+内蔵プレイヤーは、大型のプレイヤー面に現在曲の譜面とBGAを表示します。小型では画像とシークを表示します。再生設定で選んだ表示方式・寸法・速度・注記・BGA・密度・速度線は全曲共通で、一時停止中を含めて表示へ即時に反映します。数値を直接入力した場合は、Enterまたはフォーカスを離れたときに範囲内の有限な値を保存します。各欄の上下ボタン、上下キー、その欄にフォーカスがある間のマウスホイールでは、入力中の値を1ずつ増減して保存します。小数部は保ち、入力値が無効な場合や増減後に範囲を超える場合は変更しません。選択・チェックは操作時に保存します。「表示を既定に戻す」はBGAと密度を含む表示設定を戻します。再生設定とアプリ設定の「BMS再生タイミング」は同じ保存値を使います。標準が既定で、LR2風は負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。次に開始するBMS系譜面から採用し、表示の既定復元の対象外です。保存失敗時は以前の確定値を保ちます。[設定の項目保存](../runtime/settings.md#項目の保存)
 
 #### 3つの縦軸と時間の基準
 
@@ -73,7 +73,9 @@ beat・PMSの背景は黒、レーン境界は `#404040` です。レーン色�
 
 #### BGA表示
 
-大型の内蔵再生面では左に譜面、右にBGAを表示します。再生設定の「BGAを表示」は既定でオンです。曲にBGAがない場合や発火前も、右側に黒い表示領域を確保します。オフにすると譜面が全幅を使います。小型表示、画像面、停止中および外部プレイヤーでは、BGAの表示と復号を行いません。各素材は縦横比を保って領域内に収め、黒い背景の中央で下の層から重ねます。
+大型の内蔵再生面を選んでいる場合は、開始受付からテーマにかかわらず黒い譜面枠とBGA枠を表示します。譜面枠の自然幅はレーンと左右の注記欄の合計で、準備中と非対応の譜面には7鍵の幅を使います。注記の幅は左右各84 DIPです。譜面を左、BGAを右に置き、ひと組を中央に揃えます。「譜面とBGAを左右交換」で並び順を入れ替えられます。外側背景の黒だけに透明度を適用します。既定の50%では背後の画像が半分透け、0%で黒、100%で完全に透過します。
+
+「BGAを表示」は既定でオンです。素材の有無と発火時刻にかかわらず、正方形または16:9のうち指定した縦横比の黒枠を確保します。既定は正方形です。横幅が不足すると二つの枠を縮めて収め、BGAの縦横比を保ちます。各素材は黒枠内に縦横比を保って収め、黒い背景の中央で下の層から重ねます。BGAをオフにしたときは、自然幅の譜面枠だけを中央に置きます。小型表示、画像面、停止中および外部プレイヤーでは、BGAの表示と復号を行いません。
 
 - BMSは採用枝の04をベース、07を中段、0Aを上段とします。同じ位置・同じ層では最後の00以外を採用します。06と画像定義のBMP00はミス用です。未定義IDへの発火は該当層を空にします。[BMSのBGAの発火](../library/ribbit-timing.md#bgaの発火)
 - bmsonはヘッダーのIDを使って素材を引き、baseイベント列の上にlayerイベント列を重ねます。同じpulse・同じ層では最後の有効なイベントを採用します。宣言にないIDへの発火は該当層を空にします。poorイベントはミス用です。[bmsonのBGAの発火](../library/bmson-playback.md#bgaの発火)
@@ -89,7 +91,11 @@ BGAの時系列は採用された譜面の表示データに含めます。素�
 
 大型・小型のどちらも標準が既定です。密度を選ぶと高さ32 DIPのバーに、採用枝の可視の通常ノーツとLN始端を曲内時刻の1秒ごとに集計し、鍵と皿・ホイールの内訳を積み上げます。複数秒が同じ物理画素に入る場合は、合計打点数が最大の秒の内訳を表示します。地雷・不可視・LN終端・BGMは数えません。ライブラリに保存する分布の1,295件の上限は適用しません。
 
-密度表示では、現在位置に純赤（`#FF0000`）の幅3 DIPの縦線を描きます。縦線は両端でもバー内に収めます。密度の集計中や集計・棒の描画に失敗した場合も、黒いバーに現在位置を描き、シーク操作を受け付けます。失敗の通知はこの黒い背景に白い文字で表示します。標準表示の軌道・塗り・つまみは描かず、密度バーは実際のつまみの可動範囲に合わせます。どちらの表示でも同じSliderがクリック・ドラッグ・キー操作を処理し、A・Bの目印も同じ時刻の位置を指します。1秒内の任意の位置、および最後のノーツから音源の終端までシークできます。[共通シーク操作](#シークと音量)
+密度を指定した場合は内蔵再生の開始受付で黒い帯を表示し、新しい開始ごとに旧曲の棒と進行線を消します。Ready後は集計の完了前からシークを受け付け、現在位置に純赤（`#FF0000`）の幅3 DIPの縦線を描きます。縦線は両端でも帯の内側に収めます。集計・描画の失敗は黒い帯に白い文字で通知し、現在位置とシークは継続します。密度表示では同じSliderの軌道・塗り・つまみの描画を隠し、値の上下限を帯の両端に揃えます。クリック・ドラッグ・キー操作と、A・Bの目印も同じ値の範囲を使います。1秒内の任意の位置、および最後のノーツから音源の終端までシークできます。[共通シーク操作](#シークと音量)
+
+「速度線」は既定でオンです。採用された譜面の実効速度が曲内で変化する場合、密度の棒と進行線の間に速度区間の横線を描きます。標準ではBPMとSCROLL倍率の十進値の積を一度だけ表示精度に丸め、速度区間と色の判定に使います。STOP中は0とします。LR2風ではSCROLLを無視し、再生時計が確定した時刻の伸縮・逆走・正のSTOPを使います。同じ時刻で直ちに上書きされる値や持続時間が0の区間は含めません。主BPMを中央とし、その1/8倍から8倍までを対数で配置します。主BPM・正の最小速度・正の最大速度・その他を、この優先順で緑（`#00FF00`）・青（`#0000FF`）・赤（`#FF0000`）・黄（`#FFFF00`）に描き、0以下は最下部にマゼンタ（`#FF00FF`）で描きます。正有限の主BPMがない場合は0以下の区間だけを描けます。
+
+演奏表示に渡す初期・主・最小・最大BPMは、SCROLL、再生倍率、STOPの長さを適用する前の正有限の元BPMです。範囲には初期BPMと、採用した時刻区間で使われる元BPMの絶対値を含めます。LR2風で初期値が0の場合は、最初に採用された移動区間の元BPMを初期BPMに使います。打鍵がなければ初期BPMを主BPMに使います。
 
 #### 索引の寿命と性能
 
@@ -309,7 +315,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 操作帯の歯車ボタンは全体設定を開きます。隣の工具アイコンに下向きの三角が付いたボタンを押すと、再生設定が開きます。音量や再生モードは続けて変更でき、外側をクリックするか、Escキーを押すか、同じボタンをもう一度押すと閉じます。
 
-内蔵プレイヤーの再生設定を開いた直後には、譜面の表示方式とシークバーの選択、音量、A・Bなどの共通操作を表示します。譜面の設定項目が収まらない場合は、外枠の右内縁に沿った縦スクロールバーでその欄を動かします。キーボードでも末尾の項目まで移動でき、譜面の設定欄をスクロールしても共通操作の位置を保ちます。表示方式やシークバーのラベルには共通の余白を設け、右隣の選択欄との間を空けます。
+内蔵プレイヤーの再生設定では、Info、音量、A・B、SINGLE PLAYなどを上段に固定し、その下のスクロール欄に譜面の表示方式、シークバー、BMS再生タイミングなどを置きます。譜面の設定項目が収まらない場合は、外枠の右内縁に沿った縦スクロールバーでその欄を動かします。キーボードでも末尾の項目まで移動でき、譜面の設定欄をスクロールしても共通操作の位置を保ちます。表示方式やシークバーのラベルには共通の余白を設け、右隣の選択欄との間を空けます。
 
 大小どちらのパネルでも、次の表に従って操作帯と再生設定の項目を表示します。再生ボタン、パネルの大小切替、全体設定は全方式で使えます。
 
@@ -323,7 +329,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | 任意の外部プレイヤー | なし | なし |
 
 - 一覧の送りと再生モードは、次の新規開始に使う方式に従います。例えば、内蔵で再生中に次回の方式をmBMplayに変えると、シーク・一時停止はその内蔵再生に届き、前後送りはmBMplayで次の対象を開きます。設定項目が一つもないときは再生設定ボタンも隠します。
-- 準備中など、その時点で受け付けられない設定項目は同じ位置で無効にします。再生／一時停止ボタンは準備中も入力を受け付け、準備完了後に順に処理します。シークバーは時刻指定に対応する方式で現在曲の長さが正となり、再生中または一時停止中のときに表示します。開始前、準備中、曲替え直後、停止後および自然終了後は標準・密度のどちらも隠します。自然終了の受理でその曲の再生世代が失効した時点でバーを隠し、次曲の探索中に旧曲の情報が残っていてもシークバーは再表示しません。内蔵のInfoはパネルの統計表示を切り替えます。レガシーの音量は次のプレイヤー起動に反映します。
+- 準備中など、その時点で受け付けられない設定項目は同じ位置で無効にします。再生／一時停止ボタンは準備中も入力を受け付け、準備完了後に順に処理します。シーク操作は、内蔵再生で現在曲の長さが正となり、再生中または一時停止中のときに表示します。密度を選んでいる場合は、内蔵再生を受け付けてから操作を開始するまで黒い帯を表示します。停止、外部再生への切替、自然終了の受理でその曲が失効した時点で帯を隠します。次曲の探索中に旧曲の情報が残っていても帯は再表示しません。内蔵のInfoはパネルの統計表示を切り替えます。レガシーの音量は次のプレイヤー起動に反映します。
 - 外部プレイヤーの面切替は埋込みに対応する方式・OSで表示します。初期化中に親ホストを接続するまでは無効です。接続後は停止中でも空のホストを選択できます。面を表示できない間も保存された要求面を保持し、利用可能になった時点で適用します。
 
 #### シークと音量
@@ -567,7 +573,8 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | BGAの発火、層と同位置の優先、採用枝と音声時計 | [PlaybackDisplayData](../../../BeMusicSeeker/Ribbit/BMS/PlaybackDisplayData.cs) の `Bga`、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | Coreの [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) はBMSとbmsonの定義・層・時刻・巻戻しと曲長の独立を確認します。 |
 | BGAの発火時の素材解決と一時配置 | [PlaybackBgaResources](../../../BeMusicSeeker/Models/Playback/PlaybackBgaResources.cs) | Coreの [PlaybackBgaResourcesTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackBgaResourcesTests.cs) は配置先の優先、静止画の拡張子探索、コピー回収後も続く原本の解決、原本探索の範囲を確認します。 |
 | BGAの透過、素材内時刻、再発火・巻戻し、欠落・破損時の層の独立と回収 | [PlaybackBgaSession](../../../BeMusicSeeker/Models/Playback/PlaybackBgaSession.cs)、[動画デコーダー](../runtime/video.md#時刻と画素) | Windowsの [PlaybackBgaSessionTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackBgaSessionTests.cs) は素材の画素と時刻を照合します。動画の読取り中にシーク・再発火した際の旧画像の破棄と、停止時に読取りが終わって動画を排他的に開き直せることも確認します。[FfmpegVideoDecoderTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/FfmpegVideoDecoderTests.cs) は実ファイルを用いた形式別の復号、順方向・後方シーク、動画末尾の画素を確認します。 |
-| 大型の右側のBGA、設定による表示切替、実時計・停止・曲切替との接続 | [PlaybackBgaSurface](../../../BeMusicSeeker/Views/Playback/PlaybackBgaSurface.cs)、[パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[再生の管理主体](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | Windowsの [PlaybackViewerPanelTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Bga.cs) は大型の実パネルでの合成結果を画素で確認し、設定でオフにしたときの譜面幅と回収、一時停止中のシークと小節移動、A–B反復での移動先の画素、曲切替と停止を確認します。Coreの [PlaybackViewerSettingsStoreTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackViewerSettingsStoreTests.cs) は項目のない旧設定の既定オンと、保存したオフの読戻しを確認します。 |
+| 密度帯の開始受付・速度区間と進行線 | [試聴の開始受付](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs)、[速度区間](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerSpeedTimeline.cs)、[密度面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerDensitySurface.cs) | [PlaybackChartViewerTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs) の速度ケースは実採用枝、時刻の区間、同位置の上書き、相殺と元BPMを確認します。[PlaybackViewerPanelTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs) はReadyと索引に別々の待ちを置き、索引到着前の黒帯と実Slider、到着後の速度線の色・対数位置・進行線を確認します。 |
+| 大型の譜面・BGAの枠、設定による表示切替、実時計・停止・曲切替との接続 | [PlaybackBgaSurface](../../../BeMusicSeeker/Views/Playback/PlaybackBgaSurface.cs)、[パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[再生の管理主体](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | Windowsの [PlaybackViewerPanelTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Bga.cs) は大型の実パネルでの合成結果を画素で確認し、表示枠の比率と配置、オフにしたときの譜面の自然幅と回収、一時停止中のシークと小節移動、A–B反復での移動先の画素、曲切替と停止を確認します。Coreの [PlaybackViewerSettingsStoreTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackViewerSettingsStoreTests.cs) は項目のない旧設定の既定値、表示とBMS再生タイミングの保存・復元を確認します。 |
 | 実パネルで譜面と動画BGAを併用した場合の描画、シーク、音声と回収の測定 | [譜面とBGAの更新](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[BGAの復号と解放](../../../BeMusicSeeker/Models/Playback/PlaybackBgaSession.cs) | Performanceの [`EmbeddedPanel_ReportsChartPlaybackWithAndWithoutVideoBga`](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerPanelPerformanceTests.cs) が通常SPと可視集中-524288でBGAの有無を比較します。描画した動画と譜面のシーク先、再開直後の実PCM、終了時の回収を照合します。 |
 | BGAのある実BMSと配布デコーダーのロード、音声の継続 | [実再生の観測](../runtime/audio.md#明示検証起動の実再生観測) | Fullの [PlaybackScenarioTests](../../../tests/BeMusicSeeker.Scenarios.Tests/Playback/PlaybackScenarioTests.cs) の `SC12_NativePlayback_NextCompletionStopAndStart` は動画DLLのロード、破損層の復号失敗を観測した後の同曲のキー音の実PCM、送り、自然完了、停止後の再開始を確認します。 |
 | 現在曲identity・現表示位置、行消失、FolderSkipの固定基準、Repeatの一巡と入力不良 | [`MainChartListPlaybackQueue`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackChartQueue.cs)、`PlaybackPanelViewModel.FindNextPlaybackCandidate` / `StartAtIndex` | `Navigation_CurrentIdentitySurvivesSortAndFilterWithoutMergingDuplicateCharts` は実通常/playlist viewで同hash別path・同chart別entryと並替・絞込後の送りを確認する。`Navigation_RemovedCurrentRowKeepsManualPlaybackAndSingleRepeatTarget` は行消失時の手動・自然終了・単曲反復/不良停止を、`Navigation_FolderSkipPreloadAndNextIgnoreUnownedRowsBeforeFolderComparison` は先読みと実Nextを確認する。`Navigation_FolderSkipKeepsSuccessfulOriginAcrossInputFailures` は同期例外/遅延Readyとfolder大小文字差、`Navigation_ExplicitStartPrioritizesInitialRowAndKeepsItsFolderAfterFailure` は明示初期優先、`Navigation_RepeatWrapContinuesAfterFirstInputFailureAndStopsAfterOneFailedCycle` は手動/自然折返しと全不良一巡を分担する。`MainChartListPlaybackQueue_RejectsAnotherEntryMovedToResolvedPosition` と `MainChartListPlaybackQueue_CapturesChartAndLocatorFromReturnedRowDuringReorder` は同chart別entryの並替え中の位置照合と同じ行からの捕捉を、`MainChartListPlaybackQueue_ResolvesTokenlessSubsetItemAtItsCurrentPosition` はtoken/packageなし実subsetの既存索引への接続を確認する。既存の候補長列・方向・次回player捕捉・queue交換寿命・自然終了callback・WPF activationケースは維持する。 |

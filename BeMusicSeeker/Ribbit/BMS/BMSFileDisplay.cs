@@ -147,7 +147,7 @@ public partial class BMSFile
                 (true, false) => PlaybackLaneMode.Beat10,
                 _ => PlaybackLaneMode.Beat14,
             };
-        double initialBpm = Bpm?.ToDouble() ?? 0;
+        double initialBpm = Lr2Clock?.StartBpm ?? Bpm?.ToDouble() ?? 0;
         double currentBpm = initialBpm;
         var mainBpm = new MainBpmSelection();
         var notes = new List<PlaybackDisplayNote>();

@@ -7,9 +7,9 @@
   "Settings_playback_legacy_players_description": "레거시 플레이어는 사용을 권장하지 않습니다. 잠재적인 문제를 수정할 계획은 없습니다. 가능하면 mBMplay 등의 플레이어로 전환하세요.",
   "Settings_playback_install_notice": "INSTL DST에 임시로 배치해야 하는 보류 채보는 내장 플레이어로만 미리 들을 수 있습니다.",
   "Settings_playback_bms_timing": "BMS 재생 타이밍",
-  "Settings_playback_bms_timing_description": "변경 사항은 다음 BMS 계열 채보 재생을 시작할 때 적용됩니다.",
+  "Settings_playback_bms_timing_description": "변경 사항은 다음 BMS 계열 채보 재생부터 적용됩니다. LR2 방식은 음수 STOP에서 건너뛰고, 음수 BPM에서 역방향으로 진행하며, SCROLL을 무시합니다.",
   "Settings_playback_bms_timing_standard": "표준(기본값)",
-  "Settings_playback_bms_timing_lr2": "LR2 (100201)",
+  "Settings_playback_bms_timing_lr2": "LR2 방식",
   "Lr2PlaybackTimingUnsupportedValue": "LR2 호환 재생 타이밍을 결정할 수 없습니다({0}).",
   "Settings_playback_arguments": "재생 인수",
   "Settings_playback_executable_invalid": "존재하는 .exe 파일을 지정하세요.",
@@ -1790,6 +1790,11 @@
   "Playback_viewer_density": "노트 밀도 표시",
   "Playback_viewer_reset": "표시 설정 초기화",
   "Playback_viewer_unsupported": "이 채보의 레인 배치를 표시할 수 없습니다.",
+  "Playback_viewer_speed_lines": "속도선",
+  "Playback_viewer_bga_ratio": "BGA 프레임 비율",
+  "Playback_viewer_bga_square": "정사각형(기본값)",
+  "Playback_viewer_swap_bga": "채보와 BGA의 좌우 위치 바꾸기",
+  "Playback_viewer_outer_transparency": "바깥 배경 투명도(%)",
   "Playback_viewer_failed": "채보를 표시하지 못했습니다.",
   "Playback_viewer_density_failed": "노트 밀도를 표시하지 못했습니다."
 }

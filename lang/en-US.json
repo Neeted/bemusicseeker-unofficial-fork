@@ -7,9 +7,9 @@
   "Settings_playback_legacy_players_description": "Legacy players are deprecated. There are no plans to fix potential issues with them. Switch to a player such as mBMplay if possible.",
   "Settings_playback_install_notice": "Only the built-in player can preview pending charts that need to be temporarily placed in INSTL DST.",
   "Settings_playback_bms_timing": "BMS playback timing",
-  "Settings_playback_bms_timing_description": "Changes apply the next time you start BMS playback.",
+  "Settings_playback_bms_timing_description": "Changes apply the next time you start BMS playback. LR2-style timing skips ahead at negative STOP values, scrolls backward at negative BPM values, and ignores SCROLL.",
   "Settings_playback_bms_timing_standard": "Standard (default)",
-  "Settings_playback_bms_timing_lr2": "LR2 (100201)",
+  "Settings_playback_bms_timing_lr2": "LR2-style",
   "Lr2PlaybackTimingUnsupportedValue": "LR2-compatible playback timing could not be determined ({0}).",
   "Settings_playback_arguments": "Playback arguments",
   "Settings_playback_executable_invalid": "Select an existing .exe file.",
@@ -1790,6 +1790,11 @@
   "Playback_viewer_density": "With note density",
   "Playback_viewer_reset": "Reset display settings",
   "Playback_viewer_unsupported": "This chart’s lane layout is unsupported.",
+  "Playback_viewer_speed_lines": "Speed lines",
+  "Playback_viewer_bga_ratio": "BGA frame ratio",
+  "Playback_viewer_bga_square": "Square (default)",
+  "Playback_viewer_swap_bga": "Swap chart and BGA",
+  "Playback_viewer_outer_transparency": "Outer background transparency (%)",
   "Playback_viewer_failed": "The chart could not be displayed.",
   "Playback_viewer_density_failed": "Note density could not be displayed."
 }

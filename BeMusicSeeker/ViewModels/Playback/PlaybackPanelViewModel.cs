@@ -421,9 +421,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
         // sessionGate は通常の player control 中にも保持されるため、UI の終了受付では待たない。
         // observation の current 判定もこの flag を見るので、generation の更新は不要。
+        bool hadAcceptedViewerSession = HasAcceptedViewerSession;
         shutdownStarted = true;
         CaptureViewerPreparation()?.Cancel();
-        PublishViewerPlayback(null);
+        PublishViewerPlayback(null, hadAcceptedViewerSession);
         CompleteVolumeAdjustment();
         RaisePropertyChanged(nameof(CanToggleLoop));
         ViewModelCommand[] commands = [nextCommand, previousCommand, restartCommand, startCommand,
@@ -2354,7 +2355,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 return null;
             }
-            AdvancePlaybackGeneration();
+            AdvancePlaybackGeneration(beginningInternalPlayback: bmsPlayer is InternalBMSAutoPlayerSoundOnly);
             ClearCurrentPlaybackStatus();
             // 同じ内蔵プレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
             if (bmsPlayer is InternalBMSAutoPlayerSoundOnly) { CurrentlyPlayingDuration = TimeSpan.MinValue; }

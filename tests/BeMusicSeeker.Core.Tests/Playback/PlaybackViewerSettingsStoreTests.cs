@@ -2,6 +2,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.Tests;
 
@@ -31,11 +32,19 @@ public sealed class PlaybackViewerSettingsStoreTests
         PlaybackViewerPreferences legacyPreferences = new SettingsPlaybackSettingsStore(() => legacy).LoadViewerPreferences();
         Assert.IsTrue(legacyPreferences.UseDensity);
         Assert.IsTrue(legacyPreferences.ShowBga);
+        Assert.IsTrue(legacyPreferences.ShowSpeedLines);
+        Assert.IsFalse(legacyPreferences.WidescreenBga || legacyPreferences.SwapBga);
+        Assert.AreEqual(50d, legacyPreferences.OuterBackgroundTransparency);
+        Assert.AreEqual(BmsPlaybackTimingMode.Standard, store.BmsTimingMode);
 
         var requested = new PlaybackViewerPreferences
         {
             UseDensity = true,
             ShowBga = false,
+            WidescreenBga = true,
+            SwapBga = true,
+            ShowSpeedLines = false,
+            OuterBackgroundTransparency = 74,
             Chart = new PlaybackChartViewerSettings
             {
                 Mode = PlaybackChartViewerMode.Beat,
@@ -60,10 +69,14 @@ public sealed class PlaybackViewerSettingsStoreTests
             },
         };
 
+        store.CommitBmsTimingMode(BmsPlaybackTimingMode.Lr2);
         store.CommitViewerPreferences(requested);
         Settings fresh = TestSettingsFactory.OpenSettings(path);
         var freshStore = new SettingsPlaybackSettingsStore(() => fresh);
         Assert.AreEqual(requested, freshStore.LoadViewerPreferences());
+        Assert.AreEqual(BmsPlaybackTimingMode.Lr2, freshStore.BmsTimingMode);
+        freshStore.CommitViewerPreferences(PlaybackViewerPreferences.Default);
+        Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
         Assert.AreEqual(29, fresh.uBMplayVolume);
         Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, fresh.PlayerPanelState);
     }

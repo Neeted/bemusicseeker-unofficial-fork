@@ -14,6 +14,7 @@ public sealed partial class PlaybackPanelViewModel
     private readonly object viewerPreparationGate = new();
     private PlaybackViewerPreparation? viewerPreparation;
     private PlaybackViewerPlayback? viewerPlayback;
+    private long viewerAcceptedGeneration = -1;
     private PlaybackViewerPreferences viewerPreferences;
     private PlaybackBgaSession? bgaSession;
     private Task bgaRelease = Task.CompletedTask;
@@ -28,6 +29,10 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
+    /// <summary>受付から失効までの内蔵再生です。Ready前も黒い密度面を確保します。</summary>
+    internal bool HasAcceptedViewerSession => !shutdownStarted
+        && Volatile.Read(ref viewerAcceptedGeneration) == Volatile.Read(ref playbackGeneration);
+
     /// <summary>保存に成功した譜面とシークの設定です。</summary>
     internal PlaybackViewerPreferences ViewerPreferences => viewerPreferences;
 
@@ -35,7 +40,7 @@ public sealed partial class PlaybackPanelViewModel
     internal void CommitViewerPreferences(PlaybackViewerPreferences candidate)
     {
         if (shutdownStarted || !SupportsAbsoluteSeek || viewerPreferences == candidate
-            || candidate.Chart != candidate.Chart.Normalize())
+            || candidate != candidate.Normalize())
         {
             return;
         }
@@ -51,6 +56,22 @@ public sealed partial class PlaybackPanelViewModel
         }
         viewerPreferences = candidate;
         RaisePropertyChanged(nameof(ViewerPreferences));
+    }
+
+    /// <summary>次の内蔵再生が読む、保存済みのBMS時計です。</summary>
+    internal BmsPlaybackTimingMode ViewerBmsTimingMode => playbackSettings.BmsTimingMode;
+
+    /// <summary>現在の再生を維持したまま、次に採用するBMS時計だけを保存します。</summary>
+    internal void CommitViewerBmsTimingMode(BmsPlaybackTimingMode candidate)
+    {
+        if (shutdownStarted || !SupportsAbsoluteSeek || ViewerBmsTimingMode == candidate
+            || candidate is not (BmsPlaybackTimingMode.Standard or BmsPlaybackTimingMode.Lr2))
+        {
+            return;
+        }
+
+        try { playbackSettings.CommitBmsTimingMode(candidate); }
+        catch (Exception failure) { ReportPlaybackSettingsSaveFailure(failure); }
     }
 
     /// <summary>Viewが表示を要求した現在曲の索引だけを準備します。旧準備が実終端に達するまでは、その処理を返します。</summary>
@@ -86,26 +107,37 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    private long AdvancePlaybackGeneration()
+    private long AdvancePlaybackGeneration(bool beginningInternalPlayback = false)
     {
+        bool hadAcceptedSession = HasAcceptedViewerSession;
         long generation = Interlocked.Increment(ref playbackGeneration);
+        if (beginningInternalPlayback)
+        {
+            Volatile.Write(ref viewerAcceptedGeneration, generation);
+        }
+
         CaptureViewerPreparation()?.Cancel();
-        PublishViewerPlayback(null);
+        PublishViewerPlayback(null, hadAcceptedSession != beginningInternalPlayback);
         return generation;
     }
 
-    private void PublishViewerPlayback(PlaybackViewerPlayback? playback)
+    private void PublishViewerPlayback(PlaybackViewerPlayback? playback, bool sessionChanged = false)
     {
+        bool playbackChanged;
         lock (viewerPreparationGate)
         {
-            if (ReferenceEquals(Interlocked.Exchange(ref viewerPlayback, playback), playback)) { return; }
-            ReleaseBgaSession();
+            playbackChanged = !ReferenceEquals(Interlocked.Exchange(ref viewerPlayback, playback), playback);
+            if (playbackChanged) { ReleaseBgaSession(); }
         }
 
         try
         {
-            RaisePropertyChanged(nameof(ViewerPlayback));
-            RaisePropertyChanged(nameof(ShowSeekBar));
+            if (sessionChanged) { RaisePropertyChanged(nameof(HasAcceptedViewerSession)); }
+            if (playbackChanged)
+            {
+                RaisePropertyChanged(nameof(ViewerPlayback));
+                RaisePropertyChanged(nameof(ShowSeekBar));
+            }
         }
         catch (Exception failure)
         {

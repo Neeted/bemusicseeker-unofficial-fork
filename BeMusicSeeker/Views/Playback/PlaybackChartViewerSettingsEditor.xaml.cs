@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.Views;
 
@@ -33,6 +34,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddNumber(GameTravelMilliseconds, chart => chart.GameTravelMilliseconds, (chart, value) => chart with { GameTravelMilliseconds = value });
         AddNumber(TimePixelsPerSecond, chart => chart.TimePixelsPerSecond, (chart, value) => chart with { TimePixelsPerSecond = value });
         AddNumber(BeatPixelsPerBeat, chart => chart.BeatPixelsPerBeat, (chart, value) => chart with { BeatPixelsPerBeat = value });
+        AddPreferenceNumber(OuterBackgroundTransparency, preferences => preferences.OuterBackgroundTransparency,
+            (preferences, value) => preferences with { OuterBackgroundTransparency = value });
+        AddToggle(viewerShowSpeedLines, preferences => preferences.ShowSpeedLines, (preferences, value) => preferences with { ShowSpeedLines = value });
+        AddToggle(viewerSwapBga, preferences => preferences.SwapBga, (preferences, value) => preferences with { SwapBga = value });
         AddToggle(viewerShowBga, preferences => preferences.ShowBga, (preferences, value) => preferences with { ShowBga = value });
         AddChartToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
         AddChartToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
@@ -44,10 +49,15 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
     private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
         Func<PlaybackChartViewerSettings, double, PlaybackChartViewerSettings> edit)
+        => AddPreferenceNumber(numberInput, preferences => read(preferences.Chart),
+            (preferences, value) => preferences with { Chart = edit(preferences.Chart, value) });
+
+    private void AddPreferenceNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackViewerPreferences, double> read,
+        Func<PlaybackViewerPreferences, double, PlaybackViewerPreferences> edit)
     {
         TextBox input = numberInput.TextEditor;
-        void UpdateText(PlaybackChartViewerSettings chart) => input.Text = read(chart).ToString(CultureInfo.CurrentCulture);
-        updateFields.Add(preferences => UpdateText(preferences.Chart));
+        void UpdateText(PlaybackViewerPreferences preferences) => input.Text = read(preferences).ToString(CultureInfo.CurrentCulture);
+        updateFields.Add(UpdateText);
         bool TryReadNumber(out double value) =>
             double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
 
@@ -57,9 +67,9 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
             if (TryReadNumber(out double value))
             {
-                panel.CommitViewerPreferences(preferences with { Chart = edit(preferences.Chart, value) });
+                panel.CommitViewerPreferences(edit(preferences, value));
             }
-            UpdateText(panel.ViewerPreferences.Chart);
+            UpdateText(panel.ViewerPreferences);
         }
 
         numberInput.StepRequested += direction =>
@@ -70,16 +80,15 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             }
 
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            PlaybackChartViewerSettings chart = preferences.Chart;
-            PlaybackChartViewerSettings entered = edit(chart, value);
-            PlaybackChartViewerSettings candidate = edit(chart, value + direction);
+            PlaybackViewerPreferences entered = edit(preferences, value);
+            PlaybackViewerPreferences candidate = edit(preferences, value + direction);
             if (entered != entered.Normalize() || candidate != candidate.Normalize())
             {
                 return;
             }
 
-            panel.CommitViewerPreferences(preferences with { Chart = candidate });
-            UpdateText(panel.ViewerPreferences.Chart);
+            panel.CommitViewerPreferences(candidate);
+            UpdateText(panel.ViewerPreferences);
         };
         input.PreviewKeyDown += (_, args) =>
         {
@@ -124,10 +133,21 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         {
             return;
         }
-        PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-        panel.CommitViewerPreferences(ReferenceEquals(choice, ViewerMode)
-            ? preferences with { Chart = preferences.Chart with { Mode = (PlaybackChartViewerMode)choice.SelectedIndex } }
-            : preferences with { UseDensity = choice.SelectedIndex == 1 });
+        if (ReferenceEquals(choice, BmsTimingMode))
+        {
+            panel.CommitViewerBmsTimingMode(choice.SelectedIndex == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
+        }
+        else
+        {
+            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            PlaybackViewerPreferences candidate = choice.Name switch
+            {
+                nameof(ViewerMode) => preferences with { Chart = preferences.Chart with { Mode = (PlaybackChartViewerMode)choice.SelectedIndex } },
+                nameof(SeekDisplay) => preferences with { UseDensity = choice.SelectedIndex == 1 },
+                _ => preferences with { WidescreenBga = choice.SelectedIndex == 1 },
+            };
+            panel.CommitViewerPreferences(candidate);
+        }
         RefreshFields();
     }
 
@@ -145,6 +165,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
         ViewerMode.SelectedIndex = (int)preferences.Chart.Mode;
         SeekDisplay.SelectedIndex = preferences.UseDensity ? 1 : 0;
+        BgaAspectRatio.SelectedIndex = preferences.WidescreenBga ? 1 : 0;
+        BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
         foreach (Action<PlaybackViewerPreferences> update in updateFields)
         {
             update(preferences);

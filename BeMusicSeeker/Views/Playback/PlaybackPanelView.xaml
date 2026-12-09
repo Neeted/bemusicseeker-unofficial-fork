@@ -136,21 +136,20 @@
           </UIElement.Visibility>
         </v:ExternalPlayerHwndHost>
       </Grid>
-      <Grid x:Name="gridInternalPlayerHost" Background="{DynamicResource App.BackgroundBrush}" ClipToBounds="True" Visibility="Collapsed">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition x:Name="viewerBgaColumn" Width="0" />
-        </Grid.ColumnDefinitions>
-        <Grid ClipToBounds="True">
-          <v:PlaybackChartViewerSurface x:Name="chartViewerSurface" />
-          <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                     Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
-                     Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />
-          <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                     Foreground="{DynamicResource App.TextBrush}" TextWrapping="Wrap" Margin="8"
-                     Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay}" />
-        </Grid>
-        <v:PlaybackBgaSurface x:Name="viewerBgaSurface" Grid.Column="1" Visibility="Collapsed" />
+      <Grid x:Name="gridInternalPlayerHost" ClipToBounds="True" Visibility="Collapsed">
+        <Border x:Name="viewerOuterBackground" Background="Black" IsHitTestVisible="False" />
+        <v:PlaybackChartViewerLayout x:Name="viewerLayout">
+          <Grid x:Name="viewerChartFrame" Background="Black" ClipToBounds="True">
+            <v:PlaybackChartViewerSurface x:Name="chartViewerSurface" />
+            <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="White" TextWrapping="Wrap" Margin="8"
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />
+            <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="White" TextWrapping="Wrap" Margin="8"
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay}" />
+          </Grid>
+          <v:PlaybackBgaSurface x:Name="viewerBgaSurface" Visibility="Collapsed" />
+        </v:PlaybackChartViewerLayout>
       </Grid>
       <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden">
         <TextBlock Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Foreground="White">
@@ -262,15 +261,10 @@
                   KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="PlayerSettingsPreviewKeyDown">
             <Grid>
               <Grid.RowDefinitions>
-                <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
               </Grid.RowDefinitions>
-              <ScrollViewer x:Name="viewerSettingsScroll" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
-                            Padding="8,0,16,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                            Focusable="False" Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
-                <v:PlaybackChartViewerSettingsEditor x:Name="viewerSettingsEditor" />
-              </ScrollViewer>
-              <StackPanel Grid.Row="1" Margin="8,0">
+              <StackPanel Margin="8,0">
                 <UniformGrid Rows="1" Margin="0,2" Visibility="{Binding CanChangeHighSpeed, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}">
                   <Button x:Name="playerHighSpeedUpButton" Content="HS UP" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding IncreaseHighSpeedCommand}" />
                   <Button x:Name="playerHighSpeedDownButton" Content="HS DOWN" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding DecreaseHighSpeedCommand}" />
@@ -307,6 +301,11 @@
                 </StackPanel>
                 <CheckBox x:Name="playerSinglePlayCheckBox" Content="SINGLE PLAY" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanConfigureAutomaticPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
               </StackPanel>
+              <ScrollViewer Grid.Row="1" x:Name="viewerSettingsScroll" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
+                            Padding="8,0,16,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            Focusable="False" Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
+                <v:PlaybackChartViewerSettingsEditor x:Name="viewerSettingsEditor" />
+              </ScrollViewer>
             </Grid>
           </Border>
         </Popup>

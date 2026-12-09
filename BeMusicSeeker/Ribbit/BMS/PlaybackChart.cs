@@ -87,8 +87,9 @@ public sealed class PlaybackChart
     internal PlaybackDisplayData CreateDisplayData(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Bms?.CreateDisplayData(cancellationToken) ?? createDisplayData?.Invoke(cancellationToken)
+        PlaybackDisplayData data = Bms?.CreateDisplayData(cancellationToken) ?? createDisplayData?.Invoke(cancellationToken)
             ?? new PlaybackDisplayData(PlaybackLaneMode.Unsupported, DisplayBpm, DisplayBpm, [], [], []);
+        return data with { Duration = Duration };
     }
 
     /// <summary>実pathの形式を選択し、一回だけ解析します。metadata用parserは使いません。</summary>

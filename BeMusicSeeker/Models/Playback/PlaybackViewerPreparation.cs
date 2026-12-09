@@ -43,7 +43,7 @@ internal sealed class PlaybackViewerPreparation
     private PlaybackChartViewerData? BuildData()
     {
         CancellationToken token = cancellation.Token;
-        try { return new PlaybackChartViewerData(Playback.Chart.CreateDisplayData(token), token); }
+        try { return new PlaybackChartViewerData(Playback.Chart.CreateDisplayData(token), token, Playback.Duration); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
         catch (Exception failure)
         {
