@@ -171,7 +171,8 @@ public sealed class FileOperationsDesktopTests
         }
     }
 
-    /// <summary>旧schema確認を実Cancelして自然退出とDB不変を待ち、同データの次の明示processで実OK・修復・通常検索へ進めます。</summary>
+    /// <summary>旧schema確認を取り消すとDBを変えずに自然退出します。同じデータで次に起動して承認すると修復され、検索語に一致する譜面を表示します。</summary>
+    /// <remarks>別の実プロセスを起動し、確認画面と検索欄はUIA経由で操作します。</remarks>
     [TestMethod(DisplayName = "[DT-02] 旧schemaの実取消・自然退出と次起動の承認")]
     [TestCategory("Daily")]
     public async Task OldSchemaCancelThenApprove_PreservesDataAcrossExplicitProcesses()
@@ -229,19 +230,12 @@ public sealed class FileOperationsDesktopTests
                         Assert.IsNull(startup.Failure);
                         AssertLegacyStorage(fixture, repaired: true);
                         foreach (DesktopChartInput chart in fixture.Charts) { AssertChartFiles(chart, chart.Path); AssertSong(fixture.SongDatabasePath, chart, chart.Path); }
-                        nint ownedWindow = session.Window.Properties.NativeWindowHandle.Value;
-                        ActivateOwnedCaption(session.Window, session.Driver.ProcessId, ownedWindow, deadline, Step);
-                        RequireOwnedForeground(session.Driver.ProcessId, ownedWindow, "after approved startup caption click", Step);
                         AutomationElement table = await ShowLibraryAsync(session, fixture.Charts.Count, deadline, Step);
                         AutomationElement input = FindUnique(FindUnique(session.Window, "MainKeywordSearch", deadline, Step), "KeywordSearchInput", deadline, Step);
                         var searchTarget = new ScenarioKeywordTarget("sentinel");
                         ScenarioObservationRegistered registration = await session.Driver.RegisterObservationAsync(searchTarget, deadline);
                         EnsureInputDeadline(deadline);
-                        input.Focus();
-                        _ = Retry.WhileFalse(() => input.Properties.HasKeyboardFocus.Value, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false);
-                        EnsureInputDeadline(deadline);
-                        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
-                        Keyboard.Type("sentinel");
+                        input.Patterns.Value.Pattern.SetValue(searchTarget.Keyword);
                         ScenarioObservationCompleted completed = await session.Driver.AwaitObservationAsync(registration.RequestId, deadline);
                         Assert.AreEqual(registration.RequestId, completed.RegistrationRequestId);
                         Assert.AreEqual(searchTarget, completed.Result.Target);

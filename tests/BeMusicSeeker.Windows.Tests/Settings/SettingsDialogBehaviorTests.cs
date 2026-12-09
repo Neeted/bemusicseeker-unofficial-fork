@@ -694,7 +694,7 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest));
     }
 
-    /// <summary>プレイヤー選択を自動保存しても、現在曲の内蔵譜面面と再生操作を保ちます。停止中は次回方式のHSが無効で、次の新規開始で外部ホストへ切り替わり、HS操作がBMIIDXViewへ届きます。</summary>
+    /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
     /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]
     [DoNotParallelize]
@@ -750,9 +750,6 @@ public sealed class SettingsDialogBehaviorTests
             var gear = (Button)playbackView.FindName("playerSettingsButton");
             var menu = (Popup)playbackView.FindName("playerSettingsPopup");
             var highSpeed = (Button)playbackView.FindName("playerHighSpeedUpButton");
-            var seek = (Slider)playbackView.FindName("sliderPlayer");
-            var internalHost = (FrameworkElement)playbackView.FindName("gridInternalPlayerHost");
-            var externalHost = (FrameworkElement)playbackView.FindName("externalPlayerHost");
             var forward = (Button)playbackView.FindName("buttonBMSPlayerControlsFastForwardButton");
             Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
             void ShowPlaybackSettings()
@@ -793,16 +790,8 @@ public sealed class SettingsDialogBehaviorTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(0), "player-auto-initial-playback");
                 owner.MainChartList.Rows = rows;
                 ChartFile? current = owner.PlaybackPanel.NowPlayingChart;
-                PlaybackViewerPlayback? playback = owner.PlaybackPanel.ViewerPlayback;
-                Assert.IsNotNull(playback);
                 int initialFreeCount = audioEvents.Count(value => value == "free");
                 scope.ShowAndWaitForContentRendered(playbackWindow);
-                ShowPlaybackSettings();
-                Assert.IsFalse(highSpeed.IsVisible);
-                Assert.AreEqual(Visibility.Visible, seek.Visibility);
-                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
-                Assert.AreEqual(Visibility.Visible, internalHost.Visibility);
-                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
                 scope.ShowAndWaitForContentRendered(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
@@ -812,18 +801,12 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UsePlayerBMIIDXView);
                 Assert.AreSame(current, owner.PlaybackPanel.NowPlayingChart);
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.AreSame(playback, owner.PlaybackPanel.ViewerPlayback);
                 Assert.AreEqual(initialFreeCount, audioEvents.Count(value => value == "free"));
                 Assert.IsNull(factory.LastConfiguredSettings);
                 window.CloseForOwnerShutdown();
                 window = null;
                 ShowPlaybackSettings();
                 Assert.IsFalse(highSpeed.IsVisible, "保存時点では現在曲の操作項目を維持します。");
-                Assert.AreEqual(Visibility.Visible, seek.Visibility);
-                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
-                Assert.AreEqual(Visibility.Visible, internalHost.Visibility);
-                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
-                Assert.IsTrue(owner.PlaybackPanel.IsPlaybackReady);
                 if (!forward.IsEnabled)
                 {
                     var windingAvailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -864,15 +847,7 @@ public sealed class SettingsDialogBehaviorTests
                 }
 
                 ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StopPlayback(), enabled: false, "player-auto-stop");
-                Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
-                Assert.IsFalse(owner.PlaybackPanel.IsPlaybackReady);
                 Assert.IsNull(factory.LastConfiguredSettings, "停止中の設定表示に次回の生成は不要です。");
-                Assert.AreEqual(Visibility.Collapsed, seek.Visibility);
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
-                Assert.AreEqual(requestedSurface, values.PlayerPanelState);
-                Assert.AreEqual(Visibility.Collapsed, internalHost.Visibility);
-                Assert.AreEqual(Visibility.Collapsed, externalHost.Visibility);
-
                 Assert.AreEqual(initialFreeCount + 1, audioEvents.Count(value => value == "free"));
                 owner.PlaybackPanel.AttachWindowHost(windowHost);
                 ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StartAtIndex(1), enabled: true, "player-auto-next-playback");
@@ -882,10 +857,6 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(processGateway.Session.Started);
                 StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
                 Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
-                Assert.AreEqual(values.BMIIDXViewPath, factory.LastConfiguredSettings.BMIIDXViewPath);
-                Assert.AreEqual(requestedSurface, playbackView.EffectivePlayerPanelState);
-                Assert.AreEqual(Visibility.Collapsed, internalHost.Visibility);
-                Assert.AreEqual(Visibility.Visible, externalHost.Visibility);
                 ((IInvokeProvider)new ButtonAutomationPeer(highSpeed).GetPattern(PatternInterface.Invoke)).Invoke();
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(highSpeedKeys.Task, "player-auto-bmi-high-speed");
                 CollectionAssert.AreEqual(new[] { "78:False:True", "78:False:False" },

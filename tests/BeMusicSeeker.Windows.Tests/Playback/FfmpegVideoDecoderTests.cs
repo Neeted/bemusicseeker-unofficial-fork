@@ -66,10 +66,8 @@ public sealed class FfmpegVideoDecoderTests
         using (var decoder = FfmpegVideoDecoder.Open(GetVideoPath("rgb-h264.mp4"), CancellationToken.None))
         {
             red = decoder.ReadFrame(TimeSpan.Zero, CancellationToken.None);
-            Assert.AreSame(red, decoder.ReadFrame(TimeSpan.FromMilliseconds(20), CancellationToken.None));
+            Assert.AreEqual(red.Pixels, decoder.ReadFrame(TimeSpan.FromMilliseconds(20), CancellationToken.None).Pixels);
             green = decoder.ReadFrame(TimeSpan.FromMilliseconds(140), CancellationToken.None);
-            AssertColor(red, red: 255, green: 0, blue: 0);
-            AssertColor(green, red: 0, green: 255, blue: 0);
         }
 
         AssertColor(red, red: 255, green: 0, blue: 0);

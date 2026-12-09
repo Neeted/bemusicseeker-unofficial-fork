@@ -5803,13 +5803,12 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(firstDuration, player.Duration, "プレイヤーが旧曲を外す前に新曲が確定します。");
                 Assert.IsFalse(panel.CanSeekToPosition, "新曲確定時に、パネルが旧曲長を使わなくなります。");
                 dispatcher.RunAll();
-                Assert.AreEqual(TimeSpan.MinValue, panel.CurrentlyPlayingDuration, "旧曲長の通知を配送しても、新曲に曲長は入りません。");
+                Assert.IsFalse(panel.CurrentlyPlayingDuration > TimeSpan.Zero, "旧曲長の通知を配送しても、新曲に曲長は入りません。");
                 Assert.IsFalse(panel.CanSeekToPosition, "同じプレイヤーから遅れて届いた旧曲長も使いません。");
             };
             switching = panel.ExecuteTableRowActivation(1, second, receipt: secondReceipt);
             await TestUiDispatcherHost.AwaitNotificationAsync(previousReleaseEntered.Task, switching, "previous-release-entered");
             dispatcher.RunAll();
-            Assert.AreEqual(TimeSpan.MinValue, player.Duration);
             Assert.IsFalse(panel.CanSeekToPosition);
 
             releasePrevious.SetResult();

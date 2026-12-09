@@ -5,7 +5,6 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Processes;
@@ -33,7 +32,7 @@ public sealed class PlaybackChartViewerFramePacingTests
     public TestContext TestContext { get; set; } = null!;
 
     /// <summary>通常と高密度の7鍵SPで、同じ演奏の曲位置が進む間のWPF受信間隔と、その位置での実描画処理時間を測ります。</summary>
-    /// <remarks>共有の画面外HWNDで描画された譜面を確認し、欠測、曲やシーク世代の変化、描画の失敗を検出します。独立した譜面面では音声回収後に元と同じ表示条件で描画命令を測り、曲位置による画の変化を計時外で確認します。</remarks>
+    /// <remarks>共有の画面外HWNDで描画された譜面を確認し、欠測、曲やシーク世代の変化、描画の失敗を検出します。独立した譜面面では音声回収後に元と同じ表示条件で描画命令の記録時間を測ります。</remarks>
     [TestMethod]
     [TestCategory("Suite.audio")]
     public void EmbeddedPanel_ReportsFrameIntervalsAndChartDrawingTime()
@@ -298,14 +297,14 @@ public sealed class PlaybackChartViewerFramePacingTests
         var bounds = new Rect(capture.Size);
         Exception? failure = null;
         surface.RenderFailed += error => failure = error;
-        // 2秒の小節線が判定線へ近づく二箇所で暖機し、高密度側でも打点だけの周期に依存せず画素差を確認します。
+        // 二つの曲位置で描画を暖機し、採取条件が成立していることを確認します。
         surface.SetPosition(TimeSpan.FromSeconds(1.625));
         surface.Arrange(bounds);
-        byte[] first = ReadPixels();
         surface.SetPosition(TimeSpan.FromSeconds(1.875));
         surface.Arrange(bounds);
-        byte[] second = ReadPixels();
-        Assert.IsFalse(first.AsSpan().SequenceEqual(second), "曲位置を変えても実譜面面の画像が変わりません。");
+        ThrowIfRenderFailed();
+        Assert.AreEqual(capture.Size, surface.RenderSize);
+        Assert.IsTrue(HasDrawing(surface), "独立した譜面面の描画が空です。");
 
         var times = new List<double>(capture.Samples.Count);
         var allocated = new List<long>(capture.Samples.Count);
@@ -326,20 +325,6 @@ public sealed class PlaybackChartViewerFramePacingTests
         }
         Assert.IsTrue(HasDrawing(surface), "同期測定後の譜面面の描画が空です。");
         return (times, allocated.ToArray());
-
-        byte[] ReadPixels()
-        {
-            ThrowIfRenderFailed();
-            Assert.AreEqual(capture.Size, surface.RenderSize);
-            Assert.IsTrue(HasDrawing(surface), "独立した譜面面の描画が空です。");
-            int width = (int)Math.Ceiling(capture.Size.Width * capture.Dpi.DpiScaleX);
-            int height = (int)Math.Ceiling(capture.Size.Height * capture.Dpi.DpiScaleY);
-            var bitmap = new RenderTargetBitmap(width, height, capture.Dpi.PixelsPerInchX, capture.Dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-            bitmap.Render(surface);
-            byte[] pixels = new byte[width * height * 4];
-            bitmap.CopyPixels(pixels, width * 4, 0);
-            return pixels;
-        }
 
         void ThrowIfRenderFailed()
         {

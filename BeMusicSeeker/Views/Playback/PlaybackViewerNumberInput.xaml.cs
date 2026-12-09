@@ -35,16 +35,9 @@ public partial class PlaybackViewerNumberInput : UserControl
     }
 
     private void OnPreviewWheel(object sender, MouseWheelEventArgs e)
-        => e.Handled = ApplyWheel(Editor.IsKeyboardFocused, e.Delta);
-
-    /// <summary>入力欄にキーボードフォーカスがある場合にホイールを増減操作として扱います。</summary>
-    internal bool ApplyWheel(bool editorHasFocus, int delta)
     {
-        if (!editorHasFocus || delta == 0)
-        {
-            return false;
-        }
-        StepRequested?.Invoke(Math.Sign(delta));
-        return true;
+        if (!Editor.IsKeyboardFocused || e.Delta == 0) { return; }
+        StepRequested?.Invoke(Math.Sign(e.Delta));
+        e.Handled = true;
     }
 }

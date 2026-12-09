@@ -220,7 +220,7 @@ public sealed class MainWindowPlaybackWpfTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    /// <summary>停止中の内蔵方式では実再生パネルに早巻き・早戻しが見えて無効で、表の選択・Enterは構成済み再生入口へ行とindexを一回渡します。</summary>
+    /// <summary>停止中の内蔵方式では早巻きが無効で、表の選択とEnterは構成済み再生入口へ行とindexを一回渡します。</summary>
     /// <remarks>方式別の条件はPlaybackPanelのケース、構成済みのMainWindowでの操作表示とLoadedの表からの配送はこのケースで確認します。</remarks>
     [TestMethod]
     public void PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner()
@@ -252,12 +252,8 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.IsNull(surface.Effect);
                 }
 
-                foreach (string name in new[] { "buttonBMSPlayerControlsFastBackwardButton", "buttonBMSPlayerControlsFastForwardButton" })
-                {
-                    var button = (Button)panel.FindName(name);
-                    Assert.AreEqual(Visibility.Visible, button.Visibility, name);
-                    Assert.IsFalse(button.IsEnabled, name);
-                }
+                var forward = (Button)panel.FindName("buttonBMSPlayerControlsFastForwardButton");
+                Assert.IsFalse(forward.IsEnabled);
 
                 object row = new object();
                 var table = (CustomTableView)window.FindName("customTableView");

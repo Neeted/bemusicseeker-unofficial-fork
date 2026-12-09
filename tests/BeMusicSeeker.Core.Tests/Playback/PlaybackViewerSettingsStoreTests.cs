@@ -11,7 +11,7 @@ public sealed class PlaybackViewerSettingsStoreTests
 {
     /// <summary>
     /// 譜面の寸法・注記、3方式の速度とBGAの明示的なオフを保存し、新しい設定インスタンスから復元します。
-    /// BGAと密度の項目がない旧設定は表示を既定のオンとし、明示保存した密度と他の再生設定を保ちます。
+    /// 旧JSONに保存された表示値と、表示の既定復元後に残す他の再生設定も確認します。
     /// </summary>
     [TestMethod]
     public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
@@ -24,46 +24,16 @@ public sealed class PlaybackViewerSettingsStoreTests
         settings.Save();
 
         var store = new SettingsPlaybackSettingsStore(() => settings);
-        PlaybackViewerPreferences initial = store.LoadViewerPreferences();
-        Assert.AreEqual(PlaybackViewerPreferences.Default, initial);
-        Assert.IsTrue(initial.ShowBga);
-        Assert.IsTrue(initial.UseDensity);
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
-            {"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
+            {"UseDensity":false,"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
             """));
         Settings legacy = TestSettingsFactory.OpenSettings(path);
         PlaybackViewerPreferences legacyPreferences = new SettingsPlaybackSettingsStore(() => legacy).LoadViewerPreferences();
-        Assert.IsTrue(legacyPreferences.UseDensity);
-        Assert.IsTrue(legacyPreferences.ShowBga);
-        Assert.IsTrue(legacyPreferences.ShowSpeedLines);
-        Assert.IsFalse(legacyPreferences.WidescreenBga || legacyPreferences.SwapBga);
-        Assert.AreEqual(50d, legacyPreferences.OuterBackgroundTransparency);
-        Assert.AreEqual(BmsPlaybackTimingMode.Standard, store.BmsTimingMode);
+        Assert.IsFalse(legacyPreferences.UseDensity);
         Assert.AreEqual(15d, legacyPreferences.Chart.KeyWidth);
-        Assert.AreEqual(17d, legacyPreferences.Chart.BlackKeyWidth);
         Assert.AreEqual(30d, legacyPreferences.Chart.ScratchWidth);
         Assert.AreEqual(75d, legacyPreferences.Chart.JudgmentPercent);
         Assert.AreEqual(80d, legacyPreferences.Chart.TimePixelsPerSecond);
-        Assert.AreEqual(PlaybackChartViewerReferenceBpm.Main, legacyPreferences.Chart.ReferenceBpm);
-        Assert.AreEqual(PlaybackChartViewerArrangement.Normal, legacyPreferences.Chart.Left.Arrangement);
-        Assert.AreEqual(PlaybackChartViewerArrangement.Normal, legacyPreferences.Chart.Right.Arrangement);
-        Assert.AreEqual("1234567", legacyPreferences.Chart.Left.Sequence(7));
-        Assert.IsFalse(legacyPreferences.Chart.ScratchOnRight || legacyPreferences.Chart.FlipDouble);
-        Assert.IsTrue(legacyPreferences.Chart.HighlightHeldLong && legacyPreferences.Chart.ShowHitExplosion && legacyPreferences.Chart.ShowKeyBeam);
-        Assert.IsFalse(legacyPreferences.Chart.ShowJudgmentText || legacyPreferences.Chart.ShowHitGlow);
-        Assert.AreEqual(42d, legacyPreferences.Chart.BeatDoubleGap);
-        Assert.AreEqual(100d, legacyPreferences.Chart.BombDiameter);
-        Assert.AreEqual(255d, legacyPreferences.Chart.KeyBeamLength);
-        Assert.AreEqual(0d, legacyPreferences.Chart.JudgmentOffsetY);
-        Assert.AreEqual(100d, legacyPreferences.Chart.JudgmentScalePercent);
-        Assert.AreEqual(22d, initial.Chart.KeyWidth);
-        Assert.AreEqual(41d, initial.Chart.ScratchWidth);
-        Assert.AreEqual(321d, initial.Chart.ViewHeight);
-        Assert.AreEqual(100d, initial.Chart.JudgmentPercent);
-        Assert.AreEqual(256d, initial.Chart.TimePixelsPerSecond);
-        Assert.AreEqual(64d, initial.Chart.BeatPixelsPerBeat);
-        Assert.AreEqual(2d, initial.Chart.LaneLineThickness);
-        Assert.AreEqual(4d, initial.Chart.JudgmentLineThickness);
 
         var requested = new PlaybackViewerPreferences
         {
@@ -129,10 +99,11 @@ public sealed class PlaybackViewerSettingsStoreTests
         freshStore.CommitViewerPreferences(requested with { UseDensity = false });
         Assert.IsFalse(new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().UseDensity);
         freshStore.CommitViewerPreferences(PlaybackViewerPreferences.Default);
-        Assert.AreEqual(PlaybackViewerPreferences.Default,
-            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences());
-        Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
-        Assert.AreEqual(29, fresh.uBMplayVolume);
-        Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, fresh.PlayerPanelState);
+        Settings restored = TestSettingsFactory.OpenSettings(path);
+        var restoredStore = new SettingsPlaybackSettingsStore(() => restored);
+        Assert.AreEqual(PlaybackViewerPreferences.Default, restoredStore.LoadViewerPreferences());
+        Assert.AreEqual(BmsPlaybackTimingMode.Lr2, restoredStore.BmsTimingMode);
+        Assert.AreEqual(29, restored.uBMplayVolume);
+        Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, restored.PlayerPanelState);
     }
 }

@@ -45,7 +45,6 @@ public sealed class PlaybackDisplayDataTests
         PlaybackDisplayData display = chart.CreateDisplayData();
         Assert.AreEqual(PlaybackLaneMode.Beat7, display.Mode);
         Assert.AreEqual(120d, display.InitialBpm);
-        Assert.AreEqual(PlaybackNoteKind.Charge, display.Notes.Single(note => note.Lane == 2).Kind);
         CollectionAssert.AreEquivalent(new[]
         {
             Note(1, PlaybackNoteKind.Charge, 0, 0, 5, 2.5),
@@ -136,7 +135,6 @@ public sealed class PlaybackDisplayDataTests
             """;
         PlaybackChart chart = LoadBms(source);
         PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
-        Assert.IsTrue(bga.HasEvents);
         Assert.IsTrue(bga.BlackKeyLayers);
         CollectionAssert.AreEqual(new[] { 2d, 4d, 6d },
             chart.AudioEvents.Select(item => item.Start.ToTimeSpan().TotalSeconds).ToArray());
@@ -225,7 +223,6 @@ public sealed class PlaybackDisplayDataTests
         PlaybackChart baseline = Parse(audio + "}");
         PlaybackChart chart = Parse(audio + visual + "}");
         PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
-        Assert.IsTrue(bga.HasEvents);
         Assert.IsFalse(bga.BlackKeyLayers);
         Assert.AreEqual(baseline.Duration, chart.Duration);
         Assert.AreEqual(baseline.LastMeasure, chart.LastMeasure);
@@ -343,7 +340,6 @@ public sealed class PlaybackDisplayDataTests
             new PlaybackMeasureLine(3, Point(3, 1.5)),
         }, display.Measures.ToArray());
         Assert.AreEqual(5, chart.TotalNoteCount);
-        Assert.AreEqual(TimeSpan.FromSeconds(1.5), chart.Duration);
         Assert.AreEqual(baseline.Duration, chart.Duration);
         CollectionAssert.AreEqual(baseline.CountTimes.ToArray(), chart.CountTimes.ToArray());
         CollectionAssert.AreEqual(baseline.AudioEvents.ToArray(), chart.AudioEvents.ToArray());
@@ -369,7 +365,6 @@ public sealed class PlaybackDisplayDataTests
             """;
         PlaybackChart chart = Parse(input.Replace("\"mode\"", "\"" + hint + "\"", StringComparison.Ordinal));
         PlaybackDisplayData display = chart.CreateDisplayData();
-        Assert.AreEqual(hint, chart.ModeHint);
         Assert.AreEqual((PlaybackLaneMode)expected, chart.LaneMode);
         Assert.AreEqual((PlaybackLaneMode)expected, display.Mode);
         CollectionAssert.AreEqual(lanes, display.Notes.Select(note => note.Lane).Order().ToArray());

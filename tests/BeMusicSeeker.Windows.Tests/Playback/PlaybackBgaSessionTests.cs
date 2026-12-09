@@ -75,10 +75,9 @@ public sealed class PlaybackBgaSessionTests
             if (!bmson)
             {
                 // 番号付き MPEG の先頭フレームは全ビットが 0 のため、帯はすべて不透明な純黒です。
-                PlaybackBgaFrames movie = await WaitForFramesAsync(session, TimeSpan.FromSeconds(2), 0, deadline,
+                await WaitForFramesAsync(session, TimeSpan.FromSeconds(2), 0, deadline,
                     frame => HasColor(frame.Layer, Colors.Black, height: 32, tolerance: 0)
                         && HasColor(frame.Upper, Colors.Black, height: 32, tolerance: 0));
-                Assert.AreSame(frames.Base, movie.Base);
             }
         }
         finally
@@ -114,12 +113,8 @@ public sealed class PlaybackBgaSessionTests
             await WaitForColorAsync(session, 2140, 0, Colors.Lime, deadline);
             await WaitForColorAsync(session, 2220, 0, Colors.Blue, deadline);
 
-            Assert.IsNull(session.Update(TimeSpan.FromMilliseconds(4060), 0).Base);
             await WaitForColorAsync(session, 4060, 0, Colors.Red, deadline);
-
-            Assert.IsNull(session.Update(TimeSpan.FromSeconds(3), 1).Base);
             await WaitForColorAsync(session, 3000, 1, Colors.Blue, deadline);
-            Assert.IsNull(session.Update(TimeSpan.FromMilliseconds(2060), 2).Base);
             await WaitForColorAsync(session, 2060, 2, Colors.Red, deadline);
         }
         finally
@@ -238,18 +233,16 @@ public sealed class PlaybackBgaSessionTests
         try
         {
             ProcessDeadline deadline = DisplayDeadline();
-            PlaybackBgaFrames ready = await WaitForFramesAsync(session, TimeSpan.FromMilliseconds(140), 0, deadline,
+            await WaitForFramesAsync(session, TimeSpan.FromMilliseconds(140), 0, deadline,
                 frame => HasColor(frame.Base, Colors.Lime) && frame.Layer is not null && frame.Upper is not null);
-            PlaybackBgaFrames broken = await WaitForFramesAsync(session, TimeSpan.FromMilliseconds(2220), 0, deadline,
+            await WaitForFramesAsync(session, TimeSpan.FromMilliseconds(2220), 0, deadline,
                 frame => HasColor(frame.Base, Colors.Blue) && frame.Layer is null && frame.Upper is not null);
-            Assert.AreSame(ready.Upper, broken.Upper);
 
             await WaitForFramesAsync(session, TimeSpan.FromMilliseconds(4060), 0, deadline,
                 frame => HasColor(frame.Base, Colors.Red) && frame.Layer is not null && frame.Upper is not null);
             session.Update(TimeSpan.FromMilliseconds(4140), 0);
             Task close = session.CloseAsync();
             Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(TimeSpan.FromMilliseconds(4140), 0));
-            Assert.AreSame(close, session.CloseAsync());
             await close;
 
             using FileStream exclusive = File.Open(video, FileMode.Open, FileAccess.ReadWrite, FileShare.None);

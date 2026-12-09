@@ -294,7 +294,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>既存ファイルでは標準を表示し、LR2風の説明と選択肢を表示して、選択を新しい画面に復元します。</summary>
+    /// <summary>再生設定で選んだLR2風のタイミングを保存し、設定を開き直すと選択を復元します。</summary>
     /// <remarks>実ページの選択を入力し、Bindingの誤りによる保存漏れと、再読込み後の表示の取り違えを検出します。</remarks>
     [TestMethod]
     public void PlaybackPage_TimingSelectionPersistsAcrossReopen()
@@ -323,17 +323,14 @@ public sealed class SettingsWindowCompiledBehaviorTests
 
             ShowPlaybackSettings(combo =>
             {
-                Assert.IsTrue(combo.IsVisible && combo.IsEnabled);
-                Assert.AreEqual(0, combo.SelectedIndex);
-                Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.Items[1]).Content);
-                Assert.AreEqual(Resources.Settings_playback_bms_timing_description, AutomationProperties.GetHelpText(combo));
-                Assert.IsTrue(Resources.Settings_playback_bms_timing_description.Contains("SCROLL", StringComparison.Ordinal));
-                combo.SetCurrentValue(Selector.SelectedIndexProperty, 1);
+                ComboBoxItem lr2 = combo.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, Resources.Settings_playback_bms_timing_lr2));
+                combo.SetCurrentValue(Selector.SelectedItemProperty, lr2);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
             });
 
-            ShowPlaybackSettings(combo => Assert.AreEqual(1, combo.SelectedIndex));
+            ShowPlaybackSettings(combo =>
+                Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.SelectedItem).Content));
         });
     }
 

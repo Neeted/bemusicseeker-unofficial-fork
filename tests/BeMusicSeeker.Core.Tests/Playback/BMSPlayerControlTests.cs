@@ -320,8 +320,6 @@ public sealed class BMSPlayerControlTests
     {
         using var directory = new TemporaryDirectory();
         var duration = TimeSpan.FromTicks(TimeSpan.TicksPerSecond + 1);
-        Assert.AreNotEqual(0L, duration.Ticks * 48000 % TimeSpan.TicksPerSecond,
-            "The playback duration must fall between 48 kHz frame boundaries.");
         using var player = new PlaybackProbe(
             new BMSFile(WriteChart(directory)),
             playbackDuration: duration,

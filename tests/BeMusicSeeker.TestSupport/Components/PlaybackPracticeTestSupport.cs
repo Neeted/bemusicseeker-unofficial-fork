@@ -8,13 +8,12 @@ namespace BeMusicSeeker.TestSupport.Components;
 /// <summary>実内蔵アダプターと譜面・制御時計を使い、音声出力を端点と小節の画面検証から外します。</summary>
 internal static class PlaybackPracticeTestSupport
 {
-    /// <summary>実解析した譜面を使い、指定した通知まで出力準備を待つ内蔵アダプターです。</summary>
-    internal static InternalBMSAutoPlayerSoundOnly CreatePlayer(Func<Task>? outputReady = null)
+    /// <summary>実解析した譜面で小節移動と反復を確認する内蔵アダプターです。</summary>
+    internal static InternalBMSAutoPlayerSoundOnly CreatePlayer()
     {
         var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
         {
             InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
-            OutputReady = outputReady
         };
         return new InternalBMSAutoPlayerSoundOnly(new RecordingPlayerSettingsGateway(), runtime,
             autoPlayerFactory: path => new PracticePlayer(PlaybackChart.Load(path)));
@@ -22,13 +21,12 @@ internal static class PlaybackPracticeTestSupport
 
     /// <summary>実シークの座標と時刻を比較するため、自然経過で進まない時計を使う内蔵アダプターです。</summary>
     internal static (InternalBMSAutoPlayerSoundOnly Player, SeekClockPlayer Clock) CreateSeekPlayer(
-        string path, Func<Task>? outputReady = null, Action? beforeReady = null, List<string>? audioEvents = null)
+        string path, Action? beforeReady = null, List<string>? audioEvents = null)
     {
         var clock = new SeekClockPlayer(PlaybackChart.Load(path), beforeReady);
         var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime(audioEvents ?? [])
         {
             InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
-            OutputReady = outputReady
         };
         var player = new InternalBMSAutoPlayerSoundOnly(new RecordingPlayerSettingsGateway(), runtime, autoPlayerFactory: _ => clock);
         return (player, clock);
@@ -38,9 +36,6 @@ internal static class PlaybackPracticeTestSupport
     internal sealed class SeekClockPlayer(PlaybackChart chart, Action? beforeReady)
         : BMSAutoPlayer(chart, new BassMixerSourceNativeBoundary(), () => 0L)
     {
-        /// <summary>同じ演奏の開始操作が重複しないことを観測します。</summary>
-        internal int Starts { get; private set; }
-
         /// <summary>エンジンへ実際に届いた一時停止・再開の回数です。</summary>
         internal int PauseToggles { get; private set; }
 
@@ -58,11 +53,7 @@ internal static class PlaybackPracticeTestSupport
         }
 
         /// <inheritdoc/>
-        protected override void OnPlaybackStarting()
-        {
-            Starts++;
-            beforeReady?.Invoke();
-        }
+        protected override void OnPlaybackStarting() => beforeReady?.Invoke();
 
         /// <inheritdoc/>
         protected override void OnPlaybackTick(TimeSpan playbackTime) { }
