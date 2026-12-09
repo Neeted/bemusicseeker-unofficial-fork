@@ -47,7 +47,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     // 曲開始・変更前停止と必要な準備の合流を順序付けます。演奏全体や背景の先読み実行中は保持しません。
     private readonly SemaphoreSlim playbackInputGate = new(1, 1);
 
-    private IBMSPlayer bmsPlayer;
+    private volatile IBMSPlayer bmsPlayer;
+    private volatile PlaybackPanelAudioSnapshot panelAudio;
 
     private long playbackGeneration;
     /// <summary>シークのドラッグを受け付けている間だけ true。<see cref="sessionGate"/> で保護します。</summary>
@@ -201,6 +202,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         this.warnInvalidChart = warnInvalidChart ?? throw new ArgumentNullException(nameof(warnInvalidChart));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
         viewerPreferences = playbackSettings.LoadViewerPreferences();
+        panelAudio = new PlaybackPanelAudioSnapshot(playbackSettings.PlayerVolume, playbackSettings.KeyVolume,
+            playbackSettings.BgmVolume, Speed: 1d, Pitch: 0);
         InitializePlayer(player);
     }
 
@@ -762,6 +765,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             LR2body => PlaybackPlayerKind.Lr2,
             _ => PlaybackPlayerKind.Internal
         };
+
+    /// <summary>現在曲または停止中の次回方式が内蔵のとき、キー音・BGM・速度・音程を表示します。</summary>
+    public bool ShowsInternalAudioControls => ControlsPlayerKind == PlaybackPlayerKind.Internal;
 
     /// <summary>内蔵またはレガシー方式の音量など、パネルで扱う設定を表示できるかを示します。</summary>
     public bool CanControlPlaybackSession => HasNowPlayingChart || nextPlayerRequest?.Program == null;
@@ -1345,9 +1351,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 if (!IsCurrentPlaybackObservation(observation)) { return false; }
             }
-            operation = player.BeginStart(path,
-                (sender, args) => HandlePlaybackExit(observation, sender, args), allowPreload,
-                failure => HandlePreloadFailure(observation.Generation, observation.Player, observation.File, failure));
+            void OnExit(object sender, EventArgs args) => HandlePlaybackExit(observation, sender, args);
+            void OnFailure(Exception failure) => HandlePreloadFailure(observation.Generation, observation.Player, observation.File, failure);
+            operation = player.BeginStart(path, OnExit, allowPreload, OnFailure, () => panelAudio);
             receipt?.CaptureStart(new PlaybackStartReceipt(observation.Generation, observation.File.Path, path,
                 operation.Ready, operation.Completion, operation.NativeObservation));
             // 開始失敗はReady側で扱い、演奏中の失敗だけを後続のCompletion観測へ渡します。
@@ -2846,26 +2852,108 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         get => playbackSettings.PlayerVolume;
         set
         {
-            if (!shutdownStarted && playbackSettings.PlayerVolume != value)
-            {
-                playbackSettings.PlayerVolume = value;
-                RaisePropertyChanged(nameof(PlayerVolume));
-                bmsPlayer?.VolumeChanged(value);
-            }
+            value = Math.Clamp(value, 0, 100);
+            if (shutdownStarted || value == PlayerVolume) { return; }
+            playbackSettings.PlayerVolume = value;
+            panelAudio = panelAudio with { MasterVolume = value };
+            RaisePropertyChanged(nameof(PlayerVolume));
+            bmsPlayer?.VolumeChanged(value);
         }
     }
+
+    /// <summary>現在の内蔵再生へ即時反映するキー音の音量候補です。操作終端で全曲共通の値として保存します。</summary>
+    public int KeyVolume
+    {
+        get => playbackSettings.KeyVolume;
+        set
+        {
+            value = Math.Clamp(value, 0, 100);
+            if (shutdownStarted || value == KeyVolume) { return; }
+            playbackSettings.KeyVolume = value;
+            panelAudio = panelAudio with { KeyVolume = value };
+            RaisePropertyChanged(nameof(KeyVolume));
+            ApplyBusVolumes(panelAudio);
+        }
+    }
+
+    /// <summary>現在の内蔵再生へ即時反映するBGMの音量候補です。操作終端で全曲共通の値として保存します。</summary>
+    public int BgmVolume
+    {
+        get => playbackSettings.BgmVolume;
+        set
+        {
+            value = Math.Clamp(value, 0, 100);
+            if (shutdownStarted || value == BgmVolume) { return; }
+            playbackSettings.BgmVolume = value;
+            panelAudio = panelAudio with { BgmVolume = value };
+            RaisePropertyChanged(nameof(BgmVolume));
+            ApplyBusVolumes(panelAudio);
+        }
+    }
+
+    /// <summary>このパネルで保持する内蔵再生の速度倍率です。0.50〜2.00の0.05刻みに丸めます。</summary>
+    public double PlaybackSpeed
+    {
+        get => panelAudio.Speed;
+        set
+        {
+            if (shutdownStarted || !double.IsFinite(value)) { return; }
+            value = Math.Round(Math.Clamp(value, 0.5d, 2d) * 20d, MidpointRounding.AwayFromZero) / 20d;
+            if (value == PlaybackSpeed) { return; }
+            panelAudio = panelAudio with { Speed = value };
+            RaisePropertyChanged(nameof(PlaybackSpeed));
+            ApplyPlaybackTuning(panelAudio);
+        }
+    }
+
+    /// <summary>このパネルで保持する内蔵再生の音程です。−12から12までを半音単位で指定します。</summary>
+    public int PlaybackPitch
+    {
+        get => panelAudio.Pitch;
+        set
+        {
+            value = Math.Clamp(value, -12, 12);
+            if (shutdownStarted || value == PlaybackPitch) { return; }
+            panelAudio = panelAudio with { Pitch = value };
+            RaisePropertyChanged(nameof(PlaybackPitch));
+            ApplyPlaybackTuning(panelAudio);
+        }
+    }
+
+    private void ApplyBusVolumes(PlaybackPanelAudioSnapshot snapshot) =>
+        (bmsPlayer as InternalBMSAutoPlayerSoundOnly)?.SetBusVolumes(snapshot.KeyVolume, snapshot.BgmVolume);
+
+    private void ApplyPlaybackTuning(PlaybackPanelAudioSnapshot snapshot) =>
+        (bmsPlayer as InternalBMSAutoPlayerSoundOnly)?.SetPlaybackTuning((float)snapshot.Speed, snapshot.Pitch);
 
     /// <summary>音量操作の最終値だけを保存し、保存失敗では表示と現在再生を最新の確定音量へ戻します。同値の終端通知は保存しません。</summary>
     internal void CompleteVolumeAdjustment()
     {
-        try { playbackSettings.CommitPlayerVolume(); }
+        try { playbackSettings.CommitVolumeAdjustments(); }
         catch (Exception failure)
         {
-            RaisePropertyChanged(nameof(PlayerVolume));
-            try { bmsPlayer?.VolumeChanged(playbackSettings.PlayerVolume); }
-            catch (Exception restoreFailure) { Task.FromException(restoreFailure).ObserveFault("PlaybackPanel.VolumeRestore"); }
+            PlaybackPanelAudioSnapshot attempted = panelAudio;
+            RefreshAudioVolumesFromSettings();
+            PlaybackPanelAudioSnapshot restored = panelAudio;
+            if (attempted.MasterVolume != restored.MasterVolume)
+            {
+                try { bmsPlayer?.VolumeChanged(restored.MasterVolume); }
+                catch (Exception restoreFailure) { Task.FromException(restoreFailure).ObserveFault("PlaybackPanel.VolumeRestore"); }
+            }
+            if (attempted.KeyVolume != restored.KeyVolume || attempted.BgmVolume != restored.BgmVolume)
+            {
+                ApplyBusVolumes(restored);
+            }
             ReportPlaybackSettingsSaveFailure(failure);
         }
+    }
+
+    private void RefreshAudioVolumesFromSettings()
+    {
+        panelAudio = panelAudio with { MasterVolume = PlayerVolume, KeyVolume = KeyVolume, BgmVolume = BgmVolume };
+        RaisePropertyChanged(nameof(PlayerVolume));
+        RaisePropertyChanged(nameof(KeyVolume));
+        RaisePropertyChanged(nameof(BgmVolume));
     }
 
     private void ReportPlaybackSettingsSaveFailure(Exception failure)
@@ -2958,13 +3046,14 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(SinglePlayMode));
         RaisePropertyChanged(nameof(UseExternalPanelImage));
         RaisePropertyChanged(nameof(StagefilePath));
-        RaisePropertyChanged(nameof(PlayerVolume));
+        RefreshAudioVolumesFromSettings();
         RaisePlayerHeaderPropertiesChanged();
     }
 
     private void NotifyCurrentPlaybackControlsChanged()
     {
         RaisePropertyChanged(nameof(ControlsPlayerKind));
+        RaisePropertyChanged(nameof(ShowsInternalAudioControls));
         RaisePropertyChanged(nameof(CanControlPlaybackSession));
         RaisePropertyChanged(nameof(CanStopPlayback));
         RaisePropertyChanged(nameof(CanSeek));

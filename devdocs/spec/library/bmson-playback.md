@@ -15,8 +15,8 @@ bmsonを、BMSと共通の事前復号、発音の予約、内蔵プレイヤー
 | pulse | 曲の先頭を0とする整数の位置。`resolution` は四分音符当たりのpulse数。小節線で位置をリセットしない。 |
 | 固定刻み時刻 | 100nsの1tickを `2^32` に分割した刻みの整数値。曲全体の累積値を `BigInteger` で保持する。 |
 | 制御境界 | BPMの変更またはSTOPの位置。時刻計算の区間を分ける。 |
-| 同位置の組 | 一つの音源チャンネルの中で `y` が等しいノートの集合。音源の再開・継続を一回で解決する。 |
-| 論理音声区間 | 解析器が同位置の組ごとに作る、曲内の開始、音源内の開始、有限の終端またはEOF。判定の位置や音の打切りの情報であり、一件ずつネイティブの発音を作る指示ではない。 |
+| 同位置の組 | 一つの音源チャンネルの中で `y` が等しいノートの集合。音源の再開・継続とKEY・BGMの区分を組ごとに決める。 |
+| 論理音声区間 | 解析器が同位置の組ごとに作る、曲内の開始、音源内の開始、有限の終端またはEOF、内蔵再生で使うKEY・BGMの区分。判定の位置や音の打切りの情報であり、一件ずつネイティブの発音を作る指示ではない。 |
 | 継続発音列 | 元の音源チャンネルの一回の再開と、そこから続く `c=true` の組。全自動再生では一つの連続した発音として出力する。 |
 | 発音 | 音声の予約・ミキサーが扱う、一つの音源の連続した再生単位。コード上の voice。 |
 | 演奏ノート | 進行の統計に登録する、レーンを持つ通常ノート・LN。コード上の playable。 |
@@ -37,7 +37,7 @@ bmsonを、BMSと共通の事前復号、発音の予約、内蔵プレイヤー
 | 新形式の `total` / `mode_hint` | 既定は100 / `beat-7k`。旧形式のtotalは新形式への比率換算をせず、表示値として保持する。 |
 | 任意のイベント配列・音源チャンネルの `notes` | 欠落・nullは空配列。 |
 | `lines` | 欠落・nullは四拍ごとの表示線、明示した空配列は線なし。明示した `y=0` は初期線として重複も保持し、CurrentMeasure・LastMeasureへ加算しない。正のpulseの線は、時刻0へ量子化されても加算する。どの線も音声の時計を変えない。 |
-| ノートの `x` / `l` / `c` / `up` | `x` の欠落・null・0はBGM、`l` の欠落は0、`c`・`up` の欠落はfalse。`y`・`l` は負でない整数。 |
+| ノートの `x` / `l` / `c` / `up` | `x` の欠落・nullは0、`l` の欠落は0、`c`・`up` の欠落はfalse。`y`・`l` は負でない整数。 |
 
 #### 十進数の字句
 
@@ -76,6 +76,8 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 
 音源チャンネル内のノートを `y` で安定に整列し、同位置のものを一つの組にします。組の中にいずれか `c=false` のノートがあれば、その組で音源を先頭へ戻します。先頭の組が `c=true` だけでも、音源内の開始は0です。継続では、直前の再開からの譜面上の経過時間を音源内の位置に使い、途中のSTOPも含めます。
 
+同位置の組に `x > 0` のノートが一つでもあればKEY、なければBGMとして内蔵再生の音量を適用します。明示した `up=true` や、演奏位置が競合して表示に採用されなかったノートも、この判定に含めます。組内の `c=false` は音源を再開し、KEY・BGMの区分は `x` の値から独立に決まります。
+
 次の異なる `y` の組が継続なら、現在の論理音声区間に有限の終端を設けます。次が再開または末尾なら、EOFまでの尾部を残します。再開した別の区間が始まることだけを理由に、その尾部を打ち切りません。
 
 同じ音源チャンネル・同じ `y` の組は、論理音声区間を一つだけ作ります。全自動再生では、同じ再開から続く組を継続発音列へまとめるため、論理区間の個数と発音の数は一致しません。別の音源チャンネルや別の再開の列の重なりは保ち、同じパスのPCMを共有していても発音を排他にしません。異なる `y` が同じ出力フレームへ丸められても、解析器の同位置の組として一律に削除しません。BMS専用の、同じWAV番号の衝突の除去や、次の発音による打切りをbmsonへ適用しません。
@@ -96,6 +98,8 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 
 解析器が作った継続発音列は、音源の先頭から物理的なEOFまで再生する発音になります。ネイティブの音源の読取り位置は再開の位置に固定し、途中の継続の位置で論理境界のfloor値へ置き直しません。正しい論理的な音源の境界値と、連続再生中の物理的な読取り位置を区別します。
 
+内蔵再生では、継続発音列の中でKEY・BGMが変わる曲の絶対フレームを保持し、そのフレームから新しい区分の音量を使います。いくつかの継続境界が同じフレームに丸まるときは、最後の組の区分を採用します。先頭フレームの区分は発音に持ち、後続で区分が変わる境界だけを残します。物理的なEOFと同時かそれ以降の境界は除きます。シーク後も同じ境界で区分を切り替えます。
+
 ### 物理EOF、曲長、seek
 
 出力の開始フレームをS、復号したPCMの実際のフレーム数をNとすると、継続発音列の物理的な終端は `EndFrame = S + ceil(N × outputRate / sourceRate)` です。この終端を一度だけ求め、通常の予約、シークでの有効区間の判定、MusicDuration、Writerで共有します。
@@ -112,7 +116,7 @@ K回の寄与の丸めによる累積誤差の上限は `K / 2^33 tick` です�
 
 共有した復号済みPCMに、それぞれ独立した読取り位置を持つ連続した発音を作り、論理区間ごとにPCMを切り出してコピーすることはしません。シーク位置Fでは、全継続発音列の半開区間 `S <= F < EndFrame` を対象とし、音源の位置を `floor((F - S) × sourceRate / outputRate)` で列の再開の原点から求めます。現在の論理区間の開始から求め直しません。Fより前に開始した発音を復元し、開始がFと等しいものは将来の発音として一回だけ登録します。終端がFと等しい列は対象にしません。
 
-継続ノートの挿入・削除で、同じ再開の列の音声や出力フレーム数を変えません。サンプルレートが異なる場合の検証では、同じネイティブ処理器を一つの連続した音源として使う比較と、独立した整数での終端の計算を分けます。別の発音の間のサンプルレート変換の位相や、全プレイヤーとのPCMの完全な一致は保証しません。BMSでは、整数tick、フレームの丸め、次の同じ番号による打切り、開始と音源の全長を使う曲長・Writerの下限を維持します。
+継続ノートの挿入・削除で、同じ再開の列の音源の読取り位置や出力フレーム数を変えません。音声書出しでは、継続ノートを増減しても元の連続したPCMを保ちます。サンプルレートが異なる場合の検証では、同じネイティブ処理器を一つの連続した音源として使う比較と、独立した整数での終端の計算を分けます。別の発音の間のサンプルレート変換の位相や、全プレイヤーとのPCMの完全な一致は保証しません。BMSでは、整数tick、フレームの丸め、次の同じ番号による打切り、開始と音源の全長を使う曲長・Writerの下限を維持します。
 
 ### 共通の再生経路と表示
 
@@ -172,6 +176,7 @@ LNの種類は有効な `t` 1・2・3を優先し、次に有効な `info.ln_typ
 | 競合の集約した警告ログの一回・件数6、正常な重層と解析失敗で警告ログなし | 同じ解析器の正常完了時のログ | `BmsonPlaybackParserTests.ConflictingPlayableNotesWarnOnceWithRejectedCountButNormalLayersAndFailedParseDoNot` は、実際のログの窓口とメモリ上の出力先を使い、このメソッドだけを直列化する。正常な通常ノート・LNの重層は、既存の `LayeredLongNoteHeadsAndReleaseSoundsUseSeparateAudioAndCountIdentities` に統合する。 |
 | 不採用の演奏ノートでの音声区間・音源窓・音源の参照・表示の終端の保持 | 同じ解析器の音声のグループと進行統計の分離 | `BmsonPlaybackParserTests.RejectedPlayableNotesKeepEveryAudioSliceSourceWindowAndLogicalDisplayEnd` は、レーンだけが異なる衝突しない入力と全音声のイベント・制御を比較し、独立した6イベント、再開・継続・孤立したupと、不採用のLNに由来する3.84秒の終端を確認する。既存の音声・Writer・シークの回帰検証を維持する。 |
 | 論理境界の維持、量子化前の継続列の連結、物理的なEOF、別の再開・チャンネルの独立 | [`PlaybackChart`](../../../BeMusicSeeker/Ribbit/BMS/PlaybackChart.cs) の論理区間、[`BmsAudioFrameSchedule`](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioFrameSchedule.cs) の共通の `Create` / `CoalesceContinuationRuns` | `BmsonPlaybackParserTests` が論理時刻・音源のfloorを、[`BmsAudioFrameScheduleTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BmsAudioFrameScheduleTests.cs) の `BmsonContinuationRunsKeepIndependentChannelsAtCollidingOutputFrames` / `BmsonContinuationRunResolvesPhysicalEofWithoutExtendingAtLaterLogicalNotes` が、量子化前の連結、独立したチャンネル、44.1kHz・48kHzの両方向の実際のEOFを確認する。 |
+| KEY・BGMの区分、同一フレームの切替、物理EOF | `BmsonPlaybackParser`、`BmsAudioFrameSchedule` | `BmsonPlaybackParserTests.SoundRolesUseAllNotesAtThePulseIndependentlyOfRestartsAndDisplay` が同位置の組・表示の採否・再開と区分を確認する。`BmsAudioFrameScheduleTests.BmsonContinuationRoleChangesCollapseZeroLengthIntervalsAndKeepSeekOrigin` が出力境界・物理EOF・再開原点を確認する。 |
 | 同じパスのPCMの共有、採用時に再解析・再復号しないこと | [`BmsAudioResourceLoader`](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioResourceLoader.cs)、[`PreparedBmsSong`](../../../BeMusicSeeker/Ribbit/BMS/PreparedBmsSong.cs)、[`BMSAutoPlayer`](../../../BeMusicSeeker/Ribbit/BMS/BMSAutoPlayer.cs) | [`BMSAutoPlayerInputTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayerInputTests.cs) の `BmsonPreparationKeepsSharedPcmAndParsedSlicesAfterInputsDisappear` と `NextSongFallbackPreparationAdoptsDecodedResultAfterInputsDisappear` が、代替の成功を含め、入力が消えた後も同じ解析結果・PCMを採用することを確認する。実際の復号器とBASS・NLogを使う検査は、既存の直列のテスト群で行う。 |
 | 重なる継続発音列のシーク、再開の原点からの音源の読取り位置、半開の終端 | [`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、[`BmsRealtimeAudioScheduler`](../../../BeMusicSeeker/Ribbit/BMS/BmsRealtimeAudioScheduler.cs) | [`BmsRealtimeAudioSchedulerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs) の `BmsonSeekRestoresEveryOverlappingRestartRunAtItsSourceOffset` / `BmsonSeekRestoresBothRestartRunsFromTheirOwnOrigins` が別の再開の列の重なりを、`BmsonSeekAfterContinuationUsesTheRunOriginAndHalfOpenPhysicalEof` が継続の位置を越えたシークでの、再開の原点から求める読取り位置と半開の終端を確認する。 |
 | 継続ノートの追加・削除でPCMと長さが変わらないこと、別のチャンネル・再開のEOFの尾部の重なり、LNと明示したup | [`BMSAutoPlayWriter`](../../../BeMusicSeeker/Ribbit/BMS/BMSAutoPlayWriter.cs)、共通のミキサー | [`BMSAutoPlayWriterTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs) の `BmsonWriterContinuationInsertionKeepsContinuousPcmAndPhysicalEof` は同じ・異なるサンプルレートでの一つの連続した音源との対比を、`BmsonWriterContinuationRunsPreserveRestartAndSamePathChannelOverlap` は独立した再開・別のチャンネルの重なりを、`BmsonWriterLongNoteDoesNotCutAudioAndExplicitOrphanUpSoundsAtItsOwnPulse` はLNと明示したupを、出力したWAVの実際のフレーム・PCMで確認する。既存のBMSの長さ・末尾の無音の検査を維持する。 |

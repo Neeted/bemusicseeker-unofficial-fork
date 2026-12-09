@@ -12,6 +12,14 @@ using Ribbit.Logging;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>内蔵の曲開始が準備完了時に取得する、パネルの音量候補とセッション内の調整値です。</summary>
+/// <param name="MasterVolume">共通音量です。</param>
+/// <param name="KeyVolume">内蔵のキー音の音量です。</param>
+/// <param name="BgmVolume">内蔵のBGMの音量です。</param>
+/// <param name="Speed">譜面時計の速度倍率です。</param>
+/// <param name="Pitch">音程の半音単位の変化量です。</param>
+internal sealed record PlaybackPanelAudioSnapshot(int MasterVolume, int KeyVolume, int BgmVolume, double Speed, int Pitch);
+
 public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INotifyPropertyChanged, INextSongPreloadPlayer
 {
     /// <summary>内蔵parserと音声経路はbmsonを受理します。</summary>
@@ -37,6 +45,9 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     private BMSAutoPlayer _player;
 
     private readonly object _sharedObjectLock = new();
+
+    // 交換前のプレイヤーで変更した候補を引き継ぐ際、最新のマスター音量操作を上書きしないために使います。
+    private readonly object masterVolumeGate = new();
 
     private readonly Action _playbackThreadAction;
 
@@ -736,22 +747,25 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
 
     /// <summary>準備・開始の成功と、演奏の終了を独立して観測できる開始操作です。</summary>
     PlaybackStartOperation INextSongPreloadPlayer.BeginStart(string path, Action<object, EventArgs> onExit, bool allowPreload,
-        Action<Exception> onPlaybackFailure) => BeginStart(path, onExit, allowPreload, onPlaybackFailure);
+        Action<Exception> onPlaybackFailure, Func<PlaybackPanelAudioSnapshot> capturePanelAudio)
+        => BeginStart(path, onExit, allowPreload, onPlaybackFailure, capturePanelAudio);
 
     /// <summary>同じ対象の先読みTaskを一回採用し、開始成功と演奏終端を別々に返します。</summary>
     /// <param name="onPlaybackFailure">Ready成功後の停止をこの開始が所有した場合だけ、通常取消以外の終端故障を通知します。</param>
+    /// <param name="capturePanelAudio">指定時は準備中にも更新されるパネル値を取得します。通知や画面の待機を伴わない捕捉境界です。</param>
     internal PlaybackStartOperation BeginStart(string path, Action<object, EventArgs> onExit, bool allowPreload,
-        Action<Exception> onPlaybackFailure = null)
+        Action<Exception> onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot> capturePanelAudio = null)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = ready.Task.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-        Task completion = StartCoreAsync(path, onExit, allowPreload, ready, onPlaybackFailure);
+        Task completion = StartCoreAsync(path, onExit, allowPreload, ready, onPlaybackFailure, capturePanelAudio);
         return new PlaybackStartOperation(ready.Task, completion, audioPlaybackRuntime as IPlaybackNativeObservation);
     }
 
     private async Task StartCoreAsync(string bmsFilePath, Action<object, EventArgs> onExitEventHandler,
-        bool allowPreload, TaskCompletionSource ready, Action<Exception> onPlaybackFailure)
+        bool allowPreload, TaskCompletionSource ready, Action<Exception> onPlaybackFailure,
+        Func<PlaybackPanelAudioSnapshot> capturePanelAudio)
     {
         BMSAutoPlayer bMSAutoPlayer = null;
         Task playbackTask = null;
@@ -787,6 +801,13 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 BmsDuration = TimeSpan.MinValue;
                 NotifyCurrentTimeChanged();
                 _ = audioPlaybackRuntime.Initialize(settings);
+                lock (masterVolumeGate)
+                {
+                    if (capturePanelAudio?.Invoke() is { } panelAudio && panelAudio.MasterVolume != settings.PlayerVolume)
+                    {
+                        audioPlaybackRuntime.SetVolume(panelAudio.MasterVolume);
+                    }
+                }
                 if (prepared == null)
                 {
                     bMSAutoPlayer = autoPlayerFactory != null
@@ -800,12 +821,19 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     bMSAutoPlayer.AdoptPreparedSong(prepared);
                 }
             }).ConfigureAwait(false);
-            // native Startと復号は完了済みです。出力・表示lockを保持せず実pullの一回観測を待ちます。
+            // 出力初期化と復号は完了済みです。出力・表示lockを保持せず実pullの一回観測を待ちます。
             await audioPlaybackRuntime.WaitForOutputReadyAsync().WaitAsync(outputReadyTimeout).ConfigureAwait(false);
             await Task.Run(() =>
             {
                 lock (_sharedObjectLock)
                 {
+                    // まだ予約区間がないため、この時点の調整はBMS側の開始値だけを変更します。
+                    PlaybackPanelAudioSnapshot panelAudio = capturePanelAudio?.Invoke();
+                    bMSAutoPlayer.SetBusVolumes(panelAudio?.KeyVolume ?? settings.KeyVolume, panelAudio?.BgmVolume ?? settings.BgmVolume);
+                    if (panelAudio != null)
+                    {
+                        bMSAutoPlayer.SetPlaybackTuning((float)panelAudio.Speed, panelAudio.Pitch);
+                    }
                     _player = bMSAutoPlayer;
                     Duration = bMSAutoPlayer.Duration;
                     CurrentTime = TimeSpan.Zero;
@@ -966,6 +994,24 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     /// <summary>保存済み設定を変更せず、現在再生の音量だけを即時更新します。</summary>
     public void VolumeChanged(int volume)
     {
-        audioPlaybackRuntime.SetVolume(volume);
+        lock (masterVolumeGate) { audioPlaybackRuntime.SetVolume(volume); }
+    }
+
+    /// <summary>現在曲のキー音とBGMの音量を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
+    internal void SetBusVolumes(int keyVolume, int bgmVolume)
+    {
+        BMSAutoPlayer player;
+        lock (_sharedObjectLock) { player = _player; }
+        try { player?.SetBusVolumes(keyVolume, bgmVolume); }
+        catch (Exception failure) { LogPlaybackDiagnostic(failure, "bus volumes"); }
+    }
+
+    /// <summary>現在曲の速度と音程を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
+    internal void SetPlaybackTuning(float speed, int pitch)
+    {
+        BMSAutoPlayer player;
+        lock (_sharedObjectLock) { player = _player; }
+        try { player?.SetPlaybackTuning(speed, pitch); }
+        catch (Exception failure) { LogPlaybackDiagnostic(failure, "playback tuning"); }
     }
 }

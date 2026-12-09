@@ -1988,7 +1988,7 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
     private sealed class AsyncCloseBmsPlayer(Action onClose) : FakeBmsPlayer(onClose), INextSongPreloadPlayer
     {
         public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
-            Action<Exception>? onPlaybackFailure = null)
+            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
             => throw new NotSupportedException();
 
         public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;

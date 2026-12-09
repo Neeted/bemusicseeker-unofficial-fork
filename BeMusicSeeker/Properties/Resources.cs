@@ -1208,6 +1208,21 @@ public class Resources
 
     public static string Player_PracticeRepeat => ResourceManager.GetString("Player_PracticeRepeat", resourceCulture);
 
+    /// <summary>   マスター に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_master => ResourceManager.GetString("Playback_audio_master", resourceCulture);
+
+    /// <summary>   キー音 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_key => ResourceManager.GetString("Playback_audio_key", resourceCulture);
+
+    /// <summary>   BGM に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_bgm => ResourceManager.GetString("Playback_audio_bgm", resourceCulture);
+
+    /// <summary>   再生速度 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_speed => ResourceManager.GetString("Playback_audio_speed", resourceCulture);
+
+    /// <summary>   音程 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_pitch => ResourceManager.GetString("Playback_audio_pitch", resourceCulture);
+
     public static string Player_PracticePreviousMeasure => ResourceManager.GetString("Player_PracticePreviousMeasure", resourceCulture);
 
     public static string Player_PracticeNextMeasure => ResourceManager.GetString("Player_PracticeNextMeasure", resourceCulture);

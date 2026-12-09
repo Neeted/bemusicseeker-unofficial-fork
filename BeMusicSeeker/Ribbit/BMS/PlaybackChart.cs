@@ -7,9 +7,9 @@ using Ribbit.Math;
 
 namespace Ribbit.BMS;
 
-/// <summary>論理発音sliceと共有PCM内の窓です。継続列はrender時に一つのvoiceとなり、null終端は音源EOFを表します。</summary>
+/// <summary>論理発音sliceと共有PCM内の窓、音声の系統です。継続列は予約表で一つの発音にまとめ、null終端は音源EOFを表します。</summary>
 internal readonly record struct PlaybackAudioEvent(int ResourceIndex, PlaybackTime Start,
-    PlaybackTime SourceStart, PlaybackTime? SourceEnd, PlaybackTime? End, long StableOrder);
+    PlaybackTime SourceStart, PlaybackTime? SourceEnd, PlaybackTime? End, long StableOrder, BmsAudioRole Role);
 /// <summary>表示時計へ接続する制御です。InitialBarLineは元pulse0の初期線で、小節を進めません。</summary>
 internal enum PlaybackControlKind { Bpm, Stop, BarLine, InitialBarLine }
 /// <summary>表示専用の時刻確定済み制御です。音声時計を再計算しません。</summary>
@@ -105,8 +105,9 @@ public sealed class PlaybackChart
     public static PlaybackChart FromBms(BMSFile bms)
     {
         ArgumentNullException.ThrowIfNull(bms);
-        PlaybackAudioEvent[] events = BmsAudioFrameSchedule.EnumerateAudioNotes(bms).Select((note, index) =>
-            new PlaybackAudioEvent(note.Index, PlaybackTime.FromTimeSpan(note.AbsoluteTime), default, null, null, index)).ToArray();
+        PlaybackAudioEvent[] events = BmsAudioFrameSchedule.EnumerateAudioNotes(bms).Select((item, index) =>
+            new PlaybackAudioEvent(item.Note.Index, PlaybackTime.FromTimeSpan(item.Note.AbsoluteTime),
+                default, null, null, index, item.Role)).ToArray();
         Fraction bpm = bms.Bpm?.FiniteValue ?? Fraction.Zero;
         return new PlaybackChart(bms.Path, bms.Md5, bms.Title, bms.Subtitle ?? string.Empty,
             bms.Artist, bms.Subartist ?? string.Empty, bms.Genre, bpm, bms.MinBpm?.FiniteValue ?? bpm,

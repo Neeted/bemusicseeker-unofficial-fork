@@ -204,6 +204,12 @@ internal interface IBassScheduledMixerNativeBoundary : IBassMixerSourceNativeBou
     /// <summary>mixerの実効出力byte位置を取得します。</summary>
     long GetPosition(int mixerHandle, PositionFlags mode);
 
+    /// <summary>接続済みsourceの行列を指定秒数で遷移させます。0では即座に適用します。</summary>
+    bool SetMatrixTransition(int sourceHandle, float[,] matrix, float seconds);
+
+    /// <summary>発音開始からのmixer出力byte位置に対する音量エンベロープを設定します。</summary>
+    bool SetVolumeEnvelope(int sourceHandle, MixerNode[] nodes);
+
 }
 
 /// <summary>Calls ManagedBass mixer-source APIs without hiding their failure contracts.</summary>
@@ -225,6 +231,14 @@ internal sealed class BassMixerSourceNativeBoundary : IBassScheduledMixerNativeB
 
     /// <inheritdoc />
     public long GetPosition(int mixerHandle, PositionFlags mode) => Bass.ChannelGetPosition(mixerHandle, mode);
+
+    /// <inheritdoc />
+    public bool SetMatrixTransition(int sourceHandle, float[,] matrix, float seconds)
+        => BassMix.ChannelSetMatrix(sourceHandle, matrix, seconds);
+
+    /// <inheritdoc />
+    public bool SetVolumeEnvelope(int sourceHandle, MixerNode[] nodes)
+        => BassMix.ChannelSetEnvelope(sourceHandle, MixEnvelope.Volume, nodes, nodes.Length);
 
     /// <inheritdoc />
     public BassFlags SetMixerChannelFlags(int sourceHandle, BassFlags flags, BassFlags mask)

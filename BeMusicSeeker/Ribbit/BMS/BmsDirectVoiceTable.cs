@@ -15,7 +15,7 @@ namespace Ribbit.BMS;
 /// <remarks>
 /// 毎秒数万回鳴る短い発音ごとにnativeストリームを作成・登録・回収すると、保持数に比例して遅くなります。
 /// この表は、入力ミキサーと同じレート・チャンネル配置の波形を曲の準備時に一度だけ作り、
-/// <see cref="BmsScheduledAudioMixer"/>が予約範囲ごとに一つのブロックへ加算できるようにします。
+/// <see cref="BmsScheduledAudioMixer"/>が予約範囲ごとに、内蔵再生ではKEY・BGM各最大一つ、Rawと書き出しでは最大一つのブロックへ加算できるようにします。
 /// 波形は現行のvoiceと同じBASSmixの経路(同じSRC品質・行列・音源ゲイン、NORAMPIN)で先頭の必要な長さだけを
 /// 一度レンダリングして得るため、SRCや行列の計算をアプリ側に複製しません。
 /// 表は予約表(schedule、resource)と同じ寿命を持ち、managedな配列だけを保持してnative資源を残さず、永続キャッシュにもしません。

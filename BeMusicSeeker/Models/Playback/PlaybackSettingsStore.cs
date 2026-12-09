@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using BeMusicSeeker.Properties;
 using Ribbit.BMS;
@@ -25,8 +26,14 @@ internal interface IPlaybackSettingsStore
     /// <summary>現在再生へ即時反映する音量候補です。保存済み設定の読取りには公開しません。</summary>
     int PlayerVolume { get; set; }
 
-    /// <summary>音量候補だけを保存します。失敗時も候補を破棄し、最新の確定音量へ戻します。</summary>
-    void CommitPlayerVolume();
+    /// <summary>内蔵のキー音へ即時反映する音量候補です。</summary>
+    int KeyVolume { get; set; }
+
+    /// <summary>内蔵のBGMへ即時反映する音量候補です。</summary>
+    int BgmVolume { get; set; }
+
+    /// <summary>変更した音量候補だけを保存します。失敗時も候補を破棄し、最新の確定音量へ戻します。</summary>
+    void CommitVolumeAdjustments();
 
     /// <summary>保存済みの譜面と密度の設定を再生機能の初期化時に取得します。</summary>
     PlaybackViewerPreferences LoadViewerPreferences();
@@ -48,6 +55,8 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
 {
     private readonly Func<Settings> settingsProvider;
     private int? previewPlayerVolume;
+    private int? previewKeyVolume;
+    private int? previewBgmVolume;
 
     internal SettingsPlaybackSettingsStore(Func<Settings> settingsProvider)
     {
@@ -93,6 +102,20 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
     }
 
     /// <inheritdoc />
+    public int KeyVolume
+    {
+        get => previewKeyVolume ?? Values.InternalPlayerKeyVolume;
+        set => previewKeyVolume = value;
+    }
+
+    /// <inheritdoc />
+    public int BgmVolume
+    {
+        get => previewBgmVolume ?? Values.InternalPlayerBgmVolume;
+        set => previewBgmVolume = value;
+    }
+
+    /// <inheritdoc />
     public PlaybackViewerPreferences LoadViewerPreferences()
     {
         string json = Values.PlaybackViewerPreferencesJson;
@@ -122,10 +145,22 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         Values.Commit((nameof(Settings.InternalBmsPlaybackTimingMode), value));
 
     /// <inheritdoc />
-    public void CommitPlayerVolume()
+    public void CommitVolumeAdjustments()
     {
-        if (previewPlayerVolume is not int volume) { return; }
-        try { Values.Commit((nameof(Settings.uBMplayVolume), volume)); }
-        finally { previewPlayerVolume = null; }
+        if (previewPlayerVolume == null && previewKeyVolume == null && previewBgmVolume == null) { return; }
+        try
+        {
+            var changes = new List<(string Name, object Value)>(3);
+            if (previewPlayerVolume is int master) { changes.Add((nameof(Settings.uBMplayVolume), master)); }
+            if (previewKeyVolume is int key) { changes.Add((nameof(Settings.InternalPlayerKeyVolume), key)); }
+            if (previewBgmVolume is int bgm) { changes.Add((nameof(Settings.InternalPlayerBgmVolume), bgm)); }
+            Values.Commit(changes.ToArray());
+        }
+        finally
+        {
+            previewPlayerVolume = null;
+            previewKeyVolume = null;
+            previewBgmVolume = null;
+        }
     }
 }

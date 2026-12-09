@@ -2708,9 +2708,9 @@ public sealed class AudioContractsTests
     {
         internal PlaybackStartOperation? Operation { get; private set; }
         PlaybackStartOperation INextSongPreloadPlayer.BeginStart(string path, Action<object, EventArgs>? onExit,
-            bool allowPreload, Action<Exception>? onPlaybackFailure)
+            bool allowPreload, Action<Exception>? onPlaybackFailure, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio)
         {
-            Operation = BeginStart(path, onExit, allowPreload, onPlaybackFailure);
+            Operation = BeginStart(path, onExit, allowPreload, onPlaybackFailure, capturePanelAudio);
             return tickEntered == null ? Operation : Operation with { Ready = ReadyDuringTickAsync(Operation, tickEntered) };
         }
 

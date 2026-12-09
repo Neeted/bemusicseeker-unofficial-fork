@@ -158,6 +158,8 @@ internal sealed class PlayerSettingsSnapshot
     /// <param name="sampleRateConversionQuality">捕捉するSRC品質です。</param>
     /// <param name="playerMixerThreadCount">捕捉する1～4のnativeミキサーthread数です。</param>
     /// <param name="internalBmsPlaybackTimingMode">捕捉する内蔵プレイヤーのBMS系譜面の再生タイミングです。</param>
+    /// <param name="keyVolume">保存済みの内蔵キー音の音量です。</param>
+    /// <param name="bgmVolume">保存済みの内蔵BGMの音量です。</param>
     internal PlayerSettingsSnapshot(
         AudioDriver playerDriver,
         string playerDevice,
@@ -172,7 +174,9 @@ internal sealed class PlayerSettingsSnapshot
         WindowPlacement lr2bodyWindowPlacement,
         int sampleRateConversionQuality = AudioResamplingQuality.Default,
         int playerMixerThreadCount = BassMixerThreadConfigurator.RealtimeDefaultThreadCount,
-        BmsPlaybackTimingMode internalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard)
+        BmsPlaybackTimingMode internalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard,
+        int keyVolume = 100,
+        int bgmVolume = 100)
     {
         AudioOutputSelection normalized = AudioDriverPolicy.NormalizePersistedSelection(
             new AudioOutputSelection(playerDriver, playerDevice, playerDeviceName));
@@ -184,6 +188,8 @@ internal sealed class PlayerSettingsSnapshot
         PlayerBufferSize = playerBufferSize;
         PlayerWASAPIParam = playerWasapiParam;
         PlayerVolume = playerVolume;
+        KeyVolume = keyVolume;
+        BgmVolume = bgmVolume;
         InternalBmsPlaybackTimingMode = internalBmsPlaybackTimingMode;
         SampleRateConversionQuality = AudioResamplingQuality.Validate(sampleRateConversionQuality);
         PlayerMixerThreadCount = BassMixerThreadConfigurator.ValidateRealtimeThreadCount(playerMixerThreadCount);
@@ -218,6 +224,12 @@ internal sealed class PlayerSettingsSnapshot
     internal bool PlayerWASAPIParam { get; }
 
     internal int PlayerVolume { get; }
+
+    /// <summary>内蔵再生のキー音に適用する確定音量です。</summary>
+    internal int KeyVolume { get; }
+
+    /// <summary>内蔵再生のBGMに適用する確定音量です。</summary>
+    internal int BgmVolume { get; }
 
     /// <summary>再生開始または先読みの準備時に捕捉した、内蔵プレイヤーのBMS系譜面の再生タイミングです。</summary>
     internal BmsPlaybackTimingMode InternalBmsPlaybackTimingMode { get; }
@@ -285,7 +297,9 @@ internal sealed class SettingsPlayerSettingsGateway : IPlayerSettingsGateway
             Win32WindowPlacementAdapter.FromNative(values.LR2bodyWindowPlacement),
             values.PlayerResamplingQuality,
             values.PlayerMixerThreadCount,
-            values.InternalBmsPlaybackTimingMode);
+            values.InternalBmsPlaybackTimingMode,
+            values.InternalPlayerKeyVolume,
+            values.InternalPlayerBgmVolume);
     }
 
     /// <summary>Updates runtime placement without requesting persistence during player cleanup.</summary>

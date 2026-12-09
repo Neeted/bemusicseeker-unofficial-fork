@@ -786,6 +786,50 @@ public sealed class BMSAutoPlayWriterTests
         Assert.AreEqual(0.04d, MeasureWave(amplifiedNoneOutput).Peak, 0.002d);
     }
 
+    /// <summary>
+    /// KEYとBGMの再生設定が非対称でも、Writerは混在する継続音と重なった短音の両方を元のゲインで合成します。
+    /// NONEとPEAKの出力WAVを、等倍の全曲PCMから求めた各フレームと比較します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(BMSAutoPlayWriter.Normalization.NONE, 0.16d)]
+    [DataRow(BMSAutoPlayWriter.Normalization.PEAK_LEVEL, 0.99d / 0.375d)]
+    public void WriterKeepsUnchangedPcmAndNormalizationWithDifferentBusVolumes(
+        BMSAutoPlayWriter.Normalization normalization, double gain)
+    {
+        using var directory = new TemporaryDirectory();
+        File.WriteAllBytes(directory.File("long.wav"), BuildFloatWave(48000, 4800, _ => 0.125f));
+        File.WriteAllBytes(directory.File("short.wav"), BuildFloatWave(48000, 960, _ => 0.25f));
+        string path = directory.File("buses.bmson");
+        File.WriteAllText(path,
+            """
+            {"info":{"init_bpm":120},"sound_channels":[
+              {"name":"long.wav","notes":[{"y":0},{"y":12,"x":1,"c":true}]},
+              {"name":"short.wav","notes":[{"y":36,"x":2}]}
+            ]}
+            """);
+        BassAudioPlayer.DefaultVolume = 0.5f;
+        using var writer = new BMSAutoPlayWriter(PlaybackChart.Load(path));
+        writer.SetBusVolumes(0, 25);
+        writer.LoadResources();
+        string outputPath = directory.File("converted");
+        writer.Write(EncoderType.WAVE, 0.4f, outputPath, normalization);
+
+        AudioTestWaveFile wave = AudioTestWaveFileReader.Read(File.ReadAllBytes(outputPath + ".wav"));
+        Assert.AreEqual((ushort)3, wave.Format);
+        Assert.AreEqual((ushort)2, wave.Channels);
+        Assert.AreEqual(48000, wave.SampleRate);
+        Assert.AreEqual(4800, wave.DataLength / (wave.Channels * sizeof(float)));
+        for (int frame = 0; frame < 4800; frame++)
+        {
+            float dry = frame is >= 3600 and < 4560 ? 0.375f : 0.125f;
+            for (int channel = 0; channel < wave.Channels; channel++)
+            {
+                Assert.AreEqual((float)(dry * gain), ReadFloatSample(wave, frame, channel), 1e-6f,
+                    $"frame {frame}, channel {channel}");
+            }
+        }
+    }
+
     /// <summary>無音入力のpeak／RMS正規化をゼロのまま保存し、ゼロ除算による非有限PCMを作らない。</summary>
     /// <remarks>実NULL_DEVICEの共通譜面読込み・描画・encoder保存を接続し、native PCMと出力副作用を検査するため共有native状態を直列所有する。</remarks>
     [TestMethod]

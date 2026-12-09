@@ -172,8 +172,14 @@ internal static class PlaybackPanelTestSupport
         /// <summary>previewと保存判断へ渡すケース専用音量です。</summary>
         public int PlayerVolume { get; set; }
 
+        /// <inheritdoc />
+        public int KeyVolume { get; set; } = 100;
+
+        /// <inheritdoc />
+        public int BgmVolume { get; set; } = 100;
+
         /// <summary>永続化を持たないstoreの音量確定を受け付けます。</summary>
-        public void CommitPlayerVolume() { }
+        public void CommitVolumeAdjustments() { }
 
     }
 

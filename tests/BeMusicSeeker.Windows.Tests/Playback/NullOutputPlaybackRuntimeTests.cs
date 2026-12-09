@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
+using BeMusicSeeker.ViewModels;
 using ManagedBass;
 using Ribbit.BMS;
 using Ribbit.Media;
@@ -190,6 +192,213 @@ public sealed class NullOutputPlaybackRuntimeTests
             await ObserveStopped(next.Completion);
         }
         Assert.AreEqual(readsAfterClose, native.ReadCalls, "解放済みsessionのreaderへ戻りません。");
+    }
+
+    /// <summary>通常開始の準備中と先読み完了後のパネル操作を初音から反映し、保存失敗後のシーク・一時停止から確定音量と調整値で再開します。</summary>
+    [TestMethod]
+    public async Task PanelAudioControlsReachFirstPcmOnNormalAndPreparedStarts()
+    {
+        using var files = new SettingsFiles();
+        Settings saved = TestSettingsFactory.OpenSettings(files.Path);
+        const int keyVolume = 46;
+        const int bgmVolume = 73;
+        saved.Commit((nameof(Settings.PlayerSampleRate), settings.PlayerSampleRate),
+            (nameof(Settings.PlayerResamplingQuality), settings.PlayerResamplingQuality), (nameof(Settings.uBMplayVolume), 25),
+            (nameof(Settings.InternalPlayerKeyVolume), keyVolume), (nameof(Settings.InternalPlayerBgmVolume), bgmVolume));
+        const string contents = "#PLAYER 1\n#BPM 120\n#WAV01 key.wav\n#WAV02 bgm.wav\n#00011:0101\n#00001:0202\n#02011:01\n";
+        string firstPath = FilePath("first.bms");
+        string nextPath = FilePath("next.bms");
+        File.WriteAllText(firstPath, contents);
+        File.WriteAllText(nextPath, contents);
+        int rate = (int)saved.PlayerSampleRate;
+        WritePannedWave(FilePath("key.wav"), rate, channel: 0);
+        WritePannedWave(FilePath("bgm.wav"), rate, channel: 1);
+
+        var gateway = new SettingsPlayerSettingsGateway(() => saved);
+        NullOutputPlaybackRuntime output = Output;
+        output.Initialize(gateway.CaptureSnapshot());
+        BassAudioSession session = Session;
+        TaskCompletionSource entered = Signal();
+        using var release = new ManualResetEventSlim();
+        InstallRenderer(session, new ObservedPcmNative(() => { entered.TrySetResult(); release.Wait(); }));
+        TaskCompletionSource prepared = Signal();
+        int normalLoads = 0;
+        var player = new InternalBMSAutoPlayerSoundOnly(gateway, output, autoPlayerFactory: path =>
+        {
+            Interlocked.Increment(ref normalLoads);
+            return new BMSAutoPlayer(PlaybackChart.Load(path));
+        }, songPreparation: (input, token) =>
+        {
+            var song = PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode),
+                BassAudioPlayer.DefaultVolume, token, session);
+            prepared.TrySetResult();
+            return song;
+        });
+        internalPlayer = player;
+        Exception? saveFailure = null;
+        var panel = new PlaybackPanelViewModel(player, new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
+            new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => saved),
+            new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
+            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: error => saveFailure = error);
+        Task<bool>? start = null;
+        try
+        {
+            Task<float[]> firstPcm = CaptureTonePair();
+            start = StartPanelChart(firstPath);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            panel.KeyVolume = 0;
+            panel.PlaybackSpeed = 1.5d;
+            panel.PlaybackPitch = 7;
+            release.Set();
+
+            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            await AssertPlayback(firstPcm, speed: 1.5d, pitch: 7, key: 0, bgm: bgmVolume);
+
+            panel.TogglePause();
+            Assert.IsTrue(panel.IsPaused);
+            File.SetAttributes(files.Path, FileAttributes.ReadOnly);
+            panel.CompleteVolumeAdjustment();
+            Assert.IsInstanceOfType<PortableSettingsException>(saveFailure);
+            Assert.AreEqual(keyVolume, panel.KeyVolume);
+            panel.CurrentlyPlayingTime = TimeSpan.Zero;
+            Assert.AreEqual(TimeSpan.Zero, panel.CurrentlyPlayingTime);
+            Task<float[]> resumedPcm = CaptureTonePair();
+            panel.TogglePause();
+            await AssertPlayback(resumedPcm, speed: 1.5d, pitch: 7, key: keyVolume, bgm: bgmVolume);
+
+            await ((INextSongPreloadPlayer)player).PrepareNextAsync(NextSongPreloadInput.Capture(nextPath),
+                failure => Assert.Fail(failure.ToString())).WaitAsync(TimeSpan.FromSeconds(10));
+            await prepared.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            panel.BgmVolume = 0;
+            panel.PlaybackSpeed = 0.75d;
+            panel.PlaybackPitch = -5;
+            // 採用開始まで現曲の音が登録へ流れないよう、旧曲の取得をここで止めます。
+            panel.TogglePause();
+            Assert.IsTrue(panel.IsPaused);
+            Task<float[]> nextPcm = CaptureTonePair();
+            start = StartPanelChart(nextPath);
+            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.AreEqual(1, Volatile.Read(ref normalLoads), "先行準備した音源を採用します。");
+            await AssertPlayback(nextPcm, speed: 0.75d, pitch: -5, key: keyVolume, bgm: 0);
+        }
+        finally
+        {
+            release.Set();
+            Volatile.Write(ref session.PcmObservation, null);
+            if (File.Exists(files.Path)) { File.SetAttributes(files.Path, FileAttributes.Normal); }
+            try
+            {
+                panel.BeginShutdown();
+                await panel.CloseForShutdown();
+            }
+            finally
+            {
+                if (start != null) { await ObserveStopped(start); }
+            }
+        }
+        Assert.IsTrue(session.IsReleased);
+
+        Task<bool> StartPanelChart(string path)
+        {
+            ChartFile chart = ChartTestValues.Empty() with { Path = path };
+            return panel.TryPlayStart(panel.BeginPlayback(chart, 0), path, onExitEventHandler: null);
+        }
+
+        Task<float[]> CaptureTonePair()
+        {
+            // 最長の発音間隔は1秒 / 0.75。初回の無音ReadyやDSPの先頭無音は間隔に含めません。
+            float[] captured = new float[rate * 3];
+            var completion = new TaskCompletionSource<float[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int written = 0;
+            Volatile.Write(ref session.PcmObservation, (_, _, channels, samples) =>
+            {
+                if (written == captured.Length) { return; }
+                if (written == 0)
+                {
+                    int first = 0;
+                    while (first < samples.Length && Math.Abs(samples[first]) < 1e-5f) { first++; }
+                    if (first == samples.Length) { return; }
+                    samples = samples[(first - first % channels)..];
+                }
+                int count = Math.Min(captured.Length - written, samples.Length);
+                samples[..count].CopyTo(captured.AsSpan(written));
+                written += count;
+                if (written == captured.Length) { completion.TrySetResult(captured); }
+            });
+            return completion.Task;
+        }
+
+        async Task AssertPlayback(Task<float[]> capture, double speed, int pitch, int key, int bgm)
+        {
+            PlaybackViewerPlayback viewer = panel.ViewerPlayback ?? throw new AssertFailedException("再生中の譜面時計が必要です。");
+            long before = Stopwatch.GetTimestamp();
+            TimeSpan origin = viewer.CurrentTime;
+            long after = Stopwatch.GetTimestamp();
+            float[] samples = await capture.WaitAsync(TimeSpan.FromSeconds(10));
+            long beforeEnd = Stopwatch.GetTimestamp();
+            TimeSpan elapsed = viewer.CurrentTime - origin;
+            long afterEnd = Stopwatch.GetTimestamp();
+            // 読取りが中断された場合も、実際に時計を読んだ前後の単調時刻で曲の進行量を挟みます。
+            Assert.IsGreaterThanOrEqualTo(Stopwatch.GetElapsedTime(after, beforeEnd) * speed - TimeSpan.FromTicks(2), elapsed);
+            Assert.IsLessThanOrEqualTo(Stopwatch.GetElapsedTime(before, afterEnd) * speed + TimeSpan.FromTicks(2), elapsed);
+            AssertTonePair(samples, rate, speed, pitch, key, bgm);
+        }
+    }
+
+    private static void WritePannedWave(string path, int rate, int channel)
+    {
+        float[] samples = new float[rate / 3 * 2];
+        for (int frame = 0; frame < samples.Length / 2; frame++)
+        {
+            samples[frame * 2 + channel] = 0.4f * (float)Math.Sin(2 * Math.PI * 440 * frame / rate);
+        }
+        DuplicateMergeAudioTestFiles.WriteWave(path, rate, 2, samples);
+    }
+
+    private static void AssertTonePair(float[] samples, int rate, double speed, int pitch, int key, int bgm)
+    {
+        int channel = key == 0 ? 1 : 0;
+        // 120 BPMの2拍間隔。実際の発音開始間の差を測り、DSPの先頭遅延を許容します。
+        int FindOnset(int fromFrame)
+        {
+            for (int frame = fromFrame; frame < samples.Length / 2; frame++)
+            {
+                if (Math.Abs(samples[2 * frame + channel]) > 0.005f) { return frame; }
+            }
+            throw new AssertFailedException($"出力frame {fromFrame} 以降に発音がありません。");
+        }
+
+        int first = FindOnset(0);
+        // 先頭の音は譜面上で1/3秒。2音の間の無音にある位置から次の発音を探します。
+        int second = FindOnset(first + (int)(rate * 0.6 / speed));
+        Assert.AreEqual(1d / speed, (second - first) / (double)rate, 0.035d, "実出力上の発音間隔");
+
+        // 最初の音の安定した100 msを使って440 Hzからの移調量と左右のゲインを測ります。
+        int from = first + rate / 25;
+        int frames = rate / 10;
+        int crossings = 0;
+        float leftPeak = 0;
+        float rightPeak = 0;
+        double leftEnergy = 0;
+        double rightEnergy = 0;
+        for (int frame = 0; frame < from + frames; frame++)
+        {
+            float left = samples[frame * 2];
+            float right = samples[frame * 2 + 1];
+            leftPeak = Math.Max(leftPeak, Math.Abs(left));
+            rightPeak = Math.Max(rightPeak, Math.Abs(right));
+            if (frame < from) { continue; }
+            leftEnergy += left * left;
+            rightEnergy += right * right;
+            if (samples[(frame - 1) * 2 + channel] <= 0f && samples[frame * 2 + channel] > 0f) { crossings++; }
+        }
+        if (key == 0) { Assert.AreEqual(0f, leftPeak, 1e-6f, "最初のキー音から消音します。"); }
+        if (bgm == 0) { Assert.AreEqual(0f, rightPeak, 1e-6f, "最初のBGMから消音します。"); }
+        Assert.AreEqual(440 * Math.Pow(2, pitch / 12d), crossings * (double)rate / frames, 20d, "実出力の周波数");
+        if (key > 0 && bgm > 0)
+        {
+            Assert.AreEqual(key / (double)bgm, Math.Sqrt(leftEnergy / rightEnergy), 0.02d, "保存失敗前の確定音量の比で再開します。");
+        }
     }
 
     /// <summary>PCM16の独立波形とgain/ramp式を実callback出力と比較し、音量の未適用・二重適用を区別します。</summary>

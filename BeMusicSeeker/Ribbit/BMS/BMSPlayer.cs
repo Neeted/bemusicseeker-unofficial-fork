@@ -775,13 +775,14 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                         }
                         else
                         {
-                            completed = playbackTime >= Duration;
-                            if (completed)
+                            bool reachedEnd = playbackTime >= Duration;
+                            if (reachedEnd)
                             {
                                 FreezePlaybackClock();
                             }
                             OnPlaybackTick(playbackTime);
                             ForwardTo(playbackTime);
+                            completed = reachedEnd && IsNaturalPlaybackComplete();
                         }
                     }
                 }
@@ -858,6 +859,9 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     protected virtual void OnPlaybackTick(TimeSpan playbackTime)
     {
     }
+
+    /// <summary>曲内時計が曲長で止まった後、通常の制御周期で機能固有の出力が自然終了したかを判定します。</summary>
+    protected virtual bool IsNaturalPlaybackComplete() => true;
 
     /// <summary>再生ループ終了後、再生Taskが完了する前に機能固有の資源を回収します。</summary>
     protected virtual void OnPlaybackStopping()

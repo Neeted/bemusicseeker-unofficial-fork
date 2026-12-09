@@ -191,7 +191,7 @@ internal static partial class BmsonPlaybackParser
             RequireObject(channel);
             int resourceIndex = resources.Count;
             resources.Add(Text(Get(channel, "name")));
-            var groups = new SortedDictionary<BigInteger, bool>();
+            var groups = new SortedDictionary<BigInteger, (bool Continues, bool HasKey)>();
             var playable = new List<(BigInteger Lane, ProgressNote Note)>();
             foreach (JsonElement note in Array(Get(channel, "notes")))
             {
@@ -200,9 +200,12 @@ internal static partial class BmsonPlaybackParser
                 BigInteger length = Position(Get(note, "l"), 0);
                 BigInteger x = Integer(Get(note, "x"), 0, allowNull: true);
                 bool continuation = Boolean(Get(note, "c"));
-                groups[y] = groups.TryGetValue(y, out bool existing) ? existing && continuation : continuation;
+                bool hasKey = x > 0;
+                groups[y] = groups.TryGetValue(y, out (bool Continues, bool HasKey) existing)
+                    ? (existing.Continues && continuation, existing.HasKey || hasKey)
+                    : (continuation, hasKey);
                 lastPulse = BigInteger.Max(lastPulse, y + length);
-                if (x > 0 && !Boolean(Get(note, "up")))
+                if (hasKey && !Boolean(Get(note, "up")))
                 {
                     PlaybackNoteKind kind = length.IsZero ? PlaybackNoteKind.Normal : ReadLongKind(Get(note, "t"), commonLongKind);
                     playable.Add((x, new ProgressNote(y, length, kind)));
@@ -214,19 +217,21 @@ internal static partial class BmsonPlaybackParser
                 RegisterPlayable(lane, note);
             }
 
-            KeyValuePair<BigInteger, bool>[] values = groups.ToArray();
+            KeyValuePair<BigInteger, (bool Continues, bool HasKey)>[] values = groups.ToArray();
             PlaybackTime restartTime = default;
             for (int i = 0; i < values.Length; i++)
             {
                 PlaybackTime time = pulseClock.TimeAt(values[i].Key);
-                if (i == 0 || !values[i].Value)
+                if (i == 0 || !values[i].Value.Continues)
                 {
                     restartTime = time;
                 }
 
-                PlaybackTime? end = i + 1 < values.Length && values[i + 1].Value ? pulseClock.TimeAt(values[i + 1].Key) : null;
+                PlaybackTime? end = i + 1 < values.Length && values[i + 1].Value.Continues
+                    ? pulseClock.TimeAt(values[i + 1].Key) : null;
+                BmsAudioRole role = values[i].Value.HasKey ? BmsAudioRole.Key : BmsAudioRole.Bgm;
                 audio.Add(new PlaybackAudioEvent(resourceIndex, time, time - restartTime,
-                    end is PlaybackTime finite ? finite - restartTime : null, end, stableOrder++));
+                    end is PlaybackTime finite ? finite - restartTime : null, end, stableOrder++, role));
             }
         }
         var countPositions = new List<BigInteger>();

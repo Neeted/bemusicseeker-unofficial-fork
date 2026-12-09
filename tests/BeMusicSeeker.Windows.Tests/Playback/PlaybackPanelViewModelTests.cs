@@ -198,6 +198,113 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
+    /// <summary>内蔵の実再生設定から各音量と再生速度・音程を操作し、許可範囲の端とキーの刻み、音量の操作終端での保存を確認します。</summary>
+    /// <remarks>実Viewと実ViewModelの双方向Binding・完了イベントを動かし、保存結果は独立に設定を開いて確認します。音声出力は既存の代替を使います。</remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public void PlaybackPanelView_InternalAudioMenuAdjustsControlsAndCommitsBusVolumes()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = workspace.GetPath("user.config");
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            Settings settings = TestSettingsFactory.OpenSettings(path);
+            settings.Commit((nameof(Settings.uBMplayVolume), 38),
+                (nameof(Settings.InternalPlayerKeyVolume), 67), (nameof(Settings.InternalPlayerBgmVolume), 82));
+            PlaybackPanelViewModel panel = CreatePanel(testSettings, PlaybackPracticeTestSupport.CreatePlayer(), new SettingsPlaybackSettingsStore(() => settings));
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var button = (Button)view.FindName("playerSettingsButton");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+
+                var master = (Slider)view.FindName("playerVolumeSlider");
+                var key = (Slider)view.FindName("playerKeyVolumeSlider");
+                var bgm = (Slider)view.FindName("playerBgmVolumeSlider");
+                var speed = (Slider)view.FindName("playerPlaybackSpeedSlider");
+                var pitch = (Slider)view.FindName("playerPlaybackPitchSlider");
+                Slider.IncreaseSmall.Execute(null, master);
+                Assert.AreEqual(39, panel.PlayerVolume);
+                Slider.MinimizeValue.Execute(null, speed);
+                Assert.AreEqual(0.50, panel.PlaybackSpeed, 0.001);
+                Slider.IncreaseSmall.Execute(null, speed);
+                Assert.AreEqual(0.55, panel.PlaybackSpeed, 0.001);
+                Slider.MaximizeValue.Execute(null, speed);
+                Assert.AreEqual(2.00, panel.PlaybackSpeed, 0.001);
+                Slider.MinimizeValue.Execute(null, pitch);
+                Assert.AreEqual(-12, panel.PlaybackPitch);
+                Slider.IncreaseSmall.Execute(null, pitch);
+                Assert.AreEqual(-11, panel.PlaybackPitch);
+                Slider.MaximizeValue.Execute(null, pitch);
+                Assert.AreEqual(12, panel.PlaybackPitch);
+
+                key.SetCurrentValue(Slider.ValueProperty, 43d);
+                Assert.AreEqual(43, panel.KeyVolume);
+                Assert.AreEqual(67, TestSettingsFactory.OpenSettings(path).InternalPlayerKeyVolume);
+                key.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                Assert.AreEqual(43, TestSettingsFactory.OpenSettings(path).InternalPlayerKeyVolume);
+                Assert.IsTrue(popup.IsOpen);
+
+                Slider.DecreaseSmall.Execute(null, bgm);
+                Assert.AreEqual(81, panel.BgmVolume);
+                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                PresentationSource source = PresentationSource.FromVisual(bgm) ?? throw new AssertFailedException("再生設定が表示されていません。");
+                bgm.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Left) { RoutedEvent = Keyboard.PreviewKeyUpEvent });
+                Assert.AreEqual(81, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.IsTrue(popup.IsOpen);
+
+                bgm.SetCurrentValue(Slider.ValueProperty, 57d);
+                Assert.AreEqual(57, panel.BgmVolume);
+                Assert.AreEqual(81, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler onClosed = (_, _) => closed.TrySetResult();
+                popup.Closed += onClosed;
+                try
+                {
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                    // IsOpen の変更後に HWND が閉じ、Closed で音量が確定します。
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(closed.Task, "playback-audio-menu-closed");
+                }
+                finally { popup.Closed -= onClosed; }
+                Assert.IsFalse(popup.IsOpen);
+                Settings saved = TestSettingsFactory.OpenSettings(path);
+                Assert.AreEqual(39, saved.uBMplayVolume);
+                Assert.AreEqual(43, saved.InternalPlayerKeyVolume);
+                Assert.AreEqual(57, saved.InternalPlayerBgmVolume);
+            }
+            finally
+            {
+                try
+                {
+                    popup.IsOpen = false;
+                    panel.BeginShutdown();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.CloseForShutdown(), "playback-audio-controls-shutdown");
+                }
+                finally
+                {
+                    try { view.DisposePlayerHost(); }
+                    finally
+                    {
+                        try
+                        {
+                            window.Content = null;
+                            window.Close();
+                        }
+                        finally { Livet.DispatcherHelper.UIDispatcher = previousDispatcher; }
+                    }
+                }
+            }
+        });
+    }
+
     /// <summary>停止中に確定した次回BMIIDXViewへ明示開始すると、旧playerの解放中にDispatcherが動いても面要求を失わず、通常配置で実効面と保存状態を一回切り替えます。</summary>
     /// <remarks>実owner・View・DispatcherとBMIIDXViewを接続し、processとwindow操作だけを既存gatewayで代替します。旧Closeの待機中に実UI操作を回収し、要求Taskと面callback自身、後置したUI操作の終端を別々に待ちます。共有WPF資源を回収まで所有するため非並列です。</remarks>
     [TestMethod]
@@ -2060,7 +2167,7 @@ public sealed class PlaybackPanelViewModelTests
         });
     }
 
-    /// <summary>内蔵と3レガシー方式で、対応する早巻きとHS操作を表示し、曲を開始すると操作できることを確認します。</summary>
+    /// <summary>内蔵と3レガシー方式で、停止中と曲の開始後に使える音声設定、早巻き、HS操作を確認します。</summary>
     /// <remarks>実View・Bindingと実レガシーplayerを使い、OSのprocess・window操作だけを代替します。方式の切替は設定画面のケースで確認します。</remarks>
     [TestMethod]
     [DoNotParallelize]
@@ -2136,12 +2243,14 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.IsFalse(forward.IsEnabled);
                 Assert.AreEqual(supportsHighSpeed, highSpeed.IsVisible);
                 if (supportsHighSpeed) { Assert.IsFalse(highSpeed.IsEnabled); }
+                AssertAvailableAudioControls(view, master: true, internalControls: method == "Internal");
 
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "playback-controls-start");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(panel.IsPlaying);
                 Assert.AreEqual(supportsWinding, forward.IsVisible && forward.IsEnabled);
                 Assert.AreEqual(supportsHighSpeed, highSpeed.IsVisible && highSpeed.IsEnabled);
+                AssertAvailableAudioControls(view, master: true, internalControls: method == "Internal");
             }
             finally
             {
@@ -2204,6 +2313,16 @@ public sealed class PlaybackPanelViewModelTests
             {
                 Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
                 scope.ShowAndWaitForContentRendered(window);
+                var popup = (Popup)view.FindName("playerSettingsPopup");
+                var menuButton = (Button)view.FindName("playerSettingsButton");
+                scope.TrackPopup(popup);
+                menuButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, menuButton));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                AssertAvailableAudioControls(view, master: false, internalControls: false);
+                menuButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, menuButton));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
                 var play = (Button)view.FindName("buttonBMSPlayerControlsPlayAndPauseButton");
                 var previous = (Button)view.FindName("buttonBMSPlayerControlsPreviousButton");
                 var stop = (Button)view.FindName("buttonBMSPlayerControlsPlayStopButton");
@@ -2278,6 +2397,17 @@ public sealed class PlaybackPanelViewModelTests
                 }
             }
         });
+    }
+
+    private static void AssertAvailableAudioControls(PlaybackPanelView view, bool master, bool internalControls)
+    {
+        var volume = (Slider)view.FindName("playerVolumeSlider");
+        Assert.AreEqual(master, volume.IsVisible && volume.IsEnabled);
+        foreach (string name in new[] { "playerKeyVolumeSlider", "playerBgmVolumeSlider", "playerPlaybackSpeedSlider", "playerPlaybackPitchSlider" })
+        {
+            var slider = (Slider)view.FindName(name);
+            Assert.AreEqual(internalControls, slider.IsVisible && slider.IsEnabled, name);
+        }
     }
 
     /// <summary>公開の既定構成で500msの実Dispatcherタイマーから再開コマンドへ接続することを確認します。</summary>

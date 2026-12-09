@@ -71,12 +71,13 @@ BMS・bmsonに共通の音声の初期化、機器選択、再生、デバイス
 
 #### 音量の反映
 
-操作中の音量は `PlaybackSettingsStore` が保持し、`IBMSPlayer.VolumeChanged` から現在の音声ランタイムへ直接渡します。次の再生要求が読むスナップショットは、保存済みの音量だけを使います。
+操作中の音量は `PlaybackSettingsStore` が保持します。共通のマスター音量は `IBMSPlayer.VolumeChanged` から現在の音声ランタイムへ渡します。内蔵プレイヤーでは、キー音（KEY）と伴奏（BGM）の音量もそれぞれ0～100%で設定できます。既定は両方100%で、全曲に共通です。
 
 - 設定画面と主画面のスライダーは、操作の終端で音量だけを保存し、重複した終端は再保存しません。保存に失敗した場合は、表示と現在の再生を最新の確定音量へ戻します。終了の開始時にも未確定の最終有効音量を処理し、終了後の新しい通知は表示しません。
 - 現在の音量と、音声セッションの初期化後に音量を適用する順序は、同じ音声ランタイムが所有します。次回の初期化が古い保存音量を捕捉していても、初期化の終端で最新の現在音量を適用します。操作終端の保存と初期化のどちらが先でも、現在音量を巻き戻しません。
 - 初期化と旧セッションの回収の実行中は、音量の設定が現在値を受け付け、ネイティブへの適用を待たずに戻ります。最新値は、その実行段階の終端の後に適用します。
 - スナップショットと初期化結果の要求音量は、捕捉した値を保ちます。操作中の値を、次回の確定設定へ公開しません。
+- KEY・BGMの操作中は、既に鳴っている音と予約済みの音にも現在値を適用します。0%の間も音源とシークの時計は進むため、音量を戻したときはその時点のサンプルから聞こえます。通常の開始と先読み済みの次曲は、最初の発音から現在値を使います。
 
 #### 要求の受付
 
@@ -209,7 +210,11 @@ ASIOとWASAPIは、`BassAudioSession.CallbackOutputHandle` だけを音声の取
 
 テンポ処理を交換するときは、新しい取得元を原子的に公開してから古い資源を解放し、解放を確認できなければ古い取得元へ戻します。
 
-アプリケーションの音量は、DSP・テンポ処理の後のFloat32へ `AudioOutputProcessor` で一度だけ適用します。方式別のBFXやASIOの音量属性は併用しません。初回は指定値を即時に適用し、変更時は5msを最近傍の偶数に丸めたフレーム数Nで線形に変化させます。第1フレームから差分の1/Nずつ進め、第Nフレームで目標に到達します。途中で変更した場合は、直前のフレームの係数を起点にします。
+マスター音量は、DSP・テンポ処理の後のFloat32へ `AudioOutputProcessor` で一度だけ適用します。初回は指定値を即時に適用し、変更時は5msを最近傍の偶数に丸めたフレーム数Nで線形に変化させます。第1フレームから差分の1/Nずつ進め、第Nフレームで目標に到達します。途中で変更した場合は、直前のフレームの係数を起点にします。
+
+内蔵再生のKEY・BGM音量は入力ミキサーで役割ごとに適用します。音源のゲインとスピーカー配置を保ち、発音中の変更は行列の係数を短い時間で滑らかに変えます。変更が聞こえるまでには、既にテンポ処理器と出力機器が取得したPCMの遅延があります。譜面の予約表、変換済みの短音、復号済みPCMは音量操作をまたいで共有します。
+
+内蔵のSPEEDは0.50～2.00倍（0.05刻み、既定1.00）、PITCHは−12～+12半音（1半音刻み、既定0）です。BASS_FXのテンポと音程を独立に変更し、譜面・BGA・シークの共通時計には速度だけを反映します。表示BPMと密度の元データは譜面値です。速度と音程は起動中の再生パネルが保持し、曲の切替、シーク、ループ、一時停止・再開後にも引き継ぎます。次回のアプリ起動では両方とも既定値です。
 
 Windows共有セッションの音量とミュートはWindowsが所有します。初期化で読み戻して書き直さず、アプリケーションのゲインとは独立に合成されます。排他には、この共有の保証を当てはめません。
 
@@ -217,7 +222,7 @@ Windows共有セッションの音量とミュートはWindowsが所有します
 
 - 初期化の前や解放待ちでも設定でき、その操作からロード・列挙・初期化・代替・保存を開始しません。
 - 音声操作を受け付けられない間はネイティブへの反映だけを保留し、有効な音声セッションの完成後に、ミュート時は0、それ以外は音量を適用します。
-- 変換専用の無音機器は[音声変換](audio-conversion.md#変換用の無音セッション)に従います。録音は完成したPCMに正規化・増幅を適用し、再生用の音量・ミュートを参照しません。変換が失敗した場合も、次の譜面へ進む前にネイティブの解放を確認し、`DeviceVolume` の退避・復元は持ちません。
+- 変換専用の無音機器は[音声変換](audio-conversion.md#変換用の無音セッション)に従います。WAVは等倍・元の音程とバランスで合成したPCMに、書出し用の正規化・増幅を適用します。試聴用のマスター・KEY・BGM音量、ミュート、速度・音程から独立しています。変換が失敗した場合も、次の譜面へ進む前にネイティブの解放を確認します。
 
 ### 要求・交渉・観測と設定
 
@@ -522,7 +527,7 @@ bmsonの音声予約表は、実際に出力フレームのあるボイスだけ
 
 `BmsAudioFrameSchedule` は、BGM、可視の1P/2P、ロングノート開始の1P/2Pだけを、解析済みの譜面から列挙します。ロングノート終点、不可視ノート、地雷は発音の対象にしません。予約表は、WAV index、元の `AbsoluteTime` のスナップショット、実効レートへ一度だけ量子化した開始フレーム、同じindexの次回の開始フレーム、安定した順序を保持します。
 
-- 負の時刻はフレーム0に丸めます。同じindexで同じフレームの衝突は、一発音に正規化します。別のindexのエイリアスは別のボイスです。
+- 負の時刻はフレーム0に丸めます。BGMチャンネルをBGM、可視ノートとロングノートの始点をKEYに割り当てます。同じindex・同じフレームでは一発音に正規化し、両方に属する場合は既存の代表時刻と安定順を保ってKEYにします。用途が変わっても同じindexの次の発音が先行音を打ち切ります。同じパスを参照する別のindexは独立します。
 - 音声イベントの正規化は、コンボ、密度、ロングノート終点などの表示状態の更新を変更しません。曲の `Duration` は譜面上の末尾の時刻と音源長から求め、発音イベントだけで短縮しません。
 
 `BmsScheduledAudioMixer` は、WriterとリアルタイムのBMSで、同じ有限のボイス区間と配置の処理を使います。
@@ -533,8 +538,8 @@ bmsonの音声予約表は、実際に出力フレームのあるボイスだけ
 打切り後の実効出力長が50ms以下の発音は、発音ごとのネイティブストリームを作らず、直接合成します。判定は発音ごとで、譜面の密度・名前・形式では切り替えません。同じindexの再発音で短く切られた長い音源も対象です。
 
 - 対象の発音の波形は、音源と音源窓ごとに、対象外のボイスと同じBASSmixの経路(同じSRC品質・行列・音源ゲイン)で先頭の必要な長さだけを一度レンダリングし、入力ミキサーと同じレート・チャンネル配置の表(`BmsDirectVoiceTable`)にします。表は `BMSAutoPlayer.AdoptPreparedSong` が予約表と同時に作り、予約表と同じ寿命で参照を外します。ネイティブ資源を保持せず、永続キャッシュにしません。SRC・行列の計算をアプリ側に複製しません。
-- `BmsScheduledAudioMixer` は、一回の予約範囲に含まれる対象の発音を一つのブロックへ加算し、そのブロックをゲイン1・単位行列の有限ボイスとして絶対フレームへ予約します。ブロックには各発音の打切り後の波形全体を入れ、ブロック同士は重なります。ブロックを分割せず、次の予約へ繰り越す状態を持ちません。
-- 対象外の発音は、発音ごとの有限ボイスとして予約します。加算の順序が変わるため、対象の発音を含む出力には、浮動小数点の最下位桁程度の差があり得ます。
+- `BmsScheduledAudioMixer` は、一回の予約に含まれる短音を、KEYとBGMの各一ブロックへ加算します。一用途だけなら一ブロック、両方を含むなら最大二ブロックです。この上限は一回の予約で新しく作る短音ブロックに適用します。先行予約した複数区間のブロックは同時に保持されます。各発音の打切り後の波形全体を入れ、ブロック同士の重なりを保ちます。音源ゲインは変換済み波形に含まれ、予約後もバス音量を変更できます。Raw・書出しでは両用途を従来どおり一つのブロックへ加算します。
+- 長い発音は個別の有限ボイスとして予約します。途中で用途が変わるbmsonの継続列では、再開の原点から進む同じPCMの二つの読取りに、用途別の相補的な音量変化を与えます。シーク時も同じ原点から読取り位置を復元し、途中で行き来する用途と他の再開列との重なりを保ちます。表示上は一つの発音です。短音の同じ切替は、変換済み波形の該当部分をそれぞれのブロックに割り当てます。
 
 BMSの発音数は、合成前の論理的な発音を `BmsScheduledAudioMixer` が数えます。予約の確定時と制御周期の標本点で、区間 `[StartFrame, EndFrameExclusive)` の中にある発音の数を求め、前回との差分を `BassAudioPlayer.CurrentVoices` と `MaxVoices` へ反映します。直接合成の対象と対象外の両方を数え、ブロックの数は数えません。区間の破棄と予約の失敗の後は、その区間の発音数を残しません。
 
@@ -543,10 +548,10 @@ BMSの発音数は、合成前の論理的な発音を `BmsScheduledAudioMixer` 
 リアルタイム再生では、各区間に `S`(曲の開始フレーム)、`A`(出力の取得を止めている間に得た、現在の入力ミキサーのフレーム)、`origin = A - S` を持ち、イベント `E` を `origin + E.StartFrame` へ絶対予約します。
 
 - 起動・シーク・再起動では、要求された曲のフレーム `S` を現在の入力ミキサーの位置 `A` に対応させてから、`S` と先行予約幅から予約範囲を決めます。先行予約幅は先行するイベントの予約にだけ使い、曲の原点に人工的な先頭の無音を加えません。開始後に遅れたイベントを、即時再生に置き換えません。
-- 先行予約幅は、選択したバックエンドが報告する遅延、一時停止中も含めて実測したコールバックの最大取得、テンポ処理の先読み、速度、制御の周期とボイスの準備時間から計算します。テンポ処理の先読みは `max(4096 入力フレーム, ceil(33 ms × playbackRate × sampleRate))` です。この式を選んだ測定の根拠は[設計判断](../../decisions/audio-library-boundaries.md#テンポ処理の先読み幅)に示します。
+- 先行予約幅は、バックエンドの遅延、実測したコールバックの最大取得、速度・音程の組合せで変わるテンポ処理器の先読み、制御の周期とボイスの準備時間から計算します。コールバックと制御周期を譜面上の時間へ換算する係数は再生速度です。同梱DLLの測定範囲と入力フレームの余裕は[テンポ処理の先読み幅と自然終了](../../decisions/audio-library-boundaries.md#テンポ処理の先読み幅と自然終了)に示します。
 - 先行予約幅のうち制御の周期とボイスの準備時間の項は、両者の和を実時間1秒で頭打ちにしてから、速度とレートを掛けます。他の項には上限を設けません。
 - 一回の予約処理(開始・シーク時の最初の予約、制御周期の補充、速度変更・一時停止解除の予約)は、実時間1秒を時間予算とします。ボイスの準備またはブロックの加算の途中で予算を超えたら、作成済みの音源を解放し、予約の失敗としてコールバック出力の故障を記録して、再生失敗の経路へ渡します。全部を準備してから判定しません。音声変換の予約には予算を適用しません。
-- 速度の範囲0.05～50を維持します。速度を変更するときは、新しい速度の範囲を先行予約してから、同じBMSのテンポストリームの属性を変えます。BMSの速度1でもテンポストリームを保持し、1へ戻すときに、未排出のPCMを捨てて入力ミキサーへ直接切り替えることはしません。
+- 速度または音程を変更するときは、旧設定の出力を続けながら新しい組合せの先行範囲を予約します。出力取得と排他にして実際の入力位置と最大取得量を読み、次の未処理発音が初回取得とDSPの先読みに入る場合は排他を解いて不足分を補充します。必要な発音が揃った位置で同じテンポストリームの両属性と予約済みの取得上限を確定します。最初の準備から最後の確認までの予算は合わせて実時間1秒です。既存の内部速度0.05～50倍に対応し、速度1倍・音程0でもストリームを保持します。
 
 リアルタイムの予約が余裕に含めたコールバックの最大フレーム数も、音声セッションに公開します。
 
@@ -591,8 +596,8 @@ BMSの `SourceStartFrame` は0です。bmsonは、同じ音源の最後の論理
 `BMSPlayer` が再生制御のロックを所有します。一回の制御周期は、取消・再生状態の確認、共通時計から曲内の経過時間を求める処理、音声側の状態確認と予約の補充、`ForwardTo` による時刻・BPM・キュー・コンボ・密度の反映、`Duration` への到達判定までを、同じロックの中で行います。
 
 - 一時停止、シーク、速度変更も同じロックへ直列化し、譜面状態の更新をロックの外に残しません。`Stop` と `Dispose` は取消をロックの内側で要求し、後片付けを含む再生Taskへの合流をロックの外で待ってから、必要なリセットをロックの内側で行います。ネイティブのコールバックは、このロックを取得しません。曲内反復の候補と操作可否は演奏の制御状態が変わったときに変更不能な値として公開し、画面への通知と画面からの参照では再生制御のロックを取得しません。画面で受け付けた反復設定や小節移動は受付時の演奏を対象とし、画面側の再生セッションのロックを解放してから制御します。
-- 表示時刻と自然終了は、一時停止・シーク・速度変更を反映した `BMSPlayer` の共通の経過時間を使い、入力ミキサーの生成位置やバックエンドのバッファの進行では決めません。音声側から別の時刻や完了状態を返しません。リアルタイムのスケジューラーは、発音予約とボイス回収に必要なミキサー位置と曲内のフレームだけを扱い、予約範囲を `Duration` に制限します。
-- [A–Bループ](../ui/playback-panel.md#曲内反復と小節移動)が有効で曲内時刻がBに到達または超過した周期では、自然終了の判定より先に既存のシーク処理でAへ戻り、同じ再生Taskを継続します。Bが `Duration` と一致する場合もこの順序を適用します。それ以外で `Duration` に到達または超過した場合は、表示を `Duration` に揃えてから、ボイスとテンポ処理器の後片付けへ進みます。入力ミキサーは `MixerNonStop` を保って曲全体のEOFへ遷移させず、バックエンドに残る音声の排出は待たないため、残った音の打切りを許容します。`NullDevice` の内部の取得とコールバックの最大ブロックの観測は先行予約にだけ使い、EOFや排出の完了の判定には使いません。
+- 表示時刻と譜面上の曲末は、一時停止・シーク・速度変更を反映する `BMSPlayer` の共通時計で決めます。曲末では表示を `Duration` に固定します。音声側のテンポ・音程処理が末尾のPCMを保持する場合、リアルタイム取得を有界の範囲で続けてから後片付けと自然終了通知へ進みます。この時間に譜面の予約範囲やシークバーの曲長は延びません。物理機器やOSのバッファに残った音声の排出は待ちません。
+- [A–Bループ](../ui/playback-panel.md#曲内反復と小節移動)が有効で曲内時刻がBに達したら、自然終了の判定より先にAへ戻り、同じ再生Taskを継続します。Bが `Duration` と一致する場合も同じです。明示停止、シーク、折返しでは旧区間のテンポ出力を破棄します。
 - 再生Taskと曲の終了の通知は、後片付けの完了後に限ります。取消や、再生・後片付けの失敗を自然終了として通知しません。
 
 ### 曲の再生と解放
@@ -667,6 +672,8 @@ PCMの観測は、`ReadNullOutputFrames` の取得が成功した後にだけ接
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| KEY・BGMの分類、発音中の音量、ミュート解除、継続発音のシーク | `BmsonPlaybackParser`、`BmsAudioFrameSchedule`、`BmsScheduledAudioMixer` | [予約表](../../../tests/BeMusicSeeker.Core.Tests/Playback/BmsAudioFrameScheduleTests.cs)で衝突の役割と継続位置を、[実ミキサー](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.Buses.cs)で波形・音量遷移・論理発音数・解放を確認する。[Writer](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs)は試聴用の音量から独立したWAVを読む。 |
+| 再生速度と音程、設定変更時の予約と曲末のDSP出力 | `BMSAutoPlayer`、`BmsRealtimeAudioScheduler`、`BassAudioPlayer` | [実DLLの音声テスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.Tuning.cs)で準備中の旧設定による出力と入力位置の進行、補充後の初回取得で取り込んだ音、準備と補充の合計予算を確認する。既知の音の周波数・持続時間・発音間隔を測り、設定を保つ場合と曲末で先読み幅が縮む場合の最終音を、無音を追加して長く取得した参照PCMと照合する。[スケジューラー](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)で実DLLが消費した最終入力フレームへの予約を取得前に確認し、再開とシークを検証する。 |
 | 音声結果とリセット理由の言語更新 | `AudioDeviceTestWorkflowOwner.RefreshLocalizedOptionNames` と結果・理由の投影 | `SettingsDialogAudioTests` が成功・代替・失敗・能力照会を、`SettingsWindowCompiledBehaviorTests.AudioPagesBindPlayerCapabilitiesAndIndependentEncodingOptions` が実行回数・候補・実Bindingを確認する。 |
 | WASAPIのFloat32バッファ時間と地域非依存の機器テスト表示 | `BassWasapiNegotiator`、`AudioDeviceTestWorkflowOwner` | `BassWasapiNegotiationTests.WasapiShared_UsesMixShapeAndGetInfoReadbackForResultMixerAndLatency` が16/24/32bit・Floatで10msと端末精度を確認する。`SettingsDialogAudioTests.AudioDeviceTest_BackendFallback_DoesNotChangeEditedAudioValues` が、fr-FRでも16.5と端末精度を表示し、編集設定を保持することを確認する。設定表示とスケジューラーが同じ交渉結果を読む接続は静的に確認する。 |
 | BMS/PMS資源の親参照、同名の別音源がある階層の選択、通常・先読み・WriterのPCM一致、BMP参照 | [`Resources`](../../../BeMusicSeeker/Ribbit/BMS/Resources.cs)、[`BmsAudioResourceLoader`](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioResourceLoader.cs) | [`BMSAutoPlayerInputTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayerInputTests.cs) の `BmsParentResourceReferencesLoadTheIntendedHierarchyPcm`(実在する各階層と7条件)、`NextSongFallbackPreparationAdoptsDecodedResultAfterInputsDisappear`(入力消失後の準備結果の採用)。[`BMSAutoPlayWriterTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs) の `WriterFallbackMatchesDirectHealthySourcePcmAndFrames`(破損wavから正常oggへの代替と直接入力のPCM一致)。[`RibbitBmsFileTimingTests`](../../../tests/BeMusicSeeker.Core.Tests/Chart/RibbitBmsFileTimingTests.cs) の `BmpParentResourceReferenceKeepsTheIntendedHierarchy`(BMP)。候補順とベース名の代替は `AudioFallbackUsesFirstDecodedCandidateAndKeepsItsPcm` / `AudioFallbackExhaustsSubdirectoryBeforeBasenameCandidates` が分担する。 |
@@ -704,9 +711,9 @@ PCMの観測は、`ReadNullOutputFrames` の取得が成功した後にだけ接
 | `Ready` の後の一回の登録と、一時停止・一覧・モードの変更で再登録しないこと | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackChartQueue`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackChartQueue.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) の `InternalReady_StartsNextPreparationBeforeCompletionOrUiPublication` と `SongStart_PreparesOnceAndUsesLiveTargetAfterListAndModeChanges`。 |
 | BMSイベントの予約表、絶対フレームの予約、再発音、制御ロック、シーク、再起動、一時停止、速度、コールバックの故障、Duration到達と後片付け | [`BmsAudioFrameSchedule`](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioFrameSchedule.cs)、[`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、[`BmsRealtimeAudioScheduler`](../../../BeMusicSeeker/Ribbit/BMS/BmsRealtimeAudioScheduler.cs)、[`BMSPlayer`](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[`BMSAutoPlayer`](../../../BeMusicSeeker/Ribbit/BMS/BMSAutoPlayer.cs)、[`BassAudioPlayer`](../../../BeMusicSeeker/Ribbit/Media/BassAudioPlayer.cs)、[`BassAudioSession`](../../../BeMusicSeeker/Ribbit/Media/Audio/BassAudioSession.cs) | [`AudioFrameMathTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/AudioFrameMathTests.cs)、[`BmsAudioFrameScheduleTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BmsAudioFrameScheduleTests.cs)、[`BmsRealtimeAudioSchedulerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)、[`BMSPlayerControlTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs)、[`BassAudioSessionTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BassAudioSessionTests.cs) が、独立したフレームの期待値、Writer／リアルタイムの先頭PCM、`SeekSegment_RestoresOnlyHalfOpenActiveVoicesAtTheirSourceGrid` の音源格子、`InternalPlayerRestart_RebasesAtCurrentMixerFrameWithoutArtificialSilence` の再起動、一時停止中の取得の停止、速度の境界と切替、共通時計と譜面状態の適用の競合、ネイティブコールバックの独立、後片付けと停止Taskの合流、同時に開始する群の確定の失敗と進行中のコールバックの無音化を確認する。[`Start_UsesDurationClockForNonFrameAlignedNaturalCompletion`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs) が `Duration` の未満・到達・超過を、[`InternalPlayer_NotifiesExitOnceAfterNaturalPlaybackCleanupCompletes`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs) が後片付けの後の通知を、[`PlaybackPanel_PlayerExitAdvancesExactlyOnceToTheNextChart`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) が次の曲への移行を確認する。 |
 | 先行予約幅の頭打ちと、一回の予約処理の時間予算 | [`BmsRealtimeAudioScheduler`](../../../BeMusicSeeker/Ribbit/BMS/BmsRealtimeAudioScheduler.cs)、[`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs) の `BmsReservationBudget` | [`BmsRealtimeAudioSchedulerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs) の `ControlIntervalAndPreparationLeadIsCappedAtOneSecondOfWallClock` が、偽の時計で制御間隔を5秒にし、速度1と2で予約される開始フレームの範囲を確認する。`ReservationExceedingTheTimeBudgetFailsMidPreparationAndReleasesCreatedSources` と `ReservationWithinTheTimeBudgetSucceeds` が、開始・シーク・制御周期・速度変更・一時停止解除の各入口で、1.1秒では準備の途中の失敗・故障の記録・所有ハンドル数の復帰・発音数0を、0.9秒では成功を確認する。失敗後の終端は既存の再生失敗のテストが担当する。音声変換に予算を渡さないことは静的に確認する。 |
-| 短い発音の直接合成、変換済みの波形の表、シーク復元、論理的な発音数 | [`BmsDirectVoiceTable`](../../../BeMusicSeeker/Ribbit/BMS/BmsDirectVoiceTable.cs)、[`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、`BMSAutoPlayer.AdoptPreparedSong`、`BassAudioPlayer.AdjustScheduledVoiceCount` | `BmsRealtimeAudioSchedulerTests` の `DenseShortVoices_MatchIndependentDirectSumInWriterAndRealtime` が、1フレーム音源を1フレーム間隔で連続させ64フレーム音源と長い音源を重ねた譜面で、音声変換とリアルタイムの出力を独立に直接加算したPCMと照合する。`DenseShortVoices_ReserveOneNativeVoicePerReservationAndCountLogicalVoices` が、予約一回あたりのブロックが高々一つであること、ハンドル数の復帰、各制御周期の後の発音数を確認する。`DenseShortVoices_SeekRestoresCrossingVoicesFromTheirOutputFrame` が、44.1kHzの音源でシーク後のPCMがシークなしの出力と一致することと発音数を、`DenseShortVoices_ClearLogicalVoicesAfterReservationFailure` が失敗後の発音数0を確認する。[`BMSAutoPlayWriterTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs) の `Write_DirectlyMixesAShortCutVoiceWithTheSamePcmAsAFreshVoice` が、再発音で切られた44.1kHzの音源の先頭が単独の出力と一致することを、`Write_UsesCeilingFiniteSourceFramesForEveryAudioEventGroup` が441フレームの音源の出力長480と最終フレームの非零を確認する。[`NullOutputPlaybackRuntimeTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/NullOutputPlaybackRuntimeTests.cs) の `DenseShortVoices_PlayToTheEndWithoutFailureAndShowTheLogicalVoiceCount` が、明示無音の実時間再生で自然終了・故障なし・表示の発音数を確認する。50msの境界、永続キャッシュにしないこと、SRCをアプリ側に複製しないことは静的に確認する。実機の音声機器での再生は自動テストで確認していない。 |
+| 短い発音の直接合成、変換済みの波形の表、シーク復元、論理的な発音数 | [`BmsDirectVoiceTable`](../../../BeMusicSeeker/Ribbit/BMS/BmsDirectVoiceTable.cs)、[`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、`BMSAutoPlayer.AdoptPreparedSong`、`BassAudioPlayer.AdjustScheduledVoiceCount` | `BmsRealtimeAudioSchedulerTests` の `DenseShortVoices_MatchIndependentDirectSumInWriterAndRealtime` が、1フレーム音源を1フレーム間隔で連続させ64フレーム音源と長い音源を重ねた譜面で、音声変換とリアルタイムの出力を独立に直接加算したPCMと照合する。`DenseShortVoices_ReserveOneNativeVoicePerReservationAndCountLogicalVoices` が、単一用途で予約一回あたりのブロックが高々一つであること、ハンドル数の復帰、各制御周期の後の発音数を確認する。`DenseShortVoices_SeekRestoresCrossingVoicesFromTheirOutputFrame` が、44.1kHzの音源でシーク後のPCMがシークなしの出力と一致することと発音数を、`DenseShortVoices_ClearLogicalVoicesAfterReservationFailure` が失敗後の発音数0を確認する。[`BMSAutoPlayWriterTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs) の `Write_DirectlyMixesAShortCutVoiceWithTheSamePcmAsAFreshVoice` が、再発音で切られた44.1kHzの音源の先頭が単独の出力と一致することを、`Write_UsesCeilingFiniteSourceFramesForEveryAudioEventGroup` が441フレームの音源の出力長480と最終フレームの非零を確認する。[`NullOutputPlaybackRuntimeTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/NullOutputPlaybackRuntimeTests.cs) の `DenseShortVoices_PlayToTheEndWithoutFailureAndShowTheLogicalVoiceCount` が、明示無音の実時間再生で自然終了・故障なし・表示の発音数を確認する。50msの境界、永続キャッシュにしないこと、SRCをアプリ側に複製しないことは静的に確認する。実機の音声機器での再生は自動テストで確認していない。 |
 | シーク時の表示統計・制御と途中発音の検索 | [`BMSPlayerDisplayIndex`](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayerDisplayIndex.cs)、[`BmsAudioFrameSchedule`](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioFrameSchedule.cs) | [`BMSPlayerControlTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs) が前進・シークでの小節、BPM、STOP、コンボ、瞬間密度と表示用tickへの丸めを、[`BmsAudioFrameScheduleTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/BmsAudioFrameScheduleTests.cs) が終了済みの短音をまたぐ複数の発音の順序・打切り・EOFを照合します。[`BmsPlayerSeekPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Playback/BmsPlayerSeekPerformanceTests.cs) は8,192件と524,288件の可視打点で、区間をまたぐ前進・表示シーク・音声の初回予約・一時停止中のシークを個別に測定します。 |
-| 高密度BMSの先行予約幅、テンポ出力、共有PCM、同時ボイス・ネイティブハンドル、予約の余裕と処理時間 | [`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、[`BmsRealtimeAudioScheduler`](../../../BeMusicSeeker/Ribbit/BMS/BmsRealtimeAudioScheduler.cs) | [`AudioMixerPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Playback/AudioMixerPerformanceTests.cs) が、高密度・短い長音・再発音・エイリアスを8chの入力ミキサーで速度50の予約条件下に測り、同じ譜面を2chの本番テンポグラフへ通して実出力を取得する。`DenseShortVoiceWorkload_ReportsWriterSynthesisReservationAndVoiceCounts` が、1フレーム音源を毎フレーム鳴らす譜面で、音声変換の合成時間、制御周期あたりの予約時間、ネイティブのボイス数、論理的な発音数を記録する。共有PCMのバイト数、ボイス数と解放、余裕、準備・確定・ネイティブロックの時間分布を出力し、固定の性能の合否値は設けない。 |
+| 高密度BMSの先行予約幅、テンポ出力、共有PCM、同時ボイス・ネイティブハンドル、予約の余裕と処理時間 | [`BmsScheduledAudioMixer`](../../../BeMusicSeeker/Ribbit/BMS/BmsScheduledAudioMixer.cs)、[`BmsRealtimeAudioScheduler`](../../../BeMusicSeeker/Ribbit/BMS/BmsRealtimeAudioScheduler.cs) | [`AudioMixerPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Playback/AudioMixerPerformanceTests.cs) が、高密度・短い長音・再発音・エイリアスを8chの入力ミキサーで速度50の予約条件下に測り、同じ譜面を2chの本番テンポグラフへ通して実出力を取得する。`DenseShortVoiceWorkload_ReportsWriterSynthesisReservationAndVoiceCounts` が、1フレーム音源を毎フレーム鳴らす譜面で、全240,000発音の予約、最大17音の同時発音、KEY・BGMを合わせて一回の予約で最大二つの短音ブロックとなることを確認し、音声変換の合成時間、制御周期あたりの予約時間と先行予約中のネイティブボイス数を記録する。共有PCMのバイト数、ボイス数と解放、余裕、準備・確定・ネイティブロックの時間分布を出力し、固定の性能の合否値は設けない。 |
 | SRC品質6の信号基準、有限終端、最初と再開の信号、float加算 | [`BassMixerSourceController`](../../../BeMusicSeeker/Ribbit/Media/Audio/BassMixerSourceController.cs) | [`AudioMixerSignalTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/AudioMixerSignalTests.cs) が実DLLで検査する。`NativeMixer_SrcToneAmplitudeStaysWithinPointZeroOneDecibel` は品質6の44.1↔48kHzと48↔96kHzで、1/5/10/18kHzの振幅差が0.01 dB以下であること、`NativeMixer_DownsamplingRejectsThirtyToFortyTwoKilohertzAliasesBelowMinusNinetyDecibels` は96→48kHzで30/36/42kHz入力のエイリアスが−90 dB以下であることを確認する。`NativeMixer_FiniteSourceEndsAtTheCeilingRateRatioFrame` が、全品質の有限入力の最終フレームを数学的な切上げの期待値と比較する。 |
 | 既定SRC2の周波数特性と処理負荷の測定 | 同じ本番の音源・ミキサーの無音機器経路 | [`AudioMixerPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Playback/AudioMixerPerformanceTests.cs) の `DefaultSrcFrequencyResponse_RecordsAllThirtyFiveConditions` が、振幅0.5・1秒の正弦波の中央0.5秒を測り、44.1↔48、48↔96、44.1/48→192/384kHzでの1/5/10/18kHzの符号つき振幅差と、96→48kHzでの同じ入力に対するエイリアスを、入力振幅比のdBで全件記録する。測定の完了と有限値だけを検査し、値の大小は合否にしない。同率の短尺・128音源・120秒音源の処理に加え、44.1/48kHz各64音源・各2秒を192kHzへ256フレーム単位で取得し、読込み・発音・取得・プレイヤーの解放を3反復で測る。実際に読み戻した1スレッドを条件へ記録し、従来の4スレッドの測定と区別する。生成・初期化・作業バッファ・セッションの解放は時間の測定の外とし、マネージドの割当量を総メモリ量とは扱わない。品質や処理時間に合否の閾値は設けず、同じ環境での比較なしに速度の改善を主張しない。 |
 | 5msの共通ゲイン、コールバックの短い読取りと故障の引渡し | [`AudioOutputProcessor`](../../../BeMusicSeeker/Ribbit/Media/Audio/AudioOutputProcessor.cs)、[`AudioPcmRenderer`](../../../BeMusicSeeker/Ribbit/Media/Audio/AudioPcmRenderer.cs) | [`AudioOutputProcessorTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/AudioOutputProcessorTests.cs)、[`AudioPcmRendererTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/AudioPcmRendererTests.cs)、`BassAudioSessionTests` |

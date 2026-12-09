@@ -7,6 +7,20 @@ using Ribbit.Media.Audio;
 
 namespace Ribbit.BMS;
 
+/// <summary>内蔵再生で発音を振り分ける音量の系統です。</summary>
+internal enum BmsAudioRole
+{
+    /// <summary>背景音に対応します。</summary>
+    Bgm,
+    /// <summary>キー音に対応します。</summary>
+    Key
+}
+
+/// <summary>同じ発音と音源の読取り位置を保ったまま、音声の系統を切り替える境界です。</summary>
+/// <param name="SongFrame">新しい系統を適用し始める曲の絶対frameです。</param>
+/// <param name="Role">この境界から適用する音声の系統です。</param>
+internal readonly record struct BmsAudioRoleChange(long SongFrame, BmsAudioRole Role);
+
 /// <summary>一つの独立voiceを出力開始・source窓・実出力終端で固定します。BMSの未解決終端は従来規則で算出します。</summary>
 /// <param name="WavIndex">共有PCMのindexです。voice排他の識別とは分けます。</param>
 /// <param name="AbsoluteTime">表示・診断向け整数tick時刻です。bmsonのframe化には使いません。</param>
@@ -16,6 +30,8 @@ namespace Ribbit.BMS;
 /// <param name="SourceStartFrame">共有PCM内の絶対開始位置です。</param>
 /// <param name="SourceEndFrame">bmsonの有限source終端です。BMSのnullは元EOFです。</param>
 /// <param name="EndFrame">音源の準備時に解決した排他的な出力終端です。bmsonでは曲長とWriterにも使います。</param>
+/// <param name="Role">先頭の出力frameの音声の系統です。</param>
+/// <param name="RoleChanges">先頭より後から終端より前までの、昇順の曲絶対frameによる系統の切替です。切替frameから新しい系統を使い、切替がない場合はnullです。</param>
 internal readonly record struct BmsAudioFrameEvent(
     int WavIndex,
     TimeSpan AbsoluteTime,
@@ -24,7 +40,9 @@ internal readonly record struct BmsAudioFrameEvent(
     long StableOrder,
     long SourceStartFrame = 0,
     long? SourceEndFrame = null,
-    long? EndFrame = null);
+    long? EndFrame = null,
+    BmsAudioRole Role = BmsAudioRole.Bgm,
+    IReadOnlyList<BmsAudioRoleChange>? RoleChanges = null);
 
 /// <summary>譜面の発音対象を実効sample rateへ一度だけ量子化した変更不能scheduleです。</summary>
 internal sealed class BmsAudioFrameSchedule
@@ -72,7 +90,7 @@ internal sealed class BmsAudioFrameSchedule
     /// <summary>音声イベントが参照するWAV indexを昇順で取得します。</summary>
     internal static int[] GetRequiredAudioIndices(BMSFile bms) =>
         EnumerateAudioNotes(bms)
-            .Select(note => note.Index)
+            .Select(item => item.Note.Index)
             .Distinct()
             .Order()
             .ToArray();
@@ -93,7 +111,7 @@ internal sealed class BmsAudioFrameSchedule
 
         var candidates = new List<BmsAudioFrameEvent>();
         long stableOrder = 0;
-        foreach (BMSFile.Chart.Note note in EnumerateAudioNotes(bms))
+        foreach ((BMSFile.Chart.Note note, BmsAudioRole role) in EnumerateAudioNotes(bms))
         {
             TimeSpan absoluteTime = note.AbsoluteTime;
             TimeSpan clampedTime = absoluteTime < TimeSpan.Zero ? TimeSpan.Zero : absoluteTime;
@@ -102,7 +120,8 @@ internal sealed class BmsAudioFrameSchedule
                 absoluteTime,
                 AudioFrameMath.TimeToFrame(clampedTime, sampleRate),
                 null,
-                stableOrder++));
+                stableOrder++,
+                Role: role));
         }
 
         candidates.Sort(static (left, right) =>
@@ -120,22 +139,30 @@ internal sealed class BmsAudioFrameSchedule
         });
 
         var unique = new List<BmsAudioFrameEvent>(candidates.Count);
-        var seen = new HashSet<(int WavIndex, long StartFrame)>();
+        var eventIndexByWav = new Dictionary<int, int>();
         foreach (BmsAudioFrameEvent candidate in candidates)
         {
-            if (seen.Add((candidate.WavIndex, candidate.StartFrame)))
+            if (eventIndexByWav.TryGetValue(candidate.WavIndex, out int previousIndex)
+                && unique[previousIndex].StartFrame == candidate.StartFrame)
             {
-                unique.Add(candidate);
+                // 先に採った元時刻と順序を保ち、キー音を含む場合は音量の系統だけを更新する。
+                if (candidate.Role == BmsAudioRole.Key)
+                {
+                    unique[previousIndex] = unique[previousIndex] with { Role = BmsAudioRole.Key };
+                }
+                continue;
             }
+            eventIndexByWav[candidate.WavIndex] = unique.Count;
+            unique.Add(candidate);
         }
 
-        var nextStartByIndex = new Dictionary<int, long>();
+        eventIndexByWav.Clear();
         var normalized = new BmsAudioFrameEvent[unique.Count];
         for (int index = unique.Count - 1; index >= 0; index--)
         {
             BmsAudioFrameEvent item = unique[index];
-            long? nextStart = nextStartByIndex.TryGetValue(item.WavIndex, out long nextFrame)
-                ? nextFrame
+            long? nextStart = eventIndexByWav.TryGetValue(item.WavIndex, out int nextIndex)
+                ? unique[nextIndex].StartFrame
                 : null;
             item = item with { NextSameIndexStartFrame = nextStart };
             if (resources != null && (uint)item.WavIndex < (uint)resources.Count)
@@ -148,13 +175,13 @@ internal sealed class BmsAudioFrameSchedule
                 }
             }
             normalized[index] = item;
-            nextStartByIndex[item.WavIndex] = item.StartFrame;
+            eventIndexByWav[item.WavIndex] = index;
         }
 
         return new BmsAudioFrameSchedule(sampleRate, normalized);
     }
 
-    /// <summary>準備済みの音源から発音の終端を解決します。bmsonでは継続列を量子化前に連結し、実出力のないvoiceを除きます。</summary>
+    /// <summary>準備済みの音源から発音の終端を解決します。bmsonでは継続列を量子化前に連結し、出力範囲に残る音声系統の切替を確定します。</summary>
     internal static BmsAudioFrameSchedule Create(PlaybackChart chart, int sampleRate, IReadOnlyList<BmsAudioResource?> resources)
     {
         ArgumentNullException.ThrowIfNull(chart);
@@ -165,7 +192,7 @@ internal sealed class BmsAudioFrameSchedule
         }
 
         var resolved = new List<BmsAudioFrameEvent>(chart.AudioEvents.Count);
-        foreach (PlaybackAudioEvent item in CoalesceContinuationRuns(chart.AudioEvents))
+        foreach ((PlaybackAudioEvent item, List<(PlaybackTime Time, BmsAudioRole Role)> roleChanges) in CoalesceContinuationRuns(chart.AudioEvents))
         {
             long start = item.Start.ToOutputFrame(sampleRate);
             BmsAudioResource? resource = resources[item.ResourceIndex];
@@ -186,35 +213,79 @@ internal sealed class BmsAudioFrameSchedule
             {
                 continue;
             }
+            BmsAudioRole role = item.Role;
+            IReadOnlyList<BmsAudioRoleChange>? frameRoleChanges = ResolveRoleChanges(roleChanges, sampleRate, start, end, ref role);
             resolved.Add(new BmsAudioFrameEvent(item.ResourceIndex, item.Start.ToTimeSpan(), start, null,
-                item.StableOrder, sourceStart, sourceEnd, end));
+                item.StableOrder, sourceStart, sourceEnd, end, role, frameRoleChanges));
         }
         return new BmsAudioFrameSchedule(sampleRate, resolved.OrderBy(item => item.StartFrame)
             .ThenBy(item => item.StableOrder).ToArray());
     }
 
-    /// <summary>同じ元channelと再開原点を持つ連続sliceを、空source判定やframe丸めより前にまとめます。</summary>
-    private static IReadOnlyList<PlaybackAudioEvent> CoalesceContinuationRuns(IReadOnlyList<PlaybackAudioEvent> slices)
+    /// <summary>同じ元channelと再開原点を持つ連続sliceをまとめ、音声系統の切替時刻を丸めずに保持します。</summary>
+    private static List<(PlaybackAudioEvent Audio, List<(PlaybackTime Time, BmsAudioRole Role)>? RoleChanges)> CoalesceContinuationRuns(
+        IReadOnlyList<PlaybackAudioEvent> slices)
     {
-        var runs = new List<PlaybackAudioEvent>(slices.Count);
+        var runs = new List<(PlaybackAudioEvent, List<(PlaybackTime Time, BmsAudioRole Role)>?)>(slices.Count);
         var lastRunByChannel = new Dictionary<int, int>();
         foreach (PlaybackAudioEvent slice in slices)
         {
             if (lastRunByChannel.TryGetValue(slice.ResourceIndex, out int runIndex))
             {
-                PlaybackAudioEvent run = runs[runIndex];
+                (PlaybackAudioEvent run, List<(PlaybackTime Time, BmsAudioRole Role)> roleChanges) = runs[runIndex];
                 if (run.End is PlaybackTime end && end == slice.Start
                     && run.SourceEnd is PlaybackTime sourceEnd && sourceEnd == slice.SourceStart
                     && run.Start - run.SourceStart == slice.Start - slice.SourceStart)
                 {
-                    runs[runIndex] = run with { End = slice.End, SourceEnd = slice.SourceEnd };
+                    BmsAudioRole lastRole = roleChanges is null ? run.Role : roleChanges[^1].Role;
+                    if (slice.Role != lastRole)
+                    {
+                        (roleChanges ??= []).Add((slice.Start, slice.Role));
+                    }
+                    runs[runIndex] = (run with { End = slice.End, SourceEnd = slice.SourceEnd }, roleChanges);
                     continue;
                 }
             }
             lastRunByChannel[slice.ResourceIndex] = runs.Count;
-            runs.Add(slice);
+            runs.Add((slice, null));
         }
         return runs;
+    }
+
+    private static IReadOnlyList<BmsAudioRoleChange>? ResolveRoleChanges(
+        List<(PlaybackTime Time, BmsAudioRole Role)>? roleChanges, int sampleRate, long start, long end, ref BmsAudioRole role)
+    {
+        if (roleChanges is null)
+        {
+            return null;
+        }
+
+        List<BmsAudioRoleChange>? resolved = null;
+        foreach ((PlaybackTime time, BmsAudioRole nextRole) in roleChanges)
+        {
+            long frame = time.ToOutputFrame(sampleRate);
+            if (frame >= end)
+            {
+                break;
+            }
+            if (frame == start)
+            {
+                role = nextRole;
+                continue;
+            }
+
+            // 同じframeへ丸めた場合は最後の系統が有効です。直前の系統に戻る場合は切替自体が消えます。
+            if (resolved is { Count: > 0 } && resolved[^1].SongFrame == frame)
+            {
+                resolved.RemoveAt(resolved.Count - 1);
+            }
+            BmsAudioRole previousRole = resolved is { Count: > 0 } ? resolved[^1].Role : role;
+            if (nextRole != previousRole)
+            {
+                (resolved ??= []).Add(new BmsAudioRoleChange(frame, nextRole));
+            }
+        }
+        return resolved is { Count: > 0 } ? resolved.AsReadOnly() : null;
     }
 
     /// <summary>発音の打切り後の実出力終端を、予約・復元・直接合成の判定で共通に求めます。</summary>
@@ -316,21 +387,21 @@ internal sealed class BmsAudioFrameSchedule
         return low;
     }
 
-    /// <summary>採用時計で配送される発音対象五群を、譜面順・レーン順で列挙します。</summary>
-    internal static IEnumerable<BMSFile.Chart.Note> EnumerateAudioNotes(BMSFile bms)
+    /// <summary>採用時計で配送される発音対象五群を、音声の系統とともに譜面順・レーン順で列挙します。</summary>
+    internal static IEnumerable<(BMSFile.Chart.Note Note, BmsAudioRole Role)> EnumerateAudioNotes(BMSFile bms)
     {
         ArgumentNullException.ThrowIfNull(bms);
-        IEnumerable<BMSFile.Chart.Note> notes = EnumerateBmsAudioNotes(bms.Measures);
+        IEnumerable<(BMSFile.Chart.Note Note, BmsAudioRole Role)> notes = EnumerateBmsAudioNotes(bms.Measures);
         return bms.Lr2Clock is Lr2PlaybackClock clock
-            ? notes.Where(note => clock.IsDispatched(note.AbsoluteTime))
+            ? notes.Where(item => clock.IsDispatched(item.Note.AbsoluteTime))
             : notes;
     }
 
-    private static IEnumerable<BMSFile.Chart.Note> EnumerateBmsAudioNotes(BMSFile.Measure measures)
+    private static IEnumerable<(BMSFile.Chart.Note Note, BmsAudioRole Role)> EnumerateBmsAudioNotes(BMSFile.Measure measures)
     {
         foreach (BMSFile.Chart.Note note in measures.BgmNotes)
         {
-            yield return note;
+            yield return (note, BmsAudioRole.Bgm);
         }
         foreach (BMSFile.Measure.AllNotes lane in measures.LongNotes1P)
         {
@@ -338,7 +409,7 @@ internal sealed class BmsAudioFrameSchedule
             {
                 if (((uint)note.Type & 0xFFFFFFF0u) == 80u)
                 {
-                    yield return note;
+                    yield return (note, BmsAudioRole.Key);
                 }
             }
         }
@@ -348,7 +419,7 @@ internal sealed class BmsAudioFrameSchedule
             {
                 if (((uint)note.Type & 0xFFFFFFF0u) == 96u)
                 {
-                    yield return note;
+                    yield return (note, BmsAudioRole.Key);
                 }
             }
         }
@@ -356,14 +427,14 @@ internal sealed class BmsAudioFrameSchedule
         {
             foreach (BMSFile.Chart.Note note in lane)
             {
-                yield return note;
+                yield return (note, BmsAudioRole.Key);
             }
         }
         foreach (BMSFile.Measure.AllNotes lane in measures.VisibleNotes2P)
         {
             foreach (BMSFile.Chart.Note note in lane)
             {
-                yield return note;
+                yield return (note, BmsAudioRole.Key);
             }
         }
     }

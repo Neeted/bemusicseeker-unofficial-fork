@@ -134,6 +134,37 @@ public sealed class BmsonPlaybackParserTests
     }
 
     /// <summary>
+    /// 同じyでKEYを含む組は、upや表示上の競合で採用されなくてもKEYとし、c=falseによる再開を独立に解決する。
+    /// </summary>
+    [TestMethod]
+    public void SoundRolesUseAllNotesAtThePulseIndependentlyOfRestartsAndDisplay()
+    {
+        PlaybackChart chart = Parse("""
+            {"info":{"init_bpm":120},"sound_channels":[
+              {"notes":[
+                {"y":0,"x":1,"l":240},{"y":60,"x":1,"c":true},
+                {"y":120,"x":0,"c":true},{"y":180,"x":null,"c":true},
+                {"y":240,"x":1,"c":true,"up":true},{"y":240,"x":0},{"y":360,"c":true}
+              ]},
+              {"notes":[{"y":0,"x":1}]}
+            ]}
+            """);
+        (int Channel, long SongTicks, long SourceTicks, BmsAudioRole Role)[] expected =
+        [
+            (0, 0, 0, BmsAudioRole.Key),
+            (1, 0, 0, BmsAudioRole.Key),
+            (0, 1250000, 1250000, BmsAudioRole.Key),
+            (0, 2500000, 2500000, BmsAudioRole.Bgm),
+            (0, 3750000, 3750000, BmsAudioRole.Bgm),
+            (0, 5000000, 0, BmsAudioRole.Key),
+            (0, 7500000, 2500000, BmsAudioRole.Bgm)
+        ];
+        CollectionAssert.AreEqual(expected, chart.AudioEvents.Select(item =>
+            (item.ResourceIndex, item.Start.ToTimeSpan().Ticks, item.SourceStart.ToTimeSpan().Ticks, item.Role)).ToArray());
+        Assert.AreEqual(2, chart.TotalNoteCount);
+    }
+
+    /// <summary>
     /// 十進BPM変更とSTOPの合成誤差を固定格子の許容範囲に収め、区間ごとの丸め誤差の過剰な累積を検出する。
     /// </summary>
     [TestMethod]

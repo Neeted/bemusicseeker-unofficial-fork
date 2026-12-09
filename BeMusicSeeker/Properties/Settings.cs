@@ -636,6 +636,16 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>内蔵プレイヤーで全曲に共通するキー音の音量です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("100")]
+    public int InternalPlayerKeyVolume => Math.Clamp((int)this[nameof(InternalPlayerKeyVolume)], 0, 100);
+
+    /// <summary>内蔵プレイヤーで全曲に共通するBGMの音量です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("100")]
+    public int InternalPlayerBgmVolume => Math.Clamp((int)this[nameof(InternalPlayerBgmVolume)], 0, 100);
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("True")]

@@ -1152,6 +1152,21 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Player_PracticeRepeat" xml:space="preserve">
     <value>A–B ループ</value>
   </data>
+  <data name="Playback_audio_master" xml:space="preserve">
+    <value>マスター</value>
+  </data>
+  <data name="Playback_audio_key" xml:space="preserve">
+    <value>キー音</value>
+  </data>
+  <data name="Playback_audio_bgm" xml:space="preserve">
+    <value>BGM</value>
+  </data>
+  <data name="Playback_audio_speed" xml:space="preserve">
+    <value>再生速度</value>
+  </data>
+  <data name="Playback_audio_pitch" xml:space="preserve">
+    <value>音程</value>
+  </data>
   <data name="Player_PracticePreviousMeasure" xml:space="preserve">
     <value>前の小節</value>
   </data>

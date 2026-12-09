@@ -106,7 +106,7 @@ public partial class PlaybackPanelView : UserControl
         InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
         playerSettingsScroll.LayoutUpdated -= FitSkinSettingsHeight;
         viewerSettingsEditor.SkinSettingsItems.MouseWheel -= PlayerSettingsSkinMouseWheel;
-        CompletePlayerVolumeInput(playerVolumeSlider);
+        CompletePlayerVolumeInput(playerSettingsPopup);
         playerSettingsPopup.DataContext = null;
     }
 
@@ -174,10 +174,7 @@ public partial class PlaybackPanelView : UserControl
         }
     }
 
-    private void PlayerVolumeDragCompleted(object sender, DragCompletedEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeUnloaded(object sender, RoutedEventArgs e) => CompletePlayerVolumeInput(sender);
+    private void PlayerVolumeInputCompleted(object sender, RoutedEventArgs e) => CompletePlayerVolumeInput(sender);
 
     private void PlayerVolumeKeyUp(object sender, KeyEventArgs e)
     {
@@ -187,11 +184,14 @@ public partial class PlaybackPanelView : UserControl
 
     private static void CompletePlayerVolumeInput(object sender)
     {
-        if (sender is Slider { DataContext: PlaybackPanelViewModel panel } slider)
+        if (sender is FrameworkElement { DataContext: PlaybackPanelViewModel panel })
         {
-            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateSource();
+            // 操作中の候補は双方向Bindingで反映済みです。終端では設定の確定だけを要求します。
             panel.CompleteVolumeAdjustment();
-            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
+            if (sender is Slider slider)
+            {
+                slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
+            }
         }
     }
 

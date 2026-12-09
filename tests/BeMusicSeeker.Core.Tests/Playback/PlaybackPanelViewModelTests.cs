@@ -5907,6 +5907,9 @@ public sealed class PlaybackPanelViewModelTests
                 supportsBmson: false, allowsTemporaryInstall: false);
 
             Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
+            Assert.IsTrue(panel.ShowsInternalAudioControls);
+            panel.PlaybackSpeed = 0.75d;
+            panel.PlaybackPitch = -4;
             Assert.IsTrue(panel.SupportsAbsoluteSeek);
             Assert.IsTrue(panel.CanSeekToPosition);
             Assert.IsFalse(panel.CanChangeHighSpeed);
@@ -5920,6 +5923,7 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StopPlayback(closeProcess: true);
 
             Assert.AreEqual(PlaybackPlayerKind.Ubmplay, panel.ControlsPlayerKind);
+            Assert.IsFalse(panel.ShowsInternalAudioControls);
             Assert.IsFalse(panel.UsesUbMplay, "実プレイヤーは置換されていません。");
             Assert.IsTrue(panel.CanSeek);
             Assert.IsFalse(panel.SupportsAbsoluteSeek);
@@ -5937,8 +5941,18 @@ public sealed class PlaybackPanelViewModelTests
                 nameof(PlaybackPanelViewModel.ControlsPlayerKind), nameof(PlaybackPanelViewModel.SupportsAbsoluteSeek),
                 nameof(PlaybackPanelViewModel.CanSeekToPosition), nameof(PlaybackPanelViewModel.CanChangeHighSpeed),
                 nameof(PlaybackPanelViewModel.CanShowEffect), nameof(PlaybackPanelViewModel.IsInfoAvailable),
-                nameof(PlaybackPanelViewModel.IsPlaybackReady)
+                nameof(PlaybackPanelViewModel.IsPlaybackReady), nameof(PlaybackPanelViewModel.ShowsInternalAudioControls)
             }, changed.ToArray());
+            await panel.ReplacePlayerAsync(CreateUbmPlayer(workspace.RootDirectory));
+            Assert.IsTrue(panel.UsesUbMplay);
+            Assert.IsFalse(panel.ShowsInternalAudioControls);
+            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal,
+                () => throw new AssertFailedException("設定の確定はファクトリを実行しません。"),
+                supportsBmson: true, allowsTemporaryInstall: false);
+            Assert.IsTrue(panel.ShowsInternalAudioControls);
+            await panel.ReplacePlayerAsync(PlaybackPracticeTestSupport.CreatePlayer());
+            Assert.IsFalse(panel.UsesUbMplay);
+            Assert.AreEqual((0.75d, -4), (panel.PlaybackSpeed, panel.PlaybackPitch));
         }
         finally
         {

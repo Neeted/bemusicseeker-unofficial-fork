@@ -1705,6 +1705,12 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         return default;
     }
 
+    /// <summary>BASS_FXのシーケンス長です。BMSの先行予約でも同じ値を使います。</summary>
+    internal const int TempoSequenceMilliseconds = 33;
+
+    /// <summary>BASS_FXのシーク幅です。BMSの先行予約でも同じ値を使います。</summary>
+    internal const int TempoSeekWindowMilliseconds = 10;
+
     /// <summary>Updates the active output graph to play at the requested tempo.</summary>
     public static void SetTempoChange(float speed, bool changeFreq = false)
     {
@@ -1718,17 +1724,25 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             using (SessionLifecycle.Enter())
             {
-                SetTempoChangeCore(speed, changeFreq, preserveTempoAtUnity: false);
+                SetTempoChangeCore(speed, changeFreq);
             }
         }
     }
 
-    /// <summary>BMS再生graphのtempo streamを速度1でも維持して属性を更新します。</summary>
-    internal static void SetBmsTempoChange(float speed)
+    /// <summary>BMS再生の同じテンポストリームに速度と半音単位の音程を適用します。等倍でもストリームを維持します。</summary>
+    /// <param name="speed">譜面時間に対する再生速度（0.05〜50倍）です。</param>
+    /// <param name="pitch">元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="hasReservedInput">指定時は出力取得を止めた区間で入力の予約完了を判定します。</param>
+    /// <returns>両属性を適用した場合は true、追加予約が必要な場合は false です。</returns>
+    internal static bool SetBmsTempoChange(float speed, int pitch = 0, Func<bool>? hasReservedInput = null)
     {
-        if ((double)speed < 0.05 || speed > 50f)
+        if (!float.IsFinite(speed) || speed < 0.05f || speed > 50f)
         {
             throw new ArgumentOutOfRangeException(nameof(speed));
+        }
+        if (pitch is < -12 or > 12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pitch));
         }
 
         using BassAudioOperationLease operation = Ribbit.Media.Audio.BassAudioRuntime.EnterAudioOperation();
@@ -1736,13 +1750,33 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             if (!SessionLifecycle.IsActive)
             {
-                throw new InvalidOperationException("An active BASS session is required to change BMS playback speed.");
+                throw new InvalidOperationException("An active BASS session is required to change BMS playback tuning.");
             }
-            SetTempoChangeCore(speed, changeFreq: false, preserveTempoAtUnity: true);
+
+            BassAudioSession session = CurrentSession;
+            return session.WithCallbackOutputPull(_ =>
+            {
+                session.ThrowIfCallbackOutputFailed();
+                try
+                {
+                    if (hasReservedInput != null && !hasReservedInput())
+                    {
+                        return false;
+                    }
+                    SetTempoChangeCore(speed, changeFreq: false, pitch);
+                }
+                catch
+                {
+                    // 一方の属性だけが変わった出力を次の取得へ渡さない。
+                    session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+                    throw;
+                }
+                return true;
+            });
         }
     }
 
-    private static void SetTempoChangeCore(float speed, bool changeFreq, bool preserveTempoAtUnity)
+    private static void SetTempoChangeCore(float speed, bool changeFreq, int? pitch = null)
     {
         if (!SessionLifecycle.IsActive)
         {
@@ -1752,7 +1786,7 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             throw new ArgumentOutOfRangeException("speed");
         }
-        if (speed == 1f && !preserveTempoAtUnity)
+        if (speed == 1f && pitch == null)
         {
             ResetTempoChangeCore();
             return;
@@ -1777,8 +1811,8 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
                 default:
                     throw new ArgumentOutOfRangeException();
             }
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, 33f);
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, 10f);
+            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, TempoSequenceMilliseconds);
+            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, TempoSeekWindowMilliseconds);
         }
         if (changeFreq)
         {
@@ -1794,6 +1828,10 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         else
         {
             SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, 100f * (speed - 1f));
+        }
+        if (pitch is int semitones)
+        {
+            SetTempoAttribute(tempoChanger, ChannelAttribute.Pitch, semitones);
         }
         playbackRate = speed;
     }

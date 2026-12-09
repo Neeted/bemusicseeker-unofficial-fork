@@ -198,7 +198,7 @@ internal sealed class PreloadBmsPlayer : FakeBmsPlayer, INextSongPreloadPlayer
     internal string? NextSongPath { get; private set; }
 
     public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
-        Action<Exception>? onPlaybackFailure = null)
+        Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
     {
         _ = PlayStart(path, onExit);
         NextSongPath = null;
