@@ -11,7 +11,7 @@ public sealed class PlaybackViewerSettingsStoreTests
 {
     /// <summary>
     /// 譜面の寸法・注記、3方式の速度とBGAの明示的なオフを保存し、新しい設定インスタンスから復元します。
-    /// 旧JSONに保存された表示値と、表示の既定復元後に残す他の再生設定も確認します。
+    /// 旧JSONの明示値、未保存の演出設定の既定値、既定復元後に残す他の再生設定も確認します。
     /// </summary>
     [TestMethod]
     public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
@@ -24,6 +24,7 @@ public sealed class PlaybackViewerSettingsStoreTests
         settings.Save();
 
         var store = new SettingsPlaybackSettingsStore(() => settings);
+        AssertSkinDefaults(store.LoadViewerPreferences().Chart);
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
             {"UseDensity":false,"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
             """));
@@ -34,6 +35,16 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(30d, legacyPreferences.Chart.ScratchWidth);
         Assert.AreEqual(75d, legacyPreferences.Chart.JudgmentPercent);
         Assert.AreEqual(80d, legacyPreferences.Chart.TimePixelsPerSecond);
+        AssertSkinDefaults(legacyPreferences.Chart);
+
+        settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
+            {"Chart":{"NoteThickness":4,"ShowJudgmentText":false,"ShowHitGlow":false}}
+            """));
+        Settings withLegacySkin = TestSettingsFactory.OpenSettings(path);
+        PlaybackChartViewerSettings legacySkin = new SettingsPlaybackSettingsStore(() => withLegacySkin).LoadViewerPreferences().Chart;
+        Assert.AreEqual(4d, legacySkin.NoteThickness);
+        Assert.IsFalse(legacySkin.ShowJudgmentText);
+        Assert.IsFalse(legacySkin.ShowHitGlow);
 
         var requested = new PlaybackViewerPreferences
         {
@@ -85,8 +96,13 @@ public sealed class PlaybackViewerSettingsStoreTests
                 HighlightHeldLong = false,
                 ShowHitExplosion = false,
                 ShowKeyBeam = false,
-                ShowJudgmentText = true,
-                ShowHitGlow = true,
+                ShowJudgmentText = false,
+                ShowHitGlow = false,
+                NoteSkin = PlaybackChartViewerNoteSkin.Pastel,
+                HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth,
+                HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
+                JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic,
+                ShowDoubleLongEnds = true,
             },
         };
 
@@ -102,8 +118,21 @@ public sealed class PlaybackViewerSettingsStoreTests
         Settings restored = TestSettingsFactory.OpenSettings(path);
         var restoredStore = new SettingsPlaybackSettingsStore(() => restored);
         Assert.AreEqual(PlaybackViewerPreferences.Default, restoredStore.LoadViewerPreferences());
+        AssertSkinDefaults(restoredStore.LoadViewerPreferences().Chart);
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, restoredStore.BmsTimingMode);
         Assert.AreEqual(29, restored.uBMplayVolume);
         Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, restored.PlayerPanelState);
+    }
+
+    private static void AssertSkinDefaults(PlaybackChartViewerSettings chart)
+    {
+        Assert.AreEqual(PlaybackChartViewerSettings.Default.NoteThickness, chart.NoteThickness);
+        Assert.IsTrue(chart.ShowJudgmentText);
+        Assert.IsTrue(chart.ShowHitGlow);
+        Assert.AreEqual(PlaybackChartViewerNoteSkin.Solid, chart.NoteSkin);
+        Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Standard, chart.HitExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.None, chart.HeldLongExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Standard, chart.JudgmentSkin);
+        Assert.IsFalse(chart.ShowDoubleLongEnds);
     }
 }

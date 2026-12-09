@@ -4095,6 +4095,54 @@ public class Resources
     /// <summary>スキン設定の見出しを取得します。</summary>
     public static string Playback_viewer_skin => ResourceManager.GetString("Playback_viewer_skin", resourceCulture);
 
+    /// <summary>ノーツの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_note_skin => ResourceManager.GetString("Playback_viewer_note_skin", resourceCulture);
+
+    /// <summary>通常ボムの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_hit_explosion_skin => ResourceManager.GetString("Playback_viewer_hit_explosion_skin", resourceCulture);
+
+    /// <summary>保持中のLNのボムの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_held_long_explosion_skin => ResourceManager.GetString("Playback_viewer_held_long_explosion_skin", resourceCulture);
+
+    /// <summary>判定文字の外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_judgment_skin => ResourceManager.GetString("Playback_viewer_judgment_skin", resourceCulture);
+
+    /// <summary>LN終端を二重線で描く切替の表示名を取得します。</summary>
+    public static string Playback_viewer_double_long_ends => ResourceManager.GetString("Playback_viewer_double_long_ends", resourceCulture);
+
+    /// <summary>単色ノーツの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_solid => ResourceManager.GetString("Playback_viewer_skin_solid", resourceCulture);
+
+    /// <summary>標準の演出の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_standard => ResourceManager.GetString("Playback_viewer_skin_standard", resourceCulture);
+
+    /// <summary>保持ボムなしの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_none => ResourceManager.GetString("Playback_viewer_skin_none", resourceCulture);
+
+    /// <summary>Defaultの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_default => ResourceManager.GetString("Playback_viewer_skin_default", resourceCulture);
+
+    /// <summary>Pastelの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_pastel => ResourceManager.GetString("Playback_viewer_skin_pastel", resourceCulture);
+
+    /// <summary>Lightの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_light => ResourceManager.GetString("Playback_viewer_skin_light", resourceCulture);
+
+    /// <summary>ninth(100%)の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_ninth => ResourceManager.GetString("Playback_viewer_skin_ninth", resourceCulture);
+
+    /// <summary>Smog-Starの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_smog_star => ResourceManager.GetString("Playback_viewer_skin_smog_star", resourceCulture);
+
+    /// <summary>Default (Not glow)の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_default_static => ResourceManager.GetString("Playback_viewer_skin_default_static", resourceCulture);
+
+    /// <summary>Tricolorの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_tricolor => ResourceManager.GetString("Playback_viewer_skin_tricolor", resourceCulture);
+
+    /// <summary>Tricolor (Not glow)の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_tricolor_static => ResourceManager.GetString("Playback_viewer_skin_tricolor_static", resourceCulture);
+
     /// <summary>画面左側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
     public static string Playback_viewer_reroll_left => ResourceManager.GetString("Playback_viewer_reroll_left", resourceCulture);
 

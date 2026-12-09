@@ -56,6 +56,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddChartToggle(FlipDouble, chart => chart.FlipDouble, (chart, value) => chart with { FlipDouble = value });
         AddChartToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
         AddChartToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
+        AddChartToggle(ShowDoubleLongEnds, chart => chart.ShowDoubleLongEnds, (chart, value) => chart with { ShowDoubleLongEnds = value });
         AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
         AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
         AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
@@ -223,6 +224,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
                 nameof(BgaAspectRatio) => preferences with { WidescreenBga = selected == 1 },
                 nameof(ViewerMode) => preferences with { Chart = chart with { Mode = (PlaybackChartViewerMode)selected } },
                 nameof(ReferenceBpm) => preferences with { Chart = chart with { ReferenceBpm = (PlaybackChartViewerReferenceBpm)selected } },
+                nameof(NoteSkin) => preferences with { Chart = chart with { NoteSkin = (PlaybackChartViewerNoteSkin)selected } },
+                nameof(HitExplosionSkin) => preferences with { Chart = chart with { HitExplosionSkin = (PlaybackChartViewerHitExplosionSkin)selected } },
+                nameof(HeldLongExplosionSkin) => preferences with { Chart = chart with { HeldLongExplosionSkin = (PlaybackChartViewerHeldLongExplosionSkin)selected } },
+                nameof(JudgmentSkin) => preferences with { Chart = chart with { JudgmentSkin = (PlaybackChartViewerJudgmentSkin)selected } },
                 _ => preferences,
             };
             panel.CommitViewerPreferences(candidate);
@@ -247,6 +252,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         BgaAspectRatio.SelectedIndex = preferences.WidescreenBga ? 1 : 0;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
         ReferenceBpm.SelectedIndex = (int)preferences.Chart.ReferenceBpm;
+        NoteSkin.SelectedIndex = (int)preferences.Chart.NoteSkin;
+        HitExplosionSkin.SelectedIndex = (int)preferences.Chart.HitExplosionSkin;
+        HeldLongExplosionSkin.SelectedIndex = (int)preferences.Chart.HeldLongExplosionSkin;
+        JudgmentSkin.SelectedIndex = (int)preferences.Chart.JudgmentSkin;
         LeftArrangement.SelectedIndex = (int)preferences.Chart.Left.Arrangement;
         RightArrangement.SelectedIndex = (int)preferences.Chart.Right.Arrangement;
         PlaybackLaneMode mode = placement?.Mode ?? PlaybackLaneMode.Unsupported;

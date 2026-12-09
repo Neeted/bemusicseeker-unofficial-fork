@@ -12,6 +12,9 @@ internal enum PlaybackChartViewerMarkKind
     Long,
     Charge,
     HellCharge,
+    LongEnd,
+    ChargeEnd,
+    HellChargeEnd,
     Mine,
     Invisible,
     Measure,
@@ -43,21 +46,35 @@ internal sealed class PlaybackChartViewerPointIndex
     {
         this.lane = lane;
         this.kind = kind;
-        time = Sorted(marks, PlaybackChartViewerMode.Time, cancellationToken);
+        time = marks.ToArray();
+        Array.Sort(time, static (a, b) => a.Point.Key.CompareTo(b.Point.Key));
         beat = Sorted(marks, PlaybackChartViewerMode.Beat, cancellationToken);
 
-        var gamePoints = new List<PlaybackChartViewerMark>(marks.Count);
-        foreach (PlaybackChartViewerMark mark in marks)
+        int finiteCount = 0;
+        foreach (PlaybackChartViewerMark mark in time)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (double.IsFinite(mark.Point.Game))
             {
-                gamePoints.Add(mark);
+                finiteCount++;
             }
         }
 
-        game = gamePoints.ToArray();
-        Array.Sort(game, static (a, b) => a.Point.Key.CompareTo(b.Point.Key));
+        // 演奏に投影できる点だけなら、時間軸の時系列を共有して終端分の索引の複製を避けます。
+        game = time;
+        if (finiteCount < time.Length)
+        {
+            game = new PlaybackChartViewerMark[finiteCount];
+            int i = 0;
+            foreach (PlaybackChartViewerMark mark in time)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (double.IsFinite(mark.Point.Game))
+                {
+                    game[i++] = mark;
+                }
+            }
+        }
         blockSize = Math.Max(32, (int)Math.Ceiling(Math.Sqrt(game.Length)));
         blocks = new GameBlock[(game.Length + blockSize - 1) / blockSize];
         for (int i = 0; i < blocks.Length; i++)
@@ -75,7 +92,8 @@ internal sealed class PlaybackChartViewerPointIndex
     internal void Collect(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
         PlaybackChartViewerFrame frame)
     {
-        if (kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.ShowInvisible
+        if (kind == PlaybackChartViewerMarkKind.LongEnd && !frame.Settings.ShowDoubleLongEnds
+            || kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.ShowInvisible
             || kind == PlaybackChartViewerMarkKind.Bpm && !frame.Settings.ShowBpm
             || kind == PlaybackChartViewerMarkKind.Stop && !frame.Settings.ShowStop
             || kind == PlaybackChartViewerMarkKind.Scroll && !frame.Settings.ShowScroll)
@@ -83,6 +101,13 @@ internal sealed class PlaybackChartViewerPointIndex
             return;
         }
 
+        // 二重線を使わない場合、CN・HCNの始端と終端は同じ頭として画素行を共有します。
+        PlaybackChartViewerMarkKind displayed = frame.Settings.ShowDoubleLongEnds ? kind : kind switch
+        {
+            PlaybackChartViewerMarkKind.ChargeEnd => PlaybackChartViewerMarkKind.Charge,
+            PlaybackChartViewerMarkKind.HellChargeEnd => PlaybackChartViewerMarkKind.HellCharge,
+            _ => kind,
+        };
         double thickness = kind switch
         {
             PlaybackChartViewerMarkKind.Measure => frame.Settings.MeasureLineThickness,
@@ -99,7 +124,7 @@ internal sealed class PlaybackChartViewerPointIndex
         double high = view.Coordinate(0);
         if (view.Mode != PlaybackChartViewerMode.Game)
         {
-            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame);
+            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame, displayed);
             return;
         }
 
@@ -119,7 +144,7 @@ internal sealed class PlaybackChartViewerPointIndex
                 GameBlock block = blocks[i];
                 if (block.High >= low && block.Low <= high)
                 {
-                    CollectRows(block.Marks, low, high, view, frame);
+                    CollectRows(block.Marks, low, high, view, frame, displayed);
                 }
             }
             else
@@ -130,7 +155,7 @@ internal sealed class PlaybackChartViewerPointIndex
                     PlaybackChartViewerMark mark = game[j];
                     if (mark.Point.Game >= low && mark.Point.Game <= high)
                     {
-                        Add(mark, view.Y(mark.Point.Game), frame);
+                        Add(mark, view.Y(mark.Point.Game), frame, displayed);
                     }
                 }
             }
@@ -138,7 +163,7 @@ internal sealed class PlaybackChartViewerPointIndex
     }
 
     private void CollectRows(PlaybackChartViewerMark[] marks, double low, double high, PlaybackChartViewerProjection view,
-        PlaybackChartViewerFrame frame)
+        PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed)
     {
         PlaybackChartViewerMode mode = view.Mode;
         int i = LowerCoordinate(marks, low, mode);
@@ -152,13 +177,13 @@ internal sealed class PlaybackChartViewerPointIndex
             }
 
             double y = view.Y(coordinate);
-            Add(mark, y, frame);
+            Add(mark, y, frame, displayed);
             i = NextRow(marks, i + 1, view.Row(y), view);
         }
     }
 
-    private void Add(PlaybackChartViewerMark mark, double y, PlaybackChartViewerFrame frame)
-        => frame.AddMark(new PlaybackChartViewerMarkAt(lane, kind, y, mark.Point.Key, mark.Value));
+    private void Add(PlaybackChartViewerMark mark, double y, PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed)
+        => frame.AddMark(new PlaybackChartViewerMarkAt(lane, displayed, y, mark.Point.Key, mark.Value));
 
     private static int NextRow(PlaybackChartViewerMark[] marks, int left, int row, PlaybackChartViewerProjection view)
     {

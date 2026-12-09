@@ -49,7 +49,9 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private readonly PlaybackChartViewerFrame frame = new();
     private readonly PlaybackChartViewerSkin skin = new();
     private readonly PlaybackChartViewerLane[] lanes = new PlaybackChartViewerLane[53];
+    private readonly Brush[] noteBrushes = new Brush[53];
     private readonly Dictionary<int, Brush> brushes = [];
+    private readonly Dictionary<(PlaybackChartViewerNoteSkin Skin, int Color), Brush> decoratedNotes = [];
     private readonly Dictionary<PlaybackChartViewerKey, LabelLine> leftLabels = [];
     private readonly List<LabelLine> labelLines = [];
     private readonly Dictionary<(PlaybackChartViewerMarkKind Kind, double Value), DrawnLabel> annotationText = [];
@@ -57,7 +59,6 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private PlaybackChartViewerLanes? layout;
     private DrawingGroup? background;
     private RectangleGeometry frameClip = new();
-    private RectangleGeometry laneClip = new();
     private Size backgroundSize;
     private double textPixelsPerDip;
     private PlaybackChartViewerData? data;
@@ -166,8 +167,6 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             backgroundSize = RenderSize;
             frameClip = new RectangleGeometry(new Rect(RenderSize));
             frameClip.Freeze();
-            laneClip = new RectangleGeometry(new Rect(left, 0, width, height));
-            laneClip.Freeze();
             background = new DrawingGroup();
             using (DrawingContext staticDrawing = background.Open())
             {
@@ -221,10 +220,6 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         }
 
         DrawLaneLine(0xff0000, judge, settings.JudgmentLineThickness);
-        DrawBodies(frame.Bodies, false, held: false);
-        DrawBodies(frame.HeldLongs, false, held: true);
-        DrawBodies(frame.Bodies, true, held: false);
-        DrawBodies(frame.HeldLongs, true, held: true);
         foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
         {
             PlaybackChartViewerLane lane = lanes[effect.Lane];
@@ -232,6 +227,10 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                 left + lane.X * xScale, lane.Width * xScale, judge);
         }
 
+        DrawBodies(frame.Bodies, false, held: false);
+        DrawBodies(frame.HeldLongs, false, held: true);
+        DrawBodies(frame.Bodies, true, held: false);
+        DrawBodies(frame.HeldLongs, true, held: true);
         DrawHeads(false);
         DrawHeads(true);
 
@@ -245,18 +244,15 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
         if (settings.ShowHitExplosion && frame.Effects.Count > 0)
         {
-            dc.PushClip(laneClip);
             foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
             {
                 PlaybackChartViewerLane lane = lanes[effect.Lane];
                 double center = left + (lane.X + lane.Width / 2) * xScale;
-                PlaybackChartViewerSkin.DrawBomb(dc, effect.HitAge, settings.BombDiameter, center, judge);
+                PlaybackChartViewerSkin.DrawBomb(dc, effect, settings, center, judge);
             }
-
-            dc.Pop();
         }
 
-        skin.DrawJudgments(dc, frame, layout, laneClip.Rect, xScale,
+        skin.DrawJudgments(dc, frame, layout, new Rect(left, 0, width, height), xScale,
             layout.IsPopn ? CoolLabel : GreatLabel, dpi.PixelsPerDip);
         DrawAnnotationLabels(dc, left - markerWidth, right + markerWidth, height);
         dc.Pop();
@@ -308,9 +304,25 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                 PlaybackChartViewerLane lane = lanes[mark.Lane];
                 if (lane.IsOverlay == overlay)
                 {
-                    Fill(dc, mark.Kind == PlaybackChartViewerMarkKind.Mine ? Mine : lane.Color,
-                        left + lane.NoteX(settings) * xScale, mark.Y - settings.NoteThickness,
-                        lane.NoteWidth(settings) * xScale, settings.NoteThickness);
+                    double x = left + lane.NoteX(settings) * xScale;
+                    double width = lane.NoteWidth(settings) * xScale;
+                    double thickness = settings.NoteThickness;
+                    switch (mark.Kind)
+                    {
+                        case PlaybackChartViewerMarkKind.LongEnd:
+                        case PlaybackChartViewerMarkKind.ChargeEnd:
+                        case PlaybackChartViewerMarkKind.HellChargeEnd:
+                            double line = thickness / 3;
+                            Fill(dc, lane.Color, x, mark.Y - thickness, width, line);
+                            Fill(dc, lane.Color, x, mark.Y - line, width, line);
+                            break;
+                        case PlaybackChartViewerMarkKind.Mine:
+                            Fill(dc, Mine, x, mark.Y - thickness, width, thickness);
+                            break;
+                        default:
+                            dc.DrawRectangle(noteBrushes[mark.Lane], null, new Rect(x, mark.Y - thickness, width, thickness));
+                            break;
+                    }
                 }
             }
         }
@@ -343,8 +355,27 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             foreach (PlaybackChartViewerLane lane in layout.Lanes)
             {
                 lanes[lane.Input] = lane;
+                noteBrushes[lane.Input] = GetNoteBrush(lane.Color);
             }
         }
+    }
+
+    private Brush GetNoteBrush(int color)
+    {
+        PlaybackChartViewerNoteSkin style = settings.NoteSkin;
+        if (style == PlaybackChartViewerNoteSkin.Solid)
+        {
+            return GetBrush(color);
+        }
+
+        // 実レーンの一覧を更新するときだけ参照し、描画中はレーンのブラシを直接使います。
+        if (!decoratedNotes.TryGetValue((style, color), out Brush? brush))
+        {
+            brush = PlaybackChartViewerNoteBrushes.Create(style, color);
+            decoratedNotes.Add((style, color), brush);
+        }
+
+        return brush;
     }
 
     private void DrawAnnotationLabels(DrawingContext dc, double left, double right, double height)

@@ -33,6 +33,39 @@ internal enum PlaybackChartViewerArrangement
     Numeric,
 }
 
+/// <summary>ノーツ頭の塗り方です。レーンの色はどの選択でも使います。</summary>
+internal enum PlaybackChartViewerNoteSkin
+{
+    Solid,
+    Default,
+    Pastel,
+    Light,
+}
+
+/// <summary>演奏表示で配送された判定点に描く通常ボムです。</summary>
+internal enum PlaybackChartViewerHitExplosionSkin
+{
+    Standard,
+    Ninth,
+}
+
+/// <summary>演奏表示でLNを保持している間に描くボムです。</summary>
+internal enum PlaybackChartViewerHeldLongExplosionSkin
+{
+    None,
+    SmogStar,
+}
+
+/// <summary>PMS以外の演奏表示で使う判定文字と数字です。</summary>
+internal enum PlaybackChartViewerJudgmentSkin
+{
+    Standard,
+    Default,
+    DefaultStatic,
+    Tricolor,
+    TricolorStatic,
+}
+
 /// <summary>画面の片側の配置方式と鍵数ごとの確定済みの数列を保存します。</summary>
 internal sealed record PlaybackChartViewerSideSettings
 {
@@ -184,7 +217,13 @@ internal sealed record PlaybackChartViewerSettings
     public double NoteWidthPercent { get; init; } = 100;
 
     /// <summary>判定位置を下端とする頭の厚さです。</summary>
-    public double NoteThickness { get; init; } = 4;
+    public double NoteThickness { get; init; } = 6;
+
+    /// <summary>全軸のノーツ頭に適用する外観です。</summary>
+    public PlaybackChartViewerNoteSkin NoteSkin { get; init; }
+
+    /// <summary>すべてのLN種別の終端を二重線で表示します。</summary>
+    public bool ShowDoubleLongEnds { get; init; }
 
     /// <summary>レーンを区切る縦線の幅です。</summary>
     public double LaneLineThickness { get; init; } = 2;
@@ -234,8 +273,14 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>演奏表示で保持中のLNを強調します。</summary>
     public bool HighlightHeldLong { get; init; } = true;
 
-    /// <summary>演奏表示のボムを表示します。</summary>
+    /// <summary>演奏表示の通常ボムと保持ボムを表示します。</summary>
     public bool ShowHitExplosion { get; init; } = true;
+
+    /// <summary>配送された判定点に描く通常ボムです。</summary>
+    public PlaybackChartViewerHitExplosionSkin HitExplosionSkin { get; init; }
+
+    /// <summary>演奏表示で配送済みのLNを保持している間のボムです。</summary>
+    public PlaybackChartViewerHeldLongExplosionSkin HeldLongExplosionSkin { get; init; }
 
     /// <summary>ボムが最も広がったときの直径のDIPです。</summary>
     public double BombDiameter { get; init; } = 100;
@@ -247,7 +292,10 @@ internal sealed record PlaybackChartViewerSettings
     public double KeyBeamLength { get; init; } = 255;
 
     /// <summary>演奏表示の判定文字とコンボを表示します。</summary>
-    public bool ShowJudgmentText { get; init; }
+    public bool ShowJudgmentText { get; init; } = true;
+
+    /// <summary>PMS以外で使う判定文字と数字の外観です。</summary>
+    public PlaybackChartViewerJudgmentSkin JudgmentSkin { get; init; }
 
     /// <summary>判定文字とコンボ全体の中心を正の値で上へ動かすDIPです。</summary>
     public double JudgmentOffsetY { get; init; }
@@ -256,7 +304,7 @@ internal sealed record PlaybackChartViewerSettings
     public double JudgmentScalePercent { get; init; } = 100;
 
     /// <summary>拍に同期して明るさが変わるグローを各面の判定線上に描きます。</summary>
-    public bool ShowHitGlow { get; init; }
+    public bool ShowHitGlow { get; init; } = true;
 
     /// <summary>小節線に番号を表示します。</summary>
     public bool ShowMeasureNumbers { get; init; } = true;
@@ -278,6 +326,10 @@ internal sealed record PlaybackChartViewerSettings
     {
         Mode = Enum.IsDefined(Mode) ? Mode : Default.Mode,
         ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : Default.ReferenceBpm,
+        NoteSkin = Enum.IsDefined(NoteSkin) ? NoteSkin : Default.NoteSkin,
+        HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : Default.HitExplosionSkin,
+        HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : Default.HeldLongExplosionSkin,
+        JudgmentSkin = Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : Default.JudgmentSkin,
         Left = Left?.Normalize() ?? Default.Left,
         Right = Right?.Normalize() ?? Default.Right,
         BlackKeyWidth = InRange(BlackKeyWidth, 1, 64, Default.BlackKeyWidth),

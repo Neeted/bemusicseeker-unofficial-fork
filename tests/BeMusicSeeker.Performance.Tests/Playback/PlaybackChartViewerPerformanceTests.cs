@@ -53,6 +53,7 @@ public sealed class PlaybackChartViewerPerformanceTests
             PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
             {
                 Mode = mode,
+                NoteThickness = 4,
                 JudgmentPercent = 75,
                 TimePixelsPerSecond = 80,
                 BeatPixelsPerBeat = 32,

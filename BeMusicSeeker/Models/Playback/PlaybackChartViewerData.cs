@@ -9,14 +9,17 @@ namespace BeMusicSeeker.Models;
 /// <summary>拍表示で小節線の間に置く補助線です。</summary>
 internal readonly record struct PlaybackChartViewerGridLine(double Y, bool IsBeat);
 
-/// <summary>レーンで直近に配送された押下と判定からの進行実秒、選ばれた押下が保持中かどうかです。</summary>
-internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, bool IsHeld)
+/// <summary>レーンのキービーム、通常ボム、保持ボムが再生された進行実秒です。描かない演出は正の無限大です。</summary>
+internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, double HeldBombAge, bool IsHeld)
 {
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
     internal const double TransientPressSeconds = 0.12;
 
     /// <summary>ボムが見える秒数です。</summary>
     internal const double BombSeconds = 0.25;
+
+    /// <summary>ninth(100%) のボムが見える秒数です。</summary>
+    internal const double NinthBombSeconds = 0.15;
 }
 
 /// <summary>判定群の最新打点からの進行実秒と、この時点で表示する共通コンボ値です。</summary>
@@ -202,14 +205,13 @@ internal sealed class PlaybackChartViewerData
             {
                 group.Hits.Add(note.End.Time);
             }
-            if (kind == PlaybackChartViewerMarkKind.Long)
+            PlaybackChartViewerMarkKind endKind = kind switch
             {
-                timeline.Add(tail);
-            }
-            else
-            {
-                AddMark(note.Lane, kind, tail);
-            }
+                PlaybackChartViewerMarkKind.Charge => PlaybackChartViewerMarkKind.ChargeEnd,
+                PlaybackChartViewerMarkKind.HellCharge => PlaybackChartViewerMarkKind.HellChargeEnd,
+                _ => PlaybackChartViewerMarkKind.LongEnd,
+            };
+            AddMark(note.Lane, endKind, tail);
 
             group.Longs.Add(new PlaybackChartViewerLong(head, tail, kind));
         }
@@ -301,6 +303,9 @@ internal sealed class PlaybackChartViewerData
         bool showBeam = gameMode && settings.ShowKeyBeam;
         bool showHeld = gameMode && settings.HighlightHeldLong;
         bool showBomb = gameMode && settings.ShowHitExplosion;
+        bool showHeldBomb = showBomb && settings.HeldLongExplosionSkin == PlaybackChartViewerHeldLongExplosionSkin.SmogStar;
+        double bombDuration = settings.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth
+            ? PlaybackChartViewerEffectAt.NinthBombSeconds : PlaybackChartViewerEffectAt.BombSeconds;
         PlaybackChartViewerLanes? judgmentLayout = gameMode && settings.ShowJudgmentText ? layout : null;
         Span<JudgedHit> latestHits = stackalloc JudgedHit[judgmentLayout?.JudgmentGroups.Count ?? 0];
         latestHits.Clear();
@@ -317,7 +322,7 @@ internal sealed class PlaybackChartViewerData
             if (lane.LongIndex is { } index)
             {
                 index.Collect(view, start, upper, frame);
-                if (showHeld || showBeam)
+                if (showHeld || showBeam || showHeldBomb)
                 {
                     held = index.FindHeldLong(position, reverseTime);
                 }
@@ -338,15 +343,17 @@ internal sealed class PlaybackChartViewerData
             }
 
             // 同じレーンに複数の押下があれば、描画時間内の最後の押下を使います。
-            double heldAge = showBeam && held is { } active
+            double heldAge = (showBeam || showHeldBomb) && held is { } active
                 ? playback.AgeSince(active.Start.Key.Time) : double.PositiveInfinity;
-            bool isHeld = double.IsFinite(heldAge) && heldAge <= press;
-            int hitIndex = showBomb || judgmentLayout != null ? LatestIndex(lane.Hits, position) : -1;
+            bool isHeld = showBeam && double.IsFinite(heldAge) && heldAge <= press;
+            bool hasHeldBomb = showHeldBomb && double.IsFinite(heldAge);
+            int hitIndex = (showBomb && !hasHeldBomb) || judgmentLayout != null ? LatestIndex(lane.Hits, position) : -1;
             double hitAge = hitIndex >= 0 ? playback.AgeSince(lane.Hits[hitIndex]) : double.PositiveInfinity;
-            if (isHeld || double.IsFinite(press) || (showBomb && hitAge < PlaybackChartViewerEffectAt.BombSeconds))
+            bool hasHitBomb = showBomb && !hasHeldBomb && hitAge < bombDuration;
+            if (isHeld || double.IsFinite(press) || hasHitBomb || hasHeldBomb)
             {
-                frame.Effects.Add(new PlaybackChartViewerEffectAt(
-                    lane.Lane, isHeld ? heldAge : press, showBomb ? hitAge : double.PositiveInfinity, isHeld));
+                frame.Effects.Add(new PlaybackChartViewerEffectAt(lane.Lane, isHeld ? heldAge : press,
+                    hasHitBomb ? hitAge : double.PositiveInfinity, hasHeldBomb ? heldAge : double.PositiveInfinity, isHeld));
             }
 
             if (judgmentLayout != null && hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds

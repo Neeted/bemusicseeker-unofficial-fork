@@ -77,11 +77,24 @@ public sealed class PlaybackChartViewerFramePacingTests
                 TestContext.WriteLine(FormattableString.Invariant(
                     $"SP {name}, notesPerSecond={notesPerSecond}, chartDurationSec={capture.Duration.TotalSeconds:F3}, NULL_DEVICE {SampleRateHz}Hz, playbackRate=1, largePanel=true, bga=false, axis={capture.Settings.Mode}, gameTravelMs={capture.Settings.GameTravelMilliseconds:F0}, sizeDIP={capture.Size.Width:F2}x{capture.Size.Height:F2}, dpi={capture.Dpi.PixelsPerInchX:F2}x{capture.Dpi.PixelsPerInchY:F2}, sampleWindowSec=[3,7), sampledSongPositionSec={samples[0].Position.TotalSeconds:F6}..{samples[^1].Position.TotalSeconds:F6}"));
                 TestContext.WriteLine(Describe("WPF CompositionTarget.Rendering受信間隔（画面外HWND）", intervals));
-                foreach (bool skin in new[] { false, true })
+                ReportDrawing(capture.Settings, "judgmentAndGlow=False");
+                PlaybackChartViewerSettings withJudgment = capture.Settings with { ShowJudgmentText = true, ShowHitGlow = true };
+                ReportDrawing(withJudgment, "judgmentAndGlow=True");
+                if (notesPerSecond == 4096)
                 {
-                    (List<double> drawingTimes, long[] allocated) = MeasureDrawing(capture, skin, cancellation.Token);
+                    ReportDrawing(withJudgment with
+                    {
+                        NoteSkin = PlaybackChartViewerNoteSkin.Light,
+                        HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth,
+                        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Tricolor,
+                    }, "Light, ninth(100%), Tricolor");
+                }
+
+                void ReportDrawing(PlaybackChartViewerSettings settings, string condition)
+                {
+                    (List<double> drawingTimes, long[] allocated) = MeasureDrawing(capture, settings, cancellation.Token);
                     Array.Sort(allocated);
-                    TestContext.WriteLine(Describe($"譜面面 SetPosition+Arrange の描画命令記録までの同期経過 (judgmentAndGlow={skin})", drawingTimes)
+                    TestContext.WriteLine(Describe($"譜面面 SetPosition+Arrange の描画命令記録までの同期経過 ({condition})", drawingTimes)
                         + FormattableString.Invariant($", over8.33ms={ShareAbove(8.33):P2}, over4.17ms={ShareAbove(4.17):P2}")
                         + $", allocatedBytesPerFrame p50={allocated[(allocated.Length - 1) / 2]}, max={allocated[^1]}");
 
@@ -104,7 +117,13 @@ public sealed class PlaybackChartViewerFramePacingTests
         {
             UseDensity = false,
             ShowBga = false,
-            Chart = PlaybackChartViewerSettings.Default with { Mode = PlaybackChartViewerMode.Game },
+            Chart = PlaybackChartViewerSettings.Default with
+            {
+                Mode = PlaybackChartViewerMode.Game,
+                NoteThickness = 4,
+                ShowJudgmentText = false,
+                ShowHitGlow = false,
+            },
         });
         var rows = new MainChartListViewModel { Rows = new List<object> { chart }, SelectedIndex = 0 };
         var runtime = new NullOutputPlaybackRuntime();
@@ -285,13 +304,14 @@ public sealed class PlaybackChartViewerFramePacingTests
         }
     }
 
-    private static (List<double> Times, long[] Allocated) MeasureDrawing(FrameCapture capture, bool skin, CancellationToken token)
+    private static (List<double> Times, long[] Allocated) MeasureDrawing(FrameCapture capture, PlaybackChartViewerSettings settings,
+        CancellationToken token)
     {
         var surface = new PlaybackChartViewerSurface
         {
             GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great,
         };
-        surface.SetPresentation(capture.Data, capture.Settings with { ShowJudgmentText = skin, ShowHitGlow = skin }, capture.Placement);
+        surface.SetPresentation(capture.Data, settings, capture.Placement);
         VisualTreeHelper.SetRootDpi(surface, capture.Dpi);
         surface.Measure(capture.Size);
         var bounds = new Rect(capture.Size);

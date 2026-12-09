@@ -22,6 +22,7 @@ using Ribbit.BMS;
 using Ribbit.Math;
 using Ribbit.Media.Audio;
 using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
+using Resources = BeMusicSeeker.Properties.Resources;
 
 namespace BeMusicSeeker.Tests;
 
@@ -356,7 +357,7 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>全体設定と再生設定の入口を区別し、再生設定ポップアップから速度線の表示、音量、A地点を変更できます。</summary>
+    /// <summary>全体設定と再生設定の入口を区別し、再生設定ポップアップからスキン、速度線の表示、音量、A地点を変更できます。</summary>
     /// <remarks>個々の設定や再生操作の判断はモデル側で扱い、ここでは実パネルの入口と各操作が対応する設定・再生処理へ届くことを確認します。</remarks>
     [TestMethod]
     public void ViewerPopupAppliesDisplayAndPlaybackSettings()
@@ -367,7 +368,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30 };
+            var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true, ShowSpeedLines = true });
             PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
                 ChartTestValues.Empty() with { Path = path });
@@ -375,6 +376,7 @@ public sealed partial class PlaybackViewerPanelTests
             var view = new PlaybackPanelView
             {
                 DataContext = panel,
+                ViewerAvailableHeight = 400,
                 SettingsCommand = new ViewModelCommand(() => applicationSettingRequests++)
             };
             var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
@@ -395,7 +397,13 @@ public sealed partial class PlaybackViewerPanelTests
 
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "playback-settings-ready");
                 panel.TogglePause();
-                panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(1);
+                // BPM 30の001小節後半にある打点が、まだ判定されずに見える位置で止めます。
+                var pausedPosition = TimeSpan.FromSeconds(11.75);
+                panel.CurrentlyPlayingTime = pausedPosition;
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                AwaitSurfaceData(surface);
+                PlaybackChartViewerData? currentChart = surface.Data;
+                Assert.IsTrue(surface.IsVisible);
 
                 Click(playbackSettings);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -403,6 +411,40 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(1, applicationSettingRequests);
 
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                PlaybackChartViewerSettings expected = surface.Settings;
+                AwaitViewerObservation(window, () => true, "viewer-before-note-skin");
+                Size size = surface.RenderSize;
+                int width = (int)Math.Ceiling(size.Width);
+                int height = (int)Math.Ceiling(size.Height);
+                var solid = SkinPixels.Capture(surface, width, height);
+                SelectSkin("NoteSkin", Resources.Playback_viewer_skin_light,
+                    expected with { NoteSkin = PlaybackChartViewerNoteSkin.Light });
+                AwaitViewerObservation(window, () => true, "viewer-after-note-skin");
+                Assert.AreEqual(size, surface.RenderSize);
+                Assert.IsTrue(SkinPixels.Capture(surface, width, height).DiffersFrom(solid, new Int32Rect(0, 0, width, height)),
+                    "同じ曲位置でノーツの外観が変わります。");
+
+                SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_ninth,
+                    expected with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth });
+                SelectSkin("HeldLongExplosionSkin", Resources.Playback_viewer_skin_smog_star,
+                    expected with { HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar });
+                SelectSkin("JudgmentSkin", Resources.Playback_viewer_skin_tricolor_static,
+                    expected with { JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic });
+                var endLines = (CheckBox)editor.FindName("ShowDoubleLongEnds");
+                ((IToggleProvider)new CheckBoxAutomationPeer(endLines)).Toggle();
+                Assert.AreEqual(expected with { ShowDoubleLongEnds = true }, surface.Settings);
+                Assert.AreEqual(surface.Settings, settings.LoadViewerPreferences().Chart);
+
+                void SelectSkin(string name, string displayName, PlaybackChartViewerSettings changed)
+                {
+                    var choice = (ComboBox)editor.FindName(name);
+                    choice.SelectedItem = choice.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, displayName));
+                    Assert.AreSame(currentChart, surface.Data);
+                    Assert.AreEqual(changed, surface.Settings);
+                    Assert.AreEqual(changed, settings.LoadViewerPreferences().Chart);
+                    expected = changed;
+                }
+
                 var speedLines = (CheckBox)editor.FindName("viewerShowSpeedLines");
                 ((IToggleProvider)new CheckBoxAutomationPeer(speedLines)).Toggle();
                 var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
@@ -417,7 +459,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(31, settings.PlayerVolume);
                 ((IInvokeProvider)new ButtonAutomationPeer(setA)).Invoke();
                 TestUiDispatcherHost.ProcessQueuedBackground();
-                Assert.AreEqual(TimeSpan.FromSeconds(1), panel.LoopStart);
+                Assert.AreEqual(pausedPosition, panel.LoopStart);
             }
             finally
             {

@@ -450,6 +450,7 @@ public sealed class BMSPlayerControlTests
             ShowKeyBeam = true,
             ShowHitGlow = true,
             ShowHitExplosion = true,
+            HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
             ShowJudgmentText = true,
         };
         var layout = new PlaybackChartViewerLanes(new PlaybackChartViewerPlacement(data.LaneMode, settings), settings);
@@ -526,7 +527,9 @@ public sealed class BMSPlayerControlTests
                 Assert.AreEqual(pressAge, tap.PressAge, 1e-6);
             }
             Assert.AreEqual(hitAge, tap.HitAge, 1e-6);
-            Assert.AreEqual(holdAge, Held().PressAge, 1e-6);
+            PlaybackChartViewerEffectAt held = Held();
+            Assert.AreEqual(holdAge, held.PressAge, 1e-6);
+            Assert.AreEqual(holdAge, held.HeldBombAge, 1e-6);
             Assert.AreEqual(judgmentAge, frame.Judgments.Single().Age, 1e-6);
         }
     }
