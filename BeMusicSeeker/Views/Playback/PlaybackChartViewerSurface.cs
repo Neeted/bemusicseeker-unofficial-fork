@@ -21,12 +21,32 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private const double LabelSpace = 84;
     private static readonly Typeface LabelTypeface = new("Consolas");
 
+    /// <summary>表示言語から取得した判定文字です。</summary>
+    public static readonly DependencyProperty JudgmentLabelProperty = DependencyProperty.Register(
+        nameof(JudgmentLabel), typeof(string), typeof(PlaybackChartViewerSurface),
+        new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>演奏中の自動判定に使う表示文字です。</summary>
+    public string JudgmentLabel
+    {
+        get => (string)GetValue(JudgmentLabelProperty);
+        set => SetValue(JudgmentLabelProperty, value);
+    }
+
     private readonly PlaybackChartViewerFrame frame = new();
     private readonly PlaybackChartViewerLane[] lanes = new PlaybackChartViewerLane[53];
     private readonly Dictionary<int, Brush> brushes = [];
     private readonly Dictionary<PlaybackChartViewerKey, LabelLine> leftLabels = [];
     private readonly List<LabelLine> labelLines = [];
+    private readonly Dictionary<(PlaybackChartViewerMarkKind Kind, double Value), DrawnLabel> annotationText = [];
+    private PlaybackChartViewerPlacement? placement;
     private PlaybackChartViewerLanes? layout;
+    private DrawingGroup? background;
+    private RectangleGeometry frameClip = new();
+    private Size backgroundSize;
+    private double textPixelsPerDip;
+    private string? lastJudgmentLabel;
+    private DrawnLabel? judgmentText;
     private PlaybackChartViewerData? data;
     private PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default;
     private TimeSpan position;
@@ -45,6 +65,10 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             if (!ReferenceEquals(value, data))
             {
                 data = value;
+                if (value is { IsSupported: true } && placement?.Mode != value.LaneMode)
+                {
+                    placement = new PlaybackChartViewerPlacement(value.LaneMode);
+                }
                 renderFailed = false;
                 UpdateLanes();
                 InvalidateMeasure();
@@ -52,6 +76,9 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             }
         }
     }
+
+    /// <summary>新しい再生で乱数を確定し直すため、直前の置換を破棄します。</summary>
+    internal void ResetPlacement() => placement = null;
 
     /// <summary>確定した表示設定を現在の時刻へ即時適用します。</summary>
     internal PlaybackChartViewerSettings Settings
@@ -82,7 +109,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     /// <summary>レーンと両側の注記欄を含む幅を要求します。準備中と非対応譜面には7鍵幅を使います。</summary>
     protected override Size MeasureOverride(Size availableSize)
     {
-        double laneWidth = layout?.Width ?? (7 * settings.KeyWidth + settings.ScratchWidth + 9 * settings.LaneLineThickness);
+        double laneWidth = layout?.Width ?? (4 * settings.KeyWidth + 3 * settings.BlackKeyWidth + settings.ScratchWidth + 9 * settings.LaneLineThickness);
         return new Size(Math.Min(laneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(settings.ViewHeight, availableSize.Height));
     }
 
@@ -122,11 +149,31 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
         data.Collect(position, height, dpi.DpiScaleY, settings, frame);
 
-        dc.PushClip(new RectangleGeometry(new Rect(RenderSize)));
-        Fill(dc, 0, 0, 0, ActualWidth, height);
-        foreach (PlaybackChartViewerLaneBand band in layout.Bands)
+        if (background is null || backgroundSize != RenderSize)
         {
-            Fill(dc, band.Color, left + band.X * xScale, 0, band.Width * xScale, height);
+            backgroundSize = RenderSize;
+            frameClip = new RectangleGeometry(new Rect(RenderSize));
+            frameClip.Freeze();
+            background = new DrawingGroup();
+            using (DrawingContext staticDrawing = background.Open())
+            {
+                Fill(staticDrawing, 0, 0, 0, ActualWidth, height);
+                foreach (PlaybackChartViewerLaneBand band in layout.Bands)
+                {
+                    Fill(staticDrawing, band.Color, left + band.X * xScale, 0, band.Width * xScale, height);
+                }
+            }
+
+            background.Freeze();
+        }
+
+        dc.PushClip(frameClip);
+        dc.DrawDrawing(background);
+        if (textPixelsPerDip != dpi.PixelsPerDip || annotationText.Count > 512)
+        {
+            annotationText.Clear();
+            judgmentText = null;
+            textPixelsPerDip = dpi.PixelsPerDip;
         }
 
         foreach (PlaybackChartViewerGridLine line in frame.Grid)
@@ -143,20 +190,23 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                     Line(dc, White, left, width, mark.Y, settings.MeasureLineThickness);
                     break;
                 case PlaybackChartViewerMarkKind.Bpm:
-                    Line(dc, BpmColor, right - markerWidth, markerWidth, mark.Y, settings.EventLineThickness);
+                    Line(dc, BpmColor, right, markerWidth, mark.Y, settings.EventLineThickness);
                     break;
                 case PlaybackChartViewerMarkKind.Scroll:
-                    Line(dc, ScrollColor, left, markerWidth, mark.Y, settings.EventLineThickness);
+                    Line(dc, ScrollColor, left - markerWidth, markerWidth, mark.Y, settings.EventLineThickness);
                     break;
                 case PlaybackChartViewerMarkKind.Stop:
-                    Line(dc, StopColor, left, markerWidth, mark.Y, settings.EventLineThickness);
+                    Line(dc, StopColor, left - markerWidth, markerWidth, mark.Y, settings.EventLineThickness);
                     break;
             }
         }
 
         Line(dc, 0xff0000, left, width, frame.Projection.Judge, settings.JudgmentLineThickness);
-        DrawBodies(false);
-        DrawBodies(true);
+        DrawBodies(frame.Bodies, false, held: false);
+        DrawBodies(frame.HeldLongs, false, held: true);
+        DrawBodies(frame.Bodies, true, held: false);
+        DrawBodies(frame.HeldLongs, true, held: true);
+        DrawEffects(dc, left, xScale, textOnly: false);
         DrawHeads(false);
         DrawHeads(true);
 
@@ -168,18 +218,26 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             }
         }
 
-        DrawAnnotationLabels(dc, left, right, height, dpi.PixelsPerDip);
+        DrawEffects(dc, left, xScale, textOnly: true);
+        DrawAnnotationLabels(dc, left - markerWidth, right + markerWidth, height);
         dc.Pop();
 
-        void DrawBodies(bool overlay)
+        void DrawBodies(List<PlaybackChartViewerBody> bodies, bool overlay, bool held)
         {
-            foreach (PlaybackChartViewerBody body in frame.Bodies)
+            foreach (PlaybackChartViewerBody body in bodies)
             {
                 PlaybackChartViewerLane lane = lanes[body.Lane];
                 if (lane.IsOverlay == overlay)
                 {
-                    Fill(dc, lane.BodyColor, left + lane.NoteX(settings) * xScale, body.Top,
-                        lane.NoteWidth(settings) * xScale, body.Bottom - body.Top);
+                    double x = left + lane.NoteX(settings) * xScale;
+                    double width = lane.NoteWidth(settings) * xScale;
+                    Fill(dc, held ? lane.HeldColor : lane.BodyColor, x, body.Top, width, body.Bottom - body.Top);
+                    if (held)
+                    {
+                        double edge = Math.Min(1, width / 6);
+                        Fill(dc, lane.HeldColor, x - edge, body.Bottom - settings.NoteThickness - edge, width + 2 * edge,
+                            settings.NoteThickness + edge);
+                    }
                 }
             }
         }
@@ -221,7 +279,17 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
     private void UpdateLanes()
     {
-        layout = data is { IsSupported: true } ? new PlaybackChartViewerLanes(data.LaneMode, settings) : null;
+        // 表示面を隠している間も、確定した方式変更を現在の再生に適用します。
+        if (data is { IsSupported: true })
+        {
+            layout = new PlaybackChartViewerLanes(data.LaneMode, settings, placement);
+        }
+        else
+        {
+            placement?.Apply(settings);
+            layout = null;
+        }
+        background = null;
         Array.Clear(lanes);
         if (layout != null)
         {
@@ -232,7 +300,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         }
     }
 
-    private void DrawAnnotationLabels(DrawingContext dc, double left, double right, double height, double pixelsPerDip)
+    private void DrawAnnotationLabels(DrawingContext dc, double left, double right, double height)
     {
         leftLabels.Clear();
         labelLines.Clear();
@@ -289,31 +357,30 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                 previous = y;
                 if (isRight)
                 {
-                    dc.DrawText(Label(line.BpmOrStop.GetValueOrDefault().ToString("0.##", CultureInfo.InvariantCulture), BpmColor), new Point(edge, y));
+                    DrawLabel(dc, Annotation(PlaybackChartViewerMarkKind.Bpm, line.BpmOrStop.GetValueOrDefault(), BpmColor), edge, y);
                     continue;
                 }
 
                 double x = edge;
                 if (line.BpmOrStop is double stop)
                 {
-                    DrawLeft(stop.ToString("0.###", CultureInfo.InvariantCulture) + "s", StopColor, ref x);
+                    DrawLeft(Annotation(PlaybackChartViewerMarkKind.Stop, stop, StopColor), ref x);
                 }
 
                 if (line.Scroll is double scroll)
                 {
-                    DrawLeft(scroll.ToString("0.###", CultureInfo.InvariantCulture), ScrollColor, ref x);
+                    DrawLeft(Annotation(PlaybackChartViewerMarkKind.Scroll, scroll, ScrollColor), ref x);
                 }
 
                 if (line.Measure is int measure)
                 {
-                    DrawLeft("#" + measure.ToString("D3", CultureInfo.InvariantCulture), White, ref x);
+                    DrawLeft(Annotation(PlaybackChartViewerMarkKind.Measure, measure, White), ref x);
                 }
 
-                void DrawLeft(string text, int color, ref double rightEdge)
+                void DrawLeft(DrawnLabel label, ref double rightEdge)
                 {
-                    FormattedText label = Label(text, color);
                     rightEdge -= label.Width;
-                    dc.DrawText(label, new Point(rightEdge, y));
+                    DrawLabel(dc, label, rightEdge, y);
                     rightEdge -= 3;
                 }
             }
@@ -321,12 +388,113 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             dc.Pop();
         }
 
-        FormattedText Label(string value, int color) => new(value, CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight, LabelTypeface, 12, GetBrush(color), pixelsPerDip);
+        DrawnLabel Annotation(PlaybackChartViewerMarkKind kind, double value, int color)
+        {
+            if (!annotationText.TryGetValue((kind, value), out DrawnLabel label))
+            {
+                string text = kind switch
+                {
+                    PlaybackChartViewerMarkKind.Measure => "#" + value.ToString("000", CultureInfo.InvariantCulture),
+                    PlaybackChartViewerMarkKind.Bpm => value.ToString("0.##", CultureInfo.InvariantCulture),
+                    PlaybackChartViewerMarkKind.Stop => value.ToString("0.###", CultureInfo.InvariantCulture) + "s",
+                    _ => value.ToString("0.###", CultureInfo.InvariantCulture),
+                };
+                label = CreateLabel(text, color, 12);
+                annotationText.Add((kind, value), label);
+            }
+
+            return label;
+        }
+    }
+
+    private void DrawEffects(DrawingContext dc, double left, double xScale, bool textOnly)
+    {
+        double judge = frame.Projection.Judge;
+        foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
+        {
+            PlaybackChartViewerLane lane = lanes[effect.Lane];
+            double width = lane.NoteWidth(settings) * xScale;
+            double x = left + lane.NoteX(settings) * xScale;
+            double center = x + width / 2;
+            if (textOnly)
+            {
+                if (settings.ShowJudgmentText && effect.HitAge < 0.35 && !string.IsNullOrEmpty(JudgmentLabel))
+                {
+                    if (judgmentText is null || JudgmentLabel != lastJudgmentLabel)
+                    {
+                        lastJudgmentLabel = JudgmentLabel;
+                        judgmentText = CreateLabel(JudgmentLabel, White, 10);
+                    }
+
+                    DrawnLabel label = judgmentText.Value;
+                    double growth = effect.HitAge / 0.35;
+                    double y = Math.Clamp(judge - 32 - growth * 8, 0, Math.Max(0, ActualHeight - label.Height));
+                    double scale = Math.Min(1, (lane.Width + settings.LaneLineThickness) * xScale / label.Width);
+                    dc.PushOpacity(1 - growth);
+                    dc.PushTransform(new MatrixTransform(scale, 0, 0, 1, center - label.Width * scale / 2, y));
+                    dc.DrawDrawing(label.Drawing);
+                    dc.Pop();
+                    dc.Pop();
+                }
+                continue;
+            }
+
+            if (settings.ShowKeyBeam && double.IsFinite(effect.PressAge))
+            {
+                double remaining = 1 - effect.PressAge / PlaybackChartViewerEffectAt.TransientPressSeconds;
+                if (effect.IsHeld)
+                {
+                    remaining = Math.Max(0.45, remaining);
+                }
+                double length = Math.Min(96, judge) * remaining;
+                dc.PushOpacity(remaining * 0.32);
+                Fill(dc, lane.Color, x + width * 0.15, judge - length, width * 0.7, length);
+                dc.Pop();
+            }
+
+            if (settings.ShowHitGlow && effect.HitAge < 0.18)
+            {
+                double remaining = 1 - effect.HitAge / 0.18;
+                dc.PushOpacity(remaining * 0.22);
+                dc.DrawEllipse(GetBrush(lane.Color), null, new Point(center, judge), width * 0.8, 28);
+                dc.Pop();
+            }
+
+            if (settings.ShowHitExplosion && effect.HitAge < 0.16)
+            {
+                double progress = effect.HitAge / 0.16;
+                var burst = new Point(center, judge - 3 - progress * 8);
+                dc.PushOpacity((1 - progress) * 0.62);
+                dc.DrawEllipse(GetBrush(lane.Color), null, burst, width * (0.28 + progress * 0.3), 5 + progress * 11);
+                dc.DrawEllipse(GetBrush(White), null, burst, width * 0.14, 2.5);
+                dc.Pop();
+            }
+        }
+    }
+
+    private DrawnLabel CreateLabel(string value, int color, double fontSize)
+    {
+        var text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            LabelTypeface, fontSize, GetBrush(color), textPixelsPerDip);
+        var drawing = new DrawingGroup();
+        using (DrawingContext label = drawing.Open())
+        {
+            label.DrawText(text, new Point());
+        }
+
+        drawing.Freeze();
+        return new DrawnLabel(drawing, text.Width, text.Height);
+    }
+
+    private static void DrawLabel(DrawingContext dc, DrawnLabel label, double x, double y)
+    {
+        dc.PushTransform(new TranslateTransform(x, y));
+        dc.DrawDrawing(label.Drawing);
+        dc.Pop();
     }
 
     private void Line(DrawingContext dc, int color, double x, double width, double y, double thickness)
-        => Fill(dc, color, x, y - thickness / 2, width, thickness);
+        => Fill(dc, color, x, y - thickness, width, thickness);
 
     private void Fill(DrawingContext dc, int color, double x, double y, double width, double height)
     {
@@ -348,6 +516,8 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
         return result;
     }
+
+    private readonly record struct DrawnLabel(DrawingGroup Drawing, double Width, double Height);
 
     private readonly record struct LabelLine(double Y, int? Measure, double? Scroll, double? BpmOrStop);
 }

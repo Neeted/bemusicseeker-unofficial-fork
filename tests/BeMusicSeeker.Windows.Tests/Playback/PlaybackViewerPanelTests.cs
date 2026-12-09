@@ -69,14 +69,14 @@ public sealed partial class PlaybackViewerPanelTests
                 var timing = (ComboBox)editor.FindName("BmsTimingMode");
                 var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
 
-                Assert.AreEqual("15", width.Text);
+                Assert.AreEqual("22", width.Text);
                 Assert.AreEqual(0, mode.SelectedIndex);
                 Assert.AreEqual(0, seek.SelectedIndex);
                 Assert.AreEqual(0, timing.SelectedIndex);
 
                 string fractional = 21.5.ToString(CultureInfo.CurrentCulture);
                 width.Text = fractional;
-                Assert.AreEqual(15d, surface.Settings.KeyWidth);
+                Assert.AreEqual(22d, surface.Settings.KeyWidth);
                 PressKey(width, Key.Enter);
                 mode.SelectedIndex = 1;
                 seek.SelectedIndex = 1;
@@ -149,14 +149,205 @@ public sealed partial class PlaybackViewerPanelTests
                 Click((Button)editor.FindName("ResetViewer"));
                 Assert.AreEqual(1, timing.SelectedIndex);
                 Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
-                AssertViewerSettingsFromDisk(path, 15, PlaybackChartViewerMode.Game, density: false);
-                Assert.AreEqual(15d, surface.Settings.KeyWidth);
+                AssertViewerSettingsFromDisk(path, 22, PlaybackChartViewerMode.Game, density: false);
+                Assert.AreEqual(22d, surface.Settings.KeyWidth);
                 Assert.IsTrue(popup.IsOpen);
             }
             finally
             {
                 popup.IsOpen = false;
                 ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    /// <summary>標準シークの小型・画像面で、索引を作らずにReadyのDP・PMSに応じた設定と数列を表示し、停止時に元へ戻します。</summary>
+    [TestMethod]
+    public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string dp = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "double.bms", 120, 0);
+        string pms = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "popn.pms", 120, 0);
+        int preparations = 0;
+        PlaybackChart TestChart(string path, string hint, PlaybackLaneMode mode) => CreateChart(path, hint, _ =>
+        {
+            Interlocked.Increment(ref preparations);
+            return ChartDisplay(mode);
+        }, hint);
+        PlaybackChart first = TestChart(dp, "beat-14k", PlaybackLaneMode.Beat14);
+        PlaybackChart second = TestChart(pms, "popn-9k", PlaybackLaneMode.Popn9);
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        var player = new ViewerPanelPlayer(new SettingsPlayerSettingsGateway(() => values), runtime,
+            path => string.Equals(path, dp, StringComparison.OrdinalIgnoreCase) ? first : second);
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_SMALL };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                Chart = PlaybackChartViewerSettings.Default with
+                {
+                    Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "2345671", Keys9 = "234567891" },
+                    Right = new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "7654321" },
+                },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings,
+                [ChartTestValues.Empty() with { Path = dp }, ChartTestValues.Empty() with { Path = pms }]);
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                Click((Button)view.FindName("playerSettingsButton"));
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var left = (TextBox)editor.FindName("LeftSequence");
+                var right = (TextBox)editor.FindName("RightSequence");
+                bool Visible(string name) => ((FrameworkElement)editor.FindName(name)).IsVisible;
+                void CheckSettings(string? leftSequence, string? rightSequence, bool scratchWidth)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(popup.IsOpen);
+                    Assert.IsFalse(((FrameworkElement)view.FindName("gridInternalPlayerHost")).IsVisible);
+                    Assert.IsFalse(((FrameworkElement)view.FindName("viewerDensitySurface")).IsVisible);
+                    Assert.AreEqual(rightSequence != null, Visible("FlipDouble"));
+                    Assert.AreEqual(rightSequence != null, Visible("RightArrangementRow"));
+                    Assert.AreEqual(leftSequence != null, left.IsVisible);
+                    Assert.AreEqual(rightSequence != null, right.IsVisible);
+                    if (leftSequence != null) { Assert.AreEqual(leftSequence, left.Text); }
+                    if (rightSequence != null) { Assert.AreEqual(rightSequence, right.Text); }
+                    Assert.AreEqual(scratchWidth, Visible("ScratchWidthRow"));
+                    Assert.AreEqual(leftSequence is null, Visible("ScratchOnRight"));
+                }
+
+                CheckSettings(null, null, true);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
+                Assert.AreSame(first, panel.ViewerPlayback?.Chart);
+                CheckSettings("2345671", "7654321", true);
+                panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(1), "hidden-viewer-pms-ready");
+                Assert.AreSame(second, panel.ViewerPlayback?.Chart);
+                CheckSettings("234567891", null, false);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.HandleStopButton(), "hidden-viewer-stop");
+                CheckSettings(null, null, true);
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+        Assert.AreEqual(0, Volatile.Read(ref preparations));
+    }
+
+    /// <summary>数列のEnter・離脱で確定値を更新し、無効な入力を戻します。画面左の2列目の色と、下端に掛かる左右レーン外の短線を実描画で確認します。</summary>
+    [TestMethod]
+    public void ViewerCommitsNumericArrangementAndDrawsOutsideEventLines()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "arrangement.bms", 120, 0);
+        File.AppendAllText(path, """
+
+            #BPM01 150
+            #SCROLL01 2
+            #STOP01 48
+            #00013:0001000000000000
+            #00018:0000000000010000
+            #00113:01
+            #00108:01
+            #001SC:01
+            #00109:01
+            #00411:01
+            """);
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                ShowBga = false,
+                Chart = PlaybackChartViewerSettings.Default with
+                {
+                    Mode = PlaybackChartViewerMode.Time,
+                    TimePixelsPerSecond = 80,
+                    ViewHeight = 256,
+                    NoteThickness = 1,
+                    EventLineThickness = 8,
+                },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
+                ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 700 };
+            var window = new Window { Content = view, Width = 800, Height = 650, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-arrangement-start");
+                AwaitSurfaceData(surface);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-arrangement-pause");
+                Assert.IsTrue(panel.IsPaused);
+                Assert.AreEqual(256d, surface.ActualHeight, 0.01);
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var arrangement = (ComboBox)editor.FindName("LeftArrangement");
+                var sequence = (TextBox)editor.FindName("LeftSequence");
+                arrangement.SelectedIndex = (int)PlaybackChartViewerArrangement.Numeric;
+                Assert.AreEqual("1234567", sequence.Text);
+                sequence.Text = "3157246";
+                PressKey(sequence, Key.Enter);
+                Assert.AreEqual("3157246", surface.Settings.Left.Keys7);
+                sequence.Text = "3157244";
+                sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
+                Assert.AreEqual("3157246", sequence.Text);
+                sequence.Text = "1357246";
+                sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
+                Assert.AreEqual("1357246", surface.Settings.Left.Keys7);
+                popup.IsOpen = false;
+
+                double chartLeft = (surface.ActualWidth - 198) / 2;
+                Seek(0.125);
+                AwaitViewerObservation(window, () => GeometryRects(surface, Color.FromRgb(0x50, 0x74, 0xfe)).Any(rectangle =>
+                    Math.Abs(rectangle.X - (chartLeft + 69)) < 0.05 && Math.Abs(rectangle.Bottom - 246) < 0.05
+                    && Math.Abs(rectangle.Width - 17) < 0.05 && Math.Abs(rectangle.Height - 1) < 0.05), "viewer-numeric-second-key");
+
+                Seek(2.075);
+                AwaitViewerObservation(window, () =>
+                    GeometryRects(surface, Colors.Lime).Any(rectangle => Math.Abs(rectangle.Left - (chartLeft + 198)) < 0.05
+                        && Math.Abs(rectangle.Top - 254) < 0.05 && Math.Abs(rectangle.Height - 8) < 0.05)
+                    && GeometryRects(surface, Colors.Yellow).Any(rectangle => Math.Abs(rectangle.Right - chartLeft) < 0.05
+                        && Math.Abs(rectangle.Top - 254) < 0.05 && Math.Abs(rectangle.Height - 8) < 0.05)
+                    && GeometryRects(surface, Colors.Magenta).Any(rectangle => Math.Abs(rectangle.Right - chartLeft) < 0.05
+                        && Math.Abs(rectangle.Top - 254) < 0.05 && Math.Abs(rectangle.Height - 8) < 0.05),
+                    "viewer-outside-partial-event-lines");
+                Assert.IsFalse(GeometryRects(surface, Color.FromRgb(0x50, 0x74, 0xfe))
+                    .Any(rectangle => Math.Abs(rectangle.Height - 1) < 0.05));
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+
+            void Seek(double seconds)
+            {
+                var slider = (Slider)view.FindName("sliderPlayer");
+                slider.ApplyTemplate();
+                var track = (Track)slider.Template.FindName("PART_Track", slider);
+                double thumbWidth = track.Thumb.ActualWidth;
+                double x = thumbWidth / 2 + (track.ActualWidth - thumbWidth) * seconds / slider.Maximum;
+                view.SeekFromPoint(track.TranslatePoint(new Point(x, track.ActualHeight / 2), slider));
             }
         });
     }
@@ -318,7 +509,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsGreaterThan(0d, body.VerticalOffset);
                 AssertInView(input, viewport);
                 Assert.IsTrue(PressKey(input, Key.Up));
-                Assert.AreEqual(33d, settings.LoadViewerPreferences().Chart.BeatPixelsPerBeat);
+                Assert.AreEqual(65d, settings.LoadViewerPreferences().Chart.BeatPixelsPerBeat);
                 foreach (Control control in playbackControls)
                 {
                     AssertInView(control, frame);
@@ -332,9 +523,9 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>13の欄で共通の上下ボタンが選んだ項目だけを増減し、編集欄の枠内に収まることを実Popupで確認します。</summary>
+    /// <summary>14の欄で共通の上下ボタンが選んだ項目だけを増減し、編集欄の枠内に収まることを実Popupで確認します。</summary>
     [TestMethod]
-    public void ViewerNumberButtonsChangeEachOfTheThirteenSettings()
+    public void ViewerNumberButtonsChangeEachOfTheFourteenSettings()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = workspace.GetPath("user.config");
@@ -342,19 +533,20 @@ public sealed partial class PlaybackViewerPanelTests
         PlaybackChartViewerSettings initial = PlaybackChartViewerSettings.Default;
         (string Name, PlaybackChartViewerSettings Expected, bool DecreaseFirst)[] edits =
         [
-            ("KeyWidth", initial with { KeyWidth = 16 }, false),
-            ("ScratchWidth", initial with { ScratchWidth = 31 }, false),
+            ("KeyWidth", initial with { KeyWidth = 23 }, false),
+            ("BlackKeyWidth", initial with { BlackKeyWidth = 18 }, false),
+            ("ScratchWidth", initial with { ScratchWidth = 42 }, false),
             ("NoteWidthPercent", initial with { NoteWidthPercent = 99 }, true),
             ("NoteThickness", initial with { NoteThickness = 5 }, false),
-            ("LaneLineThickness", initial with { LaneLineThickness = 2 }, false),
+            ("LaneLineThickness", initial with { LaneLineThickness = 3 }, false),
             ("MeasureLineThickness", initial with { MeasureLineThickness = 2 }, false),
             ("EventLineThickness", initial with { EventLineThickness = 2 }, false),
-            ("JudgmentLineThickness", initial with { JudgmentLineThickness = 3 }, false),
-            ("ViewHeight", initial with { ViewHeight = 257 }, false),
-            ("JudgmentPercent", initial with { JudgmentPercent = 76 }, false),
+            ("JudgmentLineThickness", initial with { JudgmentLineThickness = 5 }, false),
+            ("ViewHeight", initial with { ViewHeight = 322 }, false),
+            ("JudgmentPercent", initial with { JudgmentPercent = 99 }, true),
             ("GameTravelMilliseconds", initial with { GameTravelMilliseconds = 501 }, false),
-            ("TimePixelsPerSecond", initial with { TimePixelsPerSecond = 81 }, false),
-            ("BeatPixelsPerBeat", initial with { BeatPixelsPerBeat = 33 }, false)
+            ("TimePixelsPerSecond", initial with { TimePixelsPerSecond = 257 }, false),
+            ("BeatPixelsPerBeat", initial with { BeatPixelsPerBeat = 65 }, false)
         ];
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -383,10 +575,12 @@ public sealed partial class PlaybackViewerPanelTests
                         Point start = button.TranslatePoint(new Point(), input);
                         Assert.IsFalse(button.Focusable || button.IsTabStop, name);
                         Assert.IsGreaterThan(0, button.ActualHeight, name);
-                        Assert.IsGreaterThanOrEqualTo(2, start.X, name);
-                        Assert.IsGreaterThanOrEqualTo(2, start.Y, name);
-                        Assert.IsLessThanOrEqualTo(input.ActualWidth - 2, start.X + button.ActualWidth, name);
-                        Assert.IsLessThanOrEqualTo(input.ActualHeight - 2, start.Y + button.ActualHeight, name);
+                        // スクロール領域を経由する座標変換の浮動小数点誤差を許容します。
+                        const double inset = 2 - 1e-8;
+                        Assert.IsGreaterThanOrEqualTo(inset, start.X, name);
+                        Assert.IsGreaterThanOrEqualTo(inset, start.Y, name);
+                        Assert.IsLessThanOrEqualTo(input.ActualWidth - inset, start.X + button.ActualWidth, name);
+                        Assert.IsLessThanOrEqualTo(input.ActualHeight - inset, start.Y + button.ActualHeight, name);
                         Assert.IsFalse(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button)), name);
                     }
 
@@ -536,7 +730,7 @@ public sealed partial class PlaybackViewerPanelTests
                 AssertDensityBackgroundWithoutBars(density, hasPosition: false);
                 var bga = (PlaybackBgaSurface)view.FindName("viewerBgaSurface");
                 Assert.IsTrue(host.IsVisible && surface.IsVisible && bga.IsVisible);
-                Assert.AreEqual(312d, surface.ActualWidth, 1d);
+                Assert.AreEqual(366d, surface.ActualWidth, 1d, "準備中の7鍵幅には白鍵4本・黒鍵3本・皿と境界、左右の注記欄を含みます。");
                 RenderTargetBitmap pending = RenderPlaybackWindow(window);
                 AssertPixel(pending, surface.TranslatePoint(new Point(16, 16), window), Colors.Black);
                 AssertPixel(pending, bga.TranslatePoint(new Point(16, 16), window), Colors.Black);
@@ -706,7 +900,13 @@ public sealed partial class PlaybackViewerPanelTests
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 UseDensity = true,
-                Chart = PlaybackChartViewerSettings.Default with { Mode = PlaybackChartViewerMode.Time },
+                Chart = PlaybackChartViewerSettings.Default with
+                {
+                    Mode = PlaybackChartViewerMode.Time,
+                    TimePixelsPerSecond = 80,
+                    JudgmentPercent = 75,
+                    Left = new() { Arrangement = PlaybackChartViewerArrangement.Random },
+                },
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
@@ -725,6 +925,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Seek(0.5);
                 Assert.AreEqual(0.5, lr2.CurrentTime.TotalSeconds, 0.0001);
                 AssertViewerClock(lr2.CurrentTime, 0.95, notesInFirstSecond: 1, notesInSecondSecond: 0);
+                double laneX = ObserveLr2Note(lr2.CurrentTime);
 
                 Click((Button)view.FindName("playerSettingsButton"));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -766,6 +967,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreSame(lr2, panel.ViewerPlayback);
                 Assert.AreEqual(TimeSpan.Zero, lr2.CurrentTime);
                 AssertViewerClock(lr2.CurrentTime, 0.95, notesInFirstSecond: 1, notesInSecondSecond: 0);
+
+                Assert.AreEqual(laneX, ObserveLr2Note(lr2.CurrentTime), 0.05);
+                var face = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
+                Click(face);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(surface.IsVisible);
+                Click(face);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreSame(lr2, panel.ViewerPlayback);
+                Assert.AreEqual(laneX, ObserveLr2Note(lr2.CurrentTime), 0.05);
 
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestStopPlayback(), "viewer-timing-stop");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -853,6 +1064,21 @@ public sealed partial class PlaybackViewerPanelTests
                     double thumbWidth = track.Thumb.ActualWidth;
                     double x = thumbWidth / 2 + (track.ActualWidth - thumbWidth) * seconds / slider.Maximum;
                     view.SeekFromPoint(track.TranslatePoint(new Point(x, track.ActualHeight / 2), slider));
+                }
+
+                double ObserveLr2Note(TimeSpan position)
+                {
+                    Rect? head = null;
+                    AwaitViewerObservation(window, () =>
+                    {
+                        double bottom = surface.ActualHeight * 0.75 - (0.95 - position.TotalSeconds) * 80;
+                        head = GeometryRects(surface, Color.FromRgb(0xbe, 0xbe, 0xbe))
+                            .Concat(GeometryRects(surface, Color.FromRgb(0x50, 0x74, 0xfe)))
+                            .Where(rectangle => Math.Abs(rectangle.Bottom - bottom) < 0.05 && Math.Abs(rectangle.Height - 4) < 0.05)
+                            .Select(rectangle => (Rect?)rectangle).FirstOrDefault();
+                        return head.HasValue;
+                    }, "viewer-random-lane");
+                    return head.GetValueOrDefault().X;
                 }
 
                 void AssertViewerClock(TimeSpan position, double expectedNoteTime, int notesInFirstSecond, int notesInSecondSecond)
@@ -1518,6 +1744,17 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.AreEqual(new Rect(density.RenderSize), background.Bounds);
     }
 
+    private static IEnumerable<Rect> GeometryRects(Visual surface, Color color)
+    {
+        foreach ((Drawing drawing, Matrix transform) in ViewerDrawings(surface))
+        {
+            if (drawing is GeometryDrawing { Brush: SolidColorBrush brush, Geometry: RectangleGeometry rectangle } && brush.Color == color)
+            {
+                yield return new MatrixTransform(transform).TransformBounds(rectangle.Rect);
+            }
+        }
+    }
+
     private static RenderTargetBitmap RenderPlaybackWindow(Window window)
     {
         const double dpi = 96d;
@@ -1562,10 +1799,10 @@ public sealed partial class PlaybackViewerPanelTests
         }
     }
 
-    private static PlaybackChart CreateChart(string path, string name, Func<CancellationToken, PlaybackDisplayData> display)
+    private static PlaybackChart CreateChart(string path, string name, Func<CancellationToken, PlaybackDisplayData> display, string modeHint = "beat-7k")
     {
         Fraction bpm = new(120, 1);
-        return new PlaybackChart(path, name, name, "", "", "", "", bpm, bpm, bpm, 100, "beat-7k",
+        return new PlaybackChart(path, name, name, "", "", "", "", bpm, bpm, bpm, 100, modeHint,
             PlaybackTime.FromTimeSpan(TimeSpan.FromSeconds(2)), [], [], [], [], createDisplayData: display);
     }
 
@@ -1584,6 +1821,14 @@ public sealed partial class PlaybackViewerPanelTests
         internal Task CloseAudioAsync() => audioClose ??= base.CloseAsync();
 
         Task INextSongPreloadPlayer.CloseAsync() => CloseAudioAsync();
+    }
+
+    private sealed class ViewerPanelPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime, Func<string, PlaybackChart> loadChart)
+        : InternalBMSAutoPlayerSoundOnly(settings, runtime,
+            autoPlayerFactory: path => new ViewerClockPlayer(loadChart(path))), INextSongPreloadPlayer
+    {
+        // 音声出力を置換したケースの先読みでは、実デバイスの音声セッションを取得しません。
+        Task INextSongPreloadPlayer.PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
     }
 
     private sealed class ViewerClockPlayer(PlaybackChart chart) : BMSAutoPlayer(chart)

@@ -46,7 +46,19 @@ public sealed class PlaybackChartViewerPerformanceTests
         var frame = new PlaybackChartViewerFrame();
         foreach (PlaybackChartViewerMode mode in Enum.GetValues<PlaybackChartViewerMode>())
         {
-            PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { Mode = mode };
+            PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+            {
+                Mode = mode,
+                JudgmentPercent = 75,
+                TimePixelsPerSecond = 80,
+                BeatPixelsPerBeat = 32,
+                // 既存の可視幾何抽出と同じ条件で測定します。
+                HighlightHeldLong = false,
+                ShowHitExplosion = false,
+                ShowKeyBeam = false,
+                ShowJudgmentText = false,
+                ShowHitGlow = false,
+            };
             double[] times = new double[60];
             for (int i = -5; i < times.Length; i++)
             {

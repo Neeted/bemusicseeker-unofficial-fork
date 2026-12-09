@@ -16,12 +16,14 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 {
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
     private bool updating;
+    private PlaybackLaneMode? laneMode;
 
     /// <summary>数値の入力と確定、即時に確定する選択肢を接続します。</summary>
     public PlaybackChartViewerSettingsEditor()
     {
         InitializeComponent();
         AddNumber(KeyWidth, chart => chart.KeyWidth, (chart, value) => chart with { KeyWidth = value });
+        AddNumber(BlackKeyWidth, chart => chart.BlackKeyWidth, (chart, value) => chart with { BlackKeyWidth = value });
         AddNumber(ScratchWidth, chart => chart.ScratchWidth, (chart, value) => chart with { ScratchWidth = value });
         AddNumber(NoteWidthPercent, chart => chart.NoteWidthPercent, (chart, value) => chart with { NoteWidthPercent = value });
         AddNumber(NoteThickness, chart => chart.NoteThickness, (chart, value) => chart with { NoteThickness = value });
@@ -44,7 +46,65 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddChartToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
         AddChartToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
         AddChartToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
+        AddChartToggle(ScratchOnRight, chart => chart.ScratchOnRight, (chart, value) => chart with { ScratchOnRight = value });
+        AddChartToggle(FlipDouble, chart => chart.FlipDouble, (chart, value) => chart with { FlipDouble = value });
+        AddChartToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
+        AddChartToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
+        AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
+        AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
+        AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
+        AddSequence(LeftSequence, chart => chart.Left, (chart, side) => chart with { Left = side });
+        AddSequence(RightSequence, chart => chart.Right, (chart, side) => chart with { Right = side });
         DataContextChanged += (_, _) => RefreshFields();
+    }
+
+    /// <summary>現在曲のモードに合わせて、設定する鍵数と対応する操作を切り替えます。</summary>
+    internal PlaybackLaneMode? LaneMode
+    {
+        get => laneMode;
+        set
+        {
+            if (laneMode != value)
+            {
+                laneMode = value;
+                RefreshFields();
+            }
+        }
+    }
+
+    private int KeyCount => PlaybackChartViewerPlacement.KeyCount(laneMode.GetValueOrDefault());
+
+    private void AddSequence(TextBox input, Func<PlaybackChartViewerSettings, PlaybackChartViewerSideSettings> read,
+        Func<PlaybackChartViewerSettings, PlaybackChartViewerSideSettings, PlaybackChartViewerSettings> edit)
+    {
+        void UpdateText(PlaybackChartViewerSettings chart)
+            => input.Text = KeyCount > 0 ? read(chart).Sequence(KeyCount) : "";
+
+        updateFields.Add(preferences => UpdateText(preferences.Chart));
+
+        void CommitSequence()
+        {
+            if (updating || KeyCount == 0 || DataContext is not PlaybackPanelViewModel panel)
+            {
+                return;
+            }
+
+            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            PlaybackChartViewerSideSettings entered = read(preferences.Chart).WithSequence(KeyCount, input.Text);
+            panel.CommitViewerPreferences(preferences with { Chart = edit(preferences.Chart, entered) });
+            UpdateText(panel.ViewerPreferences.Chart);
+        }
+
+        input.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Enter)
+            {
+                args.Handled = true;
+                CommitSequence();
+            }
+        };
+        input.LostFocus += (_, _) => CommitSequence();
+        input.LostKeyboardFocus += (_, _) => CommitSequence();
     }
 
     private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
@@ -133,18 +193,24 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         {
             return;
         }
+        int selected = choice.SelectedIndex;
         if (ReferenceEquals(choice, BmsTimingMode))
         {
-            panel.CommitViewerBmsTimingMode(choice.SelectedIndex == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
+            panel.CommitViewerBmsTimingMode(selected == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
         }
         else
         {
             PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            PlaybackChartViewerSettings chart = preferences.Chart;
             PlaybackViewerPreferences candidate = choice.Name switch
             {
-                nameof(ViewerMode) => preferences with { Chart = preferences.Chart with { Mode = (PlaybackChartViewerMode)choice.SelectedIndex } },
-                nameof(SeekDisplay) => preferences with { UseDensity = choice.SelectedIndex == 1 },
-                _ => preferences with { WidescreenBga = choice.SelectedIndex == 1 },
+                nameof(SeekDisplay) => preferences with { UseDensity = selected == 1 },
+                nameof(BgaAspectRatio) => preferences with { WidescreenBga = selected == 1 },
+                nameof(ViewerMode) => preferences with { Chart = chart with { Mode = (PlaybackChartViewerMode)selected } },
+                nameof(ReferenceBpm) => preferences with { Chart = chart with { ReferenceBpm = (PlaybackChartViewerReferenceBpm)selected } },
+                nameof(LeftArrangement) => preferences with { Chart = chart with { Left = chart.Left with { Arrangement = (PlaybackChartViewerArrangement)selected } } },
+                nameof(RightArrangement) => preferences with { Chart = chart with { Right = chart.Right with { Arrangement = (PlaybackChartViewerArrangement)selected } } },
+                _ => preferences,
             };
             panel.CommitViewerPreferences(candidate);
         }
@@ -167,6 +233,21 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         SeekDisplay.SelectedIndex = preferences.UseDensity ? 1 : 0;
         BgaAspectRatio.SelectedIndex = preferences.WidescreenBga ? 1 : 0;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
+        ReferenceBpm.SelectedIndex = (int)preferences.Chart.ReferenceBpm;
+        LeftArrangement.SelectedIndex = (int)preferences.Chart.Left.Arrangement;
+        RightArrangement.SelectedIndex = (int)preferences.Chart.Right.Arrangement;
+        PlaybackLaneMode mode = laneMode.GetValueOrDefault();
+        bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
+        bool isPms = mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9;
+        RightArrangementRow.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
+        FlipDouble.Visibility = RightArrangementRow.Visibility;
+        LeftSequence.Visibility = KeyCount > 0 && preferences.Chart.Left.Arrangement == PlaybackChartViewerArrangement.Numeric
+            ? Visibility.Visible : Visibility.Collapsed;
+        RightSequence.Visibility = isDouble && preferences.Chart.Right.Arrangement == PlaybackChartViewerArrangement.Numeric
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScratchOnRight.Visibility = laneMode is null || PlaybackChartViewerPlacement.SupportsScratchSide(mode)
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScratchWidthRow.Visibility = isPms ? Visibility.Collapsed : Visibility.Visible;
         foreach (Action<PlaybackViewerPreferences> update in updateFields)
         {
             update(preferences);

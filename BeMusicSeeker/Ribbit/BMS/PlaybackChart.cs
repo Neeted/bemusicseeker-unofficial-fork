@@ -67,6 +67,8 @@ public sealed class PlaybackChart
     public double Total { get; }
     /// <summary>表示用モード指定です。音声の受理条件には使いません。</summary>
     public string ModeHint { get; }
+    /// <summary>表示索引を構築せずに取得できる、採用譜面のレーン配置です。</summary>
+    internal PlaybackLaneMode LaneMode => Bms?.DisplayLaneMode ?? BmsonPlaybackParser.GetDisplayMode(ModeHint);
     /// <summary>譜面位置と表示制御の終端です。音源EOFは復号後に解決します。</summary>
     public TimeSpan Duration { get; }
     /// <summary>プレビューで数える判定位置数です。BMSでは既存のLN両端集計を保持します。</summary>

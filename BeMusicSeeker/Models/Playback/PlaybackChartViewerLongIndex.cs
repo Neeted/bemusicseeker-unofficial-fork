@@ -118,25 +118,25 @@ internal sealed class PlaybackChartViewerLongIndex
         PlaybackChartViewerFrame frame, List<PlaybackChartViewerBody> bodies)
     {
         bool hasCutoff = cutoff != PlaybackChartViewerGameCutoff.NoCutoff;
-        TimeSpan position = start.Time;
+        TimeSpan displayStart = start.Time;
         int firstFuture = LowerBoundStart(start);
         int last = LowerBoundStart(cutoff);
         // 負STOPがあると早い頭のLNが先に終わるとは限りません。
         // 頭が過去のブロックは、末端の最大時刻で保持中の候補を飛ばします。
-        int firstBlock = Math.Min(firstFuture / blockSize, FindFirstBlockWithEndAfter(position));
+        int firstBlock = Math.Min(firstFuture / blockSize, FindFirstBlockWithEndAfter(displayStart));
         int blockLimit = (int)((last + (long)blockSize - 1) / blockSize);
         for (int blockIndex = firstBlock; blockIndex < blockLimit; blockIndex++)
         {
             int blockStart = blockIndex * blockSize;
             int blockEnd = blockStart + Math.Min(blockSize, game.Length - blockStart);
             GameBlock block = blocks[blockIndex];
-            if (blockEnd <= firstFuture && block.LatestEnd.Time <= position)
+            if (blockEnd <= firstFuture && block.LatestEnd.Time <= displayStart)
             {
                 continue;
             }
 
             if (blockStart >= firstFuture && blockEnd <= last
-                && (usesLr2Clock || block.EarliestEnd > position) && block.LatestEnd.CompareTo(cutoff) < 0)
+                && (usesLr2Clock || block.EarliestEnd > displayStart) && block.LatestEnd.CompareTo(cutoff) < 0)
             {
                 AddVisible(block.Intervals, view, bodies);
                 continue;
@@ -146,7 +146,7 @@ internal sealed class PlaybackChartViewerLongIndex
             {
                 PlaybackChartViewerLong note = game[index];
                 bool held = index < firstFuture;
-                if (note.End.Key.Time <= position && (held || !usesLr2Clock))
+                if (note.End.Key.Time <= displayStart && (held || !usesLr2Clock))
                 {
                     continue;
                 }
@@ -163,6 +163,40 @@ internal sealed class PlaybackChartViewerLongIndex
                 }
             }
         }
+    }
+
+    /// <summary>配送された頭から終端までのLNのうち、最後に押されたものを取得します。</summary>
+    internal PlaybackChartViewerLong? FindHeldLong(TimeSpan position, TimeSpan? reverseTime)
+    {
+        TimeSpan latestDeliveredStart = reverseTime is TimeSpan reverse && reverse < position ? reverse : position;
+        int last = LowerBoundStart(PlaybackChartViewerKey.EndOf(latestDeliveredStart)) - 1;
+
+        // 末端時刻が交差しても、保持中のうち最後に始まったLNだけを返します。
+        for (int blockIndex = last >= 0 ? last / blockSize : -1; blockIndex >= 0; blockIndex--)
+        {
+            GameBlock block = blocks[blockIndex];
+            if (block.LatestEndThroughBlock <= position)
+            {
+                break;
+            }
+            if (block.LatestEnd.Time <= position)
+            {
+                continue;
+            }
+
+            int first = blockIndex * blockSize;
+            int lastInBlock = Math.Min(last, first + Math.Min(blockSize, game.Length - first) - 1);
+            for (int index = lastInBlock; index >= first; index--)
+            {
+                PlaybackChartViewerLong note = game[index];
+                if (position < note.End.Key.Time)
+                {
+                    return note;
+                }
+            }
+        }
+
+        return null;
     }
 
     private int LowerBoundStart(PlaybackChartViewerKey key)

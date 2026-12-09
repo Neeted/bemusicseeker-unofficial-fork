@@ -12,7 +12,8 @@ namespace Ribbit.BMS;
 
 internal static partial class BmsonPlaybackParser
 {
-    private static PlaybackLaneMode GetDisplayMode(string mode) => mode.Trim().ToLowerInvariant() switch
+    /// <summary>採用したbmsonのモード名を表示用のレーン配置へ変換します。</summary>
+    internal static PlaybackLaneMode GetDisplayMode(string mode) => mode.Trim().ToLowerInvariant() switch
     {
         "beat-5k" => PlaybackLaneMode.Beat5,
         "beat-7k" => PlaybackLaneMode.Beat7,

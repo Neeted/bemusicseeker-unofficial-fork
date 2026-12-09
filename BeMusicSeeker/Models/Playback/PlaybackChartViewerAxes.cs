@@ -40,13 +40,11 @@ internal sealed class PlaybackChartViewerAxes
 {
     private readonly ClockAnchor[] clock;
     private readonly ScrollAnchor[] scroll;
-    private readonly double mainBpm;
     private readonly Lr2PlaybackClock? lr2Clock;
 
     /// <summary>制御は元譜面の拍順で受け取ります。</summary>
     internal PlaybackChartViewerAxes(PlaybackDisplayData source, CancellationToken cancellationToken)
     {
-        mainBpm = source.MainBpm;
         lr2Clock = source.Lr2Clock;
         if (lr2Clock != null)
         {
@@ -133,7 +131,7 @@ internal sealed class PlaybackChartViewerAxes
         => new(new PlaybackChartViewerKey(point.Time, point.Beat), GameAt(point.Beat));
 
     /// <summary>実際の描画高とDPIから、そのフレームの投影を決めます。</summary>
-    internal PlaybackChartViewerProjection At(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings)
+    internal PlaybackChartViewerProjection At(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings, double referenceBpm)
     {
         double judge = height * settings.JudgmentPercent / 100;
         double beat = settings.Mode == PlaybackChartViewerMode.Time ? double.NaN : BeatAt(position);
@@ -147,7 +145,7 @@ internal sealed class PlaybackChartViewerAxes
         {
             PlaybackChartViewerMode.Time => settings.TimePixelsPerSecond,
             PlaybackChartViewerMode.Beat => settings.BeatPixelsPerBeat,
-            _ when double.IsFinite(mainBpm) && mainBpm > 0 => judge / (mainBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
+            _ when double.IsFinite(referenceBpm) && referenceBpm > 0 => judge / (referenceBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
             _ => double.NaN,
         };
         return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.NoteThickness);

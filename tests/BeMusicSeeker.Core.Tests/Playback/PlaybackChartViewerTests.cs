@@ -9,6 +9,14 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PlaybackChartViewerTests
 {
+    // 旧寸法で計算した座標を参照するケースでは測定条件として明示します。
+    private static readonly PlaybackChartViewerSettings CoordinateSettings = PlaybackChartViewerSettings.Default with
+    {
+        JudgmentPercent = 75,
+        TimePixelsPerSecond = 80,
+        BeatPixelsPerBeat = 32,
+    };
+
     /// <summary>主BPMが120の採用譜面で、STOP中の三方式の位置、4拍と2拍の小節、細グリッドを手計算値と照合します。</summary>
     [TestMethod]
     public void AxesKeepTheirOwnUnitsAndStopBehavior()
@@ -46,8 +54,38 @@ public sealed class PlaybackChartViewerTests
 
         var shortMeasures = new PlaybackChartViewerData(Load("#BPM 1000000000\n#00012:01\n#00111:01\n", ".bms").CreateDisplayData());
         var atMeasureStart = new PlaybackChartViewerFrame();
-        shortMeasures.Collect(TimeSpan.FromTicks(2), 256, 1, PlaybackChartViewerSettings.Default with { Mode = PlaybackChartViewerMode.Beat }, atMeasureStart);
+        shortMeasures.Collect(TimeSpan.FromTicks(2), 256, 1, CoordinateSettings with { Mode = PlaybackChartViewerMode.Beat }, atMeasureStart);
         AssertPositions(atMeasureStart, (1, 192));
+    }
+
+    /// <summary>採用時計の4種類のBPMで、同じ1/4拍の位置が手計算した距離に変わります。</summary>
+    [TestMethod]
+    public void GameTravelTimeUsesTheChosenReferenceBpm()
+    {
+        var data = new PlaybackChartViewerData(Load("""
+            {"info":{"init_bpm":120,"resolution":240},
+             "bpm_events":[{"y":240,"bpm":150},{"y":480,"bpm":60},{"y":720,"bpm":240}],
+             "sound_channels":[{"notes":[{"x":7,"y":60},{"x":1,"y":240},{"x":2,"y":300},
+               {"x":3,"y":360},{"x":1,"y":960}]}]}
+            """).CreateDisplayData());
+        var frame = new PlaybackChartViewerFrame();
+        foreach ((PlaybackChartViewerReferenceBpm reference, double distance) in new[]
+        {
+            (PlaybackChartViewerReferenceBpm.Start, 60d),
+            (PlaybackChartViewerReferenceBpm.Main, 48d),
+            (PlaybackChartViewerReferenceBpm.Minimum, 120d),
+            (PlaybackChartViewerReferenceBpm.Maximum, 30d),
+        })
+        {
+            data.Collect(TimeSpan.Zero, 320, 1, PlaybackChartViewerSettings.Default with
+            {
+                JudgmentPercent = 75,
+                GameTravelMilliseconds = 500,
+                ReferenceBpm = reference,
+            }, frame);
+            Assert.AreEqual(240d, frame.Projection.Judge);
+            AssertPositions(frame, (7, 240 - distance));
+        }
     }
 
     /// <summary>逆走中に下端から戻る頭を拾い、上端を越える不可視点で先を打ち切ります。保持LNは判定線から上端、逆向きのLNは胴なしになります。</summary>
@@ -65,7 +103,7 @@ public sealed class PlaybackChartViewerTests
              "key_channels":[{"name":"hidden.wav","notes":[{"x":3,"y":1020}]}]}
             """);
         var data = new PlaybackChartViewerData(chart.CreateDisplayData());
-        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default;
+        PlaybackChartViewerSettings settings = CoordinateSettings;
         foreach (PlaybackChartViewerSettings variant in new[]
         {
             settings,
@@ -75,7 +113,8 @@ public sealed class PlaybackChartViewerTests
             var game = new PlaybackChartViewerFrame();
             data.Collect(TimeSpan.FromSeconds(0.5), 256, 1, variant, game);
             CollectionAssert.AreEquivalent(new[] { 144d, 192d }, game.Marks.Where(mark => mark.Lane == 1).Select(mark => mark.Y).ToArray());
-            AssertPositions(game, (2, -24), (4, 192), (5, 144));
+            AssertPositions(game, (4, 192), (5, 144));
+            Assert.IsFalse(game.Marks.Any(mark => mark.Lane == 2), "上端の外にある頭は描画対象にしません。");
             CollectionAssert.AreEquivalent(new[] { 144d, 192d }, game.Marks.Where(mark => mark.Lane == 6).Select(mark => mark.Y).ToArray());
             CollectionAssert.AreEqual(new[] { new PlaybackChartViewerBody(4, 0, 192) }, game.Bodies);
         }
@@ -186,14 +225,15 @@ public sealed class PlaybackChartViewerTests
             {
                 Assert.IsEmpty(frame.Bodies, context);
             }
+            Assert.IsEmpty(frame.HeldLongs, "終端が先に届くCNは保持しません。");
         }
     }
 
-    /// <summary>時間・拍の両軸で、枠の外の小節・イベントは太さの半分が届く種類だけ残り、同じ点のノーツは頭の実寸に従います。</summary>
+    /// <summary>時間・拍の両軸で、下端の外の小節・イベント・拍グリッドは、上に延びる線幅が画面に達する場合に残ります。</summary>
     [TestMethod]
     [DataRow((int)PlaybackChartViewerMode.Time)]
     [DataRow((int)PlaybackChartViewerMode.Beat)]
-    public void CenteredLinesReachIntoTheViewAtBothEdges(int axis)
+    public void LinesReachAboveTheirBottomEdgeInTimeAndBeat(int axis)
     {
         var data = new PlaybackChartViewerData(Load("""
             {"info":{"init_bpm":120,"resolution":240},
@@ -201,28 +241,61 @@ public sealed class PlaybackChartViewerTests
              "sound_channels":[{"notes":[{"x":1,"y":1920}]}]}
             """).CreateDisplayData());
         var frame = new PlaybackChartViewerFrame();
-        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { Mode = (PlaybackChartViewerMode)axis, BeatPixelsPerBeat = 40 };
-        // 8拍は4秒、いずれの軸も80 DIP/秒。判定位置192から見た線の中心はそれぞれ−1と261になります。
-        foreach ((double seconds, double center) in new[] { (1.5875, -1d), (4.8625, 261d) })
+        PlaybackChartViewerSettings settings = CoordinateSettings with
         {
-            foreach (bool thickMeasure in new[] { true, false })
+            Mode = (PlaybackChartViewerMode)axis,
+            BeatPixelsPerBeat = 40,
+            NoteThickness = 1,
+        };
+        // 8拍は4秒、いずれの軸も80 DIP/秒。下端が262 DIPの点で線幅8 DIPが画面下2 DIPへ掛かります。
+        foreach (bool thickMeasure in new[] { true, false })
+        {
+            data.Collect(TimeSpan.FromSeconds(4.875), 256, 1, settings with
             {
-                data.Collect(TimeSpan.FromSeconds(seconds), 256, 1, settings with
-                {
-                    MeasureLineThickness = thickMeasure ? 16 : 1,
-                    EventLineThickness = thickMeasure ? 1 : 16,
-                }, frame);
-                PlaybackChartViewerMarkAt mark = frame.Marks.Single();
-                Assert.AreEqual(thickMeasure ? PlaybackChartViewerMarkKind.Measure : PlaybackChartViewerMarkKind.Scroll, mark.Kind);
-                Assert.AreEqual(center, mark.Y, 0.0001);
-            }
+                MeasureLineThickness = thickMeasure ? 8 : 1,
+                EventLineThickness = thickMeasure ? 1 : 8,
+            }, frame);
+            PlaybackChartViewerMarkAt mark = frame.Marks.Single();
+            Assert.AreEqual(thickMeasure ? PlaybackChartViewerMarkKind.Measure : PlaybackChartViewerMarkKind.Scroll, mark.Kind);
+            Assert.AreEqual(262d, mark.Y, 0.0001);
         }
+
+        data.Collect(TimeSpan.FromSeconds(1.5875), 256, 1, settings with
+        {
+            MeasureLineThickness = 8,
+            EventLineThickness = 8,
+        }, frame);
+        Assert.IsEmpty(frame.Marks, "下端が上端の外に出た線とノーツは見えません。");
+
         if (settings.Mode == PlaybackChartViewerMode.Beat)
         {
-            data.Collect(TimeSpan.FromSeconds(1.4625), 256, 1, settings with { MeasureLineThickness = 16 }, frame);
-            Assert.IsTrue(frame.Grid.Any(line => !line.IsBeat && Math.Abs(line.Y + 1) < 0.0001),
-                "7.75拍の補助線は上端から7 DIP見えます。");
+            data.Collect(TimeSpan.FromSeconds(4.75), 256, 1, settings with { MeasureLineThickness = 8 }, frame);
+            Assert.IsTrue(frame.Grid.Any(line => !line.IsBeat && Math.Abs(line.Y - 262) < 0.0001),
+                "7.75拍の補助線の上側2 DIPが見えます。");
         }
+    }
+
+    /// <summary>演奏軸でSCROLLが負の場合も、線の太さごとに画面下端での部分可視を判定します。</summary>
+    [TestMethod]
+    public void GameKeepsPartiallyVisibleEventBelowTheView()
+    {
+        var start = new PlaybackDisplayPoint(0, TimeSpan.Zero);
+        var point = new PlaybackDisplayPoint(1, TimeSpan.FromSeconds(0.5));
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120,
+            [new PlaybackDisplayNote(2, PlaybackNoteKind.Normal, point, point)],
+            [new PlaybackMeasureLine(1, point)],
+            [new PlaybackDisplayControl(start, PlaybackDisplayControlKind.Scroll, -6d / 256),
+                new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Bpm, 120)]));
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.Zero, 256, 1, PlaybackChartViewerSettings.Default with
+        {
+            NoteThickness = 1,
+            MeasureLineThickness = 1,
+            EventLineThickness = 8,
+        }, frame);
+        PlaybackChartViewerMarkAt bpm = frame.Marks.Single(mark => mark.Key.Time == point.Time);
+        Assert.AreEqual(PlaybackChartViewerMarkKind.Bpm, bpm.Kind);
+        Assert.AreEqual(262d, bpm.Y, 0.0001);
     }
 
     /// <summary>明示空の小節線を維持し、BPMが無限の区間でも時間と確定した拍・有限区間の演奏位置を使います。</summary>
@@ -262,7 +335,7 @@ public sealed class PlaybackChartViewerTests
             PlaybackDisplayData source = chart.CreateDisplayData();
             var layout = new PlaybackChartViewerLanes(source.Mode, defaults);
             Assert.AreEqual(8, source.Notes.Single().Lane);
-            Assert.AreEqual(1d, layout.Lanes.Single(lane => lane.Input == 8).X);
+            Assert.AreEqual(2d, layout.Lanes.Single(lane => lane.Input == 8).X);
             Assert.AreEqual(0xe04a4a, layout.Lanes.Single(lane => lane.Input == 8).Color);
         }
 
@@ -270,22 +343,22 @@ public sealed class PlaybackChartViewerTests
         var fourteen = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, defaults);
         var keyboard = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard24, defaults);
         var keyboardDouble = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard48, defaults);
-        Assert.AreEqual(144d, seven.Width);
-        Assert.AreEqual(305d, fourteen.Width);
-        Assert.AreEqual(256d, keyboard.Width);
-        Assert.AreEqual(511d, keyboardDouble.Width);
-        Assert.AreEqual(18d, fourteen.Bands.Single(band => band.Color == 0x808080).Width);
-        Assert.AreEqual(274d, fourteen.Lanes.Single(lane => lane.Input == 16).X);
-        Assert.AreEqual(1d, keyboard.Lanes.Single(lane => lane.Input == 25).X);
-        Assert.AreEqual(1d, keyboard.Lanes.Single(lane => lane.Input == 26).X);
-        Assert.AreEqual(32d, keyboard.Lanes.Single(lane => lane.Input == 1).X);
-        Assert.AreEqual(40d, keyboard.Lanes.Single(lane => lane.Input == 2).X);
-        Assert.AreEqual(48d, keyboard.Lanes.Single(lane => lane.Input == 3).X);
+        Assert.AreEqual(198d, seven.Width);
+        Assert.AreEqual(420.4d, fourteen.Width, 1e-9);
+        Assert.AreEqual(381d, keyboard.Width);
+        Assert.AreEqual(760d, keyboardDouble.Width);
+        Assert.AreEqual(26.4d, fourteen.Bands.Single(band => band.Color == 0x808080).Width, 1e-9);
+        Assert.AreEqual(377.4d, fourteen.Lanes.Single(lane => lane.Input == 16).X, 1e-9);
+        Assert.AreEqual(2d, keyboard.Lanes.Single(lane => lane.Input == 25).X);
+        Assert.AreEqual(2d, keyboard.Lanes.Single(lane => lane.Input == 26).X);
+        Assert.AreEqual(45d, keyboard.Lanes.Single(lane => lane.Input == 1).X);
+        Assert.AreEqual(59.5d, keyboard.Lanes.Single(lane => lane.Input == 2).X);
+        Assert.AreEqual(69d, keyboard.Lanes.Single(lane => lane.Input == 3).X);
         Assert.AreEqual(0x505050, seven.Lanes.Single(lane => lane.Input == 1).BodyColor);
         PlaybackChartViewerSettings narrower = defaults with { NoteWidthPercent = 60 };
         PlaybackChartViewerLane key = seven.Lanes.Single(lane => lane.Input == 1);
-        Assert.AreEqual(9d, key.NoteWidth(narrower));
-        Assert.AreEqual(3d, key.NoteX(narrower) - key.X);
+        Assert.AreEqual(13.2d, key.NoteWidth(narrower), 1e-9);
+        Assert.AreEqual(4.4d, key.NoteX(narrower) - key.X, 1e-9);
 
         PlaybackDisplayData pms = Load("#BPM 120\n#00022:01\n", ".pms").CreateDisplayData();
         Assert.AreEqual(6, pms.Notes.Single().Lane);
@@ -297,6 +370,184 @@ public sealed class PlaybackChartViewerTests
              "sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":0}]}]}
             """).CreateDisplayData();
         Assert.IsFalse(new PlaybackChartViewerData(unsupported).IsSupported);
+    }
+
+    /// <summary>数列を画面の左から読む非自己逆置換、行き先色、DP FLIPと外側の皿、SP/DPのホイールを確認します。</summary>
+    [TestMethod]
+    public void LayoutUsesDestinationOrderAndColorsAcrossPartFlip()
+    {
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "1357246" },
+            Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror },
+            ScratchOnRight = true,
+        };
+        var single = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat7, settings);
+        CollectionAssert.AreEqual(new[] { 1, 3, 5, 7, 2, 4, 6, 8 }, single.Lanes.Select(lane => lane.Input).ToArray());
+        Assert.AreEqual(0x5074fe, single.Lanes[1].Color);
+        Assert.AreEqual(17d, single.Lanes[1].Width);
+        Assert.AreEqual(0xbebebe, single.Lanes[4].Color);
+        Assert.AreEqual(22d, single.Lanes[4].Width);
+        var dual = new PlaybackChartViewerLanes(PlaybackLaneMode.Beat14, settings with { FlipDouble = true });
+        CollectionAssert.AreEqual(new[] { 16, 9, 11, 13, 15, 10, 12, 14, 7, 6, 5, 4, 3, 2, 1, 8 },
+            dual.Lanes.Select(lane => lane.Input).ToArray());
+        var wheelSingle = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard24, settings);
+        CollectionAssert.AreEqual(new[] { 25, 26 }, wheelSingle.Lanes.TakeLast(2).Select(lane => lane.Input).ToArray());
+        var wheelDouble = new PlaybackChartViewerLanes(PlaybackLaneMode.Keyboard48, settings with { FlipDouble = true });
+        CollectionAssert.AreEqual(new[] { 51, 52 }, wheelDouble.Lanes.Take(2).Select(lane => lane.Input).ToArray());
+        CollectionAssert.AreEqual(new[] { 25, 26 }, wheelDouble.Lanes.TakeLast(2).Select(lane => lane.Input).ToArray());
+        Assert.AreEqual(wheelDouble.Lanes[0].X, wheelDouble.Lanes[1].X);
+    }
+
+    /// <summary>24鍵はカンマ・空白で指定でき、重複・欠落を拒否して先に確定した他の鍵数を維持します。</summary>
+    [TestMethod]
+    public void NumericSequenceKeepsIndependentKeyCountsAndRejectsInvalidInput()
+    {
+        var initial = new PlaybackChartViewerSideSettings { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "1357246" };
+        Assert.AreEqual(initial, initial.WithSequence(24, initial.Sequence(24)));
+        PlaybackChartViewerSideSettings confirmed = initial.WithSequence(24,
+            "24, 1, 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23");
+        Assert.AreEqual("24 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23", confirmed.Sequence(24));
+        Assert.AreEqual("1357246", confirmed.Sequence(7));
+        Assert.AreEqual(confirmed, confirmed.WithSequence(24, confirmed.Sequence(24).Replace("24 1", "24 24")));
+        Assert.AreEqual(confirmed, confirmed.WithSequence(24, confirmed.Sequence(24).Replace("24 1", "24,,1")));
+        Assert.AreEqual(confirmed, confirmed.WithSequence(7, "135724"));
+    }
+
+    /// <summary>R-RANDOMは正逆どちらかの循環列で、正規列とMIRRORを出さず、寸法と他方の設定を変えても同じ列を保持します。</summary>
+    [TestMethod]
+    public void RotationalRandomUsesOnlyNontrivialRotationsAndRetainsEachSide()
+    {
+        var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat14);
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Left = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
+        };
+        placement.Apply(settings);
+        int[] keys = placement.SourceKeys(false).ToArray();
+        Assert.AreEqual(7, keys.Distinct().Count());
+        int direction = (keys[1] - keys[0] + 7) % 7;
+        Assert.IsTrue(direction is 1 or 6);
+        Assert.IsTrue(keys.Zip(keys.Skip(1)).All(pair => (pair.Second - pair.First + 7) % 7 == direction));
+        Assert.AreNotEqual(direction == 1 ? 1 : 7, keys[0]);
+
+        placement.Apply(settings with
+        {
+            KeyWidth = 27,
+            FlipDouble = true,
+            Right = new() { Arrangement = PlaybackChartViewerArrangement.Random },
+        });
+        CollectionAssert.AreEqual(keys, placement.SourceKeys(false).ToArray());
+    }
+
+    /// <summary>通常LNの頭は押下時刻、端は判定時刻です。CN・HCNの両端とタップは判定し、逆シーク・密集・SCROLL再通過でも押下と終端を曲内時刻から復元します。キービームとLNの強調は独立です。</summary>
+    [TestMethod]
+    public void EffectsRestoreMostRecentDispatchedHitAndNaturalHoldAtSongTime()
+    {
+        PlaybackDisplayPoint At(double time) => new(time * 2, TimeSpan.FromSeconds(time));
+        PlaybackDisplayNote Note(int lane, PlaybackNoteKind kind, double start, double end) => new(lane, kind, At(start), At(end));
+        var notes = new List<PlaybackDisplayNote>
+        {
+            Note(1, PlaybackNoteKind.Long, 0.5, 1.5),
+            Note(1, PlaybackNoteKind.Long, 1.75, 2),
+            Note(1, PlaybackNoteKind.Normal, 0.85, 0.85),
+            Note(2, PlaybackNoteKind.Charge, 0.5, 1.5),
+            Note(3, PlaybackNoteKind.HellCharge, 0.5, 1.5),
+            Note(4, PlaybackNoteKind.Mine, 0.5, 0.5),
+            Note(5, PlaybackNoteKind.Invisible, 0.5, 0.5),
+            Note(5, PlaybackNoteKind.Long, 0.6, 0.65),
+            Note(6, PlaybackNoteKind.Charge, 1.25, 1),
+        };
+        notes.AddRange(Enumerable.Range(0, 10_000).Select(i => Note(7, PlaybackNoteKind.Normal, 0.01 + i / 25000d, 0.01 + i / 25000d)));
+        notes.Add(Note(7, PlaybackNoteKind.Normal, 0.499, 0.499));
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, notes,
+            [], [new PlaybackDisplayControl(At(1), PlaybackDisplayControlKind.Scroll, -1)]));
+        var frame = new PlaybackChartViewerFrame();
+        ReadAt(0.5);
+        AssertAt(1, 0, double.PositiveInfinity, held: true);
+        AssertAt(2, 0, 0, held: true);
+        AssertAt(3, 0, 0, held: true);
+        AssertAt(7, 0.001, 0.001);
+        CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, frame.HeldLongs.Select(body => body.Lane).ToArray());
+        Assert.IsFalse(frame.Effects.Any(effect => effect.Lane is 4 or 5));
+
+        ReadAt(0.64);
+        AssertAt(5, 0.04, double.PositiveInfinity, held: true);
+        ReadAt(0.65);
+        AssertAt(5, double.PositiveInfinity, 0);
+        Assert.IsFalse(frame.HeldLongs.Any(body => body.Lane == 5));
+
+        ReadAt(0.9);
+        AssertAt(1, 0.05, 0.05);
+        Assert.IsTrue(frame.HeldLongs.Any(body => body.Lane == 1));
+        ReadAt(1);
+        AssertAt(1, 0.5, 0.15, held: true);
+        AssertAt(2, 0.5, 0.5, held: true);
+        AssertAt(3, 0.5, 0.5, held: true);
+        Assert.IsFalse(frame.Effects.Any(effect => effect.Lane == 7));
+        Assert.IsFalse(frame.HeldLongs.Any(body => body.Lane == 6));
+
+        ReadAt(1, PlaybackChartViewerSettings.Default with { HighlightHeldLong = false });
+        AssertAt(1, 0.5, 0.15, held: true);
+        Assert.IsEmpty(frame.HeldLongs);
+        ReadAt(1, PlaybackChartViewerSettings.Default with { ShowKeyBeam = false });
+        AssertAt(1, double.PositiveInfinity, 0.15);
+        Assert.IsTrue(frame.Effects.All(effect => !effect.IsHeld && double.IsPositiveInfinity(effect.PressAge)));
+        CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, frame.HeldLongs.Select(body => body.Lane).ToArray());
+
+        ReadAt(1.25);
+        AssertAt(6, 0, 0);
+        Assert.IsFalse(frame.HeldLongs.Any(body => body.Lane == 6));
+        ReadAt(1.5);
+        AssertAt(1, double.PositiveInfinity, 0);
+        AssertAt(2, double.PositiveInfinity, 0);
+        AssertAt(3, double.PositiveInfinity, 0);
+        Assert.IsEmpty(frame.HeldLongs);
+        ReadAt(0.499);
+        AssertAt(7, 0, 0);
+        Assert.IsEmpty(frame.HeldLongs);
+        ReadAt(0.5);
+        AssertAt(1, 0, double.PositiveInfinity, held: true);
+
+        void ReadAt(double time, PlaybackChartViewerSettings? settings = null)
+            => data.Collect(At(time).Time, 256, 1, settings ?? PlaybackChartViewerSettings.Default, frame);
+
+        void AssertAt(int lane, double press, double hit, bool held = false)
+        {
+            PlaybackChartViewerEffectAt effect = frame.Effects.Single(effect => effect.Lane == lane);
+            Assert.AreEqual(press, effect.PressAge, 1e-8);
+            Assert.AreEqual(hit, effect.HitAge, 1e-8);
+            Assert.AreEqual(held, effect.IsHeld);
+        }
+    }
+
+    /// <summary>LR2の逆走後は未配送の打点とCN終端からの判定を抑え、配送済みの頭から始まった自然順のCNは終端時刻まで保持します。</summary>
+    [TestMethod]
+    public void EffectsIgnoreUndispatchedLr2Points()
+    {
+        var data = new PlaybackChartViewerData(Load("""
+            #BPM 120
+            #BPM01 -120
+            #LNMODE 2
+            #00008:00010000
+            #00011:00000000000100000000000000000000
+            #00052:01000000000100000000000000000000
+            #00053:00000000000100000100000000000000
+            """, ".bms", useLr2: true).CreateDisplayData());
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.6), 256, 1, PlaybackChartViewerSettings.Default, frame);
+        Assert.IsTrue(frame.Marks.Any(mark => mark.Lane == 1 && mark.Kind == PlaybackChartViewerMarkKind.Normal));
+        Assert.AreEqual(2, frame.HeldLongs.Single().Lane);
+        PlaybackChartViewerEffectAt held = frame.Effects.Single();
+        Assert.AreEqual(2, held.Lane);
+        Assert.IsTrue(held.IsHeld);
+        Assert.AreEqual(0.6, held.PressAge, 1e-8);
+        data.Collect(TimeSpan.FromSeconds(0.625), 256, 1, PlaybackChartViewerSettings.Default, frame);
+        Assert.IsEmpty(frame.Effects);
+        Assert.IsEmpty(frame.HeldLongs);
+        data.Collect(TimeSpan.FromSeconds(0.75), 256, 1, PlaybackChartViewerSettings.Default, frame);
+        Assert.IsEmpty(frame.Effects, "未配送のCN始端から保持や押下を開始しません。");
+        Assert.IsEmpty(frame.HeldLongs);
     }
 
     /// <summary>密度は始点のみを数え、縮小時は最大の秒の内訳を選び、音源末端まで無打点区間を残します。</summary>
@@ -345,9 +596,9 @@ public sealed class PlaybackChartViewerTests
             Mode = (PlaybackChartViewerMode)99,
         };
         PlaybackChartViewerSettings normalized = settings.Normalize();
-        Assert.AreEqual(15d, normalized.KeyWidth);
+        Assert.AreEqual(22d, normalized.KeyWidth);
         Assert.AreEqual(64d, normalized.ScratchWidth);
-        Assert.AreEqual(256d, normalized.ViewHeight);
+        Assert.AreEqual(321d, normalized.ViewHeight);
         Assert.AreEqual(100d, normalized.NoteWidthPercent);
         Assert.AreEqual(95d, normalized.JudgmentPercent);
         Assert.AreEqual(2.5, normalized.GameTravelMilliseconds);
@@ -502,7 +753,7 @@ public sealed class PlaybackChartViewerTests
     private static PlaybackChartViewerFrame Read(PlaybackChartViewerData data, PlaybackChartViewerMode mode, double seconds, double dpi = 1)
     {
         var frame = new PlaybackChartViewerFrame();
-        data.Collect(TimeSpan.FromSeconds(seconds), 256, dpi, PlaybackChartViewerSettings.Default with { Mode = mode }, frame);
+        data.Collect(TimeSpan.FromSeconds(seconds), 256, dpi, CoordinateSettings with { Mode = mode }, frame);
         return frame;
     }
 

@@ -278,13 +278,15 @@ public sealed class PlaybackDisplayDataTests
         Assert.IsNull(bga.GetEvent(1, TimeSpan.MaxValue));
     }
 
-    /// <summary>拡張子でPMSを確定し、同じ生チャンネル22でもPMSとDPの物理レーンを区別します。</summary>
+    /// <summary>拡張子でPMSを確定し、索引前のモードと、同じ生チャンネル22のPMS・DP別の物理レーンを確認します。</summary>
     [TestMethod]
     [DataRow(".pms", (int)PlaybackLaneMode.Popn9, 6)]
     [DataRow(".bms", (int)PlaybackLaneMode.Beat10, 10)]
     public void BmsMapsPmsAndDoublePlay(string extension, int mode, int lane)
     {
-        PlaybackDisplayData display = LoadBms("#BPM 120\n#00022:01\n", extension).CreateDisplayData();
+        PlaybackChart chart = LoadBms("#BPM 120\n#00022:01\n", extension);
+        Assert.AreEqual((PlaybackLaneMode)mode, chart.LaneMode);
+        PlaybackDisplayData display = chart.CreateDisplayData();
         Assert.AreEqual((PlaybackLaneMode)mode, display.Mode);
         Assert.AreEqual(lane, display.Notes.Single().Lane);
     }
@@ -349,7 +351,7 @@ public sealed class PlaybackDisplayDataTests
             chart.AudioEvents.Select(item => item.Start.ToTimeSpan().TotalSeconds).ToArray());
     }
 
-    /// <summary>モード名の正規化と物理入力番号の範囲を確認し、非対応レーンでも音・進行の採否を維持します。</summary>
+    /// <summary>索引前のモード名の正規化と物理入力番号の範囲を確認し、非対応レーンでも音・進行の採否を維持します。</summary>
     [TestMethod]
     [DataRow("beat-5k", (int)PlaybackLaneMode.Beat5, new[] { 1, 5, 8 })]
     [DataRow(" BEAT-7K ", (int)PlaybackLaneMode.Beat7, new[] { 1, 5, 6, 8 })]
@@ -368,6 +370,7 @@ public sealed class PlaybackDisplayDataTests
         PlaybackChart chart = Parse(input.Replace("\"mode\"", "\"" + hint + "\"", StringComparison.Ordinal));
         PlaybackDisplayData display = chart.CreateDisplayData();
         Assert.AreEqual(hint, chart.ModeHint);
+        Assert.AreEqual((PlaybackLaneMode)expected, chart.LaneMode);
         Assert.AreEqual((PlaybackLaneMode)expected, display.Mode);
         CollectionAssert.AreEqual(lanes, display.Notes.Select(note => note.Lane).Order().ToArray());
         Assert.AreEqual(13, chart.AudioEvents.Count);

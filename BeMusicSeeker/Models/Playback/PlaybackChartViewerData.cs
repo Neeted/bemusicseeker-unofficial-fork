@@ -9,6 +9,13 @@ namespace BeMusicSeeker.Models;
 /// <summary>拍表示で小節線の間に置く補助線です。</summary>
 internal readonly record struct PlaybackChartViewerGridLine(double Y, bool IsBeat);
 
+/// <summary>レーンで直近に配送された押下と判定からの秒数、選ばれた押下が保持中かどうかです。</summary>
+internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, bool IsHeld)
+{
+    /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
+    internal const double TransientPressSeconds = 0.12;
+}
+
 /// <summary>一回の描画に使う作業領域です。譜面索引や曲内時計の状態を所有しません。</summary>
 internal sealed class PlaybackChartViewerFrame
 {
@@ -26,6 +33,12 @@ internal sealed class PlaybackChartViewerFrame
 
     /// <summary>拍軸の補助線です。</summary>
     internal List<PlaybackChartViewerGridLine> Grid { get; } = [];
+
+    /// <summary>保持中のLNのうち、各レーンで最後に始まったLNの胴と頭の範囲です。</summary>
+    internal List<PlaybackChartViewerBody> HeldLongs { get; } = [];
+
+    /// <summary>演奏軸で現在表示する押下・判定の経過時間です。</summary>
+    internal List<PlaybackChartViewerEffectAt> Effects { get; } = [];
 
     private readonly HashSet<(int Lane, PlaybackChartViewerMarkKind Kind, int Row)> occupiedRows = [];
 
@@ -50,6 +63,8 @@ internal sealed class PlaybackChartViewerFrame
         Bodies.Clear();
         Grid.Clear();
         occupiedRows.Clear();
+        HeldLongs.Clear();
+        Effects.Clear();
     }
 }
 
@@ -60,7 +75,7 @@ internal sealed class PlaybackChartViewerData
     private readonly TimeSpan? reverseTime;
     private readonly PlaybackChartViewerGameCutoff cutoff;
     private readonly PlaybackChartViewerPointIndex[] points;
-    private readonly PlaybackChartViewerLongIndex[] longs;
+    private readonly LaneNotes[] lanes;
     private readonly double[] gridStarts;
     private readonly double[] gridEnds;
 
@@ -75,7 +90,7 @@ internal sealed class PlaybackChartViewerData
         axes = new PlaybackChartViewerAxes(source, cancellationToken);
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
         var markGroups = new Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind), List<PlaybackChartViewerMark>>();
-        var longGroups = new Dictionary<int, List<PlaybackChartViewerLong>>();
+        var laneGroups = new Dictionary<int, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs)>();
 
         var starts = new List<double>();
         var ends = new List<double>();
@@ -131,13 +146,40 @@ internal sealed class PlaybackChartViewerData
             };
             PlaybackChartViewerPoint head = axes.Project(note.Start);
             AddMark(note.Lane, kind, head);
-            if (kind is not (PlaybackChartViewerMarkKind.Long or PlaybackChartViewerMarkKind.Charge or PlaybackChartViewerMarkKind.HellCharge)
-                || note.Start == note.End)
+            if (kind >= PlaybackChartViewerMarkKind.Mine)
+            {
+                continue;
+            }
+
+            if (!laneGroups.TryGetValue(note.Lane, out (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs) group))
+            {
+                group = ([], [], []);
+                laneGroups.Add(note.Lane, group);
+            }
+
+            bool hasEnd = kind != PlaybackChartViewerMarkKind.Normal && note.Start != note.End;
+            if (source.Lr2Clock?.IsDispatched(note.Start.Time) != false)
+            {
+                if (!hasEnd || note.End.Time <= note.Start.Time)
+                {
+                    group.Presses.Add(note.Start.Time);
+                }
+                if (kind != PlaybackChartViewerMarkKind.Long)
+                {
+                    group.Hits.Add(note.Start.Time);
+                }
+            }
+
+            if (!hasEnd)
             {
                 continue;
             }
 
             PlaybackChartViewerPoint tail = axes.Project(note.End);
+            if (source.Lr2Clock?.IsDispatched(note.End.Time) != false)
+            {
+                group.Hits.Add(note.End.Time);
+            }
             if (kind == PlaybackChartViewerMarkKind.Long)
             {
                 timeline.Add(tail);
@@ -147,13 +189,21 @@ internal sealed class PlaybackChartViewerData
                 AddMark(note.Lane, kind, tail);
             }
 
-            if (!longGroups.TryGetValue(note.Lane, out List<PlaybackChartViewerLong>? group))
-            {
-                group = [];
-                longGroups.Add(note.Lane, group);
-            }
+            group.Longs.Add(new PlaybackChartViewerLong(head, tail, kind));
+        }
 
-            group.Add(new PlaybackChartViewerLong(head, tail, kind));
+        lanes = new LaneNotes[laneGroups.Count];
+        int laneIndex = 0;
+        foreach ((int lane, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs) group) in laneGroups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            TimeSpan[] presses = group.Presses.ToArray();
+            TimeSpan[] hits = group.Hits.ToArray();
+            Array.Sort(presses);
+            Array.Sort(hits);
+            PlaybackChartViewerLongIndex? longIndex = group.Longs.Count == 0
+                ? null : new PlaybackChartViewerLongIndex(lane, group.Longs, source.Lr2Clock != null, cancellationToken);
+            lanes[laneIndex++] = new LaneNotes(lane, presses, hits, longIndex);
         }
 
         cutoff = new PlaybackChartViewerGameCutoff(timeline, cancellationToken);
@@ -163,14 +213,6 @@ internal sealed class PlaybackChartViewerData
         {
             cancellationToken.ThrowIfCancellationRequested();
             points[i++] = new PlaybackChartViewerPointIndex(lane, kind, group, cancellationToken);
-        }
-
-        longs = new PlaybackChartViewerLongIndex[longGroups.Count];
-        i = 0;
-        foreach ((int lane, List<PlaybackChartViewerLong> group) in longGroups)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            longs[i++] = new PlaybackChartViewerLongIndex(lane, group, source.Lr2Clock != null, cancellationToken);
         }
 
         void AddMark(int lane, PlaybackChartViewerMarkKind kind, PlaybackChartViewerPoint point, double value = 0)
@@ -204,7 +246,14 @@ internal sealed class PlaybackChartViewerData
     /// <summary>最新時刻の描画に必要な幾何だけを、再利用可能な出力に集めます。</summary>
     internal void Collect(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings, PlaybackChartViewerFrame frame)
     {
-        PlaybackChartViewerProjection view = axes.At(position, height, dpi, settings);
+        double referenceBpm = settings.ReferenceBpm switch
+        {
+            PlaybackChartViewerReferenceBpm.Start => Speeds.StartBpm,
+            PlaybackChartViewerReferenceBpm.Maximum => Speeds.MaximumBpm,
+            PlaybackChartViewerReferenceBpm.Minimum => Speeds.MinimumBpm,
+            _ => Speeds.MainBpm,
+        };
+        PlaybackChartViewerProjection view = axes.At(position, height, dpi, settings, referenceBpm);
         frame.Reset(settings, view);
         if (!IsSupported || !view.IsValid || height <= 0)
         {
@@ -219,9 +268,44 @@ internal sealed class PlaybackChartViewerData
             ? cutoff.Find(start, view.Coordinate(-view.HeadThickness - 24))
             : PlaybackChartViewerGameCutoff.NoCutoff;
 
-        foreach (PlaybackChartViewerLongIndex index in longs)
+        bool gameMode = view.Mode == PlaybackChartViewerMode.Game;
+        bool showBeam = gameMode && settings.ShowKeyBeam;
+        bool showHeld = gameMode && settings.HighlightHeldLong;
+        bool showHits = gameMode && (settings.ShowHitExplosion || settings.ShowJudgmentText || settings.ShowHitGlow);
+        foreach (LaneNotes lane in lanes)
         {
-            index.Collect(view, start, upper, frame);
+            PlaybackChartViewerLong? held = null;
+            if (lane.LongIndex is { } index)
+            {
+                index.Collect(view, start, upper, frame);
+                if (showHeld || showBeam)
+                {
+                    held = index.FindHeldLong(position, reverseTime);
+                }
+            }
+
+            if (showHeld && held is { } note)
+            {
+                double endY = note.End.Key.CompareTo(upper) >= 0 ? 0 : view.Y(note.End.Game);
+                double top = double.IsFinite(endY) ? Math.Clamp(endY, 0, view.Judge) : view.Judge;
+                frame.HeldLongs.Add(new PlaybackChartViewerBody(lane.Lane, top, view.Judge));
+            }
+
+            double press = showBeam ? LastAge(lane.Presses, position) : double.PositiveInfinity;
+            if (press >= PlaybackChartViewerEffectAt.TransientPressSeconds)
+            {
+                press = double.PositiveInfinity;
+            }
+
+            // 同じレーンに複数の押下があれば、描画時間内の最後の押下を使います。
+            double heldAge = showBeam && held is { } active
+                ? (position - active.Start.Key.Time).TotalSeconds : double.PositiveInfinity;
+            bool isHeld = double.IsFinite(heldAge) && heldAge <= press;
+            double hit = showHits ? LastAge(lane.Hits, position) : double.PositiveInfinity;
+            if (isHeld || double.IsFinite(press) || hit <= 0.35)
+            {
+                frame.Effects.Add(new PlaybackChartViewerEffectAt(lane.Lane, isHeld ? heldAge : press, hit, isHeld));
+            }
         }
 
         foreach (PlaybackChartViewerPointIndex index in points)
@@ -229,16 +313,31 @@ internal sealed class PlaybackChartViewerData
             index.Collect(view, start, upper, frame);
         }
 
-        if (view.Mode == PlaybackChartViewerMode.Beat)
+        if (view.Mode == PlaybackChartViewerMode.Beat && settings.MeasureLineThickness > 0)
         {
             AddBeatGrid(view, settings.MeasureLineThickness, frame.Grid);
         }
     }
 
+    // 時刻の逆戻りや飛び越しでも、直近の配送点を索引から直接復元します。
+    private static double LastAge(TimeSpan[] times, TimeSpan position)
+    {
+        int i = Array.BinarySearch(times, position);
+        if (i >= 0)
+        {
+            return 0;
+        }
+
+        int previous = ~i - 1;
+        return previous >= 0 ? (position - times[previous]).TotalSeconds : double.PositiveInfinity;
+    }
+
+    private readonly record struct LaneNotes(int Lane, TimeSpan[] Presses, TimeSpan[] Hits, PlaybackChartViewerLongIndex? LongIndex);
+
     private void AddBeatGrid(PlaybackChartViewerProjection view, double thickness, List<PlaybackChartViewerGridLine> lines)
     {
-        double low = view.Coordinate(view.Height + thickness / 2);
-        double high = view.Coordinate(-thickness / 2);
+        double low = view.Coordinate(view.Height + thickness);
+        double high = view.Coordinate(0);
         int first = Array.BinarySearch(gridEnds, low);
         int i = first >= 0 ? first + 1 : ~first;
         while (i < gridStarts.Length && gridStarts[i] < high)

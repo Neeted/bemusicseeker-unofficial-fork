@@ -83,18 +83,23 @@ internal sealed class PlaybackChartViewerPointIndex
             return;
         }
 
+        double thickness = kind switch
+        {
+            PlaybackChartViewerMarkKind.Measure => frame.Settings.MeasureLineThickness,
+            PlaybackChartViewerMarkKind.Bpm or PlaybackChartViewerMarkKind.Scroll or PlaybackChartViewerMarkKind.Stop
+                => frame.Settings.EventLineThickness,
+            _ => view.HeadThickness,
+        };
+        double low = view.Coordinate(view.Height + thickness);
+        if (thickness > 0)
+        {
+            // 接するだけの点で同じ物理画素行に見える点をまとめないようにします。
+            low = Math.BitIncrement(low);
+        }
+        double high = view.Coordinate(0);
         if (view.Mode != PlaybackChartViewerMode.Game)
         {
-            // 小節線とイベント線は中心から両側へ、ノーツ頭は判定位置から上側へ描きます。
-            double halfLine = kind switch
-            {
-                PlaybackChartViewerMarkKind.Measure => frame.Settings.MeasureLineThickness / 2,
-                PlaybackChartViewerMarkKind.Bpm or PlaybackChartViewerMarkKind.Scroll or PlaybackChartViewerMarkKind.Stop
-                    => frame.Settings.EventLineThickness / 2,
-                _ => 0,
-            };
-            double bottom = view.Height + (kind < PlaybackChartViewerMarkKind.Measure ? view.HeadThickness : halfLine);
-            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, view.Coordinate(bottom), view.Coordinate(-halfLine), view, frame);
+            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame);
             return;
         }
 
@@ -105,8 +110,6 @@ internal sealed class PlaybackChartViewerPointIndex
             return;
         }
 
-        double low = view.Coordinate(view.Height + view.HeadThickness);
-        double high = view.Coordinate(-view.HeadThickness - 24);
         for (int i = first / blockSize; i <= (last - 1) / blockSize; i++)
         {
             int blockStart = i * blockSize;

@@ -71,7 +71,7 @@ public sealed partial class PlaybackViewerPanelTests
         {
             InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
         };
-        var player = new BgaPanelPlayer(new SettingsPlayerSettingsGateway(() => values), runtime);
+        var player = new ViewerPanelPlayer(new SettingsPlayerSettingsGateway(() => values), runtime, PlaybackChart.Load);
 
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -149,7 +149,7 @@ public sealed partial class PlaybackViewerPanelTests
                 AwaitBgaPixels(window, bga, "BMS静止画の黒抜き・元アルファ・上層", stillImage, checkMargins: true);
                 Rect chartInHost = chart.TransformToAncestor(host).TransformBounds(new Rect(chart.RenderSize));
                 Rect bgaInHost = bga.TransformToAncestor(host).TransformBounds(new Rect(bga.RenderSize));
-                Assert.AreEqual(280d, chartInHost.Width, 1d);
+                Assert.AreEqual(323d, chartInHost.Width, 1d, "5鍵譜面の自然幅には白鍵3本・黒鍵2本・皿と境界、左右の注記欄を含みます。");
                 Assert.AreEqual(bgaInHost.Width, bgaInHost.Height, 1d);
                 Assert.AreEqual(chartInHost.Right, bgaInHost.Left, 1d);
                 Assert.AreEqual(host.ActualWidth, chartInHost.Left + bgaInHost.Right, 1d);
@@ -289,14 +289,6 @@ public sealed partial class PlaybackViewerPanelTests
             panel.IsPlaying && ReferenceEquals(playback, panel.ViewerPlayback)
             && playback.TryGetPosition(out TimeSpan position, out long revision) && revision > revisionAtB
             && position >= loopStart && position < loopEnd);
-    }
-
-    private sealed class BgaPanelPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime)
-        : InternalBMSAutoPlayerSoundOnly(settings, runtime,
-            autoPlayerFactory: path => new ViewerClockPlayer(PlaybackChart.Load(path))), INextSongPreloadPlayer
-    {
-        // 音声出力を置換したケースの先読みでは、実デバイスの音声セッションを取得しません。
-        Task INextSongPreloadPlayer.PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
     }
 
     private readonly record struct BgaSample(int Band, Color Color, int Tolerance = 0);

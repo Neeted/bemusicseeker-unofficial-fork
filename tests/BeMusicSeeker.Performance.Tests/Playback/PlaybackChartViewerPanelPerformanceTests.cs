@@ -137,6 +137,19 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             Chart = PlaybackChartViewerSettings.Default with
             {
                 Mode = workload.UsesGameAxis ? PlaybackChartViewerMode.Game : PlaybackChartViewerMode.Time,
+                // 同じ可視範囲と色で以前の測定と比較します。
+                KeyWidth = 15,
+                BlackKeyWidth = 15,
+                ScratchWidth = 30,
+                LaneLineThickness = 1,
+                ViewHeight = 256,
+                JudgmentPercent = 75,
+                JudgmentLineThickness = 2,
+                HighlightHeldLong = false,
+                ShowHitExplosion = false,
+                ShowKeyBeam = false,
+                ShowJudgmentText = false,
+                ShowHitGlow = false,
                 TimePixelsPerSecond = 80,
                 GameTravelMilliseconds = 500,
             },

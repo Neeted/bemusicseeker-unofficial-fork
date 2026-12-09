@@ -122,6 +122,8 @@ public partial class PlaybackPanelView
         {
             ClearViewerBga();
             viewerPlayback = current;
+            viewerSettingsEditor.LaneMode = current?.Chart.LaneMode;
+            chartViewerSurface.ResetPlacement();
             viewerData = null;
             viewerPreparationFailed = false;
             chartViewerRenderFailed = false;

@@ -27,7 +27,9 @@ public sealed class PlaybackViewerSettingsStoreTests
         PlaybackViewerPreferences initial = store.LoadViewerPreferences();
         Assert.AreEqual(PlaybackViewerPreferences.Default, initial);
         Assert.IsTrue(initial.ShowBga);
-        settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """{"UseDensity":true}"""));
+        settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
+            {"UseDensity":true,"Chart":{"KeyWidth":15,"ScratchWidth":30,"JudgmentPercent":75,"TimePixelsPerSecond":80}}
+            """));
         Settings legacy = TestSettingsFactory.OpenSettings(path);
         PlaybackViewerPreferences legacyPreferences = new SettingsPlaybackSettingsStore(() => legacy).LoadViewerPreferences();
         Assert.IsTrue(legacyPreferences.UseDensity);
@@ -36,6 +38,26 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.IsFalse(legacyPreferences.WidescreenBga || legacyPreferences.SwapBga);
         Assert.AreEqual(50d, legacyPreferences.OuterBackgroundTransparency);
         Assert.AreEqual(BmsPlaybackTimingMode.Standard, store.BmsTimingMode);
+        Assert.AreEqual(15d, legacyPreferences.Chart.KeyWidth);
+        Assert.AreEqual(17d, legacyPreferences.Chart.BlackKeyWidth);
+        Assert.AreEqual(30d, legacyPreferences.Chart.ScratchWidth);
+        Assert.AreEqual(75d, legacyPreferences.Chart.JudgmentPercent);
+        Assert.AreEqual(80d, legacyPreferences.Chart.TimePixelsPerSecond);
+        Assert.AreEqual(PlaybackChartViewerReferenceBpm.Main, legacyPreferences.Chart.ReferenceBpm);
+        Assert.AreEqual(PlaybackChartViewerArrangement.Normal, legacyPreferences.Chart.Left.Arrangement);
+        Assert.AreEqual(PlaybackChartViewerArrangement.Normal, legacyPreferences.Chart.Right.Arrangement);
+        Assert.AreEqual("1234567", legacyPreferences.Chart.Left.Sequence(7));
+        Assert.IsFalse(legacyPreferences.Chart.ScratchOnRight || legacyPreferences.Chart.FlipDouble);
+        Assert.IsTrue(legacyPreferences.Chart.HighlightHeldLong && legacyPreferences.Chart.ShowHitExplosion && legacyPreferences.Chart.ShowKeyBeam);
+        Assert.IsFalse(legacyPreferences.Chart.ShowJudgmentText || legacyPreferences.Chart.ShowHitGlow);
+        Assert.AreEqual(22d, initial.Chart.KeyWidth);
+        Assert.AreEqual(41d, initial.Chart.ScratchWidth);
+        Assert.AreEqual(321d, initial.Chart.ViewHeight);
+        Assert.AreEqual(100d, initial.Chart.JudgmentPercent);
+        Assert.AreEqual(256d, initial.Chart.TimePixelsPerSecond);
+        Assert.AreEqual(64d, initial.Chart.BeatPixelsPerBeat);
+        Assert.AreEqual(2d, initial.Chart.LaneLineThickness);
+        Assert.AreEqual(4d, initial.Chart.JudgmentLineThickness);
 
         var requested = new PlaybackViewerPreferences
         {
@@ -49,6 +71,7 @@ public sealed class PlaybackViewerSettingsStoreTests
             {
                 Mode = PlaybackChartViewerMode.Beat,
                 KeyWidth = 13.5,
+                BlackKeyWidth = 14.5,
                 ScratchWidth = 29.25,
                 NoteWidthPercent = 85,
                 NoteThickness = 3.25,
@@ -66,6 +89,23 @@ public sealed class PlaybackViewerSettingsStoreTests
                 ShowScroll = false,
                 ShowStop = false,
                 ShowInvisible = true,
+                ReferenceBpm = PlaybackChartViewerReferenceBpm.Maximum,
+                Left = new()
+                {
+                    Arrangement = PlaybackChartViewerArrangement.Numeric,
+                    Keys5 = "24135",
+                    Keys7 = "1357246",
+                    Keys9 = "135792468",
+                    Keys24 = "24 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23",
+                },
+                Right = new() { Arrangement = PlaybackChartViewerArrangement.Random, Keys7 = "7612345" },
+                ScratchOnRight = true,
+                FlipDouble = true,
+                HighlightHeldLong = false,
+                ShowHitExplosion = false,
+                ShowKeyBeam = false,
+                ShowJudgmentText = true,
+                ShowHitGlow = true,
             },
         };
 

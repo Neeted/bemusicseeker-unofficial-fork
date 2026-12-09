@@ -1,5 +1,7 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Ribbit.BMS;
 
 namespace BeMusicSeeker.Models;
@@ -14,13 +16,117 @@ internal readonly record struct PlaybackChartViewerLane(int Input, double X, dou
     internal double NoteWidth(PlaybackChartViewerSettings settings) => Width * settings.NoteWidthPercent / 100;
 
     /// <summary>各色成分を独立に暗くした、ロングノーツの胴の色です。</summary>
-    internal int BodyColor => Dim(Color >> 16) << 16 | Dim(Color >> 8) << 8 | Dim(Color);
+    internal int BodyColor => Shade(0.42);
 
-    private static int Dim(int color) => (int)((color & 0xff) * 0.42 + 0.5);
+    /// <summary>保持している間だけ使う、同じレーン色の明るい胴です。</summary>
+    internal int HeldColor => Shade(0.78);
+
+    private int Shade(double intensity) =>
+        Component(Color >> 16, intensity) << 16 | Component(Color >> 8, intensity) << 8 | Component(Color, intensity);
+
+    private static int Component(int color, double intensity) => (int)((color & 0xff) * intensity + 0.5);
 }
 
 /// <summary>描画面を塗り分ける縦帯です。</summary>
 internal readonly record struct PlaybackChartViewerLaneBand(double X, double Width, int Color);
+
+/// <summary>一回の再生で使う左右の置換を保持し、その側の方式が変わったときにだけ乱数を引きます。</summary>
+internal sealed class PlaybackChartViewerPlacement(PlaybackLaneMode mode)
+{
+    private PlaybackChartViewerSideSettings? previousLeft;
+    private PlaybackChartViewerSideSettings? previousRight;
+    private int[] left = [];
+    private int[] right = [];
+
+    /// <summary>置換が対応する譜面モードです。</summary>
+    internal PlaybackLaneMode Mode { get; } = mode;
+
+    /// <summary>片側で独立して並べ替える鍵数です。皿とホイールは含みません。</summary>
+    internal static int KeyCount(PlaybackLaneMode mode) => mode switch
+    {
+        PlaybackLaneMode.Beat5 or PlaybackLaneMode.Beat10 or PlaybackLaneMode.Popn5 => 5,
+        PlaybackLaneMode.Beat7 or PlaybackLaneMode.Beat14 => 7,
+        PlaybackLaneMode.Popn9 => 9,
+        PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48 => 24,
+        _ => 0,
+    };
+
+    /// <summary>左右のパートを持つ譜面モードです。</summary>
+    internal static bool IsDouble(PlaybackLaneMode mode)
+        => mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
+
+    /// <summary>単独の皿またはホイールを左右へ動かせる譜面モードです。</summary>
+    internal static bool SupportsScratchSide(PlaybackLaneMode mode)
+        => mode is PlaybackLaneMode.Beat5 or PlaybackLaneMode.Beat7 or PlaybackLaneMode.Keyboard24;
+
+    /// <summary>現在の設定を適用します。寸法や他方の設定の変更で確定済みの配置を更新しません。</summary>
+    internal void Apply(PlaybackChartViewerSettings settings)
+    {
+        ApplySide(settings.Left, ref previousLeft, ref left);
+        if (IsDouble(Mode))
+        {
+            ApplySide(settings.Right, ref previousRight, ref right);
+        }
+
+        void ApplySide(PlaybackChartViewerSideSettings side, ref PlaybackChartViewerSideSettings? previous, ref int[] keys)
+        {
+            int count = KeyCount(Mode);
+            if (count == 0 || side == previous)
+            {
+                return;
+            }
+
+            if (side.Arrangement != previous?.Arrangement || side.Arrangement == PlaybackChartViewerArrangement.Numeric)
+            {
+                keys = CreateKeys(count, side);
+            }
+
+            previous = side;
+        }
+    }
+
+    /// <summary>画面の左または右の各列に置く元の鍵番号です。</summary>
+    internal ReadOnlySpan<int> SourceKeys(bool isRight) => isRight ? right : left;
+
+    private static int[] CreateKeys(int count, PlaybackChartViewerSideSettings settings)
+    {
+        if (settings.Arrangement == PlaybackChartViewerArrangement.Numeric)
+        {
+            return settings.SourceKeys(count);
+        }
+
+        int[] keys = Enumerable.Range(1, count).ToArray();
+        switch (settings.Arrangement)
+        {
+            case PlaybackChartViewerArrangement.Mirror:
+                Array.Reverse(keys);
+                break;
+            case PlaybackChartViewerArrangement.Random:
+                Random.Shared.Shuffle(keys);
+                break;
+            case PlaybackChartViewerArrangement.RotationalRandom:
+                // 正規とMIRRORを除いた、両方向の循環配置から選びます。
+                int shift = Random.Shared.Next(1, count);
+                if (Random.Shared.Next(2) == 0)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        keys[i] = (i + shift) % count + 1;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        keys[i] = count - (i + shift) % count;
+                    }
+                }
+                break;
+        }
+
+        return keys;
+    }
+}
 
 /// <summary>譜面モードに従い、物理入力を描画列へ写像します。</summary>
 internal sealed class PlaybackChartViewerLanes
@@ -35,44 +141,61 @@ internal sealed class PlaybackChartViewerLanes
     private static readonly bool[] WhiteKeys = [true, false, true, false, true, true, false, true, false, true, false, true];
 
     /// <summary>初期の寸法はDIPで、狭いビューに合わせる横縮小は描画面に委ねます。</summary>
-    internal PlaybackChartViewerLanes(PlaybackLaneMode mode, PlaybackChartViewerSettings settings)
+    internal PlaybackChartViewerLanes(PlaybackLaneMode mode, PlaybackChartViewerSettings settings, PlaybackChartViewerPlacement? placement = null)
     {
+        placement ??= new PlaybackChartViewerPlacement(mode);
+        placement.Apply(settings);
         double x = settings.LaneLineThickness;
         var lanes = new List<PlaybackChartViewerLane>();
         var bands = new List<PlaybackChartViewerLaneBand>();
         AddBand(0, x, Border);
 
+        bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
+        bool flip = isDouble && settings.FlipDouble;
         if (mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48)
         {
-            Wheel(25);
-            Keys(1);
-            if (mode == PlaybackLaneMode.Keyboard48)
+            if (isDouble || !settings.ScratchOnRight)
+            {
+                Wheel(flip ? 51 : 25);
+            }
+            Keys(flip ? 27 : 1, placement.SourceKeys(false));
+            if (isDouble)
             {
                 AddBand(x - settings.LaneLineThickness, settings.LaneLineThickness, 0xffffff);
-                Keys(27);
-                Wheel(51);
+                Keys(flip ? 1 : 27, placement.SourceKeys(true));
+                Wheel(flip ? 25 : 51);
+            }
+            else if (settings.ScratchOnRight)
+            {
+                Wheel(25);
             }
         }
         else if (mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9)
         {
-            int count = mode == PlaybackLaneMode.Popn5 ? 5 : 9;
-            for (int i = 0; i < count; i++)
+            ReadOnlySpan<int> keys = placement.SourceKeys(false);
+            for (int i = 0; i < keys.Length; i++)
             {
-                lanes.Add(new PlaybackChartViewerLane(i + 1, Column(settings.KeyWidth), settings.KeyWidth, PopnColors[i]));
+                lanes.Add(new PlaybackChartViewerLane(keys[i], Column(settings.KeyWidth), settings.KeyWidth, PopnColors[i]));
             }
         }
         else if (mode != PlaybackLaneMode.Unsupported)
         {
-            int count = mode is PlaybackLaneMode.Beat5 or PlaybackLaneMode.Beat10 ? 5 : 7;
-            lanes.Add(new PlaybackChartViewerLane(8, Column(settings.ScratchWidth), settings.ScratchWidth, Scratch));
-            BeatKeys(1, count);
-            if (mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14)
+            if (isDouble || !settings.ScratchOnRight)
+            {
+                Disc(flip ? 16 : 8);
+            }
+            BeatKeys(flip ? 8 : 0, placement.SourceKeys(false));
+            if (isDouble)
             {
                 double gap = settings.KeyWidth * 1.2;
                 AddBand(x, gap, 0x808080);
                 x += gap;
-                BeatKeys(9, count);
-                lanes.Add(new PlaybackChartViewerLane(16, Column(settings.ScratchWidth), settings.ScratchWidth, Scratch));
+                BeatKeys(flip ? 0 : 8, placement.SourceKeys(true));
+                Disc(flip ? 8 : 16);
+            }
+            else if (settings.ScratchOnRight)
+            {
+                Disc(8);
             }
         }
 
@@ -98,11 +221,18 @@ internal sealed class PlaybackChartViewerLanes
             return left;
         }
 
-        void BeatKeys(int firstInput, int count)
+        void Disc(int input)
         {
-            for (int i = 0; i < count; i++)
+            lanes.Add(new PlaybackChartViewerLane(input, Column(settings.ScratchWidth), settings.ScratchWidth, Scratch));
+        }
+
+        void BeatKeys(int inputOffset, ReadOnlySpan<int> keys)
+        {
+            for (int i = 0; i < keys.Length; i++)
             {
-                lanes.Add(new PlaybackChartViewerLane(firstInput + i, Column(settings.KeyWidth), settings.KeyWidth, i % 2 == 0 ? Light : Blue));
+                bool white = i % 2 == 0;
+                double width = white ? settings.KeyWidth : settings.BlackKeyWidth;
+                lanes.Add(new PlaybackChartViewerLane(inputOffset + keys[i], Column(width), width, white ? Light : Blue));
             }
         }
 
@@ -113,15 +243,17 @@ internal sealed class PlaybackChartViewerLanes
             lanes.Add(new PlaybackChartViewerLane(upInput + 1, left, settings.ScratchWidth, 0xff0000));
         }
 
-        void Keys(int firstInput)
+        void Keys(int firstInput, ReadOnlySpan<int> keys)
         {
-            double stride = settings.KeyWidth + settings.LaneLineThickness;
-            for (int i = 0; i < 24; i++)
+            for (int i = 0; i < keys.Length; i++)
             {
                 int semitone = i % 12;
                 bool white = WhiteKeys[semitone];
-                double left = white ? Column(settings.KeyWidth, semitone < 5 ? KeyboardLight : KeyboardDark) : x - stride / 2;
-                lanes.Add(new PlaybackChartViewerLane(firstInput + i, left, settings.KeyWidth, white ? Light : Blue, IsOverlay: !white));
+                double width = white ? settings.KeyWidth : settings.BlackKeyWidth;
+                double left = white
+                    ? Column(width, semitone < 5 ? KeyboardLight : KeyboardDark)
+                    : x - (settings.LaneLineThickness + width) / 2;
+                lanes.Add(new PlaybackChartViewerLane(firstInput - 1 + keys[i], left, width, white ? Light : Blue, IsOverlay: !white));
             }
         }
     }

@@ -4083,8 +4083,74 @@ public class Resources
     /// <summary>拍軸の表示リソースを取得します。</summary>
     public static string Playback_viewer_beat => ResourceManager.GetString("Playback_viewer_beat", resourceCulture);
 
-    /// <summary>鍵レーン幅 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>白鍵とPMS鍵のレーン幅（DIP）を入力する欄のラベルを取得します。</summary>
     public static string Playback_viewer_key_width => ResourceManager.GetString("Playback_viewer_key_width", resourceCulture);
+
+    /// <summary>黒鍵のレーン幅（DIP）を入力する欄のラベルを取得します。</summary>
+    public static string Playback_viewer_black_key_width => ResourceManager.GetString("Playback_viewer_black_key_width", resourceCulture);
+
+    /// <summary>演奏表示の速度の基準となるBPMを選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_reference_bpm => ResourceManager.GetString("Playback_viewer_reference_bpm", resourceCulture);
+
+    /// <summary>演奏表示の基準に主BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_main => ResourceManager.GetString("Playback_viewer_bpm_main", resourceCulture);
+
+    /// <summary>演奏表示の基準に開始時のBPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_start => ResourceManager.GetString("Playback_viewer_bpm_start", resourceCulture);
+
+    /// <summary>演奏表示の基準に最大BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_max => ResourceManager.GetString("Playback_viewer_bpm_max", resourceCulture);
+
+    /// <summary>演奏表示の基準に最小BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_min => ResourceManager.GetString("Playback_viewer_bpm_min", resourceCulture);
+
+    /// <summary>SPとDP左側の鍵配置を選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_left_arrangement => ResourceManager.GetString("Playback_viewer_left_arrangement", resourceCulture);
+
+    /// <summary>DP右側の鍵配置を選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_right_arrangement => ResourceManager.GetString("Playback_viewer_right_arrangement", resourceCulture);
+
+    /// <summary>正規の鍵配置を使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_normal => ResourceManager.GetString("Playback_viewer_arrangement_normal", resourceCulture);
+
+    /// <summary>鍵の並びを左右反転する選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_mirror => ResourceManager.GetString("Playback_viewer_arrangement_mirror", resourceCulture);
+
+    /// <summary>鍵の並びをランダムに入れ替える選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_random => ResourceManager.GetString("Playback_viewer_arrangement_random", resourceCulture);
+
+    /// <summary>鍵の並びを循環させるR-RANDOMの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_rotational => ResourceManager.GetString("Playback_viewer_arrangement_rotational", resourceCulture);
+
+    /// <summary>元の鍵番号で配置を指定する選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_numeric => ResourceManager.GetString("Playback_viewer_arrangement_numeric", resourceCulture);
+
+    /// <summary>配置先の左から順に元の鍵番号を入力するための案内文を取得します。</summary>
+    public static string Playback_viewer_key_sequence => ResourceManager.GetString("Playback_viewer_key_sequence", resourceCulture);
+
+    /// <summary>SPの皿・ホイールを右端に置く設定の表示名を取得します。</summary>
+    public static string Playback_viewer_scratch_on_right => ResourceManager.GetString("Playback_viewer_scratch_on_right", resourceCulture);
+
+    /// <summary>DPの左右の元パートを交換する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_double_flip => ResourceManager.GetString("Playback_viewer_double_flip", resourceCulture);
+
+    /// <summary>保持中のロングノーツを強調する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_held_long => ResourceManager.GetString("Playback_viewer_held_long", resourceCulture);
+
+    /// <summary>判定時のボムを表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_hit_explosion => ResourceManager.GetString("Playback_viewer_hit_explosion", resourceCulture);
+
+    /// <summary>押されたレーンにキービームを表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_key_beam => ResourceManager.GetString("Playback_viewer_key_beam", resourceCulture);
+
+    /// <summary>演奏表示で判定文字を表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_judgment_text => ResourceManager.GetString("Playback_viewer_judgment_text", resourceCulture);
+
+    /// <summary>判定時のグローを表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_hit_glow => ResourceManager.GetString("Playback_viewer_hit_glow", resourceCulture);
+
+    /// <summary>演奏表示で判定時に描画するPERFECTの判定文字列を取得します。</summary>
+    public static string Playback_viewer_perfect => ResourceManager.GetString("Playback_viewer_perfect", resourceCulture);
 
     /// <summary>皿・ホイール幅 (DIP)の表示リソースを取得します。</summary>
     public static string Playback_viewer_scratch_width => ResourceManager.GetString("Playback_viewer_scratch_width", resourceCulture);
@@ -4113,7 +4179,7 @@ public class Resources
     /// <summary>判定線の位置（上から %）の表示リソースを取得します。</summary>
     public static string Playback_viewer_judgment_position => ResourceManager.GetString("Playback_viewer_judgment_position", resourceCulture);
 
-    /// <summary>演奏表示の通過時間 (ms)の表示リソースを取得します。</summary>
+    /// <summary>演奏表示で基準BPM・SCROLL倍率1のときに上端から判定線まで進む時間（ms）を入力する欄のラベルを取得します。</summary>
     public static string Playback_viewer_game_speed => ResourceManager.GetString("Playback_viewer_game_speed", resourceCulture);
 
     /// <summary>時間軸の速度 (DIP/秒)の表示リソースを取得します。</summary>

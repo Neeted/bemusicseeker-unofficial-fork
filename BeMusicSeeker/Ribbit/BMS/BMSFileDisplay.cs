@@ -135,18 +135,21 @@ public partial class BMSFile
         return lane != 0 && secondPlayer ? lane + 8 : lane;
     }
 
+    /// <summary>採用枝の2P・拡張鍵チャンネルとPMS拡張子から確定したレーン配置です。</summary>
+    internal PlaybackLaneMode DisplayLaneMode => string.Equals(System.IO.Path.GetExtension(Path), ".pms", StringComparison.OrdinalIgnoreCase)
+        ? PlaybackLaneMode.Popn9
+        : (displayHasSecondPlayer, displayHasSevenKeys) switch
+        {
+            (false, false) => PlaybackLaneMode.Beat5,
+            (false, true) => PlaybackLaneMode.Beat7,
+            (true, false) => PlaybackLaneMode.Beat10,
+            _ => PlaybackLaneMode.Beat14,
+        };
+
     /// <summary>採用済みノーツと制御の元位置・確定時刻から、物理配置を組み立てます。</summary>
     internal PlaybackDisplayData CreateDisplayData(CancellationToken cancellationToken)
     {
-        PlaybackLaneMode mode = string.Equals(System.IO.Path.GetExtension(Path), ".pms", StringComparison.OrdinalIgnoreCase)
-            ? PlaybackLaneMode.Popn9
-            : (displayHasSecondPlayer, displayHasSevenKeys) switch
-            {
-                (false, false) => PlaybackLaneMode.Beat5,
-                (false, true) => PlaybackLaneMode.Beat7,
-                (true, false) => PlaybackLaneMode.Beat10,
-                _ => PlaybackLaneMode.Beat14,
-            };
+        PlaybackLaneMode mode = DisplayLaneMode;
         double initialBpm = Lr2Clock?.StartBpm ?? Bpm?.ToDouble() ?? 0;
         double currentBpm = initialBpm;
         var mainBpm = new MainBpmSelection();

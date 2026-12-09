@@ -5139,7 +5139,29 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_game" xml:space="preserve"><value>演奏表示</value></data>
   <data name="Playback_viewer_time" xml:space="preserve"><value>時間軸</value></data>
   <data name="Playback_viewer_beat" xml:space="preserve"><value>拍軸</value></data>
-  <data name="Playback_viewer_key_width" xml:space="preserve"><value>鍵レーン幅 (DIP)</value></data>
+  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵・PMS鍵の幅 (DIP)</value></data>
+  <data name="Playback_viewer_black_key_width" xml:space="preserve"><value>黒鍵の幅 (DIP)</value></data>
+  <data name="Playback_viewer_reference_bpm" xml:space="preserve"><value>演奏の基準BPM</value></data>
+  <data name="Playback_viewer_bpm_main" xml:space="preserve"><value>MAIN</value></data>
+  <data name="Playback_viewer_bpm_start" xml:space="preserve"><value>START</value></data>
+  <data name="Playback_viewer_bpm_max" xml:space="preserve"><value>MAX</value></data>
+  <data name="Playback_viewer_bpm_min" xml:space="preserve"><value>MIN</value></data>
+  <data name="Playback_viewer_left_arrangement" xml:space="preserve"><value>鍵配置 (SP・DP左)</value></data>
+  <data name="Playback_viewer_right_arrangement" xml:space="preserve"><value>鍵配置 (DP右)</value></data>
+  <data name="Playback_viewer_arrangement_normal" xml:space="preserve"><value>正規</value></data>
+  <data name="Playback_viewer_arrangement_mirror" xml:space="preserve"><value>MIRROR</value></data>
+  <data name="Playback_viewer_arrangement_random" xml:space="preserve"><value>RANDOM</value></data>
+  <data name="Playback_viewer_arrangement_rotational" xml:space="preserve"><value>R-RANDOM</value></data>
+  <data name="Playback_viewer_arrangement_numeric" xml:space="preserve"><value>数値指定</value></data>
+  <data name="Playback_viewer_key_sequence" xml:space="preserve"><value>左から順に元の鍵番号を入力</value></data>
+  <data name="Playback_viewer_scratch_on_right" xml:space="preserve"><value>SPの皿・ホイールを右に置く</value></data>
+  <data name="Playback_viewer_double_flip" xml:space="preserve"><value>DP FLIP</value></data>
+  <data name="Playback_viewer_held_long" xml:space="preserve"><value>保持中のロングノーツを強調</value></data>
+  <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボムを表示</value></data>
+  <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービームを表示</value></data>
+  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字を表示</value></data>
+  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>グローを表示</value></data>
+  <data name="Playback_viewer_perfect" xml:space="preserve"><value>PERFECT</value></data>
   <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿・ホイール幅 (DIP)</value></data>
   <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅 (%)</value></data>
   <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ (DIP)</value></data>
@@ -5149,7 +5171,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線の厚さ (DIP)</value></data>
   <data name="Playback_viewer_view_height" xml:space="preserve"><value>譜面の表示高 (DIP)</value></data>
   <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置（上から %）</value></data>
-  <data name="Playback_viewer_game_speed" xml:space="preserve"><value>演奏表示の通過時間 (ms)</value></data>
+  <data name="Playback_viewer_game_speed" xml:space="preserve"><value>上端から判定線までの時間 (ms)</value></data>
   <data name="Playback_viewer_time_speed" xml:space="preserve"><value>時間軸の速度 (DIP/秒)</value></data>
   <data name="Playback_viewer_beat_speed" xml:space="preserve"><value>拍軸の速度 (DIP/拍)</value></data>
   <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
