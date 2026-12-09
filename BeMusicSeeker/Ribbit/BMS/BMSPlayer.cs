@@ -15,6 +15,15 @@ namespace Ribbit.BMS;
 /// <typeparam name="TImageLoader">譜面画像を表示・解放するloader。</typeparam>
 public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader : class, IImageLoader
 {
+    // 制御lock内の遷移だけが書き換え、表示は一つの区間を読み取ります。
+    private sealed record ClockSegment(double OriginTicks, long OriginTimestamp, double Rate, long EndTicks, long Revision)
+    {
+        /// <summary>曲内時刻の端数を保ち、曲末または有効なループのBに収めます。</summary>
+        internal double PositionTicksAt(long timestamp) =>
+            System.Math.Min(EndTicks, OriginTicks + (System.Math.Max(0L, timestamp - OriginTimestamp)
+                * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency) * Rate));
+    }
+
     private sealed class BgaNoteQueue(IEnumerable<BMSFile.Chart.Note> source, Lr2PlaybackClock lr2Clock)
     {
         private readonly BMSFile.Chart.Note[] notes = lr2Clock == null
@@ -51,7 +60,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     private static bool HasBgaLoaders => typeof(TImageLoader) != typeof(NullImageLoader);
 
     private readonly BMSPlayerDisplayIndex displayIndex;
-    private long seekRevision;
+    private readonly Func<long> getTimestamp = Stopwatch.GetTimestamp;
+    private ClockSegment clock = new(0, 0, 0, 0, 0);
 
     private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
 
@@ -59,11 +69,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     private readonly BgaNoteQueue bgaPoorNotes;
     private readonly BgaNoteQueue bgaLayerNotes;
 
-    protected readonly Stopwatch timer = Stopwatch.StartNew();
-
     protected CancellationTokenSource taskTokenSource;
-
-    protected TimeSpan timerOffset = TimeSpan.Zero;
 
     protected Task playTask;
 
@@ -79,7 +85,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     /// <summary>一回だけ解析した形式共通の再生入力です。</summary>
     public PlaybackChart Chart { get; }
 
-    /// <summary>現在の曲内時刻です。手動シークの移動先が閉区間外なら曲内反復を解除します。</summary>
+    /// <summary>譜面の統計と制御を適用した曲内時刻です。手動シークの移動先が閉区間外なら曲内反復を解除します。</summary>
     public TimeSpan CurrentTime
     {
         get
@@ -132,9 +138,11 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 return;
             }
-            TimeSpan? loopStart = isStart ? currentTime : practiceState.LoopStart;
-            TimeSpan? loopEnd = isStart ? practiceState.LoopEnd : currentTime;
+            TimeSpan position = GetPlaybackPosition().Position;
+            TimeSpan? loopStart = isStart ? position : practiceState.LoopStart;
+            TimeSpan? loopEnd = isStart ? practiceState.LoopEnd : position;
             PublishPracticeState(loopStart, loopEnd, practiceState.IsLoopEnabled && loopStart < loopEnd);
+            UpdateClockEnd();
         }
     }
 
@@ -147,11 +155,13 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 return;
             }
-            if (enabled && !IsInsideLoop(currentTime) && practiceState.LoopStart is TimeSpan start)
+            if (enabled && !IsInsideLoop(GetPlaybackPosition().Position) && practiceState.LoopStart is TimeSpan start)
             {
-                MoveTo(start);
+                MoveTo(start, keepLoop: true);
+                return;
             }
             PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, enabled);
+            UpdateClockEnd();
         }
     }
 
@@ -182,29 +192,46 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     {
         lock (playbackControlSync)
         {
-            CurrentTime = currentTime + offset;
+            CurrentTime = GetPlaybackPosition().Position + offset;
         }
     }
 
     private void ClearPracticeState() => Volatile.Write(ref practiceState, BMSPlaybackPracticeState.Empty);
 
-    /// <summary>譜面とBGAに渡す曲内位置と、その位置を採った時点のシーク回数を一緒に読みます。</summary>
-    /// <remarks>音声の操作中はそのフレームを見送り、UIでシークや出力の完了を待ちません。</remarks>
-    internal bool TryGetViewerPosition(out TimeSpan position, out long revision)
+    /// <summary>譜面・BGA・密度に渡す位置とシーク世代を、同じ時計区間から制御を待たず取得します。</summary>
+    internal (TimeSpan Position, long Revision) GetPlaybackPosition()
     {
-        if (!Monitor.TryEnter(playbackControlSync))
+        long now = getTimestamp();
+        ClockSegment segment = Volatile.Read(ref clock);
+        double positionTicks = segment.PositionTicksAt(now);
+        long boundedTicks = positionTicks >= segment.EndTicks ? segment.EndTicks : (long)positionTicks;
+        return (TimeSpan.FromTicks(boundedTicks), segment.Revision);
+    }
+
+    private long ClockEndTicks =>
+        (practiceState.IsLoopEnabled ? practiceState.LoopEnd ?? Duration : Duration).Ticks;
+
+    private void UpdateClockEnd()
+    {
+        long endTicks = ClockEndTicks;
+        if (clock.EndTicks != endTicks)
         {
-            position = default;
-            revision = default;
-            return false;
+            long now = getTimestamp();
+            PublishClock(clock.PositionTicksAt(now), now, clock.Rate, endTicks, clock.Revision);
         }
-        try
+    }
+
+    private void PublishClock(double originTicks, long timestamp, double rate, long endTicks, long revision) =>
+        Volatile.Write(ref clock, new ClockSegment(originTicks, timestamp, rate, endTicks, revision));
+
+    /// <summary>制御ロック内で現在の区間を凍結し、出力を止める間は曲内時刻を保持します。</summary>
+    protected void FreezePlaybackClock()
+    {
+        if (clock.Rate != 0)
         {
-            position = currentTime;
-            revision = seekRevision;
-            return true;
+            long now = getTimestamp();
+            PublishClock(clock.PositionTicksAt(now), now, 0, clock.EndTicks, clock.Revision);
         }
-        finally { Monitor.Exit(playbackControlSync); }
     }
 
     public TimeSpan BmsDuration => Chart.Duration;
@@ -257,7 +284,11 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 if (playbackRate != value && !(value <= 0f))
                 {
                     playbackRate = value;
-                    ResetTimer();
+                    if (clock.Rate != 0)
+                    {
+                        long now = getTimestamp();
+                        PublishClock(clock.PositionTicksAt(now), now, value, clock.EndTicks, clock.Revision);
+                    }
                 }
             }
         }
@@ -318,8 +349,14 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     public BMSPlayer(BMSFile bms) : this(PlaybackChart.FromBms(bms)) { }
 
     /// <summary>形式共通の解析結果から表示時刻の索引と画像素材の状態を初期化します。</summary>
-    protected BMSPlayer(PlaybackChart chart)
+    protected BMSPlayer(PlaybackChart chart) : this(chart, Stopwatch.GetTimestamp) { }
+
+    /// <summary>形式共通の解析結果と単調時計を使って再生を初期化します。</summary>
+    /// <param name="chart">再生対象の譜面。</param>
+    /// <param name="getTimestamp">Stopwatchと同じ単位の単調時計です。省略時は実時計を使います。</param>
+    protected BMSPlayer(PlaybackChart chart, Func<long> getTimestamp)
     {
+        this.getTimestamp = getTimestamp ?? Stopwatch.GetTimestamp;
         Chart = chart ?? throw new ArgumentNullException(nameof(chart));
         Bms = chart.Bms;
         displayIndex = new BMSPlayerDisplayIndex(chart);
@@ -439,24 +476,32 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 time = TimeSpan.Zero;
             }
-            // 自動反復は常に区間の始点へ戻るため、区間外へのシークだけが反復を解除します。
-            bool keepLoop = practiceState.IsLoopEnabled && IsInsideLoop(time);
-            timer.Stop();
-            ResetPlaybackState();
-            currentTime = time;
-            seekRevision++;
-            ApplyDisplayControls();
-            MoveBgaNotesToCurrentTime();
-            timerOffset = currentTime;
-            timer.Reset();
-            if (PlayState == PlayState.Playing)
-            {
-                timer.Start();
-                SuspendLoaders();
-            }
-            ApplyNoteStatistics();
-            PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, keepLoop);
+            MoveTo(time, keepLoop: practiceState.IsLoopEnabled && IsInsideLoop(time));
         }
+    }
+
+    private void MoveTo(TimeSpan time, bool keepLoop)
+    {
+        FreezePlaybackClock();
+        RebuildPlaybackAt(time);
+        PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, keepLoop);
+        // 音声と譜面を再構築してから、移動先と新世代を同時に公開します。
+        PublishClock(time.Ticks, getTimestamp(), PlayState == PlayState.Playing ? playbackRate : 0,
+            ClockEndTicks, clock.Revision + 1);
+    }
+
+    /// <summary>時計を凍結している間に指定時刻の譜面状態を再構築します。</summary>
+    protected virtual void RebuildPlaybackAt(TimeSpan time)
+    {
+        ResetPlaybackState();
+        currentTime = time;
+        ApplyDisplayControls();
+        MoveBgaNotesToCurrentTime();
+        if (PlayState == PlayState.Playing)
+        {
+            SuspendLoaders();
+        }
+        ApplyNoteStatistics();
     }
 
     /// <summary>シーク位置に対応する画像と素材内の時刻を画像ローダーへ反映します。</summary>
@@ -533,6 +578,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         bool resetPlaybackState;
         lock (playbackControlSync)
         {
+            FreezePlaybackClock();
             ClearPracticeState();
             resetPlaybackState = PlayState != PlayState.Stopped;
             if (resetPlaybackState)
@@ -570,6 +616,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             lock (playbackControlSync)
             {
                 ResetPlaybackState();
+                PublishClock(0, getTimestamp(), 0, Duration.Ticks, clock.Revision + 1);
             }
         }
 
@@ -612,16 +659,20 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             }
             if (PlayState == PlayState.Playing)
             {
-                timer.Stop();
+                FreezePlaybackClock();
+                ForwardTo(GetPlaybackPosition().Position);
                 PlayState = PlayState.Paused;
             }
             else
             {
-                timer.Start();
                 PlayState = PlayState.Playing;
             }
             SuspendLoaders();
             PublishPracticeState();
+            if (PlayState == PlayState.Playing)
+            {
+                PublishClock(clock.OriginTicks, getTimestamp(), playbackRate, clock.EndTicks, clock.Revision);
+            }
         }
     }
 
@@ -637,37 +688,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         StagefileLoader?.Suspend();
         BannerLoader?.Suspend();
         BackbmpLoader?.Suspend();
-    }
-
-    private void ResetTimer()
-    {
-        switch (PlayState)
-        {
-            case PlayState.Playing:
-                timerOffset = currentTime;
-                timer.Restart();
-                break;
-            case PlayState.Paused:
-                timerOffset = currentTime;
-                timer.Reset();
-                break;
-            case PlayState.Stopped:
-                timerOffset = TimeSpan.Zero;
-                timer.Stop();
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
-    }
-
-    /// <summary>現在の再生状態と曲内時刻から再生時計を再設定します。</summary>
-    /// <remarks>派生playerが再生前の準備を終えて再開する直前に呼び、準備時間を再生時間へ含めないために使います。</remarks>
-    protected void ResetPlaybackClock()
-    {
-        lock (playbackControlSync)
-        {
-            ResetTimer();
-        }
     }
 
     /// <summary>再生を開始し、再生・機能固有の後処理の両方が終わった時点で完了します。</summary>
@@ -687,6 +707,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 ClearPracticeState();
                 OnPlaybackStarting();
                 PlayState = PlayState.Playing;
+                PublishClock(currentTime.Ticks, getTimestamp(), playbackRate, ClockEndTicks, clock.Revision + 1);
                 taskTokenSource = new CancellationTokenSource();
                 CancellationToken token = taskTokenSource.Token;
                 // tokenはTaskの開始条件にせず、開始前取消でも本体の後処理を必ず通します。
@@ -699,6 +720,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 playTask = null;
                 Exception stoppingFailure = null;
+                FreezePlaybackClock();
                 try
                 {
                     OnPlaybackStopping();
@@ -711,7 +733,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 {
                     ClearPracticeState();
                     PlayState = PlayState.Stopped;
-                    ResetTimer();
                 }
 
                 if (stoppingFailure != null)
@@ -735,7 +756,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         ExceptionDispatchInfo playbackFailure = null;
         Exception stoppingFailure = null;
         bool completed = false;
-        bool timerStarted = false;
         while (!completed)
         {
             lock (playbackControlSync)
@@ -745,15 +765,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                     token.ThrowIfCancellationRequested();
                     if (PlayState == PlayState.Playing)
                     {
-                        if (!timerStarted)
-                        {
-                            timer.Restart();
-                            timerStarted = true;
-                        }
-
-                        TimeSpan wallClockTime = timerOffset
-                            + TimeSpan.FromTicks((long)((float)timer.Elapsed.Ticks * playbackRate));
-                        if (practiceState.IsLoopEnabled && wallClockTime >= practiceState.LoopEnd
+                        TimeSpan playbackTime = GetPlaybackPosition().Position;
+                        if (practiceState.IsLoopEnabled && playbackTime >= practiceState.LoopEnd
                             && practiceState.LoopStart is TimeSpan start)
                         {
                             // シーク後の時刻で出力を確認し、折返し前の時刻を譜面へ再適用しません。
@@ -762,8 +775,11 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                         }
                         else
                         {
-                            completed = wallClockTime >= Duration;
-                            TimeSpan playbackTime = completed ? Duration : wallClockTime;
+                            completed = playbackTime >= Duration;
+                            if (completed)
+                            {
+                                FreezePlaybackClock();
+                            }
                             OnPlaybackTick(playbackTime);
                             ForwardTo(playbackTime);
                         }
@@ -784,6 +800,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
                 if (completed)
                 {
+                    FreezePlaybackClock();
                     try
                     {
                         OnPlaybackStopping();
@@ -796,7 +813,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                     {
                         ClearPracticeState();
                         PlayState = PlayState.Stopped;
-                        ResetTimer();
                     }
                 }
             }
@@ -860,6 +876,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 return;
             }
 
+            FreezePlaybackClock();
             playbackControlFailure ??= ExceptionDispatchInfo.Capture(exception);
             taskTokenSource?.Cancel();
         }
@@ -876,6 +893,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 if (!disposedValue)
                 {
+                    FreezePlaybackClock();
                     taskTokenSource?.Cancel();
                 }
                 // 素材の解放済み状態で、再生Taskに残る未回収のnative故障を成功へ変えません。

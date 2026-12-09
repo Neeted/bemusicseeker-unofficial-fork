@@ -816,7 +816,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
         }
     }
 
-    /// <summary>曲末BからAへの最初の再生tickで、実シークが長いBGMとLNを音源途中から予約し、同じ再生が続きます。折返し内の再入pullには無音を返し、明示停止を回収します。</summary>
+    /// <summary>曲末BからAへの最初の再生tickで、実シークが長いBGMとLNを音源途中から予約し、同じ再生が続きます。再構築中は時計がBと旧世代を保ちます。折返し内の再入pullには無音を返し、明示停止を回収します。</summary>
     [TestMethod]
     public async Task LoopAtDurationRestoresLongVoicesThroughNativeSeek()
     {
@@ -834,6 +834,9 @@ public sealed class BmsRealtimeAudioSchedulerTests
         IntPtr buffer = IntPtr.Zero;
         int pullCount = 0;
         bool observeFold = false;
+        var clock = new ManualPlaybackTimestamp();
+        (TimeSpan Position, long Revision) atB = default;
+        TickObservedBmsAutoPlayer? observedPlayer = null;
         var native = new RecordingScheduledNativeBoundary(() =>
         {
             if (observeFold)
@@ -846,9 +849,14 @@ public sealed class BmsRealtimeAudioSchedulerTests
                 Assert.AreEqual(0, processedFrames, "折返しの位置確定は出力を止めたまま行います。");
                 Assert.AreEqual(0, Marshal.ReadInt32(buffer));
                 pullCount++;
+                clock.Advance(TimeSpan.FromSeconds(2));
+                Assert.IsNotNull(observedPlayer);
+                Assert.AreEqual(atB, observedPlayer.GetPlaybackPosition(),
+                    "再構築中は実時刻が進んでもBの位置と世代を維持します。");
             }
         });
-        using var player = new TickObservedBmsAutoPlayer(new BMSFile(path), native);
+        using var player = new TickObservedBmsAutoPlayer(new BMSFile(path), native, clock.Read);
+        observedPlayer = player;
         Task? playback = null;
         PlaybackTickGate? gate = null;
         try
@@ -871,6 +879,8 @@ public sealed class BmsRealtimeAudioSchedulerTests
             player.SetLoopEnabled(true);
             Assert.AreEqual(player.Duration, player.CurrentTime);
             Assert.AreEqual(PlayState.Paused, player.PlayState);
+            atB = player.GetPlaybackPosition();
+            Assert.AreEqual(player.Duration, atB.Position);
 
             int priorPositions = native.SnapshotSourcePositions().Length;
             gate = player.BlockNextTickBeforeStateApplication();
@@ -890,6 +900,9 @@ public sealed class BmsRealtimeAudioSchedulerTests
             PlaybackStateSnapshot next = await AwaitStateApplicationOrPlaybackCompletion(applied, playback)
                 .WaitAsync(TimeSpan.FromSeconds(5));
             Assert.AreEqual(a, next.CurrentTime, "折返し後に旧tickの曲末時刻を適用しません。");
+            // 手動時計は折返し後に進めていないので、tickを解放してからAを確認できます。
+            Assert.AreEqual((a, atB.Revision + 1), player.GetPlaybackPosition(),
+                "Aの位置と新しい世代を同時に公開し、ネイティブ再構築中の実時間を含めません。");
             long[] positions = native.SnapshotSourcePositions().Skip(priorPositions).ToArray();
             // 48kHzのステレオfloat。BGMは0秒、LN始端は0.5秒なので、Aからの差は1秒と0.5秒です。
             CollectionAssert.AreEquivalent(new long[] { 48000 * 2 * sizeof(float), 24000 * 2 * sizeof(float) }, positions);
@@ -3148,8 +3161,8 @@ public sealed class BmsRealtimeAudioSchedulerTests
     }
 
     private sealed class TickObservedBmsAutoPlayer(
-        Ribbit.BMS.BMSFile bms, IBassScheduledMixerNativeBoundary? native = null)
-        : BMSAutoPlayer(bms, native ?? new BassMixerSourceNativeBoundary())
+        Ribbit.BMS.BMSFile bms, IBassScheduledMixerNativeBoundary? native = null, Func<long>? getTimestamp = null)
+        : BMSAutoPlayer(PlaybackChart.FromBms(bms), native ?? new BassMixerSourceNativeBoundary(), getTimestamp)
     {
         public CancellationToken PlaybackCancellationToken =>
             taskTokenSource?.Token ?? throw new InvalidOperationException("Playback has not started.");

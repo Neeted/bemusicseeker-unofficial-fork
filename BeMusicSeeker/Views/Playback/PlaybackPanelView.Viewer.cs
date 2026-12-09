@@ -37,6 +37,7 @@ public partial class PlaybackPanelView
     private PlaybackViewerPreparation? viewerPreparation;
     private bool viewerPreparationFailed;
     private bool chartViewerRenderFailed;
+    private Window? viewerWindow;
     private bool viewerFrameSubscribed;
     private TimeSpan? viewerFrameTime;
 
@@ -115,7 +116,10 @@ public partial class PlaybackPanelView
     private bool WantsViewerData => gridInternalPlayerHost.Visibility == Visibility.Visible
         || viewerDensitySurface.Visibility == Visibility.Visible;
 
-    private void RefreshViewerData()
+    private bool CanRenderViewer => IsLoaded && IsVisible && !isClosingOrClosed
+        && viewerWindow?.WindowState != WindowState.Minimized;
+
+    private void RefreshViewerData(bool updateDensityPosition = true)
     {
         PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
         if (!ReferenceEquals(viewerPlayback, current))
@@ -149,13 +153,12 @@ public partial class PlaybackPanelView
         catch (Exception failure) { ChartViewerRenderFailed(failure); }
         viewerDensitySurface.Data = viewerDensitySurface.Visibility == Visibility.Visible
             ? viewerData?.Density : null;
-        if (viewerDensitySurface.Visibility == Visibility.Visible && current is not null
-            && current.TryGetPosition(out TimeSpan position, out _))
+        if (updateDensityPosition && CanRenderViewer && viewerDensitySurface.IsVisible && current is not null)
         {
-            viewerDensitySurface.SetPosition(position, current.Duration);
+            viewerDensitySurface.SetPosition(current.GetPosition().Position, current.Duration);
         }
         UpdateViewerNotices();
-        UpdateViewerFrameSubscription(needsData);
+        UpdateViewerFrameSubscription();
     }
 
     private void UpdateViewerNotices()
@@ -215,8 +218,25 @@ public partial class PlaybackPanelView
         }
     }
 
-    private void UpdateViewerFrameSubscription(bool needed)
+    private void SetViewerWindow(Window? window)
     {
+        if (!ReferenceEquals(viewerWindow, window))
+        {
+            viewerWindow?.StateChanged -= ViewerWindowStateChanged;
+            viewerWindow = window;
+            viewerWindow?.StateChanged += ViewerWindowStateChanged;
+        }
+        UpdateViewerFrameSubscription();
+    }
+
+    private void ViewerWindowStateChanged(object? sender, EventArgs e) => UpdateViewerFrameSubscription();
+
+    private void ViewerVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        UpdateViewerFrameSubscription();
+
+    private void UpdateViewerFrameSubscription()
+    {
+        bool needed = CanRenderViewer && viewerPlayback is not null && WantsViewerData;
         if (viewerFrameSubscribed == needed) { return; }
         viewerFrameSubscribed = needed;
         viewerFrameTime = null;
@@ -226,20 +246,22 @@ public partial class PlaybackPanelView
 
     private void RenderViewerFrame(object? sender, EventArgs e)
     {
-        if (e is RenderingEventArgs frame)
+        if (!viewerFrameSubscribed || e is not RenderingEventArgs frame || viewerFrameTime == frame.RenderingTime)
         {
-            if (viewerFrameTime == frame.RenderingTime) { return; }
-            viewerFrameTime = frame.RenderingTime;
+            return;
         }
+        viewerFrameTime = frame.RenderingTime;
 
         PlaybackPanelViewModel? panel = subscribedPlaybackPanel;
         PlaybackViewerPlayback? current = panel?.ViewerPlayback;
         if (!ReferenceEquals(current, viewerPlayback))
         {
-            RefreshViewerData();
+            RefreshViewerData(updateDensityPosition: false);
             current = viewerPlayback;
         }
-        if (current is null || !current.TryGetPosition(out TimeSpan position, out long revision)) { return; }
+        if (current is null) { return; }
+
+        (TimeSpan position, long revision) = current.GetPosition();
 
         if (gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed)
         {

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using BeMusicSeeker.Models;
 using Ribbit.BMS;
+using Ribbit.Media.Audio;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
@@ -33,7 +35,8 @@ internal static class PlaybackPracticeTestSupport
     }
 
     /// <summary>曲内時刻は実シークで変更し、検証中に進行した実時間の誤差を入れません。</summary>
-    internal sealed class SeekClockPlayer(PlaybackChart chart, Action? beforeReady) : BMSAutoPlayer(chart)
+    internal sealed class SeekClockPlayer(PlaybackChart chart, Action? beforeReady)
+        : BMSAutoPlayer(chart, new BassMixerSourceNativeBoundary(), () => 0L)
     {
         /// <summary>同じ演奏の開始操作が重複しないことを観測します。</summary>
         internal int Starts { get; private set; }
@@ -45,23 +48,12 @@ internal static class PlaybackPracticeTestSupport
         public override void LoadResources() => Duration = TimeSpan.FromSeconds(120);
 
         /// <inheritdoc/>
-        protected override void MoveTo(TimeSpan time)
-        {
-            lock (playbackControlSync)
-            {
-                base.MoveTo(time);
-                timer.Reset();
-            }
-        }
-
-        /// <inheritdoc/>
         public override void Pause()
         {
             lock (playbackControlSync)
             {
                 PauseToggles++;
                 base.Pause();
-                timer.Reset();
             }
         }
 
@@ -73,7 +65,7 @@ internal static class PlaybackPracticeTestSupport
         }
 
         /// <inheritdoc/>
-        protected override void OnPlaybackTick(TimeSpan playbackTime) => timer.Reset();
+        protected override void OnPlaybackTick(TimeSpan playbackTime) { }
 
         /// <inheritdoc/>
         protected override void OnPlaybackStopping() { }
@@ -93,4 +85,18 @@ internal static class PlaybackPracticeTestSupport
         /// <inheritdoc/>
         protected override void OnPlaybackStopping() { }
     }
+}
+
+
+/// <summary>実再生時計に与える単調なStopwatch tickを、制御tickと独立に進めます。</summary>
+internal sealed class ManualPlaybackTimestamp
+{
+    private long timestamp;
+
+    /// <summary>現在設定されている単調時刻を取得します。</summary>
+    internal long Read() => Interlocked.Read(ref timestamp);
+
+    /// <summary>検証で指定した経過時間に相当するStopwatch tickを加えます。</summary>
+    internal void Advance(TimeSpan elapsed) =>
+        Interlocked.Add(ref timestamp, (long)decimal.Round((decimal)elapsed.Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond));
 }

@@ -38,8 +38,11 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     public BMSAutoPlayer(PlaybackChart chart) : this(chart, new BassMixerSourceNativeBoundary()) { }
 
     /// <summary>形式共通の譜面とnative境界を捕捉します。</summary>
-    internal BMSAutoPlayer(PlaybackChart bms, IBassScheduledMixerNativeBoundary realtimeMixerNative)
-        : base(bms)
+    /// <param name="bms">再生対象の譜面。</param>
+    /// <param name="realtimeMixerNative">schedulerが使うnative mixer境界。</param>
+    /// <param name="getTimestamp">Stopwatch tick単位の単調時計です。省略時は実時計を使います。</param>
+    internal BMSAutoPlayer(PlaybackChart bms, IBassScheduledMixerNativeBoundary realtimeMixerNative, Func<long>? getTimestamp = null)
+        : base(bms, getTimestamp)
     {
         this.realtimeMixerNative = realtimeMixerNative
             ?? throw new ArgumentNullException(nameof(realtimeMixerNative));
@@ -99,6 +102,7 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
                 catch (Exception exception)
                 {
                     resourceSession?.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+                    FreezePlaybackClock();
                     if (PlayState == PlayState.Paused)
                     {
                         // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
@@ -132,9 +136,9 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
             try
             {
                 realtimeScheduler?.EnsureLeadForRate(base.PlaybackRate);
-                base.Pause();
                 realtimeScheduler?.ResetControlInterval();
                 session?.SetCallbackOutputPaused(false);
+                base.Pause();
             }
             catch (Exception exception)
             {
@@ -266,69 +270,55 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
         }
     }
 
-    /// <summary>音声区間をseek位置から再構築し、操作前のpause状態を保持します。</summary>
-    protected override void MoveTo(TimeSpan time)
+    /// <summary>曲内時計を凍結したまま、譜面と音声区間を指定時刻から再構築します。</summary>
+    protected override void RebuildPlaybackAt(TimeSpan time)
     {
-        lock (playbackControlSync)
+        if (realtimeScheduler == null || resourceSession == null)
         {
-            if (realtimeScheduler == null || resourceSession == null)
-            {
-                base.MoveTo(time);
-                return;
-            }
+            base.RebuildPlaybackAt(time);
+            return;
+        }
 
-            TimeSpan boundedTime = time < TimeSpan.Zero
-                ? TimeSpan.Zero
-                : time > Duration ? Duration : time;
-            bool resumeAfterSeek = PlayState == PlayState.Playing;
-            BassAudioSession session = resourceSession;
-            session.SetCallbackOutputPaused(true);
-            try
+        bool resumeAfterSeek = PlayState == PlayState.Playing;
+        BassAudioSession session = resourceSession;
+        session.SetCallbackOutputPaused(true);
+        try
+        {
+            realtimeScheduler.Dispose();
+            realtimeScheduler = null;
+            BassAudioPlayer.ResetTempoChange();
+            if (BassAudioPlayer.OutputMixerHandle != session.MixerHandle)
             {
-                realtimeScheduler.Dispose();
-                realtimeScheduler = null;
-                BassAudioPlayer.ResetTempoChange();
-                if (BassAudioPlayer.OutputMixerHandle != session.MixerHandle)
-                {
-                    throw new InvalidOperationException("The BMS tempo output could not be released before seek.");
-                }
-                base.MoveTo(boundedTime);
-                BassAudioPlayer.SetBmsTempoChange(base.PlaybackRate);
-                long songFrame = AudioFrameMath.TimeToFrame(boundedTime, AudioSchedule.SampleRate);
-                songFrame = System.Math.Min(
-                    songFrame,
-                    AudioFrameMath.TimeToFrame(Duration < TimeSpan.Zero ? TimeSpan.Zero : Duration, AudioSchedule.SampleRate));
-                realtimeScheduler = new BmsRealtimeAudioScheduler(
-                    AudioSchedule,
-                    AudioResourcesByIndex,
-                    session,
-                    realtimeMixerNative,
-                    Duration,
-                    songFrame,
-                    base.PlaybackRate,
-                    checked(playbackGeneration++),
-                    directVoices: directVoices);
-                realtimeScheduler.ResetControlInterval();
-                if (resumeAfterSeek)
-                {
-                    ResetPlaybackClock();
-                    session.SetCallbackOutputPaused(false);
-                }
+                throw new InvalidOperationException("The BMS tempo output could not be released before seek.");
             }
-            catch (Exception exception)
+            base.RebuildPlaybackAt(time);
+            BassAudioPlayer.SetBmsTempoChange(base.PlaybackRate);
+            long songFrame = AudioFrameMath.TimeToFrame(time, AudioSchedule.SampleRate);
+            realtimeScheduler = new BmsRealtimeAudioScheduler(
+                AudioSchedule,
+                AudioResourcesByIndex,
+                session,
+                realtimeMixerNative,
+                Duration,
+                songFrame,
+                base.PlaybackRate,
+                checked(playbackGeneration++),
+                directVoices: directVoices);
+            realtimeScheduler.ResetControlInterval();
+            if (resumeAfterSeek)
             {
-                session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
-                if (resumeAfterSeek)
-                {
-                    session.SetCallbackOutputPaused(false);
-                }
-                else
-                {
-                    // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
-                    FailPlayback(exception);
-                }
-                throw;
+                session.SetCallbackOutputPaused(false);
             }
+        }
+        catch (Exception exception)
+        {
+            session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+            if (!resumeAfterSeek)
+            {
+                // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
+                FailPlayback(exception);
+            }
+            throw;
         }
     }
 

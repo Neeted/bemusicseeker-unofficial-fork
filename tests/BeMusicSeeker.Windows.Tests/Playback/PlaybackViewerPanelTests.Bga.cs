@@ -279,16 +279,17 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.AreEqual(loopEnd, panel.CurrentlyPlayingTime);
         PlaybackViewerPlayback? playback = panel.ViewerPlayback;
         Assert.IsNotNull(playback);
-        long revisionAtB = 0;
-        AwaitViewerObservation(window, () =>
-            playback.TryGetPosition(out TimeSpan position, out revisionAtB) && position == loopEnd, "bmsonのB地点の時計");
+        (TimeSpan positionAtB, long revisionAtB) = playback.GetPosition();
+        Assert.AreEqual(loopEnd, positionAtB, "bmsonのB地点の時計");
 
         popup.IsOpen = false;
         TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "bga-resume-at-loop-end");
         AwaitBgaPixels(window, bga, "bmsonのA–B反復で折り返した後のBGA", startImage, clockMatches: () =>
-            panel.IsPlaying && ReferenceEquals(playback, panel.ViewerPlayback)
-            && playback.TryGetPosition(out TimeSpan position, out long revision) && revision > revisionAtB
-            && position >= loopStart && position < loopEnd);
+        {
+            (TimeSpan position, long revision) = playback.GetPosition();
+            return panel.IsPlaying && ReferenceEquals(playback, panel.ViewerPlayback)
+                && revision > revisionAtB && position >= loopStart && position < loopEnd;
+        });
     }
 
     private readonly record struct BgaSample(int Band, Color Color, int Tolerance = 0);

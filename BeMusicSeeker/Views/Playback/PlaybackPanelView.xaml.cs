@@ -62,6 +62,7 @@ public partial class PlaybackPanelView : UserControl
         DataContextChanged += PlaybackPanelDataContextChanged;
         Loaded += PlaybackPanelLoaded;
         Unloaded += PlaybackPanelUnloaded;
+        IsVisibleChanged += ViewerVisibilityChanged;
     }
 
     private void PlayerSettingsButtonClicked(object sender, RoutedEventArgs e)
@@ -187,6 +188,7 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelLoaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = false;
+        SetViewerWindow(Window.GetWindow(this));
         previousButtonGesture.Activate();
         ApplyPlaybackPanelDataContext(DataContext);
     }
@@ -194,6 +196,7 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelUnloaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = true;
+        SetViewerWindow(null);
         playerSettingsPopup.IsOpen = false;
         EndSeekDrag();
         CancelPreviousButtonGesture();

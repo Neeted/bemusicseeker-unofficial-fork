@@ -17,11 +17,11 @@ internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generati
     internal TimeSpan Duration { get; } = player.Duration;
 
     /// <summary>音声制御のロックを取得せず、フレームに使う曲内位置を読みます。</summary>
-    internal TimeSpan CurrentTime => player.CurrentTime;
+    internal TimeSpan CurrentTime => GetPosition().Position;
 
     /// <summary>一時導入でコピーした画像やパッケージ内の動画を、回収後も元の素材から読める配置です。</summary>
     internal PlaybackBgaResources? TemporaryBgaResources { get; } = temporaryBgaResources;
 
     /// <summary>同じフレームの譜面・BGA・シークに使う曲内位置とシーク世代を取得します。</summary>
-    internal bool TryGetPosition(out TimeSpan position, out long revision) => player.TryGetViewerPosition(out position, out revision);
+    internal (TimeSpan Position, long Revision) GetPosition() => player.GetPlaybackPosition();
 }

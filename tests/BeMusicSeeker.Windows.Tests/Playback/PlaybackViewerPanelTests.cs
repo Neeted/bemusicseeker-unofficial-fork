@@ -21,6 +21,7 @@ using BeMusicSeeker.Views;
 using Livet.Commands;
 using Ribbit.BMS;
 using Ribbit.Math;
+using Ribbit.Media.Audio;
 using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
 
 namespace BeMusicSeeker.Tests;
@@ -599,6 +600,86 @@ public sealed partial class PlaybackViewerPanelTests
 
         PlaybackChartViewerSettings ReadSavedChart() =>
             new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().Chart;
+    }
+
+    /// <summary>Readyを通過した実パネルは祖先の非表示・最小化・切離しの間に時計を読まず、各復帰後の赤線を現在位置へ進めます。</summary>
+    [TestMethod]
+    public void ViewerReadsTheClockOnlyDuringVisibleConnection()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "visible.bms", 120, 0);
+        PlaybackChart chart = CreateChart(path, "visible", _ => ChartDisplay(PlaybackLaneMode.Beat7));
+        var clock = new ManualPlaybackTimestamp();
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult()
+        };
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            int displayReads = 0;
+            var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+                autoPlayerFactory: _ => new ViewerClockPlayer(chart, () =>
+                {
+                    if (dispatcher.CheckAccess()) { displayReads++; }
+                    return clock.Read();
+                }));
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true },
+                ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 400 };
+            var container = new Grid { Children = { view } };
+            var window = new Window { Content = container, Width = 760, Height = 540, ShowInTaskbar = false, ShowActivated = false };
+            // 最小化した窓と同じDispatcherで、実Renderingの境界を引き続き観測します。
+            var presentation = new Window { Width = 120, Height = 80, Content = new Border { Background = Brushes.Black } };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = dispatcher;
+                scope.ShowAndWaitForContentRendered(presentation);
+                scope.ShowAndWaitForContentRendered(window);
+                panel.CommitViewerPreferences(panel.ViewerPreferences with { UseDensity = true });
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-visibility-ready");
+                PlaybackViewerPlayback? playback = panel.ViewerPlayback;
+                Assert.IsNotNull(playback);
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                var slider = (Slider)view.FindName("sliderPlayer");
+                AwaitViewerObservation(window, () => density.IsVisible && displayReads > 0, "viewer-visible-clock");
+                AssertDensityPositionLine(window, slider, density, playback, 0d);
+
+                container.Visibility = Visibility.Collapsed;
+                AssertNoClockRead("viewer-ancestor-hidden");
+                container.Visibility = Visibility.Visible;
+                AssertDensityPositionLine(window, slider, density, playback, 4d);
+
+                window.WindowState = WindowState.Minimized;
+                AssertNoClockRead("viewer-minimized");
+                window.WindowState = WindowState.Normal;
+                AwaitViewerObservation(window, () => window.WindowState == WindowState.Normal && density.IsVisible,
+                    "viewer-window-restored");
+                AssertDensityPositionLine(window, slider, density, playback, 8d);
+
+                container.Children.Remove(view);
+                AwaitViewerObservation(presentation, () => !view.IsLoaded, "viewer-unloaded");
+                AssertNoClockRead("viewer-disconnected");
+                container.Children.Add(view);
+                AwaitViewerObservation(window, () => view.IsLoaded && density.IsVisible, "viewer-reconnected");
+                Assert.AreSame(playback, panel.ViewerPlayback);
+                AssertDensityPositionLine(window, slider, density, playback, 12d);
+            }
+            finally
+            {
+                ClosePanel(panel, view, previousDispatcher);
+            }
+
+            void AssertNoClockRead(string stage)
+            {
+                int before = displayReads;
+                clock.Advance(TimeSpan.FromSeconds(4));
+                AwaitViewerObservation(presentation, () => true, stage);
+                Assert.AreEqual(before, displayReads, stage);
+            }
+        });
     }
 
     /// <summary>画像面のままでは索引を作らず、同じ入力を同じラッパーで開始し直しても旧世代の遅い結果を採用しません。索引準備中も現曲の時計と実Trackで密度シークを使えます。索引到着後は大小どちらでも同秒内の別位置と音の余白へシークできます。</summary>
@@ -1831,7 +1912,8 @@ public sealed partial class PlaybackViewerPanelTests
         Task INextSongPreloadPlayer.PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
     }
 
-    private sealed class ViewerClockPlayer(PlaybackChart chart) : BMSAutoPlayer(chart)
+    private sealed class ViewerClockPlayer(PlaybackChart chart, Func<long>? getTimestamp = null)
+        : BMSAutoPlayer(chart, new BassMixerSourceNativeBoundary(), getTimestamp)
     {
         public override void LoadResources() => MusicDuration = TimeSpan.FromSeconds(40);
 

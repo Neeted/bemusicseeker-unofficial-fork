@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -60,7 +61,6 @@ public sealed class BMSPlayerControlTests
         var chart = PlaybackChart.Load(path);
         Assert.AreEqual(TimeSpan.FromTicks(expected[^1].Ticks), chart.Duration);
         using var player = new PlaybackProbe(chart, playbackDuration: chart.Duration, initialClockTime: TimeSpan.Zero);
-        player.PlaybackRate = float.Epsilon;
         int expectedPeak = 0;
 
         void AssertDisplay(int row)
@@ -183,7 +183,6 @@ public sealed class BMSPlayerControlTests
             + "},\"lines\":" + lines + ",\"sound_channels\":[]}");
         Assert.AreEqual(2, chart.LastMeasure);
         using var player = new PlaybackProbe(chart, initialClockTime: TimeSpan.Zero);
-        player.PlaybackRate = float.Epsilon;
         Task<TimeSpan> initial = player.ArmNextTimeApplication();
         Task playback = player.Start();
         try
@@ -255,7 +254,6 @@ public sealed class BMSPlayerControlTests
             cleanupFailure: cleanupFailure);
         try
         {
-            player.PlaybackRate = float.Epsilon;
 
             InvalidOperationException actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
                 () => player.Start());
@@ -292,7 +290,6 @@ public sealed class BMSPlayerControlTests
         Assert.AreEqual(120d, player.CurrentBpm);
         Assert.AreEqual(TimeSpan.Zero, player.StopTime);
         Assert.AreEqual(0, player.CurrentMeasure);
-        player.PlaybackRate = float.Epsilon;
         Task playback = player.Start();
         try
         {
@@ -317,7 +314,9 @@ public sealed class BMSPlayerControlTests
 
     /// <summary>音声frame格子外の再生長でも表示時計がDuration未満なら継続し、到達・超過時だけDurationに揃えて一回終端する。</summary>
     [TestMethod]
-    public async Task Start_UsesDurationClockForNonFrameAlignedNaturalCompletion()
+    [DataRow(0L)]
+    [DataRow(1L)]
+    public async Task Start_UsesDurationClockForNonFrameAlignedNaturalCompletion(long overshootTicks)
     {
         using var directory = new TemporaryDirectory();
         var duration = TimeSpan.FromTicks(TimeSpan.TicksPerSecond + 1);
@@ -327,7 +326,6 @@ public sealed class BMSPlayerControlTests
             new BMSFile(WriteChart(directory)),
             playbackDuration: duration,
             initialClockTime: duration - TimeSpan.FromTicks(1));
-        player.PlaybackRate = float.Epsilon;
         Task<TimeSpan> belowDuration = player.ArmNextTimeApplication();
 
         Task playback = player.Start();
@@ -335,29 +333,101 @@ public sealed class BMSPlayerControlTests
         Assert.IsFalse(playback.IsCompleted,
             "The playback clock below Duration must continue even when Duration is off the audio frame grid.");
 
-        Task<TimeSpan> atDuration = player.SetClockAndArmNextTimeApplication(duration);
+        Task<TimeSpan> atDuration = player.SetClockAndArmNextTimeApplication(duration + TimeSpan.FromTicks(overshootTicks));
         Assert.AreEqual(duration, await atDuration);
         await playback;
 
         Assert.AreEqual(duration, player.CurrentTime);
+        Assert.AreEqual(duration, player.GetPlaybackPosition().Position);
         Assert.AreEqual(1, player.CleanupCount);
         Assert.AreEqual(PlayState.Stopped, player.PlayState);
+    }
 
-        using var overshootPlayer = new PlaybackProbe(
-            new BMSFile(WriteChart(directory)),
-            playbackDuration: duration,
-            initialClockTime: duration + TimeSpan.FromTicks(1));
-        overshootPlayer.PlaybackRate = float.Epsilon;
-        Task<TimeSpan> overshootApplication = overshootPlayer.ArmNextTimeApplication();
+    /// <summary>制御tickを保持したまま120/240Hz相当の位置と長時間の経過を照合し、停止・倍率・前後シークの連続性を確認します。</summary>
+    [TestMethod]
+    [DataRow(120)]
+    [DataRow(240)]
+    public async Task FrameClockUsesTotalMonotonicElapsedDuringBusyTick(int framesPerSecond)
+    {
+        using var directory = new TemporaryDirectory();
+        var clock = new ManualPlaybackTimestamp();
+        var tickEntered = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tickRelease = new ManualResetEventSlim();
+        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)), clock: clock, onTick: time =>
+        {
+            if (tickEntered.TrySetResult(time)) { tickRelease.Wait(); }
+        });
+        player.PlaybackRate = 1.25f;
+        Task<(TimeSpan Position, long Revision)>? samples = null;
+        Task playback = player.Start();
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(tickEntered.Task, playback, "最初の制御tick");
+            Assert.AreEqual(TimeSpan.Zero, await tickEntered.Task);
+            samples = ConcurrencyProbe.StartDedicated(() =>
+            {
+                (TimeSpan Position, long Revision) first = player.GetPlaybackPosition();
+                TimeSpan elapsed = TimeSpan.Zero;
+                for (int frame = 1; frame <= framesPerSecond; frame++)
+                {
+                    var next = TimeSpan.FromTicks((long)frame * TimeSpan.TicksPerSecond / framesPerSecond);
+                    clock.Advance(next - elapsed);
+                    elapsed = next;
+                    AssertSample(first.Revision);
+                }
+                clock.Advance(TimeSpan.FromMinutes(12) + TimeSpan.FromMilliseconds(312.345));
+                Assert.AreEqual(TimeSpan.Zero, player.CurrentTime, "描画時計の進行中も保留中の譜面統計は更新しません。");
+                return AssertSample(first.Revision);
 
-        Task overshootPlayback = overshootPlayer.Start();
-        Assert.AreEqual(duration, await overshootApplication,
-            "A clock beyond Duration must be displayed at Duration.");
-        await overshootPlayback;
+                (TimeSpan Position, long Revision) AssertSample(long expectedRevision)
+                {
+                    (TimeSpan Position, long Revision) sample = player.GetPlaybackPosition();
+                    long expectedTicks = (long)(clock.Read() * (decimal)TimeSpan.TicksPerSecond / Stopwatch.Frequency * 1.25m);
+                    Assert.AreEqual(expectedRevision, sample.Revision);
+                    Assert.IsTrue(Math.Abs(expectedTicks - sample.Position.Ticks) <= 1,
+                        $"expected {expectedTicks} ticks, actual {sample.Position.Ticks}");
+                    return sample;
+                }
+            });
+            ConcurrencyProbe.AssertCompletesWhileHeld(samples, "制御tick保留中の長時間の表示時計", playback);
+            (TimeSpan position, long revision) = await samples;
+            tickRelease.Set();
 
-        Assert.AreEqual(duration, overshootPlayer.CurrentTime);
-        Assert.AreEqual(1, overshootPlayer.CleanupCount);
-        Assert.AreEqual(PlayState.Stopped, overshootPlayer.PlayState);
+            player.PlaybackRate = 2f;
+            Assert.AreEqual((position, revision), player.GetPlaybackPosition());
+            clock.Advance(TimeSpan.FromMilliseconds(250));
+            position += TimeSpan.FromMilliseconds(500);
+            Assert.AreEqual((position, revision), player.GetPlaybackPosition());
+            player.Pause();
+            player.PlaybackRate = 1.25f;
+            clock.Advance(TimeSpan.FromSeconds(8));
+            Assert.AreEqual((position, revision), player.GetPlaybackPosition());
+
+            player.CurrentTime = TimeSpan.FromMinutes(20);
+            Assert.AreEqual((TimeSpan.FromMinutes(20), ++revision), player.GetPlaybackPosition());
+            player.CurrentTime = TimeSpan.FromSeconds(3);
+            Assert.AreEqual((TimeSpan.FromSeconds(3), ++revision), player.GetPlaybackPosition());
+            player.Pause();
+            clock.Advance(TimeSpan.FromMilliseconds(400));
+            Assert.AreEqual((TimeSpan.FromMilliseconds(3500), revision), player.GetPlaybackPosition());
+        }
+        finally
+        {
+            tickRelease.Set();
+            try
+            {
+                if (samples != null) { await samples; }
+            }
+            finally
+            {
+                player.Stop();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+            }
+        }
+
+        (TimeSpan Position, long Revision) stopped = player.GetPlaybackPosition();
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.AreEqual(stopped, player.GetPlaybackPosition());
     }
 
     /// <summary>開始準備に失敗した場合はtickを始めず元失敗を返し、一回cleanupして停止する。</summary>
@@ -390,23 +460,36 @@ public sealed class BMSPlayerControlTests
             cleanupGate: cleanupGate);
 
         Task playback = player.Start();
+        player.CurrentTime = TimeSpan.FromSeconds(2);
+        (TimeSpan Position, long Revision) beforeStop = player.GetPlaybackPosition();
         var stop = Task.Run(player.Stop);
+        Task<(TimeSpan Position, long Revision)>? sample = null;
 
         try
         {
-            await player.CleanupEntered;
+            await TestUiDispatcherHost.AwaitNotificationAsync(player.CleanupEntered, playback, "Stopからの再生後処理");
             Assert.IsFalse(stop.IsCompleted, "Stopは再生後処理の完了前に戻ってはいけません。");
+            sample = ConcurrencyProbe.StartDedicated(player.GetPlaybackPosition);
+            ConcurrencyProbe.AssertCompletesWhileHeld(sample, "再生後処理中の表示時計", playback);
+            Assert.AreEqual(beforeStop, await sample, "後処理中は停止した位置と世代を維持します。");
         }
         finally
         {
             cleanupGate.Set();
+            try
+            {
+                if (sample != null) { await sample; }
+            }
+            finally
+            {
+                await Task.WhenAll(stop, Assert.ThrowsExactlyAsync<OperationCanceledException>(() => playback));
+            }
         }
 
-        await stop;
-        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => playback);
         Assert.AreEqual(1, player.CleanupCount);
         Assert.AreEqual(PlayState.Stopped, player.PlayState);
         Assert.AreEqual(TimeSpan.Zero, player.CurrentTime);
+        Assert.AreEqual((TimeSpan.Zero, beforeStop.Revision + 1), player.GetPlaybackPosition());
     }
 
     /// <summary>worker開始前のStopでも取消済みworkerのcleanupを待ち、tickなしで一回終端して開始Taskへ取消を返す。</summary>
@@ -489,7 +572,6 @@ public sealed class BMSPlayerControlTests
     private static async Task CheckMeasureJumps(PlaybackChart chart, bool hasLines)
     {
         using var player = new PlaybackProbe(chart, playbackDuration: TimeSpan.FromSeconds(7), initialClockTime: TimeSpan.Zero);
-        player.PlaybackRate = float.Epsilon;
         Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
         Task playback = player.Start();
         try
@@ -543,7 +625,6 @@ public sealed class BMSPlayerControlTests
         using var directory = new TemporaryDirectory();
         using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)),
             playbackDuration: TimeSpan.FromSeconds(10), initialClockTime: TimeSpan.Zero);
-        player.PlaybackRate = float.Epsilon;
         player.SetLoopPoint(isStart: true);
         Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
         Task playback = player.Start();
@@ -625,15 +706,81 @@ public sealed class BMSPlayerControlTests
         }
     }
 
+    /// <summary>曲末より手前のBを過ぎても保留中の制御tickが終わるまではBと旧世代を保ち、折返しでAと新世代を同時に公開します。</summary>
+    [TestMethod]
+    public async Task FrameClockHoldsLoopEndUntilControlTickFoldsToStart()
+    {
+        using var directory = new TemporaryDirectory();
+        var clock = new ManualPlaybackTimestamp();
+        var tickEntered = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var foldedTick = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tickRelease = new ManualResetEventSlim();
+        bool holdTick = false;
+        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)), playbackDuration: TimeSpan.FromSeconds(10),
+            clock: clock, onTick: time =>
+            {
+                if (!Volatile.Read(ref holdTick)) { return; }
+                if (tickEntered.TrySetResult(time)) { tickRelease.Wait(); }
+                else { foldedTick.TrySetResult(time); }
+            });
+        var loopStart = TimeSpan.FromSeconds(2);
+        var loopEnd = TimeSpan.FromSeconds(4);
+        Task<(TimeSpan Position, long Revision)>? sample = null;
+        Task playback = player.Start();
+        try
+        {
+            player.Pause();
+            player.CurrentTime = loopStart;
+            player.SetLoopPoint(isStart: true);
+            player.CurrentTime = loopEnd;
+            player.SetLoopPoint(isStart: false);
+            player.SetLoopEnabled(true);
+            player.CurrentTime = loopStart;
+            long revision = player.GetPlaybackPosition().Revision;
+
+            Volatile.Write(ref holdTick, true);
+            player.Pause();
+            await TestUiDispatcherHost.AwaitNotificationAsync(tickEntered.Task, playback, "反復区間での制御tick");
+            Assert.AreEqual(loopStart, await tickEntered.Task);
+
+            // 曲末には届かない5秒まで進め、未折返しの時刻を制御lockの外から採ります。
+            clock.Advance(TimeSpan.FromSeconds(3));
+            sample = ConcurrencyProbe.StartDedicated(player.GetPlaybackPosition);
+            ConcurrencyProbe.AssertCompletesWhileHeld(sample, "制御tick保留中の反復区間の表示時計", playback);
+            Assert.AreEqual((loopEnd, revision), await sample);
+
+            tickRelease.Set();
+            await TestUiDispatcherHost.AwaitNotificationAsync(foldedTick.Task, playback, "反復区間の折返し");
+            Assert.AreEqual(loopStart, await foldedTick.Task);
+            Assert.AreEqual((loopStart, revision + 1), player.GetPlaybackPosition());
+            Assert.IsFalse(playback.IsCompleted);
+        }
+        finally
+        {
+            tickRelease.Set();
+            try
+            {
+                if (sample != null) { await sample; }
+            }
+            finally
+            {
+                player.Stop();
+                try { await playback; }
+                catch (OperationCanceledException) { }
+            }
+        }
+    }
+
     /// <summary>演奏時計が動作中でも曲長0なら端点設定と小節移動を受け付けません。</summary>
     [TestMethod]
     public async Task PracticeActionsRequirePositiveDuration()
     {
         using var directory = new TemporaryDirectory();
-        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)),
-            playbackDuration: TimeSpan.Zero, initialClockTime: TimeSpan.FromSeconds(-1));
-        player.PlaybackRate = float.Epsilon;
-        Task playback = player.Start();
+        using var scheduler = new QueuedTaskScheduler();
+        using var player = new PlaybackProbe(new BMSFile(WriteChart(directory)), playbackDuration: TimeSpan.Zero);
+        Task<Task> dispatch = Task.Factory.StartNew(player.Start, CancellationToken.None, TaskCreationOptions.None, scheduler);
+        scheduler.ExecuteNext();
+        Task playback = await dispatch;
         try
         {
             Assert.AreEqual(PlayState.Playing, player.PlayState);
@@ -644,28 +791,49 @@ public sealed class BMSPlayerControlTests
             player.Pause();
             player.SeekAdjacentMeasure(forward: true);
             Assert.AreEqual(TimeSpan.Zero, player.CurrentTime);
+            Assert.AreEqual(TimeSpan.Zero, player.GetPlaybackPosition().Position);
             Assert.AreEqual(BMSPlaybackPracticeState.Empty, player.GetPracticeState());
         }
         finally
         {
-            player.Stop();
-            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+            if (player.PlayState == PlayState.Paused) { player.Pause(); }
+            scheduler.ExecuteAll();
+            await playback;
         }
     }
 
-    private sealed class PlaybackProbe(
-        PlaybackChart bms,
-        Exception? playbackFailure = null,
-        Exception? preparationFailure = null,
-        Exception? cleanupFailure = null,
-        TimeSpan? playbackDuration = null,
-        TimeSpan? initialClockTime = null,
-        ManualResetEventSlim? cleanupGate = null) : BMSPlayer<NullImageLoader>(bms)
+    private sealed class PlaybackProbe : BMSPlayer<NullImageLoader>
     {
+        private readonly ManualPlaybackTimestamp clock;
+        private readonly Exception? playbackFailure;
+        private readonly Exception? preparationFailure;
+        private readonly Exception? cleanupFailure;
+        private readonly TimeSpan? playbackDuration;
+        private readonly TimeSpan? initialClockTime;
+        private readonly ManualResetEventSlim? cleanupGate;
+        private readonly Action<TimeSpan>? onTick;
+
+        internal PlaybackProbe(PlaybackChart chart, Exception? playbackFailure = null, Exception? preparationFailure = null,
+            Exception? cleanupFailure = null, TimeSpan? playbackDuration = null, TimeSpan? initialClockTime = null,
+            ManualResetEventSlim? cleanupGate = null, ManualPlaybackTimestamp? clock = null, Action<TimeSpan>? onTick = null)
+            : base(chart, (clock ??= new()).Read)
+        {
+            this.clock = clock;
+            this.playbackFailure = playbackFailure;
+            this.preparationFailure = preparationFailure;
+            this.cleanupFailure = cleanupFailure;
+            this.playbackDuration = playbackDuration;
+            this.initialClockTime = initialClockTime;
+            this.cleanupGate = cleanupGate;
+            this.onTick = onTick;
+        }
+
         internal PlaybackProbe(BMSFile bms, Exception? playbackFailure = null, Exception? preparationFailure = null,
             Exception? cleanupFailure = null, TimeSpan? playbackDuration = null, TimeSpan? initialClockTime = null,
-            ManualResetEventSlim? cleanupGate = null)
-            : this(PlaybackChart.FromBms(bms), playbackFailure, preparationFailure, cleanupFailure, playbackDuration, initialClockTime, cleanupGate) { }
+            ManualResetEventSlim? cleanupGate = null, ManualPlaybackTimestamp? clock = null, Action<TimeSpan>? onTick = null)
+            : this(PlaybackChart.FromBms(bms), playbackFailure, preparationFailure, cleanupFailure,
+                playbackDuration, initialClockTime, cleanupGate, clock, onTick)
+        { }
 
         private readonly TaskCompletionSource cleanupEntered =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -695,8 +863,7 @@ public sealed class BMSPlayerControlTests
             lock (playbackControlSync)
             {
                 Task<TimeSpan> application = CreateNextTimeApplication();
-                timerOffset = time;
-                timer.Reset();
+                clock.Advance(time - GetPlaybackPosition().Position);
                 return application;
             }
         }
@@ -720,8 +887,7 @@ public sealed class BMSPlayerControlTests
             LoadResources();
             if (initialClockTime is TimeSpan time)
             {
-                timerOffset = time;
-                timer.Reset();
+                CurrentTime = time;
             }
             if (preparationFailure != null)
             {
@@ -732,6 +898,7 @@ public sealed class BMSPlayerControlTests
         protected override void OnPlaybackTick(TimeSpan playbackTime)
         {
             Interlocked.Increment(ref tickCount);
+            onTick?.Invoke(playbackTime);
             if (playbackFailure != null)
             {
                 throw playbackFailure;

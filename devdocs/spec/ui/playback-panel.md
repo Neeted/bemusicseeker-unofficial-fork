@@ -50,6 +50,16 @@ BMS/BME/BML/PMSでは、次の曲の開始時に[設定した時刻方式](../li
 
 演奏表示は現在以降の頭・LN終端・小節・制御を時刻順に扱い、初めて上端より「頭の厚さ＋24 DIP」を超えた点で探索を終えます。その先で逆走して画面へ戻る配置も、同じフレームでは描きません。下端を出た後の再入は表示します。保持中のLNは始端を判定線に置き、終端が始端より上にあるときに胴を描きます。終端が探索の打切り以降なら、胴は画面上端までです。演奏軸で保持中のLN終端を投影できない場合は判定線に頭だけを残します。時間軸・拍軸では判定線の上下で元の配置を確認できます。全軸でノーツ、印、小節線、拍補助線の位置は下端です。そこから上へ厚さを取り、画面端に一部が掛かる範囲まで表示します。[bms-info-extenderの演奏表示](https://github.com/Neeted/bms-info-extender/blob/9f46f482f1c80b7f6210afce01bbebc4080e578f/shared/preview-runtime/score-viewer-renderer.js#L984)
 
+#### 描画の時計と提示周期
+
+内蔵再生の音声制御と譜面表示は、同じ単調時計を基準にします。再生中は、区間の開始位置に「起点から現在までの経過時間 × 再生倍率」を足して曲位置を求めます。WPF の `CompositionTarget.Rendering` では、同じ `RenderingTime` の重複を除き、位置とシーク世代を一度だけ読んで譜面・BGA・密度へ渡します。制御周期の間や、音声が次の発音を予約している間も、提示のたびに現在位置を求められます。フレームが遅れた場合も、その間に飛ばした画像を順番に表示する処理はありません。[音声制御と自然終了](../runtime/audio.md#再生制御のロックと自然終了)
+
+一時停止中と音声のシーク再構築中は曲位置を保持します。再開や速度変更ではその位置を引き継ぎます。ループ終点 B に着くと B に留まり、音声の折返しに合わせて新しいシーク世代の A に移ります。曲末は音声の再生長までです。パネルの非表示・最小化・切り離しでフレーム購読を解除し、再表示時は現在曲の位置を使います。
+
+.NET 10 の WPF は、DWM との同期に成功すると OS が返す合成周波数を使います。一部の同期経路の初期値は 60 Hz です。120 Hz と 240 Hz の更新機会はそれぞれ約 8.33 ms と 4.17 ms 間隔で、アプリはどちらでも一回ずつ位置を計算できます。実際の間隔はモニター構成、DWM、UI・GPU の処理時間に依存します。既存の一覧が使う Direct2D／`D3DImage` も同じ WPF 合成バッチを通ります。描画を独立に提示できる DXGI 子ウィンドウは親ウィンドウ内の WPF 要素より前に出るため、譜面上の通知や再生情報を重ねる現行の表示には WPF を使います。[WPF のネイティブ提示](https://github.com/dotnet/wpf/blob/v10.0.0/src/Microsoft.DotNet.Wpf/src/WpfGfx/core/uce/rendertargetmanager.cpp)、[WPF の描画周期](https://github.com/dotnet/wpf/blob/v10.0.0/src/Microsoft.DotNet.Wpf/src/PresentationCore/System/Windows/Media/MediaContext.cs)、[子ウィンドウとの重なり](https://learn.microsoft.com/dotnet/desktop/wpf/advanced/wpf-and-win32-interoperation#notable-differences-in-output-behavior)
+
+時刻の使い方は BMZ Player が各描画の直前に曲時計から譜面を投影する方式を参考にしています。beatoraja は描画の冒頭で単調時刻を採り、任意でノーツ位置を補正します。OpenLR2 は演奏タイマーと画面提示の間隔を別に扱います。本アプリでは WPF の提示機会と連続した曲時計を利用します。[BMZ Player の再投影](https://github.com/hyrorre/bmz-player/blob/68320d6f1a215ccc964ea14b92de7ffe70330c43/crates/bmz-player/src/gameplay_runtime.rs#L293-L318)、[beatoraja の描画開始](https://github.com/exch-bms2/beatoraja/blob/f0f53c15f73e0072d672a3cc348215601f6ed157/src/bms/player/beatoraja/MainController.java#L513-L525)、[OpenLR2 の画面更新](https://github.com/GOMazk/OpenLR2/blob/289b684c41f6ce78a660027d7582c3285b182b99/LR2/Main.cpp#L1728-L1737)
+
 #### 配置・色・寸法
 
 | 配置 | 入力と描画 |
@@ -119,6 +129,19 @@ BGAの時系列は採用された譜面の表示データに含めます。素�
 | 524,291 | 815.179 ms | 1.798 / 2.795 ms | 0.001 / 0.002 ms | 0.002 / 0.003 ms |
 
 演奏の中央値は0.071 msから0.450 msでした。集中する各系列の時系列の区間数は45から512に増え、各区間で同じ1画素を検索します。音声のシーク復元については、[実音源の予約と表示の復元の測定](../runtime/audio.md#一時停止とシーク)を参照してください。
+
+#### 通常再生中の譜面描画の測定
+
+通常再生の表示周期は、同じ長さ・テンポの7鍵SPを使い、標準的な密度（毎秒8打点）と集中配置（毎秒4,096打点）の曲内3秒以上7秒未満で測ります。48 kHzの無音デバイス・1倍・BGAオフ・演奏表示を使い、共有テスト用ウィンドウの譜面面で、異なる `RenderingTime` の受信間隔と曲位置を採取します。シークや起動・終了の待ち時間は区間に含めません。描画の所要時間は、採取した曲位置列を同じサイズ・DPI・設定・索引で画面外の譜面面へ再入力し、`SetPosition` から配置とWPF描画命令の記録までを測ります。ラスタライズ、GPU提示、モニターに実際に出たフレームの間隔はこの計測範囲の外です。[通常再生の測定](../../../tests/BeMusicSeeker.Performance.Tests/Playback/PlaybackChartViewerFramePacingTests.cs)
+
+2026年12月、Windows・Release x64、GeForce GTX 1080 Ti、3,840×2,160・60 Hzの環境で、打点を7レーンに順に置き、移動時間500 ms、既定のレーン寸法・演出、譜面面366×321 DIP・96 DPIで採取しました。表はそれぞれの標本の p50／p95／p99／最大です。
+
+| 入力 | WPF受信間隔の標本数 | WPF受信間隔（ms） | 描画回数 | 描画命令記録の同期経過（ms） | 4.17 ms超／8.33 ms超 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 毎秒8打点 | 238 | 16.692／17.815／18.079／38.989 | 239 | 0.004／0.005／0.044／0.111 | 0回／0回 |
+| 毎秒4,096打点 | 214 | 15.980／32.397／36.876／47.955 | 215 | 0.210／0.322／1.309／14.704 | 2回／2回（各0.93%） |
+
+集中配置では描画命令記録の99パーセンタイルが4.17 msに収まり、最大は8.33 msを超えました。画面外でのWPF受信間隔の95パーセンタイルは32.397 msで、描画命令記録の0.322 msだけでは説明できません。音声制御と共通の時計でWPFの更新機会ごとに投影し、演奏表示で探索・描画する範囲を画面周辺に限ることで、フレームが抜けた後も次の描画はその時の曲位置に合います。120 Hz・240 Hz相当の各回に異なる曲位置を求められることは時計試験で確認しています。異なるモニター・ドライバーでの物理提示間隔と、集中配置で長く掛かった2回の内訳は未計測です。
 
 #### 実パネルでの再生とシークの測定
 
@@ -576,6 +599,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| 描画時の曲内時計、シーク世代、フレーム購読の寿命 | [再生時計](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[パネルのフレーム更新](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs) | [Coreの時計試験](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs)の `FrameClockUsesTotalMonotonicElapsedDuringBusyTick` は制御中の120・240 Hz相当の時刻と倍率・一時停止を、`FrameClockHoldsLoopEndUntilControlTickFoldsToStart` は曲末より早いBでの上限と新世代のAを確認します。[実音声の反復](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)の `LoopAtDurationRestoresLongVoicesThroughNativeSeek` は再構築中の位置・世代の保持を、[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerReadsTheClockOnlyDuringVisibleConnection` は非表示・最小化・切り離しでの購読解除と復帰後の位置を確認します。 |
 | 内蔵譜面の3軸、配置、注記、密度、索引 | [表示索引](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs) | [座標と密度](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は実譜面の手計算座標、既定寸法、折返しと保持、画素ごとの打点を照合します。 |
 | 譜面表示の設定と鍵配置、レーン外の印 | [表示設定](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerSettings.cs)、[鍵配置](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerLanes.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs) | [旧設定と往復](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackViewerSettingsStoreTests.cs)はKeyWidthと既定を保存経路で確認します。[配置・時間・演出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)は基準BPMごとの距離、部分可視と非自己逆の数列、行き先の色、左右とFLIP、保持と配送点を照合します。[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerCommitsNumericArrangementAndDrawsOutsideEventLines` は数列の確定、棄却と実描画を、`ViewerAndDensityKeepTheCurrentTimingUntilANewStart` はシーク・反復と面の再表示で同じランダム配置を使うことを確認します。`ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces` は小型・画像面のDP・PMS設定と索引構築回数を確認します。 |
 | 譜面の配置先に従う打点・LN・地雷・不可視の描画と各演出の切替 | [WPF描画面](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs) | [実パネルの譜面と演出](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.ChartEffects.cs)は数値配置を採用した譜面で各ノーツの列と色を照合し、保持・打鍵が同時に見える時刻で5種のスイッチが操作対象の描画だけを切り替えることを確認します。判定線1%では判定文字の表示を切り替えて枠内の画素を比較します。 |
