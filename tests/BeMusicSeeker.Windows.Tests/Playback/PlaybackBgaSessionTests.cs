@@ -253,6 +253,270 @@ public sealed class PlaybackBgaSessionTests
         }
     }
 
+    /// <summary>
+    /// 次の静止画を発火前に解決し、その途中でも現在の動画が進むことを確認する。
+    /// 発火後は準備が終わるまで直前の動画や静止画を保ち、再発火した準備済み画像へ初回の更新で切り替える。
+    /// </summary>
+    [TestMethod]
+    public async Task StillImagesPreloadDuringVideoAndRetriggerFromCache()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chartPath = CreateTemporaryChart(workspace, """
+            #BPM 120
+            #WAV01 tone.wav
+            #BMP01 rgb-h264.mp4
+            #BMP02 alpha.png
+            #BMP03 another.png
+            #00004:01
+            #00104:02
+            #00204:03
+            #00304:02
+            #00511:01
+            """);
+        CopyVideo(workspace);
+        WriteAlphaImage(workspace);
+        File.WriteAllBytes(workspace.GetPath("another.png"), Convert.FromBase64String(AlphaImage));
+        using var firstStill = new ImageLookupGate();
+        using var nextStill = new ImageLookupGate();
+        PlaybackBgaSession session = CreateTemporarySession(workspace, chartPath, path =>
+        {
+            switch (Path.GetFileName(path))
+            {
+                case "alpha.png": firstStill.Hold(TestContext.CancellationToken); break;
+                case "another.png": nextStill.Hold(TestContext.CancellationToken); break;
+            }
+
+            return path;
+        });
+
+        ProcessDeadline deadline = DisplayDeadline();
+        await WithImageLookupsAsync(session, deadline, async () =>
+        {
+            session.Update(TimeSpan.FromMilliseconds(60), 0);
+            await firstStill.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
+            await WaitForColorAsync(session, 60, 0, Colors.Red, deadline);
+            PlaybackBgaFrames laterVideo = await WaitForColorAsync(session, 140, 0, Colors.Lime, deadline);
+            var firstEvent = TimeSpan.FromSeconds(2);
+            Assert.AreSame(laterVideo.Base, session.Update(firstEvent, 0).Base);
+            firstStill.Release();
+
+            PlaybackBgaFrames firstImage = await WaitForFramesAsync(session, firstEvent, 0, deadline,
+                frames => frames.Base is not null && !ReferenceEquals(laterVideo.Base, frames.Base));
+            await nextStill.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
+            var nextEvent = TimeSpan.FromSeconds(4);
+            Assert.AreSame(firstImage.Base, session.Update(nextEvent, 0).Base);
+            nextStill.Release();
+
+            await WaitForFramesAsync(session, nextEvent, 0, deadline,
+                frames => frames.Base is not null && !ReferenceEquals(firstImage.Base, frames.Base));
+            Assert.AreSame(firstImage.Base, session.Update(TimeSpan.FromSeconds(6), 0).Base);
+        }, firstStill, nextStill);
+    }
+
+    /// <summary>
+    /// 中層で未定義のIDが発火した更新と、欠落または破損した静止画の発火で、中層だけを消去する。
+    /// 失敗した素材が読み取れるようになった後の発火で復帰し、失敗を曲内で保存し続ける誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ClearAndFailedStillLeaveOtherLayersAndLaterImageUsable(bool broken)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        WriteAlphaImage(workspace);
+        string failed = workspace.GetPath("failed.png");
+        if (broken)
+        {
+            File.WriteAllText(failed, "画像のない不正な入力");
+        }
+
+        string chartPath = workspace.GetPath("failed-still.bms");
+        File.WriteAllText(chartPath, """
+            #BPM 120
+            #WAV01 tone.wav
+            #BMP01 alpha.png
+            #BMP02 failed.png
+            #00004:01
+            #00007:01
+            #0000A:01
+            #00107:99
+            #00207:01
+            #00307:02
+            #00407:01
+            #00507:02
+            #00611:01
+            """);
+        PlaybackBgaSession session = CreateSession(chartPath);
+        try
+        {
+            ProcessDeadline deadline = DisplayDeadline();
+            PlaybackBgaFrames initial = await WaitForFramesAsync(session, TimeSpan.Zero, 0, deadline,
+                frames => frames.Base is not null && frames.Layer is not null && frames.Upper is not null);
+            PlaybackBgaFrames emptyLayer = initial with { Layer = null };
+            Assert.AreEqual(emptyLayer, session.Update(TimeSpan.FromSeconds(2), 0));
+            Assert.AreEqual(initial, session.Update(TimeSpan.FromSeconds(4), 0));
+            PlaybackBgaFrames failedLayer = await WaitForFramesAsync(session, TimeSpan.FromSeconds(6), 0, deadline,
+                frames => frames.Layer is null);
+            Assert.AreEqual(emptyLayer, failedLayer);
+
+            File.WriteAllBytes(failed, Convert.FromBase64String(AlphaImage));
+            PlaybackBgaFrames recovered = await WaitForFramesAsync(session, TimeSpan.FromSeconds(10), 0, deadline,
+                frames => frames.Layer is not null);
+            Assert.AreEqual(initial with { Layer = recovered.Layer }, recovered);
+        }
+        finally
+        {
+            await session.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// キャッシュに収まらない表示済みの静止画へシークし、移動先の最初の更新で同じ画像を表示することを確認する。
+    /// シーク時にキャッシュ外の準備済み画像まで捨てて空の表示を返す誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task SeekReusesPreparedStillLargerThanImageCache()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        // 圧縮できる単色PNGを用意し、復号後の4096 × 2049 × 4バイトで32 MiBの上限を超えます。
+        const int width = 4096;
+        const int height = 2049;
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96,
+            PixelFormats.Gray8, null, new byte[width * height], width)));
+        using (FileStream image = File.Create(workspace.GetPath("large.png")))
+        {
+            encoder.Save(image);
+        }
+
+        string chartPath = workspace.GetPath("large-still.bms");
+        File.WriteAllText(chartPath, """
+            #BPM 120
+            #WAV01 tone.wav
+            #BMP01 large.png
+            #00004:01
+            #00104:01
+            #00211:01
+            """);
+        PlaybackBgaSession session = CreateSession(chartPath);
+        try
+        {
+            PlaybackBgaFrames initial = await WaitForFramesAsync(session, TimeSpan.Zero, 0, DisplayDeadline(),
+                frames => frames.Base is not null);
+
+            Assert.AreSame(initial.Base, session.Update(TimeSpan.FromSeconds(2), 1).Base);
+        }
+        finally
+        {
+            await session.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// 静止画の解決中にシークすると旧表示を消し、旧位置の処理結果を現在の表示や同素材の再選択に使わない。
+    /// 移動先の解決中に閉じても呼出元を止めず、解決の終了まで回収を完了しないことを確認する。
+    /// </summary>
+    [TestMethod]
+    public async Task SeekDiscardsPendingStillAndCloseWaitsForLookup()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chartPath = CreateTemporaryChart(workspace, """
+            #BPM 120
+            #WAV01 tone.wav
+            #BMP01 alpha.png
+            #BMP02 old.png
+            #BMP03 destination.png
+            #00004:01
+            #00104:02
+            #00204:03
+            #00311:01
+            """);
+        WriteAlphaImage(workspace);
+        File.WriteAllBytes(workspace.GetPath("old.png"), Convert.FromBase64String(AlphaImage));
+        File.WriteAllBytes(workspace.GetPath("destination.png"), Convert.FromBase64String(AlphaImage));
+
+        using var oldImage = new ImageLookupGate();
+        using var destination = new ImageLookupGate();
+        PlaybackBgaSession session = CreateTemporarySession(workspace, chartPath, path =>
+        {
+            switch (Path.GetFileName(path))
+            {
+                case "old.png": oldImage.Hold(TestContext.CancellationToken); break;
+                case "destination.png": destination.Hold(TestContext.CancellationToken); break;
+            }
+            return path;
+        });
+
+        ProcessDeadline deadline = DisplayDeadline();
+        await WithImageLookupsAsync(session, deadline, async () =>
+        {
+            await WaitForFramesAsync(session, TimeSpan.Zero, 0, deadline, frames => frames.Base is not null);
+            await oldImage.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
+            var destinationTime = TimeSpan.FromSeconds(4);
+            Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(destinationTime, 1));
+            oldImage.Release();
+
+            await destination.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
+            Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(destinationTime, 1));
+            Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(TimeSpan.FromSeconds(2), 2));
+            Task close = session.CloseAsync();
+            Assert.IsFalse(close.IsCompleted, "静止画の解決中に回収を完了しました。");
+            Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(destinationTime, 2));
+            destination.Release();
+            await close;
+        }, oldImage, destination);
+    }
+
+    private static string CreateTemporaryChart(TestWorkspace workspace, string chart)
+    {
+        string chartPath = workspace.GetPath("installed/chart.bms");
+        Directory.CreateDirectory(workspace.GetPath("installed"));
+        File.WriteAllText(chartPath, chart);
+        return chartPath;
+    }
+
+    private static PlaybackBgaSession CreateTemporarySession(TestWorkspace workspace, string chartPath, Func<string, string?> findOwnedPath) =>
+        new(PlaybackChart.Load(chartPath).CreateDisplayData().Bga,
+            new PlaybackBgaResources(chartPath, workspace.RootDirectory, workspace.GetPath("installed"), findOwnedPath));
+
+    private async Task WithImageLookupsAsync(PlaybackBgaSession session, ProcessDeadline deadline, Func<Task> observe,
+        params ImageLookupGate[] lookups)
+    {
+        Task probe = ConcurrencyProbe.StartDedicatedAsync(observe);
+        try
+        {
+            await probe.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
+        }
+        finally
+        {
+            foreach (ImageLookupGate lookup in lookups)
+            {
+                lookup.Release();
+            }
+
+            try { await probe; }
+            finally { await session.CloseAsync(); }
+        }
+    }
+
+    private sealed class ImageLookupGate : IDisposable
+    {
+        private readonly TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim release = new();
+
+        public Task Arrived => arrived.Task;
+
+        public void Hold(CancellationToken token)
+        {
+            arrived.TrySetResult();
+            release.Wait(token);
+        }
+
+        public void Release() => release.Set();
+
+        public void Dispose() => release.Dispose();
+    }
+
     private static PlaybackBgaSession CreateSession(string chartPath) =>
         new(PlaybackChart.Load(chartPath).CreateDisplayData().Bga, new PlaybackBgaResources(chartPath));
 

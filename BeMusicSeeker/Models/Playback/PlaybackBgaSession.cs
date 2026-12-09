@@ -24,8 +24,8 @@ internal readonly record struct PlaybackBgaFrames(BitmapSource? Base, BitmapSour
 }
 
 /// <summary>一曲分の BGA を要求された時刻に復号し、層ごとの表示画像を公開します。</summary>
-/// <remarks>層ごとのワーカーが素材の入出力、復号器の読取りと解放を所有します。</remarks>
-internal sealed class PlaybackBgaSession
+/// <remarks>各層は静止画の先読みと動画の読取りを独立したワーカーで処理します。</remarks>
+internal sealed partial class PlaybackBgaSession
 {
     private readonly object gate = new();
     private readonly PlaybackBgaTimeline timeline;
@@ -34,7 +34,7 @@ internal sealed class PlaybackBgaSession
 
     /// <summary>同じ曲のイベント列と素材の解決先を使って表示を開始できるようにします。</summary>
     /// <param name="timeline">表示する曲の層別イベント列。</param>
-    /// <param name="resources">発火した素材の解決先。</param>
+    /// <param name="resources">表示対象と先読み対象の素材の解決先。</param>
     /// <param name="readVideoFrame">層が所有する復号器から、指定の素材時刻のフレームを読み取る同期処理。</param>
     internal PlaybackBgaSession(PlaybackBgaTimeline timeline, PlaybackBgaResources resources,
         Func<FfmpegVideoDecoder, TimeSpan, CancellationToken, VideoFrame>? readVideoFrame = null)
@@ -50,7 +50,7 @@ internal sealed class PlaybackBgaSession
     }
 
     /// <summary>
-    /// 現在位置の復号を要求し、利用可能な最新画像を取得します。素材とシークの切替時は旧画像を除外します。
+    /// 現在位置の表示を取得し、次に表示する静止画の復号を要求します。シーク時は旧位置の表示と復号要求を破棄します。
     /// </summary>
     /// <param name="position">曲内時刻。</param>
     /// <param name="seekRevision">明示シークやループで更新される表示世代。</param>
@@ -65,9 +65,9 @@ internal sealed class PlaybackBgaSession
             }
 
             return new PlaybackBgaFrames(
-                layers[0].RequestFrame(new FrameRequest(timeline.GetEvent(0, position), position, seekRevision)),
-                layers[1].RequestFrame(new FrameRequest(timeline.GetEvent(1, position), position, seekRevision)),
-                layers[2].RequestFrame(new FrameRequest(timeline.GetEvent(2, position), position, seekRevision)));
+                layers[0].Update(timeline.GetEvents(0, position), position, seekRevision),
+                layers[1].Update(timeline.GetEvents(1, position), position, seekRevision),
+                layers[2].Update(timeline.GetEvents(2, position), position, seekRevision));
         }
     }
 
@@ -80,9 +80,9 @@ internal sealed class PlaybackBgaSession
         }
     }
 
-    private readonly record struct FrameRequest(PlaybackBgaEvent? Event, TimeSpan Position, long SeekRevision);
+    private readonly record struct FrameRequest(PlaybackBgaEvent? Event, TimeSpan Position, long SeekRevision, long Generation);
 
-    private sealed class LayerDecoder
+    private sealed partial class LayerDecoder
     {
         private readonly object gate;
         private readonly PlaybackBgaResources resources;
@@ -91,17 +91,22 @@ internal sealed class PlaybackBgaSession
         private readonly Func<FfmpegVideoDecoder, TimeSpan, CancellationToken, VideoFrame> readVideoFrame;
         private readonly Channel<FrameRequest> requests = Channel.CreateBounded<FrameRequest>(
             new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
-        private readonly Task worker;
+        private readonly Task videoWorker;
 
         // gate は受付と画像の公開を直列化します。素材への入出力と復号は gate の外で行います。
         private FrameRequest latest;
         private CancellationTokenSource? inFlight;
-        private BitmapSource? published;
+        private BitmapSource? publishedVideo;
+        private BitmapSource? shown;
+        private (PlaybackBgaEvent? Current, PlaybackBgaEvent? Next) events;
+        private PlaybackBgaEvent? movieEvent;
+        private long movieGeneration;
+        private long seekRevision;
         private bool settled = true;
         private bool stopped;
 
         // 復号器と変換済みの動画フレームは、この層のワーカーだけが使います。
-        private PlaybackBgaEvent? mediaEvent;
+        private long decoderGeneration;
         private FfmpegVideoDecoder? decoder;
         private VideoFrame? videoFrame;
         private BitmapSource? videoBitmap;
@@ -114,21 +119,62 @@ internal sealed class PlaybackBgaSession
             this.index = index;
             this.blackKey = blackKey;
             this.readVideoFrame = readVideoFrame;
-            worker = ReadFramesAsync();
+            videoWorker = ReadFramesAsync();
+            imageWorker = ReadImagesAsync();
         }
 
-        // 呼出元が gate を保持します。
-        internal BitmapSource? RequestFrame(FrameRequest request)
+        /// <summary>現在の発火と次の先読み対象を更新し、この層で表示できる画像を返します。</summary>
+        /// <remarks>呼出元が gate を保持します。</remarks>
+        internal BitmapSource? Update((PlaybackBgaEvent? Current, PlaybackBgaEvent? Next) requested,
+            TimeSpan position, long revision)
         {
-            bool sameEvent = latest.Event == request.Event;
-            if (sameEvent && (settled || latest == request))
+            bool seek = seekRevision != revision;
+            if (seek)
             {
-                return published;
+                shown = null;
+                seekRevision = revision;
             }
 
-            if (!sameEvent || latest.SeekRevision != request.SeekRevision)
+            if (seek || requested != events)
             {
-                published = null;
+                if (requested.Current != events.Current)
+                {
+                    PlaybackBgaEvent? nextMovie = requested.Current is { FileName: { } name }
+                        && ChartResourceExtensions.IsMovieExtension(Path.GetExtension(name)) ? requested.Current : null;
+                    if (movieEvent != nextMovie)
+                    {
+                        // 動画から離れる要求がワーカーで間引かれても、次の発火には復号器を持ち越しません。
+                        movieGeneration++;
+                        movieEvent = nextMovie;
+                    }
+                }
+
+                SetImageEvents(requested, seek);
+                events = requested;
+            }
+
+            BitmapSource? video = RequestVideoFrame(movieEvent is null
+                ? default : new FrameRequest(movieEvent, position, revision, movieGeneration));
+            if (currentImage is { Completed: false })
+            {
+                return shown;
+            }
+
+            shown = currentImage?.Bitmap ?? video;
+            return shown;
+        }
+
+        private BitmapSource? RequestVideoFrame(FrameRequest request)
+        {
+            bool samePlayback = latest.Generation == request.Generation && latest.SeekRevision == request.SeekRevision;
+            if (samePlayback && (settled || latest == request))
+            {
+                return publishedVideo;
+            }
+
+            if (!samePlayback)
+            {
+                publishedVideo = null;
                 // ネイティブ側はトークンを照会します。取消で UI スレッド上の復号処理は発生しません。
                 inFlight?.Cancel();
             }
@@ -136,17 +182,20 @@ internal sealed class PlaybackBgaSession
             latest = request;
             settled = false;
             requests.Writer.TryWrite(request);
-            return published;
+            return publishedVideo;
         }
 
-        // 呼出元が gate を保持します。
+        /// <summary>表示と保存画像を空にし、この層のワーカーの終了を待つタスクを返します。</summary>
+        /// <remarks>呼出元が gate を保持します。</remarks>
         internal Task Stop()
         {
             stopped = true;
-            published = null;
+            shown = null;
+            publishedVideo = null;
+            CloseImages();
             inFlight?.Cancel();
             requests.Writer.TryComplete();
-            return worker;
+            return Task.WhenAll(videoWorker, imageWorker);
         }
 
         private async Task ReadFramesAsync()
@@ -195,8 +244,8 @@ internal sealed class PlaybackBgaSession
                             publish = !cancellation.IsCancellationRequested;
                             if (publish)
                             {
-                                published = result;
-                                // 静止画・空の層・故障は同じイベントの時刻が進んでも読み直しません。
+                                publishedVideo = result;
+                                // 空の層と故障は同じ発火で時刻が進んでも読み直しません。
                                 settled = decoder is null;
                             }
                             inFlight = null;
@@ -219,10 +268,10 @@ internal sealed class PlaybackBgaSession
         private BitmapSource? ReadFrame(FrameRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (mediaEvent != request.Event)
+            if (decoderGeneration != request.Generation)
             {
                 ReleaseDecoder();
-                mediaEvent = request.Event;
+                decoderGeneration = request.Generation;
             }
 
             if (request.Event is not { FileName: { } name } item)
@@ -238,15 +287,6 @@ internal sealed class PlaybackBgaSession
                     return null;
                 }
 
-                string extension = Path.GetExtension(path);
-                if (ChartResourceExtensions.IsImageExtension(extension))
-                {
-                    return ReadImage(path, blackKey);
-                }
-                if (!ChartResourceExtensions.IsMovieExtension(extension))
-                {
-                    return null;
-                }
                 decoder = FfmpegVideoDecoder.Open(path, cancellationToken);
             }
 
@@ -280,35 +320,6 @@ internal sealed class PlaybackBgaSession
         }
     }
 
-    private static BitmapSource ReadImage(string path, bool blackKey)
-    {
-        using FileStream stream = File.OpenRead(path);
-        BitmapSource image = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        bool needsConversion = image.Format != PixelFormats.Bgra32;
-        if (needsConversion)
-        {
-            image = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
-        }
-
-        if (blackKey)
-        {
-            int stride = checked(image.PixelWidth * 4);
-            byte[] pixels = GC.AllocateUninitializedArray<byte>(checked(stride * image.PixelHeight));
-            image.CopyPixels(pixels, stride, 0);
-            RemovePureBlack(pixels);
-            image = BitmapSource.Create(image.PixelWidth, image.PixelHeight, image.DpiX, image.DpiY,
-                PixelFormats.Bgra32, null, pixels, stride);
-        }
-        else if (needsConversion)
-        {
-            // BGRA への画素変換も背景側で終えます。
-            image = new CachedBitmap(image, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        }
-
-        image.Freeze();
-        return image;
-    }
-
     private static unsafe BitmapSource CreateVideoBitmap(VideoFrame frame)
     {
         BitmapSource bitmap;
@@ -320,16 +331,5 @@ internal sealed class PlaybackBgaSession
 
         bitmap.Freeze();
         return bitmap;
-    }
-
-    private static void RemovePureBlack(Span<byte> bgra)
-    {
-        for (int offset = 0; offset < bgra.Length; offset += 4)
-        {
-            if ((bgra[offset] | bgra[offset + 1] | bgra[offset + 2]) == 0)
-            {
-                bgra[offset + 3] = 0;
-            }
-        }
     }
 }

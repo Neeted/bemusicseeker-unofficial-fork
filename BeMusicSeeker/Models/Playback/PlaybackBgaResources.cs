@@ -6,7 +6,7 @@ using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>発火したBGAの素材を、再生中の譜面の配置から解決します。</summary>
+/// <summary>BGAの素材を、再生中の譜面の配置から解決します。</summary>
 internal sealed class PlaybackBgaResources
 {
     private readonly string chartDirectory;
