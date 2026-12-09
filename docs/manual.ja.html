@@ -1404,7 +1404,7 @@ hr {
 </tr>
 <tr>
 <td>すべて</td>
-<td><strong>標準の対象に加えて</strong>、<code>GENRE</code>、<code>KEYS</code>、<code>TAG</code>、<code>MD5 HASH</code>、<code>SHA256 HASH</code>、<code>INSTL DST</code>、<code>INSTL DST TITLE</code>、<code>INSTL DST ARTIST</code>、<code>PLAYLIST</code>、<code>SCORE</code>、<code>COMBO</code>、<code>RANKING</code>、<code>RANK UPDATE</code>、<code>LEVEL</code>、<code>DIFFICULTY</code>、<code>FEATURE</code>。</td>
+<td><strong>標準の対象に加えて</strong>、<code>GENRE</code>、<code>KEYS</code>、<code>TAG</code>、<code>MD5 HASH</code>、<code>SHA256 HASH</code>、<code>INSTL DST</code>、<code>INSTL DST TITLE</code>、<code>INSTL DST ARTIST</code>、<code>PLAYLIST</code>、<code>SCORE</code>、<code>COMBO</code>、<code>BP%</code>、<code>RANKING</code>、<code>RANK UPDATE</code>、<code>LEVEL</code>、<code>DIFFICULTY</code>、<code>FEATURE</code>。</td>
 </tr>
 </tbody>
 </table></div>
@@ -1548,6 +1548,7 @@ hr {
 <p><img alt="ライブラリ検索例" src="img/manual/ja/library-search.png"/></p>
 <p>列ヘッダーをクリックするとソートできます。<code>TITLE</code>、<code>ARTIST</code>、<code>PATH</code>、<code>LEVEL</code>、<code>CLEAR</code> など、多くの列を表示できます。列の表示や順番はヘッダー右クリックメニューから変更できます。</p>
 <p>BMS・bmson ともに、LR2 では MD5、beatoraja と BMZ Player では SHA-256 が一致する譜面の成績を表示します。プレイリスト詳細や、成績を使う検索・並べ替えにも同じ値を使います。</p>
+<p>譜面一覧やプレイリスト詳細で列ヘッダーを右クリックして <code>BP%</code> にチェックを入れると、<code>NOTES</code> に対する <code>BP</code> の割合を表示できます。既定の位置は <code>BP</code> の右隣です。たとえば BP が 3、NOTES が 80 なら <code>3.75%</code> です。BP が未記録の譜面や NOTES が取得できない譜面、ゼロノートの譜面では空欄になります。</p>
 <p>BMZ Player は、プロファイルの採点ルールと譜面のロングノート設定に合う通常選曲のベストを表示します。DOUBLE の OFF と FLIP は共通で、BATTLE の成績は別です。最高ランプ・最高 EX スコア・最小 BP・最大コンボは、別のプレイで達成した値や取り込んだベストも含みます。ランプだけの記録では数値欄が空になり、記録された EX スコア 0 や BP 0 は <code>0</code> と表示されます。</p>
 <h3 id="lr2ir順位を表示する">LR2IR順位を表示する</h3>
 <p>取得元に LR2 を選び、設定画面の <code>詳細設定</code> → <code>LR2連携</code> で <code>起動時にLR2IRランキングキャッシュを更新する</code> を ON にします。LR2 の <code>Ir</code> フォルダがあれば、起動後に選択中の LR2 プレイヤーの保存済み順位と、追加・更新されたランキングキャッシュが読み込まれます。</p>

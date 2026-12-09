@@ -1402,7 +1402,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 <tr>
 <td>All</td>
-<td><strong>In addition to Standard:</strong> <code>GENRE</code>, <code>KEYS</code>, <code>TAG</code>, <code>MD5 HASH</code>, <code>SHA256 HASH</code>, <code>INSTL DST</code>, <code>INSTL DST TITLE</code>, <code>INSTL DST ARTIST</code>, <code>PLAYLIST</code>, <code>SCORE</code>, <code>COMBO</code>, <code>RANKING</code>, <code>RANK UPDATE</code>, <code>LEVEL</code>, <code>DIFFICULTY</code>, <code>FEATURE</code>.</td>
+<td><strong>In addition to Standard:</strong> <code>GENRE</code>, <code>KEYS</code>, <code>TAG</code>, <code>MD5 HASH</code>, <code>SHA256 HASH</code>, <code>INSTL DST</code>, <code>INSTL DST TITLE</code>, <code>INSTL DST ARTIST</code>, <code>PLAYLIST</code>, <code>SCORE</code>, <code>COMBO</code>, <code>BP%</code>, <code>RANKING</code>, <code>RANK UPDATE</code>, <code>LEVEL</code>, <code>DIFFICULTY</code>, <code>FEATURE</code>.</td>
 </tr>
 </tbody>
 </table></div>
@@ -1546,6 +1546,7 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <p><img alt="Library search example" src="img/manual/en/library-search.png"/></p>
 <p>Click a column header to sort. Many columns can be displayed, including <code>TITLE</code>, <code>ARTIST</code>, <code>PATH</code>, <code>LEVEL</code>, and <code>CLEAR</code>. Column visibility and order can be changed from the header context menu.</p>
 <p>For both BMS and bmson charts, BeMusicSeeker matches LR2 scores by MD5 and beatoraja and BMZ Player scores by SHA-256. Playlist details, score searches, and sorting use the same results.</p>
+<p>To show BP as a percentage of the displayed note count, right-click a column header in the chart list or playlist details and select <code>BP%</code>. Its default position is immediately to the right of <code>BP</code>. For example, 3 BP on a chart with 80 notes displays as <code>3.75%</code>. The cell is blank when BP is unrecorded or the note count is missing or zero.</p>
 <p>BMZ Player shows the bests for normal song selection under the profile’s scoring rules and the chart’s long-note mode. DOUBLE OFF and FLIP share bests. BATTLE has separate records. The best clear lamp, highest EX score, lowest BP, and longest combo can each come from a different play, including an imported best. A lamp-only record leaves the numeric fields blank. A recorded EX score or BP of zero appears as <code>0</code>.</p>
 <h3 id="viewing-lr2ir-rankings">Viewing LR2IR Rankings</h3>
 <p>Select LR2 as the score source, then go to <code>Advanced settings</code> → <code>LR2 integration</code> and turn on <code>Update LR2IR ranking cache on startup</code>. If LR2’s <code>Ir</code> folder is present, BeMusicSeeker loads saved rankings and any new or updated cache files for the selected LR2 player after startup.</p>

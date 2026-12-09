@@ -217,6 +217,9 @@ internal sealed class ChartListSourceRow
 
     internal int? MinBp => ScoreSnapshot.MinBp;
 
+    /// <summary>BP% の並べ替えに使う丸め前の割合です。</summary>
+    internal double? BpRatio => ScoreSnapshot.GetBpRatio(ChartInfo?.notes);
+
     internal int? Ranking => ScoreSnapshot.Ranking;
 
     internal int? RankingNum => ScoreSnapshot.RankingNum;

@@ -19,6 +19,55 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class CustomTableColumnFactoryTests
 {
+    /// <summary>実セルと通常コピーに、変換済みBPを解析ノーツ数で割った2桁の値を渡します。採点ノーツ、欠損時の代用、100%での打切りを検出します。</summary>
+    [TestMethod]
+    [DataRow(-1, 10, "110.00%")]
+    [DataRow(0, 10, "0.00%")]
+    [DataRow(null, 10, "")]
+    [DataRow(-2, 10, "")]
+    [DataRow(5, null, "")]
+    [DataRow(5, 0, "")]
+    [DataRow(5, -1, "")]
+    public void BpPercent_ProjectsChartNotesAndConvertedBpToCellAndCopy(int? rawBp, int? notes, string expected)
+    {
+        const string path = @"C:\Songs\chart.bms";
+        const string md5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        ChartScoreSnapshot score = rawBp is int bp
+            ? ChartScoreSnapshot.FromBmsScore(new BMSScore { clear = ClearType.HARD, minbp = bp, totalnotes = 11 }, path)
+            : new ChartScoreSnapshot(ClearType.NO_PLAY, totalNotes: 11);
+        ChartDetails? info = notes is int chartNotes ? new ChartDetails { notes = chartNotes } : null;
+        ChartFile chart = ChartFileProjection.WithChartInfo(ChartTestValues.Empty() with { Path = path, Md5 = md5, Title = "Chart", Score = score }, info);
+        var entry = new BMSTableEntry { md5 = md5, title = "Chart" };
+        var regular = LibraryChartRow.FromChartFile(chart);
+        PlaylistDetailRow owned = new PlaylistDetailSourceRow(entry, chart).CreateViewRow();
+        PlaylistDetailRow missing = new PlaylistDetailSourceRow(entry, null, score, info).CreateViewRow();
+        Assert.IsTrue(owned.IsOwned);
+        Assert.IsFalse(missing.IsOwned);
+        Assert.AreEqual(notes, regular.ChartNotes);
+        Assert.AreEqual(notes, owned.ChartNotes);
+        Assert.AreEqual(notes, missing.ChartNotes);
+
+        foreach ((CustomTableColumnSettings.ViewKind kind, object row) in new[]
+        {
+            (CustomTableColumnSettings.ViewKind.STANDARD, (object)regular),
+            (CustomTableColumnSettings.ViewKind.PLAYLIST, owned),
+            (CustomTableColumnSettings.ViewKind.PLAYLIST, missing)
+        })
+        {
+            var settings = new CustomTableColumnSettings(kind);
+            settings.BpPercent.Visibility = Visibility.Visible;
+            CustomTableColumn column = CustomTableColumnFactory.CreateMainColumns(settings).Single(item => item.Id == "BpPercent");
+            Assert.AreEqual("BP%", column.Header);
+            Assert.AreEqual(TextAlignment.Right, column.Alignment);
+            Assert.AreEqual(nameof(LibraryChartRow.BpRatio), column.SortMemberPath);
+            Assert.IsTrue(column.CanResize);
+            Assert.IsTrue(column.CanReorder);
+            Assert.IsNull(column.EditPropertyName);
+            Assert.AreEqual(expected, column.GetText(row));
+            Assert.AreEqual(expected, CustomTableDataTransfer.BuildCellText(row, column));
+        }
+    }
+
     /// <summary>三つのflagは実factoryからセルとTSVへ同じTrue/Falseを渡し、コピー自体は値を変更しません。</summary>
     [TestMethod]
     [DataRow(false)]

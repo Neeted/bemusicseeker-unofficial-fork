@@ -528,8 +528,9 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Score", "SCORE", settings.Score, 45, "score", TextAlignment.Right, row => GetString(row, "score")),
             new CustomTableColumn("Combo", "COMBO", settings.Combo, 46, "maxcombo", TextAlignment.Right, row => GetString(row, "maxcombo")),
             new CustomTableColumn("Bp", "BP", settings.Bp, 47, "minbp", TextAlignment.Right, row => GetString(row, "minbp")),
-            new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 48, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
-            new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 49, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
+            new CustomTableColumn("BpPercent", null, settings.BpPercent, 48, nameof(LibraryChartRow.BpRatio), TextAlignment.Right, row => FormatPercentTwo(GetValue(row, nameof(LibraryChartRow.BpRatio))), autoTrimTooltip: false, headerSelector: () => Resources.Header_BpPercent),
+            new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 49, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
+            new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 50, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
             // 本体候補の列はプレイリスト詳細にだけ置く。並べ替えは、元行が持つ判定の値（Available、None、Owned の順）で行う。
             new CustomTableColumn(BaseCandidateColumnId, "BASE", settings.BaseCandidate, 52, nameof(PlaylistDetailSourceRow.BaseCandidateState), TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.BaseCandidateIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.BaseCandidateToolTipText)), minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.FolderIcon, autoTrimTooltip: false, tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true)
         ];
@@ -966,6 +967,7 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.ChartMainBpmText) => libraryRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => libraryRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => libraryRow.ChartMinBpmText,
+                nameof(LibraryChartRow.BpRatio) => libraryRow.BpRatio,
                 nameof(LibraryChartRow.ChartDurationText) => libraryRow.ChartDurationText,
                 nameof(LibraryChartRow.ChartJudgePercentText) => libraryRow.ChartJudgePercentText,
                 nameof(LibraryChartRow.ChartFeatureText) => libraryRow.ChartFeatureText,
@@ -1014,6 +1016,7 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.ChartMainBpmText) => playlistRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => playlistRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => playlistRow.ChartMinBpmText,
+                nameof(PlaylistDetailRow.BpRatio) => playlistRow.BpRatio,
                 nameof(LibraryChartRow.ChartDurationText) => playlistRow.ChartDurationText,
                 nameof(LibraryChartRow.ChartJudgePercentText) => playlistRow.ChartJudgePercentText,
                 nameof(LibraryChartRow.ChartFeatureText) => playlistRow.ChartFeatureText,

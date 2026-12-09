@@ -59,6 +59,9 @@ internal sealed class ChartScoreSnapshot
 
     internal int? MinBp { get; }
 
+    /// <summary>表示する解析ノーツ数に対する BP の割合です。BP が未記録・負値、またはノーツ数が不明・非正なら null を返します。</summary>
+    internal double? GetBpRatio(int? chartNotes) => MinBp is >= 0 && chartNotes is > 0 ? (double)MinBp.Value / chartNotes.Value : null;
+
     internal int? MaxCombo { get; }
 
     internal int? Ranking { get; }

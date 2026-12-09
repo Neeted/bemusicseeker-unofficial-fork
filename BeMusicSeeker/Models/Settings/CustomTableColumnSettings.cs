@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 
 namespace BeMusicSeeker.Models;
@@ -159,6 +160,8 @@ public class CustomTableColumnSettings : ObservableObject
     private ColumnLayout _Combo;
 
     private ColumnLayout _Bp;
+
+    private ColumnLayout _BpPercent;
 
     private ColumnLayout _ChartDifficulty;
 
@@ -817,6 +820,13 @@ public class CustomTableColumnSettings : ObservableObject
         }
     }
 
+    /// <summary>BP% 列の独立した表示設定です。旧設定の読込み時は、未設定の表示位置を BP の直後に補います。</summary>
+    public ColumnLayout BpPercent
+    {
+        get { return _BpPercent ??= CreateHiddenLayout(60); }
+        set { if (_BpPercent != value) { _BpPercent = value; RaisePropertyChanged(nameof(BpPercent)); } }
+    }
+
     public ColumnLayout ChartDifficulty
     {
         get { return _ChartDifficulty ??= CreateHiddenLayout(80); }
@@ -1193,13 +1203,9 @@ public class CustomTableColumnSettings : ObservableObject
             Width = 70
         };
         ApplyColumnOrder(GetColumnLayoutsForCurrentKind());
-        // 既定の表示位置の付番の後に、位置が未設定（-1）の状態で作る。保存済みの設定の読込みは、この引数なしのコンストラクターの後に保存値を設定するため、
-        // 保存値のない列は位置が未設定のままで残り、補完が検出できる。表示種別を指定するコンストラクターは、続けて位置を付番する。
-        BaseCandidate = new ColumnLayout
-        {
-            Width = 40,
-            Visibility = Visibility.Hidden
-        };
+        // 引数なしのコンストラクターは、旧設定に保存値がない列を検出できるように、これらの位置を未設定のままにする。
+        BaseCandidate = CreateHiddenLayout(40);
+        BpPercent = CreateHiddenLayout(60);
     }
 
     public CustomTableColumnSettings(ViewKind type)
@@ -1359,6 +1365,10 @@ public class CustomTableColumnSettings : ObservableObject
                     break;
                 }
         }
+        if (type != ViewKind.PLAY_HISTORY)
+        {
+            EnsureBpPercentColumnDefaults();
+        }
     }
 
     private ColumnLayout[] GetColumnLayoutsForCurrentKind()
@@ -1427,6 +1437,7 @@ public class CustomTableColumnSettings : ObservableObject
             Score,
             Combo,
             Bp,
+            _BpPercent,
             CharcterEncoding
         ];
     }
@@ -1526,7 +1537,7 @@ public class CustomTableColumnSettings : ObservableObject
         }
         foreach (ColumnLayout layout in GetColumnLayoutsForCurrentKind())
         {
-            if (layout != null && Array.IndexOf(firstLayouts, layout) < 0)
+            if (layout != null && !ReferenceEquals(layout, _BpPercent) && Array.IndexOf(firstLayouts, layout) < 0)
             {
                 layout.DisplayIndex = displayIndex++;
             }
@@ -1538,6 +1549,7 @@ public class CustomTableColumnSettings : ObservableObject
         Kind = type;
         EnsureStatusColumnDefaults();
         EnsureBaseCandidateColumnDefaults(type);
+        EnsureBpPercentColumnDefaults();
         _ = EntryLevel;
         _ = ChartDifficulty;
         _ = ChartMainBpm;
@@ -1624,30 +1636,41 @@ public class CustomTableColumnSettings : ObservableObject
         }
         ColumnLayout layout = _BaseCandidate ??= new ColumnLayout();
         layout.Width = 40;
-        int url2Index = _Url2?.DisplayIndex ?? -1;
-        if (type == ViewKind.PLAYLIST && url2Index >= 0)
+        layout.Visibility = type == ViewKind.PLAYLIST ? Visibility.Visible : Visibility.Hidden;
+        InsertMissingColumnPosition(layout, type == ViewKind.PLAYLIST ? Url2 : null);
+    }
+
+    private void EnsureBpPercentColumnDefaults()
+    {
+        if (BpPercent.DisplayIndex < 0)
         {
-            foreach (ColumnLayout other in GetMainColumnLayouts())
-            {
-                if (other != null && !ReferenceEquals(other, layout) && other.DisplayIndex > url2Index)
-                {
-                    other.DisplayIndex++;
-                }
-            }
-            layout.DisplayIndex = url2Index + 1;
-            layout.Visibility = Visibility.Visible;
+            InsertMissingColumnPosition(BpPercent, Bp, keepAnchorTies: true);
+        }
+    }
+
+    private void InsertMissingColumnPosition(ColumnLayout layout, ColumnLayout anchor, bool keepAnchorTies = false)
+    {
+        ColumnLayout[] existing = GetMainColumnLayouts();
+        int anchorIndex = anchor?.DisplayIndex ?? -1;
+        if (anchorIndex < 0)
+        {
+            layout.DisplayIndex = existing.Max(other => other?.DisplayIndex ?? -1) + 1;
             return;
         }
-        int lastIndex = -1;
-        foreach (ColumnLayout other in GetMainColumnLayouts())
+        // 可視列の移動で同じ位置が残る場合は、列定義の同順位の順序を使って隣接させる。
+        if (keepAnchorTies && existing.Any(other => !ReferenceEquals(other, anchor) && other?.DisplayIndex == anchorIndex))
         {
-            if (other != null && !ReferenceEquals(other, layout) && other.DisplayIndex > lastIndex)
+            layout.DisplayIndex = anchorIndex;
+            return;
+        }
+        foreach (ColumnLayout other in existing)
+        {
+            if (other?.DisplayIndex > anchorIndex)
             {
-                lastIndex = other.DisplayIndex;
+                other.DisplayIndex++;
             }
         }
-        layout.DisplayIndex = lastIndex + 1;
-        layout.Visibility = type == ViewKind.PLAYLIST ? Visibility.Visible : Visibility.Hidden;
+        layout.DisplayIndex = anchorIndex + 1;
     }
 
     private void EnsureStatusColumnDefaults()

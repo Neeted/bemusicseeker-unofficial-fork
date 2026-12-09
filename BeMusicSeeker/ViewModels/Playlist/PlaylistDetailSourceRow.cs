@@ -137,6 +137,9 @@ internal sealed class PlaylistDetailSourceRow
 
     internal int? minbp => ScoreSnapshot.MinBp;
 
+    /// <summary>所持の有無に応じた解析ノーツ数と BP から求める、丸め前の割合です。</summary>
+    internal double? BpRatio => ScoreSnapshot.GetBpRatio(ChartInfo?.notes);
+
     internal string rankingString => ScoreSnapshot.RankingString;
 
     internal DateTime? rankingLastupdate => ScoreSnapshot.RankingLastUpdate;

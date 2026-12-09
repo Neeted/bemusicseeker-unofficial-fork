@@ -410,7 +410,7 @@ internal static class MainViewRefreshDecisionService
 
     private static bool IsDisplayRefreshEnough(MainViewDataDependency sortDependency, MainViewDataDependency changedDependency)
     {
-        if (sortDependency == MainViewDataDependency.Unknown || sortDependency == changedDependency)
+        if (sortDependency == MainViewDataDependency.Unknown || (sortDependency & changedDependency) != 0)
         {
             return false;
         }
@@ -434,13 +434,7 @@ internal static class MainViewRefreshDecisionService
                 return false;
         }
 
-        return sortDependency == MainViewDataDependency.IdentitySortKey
-            || sortDependency == MainViewDataDependency.InstallDestination
-            || sortDependency == MainViewDataDependency.ChartInfo
-            || sortDependency == MainViewDataDependency.Score
-            || sortDependency == MainViewDataDependency.Maintenance
-            || sortDependency == MainViewDataDependency.Warning
-            || sortDependency == MainViewDataDependency.ReferenceTables;
+        return sortDependency != MainViewDataDependency.SourceMembership;
     }
 
     private static bool IsScoreSortColumn(string columnName)

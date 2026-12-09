@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Reflection;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
@@ -12,6 +14,116 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class RegularChartNormalLibraryRefreshTests
 {
+    /// <summary>通常の全件と専用元集合で、同じ1.00%の行を丸め前の数値で整列し、BP版と解析版が独立して表示・現在順・再利用順を更新することを実配送で確認します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BpPercent_ReordersCurrentAndCachedViewsForEitherInput(bool subset)
+    {
+        WithTemporarySongDb(path => RunAsync(path).GetAwaiter().GetResult());
+
+        async Task RunAsync(string path)
+        {
+            using var fixture = new RegularScoreDeliveryTestFixture(path, count: 2);
+            ChartFile[] charts = fixture.Library.BmsCharts.Select((chart, index) => chart with
+            {
+                Title = index == 0 ? "Zulu" : "Alpha",
+                Sha256 = new string(index == 0 ? 'a' : 'b', 64)
+            }).ToArray();
+            fixture.Library.BmsCharts = charts;
+            // 解析の確定値を使用し、parserやDBの出力検証は既存の解析・導入テストへ分担します。
+            var details = (CatalogChartInfoOwner)(typeof(BMSLibrary).GetField("catalogChartInfoOwner", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(fixture.Library) ?? throw new AssertFailedException("譜面詳細の通知主体が取得できません。"));
+            ChartDetails Info(int index, int notes) => new() { md5 = charts[index].Md5, sha256 = charts[index].Sha256, notes = notes };
+            details.UpsertIndex([Info(0, 1001), Info(1, 1000)], "bp_percent_initial_notes");
+            ReloadBp(0, 10);
+            ReloadBp(1, 10);
+            await DeliverReferencesAsync(fixture);
+
+            var columns = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
+                MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings());
+            const string sortColumn = nameof(LibraryChartRow.BpRatio);
+
+            (ChartListVirtualView View, bool CacheHit) BuildSorted()
+            {
+                if (subset)
+                {
+                    RegularVirtualChartSubsetApplyResult result = fixture.Owner.TryApplyVirtualChartSubset(new RegularVirtualChartSubsetApplyRequest
+                    {
+                        Library = fixture.Library,
+                        SourceCharts = charts,
+                        SourceProjectionMode = ChartListSourceProjectionMode.OwnerBacked,
+                        SubsetName = "bp_percent",
+                        TreeMode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
+                        Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
+                        ModeFilter = ChartModeFilter.All,
+                        SortColumnName = sortColumn,
+                        SortDirection = ListSortDirection.Ascending,
+                        ColumnSelection = columns,
+                        Stopwatch = System.Diagnostics.Stopwatch.StartNew()
+                    });
+                    Assert.IsTrue(result.WasCommitted);
+                    return (result.RowsView, result.SortCacheHit);
+                }
+
+                RegularVirtualNormalLibraryApplyResult normal = fixture.Owner.TryApplyVirtualNormalLibrary(new RegularVirtualNormalLibraryApplyRequest
+                {
+                    Library = fixture.Library,
+                    Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
+                    ModeFilter = ChartModeFilter.All,
+                    SortColumnName = sortColumn,
+                    SortDirection = ListSortDirection.Ascending,
+                    ColumnSelection = columns,
+                    Stopwatch = System.Diagnostics.Stopwatch.StartNew()
+                });
+                Assert.IsTrue(normal.WasCommitted);
+                return (normal.RowsView, normal.SortCacheHit);
+            }
+
+            void ReloadBp(int index, int bp)
+            {
+                string scorePath = fixture.Library.CaptureScoreSnapshotForView().ScoreDbPath;
+                using (LR2ScoreDBExtended db = fixture.Library.DatabaseScope.OpenScoreWrite(scorePath))
+                { db.Execute("UPDATE score SET minbp = ? WHERE hash = ?", bp, fixture.Hashes[index]); }
+                fixture.Library.InitializeScoresOnly(null);
+            }
+
+            static void AssertOrder(ChartListVirtualView view, string first, double firstRatio, string second, double secondRatio)
+            {
+                CollectionAssert.AreEqual(new[] { (first, (double?)firstRatio), (second, (double?)secondRatio) },
+                    view.Cast<LibraryChartRow>().Select(row => (row.Title, row.BpRatio)).ToArray());
+            }
+
+            (ChartListVirtualView View, bool CacheHit) initial = BuildSorted();
+            Assert.IsFalse(initial.CacheHit);
+            AssertOrder(initial.View, "Zulu", 10d / 1001, "Alpha", .01d);
+            (ChartListVirtualView View, bool CacheHit) cached = BuildSorted();
+            Assert.IsTrue(cached.CacheHit);
+            ReloadBp(0, 11);
+            await DeliverReferencesAsync(fixture);
+            Assert.AreSame(cached.View, fixture.Table.Rows);
+            AssertOrder(cached.View, "Alpha", .01d, "Zulu", 11d / 1001);
+            (ChartListVirtualView View, bool CacheHit) rescored = BuildSorted();
+            Assert.IsFalse(rescored.CacheHit);
+            AssertOrder(rescored.View, "Alpha", .01d, "Zulu", 11d / 1001);
+            Assert.IsTrue(BuildSorted().CacheHit);
+
+            ChartListVirtualView beforeNotes = fixture.View;
+            int scoreVersion = fixture.Library.ScoreSnapshotVersion;
+            long catalogRevision = fixture.Library.CatalogRevision;
+            details.UpsertIndex([Info(1, 1)], "bp_percent_changed_notes");
+            await DeliverReferencesAsync(fixture);
+            Assert.AreEqual(scoreVersion, fixture.Library.ScoreSnapshotVersion);
+            Assert.AreEqual(catalogRevision, fixture.Library.CatalogRevision);
+            Assert.AreSame(beforeNotes, fixture.Table.Rows);
+            AssertOrder(beforeNotes, "Zulu", 11d / 1001, "Alpha", 10d);
+            (ChartListVirtualView View, bool CacheHit) renoted = BuildSorted();
+            Assert.IsFalse(renoted.CacheHit);
+            AssertOrder(renoted.View, "Zulu", 11d / 1001, "Alpha", 10d);
+            Assert.IsTrue(BuildSorted().CacheHit);
+        }
+    }
+
     /// <summary>score未準備からの通常初回表示は従来どおりNoScore入力を使い、表示のための新lookup構築・score確定・通知を開始しません。</summary>
     [TestMethod]
     public void NormalInitialView_DoesNotBuildOrPublishUnpreparedScores()

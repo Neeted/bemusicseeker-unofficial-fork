@@ -434,6 +434,7 @@
         <MenuItem Header="SCORE" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Score.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="COMBO" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Combo.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="BP" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Bp.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Header_BpPercent, Mode=OneWay}" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.BpPercent.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <Separator />
         <MenuItem Style="{StaticResource styleContextMenuLeftAlignment}" StaysOpenOnClick="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Init_column_setting, Mode=OneWay}" Click="tableInitializeColumnSetting" />
       </ContextMenu>

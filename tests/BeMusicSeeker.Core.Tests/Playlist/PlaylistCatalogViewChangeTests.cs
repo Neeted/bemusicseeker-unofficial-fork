@@ -1,5 +1,6 @@
 using System.Collections;
 using System.ComponentModel;
+using System.Reflection;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -19,6 +20,64 @@ namespace BeMusicSeeker.Tests;
 public sealed class PlaylistCatalogViewChangeTests
 {
     public TestContext? TestContext { get; set; }
+
+    /// <summary>実プレイリスト詳細で所持・未所持行を丸め前の BP% で整列し、BP だけの更新と解析ノーツだけの更新が既存表示行を局所再配置することを確認します。</summary>
+    [TestMethod]
+    public async Task BpPercent_RepositionsOwnedAndMissingRowsAfterEitherInputChanges()
+    {
+        await using var fixture = new Fixture(2, regularDelivery: true, oracleScores: true,
+            prepareTable: (_, entries) => entries[0].title = "A missing", modelUiScheduler: new TestUiScheduler(() => null));
+        ChartFile[] charts = fixture.Library.BmsCharts.ToArray();
+        fixture.Library.BmsCharts = [charts[1]];
+        // 解析済みの旧ノーツ数を投影まで渡し、新しい値は未所持譜面の実解析から配送します。
+        var details = (CatalogChartInfoOwner)(typeof(BMSLibrary).GetField("catalogChartInfoOwner", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(fixture.Library) ?? throw new AssertFailedException("譜面詳細の通知主体が取得できません。"));
+        details.UpsertIndex(charts.Select((chart, index) => new ChartDetails { md5 = chart.Md5, sha256 = chart.Sha256, notes = 1000 + index }),
+            "bp_percent_playlist_initial_notes");
+        ReloadBp(10);
+        await fixture.DrainLibraryChanges();
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.BpRatio), ListSortDirection.Ascending);
+        await fixture.Refresh();
+
+        var rows = (PlaylistDetailVirtualView)fixture.Workspace.DetailViewState.View.Rows;
+        var owned = (PlaylistDetailRow)rows[0];
+        var missing = (PlaylistDetailRow)rows[1];
+        Assert.AreEqual("entry 1", owned.Entry.title);
+        Assert.AreEqual("A missing", missing.Entry.title);
+        Assert.IsTrue(owned.IsOwned);
+        Assert.IsFalse(missing.IsOwned);
+        Assert.AreEqual(10d / 1001, owned.BpRatio);
+        Assert.AreEqual(.01d, missing.BpRatio);
+
+        ReloadBp(11);
+        await fixture.DrainLibraryChanges();
+        Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
+        Assert.AreSame(missing, rows[0]);
+        Assert.AreSame(owned, rows[1]);
+        Assert.AreEqual(.01d, missing.BpRatio);
+        Assert.AreEqual(11d / 1001, owned.BpRatio);
+
+        int scoreVersion = fixture.Library.ScoreSnapshotVersion;
+        long catalogRevision = fixture.Library.CatalogRevision;
+        ChartInfoInlineBuildResult built = fixture.Library.BuildAndPersistInlineChartInfoForInstalledCharts("bp_percent_playlist_changed_notes", [charts[0]]);
+        Assert.AreEqual(1, built.SuccessCount);
+        await fixture.DrainLibraryChanges();
+        Assert.AreEqual(scoreVersion, fixture.Library.ScoreSnapshotVersion);
+        Assert.AreEqual(catalogRevision, fixture.Library.CatalogRevision);
+        Assert.AreSame(rows, fixture.Workspace.DetailViewState.View.Rows);
+        Assert.AreSame(owned, rows[0]);
+        Assert.AreSame(missing, rows[1]);
+        Assert.AreEqual(11d / 1001, owned.BpRatio);
+        Assert.AreEqual(10d, missing.BpRatio);
+
+        void ReloadBp(int bp)
+        {
+            string scorePath = fixture.Library.CaptureScoreSnapshotForView().ScoreDbPath;
+            using (LR2ScoreDBExtended db = fixture.DatabaseScope.OpenScoreWrite(scorePath))
+            { db.Execute("UPDATE score SET minbp = ? WHERE hash = ?", bp, fixture.ScoreHashes[1]); }
+            fixture.Library.InitializeScoresOnly(null);
+        }
+    }
 
     /// <summary>実配送Taskが未終端ならdraft/Pと次編集の開始拒否を保持し、整列延期flag解除・選択復元中もgateを保ちます。成功と配送失敗の実終端後は同値を含む次の明示編集を受理します。</summary>
     [TestMethod]

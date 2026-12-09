@@ -92,10 +92,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                     Assert.AreEqual(StartupPostInitializationWarmupCompletionKind.Completed, restarted.SortWarmupCompletion.Task.GetAwaiter().GetResult().Kind);
                     string[] selected = log.Logs.Where(message => message.StartsWith("virtual_order_prewarm selected", StringComparison.Ordinal)).ToArray();
                     Assert.AreEqual(3, selected.Length);
-                    Assert.AreEqual("virtual_order_prewarm selected maxPriority=3 descriptorCount=74", selected[2]);
+                    Assert.AreEqual("virtual_order_prewarm selected maxPriority=3 descriptorCount=76", selected[2]);
                     RegularChartListOwner regular = GetPrivateField<RegularChartListOwner>(restarted.Owner, "regularChartListOwner");
                     IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors = RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(3);
-                    Assert.AreEqual(74, descriptors.Count);
+                    Assert.AreEqual(76, descriptors.Count);
                     foreach (VirtualNormalLibrarySortDescriptor descriptor in descriptors)
                     {
                         NormalLibrarySortCacheKey key = regular.CreateVirtualOrderKey(regular.SourceGeneration, regular.SortKeyGeneration,

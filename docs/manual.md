@@ -507,7 +507,7 @@ Both ascending and descending orders are prepared. `Standard` includes every col
 | None | No sorting is prepared in advance. |
 | Basic only (default) | `TITLE`, `FOLDER`, `PATH`, `ARTIST`. |
 | Standard | **In addition to Basic only:** `CLEAR`, `DJ LEVEL` / `RATE`, `BP`, `JUDGE` / `JUDGE%`, `NOTES`, `LONG`, `SCRATCH`, `MAINBPM`, `MINBPM`, `MAXBPM`, `SOFLAN`, `TOTAL`, `T/N`, `DURATION`, `DENSITY`, `PEAK`, `END`. |
-| All | **In addition to Standard:** `GENRE`, `KEYS`, `TAG`, `MD5 HASH`, `SHA256 HASH`, `INSTL DST`, `INSTL DST TITLE`, `INSTL DST ARTIST`, `PLAYLIST`, `SCORE`, `COMBO`, `RANKING`, `RANK UPDATE`, `LEVEL`, `DIFFICULTY`, `FEATURE`. |
+| All | **In addition to Standard:** `GENRE`, `KEYS`, `TAG`, `MD5 HASH`, `SHA256 HASH`, `INSTL DST`, `INSTL DST TITLE`, `INSTL DST ARTIST`, `PLAYLIST`, `SCORE`, `COMBO`, `BP%`, `RANKING`, `RANK UPDATE`, `LEVEL`, `DIFFICULTY`, `FEATURE`. |
 
 `DJ LEVEL` / `RATE` and `JUDGE` / `JUDGE%` are grouped because each pair uses the same sort order. Resource health columns `WAV`, `BGA`, and `MOVIE`, along with `ENCODING` and `WARNING`, are sorted when selected. Columns outside the prepared range, or all columns when `None` is selected, can still be sorted normally.
 
@@ -641,6 +641,8 @@ You can use field specifiers such as `title:`, `artist:`, `playlist:`, and `rate
 Click a column header to sort. Many columns can be displayed, including `TITLE`, `ARTIST`, `PATH`, `LEVEL`, and `CLEAR`. Column visibility and order can be changed from the header context menu.
 
 For both BMS and bmson charts, BeMusicSeeker matches LR2 scores by MD5 and beatoraja and BMZ Player scores by SHA-256. Playlist details, score searches, and sorting use the same results.
+
+To show BP as a percentage of the displayed note count, right-click a column header in the chart list or playlist details and select `BP%`. Its default position is immediately to the right of `BP`. For example, 3 BP on a chart with 80 notes displays as `3.75%`. The cell is blank when BP is unrecorded or the note count is missing or zero.
 
 BMZ Player shows the bests for normal song selection under the profile’s scoring rules and the chart’s long-note mode. DOUBLE OFF and FLIP share bests. BATTLE has separate records. The best clear lamp, highest EX score, lowest BP, and longest combo can each come from a different play, including an imported best. A lamp-only record leaves the numeric fields blank. A recorded EX score or BP of zero appears as `0`.
 

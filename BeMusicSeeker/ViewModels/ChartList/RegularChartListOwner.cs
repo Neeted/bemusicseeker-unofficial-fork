@@ -4700,7 +4700,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         {
             return false;
         }
-        return metadata.Dependency == dependency
+        return (metadata.Dependency & dependency) != 0
             || (metadata.Dependency == MainViewDataDependency.Warning
                 && dependency is MainViewDataDependency.InstallDestination or MainViewDataDependency.Maintenance);
     }
@@ -4832,14 +4832,16 @@ internal sealed partial class RegularChartListOwner : IDisposable
             return;
         }
 
+        if ((metadata.Dependency & MainViewDataDependency.Score) != 0)
+        {
+            score = externalVersions.Score;
+        }
+        if ((metadata.Dependency & MainViewDataDependency.ChartInfo) != 0)
+        {
+            chartInfo = externalVersions.ChartInfo;
+        }
         switch (metadata.Dependency)
         {
-            case MainViewDataDependency.Score:
-                score = externalVersions.Score;
-                break;
-            case MainViewDataDependency.ChartInfo:
-                chartInfo = externalVersions.ChartInfo;
-                break;
             case MainViewDataDependency.Maintenance:
                 maintenance = GetMaintenanceGenerationUnsafe(externalVersions);
                 break;

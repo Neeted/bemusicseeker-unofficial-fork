@@ -295,6 +295,16 @@ internal sealed class LibraryChartRow : NotificationObject
 
     public int? minbp => Chart?.Score?.MinBp;
 
+    /// <summary>BP% の表示に使う丸め前の割合です。</summary>
+    public double? BpRatio
+    {
+        get
+        {
+            ChartFile chart = Chart;
+            return chart?.Score?.GetBpRatio(chart.ChartInfo?.notes);
+        }
+    }
+
     public int? maxcombo => Chart?.Score?.MaxCombo;
 
     public int? ranking => Chart?.Score?.Ranking;
@@ -442,6 +452,7 @@ internal sealed class LibraryChartRow : NotificationObject
         RaisePropertyChanged(nameof(ChartFeatureText));
         RaisePropertyChanged(nameof(ChartFeatureSortKey));
         RaisePropertyChanged(nameof(ChartNotes));
+        RaisePropertyChanged(nameof(BpRatio));
         RaisePropertyChanged(nameof(ChartLongNotes));
         RaisePropertyChanged(nameof(ChartScratchNotes));
         RaisePropertyChanged(nameof(ChartTotalText));
@@ -469,6 +480,7 @@ internal sealed class LibraryChartRow : NotificationObject
         RaisePropertyChanged(nameof(rateDouble));
         RaisePropertyChanged(nameof(totalnotes));
         RaisePropertyChanged(nameof(minbp));
+        RaisePropertyChanged(nameof(BpRatio));
         RaisePropertyChanged(nameof(maxcombo));
         RaisePropertyChanged(nameof(ranking));
         RaisePropertyChanged(nameof(rankingNum));

@@ -847,6 +847,7 @@
   "AppSchemaRepairWarningTitle": "BeMusicSeeker 関連データの修復確認",
   "Header_InstallDstTitle": "INSTL DST TITLE",
   "Header_InstallDstArtist": "INSTL DST ARTIST",
+  "Header_BpPercent": "BP%",
   "Warning_DuplicateBmsFile": "BMSファイルが重複しています",
   "Error_FileNotFound": "ファイルが見つかりませんでした",
   "Error_DirectoryNotFound": "ディレクトリが見つかりませんでした: ",

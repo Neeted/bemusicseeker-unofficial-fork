@@ -1835,6 +1835,9 @@ public class Resources
 
     public static string Header_InstallDstArtist => ResourceManager.GetString("Header_InstallDstArtist", resourceCulture);
 
+    /// <summary>BPを解析ノーツ数に対する割合で表示する列の見出しです。</summary>
+    public static string Header_BpPercent => ResourceManager.GetString("Header_BpPercent", resourceCulture);
+
 
     public static string Error_FileNotFound => ResourceManager.GetString("Error_FileNotFound", resourceCulture);
 

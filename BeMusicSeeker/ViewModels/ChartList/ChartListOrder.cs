@@ -145,6 +145,12 @@ internal sealed class ChartListOrder
             "virtual_minbp_order",
             typeof(int?).Name,
             MainViewDataDependency.Score),
+        ChartListOrderColumnDefinition.Comparable(
+            nameof(LibraryChartRow.BpRatio),
+            row => row?.BpRatio,
+            "virtual_bp_ratio_order",
+            typeof(double?).Name,
+            MainViewDataDependency.Score | MainViewDataDependency.ChartInfo),
         ChartListOrderColumnDefinition.String(
             nameof(LibraryChartRow.rankingString),
             row => row?.RankingString ?? string.Empty,

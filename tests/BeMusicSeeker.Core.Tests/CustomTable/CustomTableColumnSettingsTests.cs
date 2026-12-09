@@ -170,6 +170,70 @@ public sealed class CustomTableColumnSettingsTests
         }
     }
 
+    /// <summary>全譜面一覧の生成と初期化で BP% の位置・幅・非表示を確かめ、履歴には表示列が追加されないことを確認します。</summary>
+    [TestMethod]
+    public void BpPercent_UsesHiddenAdjacentLayoutOnCreationAndReset()
+    {
+        Settings settings = TestSettingsFactory.CreateIsolatedSettings();
+        var store = new SettingsMainChartColumnSettingsStore(() => settings);
+        foreach (CustomTableColumnSettings.ViewKind kind in Enum.GetValues<CustomTableColumnSettings.ViewKind>())
+        {
+            CustomTableColumnSettings original = store.GetMain(kind, reset: false);
+            if (kind == CustomTableColumnSettings.ViewKind.PLAY_HISTORY)
+            {
+                original.BpPercent.Visibility = Visibility.Visible;
+                Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(original).Any(column => column.Id == "BpPercent"));
+                continue;
+            }
+
+            Assert.AreEqual((60, original.Bp.DisplayIndex + 1, Visibility.Hidden), BpPercentLayout(original), kind.ToString());
+            original.BpPercent.Width = 123;
+            original.BpPercent.DisplayIndex = 4;
+            original.BpPercent.Visibility = Visibility.Visible;
+            CustomTableColumnSettings reset = store.GetMain(kind, reset: true);
+            Assert.AreEqual((60, reset.Bp.DisplayIndex + 1, Visibility.Hidden), BpPercentLayout(reset), kind.ToString());
+        }
+    }
+
+    /// <summary>旧版の同順位列も元の相対順を保って BP% を BP の直後に挿入し、保存した独自位置・幅・表示状態を再読込みで維持します。</summary>
+    [TestMethod]
+    public void BpPercent_PreservesTiedOldColumnsAndSavedUserChoice()
+    {
+        string path = CopySavedColumnSettingsFixture();
+        const string setting = "StandardCustomTableColumnSettings";
+        var xml = XDocument.Load(path);
+        XElement layout = SavedSettingElement(xml, setting).Element("value")!.Elements().Single();
+        Assert.IsNull(layout.Element("BpPercent"));
+        foreach (string column in new[] { "Title", "Bp", "Ranking" })
+        {
+            layout.Element(column)!.Element("DisplayIndex")!.Value = "10";
+            layout.Element(column)!.Element("Visibility")!.Value = "Visible";
+        }
+        xml.Save(path);
+
+        Settings settings = TestSettingsFactory.OpenSettings(path);
+        Settings.EnsureColumnSettingDefaults(settings);
+        CustomTableColumnSettings migrated = settings.StandardCustomTableColumnSettings;
+        Assert.AreEqual((60, 10, Visibility.Hidden), BpPercentLayout(migrated));
+        Assert.AreEqual(45, migrated.Artist.DisplayIndex);
+        migrated.BpPercent.Visibility = Visibility.Visible;
+        CollectionAssert.AreEqual(new[] { "Title", "Bp", "BpPercent", "Ranking" },
+            CustomTableColumnFactory.CreateMainColumns(migrated).Where(column => column.DisplayIndex == 10).Select(column => column.Id).ToArray());
+
+        migrated.BpPercent.Width = 123;
+        migrated.BpPercent.DisplayIndex = 44;
+        settings.Save();
+        Settings reopened = TestSettingsFactory.OpenSettings(path);
+        Settings.EnsureColumnSettingDefaults(reopened);
+        CustomTableColumnSettings restored = reopened.StandardCustomTableColumnSettings;
+        Assert.AreEqual((123, 44, Visibility.Visible), BpPercentLayout(restored));
+        Assert.AreEqual(10, restored.Bp.DisplayIndex);
+        Assert.AreEqual(45, restored.Artist.DisplayIndex);
+    }
+
+    private static (int Width, int Position, Visibility Visibility) BpPercentLayout(CustomTableColumnSettings settings)
+        => (settings.BpPercent.Width, settings.BpPercent.DisplayIndex, settings.BpPercent.Visibility);
+
     /// <summary>譜面情報列の欠損を補完し、利用者が指定したEntryLevelの幅・位置・表示とLevelの位置・表示を上書きしないことを確認します。</summary>
     [TestMethod]
     public void EnsureChartInfoColumnDefaults_CompletesMissingLayoutsWithoutOverwritingExistingChoices()
@@ -343,6 +407,7 @@ public sealed class CustomTableColumnSettingsTests
                 foreach (string column in new[]
                 {
                     nameof(CustomTableColumnSettings.BaseCandidate),
+                    nameof(CustomTableColumnSettings.BpPercent),
                     nameof(CustomTableColumnSettings.PlayHistoryPlayClear),
                     nameof(CustomTableColumnSettings.PlayHistoryPlayBp),
                     nameof(CustomTableColumnSettings.PlayHistoryPlayCombo)
@@ -355,6 +420,9 @@ public sealed class CustomTableColumnSettingsTests
             CollectionAssert.AreEquivalent(expectedPaths, ElementPaths(actualRoot), settingName);
             if (settingName == "StandardCustomTableColumnSettings")
             {
+                Assert.AreEqual(60, (int?)actualRoot.Element("BpPercent")?.Element("Width"));
+                Assert.AreEqual(11, (int?)actualRoot.Element("BpPercent")?.Element("DisplayIndex"));
+                Assert.AreEqual("Hidden", (string?)actualRoot.Element("BpPercent")?.Element("Visibility"));
                 foreach (XElement column in expectedRoot.Elements().Where(element => element.Element("Width") != null))
                 {
                     XElement? saved = actualRoot.Element(column.Name);
@@ -362,6 +430,11 @@ public sealed class CustomTableColumnSettingsTests
                     foreach (XElement property in column.Elements())
                     {
                         if (column.Name == "Url1" && property.Name == "Width") { continue; }
+                        if (property.Name == "DisplayIndex" && (int)property > 10)
+                        {
+                            Assert.AreEqual((int)property + 1, (int?)saved.Element(property.Name), $"{column.Name}/{property.Name}");
+                            continue;
+                        }
                         Assert.AreEqual(property.Value, (string?)saved.Element(property.Name), $"{column.Name}/{property.Name}");
                     }
                 }
@@ -411,7 +484,7 @@ public sealed class CustomTableColumnSettingsTests
             before = (CustomTableColumnSettings)new System.Xml.Serialization.XmlSerializer(typeof(CustomTableColumnSettings)).Deserialize(reader)!;
         }
         Assert.IsTrue(before.BaseCandidate.DisplayIndex < 0, "旧版の保存値には本体候補列の位置がない。");
-        var expectedOthers = MainLayoutsExceptBaseCandidate(before)
+        var expectedOthers = MainLayoutsExceptBaseCandidate(before).Where(item => item.Name != nameof(CustomTableColumnSettings.BpPercent))
             .ToDictionary(item => item.Name, item => (item.Layout.Width, item.Layout.DisplayIndex, item.Layout.Visibility));
         int url2 = before.Url2.DisplayIndex;
         Assert.IsTrue(url2 >= 0);
@@ -422,12 +495,13 @@ public sealed class CustomTableColumnSettingsTests
         Assert.AreEqual(Visibility.Visible, after.BaseCandidate.Visibility);
         Assert.AreEqual(url2 + 1, after.BaseCandidate.DisplayIndex);
         Assert.AreEqual(40, after.BaseCandidate.Width);
-        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(after))
+        Assert.AreEqual((60, 12, Visibility.Hidden), BpPercentLayout(after));
+        foreach ((string name, CustomTableColumnSettings.ColumnLayout layout) in MainLayoutsExceptBaseCandidate(after).Where(item => item.Name != nameof(CustomTableColumnSettings.BpPercent)))
         {
             (int width, int display, Visibility visibility) = expectedOthers[name];
             Assert.AreEqual(width, layout.Width, name);
             Assert.AreEqual(visibility, layout.Visibility, name);
-            Assert.AreEqual(display > url2 ? display + 1 : display, layout.DisplayIndex, name);
+            Assert.AreEqual(display + (display > url2 ? 1 : 0) + (display > before.Bp.DisplayIndex ? 1 : 0), layout.DisplayIndex, name);
         }
         int[] positions = [.. CustomTableColumnFactory.EnumerateMainColumnLayouts(after).Select(layout => layout.DisplayIndex).Where(index => index >= 0)];
         Assert.AreEqual(positions.Length, positions.Distinct().Count(), "表示位置は一意。");
@@ -600,7 +674,7 @@ public sealed class CustomTableColumnSettingsTests
         CustomTableColumnSettings standard = store.GetMain(CustomTableColumnSettings.ViewKind.STANDARD, reset: false);
         Assert.AreEqual(Visibility.Visible, standard.Memo.Visibility);
         Assert.AreEqual(Visibility.Collapsed, standard.Genre.Visibility);
-        Assert.AreEqual(45, standard.Artist.DisplayIndex);
+        Assert.AreEqual(46, standard.Artist.DisplayIndex);
 
         Assert.AreEqual(120, store.GetMain(CustomTableColumnSettings.ViewKind.ENCODING, reset: false).CharcterEncoding.Width);
 

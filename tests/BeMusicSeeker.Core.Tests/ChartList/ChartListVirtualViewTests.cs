@@ -2256,6 +2256,7 @@ public sealed class ChartListVirtualViewTests
 
         AssertRegistryDependency(metadata, MainViewDataDependency.IdentitySortKey, nameof(LibraryChartRow.Title));
         AssertRegistryDependency(metadata, MainViewDataDependency.Score, nameof(LibraryChartRow.rateDouble));
+        AssertRegistryDependency(metadata, MainViewDataDependency.Score | MainViewDataDependency.ChartInfo, nameof(LibraryChartRow.BpRatio));
         AssertRegistryDependency(metadata, MainViewDataDependency.ChartInfo, nameof(LibraryChartRow.ChartTotalSortKey));
         AssertRegistryDependency(metadata, MainViewDataDependency.Maintenance, nameof(LibraryChartRow.WAVHealth));
         AssertRegistryDependency(metadata, MainViewDataDependency.Maintenance, nameof(LibraryChartRow.encoding));
@@ -2286,7 +2287,7 @@ public sealed class ChartListVirtualViewTests
             ["WAVHealth", "BGAHealth", "MovieHealth", "encoding", "WarningDigestText", "level"],
             ["Title", "Folder", "path", "Artist"],
             ["clear", "rateDouble", "minbp", "ChartJudgeSortKey", "ChartNotes", "ChartLongNotes", "ChartScratchNotes", "ChartMainBpmSortKey", "ChartMinBpmSortKey", "ChartMaxBpmSortKey", "ChartSoflanCount", "ChartTotalSortKey", "ChartTotalPerNoteSortKey", "ChartDurationSortKey", "ChartDensitySortKey", "ChartPeakDensitySortKey", "ChartEndDensitySortKey"],
-            ["genre", "mode", "tag", "hash", "sha256", "instl_dst", "InstallDestinationTitle", "InstallDestinationArtist", "RefTablesSymbols", "score", "maxcombo", "rankingString", "rankingLastupdate", "ChartLevelSortKey", "ChartDifficultySortKey", "ChartFeatureSortKey"]
+            ["genre", "mode", "tag", "hash", "sha256", "instl_dst", "InstallDestinationTitle", "InstallDestinationArtist", "RefTablesSymbols", "score", "maxcombo", "BpRatio", "rankingString", "rankingLastupdate", "ChartLevelSortKey", "ChartDifficultySortKey", "ChartFeatureSortKey"]
         ];
         ChartListOrderColumnMetadata[] metadata = [.. ChartListOrder.GetVirtualSortColumnMetadata()];
         for (int priority = 0; priority <= 3; priority++)
@@ -2294,7 +2295,7 @@ public sealed class ChartListVirtualViewTests
             CollectionAssert.AreEquivalent(priorities[priority], metadata.Where(column => column.PrewarmPriority == priority).Select(column => column.NormalizedColumnName).ToArray());
             VirtualNormalLibrarySortDescriptor[] descriptors = [.. RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(priority)];
             string[] expectedColumns = priorities.Skip(1).Take(priority).SelectMany(columns => columns).ToArray();
-            Assert.AreEqual(new[] { 0, 8, 42, 74 }[priority], descriptors.Length);
+            Assert.AreEqual(new[] { 0, 8, 42, 76 }[priority], descriptors.Length);
             CollectionAssert.AreEqual(expectedColumns.SelectMany(column => new[] { column, column }).ToArray(), descriptors.Select(descriptor => descriptor.ColumnName).ToArray());
             CollectionAssert.AreEqual(expectedColumns.SelectMany(_ => new[] { ListSortDirection.Ascending, ListSortDirection.Descending }).ToArray(), descriptors.Select(descriptor => descriptor.Direction).ToArray());
             Assert.AreEqual(descriptors.Length, descriptors.Select(descriptor => (descriptor.ColumnName, descriptor.Direction)).Distinct().Count());
@@ -2314,7 +2315,7 @@ public sealed class ChartListVirtualViewTests
         int createdCount = 0;
 
         IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors = RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(3);
-        Assert.AreEqual(74, descriptors.Count);
+        Assert.AreEqual(76, descriptors.Count);
         foreach (VirtualNormalLibrarySortDescriptor descriptor in descriptors)
         {
             Assert.IsTrue(ChartListOrder.TryCreate(sourceRows, descriptor.ColumnName, descriptor.Direction, out ChartListOrder order));

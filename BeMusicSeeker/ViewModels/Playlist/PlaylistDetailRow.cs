@@ -121,6 +121,9 @@ internal sealed class PlaylistDetailRow : NotificationObject
     /// <summary>元行と検索で共有する達成率です。</summary>
     public double? rateDouble => source.rateDouble;
 
+    /// <summary>BP% の表示に使う丸め前の割合です。</summary>
+    public double? BpRatio => source.BpRatio;
+
     public int? score => source.score;
 
     public int? totalnotes => source.totalnotes;

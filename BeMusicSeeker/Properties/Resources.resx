@@ -2318,6 +2318,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Header_InstallDstArtist" xml:space="preserve">
     <value>INSTL DST ARTIST</value>
   </data>
+  <data name="Header_BpPercent" xml:space="preserve">
+    <value>BP%</value>
+  </data>
   <data name="Error_FileNotFound" xml:space="preserve">
     <value>ファイルが見つかりませんでした</value>
   </data>

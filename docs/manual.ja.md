@@ -508,7 +508,7 @@ beatoraja ディレクトリを指定すると、直下の `config_sys.json` か
 | 準備しない | 事前ソートを行いません。 |
 | 基本のみ（既定） | `TITLE`、`FOLDER`、`PATH`、`ARTIST`。 |
 | 標準 | **基本のみの対象に加えて**、`CLEAR`、`DJ LEVEL` / `RATE`、`BP`、`JUDGE` / `JUDGE%`、`NOTES`、`LONG`、`SCRATCH`、`MAINBPM`、`MINBPM`、`MAXBPM`、`SOFLAN`、`TOTAL`、`T/N`、`DURATION`、`DENSITY`、`PEAK`、`END`。 |
-| すべて | **標準の対象に加えて**、`GENRE`、`KEYS`、`TAG`、`MD5 HASH`、`SHA256 HASH`、`INSTL DST`、`INSTL DST TITLE`、`INSTL DST ARTIST`、`PLAYLIST`、`SCORE`、`COMBO`、`RANKING`、`RANK UPDATE`、`LEVEL`、`DIFFICULTY`、`FEATURE`。 |
+| すべて | **標準の対象に加えて**、`GENRE`、`KEYS`、`TAG`、`MD5 HASH`、`SHA256 HASH`、`INSTL DST`、`INSTL DST TITLE`、`INSTL DST ARTIST`、`PLAYLIST`、`SCORE`、`COMBO`、`BP%`、`RANKING`、`RANK UPDATE`、`LEVEL`、`DIFFICULTY`、`FEATURE`。 |
 
 `DJ LEVEL` / `RATE` と `JUDGE` / `JUDGE%` は、それぞれ同じ並べ替え順を使うためまとめて記載しています。健康度の `WAV`・`BGA`・`MOVIE`、`ENCODING`、`WARNING` は、列を選んだときにソートします。事前準備の対象外の列や `準備しない` を選んだ場合も、通常どおりソートできます。
 
@@ -642,6 +642,8 @@ HTTP/HTTPS の絶対 URL テンプレートと対象形式（BMS、bmson、両�
 列ヘッダーをクリックするとソートできます。`TITLE`、`ARTIST`、`PATH`、`LEVEL`、`CLEAR` など、多くの列を表示できます。列の表示や順番はヘッダー右クリックメニューから変更できます。
 
 BMS・bmson ともに、LR2 では MD5、beatoraja と BMZ Player では SHA-256 が一致する譜面の成績を表示します。プレイリスト詳細や、成績を使う検索・並べ替えにも同じ値を使います。
+
+譜面一覧やプレイリスト詳細で列ヘッダーを右クリックして `BP%` にチェックを入れると、`NOTES` に対する `BP` の割合を表示できます。既定の位置は `BP` の右隣です。たとえば BP が 3、NOTES が 80 なら `3.75%` です。BP が未記録の譜面や NOTES が取得できない譜面、ゼロノートの譜面では空欄になります。
 
 BMZ Player は、プロファイルの採点ルールと譜面のロングノート設定に合う通常選曲のベストを表示します。DOUBLE の OFF と FLIP は共通で、BATTLE の成績は別です。最高ランプ・最高 EX スコア・最小 BP・最大コンボは、別のプレイで達成した値や取り込んだベストも含みます。ランプだけの記録では数値欄が空になり、記録された EX スコア 0 や BP 0 は `0` と表示されます。
 

@@ -244,6 +244,49 @@ public sealed class MainWindowChartPresentationWpfTests
         });
     }
 
+    /// <summary>通常とプレイリスト詳細の実列メニューで BP% のチェックを切り替え、BP の可視性を保ったまま設定と表示列に反映します。履歴には項目を表示しません。</summary>
+    [TestMethod]
+    public void ColumnHeaderMenu_BpPercentTogglesOnlyItsColumnInRegularAndPlaylistViews()
+    {
+        WithSimpleTextBoxStyles(() =>
+        {
+            MainWindowPresentationTestHarness.RunConstructorOnly(
+                TestSettingsFactory.CreateIsolatedSettings(),
+                (viewModel, window) =>
+                {
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    var menu = (ContextMenu)window.FindResource("tableColumnHeaderContextMenu");
+                    MenuItem[] items = [.. menu.Items.OfType<MenuItem>()];
+                    int bpIndex = Array.FindIndex(items, item => Equals(item.Header, "BP"));
+                    Assert.IsTrue(bpIndex >= 0);
+                    MenuItem ratio = items[bpIndex + 1];
+                    Assert.AreEqual("BP%", ratio.Header);
+                    foreach (CustomTableColumnSettings.ViewKind kind in new[]
+                    {
+                        CustomTableColumnSettings.ViewKind.STANDARD, CustomTableColumnSettings.ViewKind.PLAYLIST
+                    })
+                    {
+                        var settings = new CustomTableColumnSettings(kind);
+                        viewModel.MainChartList.ColumnsSettings = settings;
+                        Assert.IsFalse(ratio.IsChecked);
+                        Assert.IsFalse(table.Columns.Any(column => column.Id == "BpPercent"));
+                        ratio.IsChecked = true;
+                        Assert.AreEqual(Visibility.Visible, settings.BpPercent.Visibility);
+                        string[] ids = table.Columns.Select(column => column.Id).ToArray();
+                        Assert.IsTrue(Array.IndexOf(ids, "Bp") >= 0);
+                        Assert.AreEqual(Array.IndexOf(ids, "Bp") + 1, Array.IndexOf(ids, "BpPercent"));
+                        ratio.IsChecked = false;
+                        Assert.AreNotEqual(Visibility.Visible, settings.BpPercent.Visibility);
+                        Assert.AreEqual(Visibility.Visible, settings.Bp.Visibility);
+                        Assert.IsFalse(table.Columns.Any(column => column.Id == "BpPercent"));
+                    }
+
+                    var history = (ContextMenu)window.FindResource("playHistoryColumnHeaderContextMenu");
+                    Assert.IsFalse(history.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "BP%")));
+                });
+        });
+    }
+
     /// <summary>
     /// compiled列メニューのリセットClickが、既定の端末を通して構成の共通の窓口へ確認をちょうど1件送り、明示的なOKのときだけ列の表示を初期化することを確認します。
     /// 取消は初期化せず、表示の失敗（Failed、窓口の例外）は承認とも取消とも読み替えず初期化しません。失敗の案内は、所有する入口が

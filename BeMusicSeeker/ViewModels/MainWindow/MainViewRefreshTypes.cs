@@ -1,19 +1,22 @@
+using System;
+
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
-/// Classifies the main-view data source that changed and may require a refresh.
+/// 一覧を再評価させる入力の種類です。並べ替えのキーが複数の入力を使う場合は組み合わせます。
 /// </summary>
+[Flags]
 internal enum MainViewDataDependency
 {
-    Unknown,
-    SourceMembership,
-    IdentitySortKey,
-    InstallDestination,
-    ChartInfo,
-    Score,
-    Maintenance,
-    Warning,
-    ReferenceTables
+    Unknown = 0,
+    SourceMembership = 1 << 0,
+    IdentitySortKey = 1 << 1,
+    InstallDestination = 1 << 2,
+    ChartInfo = 1 << 3,
+    Score = 1 << 4,
+    Maintenance = 1 << 5,
+    Warning = 1 << 6,
+    ReferenceTables = 1 << 7
 }
 
 /// <summary>
