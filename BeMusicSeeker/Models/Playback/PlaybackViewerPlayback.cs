@@ -28,4 +28,7 @@ internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generati
 
     /// <summary>同じフレームの譜面・BGA・シークに使う曲内位置とシーク世代を取得します。</summary>
     internal (TimeSpan Position, long Revision) GetPosition() => player.GetPlaybackPosition();
+
+    /// <summary>譜面の投影と演出に使う再生倍率を、曲内位置とシーク世代と一緒に取得します。</summary>
+    internal PlaybackClockFrame GetFrame() => player.GetPlaybackFrame();
 }

@@ -53,34 +53,98 @@ public sealed partial class BmsRealtimeAudioSchedulerTests
                 frame += count;
             }
 
-            (int Start, int End)[] tones = FindToneIntervals(pcm, rate);
-            Assert.HasCount(2, tones);
-            double intervalSeconds = (tones[1].Start - tones[0].Start) / (double)rate;
-            Assert.AreEqual(expectedIntervalSeconds, intervalSeconds, 0.035);
-
-            foreach ((int start, int end) in tones)
-            {
-                double durationSeconds = (end - start) / (double)rate;
-                Assert.AreEqual(expectedDurationSeconds, durationSeconds, 0.035);
-
-                // WSOLAの開始遷移を除いた一定音区間にある正方向の零交差を数える。
-                int measurementStart = start + rate / 25;
-                int measurementFrames = rate / 10;
-                int crossings = 0;
-                for (int frame = measurementStart + 1; frame < measurementStart + measurementFrames; frame++)
-                {
-                    if (pcm[(frame - 1) * 2] <= 0f && pcm[frame * 2] > 0f)
-                    {
-                        crossings++;
-                    }
-                }
-                Assert.AreEqual(expectedHertz, crossings * (double)rate / measurementFrames, 20d);
-            }
+            AssertTempoTonePair(pcm, rate, channel: 0, expectedHertz, expectedIntervalSeconds, expectedDurationSeconds);
         }
         finally
         {
             BassAudioPlayer.ResetTempoChange();
             session.SetCallbackOutputPaused(false);
+        }
+    }
+
+    /// <summary>KEYとBGMを同じテンポ出力で取得し、独立・連動・独立の順で周波数、持続時間、発音間隔を測ります。</summary>
+    /// <remarks>連動へ切り替える際の旧テンポ・音程の残留と、独立へ戻る際の周波数倍率の残留や半音の丸めを検出します。</remarks>
+    [TestMethod]
+    public void TempoOutput_ChangesBothBusesWhenSwitchingBetweenIndependentAndLinked()
+    {
+        const int rate = 48000;
+        const int blockFrames = 1024;
+        const double sourceDuration = 0.4d;
+        const double keyHertz = 440d;
+        const double bgmHertz = 660d;
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("mode-switch.bms");
+        WriteChart(path, """
+            #WAV01 key.wav
+            #WAV02 bgm.wav
+            #00011:0101
+            #00001:0202
+            #00311:0101
+            #00301:0202
+            #00611:0101
+            #00601:0202
+            #02011:01
+            """);
+        WriteTone("key.wav", channel: 0, keyHertz);
+        WriteTone("bgm.wav", channel: 1, bgmHertz);
+
+        BassAudioSession session = ReinitializeTuningSession(rate, NullOutputProcessing.Processed);
+        using var player = new BMSAutoPlayer(new BMSFile(path));
+        player.LoadResources();
+        session.SetCallbackOutputPaused(true);
+        session.ObserveCallbackPullSize(blockFrames);
+        try
+        {
+            BassAudioPlayer.SetBmsTempoChange(1.25d, -5d);
+            using var scheduler = new BmsRealtimeAudioScheduler(
+                player.AudioSchedule, player.AudioResourcesByIndex, session,
+                new BassMixerSourceNativeBoundary(), player.Duration, 0, 1.25d, 1,
+                directVoices: player.DirectVoices, pitch: -5d, busVolumes: (100, 100));
+            session.SetCallbackOutputPaused(false);
+
+            // 各組の前後には速度変更の過渡区間を避ける無音があります。
+            AssertBothBuses(Render(2), 1.25d, Math.Pow(2d, -5d / 12d));
+            scheduler.ApplyPlaybackTuning(1.5d, 12d * Math.Log2(1.5d), linkSpeedAndPitch: true);
+            AssertBothBuses(Render(4), 1.5d, 1.5d);
+            scheduler.ApplyPlaybackTuning(0.8d, 7.5d);
+            AssertBothBuses(Render(8), 0.8d, Math.Pow(2d, 7.5d / 12d));
+
+            float[] Render(int seconds)
+            {
+                float[] pcm = new float[rate * seconds * 2];
+                float[] block = new float[blockFrames * 2];
+                for (int frame = 0; frame < pcm.Length / 2;)
+                {
+                    scheduler.TickWithoutNullOutputAdvance();
+                    int count = Math.Min(blockFrames, pcm.Length / 2 - frame);
+                    Assert.AreEqual(count, BassAudioPlayer.ReadNullOutputFrames(session, block, count));
+                    block.AsSpan(0, count * 2).CopyTo(pcm.AsSpan(frame * 2));
+                    frame += count;
+                }
+                return pcm;
+            }
+        }
+        finally
+        {
+            session.SetCallbackOutputPaused(true);
+            BassAudioPlayer.ResetTempoChange();
+            session.SetCallbackOutputPaused(false);
+        }
+
+        void WriteTone(string name, int channel, double hertz)
+        {
+            float[] pcm = new float[(int)(rate * sourceDuration) * 2];
+            for (int frame = 0; frame < pcm.Length / 2; frame++)
+            {
+                pcm[frame * 2 + channel] = (float)(0.25d * Math.Sin(2d * Math.PI * hertz * frame / rate));
+            }
+            File.WriteAllBytes(directory.File(name), BuildFloatWave(rate, pcm));
+        }
+
+        void AssertBothBuses(float[] pcm, double speed, double pitchRatio)
+        {
+            AssertTempoTonePair(pcm, rate, channel: 0, keyHertz * pitchRatio, 1d / speed, sourceDuration / speed);
+            AssertTempoTonePair(pcm, rate, channel: 1, bgmHertz * pitchRatio, 1d / speed, sourceDuration / speed);
         }
     }
 
@@ -350,7 +414,35 @@ public sealed partial class BmsRealtimeAudioSchedulerTests
         return session;
     }
 
-    private static (int Start, int End)[] FindToneIntervals(float[] pcm, int rate)
+    private static void AssertTempoTonePair(float[] pcm, int rate, int channel, double expectedHertz,
+        double expectedIntervalSeconds, double expectedDurationSeconds)
+    {
+        (int Start, int End)[] tones = FindToneIntervals(pcm, rate, channel);
+        Assert.HasCount(2, tones, $"ch {channel} の発音数");
+        double intervalSeconds = (tones[1].Start - tones[0].Start) / (double)rate;
+        Assert.AreEqual(expectedIntervalSeconds, intervalSeconds, 0.035d, $"ch {channel} の発音間隔");
+
+        foreach ((int start, int end) in tones)
+        {
+            double durationSeconds = (end - start) / (double)rate;
+            Assert.AreEqual(expectedDurationSeconds, durationSeconds, 0.035d, $"ch {channel} の持続時間");
+
+            // WSOLAの開始遷移を除いた一定音区間にある正方向の零交差を数える。
+            int measurementStart = start + rate / 25;
+            int measurementFrames = rate / 10;
+            int crossings = 0;
+            for (int frame = measurementStart + 1; frame < measurementStart + measurementFrames; frame++)
+            {
+                if (pcm[(frame - 1) * 2 + channel] <= 0f && pcm[frame * 2 + channel] > 0f)
+                {
+                    crossings++;
+                }
+            }
+            Assert.AreEqual(expectedHertz, crossings * (double)rate / measurementFrames, 20d, $"ch {channel} の周波数");
+        }
+    }
+
+    private static (int Start, int End)[] FindToneIntervals(float[] pcm, int rate, int channel)
     {
         var intervals = new List<(int Start, int End)>();
         int windowFrames = rate / 100;
@@ -360,7 +452,7 @@ public sealed partial class BmsRealtimeAudioSchedulerTests
             double energy = 0;
             for (int frame = start; frame < start + windowFrames; frame++)
             {
-                float sample = pcm[frame * 2];
+                float sample = pcm[frame * 2 + channel];
                 energy += sample * sample;
             }
             bool nextAudible = energy > windowFrames * 0.04 * 0.04;

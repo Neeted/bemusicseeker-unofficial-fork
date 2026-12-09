@@ -19,7 +19,7 @@ internal sealed class BMSPlayerDisplayIndex
     internal BMSPlayerDisplayIndex(PlaybackChart chart)
     {
         Lr2PlaybackClock? clock = chart.Bms?.Lr2Clock;
-        InitialBpm = clock == null ? chart.DisplayBpm : GetLr2DisplayBpm(chart.DisplayBpm);
+        InitialBpm = clock == null ? chart.DisplayBpm : System.Math.Abs(chart.DisplayBpm);
         if (chart.Bms is BMSFile bms)
         {
             BMSFile.Measure measures = bms.Measures;
@@ -48,7 +48,7 @@ internal sealed class BMSPlayerDisplayIndex
         }
     }
 
-    /// <summary>最初の制御を適用する前のBPMです。</summary>
+    /// <summary>最初の制御を適用する前の丸めていないBPMです。LR2風では絶対値を返します。</summary>
     internal double InitialBpm { get; }
 
     /// <summary>時刻までのコンボと、直前1秒間の両端を含むノーツ密度を返します。</summary>
@@ -65,7 +65,7 @@ internal sealed class BMSPlayerDisplayIndex
         return (combo, combo - beforeWindow);
     }
 
-    /// <summary>同時刻の全制御を適用した小節・BPMと、その時刻でのSTOP残り時間を返します。</summary>
+    /// <summary>同時刻の全制御を適用した小節・丸めていないBPMと、その時刻でのSTOP残り時間を返します。LR2風のBPMは絶対値です。</summary>
     internal (double Bpm, int Measure, TimeSpan StopRemaining) GetControlsAt(TimeSpan time)
     {
         int count = FindBoundary(controls, time, includeTime: true, static state => state.Time);
@@ -90,8 +90,6 @@ internal sealed class BMSPlayerDisplayIndex
         int index = forward ? boundary : boundary - 1;
         return index >= 0 && index < measureStarts.Length ? measureStarts[index] : null;
     }
-
-    private static double GetLr2DisplayBpm(double bpm) => System.Math.Truncate(System.Math.Abs(bpm));
 
     private ControlState[] IndexBmsControls(BMSFile.Measure measures, Lr2PlaybackClock? clock)
     {
@@ -127,7 +125,11 @@ internal sealed class BMSPlayerDisplayIndex
                     bpm = standardBpm;
                     break;
                 case Note.NoteType.EX_BPM when control.Value is BmsNumber extendedBpm:
-                    bpm = clock == null ? extendedBpm.ToDouble() : GetLr2DisplayBpm(extendedBpm.ToDouble());
+                    bpm = extendedBpm.ToDouble();
+                    if (clock != null)
+                    {
+                        bpm = System.Math.Abs(bpm);
+                    }
                     break;
                 case Note.NoteType.STOP when control.Value is TimeSpan duration:
                     stop = duration;

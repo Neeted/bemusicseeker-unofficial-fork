@@ -37,8 +37,8 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
     private long lastNullPullTimestamp;
     private double nullPullRemainder;
     private long generation;
-    private float playbackRate;
-    private int playbackPitch;
+    private double playbackRate;
+    private (double Pitch, bool LinkSpeedAndPitch) playbackPitch;
     private long tempoInputReadAheadFrames;
     private (int KeyVolume, int BgmVolume)? busVolumes;
     private long drainStartSongFrame;
@@ -57,9 +57,10 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
     /// <param name="generation">区間世代です。</param>
     /// <param name="getTimestamp">同一のStopwatch tick単位を使う時計です。省略時は実時計を使います。</param>
     /// <param name="directVoices">短い発音を直接合成するための変換済み波形の表です。省略時はすべての発音をnative voiceとして予約します。</param>
-    /// <param name="pitch">この区間の半音単位の音程です。</param>
+    /// <param name="pitch">独立モードでのこの区間の半音単位の音程です。</param>
     /// <param name="busVolumes">内蔵のキー音・背景音の音量です。省略時は単一のミキサー経路を使います。</param>
     /// <param name="audioEndSongFrame">実際に予約対象となる発音の排他的な最終フレームです。省略時は曲の終了フレームを使います。</param>
+    /// <param name="linkSpeedAndPitch">連動モードでは周波数倍率を先読みに反映します。</param>
     internal BmsRealtimeAudioScheduler(
         BmsAudioFrameSchedule schedule,
         IReadOnlyList<BmsAudioResource?> resourcesByIndex,
@@ -67,13 +68,14 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         IBassScheduledMixerNativeBoundary native,
         TimeSpan duration,
         long segmentStartSongFrame,
-        float playbackRate,
+        double playbackRate,
         int generation,
         Func<long>? getTimestamp = null,
         BmsDirectVoiceTable? directVoices = null,
-        int pitch = 0,
+        double pitch = 0,
         (int KeyVolume, int BgmVolume)? busVolumes = null,
-        long? audioEndSongFrame = null)
+        long? audioEndSongFrame = null,
+        bool linkSpeedAndPitch = false)
     {
         this.directVoices = directVoices;
         this.getTimestamp = getTimestamp ?? Stopwatch.GetTimestamp;
@@ -94,8 +96,8 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         ValidatePlaybackPitch(pitch);
         this.segmentStartSongFrame = segmentStartSongFrame;
         this.playbackRate = playbackRate;
-        playbackPitch = pitch;
-        tempoInputReadAheadFrames = GetTempoInputReadAheadFrames(playbackRate, pitch);
+        playbackPitch = (pitch, linkSpeedAndPitch);
+        tempoInputReadAheadFrames = GetTempoInputReadAheadFrames(playbackRate, pitch, linkSpeedAndPitch);
         this.busVolumes = busVolumes;
         this.generation = generation;
         if (session.State != BassAudioSessionState.Active || session.MixerHandle == 0)
@@ -235,8 +237,8 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         }
     }
 
-    /// <summary>旧設定での出力を続けて新しい先行範囲を予約し、次の取得に必要な発音を確定してから両属性を変更します。</summary>
-    internal void ApplyPlaybackTuning(float rate, int pitch)
+    /// <summary>旧設定での出力を続けて新しい先行範囲を予約し、発音を確定してからテンポ・音程・周波数を変更します。</summary>
+    internal void ApplyPlaybackTuning(double rate, double pitch, bool linkSpeedAndPitch = false)
     {
         ValidatePlaybackRate(rate);
         ValidatePlaybackPitch(pitch);
@@ -245,7 +247,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
             ThrowIfDisposed();
             var budget = BmsReservationBudget.Start(getTimestamp);
             long reserveStarted = getTimestamp();
-            long readAheadFrames = GetTempoInputReadAheadFrames(rate, pitch);
+            long readAheadFrames = GetTempoInputReadAheadFrames(rate, pitch, linkSpeedAndPitch);
             try
             {
                 ReserveLead(rate, readAheadFrames, budget);
@@ -255,7 +257,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
                 do
                 {
                     nextStart = scheduledMixer.NextEventStartFrame;
-                    if (BassAudioPlayer.SetBmsTempoChange(rate, pitch, HasReservedInput))
+                    if (BassAudioPlayer.SetBmsTempoChange(rate, pitch, linkSpeedAndPitch, HasReservedInput))
                     {
                         break;
                     }
@@ -269,7 +271,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
                     drainStartSongFrame = System.Math.Max(drainStartSongFrame, songFrame);
                 }
                 playbackRate = rate;
-                playbackPitch = pitch;
+                playbackPitch = (pitch, linkSpeedAndPitch);
                 tempoInputReadAheadFrames = readAheadFrames;
                 lastTickTimestamp = getTimestamp();
 
@@ -279,7 +281,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
                     int callbackFrames = session.MaximumCallbackFrames;
                     int pullFrames = callbackFrames == 0 && session.NullOutputProcessing == NullOutputProcessing.Processed
                         ? BassAudioSession.NullOutputBlockFrames : callbackFrames;
-                    long firstPullFrames = checked((long)System.Math.Ceiling(pullFrames * (double)rate) + readAheadFrames + 1);
+                    long firstPullFrames = checked((long)System.Math.Ceiling(pullFrames * rate) + readAheadFrames + 1);
                     requiredEnd = GetReservationEnd(songFrame, firstPullFrames);
                     if (budget.IsExceeded)
                     {
@@ -300,8 +302,8 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         }
     }
 
-    /// <summary>Pause解除前に指定速度と現音程のlook-ahead範囲を不足なく予約します。</summary>
-    internal void EnsureLeadForRate(float rate)
+    /// <summary>Pause解除前に指定速度と現在の音程・連動設定から先行範囲を予約します。</summary>
+    internal void EnsureLeadForRate(double rate)
     {
         ValidatePlaybackRate(rate);
         lock (sync)
@@ -310,7 +312,9 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
             long reserveStarted = getTimestamp();
             try
             {
-                long readAhead = rate == playbackRate ? tempoInputReadAheadFrames : GetTempoInputReadAheadFrames(rate, playbackPitch);
+                long readAhead = rate == playbackRate
+                    ? tempoInputReadAheadFrames
+                    : GetTempoInputReadAheadFrames(rate, playbackPitch.Pitch, playbackPitch.LinkSpeedAndPitch);
                 int callbackFrames = ReserveLead(rate, readAhead, BmsReservationBudget.Start(getTimestamp));
                 PublishReservationCallbackLimit(callbackFrames);
             }
@@ -451,7 +455,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         }
     }
 
-    private long GetLeadFrames(float rate, long tempoReadAheadFrames, int callbackFrames)
+    private long GetLeadFrames(double rate, long tempoReadAheadFrames, int callbackFrames)
     {
         double reportedLatencyMilliseconds = session.NegotiationResult.LatencyMilliseconds;
         if (!double.IsFinite(reportedLatencyMilliseconds) || reportedLatencyMilliseconds < 0d)
@@ -468,7 +472,7 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
 
         long backendOutputFrames = CeilingFrames(reportedLatencyMilliseconds, schedule.SampleRate);
         long pullOutputFrames = checked(backendOutputFrames + callbackFrames);
-        long speedScaledOutputFrames = checked((long)System.Math.Ceiling(pullOutputFrames * (double)rate));
+        long speedScaledOutputFrames = checked((long)System.Math.Ceiling(pullOutputFrames * rate));
         // 遅い予約が次の予約範囲を広げ続ける連鎖を断つため、時間予算と同じ実時間1秒で頭打ちにする。
         long controlAndPreparationTicks = System.Math.Min(
             checked(maximumTickIntervalTicks + maximumReservationTicks),
@@ -481,16 +485,17 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         return checked(speedScaledOutputFrames + tempoReadAheadFrames + controlAndPreparationFrames + 1);
     }
 
-    private long GetTempoInputReadAheadFrames(float rate, int pitch)
+    private long GetTempoInputReadAheadFrames(double rate, double pitch, bool linkSpeedAndPitch)
     {
-        double pitchRatio = System.Math.Pow(2d, pitch / 12d);
+        // 連動時は周波数で速度と音程が同じ比率だけ変わる。先読み幅も入力のフレーム数に換算する。
+        double pitchRatio = linkSpeedAndPitch ? rate : System.Math.Pow(2d, pitch / 12d);
         double sequenceMilliseconds = BassAudioPlayer.TempoSequenceMilliseconds * System.Math.Max(1d, System.Math.Max(rate, pitchRatio));
         double seekWindowMilliseconds = BassAudioPlayer.TempoSeekWindowMilliseconds * System.Math.Max(1d, pitchRatio);
         return checked(CeilingFrames(sequenceMilliseconds + seekWindowMilliseconds, schedule.SampleRate)
             + TempoInputReadAheadMarginFrames);
     }
 
-    private int ReserveLead(float rate, long tempoReadAheadFrames, BmsReservationBudget budget)
+    private int ReserveLead(double rate, long tempoReadAheadFrames, BmsReservationBudget budget)
     {
         long songFrame = scheduledMixer.GetCurrentSongFrame();
         int callbackFrames = session.MaximumCallbackFrames;
@@ -637,17 +642,17 @@ internal sealed class BmsRealtimeAudioScheduler : IDisposable
         return checked((long)System.Math.Ceiling(milliseconds * sampleRate / 1000d));
     }
 
-    private static void ValidatePlaybackRate(float rate)
+    private static void ValidatePlaybackRate(double rate)
     {
-        if (!float.IsFinite(rate) || rate < 0.05f || rate > 50f)
+        if (!double.IsFinite(rate) || rate < 0.05d || rate > 50d)
         {
             throw new ArgumentOutOfRangeException(nameof(rate));
         }
     }
 
-    private static void ValidatePlaybackPitch(int pitch)
+    private static void ValidatePlaybackPitch(double pitch)
     {
-        if (pitch is < -12 or > 12)
+        if (!double.IsFinite(pitch) || pitch is < -12 or > 12)
         {
             throw new ArgumentOutOfRangeException(nameof(pitch));
         }

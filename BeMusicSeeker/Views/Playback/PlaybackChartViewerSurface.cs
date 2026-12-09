@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.Views;
 
@@ -61,7 +62,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private double textPixelsPerDip;
     private PlaybackChartViewerData? data;
     private PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default;
-    private TimeSpan position;
+    private PlaybackClockFrame playback = new(TimeSpan.Zero);
 
     private bool renderFailed;
 
@@ -93,12 +94,15 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         InvalidateVisual();
     }
 
-    /// <summary>最新の音声時刻を設定します。描画までに届いた更新は最後の時刻にまとまります。</summary>
-    public void SetPosition(TimeSpan value)
+    /// <summary>単独の描画用に、等速で表示する曲内時刻を設定します。</summary>
+    public void SetPosition(TimeSpan value) => SetPlaybackFrame(new PlaybackClockFrame(value));
+
+    /// <summary>投影と演出に使う時計を更新します。同じ曲内位置にいる一時停止中でも倍率の変更を反映します。</summary>
+    internal void SetPlaybackFrame(PlaybackClockFrame value)
     {
-        if (value != position)
+        if (value != playback)
         {
-            position = value;
+            playback = value;
             InvalidateVisual();
         }
     }
@@ -155,7 +159,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         double right = left + width;
         double height = ActualHeight;
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        data.Collect(position, height, dpi.DpiScaleY, settings, frame, layout);
+        data.Collect(playback, height, dpi.DpiScaleY, settings, frame, layout);
 
         if (background is null || backgroundSize != RenderSize)
         {

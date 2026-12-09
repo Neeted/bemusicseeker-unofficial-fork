@@ -203,7 +203,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
         viewerPreferences = playbackSettings.LoadViewerPreferences();
         panelAudio = new PlaybackPanelAudioSnapshot(playbackSettings.PlayerVolume, playbackSettings.KeyVolume,
-            playbackSettings.BgmVolume, Speed: 1d, Pitch: 0);
+            playbackSettings.BgmVolume, Speed: 1d, Pitch: 0d, LinkSpeedAndPitch: playbackSettings.LinkSpeedAndPitch);
         InitializePlayer(player);
     }
 
@@ -766,7 +766,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             _ => PlaybackPlayerKind.Internal
         };
 
-    /// <summary>現在曲または停止中の次回方式が内蔵のとき、キー音・BGM・速度・音程を表示します。</summary>
+    /// <summary>現在曲または停止中の次回方式が内蔵のとき、キー音・BGM・速度・音程と連動の切替を表示します。</summary>
     public bool ShowsInternalAudioControls => ControlsPlayerKind == PlaybackPlayerKind.Internal;
 
     /// <summary>内蔵またはレガシー方式の音量など、パネルで扱う設定を表示できるかを示します。</summary>
@@ -2891,40 +2891,83 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
     }
 
-    /// <summary>このパネルで保持する内蔵再生の速度倍率です。0.50〜2.00の0.05刻みに丸めます。</summary>
+    /// <summary>内蔵再生の実効速度です。速度を操作したときは0.50〜2.00の0.05刻みを使います。</summary>
     public double PlaybackSpeed
     {
         get => panelAudio.Speed;
         set
         {
-            if (shutdownStarted || !double.IsFinite(value)) { return; }
-            value = Math.Round(Math.Clamp(value, 0.5d, 2d) * 20d, MidpointRounding.AwayFromZero) / 20d;
-            if (value == PlaybackSpeed) { return; }
-            panelAudio = panelAudio with { Speed = value };
-            RaisePropertyChanged(nameof(PlaybackSpeed));
-            ApplyPlaybackTuning(panelAudio);
+            PlaybackPanelAudioSnapshot current = panelAudio;
+            if (shutdownStarted || !double.IsFinite(value) || value == current.Speed) { return; }
+
+            double speed = Math.Round(Math.Clamp(value, 0.5d, 2d) * 20d, MidpointRounding.AwayFromZero) / 20d;
+            if (speed == current.Speed) { return; }
+
+            SetPlaybackTuning(current, current with
+            {
+                Speed = speed,
+                Pitch = current.LinkSpeedAndPitch ? 12d * Math.Log2(speed) : current.Pitch
+            });
         }
     }
 
-    /// <summary>このパネルで保持する内蔵再生の音程です。−12から12までを半音単位で指定します。</summary>
-    public int PlaybackPitch
+    /// <summary>内蔵再生の実効音程です。音程を操作したときは−12〜+12の1半音刻みを使います。</summary>
+    public double PlaybackPitch
     {
         get => panelAudio.Pitch;
         set
         {
-            value = Math.Clamp(value, -12, 12);
-            if (shutdownStarted || value == PlaybackPitch) { return; }
-            panelAudio = panelAudio with { Pitch = value };
-            RaisePropertyChanged(nameof(PlaybackPitch));
-            ApplyPlaybackTuning(panelAudio);
+            PlaybackPanelAudioSnapshot current = panelAudio;
+            if (shutdownStarted || !double.IsFinite(value) || value == current.Pitch) { return; }
+
+            double pitch = Math.Round(Math.Clamp(value, -12d, 12d), MidpointRounding.AwayFromZero);
+            if (pitch == current.Pitch) { return; }
+
+            SetPlaybackTuning(current, current with
+            {
+                Speed = current.LinkSpeedAndPitch ? Math.Pow(2d, pitch / 12d) : current.Speed,
+                Pitch = pitch
+            });
+        }
+    }
+
+    /// <summary>内蔵再生の速度と音程を連動させます。保存に成功した切替だけを適用します。</summary>
+    public bool LinkSpeedAndPitch
+    {
+        get => panelAudio.LinkSpeedAndPitch;
+        set
+        {
+            PlaybackPanelAudioSnapshot current = panelAudio;
+            if (value == current.LinkSpeedAndPitch || shutdownStarted
+                || !ShowsInternalAudioControls || !CanControlPlaybackSession) { return; }
+
+            try { playbackSettings.CommitLinkSpeedAndPitch(value); }
+            catch (Exception failure)
+            {
+                ReportPlaybackSettingsSaveFailure(failure);
+                RaisePropertyChanged(nameof(LinkSpeedAndPitch));
+                return;
+            }
+
+            SetPlaybackTuning(current, current with
+            {
+                Pitch = value ? 12d * Math.Log2(current.Speed) : current.Pitch,
+                LinkSpeedAndPitch = value
+            });
         }
     }
 
     private void ApplyBusVolumes(PlaybackPanelAudioSnapshot snapshot) =>
         (bmsPlayer as InternalBMSAutoPlayerSoundOnly)?.SetBusVolumes(snapshot.KeyVolume, snapshot.BgmVolume);
 
-    private void ApplyPlaybackTuning(PlaybackPanelAudioSnapshot snapshot) =>
-        (bmsPlayer as InternalBMSAutoPlayerSoundOnly)?.SetPlaybackTuning((float)snapshot.Speed, snapshot.Pitch);
+    private void SetPlaybackTuning(PlaybackPanelAudioSnapshot previous, PlaybackPanelAudioSnapshot next)
+    {
+        panelAudio = next;
+        (bmsPlayer as InternalBMSAutoPlayerSoundOnly)?.SetPlaybackTuning(next.Speed, next.Pitch, next.LinkSpeedAndPitch);
+        if (previous.Speed != next.Speed) { RaisePropertyChanged(nameof(PlaybackSpeed)); }
+        if (previous.Pitch != next.Pitch) { RaisePropertyChanged(nameof(PlaybackPitch)); }
+        if (previous.LinkSpeedAndPitch != next.LinkSpeedAndPitch) { RaisePropertyChanged(nameof(LinkSpeedAndPitch)); }
+    }
 
     /// <summary>音量操作の最終値だけを保存し、保存失敗では表示と現在再生を最新の確定音量へ戻します。同値の終端通知は保存しません。</summary>
     internal void CompleteVolumeAdjustment()

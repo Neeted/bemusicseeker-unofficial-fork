@@ -130,9 +130,11 @@ internal sealed class PlaybackChartViewerAxes
     internal PlaybackChartViewerPoint Project(PlaybackDisplayPoint point)
         => new(new PlaybackChartViewerKey(point.Time, point.Beat), GameAt(point.Beat));
 
-    /// <summary>実際の描画高とDPIから、そのフレームの投影を決めます。</summary>
-    internal PlaybackChartViewerProjection At(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings, double referenceBpm)
+    /// <summary>描画高・DPI・現在の再生倍率から、曲座標を表示へ投影します。</summary>
+    internal PlaybackChartViewerProjection At(PlaybackClockFrame playback, double height, double dpi,
+        PlaybackChartViewerSettings settings, double referenceBpm)
     {
+        TimeSpan position = playback.Position;
         double judge = height * settings.JudgmentPercent / 100;
         double beat = settings.Mode == PlaybackChartViewerMode.Time ? double.NaN : BeatAt(position);
         double origin = settings.Mode switch
@@ -141,11 +143,12 @@ internal sealed class PlaybackChartViewerAxes
             PlaybackChartViewerMode.Beat => beat,
             _ => GameAt(beat),
         };
+        double effectiveBpm = referenceBpm * playback.Rate;
         double scale = settings.Mode switch
         {
-            PlaybackChartViewerMode.Time => settings.TimePixelsPerSecond,
+            PlaybackChartViewerMode.Time => settings.TimePixelsPerSecond / playback.Rate,
             PlaybackChartViewerMode.Beat => settings.BeatPixelsPerBeat,
-            _ when double.IsFinite(referenceBpm) && referenceBpm > 0 => judge / (referenceBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
+            _ when double.IsFinite(effectiveBpm) && effectiveBpm > 0 => judge / (effectiveBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
             _ => double.NaN,
         };
         return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.NoteThickness, beat);

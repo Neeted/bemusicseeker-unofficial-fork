@@ -16,12 +16,20 @@ namespace Ribbit.BMS;
 public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader : class, IImageLoader
 {
     // 制御lock内の遷移だけが書き換え、表示は一つの区間を読み取ります。
-    private sealed record ClockSegment(double OriginTicks, long OriginTimestamp, double Rate, long EndTicks, long Revision)
+    private sealed record ClockSegment(double OriginTicks, long OriginTimestamp, bool IsRunning, long EndTicks,
+        long Revision, PlaybackRateTimeline Rates)
     {
         /// <summary>曲内時刻の端数を保ち、曲末または有効なループのBに収めます。</summary>
         internal double PositionTicksAt(long timestamp) =>
-            System.Math.Min(EndTicks, OriginTicks + (System.Math.Max(0L, timestamp - OriginTimestamp)
-                * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency) * Rate));
+            System.Math.Min(EndTicks, OriginTicks + (IsRunning
+                ? System.Math.Max(0L, timestamp - OriginTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency) * Rates.Rate
+                : 0));
+
+        internal TimeSpan PositionAt(long timestamp)
+        {
+            double positionTicks = PositionTicksAt(timestamp);
+            return TimeSpan.FromTicks(positionTicks >= EndTicks ? EndTicks : (long)positionTicks);
+        }
     }
 
     private sealed class BgaNoteQueue(IEnumerable<BMSFile.Chart.Note> source, Lr2PlaybackClock lr2Clock)
@@ -49,8 +57,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
     private TimeSpan musicDuration;
 
-    private float playbackRate = 1f;
-
     private TimeSpan bgaDuration;
 
     protected Func<TimeSpan> durationProvider;
@@ -61,7 +67,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
     private readonly BMSPlayerDisplayIndex displayIndex;
     private readonly Func<long> getTimestamp = Stopwatch.GetTimestamp;
-    private ClockSegment clock = new(0, 0, 0, 0, 0);
+    private ClockSegment clock = new(0, 0, false, 0, 0, new PlaybackRateTimeline(1));
 
     private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
 
@@ -203,9 +209,15 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     {
         long now = getTimestamp();
         ClockSegment segment = Volatile.Read(ref clock);
-        double positionTicks = segment.PositionTicksAt(now);
-        long boundedTicks = positionTicks >= segment.EndTicks ? segment.EndTicks : (long)positionTicks;
-        return (TimeSpan.FromTicks(boundedTicks), segment.Revision);
+        return (segment.PositionAt(now), segment.Revision);
+    }
+
+    /// <summary>描画用の位置・シーク世代・再生倍率の履歴を同じ時計区間から取得します。</summary>
+    internal PlaybackClockFrame GetPlaybackFrame()
+    {
+        long now = getTimestamp();
+        ClockSegment segment = Volatile.Read(ref clock);
+        return new PlaybackClockFrame(segment.PositionAt(now), segment.Revision, segment.Rates);
     }
 
     private long ClockEndTicks =>
@@ -217,20 +229,23 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         if (clock.EndTicks != endTicks)
         {
             long now = getTimestamp();
-            PublishClock(clock.PositionTicksAt(now), now, clock.Rate, endTicks, clock.Revision);
+            PublishClock(clock.PositionTicksAt(now), now, clock.IsRunning, endTicks, clock.Revision);
         }
     }
 
-    private void PublishClock(double originTicks, long timestamp, double rate, long endTicks, long revision) =>
-        Volatile.Write(ref clock, new ClockSegment(originTicks, timestamp, rate, endTicks, revision));
+    private void PublishClock(double originTicks, long timestamp, bool isRunning, long endTicks, long revision)
+    {
+        PlaybackRateTimeline rates = revision == clock.Revision ? clock.Rates : new PlaybackRateTimeline(clock.Rates.Rate);
+        Volatile.Write(ref clock, new ClockSegment(originTicks, timestamp, isRunning, endTicks, revision, rates));
+    }
 
     /// <summary>制御ロック内で現在の区間を凍結し、出力を止める間は曲内時刻を保持します。</summary>
     protected void FreezePlaybackClock()
     {
-        if (clock.Rate != 0)
+        if (clock.IsRunning)
         {
             long now = getTimestamp();
-            PublishClock(clock.PositionTicksAt(now), now, 0, clock.EndTicks, clock.Revision);
+            PublishClock(clock.PositionTicksAt(now), now, false, clock.EndTicks, clock.Revision);
         }
     }
 
@@ -268,27 +283,31 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         }
     }
 
+    /// <summary>従来のプレイヤーAPIで再生倍率を設定・取得します。</summary>
     public virtual float PlaybackRate
     {
-        get
-        {
-            lock (playbackControlSync)
-            {
-                return playbackRate;
-            }
-        }
+        get => (float)PlaybackRateCore;
+        set => PlaybackRateCore = value;
+    }
+
+    /// <summary>音声側で確定した再生倍率を、曲内時計へ倍精度のまま反映します。</summary>
+    protected double PlaybackRateCore
+    {
+        get => Volatile.Read(ref clock).Rates.Rate;
         set
         {
             lock (playbackControlSync)
             {
-                if (playbackRate != value && !(value <= 0f))
+                if (clock.Rates.Rate != value && !(value <= 0))
                 {
-                    playbackRate = value;
-                    if (clock.Rate != 0)
+                    long now = getTimestamp();
+                    double position = clock.PositionTicksAt(now);
+                    Volatile.Write(ref clock, clock with
                     {
-                        long now = getTimestamp();
-                        PublishClock(clock.PositionTicksAt(now), now, value, clock.EndTicks, clock.Revision);
-                    }
+                        OriginTicks = position,
+                        OriginTimestamp = now,
+                        Rates = clock.Rates.ChangeAt(position, value),
+                    });
                 }
             }
         }
@@ -486,7 +505,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         RebuildPlaybackAt(time);
         PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, keepLoop);
         // 音声と譜面を再構築してから、移動先と新世代を同時に公開します。
-        PublishClock(time.Ticks, getTimestamp(), PlayState == PlayState.Playing ? playbackRate : 0,
+        PublishClock(time.Ticks, getTimestamp(), PlayState == PlayState.Playing,
             ClockEndTicks, clock.Revision + 1);
     }
 
@@ -616,7 +635,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             lock (playbackControlSync)
             {
                 ResetPlaybackState();
-                PublishClock(0, getTimestamp(), 0, Duration.Ticks, clock.Revision + 1);
+                PublishClock(0, getTimestamp(), false, Duration.Ticks, clock.Revision + 1);
             }
         }
 
@@ -671,7 +690,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             PublishPracticeState();
             if (PlayState == PlayState.Playing)
             {
-                PublishClock(clock.OriginTicks, getTimestamp(), playbackRate, clock.EndTicks, clock.Revision);
+                PublishClock(clock.OriginTicks, getTimestamp(), true, clock.EndTicks, clock.Revision);
             }
         }
     }
@@ -707,7 +726,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 ClearPracticeState();
                 OnPlaybackStarting();
                 PlayState = PlayState.Playing;
-                PublishClock(currentTime.Ticks, getTimestamp(), playbackRate, ClockEndTicks, clock.Revision + 1);
+                PublishClock(currentTime.Ticks, getTimestamp(), true, ClockEndTicks, clock.Revision + 1);
                 taskTokenSource = new CancellationTokenSource();
                 CancellationToken token = taskTokenSource.Token;
                 // tokenはTaskの開始条件にせず、開始前取消でも本体の後処理を必ず通します。

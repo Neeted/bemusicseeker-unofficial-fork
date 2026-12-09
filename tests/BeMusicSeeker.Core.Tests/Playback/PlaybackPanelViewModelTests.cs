@@ -5952,7 +5952,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.IsTrue(panel.ShowsInternalAudioControls);
             await panel.ReplacePlayerAsync(PlaybackPracticeTestSupport.CreatePlayer());
             Assert.IsFalse(panel.UsesUbMplay);
-            Assert.AreEqual((0.75d, -4), (panel.PlaybackSpeed, panel.PlaybackPitch));
+            Assert.AreEqual((0.75d, -4d), (panel.PlaybackSpeed, panel.PlaybackPitch));
         }
         finally
         {

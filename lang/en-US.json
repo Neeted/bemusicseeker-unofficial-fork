@@ -600,6 +600,7 @@
   "Playback_audio_bgm": "BGM",
   "Playback_audio_speed": "SPEED",
   "Playback_audio_pitch": "PITCH",
+  "Playback_audio_link_speed_pitch": "Link speed and pitch",
   "Player_PracticePreviousMeasure": "Previous measure",
   "Player_PracticeNextMeasure": "Next measure",
   "Player_Use": "BMS player: ",

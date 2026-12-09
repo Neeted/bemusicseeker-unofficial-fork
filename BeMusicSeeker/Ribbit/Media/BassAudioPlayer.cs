@@ -1724,23 +1724,47 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             using (SessionLifecycle.Enter())
             {
-                SetTempoChangeCore(speed, changeFreq);
+                if (!SessionLifecycle.IsActive)
+                {
+                    return;
+                }
+                if ((double)speed < 0.05 || speed > 50f)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(speed));
+                }
+                if (speed == 1f)
+                {
+                    ResetTempoChangeCore();
+                    return;
+                }
+                EnsureTempoStream();
+                if (changeFreq)
+                {
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency, speed * GetInputFrequency());
+                }
+                else
+                {
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, 100f * (speed - 1f));
+                }
+                playbackRate = speed;
             }
         }
     }
 
-    /// <summary>BMS再生の同じテンポストリームに速度と半音単位の音程を適用します。等倍でもストリームを維持します。</summary>
+    /// <summary>BMSの合流済み出力に速度と音程を適用します。等倍でも同じテンポストリームを維持します。</summary>
     /// <param name="speed">譜面時間に対する再生速度（0.05〜50倍）です。</param>
-    /// <param name="pitch">元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="pitch">独立モードでの元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="linkSpeedAndPitch">連動モードでは速度を周波数に適用し、テンポと音程の補正を中立にします。</param>
     /// <param name="hasReservedInput">指定時は出力取得を止めた区間で入力の予約完了を判定します。</param>
-    /// <returns>両属性を適用した場合は true、追加予約が必要な場合は false です。</returns>
-    internal static bool SetBmsTempoChange(float speed, int pitch = 0, Func<bool>? hasReservedInput = null)
+    /// <returns>全属性を適用した場合は true、追加予約が必要な場合は false です。</returns>
+    internal static bool SetBmsTempoChange(double speed, double pitch = 0, bool linkSpeedAndPitch = false,
+        Func<bool>? hasReservedInput = null)
     {
-        if (!float.IsFinite(speed) || speed < 0.05f || speed > 50f)
+        if (!double.IsFinite(speed) || speed < 0.05d || speed > 50d)
         {
             throw new ArgumentOutOfRangeException(nameof(speed));
         }
-        if (pitch is < -12 or > 12)
+        if (!double.IsFinite(pitch) || pitch is < -12 or > 12)
         {
             throw new ArgumentOutOfRangeException(nameof(pitch));
         }
@@ -1763,11 +1787,17 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
                     {
                         return false;
                     }
-                    SetTempoChangeCore(speed, changeFreq: false, pitch);
+                    EnsureTempoStream();
+                    float inputFrequency = GetInputFrequency();
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency,
+                        linkSpeedAndPitch ? (float)(inputFrequency * speed) : inputFrequency);
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, linkSpeedAndPitch ? 0f : (float)(100d * (speed - 1d)));
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Pitch, linkSpeedAndPitch ? 0f : (float)pitch);
+                    playbackRate = (float)speed;
                 }
                 catch
                 {
-                    // 一方の属性だけが変わった出力を次の取得へ渡さない。
+                    // 属性を一部だけ変更した出力を次の取得へ渡さない。
                     session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
                     throw;
                 }
@@ -1776,64 +1806,43 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         }
     }
 
-    private static void SetTempoChangeCore(float speed, bool changeFreq, int? pitch = null)
+    private static void EnsureTempoStream()
     {
-        if (!SessionLifecycle.IsActive)
+        if (tempoChanger != 0)
         {
             return;
         }
-        if ((double)speed < 0.05 || speed > 50f)
+        BassFlags flags = BassFlags.Decode;
+        switch (DriverType)
         {
-            throw new ArgumentOutOfRangeException("speed");
+            case DeviceDriver.NULL_DEVICE:
+            case DeviceDriver.WASAPI_SHARED:
+            case DeviceDriver.WASAPI_EXCLUSIVE:
+            case DeviceDriver.ASIO:
+                outputMixer = (tempoChanger = BassFx.TempoCreate(inputMixer, flags));
+                if (outputMixer == 0)
+                {
+                    Errors error = Bass.LastError;
+                    throw new Exception("BASS_FX_TempoCreate failed: " + BassNativeErrorFormatter.Format(error));
+                }
+                CurrentSession.TrackOutputHandle(outputMixer);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException();
         }
-        if (speed == 1f && pitch == null)
+        SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, TempoSequenceMilliseconds);
+        SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, TempoSeekWindowMilliseconds);
+    }
+
+    private static float GetInputFrequency()
+    {
+        if (!Bass.ChannelGetAttribute(inputMixer, ChannelAttribute.Frequency, out float value))
         {
-            ResetTempoChangeCore();
-            return;
+            Errors error = Bass.LastError;
+            throw new InvalidOperationException(
+                "BASS_ChannelGetAttribute(Frequency) failed: " + BassNativeErrorFormatter.Format(error));
         }
-        if (tempoChanger == 0)
-        {
-            BassFlags flags = BassFlags.Decode;
-            switch (DriverType)
-            {
-                case DeviceDriver.NULL_DEVICE:
-                case DeviceDriver.WASAPI_SHARED:
-                case DeviceDriver.WASAPI_EXCLUSIVE:
-                case DeviceDriver.ASIO:
-                    outputMixer = (tempoChanger = BassFx.TempoCreate(inputMixer, flags));
-                    if (outputMixer == 0)
-                    {
-                        Errors error = Bass.LastError;
-                        throw new Exception("BASS_FX_TempoCreate failed: " + BassNativeErrorFormatter.Format(error));
-                    }
-                    CurrentSession.TrackOutputHandle(outputMixer);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException();
-            }
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, TempoSequenceMilliseconds);
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, TempoSeekWindowMilliseconds);
-        }
-        if (changeFreq)
-        {
-            float value;
-            if (!Bass.ChannelGetAttribute(inputMixer, ChannelAttribute.Frequency, out value))
-            {
-                Errors error = Bass.LastError;
-                throw new InvalidOperationException(
-                    "BASS_ChannelGetAttribute(Frequency) failed: " + BassNativeErrorFormatter.Format(error));
-            }
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency, speed * value);
-        }
-        else
-        {
-            SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, 100f * (speed - 1f));
-        }
-        if (pitch is int semitones)
-        {
-            SetTempoAttribute(tempoChanger, ChannelAttribute.Pitch, semitones);
-        }
-        playbackRate = speed;
+        return value;
     }
 
     private static void SetTempoAttribute(int handle, ChannelAttribute attribute, float value)

@@ -1167,6 +1167,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Playback_audio_pitch" xml:space="preserve">
     <value>音程</value>
   </data>
+  <data name="Playback_audio_link_speed_pitch" xml:space="preserve">
+    <value>速度と音程を連動</value>
+  </data>
   <data name="Player_PracticePreviousMeasure" xml:space="preserve">
     <value>前の小節</value>
   </data>

@@ -608,6 +608,7 @@
   "Playback_audio_bgm": "BGM",
   "Playback_audio_speed": "再生速度",
   "Playback_audio_pitch": "音程",
+  "Playback_audio_link_speed_pitch": "速度と音程を連動",
   "Player_PracticePreviousMeasure": "前の小節",
   "Player_PracticeNextMeasure": "次の小節",
   "Player_Use": "使用するBMSプレイヤー: ",

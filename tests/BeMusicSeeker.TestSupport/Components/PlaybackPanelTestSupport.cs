@@ -151,6 +151,12 @@ internal static class PlaybackPanelTestSupport
         /// <inheritdoc />
         public void CommitBmsTimingMode(BmsPlaybackTimingMode value) => BmsTimingMode = value;
 
+        /// <inheritdoc />
+        public bool LinkSpeedAndPitch { get; private set; }
+
+        /// <inheritdoc />
+        public void CommitLinkSpeedAndPitch(bool value) => LinkSpeedAndPitch = value;
+
         /// <summary>保存先の代わりに保持するパネル表示状態です。</summary>
         public PlayerPanelState PlayerPanelState { get; set; }
 

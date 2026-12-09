@@ -18,7 +18,8 @@ namespace BeMusicSeeker.Models;
 /// <param name="BgmVolume">内蔵のBGMの音量です。</param>
 /// <param name="Speed">譜面時計の速度倍率です。</param>
 /// <param name="Pitch">音程の半音単位の変化量です。</param>
-internal sealed record PlaybackPanelAudioSnapshot(int MasterVolume, int KeyVolume, int BgmVolume, double Speed, int Pitch);
+/// <param name="LinkSpeedAndPitch">速度に応じて音程も変える連動モードです。</param>
+internal sealed record PlaybackPanelAudioSnapshot(int MasterVolume, int KeyVolume, int BgmVolume, double Speed, double Pitch, bool LinkSpeedAndPitch = false);
 
 public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INotifyPropertyChanged, INextSongPreloadPlayer
 {
@@ -527,7 +528,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                         NoteDensity = (int)_player.NoteDensity;
                         NoteDensityMax = (int)_player.NoteDensityMax;
                         Combo = _player.Combo;
-                        Bpm = (int)_player.CurrentBpm;
+                        Bpm = (int)(_player.CurrentBpm * _player.AppliedPlaybackRate);
                         Measure = _player.CurrentMeasure;
                         goto IL_01ff;
                     }
@@ -652,9 +653,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 MaxVoices = audioPlaybackRuntime.MaxVoices;
                 NoteDensity = (int)(releasedPlayer?.NoteDensity ?? 0.0);
                 NoteDensityMax = (int)(releasedPlayer?.NoteDensityMax ?? 0.0);
-                Bpm = (int)(releasedPlayer?.Chart.DisplayBpm ?? 0.0);
-                MinBpm = (int)(releasedPlayer?.Chart.DisplayMinBpm ?? 0.0);
-                MaxBpm = (int)(releasedPlayer?.Chart.DisplayMaxBpm ?? 0.0);
+                UpdateDisplayedBpm(releasedPlayer, resetToInitialBpm: true);
                 Total = releasedPlayer?.Chart.Total ?? 0.0;
                 Combo = releasedPlayer?.Combo ?? 0;
                 Notes = releasedPlayer?.Chart.TotalNoteCount ?? 0;
@@ -832,7 +831,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     bMSAutoPlayer.SetBusVolumes(panelAudio?.KeyVolume ?? settings.KeyVolume, panelAudio?.BgmVolume ?? settings.BgmVolume);
                     if (panelAudio != null)
                     {
-                        bMSAutoPlayer.SetPlaybackTuning((float)panelAudio.Speed, panelAudio.Pitch);
+                        bMSAutoPlayer.SetPlaybackTuning(panelAudio.Speed, panelAudio.Pitch, panelAudio.LinkSpeedAndPitch);
                     }
                     _player = bMSAutoPlayer;
                     Duration = bMSAutoPlayer.Duration;
@@ -845,9 +844,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     MaxVoices = audioPlaybackRuntime.MaxVoices;
                     NoteDensity = (int)bMSAutoPlayer.NoteDensity;
                     NoteDensityMax = (int)bMSAutoPlayer.NoteDensityMax;
-                    Bpm = (int)bMSAutoPlayer.CurrentBpm;
-                    MinBpm = (int)(bMSAutoPlayer.Chart.DisplayMinBpm);
-                    MaxBpm = (int)(bMSAutoPlayer.Chart.DisplayMaxBpm);
+                    UpdateDisplayedBpm(bMSAutoPlayer);
                     Total = bMSAutoPlayer.Chart.Total;
                     Combo = bMSAutoPlayer.Combo;
                     Notes = bMSAutoPlayer.Chart.TotalNoteCount;
@@ -1006,12 +1003,36 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         catch (Exception failure) { LogPlaybackDiagnostic(failure, "bus volumes"); }
     }
 
-    /// <summary>現在曲の速度と音程を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
-    internal void SetPlaybackTuning(float speed, int pitch)
+    /// <summary>現在曲の速度・音程・連動を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
+    internal void SetPlaybackTuning(double speed, double pitch, bool linkSpeedAndPitch = false)
     {
         BMSAutoPlayer player;
         lock (_sharedObjectLock) { player = _player; }
-        try { player?.SetPlaybackTuning(speed, pitch); }
+        if (player == null)
+        {
+            return;
+        }
+
+        try
+        {
+            player.SetPlaybackTuning(speed, pitch, linkSpeedAndPitch);
+            lock (_sharedObjectLock)
+            {
+                if (ReferenceEquals(_player, player))
+                {
+                    UpdateDisplayedBpm(player);
+                }
+            }
+        }
         catch (Exception failure) { LogPlaybackDiagnostic(failure, "playback tuning"); }
+    }
+
+    private void UpdateDisplayedBpm(BMSAutoPlayer player, bool resetToInitialBpm = false)
+    {
+        double rate = player?.AppliedPlaybackRate ?? 1d;
+        double bpm = (resetToInitialBpm ? player?.Chart.DisplayBpm : player?.CurrentBpm) ?? 0d;
+        Bpm = (int)(bpm * rate);
+        MinBpm = (int)((player?.Chart.DisplayMinBpm ?? 0d) * rate);
+        MaxBpm = (int)((player?.Chart.DisplayMaxBpm ?? 0d) * rate);
     }
 }

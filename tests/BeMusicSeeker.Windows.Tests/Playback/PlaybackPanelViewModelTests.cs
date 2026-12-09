@@ -198,8 +198,8 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>内蔵の実再生設定から各音量と再生速度・音程を操作し、許可範囲の端とキーの刻み、音量の操作終端での保存を確認します。</summary>
-    /// <remarks>実Viewと実ViewModelの双方向Binding・完了イベントを動かし、保存結果は独立に設定を開いて確認します。音声出力は既存の代替を使います。</remarks>
+    /// <summary>内蔵の実再生設定から速度・音程・連動を操作し、刻みのない実効値と丸めた表示、解除後の保持、音量の操作終端での保存を確認します。</summary>
+    /// <remarks>実PopupでSliderの双方向Binding、CheckBoxと音量の完了イベントを動かします。保存結果は独立に設定を開いて確認し、音声出力は既存の代替を使います。</remarks>
     [TestMethod]
     [DoNotParallelize]
     public void PlaybackPanelView_InternalAudioMenuAdjustsControlsAndCommitsBusVolumes()
@@ -212,7 +212,11 @@ public sealed class PlaybackPanelViewModelTests
             Settings settings = TestSettingsFactory.OpenSettings(path);
             settings.Commit((nameof(Settings.uBMplayVolume), 38),
                 (nameof(Settings.InternalPlayerKeyVolume), 67), (nameof(Settings.InternalPlayerBgmVolume), 82));
-            PlaybackPanelViewModel panel = CreatePanel(testSettings, PlaybackPracticeTestSupport.CreatePlayer(), new SettingsPlaybackSettingsStore(() => settings));
+            var saveFailures = new List<Exception>();
+            var panel = new PlaybackPanelViewModel(PlaybackPracticeTestSupport.CreatePlayer(), new ImmediatePlaybackUiDispatcher(),
+                new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => settings),
+                new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(),
+                reportSettingsSaveFailure: saveFailures.Add);
             var view = new PlaybackPanelView { DataContext = panel };
             var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
             var popup = (Popup)view.FindName("playerSettingsPopup");
@@ -240,11 +244,58 @@ public sealed class PlaybackPanelViewModelTests
                 Slider.MaximizeValue.Execute(null, speed);
                 Assert.AreEqual(2.00, panel.PlaybackSpeed, 0.001);
                 Slider.MinimizeValue.Execute(null, pitch);
-                Assert.AreEqual(-12, panel.PlaybackPitch);
+                Assert.AreEqual(-12d, panel.PlaybackPitch);
                 Slider.IncreaseSmall.Execute(null, pitch);
-                Assert.AreEqual(-11, panel.PlaybackPitch);
+                Assert.AreEqual(-11d, panel.PlaybackPitch);
                 Slider.MaximizeValue.Execute(null, pitch);
-                Assert.AreEqual(12, panel.PlaybackPitch);
+                Assert.AreEqual(12d, panel.PlaybackPitch);
+
+                var link = (CheckBox)view.FindName("playerLinkSpeedAndPitchCheckBox");
+                var speedValue = (TextBlock)view.FindName("playerPlaybackSpeedValue");
+                var pitchValue = (TextBlock)view.FindName("playerPlaybackPitchValue");
+                var toggleLink = (IToggleProvider)new ToggleButtonAutomationPeer(link);
+                Assert.AreEqual(false, link.IsChecked);
+                speed.SetCurrentValue(Slider.ValueProperty, 1.10d);
+                toggleLink.Toggle();
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(true, link.IsChecked);
+                Assert.IsTrue(TestSettingsFactory.OpenSettings(path).InternalPlayerLinkSpeedAndPitch);
+                Assert.AreEqual(1.10d, panel.PlaybackSpeed, 1e-12);
+                Assert.AreEqual(1.6500422849992202d, panel.PlaybackPitch, 1e-12);
+                Assert.AreEqual(panel.PlaybackPitch, pitch.Value, 1e-12);
+                string pitchSeparator = pitchValue.Language.GetSpecificCulture().NumberFormat.NumberDecimalSeparator;
+                Assert.AreEqual($"+1{pitchSeparator}65", pitchValue.Text);
+
+                pitch.SetCurrentValue(Slider.ValueProperty, 0d);
+                Slider.IncreaseSmall.Execute(null, pitch);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(1d, panel.PlaybackPitch);
+                Assert.AreEqual(1.0594630943592953d, panel.PlaybackSpeed, 1e-12);
+                Assert.AreEqual(panel.PlaybackSpeed, speed.Value, 1e-12);
+                string speedSeparator = speedValue.Language.GetSpecificCulture().NumberFormat.NumberDecimalSeparator;
+                Assert.AreEqual($"1{speedSeparator}06×", speedValue.Text);
+
+                toggleLink.Toggle();
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(false, link.IsChecked);
+                Assert.IsFalse(TestSettingsFactory.OpenSettings(path).InternalPlayerLinkSpeedAndPitch);
+                Slider.DecreaseSmall.Execute(null, pitch);
+                Assert.AreEqual(0d, panel.PlaybackPitch);
+                Assert.AreEqual(1.0594630943592953d, panel.PlaybackSpeed, 1e-12);
+                Assert.AreEqual(panel.PlaybackSpeed, speed.Value, 1e-12);
+
+                FileAttributes attributes = File.GetAttributes(path);
+                File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+                try
+                {
+                    toggleLink.Toggle();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsInstanceOfType<PortableSettingsException>(saveFailures.Single());
+                    Assert.AreEqual(false, link.IsChecked);
+                    Assert.AreEqual(0d, pitch.Value);
+                    Assert.AreEqual(1.0594630943592953d, speed.Value, 1e-12);
+                }
+                finally { File.SetAttributes(path, attributes); }
 
                 key.SetCurrentValue(Slider.ValueProperty, 43d);
                 Assert.AreEqual(43, panel.KeyVolume);
@@ -2403,10 +2454,10 @@ public sealed class PlaybackPanelViewModelTests
     {
         var volume = (Slider)view.FindName("playerVolumeSlider");
         Assert.AreEqual(master, volume.IsVisible && volume.IsEnabled);
-        foreach (string name in new[] { "playerKeyVolumeSlider", "playerBgmVolumeSlider", "playerPlaybackSpeedSlider", "playerPlaybackPitchSlider" })
+        foreach (string name in new[] { "playerKeyVolumeSlider", "playerBgmVolumeSlider", "playerPlaybackSpeedSlider", "playerPlaybackPitchSlider", "playerLinkSpeedAndPitchCheckBox" })
         {
-            var slider = (Slider)view.FindName(name);
-            Assert.AreEqual(internalControls, slider.IsVisible && slider.IsEnabled, name);
+            var control = (Control)view.FindName(name);
+            Assert.AreEqual(internalControls, control.IsVisible && control.IsEnabled, name);
         }
     }
 

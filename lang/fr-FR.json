@@ -600,6 +600,7 @@
   "Playback_audio_bgm": "Fond sonore",
   "Playback_audio_speed": "Vitesse",
   "Playback_audio_pitch": "Hauteur",
+  "Playback_audio_link_speed_pitch": "Lier la vitesse et la hauteur",
   "Player_PracticePreviousMeasure": "Mesure précédente",
   "Player_PracticeNextMeasure": "Mesure suivante",
   "Player_Use": "Lecteur BMS : ",

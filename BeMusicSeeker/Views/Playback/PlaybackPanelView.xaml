@@ -387,6 +387,7 @@
                       <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                       </Grid.RowDefinitions>
                       <TextBlock x:Name="playerPlaybackSpeedLabel" Style="{StaticResource AudioLabelStyle}"
                                  Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_speed, Mode=OneWay}" />
@@ -401,7 +402,11 @@
                               Style="{StaticResource AudioSliderStyle}" Minimum="-12" Maximum="12" SmallChange="1" LargeChange="6" TickFrequency="1" IsSnapToTickEnabled="True"
                               Value="{Binding PlaybackPitch, Mode=TwoWay}" />
                       <TextBlock x:Name="playerPlaybackPitchValue" Grid.Row="1" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
-                                 Text="{Binding PlaybackPitch, StringFormat={}{0:+0;−0;0}}" />
+                                 Text="{Binding PlaybackPitch, StringFormat={}{0:+0.##;−0.##;0}}" />
+                      <CheckBox x:Name="playerLinkSpeedAndPitchCheckBox" Grid.Row="2" Grid.ColumnSpan="3"
+                                AutomationProperties.AutomationId="PlaybackLinkSpeedAndPitch" Style="{StaticResource App.Canonical.CheckBoxStyle}"
+                                Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_link_speed_pitch, Mode=OneWay}"
+                                IsChecked="{Binding LinkSpeedAndPitch, Mode=TwoWay}" />
                     </Grid>
                   </Grid>
                   <StackPanel Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">

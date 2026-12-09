@@ -600,6 +600,7 @@
   "Playback_audio_bgm": "背景音",
   "Playback_audio_speed": "播放速度",
   "Playback_audio_pitch": "音高",
+  "Playback_audio_link_speed_pitch": "連動速度與音高",
   "Player_PracticePreviousMeasure": "上一小節",
   "Player_PracticeNextMeasure": "下一小節",
   "Player_Use": "BMS 播放器：",

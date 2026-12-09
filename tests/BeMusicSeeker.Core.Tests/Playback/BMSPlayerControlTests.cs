@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -379,12 +380,13 @@ public sealed class BMSPlayerControlTests
 
                 (TimeSpan Position, long Revision) AssertSample(long expectedRevision)
                 {
-                    (TimeSpan Position, long Revision) sample = player.GetPlaybackPosition();
+                    PlaybackClockFrame sample = player.GetPlaybackFrame();
                     long expectedTicks = (long)(clock.Read() * (decimal)TimeSpan.TicksPerSecond / Stopwatch.Frequency * 1.25m);
                     Assert.AreEqual(expectedRevision, sample.Revision);
+                    Assert.AreEqual(1.25, sample.Rate);
                     Assert.IsTrue(Math.Abs(expectedTicks - sample.Position.Ticks) <= 1,
                         $"expected {expectedTicks} ticks, actual {sample.Position.Ticks}");
-                    return sample;
+                    return (sample.Position, sample.Revision);
                 }
             });
             ConcurrencyProbe.AssertCompletesWhileHeld(samples, "制御tick保留中の長時間の表示時計", playback);
@@ -426,6 +428,107 @@ public sealed class BMSPlayerControlTests
         (TimeSpan Position, long Revision) stopped = player.GetPlaybackPosition();
         clock.Advance(TimeSpan.FromSeconds(30));
         Assert.AreEqual(stopped, player.GetPlaybackPosition());
+    }
+
+    /// <summary>短音と長いLNの実経過を倍率切替・一時停止・シークで照合し、停止位置の拍グローを保ちます。</summary>
+    [TestMethod]
+    public async Task ViewerEffectsUseElapsedPlaybackAcrossRateChangesPauseAndSeek()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("effect-clock.bmson");
+        File.WriteAllText(path, """
+            {"info":{"init_bpm":120,"resolution":1000},
+             "sound_channels":[{"name":"key.wav","notes":[
+               {"x":1,"y":200},{"x":2,"y":0,"l":8000,"t":1},{"x":3,"y":340}]}]}
+            """);
+        var clock = new ManualPlaybackTimestamp();
+        using var player = new PlaybackProbe(PlaybackChart.Load(path), clock: clock);
+        var data = new PlaybackChartViewerData(player.Chart.CreateDisplayData());
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            ShowKeyBeam = true,
+            ShowHitGlow = true,
+            ShowHitExplosion = true,
+            ShowJudgmentText = true,
+        };
+        var layout = new PlaybackChartViewerLanes(new PlaybackChartViewerPlacement(data.LaneMode, settings), settings);
+        var frame = new PlaybackChartViewerFrame();
+        Task playback = player.Start();
+        try
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(150));
+            player.PlaybackRate = 2;
+            clock.Advance(TimeSpan.FromMilliseconds(30));
+            PlaybackClockFrame beforePause = player.GetPlaybackFrame();
+            Assert.AreEqual(2d, beforePause.Rate);
+            Assert.AreEqual(0.21, beforePause.Position.TotalSeconds, 1e-6);
+            Read(beforePause);
+            AssertEffects(0.08, 0.08, 0.18, 0.02);
+            Assert.AreEqual(0.42, frame.GlowPhase.GetValueOrDefault(), 1e-6);
+
+            player.Pause();
+            player.PlaybackRate = 0.75f;
+            player.PlaybackRate = 0.5f;
+            clock.Advance(TimeSpan.FromSeconds(8));
+            PlaybackClockFrame paused = player.GetPlaybackFrame();
+            Assert.AreEqual(beforePause.Position, paused.Position);
+            Assert.AreEqual(beforePause.Revision, paused.Revision);
+            Assert.AreEqual(0.5, paused.Rate);
+            Read(paused);
+            AssertEffects(0.08, 0.08, 0.18, 0.02);
+            Assert.AreEqual(0.42, frame.GlowPhase.GetValueOrDefault(), 1e-6);
+
+            player.Pause();
+            clock.Advance(TimeSpan.FromMilliseconds(80));
+            Read(player.GetPlaybackFrame());
+            AssertEffects(double.PositiveInfinity, 0.16, 0.26, 0.10);
+
+            clock.Advance(TimeSpan.FromMilliseconds(420));
+            Read(player.GetPlaybackFrame());
+            Assert.IsEmpty(frame.Judgments);
+            Assert.AreEqual(0.68, Held().PressAge, 1e-6);
+            Assert.HasCount(1, frame.Effects);
+
+            player.CurrentTime = TimeSpan.FromMilliseconds(210);
+            PlaybackClockFrame sought = player.GetPlaybackFrame();
+            Assert.AreEqual(paused.Revision + 1, sought.Revision);
+            Read(sought);
+            AssertEffects(double.PositiveInfinity, 0.22, 0.42, 0.08);
+
+            Read(beforePause);
+            AssertEffects(0.08, 0.08, 0.18, 0.02);
+        }
+        finally
+        {
+            player.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+        }
+
+        void Read(PlaybackClockFrame sample) => data.Collect(sample, 256, 1, settings, frame, layout);
+
+        PlaybackChartViewerEffectAt Held()
+        {
+            PlaybackChartViewerEffectAt held = frame.Effects.Single(effect => effect.Lane == 2);
+            Assert.IsTrue(held.IsHeld);
+            return held;
+        }
+
+        void AssertEffects(double pressAge, double hitAge, double holdAge, double judgmentAge)
+        {
+            PlaybackChartViewerEffectAt tap = frame.Effects.Single(effect => effect.Lane == 1);
+            if (double.IsPositiveInfinity(pressAge))
+            {
+                Assert.IsTrue(double.IsPositiveInfinity(tap.PressAge));
+            }
+            else
+            {
+                Assert.AreEqual(pressAge, tap.PressAge, 1e-6);
+            }
+            Assert.AreEqual(hitAge, tap.HitAge, 1e-6);
+            Assert.AreEqual(holdAge, Held().PressAge, 1e-6);
+            Assert.AreEqual(judgmentAge, frame.Judgments.Single().Age, 1e-6);
+        }
     }
 
     /// <summary>開始準備に失敗した場合はtickを始めず元失敗を返し、一回cleanupして停止する。</summary>
@@ -704,7 +807,7 @@ public sealed class BMSPlayerControlTests
         }
     }
 
-    /// <summary>曲末より手前のBを過ぎても保留中の制御tickが終わるまではBと旧世代を保ち、折返しでAと新世代を同時に公開します。</summary>
+    /// <summary>Bで旧世代の時刻と演出を保ち、Aに折り返すと新世代と到着倍率で復元した実経過を同時に公開します。</summary>
     [TestMethod]
     public async Task FrameClockHoldsLoopEndUntilControlTickFoldsToStart()
     {
@@ -723,7 +826,7 @@ public sealed class BMSPlayerControlTests
             });
         var loopStart = TimeSpan.FromSeconds(2);
         var loopEnd = TimeSpan.FromSeconds(4);
-        Task<(TimeSpan Position, long Revision)>? sample = null;
+        Task<PlaybackClockFrame>? sample = null;
         Task playback = player.Start();
         try
         {
@@ -735,6 +838,7 @@ public sealed class BMSPlayerControlTests
             player.SetLoopEnabled(true);
             player.CurrentTime = loopStart;
             long revision = player.GetPlaybackPosition().Revision;
+            player.PlaybackRate = 2;
 
             Volatile.Write(ref holdTick, true);
             player.Pause();
@@ -742,15 +846,19 @@ public sealed class BMSPlayerControlTests
             Assert.AreEqual(loopStart, await tickEntered.Task);
 
             // 曲末には届かない5秒まで進め、未折返しの時刻を制御lockの外から採ります。
-            clock.Advance(TimeSpan.FromSeconds(3));
-            sample = ConcurrencyProbe.StartDedicated(player.GetPlaybackPosition);
+            clock.Advance(TimeSpan.FromSeconds(1.5));
+            sample = ConcurrencyProbe.StartDedicated(player.GetPlaybackFrame);
             ConcurrencyProbe.AssertCompletesWhileHeld(sample, "制御tick保留中の反復区間の表示時計", playback);
-            Assert.AreEqual((loopEnd, revision), await sample);
+            PlaybackClockFrame atEnd = await sample;
+            Assert.AreEqual((loopEnd, revision), (atEnd.Position, atEnd.Revision));
+            Assert.AreEqual(2d, atEnd.AgeSince(TimeSpan.FromSeconds(1)), 1e-6);
 
             tickRelease.Set();
             await TestUiDispatcherHost.AwaitNotificationAsync(foldedTick.Task, playback, "反復区間の折返し");
             Assert.AreEqual(loopStart, await foldedTick.Task);
-            Assert.AreEqual((loopStart, revision + 1), player.GetPlaybackPosition());
+            PlaybackClockFrame folded = player.GetPlaybackFrame();
+            Assert.AreEqual((loopStart, revision + 1), (folded.Position, folded.Revision));
+            Assert.AreEqual(0.5, folded.AgeSince(TimeSpan.FromSeconds(1)), 1e-6);
             Assert.IsFalse(playback.IsCompleted);
         }
         finally

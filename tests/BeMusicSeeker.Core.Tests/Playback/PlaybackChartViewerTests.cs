@@ -20,7 +20,7 @@ public sealed partial class PlaybackChartViewerTests
         BeatPixelsPerBeat = 32,
     };
 
-    /// <summary>主BPMが120の採用譜面で、STOP中の三方式の打点位置と、4拍と2拍の小節の位置を手計算値と照合します。</summary>
+    /// <summary>主BPMが120の採用譜面で、STOP中の三方式の打点位置と倍率による距離の変化を照合します。</summary>
     [TestMethod]
     public void AxesKeepTheirOwnUnitsAndStopBehavior()
     {
@@ -42,10 +42,13 @@ public sealed partial class PlaybackChartViewerTests
         PlaybackChartViewerFrame time = Read(data, PlaybackChartViewerMode.Time, 1.5);
         AssertPositions(time, (1, 142), (2, 132), (3, 127), (7, 242));
         AssertPositions(Read(data, PlaybackChartViewerMode.Time, 1.75), (1, 162), (2, 152), (3, 147));
+        AssertPositions(Read(data, PlaybackChartViewerMode.Game, 1.75, rate: 2), (1, 144), (2, 144), (3, 168));
+        AssertPositions(Read(data, PlaybackChartViewerMode.Time, 1.75, rate: 2), (1, 177), (2, 172), (3, 169.5));
 
         PlaybackChartViewerFrame beat = Read(data, PlaybackChartViewerMode.Beat, 1.5);
         AssertPositions(beat, (1, 176), (2, 160), (3, 152), (7, 200));
         AssertPositions(Read(data, PlaybackChartViewerMode.Beat, 1.75), (1, 176), (2, 160), (3, 152));
+        AssertPositions(Read(data, PlaybackChartViewerMode.Beat, 1.75, rate: 2), (1, 176), (2, 160), (3, 152));
         double[] measures = beat.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Measure)
             .OrderBy(mark => mark.Value).Select(mark => mark.Y).ToArray();
         CollectionAssert.AreEqual(new[] { 256d, 128d, 64d }, measures);
@@ -56,9 +59,11 @@ public sealed partial class PlaybackChartViewerTests
         AssertPositions(atMeasureStart, (1, 192));
     }
 
-    /// <summary>採用時計の4種類のBPMで、同じ1/4拍の位置が手計算した距離に変わります。</summary>
+    /// <summary>採用時計の4種類の基準BPMに各再生倍率を掛けたとき、同じ1/4拍が手計算の位置に来ます。</summary>
     [TestMethod]
-    public void GameTravelTimeUsesTheChosenReferenceBpm()
+    [DataRow(1d, 60d, 48d, 120d, 30d)]
+    [DataRow(2d, 30d, 24d, 60d, 15d)]
+    public void GameTravelTimeUsesTheChosenReferenceBpm(double rate, double start, double main, double minimum, double maximum)
     {
         var data = new PlaybackChartViewerData(Load("""
             {"info":{"init_bpm":120,"resolution":240},
@@ -69,13 +74,13 @@ public sealed partial class PlaybackChartViewerTests
         var frame = new PlaybackChartViewerFrame();
         foreach ((PlaybackChartViewerReferenceBpm reference, double distance) in new[]
         {
-            (PlaybackChartViewerReferenceBpm.Start, 60d),
-            (PlaybackChartViewerReferenceBpm.Main, 48d),
-            (PlaybackChartViewerReferenceBpm.Minimum, 120d),
-            (PlaybackChartViewerReferenceBpm.Maximum, 30d),
+            (PlaybackChartViewerReferenceBpm.Start, start),
+            (PlaybackChartViewerReferenceBpm.Main, main),
+            (PlaybackChartViewerReferenceBpm.Minimum, minimum),
+            (PlaybackChartViewerReferenceBpm.Maximum, maximum),
         })
         {
-            data.Collect(TimeSpan.Zero, 320, 1, PlaybackChartViewerSettings.Default with
+            data.Collect(new PlaybackClockFrame(TimeSpan.Zero, 0, new PlaybackRateTimeline(rate)), 320, 1, PlaybackChartViewerSettings.Default with
             {
                 JudgmentPercent = 75,
                 GameTravelMilliseconds = 500,
@@ -571,10 +576,11 @@ public sealed partial class PlaybackChartViewerTests
         return useLr2 ? PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2) : PlaybackChart.Load(path);
     }
 
-    private static PlaybackChartViewerFrame Read(PlaybackChartViewerData data, PlaybackChartViewerMode mode, double seconds)
+    private static PlaybackChartViewerFrame Read(PlaybackChartViewerData data, PlaybackChartViewerMode mode, double seconds, double rate = 1)
     {
         var frame = new PlaybackChartViewerFrame();
-        data.Collect(TimeSpan.FromSeconds(seconds), 256, 1, CoordinateSettings with { Mode = mode }, frame);
+        var playback = new PlaybackClockFrame(TimeSpan.FromSeconds(seconds), 0, new PlaybackRateTimeline(rate));
+        data.Collect(playback, 256, 1, CoordinateSettings with { Mode = mode }, frame);
         return frame;
     }
 

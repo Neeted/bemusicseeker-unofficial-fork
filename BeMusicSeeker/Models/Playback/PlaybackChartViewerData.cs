@@ -9,7 +9,7 @@ namespace BeMusicSeeker.Models;
 /// <summary>拍表示で小節線の間に置く補助線です。</summary>
 internal readonly record struct PlaybackChartViewerGridLine(double Y, bool IsBeat);
 
-/// <summary>レーンで直近に配送された押下と判定からの秒数、選ばれた押下が保持中かどうかです。</summary>
+/// <summary>レーンで直近に配送された押下と判定からの進行実秒、選ばれた押下が保持中かどうかです。</summary>
 internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, bool IsHeld)
 {
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
@@ -19,7 +19,7 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
     internal const double BombSeconds = 0.25;
 }
 
-/// <summary>判定群の最新打点からの秒数と、この時点で表示する共通コンボ値です。</summary>
+/// <summary>判定群の最新打点からの進行実秒と、この時点で表示する共通コンボ値です。</summary>
 internal readonly record struct PlaybackChartViewerJudgmentAt(int Group, double Age, long? Combo)
 {
     /// <summary>判定文字と数字が見える秒数です。</summary>
@@ -265,10 +265,16 @@ internal sealed class PlaybackChartViewerData
     /// <summary>演奏の基準表示に使う、採用譜面の元BPMです。</summary>
     internal PlaybackChartViewerSpeeds Speeds => Density.SpeedTimeline.Speeds;
 
-    /// <summary>最新時刻の描画に必要な幾何だけを、再利用可能な出力に集めます。判定の群と同時打点の順序には描画時の実配置を使います。</summary>
+    /// <summary>単独の描画用に、指定曲内時刻を等速で投影します。</summary>
     internal void Collect(TimeSpan position, double height, double dpi, PlaybackChartViewerSettings settings,
+        PlaybackChartViewerFrame frame, PlaybackChartViewerLanes? layout = null) =>
+        Collect(new PlaybackClockFrame(position), height, dpi, settings, frame, layout);
+
+    /// <summary>同じ再生時計から投影と演出を集めます。判定の群と同時打点の順序には描画時の実配置を使います。</summary>
+    internal void Collect(PlaybackClockFrame playback, double height, double dpi, PlaybackChartViewerSettings settings,
         PlaybackChartViewerFrame frame, PlaybackChartViewerLanes? layout = null)
     {
+        TimeSpan position = playback.Position;
         double referenceBpm = settings.ReferenceBpm switch
         {
             PlaybackChartViewerReferenceBpm.Start => Speeds.StartBpm,
@@ -276,7 +282,7 @@ internal sealed class PlaybackChartViewerData
             PlaybackChartViewerReferenceBpm.Minimum => Speeds.MinimumBpm,
             _ => Speeds.MainBpm,
         };
-        PlaybackChartViewerProjection view = axes.At(position, height, dpi, settings, referenceBpm);
+        PlaybackChartViewerProjection view = axes.At(playback, height, dpi, settings, referenceBpm);
         frame.Reset(settings, view);
         if (!IsSupported || !view.IsValid || height <= 0)
         {
@@ -324,7 +330,8 @@ internal sealed class PlaybackChartViewerData
                 frame.HeldLongs.Add(new PlaybackChartViewerBody(lane.Lane, top, view.Judge));
             }
 
-            double press = showBeam ? LastAge(lane.Presses, position) : double.PositiveInfinity;
+            int pressIndex = showBeam ? LatestIndex(lane.Presses, position) : -1;
+            double press = pressIndex >= 0 ? playback.AgeSince(lane.Presses[pressIndex]) : double.PositiveInfinity;
             if (press >= PlaybackChartViewerEffectAt.TransientPressSeconds)
             {
                 press = double.PositiveInfinity;
@@ -332,10 +339,10 @@ internal sealed class PlaybackChartViewerData
 
             // 同じレーンに複数の押下があれば、描画時間内の最後の押下を使います。
             double heldAge = showBeam && held is { } active
-                ? (position - active.Start.Key.Time).TotalSeconds : double.PositiveInfinity;
+                ? playback.AgeSince(active.Start.Key.Time) : double.PositiveInfinity;
             bool isHeld = double.IsFinite(heldAge) && heldAge <= press;
             int hitIndex = showBomb || judgmentLayout != null ? LatestIndex(lane.Hits, position) : -1;
-            double hitAge = hitIndex >= 0 ? (position - lane.Hits[hitIndex]).TotalSeconds : double.PositiveInfinity;
+            double hitAge = hitIndex >= 0 ? playback.AgeSince(lane.Hits[hitIndex]) : double.PositiveInfinity;
             if (isHeld || double.IsFinite(press) || (showBomb && hitAge < PlaybackChartViewerEffectAt.BombSeconds))
             {
                 frame.Effects.Add(new PlaybackChartViewerEffectAt(
@@ -345,7 +352,7 @@ internal sealed class PlaybackChartViewerData
             if (judgmentLayout != null && hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds
                 && judgmentLayout.TryGetJudgmentLane(lane.Lane, out PlaybackChartViewerJudgmentLane target))
             {
-                var hit = new JudgedHit(lane.Hits[hitIndex], target.Order + 1);
+                var hit = new JudgedHit(lane.Hits[hitIndex], target.Order + 1, hitAge);
                 if (hit.IsLaterThan(latestHits[target.Group]))
                 {
                     latestHits[target.Group] = hit;
@@ -355,7 +362,7 @@ internal sealed class PlaybackChartViewerData
 
         if (judgmentLayout != null)
         {
-            AddJudgments(position, judgmentLayout, latestHits, frame.Judgments);
+            AddJudgments(judgmentLayout, latestHits, frame.Judgments);
         }
 
         foreach (PlaybackChartViewerPointIndex index in points)
@@ -369,7 +376,7 @@ internal sealed class PlaybackChartViewerData
         }
     }
 
-    private void AddJudgments(TimeSpan position, PlaybackChartViewerLanes layout, ReadOnlySpan<JudgedHit> hits,
+    private void AddJudgments(PlaybackChartViewerLanes layout, ReadOnlySpan<JudgedHit> hits,
         List<PlaybackChartViewerJudgmentAt> judgments)
     {
         int lastGroup = -1;
@@ -395,7 +402,7 @@ internal sealed class PlaybackChartViewerData
             }
 
             long? combo = !layout.IsPopn || group == lastGroup ? CountCombo(hit, layout) : null;
-            judgments.Add(new PlaybackChartViewerJudgmentAt(group, (position - hit.Time).TotalSeconds, combo));
+            judgments.Add(new PlaybackChartViewerJudgmentAt(group, hit.Age, combo));
         }
     }
 
@@ -442,13 +449,7 @@ internal sealed class PlaybackChartViewerData
         return index >= 0 ? index : ~index - 1;
     }
 
-    private static double LastAge(TimeSpan[] times, TimeSpan position)
-    {
-        int previous = LatestIndex(times, position);
-        return previous >= 0 ? (position - times[previous]).TotalSeconds : double.PositiveInfinity;
-    }
-
-    private readonly record struct JudgedHit(TimeSpan Time, int Order)
+    private readonly record struct JudgedHit(TimeSpan Time, int Order, double Age)
     {
         internal bool IsLaterThan(JudgedHit other) => Order != 0
             && (other.Order == 0 || Time > other.Time || (Time == other.Time && Order > other.Order));

@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.ViewModels;
+using Ribbit.BMS;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.Views;
@@ -275,19 +276,19 @@ public partial class PlaybackPanelView
         }
         if (current is null) { return; }
 
-        (TimeSpan position, long revision) = current.GetPosition();
+        PlaybackClockFrame playback = current.GetFrame();
 
         if (gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed)
         {
-            chartViewerSurface.SetPosition(position);
+            chartViewerSurface.SetPlaybackFrame(playback);
         }
         if (viewerBgaSurface.IsVisible && panel is not null && viewerData is { } data)
         {
-            viewerBgaSurface.SetFrames(panel.ReadBgaFrames(current, data.Bga, position, revision));
+            viewerBgaSurface.SetFrames(panel.ReadBgaFrames(current, data.Bga, playback.Position, playback.Revision));
         }
         if (viewerDensitySurface.Visibility == Visibility.Visible && panel is { ShowSeekBar: true })
         {
-            viewerDensitySurface.SetPosition(position, current.Duration);
+            viewerDensitySurface.SetPosition(playback.Position, current.Duration);
         }
     }
 

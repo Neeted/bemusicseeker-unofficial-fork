@@ -35,6 +35,12 @@ internal interface IPlaybackSettingsStore
     /// <summary>変更した音量候補だけを保存します。失敗時も候補を破棄し、最新の確定音量へ戻します。</summary>
     void CommitVolumeAdjustments();
 
+    /// <summary>内蔵再生の速度と音程を連動する、保存済みの設定です。</summary>
+    bool LinkSpeedAndPitch { get; }
+
+    /// <summary>連動の有効・無効だけを保存します。</summary>
+    void CommitLinkSpeedAndPitch(bool value);
+
     /// <summary>保存済みの譜面と密度の設定を再生機能の初期化時に取得します。</summary>
     PlaybackViewerPreferences LoadViewerPreferences();
 
@@ -114,6 +120,13 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         get => previewBgmVolume ?? Values.InternalPlayerBgmVolume;
         set => previewBgmVolume = value;
     }
+
+    /// <inheritdoc />
+    public bool LinkSpeedAndPitch => Values.InternalPlayerLinkSpeedAndPitch;
+
+    /// <inheritdoc />
+    public void CommitLinkSpeedAndPitch(bool value) =>
+        Values.Commit((nameof(Settings.InternalPlayerLinkSpeedAndPitch), value));
 
     /// <inheritdoc />
     public PlaybackViewerPreferences LoadViewerPreferences()

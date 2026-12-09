@@ -23,7 +23,7 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     private readonly IBassScheduledMixerNativeBoundary realtimeMixerNative;
     private readonly Func<long>? getTimestamp;
     private int playbackGeneration;
-    private int playbackPitch;
+    private (double Pitch, bool LinkSpeedAndPitch) playbackPitch;
     private (int KeyVolume, int BgmVolume) busVolumes = (100, 100);
     private long audioEndSongFrame;
 
@@ -80,7 +80,7 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     /// <summary>BMS resourceへ捕捉するvoice source gainを取得します。</summary>
     protected virtual float ResourceSourceGain => BassAudioPlayer.DefaultVolume;
 
-    /// <summary>再生速度を取得し、変更時は現在の音程と組み合わせて適用します。</summary>
+    /// <summary>再生速度を取得し、変更時は現在の音程・連動設定と組み合わせて適用します。</summary>
     public override float PlaybackRate
     {
         get => base.PlaybackRate;
@@ -88,10 +88,13 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
         {
             lock (playbackControlSync)
             {
-                SetPlaybackTuning(value, playbackPitch);
+                SetPlaybackTuning(value, playbackPitch.Pitch, playbackPitch.LinkSpeedAndPitch);
             }
         }
     }
+
+    /// <summary>譜面時計に適用済みの速度倍率を、BPM表示の計算に使う精度で取得します。</summary>
+    internal double AppliedPlaybackRate => PlaybackRateCore;
 
     /// <summary>内蔵再生のキー音・背景音の音量を更新します。開始前の設定は最初の発音から適用します。</summary>
     /// <param name="keyVolume">キー音の音量（0〜100）です。</param>
@@ -123,28 +126,29 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
 
     /// <summary>必要な発音を予約して速度と音程を適用し、成功後に速度だけを譜面時計へ反映します。</summary>
     /// <param name="speed">譜面時間に対する再生速度（0.05〜50倍）です。</param>
-    /// <param name="pitch">元の音程からの半音差（−12〜12）です。</param>
-    public void SetPlaybackTuning(float speed, int pitch)
+    /// <param name="pitch">独立モードでの元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="linkSpeedAndPitch">連動モードでは速度から音程も変えます。</param>
+    public void SetPlaybackTuning(double speed, double pitch, bool linkSpeedAndPitch = false)
     {
-        if (!float.IsFinite(speed) || speed < 0.05f || speed > 50f)
+        if (!double.IsFinite(speed) || speed < 0.05d || speed > 50d)
         {
             throw new ArgumentOutOfRangeException(nameof(speed));
         }
-        if (pitch is < -12 or > 12)
+        if (!double.IsFinite(pitch) || pitch is < -12 or > 12)
         {
             throw new ArgumentOutOfRangeException(nameof(pitch));
         }
         lock (playbackControlSync)
         {
-            if (speed == base.PlaybackRate && pitch == playbackPitch)
+            if (speed == PlaybackRateCore && playbackPitch == (pitch, linkSpeedAndPitch))
             {
                 return;
             }
             try
             {
-                realtimeScheduler?.ApplyPlaybackTuning(speed, pitch);
-                base.PlaybackRate = speed;
-                playbackPitch = pitch;
+                realtimeScheduler?.ApplyPlaybackTuning(speed, pitch, linkSpeedAndPitch);
+                PlaybackRateCore = speed;
+                playbackPitch = (pitch, linkSpeedAndPitch);
             }
             catch (Exception exception)
             {
@@ -186,7 +190,7 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
 
             try
             {
-                realtimeScheduler?.EnsureLeadForRate(base.PlaybackRate);
+                realtimeScheduler?.EnsureLeadForRate(PlaybackRateCore);
                 realtimeScheduler?.ResetControlInterval();
                 session?.SetCallbackOutputPaused(false);
                 base.Pause();
@@ -357,7 +361,8 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
 
     private BmsRealtimeAudioScheduler CreateRealtimeSegment(BassAudioSession session, long songFrame)
     {
-        BassAudioPlayer.SetBmsTempoChange(base.PlaybackRate, playbackPitch);
+        double rate = PlaybackRateCore;
+        BassAudioPlayer.SetBmsTempoChange(rate, playbackPitch.Pitch, playbackPitch.LinkSpeedAndPitch);
         bool usesRawNullOutput = session.ActualBackend == BassAudioPlayer.DeviceDriver.NULL_DEVICE
             && session.NullOutputProcessing == NullOutputProcessing.Raw;
         return realtimeScheduler = new BmsRealtimeAudioScheduler(
@@ -367,13 +372,14 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
             realtimeMixerNative,
             Duration,
             songFrame,
-            base.PlaybackRate,
+            rate,
             checked(playbackGeneration++),
             getTimestamp: session.NullOutputProcessing == NullOutputProcessing.Processed ? getTimestamp : null,
             directVoices: directVoices,
-            pitch: playbackPitch,
+            pitch: playbackPitch.Pitch,
             busVolumes: usesRawNullOutput ? null : busVolumes,
-            audioEndSongFrame: audioEndSongFrame);
+            audioEndSongFrame: audioEndSongFrame,
+            linkSpeedAndPitch: playbackPitch.LinkSpeedAndPitch);
     }
 
     /// <summary>再生に使う音源を事前に復号します。</summary>

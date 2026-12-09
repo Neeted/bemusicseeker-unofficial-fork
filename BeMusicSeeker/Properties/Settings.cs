@@ -646,6 +646,11 @@ internal sealed class Settings : ApplicationSettingsBase
     [DefaultSettingValue("100")]
     public int InternalPlayerBgmVolume => Math.Clamp((int)this[nameof(InternalPlayerBgmVolume)], 0, 100);
 
+    /// <summary>内蔵プレイヤーの速度と音程を連動させる保存済みの設定です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("False")]
+    public bool InternalPlayerLinkSpeedAndPitch => (bool)this[nameof(InternalPlayerLinkSpeedAndPitch)];
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("True")]

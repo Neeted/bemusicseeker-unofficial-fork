@@ -600,6 +600,7 @@
   "Playback_audio_bgm": "BGM",
   "Playback_audio_speed": "재생 속도",
   "Playback_audio_pitch": "음정",
+  "Playback_audio_link_speed_pitch": "속도와 음정 연동",
   "Player_PracticePreviousMeasure": "이전 마디",
   "Player_PracticeNextMeasure": "다음 마디",
   "Player_Use": "BMS 플레이어: ",

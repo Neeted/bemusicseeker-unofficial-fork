@@ -1223,6 +1223,9 @@ public class Resources
     /// <summary>   音程 に類似したローカライズされた文字列を検索します。</summary>
     public static string Playback_audio_pitch => ResourceManager.GetString("Playback_audio_pitch", resourceCulture);
 
+    /// <summary>   速度と音程を連動 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_link_speed_pitch => ResourceManager.GetString("Playback_audio_link_speed_pitch", resourceCulture);
+
     public static string Player_PracticePreviousMeasure => ResourceManager.GetString("Player_PracticePreviousMeasure", resourceCulture);
 
     public static string Player_PracticeNextMeasure => ResourceManager.GetString("Player_PracticeNextMeasure", resourceCulture);

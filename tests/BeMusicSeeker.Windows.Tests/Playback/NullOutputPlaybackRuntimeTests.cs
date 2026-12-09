@@ -194,6 +194,75 @@ public sealed class NullOutputPlaybackRuntimeTests
         Assert.AreEqual(readsAfterClose, native.ReadCalls, "解放済みsessionのreaderへ戻りません。");
     }
 
+    /// <summary>実内蔵プレイヤーのINFOを等倍、休止中の速度変更、シーク後に読み、譜面の分数BPMを速度補正の後で切り捨てることを確認します。</summary>
+    /// <remarks>両方式で1.05倍の最小BPM 140が147になり、拡張BPM 163.9が172になることを確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InternalPlayer_InfoAppliesSpeedBeforeTruncatingFractionalBpm(bool useLr2)
+    {
+        settings.InternalBmsPlaybackTimingMode = useLr2 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard;
+        string path = FilePath("fractional-bpm.bms");
+        File.WriteAllText(path, """
+            #PLAYER 1
+            #BPM 143.9
+            #BPM01 140
+            #BPM02 163.9
+            #WAV01 tone.wav
+            #00011:01
+            #00408:01
+            #00808:02
+            #02011:01
+            """);
+        WritePannedWave(FilePath("tone.wav"), (int)settings.PlayerSampleRate, channel: 0);
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), Output);
+        internalPlayer = player;
+        PlaybackStartOperation playback = player.BeginStart(path, null, allowPreload: false);
+        try
+        {
+            await playback.Ready.WaitAsync(TimeSpan.FromSeconds(10));
+            AssertBpm(143, 140, 163);
+
+            player.PausePlayingBMSfileToggle();
+            player.SetPlaybackTuning(1.05d, 12d * Math.Log2(1.05d), linkSpeedAndPitch: true);
+            AssertBpm(151, 147, 172);
+
+            TaskCompletionSource seekBpm = Signal();
+            player.PropertyChanged += ObserveSeekBpm;
+            try
+            {
+                var afterExtendedBpm = TimeSpan.FromSeconds(14d);
+                player.CurrentTime = afterExtendedBpm;
+                Assert.AreEqual(afterExtendedBpm, player.CurrentTime);
+                await seekBpm.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                AssertBpm(172, 147, 172);
+            }
+            finally
+            {
+                player.PropertyChanged -= ObserveSeekBpm;
+            }
+
+            player.SetPlaybackTuning(1.2d, 0d);
+            AssertBpm(196, 168, 196);
+
+            void ObserveSeekBpm(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName == nameof(player.Bpm) && player.Bpm == 172)
+                {
+                    seekBpm.TrySetResult();
+                }
+            }
+        }
+        finally
+        {
+            try { await player.CloseAsync(); }
+            finally { await ObserveStopped(playback.Completion); }
+        }
+
+        void AssertBpm(int current, int minimum, int maximum) =>
+            Assert.AreEqual((current, minimum, maximum), (player.Bpm, player.MinBpm, player.MaxBpm), "INFOの現在・最小・最大BPM");
+    }
+
     /// <summary>通常開始の準備中と先読み完了後のパネル操作を初音から反映し、保存失敗後のシーク・一時停止から確定音量と調整値で再開します。</summary>
     [TestMethod]
     public async Task PanelAudioControlsReachFirstPcmOnNormalAndPreparedStarts()
@@ -260,18 +329,20 @@ public sealed class NullOutputPlaybackRuntimeTests
             panel.CompleteVolumeAdjustment();
             Assert.IsInstanceOfType<PortableSettingsException>(saveFailure);
             Assert.AreEqual(keyVolume, panel.KeyVolume);
+            File.SetAttributes(files.Path, FileAttributes.Normal);
+            panel.LinkSpeedAndPitch = true;
+            Assert.IsTrue(panel.LinkSpeedAndPitch);
             panel.CurrentlyPlayingTime = TimeSpan.Zero;
             Assert.AreEqual(TimeSpan.Zero, panel.CurrentlyPlayingTime);
             Task<float[]> resumedPcm = CaptureTonePair();
             panel.TogglePause();
-            await AssertPlayback(resumedPcm, speed: 1.5d, pitch: 7, key: keyVolume, bgm: bgmVolume);
+            await AssertPlayback(resumedPcm, speed: 1.5d, pitch: 12d * Math.Log2(1.5d), key: keyVolume, bgm: bgmVolume);
 
             await ((INextSongPreloadPlayer)player).PrepareNextAsync(NextSongPreloadInput.Capture(nextPath),
                 failure => Assert.Fail(failure.ToString())).WaitAsync(TimeSpan.FromSeconds(10));
             await prepared.Task.WaitAsync(TimeSpan.FromSeconds(10));
             panel.BgmVolume = 0;
             panel.PlaybackSpeed = 0.75d;
-            panel.PlaybackPitch = -5;
             // 採用開始まで現曲の音が登録へ流れないよう、旧曲の取得をここで止めます。
             panel.TogglePause();
             Assert.IsTrue(panel.IsPaused);
@@ -279,7 +350,7 @@ public sealed class NullOutputPlaybackRuntimeTests
             start = StartPanelChart(nextPath);
             Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.AreEqual(1, Volatile.Read(ref normalLoads), "先行準備した音源を採用します。");
-            await AssertPlayback(nextPcm, speed: 0.75d, pitch: -5, key: keyVolume, bgm: 0);
+            await AssertPlayback(nextPcm, speed: 0.75d, pitch: 12d * Math.Log2(0.75d), key: keyVolume, bgm: 0);
         }
         finally
         {
@@ -328,7 +399,7 @@ public sealed class NullOutputPlaybackRuntimeTests
             return completion.Task;
         }
 
-        async Task AssertPlayback(Task<float[]> capture, double speed, int pitch, int key, int bgm)
+        async Task AssertPlayback(Task<float[]> capture, double speed, double pitch, int key, int bgm)
         {
             PlaybackViewerPlayback viewer = panel.ViewerPlayback ?? throw new AssertFailedException("再生中の譜面時計が必要です。");
             long before = Stopwatch.GetTimestamp();
@@ -355,7 +426,7 @@ public sealed class NullOutputPlaybackRuntimeTests
         DuplicateMergeAudioTestFiles.WriteWave(path, rate, 2, samples);
     }
 
-    private static void AssertTonePair(float[] samples, int rate, double speed, int pitch, int key, int bgm)
+    private static void AssertTonePair(float[] samples, int rate, double speed, double pitch, int key, int bgm)
     {
         int channel = key == 0 ? 1 : 0;
         // 120 BPMの2拍間隔。実際の発音開始間の差を測り、DSPの先頭遅延を許容します。
