@@ -134,7 +134,7 @@ public sealed class PlaybackDisplayDataTests
             #ENDRANDOM
             """;
         PlaybackChart chart = LoadBms(source);
-        PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = chart.CreateBgaTimeline();
         Assert.IsTrue(bga.BlackKeyLayers);
         CollectionAssert.AreEqual(new[] { 2d, 4d, 6d },
             chart.AudioEvents.Select(item => item.Start.ToTimeSpan().TotalSeconds).ToArray());
@@ -164,7 +164,7 @@ public sealed class PlaybackDisplayDataTests
             #00109:0001
             #0010A:0000000102000300
             """;
-        PlaybackBgaTimeline bga = LoadBms(source).CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = LoadBms(source).CreateBgaTimeline();
         // 小節は2秒から始まり、最初の1拍は0.5秒、以降は1秒/拍。2拍進んだ位置で1秒停止します。
         Assert.AreEqual(BgaAt(3, "Before.png"), bga.GetEvent(2, TimeSpan.FromSeconds(3)));
         Assert.AreEqual(BgaAt(3.5, "AtStop.png"), bga.GetEvent(2, TimeSpan.FromSeconds(3.5)));
@@ -186,9 +186,10 @@ public sealed class PlaybackDisplayDataTests
         Assert.AreEqual(baseline.LastMeasure, chart.LastMeasure);
         CollectionAssert.AreEqual(baseline.AudioEvents.ToArray(), chart.AudioEvents.ToArray());
         CollectionAssert.AreEqual(baseline.CreateDisplayData().Measures.ToArray(), display.Measures.ToArray());
-        Assert.IsNull(display.Bga.GetEvent(2, chart.Duration));
-        Assert.AreEqual(BgaAt(8, "Tail.png"), display.Bga.GetEvent(2, TimeSpan.FromSeconds(8)));
-        Assert.AreEqual(BgaAt(14, "Tail.png"), display.Bga.GetEvent(2, TimeSpan.FromSeconds(14)));
+        PlaybackBgaTimeline bga = chart.CreateBgaTimeline();
+        Assert.IsNull(bga.GetEvent(2, chart.Duration));
+        Assert.AreEqual(BgaAt(8, "Tail.png"), bga.GetEvent(2, TimeSpan.FromSeconds(8)));
+        Assert.AreEqual(BgaAt(14, "Tail.png"), bga.GetEvent(2, TimeSpan.FromSeconds(14)));
     }
 
     /// <summary>最終位置でBPMが0になる場合、追加レイヤーのためだけに進行が必要になる位置を省きます。</summary>
@@ -198,7 +199,7 @@ public sealed class PlaybackDisplayDataTests
         PlaybackChart chart = LoadBms("#BPM 120\n#00011:01\n#00003:000\n#BMP01 Edge.png\n#0010A:0102\n#0020A:02\n");
         Assert.AreEqual(TimeSpan.FromSeconds(2), chart.Duration);
         Assert.AreEqual(0, chart.LastMeasure);
-        Assert.AreEqual(BgaAt(2, "Edge.png"), chart.CreateDisplayData().Bga.GetEvent(2, TimeSpan.MaxValue));
+        Assert.AreEqual(BgaAt(2, "Edge.png"), chart.CreateBgaTimeline().GetEvent(2, TimeSpan.MaxValue));
     }
 
     /// <summary>bmsonの不連続ID、同pulseの順序、制御前時刻、未定義・破損イベントと巻き戻しを実譜面入口で確認します。</summary>
@@ -222,7 +223,7 @@ public sealed class PlaybackDisplayDataTests
             """;
         PlaybackChart baseline = Parse(audio + "}");
         PlaybackChart chart = Parse(audio + visual + "}");
-        PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = chart.CreateBgaTimeline();
         Assert.IsFalse(bga.BlackKeyLayers);
         Assert.AreEqual(baseline.Duration, chart.Duration);
         Assert.AreEqual(baseline.LastMeasure, chart.LastMeasure);
@@ -250,7 +251,7 @@ public sealed class PlaybackDisplayDataTests
              "layerNotes":[{"y":240,"{{{idProperty}}}":37}],
              "poorNotes":[{"y":480,"{{{idProperty}}}":37}]}}
             """;
-        PlaybackBgaTimeline bga = Parse(source).CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = Parse(source).CreateBgaTimeline();
         Assert.AreEqual(BgaAt(0, "InfiniteFuture.mp4"), bga.GetEvent(0, TimeSpan.MaxValue));
         Assert.AreEqual(BgaAt(layerSeconds, "Layer.png"), bga.GetEvent(1, TimeSpan.MaxValue));
         Assert.IsNull(bga.GetEvent(2, TimeSpan.MaxValue));
@@ -268,7 +269,7 @@ public sealed class PlaybackDisplayDataTests
              "bgaNotes":[{"y":960,"ID":7}],
              "layer_events":null,"layerNotes":[{"y":0,"ID":7}]}}
             """;
-        PlaybackBgaTimeline bga = Parse(source).CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = Parse(source).CreateBgaTimeline();
         Assert.AreEqual(BgaAt(0, "Current.png"), bga.GetEvent(0, TimeSpan.Zero));
         Assert.AreEqual(BgaAt(0.5, null), bga.GetEvent(0, TimeSpan.FromSeconds(0.5)));
         Assert.AreEqual(BgaAt(1, null), bga.GetEvent(0, TimeSpan.MaxValue));

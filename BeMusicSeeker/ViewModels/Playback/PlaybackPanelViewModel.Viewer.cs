@@ -16,6 +16,7 @@ public sealed partial class PlaybackPanelViewModel
     private PlaybackViewerPlayback? viewerPlayback;
     private bool viewerSessionAccepted;
     private PlaybackViewerPreferences viewerPreferences;
+    private BgaDisplay? bgaDisplay;
     private PlaybackBgaSession? bgaSession;
     private Task bgaRelease = Task.CompletedTask;
 
@@ -204,7 +205,11 @@ public sealed partial class PlaybackPanelViewModel
         lock (viewerPreparationGate)
         {
             playbackChanged = !ReferenceEquals(Interlocked.Exchange(ref viewerPlayback, playback), playback);
-            if (playbackChanged) { ReleaseBgaSession(); }
+            if (playbackChanged)
+            {
+                bgaDisplay = null;
+                ReleaseBgaSession();
+            }
         }
 
         try
@@ -224,26 +229,47 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    /// <summary>大型パネルが表示中の曲と位置の画像を要求します。前曲の媒体を解放中は空で返します。</summary>
-    internal PlaybackBgaFrames ReadBgaFrames(PlaybackViewerPlayback playback, PlaybackBgaTimeline timeline, TimeSpan position, long revision)
+    /// <summary>大型のBGA面へ、現在曲の素材を読み取る表示受付を発行します。</summary>
+    internal BgaDisplay? OpenBgaDisplay(PlaybackViewerPlayback playback, PlaybackBgaTimeline timeline)
     {
         lock (viewerPreparationGate)
         {
-            if (!ReferenceEquals(playback, ViewerPlayback) || !timeline.HasEvents || !bgaRelease.IsCompleted)
-            {
-                return PlaybackBgaFrames.Empty;
-            }
-            bgaSession ??= new PlaybackBgaSession(timeline, playback.TemporaryBgaResources ?? new PlaybackBgaResources(playback.Chart.Path));
-            return bgaSession.Update(position, revision);
+            if (!ReferenceEquals(playback, ViewerPlayback) || !timeline.HasEvents) { return null; }
+            ReleaseBgaSession();
+            return bgaDisplay = new BgaDisplay(this, playback, timeline);
         }
     }
 
-    /// <summary>大パネルを閉じた曲の素材を解放します。旧Viewから遅れて届いた解除は新しい曲に作用しません。</summary>
-    internal void HideBga(PlaybackViewerPlayback? playback)
+    /// <summary>閉鎖済みの表示から同じ曲の復号を再開しないための受付です。</summary>
+    internal sealed class BgaDisplay(
+        PlaybackPanelViewModel owner, PlaybackViewerPlayback playback, PlaybackBgaTimeline timeline)
     {
-        lock (viewerPreparationGate)
+        /// <summary>この表示の曲内位置に対応する、準備済みの凍結画像を返します。</summary>
+        internal PlaybackBgaFrames ReadFrames(PlaybackClockFrame clock)
         {
-            if (playback != null && ReferenceEquals(playback, viewerPlayback)) { ReleaseBgaSession(); }
+            lock (owner.viewerPreparationGate)
+            {
+                if (!ReferenceEquals(owner.bgaDisplay, this) || !ReferenceEquals(playback, owner.ViewerPlayback)
+                    || !owner.bgaRelease.IsCompleted)
+                {
+                    return PlaybackBgaFrames.Empty;
+                }
+
+                owner.bgaSession ??= new PlaybackBgaSession(timeline,
+                    playback.TemporaryBgaResources ?? new PlaybackBgaResources(playback.Chart.Path));
+                return owner.bgaSession.Update(clock.Position, clock.Revision);
+            }
+        }
+
+        /// <summary>この表示の画像受付を閉じ、素材の解放を開始します。</summary>
+        internal void Close()
+        {
+            lock (owner.viewerPreparationGate)
+            {
+                if (!ReferenceEquals(owner.bgaDisplay, this)) { return; }
+                owner.bgaDisplay = null;
+                owner.ReleaseBgaSession();
+            }
         }
     }
 

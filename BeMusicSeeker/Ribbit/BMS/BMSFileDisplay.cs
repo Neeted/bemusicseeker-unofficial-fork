@@ -32,11 +32,16 @@ public partial class BMSFile
         }
     }
 
-    private PlaybackBgaTimeline CreateBgaTimeline(CancellationToken cancellationToken)
+    /// <summary>採用枝の小節と標準・LR2時計から、通常再生のBGAの発火を取得します。</summary>
+    internal PlaybackBgaTimeline CreateBgaTimeline(CancellationToken cancellationToken)
     {
         Lr2PlaybackClock? clock = Lr2Clock;
-        return new PlaybackBgaTimeline(blackKeyLayers: true, CreateLayer(Measures.BgaBaseNotes),
-            CreateLayer(Measures.BgaLayerNotes), clock == null ? displayBgaUpper : OrderDispatchedEvents(displayBgaUpper, clock));
+        PlaybackBgaEvent[] baseEvents = CreateLayer(Measures.BgaBaseNotes);
+        PlaybackBgaEvent[] layerEvents = CreateLayer(Measures.BgaLayerNotes);
+        PlaybackBgaEvent[] upperEvents = clock is null ? displayBgaUpper : OrderDispatchedEvents(displayBgaUpper, clock);
+        return baseEvents.Length == 0 && layerEvents.Length == 0 && upperEvents.Length == 0
+            ? PlaybackBgaTimeline.Empty
+            : new PlaybackBgaTimeline(blackKeyLayers: true, baseEvents, layerEvents, upperEvents);
 
         PlaybackBgaEvent[] CreateLayer(Measure.AllNotes notes)
         {
@@ -305,7 +310,6 @@ public partial class BMSFile
         return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
             notes.AsReadOnly(), measures.AsReadOnly(), controls.AsReadOnly())
         {
-            Bga = CreateBgaTimeline(cancellationToken),
             Lr2Clock = Lr2Clock,
         };
     }

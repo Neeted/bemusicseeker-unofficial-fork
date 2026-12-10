@@ -295,7 +295,21 @@ internal static partial class BmsonPlaybackParser
                 }
             }
 
-            PlaybackBgaEvent[] CreateBgaLayer(DisplayBgaEvent[] source)
+            return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
+                notes.AsReadOnly(), lines.AsReadOnly(), controls.AsReadOnly());
+        }
+
+        /// <summary>採用したpulse時計から、通常再生のBGAの発火を独立に取得します。</summary>
+        internal PlaybackBgaTimeline CreateBgaTimeline(CancellationToken cancellationToken)
+        {
+            if (bga is not { } bgaSource) { return PlaybackBgaTimeline.Empty; }
+            PlaybackBgaEvent[] baseEvents = CreateLayer(bgaSource.Base);
+            PlaybackBgaEvent[] layerEvents = CreateLayer(bgaSource.Layer);
+            return baseEvents.Length == 0 && layerEvents.Length == 0
+                ? PlaybackBgaTimeline.Empty
+                : new PlaybackBgaTimeline(blackKeyLayers: false, baseEvents, layerEvents, []);
+
+            PlaybackBgaEvent[] CreateLayer(DisplayBgaEvent[] source)
             {
                 var events = new List<PlaybackBgaEvent>(source.Length);
                 foreach (DisplayBgaEvent item in source)
@@ -312,14 +326,6 @@ internal static partial class BmsonPlaybackParser
                 }
                 return [.. events];
             }
-
-            return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
-                notes.AsReadOnly(), lines.AsReadOnly(), controls.AsReadOnly())
-            {
-                Bga = bga is BgaSource bgaSource
-                    ? new PlaybackBgaTimeline(blackKeyLayers: false, CreateBgaLayer(bgaSource.Base), CreateBgaLayer(bgaSource.Layer), [])
-                    : PlaybackBgaTimeline.Empty,
-            };
         }
     }
 }

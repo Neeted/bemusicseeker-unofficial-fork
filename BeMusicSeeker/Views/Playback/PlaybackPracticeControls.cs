@@ -20,6 +20,7 @@ public partial class PlaybackPanelView
                 practiceLoopLayer?.Remove(practiceLoopAdorner);
                 practiceLoopLayer = null;
                 practiceLoopAdorner = null;
+                InvalidateNativeSeekOverlay();
             }
             return;
         }
@@ -37,6 +38,7 @@ public partial class PlaybackPanelView
         if (panel != null)
         {
             practiceLoopAdorner.UpdateRange(state.LoopStart, state.LoopEnd, panel.CurrentlyPlayingDuration, state.IsLoopEnabled);
+            InvalidateNativeSeekOverlay();
         }
     }
 }

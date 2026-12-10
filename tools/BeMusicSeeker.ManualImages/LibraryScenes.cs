@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -197,14 +198,14 @@ internal static class LibraryScenes
                 && model.ViewerPreferences.Chart.Mode == PlaybackChartViewerMode.Beat, "譜面設定の選択を表示できません。");
             capture.Save("playback-viewer-settings", settingsFrame, editor);
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            WaitForPlaybackDrawing(panel);
+            BitmapSource frame = CapturePlaybackDrawing(panel);
             Require(model.IsPaused && model.IsPracticeLoopEnabled && model.LoopStart < position && position < model.LoopEnd
                 && model.CurrentlyPlayingTime == position, "見本の反復区間内で一時停止できません。");
             // 反復範囲はパネルの外にある実ウィンドウの装飾層に描かれるため、パネルと同じ画像に含める。
             Slider slider = Find<Slider>(panel, "sliderPlayer");
             PlaybackLoopAdorner range = AdornerLayer.GetAdornerLayer(slider)?.GetAdorners(slider)?.OfType<PlaybackLoopAdorner>().Single()
                 ?? throw new InvalidOperationException("シークバーの反復範囲が表示されていません。");
-            capture.SaveWithPopup("playback-panel", panel, range, range.TranslatePoint(new Point(), panel));
+            capture.SavePlayback("playback-panel", panel, frame, null, (range, range.TranslatePoint(new Point(), panel)));
 
             PlaybackViewerPreferences preferences = model.ViewerPreferences;
             model.CommitViewerPreferences(preferences with
@@ -219,8 +220,8 @@ internal static class LibraryScenes
             });
             // #004 の中間で皿と複数の鍵が同時に鳴る。発光の途中を一時停止したまま写す。
             model.CurrentlyPlayingTime = position + TimeSpan.FromMilliseconds(48);
-            WaitForPlaybackDrawing(panel);
-            capture.Save("playback-hit-effects", panel, Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface"));
+            frame = CapturePlaybackDrawing(panel);
+            capture.SavePlayback("playback-hit-effects", panel, frame, Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface"));
         }
         finally
         {
@@ -228,18 +229,19 @@ internal static class LibraryScenes
         }
     }
 
-    private static void WaitForPlaybackDrawing(PlaybackPanelView panel)
+    private static BitmapSource CapturePlaybackDrawing(PlaybackPanelView panel)
     {
         PlaybackChartViewerSurface chart = Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface");
         PlaybackChartViewerDensitySurface density = Find<PlaybackChartViewerDensitySurface>(panel, "viewerDensitySurface");
-        PlaybackBgaSurface bga = Find<PlaybackBgaSurface>(panel, "viewerBgaSurface");
+        FrameworkElement bga = Find<FrameworkElement>(panel, "viewerBgaSurface");
+        FrameworkElement host = Find<FrameworkElement>(panel, "gridInternalPlayerHost");
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler rendering = (_, _) =>
         {
             if (!DependencyPropertyHelper.GetValueSource(panel, FrameworkElement.HeightProperty).IsAnimated
-                && chart.IsVisible && chart.Data is { IsSupported: true } && VisualTreeHelper.GetDrawing(chart) is { Bounds.IsEmpty: false }
+                && chart.IsVisible && chart.Data is { IsSupported: true }
                 && density.IsVisible && density.Data is not null && VisualTreeHelper.GetDrawing(density) is { Bounds.IsEmpty: false }
-                && bga.IsVisible && VisualTreeHelper.GetDrawing(bga)?.Children.OfType<ImageDrawing>().Any() == true)
+                && bga.IsVisible && bga.ActualWidth > 0)
             {
                 completed.TrySetResult();
             }
@@ -247,6 +249,30 @@ internal static class LibraryScenes
         CompositionTarget.Rendering += rendering;
         try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(completed.Task, "見本譜面・密度・背景画像の描画"); }
         finally { CompositionTarget.Rendering -= rendering; }
+
+        using var cancellation = new CancellationTokenSource();
+        Task<BitmapSource> capture = ReadBgaAsync(cancellation.Token);
+        try
+        {
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(capture, "再生面の譜面と見本BGAの提示");
+            return capture.Result;
+        }
+        finally { cancellation.Cancel(); }
+
+        async Task<BitmapSource> ReadBgaAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                BitmapSource image = await panel.CaptureViewerFrameAsync().WaitAsync(token);
+                Point center = bga.TranslatePoint(new Point(bga.ActualWidth / 2, bga.ActualHeight / 2), host);
+                int x = (int)(center.X * image.PixelWidth / host.ActualWidth);
+                int y = (int)(center.Y * image.PixelHeight / host.ActualHeight);
+                byte[] pixel = new byte[4];
+                image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                // 見本のNeonViolet.jpgが非同期で読み込まれるまで、中央はBGA枠の黒地です。
+                if ((pixel[0] | pixel[1] | pixel[2]) != 0) { return image; }
+            }
+        }
     }
 
     private static void ShowRows(MainWindowViewModel viewModel, CustomTableView table, LibraryChartRow[] rows)

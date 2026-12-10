@@ -295,7 +295,7 @@ internal static partial class BmsonPlaybackParser
             initialBpm, minBpm, maxBpm, OptionalNumber(Get(info, "total"), 100).ToDouble(),
             modeHint, durationTime, resources.ToArray(), audio.OrderBy(item => item.Start).ThenBy(item => item.StableOrder).ToArray(),
             controls.OrderBy(item => item.Time).ToArray(), countPositions.Select(pulseClock.TimeAt).Order().ToArray(),
-            createDisplayData: display.Create);
+            createDisplayData: display.Create, createBgaTimeline: display.CreateBgaTimeline);
         if (ignoredPlayableNotes > 0)
         {
             NLogWrapper.GetLogger(nameof(BmsonPlaybackParser)).Warn("bmson進行統計の競合ノートを不採用にしました: {IgnoredPlayableNotes}", ignoredPlayableNotes);

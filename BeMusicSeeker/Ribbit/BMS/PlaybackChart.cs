@@ -22,12 +22,15 @@ internal enum BmsPlaybackTimingMode { Standard, Lr2 }
 public sealed class PlaybackChart
 {
     private readonly Func<CancellationToken, PlaybackDisplayData>? createDisplayData;
+    private readonly Func<CancellationToken, PlaybackBgaTimeline>? createBgaTimeline;
 
+    /// <summary>解析済みの音声データと、採用枝を使う譜面表示・BGAの独立した抽出入口を保持します。</summary>
     internal PlaybackChart(string path, string hash, string title, string subtitle, string artist, string subartist,
         string genre, Fraction bpm, Fraction minBpm, Fraction maxBpm, double total, string modeHint,
         PlaybackTime duration, string[] resourceNames, PlaybackAudioEvent[] audioEvents,
         PlaybackControl[] controls, PlaybackTime[] countTimes, BMSFile? bms = null,
-        Func<CancellationToken, PlaybackDisplayData>? createDisplayData = null)
+        Func<CancellationToken, PlaybackDisplayData>? createDisplayData = null,
+        Func<CancellationToken, PlaybackBgaTimeline>? createBgaTimeline = null)
     {
         Path = path; Hash = hash; Title = title; Subtitle = subtitle; Artist = artist; Subartist = subartist;
         Genre = genre; Bpm = bpm; MinBpm = minBpm; MaxBpm = maxBpm; Total = total; ModeHint = modeHint;
@@ -35,6 +38,7 @@ public sealed class PlaybackChart
         AudioEvents = Array.AsReadOnly(audioEvents); Controls = Array.AsReadOnly(controls);
         CountTimes = Array.AsReadOnly(countTimes); Bms = bms;
         this.createDisplayData = createDisplayData;
+        this.createBgaTimeline = createBgaTimeline;
         LastMeasure = bms?.Measures.LastIndex ?? controls.Count(control => control.Kind == PlaybackControlKind.BarLine);
     }
     /// <summary>入力譜面の実pathです。</summary>
@@ -92,6 +96,14 @@ public sealed class PlaybackChart
         PlaybackDisplayData data = Bms?.CreateDisplayData(cancellationToken) ?? createDisplayData?.Invoke(cancellationToken)
             ?? new PlaybackDisplayData(PlaybackLaneMode.Unsupported, DisplayBpm, DisplayBpm, [], [], []);
         return data with { Duration = Duration };
+    }
+
+    /// <summary>解析済みの採用枝と同じ再生時計から、譜面の表示索引と独立にBGAの時系列を取り出します。</summary>
+    internal PlaybackBgaTimeline CreateBgaTimeline(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Bms?.CreateBgaTimeline(cancellationToken) ?? createBgaTimeline?.Invoke(cancellationToken)
+            ?? PlaybackBgaTimeline.Empty;
     }
 
     /// <summary>実pathの形式を選択し、一回だけ解析します。metadata用parserは使いません。</summary>

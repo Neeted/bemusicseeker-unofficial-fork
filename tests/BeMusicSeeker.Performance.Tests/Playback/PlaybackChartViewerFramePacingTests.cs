@@ -4,7 +4,7 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Processes;
@@ -17,7 +17,7 @@ using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>実パネルの演奏中のフレーム受信間隔と、譜面面の描画命令の記録時間を測ります。</summary>
+/// <summary>大型内蔵再生面のDXGI提示成功時刻と、描画開始から提示成功までの経過時間を測ります。</summary>
 [TestClass]
 [DoNotParallelize]
 public sealed class PlaybackChartViewerFramePacingTests
@@ -31,11 +31,11 @@ public sealed class PlaybackChartViewerFramePacingTests
     /// <summary>測定条件と集計値の報告先です。</summary>
     public TestContext TestContext { get; set; } = null!;
 
-    /// <summary>通常と高密度の7鍵SPで、同じ演奏の曲位置が進む間のWPF受信間隔と、その位置での実描画処理時間を測ります。</summary>
-    /// <remarks>共有の画面外HWNDで描画された譜面を確認し、欠測、曲やシーク世代の変化、描画の失敗を検出します。独立した譜面面では音声回収後に元と同じ表示条件で描画命令の記録時間を測ります。</remarks>
+    /// <summary>通常と高密度の7鍵SPを同じ寸法・DPIで再生し、演出設定ごとの提示経過と次の描画機会の予測採用を比較します。</summary>
+    /// <remarks>画面外の子HWNDの提示成功と、その描画が使った進行中の音声時計を観測します。測定後は実バッファーのノーツ画素の変化も確認し、通知だけを発行する退行を検出します。</remarks>
     [TestMethod]
     [TestCategory("Suite.audio")]
-    public void EmbeddedPanel_ReportsFrameIntervalsAndChartDrawingTime()
+    public void EmbeddedPanel_ReportsFrameIntervalsAndDrawingToPresentTime()
     {
         var deadline = ProcessDeadline.FromSuiteEnvironment(TimeSpan.FromSeconds(300));
         using var cancellation = new CancellationTokenSource(deadline.Remaining);
@@ -47,66 +47,84 @@ public sealed class PlaybackChartViewerFramePacingTests
         audioSettings.PlayerResamplingQuality = 5;
         audioSettings.uBMplayVolume = 50;
 
-        (Size Size, DpiScale Dpi, PlaybackChartViewerSettings Settings)? baseline = null;
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            NoteThickness = 4,
+            ShowJudgmentText = false,
+            ShowHitGlow = false,
+        };
+        PlaybackChartViewerSettings withJudgment = settings with { ShowJudgmentText = true, ShowHitGlow = true };
+        (Size Size, Rect ChartBounds, DpiScale Dpi)? baseline = null;
         foreach ((string name, int notesPerSecond) in new[] { ("normal", 8), ("dense", 4096) })
         {
-            cancellation.Token.ThrowIfCancellationRequested();
             ChartFile chart = WriteChart(workspace.GetPath(name + ".bmson"), name, notesPerSecond);
-            FrameCapture? captured = null;
-            TestUiDispatcherHost.RunWindowTest(scope => captured = CaptureFrames(scope, chart, notesPerSecond,
-                audioSettings, cancellation.Token));
-            FrameCapture capture = captured ?? throw new AssertFailedException("実パネルの測定結果がありません。");
-            if (baseline is { } expected)
+            Measure(settings, "judgmentAndGlow=False", checkPixels: notesPerSecond == 8);
+            Measure(withJudgment, "judgmentAndGlow=True");
+            if (notesPerSecond == 4096)
             {
-                Assert.AreEqual(expected.Size, capture.Size);
-                Assert.AreEqual(expected.Dpi.DpiScaleX, capture.Dpi.DpiScaleX);
-                Assert.AreEqual(expected.Dpi.DpiScaleY, capture.Dpi.DpiScaleY);
-                Assert.AreEqual(expected.Settings, capture.Settings);
+                Measure(withJudgment with
+                {
+                    NoteSkin = PlaybackChartViewerNoteSkin.Simple,
+                    HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
+                    HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
+                    JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,
+                }, "Solid, Original bomb and judgment");
             }
-            baseline = (capture.Size, capture.Dpi, capture.Settings);
 
-            TestUiDispatcherHost.Invoke(() =>
+            void Measure(PlaybackChartViewerSettings chartSettings, string condition, bool checkPixels = false)
             {
+                cancellation.Token.ThrowIfCancellationRequested();
+                FrameCapture? captured = null;
+                TestUiDispatcherHost.RunWindowTest(scope => captured = CaptureFrames(scope, chart, notesPerSecond,
+                    audioSettings, chartSettings, checkPixels, cancellation.Token));
+                FrameCapture capture = captured ?? throw new AssertFailedException("実パネルの測定結果がありません。");
+                (Size Size, Rect ChartBounds, DpiScale Dpi) layout = (capture.Scene.Size, capture.Scene.ChartBounds, capture.Scene.Dpi);
+                if (baseline is { } expected)
+                {
+                    Assert.AreEqual(expected, layout);
+                }
+                baseline = layout;
+
                 IReadOnlyList<FrameSample> samples = capture.Samples;
                 var intervals = new List<double>(samples.Count - 1);
-                for (int index = 1; index < samples.Count; index++)
+                var drawingTimes = new List<double>(samples.Count);
+                var predictedClockOffsets = new List<double>(samples.Count);
+                for (int index = 0; index < samples.Count; index++)
                 {
-                    intervals.Add(Stopwatch.GetElapsedTime(samples[index - 1].Timestamp, samples[index].Timestamp).TotalMilliseconds);
+                    PlaybackViewerFrameTiming timing = samples[index].Timing;
+                    drawingTimes.Add(Stopwatch.GetElapsedTime(timing.DrawStarted, timing.PresentCompleted).TotalMilliseconds);
+                    if (index > 0)
+                    {
+                        intervals.Add(Stopwatch.GetElapsedTime(samples[index - 1].Timing.PresentCompleted, timing.PresentCompleted).TotalMilliseconds);
+                    }
+                    if (timing.Predicted)
+                    {
+                        predictedClockOffsets.Add(Stopwatch.GetElapsedTime(timing.DrawStarted, timing.ClockQpc).TotalMilliseconds);
+                    }
                 }
 
                 TestContext.WriteLine(FormattableString.Invariant(
-                    $"SP {name}, notesPerSecond={notesPerSecond}, chartDurationSec={capture.Duration.TotalSeconds:F3}, NULL_DEVICE {SampleRateHz}Hz, playbackRate=1, largePanel=true, bga=false, axis={capture.Settings.Mode}, gameTravelMs={capture.Settings.GameTravelMilliseconds:F0}, sizeDIP={capture.Size.Width:F2}x{capture.Size.Height:F2}, dpi={capture.Dpi.PixelsPerInchX:F2}x{capture.Dpi.PixelsPerInchY:F2}, sampleWindowSec=[3,7), sampledSongPositionSec={samples[0].Position.TotalSeconds:F6}..{samples[^1].Position.TotalSeconds:F6}"));
-                TestContext.WriteLine(Describe("WPF CompositionTarget.Rendering受信間隔（画面外HWND）", intervals));
-                ReportDrawing(capture.Settings, "judgmentAndGlow=False");
-                PlaybackChartViewerSettings withJudgment = capture.Settings with { ShowJudgmentText = true, ShowHitGlow = true };
-                ReportDrawing(withJudgment, "judgmentAndGlow=True");
-                if (notesPerSecond == 4096)
-                {
-                    ReportDrawing(withJudgment with
-                    {
-                        NoteSkin = PlaybackChartViewerNoteSkin.Simple,
-                        HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
-                        HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
-                        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,
-                    }, "Solid, Original bomb and judgment");
-                }
+                    $"SP {name}, notesPerSecond={notesPerSecond}, chartDurationSec={capture.Duration.TotalSeconds:F3}, NULL_DEVICE {SampleRateHz}Hz, playbackRate=1, largePanel=true, bga=false, axis={chartSettings.Mode}, gameTravelMs={chartSettings.GameTravelMilliseconds:F0}, surfaceSizeDIP={layout.Size.Width:F2}x{layout.Size.Height:F2}, chartSizeDIP={layout.ChartBounds.Width:F2}x{layout.ChartBounds.Height:F2}, dpi={layout.Dpi.PixelsPerInchX:F2}x{layout.Dpi.PixelsPerInchY:F2}, sampleWindowSec=[3,7), sampledSongPositionSec={samples[0].Position.TotalSeconds:F6}..{samples[^1].Position.TotalSeconds:F6}, condition={condition}"));
+                TestContext.WriteLine(Describe("DXGI Present成功間隔（画面外HWND、物理表示時刻の測定なし）", intervals));
+                TestContext.WriteLine(Describe("描画開始からDXGI Present成功まで", drawingTimes)
+                    + FormattableString.Invariant($", over8.33ms={ShareAbove(8.33):P2}, over4.17ms={ShareAbove(4.17):P2}"));
 
-                void ReportDrawing(PlaybackChartViewerSettings settings, string condition)
-                {
-                    (List<double> drawingTimes, long[] allocated) = MeasureDrawing(capture, settings, cancellation.Token);
-                    Array.Sort(allocated);
-                    TestContext.WriteLine(Describe($"譜面面 SetPosition+Arrange の描画命令記録までの同期経過 ({condition})", drawingTimes)
-                        + FormattableString.Invariant($", over8.33ms={ShareAbove(8.33):P2}, over4.17ms={ShareAbove(4.17):P2}")
-                        + $", allocatedBytesPerFrame p50={allocated[(allocated.Length - 1) / 2]}, max={allocated[^1]}");
+                predictedClockOffsets.Sort();
+                int predictedCount = predictedClockOffsets.Count;
+                string medianOffset = predictedCount == 0
+                    ? "n/a"
+                    : FormattableString.Invariant($"{(predictedClockOffsets[(predictedCount - 1) / 2] + predictedClockOffsets[predictedCount / 2]) / 2:F3}");
+                TestContext.WriteLine(FormattableString.Invariant(
+                    $"predictedClockFrames={predictedCount}/{samples.Count}, predictedClockShare={predictedCount / (double)samples.Count:P2}, drawStartToPredictedClockMedianMs={medianOffset}"));
 
-                    double ShareAbove(double milliseconds) => drawingTimes.Count(time => time > milliseconds) / (double)drawingTimes.Count;
-                }
-            });
+                double ShareAbove(double milliseconds) => drawingTimes.Count(time => time > milliseconds) / (double)drawingTimes.Count;
+            }
         }
     }
 
     private static FrameCapture CaptureFrames(TestWindowPresentationScope scope, ChartFile chart, int notesPerSecond,
-        Settings audioSettings, CancellationToken token)
+        Settings audioSettings, PlaybackChartViewerSettings chartSettings, bool checkPixels, CancellationToken token)
     {
         var settings = new InMemoryPlaybackSettingsStore
         {
@@ -118,13 +136,7 @@ public sealed class PlaybackChartViewerFramePacingTests
         {
             UseDensity = false,
             ShowBga = false,
-            Chart = PlaybackChartViewerSettings.Default with
-            {
-                Mode = PlaybackChartViewerMode.Game,
-                NoteThickness = 4,
-                ShowJudgmentText = false,
-                ShowHitGlow = false,
-            },
+            Chart = chartSettings,
         });
         var rows = new MainChartListViewModel { Rows = new List<object> { chart }, SelectedIndex = 0 };
         var runtime = new NullOutputPlaybackRuntime();
@@ -139,15 +151,11 @@ public sealed class PlaybackChartViewerFramePacingTests
         var receipt = new PlaybackInputReceipt();
         Task? playRequest = null;
         BassAudioSession? audio = null;
-        Exception? renderFailure = null;
         var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
-        var bga = (PlaybackBgaSurface)view.FindName("viewerBgaSurface");
+        var failureNotice = (FrameworkElement)view.FindName("viewerFailureNotice");
         var cleanupFailures = new List<Exception>();
         ExceptionDispatchInfo? failure = null;
         FrameCapture? capture = null;
-
-        void OnRenderFailed(Exception error) => renderFailure = error;
-        surface.RenderFailed += OnRenderFailed;
         try
         {
             view.DataContext = panel;
@@ -170,61 +178,17 @@ public sealed class PlaybackChartViewerFramePacingTests
             Assert.AreEqual(ChartSeconds * notesPerSecond, playback.Chart.TotalNoteCount);
             Assert.IsTrue(playback.Duration >= TimeSpan.FromSeconds(12), "測定用譜面の曲長が12秒に達していません。");
 
-            AwaitRendering((_, _) =>
+            capture = ObserveFrames(view, start, playback, chartSettings, token);
+            Assert.IsTrue(panel.IsPlaying);
+            Assert.AreSame(playback, panel.ViewerPlayback);
+            Assert.AreSame(capture.Scene.Data, surface.Data);
+            Assert.IsTrue(surface.IsVisible);
+            Assert.IsFalse(failureNotice.IsVisible, "実パネルに譜面の描画失敗が表示されました。");
+            if (checkPixels)
             {
-                ThrowIfRenderFailed();
-                Assert.IsTrue(playback.GetPosition().Position < CaptureStart, "曲位置3秒までに譜面面の描画を確認できませんでした。");
-                return surface.IsVisible && surface.Data is { IsSupported: true, LaneMode: PlaybackLaneMode.Beat7 }
-                    && surface.RenderSize.Width > 0 && surface.RenderSize.Height > 0
-                    && HasDrawing(surface);
-            }, start, "測定前の譜面面の描画", token);
-
-            PlaybackChartViewerData data = surface.Data ?? throw new AssertFailedException("描画確認した譜面データがありません。");
-            Size size = surface.RenderSize;
-            DpiScale dpi = VisualTreeHelper.GetDpi(surface);
-            PlaybackChartViewerSettings chartSettings = surface.Settings;
-            long revision = playback.GetPosition().Revision;
-            var samples = new List<FrameSample>(1024);
-            TimeSpan? lastRenderingTime = null;
-            bool observedBeforeStart = false;
-            AwaitRendering((renderingTime, timestamp) =>
-            {
-                if (renderingTime == lastRenderingTime) { return false; }
-                lastRenderingTime = renderingTime;
-                ThrowIfRenderFailed();
-                (TimeSpan position, long currentRevision) = playback.GetPosition();
-                DpiScale currentDpi = VisualTreeHelper.GetDpi(surface);
-                if (!ReferenceEquals(panel.ViewerPlayback, playback) || currentRevision != revision
-                    || !panel.IsPlaying || !surface.IsVisible || !ReferenceEquals(surface.Data, data)
-                    || surface.RenderSize != size || currentDpi.DpiScaleX != dpi.DpiScaleX || currentDpi.DpiScaleY != dpi.DpiScaleY
-                    || surface.Settings != chartSettings || bga.IsVisible)
-                {
-                    throw new AssertFailedException("採取中に再生・シークの世代、再生状態、または譜面面の表示条件が変わりました。");
-                }
-                if (position < CaptureStart)
-                {
-                    Assert.HasCount(0, samples, "採取を始めた後に曲位置が開始境界より前に戻りました。");
-                    observedBeforeStart = true;
-                    return false;
-                }
-                if (!observedBeforeStart)
-                {
-                    throw new AssertFailedException("計測開始境界を通過する前にWPFの受信を確認できませんでした。");
-                }
-                if (position >= CaptureEnd) { return true; }
-                if (samples.Count > 0 && position < samples[^1].Position)
-                {
-                    throw new AssertFailedException("採取中に曲位置が戻りました。");
-                }
-                samples.Add(new FrameSample(position, timestamp));
-                return false;
-            }, start, "曲位置3秒から7秒までの描画イベント", token);
-
-            Assert.IsTrue(samples.Count >= 2 && samples[0].Position < samples[^1].Position,
-                "異なる描画イベントと進行する曲位置を採取できませんでした。");
-            Assert.IsTrue(HasDrawing(surface), "採取後の譜面面の描画が空です。");
+                AssertMovingNotes(view, start, playback, capture.Scene, token);
+            }
             audio.ThrowIfCallbackOutputFailed();
-            capture = new FrameCapture(data, chartSettings, playback.Placement, size, dpi, playback.Duration, samples);
         }
         catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }
         finally
@@ -243,8 +207,8 @@ public sealed class PlaybackChartViewerFramePacingTests
                     catch (OperationCanceledException) when (start.Completion.IsCanceled) { }
                 });
             }
-            surface.RenderFailed -= OnRenderFailed;
             Recover(() => view.DataContext = null);
+            Recover(() => TestUiDispatcherHost.AwaitTaskOnDispatcher(view.CloseNativeViewerAsync(), "大型再生面の回収"));
             Recover(view.DisposePlayerHost);
             Recover(runtime.Free);
         }
@@ -257,7 +221,6 @@ public sealed class PlaybackChartViewerFramePacingTests
         if (cleanupFailures.Count > 0) { throw new AggregateException(cleanupFailures); }
         Assert.IsTrue(audio is { IsReleased: true, OwnedStreamCount: 0 }, "実音声セッションまたは音源が残っています。");
         Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount, dialogs.LastPlaybackFailure?.ToString());
-        ThrowIfRenderFailed();
         return capture ?? throw new AssertFailedException("採取結果がありません。");
 
         void Recover(Action action)
@@ -265,96 +228,122 @@ public sealed class PlaybackChartViewerFramePacingTests
             try { action(); }
             catch (Exception error) { cleanupFailures.Add(error); }
         }
-
-        void ThrowIfRenderFailed()
-        {
-            if (renderFailure is { } error) { throw new AssertFailedException("実パネルの譜面面で描画例外が発生しました。", error); }
-        }
     }
 
-    private static void AwaitRendering(Func<TimeSpan, long, bool> observed, PlaybackStartReceipt start,
-        string phase, CancellationToken token)
+    private static FrameCapture ObserveFrames(PlaybackPanelView view, PlaybackStartReceipt start,
+        PlaybackViewerPlayback playback, PlaybackChartViewerSettings chartSettings, CancellationToken token)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnRendering(object? sender, EventArgs args)
-        {
-            if (completion.Task.IsCompleted || args is not RenderingEventArgs rendering) { return; }
-            long timestamp = Stopwatch.GetTimestamp();
-            try
-            {
-                if (start.Completion.IsCompleted)
-                {
-                    start.Completion.GetAwaiter().GetResult();
-                    throw new AssertFailedException($"{phase}の前に演奏が終了しました。");
-                }
-                if (observed(rendering.RenderingTime, timestamp)) { completion.TrySetResult(); }
-            }
-            catch (Exception error) { completion.TrySetException(error); }
-        }
-
-        CompositionTarget.Rendering += OnRendering;
+        long revision = playback.GetPosition().Revision;
+        PlaybackViewerScene? baseline = null;
+        bool preparedBeforeStart = false;
+        var samples = new List<FrameSample>(1024);
+        var completion = new TaskCompletionSource<FrameCapture>(TaskCreationOptions.RunContinuationsAsynchronously);
+        view.ViewerFramePresented += OnPresented;
         try
         {
+            const string phase = "DXGIで曲位置3秒から7秒までの提示";
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(
                 TestUiDispatcherHost.AwaitNotificationAsync(completion.Task, start.Completion, phase).WaitAsync(token), phase);
+            return completion.Task.GetAwaiter().GetResult();
         }
         finally
         {
-            CompositionTarget.Rendering -= OnRendering;
+            view.ViewerFramePresented -= OnPresented;
             completion.TrySetCanceled();
         }
+
+        void OnPresented(PlaybackViewerScene scene, PlaybackClockFrame clock, PlaybackViewerFrameTiming timing)
+        {
+            if (completion.Task.IsCompleted) { return; }
+
+            try
+            {
+                if (clock.Position < CaptureStart && baseline is null)
+                {
+                    preparedBeforeStart |= ReferenceEquals(scene.Playback, playback)
+                        && scene.Data is { IsSupported: true, LaneMode: PlaybackLaneMode.Beat7 }
+                        && scene.ChartBounds is { Width: > 0, Height: > 0 };
+                    return;
+                }
+
+                if (baseline is null)
+                {
+                    Assert.IsTrue(preparedBeforeStart, "曲位置3秒までに準備済み譜面が提示されませんでした。");
+                    Assert.AreSame(playback, scene.Playback);
+                    Assert.IsTrue(scene.Data is { IsSupported: true, LaneMode: PlaybackLaneMode.Beat7 });
+                    Assert.IsTrue(scene.ChartBounds is { Width: > 0, Height: > 0 });
+                    baseline = scene;
+                }
+
+                if (!ReferenceEquals(scene, baseline))
+                {
+                    Assert.AreSame(playback, scene.Playback, "採取中に再生曲が変わりました。");
+                    Assert.AreSame(baseline.Data, scene.Data, "採取中に譜面索引が変わりました。");
+                    Assert.AreEqual(baseline.Size, scene.Size);
+                    Assert.AreEqual(baseline.ChartBounds, scene.ChartBounds);
+                    Assert.AreEqual(baseline.Dpi, scene.Dpi);
+                }
+                Assert.AreEqual(revision, clock.Revision, "採取中にシーク世代が変わりました。");
+                Assert.AreEqual(1d, clock.Rate);
+                Assert.AreEqual(chartSettings, scene.Settings);
+                Assert.IsTrue(scene.BgaBounds.IsEmpty, "BGAオフの測定条件でBGAが表示されました。");
+                Assert.IsTrue(timing.DrawStarted <= timing.PresentCompleted, "提示時刻が描画開始より前です。");
+
+                if (samples.Count > 0)
+                {
+                    FrameSample previous = samples[^1];
+                    Assert.IsTrue(previous.Position <= clock.Position && previous.Timing.PresentCompleted < timing.PresentCompleted,
+                        "採取中に曲位置が戻るか、提示成功時刻が単調増加しませんでした。");
+                }
+
+                if (clock.Position >= CaptureEnd)
+                {
+                    Assert.IsTrue(samples.Count >= 2 && samples[0].Position < samples[^1].Position,
+                        "異なる提示成功と進行した曲位置を採取できませんでした。");
+                    completion.TrySetResult(new FrameCapture(baseline, playback.Duration, samples));
+                }
+                else if (clock.Position >= CaptureStart)
+                {
+                    samples.Add(new FrameSample(clock.Position, timing));
+                }
+            }
+            catch (Exception error) { completion.TrySetException(error); }
+        }
     }
 
-    private static (List<double> Times, long[] Allocated) MeasureDrawing(FrameCapture capture, PlaybackChartViewerSettings settings,
-        CancellationToken token)
+    private static void AssertMovingNotes(PlaybackPanelView view, PlaybackStartReceipt start, PlaybackViewerPlayback playback,
+        PlaybackViewerScene scene, CancellationToken token)
     {
-        var surface = new PlaybackChartViewerSurface
+        // 判定線と演出から離れた譜面上部では、濃い青は黒鍵のノーツ頭を示します。
+        Rect chart = scene.ChartBounds;
+        var bounds = new Rect(chart.Left + chart.Width * 0.25, chart.Top + chart.Height * 0.05,
+            chart.Width * 0.5, chart.Height * 0.55);
+        using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        readDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+        Int32Rect pixels = PlaybackViewerPerformanceCapture.ToPixels(bounds, scene.Dpi);
+        int stride = pixels.Width * 4;
+        byte[] bgra = new byte[stride * pixels.Height];
+        int[]? first = null;
+        while (playback.CurrentTime < CaptureEnd + TimeSpan.FromSeconds(3))
         {
-            GreatLabel = BeMusicSeeker.Properties.Resources.Playback_viewer_great,
-        };
-        surface.SetPresentation(capture.Data, settings, capture.Placement);
-        VisualTreeHelper.SetRootDpi(surface, capture.Dpi);
-        surface.Measure(capture.Size);
-        var bounds = new Rect(capture.Size);
-        Exception? failure = null;
-        surface.RenderFailed += error => failure = error;
-        // 二つの曲位置で描画を暖機し、採取条件が成立していることを確認します。
-        surface.SetPosition(TimeSpan.FromSeconds(1.625));
-        surface.Arrange(bounds);
-        surface.SetPosition(TimeSpan.FromSeconds(1.875));
-        surface.Arrange(bounds);
-        ThrowIfRenderFailed();
-        Assert.AreEqual(capture.Size, surface.RenderSize);
-        Assert.IsTrue(HasDrawing(surface), "独立した譜面面の描画が空です。");
+            BitmapSource image = PlaybackViewerPerformanceCapture.Read(view, "提示後のノーツ画素", readDeadline.Token, start.Completion);
+            image.CopyPixels(pixels, bgra, stride, 0);
+            var hits = new List<int>();
+            for (int offset = 0; offset < bgra.Length; offset += 4)
+            {
+                if (bgra[offset] > 160 && bgra[offset] - bgra[offset + 1] > 80 && bgra[offset] - bgra[offset + 2] > 80)
+                {
+                    hits.Add(offset);
+                }
+            }
 
-        var times = new List<double>(capture.Samples.Count);
-        var allocated = new List<long>(capture.Samples.Count);
-        TimeSpan? previous = null;
-        foreach (FrameSample sample in capture.Samples)
-        {
-            token.ThrowIfCancellationRequested();
-            if (previous == sample.Position) { continue; }
-            previous = sample.Position;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            long started = Stopwatch.GetTimestamp();
-            surface.SetPosition(sample.Position);
-            surface.Arrange(bounds);
-            double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            allocated.Add(GC.GetAllocatedBytesForCurrentThread() - before);
-            times.Add(elapsed);
-            ThrowIfRenderFailed();
+            if (hits.Count == 0) { continue; }
+            if (first is not null && !hits.SequenceEqual(first)) { return; }
+            first ??= hits.ToArray();
         }
-        Assert.IsTrue(HasDrawing(surface), "同期測定後の譜面面の描画が空です。");
-        return (times, allocated.ToArray());
 
-        void ThrowIfRenderFailed()
-        {
-            if (failure is { } error) { throw new AssertFailedException("独立した譜面面で描画例外が発生しました。", error); }
-        }
+        Assert.Fail("採取区間の後に曲位置が進んでも、DXGIバックバッファーの黒鍵ノーツ画素の移動を確認できませんでした。");
     }
-
-    private static bool HasDrawing(PlaybackChartViewerSurface surface) =>
-        VisualTreeHelper.GetDrawing(surface) is { Bounds.IsEmpty: false };
 
     private static string Describe(string label, List<double> times)
     {
@@ -394,8 +383,7 @@ public sealed class PlaybackChartViewerFramePacingTests
         return ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, RawTitle = name };
     }
 
-    private sealed record FrameCapture(PlaybackChartViewerData Data, PlaybackChartViewerSettings Settings, PlaybackChartViewerPlacement Placement,
-        Size Size, DpiScale Dpi, TimeSpan Duration, IReadOnlyList<FrameSample> Samples);
+    private sealed record FrameCapture(PlaybackViewerScene Scene, TimeSpan Duration, IReadOnlyList<FrameSample> Samples);
 
-    private readonly record struct FrameSample(TimeSpan Position, long Timestamp);
+    private readonly record struct FrameSample(TimeSpan Position, PlaybackViewerFrameTiming Timing);
 }

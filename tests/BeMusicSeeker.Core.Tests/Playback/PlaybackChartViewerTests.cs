@@ -130,6 +130,102 @@ public sealed partial class PlaybackChartViewerTests
         }
     }
 
+    /// <summary>単調な頭の0倍区間では過去の同座標点を除き、以後の点を物理画素行ごとに最初の頭へまとめます。</summary>
+    [TestMethod]
+    public void GameCollectsMonotoneHeadsInPhysicalRowsAfterStart()
+    {
+        PlaybackDisplayNote[] notes = new[] { 0.375, 0.5, 0.75, 1, 1 + 1d / 768, 1 + 1d / 384, 1.25, 4 }
+            .Select(beat => new PlaybackDisplayNote(1, PlaybackNoteKind.Normal, Point(beat), Point(beat)))
+            .ToArray();
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, notes, [],
+            [new PlaybackDisplayControl(Point(0.25), PlaybackDisplayControlKind.Scroll, 0),
+             new PlaybackDisplayControl(Point(1), PlaybackDisplayControlKind.Scroll, 1),
+             new PlaybackDisplayControl(Point(2), PlaybackDisplayControlKind.Scroll, 1e308)]));
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.25), 256, 1.25, CoordinateSettings, frame);
+
+        PlaybackChartViewerMarkAt[] heads = frame.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal).ToArray();
+        CollectionAssert.AreEqual(new[] { 0.5, 1 + 1d / 768, 1.25 }, heads.Select(mark => mark.Key.Beat).ToArray());
+        Assert.AreEqual(192, heads[0].Y, 0.0001);
+        Assert.AreEqual(191.75, heads[1].Y, 0.0001);
+        Assert.AreEqual(144, heads[2].Y, 0.0001);
+
+        static PlaybackDisplayPoint Point(double beat) => new(beat, TimeSpan.FromSeconds(beat / 2));
+    }
+
+    /// <summary>同時刻の単調な頭は不可視点またはLN終端の拍で打ち切り、手前の頭と上端まで続く保持LNを残します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void GameCutsMonotoneHeadsAtTheFirstInvisiblePointOrLongTail(bool invisible)
+    {
+        var heldStart = new PlaybackDisplayPoint(0, TimeSpan.Zero);
+        var sharedTime = TimeSpan.FromSeconds(0.25);
+        var first = new PlaybackDisplayPoint(0.5, sharedTime);
+        var exit = new PlaybackDisplayPoint(1.25, sharedTime);
+        var reverse = new PlaybackDisplayPoint(1.5, sharedTime);
+        var afterExit = new PlaybackDisplayPoint(2.25, sharedTime);
+        PlaybackDisplayNote[] notes =
+        [
+            new(1, PlaybackNoteKind.Normal, first, first),
+            new(1, PlaybackNoteKind.Normal, afterExit, afterExit),
+            new(2, PlaybackNoteKind.Long, heldStart, invisible ? afterExit : exit),
+        ];
+        if (invisible)
+        {
+            notes = [.. notes, new(3, PlaybackNoteKind.Invisible, exit, exit)];
+        }
+
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, notes, [],
+            [new PlaybackDisplayControl(reverse, PlaybackDisplayControlKind.Scroll, -1)]));
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.Zero, 256, 1, CoordinateSettings with
+        {
+            NoteThickness = 4,
+            HighlightHeldLong = true,
+            ShowInvisible = false,
+        }, frame);
+
+        PlaybackChartViewerMarkAt head = frame.Marks.Single(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal);
+        Assert.AreEqual(new PlaybackChartViewerKey(sharedTime, 0.5), head.Key);
+        Assert.AreEqual(96, head.Y, 0.0001);
+        Assert.IsFalse(frame.Marks.Any(mark => mark.Lane == 3));
+        CollectionAssert.AreEqual(new[] { new PlaybackChartViewerBody(2, 0, 192) }, frame.HeldLongs);
+    }
+
+    /// <summary>単調なPMSの頭を画面端の物理画素行にまとめても、上下端に深く掛かる帯を残し、端に触れるだけの頭は除きます。</summary>
+    [TestMethod]
+    public void GameKeepsTheVisiblePmsHeadInEachEdgeRow()
+    {
+        const double height = 256;
+        const double bottomY = 263.5;
+        const double topY = -0.125;
+        PlaybackDisplayNote[] notes = new[] { 264d, 263.875, bottomY, topY, -0.25, -4.125 }
+            .Select(y =>
+            {
+                // 0.5拍まで逆走した後は、演奏座標が元の拍から1を引いた値になります。
+                PlaybackDisplayPoint point = Point(1 + (192 - y) / 192);
+                return new PlaybackDisplayNote(1, PlaybackNoteKind.Normal, point, point);
+            })
+            .ToArray();
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Popn9, 120, 120, notes, [],
+            [new PlaybackDisplayControl(Point(0), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(Point(0.5), PlaybackDisplayControlKind.Scroll, 1)]));
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.Zero, height, 1.25, CoordinateSettings with
+        {
+            NoteThickness = 4,
+            PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.Default,
+        }, frame);
+
+        double[] heads = frame.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal).Select(mark => mark.Y).ToArray();
+        Assert.HasCount(2, heads);
+        Assert.AreEqual(bottomY, heads[0], 0.0001);
+        Assert.AreEqual(topY, heads[1], 0.0001);
+
+        static PlaybackDisplayPoint Point(double beat) => new(beat, TimeSpan.FromSeconds(beat / 2));
+    }
+
     /// <summary>演奏軸で保持LNの終端だけが無限になるとき、判定線に頭を残します。時間軸では同じLNの両端と胴を投影できます。</summary>
     [TestMethod]
     public void HeldLongNoteKeepsItsHeadWhenTheScrollIntegralOverflows()

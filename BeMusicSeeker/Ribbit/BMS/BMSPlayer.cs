@@ -66,7 +66,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     private static bool HasBgaLoaders => typeof(TImageLoader) != typeof(NullImageLoader);
 
     private readonly BMSPlayerDisplayIndex displayIndex;
-    private readonly Func<long> getTimestamp = Stopwatch.GetTimestamp;
+    private static readonly Func<long> systemTimestamp = Stopwatch.GetTimestamp;
+    private readonly Func<long> getTimestamp = systemTimestamp;
     private ClockSegment clock = new(0, 0, false, 0, 0, new PlaybackRateTimeline(1));
 
     private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
@@ -213,12 +214,18 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     }
 
     /// <summary>描画用の位置・シーク世代・再生倍率の履歴を同じ時計区間から取得します。</summary>
-    internal PlaybackClockFrame GetPlaybackFrame()
+    internal PlaybackClockFrame GetPlaybackFrame() => GetPlaybackFrame(getTimestamp());
+
+    /// <summary>再生時計と同じ原点・単位の時刻で、最新の一つの区間を評価します。</summary>
+    internal PlaybackClockFrame GetPlaybackFrame(long timestamp)
     {
-        long now = getTimestamp();
         ClockSegment segment = Volatile.Read(ref clock);
-        return new PlaybackClockFrame(segment.PositionAt(now), segment.Revision, segment.Rates);
+        return new PlaybackClockFrame(segment.PositionAt(timestamp), segment.Revision, segment.Rates);
     }
+
+    /// <summary>実QPCに基づく表示時刻を評価します。独自時計を注入した再生ではその時計の現在値を使います。</summary>
+    internal PlaybackClockFrame GetPlaybackFrameAtSystemTimestamp(long timestamp) =>
+        GetPlaybackFrame(getTimestamp == systemTimestamp ? timestamp : getTimestamp());
 
     private long ClockEndTicks =>
         (practiceState.IsLoopEnabled ? practiceState.LoopEnd ?? Duration : Duration).Ticks;
@@ -368,14 +375,14 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     public BMSPlayer(BMSFile bms) : this(PlaybackChart.FromBms(bms)) { }
 
     /// <summary>形式共通の解析結果から表示時刻の索引と画像素材の状態を初期化します。</summary>
-    protected BMSPlayer(PlaybackChart chart) : this(chart, Stopwatch.GetTimestamp) { }
+    protected BMSPlayer(PlaybackChart chart) : this(chart, systemTimestamp) { }
 
     /// <summary>形式共通の解析結果と単調時計を使って再生を初期化します。</summary>
     /// <param name="chart">再生対象の譜面。</param>
     /// <param name="getTimestamp">Stopwatchと同じ単位の単調時計です。省略時は実時計を使います。</param>
     protected BMSPlayer(PlaybackChart chart, Func<long> getTimestamp)
     {
-        this.getTimestamp = getTimestamp ?? Stopwatch.GetTimestamp;
+        this.getTimestamp = getTimestamp ?? systemTimestamp;
         Chart = chart ?? throw new ArgumentNullException(nameof(chart));
         Bms = chart.Bms;
         displayIndex = new BMSPlayerDisplayIndex(chart);

@@ -5,7 +5,7 @@ using Ribbit.BMS;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>同じ座標へ集まる可視打点を増やし、索引準備と最新フレームの抽出を分けて測ります。</summary>
+/// <summary>集中する可視打点や描画範囲外の打点を増やし、索引準備とフレーム抽出を分けて測ります。</summary>
 [TestClass]
 [DoNotParallelize]
 public sealed class PlaybackChartViewerPerformanceTests
@@ -27,7 +27,8 @@ public sealed class PlaybackChartViewerPerformanceTests
         for (int i = 0; i < generated; i++)
         {
             double offset = 0.001 * i / generated;
-            PlaybackDisplayPoint point = Point(0.3 + offset);
+            // 同じレーンの頭を0倍区間と逆走区間へ置き、密集する座標自体を非単調にします。
+            PlaybackDisplayPoint point = Point((i < generated / 2 ? 0.3 : 0.45) + offset);
             notes[i + 3] = i % 2 == 0
                 ? new PlaybackDisplayNote(1, PlaybackNoteKind.Normal, point, point)
                 : new PlaybackDisplayNote(4, PlaybackNoteKind.Long, Point(0.241 + offset), Point(0.241 + offset + 0.001 / generated));
@@ -94,6 +95,72 @@ public sealed class PlaybackChartViewerPerformanceTests
 
             Report($"mode={mode}, judgmentAndGlow={skin}", times, allocated);
         }
+    }
+
+    /// <summary>単調な演奏軸で、遠い将来にある上端外の頭を増やし、見える3点を保ったまま準備とフレーム抽出の費用を測ります。</summary>
+    [TestMethod]
+    [TestCategory("Suite.audio")]
+    [DataRow(4096)]
+    [DataRow(524288)]
+    public void MonotoneHeads_ReportCostsWithDifferentOffscreenCounts(int offscreen)
+    {
+        var notes = new PlaybackDisplayNote[offscreen + 3];
+        notes[0] = Tap(0.25);
+        notes[1] = Tap(0.5);
+        notes[2] = Tap(0.75);
+        for (int i = 0; i < offscreen; i++)
+        {
+            // 判定線から見える範囲の外側かつ演奏軸の打切り猶予の内側に留めます。
+            notes[i + 3] = Tap(4 + 128d * i / offscreen);
+        }
+
+        var source = new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, notes, [],
+            [new PlaybackDisplayControl(Point(1.125), PlaybackDisplayControlKind.Scroll, 0)]);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        var data = new PlaybackChartViewerData(source);
+        double preparationMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long preparationBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        TestContext.WriteLine($"offscreen={offscreen}, preparationMs={preparationMs:F3}, preparationBytes={preparationBytes}");
+
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            JudgmentPercent = 75,
+            NoteThickness = 4,
+            GameTravelMilliseconds = 500,
+            ShowScroll = false,
+        };
+        var frame = new PlaybackChartViewerFrame();
+        double[] times = new double[128];
+        long[] allocated = new long[times.Length];
+        for (int i = -8; i < times.Length; i++)
+        {
+            before = GC.GetAllocatedBytesForCurrentThread();
+            start = Stopwatch.GetTimestamp();
+            data.Collect(TimeSpan.Zero, 256, 1.25, settings, frame);
+            double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.HasCount(3, frame.Marks);
+            Assert.AreEqual(144, frame.Marks[0].Y, 0.0001);
+            Assert.AreEqual(96, frame.Marks[1].Y, 0.0001);
+            Assert.AreEqual(48, frame.Marks[2].Y, 0.0001);
+            if (i >= 0)
+            {
+                times[i] = elapsed;
+                allocated[i] = bytes;
+            }
+        }
+
+        Report($"offscreen={offscreen}", times, allocated);
+
+        static PlaybackDisplayNote Tap(double beat)
+        {
+            PlaybackDisplayPoint point = Point(beat);
+            return new PlaybackDisplayNote(1, PlaybackNoteKind.Normal, point, point);
+        }
+
+        static PlaybackDisplayPoint Point(double beat) => new(beat, TimeSpan.FromSeconds(beat / 2));
     }
 
     /// <summary>同一の可視打点と直近判定を使い、過去の打点が4,096件から524,288件に増えた際のコンボとフレーム抽出時間・割当を比較します。</summary>

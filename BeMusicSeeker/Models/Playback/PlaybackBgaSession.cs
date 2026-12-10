@@ -5,19 +5,17 @@ using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Ribbit.BMS;
 using Ribbit.Logging;
 using Ribbit.Media.Video;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>同じ曲内位置に対して表示できる各層の凍結済み画像です。</summary>
+/// <summary>同じ曲内位置に対して表示できる各層の静止画または動画フレームです。</summary>
 /// <param name="Base">ベースの画像。</param>
 /// <param name="Layer">中間レイヤーの画像。</param>
 /// <param name="Upper">上位レイヤーの画像。</param>
-internal readonly record struct PlaybackBgaFrames(BitmapSource? Base, BitmapSource? Layer, BitmapSource? Upper)
+internal readonly record struct PlaybackBgaFrames(PlaybackBgaFrame? Base, PlaybackBgaFrame? Layer, PlaybackBgaFrame? Upper)
 {
     /// <summary>全層が空の表示です。</summary>
     internal static PlaybackBgaFrames Empty => default;
@@ -96,8 +94,8 @@ internal sealed partial class PlaybackBgaSession
         // gate は受付と画像の公開を直列化します。素材への入出力と復号は gate の外で行います。
         private FrameRequest latest;
         private CancellationTokenSource? inFlight;
-        private BitmapSource? publishedVideo;
-        private BitmapSource? shown;
+        private VideoFrame? publishedVideo;
+        private PlaybackBgaFrame? shown;
         private (PlaybackBgaEvent? Current, PlaybackBgaEvent? Next) events;
         private PlaybackBgaEvent? movieEvent;
         private long movieGeneration;
@@ -105,11 +103,9 @@ internal sealed partial class PlaybackBgaSession
         private bool settled = true;
         private bool stopped;
 
-        // 復号器と変換済みの動画フレームは、この層のワーカーだけが使います。
+        // 復号器はこの層のワーカーだけが使います。返却済みの画素は復号器に依存しません。
         private long decoderGeneration;
         private FfmpegVideoDecoder? decoder;
-        private VideoFrame? videoFrame;
-        private BitmapSource? videoBitmap;
 
         internal LayerDecoder(object gate, PlaybackBgaResources resources, int index, bool blackKey,
             Func<FfmpegVideoDecoder, TimeSpan, CancellationToken, VideoFrame> readVideoFrame)
@@ -125,7 +121,7 @@ internal sealed partial class PlaybackBgaSession
 
         /// <summary>現在の発火と次の先読み対象を更新し、この層で表示できる画像を返します。</summary>
         /// <remarks>呼出元が gate を保持します。</remarks>
-        internal BitmapSource? Update((PlaybackBgaEvent? Current, PlaybackBgaEvent? Next) requested,
+        internal PlaybackBgaFrame? Update((PlaybackBgaEvent? Current, PlaybackBgaEvent? Next) requested,
             TimeSpan position, long revision)
         {
             bool seek = seekRevision != revision;
@@ -153,18 +149,19 @@ internal sealed partial class PlaybackBgaSession
                 events = requested;
             }
 
-            BitmapSource? video = RequestVideoFrame(movieEvent is null
+            VideoFrame? video = RequestVideoFrame(movieEvent is null
                 ? default : new FrameRequest(movieEvent, position, revision, movieGeneration));
             if (currentImage is { Completed: false })
             {
                 return shown;
             }
 
-            shown = currentImage?.Bitmap ?? video;
+            shown = currentImage is { Bitmap: { } image } ? new PlaybackBgaFrame(image, currentImage.Event.Start, revision)
+                : video is not null && movieEvent is { } movie ? new PlaybackBgaFrame(video, movie.Start, revision) : null;
             return shown;
         }
 
-        private BitmapSource? RequestVideoFrame(FrameRequest request)
+        private VideoFrame? RequestVideoFrame(FrameRequest request)
         {
             bool samePlayback = latest.Generation == request.Generation && latest.SeekRevision == request.SeekRevision;
             if (samePlayback && (settled || latest == request))
@@ -221,7 +218,7 @@ internal sealed partial class PlaybackBgaSession
                         inFlight = cancellation;
                     }
 
-                    BitmapSource? result = null;
+                    VideoFrame? result = null;
                     Exception? failure = null;
                     bool publish;
                     try
@@ -265,7 +262,7 @@ internal sealed partial class PlaybackBgaSession
             }
         }
 
-        private BitmapSource? ReadFrame(FrameRequest request, CancellationToken cancellationToken)
+        private VideoFrame? ReadFrame(FrameRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (decoderGeneration != request.Generation)
@@ -290,21 +287,13 @@ internal sealed partial class PlaybackBgaSession
                 decoder = FfmpegVideoDecoder.Open(path, cancellationToken);
             }
 
-            VideoFrame decoded = readVideoFrame(decoder, request.Position - item.Start, cancellationToken);
-            if (!ReferenceEquals(videoFrame, decoded))
-            {
-                videoBitmap = CreateVideoBitmap(decoded);
-                videoFrame = decoded;
-            }
-            return videoBitmap;
+            return readVideoFrame(decoder, request.Position - item.Start, cancellationToken);
         }
 
         private void ReleaseDecoder()
         {
             decoder?.Dispose();
             decoder = null;
-            videoFrame = null;
-            videoBitmap = null;
         }
 
         private void ReportFailure(Exception failure, TimeSpan? start)
@@ -318,18 +307,5 @@ internal sealed partial class PlaybackBgaSession
                 // 診断出力の失敗で、後続イベントの読取りを止めません。
             }
         }
-    }
-
-    private static unsafe BitmapSource CreateVideoBitmap(VideoFrame frame)
-    {
-        BitmapSource bitmap;
-        fixed (byte* pixels = frame.Pixels.Span)
-        {
-            bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null,
-                (IntPtr)pixels, frame.Pixels.Length, frame.Stride);
-        }
-
-        bitmap.Freeze();
-        return bitmap;
     }
 }

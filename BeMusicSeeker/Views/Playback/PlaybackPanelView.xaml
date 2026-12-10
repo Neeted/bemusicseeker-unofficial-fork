@@ -65,7 +65,7 @@
     <Style x:Key="SliderStylePlayer" TargetType="{x:Type Slider}" BasedOn="{StaticResource App.Canonical.CompactSliderStyle}">
       <Style.Resources>
         <DataTemplate x:Key="App.Canonical.SliderThumbOverlay">
-        <TextBlock Text="{Binding Value, Converter={StaticResource doubleSecToTimeStrConverter}}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="-30,-18,-30,0" IsHitTestVisible="False">
+        <TextBlock x:Name="SeekThumbTime" Text="{Binding Value, Converter={StaticResource doubleSecToTimeStrConverter}}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="-30,-18,-30,0" IsHitTestVisible="False">
           <TextBlock.Style>
             <Style TargetType="{x:Type TextBlock}">
               <Setter Property="Visibility" Value="Hidden" />
@@ -136,27 +136,28 @@
           </UIElement.Visibility>
         </v:ExternalPlayerHwndHost>
       </Grid>
-      <Grid x:Name="gridInternalPlayerHost" ClipToBounds="True" Visibility="Collapsed">
+      <Grid x:Name="gridInternalPlayerHost" ClipToBounds="True" Visibility="Collapsed" TargetUpdated="ViewerLayerBindingUpdated">
         <Border x:Name="viewerOuterBackground" Background="Black" IsHitTestVisible="False" />
         <v:PlaybackChartViewerLayout x:Name="viewerLayout">
           <Grid x:Name="viewerChartFrame" Background="Black" ClipToBounds="True">
             <v:PlaybackChartViewerSurface x:Name="chartViewerSurface"
-                  GreatLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_great, Mode=OneWay}"
-                  CoolLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_cool, Mode=OneWay}" />
+                  GreatLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_great, Mode=OneWay, NotifyOnTargetUpdated=True}"
+                  CoolLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_cool, Mode=OneWay, NotifyOnTargetUpdated=True}" />
             <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="White" TextWrapping="Wrap" Margin="8"
-                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay}" />
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay, NotifyOnTargetUpdated=True}" />
             <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="White" TextWrapping="Wrap" Margin="8"
-                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay}" />
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay, NotifyOnTargetUpdated=True}" />
           </Grid>
-          <v:PlaybackBgaSurface x:Name="viewerBgaSurface" Visibility="Collapsed" />
+          <Border x:Name="viewerBgaSurface" Background="Black" Visibility="Collapsed" />
         </v:PlaybackChartViewerLayout>
+        <v:PlaybackViewerHwndHost x:Name="viewerHwndHost" Visibility="Hidden" Focusable="False" IsHitTestVisible="False" IsEnabled="False" />
       </Grid>
-      <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden">
-        <TextBlock Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Foreground="White">
+      <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden" TargetUpdated="ViewerLayerBindingUpdated">
+        <TextBlock x:Name="viewerInfoText" Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Foreground="White">
           <TextBlock.Text>
-            <MultiBinding Converter="{StaticResource playingBmsInfoConverter}" Mode="OneWay">
+            <MultiBinding Converter="{StaticResource playingBmsInfoConverter}" Mode="OneWay" NotifyOnTargetUpdated="True">
               <Binding Path="CurrentlyPlayingBmsDuration" />
               <Binding Path="CurrentlyPlayingMusicDuration" />
               <Binding Path="CurrentlyPlayingStopTime" />

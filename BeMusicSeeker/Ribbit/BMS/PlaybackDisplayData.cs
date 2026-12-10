@@ -74,9 +74,6 @@ internal sealed record PlaybackDisplayData(
     /// <summary>譜面の制御とノーツによる末端です。復号による延長は表示の準備時に受け取ります。</summary>
     internal TimeSpan Duration { get; init; } = TimeSpan.MaxValue;
 
-    /// <summary>採用した譜面と時計に対応する通常再生のBGAです。</summary>
-    internal PlaybackBgaTimeline Bga { get; init; } = PlaybackBgaTimeline.Empty;
-
     /// <summary>LR2互換で採用した再生時計です。標準BMSとbmsonではnullです。</summary>
     internal Lr2PlaybackClock? Lr2Clock { get; init; }
 }

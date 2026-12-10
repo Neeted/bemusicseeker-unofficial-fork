@@ -1,136 +1,181 @@
 #nullable enable
 using System;
+using System.Globalization;
 using System.IO;
+using System.Resources;
 using System.Windows;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
+using Vortice;
+using Vortice.Direct2D1;
 
 namespace BeMusicSeeker.Views;
 
-/// <summary>同梱したHowanの譜面演出を読み込み、同じ絵を各フレームで共有します。</summary>
-internal static class PlaybackChartViewerSprites
+/// <summary>デバイスに置いたHowanの元シートから、ボムと判定の必要なセルを描きます。</summary>
+internal sealed class PlaybackChartViewerSprites(ID2D1DeviceContext3 target) : IDisposable
 {
     /// <summary>既定7鍵の幅198 DIPとHowanの659 pxを対応させる、素材1 pxあたりの固定DIPです。</summary>
     internal const double HowanPixel = 198d / 659;
 
     private const double HeldLoopSeconds = 0.35;
-    private static readonly Lazy<BitmapSource[]> Ninth = new(() => LoadAdditive("ninth-bomb.png", 269, 3, 4));
-    private static readonly Lazy<BitmapSource[]> SmogStar = new(() => LoadAdditive("smog-star-ln-bomb.png", 265, 5, 6));
-    private static readonly Lazy<JudgmentFrames> Default = new(() => new JudgmentFrames("default-judgment.png",
-        labelCellWidth: 343, cellHeight: 127, labelCrop: new(3, 16, 337, 95), digitCrop: new(0, 9, 83, 102),
-        digitX: 358, topAboveJudge: 944 - 647));
-    private static readonly Lazy<JudgmentFrames> Tricolor = new(() => new JudgmentFrames("tricolor-judgment.png",
-        labelCellWidth: 390, cellHeight: 172, labelCrop: new(22, 23, 346, 127), digitCrop: new(0, 23, 84, 127),
-        digitX: 382, topAboveJudge: 944 - 621));
+    private const double ColorSeconds = 0.03;
+    private const int ColorCount = 3;
+    private static readonly Lazy<BitmapSource> NinthSource = new(() => Load("ninth-bomb.png"));
+    private static readonly Lazy<BitmapSource> SmogStarSource = new(() => Load("smog-star-ln-bomb.png"));
+    private static readonly Lazy<BitmapSource> DefaultSource = new(() => Load("default-judgment.png"));
+    private static readonly Lazy<BitmapSource> TricolorSource = new(() => Load("tricolor-judgment.png"));
+    private static readonly BombLayout Ninth = new(269, Columns: 3, Rows: 4);
+    private static readonly BombLayout SmogStar = new(265, Columns: 5, Rows: 6);
+    private static readonly JudgmentLayout Default = new(
+        LabelCellWidth: 343, CellHeight: 127, Label: new(3, 16, 337, 95), Digit: new(0, 9, 83, 102),
+        DigitX: 358, TopAboveJudge: 944 - 647);
+    private static readonly JudgmentLayout Tricolor = new(
+        LabelCellWidth: 390, CellHeight: 172, Label: new(22, 23, 346, 127), Digit: new(0, 23, 84, 127),
+        DigitX: 382, TopAboveJudge: 944 - 621);
+    private static readonly ResourceManager Resources = new("BeMusicSeeker.g", typeof(PlaybackChartViewerSprites).Assembly);
 
-    /// <summary>通常または保持ボムの現在の一コマを指定した位置に描きます。</summary>
-    internal static void DrawBomb(DrawingContext dc, double age, bool held, Rect bounds)
+    private readonly PlaybackViewerBitmap ninthSheet = new(target);
+    private readonly PlaybackViewerBitmap smogStarSheet = new(target);
+    private readonly PlaybackViewerBitmap defaultSheet = new(target);
+    private readonly PlaybackViewerBitmap tricolorSheet = new(target);
+    // 判定文字と long の全桁を一度に渡せる配列です。ボムの描画にも先頭を使います。
+    private readonly RawRectF[] destinations = new RawRectF[21];
+    private readonly RawRect[] sources = new RawRect[21];
+    private ID2D1SpriteBatch? batch;
+
+    /// <summary>描画先ができたときに4枚の元シートを転送し、打鍵・曲・スキンの切替をまたいで共有します。</summary>
+    internal void Prepare()
     {
-        BitmapSource[] frames = held ? SmogStar.Value : Ninth.Value;
-        double progress = held ? age % HeldLoopSeconds / HeldLoopSeconds : age / PlaybackChartViewerEffectAt.NinthBombSeconds;
-        int frame = Math.Min((int)(progress * frames.Length), frames.Length - 1);
-        dc.DrawImage(frames[frame], bounds);
+        if (batch is not null)
+        {
+            return;
+        }
+
+        ninthSheet.SetSource(NinthSource.Value);
+        smogStarSheet.SetSource(SmogStarSource.Value);
+        defaultSheet.SetSource(DefaultSource.Value);
+        tricolorSheet.SetSource(TricolorSource.Value);
+        batch = target.CreateSpriteBatch();
     }
 
-    /// <summary>選択したビットマップ判定の文字と数字を取得します。Originalは図形描画を使います。</summary>
-    internal static JudgmentFrames? Judgment(PlaybackChartViewerJudgmentSkin skin) => skin switch
+    /// <summary>通常または保持ボムの現在の一コマだけを指定矩形に加算します。</summary>
+    internal void DrawBomb(double age, bool held, Rect bounds)
     {
-        PlaybackChartViewerJudgmentSkin.Default or PlaybackChartViewerJudgmentSkin.DefaultStatic => Default.Value,
-        PlaybackChartViewerJudgmentSkin.Tricolor or PlaybackChartViewerJudgmentSkin.TricolorStatic => Tricolor.Value,
-        _ => null,
-    };
+        BombLayout layout = held ? SmogStar : Ninth;
+        int frameCount = layout.Columns * layout.Rows;
+        double progress = held ? age % HeldLoopSeconds / HeldLoopSeconds : age / PlaybackChartViewerEffectAt.NinthBombSeconds;
+        int frame = Math.Min((int)(progress * frameCount), frameCount - 1);
+        int x = frame % layout.Columns * layout.Size;
+        int y = frame / layout.Columns * layout.Size;
+        sources[0] = SourceRect(x, y, layout.Size, layout.Size);
+        destinations[0] = DestinationRect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        DrawSprites(held ? smogStarSheet : ninthSheet, 1, PrimitiveBlend.Add);
+    }
+
+    /// <summary>指定されたビットマップ判定を描きます。図形判定を使う場合はfalseを返します。</summary>
+    internal bool DrawJudgment(PlaybackChartViewerJudgmentSkin skin, double age, ReadOnlySpan<char> number,
+        double center, double judge, double frameHeight, double scale)
+    {
+        if (skin is PlaybackChartViewerJudgmentSkin.Default or PlaybackChartViewerJudgmentSkin.DefaultStatic)
+        {
+            DrawJudgment(defaultSheet, Default, age, skin == PlaybackChartViewerJudgmentSkin.Default,
+                number, center, judge, frameHeight, scale);
+            return true;
+        }
+
+        if (skin is PlaybackChartViewerJudgmentSkin.Tricolor or PlaybackChartViewerJudgmentSkin.TricolorStatic)
+        {
+            DrawJudgment(tricolorSheet, Tricolor, age, skin == PlaybackChartViewerJudgmentSkin.Tricolor,
+                number, center, judge, frameHeight, scale);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void DrawJudgment(PlaybackViewerBitmap sheet, JudgmentLayout layout, double age, bool animated, ReadOnlySpan<char> number,
+        double center, double judge, double frameHeight, double scale)
+    {
+        int color = animated ? (int)(age / ColorSeconds) % ColorCount : 0;
+        Int32Rect label = layout.Label;
+        Int32Rect digit = layout.Digit;
+        int digitOffsetX = layout.DigitX - label.X;
+        int bottomAboveJudge = layout.TopAboveJudge - (label.Y + label.Height);
+        int width = number.IsEmpty ? label.Width : digitOffsetX + number.Length * digit.Width;
+        int height = number.IsEmpty ? label.Height : Math.Max(label.Height, digit.Height);
+        double pixel = Math.Min(HowanPixel * scale, frameHeight / height);
+        // 切り出した文字の左端から最後の数字セルの右端までを面中央に揃えます。
+        double left = center - width * pixel / 2;
+        double centerY = judge - (bottomAboveJudge + height / 2d) * HowanPixel;
+        double top = Math.Clamp(centerY - height * pixel / 2, 0, Math.Max(0, frameHeight - height * pixel));
+        sources[0] = SourceRect((color + 1) * layout.LabelCellWidth + label.X, label.Y, label.Width, label.Height);
+        destinations[0] = DestinationRect(left, top + (height - label.Height) * pixel, label.Width * pixel, label.Height * pixel);
+        int sourceY = (color + 4) * layout.CellHeight + digit.Y;
+        double digitTop = top + (height - digit.Height) * pixel;
+        for (int i = 0; i < number.Length; i++)
+        {
+            int digitIndex = number[i] - '0';
+            sources[i + 1] = SourceRect(digitIndex * digit.Width + digit.X, sourceY, digit.Width, digit.Height);
+            destinations[i + 1] = DestinationRect(left + (digitOffsetX + i * digit.Width) * pixel,
+                digitTop, digit.Width * pixel, digit.Height * pixel);
+        }
+
+        DrawSprites(sheet, number.Length + 1, PrimitiveBlend.SourceOver);
+    }
+
+    private void DrawSprites(PlaybackViewerBitmap sheet, int count, PrimitiveBlend blend)
+    {
+        if (batch is not { } sprites || sheet.Bitmap is not { } image)
+        {
+            throw new InvalidOperationException("譜面演出の元シートが準備されていません。");
+        }
+
+        const uint rectangleStride = 4 * sizeof(float);
+        sprites.Clear();
+        sprites.AddSprites((uint)count, destinations, sources, [], [], rectangleStride, rectangleStride, 0, 0);
+        AntialiasMode previousAntialias = target.AntialiasMode;
+        PrimitiveBlend previousBlend = target.PrimitiveBlend;
+        try
+        {
+            target.AntialiasMode = AntialiasMode.Aliased;
+            target.PrimitiveBlend = blend;
+            // 拡大時も線形補間に隣のセルが入らないようにします。
+            target.DrawSpriteBatch(sprites, 0, (uint)count, image, BitmapInterpolationMode.Linear, SpriteOptions.ClampToSourceRectangle);
+        }
+        finally
+        {
+            target.PrimitiveBlend = previousBlend;
+            target.AntialiasMode = previousAntialias;
+        }
+    }
+
+    private static RawRect SourceRect(int x, int y, int width, int height)
+        => new(x, y, x + width, y + height);
+
+    private static RawRectF DestinationRect(double x, double y, double width, double height)
+        => new((float)x, (float)y, (float)(x + width), (float)(y + height));
+
+    /// <summary>描画先に属するバッチと4枚のテクスチャを解放します。</summary>
+    public void Dispose()
+    {
+        batch?.Dispose();
+        ninthSheet.Dispose();
+        smogStarSheet.Dispose();
+        defaultSheet.Dispose();
+        tricolorSheet.Dispose();
+    }
 
     private static BitmapSource Load(string name)
     {
-        var uri = new Uri($"/BeMusicSeeker;component/Assets/Images/Playback/{name}", UriKind.Relative);
-        using Stream stream = Application.GetResourceStream(uri)?.Stream ?? throw new FileNotFoundException(name);
-        return BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        using Stream stream = Resources.GetStream("assets/images/playback/" + name, CultureInfo.InvariantCulture)
+            ?? throw new FileNotFoundException(name);
+        var image = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        image.Freeze();
+        return image;
     }
 
-    private static BitmapSource[] LoadAdditive(string name, int size, int columns, int rows)
-    {
-        var source = new FormatConvertedBitmap(Load(name), PixelFormats.Bgra32, null, 0);
-        var frames = new BitmapSource[columns * rows];
-        int stride = size * 4;
-        byte[] pixels = new byte[size * stride];
-        for (int i = 0; i < frames.Length; i++)
-        {
-            source.CopyPixels(new Int32Rect(i % columns * size, i / columns * size, size, size), pixels, stride, 0);
-            // Howanのblend=2に合わせます。Pbgra32のRGBを保持してAを0にすると、
-            // WPFの同一描画面へのONE/INVSRCALPHA合成で背後を暗くせずRGBを足せます。
-            for (int alpha = 3; alpha < pixels.Length; alpha += 4)
-            {
-                pixels[alpha] = 0;
-            }
+    private readonly record struct BombLayout(int Size, int Columns, int Rows);
 
-            var frame = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
-            frame.Freeze();
-            frames[i] = frame;
-        }
-
-        return frames;
-    }
-
-    /// <summary>判定文字と0～9の数字を三つの色で持つ素材です。非点滅版は同じ素材の先頭を使います。</summary>
-    internal sealed class JudgmentFrames
-    {
-        private const int Digits = 10;
-        private const double ColorSeconds = 0.03;
-
-        private readonly BitmapSource[] labels = new BitmapSource[3];
-        private readonly BitmapSource[,] digits = new BitmapSource[3, Digits];
-
-        private readonly int digitOffsetX;
-        private readonly int bottomAboveJudge;
-
-        /// <summary>同梱素材の各色を固定矩形で切り出します。数字は一桁のセル幅をすべて使い、文字と数字は素材の共通の下端に揃えます。</summary>
-        internal JudgmentFrames(string name, int labelCellWidth, int cellHeight, Int32Rect labelCrop, Int32Rect digitCrop,
-            int digitX, int topAboveJudge)
-        {
-            digitOffsetX = digitX - labelCrop.X;
-            bottomAboveJudge = topAboveJudge - (labelCrop.Y + labelCrop.Height);
-            BitmapSource source = Load(name);
-            for (int color = 0; color < labels.Length; color++)
-            {
-                labels[color] = Crop(labelCrop, (color + 1) * labelCellWidth, 0);
-                for (int digit = 0; digit < Digits; digit++)
-                {
-                    digits[color, digit] = Crop(digitCrop, digit * digitCrop.Width, (color + 4) * cellHeight);
-                }
-            }
-
-            CroppedBitmap Crop(Int32Rect rect, int cellX, int cellY)
-            {
-                rect.X += cellX;
-                rect.Y += cellY;
-                var bitmap = new CroppedBitmap(source, rect);
-                bitmap.Freeze();
-                return bitmap;
-            }
-        }
-
-        /// <summary>判定文字の左端から末尾の数字セルの右端までを面中央に揃えます。コンボがなければ文字だけを中央に置きます。</summary>
-        internal void Draw(DrawingContext dc, double age, bool animated, ReadOnlySpan<char> number,
-            double center, double judge, double frameHeight, double scale)
-        {
-            int color = animated ? (int)(age / ColorSeconds) % labels.Length : 0;
-            BitmapSource label = labels[color];
-            BitmapSource cell = digits[color, 0];
-            int width = number.IsEmpty ? label.PixelWidth : digitOffsetX + number.Length * cell.PixelWidth;
-            int height = number.IsEmpty ? label.PixelHeight : Math.Max(label.PixelHeight, cell.PixelHeight);
-            double pixel = Math.Min(HowanPixel * scale, frameHeight / height);
-            double left = center - width * pixel / 2;
-            double centerY = judge - (bottomAboveJudge + height / 2d) * HowanPixel;
-            double top = Math.Clamp(centerY - height * pixel / 2, 0, Math.Max(0, frameHeight - height * pixel));
-            Draw(label, left);
-            for (int i = 0; i < number.Length; i++)
-            {
-                Draw(digits[color, number[i] - '0'], left + (digitOffsetX + i * cell.PixelWidth) * pixel);
-            }
-
-            void Draw(BitmapSource image, double x) =>
-                dc.DrawImage(image, new Rect(x, top + (height - image.PixelHeight) * pixel, image.PixelWidth * pixel, image.PixelHeight * pixel));
-        }
-    }
+    private readonly record struct JudgmentLayout(int LabelCellWidth, int CellHeight, Int32Rect Label, Int32Rect Digit,
+        int DigitX, int TopAboveJudge);
 }

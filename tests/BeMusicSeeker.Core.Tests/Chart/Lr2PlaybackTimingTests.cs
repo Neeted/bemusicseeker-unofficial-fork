@@ -158,7 +158,7 @@ public sealed class Lr2PlaybackTimingTests
             {Channel("07", (40, "03"), (46, "06"))}
             {Channel("0A", (41, "04"), (47, "07"))}
             """);
-        PlaybackBgaTimeline bga = chart.CreateDisplayData().Bga;
+        PlaybackBgaTimeline bga = chart.CreateBgaTimeline();
 
         var baseA = new PlaybackBgaEvent(TimeSpan.FromMilliseconds(950), "base-a.bmp");
         var baseB = new PlaybackBgaEvent(TimeSpan.FromMilliseconds(925), "base-b.bmp");

@@ -21,7 +21,7 @@ using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>実パネルと実PCMを接続し、同じ譜面の描画設定による違いを測ります。</summary>
+/// <summary>実パネルと実PCMを接続し、画像面のWPF更新と、大型譜面面のDXGI提示をそれぞれ測ります。</summary>
 [TestClass]
 [DoNotParallelize]
 public sealed class PlaybackChartViewerPanelPerformanceTests
@@ -72,7 +72,7 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
     }
 
     /// <summary>通常SPと可視打点が集中する譜面の各々でBGA表示を比較し、前後シークで該当する番号の動画フレームが表示されることを確認します。</summary>
-    /// <remarks>音声の実取得とWPFの間隔、シーク、自然終了、次曲、停止、作業セットを記録します。</remarks>
+    /// <remarks>音声の実取得とDXGI提示成功間隔、シーク、自然終了、次曲、停止、作業セットを記録します。動画の番号は実バッファーから確認します。</remarks>
     [TestMethod]
     [TestCategory("Suite.audio")]
     public void EmbeddedPanel_ReportsChartPlaybackWithAndWithoutVideoBga()
@@ -165,9 +165,9 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
         {
             scope.ShowAndWaitForContentRendered(window);
             var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
-            var bga = (PlaybackBgaSurface)view.FindName("viewerBgaSurface");
+            var bga = (FrameworkElement)view.FindName("viewerBgaSurface");
             var slider = (Slider)view.FindName("sliderPlayer");
-            var frames = new FrameObservation(surface, enabled, token);
+            var frames = new FrameObservation(view, surface, enabled, token);
             observation = frames;
             long startedAt = Stopwatch.GetTimestamp();
             long firstPcmObservedAt;
@@ -194,13 +194,14 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
                     }
                     else
                     {
-                        audioPulls = MeasureAudioPulls(first, () =>
-                        {
-                            frames.Until(() => panel.ViewerPlayback is { } playback && IsCurrentRun(playback, first)
-                                && playback.CurrentTime >= TimeSpan.FromSeconds(5)
-                                && (!showBga || ReadVideoFrameNumber(bga) is >= 100), "曲末付近までの通常再生");
-                            Wait(first.Start.Completion, "自然終了", token);
-                        });
+                        audioPulls = MeasureAudioPulls(first,
+                            () => frames.Until(() => panel.ViewerPlayback is { } playback && IsCurrentRun(playback, first)
+                                && playback.CurrentTime >= TimeSpan.FromSeconds(5), "曲末付近までの通常再生"),
+                            () =>
+                            {
+                                if (showBga) { AwaitBga(first, number => number >= 100, "曲末付近の動画フレーム"); }
+                            },
+                            () => Wait(first.Start.Completion, "自然終了", token));
                     }
                     frames.Until(() => IsCleared(first), "自然終了後の画面と音声の回収");
                     natural = Stopwatch.GetElapsedTime(startedAt);
@@ -215,19 +216,22 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
 
             rows.SelectedIndex = 0;
             PlaybackRun old = Start(view.RequestPlaybackFromPlayButton, replacement, negative: true);
-            frames.Until(() => ShowsExpectedViewer(old, PlaybackLaneMode.Popn9)
-                && (!showBga || ReadVideoFrameNumber(bga) is null), "交換前の曲と譜面面");
+            frames.Until(() => ShowsExpectedViewer(old, PlaybackLaneMode.Popn9), "交換前の曲と譜面面");
+            if (showBga)
+            {
+                AwaitBga(old, number => number == 0, "動画なしの交換前の曲");
+            }
             rows.SelectedIndex = 0;
             long nextAt = Stopwatch.GetTimestamp();
             PlaybackRun next = Start(view.RequestNextPlayback, workload.Chart, negative: false);
             TimeSpan nextPcm = Stopwatch.GetElapsedTime(nextAt, next.IdentifiedPcmObservedAt);
             AwaitInterrupted(old.Start, token);
-            long nextAdopted = frames.Until(() => ShowsExpectedViewer(next, workload.Mode), "次曲と譜面面");
-            TimeSpan? nextViewerData = enabled ? Stopwatch.GetElapsedTime(nextAt, nextAdopted) : null;
+            FrameObservation.PresentedFrame? nextFrame = null;
+            frames.Until(() => TryGetExpectedViewer(next, workload.Mode, out nextFrame), "次曲と譜面面");
+            TimeSpan? nextViewerData = nextFrame is { } presented ? Stopwatch.GetElapsedTime(nextAt, presented.Timestamp) : null;
             if (showBga)
             {
-                frames.Until(() => ShowsExpectedViewer(next, workload.Mode) && ReadVideoFrameNumber(bga) is > 0,
-                    "次曲の動画フレーム");
+                AwaitBga(next, number => number > 0, "次曲の動画フレーム");
             }
 
             long stopAt = Stopwatch.GetTimestamp();
@@ -237,33 +241,68 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             TimeSpan stop = Stopwatch.GetElapsedTime(stopAt);
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount, dialogs.LastPlaybackFailure?.ToString());
             Assert.IsFalse(frames.ViewerDataShownWhileOff, "標準画像面で譜面面が表示されるか索引が渡されました。");
-            FrameSummary frameSummary = frames.Summarize();
-            string seekEndpoint = showBga ? "songPositionWithViewerDataAndVideoFrame"
-                : enabled ? "songPositionWithViewerData" : "songPosition";
+            string frameReport = frames.Describe();
+            string seekEndpoint = showBga ? "dxgiPresentWithRequestedSongPositionAndVideoPixels"
+                : enabled ? "dxgiPresentWithRequestedSongPosition" : "songPosition";
             TestContext.WriteLine(string.Join(", ", new[]
             {
                 $"{workload.Name}, chart={(enabled ? "on" : "off")}, bga={(showBga ? "on" : "off")}, sampleRate={SampleRateHz}, playbackRate=1",
                 $"audioEvents={adoptedChart.AudioEvents.Count}, playableJudgments={adoptedChart.TotalNoteCount}",
                 FormattableString.Invariant($"startToIdentifiedPcmObservedMs={Stopwatch.GetElapsedTime(startedAt, firstPcmObservedAt).TotalMilliseconds:F2}, startToNaturalCleanupMs={natural.TotalMilliseconds:F2}"),
-                FormattableString.Invariant($"wpfFrameIntervals={frameSummary.Count}, wpfFrameP95Ms={frameSummary.P95:F2}, wpfFrameP99Ms={frameSummary.P99:F2}, wpfFrameMaxMs={frameSummary.Max:F2}"),
+                frameReport,
                 $"forwardSeekMs={Metric(forward.Elapsed)}, backwardSeekMs={Metric(backward.Elapsed)}, seekEndpoint={seekEndpoint}",
                 $"forwardResumeToIdentifiedPcmObservedMs={Metric(forward.ResumeToPcm)}, backwardResumeToIdentifiedPcmObservedMs={Metric(backward.ResumeToPcm)}",
                 $"sampledProcessWorkingSetMaxBytes={peakWorkingSet}, workingSetCadenceMs=100",
-                FormattableString.Invariant($"nextToIdentifiedPcmObservedMs={nextPcm.TotalMilliseconds:F2}, nextToViewerDataObservedMs={Metric(nextViewerData)}, stopToCleanupMs={stop.TotalMilliseconds:F2}"),
+                FormattableString.Invariant($"nextToIdentifiedPcmObservedMs={nextPcm.TotalMilliseconds:F2}, nextToDxgiPresentObservedMs={Metric(nextViewerData)}, stopToCleanupMs={stop.TotalMilliseconds:F2}"),
             }));
             if (audioPulls is { } pulls)
             {
-                TestContext.WriteLine(FormattableString.Invariant($"{workload.Name}, bga={(showBga ? "on" : "off")}, audioPullIntervalCount={pulls.Count}, audioPullIntervalP95Ms={pulls.P95:F2}, audioPullIntervalP99Ms={pulls.P99:F2}, audioPullIntervalMaxMs={pulls.Max:F2}, audioPullWindow=backwardSeekResumeToNaturalEnd"));
+                TestContext.WriteLine(FormattableString.Invariant($"{workload.Name}, bga={(showBga ? "on" : "off")}, audioPullIntervalCount={pulls.Count}, audioPullIntervalP95Ms={pulls.P95:F2}, audioPullIntervalP99Ms={pulls.P99:F2}, audioPullIntervalMaxMs={pulls.Max:F2}, audioPullWindow=backwardSeekResumeToNaturalEndWithoutVideoReadback"));
             }
 
             bool IsCleared(PlaybackRun run) => panel.ViewerPlayback is null && !panel.HasNowPlayingChart
                 && !surface.IsVisible && surface.Data is null && run.Session.IsReleased && run.Session.OwnedStreamCount == 0
                 && !bga.IsVisible && (videoPath is null || CanOpenVideoExclusively(videoPath));
 
-            bool ShowsExpectedViewer(PlaybackRun run, PlaybackLaneMode mode) =>
-                panel.ViewerPlayback is { } playback && IsCurrentRun(playback, run)
-                && (enabled ? surface.IsVisible && surface.Data is { IsSupported: true } data && data.LaneMode == mode
-                    : !surface.IsVisible && surface.Data is null);
+            bool ShowsExpectedViewer(PlaybackRun run, PlaybackLaneMode mode) => TryGetExpectedViewer(run, mode, out _);
+
+            bool TryGetExpectedViewer(PlaybackRun run, PlaybackLaneMode mode, out FrameObservation.PresentedFrame? observed)
+            {
+                observed = null;
+                if (panel.ViewerPlayback is not { } playback || !IsCurrentRun(playback, run)) { return false; }
+                if (!enabled) { return !surface.IsVisible && surface.Data is null; }
+                if (!surface.IsVisible || surface.Data is not { IsSupported: true } data || data.LaneMode != mode
+                    || frames.Latest is not { } frame || !ReferenceEquals(frame.Scene.Playback, playback)
+                    || !ReferenceEquals(frame.Scene.Data, data))
+                {
+                    return false;
+                }
+
+                observed = frame;
+                return true;
+            }
+
+            void AwaitBga(PlaybackRun run, Func<int, bool> matches, string phase)
+            {
+                bool wasMeasuring = frames.Measuring;
+                using var observationDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                observationDeadline.CancelAfter(TimeSpan.FromSeconds(15));
+                // 読戻しを挟んだ前後で提示間隔を切り、測定対象にGPUからのコピーを含めません。
+                frames.Measuring = false;
+                try
+                {
+                    FrameObservation.PresentedFrame frame = frames.Latest
+                        ?? throw new AssertFailedException("BGAの表示シーンがありません。");
+                    Assert.IsTrue(frame.Scene.Playback is { } playback && IsCurrentRun(playback, run));
+                    Assert.IsTrue(bga.IsVisible && !frame.Scene.BgaBounds.IsEmpty);
+                    while (true)
+                    {
+                        BitmapSource image = PlaybackViewerPerformanceCapture.Read(view, phase, observationDeadline.Token, run.Start.Completion);
+                        if (ReadVideoFrameNumber(image, frame.Scene) is int number && matches(number)) { return; }
+                    }
+                }
+                finally { frames.Measuring = wasMeasuring; }
+            }
 
             static bool IsCurrentRun(PlaybackViewerPlayback playback, PlaybackRun run) =>
                 playback.Generation == run.Start.Generation && playback.Chart.Path == run.Start.PlaybackPath;
@@ -367,10 +406,20 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
                 int videoFrame = (int)Math.Floor((target - VideoStartSeconds) * VideoFramesPerSecond);
                 long resumedAt = 0;
                 bool dragEnded = false;
+                FrameObservation.PresentedFrame? seekFrame = null;
                 try
                 {
                     view.SeekDragFromPoint(point);
                     long positionObservedAt = frames.Until(HasRequestedPosition, $"{direction}シーク {target:F3}s の結果");
+                    if (showBga)
+                    {
+                        AwaitBga(run, number => number == videoFrame, $"{direction}シーク後の動画フレーム {videoFrame}");
+                        positionObservedAt = Stopwatch.GetTimestamp();
+                    }
+                    else if (seekFrame is { } presented)
+                    {
+                        positionObservedAt = presented.Timestamp;
+                    }
                     long pcmObservedAt = CapturePcm(run, negative: false, direction + "シーク再開", EndDragAndResume);
                     return new SeekObservation(Stopwatch.GetElapsedTime(acceptedAt, positionObservedAt),
                         Stopwatch.GetElapsedTime(resumedAt, pcmObservedAt));
@@ -393,9 +442,10 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
                 {
                     (TimeSpan position, long revision) = playback.GetPosition();
                     return panel.IsPaused && revision != revisionBeforeSeek && Math.Abs(position.TotalSeconds - target) <= 0.001
-                        && ShowsExpectedViewer(run, workload.Mode)
-                        && (showBga ? ReadVideoFrameNumber(bga) == videoFrame
-                            : !bga.IsVisible && (videoPath is null || CanOpenVideoExclusively(videoPath)));
+                        && TryGetExpectedViewer(run, workload.Mode, out seekFrame)
+                        && (!enabled || seekFrame is { } frame && frame.Clock.Revision == revision
+                            && Math.Abs(frame.Clock.Position.TotalSeconds - target) <= 0.001)
+                        && (showBga || !bga.IsVisible && (videoPath is null || CanOpenVideoExclusively(videoPath)));
                 }
             }
         }
@@ -414,6 +464,7 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             }
             Recover(() => view.DataContext = null);
             if (observation is not null) { Recover(observation.Dispose); }
+            Recover(() => TestUiDispatcherHost.AwaitTaskOnDispatcher(view.CloseNativeViewerAsync(), "大型再生面の回収"));
             Recover(view.DisposePlayerHost);
             Recover(runtime.Free);
         }
@@ -431,22 +482,42 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
         }
     }
 
-    private static FrameSummary MeasureAudioPulls(PlaybackRun run, Action playToEnd)
+    private static FrameSummary MeasureAudioPulls(PlaybackRun run, Action playToCheckpoint, Action verifyVideo, Action playToEnd)
     {
         var intervals = new List<double>();
-        long previousTimestamp = 0;
-        PlaybackPcmCallback capture = (_, _, _, _) =>
-        {
-            long now = Stopwatch.GetTimestamp();
-            if (previousTimestamp != 0) { intervals.Add(Stopwatch.GetElapsedTime(previousTimestamp, now).TotalMilliseconds); }
-            previousTimestamp = now;
-        };
+        object gate = new object();
 
         // シーク再開のPCM識別が解除された後、同じ受動観測窓口で再生側の実取得間隔を調べます。
-        Assert.IsNull(Interlocked.CompareExchange(ref run.Session.PcmObservation, capture, null));
-        try { playToEnd(); }
-        finally { Interlocked.CompareExchange(ref run.Session.PcmObservation, null, capture); }
+        Measure(playToCheckpoint);
+        verifyVideo();
+        Measure(playToEnd);
         return SummarizeIntervals(intervals, "完了した実PCM取得の間隔を取得できませんでした。");
+
+        void Measure(Action play)
+        {
+            long previousTimestamp = 0;
+            bool measuring = true;
+            PlaybackPcmCallback capture = (_, _, _, _) =>
+            {
+                long now = Stopwatch.GetTimestamp();
+                lock (gate)
+                {
+                    if (!measuring) { return; }
+                    if (previousTimestamp != 0)
+                    {
+                        intervals.Add(Stopwatch.GetElapsedTime(previousTimestamp, now).TotalMilliseconds);
+                    }
+                    previousTimestamp = now;
+                }
+            };
+            Assert.IsNull(Interlocked.CompareExchange(ref run.Session.PcmObservation, capture, null));
+            try { play(); }
+            finally
+            {
+                Interlocked.CompareExchange(ref run.Session.PcmObservation, null, capture);
+                lock (gate) { measuring = false; }
+            }
+        }
     }
 
     private static string Metric(TimeSpan? elapsed) =>
@@ -491,34 +562,23 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
         return Math.Max(maximum, process.WorkingSet64);
     }
 
-    private static IEnumerable<Drawing> Drawings(Drawing? drawing)
+    private static int? ReadVideoFrameNumber(BitmapSource image, PlaybackViewerScene scene)
     {
-        if (drawing is DrawingGroup group)
-        {
-            foreach (Drawing child in group.Children)
-            {
-                foreach (Drawing item in Drawings(child)) { yield return item; }
-            }
-        }
-        else if (drawing is not null) { yield return drawing; }
-    }
-
-    private static int? ReadVideoFrameNumber(PlaybackBgaSurface surface)
-    {
-        if (!surface.IsVisible || Drawings(VisualTreeHelper.GetDrawing(surface)).OfType<ImageDrawing>().FirstOrDefault()
-                ?.ImageSource is not BitmapSource { PixelWidth: 64, PixelHeight: 32 } image
-            || image.Format != PixelFormats.Bgra32)
-        {
-            return null;
-        }
-
-        // 実表示面に渡った画像の白黒8帯を読み、背景の黒や古いフレームと区別します。
-        byte[] row = new byte[64 * 4];
-        image.CopyPixels(new Int32Rect(0, 16, 64, 1), row, row.Length, 0);
+        // 番号付き動画は64x32です。レターボックスを除いた中央行で8帯の白黒を読みます。
+        Rect bounds = scene.BgaBounds;
+        double width = Math.Min(bounds.Width, bounds.Height * 2);
+        double left = bounds.Left + (bounds.Width - width) / 2;
+        Int32Rect row = PlaybackViewerPerformanceCapture.ToPixels(new Rect(left, bounds.Top, width, bounds.Height), scene.Dpi);
+        int stride = row.Width * 4;
+        byte[] bgra = new byte[stride];
+        image.CopyPixels(new Int32Rect(row.X, row.Y + row.Height / 2, row.Width, 1), bgra, stride, 0);
         int number = 0;
         for (int bit = 0; bit < 8; bit++)
         {
-            if (row[(bit * 8 + 4) * 4] >= 128) { number |= 1 << bit; }
+            int center = (int)((bit + 0.5) * row.Width / 8) * 4;
+            ReadOnlySpan<byte> pixel = bgra.AsSpan(center, 3);
+            if (pixel[0] >= 220 && pixel[1] >= 220 && pixel[2] >= 220) { number |= 1 << bit; }
+            else if (pixel[0] > 35 || pixel[1] > 35 || pixel[2] > 35) { return null; }
         }
         return number;
     }
@@ -663,23 +723,54 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
 
     private sealed class FrameObservation : IDisposable
     {
+        private readonly PlaybackPanelView view;
         private readonly PlaybackChartViewerSurface surface;
+        private readonly FrameworkElement failureNotice;
         private readonly bool enabled;
         private readonly CancellationToken token;
+        private readonly object gate = new();
         private readonly List<double> intervals = [];
+        private readonly List<double> drawToPresent = [];
         private Func<bool>? predicate;
         private TaskCompletionSource<long>? matched;
         private TimeSpan? previousRenderingTime;
         private long previousTimestamp;
+        private bool measuring;
+        private long measurementStarted;
+        private bool nativePresentedWhileOff;
+        private bool viewerFailed;
+        private PresentedFrame? latest;
 
-        public bool Measuring { get; set; }
+        public bool Measuring
+        {
+            get { lock (gate) { return measuring; } }
+            set
+            {
+                lock (gate)
+                {
+                    if (measuring == value) { return; }
+                    measuring = value;
+                    if (measuring) { measurementStarted = Stopwatch.GetTimestamp(); }
+                    previousTimestamp = 0;
+                }
+            }
+        }
+
         public bool ViewerDataShownWhileOff { get; private set; }
 
-        public FrameObservation(PlaybackChartViewerSurface surface, bool enabled, CancellationToken token)
+        public PresentedFrame? Latest
         {
+            get { lock (gate) { return latest; } }
+        }
+
+        public FrameObservation(PlaybackPanelView view, PlaybackChartViewerSurface surface, bool enabled, CancellationToken token)
+        {
+            this.view = view;
             this.surface = surface;
             this.enabled = enabled;
             this.token = token;
+            failureNotice = (FrameworkElement)view.FindName("viewerFailureNotice");
+            view.ViewerFramePresented += OnPresented;
             CompositionTarget.Rendering += OnRendering;
         }
 
@@ -691,12 +782,32 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             predicate = condition;
             try
             {
-                return Wait(completion.Task, phase, token);
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(completion.Task.WaitAsync(token), phase);
+                return completion.Task.GetAwaiter().GetResult();
             }
             finally
             {
                 predicate = null;
                 matched = null;
+            }
+        }
+
+        private void OnPresented(PlaybackViewerScene scene, PlaybackClockFrame clock, PlaybackViewerFrameTiming timing)
+        {
+            lock (gate)
+            {
+                if (!enabled)
+                {
+                    nativePresentedWhileOff = true;
+                    return;
+                }
+
+                latest = new PresentedFrame(scene, clock, timing.PresentCompleted);
+                if (measuring && timing.DrawStarted >= measurementStarted && scene.Playback is not null && scene.Data is { IsSupported: true })
+                {
+                    RecordInterval(timing.PresentCompleted);
+                    drawToPresent.Add(Stopwatch.GetElapsedTime(timing.DrawStarted, timing.PresentCompleted).TotalMilliseconds);
+                }
             }
         }
 
@@ -706,22 +817,58 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             {
                 ViewerDataShownWhileOff = surface.IsVisible || surface.Data is not null;
             }
-            if (Measuring && args is RenderingEventArgs rendering && rendering.RenderingTime != previousRenderingTime)
+            viewerFailed |= failureNotice.IsVisible;
+
+            if (!enabled && args is RenderingEventArgs rendering && rendering.RenderingTime != previousRenderingTime)
             {
-                long now = Stopwatch.GetTimestamp();
-                if (previousTimestamp != 0) { intervals.Add(Stopwatch.GetElapsedTime(previousTimestamp, now).TotalMilliseconds); }
-                previousTimestamp = now;
                 previousRenderingTime = rendering.RenderingTime;
+                lock (gate)
+                {
+                    if (measuring) { RecordInterval(Stopwatch.GetTimestamp()); }
+                }
             }
+
+            if (matched is not { Task.IsCompleted: false } completion) { return; }
             try
             {
-                if (predicate?.Invoke() == true) { matched?.TrySetResult(Stopwatch.GetTimestamp()); }
+                Assert.IsFalse(viewerFailed, "実パネルに譜面の描画失敗が表示されました。");
+                if (predicate?.Invoke() == true) { completion.TrySetResult(Stopwatch.GetTimestamp()); }
             }
-            catch (Exception failure) { matched?.TrySetException(failure); }
+            catch (Exception failure) { completion.TrySetException(failure); }
         }
 
-        public FrameSummary Summarize() => SummarizeIntervals(intervals, "WPFのフレーム間隔を取得できませんでした。");
+        private void RecordInterval(long timestamp)
+        {
+            if (previousTimestamp != 0) { intervals.Add(Stopwatch.GetElapsedTime(previousTimestamp, timestamp).TotalMilliseconds); }
+            previousTimestamp = timestamp;
+        }
 
-        public void Dispose() => CompositionTarget.Rendering -= OnRendering;
+        public string Describe()
+        {
+            lock (gate)
+            {
+                Assert.IsFalse(viewerFailed, "実パネルに譜面の描画失敗が表示されました。");
+                Assert.IsFalse(nativePresentedWhileOff, "標準画像面でDXGIの提示が発生しました。");
+                if (!enabled)
+                {
+                    FrameSummary wpf = SummarizeIntervals(intervals, "WPFの描画イベント間隔を取得できませんでした。");
+                    return FormattableString.Invariant($"wpfFrameIntervals={wpf.Count}, wpfFrameP95Ms={wpf.P95:F2}, wpfFrameP99Ms={wpf.P99:F2}, wpfFrameMaxMs={wpf.Max:F2}");
+                }
+
+                Assert.IsTrue(intervals.All(interval => interval > 0), "DXGI提示成功時刻が単調増加しませんでした。");
+                Assert.IsTrue(drawToPresent.All(elapsed => elapsed >= 0), "提示時刻が描画開始より前です。");
+                FrameSummary present = SummarizeIntervals(intervals, "DXGIの提示成功間隔を取得できませんでした。");
+                FrameSummary draw = SummarizeIntervals(drawToPresent, "DXGIの描画開始から提示成功までの時間を取得できませんでした。");
+                return FormattableString.Invariant($"dxgiPresentIntervals={present.Count}, dxgiPresentIntervalP95Ms={present.P95:F2}, dxgiPresentIntervalP99Ms={present.P99:F2}, dxgiPresentIntervalMaxMs={present.Max:F2}, drawToDxgiPresentP95Ms={draw.P95:F2}, drawToDxgiPresentP99Ms={draw.P99:F2}, drawToDxgiPresentMaxMs={draw.Max:F2}, presentation=offscreenHwnd");
+            }
+        }
+
+        public void Dispose()
+        {
+            view.ViewerFramePresented -= OnPresented;
+            CompositionTarget.Rendering -= OnRendering;
+        }
+
+        public readonly record struct PresentedFrame(PlaybackViewerScene Scene, PlaybackClockFrame Clock, long Timestamp);
     }
 }

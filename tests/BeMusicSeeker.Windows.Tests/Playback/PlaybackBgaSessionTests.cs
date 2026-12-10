@@ -1,5 +1,4 @@
 using System.IO;
-using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
@@ -60,15 +59,15 @@ public sealed class PlaybackBgaSessionTests
             PlaybackBgaFrames frames = await WaitForFramesAsync(session, TimeSpan.Zero, 0, deadline,
                 frame => frame.Base is not null && frame.Layer is not null && (bmson || frame.Upper is not null));
 
-            AssertAlphaPixels(frames.Base, 255);
-            AssertAlphaPixels(frames.Layer, bmson ? (byte)255 : (byte)0);
+            AssertAlphaPixels(frames.Base?.Image, 255);
+            AssertAlphaPixels(frames.Layer?.Image, bmson ? (byte)255 : (byte)0);
             if (bmson)
             {
                 Assert.IsNull(frames.Upper);
             }
             else
             {
-                AssertAlphaPixels(frames.Upper, 0);
+                AssertAlphaPixels(frames.Upper?.Image, 0);
             }
 
             using FileStream exclusive = File.Open(image, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -109,11 +108,15 @@ public sealed class PlaybackBgaSessionTests
         {
             ProcessDeadline deadline = DisplayDeadline();
             Assert.AreEqual(PlaybackBgaFrames.Empty, session.Update(TimeSpan.Zero, 0));
-            await WaitForColorAsync(session, 2060, 0, Colors.Red, deadline);
+            PlaybackBgaFrames firstRed = await WaitForColorAsync(session, 2060, 0, Colors.Red, deadline);
+            Assert.AreSame(firstRed.Base?.Video, session.Update(TimeSpan.FromMilliseconds(2060), 0).Base?.Video);
             await WaitForColorAsync(session, 2140, 0, Colors.Lime, deadline);
             await WaitForColorAsync(session, 2220, 0, Colors.Blue, deadline);
 
-            await WaitForColorAsync(session, 4060, 0, Colors.Red, deadline);
+            PlaybackBgaFrames retriggered = await WaitForColorAsync(session, 4060, 0, Colors.Red, deadline);
+            Assert.AreNotSame(firstRed.Base?.Video, retriggered.Base?.Video,
+                "同じ動画の再発火では、転送済みの旧フレームと区別できる参照を返します。");
+            Assert.IsTrue(HasColor(firstRed.Base, Colors.Red), "旧復号器の破棄後も、公開済みの画素を使用できます。");
             await WaitForColorAsync(session, 3000, 1, Colors.Blue, deadline);
             await WaitForColorAsync(session, 2060, 2, Colors.Red, deadline);
         }
@@ -166,7 +169,7 @@ public sealed class PlaybackBgaSessionTests
             return frame;
         }
 
-        var session = new PlaybackBgaSession(PlaybackChart.Load(chartPath).CreateDisplayData().Bga,
+        var session = new PlaybackBgaSession(PlaybackChart.Load(chartPath).CreateBgaTimeline(),
             new PlaybackBgaResources(chartPath), ReadVideoFrame);
         try
         {
@@ -255,7 +258,7 @@ public sealed class PlaybackBgaSessionTests
 
     /// <summary>
     /// 次の静止画を発火前に解決し、その途中でも現在の動画が進むことを確認する。
-    /// 発火後は準備が終わるまで直前の動画や静止画を保ち、再発火した準備済み画像へ初回の更新で切り替える。
+    /// 発火後は準備が終わるまで直前の動画や静止画とその発火を保ち、再発火した準備済み画像へ初回の更新で切り替える。
     /// </summary>
     [TestMethod]
     public async Task StillImagesPreloadDuringVideoAndRetriggerFromCache()
@@ -294,22 +297,29 @@ public sealed class PlaybackBgaSessionTests
         {
             session.Update(TimeSpan.FromMilliseconds(60), 0);
             await firstStill.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
-            await WaitForColorAsync(session, 60, 0, Colors.Red, deadline);
+            PlaybackBgaFrames firstVideo = await WaitForColorAsync(session, 60, 0, Colors.Red, deadline);
             PlaybackBgaFrames laterVideo = await WaitForColorAsync(session, 140, 0, Colors.Lime, deadline);
+            Assert.AreEqual(firstVideo.Base?.Trigger, laterVideo.Base?.Trigger);
             var firstEvent = TimeSpan.FromSeconds(2);
-            Assert.AreSame(laterVideo.Base, session.Update(firstEvent, 0).Base);
+            PlaybackBgaFrame? heldVideo = session.Update(firstEvent, 0).Base;
+            Assert.AreSame(laterVideo.Base?.Video, heldVideo?.Video);
+            Assert.AreEqual(laterVideo.Base?.Trigger, heldVideo?.Trigger);
             firstStill.Release();
 
             PlaybackBgaFrames firstImage = await WaitForFramesAsync(session, firstEvent, 0, deadline,
-                frames => frames.Base is not null && !ReferenceEquals(laterVideo.Base, frames.Base));
+                frames => frames.Base?.Image is not null);
             await nextStill.Arrived.WaitAsync(deadline.Remaining, TestContext.CancellationToken);
             var nextEvent = TimeSpan.FromSeconds(4);
-            Assert.AreSame(firstImage.Base, session.Update(nextEvent, 0).Base);
+            PlaybackBgaFrame? heldImage = session.Update(nextEvent, 0).Base;
+            Assert.AreSame(firstImage.Base?.Image, heldImage?.Image);
+            Assert.AreEqual(firstImage.Base?.Trigger, heldImage?.Trigger);
             nextStill.Release();
 
             await WaitForFramesAsync(session, nextEvent, 0, deadline,
-                frames => frames.Base is not null && !ReferenceEquals(firstImage.Base, frames.Base));
-            Assert.AreSame(firstImage.Base, session.Update(TimeSpan.FromSeconds(6), 0).Base);
+                frames => frames.Base?.Image is { } image && !ReferenceEquals(firstImage.Base?.Image, image));
+            PlaybackBgaFrame? repeated = session.Update(TimeSpan.FromSeconds(6), 0).Base;
+            Assert.AreSame(firstImage.Base?.Image, repeated?.Image);
+            Assert.AreNotEqual(firstImage.Base?.Trigger, repeated?.Trigger);
         }, firstStill, nextStill);
     }
 
@@ -354,7 +364,9 @@ public sealed class PlaybackBgaSessionTests
                 frames => frames.Base is not null && frames.Layer is not null && frames.Upper is not null);
             PlaybackBgaFrames emptyLayer = initial with { Layer = null };
             Assert.AreEqual(emptyLayer, session.Update(TimeSpan.FromSeconds(2), 0));
-            Assert.AreEqual(initial, session.Update(TimeSpan.FromSeconds(4), 0));
+            PlaybackBgaFrames repeated = session.Update(TimeSpan.FromSeconds(4), 0);
+            Assert.AreEqual(initial with { Layer = repeated.Layer }, repeated);
+            Assert.AreSame(initial.Layer?.Image, repeated.Layer?.Image);
             PlaybackBgaFrames failedLayer = await WaitForFramesAsync(session, TimeSpan.FromSeconds(6), 0, deadline,
                 frames => frames.Layer is null);
             Assert.AreEqual(emptyLayer, failedLayer);
@@ -372,7 +384,7 @@ public sealed class PlaybackBgaSessionTests
 
     /// <summary>
     /// キャッシュに収まらない表示済みの静止画へシークし、移動先の最初の更新で同じ画像を表示することを確認する。
-    /// シーク時にキャッシュ外の準備済み画像まで捨てて空の表示を返す誤りを検出する。
+    /// 同じ発火内でシーク世代を更新し、キャッシュ外の準備済み画像まで捨てて空の表示を返す誤りを検出する。
     /// </summary>
     [TestMethod]
     public async Task SeekReusesPreparedStillLargerThanImageCache()
@@ -404,7 +416,10 @@ public sealed class PlaybackBgaSessionTests
             PlaybackBgaFrames initial = await WaitForFramesAsync(session, TimeSpan.Zero, 0, DisplayDeadline(),
                 frames => frames.Base is not null);
 
-            Assert.AreSame(initial.Base, session.Update(TimeSpan.FromSeconds(2), 1).Base);
+            PlaybackBgaFrame? seek = session.Update(TimeSpan.FromSeconds(1), 1).Base;
+            Assert.AreSame(initial.Base?.Image, seek?.Image);
+            Assert.AreNotEqual(initial.Base?.Trigger, seek?.Trigger);
+            Assert.AreSame(initial.Base?.Image, session.Update(TimeSpan.FromSeconds(2), 2).Base?.Image);
         }
         finally
         {
@@ -476,7 +491,7 @@ public sealed class PlaybackBgaSessionTests
     }
 
     private static PlaybackBgaSession CreateTemporarySession(TestWorkspace workspace, string chartPath, Func<string, string?> findOwnedPath) =>
-        new(PlaybackChart.Load(chartPath).CreateDisplayData().Bga,
+        new(PlaybackChart.Load(chartPath).CreateBgaTimeline(),
             new PlaybackBgaResources(chartPath, workspace.RootDirectory, workspace.GetPath("installed"), findOwnedPath));
 
     private async Task WithImageLookupsAsync(PlaybackBgaSession session, ProcessDeadline deadline, Func<Task> observe,
@@ -518,7 +533,7 @@ public sealed class PlaybackBgaSessionTests
     }
 
     private static PlaybackBgaSession CreateSession(string chartPath) =>
-        new(PlaybackChart.Load(chartPath).CreateDisplayData().Bga, new PlaybackBgaResources(chartPath));
+        new(PlaybackChart.Load(chartPath).CreateBgaTimeline(), new PlaybackBgaResources(chartPath));
 
     private static string WriteAlphaImage(TestWorkspace workspace)
     {
@@ -589,16 +604,14 @@ public sealed class PlaybackBgaSessionTests
         CollectionAssert.AreEqual(expected, pixels);
     }
 
-    private static bool HasColor(BitmapSource? image, Color color, int height = 48, int tolerance = 16)
+    private static bool HasColor(PlaybackBgaFrame? frame, Color color, int height = 48, int tolerance = 16)
     {
-        if (image is null || !image.IsFrozen || image.Format != PixelFormats.Bgra32
-            || image.PixelWidth != 64 || image.PixelHeight != height)
+        if (frame?.Video is not { Width: 64 } video || video.Height != height)
         {
             return false;
         }
 
-        byte[] bgra = new byte[4];
-        image.CopyPixels(new Int32Rect(32, height / 2, 1, 1), bgra, 4, 0);
+        ReadOnlySpan<byte> bgra = video.Pixels.Span.Slice(video.Stride * (height / 2) + 32 * 4, 4);
         return Math.Abs(bgra[0] - color.B) <= tolerance && Math.Abs(bgra[1] - color.G) <= tolerance
             && Math.Abs(bgra[2] - color.R) <= tolerance && bgra[3] == 255;
     }

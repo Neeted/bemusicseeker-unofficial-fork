@@ -6,7 +6,7 @@ using BeMusicSeeker.Models;
 
 namespace BeMusicSeeker.Views;
 
-/// <summary>ノーツ頭を一度の矩形描画で塗れる、凍結済みのブラシを用意します。</summary>
+/// <summary>装飾ノーツの固定テクスチャを作るための、凍結済みの配色を用意します。</summary>
 internal static class PlaybackChartViewerNoteBrushes
 {
     private static readonly double[] MetalStops = [0, .16, .22, .285, .35, .51, .73, .885, 1];

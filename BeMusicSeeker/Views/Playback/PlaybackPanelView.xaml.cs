@@ -26,7 +26,7 @@ public partial class PlaybackPanelView : UserControl
     private const double ExpandedPanelHeight = 286d;
     private static readonly bool SupportsUbmplaySurface =
         !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
-    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed));
+    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, ViewerOverlayVisibilityChanged));
     public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelState), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelState.TITLE_LARGE));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
     private readonly PlaybackPreviousButtonGesture previousButtonGesture = new();
@@ -56,9 +56,9 @@ public partial class PlaybackPanelView : UserControl
     {
         this.createPreviousButtonTimer = createPreviousButtonTimer ?? throw new ArgumentNullException(nameof(createPreviousButtonTimer));
         InitializeComponent();
-        chartViewerSurface.RenderFailed += ChartViewerRenderFailed;
+        InitializeNativeViewer();
         viewerDensitySurface.RenderFailed += DensityViewerRenderFailed;
-        viewerBgaSurface.IsVisibleChanged += ViewerBgaVisibilityChanged;
+        viewerDensitySurface.IsVisibleChanged += DensityViewerVisibilityChanged;
         DataContextChanged += PlaybackPanelDataContextChanged;
         Loaded += PlaybackPanelLoaded;
         Unloaded += PlaybackPanelUnloaded;
@@ -203,10 +203,12 @@ public partial class PlaybackPanelView : UserControl
     /// <summary>WPFへの接続時に生成される外部プレーヤーの親HWNDを返します。未接続時はゼロです。</summary>
     public IntPtr PlayerHostHandle => externalPlayerHost.Handle;
 
-    /// <summary>外部プレーヤーの終了後、最終ウィンドウ終了時にUIスレッド上でホストを解放します。</summary>
+    /// <summary>最終ウィンドウ終了時に、大型再生面と外部プレーヤーのホストをUIスレッドで解放します。</summary>
     internal void DisposePlayerHost()
     {
         Dispatcher.VerifyAccess();
+        CloseNativeViewerAsync().ObserveFault("PlaybackViewer.Dispose");
+        viewerHwndHost.Dispose();
         externalPlayerHost.Dispose();
     }
     private PlaybackPanelViewModel PlaybackPanel => DataContext as PlaybackPanelViewModel ?? throw new InvalidOperationException("Playback panel DataContext is unavailable.");
@@ -232,6 +234,7 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelLoaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = false;
+        ConnectNativeViewer();
         SetViewerWindow(Window.GetWindow(this));
         previousButtonGesture.Activate();
         ApplyPlaybackPanelDataContext(DataContext);
@@ -240,6 +243,7 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelUnloaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = true;
+        DisconnectNativeViewer();
         SetViewerWindow(null);
         playerSettingsPopup.IsOpen = false;
         EndSeekDrag();

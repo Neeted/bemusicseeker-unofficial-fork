@@ -811,7 +811,7 @@ public sealed class BMSPlayerControlTests
         }
     }
 
-    /// <summary>Bで旧世代の時刻と演出を保ち、Aに折り返すと新世代と到着倍率で復元した実経過を同時に公開します。</summary>
+    /// <summary>描画が指定した先の時刻を既存区間で評価してBに収め、音声制御がAに折り返すまでは旧世代を保ちます。</summary>
     [TestMethod]
     public async Task FrameClockHoldsLoopEndUntilControlTickFoldsToStart()
     {
@@ -849,14 +849,27 @@ public sealed class BMSPlayerControlTests
             await TestUiDispatcherHost.AwaitNotificationAsync(tickEntered.Task, playback, "反復区間での制御tick");
             Assert.AreEqual(loopStart, await tickEntered.Task);
 
-            // 曲末には届かない5秒まで進め、未折返しの時刻を制御lockの外から採ります。
-            clock.Advance(TimeSpan.FromSeconds(1.5));
-            sample = ConcurrencyProbe.StartDedicated(player.GetPlaybackFrame);
+            sample = ConcurrencyProbe.StartDedicated(() =>
+            {
+                long now = clock.Read();
+                PlaybackClockFrame inRange = player.GetPlaybackFrame(now + Stopwatch.Frequency / 2);
+                Assert.AreEqual(3d, inRange.Position.TotalSeconds, 1e-6);
+                Assert.AreEqual(revision, inRange.Revision);
+                Assert.AreEqual(2d, inRange.Rate);
+                Assert.AreEqual(loopStart, player.GetPlaybackFrameAtSystemTimestamp(Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency).Position,
+                    "注入した時刻と実QPCの原点を混ぜません。");
+
+                // 注入時計自体は動かさず、曲末には届かない5秒の評価だけを制御lockの外から要求します。
+                PlaybackClockFrame predicted = player.GetPlaybackFrame(now + Stopwatch.Frequency * 3 / 2);
+                Assert.AreEqual((loopStart, revision), player.GetPlaybackPosition());
+                clock.Advance(TimeSpan.FromSeconds(1.5));
+                Assert.AreEqual(predicted, player.GetPlaybackFrame());
+                return predicted;
+            });
             ConcurrencyProbe.AssertCompletesWhileHeld(sample, "制御tick保留中の反復区間の表示時計", playback);
             PlaybackClockFrame atEnd = await sample;
             Assert.AreEqual((loopEnd, revision), (atEnd.Position, atEnd.Revision));
             Assert.AreEqual(2d, atEnd.AgeSince(TimeSpan.FromSeconds(1)), 1e-6);
-
             tickRelease.Set();
             await TestUiDispatcherHost.AwaitNotificationAsync(foldedTick.Task, playback, "反復区間の折返し");
             Assert.AreEqual(loopStart, await foldedTick.Task);

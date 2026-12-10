@@ -426,14 +426,14 @@ public sealed partial class PlaybackViewerPanelTests
 
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
                 PlaybackChartViewerSettings expected = surface.Settings;
-                AwaitViewerObservation(window, () => true, "viewer-before-note-skin");
-                int width = (int)Math.Ceiling(surface.RenderSize.Width);
-                int height = (int)Math.Ceiling(surface.RenderSize.Height);
-                var before = SkinPixels.Capture(surface, width, height);
+                var before = new SkinPixels(AwaitViewerPixels(view, "viewer-before-note-skin"));
+                Int32Rect chartArea = ViewerPixelBounds(view, surface);
                 SelectSkin("NoteSkin", Resources.Playback_viewer_skin_light,
                     expected with { NoteSkin = PlaybackChartViewerNoteSkin.Light });
-                AwaitViewerObservation(window, () => true, "viewer-after-note-skin");
-                Assert.IsTrue(SkinPixels.Capture(surface, width, height).DiffersFrom(before, new Int32Rect(0, 0, width, height)),
+                AwaitViewerPresentation(view, "viewer-after-note-skin", (scene, clock) =>
+                    scene.Settings.NoteSkin == PlaybackChartViewerNoteSkin.Light && clock.Position == pausedPosition);
+                var after = new SkinPixels(AwaitViewerPixels(view, "viewer-light-note-skin-pixels"));
+                Assert.IsTrue(after.DiffersFrom(before, chartArea),
                     "同じ曲位置でDefaultからLightへ変更すると、表示中のノーツにも反映されます。");
                 SelectSkin("PmsNoteSkin", Resources.Playback_viewer_pms_skin_beat_light,
                     expected with { PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.BeatLight });
@@ -496,7 +496,7 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>実パネルは祖先の非表示・最小化・切離しの間は再生時計の表示用読取りを止め、各復帰後に再開します。</summary>
-    /// <remarks>モデルの時計とは別に、実ウィンドウの接続と表示状態が再生時計の表示用読取りを制御するため、WPFのフレームを観測します。</remarks>
+    /// <remarks>祖先の非表示、最小化、切離しとその復帰で、WPFの密度とネイティブ提示それぞれが表示状態に追従します。</remarks>
     [TestMethod]
     public void ViewerReadsTheClockOnlyDuringVisibleConnection()
     {
@@ -519,9 +519,10 @@ public sealed partial class PlaybackViewerPanelTests
                     if (dispatcher.CheckAccess()) { displayReads++; }
                     return 0;
                 }));
-            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true },
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER },
                 ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 400 };
+            var hwndHost = (PlaybackViewerHwndHost)view.FindName("viewerHwndHost");
             var container = new Grid { Children = { view } };
             var window = new Window { Content = container, Width = 760, Height = 540, ShowInTaskbar = false, ShowActivated = false };
             // 最小化した窓と同じDispatcherで、実Renderingの境界を引き続き観測します。
@@ -556,6 +557,7 @@ public sealed partial class PlaybackViewerPanelTests
                 {
                     int before = displayReads;
                     AwaitViewerObservation(window, () => view.IsLoaded && density.IsVisible && displayReads > before, stage);
+                    AwaitViewerPresentation(view, stage + "-native", (scene, _) => scene.Data is { IsSupported: true });
                 }
             }
             finally
@@ -568,6 +570,7 @@ public sealed partial class PlaybackViewerPanelTests
                 int before = displayReads;
                 AwaitViewerObservation(presentation, () => true, stage);
                 Assert.AreEqual(before, displayReads, stage);
+                AssertViewerCaptureUnavailable(view, hwndHost);
             }
         });
     }
@@ -852,6 +855,9 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-unsupported-start");
                 var notice = (TextBlock)view.FindName("viewerUnsupportedNotice");
                 AwaitViewerNotice(notice, "viewer-unsupported-notice");
+                AwaitViewerPresentation(view, "非対応の通知を提示", (scene, _) => scene.Notice.Image is not null);
+                Assert.IsTrue(new SkinPixels(AwaitViewerPixels(view, "非対応の通知の画素"))
+                    .HasLightText(ViewerPixelBounds(view, notice)));
                 Assert.IsTrue(panel.IsPlaying);
                 TimeSpan duration = panel.CurrentlyPlayingDuration;
                 Assert.IsGreaterThan(TimeSpan.Zero, duration);
@@ -1310,16 +1316,25 @@ public sealed partial class PlaybackViewerPanelTests
         }
         finally
         {
-            try { view.DisposePlayerHost(); }
-            finally { Livet.DispatcherHelper.UIDispatcher = previousDispatcher; }
+            try
+            {
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.CloseNativeViewerAsync(), "viewer-native-shutdown");
+            }
+            finally
+            {
+                try { view.DisposePlayerHost(); }
+                finally { Livet.DispatcherHelper.UIDispatcher = previousDispatcher; }
+            }
         }
     }
 
-    private static PlaybackChart CreateChart(string path, string name, Func<CancellationToken, PlaybackDisplayData> display, string modeHint = "beat-7k")
+    private static PlaybackChart CreateChart(string path, string name, Func<CancellationToken, PlaybackDisplayData> display,
+        string modeHint = "beat-7k", Func<CancellationToken, PlaybackBgaTimeline>? createBgaTimeline = null)
     {
         Fraction bpm = new(120, 1);
         return new PlaybackChart(path, name, name, "", "", "", "", bpm, bpm, bpm, 100, modeHint,
-            PlaybackTime.FromTimeSpan(TimeSpan.FromSeconds(2)), [], [], [], [], createDisplayData: display);
+            PlaybackTime.FromTimeSpan(TimeSpan.FromSeconds(2)), [], [], [], [],
+            createDisplayData: display, createBgaTimeline: createBgaTimeline);
     }
 
     private static PlaybackDisplayData ChartDisplay(PlaybackLaneMode mode)

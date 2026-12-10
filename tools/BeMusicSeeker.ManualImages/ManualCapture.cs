@@ -46,7 +46,16 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
     internal void SaveWithPopups(string id, FrameworkElement background, params (FrameworkElement Popup, Point Anchor)[] overlays)
         => Render(id, background, null, overlays);
 
-    private void Render(string id, FrameworkElement background, FrameworkElement? region, (FrameworkElement Popup, Point Anchor)[] overlays)
+    /// <summary>再生面のバックバッファーをWPFの配置位置に重ね、必要なシーク装飾と一緒に保存します。</summary>
+    internal void SavePlayback(string id, FrameworkElement panel, BitmapSource frame, FrameworkElement? region = null,
+        params (FrameworkElement Popup, Point Anchor)[] overlays)
+    {
+        FrameworkElement host = Find<FrameworkElement>(panel, "gridInternalPlayerHost");
+        Render(id, panel, region, overlays, frame, new Rect(host.TranslatePoint(new Point(), panel), host.RenderSize));
+    }
+
+    private void Render(string id, FrameworkElement background, FrameworkElement? region, (FrameworkElement Popup, Point Anchor)[] overlays,
+        BitmapSource? frame = null, Rect frameBounds = default)
     {
         Console.WriteLine($"{Culture.Name} {id}");
         TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -65,6 +74,7 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
             context.PushTransform(new TranslateTransform(-area.X, -area.Y));
             context.DrawRectangle(Brushes.White, null, bounds);
             Paint(context, content, bounds);
+            if (frame is not null) { context.DrawImage(frame, frameBounds); }
             foreach ((FrameworkElement? popup, Point anchor) in overlays)
             {
                 FrameworkElement overlay = ContentOf(popup);
@@ -78,7 +88,15 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
                 {
                     throw new InvalidOperationException($"{id}: 重ねる表示 {localBounds} が撮影範囲 {captureBounds} に収まりません。");
                 }
+                // 再生面内の反復範囲はバックバッファーに含まれています。面外だけ実ウィンドウの装飾層を補います。
+                bool outsideFrame = frame is not null && overlay is Adorner;
+                if (outsideFrame)
+                {
+                    context.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude,
+                        new RectangleGeometry(bounds), new RectangleGeometry(frameBounds)));
+                }
                 Paint(context, overlay, overlayBounds);
+                if (outsideFrame) { context.Pop(); }
             }
             context.Pop();
         }

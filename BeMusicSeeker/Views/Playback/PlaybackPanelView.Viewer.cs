@@ -8,7 +8,6 @@ using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.ViewModels;
-using Ribbit.BMS;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.Views;
@@ -34,9 +33,8 @@ public partial class PlaybackPanelView
     }
 
     private PlaybackViewerPlayback? viewerPlayback;
-    private PlaybackChartViewerData? viewerData;
+    private PlaybackViewerPreparationResult? viewerResult;
     private PlaybackViewerPreparation? viewerPreparation;
-    private bool viewerPreparationFailed;
     private bool chartViewerRenderFailed;
     private Window? viewerWindow;
     private bool viewerFrameSubscribed;
@@ -104,17 +102,6 @@ public partial class PlaybackPanelView
         RefreshViewerData();
     }
 
-    private void ViewerBgaVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (!viewerBgaSurface.IsVisible) { ClearViewerBga(); }
-    }
-
-    private void ClearViewerBga()
-    {
-        viewerBgaSurface.SetFrames(PlaybackBgaFrames.Empty);
-        subscribedPlaybackPanel?.HideBga(viewerPlayback);
-    }
-
     private bool WantsViewerData => gridInternalPlayerHost.Visibility == Visibility.Visible
         || viewerDensitySurface.Visibility == Visibility.Visible;
 
@@ -126,12 +113,10 @@ public partial class PlaybackPanelView
         PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
         if (!ReferenceEquals(viewerPlayback, current))
         {
-            ClearViewerBga();
+            ResetNativeViewer();
             viewerPlayback = current;
-            viewerData = null;
-            viewerPreparationFailed = false;
+            viewerResult = null;
             chartViewerRenderFailed = false;
-            chartViewerSurface.SetPosition(TimeSpan.Zero);
             viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
         }
 
@@ -141,7 +126,7 @@ public partial class PlaybackPanelView
             active.Cancel();
         }
 
-        if (current is not null && needsData && viewerPreparation is null && viewerData is null && !viewerPreparationFailed
+        if (current is not null && needsData && viewerPreparation is null && viewerResult is null
             && subscribedPlaybackPanel?.TryStartViewerPreparation(current) is { } preparation)
         {
             viewerPreparation = preparation;
@@ -151,7 +136,7 @@ public partial class PlaybackPanelView
         RefreshViewerPlacement();
         bool showDensity = viewerDensitySurface.Visibility == Visibility.Visible && subscribedPlaybackPanel is { ShowSeekBar: true };
         viewerDensitySurface.Data = showDensity
-            ? viewerData?.Density : null;
+            ? viewerResult?.Chart?.Density : null;
         if (!showDensity)
         {
             viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
@@ -161,7 +146,7 @@ public partial class PlaybackPanelView
             viewerDensitySurface.SetPosition(current.GetPosition().Position, current.Duration);
         }
         UpdateViewerNotices();
-        UpdateViewerFrameSubscription();
+        UpdateViewerOutput();
     }
 
     private void RefreshViewerPlacement()
@@ -169,23 +154,29 @@ public partial class PlaybackPanelView
         PlaybackChartViewerPlacement? placement = viewerPlayback?.Placement;
         viewerSettingsEditor.SetPlayback(viewerPlayback, placement);
 
-        PlaybackChartViewerData? data = gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed
-            ? viewerData : null;
+        PlaybackChartViewerData? data = gridInternalPlayerHost.Visibility == Visibility.Visible
+            ? viewerResult?.Chart : null;
         PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Chart ?? PlaybackChartViewerSettings.Default;
         try { chartViewerSurface.SetPresentation(data, settings, data is not null ? placement : null); }
-        catch (Exception failure) { ChartViewerRenderFailed(failure); }
+        catch (Exception failure)
+        {
+            chartViewerSurface.SetPresentation(null, settings, null);
+            ChartViewerRenderFailed(failure);
+        }
+        RequestNativeViewerScene();
     }
 
     private void UpdateViewerNotices()
     {
         bool showChart = gridInternalPlayerHost.Visibility == Visibility.Visible;
-        bool chartFailed = viewerPreparationFailed || chartViewerRenderFailed;
+        bool preparationFailed = viewerResult is { Chart: null };
+        bool chartFailed = preparationFailed || chartViewerRenderFailed || nativeViewerFailed;
         chartViewerSurface.Visibility = chartFailed ? Visibility.Hidden : Visibility.Visible;
-        viewerUnsupportedNotice.Visibility = showChart && !chartFailed && viewerData is { IsSupported: false }
+        viewerUnsupportedNotice.Visibility = showChart && !chartFailed && viewerResult?.Chart is { IsSupported: false }
             ? Visibility.Visible : Visibility.Collapsed;
         viewerFailureNotice.Visibility = showChart && chartFailed ? Visibility.Visible : Visibility.Collapsed;
         viewerDensityFailureNotice.Visibility = viewerDensitySurface.Visibility == Visibility.Visible && subscribedPlaybackPanel is { ShowSeekBar: true }
-            && (viewerPreparationFailed || viewerDensitySurface.BarsRenderFailed) ? Visibility.Visible : Visibility.Collapsed;
+            && (preparationFailed || viewerDensitySurface.BarsRenderFailed) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ChartViewerRenderFailed(Exception failure)
@@ -194,6 +185,7 @@ public partial class PlaybackPanelView
         chartViewerRenderFailed = true;
         ReportViewerFailure(failure, "chart");
         UpdateViewerNotices();
+        RequestNativeViewerScene();
     }
 
     private void DensityViewerRenderFailed(Exception failure)
@@ -210,19 +202,18 @@ public partial class PlaybackPanelView
 
     private async Task AdoptViewerDataAsync(PlaybackViewerPreparation preparation)
     {
-        PlaybackChartViewerData? data = await preparation.Work.ConfigureAwait(false);
+        PlaybackViewerPreparationResult? result = await preparation.Work.ConfigureAwait(false);
         try
         {
             await Dispatcher.InvokeAsync(() =>
             {
                 viewerPreparation = null;
                 // 取消中の処理が実際に終わってから、その時点の曲に必要な作業を始めます。
-                if (!preparation.Cancelled
+                if (result is not null && !preparation.Cancelled
                     && WantsViewerData && ReferenceEquals(preparation.Playback, subscribedPlaybackPanel?.ViewerPlayback)
                     && ReferenceEquals(preparation.Playback, viewerPlayback))
                 {
-                    viewerData = data;
-                    viewerPreparationFailed = data is null;
+                    viewerResult = result;
                 }
                 RefreshViewerData();
             }, DispatcherPriority.DataBind);
@@ -241,17 +232,27 @@ public partial class PlaybackPanelView
             viewerWindow = window;
             viewerWindow?.StateChanged += ViewerWindowStateChanged;
         }
+        UpdateViewerOutput();
+    }
+
+    private void ViewerWindowStateChanged(object? sender, EventArgs e) => UpdateViewerOutput();
+
+    private void ViewerVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        UpdateViewerOutput();
+
+    private void DensityViewerVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        UpdateViewerFrameSubscription();
+
+    private void UpdateViewerOutput()
+    {
+        UpdateNativeViewerVisibility();
         UpdateViewerFrameSubscription();
     }
 
-    private void ViewerWindowStateChanged(object? sender, EventArgs e) => UpdateViewerFrameSubscription();
-
-    private void ViewerVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
-        UpdateViewerFrameSubscription();
-
     private void UpdateViewerFrameSubscription()
     {
-        bool needed = CanRenderViewer && viewerPlayback is not null && WantsViewerData;
+        bool needed = CanRenderViewer && viewerPlayback is not null && viewerDensitySurface.IsVisible
+            && subscribedPlaybackPanel is { ShowSeekBar: true };
         if (viewerFrameSubscribed == needed) { return; }
         viewerFrameSubscribed = needed;
         viewerFrameTime = null;
@@ -276,19 +277,9 @@ public partial class PlaybackPanelView
         }
         if (current is null) { return; }
 
-        PlaybackClockFrame playback = current.GetFrame();
-
-        if (gridInternalPlayerHost.Visibility == Visibility.Visible && !chartViewerRenderFailed)
+        if (viewerDensitySurface.IsVisible && panel is { ShowSeekBar: true })
         {
-            chartViewerSurface.SetPlaybackFrame(playback);
-        }
-        if (viewerBgaSurface.IsVisible && panel is not null && viewerData is { } data)
-        {
-            viewerBgaSurface.SetFrames(panel.ReadBgaFrames(current, data.Bga, playback.Position, playback.Revision));
-        }
-        if (viewerDensitySurface.Visibility == Visibility.Visible && panel is { ShowSeekBar: true })
-        {
-            viewerDensitySurface.SetPosition(playback.Position, current.Duration);
+            viewerDensitySurface.SetPosition(current.GetPosition().Position, current.Duration);
         }
     }
 

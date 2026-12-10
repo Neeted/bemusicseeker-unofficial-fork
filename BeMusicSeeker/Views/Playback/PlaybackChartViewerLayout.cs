@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -10,6 +11,12 @@ public sealed class PlaybackChartViewerLayout : Panel
     private double aspectRatio = 1;
     private bool swap;
     private double naturalChartWidth;
+
+    /// <summary>配置が変わった譜面とBGAの枠をパネルへ通知します。</summary>
+    internal event Action? BoundsChanged;
+
+    private Rect arrangedChartBounds;
+    private Rect arrangedBgaBounds;
 
     /// <summary>BGAの枠の比率と並び順を更新します。BGAの表示は子自身の Visibility に従います。</summary>
     internal void SetArrangement(double aspectRatio, bool swap)
@@ -48,9 +55,16 @@ public sealed class PlaybackChartViewerLayout : Panel
         (double chartWidth, double bgaWidth) = GetWidths(finalSize.Width, finalSize.Height);
         double left = (finalSize.Width - chartWidth - bgaWidth) / 2;
         double bgaHeight = bgaWidth / aspectRatio;
-        InternalChildren[0].Arrange(new Rect(swap ? left + bgaWidth : left, 0, chartWidth, finalSize.Height));
-        InternalChildren[1].Arrange(new Rect(swap ? left : left + chartWidth,
-            (finalSize.Height - bgaHeight) / 2, bgaWidth, bgaHeight));
+        var chartBounds = new Rect(swap ? left + bgaWidth : left, 0, chartWidth, finalSize.Height);
+        var bgaBounds = new Rect(swap ? left : left + chartWidth, (finalSize.Height - bgaHeight) / 2, bgaWidth, bgaHeight);
+        InternalChildren[0].Arrange(chartBounds);
+        InternalChildren[1].Arrange(bgaBounds);
+        if (arrangedChartBounds != chartBounds || arrangedBgaBounds != bgaBounds)
+        {
+            arrangedChartBounds = chartBounds;
+            arrangedBgaBounds = bgaBounds;
+            BoundsChanged?.Invoke();
+        }
         return finalSize;
     }
 
