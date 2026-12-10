@@ -1462,6 +1462,7 @@
   "Settings_deficiency_page_mark": "包含需要处理的设置",
   "Settings_bms_candidate_unconfirmed": "更改尚未确认。点击“确认 BMS 目录”后才会保存。",
   "Settings_bms_editor_requires_lr2_root": "设置 LR2 目录后即可编辑。",
+  "Settings_bms_root_short_name_warning_format": "BMS 目录“{0}”包含 8.3 格式的短文件名，因此以常规名称指定同一文件夹的操作可能会将其视为不同的位置。建议使用常规名称重新注册（非必需）。",
   "Settings_new_install_section": "新安装目标",
   "Settings_new_install_description": "从上方列表中选择新 BMS 的安装文件夹。",
   "Error_InstallDirNotSelected": "请选择新安装目标。",

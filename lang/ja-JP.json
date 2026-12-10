@@ -1462,6 +1462,7 @@
   "Settings_deficiency_page_mark": "対応が必要な設定があります",
   "Settings_bms_candidate_unconfirmed": "変更は未確定です。「BMSディレクトリを確定」を押すと保存されます。",
   "Settings_bms_editor_requires_lr2_root": "LR2ディレクトリを設定すると編集できます。",
+  "Settings_bms_root_short_name_warning_format": "BMS ディレクトリ「{0}」は 8.3 形式の短縮名を含むため、同じフォルダを通常の名前で指定した操作とは別の場所として扱われることがあります。通常の名前で登録し直すことをおすすめします（対応は必須ではありません）。",
   "Settings_new_install_section": "新規インストール先",
   "Settings_new_install_description": "BMSを新しく導入するフォルダを、上の一覧から選びます。",
   "Error_InstallDirNotSelected": "新規インストール先を選択してください。",

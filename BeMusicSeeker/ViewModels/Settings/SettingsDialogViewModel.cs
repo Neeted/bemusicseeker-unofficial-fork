@@ -3739,6 +3739,7 @@ public partial class SettingsDialogViewModel : ViewModel
     /// <param name="applicationDataUninstallWorkflow">同じDB所有者で構成した撤去処理。</param>
     /// <param name="schemaDialogs">schema操作の確認と通知を表示する窓口。null は許されません。</param>
     /// <param name="operationAdmission">構成で推定・変更と共有する論理受付。</param>
+    /// <param name="readLongPath">登録ルートの短縮名の警告に使う実名の読取り。省略時は実際のファイルシステムを照会します。</param>
     internal SettingsDialogViewModel(
         ApplicationDatabaseScope databaseScope,
         ISettingsDialogStatePort statePort,
@@ -3765,9 +3766,10 @@ public partial class SettingsDialogViewModel : ViewModel
         Func<OperationModeRestartRequest, Task<bool>> requestOperationModeRestart = null,
         ChartFileOperationSynchronizer operationAdmission = null,
         Action<CustomFolderOutputSettingsSnapshot> publishOutputPlacement = null, Lr2ConfigSession lr2ConfigSession = null, BmsRootRegistrationStore bmsRootRegistrations = null,
-        IUiScheduler uiScheduler = null)
+        IUiScheduler uiScheduler = null, Func<string, string> readLongPath = null)
     {
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
+        this.readLongPath = readLongPath ?? LongPathFileSystem.TryReadLongPath;
         SettingsDialogViewModel settingDialogViewModel = this;
         this.lr2ConfigSession = lr2ConfigSession ?? new Lr2ConfigSession();
         this.operationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
@@ -3904,6 +3906,7 @@ public partial class SettingsDialogViewModel : ViewModel
         InitializeSectionEditors();
         ResetLr2PlayHistorySchemaStatus();
         deficiencies = BuildDeficiencies();
+        shortNameRootWarnings = BuildShortNameRootWarnings();
         this.operationAdmission.AvailabilityChanged += SettingsOperationAvailabilityChanged;
         this.customFolderOutputPort.OutputOperationAvailabilityChanged += SettingsOperationAvailabilityChanged;
         // 候補と表示状態の構築成功後だけ接続し、未完成の画面を共有storeへ残しません。

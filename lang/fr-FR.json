@@ -1462,6 +1462,7 @@
   "Settings_deficiency_page_mark": "Contient des paramètres à corriger",
   "Settings_bms_candidate_unconfirmed": "Les modifications ne sont pas confirmées. Cliquez sur « Confirmer les dossiers BMS » pour les enregistrer.",
   "Settings_bms_editor_requires_lr2_root": "Définissez le répertoire LR2 pour modifier cette liste.",
+  "Settings_bms_root_short_name_warning_format": "Le répertoire BMS « {0} » contient un nom court 8.3 ; les opérations qui désignent le même dossier par son nom habituel peuvent le traiter comme un emplacement différent. Nous vous recommandons de l’enregistrer à nouveau sous son nom habituel (facultatif).",
   "Settings_new_install_section": "Destination des nouvelles installations",
   "Settings_new_install_description": "Choisissez dans la liste ci-dessus le dossier où installer les nouveaux BMS.",
   "Error_InstallDirNotSelected": "Sélectionnez une destination des nouvelles installations.",

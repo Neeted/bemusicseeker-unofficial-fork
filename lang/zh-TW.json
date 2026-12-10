@@ -1462,6 +1462,7 @@
   "Settings_deficiency_page_mark": "包含需要處理的設定",
   "Settings_bms_candidate_unconfirmed": "變更尚未確認。按下「確認 BMS 目錄」後才會儲存。",
   "Settings_bms_editor_requires_lr2_root": "設定 LR2 目錄後即可編輯。",
+  "Settings_bms_root_short_name_warning_format": "BMS 目錄「{0}」包含 8.3 格式的短檔名，因此以一般名稱指定同一資料夾的操作可能會將其視為不同的位置。建議使用一般名稱重新註冊（非必要）。",
   "Settings_new_install_section": "新安裝目標",
   "Settings_new_install_description": "從上方清單中選擇新 BMS 的安裝資料夾。",
   "Error_InstallDirNotSelected": "請選擇新安裝目標。",

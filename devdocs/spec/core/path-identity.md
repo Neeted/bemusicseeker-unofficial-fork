@@ -157,6 +157,14 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 - BMSONへは、このBMS専用の引継ぎを拡張しません。別のパスのメンテナンス情報も自動では移植しません。
 - 復元の失敗は伝播します。複数の分割をまたぐ原子性、再試行、再起動後の保存値の回復は保証しません。
 
+### 登録ルートの8.3短縮名
+
+登録BMSルートの範囲の判定（走査の範囲、取り込み時の登録済みライブラリの除外、整理直前の保護など）は、保存形式へ正規化したパスの文字列で比較し、Windowsの8.3短縮名を長い名前へ展開しません。同じフォルダを短縮名と長い名前で指すと、別の場所として扱われることがあります。
+
+通常の登録経路は長い名前を保存します。設定画面のフォルダ選択とドラッグ＆ドロップは長い名前を返し、LR2本体の通常の操作でLR2設定XMLに短縮名が入る事例も確認されていません。短縮名の登録は、設定ファイルを手で書き換えた場合に生じます。
+
+このため、別名の解決、保存値の自動書換え、DBキーの移行は行いません。確定した登録ルートに短縮名の要素があれば、設定画面のBMSディレクトリ欄に対応が必須ではない警告を出すだけにします（[欄の理由](../runtime/settings.md#欄の理由)）。
+
 ## 実装とテストの対応
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
@@ -168,6 +176,7 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 | folderの元の文字列の完全一致と追加時刻 | [`Lr2FolderRowGenerator`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderRowGenerator.cs)、[`Lr2FolderGenerationScopePlanner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderGenerationScopePlanner.cs) | [`Lr2NormalFolderDbSyncServiceTests.Sync_UsesRawExactFolderSet`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2NormalFolderDbSyncServiceTests.cs) が、実際の限定取得からDB保存までで、ASCII・CP932のギリシャ文字・通常の移動、NULLの保持、対象外の保全、再適用を確認する。`FullReinitialize` と `ReloadFileDiff` の取得面と逆順は `BmsLibraryInitializationLr2NormalFolderTests.ApplyFileScanDiff_ReusesOperationFolderSnapshot` が分担する。 |
 | 管理出力の旧・新の前方一致による、対象を限定した取得 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs)、[`Lr2FolderFileDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderFileDbSyncService.cs) | `Lr2FolderFileDbSyncServiceTests.Sync_ReplacesCaseDriftedExistingPath` が、ASCII・CP932のギリシャ文字の旧い行の退役と新規の追加時刻を確認する。`SettingDialogLr2OwnerTests.NormalOutputScan_PreservesManagedHierarchyAndConvergesConfirmedPaths` が、ギリシャ文字の稼働中の訂正と、ASCIIの次回起動での初検出から、保存表記と子のCRCが同じ操作の中で収束することを確認する。 |
 | 一対一の保存値の引継ぎ、既存の移転先、曖昧な候補 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) の `ApplyFileScanDiff_MovedBmsWithSameMd5PreservesUserSongColumns`、`ApplyFileScanDiff_MovedBmsWithExistingDestinationPreservesDestinationUserColumns`、旧・新の候補が複数の各テストが、通常の表記と大文字小文字だけの差分で、DB・メモリ・メンテナンス情報と二回目の走査の結果を確認する。 |
+| 登録ルートの8.3短縮名の判定と警告 | [`LongPathFileSystem`](../../../BeMusicSeeker/Models/Utils/FileOperations/LongPathFileSystem.cs) の `ContainsShortNameElement`・`TryReadLongPath`、[`SettingsDialogViewModel.Deficiencies`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Deficiencies.cs) | 分担は[設定の編集と反映](../runtime/settings.md#実装とテストの対応)の「BMSディレクトリ欄の8.3短縮名の警告」の行に示す。 |
 | 導入先の一時状態と、表示行の完全一致 | [`InstallDestinationStateOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/InstallDestinationStateOwner.cs) | [`InstallDestinationStateOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Install/InstallDestinationStateOwnerTests.cs)、[`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs) |
 
 ## 関連資料

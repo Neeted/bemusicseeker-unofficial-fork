@@ -3424,6 +3424,8 @@ public class Resources
     public static string Settings_bms_candidate_unconfirmed => ResourceManager.GetString("Settings_bms_candidate_unconfirmed", resourceCulture);
     /// <summary>LR2ディレクトリが未解決でBMSディレクトリ欄が無効な間の案内です。</summary>
     public static string Settings_bms_editor_requires_lr2_root => ResourceManager.GetString("Settings_bms_editor_requires_lr2_root", resourceCulture);
+    /// <summary>8.3短縮名を含む確定BMSディレクトリの警告の書式です。{0} は保存されている表記です。対応は必須ではありません。</summary>
+    public static string Settings_bms_root_short_name_warning_format => ResourceManager.GetString("Settings_bms_root_short_name_warning_format", resourceCulture);
     /// <summary>新規インストール先の欄の見出しです。</summary>
     public static string Settings_new_install_section => ResourceManager.GetString("Settings_new_install_section", resourceCulture);
     /// <summary>新規インストール先の欄の説明です。</summary>

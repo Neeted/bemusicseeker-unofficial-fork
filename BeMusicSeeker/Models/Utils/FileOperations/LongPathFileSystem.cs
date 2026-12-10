@@ -675,6 +675,62 @@ internal static class LongPathFileSystem
         }
     }
 
+    /// <summary>
+    /// 実在するパスの各要素を実名へ展開した表記を返します。存在しない・権限がないなど、どの理由で確認できない場合も null を返します。
+    /// 登録ルートの表記を利用者へ案内する判断だけに使い、保存値やパスの比較には使いません。
+    /// </summary>
+    /// <param name="path">展開するパス。</param>
+    /// <returns>実名の表記。確認できなければ null。</returns>
+    internal static string TryReadLongPath(string path)
+    {
+        try
+        {
+            string extended = ToExtendedPath(path);
+            var buffer = new StringBuilder(extended.Length + 1);
+            while (true)
+            {
+                uint length = ReadLongPath(extended, buffer, (uint)buffer.Capacity);
+                if (length == 0) { return null; }
+                if (length < buffer.Capacity) { return RemoveExtendedPathPrefix(buffer.ToString()); }
+                buffer.EnsureCapacity(checked((int)length));
+            }
+        }
+        catch (Exception failure) when (failure is ArgumentException or NotSupportedException or PathTooLongException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// ルート部分（ドライブ、UNCのサーバー名・共有名）より下に、実名と異なる要素（8.3短縮名）があるかを判定します。
+    /// Windowsが生成する短縮名は必ず <c>~</c> を含むため、含まないパスは実名を照会しません。
+    /// 実名の要素と大文字小文字を区別せずに比べるので、実名が <c>ABC~1</c> の要素や大文字小文字だけの違いは短縮名として扱いません。
+    /// </summary>
+    /// <param name="path">判定する保存済みのパス。</param>
+    /// <param name="readLongPath">実名の表記を返す関数。確認できなければ null を返します。</param>
+    /// <returns>短縮名の要素を確認できた場合はtrue。確認できない場合はfalse。</returns>
+    internal static bool ContainsShortNameElement(string path, Func<string, string> readLongPath)
+    {
+        ArgumentNullException.ThrowIfNull(readLongPath);
+        if (string.IsNullOrWhiteSpace(path) || !path.Contains('~', StringComparison.Ordinal)) { return false; }
+        string longPath = readLongPath(path);
+        if (string.IsNullOrEmpty(longPath)) { return false; }
+        string[] saved = SplitBelowRoot(path);
+        string[] actual = SplitBelowRoot(longPath);
+        if (saved.Length != actual.Length) { return false; }
+        for (int index = 0; index < saved.Length; index++)
+        {
+            if (!string.Equals(saved[index], actual[index], StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+
+        static string[] SplitBelowRoot(string value)
+        {
+            string root = Path.GetPathRoot(value) ?? string.Empty;
+            return value.Substring(root.Length).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        }
+    }
+
     public static void SetAttributes(string path, FileAttributes attributes)
     {
         File.SetAttributes(ToExtendedPath(path), attributes);

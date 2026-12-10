@@ -4224,6 +4224,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_deficiency_page_mark" xml:space="preserve"><value>対応が必要な設定があります</value></data>
   <data name="Settings_bms_candidate_unconfirmed" xml:space="preserve"><value>変更は未確定です。「BMSディレクトリを確定」を押すと保存されます。</value></data>
   <data name="Settings_bms_editor_requires_lr2_root" xml:space="preserve"><value>LR2ディレクトリを設定すると編集できます。</value></data>
+  <data name="Settings_bms_root_short_name_warning_format" xml:space="preserve"><value>BMS ディレクトリ「{0}」は 8.3 形式の短縮名を含むため、同じフォルダを通常の名前で指定した操作とは別の場所として扱われることがあります。通常の名前で登録し直すことをおすすめします（対応は必須ではありません）。</value></data>
   <data name="Settings_new_install_section" xml:space="preserve"><value>新規インストール先</value></data>
   <data name="Settings_new_install_description" xml:space="preserve"><value>BMSを新しく導入するフォルダを、上の一覧から選びます。</value></data>
   <data name="Error_InstallDirNotSelected" xml:space="preserve"><value>新規インストール先を選択してください。</value></data>

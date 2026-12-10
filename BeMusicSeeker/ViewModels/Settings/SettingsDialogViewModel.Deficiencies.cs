@@ -4,6 +4,7 @@ using System.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using Ribbit.Util.Extensions;
 
@@ -12,6 +13,13 @@ namespace BeMusicSeeker.ViewModels;
 public partial class SettingsDialogViewModel
 {
     private IReadOnlyList<SettingsDeficiency> deficiencies = [];
+
+    /// <summary>
+    /// BMSディレクトリ欄に出す、8.3短縮名を含む確定ルートの警告です。不備の一覧とは別に持ち、開始ボタン・ページの印・起動時検査には使いません。
+    /// 不備の一覧と同じ時機だけで作り直し、欄の理由の取得のたびにファイルシステムを照会しません。
+    /// </summary>
+    private IReadOnlyList<string> shortNameRootWarnings = [];
+    private readonly Func<string, string> readLongPath;
     private SettingsKeyedText deficiencyCategoryMarks;
     private SettingsKeyedText fieldReasons;
     private SettingsKeyedText fieldReasonStatuses;
@@ -35,11 +43,15 @@ public partial class SettingsDialogViewModel
     /// <summary>
     /// 欄の直下に出す理由です。鍵は <see cref="SettingsDeficiencyField"/> の列挙名です。
     /// 同じ欄の既存の検証表示、未成立の局所候補の理由、一覧の理由を同じ文言は一度だけにして改行で並べます。
+    /// BMSディレクトリ欄には、不備ではない短縮名の警告も並べます。
     /// </summary>
     public SettingsKeyedText FieldReasons => fieldReasons ??= new SettingsKeyedText(key =>
         Enum.TryParse(key, out SettingsDeficiencyField target) ? GetFieldReason(target) : string.Empty);
 
-    /// <summary>欄の理由の検証表示状態です。一覧または未成立の候補の理由があれば <c>Error</c>、なければ既存の検証表示の状態を返します。</summary>
+    /// <summary>
+    /// 欄の理由の検証表示状態です。一覧または未成立の候補の理由があれば <c>Error</c>、なければ既存の検証表示の状態を返します。
+    /// BMSディレクトリ欄は、未確定の案内・LR2ディレクトリの案内・短縮名の警告だけなら <c>Warning</c> です。
+    /// </summary>
     public SettingsKeyedText FieldReasonStatuses => fieldReasonStatuses ??= new SettingsKeyedText(key =>
         Enum.TryParse(key, out SettingsDeficiencyField target) ? GetFieldReasonStatus(target) : string.Empty);
 
@@ -77,6 +89,7 @@ public partial class SettingsDialogViewModel
     private IReadOnlyList<SettingsDeficiency> PublishDeficiencies(IReadOnlyList<SettingsDeficiency> current)
     {
         ArgumentNullException.ThrowIfNull(current);
+        shortNameRootWarnings = BuildShortNameRootWarnings();
         if (!HaveSameContent(deficiencies, current))
         {
             deficiencies = current;
@@ -89,6 +102,17 @@ public partial class SettingsDialogViewModel
         RaiseFieldReasonsChanged();
         return deficiencies;
     }
+
+    /// <summary>
+    /// 確定BMS一覧のうち、8.3短縮名の要素を含むルートごとに一行の警告を作ります。表記は確定一覧の項目のままで、長い名前へ展開しません。
+    /// 通常の登録経路（フォルダ選択、ドラッグ＆ドロップ、LR2本体の操作）は長い名前を保存するため、設定ファイルを手で書き換えた場合だけが対象です。
+    /// 対応は必須ではないため不備にせず、保存値も書き換えません。
+    /// </summary>
+    private IReadOnlyList<string> BuildShortNameRootWarnings()
+        => GetConfirmedBmsRoots()
+            .Where(root => LongPathFileSystem.ContainsShortNameElement(root, readLongPath))
+            .Select(root => FormatResource(Resources.Settings_bms_root_short_name_warning_format, root))
+            .ToArray();
 
     private static bool HaveSameContent(IReadOnlyList<SettingsDeficiency> published, IReadOnlyList<SettingsDeficiency> current)
     {
@@ -310,8 +334,11 @@ public partial class SettingsDialogViewModel
         if (field == SettingsDeficiencyField.BmsDirectories && HasBmsRootCandidateChanges) { return Resources.Settings_bms_candidate_unconfirmed; }
         IEnumerable<string> reasons = new[] { GetExistingFieldValidation(field).Message, GetCandidateUnmetReason(field) }
             .Concat(deficiencies.Where(item => item.Field == field).Select(item => item.Reason));
-        if (field == SettingsDeficiencyField.BmsDirectories && IsBmsDirectoryEditorBlockedByLr2)
-        { reasons = reasons.Append(Resources.Settings_bms_editor_requires_lr2_root); }
+        if (field == SettingsDeficiencyField.BmsDirectories)
+        {
+            reasons = reasons.Concat(shortNameRootWarnings);
+            if (IsBmsDirectoryEditorBlockedByLr2) { reasons = reasons.Append(Resources.Settings_bms_editor_requires_lr2_root); }
+        }
         return string.Join(Environment.NewLine, reasons.Where(reason => !string.IsNullOrWhiteSpace(reason)).Distinct(StringComparer.Ordinal));
     }
 
@@ -320,7 +347,8 @@ public partial class SettingsDialogViewModel
         if (field == SettingsDeficiencyField.BmsDirectories)
         {
             if (HasBmsRootCandidateChanges) { return "Warning"; }
-            if (!deficiencies.Any(item => item.Field == field) && IsBmsDirectoryEditorBlockedByLr2) { return "Warning"; }
+            // 短縮名の警告は対応が必須ではないため、同じ欄に不備がなければ Warning にします。
+            if (!deficiencies.Any(item => item.Field == field) && (IsBmsDirectoryEditorBlockedByLr2 || shortNameRootWarnings.Count > 0)) { return "Warning"; }
         }
         return !string.IsNullOrEmpty(GetCandidateUnmetReason(field)) || deficiencies.Any(item => item.Field == field)
             ? "Error" : GetExistingFieldValidation(field).Status;
