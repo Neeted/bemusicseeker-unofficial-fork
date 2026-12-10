@@ -615,6 +615,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         gridTreePane.AddHandler(TreeViewItem.SelectedEvent, new RoutedEventHandler(gridTreePane_TreeViewItemSelected), true);
 
         viewModel.ShellActivationWorkflow.ActivateConstructedShell();
+        _ = new PlaybackCaptionOverlay(this, playbackPanelView, windowCaptionPresenter, windowCaptionPanel, windowChromeFrame);
     }
 #nullable restore
 

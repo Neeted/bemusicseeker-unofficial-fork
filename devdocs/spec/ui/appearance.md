@@ -260,6 +260,14 @@ WPFの日付部品は言語の変更で表示を整形し直さず、文字列�
 
 キャプションボタンは、常に控えめな文字色です。通常の背景は透明で、`IsMouseOver` のときだけ `App.ControlHoverBrush` を表示します。押下やキーフォーカスだけでは背景を点灯させず、影・白色光沢・パネル全体の常時背景は付けません。既存の位置、標準の `WindowChrome`、`SystemCommands` と専用の入力判定を使い、サイズ変更の判定幅5を保ちます。
 
+#### 大型再生中のキャプション
+
+内蔵再生の大型面では、最小化、最大化／復元、閉じるを通常と同じ右上に重ねます。透明な部分には背後の譜面やBGAが見えます。譜面、再生操作帯、一覧の配置にキャプション用の領域を追加しません。
+
+既存ボタンの表示をメイン画面の所有ウィンドウへ投影し、外枠の上辺と右辺の1 DIPを画面の物理ピクセルに丸めて表示範囲から除きます。投影は初回表示時にメイン画面の直上に置き、既に手前にあるウィンドウの背後に留めます。所有ウィンドウは入力を透過し、アクティブ化や最前面表示を行いません。ボタンの操作、UIオートメーション、ホバーは元のボタンで受け付けます。通常サイズでは上端と右端の5 DIPでリサイズを優先し、それ以外のボタン領域は透明な余白も含めてボタン操作に使います。ボタンの外では既存のウィンドウ移動・サイズ変更を使います。
+
+投影はメイン画面の移動、サイズ変更、最大化時の8 DIPの余白と復元、双方のDPI変更に追随します。大型表示から離れたとき、メイン画面が非表示・最小化・閉鎖されたとき、設定画面や初回言語選択が重なるときは、投影ウィンドウを破棄し、元のWPF表示に戻します。
+
 #### 一覧用スクロールバーの外枠補正
 
 表2個とサイドバーのツリー2個の `ScrollBar.Padding`（外枠補正）は、次のとおりです。
@@ -434,6 +442,7 @@ OS標準の選択画面、利用者定義のテーマ、個別色の編集、OS�
 | 表とツリーへの配色・表示、共通アイコンの描画 | [`CustomTablePalette`](../../../BeMusicSeeker/Views/CustomTable/CustomTablePalette.cs)、[`AppFontIcon`](../../../BeMusicSeeker/Views/AppFontIcon.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs)、[`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) |
 | 左ツリーのデータ項目の選択表示の維持、仮想化の再利用からの除外 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) の `treeSelectionCleanUpVirtualizedItem`、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) のデータ項目を生成する各段の `CleanUpVirtualizedItem` 接続 | [`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) の `DataTreeSelectionDisplayStaysOnSelectedItemAcrossVirtualizedScroll` は、ツリー外にフォーカスがある状態でライブラリのフォルダ、インストールの新規・保留、アーカイブの年と日を選び、近傍の入れ物が解放される位置までスクロールして戻しても、選択表示が選択項目だけに残り、祖先が展開されたまま、左の選択と要求が変わらないことを確認する。[`MainWindowPlaylistWorkspaceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `PlaylistTreeSelectionDisplayStaysOnSelectedItemAcrossVirtualizedScroll` は、実MainWindowで表と多数のフォルダを持つ表のフォルダについて同じことを確認する。重複検索のグループとフォルダは[重複ファイル](../library/duplicate-files.md)の対応表のテストが分担する。 |
 | 実キャプションからの状態変更と終了 | [`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowViewHostTests.MainWindowPlayerDrainKeepsDispatcherResponsiveAndDefersTerminalClose`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) は同じ実Windowで最大化・復元・最小化をAutomation Invokeから実状態へ照合し、通常・更新準備済みのCloseを同じキャプションから受付、player排出、UI保存、実Closedまで確認する。`MainWindowPlaybackWpfTests.PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` は通常の透明な背景と影なしを実templateで確認する。hoverだけの背景接続と押下・focusだけでは点灯しないことは静的確認する。OSポインターによるhit-testとサイズ変更はこの自動検証の対象に含めない。 |
+| 大型再生中のキャプションの投影・入力・寿命 | [`PlaybackCaptionOverlay`](../../../BeMusicSeeker/Views/MainWindow/PlaybackCaptionOverlay.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowPlaybackCaptionTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackCaptionTests.cs) は実MainWindowの内蔵再生で、投影のグリフと透過画素、物理矩形と所有関係、譜面・操作帯・一覧の配置、座標指定の `WM_NCHITTEST`、実ボタンの操作、移動・サイズ変更・重なり・モード変更・閉鎖時のHWNDを確認する。初回表示では別ウィンドウと投影のZ順を確認し、150%および負座標を含む固定座標で外枠を除いた物理矩形を照合する。再生設定ポップアップは実ボタンで開き、投影との前後関係と設定操作、閉鎖後の投影と入力の維持を確認する。実ポインターのホバーとドラッグ、フォーカス、異なるDPIのモニター間の追随、デスクトップの最終合成は静的確認と実機確認へ分担する。 |
 
 ## 関連資料
 

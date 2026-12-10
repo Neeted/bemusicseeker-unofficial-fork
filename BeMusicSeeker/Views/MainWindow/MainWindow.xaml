@@ -728,7 +728,18 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
-          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" OverlayVisibility="{Binding PlaybackOverlayVisibility, ElementName=window}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted" />
+          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted">
+            <v:PlaybackPanelView.Style>
+              <Style TargetType="{x:Type v:PlaybackPanelView}">
+                <Setter Property="OverlayVisibility" Value="{Binding PlaybackOverlayVisibility, ElementName=window}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsVisible, ElementName=initialSetupLanguageDialog}" Value="True">
+                    <Setter Property="OverlayVisibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </v:PlaybackPanelView.Style>
+          </v:PlaybackPanelView>
           <Border x:Name="mainTableToolbar" BorderThickness="0" Grid.Row="1" Grid.ColumnSpan="1" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}">
             <DockPanel>
               <ComboBox Style="{StaticResource App.Canonical.CompactComboBoxStyle}" DockPanel.Dock="Right" Margin="0,0,4,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="{Binding PlayHistory.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Width="180" FontSize="12" ItemsSource="{Binding PlayHistory.DisplayTargets}" SelectedValue="{Binding PlayHistory.SelectedDisplayTargetIdentity, Mode=TwoWay}" SelectedValuePath="Identity" DisplayMemberPath="DisplayName" />
@@ -1931,12 +1942,14 @@
         </Grid>
       </DockPanel>
       <v:InitialSetupLanguageDialog x:Name="initialSetupLanguageDialog" DataContext="{Binding SettingDialog}" IsVisibleChanged="dialogIsVisibleChanged" Visibility="Hidden" Panel.ZIndex="1" />
-      <StackPanel Name="windowCaptionPanel" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Top">
-        <Button Content="0" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MinimizeWindowCommand}" />
-        <Button Content="1" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Maximized}" />
-        <Button Content="2" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Normal}" />
-        <Button Content="r" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.CloseWindowCommand}" />
-      </StackPanel>
+      <Border x:Name="windowCaptionPresenter" HorizontalAlignment="Right" VerticalAlignment="Top">
+        <StackPanel Name="windowCaptionPanel" Orientation="Horizontal">
+          <Button Content="0" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MinimizeWindowCommand}" />
+          <Button Content="1" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Maximized}" />
+          <Button Content="2" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Normal}" />
+          <Button Content="r" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.CloseWindowCommand}" />
+        </StackPanel>
+      </Border>
       <Border Name="windowChromeFrame" BorderThickness="1" IsHitTestVisible="False" Panel.ZIndex="5" SnapsToDevicePixels="True">
         <Border.Style>
           <Style TargetType="{x:Type Border}">
