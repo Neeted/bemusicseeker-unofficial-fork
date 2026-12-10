@@ -49,7 +49,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 Chart = noteSettings,
@@ -189,7 +189,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { ShowBga = false, UseDensity = false });
             PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
                 ChartTestValues.Empty() with { Path = path });

@@ -27,7 +27,7 @@ public partial class PlaybackPanelView : UserControl
     private static readonly bool SupportsUbmplaySurface =
         !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
     public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, ViewerOverlayVisibilityChanged));
-    public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelState), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelState.TITLE_LARGE));
+    public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelSurface), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelSurface.TitleImage));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
     private readonly PlaybackPreviousButtonGesture previousButtonGesture = new();
     private readonly Func<Dispatcher, IPreviousButtonTimer> createPreviousButtonTimer;
@@ -198,7 +198,8 @@ public partial class PlaybackPanelView : UserControl
     public event RoutedEventHandler PlaybackStarting;
     public event RoutedEventHandler PlaybackStarted;
     public Visibility OverlayVisibility { get => (Visibility)GetValue(OverlayVisibilityProperty); set => SetValue(OverlayVisibilityProperty, value); }
-    public PlayerPanelState EffectivePlayerPanelState { get => (PlayerPanelState)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
+    /// <summary>保存された開閉と拡大時の表示、プレイヤー面を表示できるかから決めた、実際の表示面です。</summary>
+    public PlayerPanelSurface EffectivePlayerPanelState { get => (PlayerPanelSurface)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
     public ICommand SettingsCommand { get => (ICommand)GetValue(SettingsCommandProperty); set => SetValue(SettingsCommandProperty, value); }
     /// <summary>WPFへの接続時に生成される外部プレーヤーの親HWNDを返します。未接続時はゼロです。</summary>
     public IntPtr PlayerHostHandle => externalPlayerHost.Handle;
@@ -277,10 +278,7 @@ public partial class PlaybackPanelView : UserControl
         var playbackPanel = dataContext as PlaybackPanelViewModel;
         SubscribePlaybackPanel(playbackPanel);
         UpdatePracticeLoopAdorner(playbackPanel);
-        ApplyPlaybackPanelState(
-            playbackPanel,
-            playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
-            useTransitions: false);
+        ApplyPlaybackPanelState(playbackPanel, useTransitions: false);
         ResetPanelImage();
         ApplyEmptyArtwork(showDefaultImage: dataContext != null);
         if (playbackPanel?.DisplayedChart != null)
@@ -384,9 +382,10 @@ public partial class PlaybackPanelView : UserControl
         {
             UpdatePracticeLoopAdorner(expectedPanel.ShowSeekBar ? expectedPanel : null);
         }
-        if (e.PropertyName == nameof(PlaybackPanelViewModel.PlayerPanelState))
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.PlayerPanelState)
+            or nameof(PlaybackPanelViewModel.PlayerPanelExpandedView))
         {
-            ApplyPlaybackPanelState(expectedPanel, expectedPanel.PlayerPanelState, useTransitions: true);
+            ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.UseExternalPanelImage)
             || e.PropertyName == nameof(PlaybackPanelViewModel.StagefilePath))
@@ -404,7 +403,7 @@ public partial class PlaybackPanelView : UserControl
             or nameof(PlaybackPanelViewModel.UsesLr2Body)
             or nameof(PlaybackPanelViewModel.UsesBmiIdxView))
         {
-            ApplyPlaybackPanelState(expectedPanel, expectedPanel.PlayerPanelState, useTransitions: true);
+            ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlayback))
         {
@@ -420,7 +419,7 @@ public partial class PlaybackPanelView : UserControl
             or nameof(PlaybackPanelViewModel.HasAcceptedViewerSession))
         {
             ApplyViewerPresentation(expectedPanel,
-                EffectivePlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL), useTransitions: true);
+                EffectivePlayerPanelState == PlayerPanelSurface.CompactImage, useTransitions: true);
         }
     }
 
@@ -434,14 +433,18 @@ public partial class PlaybackPanelView : UserControl
         && ReferenceEquals(expectedPanel, subscribedPlaybackPanel)
         && ReferenceEquals(sender, expectedPanel);
 
-    private void ApplyPlaybackPanelState(
-        PlaybackPanelViewModel playbackPanel,
-        PlayerPanelState requestedState,
-        bool useTransitions)
+    private void ApplyPlaybackPanelState(PlaybackPanelViewModel playbackPanel, bool useTransitions)
     {
-        ApplySelectedSurface(playbackPanel, requestedState);
-        ApplyViewerPresentation(playbackPanel,
-            EffectivePlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL), useTransitions);
+        PlayerPanelSurface previous = EffectivePlayerPanelState;
+        ApplySelectedSurface(playbackPanel);
+        PlayerPanelSurface current = EffectivePlayerPanelState;
+        // 拡大時の表示がBMSプレイヤーの開閉と、プレイヤー面を表示していた・表示する開閉は、アニメーションを使わずに
+        // 最終状態へ切り替えます。再生の終了で譜面面が先に消えてから自動で閉じる場合も、題名の移動を見せません。
+        bool animate = useTransitions
+            && playbackPanel?.PlayerPanelExpandedView != PlayerPanelExpandedView.BMS_PLAYER
+            && previous != PlayerPanelSurface.PlayerSurface
+            && current != PlayerPanelSurface.PlayerSurface;
+        ApplyViewerPresentation(playbackPanel, current == PlayerPanelSurface.CompactImage, animate);
     }
 
     private void ApplyPlaybackPanelVisualState(bool compact, double targetHeight, bool useTransitions)
@@ -705,7 +708,7 @@ public partial class PlaybackPanelView : UserControl
     }
 
     public void RestoreSelectedSurface() =>
-        ApplyPlaybackPanelState(PlaybackPanel, PlaybackPanel.PlayerPanelState, useTransitions: true);
+        ApplyPlaybackPanelState(PlaybackPanel, useTransitions: true);
 
     public void EnsureSelectedSurfaceAvailable() => RestoreSelectedSurface();
 
@@ -718,19 +721,17 @@ public partial class PlaybackPanelView : UserControl
         {
             if (IsCurrentPlaybackPanelSubscription(expectedPanel, subscriptionVersion, expectedPanel))
             {
-                TrySelectBmsPlayerSurface();
+                RequestPlayerSurface();
             }
         };
     }
 
-    public bool TrySelectBmsPlayerSurface() => PlaybackPanel.TrySelectPanelState(
-        PlayerPanelState.BMS_PLAYER,
-        IsExternalPlayerSurfaceAvailable(PlaybackPanel));
+    /// <summary>外部プレイヤーの面を表示できるときだけ、再生パネルの面の要求を渡します。内蔵プレイヤーの開閉は変えません。</summary>
+    public void RequestPlayerSurface() => PlaybackPanel.RequestExternalPlayerSurface(IsExternalPlayerSurfaceAvailable(PlaybackPanel));
 
-    private static bool IsInternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel, PlayerPanelState requestedState) =>
+    private static bool IsInternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
         playbackPanel?.SupportsAbsoluteSeek == true
-        && playbackPanel.HasNowPlayingChart
-        && !requestedState.HasFlag(PlayerPanelState.TITLE_SMALL);
+        && playbackPanel.HasNowPlayingChart;
 
     private bool IsExternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
         externalPlayerHost?.IsEnabled == true
@@ -740,39 +741,24 @@ public partial class PlaybackPanelView : UserControl
     private void ApplySurfaceButtonAvailability(PlaybackPanelViewModel playbackPanel, bool bmsPlayerSurfaceAvailable)
     {
         // 停止中は次回の方式を表示する。面を選べるのは実際のプレイヤーとホストも対応している場合だけ。
-        bool providesSurface = IsInternalPlayerSurfaceAvailable(playbackPanel, playbackPanel?.PlayerPanelState ?? default)
+        bool providesSurface = IsInternalPlayerSurfaceAvailable(playbackPanel)
             || playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.BmiIdxView
             || (SupportsUbmplaySurface && playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.Ubmplay);
         buttonBMSPlayerControlsRotatePanelState.Visibility = providesSurface ? Visibility.Visible : Visibility.Collapsed;
         buttonBMSPlayerControlsRotatePanelState.IsEnabled = providesSurface && bmsPlayerSurfaceAvailable;
     }
 
-    /// <summary>
-    /// Resolves a requested panel state to a surface that can be materialized by this view.
-    /// </summary>
-    /// <param name="requestedState">State requested by the playback panel owner.</param>
-    /// <param name="bmsPlayerSurfaceAvailable">Whether the BMS player surface is usable.</param>
-    /// <returns>The requested state with unavailable BMS surface selection removed.</returns>
-    internal static PlayerPanelState ResolveSurfaceState(
-        PlayerPanelState requestedState,
-        bool bmsPlayerSurfaceAvailable)
-    {
-        PlayerPanelState resolvedState = requestedState;
-        if (resolvedState.HasFlag(PlayerPanelState.BMS_PLAYER) && !bmsPlayerSurfaceAvailable)
-        {
-            resolvedState &= ~PlayerPanelState.BMS_PLAYER;
-        }
-        return resolvedState;
-    }
-
-    private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel, PlayerPanelState state)
+    private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel)
     {
         bool externalAvailable = IsExternalPlayerSurfaceAvailable(playbackPanel);
-        bool bmsPlayerSurfaceAvailable = externalAvailable || IsInternalPlayerSurfaceAvailable(playbackPanel, state);
-        ApplySurfaceButtonAvailability(playbackPanel, bmsPlayerSurfaceAvailable);
-        PlayerPanelState resolvedState = ResolveSurfaceState(state, bmsPlayerSurfaceAvailable);
-        EffectivePlayerPanelState = resolvedState;
-        if (externalAvailable && resolvedState.HasFlag(PlayerPanelState.BMS_PLAYER))
+        bool playerSurfaceAvailable = externalAvailable || IsInternalPlayerSurfaceAvailable(playbackPanel);
+        ApplySurfaceButtonAvailability(playbackPanel, playerSurfaceAvailable);
+        PlayerPanelSurface surface = PlayerPanelSurfaces.Resolve(
+            playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
+            playbackPanel?.PlayerPanelExpandedView ?? PlayerPanelExpandedView.SOUND_ONLY,
+            playerSurfaceAvailable);
+        EffectivePlayerPanelState = surface;
+        if (externalAvailable && surface == PlayerPanelSurface.PlayerSurface)
         {
             ShowBmsPlayer();
         }
@@ -788,15 +774,14 @@ public partial class PlaybackPanelView : UserControl
             return;
         }
 
-        PlaybackPanel.RotatePanelState(IsExternalPlayerSurfaceAvailable(PlaybackPanel)
-            || IsInternalPlayerSurfaceAvailable(PlaybackPanel, PlaybackPanel.PlayerPanelState));
+        PlaybackPanel.ToggleExpandedView();
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked2(object sender, RoutedEventArgs e) => PlaybackPanel.ToggleCompactPanel();
     private void externalPlayerHostIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (DataContext is PlaybackPanelViewModel playbackPanel)
         {
-            ApplyPlaybackPanelState(playbackPanel, playbackPanel.PlayerPanelState, useTransitions: true);
+            ApplyPlaybackPanelState(playbackPanel, useTransitions: true);
         }
     }
     private void gridBMSPlayerControlsNextButtonClicked(object sender, MouseButtonEventArgs e)

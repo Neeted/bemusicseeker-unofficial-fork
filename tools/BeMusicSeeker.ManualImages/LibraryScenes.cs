@@ -178,7 +178,6 @@ internal static class LibraryScenes
             model.SetLoopEndCommand.Execute();
             model.CurrentlyPlayingTime = position;
             model.IsPracticeLoopEnabled = true;
-            Find<Button>(panel, "buttonBMSPlayerControlsRotatePanelState").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Button settingsButton = Find<Button>(panel, "playerSettingsButton");
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             // 一般的な1080 DIPの作業領域を想定し、共通操作と譜面設定をそれぞれ実際の配置から切り出す。

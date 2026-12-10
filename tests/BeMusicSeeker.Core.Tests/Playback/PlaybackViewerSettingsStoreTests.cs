@@ -20,7 +20,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         string path = workspace.GetPath("user.config");
         Settings settings = TestSettingsFactory.OpenSettings(path);
         settings.uBMplayVolume = 29;
-        settings.PlayerPanelState = PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER;
+        settings.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+        settings.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
         settings.Save();
 
         var store = new SettingsPlaybackSettingsStore(() => settings);
@@ -142,7 +143,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         AssertSkinDefaults(restoredStore.LoadViewerPreferences().Chart);
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, restoredStore.BmsTimingMode);
         Assert.AreEqual(29, restored.uBMplayVolume);
-        Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, restored.PlayerPanelState);
+        Assert.AreEqual(PlayerPanelState.TITLE_SMALL, restored.PlayerPanelState);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, restored.PlayerPanelExpandedView);
     }
 
     private static void AssertSkinDefaults(PlaybackChartViewerSettings chart)

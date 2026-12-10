@@ -96,7 +96,7 @@ public sealed partial class PlaybackViewerPanelTests
             });
 
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 ShowBga = true,
@@ -273,7 +273,7 @@ public sealed partial class PlaybackViewerPanelTests
             WriteBgaImage(workspace.GetPath(firstImage), _ => Colors.Red);
             WriteBgaImage(workspace.GetPath(secondImage), _ => Colors.Blue);
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             PlaybackChartViewerSettings chartSettings = SkinProbe.Settings with
             {
                 Mode = PlaybackChartViewerMode.Time,

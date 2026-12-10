@@ -128,7 +128,7 @@ public sealed class PlaybackChartViewerFramePacingTests
     {
         var settings = new InMemoryPlaybackSettingsStore
         {
-            PlayerPanelState = PlayerPanelState.BMS_PLAYER,
+            PlayerPanelState = PlayerPanelState.TITLE_LARGE,
             PlayerVolume = 50,
             SinglePlay = true,
         };

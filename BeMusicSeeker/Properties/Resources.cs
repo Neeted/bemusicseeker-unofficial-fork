@@ -1194,6 +1194,24 @@ public class Resources
 
     public static string Player_Internal_desc => ResourceManager.GetString("Player_Internal_desc", resourceCulture);
 
+    /// <summary>再生パネルを拡大したときの表示の見出しです。</summary>
+    public static string Playback_expanded_view => ResourceManager.GetString("Playback_expanded_view", resourceCulture);
+
+    /// <summary>拡大時の表示として、プレイヤー面（BMSプレイヤー）を選ぶ項目です。</summary>
+    public static string Playback_expanded_view_bms_player => ResourceManager.GetString("Playback_expanded_view_bms_player", resourceCulture);
+
+    /// <summary>拡大時の表示として、画像と曲名だけの音声のみを選ぶ項目です。</summary>
+    public static string Playback_expanded_view_sound_only => ResourceManager.GetString("Playback_expanded_view_sound_only", resourceCulture);
+
+    /// <summary>拡大時の表示を選ぶ設定の説明です。</summary>
+    public static string Playback_expanded_view_description => ResourceManager.GetString("Playback_expanded_view_description", resourceCulture);
+
+    /// <summary>パネルを自動で開閉する設定の項目名です。</summary>
+    public static string Settings_playback_auto_toggle_panel => ResourceManager.GetString("Settings_playback_auto_toggle_panel", resourceCulture);
+
+    /// <summary>パネルを自動で開閉する設定の説明です。</summary>
+    public static string Settings_playback_auto_toggle_panel_description => ResourceManager.GetString("Settings_playback_auto_toggle_panel_description", resourceCulture);
+
     public static string Player_LR2_savewpos => ResourceManager.GetString("Player_LR2_savewpos", resourceCulture);
 
     public static string Player_LR2_wsize => ResourceManager.GetString("Player_LR2_wsize", resourceCulture);
@@ -1517,11 +1535,7 @@ public class Resources
 
     public static string Title => ResourceManager.GetString("Title", resourceCulture);
 
-    public static string Tooltip_bms_player => ResourceManager.GetString("Tooltip_bms_player", resourceCulture);
-
     public static string Tooltip_fast_forward => ResourceManager.GetString("Tooltip_fast_forward", resourceCulture);
-
-    public static string Tooltip_image_file => ResourceManager.GetString("Tooltip_image_file", resourceCulture);
 
     public static string Tooltip_loading => ResourceManager.GetString("Tooltip_loading", resourceCulture);
 
@@ -1532,8 +1546,6 @@ public class Resources
     public static string Tooltip_rewind => ResourceManager.GetString("Tooltip_rewind", resourceCulture);
 
     public static string Tooltip_searching => ResourceManager.GetString("Tooltip_searching", resourceCulture);
-
-    public static string Tooltip_view_mode => ResourceManager.GetString("Tooltip_view_mode", resourceCulture);
 
     public static string Unregistered => ResourceManager.GetString("Unregistered", resourceCulture);
 

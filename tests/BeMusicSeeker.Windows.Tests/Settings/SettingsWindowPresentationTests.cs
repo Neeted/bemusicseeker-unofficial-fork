@@ -2262,7 +2262,8 @@ public sealed class SettingsWindowPresentationTests
                 var custom = (RadioButton)playbackPage.FindName("radioButtonCustomPlayback");
                 Assert.AreEqual(Resources.Settings_playback_mbmplay_description, AutomationProperties.GetHelpText(mbmplay));
                 Assert.AreEqual(Resources.Settings_playback_custom_description, AutomationProperties.GetHelpText(custom));
-                foreach (RadioButton player in FindDescendants<RadioButton>(playbackPage))
+                // 再生方式の選択肢だけが、説明を同じページに表示します。パネル拡大時の表示は、見出しの説明で案内します。
+                foreach (RadioButton player in FindDescendants<RadioButton>(playbackPage).Where(radio => radio.GroupName == "Player"))
                 {
                     Assert.AreEqual(1, FindDescendants<TextBlock>(playbackPage).Count(text => text.IsVisible && Equals(text.Text, player.Content)));
                     Assert.IsTrue(FindDescendants<TextBlock>(playbackPage).Any(text => text.IsVisible && text.Text == AutomationProperties.GetHelpText(player)));

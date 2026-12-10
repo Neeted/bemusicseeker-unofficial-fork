@@ -4,10 +4,9 @@
     <FontFamily x:Key="LigatureSymbols">/BeMusicSeeker;component/Assets/Fonts/#LigatureSymbols</FontFamily>
     <FontFamily x:Key="Commodore">/BeMusicSeeker;component/Assets/Fonts/#Commodore 64 Rounded</FontFamily>
     <v:externalPlayerHostVisibilitiesConverter x:Key="externalPlayerHostVisibilitiesConverter" />
-    <v:panelStateToStringConverter x:Key="panelStateToStringConverter" />
+    <v:expandedViewToStringConverter x:Key="expandedViewToStringConverter" />
     <v:panelStateToStringConverter2 x:Key="panelStateToStringConverter2" />
-    <v:panelStateToTooltipConverter x:Key="panelStateToTooltipConverter" />
-    <v:panelStateIsTitleSmallConverter x:Key="panelStateIsTitleSmallConverter" />
+    <v:expandedViewToTooltipConverter x:Key="expandedViewToTooltipConverter" />
     <v:panelStateToVisibilityConverter x:Key="panelStateToVisibilityConverter" />
     <v:combineTitleAndArtistConverter x:Key="combineTitleAndArtistConverter" />
     <v:nowPlayingBMStoPlayButtonStringComverter x:Key="nowPlayingBMStoPlayButtonStringComverter" />
@@ -228,10 +227,10 @@
       </StackPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" FlowDirection="RightToLeft" Margin="0,0,4,0">
         <Button Name="buttonBMSPlayerControlsRotatePanelState2" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_toggle_player_panel, Mode=OneWay}" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter2}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked2" />
-        <Button Name="buttonBMSPlayerControlsRotatePanelState" Visibility="Collapsed" IsEnabled="False" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
+        <Button Name="buttonBMSPlayerControlsRotatePanelState" Visibility="Collapsed" IsEnabled="False" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding PlayerPanelExpandedView, Mode=OneWay, Converter={StaticResource expandedViewToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
           <Button.ToolTip>
-            <MultiBinding Mode="OneWay" Converter="{StaticResource panelStateToTooltipConverter}">
-              <Binding Path="EffectivePlayerPanelState" ElementName="playbackPanelView" Mode="OneWay" />
+            <MultiBinding Mode="OneWay" Converter="{StaticResource expandedViewToTooltipConverter}">
+              <Binding Path="PlayerPanelExpandedView" Mode="OneWay" />
               <Binding Source="{x:Static vm:ResourceService.Current}" Path="Resources" Mode="OneWay" />
             </MultiBinding>
           </Button.ToolTip>

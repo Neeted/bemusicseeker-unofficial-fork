@@ -195,6 +195,7 @@ public sealed partial class PlaybackViewerPanelTests
         Settings values = TestSettingsFactory.OpenSettings(settingsPath);
         values.SinglePlayMode = true;
         values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+        values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
         var settings = new SettingsPlaybackSettingsStore(() => values);
         settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
         {
@@ -320,7 +321,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 ShowBga = false,
@@ -376,7 +377,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 UseDensity = true,
@@ -519,7 +520,7 @@ public sealed partial class PlaybackViewerPanelTests
                     if (dispatcher.CheckAccess()) { displayReads++; }
                     return 0;
                 }));
-            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER },
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE },
                 ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 400 };
             var hwndHost = (PlaybackViewerHwndHost)view.FindName("viewerHwndHost");
@@ -628,7 +629,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
@@ -710,7 +711,7 @@ public sealed partial class PlaybackViewerPanelTests
             + "#01011:01\n");
         Settings values = TestSettingsFactory.OpenSettings(settingsPath);
         values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Lr2;
-        values.PlayerPanelState = PlayerPanelState.BMS_PLAYER;
+        values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
         values.SinglePlayMode = true;
         var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), new NullOutputPlaybackRuntime());
 
@@ -794,7 +795,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE, PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel };
@@ -843,7 +844,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false, ShowBga = false });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel };
@@ -1078,7 +1079,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel };
@@ -1164,7 +1165,7 @@ public sealed partial class PlaybackViewerPanelTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true });
             ChartFile file = ChartTestValues.Empty() with { Path = path, RawTitle = "題名", Subtitle = "字幕", Artist = "作者" };
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, file);
@@ -1229,8 +1230,9 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, panel.ControlsPlayerKind);
                 Assert.AreEqual(path, panel.NowPlayingChart?.Path);
                 Assert.IsTrue(gateway.Session.Started && panel.IsPlaying);
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, panel.PlayerPanelState);
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, view.EffectivePlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
+                Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
                 Assert.IsTrue(panel.ViewerPreferences.UseDensity);
                 Assert.IsNull(panel.ViewerPlayback);
                 Assert.IsFalse(host.IsVisible || density.IsVisible);

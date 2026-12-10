@@ -202,6 +202,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         this.warnInvalidChart = warnInvalidChart ?? throw new ArgumentNullException(nameof(warnInvalidChart));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
         viewerPreferences = playbackSettings.LoadViewerPreferences();
+        PropertyChanged += OnAutoPanelPropertyChanged;
         panelAudio = new PlaybackPanelAudioSnapshot(playbackSettings.PlayerVolume, playbackSettings.KeyVolume,
             playbackSettings.BgmVolume, Speed: 1d, Pitch: 0d, LinkSpeedAndPitch: playbackSettings.LinkSpeedAndPitch);
         InitializePlayer(player);
@@ -426,6 +427,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         // observation の current 判定もこの flag を見るので、generation の更新は不要。
         bool hadAcceptedViewerSession = HasAcceptedViewerSession;
         shutdownStarted = true;
+        CloseAutoOpenedPanelForShutdown();
         CaptureViewerPreparation()?.Cancel();
         PublishViewerPlayback(null, hadAcceptedViewerSession);
         CompleteVolumeAdjustment();
@@ -595,6 +597,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             RaisePropertyChanged(nameof(NowPlayingChart));
             RaisePropertyChanged(nameof(HasNowPlayingChart));
             RaisePlaybackStatusPropertiesChanged();
+            SyncAutoPanelSequence();
             if (hasChartChanged)
             {
                 if (nextPlayerRequest != null) { NotifyCurrentPlaybackControlsChanged(); }
@@ -666,76 +669,69 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>現在曲に再生中または一時停止中の操作を行える状態です。</summary>
     public bool IsPlaybackReady => IsPlaying || IsPaused;
 
+    /// <summary>
+    /// 保存されたパネルの開閉です。設定すると、利用者による開閉として扱い、進行中の内蔵再生の一続きでは自動の開閉をやめます。
+    /// </summary>
     public PlayerPanelState PlayerPanelState
     {
         get => playbackSettings.PlayerPanelState;
         set
         {
-            if (playbackSettings.PlayerPanelState != value)
+            lock (sessionGate)
             {
-                playbackSettings.PlayerPanelState = value;
-                RaisePropertyChanged(nameof(PlayerPanelState));
-                RaisePlayerHeaderPropertiesChanged();
+                if (playbackSettings.PlayerPanelState == value) { return; }
+                autoPanelSequence?.MarkUserControlled();
+                ApplyPanelState(value);
             }
         }
     }
 
-    /// <summary>
-    /// Gets whether a requested panel state is selectable with the current BMS player surface.
-    /// </summary>
-    /// <param name="state">Panel state requested by the user or persisted settings.</param>
-    /// <param name="bmsPlayerSurfaceAvailable">Whether the BMS player surface is usable.</param>
-    internal bool CanSelectPanelState(
-        PlayerPanelState state,
-        bool bmsPlayerSurfaceAvailable)
-    {
-        if (state.HasFlag(PlayerPanelState.BMS_PLAYER) && !bmsPlayerSurfaceAvailable)
-        {
-            return false;
-        }
-        return true;
-    }
+    /// <summary>保存された、パネルを開いたときの表示です。実際の表示は表示面の有無で決まり、この値は書き換えません。</summary>
+    public PlayerPanelExpandedView PlayerPanelExpandedView => playbackSettings.PlayerPanelExpandedView;
 
     /// <summary>
-    /// Selects a panel state when its current BMS player surface is available.
+    /// 拡大時の表示を「BMSプレイヤー」と「音声のみ」で切り替えて即時に保存します。
+    /// 保存に失敗した場合は通知を一度出し、確定値と表示を変えません。パネルの開閉は変えません。
     /// </summary>
-    /// <param name="state">Panel state to select.</param>
-    /// <param name="bmsPlayerSurfaceAvailable">Whether the BMS player surface is usable.</param>
-    /// <returns><see langword="true"/> when the state was selected.</returns>
-    internal bool TrySelectPanelState(
-        PlayerPanelState state,
-        bool bmsPlayerSurfaceAvailable)
+    internal void ToggleExpandedView()
     {
-        if (!CanSelectPanelState(state, bmsPlayerSurfaceAvailable))
+        if (shutdownStarted) { return; }
+        PlayerPanelExpandedView next = PlayerPanelExpandedView == PlayerPanelExpandedView.BMS_PLAYER
+            ? PlayerPanelExpandedView.SOUND_ONLY
+            : PlayerPanelExpandedView.BMS_PLAYER;
+        try { playbackSettings.CommitPlayerPanelExpandedView(next); }
+        catch (Exception failure)
         {
-            return false;
+            ReportPlaybackSettingsSaveFailure(failure);
+            return;
         }
-
-        PlayerPanelState = state;
-        return true;
+        RaisePropertyChanged(nameof(PlayerPanelExpandedView));
     }
 
-    /// <summary>従来の再生面を操作できるときだけ、タイトル面とプレイヤー面を切り替えます。大小の選択を保ちます。</summary>
-    /// <param name="bmsPlayerSurfaceAvailable">プレイヤー面を表示できるときは真です。</param>
-    internal void RotatePanelState(bool bmsPlayerSurfaceAvailable)
+    /// <summary>パネルの開閉を反転します。利用者による開閉として扱います。</summary>
+    internal void ToggleCompactPanel() => PlayerPanelState ^= PlayerPanelState.TITLE_SMALL;
+
+    /// <summary>
+    /// 外部プレイヤーの面の要求を受けます。面を表示できて拡大時の表示が <see cref="PlayerPanelExpandedView.BMS_PLAYER"/> のときだけ、
+    /// 閉じているパネルを開きます。拡大時の表示は変えません。内蔵プレイヤーでは呼びません。
+    /// </summary>
+    /// <param name="externalSurfaceAvailable">外部プレイヤーの面を今表示できるかどうか。</param>
+    internal void RequestExternalPlayerSurface(bool externalSurfaceAvailable)
     {
-        if (!CanControlPlaybackSession) { return; }
-
-        PlayerPanelState state = PlayerPanelState;
-        do
+        if (!externalSurfaceAvailable || PlayerPanelExpandedView != PlayerPanelExpandedView.BMS_PLAYER) { return; }
+        lock (sessionGate)
         {
-            state = state.HasFlag(PlayerPanelState.BMS_PLAYER)
-                ? state & ~PlayerPanelState.BMS_PLAYER
-                : state | PlayerPanelState.BMS_PLAYER;
+            // 内蔵の一続きが外部方式への切替で終わる場合も、同じ開始の要求が開いた状態を最終結果にします。
+            autoPanelSequence?.MarkUserControlled();
+            if (PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL)) { ApplyPanelState(PlayerPanelState & ~PlayerPanelState.TITLE_SMALL); }
         }
-        while (!CanSelectPanelState(state, bmsPlayerSurfaceAvailable));
-
-        PlayerPanelState = state;
     }
 
-    internal void ToggleCompactPanel()
+    private void ApplyPanelState(PlayerPanelState value)
     {
-        PlayerPanelState ^= PlayerPanelState.TITLE_SMALL;
+        playbackSettings.PlayerPanelState = value;
+        RaisePropertyChanged(nameof(PlayerPanelState));
+        RaisePlayerHeaderPropertiesChanged();
     }
 
     public bool RepeatPlayMode
@@ -3084,6 +3080,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     internal void NotifySettingsChanged()
     {
         RaisePropertyChanged(nameof(PlayerPanelState));
+        RaisePropertyChanged(nameof(PlayerPanelExpandedView));
         RaisePropertyChanged(nameof(RepeatPlayMode));
         RaisePropertyChanged(nameof(FolderSkipPlayMode));
         RaisePropertyChanged(nameof(SinglePlayMode));
@@ -3095,6 +3092,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     private void NotifyCurrentPlaybackControlsChanged()
     {
+        SyncAutoPanelSequence();
         RaisePropertyChanged(nameof(ControlsPlayerKind));
         RaisePropertyChanged(nameof(ShowsInternalAudioControls));
         RaisePropertyChanged(nameof(CanControlPlaybackSession));

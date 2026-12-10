@@ -694,6 +694,56 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest));
     }
 
+    /// <summary>
+    /// 設定画面の「パネル拡大時の表示」と「自動でパネルを開閉する」を即時保存し、表示中の再生パネルの ViewModel へ値と変更通知を届けます。
+    /// 再生パネル側の切替は設定画面から読め、保存に失敗した場合は確定値・パネル・通知を変えません。
+    /// </summary>
+    /// <remarks>実の設定ファイルと実の再生パネルを接続し、読取り専用の媒体で保存失敗を再現します。</remarks>
+    [TestMethod]
+    public void PlayerPanelExpandedViewAndAutoToggleSavePerItemAndReachThePanel()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        Settings values = OpenPersistedSettings(root);
+        string path = Path.Combine(root, "user.config");
+        PlaybackPanelViewModel panel = PlaybackPanelTestSupport.CreatePanel(values, new FakeBmsPlayer());
+        var panelChanges = new List<string?>();
+        panel.PropertyChanged += (_, e) => panelChanges.Add(e.PropertyName);
+        var failures = new List<Exception>();
+        using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add, playbackRuntime: panel);
+        SettingsDialogViewModel dialog = harness.Dialog;
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView);
+        Assert.IsFalse(dialog.UseSoundOnlyExpandedView);
+        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
+
+        dialog.UseSoundOnlyExpandedView = true;
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, panel.PlayerPanelExpandedView);
+        Assert.IsTrue(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
+        Assert.IsTrue(dialog.UseSoundOnlyExpandedView && !dialog.UseBmsPlayerExpandedView);
+
+        panel.ToggleExpandedView();
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView, "パネル側で切り替えた後の値を設定画面が表示します。");
+
+        dialog.AutoTogglePlayerPanel = true;
+        Assert.IsTrue(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
+        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+
+        panelChanges.Clear();
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            dialog.UseSoundOnlyExpandedView = true;
+            dialog.AutoTogglePlayerPanel = false;
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+        Assert.AreEqual(2, failures.Count);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
+        Assert.IsFalse(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView);
+        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+    }
+
     /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
     /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]
@@ -706,8 +756,8 @@ public sealed class SettingsDialogBehaviorTests
             Settings values = OpenPersistedSettings(directory.Path);
             values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
             File.WriteAllBytes(values.BMIIDXViewPath, []);
-            const PlayerPanelState requestedSurface = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
-            values.PlayerPanelState = requestedSurface;
+            values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+            values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
             values.UseExternalPanelImage = false;
             values.Save();
             string[] paths =

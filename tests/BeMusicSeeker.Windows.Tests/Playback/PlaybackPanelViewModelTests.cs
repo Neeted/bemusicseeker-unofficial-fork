@@ -394,7 +394,7 @@ public sealed class PlaybackPanelViewModelTests
                 BMIIDXView2015 replacement = CreateBmiPlayer(directory, processGateway);
                 ChartFile chart = ChartTestValues.Empty() with { Path = path, RawTitle = "次回方式の明示再生" };
                 var rows = new MainChartListViewModel { Rows = new List<object> { chart }, SelectedIndex = 0 };
-                var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+                var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_SMALL, PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER };
                 var dialogs = new FakePlaybackDialogService();
                 var panel = new PlaybackPanelViewModel(previous,
                     new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
@@ -409,8 +409,8 @@ public sealed class PlaybackPanelViewModelTests
                     scope.ShowAndWaitForContentRendered(window);
                     panel.AttachWindowHost(new RecordingExternalPlayerWindowHost(new ExternalWindowHandle(view.PlayerHostHandle)));
                     Assert.IsTrue(panel.IsStoppedOrPaused);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
                     ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.BmiIdxView,
                         () => replacement, supportsBmson: false, allowsTemporaryInstall: false);
                     Action selectSurface = view.CaptureBmsPlayerSurfaceRequest();
@@ -442,8 +442,9 @@ public sealed class PlaybackPanelViewModelTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(
                         TestUiDispatcherHost.AwaitNotificationAsync(surfaceReceived.Task, surfaceDrain.Task, "pending-surface-callback"), "pending-surface-callback");
                     Assert.AreEqual(1, surfaceRequests);
-                    Assert.IsTrue(view.EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
-                    Assert.IsTrue(settings.PlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
+                    Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState, "面の要求が一回でパネルを開きます。");
+                    Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
                     Assert.AreEqual(path, panel.NowPlayingChart?.Path);
                     Assert.AreEqual(1, starts);
                     StringAssert.Contains(processGateway.LaunchRequest.Arguments, path);
@@ -1610,7 +1611,7 @@ public sealed class PlaybackPanelViewModelTests
                 {
                     var settings = new InMemoryPlaybackSettingsStore
                     {
-                        PlayerPanelState = PlayerPanelState.BMS_PLAYER
+                        PlayerPanelState = PlayerPanelState.TITLE_LARGE
                     };
                     PlaybackPanelViewModel panel = CreatePanel(testSettings, CreateBmiPlayer(directory), settings);
                     string[] values = new string[29];
@@ -1679,8 +1680,7 @@ public sealed class PlaybackPanelViewModelTests
                 gateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
                 BMIIDXView2015 player = CreateBmiPlayer(directory, gateway);
                 var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
-                const PlayerPanelState requested = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
-                var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = requested };
+                var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE, PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER };
                 var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
                     settings, new FakePlaybackDialogService(),
                     _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
@@ -1695,18 +1695,19 @@ public sealed class PlaybackPanelViewModelTests
                     var surface = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
                     Assert.IsTrue(surface.IsVisible);
                     Assert.IsFalse(surface.IsEnabled);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, view.EffectivePlayerPanelState, "ホストの接続前は面を表示できません。");
                     surface.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, surface));
-                    Assert.AreEqual(requested, settings.PlayerPanelState);
+                    Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "接続前は無効で、押しても切り替わりません。");
 
                     panel.AttachWindowHost(new RecordingExternalPlayerWindowHost(new ExternalWindowHandle(handle)));
                     view.EnsureSelectedSurfaceAvailable();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.IsTrue(surface.IsVisible && surface.IsEnabled);
-                    Assert.AreEqual(requested, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
                     surface.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, surface));
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, settings.PlayerPanelExpandedView, "接続後は停止中でも拡大時の表示を切り替えます。");
+                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState, "開閉は変えません。");
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, view.EffectivePlayerPanelState);
                     Assert.IsNull(panel.NowPlayingChart);
                     Assert.AreEqual(0, gateway.PrepareCount, "面の選択でプレイヤーを起動しません。");
 
@@ -1714,8 +1715,8 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.IsTrue(gateway.Session.Started);
                     Assert.AreEqual(path, panel.NowPlayingChart?.Path);
                     surface.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, surface));
-                    Assert.AreEqual(requested, settings.PlayerPanelState);
-                    Assert.AreEqual(requested, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
+                    Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
                     window.UpdateLayout();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(Visibility.Visible, host.Visibility);
@@ -1742,14 +1743,25 @@ public sealed class PlaybackPanelViewModelTests
                         Assert.AreEqual(handle, host.Handle);
                         Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle));
                     }
+                    // E3: 外部プレイヤーの面を表示中に閉じても、アニメーションを使わず最終状態へ切り替わります。
+                    panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+                    Assert.AreEqual(PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
+                    Assert.IsFalse(IsPanelAnimated(view), "プレイヤー面を表示中の閉じる操作は即時です。");
+                    Assert.AreEqual(Visibility.Collapsed, host.Visibility);
                     panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
+                    Assert.IsFalse(IsPanelAnimated(view), "プレイヤー面を表示する開く操作は即時です。");
+
+                    panel.ToggleExpandedView();
                     window.UpdateLayout();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, settings.PlayerPanelExpandedView);
                     Assert.AreEqual(Visibility.Collapsed, host.Visibility);
                     Assert.AreEqual(handle, host.Handle);
                     Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle));
 
-                    panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER;
+                    panel.ToggleExpandedView();
+                    panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
                     window.Content = null;
                     window.UpdateLayout();
                     // PlaybackPanelViewのLoaded／Unloadedで購読と表示状態が切り替わるため、Backgroundまで消化する。
@@ -1760,8 +1772,9 @@ public sealed class PlaybackPanelViewModelTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     // PlaybackPanelViewのLoaded／Unloadedで購読と表示状態が切り替わるため、Backgroundまで消化する。
                     TestUiDispatcherHost.ProcessQueuedBackground();
-                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, panel.PlayerPanelState);
-                    Assert.AreEqual(panel.PlayerPanelState, view.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL, panel.PlayerPanelState);
+                    Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
+                    Assert.AreEqual(PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
                     Assert.AreEqual(handle, host.Handle);
                     ExternalPlayerHostObservation.AssertOwnedChild(handle, window);
                 }
@@ -1784,13 +1797,27 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>画像面で停止中と外部プレイヤー面で再生中に、言語を変えると同じ表示面のツールチップが翻訳されます。言語の変更中も再生状態と現在曲を保ちます。</summary>
-    /// <remarks>言語変更通知が実ボタンのBindingへ届くことを確認します。外部プレイヤーの起動・終了は記録窓口で観測し、表示言語は終了時に復元します。</remarks>
+    /// <summary>パネルの高さ・題名の余白・バナーの不透明度・ぼかしのいずれかにアニメーションが掛かっているかを返します。</summary>
+    private static bool IsPanelAnimated(PlaybackPanelView view)
+    {
+        var title = (FrameworkElement)view.FindName("gridBMSPlayerTitlePanel");
+        var banner = (FrameworkElement)view.FindName("gridBMSPlayerControlsBanner");
+        var blur = (System.Windows.Media.Effects.BlurEffect)((UIElement)view.FindName("gridBMSPlayerImage")).Effect;
+        // アニメーションの時計は最初の描画の刻みで有効になるため、時計の保持（HasAnimatedProperties）も併せて観測します。
+        return view.HasAnimatedProperties || title.HasAnimatedProperties || banner.HasAnimatedProperties || blur.HasAnimatedProperties
+            || DependencyPropertyHelper.GetValueSource(view, FrameworkElement.HeightProperty).IsAnimated
+            || DependencyPropertyHelper.GetValueSource(title, FrameworkElement.MarginProperty).IsAnimated
+            || DependencyPropertyHelper.GetValueSource(banner, UIElement.OpacityProperty).IsAnimated
+            || DependencyPropertyHelper.GetValueSource(blur, System.Windows.Media.Effects.BlurEffect.RadiusProperty).IsAnimated;
+    }
+
+    /// <summary>閉じて停止中の「BMSプレイヤー」と、外部プレイヤーで再生中に開いた「音声のみ」で、保存された拡大時の表示から作るツールチップが言語を変えると翻訳されます。言語の変更中も保存値・表示面・再生状態と現在曲を保ちます。</summary>
+    /// <remarks>言語変更通知が実ボタンのBindingへ届くことを確認します。期待値は表示リソースから組み立て、外部プレイヤーの起動・終了は記録窓口で観測し、表示言語は終了時に復元します。</remarks>
     [TestMethod]
     [DoNotParallelize]
-    [DataRow(false, false)]
-    [DataRow(true, true)]
-    public void PlaybackPanelView_ViewModeTooltipFollowsLanguageWithoutChangingSurfaceOrPlayback(bool builtInPlayer, bool playing)
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void PlaybackPanelView_ExpandedViewTooltipFollowsLanguageWithoutChangingSurfaceOrPlayback(bool bmsPlayerView, bool playing)
     {
         var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         try
@@ -1806,7 +1833,11 @@ public sealed class PlaybackPanelViewModelTests
                 gateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
                 BMIIDXView2015 player = CreateBmiPlayer(directory, gateway);
                 var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
-                var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+                var settings = new InMemoryPlaybackSettingsStore
+                {
+                    PlayerPanelState = bmsPlayerView ? PlayerPanelState.TITLE_SMALL : PlayerPanelState.TITLE_LARGE,
+                    PlayerPanelExpandedView = bmsPlayerView ? PlayerPanelExpandedView.BMS_PLAYER : PlayerPanelExpandedView.SOUND_ONLY
+                };
                 var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
                     settings, new FakePlaybackDialogService(), _ => Assert.Fail("想定外の再生失敗通知です。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
                 var view = new PlaybackPanelView { DataContext = panel };
@@ -1821,16 +1852,16 @@ public sealed class PlaybackPanelViewModelTests
                     {
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "tooltip-start");
                     }
-                    panel.PlayerPanelState = builtInPlayer ? PlayerPanelState.BMS_PLAYER : PlayerPanelState.TITLE_LARGE;
                     window.UpdateLayout();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    // 前提: 要求した組合せで、実効の表示モードと再生状態が対象になっている。
-                    Assert.AreEqual(builtInPlayer, view.EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
+                    // 前提: 要求した組合せで、実効の表示面と再生状態が対象になっている。
+                    Assert.AreEqual(bmsPlayerView ? PlayerPanelSurface.CompactImage : PlayerPanelSurface.TitleImage, view.EffectivePlayerPanelState);
                     Assert.AreEqual(playing, panel.IsPlaying);
 
                     var button = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
                     PlayerPanelState requested = panel.PlayerPanelState;
-                    PlayerPanelState effective = view.EffectivePlayerPanelState;
+                    PlayerPanelExpandedView requestedView = panel.PlayerPanelExpandedView;
+                    PlayerPanelSurface effective = view.EffectivePlayerPanelState;
                     string? chartPath = panel.NowPlayingChart?.Path;
                     int prepares = gateway.PrepareCount;
                     int closeRequests = gateway.Session.CloseMainWindowCount;
@@ -1840,8 +1871,11 @@ public sealed class PlaybackPanelViewModelTests
                     {
                         string? tooltip = button.ToolTip as string;
                         Assert.IsNotNull(tooltip);
-                        StringAssert.Contains(tooltip, Resources.Tooltip_view_mode);
-                        StringAssert.Contains(tooltip, builtInPlayer ? Resources.Tooltip_bms_player : Resources.Tooltip_image_file);
+                        Assert.AreEqual(
+                            Resources.Playback_expanded_view + ": " + (bmsPlayerView
+                                ? Resources.Playback_expanded_view_bms_player
+                                : Resources.Playback_expanded_view_sound_only),
+                            tooltip);
                         return tooltip;
                     }
 
@@ -1855,6 +1889,7 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.AreEqual(initialTooltip, TooltipForCurrentCulture());
                     Assert.AreEqual(effective, view.EffectivePlayerPanelState);
                     Assert.AreEqual(requested, settings.PlayerPanelState);
+                    Assert.AreEqual(requestedView, settings.PlayerPanelExpandedView);
                     Assert.AreEqual(playing, panel.IsPlaying);
                     Assert.AreEqual(chartPath, panel.NowPlayingChart?.Path);
                     Assert.AreEqual(prepares, gateway.PrepareCount);
@@ -1890,7 +1925,7 @@ public sealed class PlaybackPanelViewModelTests
         {
             var window = new Window { Width = 640d, Height = 360d, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
             PlaybackPanelViewModel compactPanel = CreatePanel(testSettings, new FakeBmsPlayer(), new InMemoryPlaybackSettingsStore());
-            compactPanel.PlayerPanelState = PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER;
+            compactPanel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
             compactPanel.SetBmsPlayerHeader(ChartTestValues.Empty() with { RawTitle = "Compact chart" });
             PlaybackPanelViewModel expandedPanel = CreatePanel(testSettings, new FakeBmsPlayer(), new InMemoryPlaybackSettingsStore());
             expandedPanel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
@@ -1902,7 +1937,7 @@ public sealed class PlaybackPanelViewModelTests
                 windowTest.ShowAndWaitForContentRendered(window);
                 var compactTitle = (TextBlock)view.FindName("gridBMSPlayerControlsTitle2");
                 var title = (TextBlock)view.FindName("gridBMSPlayerControlsTitle");
-                Assert.AreEqual(PlayerPanelState.TITLE_SMALL, view.EffectivePlayerPanelState);
+                Assert.AreEqual(PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
                 Assert.IsTrue(compactTitle.IsVisible);
                 StringAssert.Contains(compactTitle.Text, "Compact chart");
 
@@ -1919,7 +1954,7 @@ public sealed class PlaybackPanelViewModelTests
                 var resize = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState2");
                 resize.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, resize));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, view.EffectivePlayerPanelState);
+                Assert.AreEqual(PlayerPanelSurface.TitleImage, view.EffectivePlayerPanelState, "プレイヤー面を表示できない場合は題名を表示します。");
                 Assert.IsFalse(compactTitle.IsVisible);
                 Assert.AreEqual("Compact chart", title.Text);
             }
@@ -1985,7 +2020,7 @@ public sealed class PlaybackPanelViewModelTests
                     queuedDispatcher.RunAll();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
 
-                    panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.Start(requestPlayerSurface: view.CaptureBmsPlayerSurfaceRequest()), "old-surface-request");
                     long oldGeneration = panel.BeginPlayback(ChartTestValues.Empty(), 0);
                     panel.NotifyPlaybackStarted(oldGeneration);
@@ -2002,7 +2037,7 @@ public sealed class PlaybackPanelViewModelTests
                     queuedDispatcher.RunAll();
                     Assert.AreEqual(0, startingCount);
                     Assert.AreEqual(0, startedCount);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL, panel.PlayerPanelState, "旧購読期間の面の要求ではパネルを開きません。");
 
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StopPlayback(), "old-notification-session-stop");
                     queuedDispatcher.RunAll();
@@ -2012,7 +2047,7 @@ public sealed class PlaybackPanelViewModelTests
                     queuedDispatcher.RunAll();
                     Assert.AreEqual(1, startingCount);
                     Assert.AreEqual(1, startedCount);
-                    Assert.IsTrue(panel.PlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
+                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState, "現在の購読期間の面の要求でパネルを開きます。");
                 }
                 finally
                 {
@@ -2326,6 +2361,113 @@ public sealed class PlaybackPanelViewModelTests
         });
     }
 
+    /// <summary>
+    /// 表示切替ボタンは、内蔵では現在曲がある間、埋込み対応の外部方式では停止中も表示し、LR2では表示しません。
+    /// 閉じたパネルで実際の再生ボタンを押すと、面を表示できる外部方式（uBMplay・BMIIDXView2015）だけがパネルを開き、
+    /// 内蔵とLR2は閉じたままで、拡大時の表示は変えません。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow("Internal", false, false)]
+    [DataRow("Ubmplay", true, true)]
+    [DataRow("BmiIdxView", true, true)]
+    [DataRow("Lr2", false, false)]
+    public void PlaybackPanelView_PlayButtonFromClosedPanelOpensOnlyForEmbeddedExternalSurfaces(string method, bool buttonWhileStopped, bool opens)
+    {
+        // uBMplayの埋込みはOSが対応する場合だけ表示します。対応の判定は製品と同じ基準で期待値に反映します。
+        if (method == "Ubmplay" && Ribbit.Util.Extensions.OperatingSystemExt.IsLaterOrEqual(Environment.OSVersion, Ribbit.Util.Extensions.OperatingSystemExt.WindowsProductName.WindowsServer2012))
+        {
+            buttonWhileStopped = opens = false;
+        }
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chartPath = workspace.GetPath("chart.bms");
+        File.WriteAllText(chartPath, "#TITLE test");
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var handle = new ExternalWindowHandle(new IntPtr(21));
+            var processGateway = new RecordingExternalPlayerProcessGateway();
+            processGateway.Session.KeepRunning = true;
+            processGateway.Session.MainWindowHandle = handle;
+            var settingsGateway = new RecordingPlayerSettingsGateway();
+            var wait = new ExternalPlayerWaitPolicy(TimeSpan.FromSeconds(10), wait: _ => { });
+            string MakeExecutable(string name)
+            {
+                string path = workspace.GetPath(name);
+                File.WriteAllBytes(path, []);
+                return path;
+            }
+            LR2body CreateLr2()
+            {
+                string configPath = workspace.GetPath("config.xml");
+                File.WriteAllText(configPath, "<config><system><windowsize_x>800</windowsize_x><windowsize_y>600</windowsize_y><screenmode>1</screenmode></system><sound><volumemaster>100</volumemaster></sound><jukebox /></config>");
+                return new LR2body(MakeExecutable("LR2body.exe"), new Lr2ConfigOwner(TestLr2ConfigFactory.Load(configPath)),
+                    settingsGateway, processGateway, wait);
+            }
+            IBMSPlayer player = method switch
+            {
+                "Internal" => new FakeBmsPlayer(),
+                "Ubmplay" => new uBMplay(MakeExecutable("uBMplay.exe"), settingsGateway, processGateway, wait),
+                "BmiIdxView" => new BMIIDXView2015(MakeExecutable("BMIIDXView2015.exe"), settingsGateway, processGateway, wait),
+                _ => CreateLr2()
+            };
+            var rows = new MainChartListViewModel
+            {
+                Rows = new List<object> { ChartTestValues.Empty() with { Path = chartPath } },
+                SelectedIndex = 0
+            };
+            var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_SMALL, PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER };
+            var panel = new PlaybackPanelViewModel(player,
+                new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
+                new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
+                _ => Assert.Fail("譜面の開始に失敗しました。"), new ChartFileOperationSynchronizer());
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                panel.AttachWindowHost(new RecordingExternalPlayerWindowHost(new ExternalWindowHandle(view.PlayerHostHandle))
+                {
+                    EnumeratedWindows = [handle],
+                    WindowClassName = "ThunderRT6FormDC",
+                    WindowTitle = chartPath
+                });
+                view.EnsureSelectedSurfaceAvailable();
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var surface = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
+                Assert.AreEqual(buttonWhileStopped, surface.IsVisible, "停止中の表示切替ボタンは、埋込み対応の外部方式だけが表示します。");
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "closed-panel-play-button");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(panel.IsPlaying);
+                Assert.AreEqual(opens, !settings.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL));
+                Assert.AreEqual(opens ? PlayerPanelSurface.PlayerSurface : PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
+                Assert.AreEqual(method == "Internal" || buttonWhileStopped, surface.IsVisible, "現在曲がある間は内蔵も表示します。");
+            }
+            finally
+            {
+                processGateway.Session.KeepRunning = false;
+                try
+                {
+                    panel.BeginShutdown();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.CloseForShutdown(), "closed-panel-play-button-shutdown");
+                }
+                finally
+                {
+                    try { view.DisposePlayerHost(); }
+                    finally
+                    {
+                        window.Content = null;
+                        window.Close();
+                        Livet.DispatcherHelper.UIDispatcher = priorDispatcher;
+                    }
+                }
+            }
+        });
+    }
+
     /// <summary>実ViewでmBMplayの曲移動・停止の起動引数を確認します。任意の別窓方式へ切り替えると停止を表示せず、選択曲の再生と全体設定を操作できます。</summary>
     /// <remarks>外部プロセスは起動窓口の引数で観測し、方式別の操作の有無は実コントロールで確認します。</remarks>
     [TestMethod]
@@ -2345,7 +2487,7 @@ public sealed class PlaybackPanelViewModelTests
                 SelectedIndex = 1
             };
             var starter = new RecordingExternalProgramStarter();
-            var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.BMS_PLAYER };
+            var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE, PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER };
             var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(),
                 new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                 new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
@@ -2383,11 +2525,13 @@ public sealed class PlaybackPanelViewModelTests
                     .Single(button => AutomationProperties.GetAutomationId(button) == "OpenSettings");
                 Assert.IsFalse(surface.IsEnabled);
                 Assert.IsTrue(compact.IsEnabled);
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
                 surface.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, surface));
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
                 compact.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, compact));
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER | PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "大小切替は開閉だけを変えます。");
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
                 Assert.IsTrue(previous.IsEnabled);
                 Assert.IsTrue(stop.IsEnabled);
                 previous.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
@@ -2417,9 +2561,10 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.IsTrue(play.IsVisible && play.IsEnabled);
                 Assert.IsFalse(surface.IsEnabled);
                 Assert.IsTrue(compact.IsEnabled);
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER | PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
                 compact.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, compact));
-                Assert.AreEqual(PlayerPanelState.BMS_PLAYER, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
                 ((IInvokeProvider)new ButtonAutomationPeer(openSettings).GetPattern(PatternInterface.Invoke)).Invoke();
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(settingsOpened.Task, "external playback general settings");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "custom playback");

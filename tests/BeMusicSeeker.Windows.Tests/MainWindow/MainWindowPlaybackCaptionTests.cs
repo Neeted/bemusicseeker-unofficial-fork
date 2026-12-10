@@ -17,6 +17,7 @@ using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using BeMusicSeeker.Views.Dialogs;
+using Ribbit.BMS;
 using Ribbit.Windows;
 
 namespace BeMusicSeeker.Tests;
@@ -40,7 +41,7 @@ public sealed class MainWindowPlaybackCaptionTests
             WindowChromeFrameBounds.CalculateInnerScreenBounds(new Point(-1500, -251), new Point(-500, -201), new Thickness(1), new DpiScale(1.5, 1.25)));
     }
 
-    /// <summary>実内蔵再生の大型面で、元キャプションの透明な投影、物理位置、入力、所有と消滅、および再生設定ポップアップとの共存を確認します。</summary>
+    /// <summary>実DXGI子ウィンドウが譜面を提示する間の透明なキャプション、入力と配置、再生設定ポップアップとの共存を確認します。閉じる操作はUIの応答を保ったまま描画の終了を待ち、両方のHWNDを回収します。</summary>
     /// <remarks>実ボタンのUIAとownerのWM_NCHITTESTを使い、OSカーソル・フォーカス・DWMの最終合成には依存しません。</remarks>
     [TestMethod]
     public void LargePlayback_ProjectsCaptionAndRetainsOwnerInputAndLayout()
@@ -52,6 +53,7 @@ public sealed class MainWindowPlaybackCaptionTests
             Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
                 values.UsePlayerBMIIDXView = false;
                 values.UsePlayeruBMplay = false;
                 values.UsePlayerLR2body = false;
@@ -73,6 +75,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 dialogService: dialogs).CreateMainWindowViewModelForTest();
             var ownership = new MainWindowTestLifetime(viewModel, lifetime.ShutdownRequested.Task);
             nint closedProjection = 0;
+            nint closedViewer = 0;
             // Popup が遅延生成するコマンドの終了通知まで、製品と同じ Livet の Dispatcher を使います。
             Dispatcher? previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
@@ -82,6 +85,8 @@ public sealed class MainWindowPlaybackCaptionTests
             // テスト基盤が残留 HWND を強制回収する前に、実 Closed による破棄を確認します。
             Assert.AreNotEqual(0, closedProjection);
             Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(closedProjection));
+            Assert.AreNotEqual(0, closedViewer);
+            Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(closedViewer));
 
             void ExerciseMainWindow()
             {
@@ -156,11 +161,12 @@ public sealed class MainWindowPlaybackCaptionTests
                 Assert.AreEqual(projection, GetWindow(ownerHandle, PreviousWindow), "投影をメイン画面の直上に表示します。");
                 Assert.AreEqual(otherHandle, GetWindow(projection, PreviousWindow), "投影が既に手前にある別の窓を覆いません。");
                 otherWindow.Close();
+                nint viewer = AwaitProjectedChart(owner, panel, projection);
                 AssertProjectionAlpha(projection, original);
                 AssertLayout();
                 AssertPlaybackSettingsPopup(scope, panel, viewModel.PlaybackPanel, ownerHandle, projection);
                 Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
-                AssertHits(ownerHandle, original);
+                AssertHits(ownerHandle, viewer, original);
 
                 Rect previous = ExternalPlayerHostObservation.GetRectangle(projection);
                 owner.Left += 32;
@@ -224,9 +230,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 AssertRemoved(projection);
                 owner.Show();
                 closedProjection = AssertProjection(ownerHandle, presenter, original, frame);
-                InvokeButton(GetCaptionButton("r"));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.CloseCompletion, "caption-close");
-                Assert.IsTrue(lifetime.ShutdownRequested.Task.IsCompletedSuccessfully);
+                closedViewer = CloseDuringPresentation(owner, panel, GetCaptionButton("r"), lifetime.ShutdownRequested.Task);
 
                 Button GetCaptionButton(string role) => original.Children.OfType<Button>()
                     .Single(button => button.IsVisible && Equals(button.Content, role));
@@ -398,7 +402,28 @@ public sealed class MainWindowPlaybackCaptionTests
         }
     }
 
-    private static void AssertHits(nint owner, StackPanel original)
+    private static nint AwaitProjectedChart(Window owner, PlaybackPanelView panel, nint projection)
+    {
+        var presented = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPresented(PlaybackViewerScene scene, PlaybackClockFrame clock, PlaybackViewerFrameTiming timing)
+        {
+            if (scene.Data is not null) { presented.TrySetResult(); }
+        }
+
+        panel.ViewerFramePresented += OnPresented;
+        try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(presented.Task, "caption-chart-present"); }
+        finally { panel.ViewerFramePresented -= OnPresented; }
+
+        nint viewer = ((HwndHost)panel.FindName("viewerHwndHost")).Handle;
+        ExternalPlayerHostObservation.AssertOwnedChild(viewer, owner);
+        Assert.IsTrue(IsWindowVisible(viewer));
+        Assert.IsTrue(IsWindowVisible(projection));
+        Assert.IsTrue(ExternalPlayerHostObservation.GetRectangle(viewer).Contains(ExternalPlayerHostObservation.GetRectangle(projection)),
+            "投影の背後を実際に譜面を提示した子ウィンドウが覆います。");
+        return viewer;
+    }
+
+    private static void AssertHits(nint owner, nint viewer, StackPanel original)
     {
         const int htClient = 1;
         const int htCaption = 2;
@@ -417,8 +442,60 @@ public sealed class MainWindowPlaybackCaptionTests
         {
             Point point = original.PointToScreen(new Point(x, y));
             int packed = ((ushort)(short)Math.Round(point.Y) << 16) | (ushort)(short)Math.Round(point.X);
+            Assert.IsTrue(ExternalPlayerHostObservation.GetRectangle(viewer).Contains(point));
+            Assert.AreEqual(-1, (int)SendMessage(viewer, 0x0084, 0, packed), "描画子は同じ座標の入力を親へ通します。");
             return (int)SendMessage(owner, 0x0084, 0, packed); // WM_NCHITTEST
         }
+    }
+
+    private static nint CloseDuringPresentation(MainWindow owner, PlaybackPanelView panel, Button close, Task shutdownRequested)
+    {
+        var host = (HwndHost)panel.FindName("viewerHwndHost");
+        nint viewer = host.Handle;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hidden = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void HoldPresentedFrame(PlaybackViewerScene scene, PlaybackClockFrame clock, PlaybackViewerFrameTiming timing)
+        {
+            if (scene.Data is not null && entered.TrySetResult())
+            {
+                // UIが誤って描画スレッドを同期的に待っても、テストが自力で解放して失敗を通知できます。
+                released.TrySetResult(release.Task.Wait(TimeSpan.FromSeconds(30)));
+                // 描画スレッドが失敗で終わっても、終了処理は回収の終端を待ったうえで先へ進みます。
+                throw new InvalidOperationException("caption-presenter-terminal-failure");
+            }
+        }
+        void ObserveVisibility(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (e.NewValue is false) { hidden.TrySetResult(); }
+        }
+
+        panel.ViewerFramePresented += HoldPresentedFrame;
+        host.IsVisibleChanged += ObserveVisibility;
+        try
+        {
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(entered.Task, "caption-hold-frame");
+            InvokeButton(close);
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(
+                TestUiDispatcherHost.AwaitNotificationAsync(hidden.Task, owner.CloseCompletion, "caption-hide-viewer"), "caption-hide-viewer");
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(viewer));
+            Assert.IsTrue(panel.CaptureViewerFrameAsync().IsFaulted, "終了待ちに入った再生面は新規採取を受け付けません。");
+            Assert.IsFalse(shutdownRequested.IsCompleted);
+            Assert.IsFalse(owner.CloseCompletion.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+            host.IsVisibleChanged -= ObserveVisibility;
+            panel.ViewerFramePresented -= HoldPresentedFrame;
+        }
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.CloseCompletion, "caption-close");
+        Assert.IsTrue(released.Task.IsCompletedSuccessfully && released.Task.Result, "UIが応答できる間に描画スレッドを解放します。");
+        Assert.IsTrue(owner.CloseCompletion.IsCompletedSuccessfully, "描画スレッドが失敗で終わっても終了を完了します。");
+        Assert.IsTrue(shutdownRequested.IsCompletedSuccessfully);
+        return viewer;
     }
 
     private static List<nint> GetProjectedWindows(nint owner)

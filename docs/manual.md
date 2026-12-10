@@ -291,11 +291,13 @@ Both settings use fonts installed on Windows. Characters missing from the select
 
 ![Playback Settings](img/manual/en/settings-playback.png)
 
+**Expanded panel view** chooses what the expanded panel shows while a chart is playing: the chart with **BMS player** (default), or only the artwork and song title with **Sound only**. This is the same setting as the button on the playback panel. See [Viewing the Chart and BGA](#viewing-the-chart-and-bga).
+
 Choose how to play charts from the list.
 
 | Player | When to use it |
 | --- | --- |
-| Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. |
+| Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. Turn on **Open and close the panel automatically** to open the panel when playback starts and close it when playback ends. This setting is off by default. |
 | mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
 
@@ -863,7 +865,11 @@ The current, minimum, and maximum BPM shown in the playback panel’s `Info` dis
 
 ### Viewing the Chart and BGA
 
-Start a chart in the internal player. If the panel is compact, expand it with **Show / hide player panel**. If you see the artwork, click **View mode** to show the chart on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.
+Start a chart in the internal player. If the panel is compact, expand it with **Show / hide player panel**. The chart appears on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.
+
+**Expanded panel view** chooses whether the expanded panel shows the chart or only the artwork and song title. Each click of the **Expanded panel view** button on the control bar switches between **BMS player** (default) and **Sound only**. You can choose the same setting under [Playback](#playback) in the settings. Use **Sound only** to listen without drawing the chart.
+
+Turn on **Open and close the panel automatically** under [Playback](#playback) in the settings to open the panel when playback starts in the internal player and close it when playback ends. Pausing or moving to the next song does not close it. If you open or close the panel yourself during playback, it is not opened or closed automatically until that playback ends.
 
 ![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
 

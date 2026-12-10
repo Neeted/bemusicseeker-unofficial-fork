@@ -53,7 +53,7 @@ public partial class PlaybackPanelView
     {
         PlaybackViewerPreferences preferences = panel?.ViewerPreferences ?? PlaybackViewerPreferences.Default;
         bool hasInternalChart = panel is { SupportsAbsoluteSeek: true, HasNowPlayingChart: true };
-        bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER);
+        bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface;
         bool showBga = showChart && preferences.ShowBga;
         bool showSeekBar = panel is { ShowSeekBar: true };
         bool useDensity = panel is { HasAcceptedViewerSession: true } && preferences.UseDensity;

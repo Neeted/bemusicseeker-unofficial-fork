@@ -692,7 +692,25 @@ title:re:^alpha
     <value>カスタムフォルダ</value>
   </data>
   <data name="Player_Internal_desc" xml:space="preserve">
-    <value>再生パネルを拡大し、プレイヤー面に切り替えると譜面を表示できます。表示はプレイヤー設定から、音声出力はオーディオ設定から調整できます。</value>
+    <value>再生パネルを拡大すると譜面を表示できます。表示はプレイヤー設定から、音声出力はオーディオ設定から調整できます。</value>
+  </data>
+  <data name="Playback_expanded_view" xml:space="preserve">
+    <value>パネル拡大時の表示</value>
+  </data>
+  <data name="Playback_expanded_view_bms_player" xml:space="preserve">
+    <value>BMSプレイヤー</value>
+  </data>
+  <data name="Playback_expanded_view_sound_only" xml:space="preserve">
+    <value>音声のみ</value>
+  </data>
+  <data name="Playback_expanded_view_description" xml:space="preserve">
+    <value>譜面の再生中にパネルを拡大したとき、譜面を表示するか、画像のみを表示するかを選びます。</value>
+  </data>
+  <data name="Settings_playback_auto_toggle_panel" xml:space="preserve">
+    <value>自動でパネルを開閉する</value>
+  </data>
+  <data name="Settings_playback_auto_toggle_panel_description" xml:space="preserve">
+    <value>内蔵プレイヤーで再生を始めるとパネルを開き、再生が終わると閉じます。一時停止や曲の切り替えでは閉じません。</value>
   </data>
   <data name="Advanced_settings" xml:space="preserve">
     <value>詳細設定</value>
@@ -711,9 +729,6 @@ title:re:^alpha
   </data>
   <data name="Player_BMIIDXView_desc" xml:space="preserve">
     <value>※連続再生はできません</value>
-  </data>
-  <data name="Tooltip_bms_player" xml:space="preserve">
-    <value>BMSプレイヤー</value>
   </data>
   <data name="Msg_conversion_completed" xml:space="preserve">
     <value>変換が完了しました</value>
@@ -908,9 +923,6 @@ title:re:^alpha
   </data>
   <data name="Msg_success_playlist_restore" xml:space="preserve">
     <value>バックアップからの復元に成功しました。</value>
-  </data>
-  <data name="Tooltip_image_file" xml:space="preserve">
-    <value>イメージファイル</value>
   </data>
   <data name="FilePath_songDB" xml:space="preserve">
     <value>song.db パス: </value>
@@ -1187,9 +1199,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="PlaylistProp_ftype_alphabet_tooltip" xml:space="preserve">
     <value>曲名の先頭文字をまとめたアルファベット別 ALL フォルダを出力します。</value>
-  </data>
-  <data name="Tooltip_view_mode" xml:space="preserve">
-    <value>表示モード</value>
   </data>
   <data name="DirPath_LR2" xml:space="preserve">
     <value>LR2 ディレクトリ: </value>

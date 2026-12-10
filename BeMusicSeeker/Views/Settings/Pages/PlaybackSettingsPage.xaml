@@ -5,7 +5,12 @@
              HorizontalContentAlignment="Stretch">
   <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../SettingsControls.xaml" /></ResourceDictionary.MergedDictionaries><BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" /></ResourceDictionary></UserControl.Resources>
   <StackPanel>
-    <settings:SettingsSection x:Name="standardPlayerSection" Margin="0" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player, Mode=OneWay}"
+    <settings:SettingsSection x:Name="expandedViewSection" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_expanded_view, Mode=OneWay}"
+                              Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_expanded_view_description, Mode=OneWay}"><StackPanel Orientation="Horizontal">
+      <RadioButton x:Name="radioButtonExpandedViewBmsPlayer" GroupName="PlayerPanelExpandedView" IsChecked="{Binding UseBmsPlayerExpandedView}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_expanded_view_bms_player, Mode=OneWay}" />
+      <RadioButton x:Name="radioButtonExpandedViewSoundOnly" GroupName="PlayerPanelExpandedView" Margin="16,0,0,0" IsChecked="{Binding UseSoundOnlyExpandedView}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_expanded_view_sound_only, Mode=OneWay}" />
+    </StackPanel></settings:SettingsSection>
+    <settings:SettingsSection x:Name="standardPlayerSection" IsEnabled="{Binding IsIndependentSectionEnabled}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player, Mode=OneWay}"
                               Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Use, Mode=OneWay}"><StackPanel>
       <StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}"><RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Internal_desc, Mode=OneWay}" x:Name="radioButtonInternalPlayer" GroupName="Player" IsChecked="{Binding UseInternalPlayer}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_Name_Internal, Mode=OneWay}" />
@@ -21,6 +26,12 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_lr2, Mode=OneWay}" />
             </ComboBox>
           </settings:SettingsField>
+          <StackPanel Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <CheckBox x:Name="AutoTogglePlayerPanelCheckBox" IsChecked="{Binding AutoTogglePlayerPanel, Mode=TwoWay}"
+                      AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_auto_toggle_panel_description, Mode=OneWay}"
+                      Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_auto_toggle_panel, Mode=OneWay}" />
+            <TextBlock Margin="26,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding ElementName=AutoTogglePlayerPanelCheckBox, Path=(AutomationProperties.HelpText)}" TextWrapping="Wrap" />
+          </StackPanel>
         </StackPanel>
         <StackPanel Margin="{StaticResource App.Layout.FieldMargin}">
           <RadioButton AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_mbmplay_description, Mode=OneWay}" x:Name="radioButtonMbmplay" GroupName="Player" IsChecked="{Binding UsePlayerMbmplay}" Content="mBMplay" />

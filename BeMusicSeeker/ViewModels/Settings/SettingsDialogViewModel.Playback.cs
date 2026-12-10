@@ -10,6 +10,48 @@ namespace BeMusicSeeker.ViewModels;
 
 public partial class SettingsDialogViewModel
 {
+    /// <summary>パネル拡大時の表示として、プレイヤー面（BMSプレイヤー）を選びます。再生パネルの表示切替ボタンと同じ保存値です。</summary>
+    public bool UseBmsPlayerExpandedView
+    {
+        get => ApplicationSettings.PlayerPanelExpandedView == PlayerPanelExpandedView.BMS_PLAYER;
+        set { if (value) { CommitPlayerPanelExpandedView(PlayerPanelExpandedView.BMS_PLAYER); } }
+    }
+
+    /// <summary>パネル拡大時の表示として、画像と曲名だけの「音声のみ」を選びます。</summary>
+    public bool UseSoundOnlyExpandedView
+    {
+        get => ApplicationSettings.PlayerPanelExpandedView == PlayerPanelExpandedView.SOUND_ONLY;
+        set { if (value) { CommitPlayerPanelExpandedView(PlayerPanelExpandedView.SOUND_ONLY); } }
+    }
+
+    /// <summary>内蔵プレイヤーの再生の一続きに合わせてパネルを自動で開閉するかを選び、変更を即時に保存します。</summary>
+    public bool AutoTogglePlayerPanel
+    {
+        get => ApplicationSettings.AutoTogglePlayerPanel;
+        set
+        {
+            if (!IsIndependentSectionEnabled || ApplicationSettings.AutoTogglePlayerPanel == value) { return; }
+            TryCommitSetting(nameof(AutoTogglePlayerPanel), (nameof(Settings.AutoTogglePlayerPanel), value));
+            RaisePropertyChanged(nameof(AutoTogglePlayerPanel));
+        }
+    }
+
+    private void CommitPlayerPanelExpandedView(PlayerPanelExpandedView view)
+    {
+        if (!IsIndependentSectionEnabled) { return; }
+        bool changed = ApplicationSettings.PlayerPanelExpandedView != view;
+        bool committed = !changed || TryCommitSetting(nameof(UseBmsPlayerExpandedView), (nameof(Settings.PlayerPanelExpandedView), view));
+        // 保存に失敗した場合も、ラジオボタンを確定値へ戻します。
+        RaisePlayerPanelExpandedViewChanged();
+        if (changed && committed) { playbackRuntimePort.NotifySettingsChanged(); }
+    }
+
+    private void RaisePlayerPanelExpandedViewChanged()
+    {
+        RaisePropertyChanged(nameof(UseBmsPlayerExpandedView));
+        RaisePropertyChanged(nameof(UseSoundOnlyExpandedView));
+    }
+
     /// <summary>一覧試聴で内蔵プレイヤーを選択します。</summary>
     public bool UseInternalPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Internal; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Internal); }
 

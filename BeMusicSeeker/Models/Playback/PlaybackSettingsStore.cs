@@ -13,6 +13,15 @@ internal interface IPlaybackSettingsStore
 {
     PlayerPanelState PlayerPanelState { get; set; }
 
+    /// <summary>保存済みの、パネルを開いたときの表示です。</summary>
+    PlayerPanelExpandedView PlayerPanelExpandedView { get; }
+
+    /// <summary>拡大時の表示だけを保存します。保存に失敗した場合は例外を投げ、確定値を変えません。</summary>
+    void CommitPlayerPanelExpandedView(PlayerPanelExpandedView value);
+
+    /// <summary>内蔵プレイヤーの再生の一続きに合わせて、パネルを自動で開閉するかどうかです。</summary>
+    bool AutoTogglePlayerPanel { get; }
+
     bool RepeatPlay { get; set; }
 
     bool FolderSkipPlay { get; set; }
@@ -77,6 +86,16 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         get => Values.PlayerPanelState;
         set => Values.PlayerPanelState = value;
     }
+
+    /// <inheritdoc />
+    public PlayerPanelExpandedView PlayerPanelExpandedView => Values.PlayerPanelExpandedView;
+
+    /// <inheritdoc />
+    public void CommitPlayerPanelExpandedView(PlayerPanelExpandedView value) =>
+        Values.Commit((nameof(Settings.PlayerPanelExpandedView), value));
+
+    /// <inheritdoc />
+    public bool AutoTogglePlayerPanel => Values.AutoTogglePlayerPanel;
 
     public bool RepeatPlay
     {

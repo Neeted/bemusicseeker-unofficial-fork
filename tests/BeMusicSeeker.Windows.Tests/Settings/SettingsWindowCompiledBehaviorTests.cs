@@ -334,6 +334,57 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
+    /// <summary>再生設定で選んだパネル拡大時の表示と、自動でパネルを開閉する設定を即時保存し、設定を開き直すと復元します。</summary>
+    /// <remarks>実ページのラジオボタンとチェックボックスのBindingを操作し、保存漏れと再読込み後の表示の取り違えを検出します。</remarks>
+    [TestMethod]
+    public void PlaybackPage_ExpandedViewAndAutoToggleSelectionPersistsAcrossReopen()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        string path = CaseWorkspace.GetPath("user.config");
+        Settings values = SettingsMediaTestFixture.CreateValidStandaloneSettings(root, TestSettingsFactory.OpenSettings(path));
+        values.Save();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            void ShowPlaybackSettings(Action<PlaybackSettingsPage> verify)
+            {
+                IUiDialogService dialogs = UndeclaredDialogs.Create();
+                using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
+                var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
+                try
+                {
+                    scope.ShowAndWaitForContentRendered(window);
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    verify((PlaybackSettingsPage)SettingsTabs.SelectedPage(window));
+                }
+                finally { window.CloseForOwnerShutdown(); }
+            }
+
+            ShowPlaybackSettings(page =>
+            {
+                var bms = (RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer");
+                var soundOnly = (RadioButton)page.FindName("radioButtonExpandedViewSoundOnly");
+                var auto = (CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox");
+                Assert.IsTrue(bms.IsChecked == true && soundOnly.IsChecked != true && auto.IsChecked != true, "既定は BMSプレイヤーと自動開閉オフです。");
+                Assert.AreEqual(Resources.Playback_expanded_view_bms_player, bms.Content);
+                Assert.AreEqual(Resources.Playback_expanded_view_sound_only, soundOnly.Content);
+                soundOnly.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                auto.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Settings saved = TestSettingsFactory.OpenSettings(path);
+                Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, saved.PlayerPanelExpandedView);
+                Assert.IsTrue(saved.AutoTogglePlayerPanel);
+            });
+
+            ShowPlaybackSettings(page =>
+            {
+                Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewSoundOnly")).IsChecked == true);
+                Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer")).IsChecked != true);
+                Assert.IsTrue(((CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox")).IsChecked == true);
+            });
+        });
+    }
+
     /// <summary>
     /// 初回のスタンドアロンで確定BMS一覧が空の状態から、BMS候補を1件追加するとBMSディレクトリ欄に確定前の案内が <c>Warning</c> で出て、
     /// 新規インストール先の欄に見出し・説明が出て事前選択の値が表示され（削除対象の欄は隠れる）、2件になっても選択が残ること、

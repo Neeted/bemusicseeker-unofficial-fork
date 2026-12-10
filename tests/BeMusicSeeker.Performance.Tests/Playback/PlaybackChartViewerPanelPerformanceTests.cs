@@ -119,7 +119,8 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
     {
         var settings = new InMemoryPlaybackSettingsStore
         {
-            PlayerPanelState = enabled ? PlayerPanelState.BMS_PLAYER : PlayerPanelState.TITLE_LARGE,
+            PlayerPanelState = PlayerPanelState.TITLE_LARGE,
+            PlayerPanelExpandedView = enabled ? PlayerPanelExpandedView.BMS_PLAYER : PlayerPanelExpandedView.SOUND_ONLY,
             PlayerVolume = 50,
             SinglePlay = true,
         };

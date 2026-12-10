@@ -160,6 +160,15 @@ internal static class PlaybackPanelTestSupport
         /// <summary>保存先の代わりに保持するパネル表示状態です。</summary>
         public PlayerPanelState PlayerPanelState { get; set; }
 
+        /// <summary>保存先の代わりに保持する拡大時の表示です。既定は本番と同じ BMS_PLAYER です。</summary>
+        public PlayerPanelExpandedView PlayerPanelExpandedView { get; set; } = PlayerPanelExpandedView.BMS_PLAYER;
+
+        /// <inheritdoc />
+        public void CommitPlayerPanelExpandedView(PlayerPanelExpandedView value) => PlayerPanelExpandedView = value;
+
+        /// <summary>ケースが指定する、パネルの自動開閉の設定です。</summary>
+        public bool AutoTogglePlayerPanel { get; set; }
+
         /// <summary>ケースが指定する繰返し設定です。</summary>
         public bool RepeatPlay { get; set; }
 

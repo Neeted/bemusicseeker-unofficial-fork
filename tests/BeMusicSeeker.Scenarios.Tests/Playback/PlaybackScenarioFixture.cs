@@ -77,7 +77,8 @@ internal sealed class PlaybackScenarioFixture : IAsyncDisposable
             settings.UsePlayeruBMplay = settings.UsePlayerBMIIDXView = settings.UsePlayerLR2body = false;
             if (!temporaryPlayback)
             {
-                settings.PlayerPanelState = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
+                settings.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                settings.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
             }
             settings.AutoInstallAfterAutomaticEstimation = false;
             settings.DeletePendingPackageSourceAfterInstall = false;

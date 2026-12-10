@@ -28,8 +28,8 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
     }
 
     internal const string SettingsSectionName = "BeMusicSeeker.Properties.Settings";
-    private const int LegacyMoviePlayerBit = 4;
-    private const int BmsPlayerBit = 2;
+    // 旧版が PlayerPanelState に持っていたプレイヤー面の指定です。拡大時の表示は別の保存値へ移し、これらは開閉の値から取り除きます。
+    private const int LegacyPlayerSurfaceBits = 2 | 4;
 
     private static readonly HashSet<string> ObsoleteSettingNames = new(StringComparer.Ordinal)
     {
@@ -448,29 +448,20 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
 
     private static string NormalizePlayerPanelStateValue(string value)
     {
-        if (int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int numericValue)
-            && (numericValue & LegacyMoviePlayerBit) != 0)
+        if (int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int numericValue))
         {
-            return ((numericValue & ~LegacyMoviePlayerBit) | BmsPlayerBit)
-                .ToString(CultureInfo.InvariantCulture);
+            return (numericValue & LegacyPlayerSurfaceBits) == 0
+                ? value
+                : (numericValue & ~LegacyPlayerSurfaceBits).ToString(CultureInfo.InvariantCulture);
         }
 
-        string[] symbolicValues = value.Split(',');
-        bool changed = false;
-        for (int index = 0; index < symbolicValues.Length; index++)
-        {
-            string token = symbolicValues[index].Trim();
-            if (string.Equals(token, "MOVIE_PLAYER", StringComparison.OrdinalIgnoreCase))
-            {
-                int start = symbolicValues[index].IndexOf(token, StringComparison.Ordinal);
-                symbolicValues[index] = start >= 0
-                    ? symbolicValues[index].Remove(start, token.Length).Insert(start, "BMS_PLAYER")
-                    : "BMS_PLAYER";
-                changed = true;
-            }
-        }
-
-        return changed ? string.Join(",", symbolicValues) : value;
+        string[] tokens = value.Split(',');
+        string[] kept = tokens
+            .Where(token => !string.Equals(token.Trim(), "BMS_PLAYER", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(token.Trim(), "MOVIE_PLAYER", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (kept.Length == tokens.Length) { return value; }
+        return kept.Length == 0 ? "TITLE_LARGE" : string.Join(", ", kept.Select(token => token.Trim()));
     }
 
 }

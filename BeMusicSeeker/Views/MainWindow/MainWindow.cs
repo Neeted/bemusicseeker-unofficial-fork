@@ -1549,13 +1549,16 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         Task settingsAudioTask = viewModel?.SettingDialog.AudioSettingsCompletionTask ?? Task.CompletedTask;
         Task lampCleanupTask = playlistLampViewerWindowManager.DisposeAsync().AsTask();
         Task chartPropertiesReadTask = chartPropertiesWindowManager.CompleteShutdownAsync();
+        // 描画スレッドの失敗は再生面の停止処理が診断へ記録済みです。回収の終端だけを待ち、失敗で終了を止めません。
+        Task viewerCloseTask = playbackPanelView.CloseNativeViewerAsync()
+            .ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
         // The dialog owns its operation and session lifetime.  Keep the owner alive until
         // the operation, forced close, DataContext detach, and workspace cleanup have all
         // reached their terminal signals.
         await Task.WhenAll(propertyOperationTask, bulkApplyTask, settingsAudioTask, settingsOperationTask,
             lampCleanupTask, propertyCleanupTask, bulkCleanupTask, chartPropertiesReadTask,
-            playlistImportDialogCleanupTask).ConfigureAwait(true);
+            playlistImportDialogCleanupTask, viewerCloseTask).ConfigureAwait(true);
 
         CaptureWindowStateForClosing();
         if (viewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow)

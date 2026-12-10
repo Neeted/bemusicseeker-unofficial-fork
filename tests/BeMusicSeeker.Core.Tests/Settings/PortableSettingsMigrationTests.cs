@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
@@ -94,49 +95,72 @@ public sealed class PortableSettingsMigrationTests
         Assert.IsFalse(File.Exists(path));
     }
 
-    /// <summary>旧 MOVIE bit を BMS bit へ移し、単独・他 bit 併用・既存 BMS 併用の入力で無関係な bit を失う誤りを検出します。</summary>
+    /// <summary>
+    /// 旧版が開閉の値へ持っていたプレイヤー面の指定（数値 2・4 と列挙子名 BMS_PLAYER・MOVIE_PLAYER）を実ファイルの正規化で取り除き、
+    /// 小型表示と未知のビットを保ち、再適用で変更せず、他のキーを保持することを実体化した値で確認します。
+    /// </summary>
     [TestMethod]
-    public void NormalizeMigratedConfig_RewritesLegacyMovieBitToBmsBitAndPreservesOtherBits()
+    [DataRow("2", 0, true)]
+    [DataRow("3", 1, true)]
+    [DataRow("4", 0, true)]
+    [DataRow("6", 0, true)]
+    [DataRow("12", 8, true)]
+    [DataRow("13", 9, true)]
+    [DataRow("BMS_PLAYER", 0, true)]
+    [DataRow("MOVIE_PLAYER", 0, true)]
+    [DataRow("TITLE_SMALL, BMS_PLAYER", 1, true)]
+    [DataRow("TITLE_SMALL, MOVIE_PLAYER", 1, true)]
+    [DataRow("0", 0, false)]
+    [DataRow("1", 1, false)]
+    [DataRow("8", 8, false)]
+    [DataRow("TITLE_SMALL", 1, false)]
+    public void PlayerPanelStateMigration_RemovesLegacyPlayerSurfaceBitsAndKeepsTheRest(string saved, int expected, bool rewritten)
     {
-        XDocument doc = CreateConfigDocument(
-            ("PlayerPanelState", "4"),
-            ("UnknownFutureSetting", "keep"));
-        XElement section = GetSettingsSection(doc);
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        CreateConfigDocument(("PlayerPanelState", saved), ("UnknownFutureSetting", "keep")).Save(path);
 
-        Assert.AreEqual(1, PortableSettingsProvider.NormalizeSettingsSection(section));
-        Assert.AreEqual("2", GetSettingValue(section, "PlayerPanelState"));
-        Assert.AreEqual("keep", GetSettingValue(section, "UnknownFutureSetting"));
-
-        // 他 bit 併用と既存 BMS bit 併用でも、MOVIE bit だけを置換します。
-        foreach ((string legacyValue, string expectedValue) in new[]
-        {
-            ("5", "3"),
-            ("12", "10"),
-            ("13", "11")
-        })
-        {
-            doc = CreateConfigDocument(("PlayerPanelState", legacyValue));
-            section = GetSettingsSection(doc);
-            Assert.AreEqual(1, PortableSettingsProvider.NormalizeSettingsSection(section));
-            Assert.AreEqual(expectedValue, GetSettingValue(section, "PlayerPanelState"));
-        }
+        Assert.AreEqual(rewritten ? 1 : 0, PortableSettingsProvider.NormalizePortableConfig(path));
+        Settings settings = TestSettingsFactory.OpenSettings(path);
+        Assert.AreEqual(expected, (int)settings.PlayerPanelState);
+        Assert.IsFalse(GetSettingValue(GetSettingsSection(XDocument.Load(path)), "PlayerPanelState").Contains("BeMusicSeeker", StringComparison.Ordinal));
+        Assert.AreEqual("keep", GetSettingValue(GetSettingsSection(XDocument.Load(path)), "UnknownFutureSetting"));
+        Assert.AreEqual(0, PortableSettingsProvider.NormalizePortableConfig(path), "二回目は変更しません。");
+        Assert.AreEqual(expected, (int)TestSettingsFactory.OpenSettings(path).PlayerPanelState);
     }
 
-    /// <summary>旧シンボルを変換して他シンボルを保ち、再適用と対象外値で余分な変更をしないことを確認します。</summary>
+    /// <summary>拡大時の表示を旧版の開閉の値から引き継がず、項目がなければ旧値が画像の指定でも既定の BMS_PLAYER になることを確認します。</summary>
     [TestMethod]
-    public void NormalizeMigratedConfig_RewritesLegacyMovieSymbolAndIsIdempotent()
+    [DataRow("0")]
+    [DataRow("1")]
+    [DataRow("TITLE_LARGE")]
+    [DataRow("2")]
+    [DataRow("4")]
+    public void PlayerPanelExpandedView_DefaultsToBmsPlayerWithoutAKeyRegardlessOfTheLegacyValue(string legacy)
     {
-        XDocument doc = CreateConfigDocument(("PlayerPanelState", "TITLE_SMALL, MOVIE_PLAYER"));
-        XElement section = GetSettingsSection(doc);
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        CreateConfigDocument(("PlayerPanelState", legacy)).Save(path);
+        PortableSettingsProvider.NormalizePortableConfig(path);
 
-        Assert.AreEqual(1, PortableSettingsProvider.NormalizeSettingsSection(section));
-        Assert.AreEqual("TITLE_SMALL, BMS_PLAYER", GetSettingValue(section, "PlayerPanelState"));
-        Assert.AreEqual(0, PortableSettingsProvider.NormalizeSettingsSection(section));
+        Settings settings = TestSettingsFactory.OpenSettings(path);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
+        Assert.IsFalse(settings.AutoTogglePlayerPanel);
+    }
 
-        doc = CreateConfigDocument(("PlayerPanelState", "1"));
-        section = GetSettingsSection(doc);
-        Assert.AreEqual(0, PortableSettingsProvider.NormalizeSettingsSection(section));
-        Assert.AreEqual("1", GetSettingValue(section, "PlayerPanelState"));
+    /// <summary>拡大時の表示と自動開閉の設定を保存して読み直すと復元され、保存文字列に型の完全名を含まないことを確認します。</summary>
+    [TestMethod]
+    public void PlayerPanelExpandedViewAndAutoToggle_RoundTripThroughTheSettingsFile()
+    {
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        TestSettingsFactory.OpenSettings(path).Commit(
+            (nameof(Settings.PlayerPanelExpandedView), PlayerPanelExpandedView.SOUND_ONLY),
+            (nameof(Settings.AutoTogglePlayerPanel), true));
+
+        Settings restored = TestSettingsFactory.OpenSettings(path);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, restored.PlayerPanelExpandedView);
+        Assert.IsTrue(restored.AutoTogglePlayerPanel);
+        XElement section = GetSettingsSection(XDocument.Load(path));
+        Assert.AreEqual("SOUND_ONLY", GetSettingValue(section, "PlayerPanelExpandedView"));
+        Assert.IsFalse(File.ReadAllText(path).Contains("BeMusicSeeker.Models.PlayerPanelExpandedView", StringComparison.Ordinal));
     }
 
     /// <summary>既知の旧 URL と旧設定キーを移行し、現行列設定を残すことを変換済み XML で確認します。</summary>

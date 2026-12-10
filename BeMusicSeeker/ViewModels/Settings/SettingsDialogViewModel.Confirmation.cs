@@ -185,6 +185,8 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(CustomPlaybackArguments));
         RaisePropertyChanged(nameof(UseExternalPanelImage));
         RaisePropertyChanged(nameof(StagefilePath));
+        RaisePlayerPanelExpandedViewChanged();
+        RaisePropertyChanged(nameof(AutoTogglePlayerPanel));
         RaisePropertyChanged(nameof(IsLR2BackupEnabled));
         RaisePropertyChanged(nameof(LR2CustomFolderOutputDir));
         RaisePropertyChanged(nameof(LR2CustomFolderAsRootOutputDir));

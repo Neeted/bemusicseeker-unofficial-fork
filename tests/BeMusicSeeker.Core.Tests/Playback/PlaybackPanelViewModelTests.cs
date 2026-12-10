@@ -5519,61 +5519,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>表示面の利用可否に従って選択・回転を制御し、選べない面で保存状態を変えず小型指定を維持することを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanel_OwnsPanelStateTransitionsUsingViewHostAvailability()
-    {
-        PlayerPanelState originalPanelState = testSettings.PlayerPanelState;
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, new FakeBmsPlayer());
-        try
-        {
-            panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
-
-            Assert.IsTrue(panel.CanSelectPanelState(PlayerPanelState.TITLE_LARGE, false));
-            Assert.IsFalse(panel.CanSelectPanelState(PlayerPanelState.BMS_PLAYER, false));
-            Assert.IsFalse(panel.TrySelectPanelState(PlayerPanelState.BMS_PLAYER, false));
-            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
-
-            panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
-            panel.RotatePanelState(bmsPlayerSurfaceAvailable: true);
-            Assert.AreEqual(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, panel.PlayerPanelState);
-
-            panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
-            panel.RotatePanelState(bmsPlayerSurfaceAvailable: true);
-            Assert.AreEqual(PlayerPanelState.BMS_PLAYER, panel.PlayerPanelState);
-
-            panel.RotatePanelState(bmsPlayerSurfaceAvailable: false);
-            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
-
-            panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER;
-            panel.ToggleCompactPanel();
-            Assert.AreEqual(PlayerPanelState.BMS_PLAYER, panel.PlayerPanelState);
-        }
-        finally
-        {
-            testSettings.PlayerPanelState = originalPanelState;
-        }
-    }
-
-    /// <summary>利用不能なplayer面を画像へ解決する際にも小型フラグを保ち、利用可能な場合は要求された面をそのまま使うことを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanelViewResolvesUnavailableBmsSurfaceWithImageFallbackAndCompactPreserved()
-    {
-        Assert.AreEqual(
-            PlayerPanelState.BMS_PLAYER,
-            PlaybackPanelView.ResolveSurfaceState(PlayerPanelState.BMS_PLAYER, true));
-        Assert.AreEqual(
-            PlayerPanelState.TITLE_LARGE,
-            PlaybackPanelView.ResolveSurfaceState(PlayerPanelState.BMS_PLAYER, false));
-        Assert.AreEqual(
-            PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER,
-            PlaybackPanelView.ResolveSurfaceState(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, true));
-        Assert.AreEqual(
-            PlayerPanelState.TITLE_SMALL,
-            PlaybackPanelView.ResolveSurfaceState(PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER, false));
-    }
-
-    /// <summary>利用者が指定した表示面・リピート・フォルダ送り・単曲モードを設定storeへ書き戻し、bindingと保存値の不一致を検出します。</summary>
+    /// <summary>利用者が指定したパネルの開閉・リピート・フォルダ送り・単曲モードを設定storeへ書き戻し、bindingと保存値の不一致を検出します。</summary>
     [TestMethod]
     public void PlaybackPanel_OwnsPersistedPanelAndPlaybackModeBindings()
     {
@@ -5584,7 +5530,7 @@ public sealed class PlaybackPanelViewModelTests
         PlaybackPanelViewModel panel = CreatePanel(testSettings, new FakeBmsPlayer());
         try
         {
-            panel.PlayerPanelState = PlayerPanelState.BMS_PLAYER | PlayerPanelState.TITLE_SMALL;
+            panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
             panel.RepeatPlayMode = !originalRepeat;
             panel.FolderSkipPlayMode = !originalFolderSkip;
             panel.SinglePlayMode = !originalSingle;

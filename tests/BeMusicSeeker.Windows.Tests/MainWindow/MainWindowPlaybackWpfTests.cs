@@ -295,7 +295,8 @@ public sealed class MainWindowPlaybackWpfTests
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
                     values.BMIIDXViewPath = executable;
-                    values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+                    values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
                 });
                 var busyDialogs = new FileDbReportRecordingDialogs();
                 var lifetime = new MainWindowPresentationTestHarness.PresentationApplicationLifetime();
@@ -334,8 +335,8 @@ public sealed class MainWindowPlaybackWpfTests
                         var table = (CustomTableView)window.FindName("customTableView");
                         table.SelectRowsByPredicate(row => ReferenceEquals(row, chart));
                         Assert.AreEqual(0, viewModel.MainChartList.SelectedIndex);
-                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panelView.EffectivePlayerPanelState);
-                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                        Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                        Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
                         Task Request() => playButton
                             ? panelView.RequestPlaybackFromPlayButton()
                             : window.RequestPlaybackFromTable(0, chart);
@@ -344,8 +345,8 @@ public sealed class MainWindowPlaybackWpfTests
                         {
                             TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-rejected-request-terminal");
                             TestUiDispatcherHost.ProcessQueuedPresentation();
-                            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panelView.EffectivePlayerPanelState);
-                            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                            Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                            Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "競合で拒否された入力は閉じたままです。");
                             Assert.IsNull(viewModel.PlaybackPanel.NowPlayingChart);
                             Assert.AreEqual(0, starts);
                             Assert.IsFalse(processGateway.Session.Started);
@@ -356,8 +357,9 @@ public sealed class MainWindowPlaybackWpfTests
                         AssertSingleBusyWarning(busyDialogs);
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-accepted-request-terminal");
                         TestUiDispatcherHost.ProcessQueuedPresentation();
-                        Assert.IsTrue(panelView.EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
-                        Assert.IsTrue(settings.PlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
+                        Assert.AreEqual(PlayerPanelSurface.PlayerSurface, panelView.EffectivePlayerPanelState);
+                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState, "受理後に開きます。");
+                        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
                         Assert.AreSame(chart, viewModel.PlaybackPanel.NowPlayingChart);
                         Assert.AreEqual(1, starts);
                         Assert.IsTrue(processGateway.Session.Started);
@@ -680,7 +682,7 @@ public sealed class MainWindowPlaybackWpfTests
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(delivered.Task, "foreground-mismatch-ready-view-delivery");
                     TestUiDispatcherHost.ProcessQueuedBackground();
                     Assert.AreEqual(0, attempts.Count);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, panel.EffectivePlayerPanelState);
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, viewModel.PlaybackPanel.PlayerPanelState);
                     var host = (ExternalPlayerHwndHost)panel.FindName("externalPlayerHost");
                     Assert.AreEqual(Visibility.Collapsed, host.Visibility);
@@ -716,6 +718,7 @@ public sealed class MainWindowPlaybackWpfTests
                 Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
                 {
                     values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
                     values.UsePlayerBMIIDXView = false;
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
@@ -764,7 +767,7 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
                     var panel = (PlaybackPanelView)window.FindName("playbackPanelView");
                     Assert.IsTrue(panel.IsLoaded);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, panel.EffectivePlayerPanelState);
                     Task? request = null;
                     try
                     {

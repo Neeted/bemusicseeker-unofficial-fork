@@ -14,7 +14,9 @@
 | --- | --- |
 | プレイヤー | 再生を担う実装。内蔵プレイヤー、別窓を起動するmBMplayと任意の外部プレイヤー、レガシーのuBMplay、BMIIDXView2015、LR2を区別する。 |
 | 表示面 | パネルに表示する画像面と、内蔵・外部プレイヤーの再生面。 |
-| 要求状態・実効状態 | 保存された表示の要求（`PlayerPanelState`）と、利用可能な表示面を考慮した実際の表示（`EffectivePlayerPanelState`）。 |
+| 要求状態・実効状態 | 保存されたパネルの開閉（`PlayerPanelState`）と拡大時の表示（`PlayerPanelExpandedView`）の要求と、利用可能な表示面を考慮した実際の表示（`EffectivePlayerPanelState`）。 |
+| 拡大時の表示 | パネルを開いたときに、プレイヤー面を表示する「BMSプレイヤー」（`BMS_PLAYER`）か、画像と曲名だけを表示する「音声のみ」（`SOUND_ONLY`）か。 |
+| 内蔵再生の一続き | 内蔵プレイヤーで再生を受け付けてから、明示的な停止、次へ継続しない自然終了、内蔵以外の方式への切替などで、内蔵の再生が残らなくなるまでの期間。一時停止、シーク、曲内反復、前後送りと連続再生による曲の切替は、同じ一続きに含む。 |
 | 再生世代 | 開始・停止・送りの要求が現在のものかを判定するための、`PlaybackPanelViewModel` が進める番号。 |
 | 曲開始の直列化 | 開始・送り・行の起動の要求を受付順に一件ずつ処理する仕組み。演奏全体は含まない。 |
 | 次回の再生方式 | 設定で確定し、次の新規開始で使うプレイヤーの生成手段と形式能力。 |
@@ -26,11 +28,41 @@ LとPは[操作の競合ポリシー](../core/operation-concurrency-policy.md)�
 
 ### 保存状態と有効な表示
 
-`PlaybackPanelViewModel.PlayerPanelState` が、保存された要求状態の正本です。表示は設定を直接読まず、実効状態 `EffectivePlayerPanelState` を使います。状態の型 `PlayerPanelState` は、設定として永続化される値で、Models と画面の両方が使うため `BeMusicSeeker.Models` に置きます。`TITLE_SMALL` は小型表示のフラグです。値0の `TITLE_LARGE` は正規の拡大型であり、未初期化を表しません。
+保存する要求は二つです。表示は設定を直接読まず、実効状態 `EffectivePlayerPanelState` を使います。
 
-表示面は画像と内蔵プレイヤーです。プレイヤーを使えない場合は画像を表示しますが、要求状態は書き換えません。小型の指定とプレイヤーの指定が併存していても、最初のフレームから画像の小型表示になります。
+| 保存値 | 意味 | 既定 |
+| --- | --- | --- |
+| `PlayerPanelState` | パネルの開閉。`TITLE_SMALL` は閉じた小型表示のフラグで、値0の `TITLE_LARGE` は開いた状態を表す正規の値であり、未初期化を表さない。 | `TITLE_SMALL`（閉じる） |
+| `PlayerPanelExpandedView` | 拡大時の表示。`BMS_PLAYER` または `SOUND_ONLY`。 | `BMS_PLAYER` |
 
-表示切替ボタンのツールチップは、実効状態と現在の言語のリソースから作ります。言語を変更しても表示面・再生・プレイヤーは変えず、文言だけを更新します。
+二つの型は設定として永続化される値で、Models と画面の両方が使うため `BeMusicSeeker.Models` に置きます。`PlaybackPanelViewModel` がどちらの要求も所有し、変更を通知します。
+
+拡大時の表示は旧版の保存値から引き継ぎません。旧版が `PlayerPanelState` に持っていたプレイヤー面の指定（`BMS_PLAYER` と旧 `MOVIE_PLAYER` のビット）は、[既存設定の正規化](../runtime/settings-persistence.md#既存設定の正規化)で開閉の値から取り除き、拡大時の表示は項目がなければ既定の `BMS_PLAYER` を使います。開閉の状態は引き継ぎます。
+
+表示面は画像と内蔵・外部のプレイヤー面です。パネルが開いていて、拡大時の表示が `BMS_PLAYER` で、プレイヤー面を表示できる場合だけプレイヤー面を表示します。表示できない場合（停止中、内蔵プレイヤーで再生できない形式、外部プレイヤーのホストが未接続など）と `SOUND_ONLY` の場合は画像と曲名を表示し、保存された要求は書き換えません。閉じている間は、拡大時の表示によらず最初のフレームから画像の小型表示になります。
+
+拡大時の表示は、操作帯の表示切替ボタンと、アプリ設定の「再生」ページの「パネル拡大時の表示」の二か所で選びます。どちらも同じ保存値を即時に保存し、表示中のパネルへ反映します。保存に失敗した場合は、[設定の項目の保存](../runtime/settings.md#項目の保存)に従って以前の確定値を保ちます。
+
+- 表示切替ボタンは、プレイヤー面を提供する方式でだけ表示し、表示中は押すたびに二つの値を切り替えます。プレイヤー面を今は表示できない場合も値は切り替えます。
+- ツールチップは「パネル拡大時の表示: BMSプレイヤー」または「パネル拡大時の表示: 音声のみ」とし、保存された拡大時の表示と現在の言語のリソースから作ります。言語を変更しても表示面・再生・プレイヤーは変えず、文言だけを更新します。
+- 設定画面の項目は「再生」ページの最上部に置き、「BMSプレイヤー」「音声のみ」のラジオボタンと、譜面の再生中にパネルを拡大したとき譜面を表示するか画像のみを表示するかを選ぶ旨の説明を示します。
+
+### パネルの自動開閉
+
+アプリ設定の「再生」ページで、内蔵プレイヤーの項目に「自動でパネルを開閉する」を置きます。既定はオフで、保存値は `AutoTogglePlayerPanel` です。オンの間、内蔵再生の一続きごとに次のとおりパネルを開閉します。
+
+| 契機 | 動作 |
+| --- | --- |
+| 一続きの中で、シークバーを表示する条件（内蔵再生で現在曲の長さが正となり、再生中または一時停止中）を初めて満たした | パネルが閉じていれば開く。拡大時の表示が `BMS_PLAYER` なら譜面を、`SOUND_ONLY` なら画像を表示する。この一続きを「自動で開いた」と記録する。既に開いていれば何もしない。 |
+| 一時停止、シーク、曲内反復、前後送り・連続再生による曲の切替、同じ曲の再始動 | 開閉を変えない。曲の切替でシークバーの条件が一時的に外れても閉じない。 |
+| 「自動で開いた」一続きが終わった | パネルを閉じる。 |
+| 一続きの中で、利用者が開閉ボタンでパネルを開閉した | その一続きの残りでは自動の開閉をしない。次の一続きから再び自動で開く。 |
+
+- 一続きの開始時に利用者が既に開いていたパネルは、一続きが終わっても閉じません。
+- 一続きの途中で設定を切り替えた場合は、次の一続きから適用します。途中でオフにした場合、その一続きの終わりにも閉じません。
+- 自動の開閉は利用者の開閉と同じ保存値を変えます。「自動で開いた」一続きの途中でアプリを終了した場合は、一続きの終わりとして扱い、閉じた状態を保存します。
+- 内蔵の一続きが、埋込みに対応する外部の方式への切替で終わり、同じ開始の面の要求がパネルを開く場合は、開いた状態を最終結果とします。
+- 外部・レガシーのプレイヤーは対象外です。外部プレイヤーの面の要求は[面の要求とフォーカス](#面の要求とフォーカス)に従います。
 
 ### 内蔵の譜面表示
 
@@ -55,6 +87,8 @@ BMS/BME/BML/PMSでは、次の曲の開始時に[設定した時刻方式](../li
 大型の内蔵再生面は、パネル内の子ウィンドウにD3D11のスワップチェーンを置き、専用スレッドで描画します。DXGIのフレーム待機を初回から使い、同じ出力の同期時刻とリフレッシュ回数が安定した間は、次のリフレッシュの予定時刻で音声時計を評価します。初回、ウィンドウの移動、出力の変更、統計が使えない間は待機後の現在時刻を使います。譜面と三層のBGAは、一つの音声時計区間から得た曲位置・シーク世代・倍率履歴を共有します。密度帯の進行線はWPFの表示周期で同じ音声時計を読みます。[音声制御と自然終了](../runtime/audio.md#再生制御のロックと自然終了)、[DXGIのフレーム待機](https://learn.microsoft.com/windows/win32/api/dxgi1_3/nf-dxgi1_3-idxgiswapchain2-getframelatencywaitableobject)、[提示の統計](https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_frame_statistics)
 
 一時停止中とシーク再構築中は音声が保持した位置を使います。再開や速度変更ではその位置を引き継ぎます。ループ終点Bに達するとBに留まり、音声の折返しで新しい世代のAへ移ります。パネルの非表示・最小化・切り離し・画面内オーバーレイでは子面を退避し、再表示すると現在曲の最新位置から描きます。
+
+メイン画面の終了処理は大型再生面への描画要求を閉じ、UIスレッドがメッセージを処理できる状態で描画スレッドの資源回収を待ちます。回収が完了してからアプリケーションの終了へ進みます。描画スレッドが失敗で終わった場合も、失敗は再生面の診断に記録し、回収の終端を待った後に終了へ進みます。
 
 譜面・BGA・背景・説明・再生情報を一枚のバックバッファーに描きます。ノーツ頭とLN胴は元の重なり順に並べ、一枚のアトラスからDirect2Dのスプライトバッチで描きます。ノーツ頭の縁を補間し、LN胴の端は物理画素を覆う割合に応じた濃さで描きます。固定スキンは譜面の初回提示に備えて用意し、ボム・判定文字・数字は転送済みの元シート上の矩形を切り替えます。ボムは元のRGBを背後の色へ加算します。背景・説明・再生情報の画像は内容や配置が変わったときに更新します。
 
@@ -417,7 +451,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 - 一覧の送りと再生モードは、次の新規開始に使う方式に従います。例えば、内蔵で再生中に次回の方式をmBMplayに変えると、シーク・一時停止はその内蔵再生に届き、前後送りはmBMplayで次の対象を開きます。設定項目が一つもないときは再生設定ボタンも隠します。
 - 準備中など、その時点で受け付けられない設定項目は同じ位置で無効にします。再生／一時停止ボタンは準備中も入力を受け付け、準備完了後に順に処理します。シーク操作は、内蔵再生で現在曲の長さが正となり、再生中または一時停止中のときに表示します。密度を選んでいる場合は、内蔵再生を受け付けてから操作を開始するまで黒い帯を表示します。自然終了からの継続では旧曲の表示と入力を解除して帯を保ち、停止または外部方式への切替時は帯を隠します。内蔵のInfoはパネルの統計表示を切り替えます。レガシーの音量は次のプレイヤー起動に反映します。
-- 外部プレイヤーの面切替は埋込みに対応する方式・OSで表示します。初期化中に親ホストを接続するまでは無効です。接続後は停止中でも空のホストを選択できます。面を表示できない間も保存された要求面を保持し、利用可能になった時点で適用します。
+- 表示切替ボタンは、内蔵プレイヤーで現在曲がある間（一時停止中を含む）と、埋込みに対応する外部の方式・OSで表示します。外部の方式では、初期化中に親ホストを接続するまで無効で、接続後は停止中でも空のホストを表示できます。面を表示できない間も保存された拡大時の表示を保持し、利用可能になった時点で適用します。
 
 #### シークと音量
 
@@ -481,6 +515,8 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 
 初期同期の後、同じViewModelと購読の世代で小型フラグが変わった場合だけ遷移します。表示面や利用可否だけが変わり、小型フラグが同じ場合は遷移しません。
 
+拡大時の表示が `BMS_PLAYER` の開閉と、外部プレイヤーの面を含めプレイヤー面を表示していた・表示する開閉では、アニメーションを使わずに最終状態へ即時に切り替えます。再生の終了で譜面面が消えてから自動で閉じる場合や、停止中に画像を表示している場合も同じです。プレイヤー面の表示中、曲名は操作帯にあるため、大きい題名の移動、小型題名の一時的な消去、高さの段階的な変化を見せません。内蔵の譜面面は子ウィンドウで描くため、閉じ終わるまで画像の題名面へ先に戻すこともしません。次の表のアニメーションは、拡大時の表示が `SOUND_ONLY` で、開いた側で画像を表示する開閉にだけ使います。
+
 | 対象 | 時間 |
 | --- | --- |
 | 高さとぼかし | 約1秒 |
@@ -502,6 +538,8 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 #### 面の要求とフォーカス
 
 内蔵・レガシーの行起動と再生ボタンは、入力時に停止または一時停止であれば、受理後にプレイヤーの表示面を要求します。進行中の旧演奏の再開も同じ手順を使います。
+
+面の要求は、外部プレイヤーの面を表示できて、拡大時の表示が `BMS_PLAYER` のときだけパネルを開きます。拡大時の表示の保存値は変えません。内蔵プレイヤーのパネルの開閉は[パネルの自動開閉](#パネルの自動開閉)に従い、面の要求では変えません。
 
 | 入力・結果 | 面の要求 |
 | --- | --- |
@@ -690,7 +728,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | UI受付時の停止境界、待機入力の取消、遅いCloseと新規入力 | `PlaybackPanelViewModel.AcceptTableRowActivation` / `AcceptStartPlayback` / `AcceptNextPlayback` / `AcceptPreviousPlayback` / `AcceptStopPlayback` / `RunPlaybackSelectionAsync` | `QueuedRowActivation_StopCancelsAcceptedRowsAndPreservesNextPlayer` は実HandleのReady待ちB/C→Stopと全Task終端・無通知・次回factoryの保全を確認する。`AcceptedStop_DoesNotCloseLaterStart` は同じ本番受付でD→旧Stop→B/Cの実行順と、旧Close先行時のBeginStart待機をClose呼出しと開始列で区別する。`EmptySelectionStart_AfterStopDoesNotInvalidateCapturedClose` は通常開始Aの停止受付後に空選択Playを制御し、再Stopなし・ありの両条件でPlay終端後もAのClose到達・実終端と受理済み面要求を維持する。`AcceptedRowActivations_KeepEachStartWithoutStop` と既存 `ReceivedNextRequests_KeepEachStartWhileEarlierReadyIsPending` は通常の逐次開始を保つ。既存 `TemporaryCopy_IsRetainedUntilReadyAndRemovedBeforeCompletion` のReady途中Stop代表はコピー・元名・非所有物・変更受付の回収と明示再試聴を確認する。compiled UIからHandleへの転送は既存 `PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` が分担する。 |
 | 次回playerのClose待ち・採用後UI待ちでの停止 | `PlaybackPanelViewModel.RunPlaybackSelectionAsync` / `ReplacePlayerCoreAsync` / `BeginPlaybackCore` | `PlaybackPanelViewModelTests.PendingPlayerReplacement_StopCancelsStartWithoutConsumingUnadoptedOrNewRequest` は通常/一時配置×採用前/後×新保存有無で、通知/開始なし、両Taskの終端、面要求、コピーなしとL解放、次の明示開始での保持/再利用を確認する。`PendingPlayerFactory_StopBeforeReturnKeepsRequestForExplicitStart` はfactory中の失効、`PendingPlayerReplacement_StopDoesNotSuppressOldCloseFailure` は実故障通知を分担する。受理済みNextと不正候補送りは既存の専用ケースを維持する。 |
 | 次の明示再生へのplayer方式の採用・失敗時保持 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) の `UsePlayerForNextPlayback` / `ApplyPlayerForNextPlaybackAsync` | `PlaybackPanelViewModelTests.ConfirmedPlayerFactoryIsUsedOnlyAtNextPlaybackStart` は一時停止での現再生維持と次の明示開始での一回採用、`ConfirmedPlayerFactory_ApplyFailureKeepsCandidateForNextExplicitStart` は通常/一時配置の実交換準備失敗後の候補保持・通知/要求終端・自動再試行なし・L解放と次明示開始での再採用を確認する。`TemporaryCopy_AdmissionRacePreservesExistingSessionUntilExplicitInput` は受付拒否でfactoryを消費せず旧playerを終了しない保証、既存の直接交換失敗ケースは旧session/購読の保全を分担する。 |
-| 面要求の入力条件、非待機配送、標準画面への接続 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | `PlaybackPanelViewModelTests.SurfaceRequest_UsesInputStateAndKeepsAcceptedIntent` は停止開始・再開・Pause・受理後故障/取消・空選択、`SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface` は通常配置の両入口で、旧playerの解放待機中に実Dispatcherを動かしてから実BMIIDXViewへ交換し、実Viewによる一回の面配送・実効面/保存状態・対象pathの一回開始を確認する。`SurfaceRequest_PlayButtonKeepsInputConditionWhileEarlierReadyIsPending` は先行Ready待ち中の入力条件、`SurfaceRequest_QueuedFifoAndOptionalFailureDoNotChangePlayback` はUI未配送での後続完了・FIFO・任意通知故障、既存InternalReadyとReloadRejectsケースはReady/skip/接続期間との独立を確認する。[`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) の `PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput` は標準terminal/実Dispatcher/compiled画面を使い、両入口の実Task終端での競合拒否後も面・保存値が不変で、L解放後の次の明示入力だけが切り替えることを確認する。`PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` はcompiled表のキーから同じ行activationへの行とindexの転送を担う。 |
+| 面要求の入力条件、非待機配送、標準画面への接続 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackPanelView`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | `PlaybackPanelViewModelTests.SurfaceRequest_UsesInputStateAndKeepsAcceptedIntent` は停止開始・再開・Pause・受理後故障/取消・空選択、`SurfaceRequest_PendingPlayerReplacementSelectsAvailableSurface` は通常配置の両入口で、旧playerの解放待機中に実Dispatcherを動かしてから実BMIIDXViewへ交換し、実Viewによる一回の面配送・実効面/保存状態・対象pathの一回開始を確認する。`SurfaceRequest_PlayButtonKeepsInputConditionWhileEarlierReadyIsPending` は先行Ready待ち中の入力条件、`SurfaceRequest_QueuedFifoAndOptionalFailureDoNotChangePlayback` はUI未配送での後続完了・FIFO・任意通知故障、既存InternalReadyとReloadRejectsケースはReady/skip/接続期間との独立を確認する。[`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) の `PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput` は標準terminal/実Dispatcher/compiled画面を使い、閉じた状態から、両入口の実Task終端での競合拒否後も閉じたままで、L解放後の次の明示入力だけが外部プレイヤーの面を表示してパネルを開き、拡大時の表示の保存値が変わらないことを確認する。Coreの `PlaybackPanelExpandedViewTests.SurfaceRequestOpensTheClosedPanelOnlyForAnAvailableSurfaceInBmsPlayerView` は面を表示できないとき・音声のみのときに開かないことを、既存の `ReloadRejectsEventsQueuedByThePreviousSubscription` は旧購読期間の要求では閉じたままで新しい要求で開くことを確認する。`PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` はcompiled表のキーから同じ行activationへの行とindexの転送を担う。 |
 | 譜面ビューア登録のコピー中の試聴 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) が実際のLを使い、通常の開始・前後送り・自然次曲の継続と、候補の開始を試す前の拒否で手動時は現在曲を維持し、自然終了時は再生表示を解除することを確認する。`ScoreViewerCopy_TemporaryRejectionClearsCandidateWithFailedReady` は手動送りと自然次曲の両方で、通常の候補の開始が入力不良になった後の拒否で失敗曲の表示を解除すること、案内の有無、予約なしを確認する。 |
 | 一時試聴の受付拒否、自然終了復元故障 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | `PlaybackPanelViewModelTests.TemporaryCopy_AdmissionRacePreservesExistingSessionUntilExplicitInput` は候補解決中の実L先取りによる各入口の状態・面要求保全（行activationはPause、再生ボタンは現在曲なし）、`NaturalExit_UbmplayRestoreFailureNotifiesOnceWithoutAdvancing` は実uBMplayとの自然終了単独・旧main通知未配送での新曲開始・現開始中の同期終了、実復元故障後の返却前Stop/Shutdownによる失効の一通知/一主診断、元原因/path、起動阻止と明示再試行、`NaturalExit_StaleFailurePreservesReplacementAndStillNotifies` は旧世代の表示保全と故障通知を確認する。 |
 | 曲内反復の候補・移動と小節頭 | [BMSPlayer](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[BMSPlayerDisplayIndex](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayerDisplayIndex.cs)、[PlaybackPanelViewModel](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [BMSPlayerControlTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs) が実BMS・bmsonからの小節移動と境界、停止と候補の寿命を確認し、[CoreのPlaybackPanelViewModelTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) が選曲時の失効と一覧モードとの独立、反復OFFの単曲再生が自ら終わったときの候補・操作可否の表示更新を確認する。 |
@@ -709,7 +747,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | 共通譜面キュー、現在曲表示、再生状態投影、外部playerの能力 | `PlaybackPanelViewModel.NowPlayingChart` / `GetPlaybackStatus`、[`MainChartRowProjectionOwner`](../../../BeMusicSeeker/ViewModels/ChartList/MainChartRowProjectionOwner.cs)、`PlaybackChartQueue` | `PlaybackPanelViewModelTests.PlaybackPanelChartQueueKeepsIdentityStatusAndSingleAdvance` は混在入力を代表として現在対象・ヘッダー・PLAY/PAUSE・一回の送り・旧対象の状態解除と `SEARCHING` の維持を、`PlaybackPanelDoesNotSendBmsonToAnExternalPlayerWithoutThatCapability` は外部能力の分離を確認する。 |
 | 再生パネルの大小切替と表示元の差替え | [再生パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | [Windowsの再生パネルテスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)の `PlaybackPanelView_PresentsCurrentHeaderAfterContextAndSizeChanges` が、表示元を差し替えた後と大小切替後に現在の題名が表示されることを確認します。 |
 | 初期Collapsedでの子HWND生成、UIスレッド・プロセス所有 | [`ExternalPlayerHwndHost`](../../../BeMusicSeeker/Views/Playback/ExternalPlayerHwndHost.cs)、`PlaybackPanelView.PlayerHostHandle` | `PlaybackPanelViewModelTests.PlaybackPanelView_CompiledTreeMaterializesCurrentSurfaceAndHeader` は `ContentRendered` 後の継承 `Handle`、親、PID・TIDを確認する。 |
-| 面切替・Overlay・切離しと再接続での寿命、物理寸法と予約領域 | `ExternalPlayerHwndHost.ArrangeOverride`、[`PlaybackPanelView.xaml`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml) | `PlaybackPanelViewModelTests.PlaybackPanelView_PlayerSurfaceAndOverlayPreserveHostAndPhysicalLayout` は親ホスト接続前の操作不可と要求面の保持、接続後の停止中の面選択・保存を確認する。実再生入口からは面切替・Overlay・拡大型の中央下端配置と実行時DPIでの物理寸法、小型の要求・実効状態と再読込み時の即時同期・同じHWNDの生存を確認する。固定寸法より小さい `finalSize` の本番到達は確認しておらず、min式は実装レビューで確認する。 |
+| 面切替・Overlay・切離しと再接続での寿命、物理寸法と予約領域 | `ExternalPlayerHwndHost.ArrangeOverride`、[`PlaybackPanelView.xaml`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml) | `PlaybackPanelViewModelTests.PlaybackPanelView_PlayerSurfaceAndOverlayPreserveHostAndPhysicalLayout` は親ホスト接続前の表示切替ボタンの操作不可と拡大時の表示の保持、接続後の停止中の切替・保存を確認する。実再生入口からは面切替・Overlay・拡大型の中央下端配置と実行時DPIでの物理寸法、外部プレイヤーの面を表示中の開閉がアニメーションなしで切り替わること、小型の要求・実効状態と再読込み時の即時同期・同じHWNDの生存を確認する。`PlaybackPanelView_PlayButtonFromClosedPanelOpensOnlyForEmbeddedExternalSurfaces` は方式ごとの表示切替ボタンの表示と、閉じたパネルで実際の再生ボタンを押したときに埋込み対応の外部方式だけが開くことを確認する。固定寸法より小さい `finalSize` の本番到達は確認しておらず、min式は実装レビューで確認する。 |
 | 通常初期化完了からのホスト接続、プレイヤー終了待ちと最終解放 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の `MainWindowRenderedInitializationAttachesCreatedPlaybackHost` は `ContentRendered` を入口とする接続を、`MainWindowPlayerDrainKeepsDispatcherResponsiveAndDefersTerminalClose` は終了gate保留中のUI応答・HWND生存と最終Closed後の無効化を確認する。 |
 | 再生通知のDispatcher所有threadへの投稿 | [`WpfPlaybackUiDispatcher`](../../../BeMusicSeeker/Views/Playback/WpfPlaybackUiDispatcher.cs) | [`WpfPlaybackUiDispatcherTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/WpfPlaybackUiDispatcherTests.cs) の `Dispatch_PostsActionToDispatcherOwnerThread` はWindowなしの共有Dispatcherを使い、投稿元Taskと受信側actionの実完了を分けて所有threadへの一回到達を確認する。Dispatcher終了時の挙動は専用STAの既存ケースが分担する。 |
 | 内蔵Readyを含む開始通知での表示面復帰と表への一回のフォーカス要求 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) の `RestorePlaybackSurfaceAndFocusTable`、`PlaybackPanelView` の開始通知接続 | `MainWindowPlaybackWpfTests.InternalReady_RestoresTableOnceAndPreservesLaterSearchOrMemoInput` は実表入口・内蔵Ready・実MainWindowのHWND照合を通し、入力なしの初回要求と後発検索・本番受付のMEMO編集への追加要求なし、文字列・候補・選択・未確定状態を確認する。`InternalReady_ForegroundMismatchRestoresSurfaceWithoutRequestingTableFocus` は保存済み題名面の実表示を保ち、前面不一致で要求しないことを確認する。OS前面値とフォーカス要求だけを代替し、物理OSフォーカス取得・LostKeyboardFocusは実機確認へ分担する。外部表示面は既存の `PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput`、終了後・再接続後の旧通知抑止は `PlaybackPanel_DispatchesTelemetryAndSuppressesStalePlaybackEventsThroughUiBoundary` と `PlaybackPanelView_ReloadRejectsEventsQueuedByThePreviousSubscription` が分担する。MainWindow受信終端に遅延要求が残らないことと終了guardは静的に確認する。 |
@@ -727,7 +765,10 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | Pause・シーク・一覧・モード変更では準備を差し替えず、実際の送り先を優先すること | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)の`SongStart_PreparesOnceAndUsesLiveTargetAfterListAndModeChanges`でAの次にBを準備した後、現在の一覧からCへ進み、Cの開始で次候補を準備することを確認する。 |
 | 関連する画面状態と更新 | [`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | [`PlaylistWorkspacePresentationStateTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) / [`PlaylistWorkspacePresentationStateTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs)、[`PlaylistWorkspaceDetailRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceDetailRefreshTests.cs) |
 | ルート画面への再生管理主体の接続と表示の能力 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`MainWindowPlaybackWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackWpfTests.cs) |
-| 表示切替ボタンのツールチップの言語追従 | `PlaybackPanelView.xaml`、`panelStateToTooltipConverter` | [Windowsの再生パネルテスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)で、言語を切り替えると現在の面に対応した説明が更新され、選んだ面と再生状態が保たれることを確認します。 |
+| 表示切替ボタンのツールチップの言語追従 | `PlaybackPanelView.xaml`、`expandedViewToTooltipConverter` | [Windowsの再生パネルテスト](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)の `PlaybackPanelView_ExpandedViewTooltipFollowsLanguageWithoutChangingSurfaceOrPlayback` で、閉じて停止中の「BMSプレイヤー」と外部プレイヤーで再生中に開いた「音声のみ」について、保存された拡大時の表示と現在の言語のリソースから作った説明に更新され、保存値・表示面・再生状態が保たれることを確認します。 |
+| 拡大時の表示の保存と旧値を引き継がない正規化、表示切替ボタンと設定画面の共有、プレイヤー面を表示できない場合の画像表示 | [`PlayerPanelExpandedView`](../../../BeMusicSeeker/Models/Playback/PlayerPanelExpandedView.cs)（`PlayerPanelSurfaces.Resolve`）、[`PortableSettingsProvider`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs)、[`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Playback.cs) | [`PortableSettingsMigrationTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsMigrationTests.cs) は旧ビットの除去、拡大時の表示の既定と往復を、[`PlaybackPanelExpandedViewTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelExpandedViewTests.cs) は切替の即時保存・保存失敗・実効面の判定を、[`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) と [`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) は設定画面の即時保存とパネルへの反映・開き直しでの復元を確認する。 |
+| 内蔵再生の一続きでの自動開閉、一時停止・曲の切替で閉じないこと、利用者の開閉の優先 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.AutoPanel.cs) | [`PlaybackPanelAutoToggleTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelAutoToggleTests.cs) は実際の内蔵プレイヤーで、開く時機、一続きの中の操作と連続再生、終端での閉鎖、利用者の開閉の優先、設定の適用時機、外部方式の対象外、終了時の保存、面の要求との関係を確認する。[`PlaybackViewerPanelTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.PanelTransition.cs) の `AutomaticToggleOpensTheClosedPanelAndTheUserOwnsItAfterwards` は実パネルの開閉ボタンとの接続を確認する。 |
+| BMSプレイヤーの表示とプレイヤー面を表示する開閉の即時切替、音声のみで画像を表示する開閉のアニメーション | [`PlaybackPanelView.ApplyPlaybackPanelState`](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | [`PlaybackViewerPanelTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.PanelTransition.cs) の `ChartSurfaceOpenAndCloseSwitchImmediatelyWithoutIntermediateStates` は内蔵の譜面面の開閉が最初の観測と描画前の標本で最終値でありアニメーションがないことを、`ImageSurfaceOpenAndCloseAnimateOnlyForSoundOnly` は音声のみの再生中と停止中の開閉にアニメーションがあり基本値が最終値であること、BMSプレイヤーの停止中の開閉にはないことを、`AutomaticCloseAfterChartPlaybackSwitchesImmediately` は譜面の再生後に停止で自動で閉じるときにアニメーションがないことを確認する。 |
 | 入力単位の再生観測、一時試聴の入れ子の素材と元データの保全、停止後の再開始 | `PlaybackPanelViewModel` の検証起動の観測 | [`PlaybackScenarioTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Playback/PlaybackScenarioTests.cs)（`full` の検証区分）: 入れ子の相対音源、元の名前・元のバイト列・配置先にある他の素材の保全と、停止の後の再開始を確認する。 |
 
 ## 関連資料

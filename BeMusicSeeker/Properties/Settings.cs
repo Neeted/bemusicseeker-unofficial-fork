@@ -1077,6 +1077,26 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>再生パネルを開いたときの表示です。パネルの開閉とは別に、項目ごとに即時保存します。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(nameof(PlayerPanelExpandedView.BMS_PLAYER))]
+    public PlayerPanelExpandedView PlayerPanelExpandedView
+    {
+        get => (PlayerPanelExpandedView)this[nameof(PlayerPanelExpandedView)];
+        set => this[nameof(PlayerPanelExpandedView)] = value;
+    }
+
+    /// <summary>内蔵プレイヤーの再生の一続きに合わせて、再生パネルを自動で開閉するかどうかです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("False")]
+    public bool AutoTogglePlayerPanel
+    {
+        get => (bool)this[nameof(AutoTogglePlayerPanel)];
+        set => this[nameof(AutoTogglePlayerPanel)] = value;
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
