@@ -867,7 +867,7 @@ Start a chart in the internal player. If the panel is compact, expand it with **
 
 ![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
 
-In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note (LN), with a cap at the end for CN and HCN notes. PMS uses the button colors. The 24- and 48-key layouts follow the piano keys and wheels.
+In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note (LN), with a cap at the end for CN and HCN notes. On 24- and 48-key charts, blue wheel notes indicate an upward turn and red ones a downward turn.
 
 Open **Player settings**, then choose a **View mode** under **Chart viewer**. You can switch views at the same position while playing or paused.
 
@@ -891,24 +891,27 @@ Enter the original key numbers in the order you want to see them from left to ri
 
 ### Adjusting the Chart Skin and Hit Effects
 
-Under **Player settings → Skin**, the first controls set the chart height, judgment line position, travel time from the top to the judgment line in Play view, time-axis speed, and beat-axis speed. White key and PMS button width comes next. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom.
+Open **Player settings → Skin** to adjust the chart height, judgment line position, and scroll speed for each view. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to apply it.
 
-Scroll down to adjust black key width, scratch or wheel width, and the width and thickness of notes (6 DIP thick by default). On 10- and 14-key charts, you can also adjust the gap between the two sides (42 DIP by default). The 48-key layout uses a center line. Use the arrows beside a number, or type a value and press Enter or move to another field to save it.
+White keys, black keys, and scratches or wheels have separate width settings. On PMS charts, odd-numbered lanes from the left use the white key width and even-numbered lanes use the black key width. On 10- and 14-key charts, you can also adjust the gap between the two sides (42 DIP by default). Set **Lane background intensity** and **Lane divider intensity** independently from 0% (black) to 100%. Changing the intensity preserves the divider width and the color of the center line on 48-key charts.
+
+You can adjust note width and thickness (6 DIP thick by default). Use **Notes** for keyboard charts and **PMS notes** for PMS charts. You can change both skins regardless of which chart is playing.
 
 | Part | Choices |
 | --- | --- |
-| Notes | Solid (the default) uses the lane color. Default has a metallic sheen, Pastel uses soft colors and beveled edges, and Light has a bright center and a dark border. |
-| Hit explosion | Choose Standard (the default cyan explosion) or ninth(100%) for each hit. |
-| Held LN explosion | Choose None (default) or Smog-Star, which repeats while the long note is held. The regular hit explosion appears at the end. |
-| Judgment text | Standard (the default) shows GREAT. Howan’s Default shows “すごーい！” and Tricolor shows GREAT. Default and Tricolor cycle through three colors. Their “Not glow” versions keep the first color. |
+| Notes | Default (the initial setting) has a metallic sheen. Simple uses solid colors, Pastel uses soft colors and beveled edges, and Light has a bright center and a dark border. |
+| PMS notes | Default draws rounded notes at three times the usual thickness, with a white stripe between two bands of the button color. Read the hit at the bottom edge of the white stripe. Choose Simple(PMS) for a single band in the button color. With any of the four “(beat)” skins, odd-numbered lanes use white key colors and even-numbered lanes use black key colors, including on long notes. |
+| Hit explosion | Choose ninth (default) or the cyan Original effect. |
+| Held LN explosion | Smog-Star (default) repeats while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end. |
+| Judgment text | Tricolor (default) and Original show GREAT. Howan’s Default shows “すごーい！”. Tricolor and Default cycle through three colors. Their “Not glow” versions keep the first color. |
 
-In Play view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts show the judgment and combo together in the center of each play area. With any judgment style, PMS shows a rainbow COOL!! on the left, in the center, or on the right according to the keys hit. The white combo appears below the most recent hit group.
+In Play view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts center the judgment and combo together in each play area, even when extra digits extend beyond the lanes. With any judgment style, PMS shows a rainbow COOL!! centered over each button group hit (left, middle, or right). The white combo count appears below the most recently hit group.
 
-You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the size and vertical position of the judgment and combo. The hit explosion switch controls both types of explosions. Key beams and held long-note highlighting have separate switches. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed. Turn on **Show double lines at LN ends** (off by default) to mark the ends of regular long notes, CNs, and HCNs with double lines.
+You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the size and vertical position of the judgment and combo. The hit explosion switch controls both types of explosions. Key beams and held long-note highlighting have separate switches. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed.
 
-Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. These settings apply to all charts, and each view keeps its own speed. **Reset display settings** restores the defaults, including the seek bar.
+Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. These settings apply to all charts, and each view keeps its own speed. Your saved skins and dimensions carry over when you update the app. **Reset display settings** restores the current defaults, including the seek bar.
 
-![Play view with the judgment line at 80 percent, showing cyan explosions, key beams, GREAT and the combo after a simultaneous scratch and key hit](img/manual/en/playback-hit-effects.png)
+![Play view with the judgment line at 80 percent. A simultaneous scratch and key hit lights up the explosions and key beams, with GREAT 28 centered above them.](img/manual/en/playback-hit-effects.png)
 
 ### Finding and Looping a Dense Passage
 
