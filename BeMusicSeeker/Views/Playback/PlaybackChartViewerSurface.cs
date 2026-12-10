@@ -51,7 +51,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     private readonly PlaybackChartViewerLane[] lanes = new PlaybackChartViewerLane[53];
     private readonly Brush[] noteBrushes = new Brush[53];
     private readonly Dictionary<int, Brush> brushes = [];
-    private readonly Dictionary<(PlaybackChartViewerNoteSkin Skin, int Color), Brush> decoratedNotes = [];
+    private readonly Dictionary<int, Brush> pmsNoteBrushes = [];
     private readonly Dictionary<PlaybackChartViewerKey, LabelLine> leftLabels = [];
     private readonly List<LabelLine> labelLines = [];
     private readonly Dictionary<(PlaybackChartViewerMarkKind Kind, double Value), DrawnLabel> annotationText = [];
@@ -171,9 +171,16 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
             using (DrawingContext staticDrawing = background.Open())
             {
                 Fill(staticDrawing, 0, 0, 0, ActualWidth, height);
+                // 強度の異なる色は現在の背景にだけ保持します。
+                var bandBrushes = new Dictionary<int, Brush>();
                 foreach (PlaybackChartViewerLaneBand band in layout.Bands)
                 {
-                    Fill(staticDrawing, band.Color, left + band.X * xScale, 0, band.Width * xScale, height);
+                    if (!bandBrushes.TryGetValue(band.Color, out Brush? brush))
+                    {
+                        brush = CreateSolidBrush(band.Color);
+                        bandBrushes.Add(band.Color, brush);
+                    }
+                    staticDrawing.DrawRectangle(brush, null, new Rect(left + band.X * xScale, 0, band.Width * xScale, height));
                 }
             }
 
@@ -294,6 +301,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
         void DrawHeads(bool overlay)
         {
+            bool pmsBands = settings.ShowsPmsNoteBands(layout.IsPopn);
             foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
             {
                 if (mark.Kind >= PlaybackChartViewerMarkKind.Invisible)
@@ -307,21 +315,20 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
                     double x = left + lane.NoteX(settings) * xScale;
                     double width = lane.NoteWidth(settings) * xScale;
                     double thickness = settings.NoteThickness;
-                    switch (mark.Kind)
+                    if (mark.Kind == PlaybackChartViewerMarkKind.Mine)
                     {
-                        case PlaybackChartViewerMarkKind.LongEnd:
-                        case PlaybackChartViewerMarkKind.ChargeEnd:
-                        case PlaybackChartViewerMarkKind.HellChargeEnd:
-                            double line = thickness / 3;
-                            Fill(dc, lane.Color, x, mark.Y - thickness, width, line);
-                            Fill(dc, lane.Color, x, mark.Y - line, width, line);
-                            break;
-                        case PlaybackChartViewerMarkKind.Mine:
-                            Fill(dc, Mine, x, mark.Y - thickness, width, thickness);
-                            break;
-                        default:
-                            dc.DrawRectangle(noteBrushes[mark.Lane], null, new Rect(x, mark.Y - thickness, width, thickness));
-                            break;
+                        Fill(dc, Mine, x, mark.Y - thickness, width, thickness);
+                    }
+                    else if (pmsBands)
+                    {
+                        // 横縮小後の幅で、画面上の角丸半径を決めます。
+                        double radius = Math.Min(6, Math.Min(width / 2, 1.5 * thickness));
+                        dc.DrawRoundedRectangle(noteBrushes[mark.Lane], null,
+                            new Rect(x, mark.Y - 2 * thickness, width, 3 * thickness), radius, radius);
+                    }
+                    else
+                    {
+                        dc.DrawRectangle(noteBrushes[mark.Lane], null, new Rect(x, mark.Y - thickness, width, thickness));
                     }
                 }
             }
@@ -352,27 +359,25 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         Array.Clear(lanes);
         if (layout != null)
         {
+            PlaybackChartViewerNoteSkin? style = settings.GetBeatNoteSkin(layout.IsPopn);
+            bool pmsBands = settings.ShowsPmsNoteBands(layout.IsPopn);
             foreach (PlaybackChartViewerLane lane in layout.Lanes)
             {
                 lanes[lane.Input] = lane;
-                noteBrushes[lane.Input] = GetNoteBrush(lane.Color);
+                noteBrushes[lane.Input] = pmsBands ? GetPmsNoteBrush(lane.Color)
+                    : style is null or PlaybackChartViewerNoteSkin.Simple ? GetBrush(lane.Color)
+                    : PlaybackChartViewerNoteBrushes.GetBeat(style.Value, lane.Color);
             }
         }
     }
 
-    private Brush GetNoteBrush(int color)
+    private Brush GetPmsNoteBrush(int color)
     {
-        PlaybackChartViewerNoteSkin style = settings.NoteSkin;
-        if (style == PlaybackChartViewerNoteSkin.Solid)
+        // PMS専用配色の固定五色だけを保持し、描画中はレーンのブラシを直接使います。
+        if (!pmsNoteBrushes.TryGetValue(color, out Brush? brush))
         {
-            return GetBrush(color);
-        }
-
-        // 実レーンの一覧を更新するときだけ参照し、描画中はレーンのブラシを直接使います。
-        if (!decoratedNotes.TryGetValue((style, color), out Brush? brush))
-        {
-            brush = PlaybackChartViewerNoteBrushes.Create(style, color);
-            decoratedNotes.Add((style, color), brush);
+            brush = PlaybackChartViewerNoteBrushes.CreatePms(color);
+            pmsNoteBrushes.Add(color, brush);
         }
 
         return brush;
@@ -521,13 +526,18 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     {
         if (!brushes.TryGetValue(color, out Brush? result))
         {
-            var brush = new SolidColorBrush(Color.FromRgb((byte)(color >> 16), (byte)(color >> 8), (byte)color));
-            brush.Freeze();
-            result = brush;
+            result = CreateSolidBrush(color);
             brushes.Add(color, result);
         }
 
         return result;
+    }
+
+    private static Brush CreateSolidBrush(int color)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb((byte)(color >> 16), (byte)(color >> 8), (byte)color));
+        brush.Freeze();
+        return brush;
     }
 
     private readonly record struct DrawnLabel(DrawingGroup Drawing, double Width, double Height);

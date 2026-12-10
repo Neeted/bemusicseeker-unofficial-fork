@@ -4098,6 +4098,9 @@ public class Resources
     /// <summary>ノーツの外観選択の表示名を取得します。</summary>
     public static string Playback_viewer_note_skin => ResourceManager.GetString("Playback_viewer_note_skin", resourceCulture);
 
+    /// <summary>PMSノーツの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_pms_note_skin => ResourceManager.GetString("Playback_viewer_pms_note_skin", resourceCulture);
+
     /// <summary>通常ボムの外観選択の表示名を取得します。</summary>
     public static string Playback_viewer_hit_explosion_skin => ResourceManager.GetString("Playback_viewer_hit_explosion_skin", resourceCulture);
 
@@ -4107,11 +4110,8 @@ public class Resources
     /// <summary>判定文字の外観選択の表示名を取得します。</summary>
     public static string Playback_viewer_judgment_skin => ResourceManager.GetString("Playback_viewer_judgment_skin", resourceCulture);
 
-    /// <summary>LN終端を二重線で描く切替の表示名を取得します。</summary>
-    public static string Playback_viewer_double_long_ends => ResourceManager.GetString("Playback_viewer_double_long_ends", resourceCulture);
-
     /// <summary>単色ノーツの選択肢の表示名を取得します。</summary>
-    public static string Playback_viewer_skin_solid => ResourceManager.GetString("Playback_viewer_skin_solid", resourceCulture);
+    public static string Playback_viewer_skin_simple => ResourceManager.GetString("Playback_viewer_skin_simple", resourceCulture);
 
     /// <summary>Originalの演出の選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_standard => ResourceManager.GetString("Playback_viewer_skin_standard", resourceCulture);
@@ -4127,6 +4127,21 @@ public class Resources
 
     /// <summary>Lightの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_light => ResourceManager.GetString("Playback_viewer_skin_light", resourceCulture);
+
+    /// <summary>PMSの単色の表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_simple => ResourceManager.GetString("Playback_viewer_pms_skin_simple", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Defaultの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_default => ResourceManager.GetString("Playback_viewer_pms_skin_beat_default", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Simpleの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_simple => ResourceManager.GetString("Playback_viewer_pms_skin_beat_simple", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Pastelの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_pastel => ResourceManager.GetString("Playback_viewer_pms_skin_beat_pastel", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Lightの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_light => ResourceManager.GetString("Playback_viewer_pms_skin_beat_light", resourceCulture);
 
     /// <summary>ninthの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_ninth => ResourceManager.GetString("Playback_viewer_skin_ninth", resourceCulture);
@@ -4259,6 +4274,12 @@ public class Resources
 
     /// <summary>レーン境界線 (DIP)の表示リソースを取得します。</summary>
     public static string Playback_viewer_lane_line => ResourceManager.GetString("Playback_viewer_lane_line", resourceCulture);
+
+    /// <summary>レーン背景の色強度の表示名を取得します。</summary>
+    public static string Playback_viewer_lane_background_intensity => ResourceManager.GetString("Playback_viewer_lane_background_intensity", resourceCulture);
+
+    /// <summary>レーン境界線の色強度の表示名を取得します。</summary>
+    public static string Playback_viewer_lane_line_intensity => ResourceManager.GetString("Playback_viewer_lane_line_intensity", resourceCulture);
 
     /// <summary>小節線 (DIP)の表示リソースを取得します。</summary>
     public static string Playback_viewer_measure_line => ResourceManager.GetString("Playback_viewer_measure_line", resourceCulture);

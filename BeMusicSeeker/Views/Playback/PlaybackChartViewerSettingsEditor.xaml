@@ -158,10 +158,21 @@
         <DockPanel Margin="0,1">
           <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_skin, Mode=OneWay}" Target="{Binding ElementName=NoteSkin}" Style="{StaticResource PlaybackViewerComboLabel}" />
           <ComboBox x:Name="NoteSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" SelectionChanged="SelectionChanged">
-            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_solid, Mode=OneWay}" />
             <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_default, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_simple, Mode=OneWay}" />
             <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_pastel, Mode=OneWay}" />
             <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_light, Mode=OneWay}" />
+          </ComboBox>
+        </DockPanel>
+        <DockPanel Margin="0,1">
+          <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_note_skin, Mode=OneWay}" Target="{Binding ElementName=PmsNoteSkin}" Style="{StaticResource PlaybackViewerComboLabel}" />
+          <ComboBox x:Name="PmsNoteSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" SelectionChanged="SelectionChanged">
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_default, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_skin_simple, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_skin_beat_default, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_skin_beat_simple, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_skin_beat_pastel, Mode=OneWay}" />
+            <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_pms_skin_beat_light, Mode=OneWay}" />
           </ComboBox>
         </DockPanel>
         <DockPanel Margin="0,1">
@@ -174,10 +185,19 @@
           <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_thickness, Mode=OneWay}" Target="{Binding ElementName=NoteThickness, Path=TextEditor}"
                  Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
         </DockPanel>
-        <CheckBox x:Name="ShowDoubleLongEnds" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_double_long_ends, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />
+        <DockPanel Margin="0,1">
+          <v:PlaybackViewerNumberInput x:Name="LaneBackgroundIntensity" DockPanel.Dock="Right" />
+          <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_background_intensity, Mode=OneWay}" Target="{Binding ElementName=LaneBackgroundIntensity, Path=TextEditor}"
+                 Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+        </DockPanel>
         <DockPanel Margin="0,1">
           <v:PlaybackViewerNumberInput x:Name="LaneLineThickness" DockPanel.Dock="Right" />
           <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_line, Mode=OneWay}" Target="{Binding ElementName=LaneLineThickness, Path=TextEditor}"
+                 Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
+        </DockPanel>
+        <DockPanel Margin="0,1">
+          <v:PlaybackViewerNumberInput x:Name="LaneLineIntensity" DockPanel.Dock="Right" />
+          <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_line_intensity, Mode=OneWay}" Target="{Binding ElementName=LaneLineIntensity, Path=TextEditor}"
                  Padding="0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" />
         </DockPanel>
         <DockPanel Margin="0,1">

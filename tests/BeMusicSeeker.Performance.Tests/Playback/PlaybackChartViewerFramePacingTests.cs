@@ -84,7 +84,7 @@ public sealed class PlaybackChartViewerFramePacingTests
                 {
                     ReportDrawing(withJudgment with
                     {
-                        NoteSkin = PlaybackChartViewerNoteSkin.Solid,
+                        NoteSkin = PlaybackChartViewerNoteSkin.Simple,
                         HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
                         HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
                         JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,

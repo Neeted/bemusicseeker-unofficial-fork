@@ -48,11 +48,11 @@ public sealed partial class PlaybackChartViewerTests
         AssertCombosByGroup(frame, (0, 4), (1, null), (2, null));
     }
 
-    /// <summary>判定は通常LNの終点とCN・HCNの両端を数え、不可視や地雷を数えません。</summary>
+    /// <summary>通常LNは終端の判定だけを残し、CN・HCNは始端と同種の頭を終端にも表示します。三種の胴を表示し、不可視や地雷はコンボに数えません。</summary>
     [TestMethod]
     public void JudgmentCountsPlayableNoteEnds()
     {
-        PlaybackChartViewerSettings settings = CoordinateSettings with { ShowJudgmentText = true };
+        PlaybackChartViewerSettings settings = CoordinateSettings with { ShowJudgmentText = true, GameTravelMilliseconds = 2000 };
         PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Beat7, settings);
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120,
             [Tap(1, 0.1), new(1, PlaybackNoteKind.Long, Point(0.5), Point(1.5)),
@@ -63,8 +63,59 @@ public sealed partial class PlaybackChartViewerTests
         var frame = new PlaybackChartViewerFrame();
         data.Collect(TimeSpan.FromSeconds(0.5), 256, 1, settings, frame, layout);
         Assert.AreEqual(3L, frame.Judgments.Single().Combo);
+        CollectionAssert.AreEquivalent(new[]
+        {
+            (1, PlaybackChartViewerMarkKind.Long, 0.5),
+            (2, PlaybackChartViewerMarkKind.Charge, 0.5), (2, PlaybackChartViewerMarkKind.Charge, 1.5),
+            (3, PlaybackChartViewerMarkKind.HellCharge, 0.5), (3, PlaybackChartViewerMarkKind.HellCharge, 1.5),
+        }, frame.Marks.Where(mark => mark.Lane is >= 1 and <= 3)
+            .Select(mark => (mark.Lane, mark.Kind, mark.Key.Time.TotalSeconds)).ToArray());
+        CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, frame.Bodies.Select(body => body.Lane).ToArray());
         data.Collect(TimeSpan.FromSeconds(1.5), 256, 1, settings, frame, layout);
         Assert.AreEqual(6L, frame.Judgments.Single().Combo);
+    }
+
+    /// <summary>LR2の負STOPで画面外の通常LN終端が先に来る場合、その終端で探索を打ち切り、後に来る画面内の頭を除きます。</summary>
+    [TestMethod]
+    public void HiddenNormalLongEndStillStopsGameCollection()
+    {
+        // 950msにある通常頭より上へ出る通常LN終端は、特殊STOPにより925msに先行します。
+        string prefix = new('0', 76);
+        var data = new PlaybackChartViewerData(Load($"""
+            #BPM 25
+            #STOP01 -1
+            #WAV01 note.wav
+            #00002:0.125
+            #00009:{prefix}01{new string('0', 18)}
+            #00051:{prefix}0101{new string('0', 16)}
+            #00012:{prefix}01{new string('0', 18)}
+            """, ".bms", useLr2: true).CreateDisplayData());
+        var frame = new PlaybackChartViewerFrame();
+        var position = TimeSpan.FromMilliseconds(900);
+        data.Collect(position, 320, 1, CoordinateSettings with { GameTravelMilliseconds = 100 }, frame);
+        Assert.IsTrue(frame.Marks.Any(mark => mark is { Lane: 2, Kind: PlaybackChartViewerMarkKind.Normal }));
+        data.Collect(position, 320, 1, CoordinateSettings with { GameTravelMilliseconds = 60 }, frame);
+        Assert.IsFalse(frame.Marks.Any(mark => mark is { Lane: 2, Kind: PlaybackChartViewerMarkKind.Normal }));
+    }
+
+    /// <summary>PMSで先頭の2鍵を入れ替えても、利用者指定の白鍵幅・黒鍵幅とbeat系の色は左からの表示位置に従います。</summary>
+    [TestMethod]
+    [DataRow(5, "21345")]
+    [DataRow(9, "213456789")]
+    public void PmsBeatLaneWidthsAndColorsFollowDisplayedPosition(int keys, string sequence)
+    {
+        PlaybackChartViewerSettings settings = CoordinateSettings with
+        {
+            KeyWidth = 23,
+            BlackKeyWidth = 12,
+            PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.BeatSimple,
+            Left = new PlaybackChartViewerSideSettings { Arrangement = PlaybackChartViewerArrangement.Numeric }.WithSequence(keys, sequence),
+        };
+        PlaybackChartViewerLanes layout = CreateLayout(keys == 5 ? PlaybackLaneMode.Popn5 : PlaybackLaneMode.Popn9, settings);
+        PlaybackChartViewerLane odd = layout.Lanes[0];
+        PlaybackChartViewerLane even = layout.Lanes[1];
+        Assert.AreEqual((2, settings.KeyWidth, PlaybackChartViewerLanes.WhiteNote), (odd.Input, odd.Width, odd.Color));
+        Assert.AreEqual((1, settings.BlackKeyWidth, PlaybackChartViewerLanes.BlueNote), (even.Input, even.Width, even.Color));
     }
 
     private static void AssertCombosByGroup(PlaybackChartViewerFrame frame, params (int Group, long? Combo)[] expected)

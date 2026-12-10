@@ -54,6 +54,17 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(15d, legacySkin.JudgmentOffsetY);
         Assert.AreEqual(130d, legacySkin.JudgmentScalePercent);
 
+        // 旧版のノーツ番号を引き継ぎ、廃止された二重線指定は表示設定へ反映しません。
+        PlaybackChartViewerNoteSkin[] legacyNoteSkins = [PlaybackChartViewerNoteSkin.Simple, PlaybackChartViewerNoteSkin.Default,
+            PlaybackChartViewerNoteSkin.Pastel, PlaybackChartViewerNoteSkin.Light];
+        for (int number = 0; number < legacyNoteSkins.Length; number++)
+        {
+            settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), $$$"""
+                {"Chart":{"NoteSkin":{{{number}}},"ShowDoubleLongEnds":true}}
+                """));
+            Assert.AreEqual(PlaybackChartViewerSettings.Default with { NoteSkin = legacyNoteSkins[number] }, store.LoadViewerPreferences().Chart);
+        }
+
         var requested = new PlaybackViewerPreferences
         {
             UseDensity = true,
@@ -71,6 +82,8 @@ public sealed class PlaybackViewerSettingsStoreTests
                 NoteWidthPercent = 85,
                 NoteThickness = 3.25,
                 LaneLineThickness = 0.5,
+                LaneBackgroundIntensity = 24.5,
+                LaneLineIntensity = 67,
                 BeatDoubleGap = 0,
                 BombDiameter = 512,
                 KeyBeamLength = 1,
@@ -107,10 +120,10 @@ public sealed class PlaybackViewerSettingsStoreTests
                 ShowJudgmentText = false,
                 ShowHitGlow = false,
                 NoteSkin = PlaybackChartViewerNoteSkin.Pastel,
+                PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.BeatLight,
                 HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth,
                 HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
                 JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic,
-                ShowDoubleLongEnds = true,
             },
         };
 
@@ -137,10 +150,10 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(PlaybackChartViewerSettings.Default.NoteThickness, chart.NoteThickness);
         Assert.IsTrue(chart.ShowJudgmentText);
         Assert.IsTrue(chart.ShowHitGlow);
-        Assert.AreEqual(PlaybackChartViewerNoteSkin.Solid, chart.NoteSkin);
+        Assert.AreEqual(PlaybackChartViewerNoteSkin.Default, chart.NoteSkin);
+        Assert.AreEqual(PlaybackChartViewerPmsNoteSkin.Default, chart.PmsNoteSkin);
         Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Ninth, chart.HitExplosionSkin);
         Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.SmogStar, chart.HeldLongExplosionSkin);
         Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Tricolor, chart.JudgmentSkin);
-        Assert.IsFalse(chart.ShowDoubleLongEnds);
     }
 }

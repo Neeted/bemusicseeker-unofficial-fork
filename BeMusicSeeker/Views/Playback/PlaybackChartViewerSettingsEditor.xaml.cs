@@ -14,6 +14,9 @@ namespace BeMusicSeeker.Views;
 /// <summary>再生設定のポップアップで、内蔵プレイヤーの表示設定を一項目ずつ確定します。</summary>
 public partial class PlaybackChartViewerSettingsEditor : UserControl
 {
+    // 表示順は保存済みの列挙値の順と異なります。
+    private static readonly PlaybackChartViewerNoteSkin[] BeatNoteChoices =
+        [PlaybackChartViewerNoteSkin.Default, PlaybackChartViewerNoteSkin.Simple, PlaybackChartViewerNoteSkin.Pastel, PlaybackChartViewerNoteSkin.Light];
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
     private bool updating;
     private PlaybackViewerPlayback? playback;
@@ -29,6 +32,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddNumber(NoteWidthPercent, chart => chart.NoteWidthPercent, (chart, value) => chart with { NoteWidthPercent = value });
         AddNumber(NoteThickness, chart => chart.NoteThickness, (chart, value) => chart with { NoteThickness = value });
         AddNumber(LaneLineThickness, chart => chart.LaneLineThickness, (chart, value) => chart with { LaneLineThickness = value });
+        AddNumber(LaneBackgroundIntensity, chart => chart.LaneBackgroundIntensity, (chart, value) => chart with { LaneBackgroundIntensity = value });
+        AddNumber(LaneLineIntensity, chart => chart.LaneLineIntensity, (chart, value) => chart with { LaneLineIntensity = value });
         AddNumber(BeatDoubleGap, chart => chart.BeatDoubleGap, (chart, value) => chart with { BeatDoubleGap = value });
         AddNumber(BombDiameter, chart => chart.BombDiameter, (chart, value) => chart with { BombDiameter = value });
         AddNumber(KeyBeamLength, chart => chart.KeyBeamLength, (chart, value) => chart with { KeyBeamLength = value });
@@ -56,7 +61,6 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddChartToggle(FlipDouble, chart => chart.FlipDouble, (chart, value) => chart with { FlipDouble = value });
         AddChartToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
         AddChartToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
-        AddChartToggle(ShowDoubleLongEnds, chart => chart.ShowDoubleLongEnds, (chart, value) => chart with { ShowDoubleLongEnds = value });
         AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
         AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
         AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
@@ -224,7 +228,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
                 nameof(BgaAspectRatio) => preferences with { WidescreenBga = selected == 1 },
                 nameof(ViewerMode) => preferences with { Chart = chart with { Mode = (PlaybackChartViewerMode)selected } },
                 nameof(ReferenceBpm) => preferences with { Chart = chart with { ReferenceBpm = (PlaybackChartViewerReferenceBpm)selected } },
-                nameof(NoteSkin) => preferences with { Chart = chart with { NoteSkin = (PlaybackChartViewerNoteSkin)selected } },
+                nameof(NoteSkin) => preferences with { Chart = chart with { NoteSkin = BeatNoteChoices[selected] } },
+                nameof(PmsNoteSkin) => preferences with { Chart = chart with { PmsNoteSkin = (PlaybackChartViewerPmsNoteSkin)selected } },
                 nameof(HitExplosionSkin) => preferences with { Chart = chart with { HitExplosionSkin = (PlaybackChartViewerHitExplosionSkin)selected } },
                 nameof(HeldLongExplosionSkin) => preferences with { Chart = chart with { HeldLongExplosionSkin = (PlaybackChartViewerHeldLongExplosionSkin)selected } },
                 nameof(JudgmentSkin) => preferences with { Chart = chart with { JudgmentSkin = (PlaybackChartViewerJudgmentSkin)selected } },
@@ -252,7 +257,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         BgaAspectRatio.SelectedIndex = preferences.WidescreenBga ? 1 : 0;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
         ReferenceBpm.SelectedIndex = (int)preferences.Chart.ReferenceBpm;
-        NoteSkin.SelectedIndex = (int)preferences.Chart.NoteSkin;
+        NoteSkin.SelectedIndex = Array.IndexOf(BeatNoteChoices, preferences.Chart.NoteSkin);
+        PmsNoteSkin.SelectedIndex = (int)preferences.Chart.PmsNoteSkin;
         HitExplosionSkin.SelectedIndex = (int)preferences.Chart.HitExplosionSkin;
         HeldLongExplosionSkin.SelectedIndex = (int)preferences.Chart.HeldLongExplosionSkin;
         JudgmentSkin.SelectedIndex = (int)preferences.Chart.JudgmentSkin;
@@ -260,7 +266,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         RightArrangement.SelectedIndex = (int)preferences.Chart.Right.Arrangement;
         PlaybackLaneMode mode = placement?.Mode ?? PlaybackLaneMode.Unsupported;
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
-        bool isPms = mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9;
+        bool isPms = PlaybackChartViewerPlacement.IsPms(mode);
         RightArrangementRow.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
         FlipDouble.Visibility = RightArrangementRow.Visibility;
         ScratchOnRight.Visibility = playback is null || PlaybackChartViewerPlacement.SupportsScratchSide(mode)

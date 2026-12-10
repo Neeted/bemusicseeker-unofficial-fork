@@ -102,48 +102,61 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>全軸で二重線の設定を通常LN・CN・HCNの終端だけに適用し、始端と通常ノーツを保ちます。</summary>
+    /// <summary>画面下端に一部見えるPMS Defaultの頭は、同じ物理行にわずかに掛かる頭を足しても消えません。</summary>
     [TestMethod]
-    [DataRow(0)]
-    [DataRow(1)]
-    [DataRow(2)]
-    public void ViewerLongEndSettingAppliesOnlyToLongEndsOnAllAxes(int axis)
+    public void ViewerPmsDefaultDrawsTheVisibleHeadAtTheLowerEdge()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            const double start = 0.05;
-            const double end = 0.25;
-            var chart = new SkinProbe(PlaybackLaneMode.Beat7,
-                [new(1, PlaybackNoteKind.Long, SkinPoint(start), SkinPoint(end)),
-                 new(2, PlaybackNoteKind.Charge, SkinPoint(start), SkinPoint(end)),
-                 new(3, PlaybackNoteKind.HellCharge, SkinPoint(start), SkinPoint(end)),
-                 SkinTap(4, end)]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with { Mode = (PlaybackChartViewerMode)axis };
-            SkinPixels off = chart.Render(0, settings);
-            SkinPixels on = chart.Render(0, settings with { ShowDoubleLongEnds = true });
-            int thickness = (int)settings.NoteThickness;
-            var starts = new Int32Rect(chart.Left, Y(start) - thickness, (int)chart.Layout.Width, thickness);
-            Assert.IsFalse(on.DiffersFrom(off, starts), "終端設定で始端は変わりません。");
-            for (int input = 1; input <= 3; input++)
+            const int lane = 2;
+            const double position = 1;
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with
             {
-                Assert.IsTrue(on.DiffersFrom(off, AroundEnd(input)), $"レーン{input}のLN終端に設定を反映します。");
-            }
+                Mode = PlaybackChartViewerMode.Time,
+                PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.Default,
+            };
+            double edge = SkinProbe.Height + 2 * settings.NoteThickness;
+            PlaybackDisplayNote visible = SkinTap(lane, AtY(edge - 0.98));
+            PlaybackDisplayNote shallow = SkinTap(lane, AtY(edge - 0.001));
+            var blank = new SkinProbe(PlaybackLaneMode.Popn9, []);
+            PlaybackChartViewerLane column = blank.Layout.Lanes.Single(item => item.Input == lane);
+            var row = new Int32Rect(blank.Left + (int)column.X, SkinProbe.Height - 1, (int)column.Width, 1);
+            SkinPixels background = blank.Render(position, settings);
+            Assert.IsTrue(new SkinProbe(PlaybackLaneMode.Popn9, [visible]).Render(position, settings).DiffersFrom(background, row));
+            Assert.IsTrue(new SkinProbe(PlaybackLaneMode.Popn9, [visible, shallow]).Render(position, settings).DiffersFrom(background, row));
 
-            Assert.IsFalse(on.DiffersFrom(off, AroundEnd(4)), "終端と同じ時刻にある通常ノーツは変わりません。");
-            Assert.IsFalse(chart.Render(0, settings).DiffersFrom(off, chart.Frame), "オフへ戻すと元の表示に戻ります。");
+            double AtY(double y) => position + (SkinProbe.Judge - y) / settings.TimePixelsPerSecond;
+        });
+    }
 
-            Int32Rect AroundEnd(int input)
+    /// <summary>48鍵で背景と境界線の強度を個別に0へ変えると、片方だけが黒くなり、中央の白線は残ります。</summary>
+    [TestMethod]
+    public void ViewerLaneIntensitiesTintOnlyTheirOwnBands()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            PlaybackChartViewerSettings full = SkinProbe.Settings with
             {
-                PlaybackChartViewerLane lane = chart.Layout.Lanes.Single(candidate => candidate.Input == input);
-                return new Int32Rect(chart.Left + (int)lane.X, Y(end) - 2 * thickness, (int)lane.Width, 3 * thickness);
-            }
-
-            int Y(double seconds) => (int)Math.Round(SkinProbe.Judge - seconds * (settings.Mode switch
-            {
-                PlaybackChartViewerMode.Game => SkinProbe.Judge * 1000 / settings.GameTravelMilliseconds,
-                PlaybackChartViewerMode.Time => settings.TimePixelsPerSecond,
-                _ => 2 * settings.BeatPixelsPerBeat,
-            }));
+                LaneLineThickness = 2,
+                LaneBackgroundIntensity = 100,
+                LaneLineIntensity = 100,
+            };
+            var chart = new SkinProbe(PlaybackLaneMode.Keyboard48, [], full);
+            const int y = 20;
+            int center = chart.LaneCenter(1);
+            int boundary = chart.Left + (int)chart.Layout.Lanes.Single(lane => lane.Input == 1).X - 1;
+            int middle = chart.Left + (int)chart.Layout.PlayFields[0].Width;
+            SkinPixels normal = chart.Render(0, full);
+            SkinPixels noBackground = chart.Render(0, full with { LaneBackgroundIntensity = 0 });
+            SkinPixels noDivider = chart.Render(0, full with { LaneLineIntensity = 0 });
+            uint black = normal.At(0, y);
+            Assert.AreNotEqual(black, normal.At(center, y));
+            Assert.AreNotEqual(black, normal.At(boundary, y));
+            Assert.AreNotEqual(black, normal.At(middle, y));
+            Assert.AreEqual((black, normal.At(boundary, y), normal.At(middle, y)),
+                (noBackground.At(center, y), noBackground.At(boundary, y), noBackground.At(middle, y)));
+            Assert.AreEqual((normal.At(center, y), black, normal.At(middle, y)),
+                (noDivider.At(center, y), noDivider.At(boundary, y), noDivider.At(middle, y)));
         });
     }
 
@@ -285,10 +298,11 @@ public sealed partial class PlaybackViewerPanelTests
         private readonly PlaybackChartViewerData data;
         private Exception? renderFailure;
 
-        internal SkinProbe(PlaybackLaneMode mode, PlaybackDisplayNote[] notes)
+        internal SkinProbe(PlaybackLaneMode mode, PlaybackDisplayNote[] notes, PlaybackChartViewerSettings? settings = null)
         {
-            placement = new PlaybackChartViewerPlacement(mode, Settings);
-            Layout = new PlaybackChartViewerLanes(placement, Settings);
+            settings ??= Settings;
+            placement = new PlaybackChartViewerPlacement(mode, settings);
+            Layout = new PlaybackChartViewerLanes(placement, settings);
             data = new PlaybackChartViewerData(new PlaybackDisplayData(mode, 120, 120, notes, [], []));
             surface.RenderFailed += ex => renderFailure = ex;
         }

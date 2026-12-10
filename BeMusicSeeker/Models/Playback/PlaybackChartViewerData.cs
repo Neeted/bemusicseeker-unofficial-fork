@@ -59,14 +59,25 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>グローを描く場合の、小節頭を起点とする現在の拍内位相です。</summary>
     internal double? GlowPhase { get; set; }
 
-    private readonly HashSet<(int Lane, PlaybackChartViewerMarkKind Kind, int Row)> occupiedRows = [];
+    private readonly Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind, int Row), int> markIndices = [];
 
-    /// <summary>同じレーン・種別の点を各物理画素行へ一度だけ登録します。</summary>
-    internal void AddMark(PlaybackChartViewerMarkAt mark)
+    /// <summary>同じレーン・種別の点を各物理画素行へ一度だけ登録し、画面端に掛かるPMS Defaultの頭を残します。</summary>
+    internal void AddMark(PlaybackChartViewerMarkAt mark, bool pmsBands = false)
     {
-        if (occupiedRows.Add((mark.Lane, mark.Kind, Projection.Row(mark.Y))))
+        (int Lane, PlaybackChartViewerMarkKind Kind, int) key = (mark.Lane, mark.Kind, Projection.Row(mark.Y));
+        if (markIndices.TryAdd(key, Marks.Count))
         {
             Marks.Add(mark);
+        }
+        else if (pmsBands)
+        {
+            int index = markIndices[key];
+            double previousY = Marks[index].Y;
+            if (previousY < 0 && mark.Y > previousY || previousY > Projection.Height && mark.Y < previousY)
+            {
+                // 演奏の区間やCN・HCNの始端と終端をまたいでも、最初の描画順を保ちます。
+                Marks[index] = mark;
+            }
         }
     }
 
@@ -81,7 +92,7 @@ internal sealed class PlaybackChartViewerFrame
         Marks.Clear();
         Bodies.Clear();
         Grid.Clear();
-        occupiedRows.Clear();
+        markIndices.Clear();
         HeldLongs.Clear();
         Effects.Clear();
         Judgments.Clear();
@@ -205,13 +216,19 @@ internal sealed class PlaybackChartViewerData
             {
                 group.Hits.Add(note.End.Time);
             }
-            PlaybackChartViewerMarkKind endKind = kind switch
+            switch (kind)
             {
-                PlaybackChartViewerMarkKind.Charge => PlaybackChartViewerMarkKind.ChargeEnd,
-                PlaybackChartViewerMarkKind.HellCharge => PlaybackChartViewerMarkKind.HellChargeEnd,
-                _ => PlaybackChartViewerMarkKind.LongEnd,
-            };
-            AddMark(note.Lane, endKind, tail);
+                case PlaybackChartViewerMarkKind.Charge:
+                    AddMark(note.Lane, PlaybackChartViewerMarkKind.ChargeEnd, tail);
+                    break;
+                case PlaybackChartViewerMarkKind.HellCharge:
+                    AddMark(note.Lane, PlaybackChartViewerMarkKind.HellChargeEnd, tail);
+                    break;
+                default:
+                    // 通常LNの終端は頭を描かなくても、演奏軸の探索を打ち切る点には含めます。
+                    timeline.Add(tail);
+                    break;
+            }
 
             group.Longs.Add(new PlaybackChartViewerLong(head, tail, kind));
         }
@@ -372,9 +389,10 @@ internal sealed class PlaybackChartViewerData
             AddJudgments(judgmentLayout, latestHits, frame.Judgments);
         }
 
+        bool showsPmsNoteBands = settings.ShowsPmsNoteBands(PlaybackChartViewerPlacement.IsPms(LaneMode));
         foreach (PlaybackChartViewerPointIndex index in points)
         {
-            index.Collect(view, start, upper, frame);
+            index.Collect(view, start, upper, frame, showsPmsNoteBands);
         }
 
         if (view.Mode == PlaybackChartViewerMode.Beat && settings.MeasureLineThickness > 0)

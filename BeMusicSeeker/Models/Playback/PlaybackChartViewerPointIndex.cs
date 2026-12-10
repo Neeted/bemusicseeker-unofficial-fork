@@ -12,7 +12,6 @@ internal enum PlaybackChartViewerMarkKind
     Long,
     Charge,
     HellCharge,
-    LongEnd,
     ChargeEnd,
     HellChargeEnd,
     Mine,
@@ -88,12 +87,11 @@ internal sealed class PlaybackChartViewerPointIndex
         }
     }
 
-    /// <summary>点が同一画素行へ集中しても、次の画素行の開始まで二分探索で飛びます。</summary>
+    /// <summary>各頭・線の描画範囲で点を集め、同じ物理画素行に集中した点を二分探索で飛びます。</summary>
     internal void Collect(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
-        PlaybackChartViewerFrame frame)
+        PlaybackChartViewerFrame frame, bool showsPmsNoteBands)
     {
-        if (kind == PlaybackChartViewerMarkKind.LongEnd && !frame.Settings.ShowDoubleLongEnds
-            || kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.ShowInvisible
+        if (kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.ShowInvisible
             || kind == PlaybackChartViewerMarkKind.Bpm && !frame.Settings.ShowBpm
             || kind == PlaybackChartViewerMarkKind.Stop && !frame.Settings.ShowStop
             || kind == PlaybackChartViewerMarkKind.Scroll && !frame.Settings.ShowScroll)
@@ -101,8 +99,8 @@ internal sealed class PlaybackChartViewerPointIndex
             return;
         }
 
-        // 二重線を使わない場合、CN・HCNの始端と終端は同じ頭として画素行を共有します。
-        PlaybackChartViewerMarkKind displayed = frame.Settings.ShowDoubleLongEnds ? kind : kind switch
+        // CN・HCNの始端と終端は同じ頭として画素行を共有します。
+        PlaybackChartViewerMarkKind displayed = kind switch
         {
             PlaybackChartViewerMarkKind.ChargeEnd => PlaybackChartViewerMarkKind.Charge,
             PlaybackChartViewerMarkKind.HellChargeEnd => PlaybackChartViewerMarkKind.HellCharge,
@@ -115,16 +113,19 @@ internal sealed class PlaybackChartViewerPointIndex
                 => frame.Settings.EventLineThickness,
             _ => view.HeadThickness,
         };
-        double low = view.Coordinate(view.Height + thickness);
+        bool extendsBelowAnchor = showsPmsNoteBands && kind < PlaybackChartViewerMarkKind.Mine;
+        double low = view.Coordinate(view.Height + (extendsBelowAnchor ? 2 * thickness : thickness));
         if (thickness > 0)
         {
             // 接するだけの点で同じ物理画素行に見える点をまとめないようにします。
             low = Math.BitIncrement(low);
         }
-        double high = view.Coordinate(0);
+        double high = extendsBelowAnchor
+            ? Math.BitDecrement(view.Coordinate(-thickness))
+            : view.Coordinate(0);
         if (view.Mode != PlaybackChartViewerMode.Game)
         {
-            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame, displayed);
+            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame, displayed, extendsBelowAnchor);
             return;
         }
 
@@ -144,7 +145,7 @@ internal sealed class PlaybackChartViewerPointIndex
                 GameBlock block = blocks[i];
                 if (block.High >= low && block.Low <= high)
                 {
-                    CollectRows(block.Marks, low, high, view, frame, displayed);
+                    CollectRows(block.Marks, low, high, view, frame, displayed, extendsBelowAnchor);
                 }
             }
             else
@@ -155,7 +156,7 @@ internal sealed class PlaybackChartViewerPointIndex
                     PlaybackChartViewerMark mark = game[j];
                     if (mark.Point.Game >= low && mark.Point.Game <= high)
                     {
-                        Add(mark, view.Y(mark.Point.Game), frame, displayed);
+                        Add(mark, view.Y(mark.Point.Game), frame, displayed, extendsBelowAnchor);
                     }
                 }
             }
@@ -163,7 +164,7 @@ internal sealed class PlaybackChartViewerPointIndex
     }
 
     private void CollectRows(PlaybackChartViewerMark[] marks, double low, double high, PlaybackChartViewerProjection view,
-        PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed)
+        PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed, bool pmsBands)
     {
         PlaybackChartViewerMode mode = view.Mode;
         int i = LowerCoordinate(marks, low, mode);
@@ -177,13 +178,22 @@ internal sealed class PlaybackChartViewerPointIndex
             }
 
             double y = view.Y(coordinate);
-            Add(mark, y, frame, displayed);
-            i = NextRow(marks, i + 1, view.Row(y), view);
+            int row = view.Row(y);
+            int next = NextRow(marks, i + 1, row, view);
+            // 座標順では画面の下側から走査します。下端の外にある頭は行の最後を選び、
+            // ほとんど画面に掛からない先頭の候補で、同じ行の見える頭が消えるのを防ぎます。
+            if (pmsBands && y > view.Height && next > i + 1)
+            {
+                mark = marks[next - 1];
+                y = view.Y(mark.Point.Coordinate(mode));
+            }
+            Add(mark, y, frame, displayed, pmsBands);
+            i = next;
         }
     }
 
-    private void Add(PlaybackChartViewerMark mark, double y, PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed)
-        => frame.AddMark(new PlaybackChartViewerMarkAt(lane, displayed, y, mark.Point.Key, mark.Value));
+    private void Add(PlaybackChartViewerMark mark, double y, PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed,
+        bool pmsBands) => frame.AddMark(new PlaybackChartViewerMarkAt(lane, displayed, y, mark.Point.Key, mark.Value), pmsBands);
 
     private static int NextRow(PlaybackChartViewerMark[] marks, int left, int row, PlaybackChartViewerProjection view)
     {

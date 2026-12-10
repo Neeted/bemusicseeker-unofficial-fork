@@ -33,13 +33,24 @@ internal enum PlaybackChartViewerArrangement
     Numeric,
 }
 
-/// <summary>ノーツ頭の塗り方です。レーンの色はどの選択でも使います。</summary>
+/// <summary>beat・keyboardのノーツ頭の外観です。数値は保存済みの設定に対応します。</summary>
 internal enum PlaybackChartViewerNoteSkin
 {
-    Solid,
+    Simple = 0,
+    Default = 1,
+    Pastel = 2,
+    Light = 3,
+}
+
+/// <summary>PMSのノーツ頭に使う、専用またはbeat系の外観です。</summary>
+internal enum PlaybackChartViewerPmsNoteSkin
+{
     Default,
-    Pastel,
-    Light,
+    Simple,
+    BeatDefault,
+    BeatSimple,
+    BeatPastel,
+    BeatLight,
 }
 
 /// <summary>演奏表示で配送された判定点に描く通常ボムです。</summary>
@@ -204,10 +215,10 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>現在の表示方式です。</summary>
     public PlaybackChartViewerMode Mode { get; init; }
 
-    /// <summary>白鍵とPMS鍵の内容幅です。保存済みのKeyWidthを引き継ぎます。</summary>
+    /// <summary>白鍵とPMSの奇数列の内容幅です。保存済みのKeyWidthを引き継ぎます。</summary>
     public double KeyWidth { get; init; } = 22;
 
-    /// <summary>黒鍵の内容幅です。</summary>
+    /// <summary>黒鍵とPMSの偶数列の内容幅です。</summary>
     public double BlackKeyWidth { get; init; } = 17;
 
     /// <summary>皿またはホイールの内容幅です。</summary>
@@ -216,14 +227,33 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>レーンの内容幅を基準とするノーツ幅の百分率です。</summary>
     public double NoteWidthPercent { get; init; } = 100;
 
-    /// <summary>判定位置を下端とする頭の厚さです。</summary>
+    /// <summary>ノーツ頭の基準厚さです。PMSのDefaultでは帯一段の厚さを表します。</summary>
     public double NoteThickness { get; init; } = 6;
 
-    /// <summary>全軸のノーツ頭に適用する外観です。</summary>
-    public PlaybackChartViewerNoteSkin NoteSkin { get; init; }
+    /// <summary>beat・keyboardの全軸に適用するノーツ頭の外観です。</summary>
+    public PlaybackChartViewerNoteSkin NoteSkin { get; init; } = PlaybackChartViewerNoteSkin.Default;
 
-    /// <summary>すべてのLN種別の終端を二重線で表示します。</summary>
-    public bool ShowDoubleLongEnds { get; init; }
+    /// <summary>PMSの全軸に適用するノーツ頭の外観です。</summary>
+    public PlaybackChartViewerPmsNoteSkin PmsNoteSkin { get; init; }
+
+    /// <summary>PMS専用の外観ならnullを、beat系の外観ならその選択を返します。</summary>
+    internal PlaybackChartViewerNoteSkin? GetBeatNoteSkin(bool isPms) => !isPms ? NoteSkin : PmsNoteSkin switch
+    {
+        PlaybackChartViewerPmsNoteSkin.BeatDefault => PlaybackChartViewerNoteSkin.Default,
+        PlaybackChartViewerPmsNoteSkin.BeatSimple => PlaybackChartViewerNoteSkin.Simple,
+        PlaybackChartViewerPmsNoteSkin.BeatPastel => PlaybackChartViewerNoteSkin.Pastel,
+        PlaybackChartViewerPmsNoteSkin.BeatLight => PlaybackChartViewerNoteSkin.Light,
+        _ => null,
+    };
+
+    /// <summary>PMSの頭を判定位置の上下に三段の帯で描く設定です。</summary>
+    internal bool ShowsPmsNoteBands(bool isPms) => isPms && PmsNoteSkin == PlaybackChartViewerPmsNoteSkin.Default;
+
+    /// <summary>レーン背景色の各成分に掛ける百分率です。</summary>
+    public double LaneBackgroundIntensity { get; init; } = 100;
+
+    /// <summary>レーンを区切る通常の縦線の色強度です。48鍵の中央の白線を除きます。</summary>
+    public double LaneLineIntensity { get; init; } = 100;
 
     /// <summary>レーンを区切る縦線の幅です。</summary>
     public double LaneLineThickness { get; init; } = 2;
@@ -327,6 +357,7 @@ internal sealed record PlaybackChartViewerSettings
         Mode = Enum.IsDefined(Mode) ? Mode : Default.Mode,
         ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : Default.ReferenceBpm,
         NoteSkin = Enum.IsDefined(NoteSkin) ? NoteSkin : Default.NoteSkin,
+        PmsNoteSkin = Enum.IsDefined(PmsNoteSkin) ? PmsNoteSkin : Default.PmsNoteSkin,
         HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : Default.HitExplosionSkin,
         HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : Default.HeldLongExplosionSkin,
         JudgmentSkin = Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : Default.JudgmentSkin,
@@ -337,6 +368,8 @@ internal sealed record PlaybackChartViewerSettings
         ScratchWidth = InRange(ScratchWidth, 1, 64, Default.ScratchWidth),
         NoteWidthPercent = InRange(NoteWidthPercent, 10, 100, Default.NoteWidthPercent),
         NoteThickness = InRange(NoteThickness, 1, 32, Default.NoteThickness),
+        LaneBackgroundIntensity = InRange(LaneBackgroundIntensity, 0, 100, Default.LaneBackgroundIntensity),
+        LaneLineIntensity = InRange(LaneLineIntensity, 0, 100, Default.LaneLineIntensity),
         LaneLineThickness = InRange(LaneLineThickness, 0, 16, Default.LaneLineThickness),
         BeatDoubleGap = InRange(BeatDoubleGap, 0, 256, Default.BeatDoubleGap),
         BombDiameter = InRange(BombDiameter, 1, 512, Default.BombDiameter),

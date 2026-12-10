@@ -5158,16 +5158,21 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
   <data name="Playback_viewer_skin" xml:space="preserve"><value>スキン</value></data>
   <data name="Playback_viewer_note_skin" xml:space="preserve"><value>ノーツ</value></data>
+  <data name="Playback_viewer_pms_note_skin" xml:space="preserve"><value>PMSノーツ</value></data>
   <data name="Playback_viewer_hit_explosion_skin" xml:space="preserve"><value>通常ボム</value></data>
   <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LN保持ボム</value></data>
   <data name="Playback_viewer_judgment_skin" xml:space="preserve"><value>判定文字</value></data>
-  <data name="Playback_viewer_double_long_ends" xml:space="preserve"><value>LN終端を二重線で表示</value></data>
-  <data name="Playback_viewer_skin_solid" xml:space="preserve"><value>単色</value></data>
+  <data name="Playback_viewer_skin_simple" xml:space="preserve"><value>Simple</value></data>
   <data name="Playback_viewer_skin_standard" xml:space="preserve"><value>Original</value></data>
   <data name="Playback_viewer_skin_none" xml:space="preserve"><value>なし</value></data>
   <data name="Playback_viewer_skin_default" xml:space="preserve"><value>Default</value></data>
   <data name="Playback_viewer_skin_pastel" xml:space="preserve"><value>Pastel</value></data>
   <data name="Playback_viewer_skin_light" xml:space="preserve"><value>Light</value></data>
+  <data name="Playback_viewer_pms_skin_simple" xml:space="preserve"><value>Simple (PMS)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_default" xml:space="preserve"><value>Default (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_simple" xml:space="preserve"><value>Simple (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_pastel" xml:space="preserve"><value>Pastel (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_light" xml:space="preserve"><value>Light (beat)</value></data>
   <data name="Playback_viewer_skin_ninth" xml:space="preserve"><value>ninth</value></data>
   <data name="Playback_viewer_skin_smog_star" xml:space="preserve"><value>Smog-Star</value></data>
   <data name="Playback_viewer_skin_default_static" xml:space="preserve"><value>Default (Not glow)</value></data>
@@ -5179,7 +5184,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_game" xml:space="preserve"><value>演奏表示</value></data>
   <data name="Playback_viewer_time" xml:space="preserve"><value>時間軸</value></data>
   <data name="Playback_viewer_beat" xml:space="preserve"><value>拍軸</value></data>
-  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵・PMS鍵の幅 (DIP)</value></data>
+  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵幅 (DIP)</value></data>
   <data name="Playback_viewer_black_key_width" xml:space="preserve"><value>黒鍵の幅 (DIP)</value></data>
   <data name="Playback_viewer_reference_bpm" xml:space="preserve"><value>演奏の基準BPM</value></data>
   <data name="Playback_viewer_bpm_main" xml:space="preserve"><value>MAIN</value></data>
@@ -5212,6 +5217,8 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅 (%)</value></data>
   <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ (DIP)</value></data>
   <data name="Playback_viewer_lane_line" xml:space="preserve"><value>レーン境界線 (DIP)</value></data>
+  <data name="Playback_viewer_lane_background_intensity" xml:space="preserve"><value>レーン背景の色強度 (%)</value></data>
+  <data name="Playback_viewer_lane_line_intensity" xml:space="preserve"><value>レーン境界線の色強度 (%)</value></data>
   <data name="Playback_viewer_measure_line" xml:space="preserve"><value>小節線 (DIP)</value></data>
   <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線 (DIP)</value></data>
   <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線の厚さ (DIP)</value></data>

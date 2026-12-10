@@ -171,7 +171,7 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>小型・画像面で索引を作らず、採用譜面に応じた側と鍵数の設定を表示します。再抽選した側の数列を数値指定に保存し、保存失敗時には再抽選結果を保ちます。</summary>
-    /// <remarks>鍵の配置計算はCoreで検査し、ここでは譜面面を開く前でも、採用譜面の配置をポップアップで操作して保存できることを確認します。</remarks>
+    /// <remarks>鍵の配置計算はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。</remarks>
     [TestMethod]
     public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
     {
@@ -229,7 +229,13 @@ public sealed partial class PlaybackViewerPanelTests
                 var leftArrangement = (ComboBox)editor.FindName("LeftArrangement");
                 var rightArrangement = (ComboBox)editor.FindName("RightArrangement");
                 var rightReroll = (Button)editor.FindName("RightReroll");
+                var beatNotes = (ComboBox)editor.FindName("NoteSkin");
+                var pmsNotes = (ComboBox)editor.FindName("PmsNoteSkin");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
 
+                Assert.IsTrue(popup.IsOpen);
+                Assert.IsTrue(beatNotes.IsVisible && beatNotes.IsEnabled);
+                Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen && leftArrangement.IsVisible && rightArrangement.IsVisible);
@@ -284,6 +290,8 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(left.IsVisible);
                 Assert.IsFalse(right.IsVisible);
                 Assert.AreEqual("234567891", left.Text);
+                Assert.IsTrue(beatNotes.IsVisible && beatNotes.IsEnabled);
+                Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
 
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.HandleStopButton(), "hidden-viewer-stop");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -358,18 +366,23 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>全体設定と再生設定の入口を区別し、再生設定ポップアップからスキン、速度線の表示、音量、A地点を変更できます。</summary>
-    /// <remarks>個々の設定や再生操作の判断はモデル側で扱い、ここでは実パネルの入口と各操作が対応する設定・再生処理へ届くことを確認します。</remarks>
+    /// <remarks>実パネルの入口を確認します。7鍵譜面でbeat・PMSの選択が独立して表示設定と保存に届くことと、beatの外観を変えると表示中のノーツにも反映されることを確認します。</remarks>
     [TestMethod]
     public void ViewerPopupAppliesDisplayAndPlaybackSettings()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "practice-popup.bms", 30, 4);
-        File.AppendAllText(path, "#00111:0001\n");
+        File.AppendAllText(path, "#00118:0001\n");
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30, PlayerPanelState = PlayerPanelState.BMS_PLAYER };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = true, ShowSpeedLines = true });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                UseDensity = true,
+                ShowSpeedLines = true,
+                Chart = PlaybackChartViewerSettings.Default with { NoteSkin = PlaybackChartViewerNoteSkin.Default },
+            });
             PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
                 ChartTestValues.Empty() with { Path = path });
             int applicationSettingRequests = 0;
@@ -403,6 +416,7 @@ public sealed partial class PlaybackViewerPanelTests
                 var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
                 AwaitSurfaceData(surface);
                 PlaybackChartViewerData? currentChart = surface.Data;
+                Assert.AreEqual(PlaybackLaneMode.Beat7, currentChart?.LaneMode);
                 Assert.IsTrue(surface.IsVisible);
 
                 Click(playbackSettings);
@@ -413,16 +427,16 @@ public sealed partial class PlaybackViewerPanelTests
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
                 PlaybackChartViewerSettings expected = surface.Settings;
                 AwaitViewerObservation(window, () => true, "viewer-before-note-skin");
-                Size size = surface.RenderSize;
-                int width = (int)Math.Ceiling(size.Width);
-                int height = (int)Math.Ceiling(size.Height);
-                var solid = SkinPixels.Capture(surface, width, height);
+                int width = (int)Math.Ceiling(surface.RenderSize.Width);
+                int height = (int)Math.Ceiling(surface.RenderSize.Height);
+                var before = SkinPixels.Capture(surface, width, height);
                 SelectSkin("NoteSkin", Resources.Playback_viewer_skin_light,
                     expected with { NoteSkin = PlaybackChartViewerNoteSkin.Light });
                 AwaitViewerObservation(window, () => true, "viewer-after-note-skin");
-                Assert.AreEqual(size, surface.RenderSize);
-                Assert.IsTrue(SkinPixels.Capture(surface, width, height).DiffersFrom(solid, new Int32Rect(0, 0, width, height)),
-                    "同じ曲位置でノーツの外観が変わります。");
+                Assert.IsTrue(SkinPixels.Capture(surface, width, height).DiffersFrom(before, new Int32Rect(0, 0, width, height)),
+                    "同じ曲位置でDefaultからLightへ変更すると、表示中のノーツにも反映されます。");
+                SelectSkin("PmsNoteSkin", Resources.Playback_viewer_pms_skin_beat_light,
+                    expected with { PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.BeatLight });
 
                 SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_standard,
                     expected with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard });
@@ -430,15 +444,27 @@ public sealed partial class PlaybackViewerPanelTests
                     expected with { HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None });
                 SelectSkin("JudgmentSkin", Resources.Playback_viewer_skin_tricolor_static,
                     expected with { JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic });
-                var endLines = (CheckBox)editor.FindName("ShowDoubleLongEnds");
-                ((IToggleProvider)new CheckBoxAutomationPeer(endLines)).Toggle();
-                Assert.AreEqual(expected with { ShowDoubleLongEnds = true }, surface.Settings);
-                Assert.AreEqual(surface.Settings, settings.LoadViewerPreferences().Chart);
+                SetIntensity("LaneBackgroundIntensity", 0, expected with { LaneBackgroundIntensity = 0 });
+                SetIntensity("LaneLineIntensity", 60, expected with { LaneLineIntensity = 60 });
 
                 void SelectSkin(string name, string displayName, PlaybackChartViewerSettings changed)
                 {
                     var choice = (ComboBox)editor.FindName(name);
+                    Assert.IsTrue(choice.IsVisible && choice.IsEnabled);
                     choice.SelectedItem = choice.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, displayName));
+                    AssertCurrentChartSettings(changed);
+                }
+
+                void SetIntensity(string name, int value, PlaybackChartViewerSettings changed)
+                {
+                    TextBox input = ((PlaybackViewerNumberInput)editor.FindName(name)).TextEditor;
+                    input.Text = value.ToString(CultureInfo.CurrentCulture);
+                    input.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, input));
+                    AssertCurrentChartSettings(changed);
+                }
+
+                void AssertCurrentChartSettings(PlaybackChartViewerSettings changed)
+                {
                     Assert.AreSame(currentChart, surface.Data);
                     Assert.AreEqual(changed, surface.Settings);
                     Assert.AreEqual(changed, settings.LoadViewerPreferences().Chart);
