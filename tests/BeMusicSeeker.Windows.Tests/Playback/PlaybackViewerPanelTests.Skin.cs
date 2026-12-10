@@ -194,36 +194,52 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>桁数が変わっても判定の見える範囲を面の中央に揃え、面を狭めても同じ幅で外側へ表示します。</summary>
+    /// <summary>同じ桁数では末尾の絵だけが切り替わり、桁が増えると一セル分広がります。狭いプレイ面でも判定全体を同じ幅で中央に表示します。</summary>
     [TestMethod]
-    public void ViewerCentersVisibleJudgmentAcrossNarrowLanes()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ViewerCentersJudgmentWithFixedComboCells(bool tricolor)
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(4, 1), .. Enumerable.Repeat(SkinTap(4, 2), 9)]);
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7,
+                [.. Enumerable.Repeat(SkinTap(4, 1), 99), SkinTap(4, 2), .. Enumerable.Repeat(SkinTap(4, 3), 10),
+                    SkinTap(4, 4), SkinTap(4, 5)]);
             PlaybackChartViewerSettings settings = SkinProbe.Settings with
             {
                 ShowJudgmentText = true,
-                JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic,
+                JudgmentSkin = tricolor ? PlaybackChartViewerJudgmentSkin.TricolorStatic : PlaybackChartViewerJudgmentSkin.DefaultStatic,
             };
             PlaybackChartViewerSettings narrow = settings with { KeyWidth = 5, BlackKeyWidth = 5, ScratchWidth = 5 };
-            foreach (double position in new[] { 1.04, 2.04 })
+            chart.Render(1.04, settings);
+            Rect[] at99 = chart.ImageRects();
+            chart.Render(2.04, settings);
+            Rect[] at100 = chart.ImageRects();
+            Assert.HasCount(3, at99);
+            Assert.HasCount(4, at100);
+            foreach (Rect[] cells in new[] { at99, at100 })
             {
-                (int Left, int Right) normalBounds = VisibleColumns(settings);
-                (int Left, int Right) narrowBounds = VisibleColumns(narrow);
-                Assert.AreEqual(normalBounds, narrowBounds, "プレイ面の幅を変えても同じ判定を同じ幅で表示します。");
-                Assert.AreEqual(chart.Width / 2d, (normalBounds.Left + normalBounds.Right) / 2d, 1,
-                    "判定文字と現在のコンボを合わせた可視範囲が中央に揃います。");
+                Assert.AreEqual(chart.Width / 2d, (cells[0].Left + cells[^1].Right) / 2, 1e-6);
+                Assert.IsTrue(cells.Skip(1).All(cell => cell.Width == cells[1].Width));
+            }
+            double width99 = at99[^1].Right - at99[0].Left;
+            Assert.AreEqual(width99 + at99[1].Width, at100[^1].Right - at100[0].Left, 1e-6);
+            chart.Render(2.04, narrow);
+            CollectionAssert.AreEqual(at100, chart.ImageRects(), "狭い面でもセルの並びと幅を保ちます。");
 
-                (int Left, int Right) VisibleColumns(PlaybackChartViewerSettings active)
-                {
-                    SkinPixels visible = chart.Render(position, active);
-                    SkinPixels hidden = chart.Render(position, active with { ShowJudgmentText = false });
-                    int[] columns = Enumerable.Range(0, chart.Width)
-                        .Where(x => visible.DiffersFrom(hidden, new Int32Rect(x, 0, 1, SkinProbe.Height))).ToArray();
-                    Assert.IsNotEmpty(columns);
-                    return (columns[0], columns[^1] + 1);
-                }
+            // 110、111、112の順に実際の末尾だけが描き替わることを確認します。
+            SkinPixels previous = chart.Render(3.04, settings);
+            CollectionAssert.AreEqual(at100, chart.ImageRects());
+            int lastX = (int)Math.Floor(at100[^1].Left);
+            var prefix = new Int32Rect(0, 0, lastX, SkinProbe.Height);
+            var lastCell = new Int32Rect(lastX, 0, (int)Math.Ceiling(at100[^1].Right) - lastX, SkinProbe.Height);
+            foreach (double position in new[] { 4.04, 5.04 })
+            {
+                SkinPixels current = chart.Render(position, settings);
+                CollectionAssert.AreEqual(at100, chart.ImageRects(), "末尾の字形が変わっても文字と各桁を動かしません。");
+                Assert.IsFalse(current.DiffersFrom(previous, prefix));
+                Assert.IsTrue(current.DiffersFrom(previous, lastCell));
+                previous = current;
             }
         });
     }
@@ -311,6 +327,16 @@ public sealed partial class PlaybackViewerPanelTests
         internal int Left => (Width - (int)Layout.Width) / 2;
         internal int Width => (int)Layout.Width + 168;
         internal Int32Rect Frame => new(0, 0, Width, Height);
+
+        /// <summary>ボムを無効にした譜面面で、判定文字と各桁の画像の矩形を描画順に読みます。</summary>
+        internal Rect[] ImageRects() => ImageRectsIn(VisualTreeHelper.GetDrawing(surface)).ToArray();
+
+        private static IEnumerable<Rect> ImageRectsIn(Drawing drawing) => drawing switch
+        {
+            ImageDrawing image => [image.Rect],
+            DrawingGroup group => group.Children.SelectMany(ImageRectsIn),
+            _ => [],
+        };
 
         internal static double GameY(double afterPosition) => Judge - afterPosition * Judge * 1000 / Settings.GameTravelMilliseconds;
 

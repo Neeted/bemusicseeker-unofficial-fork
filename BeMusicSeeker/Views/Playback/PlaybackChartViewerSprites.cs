@@ -17,8 +17,12 @@ internal static class PlaybackChartViewerSprites
     private const double HeldLoopSeconds = 0.35;
     private static readonly Lazy<BitmapSource[]> Ninth = new(() => LoadAdditive("ninth-bomb.png", 269, 3, 4));
     private static readonly Lazy<BitmapSource[]> SmogStar = new(() => LoadAdditive("smog-star-ln-bomb.png", 265, 5, 6));
-    private static readonly Lazy<JudgmentFrames> Default = new(() => new JudgmentFrames("default-judgment.png", 343, 127, 83, digitX: 358, topAboveJudge: 944 - 647));
-    private static readonly Lazy<JudgmentFrames> Tricolor = new(() => new JudgmentFrames("tricolor-judgment.png", 390, 172, 84, digitX: 382, topAboveJudge: 944 - 621));
+    private static readonly Lazy<JudgmentFrames> Default = new(() => new JudgmentFrames("default-judgment.png",
+        labelCellWidth: 343, cellHeight: 127, labelCrop: new(3, 16, 337, 95), digitCrop: new(0, 9, 83, 102),
+        digitX: 358, topAboveJudge: 944 - 647));
+    private static readonly Lazy<JudgmentFrames> Tricolor = new(() => new JudgmentFrames("tricolor-judgment.png",
+        labelCellWidth: 390, cellHeight: 172, labelCrop: new(22, 23, 346, 127), digitCrop: new(0, 23, 84, 127),
+        digitX: 382, topAboveJudge: 944 - 621));
 
     /// <summary>通常または保持ボムの現在の一コマを指定した位置に描きます。</summary>
     internal static void DrawBomb(DrawingContext dc, double age, bool held, Rect bounds)
@@ -77,91 +81,56 @@ internal static class PlaybackChartViewerSprites
         private readonly BitmapSource[] labels = new BitmapSource[3];
         private readonly BitmapSource[,] digits = new BitmapSource[3, Digits];
 
-        private readonly Rect labelInk;
-        private readonly Rect[] digitInk = new Rect[Digits];
-        private readonly int digitX;
-        private readonly int topAboveJudge;
+        private readonly int digitOffsetX;
+        private readonly int bottomAboveJudge;
 
-        /// <summary>三色の文字・数字を切り出し、素材上の配置と透明余白を除いた範囲を保持します。</summary>
-        internal JudgmentFrames(string name, int labelWidth, int height, int digitWidth, int digitX, int topAboveJudge)
+        /// <summary>同梱素材の各色を固定矩形で切り出します。数字は一桁のセル幅をすべて使い、文字と数字は素材の共通の下端に揃えます。</summary>
+        internal JudgmentFrames(string name, int labelCellWidth, int cellHeight, Int32Rect labelCrop, Int32Rect digitCrop,
+            int digitX, int topAboveJudge)
         {
-            this.digitX = digitX;
-            this.topAboveJudge = topAboveJudge;
+            digitOffsetX = digitX - labelCrop.X;
+            bottomAboveJudge = topAboveJudge - (labelCrop.Y + labelCrop.Height);
             BitmapSource source = Load(name);
             for (int color = 0; color < labels.Length; color++)
             {
-                labels[color] = Crop(new Int32Rect((color + 1) * labelWidth, 0, labelWidth, height));
+                labels[color] = Crop(labelCrop, (color + 1) * labelCellWidth, 0);
                 for (int digit = 0; digit < Digits; digit++)
                 {
-                    digits[color, digit] = Crop(new Int32Rect(digit * digitWidth, (color + 4) * height, digitWidth, height));
+                    digits[color, digit] = Crop(digitCrop, digit * digitCrop.Width, (color + 4) * cellHeight);
                 }
             }
 
-            // 色違いは同じ輪郭です。描画中に画素を走査せず、同じセルでも数字ごとに異なる余白を除きます。
-            uint[] pixels = new uint[labelWidth * height];
-            labelInk = MeasureInk(labels[0], pixels);
-            for (int digit = 0; digit < Digits; digit++)
+            CroppedBitmap Crop(Int32Rect rect, int cellX, int cellY)
             {
-                digitInk[digit] = MeasureInk(digits[0, digit], pixels);
-            }
-
-            CroppedBitmap Crop(Int32Rect rect)
-            {
+                rect.X += cellX;
+                rect.Y += cellY;
                 var bitmap = new CroppedBitmap(source, rect);
                 bitmap.Freeze();
                 return bitmap;
             }
         }
 
-        private static Rect MeasureInk(BitmapSource bitmap, uint[] pixels)
-        {
-            var bgra = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
-            int width = bitmap.PixelWidth;
-            bgra.CopyPixels(pixels, width * sizeof(uint), 0);
-            int left = width, right = 0, top = bitmap.PixelHeight, bottom = 0;
-            for (int y = 0; y < bitmap.PixelHeight; y++)
-            {
-                for (int x = 0; x < width; x++)
-                {
-                    if ((pixels[y * width + x] >> 24) != 0)
-                    {
-                        left = Math.Min(left, x);
-                        right = Math.Max(right, x + 1);
-                        top = Math.Min(top, y);
-                        bottom = y + 1;
-                    }
-                }
-            }
-
-            return new Rect(left, top, right - left, bottom - top);
-        }
-
-        /// <summary>文字と実際の各桁を素材の間隔で並べ、可視範囲の中心を面の中央に合わせます。</summary>
+        /// <summary>判定文字の左端から末尾の数字セルの右端までを面中央に揃えます。コンボがなければ文字だけを中央に置きます。</summary>
         internal void Draw(DrawingContext dc, double age, bool animated, ReadOnlySpan<char> number,
             double center, double judge, double frameHeight, double scale)
         {
             int color = animated ? (int)(age / ColorSeconds) % labels.Length : 0;
-            int advance = digits[color, 0].PixelWidth;
-            Rect ink = labelInk;
+            BitmapSource label = labels[color];
+            BitmapSource cell = digits[color, 0];
+            int width = number.IsEmpty ? label.PixelWidth : digitOffsetX + number.Length * cell.PixelWidth;
+            int height = number.IsEmpty ? label.PixelHeight : Math.Max(label.PixelHeight, cell.PixelHeight);
+            double pixel = Math.Min(HowanPixel * scale, frameHeight / height);
+            double left = center - width * pixel / 2;
+            double centerY = judge - (bottomAboveJudge + height / 2d) * HowanPixel;
+            double top = Math.Clamp(centerY - height * pixel / 2, 0, Math.Max(0, frameHeight - height * pixel));
+            Draw(label, left);
             for (int i = 0; i < number.Length; i++)
             {
-                Rect digit = digitInk[number[i] - '0'];
-                digit.Offset(digitX + i * advance, 0);
-                ink.Union(digit);
-            }
-
-            double pixel = Math.Min(HowanPixel * scale, frameHeight / ink.Height);
-            double centerY = judge - (topAboveJudge - ink.Top - ink.Height / 2) * HowanPixel;
-            double left = center - (ink.Left + ink.Width / 2) * pixel;
-            double top = Math.Clamp(centerY - ink.Height * pixel / 2, 0, Math.Max(0, frameHeight - ink.Height * pixel)) - ink.Top * pixel;
-            Draw(labels[color], left);
-            for (int i = 0; i < number.Length; i++)
-            {
-                Draw(digits[color, number[i] - '0'], left + (digitX + i * advance) * pixel);
+                Draw(digits[color, number[i] - '0'], left + (digitOffsetX + i * cell.PixelWidth) * pixel);
             }
 
             void Draw(BitmapSource image, double x) =>
-                dc.DrawImage(image, new Rect(x, top, image.PixelWidth * pixel, image.PixelHeight * pixel));
+                dc.DrawImage(image, new Rect(x, top + (height - image.PixelHeight) * pixel, image.PixelWidth * pixel, image.PixelHeight * pixel));
         }
     }
 }
