@@ -1898,6 +1898,24 @@ public class Resources
     public static string Notice_GroupedCount => ResourceManager.GetString("Notice_GroupedCount", resourceCulture);
 
 
+    /// <summary>サブフォルダ譜面の整理に関する2設定をまとめる小見出しです。</summary>
+    public static string Details_nested_charts_header => ResourceManager.GetString("Details_nested_charts_header", resourceCulture);
+
+    /// <summary>サブフォルダ譜面の定義、2設定の対象条件、元ファイルの変更と、整理しない場合に保留で止まりうることを説明します。</summary>
+    public static string Details_nested_charts_header_description => ResourceManager.GetString("Details_nested_charts_header_description", resourceCulture);
+
+    /// <summary>取り込み時に0ノーツ譜面を無効化する設定の表示名です。</summary>
+    public static string Details_disable_zero_note_nested_charts => ResourceManager.GetString("Details_disable_zero_note_nested_charts", resourceCulture);
+
+    /// <summary>無効化の判定、BMSONを対象外とすることと、移動より優先することを説明します。</summary>
+    public static string Details_disable_zero_note_nested_charts_description => ResourceManager.GetString("Details_disable_zero_note_nested_charts_description", resourceCulture);
+
+    /// <summary>取り込み時に音源充足率が改善する譜面を移動する設定の表示名です。</summary>
+    public static string Details_move_nested_charts_with_missing_audio => ResourceManager.GetString("Details_move_nested_charts_with_missing_audio", resourceCulture);
+
+    /// <summary>移動の条件、BMSONも対象とすることと、移動しない譜面を説明します。</summary>
+    public static string Details_move_nested_charts_with_missing_audio_description => ResourceManager.GetString("Details_move_nested_charts_with_missing_audio_description", resourceCulture);
+
     /// <summary>全使用リソースを必須にする詳細設定の表示名です。</summary>
     public static string Details_require_complete_used_resources_for_auto_install => ResourceManager.GetString("Details_require_complete_used_resources_for_auto_install", resourceCulture);
 

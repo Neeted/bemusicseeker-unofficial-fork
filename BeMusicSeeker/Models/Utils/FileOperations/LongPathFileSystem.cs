@@ -627,6 +627,54 @@ internal static class LongPathFileSystem
         return File.GetAttributes(ToExtendedPath(path));
     }
 
+    [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern FileAttributes ReadFileAttributes(string path);
+
+    /// <summary>通常の存在確認で見つからなかった資源候補について、ファイルの不存在を確定できるかを返します。アクセス拒否・媒体の未準備や先の結果と食い違う実在は、原本を変更する根拠にしません。</summary>
+    internal static bool IsResourceFileDefinitelyMissing(string path)
+    {
+        try
+        {
+            // FileInfo.Attributesは媒体の未準備も-1に置き換えます。欠損する候補拡張子ごとに例外を生成せず、Win32の結果を区別します。
+            FileAttributes attributes = ReadFileAttributes(ToExtendedPath(path));
+            if (attributes != (FileAttributes)(-1)) { return (attributes & FileAttributes.Directory) != 0; }
+            int error = Marshal.GetLastPInvokeError();
+            return error is 2 or 3 or 123; // ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND / ERROR_INVALID_NAME
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint ReadLongPath(string path, StringBuilder buffer, uint size);
+
+    /// <summary>実在する衝突先の短縮名を展開します。発見済みの譜面と同じ親パスの表記を維持し、ファイル名だけを実名へ置き換えます。確認不能なら元ファイルの消費を中止できるよう例外を伝えます。</summary>
+    internal static string ResolveExistingFileName(string path)
+    {
+        string extended = ToExtendedPath(path);
+        var buffer = new StringBuilder(extended.Length + 1);
+        while (true)
+        {
+            uint length = ReadLongPath(extended, buffer, (uint)buffer.Capacity);
+            if (length == 0)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                throw new IOException(new Win32Exception(error).Message + " " + path, unchecked((int)0x80070000) | error);
+            }
+            if (length < buffer.Capacity)
+            {
+                return Path.Combine(Path.GetDirectoryName(path), Path.GetFileName(buffer.ToString()));
+            }
+            buffer.EnsureCapacity(checked((int)length));
+        }
+    }
+
     public static void SetAttributes(string path, FileAttributes attributes)
     {
         File.SetAttributes(ToExtendedPath(path), attributes);

@@ -36,7 +36,8 @@ internal sealed class ChartResourcePlacement(
     DirectoryResourceLookupCache.Entry bundled = null,
     DirectoryResourceLookupCache.Entry candidate = null,
     bool bundledComplete = true,
-    string relativeDirectory = "")
+    string relativeDirectory = "",
+    bool preserveUnverifiedPhysicalResources = false)
 {
     /// <summary>確認基準です。</summary>
     internal ChartResourcePlacementBasis Basis { get; } = basis;
@@ -56,7 +57,7 @@ internal sealed class ChartResourcePlacement(
             ? new(Basis, LibraryInstallDestinationChange.RelocatePath(Directory, source, destination), bundled, candidate, bundledComplete, RelativeDirectory)
             : this;
 
-    /// <summary>現在配置は物理確認し、導入後配置は種別別の候補と同梱の和集合で確認します。</summary>
+    /// <summary>現在配置は物理確認し、原本変更の判定では確認不能をnullのまま扱います。導入後配置は種別別の候補と同梱の和集合で確認します。</summary>
     internal bool? Exists(string key, ChartResourceKind kind)
     {
         if (string.IsNullOrWhiteSpace(key)) { return null; }
@@ -69,7 +70,8 @@ internal sealed class ChartResourcePlacement(
                 ChartResourceKind.Movie => ChartResourceExtensions.MovieExtensions,
                 _ => []
             };
-            return extensions.Length == 0 ? null : ChartResourceExistence.ExistsWithCompatibleExtensions(Directory, key, extensions);
+            if (extensions.Length == 0) { return null; }
+            return ChartResourceExistence.QueryWithCompatibleExtensions(Directory, key, extensions, confirmMissing: preserveUnverifiedPhysicalResources);
         }
         uint hash = ChartResourceKeyHash.GetLookupHash(string.IsNullOrEmpty(RelativeDirectory) ? key : Path.Combine(RelativeDirectory, key));
         bool Contains(DirectoryResourceLookupCache.Entry entry) => kind switch

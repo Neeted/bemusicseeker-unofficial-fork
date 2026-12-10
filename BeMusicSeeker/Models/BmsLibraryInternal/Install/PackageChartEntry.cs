@@ -35,6 +35,9 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
 
     private IReadOnlyList<ChartResourceReference> packageLayoutDefinitions;
 
+    /// <summary>発見で採用したBMS/PMS本文の明示PREVIEWです。作品内の配置判定まで保持し、通常資源や保存には渡しません。</summary>
+    internal ChartResourceReference? PackageLayoutPreview { get; private set; }
+
     /// <summary>元パッケージの捕捉時だけ全定義を取得します。通常Resourcesの非nullは未使用定義の保持を保証しないため、未捕捉なら明示的に読みます。</summary>
     internal IReadOnlyList<ChartResourceReference> AcquirePackageLayoutDefinitions()
     {
@@ -53,10 +56,14 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
         }
     }
 
-    /// <summary>packageのbool確定後、定義元情報を含まない短命材料も解放します。</summary>
+    /// <summary>作品の配置確定後、短命の全定義と発見専用PREVIEWを解放します。</summary>
     internal void ReleasePackageLayoutDefinitions()
     {
-        lock (mutationGate) { packageLayoutDefinitions = null; }
+        lock (mutationGate)
+        {
+            packageLayoutDefinitions = null;
+            PackageLayoutPreview = null;
+        }
     }
 
     private static IReadOnlyList<ChartResourceReference> CaptureBmsonPackageLayoutDefinitions(ChartResourceParseDetails details)
@@ -214,6 +221,7 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
         {
             chart = value;
             packageLayoutDefinitions = null;
+            PackageLayoutPreview = null;
             originalResourceHealth = value.ResourceHealthMaintenanceSnapshot;
             hasResourceHealthProjection = false;
             resourceHealthProjectionState = ChartFileTransientState.Empty;
@@ -791,7 +799,7 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
     /// <summary>一回捕捉した入力から共通基本値と、元packageの判定まで共有する短命の全定義材料を構成します。</summary>
     internal static PackageChartEntry FromPath(string filePath) => FromPath(filePath, out _);
 
-    /// <summary>一度読んだ入力から項目と発見専用のPREVIEWを返します。付帯値を長命の項目へ保持しません。</summary>
+    /// <summary>一度読んだ入力から項目と発見専用のPREVIEWを返します。配置判定まで同じ付帯値を共有します。</summary>
     internal static PackageChartEntry FromPath(string filePath, out ChartResourceReference? preview) => FromPath(filePath, out preview, out _);
 
     /// <summary>発見時だけ元の読取り失敗も返し、不完全なscopeを空の成功へ置換しないために使います。</summary>
@@ -816,6 +824,7 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
             PackageChartEntry entry = FromChart(parsed);
             // 同じsnapshotの全定義を健康度による未使用解放より先に消費します。BMSONのpreviewだけを定義元で除外します。
             entry.packageLayoutDefinitions = isBmson ? CaptureBmsonPackageLayoutDefinitions(details) : entry.Chart.Resources;
+            entry.PackageLayoutPreview = preview;
             return entry;
         }
         catch (Exception exception)

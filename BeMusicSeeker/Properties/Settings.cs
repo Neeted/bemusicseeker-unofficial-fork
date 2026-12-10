@@ -1841,6 +1841,26 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>取り込み時、使用音源が1件以上あり、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面のうち、0ノーツのBMS・PMSを拡張子の変更で無効化します。既定は無効です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("False")]
+    public bool DisableZeroNoteNestedCharts
+    {
+        get => (bool)this[nameof(DisableZeroNoteNestedCharts)];
+        set => this[nameof(DisableZeroNoteNestedCharts)] = value;
+    }
+
+    /// <summary>取り込み時、使用音源が1件以上あり、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面を、楽曲パッケージの基点で音源充足率が改善する場合に基点直下へ移動します。既定は有効です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool MoveNestedChartsWithMissingAudio
+    {
+        get => (bool)this[nameof(MoveNestedChartsWithMissingAudio)];
+        set => this[nameof(MoveNestedChartsWithMissingAudio)] = value;
+    }
+
     /// <summary>自動新規導入に音声以外を含む全使用リソースの完全性を要求します。既定は無効です。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]

@@ -104,7 +104,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 | --- | --- |
 | インストール先 | 確定済みの一覧から選ぶ `BMSInstallDir`、「BMSディレクトリを編集」ボタン（一般ページのBMSディレクトリ欄を表示範囲へ入れ、欄が有効ならフォーカスを移し、無効なら表示範囲へ入れるだけにする）、検証表示。 |
 | 新規フォルダの命名 | `FolderNameFormat`、`%ARTIST%` / `%TITLE%` の案内、`UseOnlyShiftJISChars`。命名書式と文字制限は自動リネームにも共通で使用する。 |
-| 取り込み・新規インストール | `EnableAutoInstall`、`KeepInstallablePackagesPending`、`AutoNewInstallMinAudioHealth`、`RequireCompleteUsedResourcesForAutoInstall`。 |
+| 取り込み・新規インストール | `EnableAutoInstall`、`KeepInstallablePackagesPending`、`AutoNewInstallMinAudioHealth`、`RequireCompleteUsedResourcesForAutoInstall`、`DisableZeroNoteNestedCharts`、`MoveNestedChartsWithMissingAudio`。 |
 | 導入先の自動推定 | `AutoApplyAmbiguousInstallDestination`、`InstallDestinationAutoApplyMinAudioHealth`、`AutoInstallAfterAutomaticEstimation`。 |
 | 上書き・元パッケージの整理 | `EnableSmartComponentOverwrite`、`KeepSmartOverwriteProtectedFilesByRenaming`、`DeletePendingPackageSourceAfterInstall`。 |
 | 確認メッセージ | `ShowDiffBMSInstallConfirmMsg`、`ShowNewPackageInstallConfirmMsg`。 |
@@ -248,6 +248,10 @@ LR2パスとURL入力の拒否は、受理済みの値とは別に理由・事�
 詳細設定の「メッセージ表示」に `ShowNewPackageInstallConfirmMsg` を配置します。既定値はtrueで、旧設定にキーがない場合も確認を有効にします。変更時の項目保存と、保存に成功した後のプロパティ通知は、他の確認設定と同じ経路を使います。
 
 falseで省略するのは、導入先が未設定の保留パッケージを新規として導入するときの確認だけです。設定済みの導入先を使わない場合の確認は常に残し、画面の説明でも、導入先が設定済みの場合は省略できないことを明記します。表示する確認はNoを既定とし、未選択で閉じても新規導入を承認しません。
+
+### サブフォルダ譜面の整理
+
+「取り込み・新規インストール」の末尾に小見出し「サブフォルダにある譜面の扱い」を置き、使用音源が1件以上あり、現位置で1件も見つからないサブフォルダ譜面向けの2設定をまとめます。小見出しの説明には、サブフォルダ譜面の定義、2設定に共通する対象条件、通常フォルダでは原本を変更すること、整理しない場合は音源のない譜面が残り、自動新規導入の最低音源充足率を満たさずに保留になりうることを置きます。各設定の説明には、その設定だけの判定と、無効化を優先する関係を置きます。`DisableZeroNoteNestedCharts`（0ノーツ譜面の無効化）の既定はOFF、`MoveNestedChartsWithMissingAudio`（音源充足率が改善する場合の親フォルダへの移動）の既定はONです。旧設定でキーが欠けている場合もこの既定を使います。個別に即時保存し、通常取込みと自動収集それぞれの操作開始時に捕捉します。無効化を優先し、bmsonは移動だけを評価します。保存の往復は [PortableSettingsPersistenceTests](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) の `NestedChartIntakeRoundTripsBothSettings`、画面からの個別保存は [SettingDialogCategoryPersistenceTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) の `CompiledCategoryEditors_SaveReachesFreshProviderLiveSettingsAndNewDialog` が確認します。適用範囲・基点・参照の保護・原本の取扱いは[取り込み時の整理](../library/drop-install.md#取り込み時のサブフォルダ譜面の整理)に従います。
 
 ### 自動新規導入に必要な音源充足率
 

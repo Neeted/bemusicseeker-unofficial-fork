@@ -3116,6 +3116,34 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
+    /// <summary>音源が見つからない0ノーツのサブフォルダ譜面を取り込み時に無効化するかを編集し、この項目を保存します。</summary>
+    public bool DisableZeroNoteNestedCharts
+    {
+        get => ApplicationSettings.DisableZeroNoteNestedCharts;
+        set
+        {
+            if (ApplicationSettings.DisableZeroNoteNestedCharts != value)
+            {
+                if (!TryCommitSetting(nameof(DisableZeroNoteNestedCharts), (nameof(Settings.DisableZeroNoteNestedCharts), value))) { return; }
+                RaisePropertyChanged(nameof(DisableZeroNoteNestedCharts));
+            }
+        }
+    }
+
+    /// <summary>取り込み時に、楽曲パッケージの基点で音源充足率が改善するサブフォルダ譜面を基点直下へ移動するかを編集し、この項目を保存します。</summary>
+    public bool MoveNestedChartsWithMissingAudio
+    {
+        get => ApplicationSettings.MoveNestedChartsWithMissingAudio;
+        set
+        {
+            if (ApplicationSettings.MoveNestedChartsWithMissingAudio != value)
+            {
+                if (!TryCommitSetting(nameof(MoveNestedChartsWithMissingAudio), (nameof(Settings.MoveNestedChartsWithMissingAudio), value))) { return; }
+                RaisePropertyChanged(nameof(MoveNestedChartsWithMissingAudio));
+            }
+        }
+    }
+
     /// <summary>自動新規導入で音声・画像・動画・補助画像をすべて要求するかを編集します。</summary>
     public bool RequireCompleteUsedResourcesForAutoInstall
     {

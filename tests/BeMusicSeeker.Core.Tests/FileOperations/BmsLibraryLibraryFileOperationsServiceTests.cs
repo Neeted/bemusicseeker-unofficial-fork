@@ -50,6 +50,33 @@ public sealed class BmsLibraryLibraryFileOperationsServiceTests
         });
     }
 
+    /// <summary>手動無効化の希望名が同内容のバックアップのNTFS短縮名に当たれば、元譜面を重複削除せず、実名に.bmxを持つ採番先へ移します。短縮名のない媒体では希望名へ移します。</summary>
+    [TestMethod]
+    public void InvalidExtensionRename_PreservesBackupAndPlacesChartWithRequestedExtension()
+    {
+        WithTemporaryDirectory(root =>
+        {
+            byte[] original = "#TITLE Chart\r\n#BPM 120\r\n#00111:01\r\n"u8.ToArray();
+            string backup = Path.Combine(root, "ReferenceChart.bmxbackup");
+            File.WriteAllBytes(backup, original);
+            string source = Path.Combine(root, "REFERE~1.BMS");
+            File.WriteAllBytes(source, original);
+            string requested = Path.ChangeExtension(source, ".bmx");
+            string expected = File.Exists(requested) ? Path.Combine(root, "REFERE~1(1).bmx") : requested;
+            var service = new BmsLibraryLibraryFileOperationsService();
+            LegacyInvalidExtensionRenamePlan plan = service.BuildInvalidExtensionRenamePlan([PackageChartEntry.FromPath(source).Chart], ".bmx");
+
+            LegacyInvalidExtensionRenameExecutionResult result = service.ExecuteInvalidExtensionRenamePlan(plan, new TestFileMutationService(), null);
+
+            RenameInvalidExtensionOutcome outcome = result.Items.Single().Outcome;
+            Assert.AreEqual(RenameInvalidExtensionAction.Renamed, outcome.Action);
+            Assert.AreEqual(expected, outcome.FinalPath);
+            CollectionAssert.AreEquivalent(new[] { backup, expected }, Directory.GetFiles(root));
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(expected));
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(backup));
+        });
+    }
+
     /// <summary>元宛先と異なる内容の次に同hashのsuffix候補がある場合は元だけを削除し、追加suffixへの不要な移動を検出する。</summary>
     /// <remarks>実filesystemの内容・存在・衝突を使い、機能窓口の判定と物理状態または変更事実を照合する。</remarks>
     [TestMethod]

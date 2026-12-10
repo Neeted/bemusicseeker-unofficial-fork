@@ -15,6 +15,119 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class BmsLibraryPackageInstallServiceTests
 {
+    /// <summary>実ZIPを導入すると、移動・無効化後の配置と実MD5で所持と保留を確定します。通常ドロップと自動収集では処理開始時の設定を使い、手動URLでは事前照合の時点では調整せず通常導入の受付で反映します。</summary>
+    /// <remarks>実デコーダから後段の配置・SQLite確定までを通し、収集の初回検査と適用の境界でパスやMD5が古いまま渡る誤りを検出します。</remarks>
+    [TestMethod]
+    [DataRow("drop")]
+    [DataRow("collection")]
+    [DataRow("manual-url")]
+    public async Task NestedArchiveIntake_UsesAdjustedPathsAndRealMd5AcrossInspectionAndInstall(string entryPoint)
+    {
+        var scope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(scope, true, false);
+        fixture.Options = fixture.CreateOptions(true, false, keepNewPending: false) with
+        {
+            DisableZeroNoteNestedCharts = true,
+            MoveNestedChartsWithMissingAudio = true
+        };
+        await fixture.InitializeAsync();
+        string archiveDirectory = entryPoint == "drop" ? fixture.Root : TempDirectoryPublisher.Get("nested-chart-intake");
+        try
+        {
+            string archive = Path.Combine(archiveDirectory, "works.zip");
+            byte[] parent = Chart("Nested", "root-tone.wav", "parent");
+            byte[] moved = Chart("Nested", "root-tone.wav", "active-child");
+            byte[] zero = Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(Chart("Nested", "root-tone.wav", "disabled-child"))
+                .Replace("#00111:01", "#00101:01", StringComparison.Ordinal));
+            byte[] partialParent = Chart("Partial", "partial.wav", "parent");
+            byte[] partial = [.. Chart("Partial", "partial.wav", "partial-child"), .. "#WAV02 missing.wav\n#00211:02\n"u8];
+            using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                Put(zip, "Nested/parent.bms", parent);
+                Put(zip, "Nested/root-tone.ogg", [2]);
+                Put(zip, "Nested/sub/deep/moved.bms", moved);
+                Put(zip, "Nested/sub/zero.pms", zero);
+                Put(zip, "Partial/parent.bms", partialParent);
+                Put(zip, "Partial/partial.wav", [3]);
+                Put(zip, "Partial/sub/partial.bms", partial);
+            }
+            byte[] originalArchive = File.ReadAllBytes(archive);
+            string movedMd5 = Hash(moved);
+            string zeroMd5 = Hash(zero);
+            string partialMd5 = Hash(partial);
+            if (entryPoint == "collection")
+            {
+                PlaylistCollectionAdmission admission = fixture.Owner.AdmitPlaylistCollection(fixture.Library);
+                Assert.AreEqual(PlaylistCollectionAdmissionStatus.Ready, admission.Status);
+                using IPlaylistCollectionInstallSession session = admission.Session;
+                Assert.IsTrue(await session.PrepareAsync(default));
+                DisableAdjustments();
+                PlaylistCollectionArtifact input = await session.InspectBorrowedAsync(archive, "works.zip", default);
+                Assert.IsTrue(input.IsOpenedArchive);
+                CollectionAssert.AreEquivalent(new[] { Hash(parent), movedMd5, Hash(partialParent), partialMd5 }, input.Md5s.ToArray());
+                ChartPackage matching = input.FindChart(movedMd5);
+                Assert.IsNotNull(matching);
+                Assert.AreEqual(Path.Combine(matching.path, "moved.bms"), matching.ChartEntries.Single(entry => entry.Chart.Md5 == movedMd5).Chart.Path);
+                CollectionAssert.AreEqual(zero, File.ReadAllBytes(Path.Combine(matching.path, "sub", "zero.pmx")));
+                PlaylistCollectionInstallResult result = await session.ApplyAsync([new(movedMd5, input), new(partialMd5, input)], true, default, [input]);
+                Assert.IsNull(result.Failure, result.Failure?.ToString());
+                Assert.IsTrue(result.Owned.Contains(movedMd5));
+                Assert.IsTrue(result.Pending.Contains(partialMd5));
+            }
+            else
+            {
+                if (entryPoint == "manual-url")
+                {
+                    using IPlaylistManualInstallSession session = fixture.Owner.CreatePlaylistManualInstallSession(fixture.Library);
+                    PlaylistCollectionArtifact input = await session.InspectBorrowedAsync(archive, "works.zip", default);
+                    ChartPackage matching = input.FindChart(movedMd5);
+                    Assert.IsNotNull(matching);
+                    Assert.AreEqual(Path.Combine(matching.path, "sub", "deep", "moved.bms"), matching.ChartEntries.Single(entry => entry.Chart.Md5 == movedMd5).Chart.Path);
+                    Assert.IsTrue(input.Md5s.Contains(zeroMd5));
+                    Assert.IsTrue(fixture.Owner.TryEnqueue(session.CreateInstallRequest([new(input, "works.zip")],
+                        (_, failure) => throw new AssertFailedException(failure.ToString()))));
+                }
+                else
+                {
+                    // 実展開の途中で保存済み設定を変更し、受付済みドロップへの遡及を検出します。
+                    fixture.Files.BeforeTimestamp = _ => DisableAdjustments();
+                    Assert.IsTrue(fixture.Owner.AcquireAndTryEnqueueDroppedPaths([archive]).Succeeded);
+                }
+                await fixture.Owner.WaitForIdleAsync();
+                Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            }
+
+            ChartFile owned = fixture.Library.BmsCharts.Single(chart => chart.Md5 == movedMd5);
+            string destination = Path.Combine(fixture.LibraryRoot, "Nested", "moved.bms");
+            Assert.AreEqual(destination, owned.Path);
+            CollectionAssert.AreEqual(moved, File.ReadAllBytes(destination));
+            CollectionAssert.AreEqual(zero, File.ReadAllBytes(Path.Combine(fixture.LibraryRoot, "Nested", "sub", "zero.pmx")));
+            Assert.IsFalse(fixture.Library.BmsCharts.Any(chart => chart.Md5 == zeroMd5 || chart.Md5 == partialMd5));
+            ChartPackage pending = fixture.Library.ChartPackagesPending.Single();
+            ChartFile pendingChart = pending.ChartEntries.Single(entry => entry.Chart.Md5 == partialMd5).Chart;
+            Assert.AreEqual(Path.Combine(pending.path, "partial.bms"), pendingChart.Path);
+            CollectionAssert.AreEqual(partial, File.ReadAllBytes(pendingChart.Path));
+            Assert.IsTrue(pendingChart.Warnings.Any(warning => warning.Kind == ChartWarningKind.ResourceWavMissing));
+            Assert.IsFalse(pendingChart.Warnings.Any(warning => warning.Kind == ChartWarningKind.NestedChartFileInPackage));
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            Assert.AreEqual(movedMd5, db.Find<LR2SongDB.song>(destination)?.hash);
+            Assert.AreEqual(pending.path, db.Table<LR2SongDBExtended.install>().Single().path);
+            CollectionAssert.AreEqual(originalArchive, File.ReadAllBytes(archive));
+            Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+        }
+        finally
+        {
+            fixture.Files.BeforeTimestamp = null;
+            if (entryPoint != "drop") { TempDirectoryPublisher.TryDeleteManagedPath(archiveDirectory); }
+        }
+
+        void DisableAdjustments() => fixture.Options = fixture.Options with
+        {
+            DisableZeroNoteNestedCharts = false,
+            MoveNestedChartsWithMissingAudio = false
+        };
+    }
+
     /// <summary>同名と大小文字だけが違う重複を持つ実ZIPを通常導入と収集で受理し、各ファイルは先頭の内容と末尾の更新日時で導入します。</summary>
     [TestMethod]
     [DataRow(false)]

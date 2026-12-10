@@ -1259,7 +1259,7 @@ public sealed class SettingDialogCategoryPersistenceTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>14入力の実compiled editorを同じWindowで確定し、各入力直後の全保存keyと稼働readerを確認します。新provider・新VMと同VM再表示の全Binding、未確定recordの取消、別設定・別actionの保持を同processで接続します。</summary>
+    /// <summary>実compiled editorを同じWindowで確定し、各入力直後の全保存keyと稼働readerを確認します。新provider・新VMと同VM再表示の全Binding、未確定recordの取消、別設定・別actionの保持を同processで接続します。</summary>
     /// <remarks>各副作用の条件表は既存設定・player・導入・playlist系列へ分担し、この実Window系列はBindingと保存の正常接続だけを補います。文化・テーマ・共有通知・Window一覧を準備から終端と復元まで所有します。</remarks>
     [TestMethod]
     public void CompiledCategoryEditors_SaveReachesFreshProviderLiveSettingsAndNewDialog()
@@ -1295,6 +1295,8 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Directory.CreateDirectory(values.LR2BackupPath);
                 values.LR2BackupNum = 2;
                 values.KeepInstallablePackagesPending = false;
+                values.DisableZeroNoteNestedCharts = false;
+                values.MoveNestedChartsWithMissingAudio = true;
                 values.RequireCompleteUsedResourcesForAutoInstall = false;
                 values.AutoApplyAmbiguousInstallDestination = false;
                 values.AutoInstallAfterAutomaticEstimation = false;
@@ -1325,6 +1327,8 @@ public sealed class SettingDialogCategoryPersistenceTests
                     ("Recording", "EncoderAmplifier", 1d, (double)1.3f),
                     ("Backup", "LR2BackupNum", 2, 5),
                     ("Install", "KeepInstallablePackagesPending", false, true),
+                    ("Install", nameof(Settings.DisableZeroNoteNestedCharts), false, true),
+                    ("Install", nameof(Settings.MoveNestedChartsWithMissingAudio), true, false),
                     ("Install", "RequireCompleteUsedResourcesForAutoInstall", false, true),
                     ("Install", "AutoApplyAmbiguousInstallDestination", false, true),
                     ("Install", "AutoInstallAfterAutomaticEstimation", false, true),
@@ -1503,6 +1507,10 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Assert.AreEqual(97, composition.BmsLibraryOptionsProvider().InstallDestinationAutoApplyMinAudioHealth); break;
             case "AutoNewInstallMinAudioHealth":
                 Assert.AreEqual(95, composition.BmsLibraryOptionsProvider().AutoNewInstallMinAudioHealth); break;
+            case nameof(Settings.DisableZeroNoteNestedCharts):
+                Assert.IsTrue(composition.BmsLibraryOptionsProvider().DisableZeroNoteNestedCharts); break;
+            case nameof(Settings.MoveNestedChartsWithMissingAudio):
+                Assert.IsFalse(composition.BmsLibraryOptionsProvider().MoveNestedChartsWithMissingAudio); break;
             case "KeepInstallablePackagesPending":
             case "RequireCompleteUsedResourcesForAutoInstall":
             case "AutoApplyAmbiguousInstallDestination":
@@ -1539,6 +1547,8 @@ public sealed class SettingDialogCategoryPersistenceTests
             "LR2BackupNum" => settings.LR2BackupNum,
             "InstallDestinationAutoApplyMinAudioHealth" => settings.InstallDestinationAutoApplyMinAudioHealth,
             "AutoNewInstallMinAudioHealth" => settings.AutoNewInstallMinAudioHealth,
+            nameof(Settings.DisableZeroNoteNestedCharts) => settings.DisableZeroNoteNestedCharts,
+            nameof(Settings.MoveNestedChartsWithMissingAudio) => settings.MoveNestedChartsWithMissingAudio,
             "KeepInstallablePackagesPending" => settings.KeepInstallablePackagesPending,
             "RequireCompleteUsedResourcesForAutoInstall" => settings.RequireCompleteUsedResourcesForAutoInstall,
             "AutoApplyAmbiguousInstallDestination" => settings.AutoApplyAmbiguousInstallDestination,

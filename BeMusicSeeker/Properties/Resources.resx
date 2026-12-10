@@ -3896,6 +3896,25 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Play_history_read_failed" xml:space="preserve">
     <value>履歴の取得に失敗しました。</value>
   </data>
+  <data name="Details_nested_charts_header" xml:space="preserve">
+    <value>サブフォルダにある譜面の扱い</value>
+  </data>
+  <data name="Details_nested_charts_header_description" xml:space="preserve">
+    <value>取り込んだ楽曲パッケージの基点（通常の譜面や音源があるフォルダ）より下のフォルダにある譜面を、サブフォルダ譜面と呼びます。以下の2項目は、使用音源が1件以上あるのに、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面に適用します。通常のフォルダを取り込む場合は、元の譜面ファイルを変更します。
+サブフォルダ譜面には「サブフォルダ譜面」の警告が付きます。両方OFFの場合や整理できなかった場合は、音源が見つからない譜面がそのまま残り、作品全体が「自動新規インストールに必要な最低音源充足率」を満たさずに保留で止まることがあります。</value>
+  </data>
+  <data name="Details_disable_zero_note_nested_charts" xml:space="preserve">
+    <value>0ノーツの場合、無効な拡張子 (.bmx/.pmx) にする</value>
+  </data>
+  <data name="Details_disable_zero_note_nested_charts_description" xml:space="preserve">
+    <value>BMS/PMSで可視ノート・ロングノートの記述がない譜面を、元のフォルダのまま無効な拡張子に変更します。BMSONは対象外です。下の移動も有効な場合は、無効化を優先します。</value>
+  </data>
+  <data name="Details_move_nested_charts_with_missing_audio" xml:space="preserve">
+    <value>音源充足率が改善するなら親フォルダに移動する</value>
+  </data>
+  <data name="Details_move_nested_charts_with_missing_audio_description" xml:space="preserve">
+    <value>基点直下へ移すと使用音源が見つかる譜面を、何階層下にあっても基点直下へ移動します。BMSONも対象です。親フォルダを参照する譜面や、移動すると画像・動画などが見つからなくなる譜面は移動しません。</value>
+  </data>
   <data name="Details_require_complete_used_resources_for_auto_install" xml:space="preserve">
     <value>自動新規インストールに画像・動画などの使用リソースも要求する</value>
   </data>

@@ -1,5 +1,6 @@
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using static BeMusicSeeker.TestSupport.Components.BmsLibraryPendingLegacyMutationTestSupport;
 
@@ -9,6 +10,43 @@ namespace BeMusicSeeker.Tests;
 [TestCategory("Suite.DirectorySymbolicLink")]
 public sealed class BmsLibraryPendingLegacyMutationTests
 {
+    /// <summary>子譜面の移動先に元譜面自身を指すファイルリンクがある場合はI/O失敗を1件報告し、元譜面を重複として削除せず、リンクと所属を元のまま保ちます。</summary>
+    [TestMethod]
+    [TestCategory("EnvironmentIntegration")]
+    public void NestedChartAdjustment_ReportsDestinationLinkToSourceAndPreservesBoth()
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string child = InstallServiceComponentTestSupport.CreateBmsFile(Path.Combine(root, "sub"), "child.bms",
+                "#TITLE Child\n#BPM 120\n#WAV01 kick.wav\n#00111:01");
+            string audio = Path.Combine(root, "kick.wav");
+            File.WriteAllBytes(audio, [1]);
+            byte[] original = File.ReadAllBytes(child);
+            var package = new ChartPackage { path = root };
+            List<NestedChartAdjustment> adjustments = BmsLibraryPackageInstallService.PlanNestedChartAdjustments(
+                package, disableZeroNotes: false, moveToRoot: true, CancellationToken.None);
+            string link = Path.Combine(root, "child.bms");
+            Assert.AreEqual(link, adjustments.Single().DestinationPath);
+            File.CreateSymbolicLink(link, child);
+            try
+            {
+                var failures = new List<Exception>();
+                BmsLibraryPackageInstallService.ApplyNestedChartAdjustments(package, adjustments, new BmsLibraryLibraryFileOperationsService(),
+                    new InstallServiceComponentTestSupport.RealFileMutationService(), new FileMutationOptions(ReadOnlyNormalizationScope.TargetOnly),
+                    CancellationToken.None, failures.Add);
+
+                Assert.HasCount(1, failures);
+                Assert.IsInstanceOfType<IOException>(failures.Single());
+                Assert.AreEqual(child, package.ChartEntries.Single().Chart.Path);
+                CollectionAssert.AreEquivalent(new[] { audio, link, child }, Directory.GetFiles(root, "*", SearchOption.AllDirectories));
+                Assert.AreEqual(child, File.ResolveLinkTarget(link, returnFinalTarget: true)?.FullName);
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(child));
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(link));
+            }
+            finally { File.Delete(link); }
+        });
+    }
+
     /// <summary>実symlinkの選択譜面を拒否し、外部のリンク先を残してファイルや親ディレクトリの削除へ進まない。</summary>
     /// <remarks>実ファイルで物理変更と残存を観測する。ライブラリ経由のケースでは実SQLite保存行も確認し、ごみ箱そのものは局所portで代替する。</remarks>
     [TestMethod]

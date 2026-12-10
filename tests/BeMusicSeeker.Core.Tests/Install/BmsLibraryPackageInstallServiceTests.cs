@@ -6713,20 +6713,31 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     }
     /// <summary>
     /// 所持集合にない譜面拡張子のファイルが宛先の同名ファイルと更新日時が異なっても、同内容の場合は宛先を保って採番せず、
-    /// 入力元をdurable確定の後にだけ消費します。スマート上書きのオン・オフに関わらず同じで、内容の同一を日時で代用する誤りと確定前の消費を検出します。
+    /// 入力元をdurable確定の後にだけ消費します。宛先が異なる拡張子のバックアップの短縮名なら、同内容でも実名が譜面拡張子のファイルを別に配置します。
+    /// スマート上書きのオン・オフに関わらず同じで、内容の同一を日時で代用する誤りと確定前の消費を検出します。
     /// </summary>
     /// <remarks>実ファイルの存在・内容と物理操作の成否を観測するため独立した作業フォルダを用いる。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void MovePackageFilesWithReceipt_UnownedChartExtensionSameContentKeepsDestinationAndConsumesSourceAfterDurable(bool enableSmartOverwrite)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void MovePackageFilesWithReceipt_UnownedChartExtensionSameContentKeepsDestinationAndConsumesSourceAfterDurable(bool enableSmartOverwrite, bool backup)
     {
         WithTemporaryDirectory(delegate (string tempDirectoryPath)
         {
             string sourceDirectoryPath = Path.Combine(tempDirectoryPath, "PendingChartSame");
             string destinationDirectoryPath = Path.Combine(tempDirectoryPath, "InstalledChartSame");
-            string sourcePath = WriteProtectedNameFile(sourceDirectoryPath, "extra.bmson", [7, 8, 9], true);
-            WriteProtectedNameFile(destinationDirectoryPath, "extra.bmson", [7, 8, 9], false);
+            string sourceName = backup ? "REFERE~1.BMS" : "extra.bmson";
+            string existingName = backup ? "ReferenceChart.bmsbackup" : "extra.bmson";
+            byte[] original = backup ? "#TITLE Extra\r\n#BPM 120\r\n#00111:01\r\n"u8.ToArray() : [7, 8, 9];
+            string sourcePath = WriteProtectedNameFile(sourceDirectoryPath, sourceName, original, true);
+            WriteProtectedNameFile(destinationDirectoryPath, existingName, original, false);
+            var expected = new Dictionary<string, byte[]> { [existingName] = original };
+            if (backup)
+            {
+                string chartName = File.Exists(Path.Combine(destinationDirectoryPath, sourceName)) ? "REFERE~1(1).BMS" : sourceName;
+                expected.Add(chartName, original);
+            }
             ChartPackage package = ChartPackageTestExtensions.CreatePackage(Enumerable.Empty<ChartFile>());
             package.path = sourceDirectoryPath;
             package.delete_parent = false;
@@ -6759,7 +6770,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             Assert.IsTrue(receipt.DurableCommit);
             Assert.IsTrue(callbackSawSource);
             Assert.IsFalse(File.Exists(sourcePath));
-            AssertProtectedNameFiles(destinationDirectoryPath, new Dictionary<string, byte[]> { ["extra.bmson"] = [7, 8, 9] });
+            AssertProtectedNameFiles(destinationDirectoryPath, expected);
         });
     }
     /// <summary>

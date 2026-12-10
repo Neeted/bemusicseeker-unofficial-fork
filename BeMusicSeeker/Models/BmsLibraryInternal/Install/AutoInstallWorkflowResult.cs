@@ -20,6 +20,9 @@ internal sealed class AutoInstallWorkflowResult
     /// <summary>P競合で物理変更を開始しない対象。登録済み事実と他対象の成功を維持します。</summary>
     internal HashSet<ChartPackage> BusyPackages { get; } = [];
 
+    /// <summary>新規入力の実配置を変更する計画です。計画がある操作では、受付と再生停止を終えて実配置を確定してから全作品を分類します。</summary>
+    internal Dictionary<ChartPackage, List<NestedChartAdjustment>> NestedChartAdjustments { get; } = [];
+
     public List<ChartPackage> DiscoveredPackages { get; } = [];
 
     /// <summary>不完全scopeの元原因です。正常な独立対象を処理してから既存の終端報告へ渡します。</summary>

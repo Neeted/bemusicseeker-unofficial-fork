@@ -1386,6 +1386,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                 fileMutationService.DeleteFileDirect(sourcePath, targetOnlyFileMutationOptions);
                 logInfo?.Invoke("invalid_ext_rename duplicate_deleted source=" + sourcePath + " existing=" + resolution.DuplicatePath + " hash=" + (resolution.SourceHash ?? "(null)"));
                 outcome.Action = RenameInvalidExtensionAction.DeletedAsDuplicate;
+                outcome.FinalPath = finalPath;
                 return outcome;
             }
             catch (Exception ex)
@@ -1417,15 +1418,16 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         }
     }
 
-    /// <summary>既存suffix規則と実ファイルの同内容省略を使って宛先を解決します。局所予約は未存在の空き名の採用だけを制限し、未指定時は従来の実FSだけを使います。</summary>
+    /// <summary>内容が一致し、宛先の実名が要求と同じ拡張子を持つ場合は、その実名を返します。再利用できない衝突先は連番を付けて再照合し、空き名の採用時には局所予約も確認します。</summary>
     /// <param name="sourcePath">内容を保全する入力元file。</param>
     /// <param name="requestedPath">元の宛先。suffixはこのstemへ付けます。</param>
     /// <param name="sourceHashHint">同じ入力から捕捉したhash。未指定なら必要時だけ取得します。</param>
     /// <param name="logCategory">既存の内部診断分類。</param>
     /// <param name="logInfo">実在衝突/hashの既存診断先。</param>
     /// <param name="isDestinationReserved">同じ物理計画で通常配置・譜面配置等に必要なpathの照会。実在候補のhash判定や結果フラグへ予定だけの占有を混ぜません。</param>
+    /// <param name="forNestedChartAdjustment">サブフォルダ譜面の整理では、宛先候補がファイルの再解析ポイントの場合や、属性・実名・内容を確認できない場合は例外を伝播し、元譜面を維持します。通常の衝突処理では、内容比較や実名の取得ができない既存先を再利用せずに連番探索を続けます。</param>
     public FileCollisionResolutionResult ResolveFileCollisionWithSuffix(string sourcePath, string requestedPath, string sourceHashHint = null, string logCategory = null, Action<string> logInfo = null,
-        Func<string, bool> isDestinationReserved = null)
+        Func<string, bool> isDestinationReserved = null, bool forNestedChartAdjustment = false)
     {
         var result = new FileCollisionResolutionResult
         {
@@ -1441,8 +1443,8 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         int suffix = 1;
         while (true)
         {
-            bool candidateExists = LongPathFileSystem.EntryExists(candidatePath);
-            if (!candidateExists)
+            FileAttributes? attributes = ReadCollisionAttributes(candidatePath, forNestedChartAdjustment);
+            if (!attributes.HasValue)
             {
                 if (isDestinationReserved?.Invoke(candidatePath) != true)
                 {
@@ -1453,7 +1455,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             else
             {
                 result.FinalPath = candidatePath;
-                if (LongPathFileSystem.DirectoryExists(candidatePath))
+                if ((attributes.Value & FileAttributes.Directory) != 0)
                 {
                     if (!string.IsNullOrWhiteSpace(logCategory))
                     {
@@ -1462,6 +1464,11 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                 }
                 else
                 {
+                    if (forNestedChartAdjustment && (attributes.Value & FileAttributes.ReparsePoint) != 0)
+                    {
+                        // 宛先リンクが元譜面を指す場合、別の空き名への移動でもリンクが切れます。
+                        throw new IOException("Nested chart adjustment destination is a file reparse point: " + candidatePath);
+                    }
                     result.EncounteredFileCollision = true;
                     if (!string.IsNullOrWhiteSpace(logCategory))
                     {
@@ -1469,18 +1476,23 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                     }
                     if (string.IsNullOrWhiteSpace(result.SourceHash))
                     {
-                        result.SourceHash = TryComputeFileMd5ForPath(sourcePath, logCategory, logInfo);
+                        result.SourceHash = ReadMd5ForComparison(sourcePath);
                     }
-                    string destinationHash = TryComputeFileMd5ForPath(candidatePath, logCategory, logInfo);
+                    string destinationHash = ReadMd5ForComparison(candidatePath);
                     if (!string.IsNullOrWhiteSpace(result.SourceHash) && !string.IsNullOrWhiteSpace(destinationHash))
                     {
                         if (result.SourceHash.Equals(destinationHash, StringComparison.OrdinalIgnoreCase))
                         {
-                            result.DuplicateMatched = true;
-                            result.DuplicatePath = candidatePath;
-                            return result;
+                            string existingPath = GetReusableDestination(candidatePath);
+                            if (existingPath != null)
+                            {
+                                result.FinalPath = existingPath;
+                                result.DuplicateMatched = true;
+                                result.DuplicatePath = existingPath;
+                                return result;
+                            }
                         }
-                        result.AnyHashDifferent = true;
+                        else { result.AnyHashDifferent = true; }
                     }
                     else
                     {
@@ -1495,6 +1507,38 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             candidatePath = BuildPathWithSuffix(requestedPath, suffix);
             suffix++;
         }
+
+        string ReadMd5ForComparison(string path) => forNestedChartAdjustment
+            ? ComputeFileMd5ForPath(path)
+            : TryComputeFileMd5ForPath(path, logCategory, logInfo);
+
+        string GetReusableDestination(string path)
+        {
+            try
+            {
+                string actualPath = LongPathFileSystem.ResolveExistingFileName(path);
+                return string.Equals(Path.GetExtension(actualPath), Path.GetExtension(requestedPath), StringComparison.OrdinalIgnoreCase) ? actualPath : null;
+            }
+            catch (Exception ex) when (!forNestedChartAdjustment && ex is (IOException or UnauthorizedAccessException or SecurityException))
+            {
+                if (!string.IsNullOrWhiteSpace(logCategory))
+                {
+                    logInfo?.Invoke(logCategory + " destination_name_unavailable path=" + path + " error=" + ex.Message);
+                }
+                return null;
+            }
+        }
+    }
+
+    private static FileAttributes? ReadCollisionAttributes(string path, bool forNestedChartAdjustment)
+    {
+        if (!forNestedChartAdjustment)
+        {
+            if (!LongPathFileSystem.EntryExists(path)) { return null; }
+            return LongPathFileSystem.DirectoryExists(path) ? FileAttributes.Directory : FileAttributes.Normal;
+        }
+        try { return LongPathFileSystem.GetAttributes(path); }
+        catch (Exception failure) when (LongPathFileSystem.IsNotFoundFailure(failure)) { return null; }
     }
 
     public string GetNonConflictingPathWithSuffix(string requestedPath)
@@ -1524,18 +1568,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         }
         try
         {
-            using var md5 = MD5.Create();
-            byte[] hashBytes;
-            using (FileStream inputStream = LongPathFileSystem.OpenRead(filePath))
-            {
-                hashBytes = md5.ComputeHash(inputStream);
-            }
-            var stringBuilder = new StringBuilder();
-            foreach (byte b in hashBytes)
-            {
-                stringBuilder.Append(b.ToString("x2"));
-            }
-            return stringBuilder.ToString();
+            return ComputeFileMd5ForPath(filePath);
         }
         catch (Exception ex) when (ex is DirectoryNotFoundException || ex is FileNotFoundException || ex is IOException || ex is PathTooLongException || ex is SecurityException || ex is UnauthorizedAccessException)
         {
@@ -1545,6 +1578,22 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             }
             return null;
         }
+    }
+
+    private static string ComputeFileMd5ForPath(string filePath)
+    {
+        using var md5 = MD5.Create();
+        byte[] hashBytes;
+        using (FileStream inputStream = LongPathFileSystem.OpenRead(filePath))
+        {
+            hashBytes = md5.ComputeHash(inputStream);
+        }
+        var stringBuilder = new StringBuilder();
+        foreach (byte b in hashBytes)
+        {
+            stringBuilder.Append(b.ToString("x2"));
+        }
+        return stringBuilder.ToString();
     }
 
     private string TryGetSourceHashForInvalidExtensionRename(ChartFile sourceFile)

@@ -461,6 +461,31 @@ public sealed class PortableSettingsPersistenceTests
     private static void AssertCollectionSources(Settings settings, params (string Id, bool IsEnabled)[] expected)
         => CollectionAssert.AreEqual(expected, BmsCollectionSource.Decode(settings.BmsCollectionSources).Select(source => (source.Id, source.IsEnabled)).ToArray());
 
+    /// <summary>旧設定の欠損キーは無効化OFF・移動ONで読み、反転した値を新しいreaderと操作スナップショットへ渡します。誤った既定値、二項目の取り違え、捕捉済みの値の更新を検出します。</summary>
+    [TestMethod]
+    public void NestedChartIntakeRoundTripsBothSettings()
+    {
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config());
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsFalse(settings.DisableZeroNoteNestedCharts);
+        Assert.IsTrue(settings.MoveNestedChartsWithMissingAudio);
+        var before = BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+
+        settings.DisableZeroNoteNestedCharts = true;
+        settings.MoveNestedChartsWithMissingAudio = false;
+        settings.Save();
+
+        Settings fresh = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsTrue(fresh.DisableZeroNoteNestedCharts);
+        Assert.IsFalse(fresh.MoveNestedChartsWithMissingAudio);
+        var after = BmsLibraryOptionsSnapshot.CreateCurrent(fresh);
+        Assert.IsTrue(after.DisableZeroNoteNestedCharts);
+        Assert.IsFalse(after.MoveNestedChartsWithMissingAudio);
+        Assert.IsFalse(before.DisableZeroNoteNestedCharts);
+        Assert.IsTrue(before.MoveNestedChartsWithMissingAudio);
+    }
+
     /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>
     // 引数は検査する設定キー。もう一方のキーは既定99のまま変わらないことも確認する。
     [TestMethod]

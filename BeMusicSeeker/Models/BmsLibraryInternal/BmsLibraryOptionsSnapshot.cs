@@ -51,6 +51,12 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool KeepInstallablePackagesPending { get; init; }
 
+    /// <summary>取り込み時に、音源が見つからない0ノーツのサブフォルダ譜面を無効化するかを固定します。</summary>
+    public bool DisableZeroNoteNestedCharts { get; init; }
+
+    /// <summary>音源が見つからないサブフォルダ譜面を、楽曲パッケージの基点で音源充足率が改善する場合に基点直下へ移動するかを、取り込み開始時に固定します。</summary>
+    public bool MoveNestedChartsWithMissingAudio { get; init; } = true;
+
     /// <summary>同じ取り込み操作の分類に使う全使用リソースの必須設定です。</summary>
     public bool RequireCompleteUsedResourcesForAutoInstall { get; init; }
 
@@ -174,6 +180,8 @@ internal sealed record BmsLibraryOptionsSnapshot
             DeletePendingPackageSourceAfterInstall = settings.DeletePendingPackageSourceAfterInstall,
             ShowNewPackageInstallConfirmMsg = settings.ShowNewPackageInstallConfirmMsg,
             KeepInstallablePackagesPending = settings.KeepInstallablePackagesPending,
+            DisableZeroNoteNestedCharts = settings.DisableZeroNoteNestedCharts,
+            MoveNestedChartsWithMissingAudio = settings.MoveNestedChartsWithMissingAudio,
             RequireCompleteUsedResourcesForAutoInstall = settings.RequireCompleteUsedResourcesForAutoInstall,
             AutoApplyAmbiguousInstallDestination = settings.AutoApplyAmbiguousInstallDestination,
             AutoInstallAfterAutomaticEstimation = settings.AutoInstallAfterAutomaticEstimation,
