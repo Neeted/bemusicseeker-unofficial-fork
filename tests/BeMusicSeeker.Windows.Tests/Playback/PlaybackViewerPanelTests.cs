@@ -424,10 +424,10 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(SkinPixels.Capture(surface, width, height).DiffersFrom(solid, new Int32Rect(0, 0, width, height)),
                     "同じ曲位置でノーツの外観が変わります。");
 
-                SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_ninth,
-                    expected with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth });
-                SelectSkin("HeldLongExplosionSkin", Resources.Playback_viewer_skin_smog_star,
-                    expected with { HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar });
+                SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_standard,
+                    expected with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard });
+                SelectSkin("HeldLongExplosionSkin", Resources.Playback_viewer_skin_none,
+                    expected with { HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None });
                 SelectSkin("JudgmentSkin", Resources.Playback_viewer_skin_tricolor_static,
                     expected with { JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic });
                 var endLines = (CheckBox)editor.FindName("ShowDoubleLongEnds");

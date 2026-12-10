@@ -277,13 +277,13 @@ internal sealed record PlaybackChartViewerSettings
     public bool ShowHitExplosion { get; init; } = true;
 
     /// <summary>配送された判定点に描く通常ボムです。</summary>
-    public PlaybackChartViewerHitExplosionSkin HitExplosionSkin { get; init; }
+    public PlaybackChartViewerHitExplosionSkin HitExplosionSkin { get; init; } = PlaybackChartViewerHitExplosionSkin.Ninth;
 
     /// <summary>演奏表示で配送済みのLNを保持している間のボムです。</summary>
-    public PlaybackChartViewerHeldLongExplosionSkin HeldLongExplosionSkin { get; init; }
+    public PlaybackChartViewerHeldLongExplosionSkin HeldLongExplosionSkin { get; init; } = PlaybackChartViewerHeldLongExplosionSkin.SmogStar;
 
-    /// <summary>ボムが最も広がったときの直径のDIPです。</summary>
-    public double BombDiameter { get; init; } = 100;
+    /// <summary>通常ボムの最大径のDIPです。保持ボムは素材の直径比で描きます。</summary>
+    public double BombDiameter { get; init; } = 80.8;
 
     /// <summary>演奏表示のキービームを表示します。</summary>
     public bool ShowKeyBeam { get; init; } = true;
@@ -295,7 +295,7 @@ internal sealed record PlaybackChartViewerSettings
     public bool ShowJudgmentText { get; init; } = true;
 
     /// <summary>PMS以外で使う判定文字と数字の外観です。</summary>
-    public PlaybackChartViewerJudgmentSkin JudgmentSkin { get; init; }
+    public PlaybackChartViewerJudgmentSkin JudgmentSkin { get; init; } = PlaybackChartViewerJudgmentSkin.Tricolor;
 
     /// <summary>判定文字とコンボ全体の中心を正の値で上へ動かすDIPです。</summary>
     public double JudgmentOffsetY { get; init; }

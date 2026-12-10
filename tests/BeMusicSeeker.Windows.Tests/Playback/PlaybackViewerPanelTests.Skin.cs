@@ -56,6 +56,7 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackChartViewerSettings held = SkinProbe.Settings with
             {
                 ShowHitExplosion = true,
+                HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
                 HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
                 BombDiameter = 165,
             };
@@ -180,6 +181,40 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
+    /// <summary>桁数が変わっても判定の見える範囲を面の中央に揃え、面を狭めても同じ幅で外側へ表示します。</summary>
+    [TestMethod]
+    public void ViewerCentersVisibleJudgmentAcrossNarrowLanes()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(4, 1), .. Enumerable.Repeat(SkinTap(4, 2), 9)]);
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            {
+                ShowJudgmentText = true,
+                JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic,
+            };
+            PlaybackChartViewerSettings narrow = settings with { KeyWidth = 5, BlackKeyWidth = 5, ScratchWidth = 5 };
+            foreach (double position in new[] { 1.04, 2.04 })
+            {
+                (int Left, int Right) normalBounds = VisibleColumns(settings);
+                (int Left, int Right) narrowBounds = VisibleColumns(narrow);
+                Assert.AreEqual(normalBounds, narrowBounds, "プレイ面の幅を変えても同じ判定を同じ幅で表示します。");
+                Assert.AreEqual(chart.Width / 2d, (normalBounds.Left + normalBounds.Right) / 2d, 1,
+                    "判定文字と現在のコンボを合わせた可視範囲が中央に揃います。");
+
+                (int Left, int Right) VisibleColumns(PlaybackChartViewerSettings active)
+                {
+                    SkinPixels visible = chart.Render(position, active);
+                    SkinPixels hidden = chart.Render(position, active with { ShowJudgmentText = false });
+                    int[] columns = Enumerable.Range(0, chart.Width)
+                        .Where(x => visible.DiffersFrom(hidden, new Int32Rect(x, 0, 1, SkinProbe.Height))).ToArray();
+                    Assert.IsNotEmpty(columns);
+                    return (columns[0], columns[^1] + 1);
+                }
+            }
+        });
+    }
+
     /// <summary>PMSの三群は選択素材に影響されず、最新群が変わっても文字上端を揃え、末尾のコンボだけを移動します。</summary>
     [TestMethod]
     public void ViewerPopnKeepsLabelsAlignedWhenTheComboMoves()
@@ -200,14 +235,14 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackChartViewerSettings hidden = settings with { ShowJudgmentText = false };
             SkinPixels firstWithoutJudgments = chart.Render(1.12, hidden);
             SkinPixels movedWithoutJudgments = chart.Render(1.23, hidden);
-            var groupRows = chart.Layout.JudgmentGroups.Select(group =>
+            (int[] First, int[] Moved)[] groupRows = chart.Layout.JudgmentGroups.Select(group =>
             {
                 int center = chart.Left + (int)group.Center;
                 int width = (int)(group.Width / 2);
                 var strip = new Int32Rect(center - width / 2, 0, width, SkinProbe.Height);
                 return (First: first.ChangedRows(firstWithoutJudgments, strip), Moved: moved.ChangedRows(movedWithoutJudgments, strip));
             }).ToArray();
-            foreach (var group in groupRows)
+            foreach ((int[] First, int[] Moved) group in groupRows)
             {
                 Assert.IsNotEmpty(group.First);
                 Assert.IsNotEmpty(group.Moved);

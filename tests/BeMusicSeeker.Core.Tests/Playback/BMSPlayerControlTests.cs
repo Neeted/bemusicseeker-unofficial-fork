@@ -450,6 +450,7 @@ public sealed class BMSPlayerControlTests
             ShowKeyBeam = true,
             ShowHitGlow = true,
             ShowHitExplosion = true,
+            HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
             HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
             ShowJudgmentText = true,
         };

@@ -5163,12 +5163,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_judgment_skin" xml:space="preserve"><value>判定文字</value></data>
   <data name="Playback_viewer_double_long_ends" xml:space="preserve"><value>LN終端を二重線で表示</value></data>
   <data name="Playback_viewer_skin_solid" xml:space="preserve"><value>単色</value></data>
-  <data name="Playback_viewer_skin_standard" xml:space="preserve"><value>標準</value></data>
+  <data name="Playback_viewer_skin_standard" xml:space="preserve"><value>Original</value></data>
   <data name="Playback_viewer_skin_none" xml:space="preserve"><value>なし</value></data>
   <data name="Playback_viewer_skin_default" xml:space="preserve"><value>Default</value></data>
   <data name="Playback_viewer_skin_pastel" xml:space="preserve"><value>Pastel</value></data>
   <data name="Playback_viewer_skin_light" xml:space="preserve"><value>Light</value></data>
-  <data name="Playback_viewer_skin_ninth" xml:space="preserve"><value>ninth(100%)</value></data>
+  <data name="Playback_viewer_skin_ninth" xml:space="preserve"><value>ninth</value></data>
   <data name="Playback_viewer_skin_smog_star" xml:space="preserve"><value>Smog-Star</value></data>
   <data name="Playback_viewer_skin_default_static" xml:space="preserve"><value>Default (Not glow)</value></data>
   <data name="Playback_viewer_skin_tricolor" xml:space="preserve"><value>Tricolor</value></data>

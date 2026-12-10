@@ -12,6 +12,8 @@ internal sealed class PlaybackChartViewerSkin
 {
     private static readonly Typeface JudgmentTypeface = new(
         new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
+    private static readonly Typeface PopnTypeface = new(
+        JudgmentTypeface.FontFamily, FontStyles.Normal, FontWeights.Black, FontStretches.Normal);
     private static readonly Lazy<DrawingGroup> Bomb = new(CreateBomb);
     private static readonly Brush WhiteKeyBeam = Beam(0x4f, 0x9f, 0xff);
     private static readonly Brush BlackKeyBeam = Beam(0x9f, 0xfe, 0xff);
@@ -32,6 +34,7 @@ internal sealed class PlaybackChartViewerSkin
     ]);
 
     private readonly Geometry?[] digits = new Geometry?[10];
+    private readonly Geometry?[] popnDigits = new Geometry?[10];
     private (string Text, Geometry Outline)? label;
     private (string Text, DrawingGroup Outline)? popnLabel;
     private double glyphDpi;
@@ -89,23 +92,26 @@ internal sealed class PlaybackChartViewerSkin
         }
 
         double maxDiameter = settings.BombDiameter;
+        // 素材の中心と判定線下端の差は両ボムとも8.5 pxです。直径の調整とは独立です。
+        double centerY = judge - 8.5 * PlaybackChartViewerSprites.HowanPixel;
         if (held || settings.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth)
         {
+            double size = held ? maxDiameter * (265d / 269) : maxDiameter;
             PlaybackChartViewerSprites.DrawBomb(dc, held ? effect.HeldBombAge : effect.HitAge, held,
-                new Rect(center - maxDiameter / 2, judge - maxDiameter / 2, maxDiameter, maxDiameter));
+                new Rect(center - size / 2, centerY - size / 2, size, size));
             return;
         }
 
         double progress = effect.HitAge / PlaybackChartViewerEffectAt.BombSeconds;
         double diameter = maxDiameter * (1 - 0.42 * (1 - progress) * (1 - progress));
         dc.PushOpacity(1 - progress * progress);
-        dc.PushTransform(new MatrixTransform(diameter, 0, 0, diameter, center, judge));
+        dc.PushTransform(new MatrixTransform(diameter, 0, 0, diameter, center, centerY));
         dc.DrawDrawing(Bomb.Value);
         dc.Pop();
         dc.Pop();
     }
 
-    /// <summary>群中央に判定を描き、拡縮や上下補正を適用して譜面の外周に収めます。</summary>
+    /// <summary>面・群の中央に判定を描きます。倍率と上下補正を適用し、横方向は譜面枠まで広がります。</summary>
     internal void DrawJudgments(DrawingContext dc, PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout,
         Rect laneBounds, double xScale, string text, double pixelsPerDip)
     {
@@ -118,6 +124,7 @@ internal sealed class PlaybackChartViewerSkin
         {
             glyphDpi = pixelsPerDip;
             Array.Clear(digits);
+            Array.Clear(popnDigits);
             label = null;
             popnLabel = null;
         }
@@ -135,11 +142,8 @@ internal sealed class PlaybackChartViewerSkin
             return;
         }
 
-        const double height = 35;
-        const double gap = 3;
-        double labelWidth = sprites is null ? 77 : sprites.LabelRatio * height;
-        double digitWidth = sprites is null ? 17 : sprites.DigitRatio * height;
-        double centerY = frame.Projection.Judge - 86 - frame.Settings.JudgmentOffsetY + height / 2;
+        double judge = frame.Projection.Judge - frame.Settings.JudgmentOffsetY;
+        double scale = frame.Settings.JudgmentScalePercent / 100;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
         {
@@ -149,31 +153,30 @@ internal sealed class PlaybackChartViewerSkin
                 combo.TryFormat(number, out digitCount, provider: CultureInfo.InvariantCulture);
             }
 
-            double width = labelWidth + (digitCount > 0 ? gap + digitWidth * digitCount : 0);
             double center = laneBounds.Left + layout.JudgmentGroups[judgment.Group].Center * xScale;
-            double scale = Math.Min(frame.Settings.JudgmentScalePercent / 100,
-                Math.Min(CenteredWidth(laneBounds, center) / width, laneBounds.Height / height));
-            double top = Math.Clamp(centerY - height * scale / 2, laneBounds.Top, Math.Max(laneBounds.Top, laneBounds.Bottom - height * scale));
-            double left = center - width * scale / 2;
-            var labelBounds = new Rect(left, top, labelWidth * scale, height * scale);
-            var digitBounds = new Rect(left + (labelWidth + gap) * scale, top, digitWidth * scale, height * scale);
             if (sprites != null)
             {
                 bool animated = style is PlaybackChartViewerJudgmentSkin.Default or PlaybackChartViewerJudgmentSkin.Tricolor;
-                sprites.Draw(dc, judgment.Age, animated, labelBounds, digitBounds, number[..digitCount]);
+                sprites.Draw(dc, judgment.Age, animated, number[..digitCount], center, judge, laneBounds.Height, scale);
+                continue;
             }
-            else
-            {
-                if (label is not { } cached || text != cached.Text)
-                {
-                    cached = (text, Outline(text));
-                    label = cached;
-                }
 
-                Brush brush = ((int)(judgment.Age / 0.0625) & 1) == 0 ? JudgmentBluePink : JudgmentRedGreen;
-                DrawGlyph(dc, cached.Outline, brush, labelBounds);
-                DrawDigits(dc, number[..digitCount], brush, digitBounds);
+            if (label is not { } cached || text != cached.Text)
+            {
+                cached = (text, Outline(text, JudgmentTypeface));
+                label = cached;
             }
+
+            const double height = 35, labelWidth = 77, digitWidth = 17, gap = 3;
+            double glyphScale = Math.Min(scale, laneBounds.Height / height);
+            double width = labelWidth + (digitCount > 0 ? gap + digitWidth * digitCount : 0);
+            double left = center - width * glyphScale / 2;
+            double centerY = judge - 86 + height / 2;
+            double top = Math.Clamp(centerY - height * glyphScale / 2, 0, Math.Max(0, laneBounds.Height - height * glyphScale));
+            Brush brush = ((int)(judgment.Age / 0.0625) & 1) == 0 ? JudgmentBluePink : JudgmentRedGreen;
+            DrawGlyph(dc, cached.Outline, brush, new Rect(left, top, labelWidth * glyphScale, height * glyphScale));
+            DrawDigits(dc, number[..digitCount], brush,
+                new Rect(left + (labelWidth + gap) * glyphScale, top, digitWidth * glyphScale, height * glyphScale), false);
         }
     }
 
@@ -191,36 +194,14 @@ internal sealed class PlaybackChartViewerSkin
             popnLabel = cached;
         }
 
-        const double labelWidth = 98;
-        const double letterHeight = 19;
-        const double digitWidth = 16;
-        const double digitTop = 20;
-        const double fullHeight = digitTop + letterHeight;
+        const double labelWidth = 58.8, letterHeight = 11.4;
+        const double digitWidth = 8.8, digitHeight = 10.45, digitTop = 12.475;
+        const double fullHeight = digitTop + digitHeight;
+        // コンボが移動しても全群の判定文字の上端と倍率を保ちます。
+        double scale = Math.Min(frame.Settings.JudgmentScalePercent / 100, laneBounds.Height / fullHeight);
+        double top = Math.Clamp(frame.Projection.Judge - 54 - frame.Settings.JudgmentOffsetY, 0,
+            Math.Max(0, laneBounds.Height - fullHeight * scale));
         Span<char> number = stackalloc char[20];
-        int digitCount = 0;
-        foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
-        {
-            if (judgment.Combo is long combo)
-            {
-                combo.TryFormat(number, out digitCount, provider: CultureInfo.InvariantCulture);
-                break;
-            }
-        }
-
-        double availableWidth = laneBounds.Width;
-        double previousCenter = double.NegativeInfinity;
-        foreach (PlaybackChartViewerLaneSpan group in layout.JudgmentGroups)
-        {
-            double center = laneBounds.Left + group.Center * xScale;
-            availableWidth = Math.Min(availableWidth, Math.Min(CenteredWidth(laneBounds, center), center - previousCenter));
-            previousCenter = center;
-        }
-
-        // コンボを描く群や桁数にかかわらず、全群が同じ倍率と文字上端を使います。
-        double scale = Math.Min(frame.Settings.JudgmentScalePercent / 100,
-            Math.Min(availableWidth / labelWidth, laneBounds.Height / fullHeight));
-        double top = Math.Clamp(frame.Projection.Judge - 74 - frame.Settings.JudgmentOffsetY, laneBounds.Top,
-            Math.Max(laneBounds.Top, laneBounds.Bottom - fullHeight * scale));
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
         {
             double center = laneBounds.Left + layout.JudgmentGroups[judgment.Group].Center * xScale;
@@ -231,29 +212,28 @@ internal sealed class PlaybackChartViewerSkin
                 dc.Pop();
             }
 
-            if (judgment.Combo.HasValue && digitCount > 0)
+            if (judgment.Combo is long combo)
             {
-                double width = Math.Min(digitWidth * scale, availableWidth / digitCount);
+                combo.TryFormat(number, out int digitCount, provider: CultureInfo.InvariantCulture);
+                double width = digitWidth * scale;
                 DrawDigits(dc, number[..digitCount], Brushes.White,
-                    new Rect(center - width * digitCount / 2, top + digitTop * scale, width, letterHeight * scale));
+                    new Rect(center - width * digitCount / 2, top + digitTop * scale, width, digitHeight * scale), true);
             }
         }
     }
-
-    private static double CenteredWidth(Rect bounds, double center)
-        => 2 * Math.Min(center - bounds.Left, bounds.Right - center);
 
     private DrawingGroup BuildPopnLabel(string text)
     {
         var drawing = new DrawingGroup();
         using (DrawingContext dc = drawing.Open())
         {
+            double x = 0;
             for (int i = 0; i < text.Length; i++)
             {
-                FormattedText letter = FormatGlyph(text[i].ToString());
-                double x = FormatGlyph(text[..(i + 1)]).WidthIncludingTrailingWhitespace - letter.WidthIncludingTrailingWhitespace;
+                FormattedText letter = FormatGlyph(text[i].ToString(), text[i] == '!' ? JudgmentTypeface : PopnTypeface);
                 Brush brush = PopnLetters.Value[Math.Min(i, PopnLetters.Value.Length - 1)];
                 dc.DrawGeometry(brush, null, letter.BuildGeometry(new Point(x, 0)));
+                x += letter.WidthIncludingTrailingWhitespace;
             }
         }
 
@@ -261,11 +241,12 @@ internal sealed class PlaybackChartViewerSkin
         return drawing;
     }
 
-    private void DrawDigits(DrawingContext dc, ReadOnlySpan<char> number, Brush brush, Rect bounds)
+    private void DrawDigits(DrawingContext dc, ReadOnlySpan<char> number, Brush brush, Rect bounds, bool popn)
     {
+        Geometry?[] cache = popn ? popnDigits : digits;
         foreach (char digit in number)
         {
-            Geometry outline = digits[digit - '0'] ??= Outline(digit.ToString());
+            Geometry outline = cache[digit - '0'] ??= Outline(digit.ToString(), popn ? PopnTypeface : JudgmentTypeface);
             DrawGlyph(dc, outline, brush, bounds);
             bounds.X += bounds.Width;
         }
@@ -310,12 +291,12 @@ internal sealed class PlaybackChartViewerSkin
         return drawing;
     }
 
-    private FormattedText FormatGlyph(string text)
-        => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, JudgmentTypeface, 40, Brushes.White, glyphDpi);
+    private FormattedText FormatGlyph(string text, Typeface typeface)
+        => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 40, Brushes.White, glyphDpi);
 
-    private Geometry Outline(string text)
+    private Geometry Outline(string text, Typeface typeface)
     {
-        Geometry outline = FormatGlyph(text).BuildGeometry(new Point());
+        Geometry outline = FormatGlyph(text, typeface).BuildGeometry(new Point());
         outline.Freeze();
         return outline;
     }

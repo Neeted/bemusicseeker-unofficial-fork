@@ -18,7 +18,7 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
     /// <summary>ボムが見える秒数です。</summary>
     internal const double BombSeconds = 0.25;
 
-    /// <summary>ninth(100%) のボムが見える秒数です。</summary>
+    /// <summary>ninth のボムが見える秒数です。</summary>
     internal const double NinthBombSeconds = 0.15;
 }
 

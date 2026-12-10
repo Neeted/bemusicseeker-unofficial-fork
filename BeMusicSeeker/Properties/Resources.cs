@@ -4113,7 +4113,7 @@ public class Resources
     /// <summary>単色ノーツの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_solid => ResourceManager.GetString("Playback_viewer_skin_solid", resourceCulture);
 
-    /// <summary>標準の演出の選択肢の表示名を取得します。</summary>
+    /// <summary>Originalの演出の選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_standard => ResourceManager.GetString("Playback_viewer_skin_standard", resourceCulture);
 
     /// <summary>保持ボムなしの選択肢の表示名を取得します。</summary>
@@ -4128,7 +4128,7 @@ public class Resources
     /// <summary>Lightの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_light => ResourceManager.GetString("Playback_viewer_skin_light", resourceCulture);
 
-    /// <summary>ninth(100%)の選択肢の表示名を取得します。</summary>
+    /// <summary>ninthの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_ninth => ResourceManager.GetString("Playback_viewer_skin_ninth", resourceCulture);
 
     /// <summary>Smog-Starの選択肢の表示名を取得します。</summary>

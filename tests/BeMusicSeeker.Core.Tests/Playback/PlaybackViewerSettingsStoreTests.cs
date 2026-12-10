@@ -38,13 +38,21 @@ public sealed class PlaybackViewerSettingsStoreTests
         AssertSkinDefaults(legacyPreferences.Chart);
 
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
-            {"Chart":{"NoteThickness":4,"ShowJudgmentText":false,"ShowHitGlow":false}}
+            {"Chart":{"NoteThickness":4,"ShowJudgmentText":false,"ShowHitGlow":false,
+                      "HitExplosionSkin":0,"HeldLongExplosionSkin":0,"JudgmentSkin":0,
+                      "BombDiameter":100,"JudgmentOffsetY":15,"JudgmentScalePercent":130}}
             """));
         Settings withLegacySkin = TestSettingsFactory.OpenSettings(path);
         PlaybackChartViewerSettings legacySkin = new SettingsPlaybackSettingsStore(() => withLegacySkin).LoadViewerPreferences().Chart;
         Assert.AreEqual(4d, legacySkin.NoteThickness);
         Assert.IsFalse(legacySkin.ShowJudgmentText);
         Assert.IsFalse(legacySkin.ShowHitGlow);
+        Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Standard, legacySkin.HitExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.None, legacySkin.HeldLongExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Standard, legacySkin.JudgmentSkin);
+        Assert.AreEqual(100d, legacySkin.BombDiameter);
+        Assert.AreEqual(15d, legacySkin.JudgmentOffsetY);
+        Assert.AreEqual(130d, legacySkin.JudgmentScalePercent);
 
         var requested = new PlaybackViewerPreferences
         {
@@ -130,9 +138,9 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.IsTrue(chart.ShowJudgmentText);
         Assert.IsTrue(chart.ShowHitGlow);
         Assert.AreEqual(PlaybackChartViewerNoteSkin.Solid, chart.NoteSkin);
-        Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Standard, chart.HitExplosionSkin);
-        Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.None, chart.HeldLongExplosionSkin);
-        Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Standard, chart.JudgmentSkin);
+        Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Ninth, chart.HitExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.SmogStar, chart.HeldLongExplosionSkin);
+        Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Tricolor, chart.JudgmentSkin);
         Assert.IsFalse(chart.ShowDoubleLongEnds);
     }
 }

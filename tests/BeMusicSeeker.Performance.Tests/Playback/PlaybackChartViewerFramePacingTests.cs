@@ -84,10 +84,11 @@ public sealed class PlaybackChartViewerFramePacingTests
                 {
                     ReportDrawing(withJudgment with
                     {
-                        NoteSkin = PlaybackChartViewerNoteSkin.Light,
-                        HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Ninth,
-                        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Tricolor,
-                    }, "Light, ninth(100%), Tricolor");
+                        NoteSkin = PlaybackChartViewerNoteSkin.Solid,
+                        HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
+                        HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
+                        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,
+                    }, "Solid, Original bomb and judgment");
                 }
 
                 void ReportDrawing(PlaybackChartViewerSettings settings, string condition)
