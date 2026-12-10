@@ -5168,7 +5168,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_skin_default" xml:space="preserve"><value>Default</value></data>
   <data name="Playback_viewer_skin_pastel" xml:space="preserve"><value>Pastel</value></data>
   <data name="Playback_viewer_skin_light" xml:space="preserve"><value>Light</value></data>
-  <data name="Playback_viewer_pms_skin_simple" xml:space="preserve"><value>Simple (PMS)</value></data>
+  <data name="Playback_viewer_pms_skin_simple" xml:space="preserve"><value>Simple(PMS)</value></data>
   <data name="Playback_viewer_pms_skin_beat_default" xml:space="preserve"><value>Default (beat)</value></data>
   <data name="Playback_viewer_pms_skin_beat_simple" xml:space="preserve"><value>Simple (beat)</value></data>
   <data name="Playback_viewer_pms_skin_beat_pastel" xml:space="preserve"><value>Pastel (beat)</value></data>
