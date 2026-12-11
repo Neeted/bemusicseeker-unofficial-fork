@@ -56,6 +56,12 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>演奏軸で表示する各群の判定です。</summary>
     internal List<PlaybackChartViewerJudgmentAt> Judgments { get; } = [];
 
+    /// <summary>間引いた後に画面内へ描く注記の行です。</summary>
+    internal List<PlaybackChartViewerAnnotationAt> Annotations { get; } = [];
+
+    /// <summary>注記の区間ごとの候補を、描画のたびに確保せず使い回す作業領域です。</summary>
+    internal PlaybackChartViewerAnnotationCandidate[] AnnotationBuckets { get; set; } = [];
+
     /// <summary>グローを描く場合の、小節頭を起点とする現在の拍内位相です。</summary>
     internal double? GlowPhase { get; set; }
 
@@ -96,12 +102,13 @@ internal sealed class PlaybackChartViewerFrame
         HeldLongs.Clear();
         Effects.Clear();
         Judgments.Clear();
+        Annotations.Clear();
         GlowPhase = null;
     }
 }
 
 /// <summary>採用済みの譜面から作る変更不能な表示索引です。表示方式や設定の切替では作り直しません。</summary>
-internal sealed class PlaybackChartViewerData
+internal sealed partial class PlaybackChartViewerData
 {
     /// <summary>基準BPMのOFFで使う固定BPMです。</summary>
     /// <remarks>LR2が緑数字固定で `150 / 基準BPM` を速度倍率とし、固定しない場合を倍率1とする扱いに合わせます。</remarks>
@@ -256,7 +263,23 @@ internal sealed class PlaybackChartViewerData
         foreach (((int lane, PlaybackChartViewerMarkKind kind), List<PlaybackChartViewerMark> group) in markGroups)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            points[i++] = new PlaybackChartViewerPointIndex(lane, kind, group, cancellationToken);
+            var index = new PlaybackChartViewerPointIndex(lane, kind, group, cancellationToken);
+            points[i++] = index;
+            switch (kind)
+            {
+                case PlaybackChartViewerMarkKind.Measure:
+                    measureIndex = index;
+                    break;
+                case PlaybackChartViewerMarkKind.Scroll:
+                    scrollIndex = index;
+                    break;
+                case PlaybackChartViewerMarkKind.Stop:
+                    stopIndex = index;
+                    break;
+                case PlaybackChartViewerMarkKind.Bpm:
+                    bpmIndex = index;
+                    break;
+            }
         }
 
         void AddMark(int lane, PlaybackChartViewerMarkKind kind, PlaybackChartViewerPoint point, double value = 0)
@@ -395,6 +418,8 @@ internal sealed class PlaybackChartViewerData
         {
             index.Collect(view, start, upper, frame, showsPmsNoteBands);
         }
+
+        CollectAnnotations(view, start, upper, frame);
 
         if (view.Mode == PlaybackChartViewerMode.Beat && settings.MeasureLineThickness > 0)
         {

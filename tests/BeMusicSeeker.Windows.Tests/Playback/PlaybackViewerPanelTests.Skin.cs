@@ -455,6 +455,53 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>
+    /// 小節線の上に1 DIPごとにSTOPが並ぶ時間軸の譜面を、物理画素行の中と数行先の位置で描きます。
+    /// どのフレームでも小節線の行に白い小節番号があり、同じ点のSTOPの紫の文字がその右に並ぶことを確認します。
+    /// 描画側に重なりの判定を残してSTOPに小節番号を隠させる誤りと、まとめた行の並びを崩す誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void ViewerDrawsMeasureNumberAmongDenseStopsBesideItsStop()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const double scale = 1.25;
+            PlaybackDisplayControl[] stops = [.. Enumerable.Range(0, 31).Select(dip =>
+                new PlaybackDisplayControl(SkinPoint(1 + dip / 200d), PlaybackDisplayControlKind.Stop, 0.006))];
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [], measures: [new(1, SkinPoint(1))], controls: stops);
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with { Mode = PlaybackChartViewerMode.Time };
+            int textRight = (int)Math.Floor((chart.Left - 12) * scale);
+            foreach (double row in new[] { 130.125, 130.375, 130.625, 130.875, 133.5, 136.25, 139.75 })
+            {
+                SkinPixels image = chart.Render(chart.TimeAtRow(row, scale, settings), settings, scale);
+                int line = (int)Math.Floor(row);
+                int white = -1;
+                int purple = -1;
+                for (int y = line - (int)(6 * scale) - 1; y <= line + (int)(6 * scale) + 1; y++)
+                {
+                    for (int x = 0; x < textRight; x++)
+                    {
+                        uint pixel = image.At(x, y);
+                        uint red = pixel >> 16;
+                        uint green = (pixel >> 8) & 0xff;
+                        uint blue = pixel & 0xff;
+                        if (red >= 160 && green >= 160 && blue >= 160)
+                        {
+                            white = Math.Max(white, x);
+                        }
+                        else if (red >= 160 && blue >= 160 && green < 96)
+                        {
+                            purple = Math.Max(purple, x);
+                        }
+                    }
+                }
+
+                Assert.IsGreaterThanOrEqualTo(0, white, $"小節番号の文字がありません。row={row}");
+                Assert.IsGreaterThan(white, purple, $"STOPの文字が小節番号の右にありません。row={row}");
+            }
+        });
+    }
+
+    /// <summary>
     /// 小数倍率で譜面の原点が物理画素の途中にあるとき、通常LNの露出した終端を1/4画素ずつ進めても、
     /// 胴は終端を含む物理画素行から均一な胴色で描かれ、その上は背景のままです。端を被覆率で薄める誤りを検出します。
     /// </summary>

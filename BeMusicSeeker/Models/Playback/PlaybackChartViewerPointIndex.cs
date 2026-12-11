@@ -30,7 +30,7 @@ internal readonly record struct PlaybackChartViewerMarkAt(int Lane, PlaybackChar
     double Y, PlaybackChartViewerKey Key, double Value);
 
 /// <summary>画面に入る点を、レーン・種別から物理画素行ごとに取り出します。</summary>
-internal sealed class PlaybackChartViewerPointIndex
+internal sealed partial class PlaybackChartViewerPointIndex
 {
     private readonly PlaybackChartViewerMark[] time;
     private readonly PlaybackChartViewerMark[] beat;

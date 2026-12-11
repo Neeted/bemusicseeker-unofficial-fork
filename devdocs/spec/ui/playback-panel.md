@@ -134,7 +134,7 @@ LN胴と保持の強調は配置先の単色の各RGB成分をそれぞれ0.42�
 - 厚さは、0より大きい設定値に倍率を掛けて四捨五入した物理画素数とし、最小1画素です。0の線は描きません。基準位置から上へ、この画素数で描きます。PMSの頭は、厚さを整数にした画素数の3倍で、基準位置の上へ2倍分、下へ1倍分を描きます。保持の強調の縁の約1 DIPも同じ規則で整数にします。不可視ノーツの枠の太さも同じ規則で整数にし、向かい合う辺が重なるほど薄い頭では中を抜かずに全面を枠の色で描きます。
 - LN胴は揃えた上端から下端までを均一な濃さで描きます。上端と下端が同じ行になる胴は、下端の直上の1行に描きます。
 - 横の位置は、レーン背景・ノーツ・線・印の左右端をそれぞれ最も近い物理画素の境界に揃えます。正の幅は最小1画素です。両端を個別に丸めるため、同じ設定幅のレーン境界でも位置によって1画素異なることがあります。同じレーンのノーツは常に同じ画素幅で、頭の絵はその画素幅と厚さで用意します。
-- 小節番号・BPMなどの注記の文字は、対応する線と同じ行に揃えた位置へ描きます。注記どうしの重なりは揃える前の位置で判定し、揃えた位置の差で表示を切り替えません。
+- 小節番号・BPMなどの注記の文字は、対応する線と同じ行に揃えた位置へ描きます。表示する注記は[注記の間引き](#注記の間引き)で揃える前の譜面位置から決め、揃えた位置の差で表示を切り替えません。
 
 このため、移動は1物理画素単位で進みます。1フレームの移動が整数の画素数でない速度では、移動量が隣り合う2つの画素数の間で交互に変わります。たとえば約1.3画素なら1画素と2画素、1画素未満なら0画素と1画素です。
 
@@ -150,9 +150,21 @@ Ready後の鍵配置設定は採用した譜面のレーンモードに従いま
 
 配置は正規（既定）、MIRROR、RANDOM、R-RANDOM、数値指定を選べます。R-RANDOMは正規とMIRRORを外した両方向の循環です。数値指定は各列に来る元鍵の番号を左から順に入力します。5・7・9鍵は連続した数字、24鍵は空白またはカンマで区切る番号で入力します。重複、欠落、範囲外の指定は確定せず、直前の確定値を表示します。再生中にどの方式から数値指定へ切り替えても、その時点で各列に表示している元鍵の番号を、その側・鍵数の数列として保存します。次の曲を数値指定で始めると、該当する保存値を使い、未指定なら正規にします。RANDOMとR-RANDOMでは、表示された数列を選択してコピーできます。数列の左の再抽選ボタンを操作すると、その側だけを同じ方式で直前と異なる配置にします。自動配置は一回の再生、その側の方式変更、または再抽選時に確定し、シーク、反復、一時停止、面の切替や他の表示設定の変更で保持します。譜面がない間も方式を選べます。数列の表示と再抽選は対応する譜面の準備完了後に使えます。地雷と不可視の印も同じ対応で移動し、種別の色は維持します。配置は採用した譜面の枝と音声に影響しません。
 
-小節番号・BPM・SCROLL・STOPは別々に切り替えられ、いずれも既定オンです。小節番号は左の白い `#000` 形式、BPM値は右の緑、SCROLL倍率は左の黄、STOP秒数は左の紫で示します。設定をオフにしたイベントの印と文字を消し、小節番号をオフにしても小節線を保ちます。BPMはレーン右外、SCROLLとSTOPは左外に短線を置き、注記は短線よりさらに外側に表示します。小節線と拍補助線はレーン内に置き、小節番号はレーン左へ表示します。左の同時注記はまとめ、重なる文字を間引きます。文字は線の高さに合わせて動き、譜面の上下端では枠で切ります。不可視の既定はオフです。
+小節番号・BPM・SCROLL・STOPは別々に切り替えられ、いずれも既定オンです。小節番号は左の白い `#000` 形式、BPM値は右の緑、SCROLL倍率は左の黄、STOP秒数は左の紫で示します。設定をオフにしたイベントの印と文字を消し、小節番号をオフにしても小節線を保ちます。BPMはレーン右外、SCROLLとSTOPは左外に短線を置き、注記は短線よりさらに外側に表示します。小節線と拍補助線はレーン内に置き、小節番号はレーン左へ表示します。同じ位置の左の注記はまとめ、重なる文字は[注記の間引き](#注記の間引き)に従って間引きます。文字は線の高さに合わせて動き、譜面の上下端では枠で切ります。不可視の既定はオフです。
 
 beat 10・14鍵では全軸で小節線・拍補助線・判定線をプレイ面ごとに描き、中央の間隔には描きません。外側の印・注記とBGAの配置は、間隔を含めた譜面の自然幅に従います。48鍵の中央は単一の白い境界線を使います。
+
+##### 注記の間引き
+
+左の注記（小節番号・SCROLL・STOP）と右の注記（BPM）は、側ごとに文字の高さ12 DIP未満へ近づく行を間引きます。どの注記を表示するかは譜面上の位置と表示の尺度だけで決め、再生位置、画面の上下端、物理画素行によって変えません。STOPやSCROLLが密集する譜面でも、スクロール中に表示する注記が入れ替わらないようにするためです。
+
+- 優先は高い順に、小節番号、SCROLL、STOPです。右はBPMだけです。設定でオフにした種類は候補に含めません。
+- 各注記の譜面座標にその軸の尺度を掛けたDIP位置を、0から12 DIPごとの区間に分けます。区間は再生位置によって動きません。
+- 各区間では、優先が最も高い種類の注記のうち最も上にあるものを代表にします。同じ位置で並ぶ場合は時刻と拍の大きい方です。代表と同じ時刻・拍にある、より優先の低い左の注記は同じ行にまとめ、右からSTOP、SCROLL、小節番号の順に並べます。代表にならない注記は表示しません。
+- 隣り合う区間の代表どうしが12 DIP未満に近づく場合は、優先の低い方を表示しません。優先が同じなら下の方を表示しません。二つ以上離れた区間の代表は12 DIP以上離れるため、重なりません。
+- 画面の上下端の外にある隣の区間の代表も判定に含め、注記が画面に入るときに既に表示中の注記を消しません。演奏軸では、上端の打切りより先にある点と、判定線を過ぎて表示しなくなった点を候補に含めません。
+- この結果、小節番号は、12 DIP未満に近づく別の小節番号がない限り、STOP・SCROLLの密度にかかわらず常に表示します。小節番号どうしが近い場合は上の小節番号を残します。
+- 印の短線は、この間引きとは独立に、これまでどおり物理画素行ごとにまとめて描きます。
 
 #### 演奏の演出
 
@@ -731,6 +743,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | 譜面の下端に重なるシーク表示 | [再生パネル](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml)、[反復マーカー](../../../BeMusicSeeker/Views/Playback/PlaybackLoopAdorner.cs) | [シーク表示の実パネル試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.SeekOverlay.cs)で、既存シーク部品と反復マーカーがネイティブ面に重なる部分の画素、キーボードフォーカス枠と操作時刻の表示・解除を確かめます。 |
 | ノーツ、レーン、演奏演出の外観 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs)、[演出の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs) | [実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で停止中と曲中のノーツ2欄の表示、独立した選択の表示設定と保存への反映を検査します。[画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)でボムの重なりと範囲、保持から通常ボムへの切替、PMSノーツが同じ画素行に重なったときの画面端の表示、48鍵の背景・境界線の色強度の独立、素材判定の動静とPMSの配置を確認します。[点の抽出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.Skin.cs)でPMS各列の鍵幅とbeat系の配色、LN種別ごとの頭・胴・判定と演奏の打切りを確認します。`ViewerCentersJudgmentWithFixedComboCells` は、99から100で一桁分広がる中央揃えと、110から112まで末尾だけを描き替えること、面を狭めても表示幅を保つことを確認します。ノーツの装飾、LNの保持配色、重なり順は描画処理を静的に照合します。ボム・判定の基準寸法と固定換算は、素材の可視範囲・配置と描画式を静的に照合します。素材を表示の画素数で用意することによる輪郭の滑らかさは、自動テストでは確認せず実機で確認します。 |
 | 物理画素の整列 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs) の `Draw`・`PhysicalLength`・`Columns`、[ノーツのアトラス](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Atlas.cs) | [画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)で、125%・150%と画素の途中にある原点を条件に確認します。`ViewerNoteAndMeasureAdvanceByWholePhysicalRows` は、同じ行の中の4つの位置で描画が変わらないこと、頭と小節線が揃えた行から上へ四捨五入した厚さで均一に描かれること、頭・小節線・小節番号が1行単位でそろって動くことを確認します。`ViewerLongBodyStaysOnWholePhysicalRows` は、LN胴の端が被覆率で薄まらないことを確認します。`ViewerLinesAndLanesUseRoundedPhysicalPixels` は、判定線の位置と中点の丸め、0.2 DIPの線が1画素、0 DIPの線を描かないこと、レーンの範囲に混色がないことを確認します。`ViewerInvisibleOutlineFollowsWholePixelThickness` は、1画素の厚さでも不可視ノーツの枠が描画を失敗させずに全面を塗り、厚い頭では中を抜くことを確認します。頭をまとめる行の規則は[点の抽出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)の既存テストが分担します。判定線を基準とする演出の位置、上端と下端が同じ行のLN胴、保持の強調の縁、Default系の頭の絵の寸法は描画処理を静的に照合します。移動量が隣り合う2つの画素数の間で交互に変わる見た目は実機で確認します。 |
+| 注記の間引き | [注記の区間と代表](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.Annotations.cs) の `CollectAnnotations`、[区間ごとの探索](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerPointIndex.Annotations.cs)、[注記の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Annotation.cs) | [注記の間引き](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.Annotations.cs)で、`LeftAnnotationsKeepOneRepresentativePerBucketByPriority` が区間内の優先と最も上の代表、隣の区間の優先・同優先の上下、ちょうど12 DIPの両立、隠れた代表による抑制、左右の独立と、間引いた注記の短線が残ることを確認します。`LeftAnnotationsMergeLowerPriorityValuesAtTheSameTimeAndBeat` は同じ時刻・拍の値のまとめと線と同じ行への配置、`GameAnnotationsPreferTheLaterPointAtTheSamePosition` は演奏軸の同じ座標で時刻・拍の大きい点を選びまとめないこと、`AnnotationsJudgeNeighborsOutsideTheVisibleEdges` は上下端の外の隣、`AnnotationOffSettingsRemoveCandidatesBeforeThinning` はオフにした種類の除外、`GameAnnotationsDropPassedPoints` は判定線を過ぎた点の除外を確認します。`AnnotationsKeepTheSameSetWhileScrolling` は3軸で、1/48拍ごとのSTOPの中の小節番号が毎フレーム同じ位置のSTOPと並んで表示され、窓内の表示有無が再生位置と表示倍率で変わらず、行が重ならないことを確認します。[画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)の `ViewerDrawsMeasureNumberAmongDenseStopsBesideItsStop` は、実描画で小節番号が毎フレーム描かれ、STOPの文字がその右に並ぶことを確認します。演奏軸の上端の打切りより先の点の除外は、線の収集と同じ範囲を使うことを静的に照合します。 |
 | 再生設定と現在曲の操作 | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で、再抽選した配置の数値指定への引継ぎ、設定メニューの入力と表示への反映、曲切替・停止後の表示を確認します。 |
 | BGAの発火、層と同位置の優先、採用枝と音声時計 | [PlaybackChart.CreateBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackChart.cs)、採用済みの譜面から発火列を抽出する [BMS実装](../../../BeMusicSeeker/Ribbit/BMS/BMSFileDisplay.cs)・[bmson実装](../../../BeMusicSeeker/Ribbit/BMS/BmsonPlaybackParser.Display.cs)、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | Coreの [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) はBMSとbmsonの定義・層・時刻・巻戻しと曲長の独立を確認します。 |
 | BGAの素材解決と一時配置 | [PlaybackBgaResources](../../../BeMusicSeeker/Models/Playback/PlaybackBgaResources.cs) | Coreの [PlaybackBgaResourcesTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackBgaResourcesTests.cs) は配置先の優先、静止画の拡張子探索、コピー回収後も続く原本の解決、原本探索の範囲を確認します。 |

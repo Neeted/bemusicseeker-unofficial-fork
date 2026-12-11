@@ -11,47 +11,17 @@ namespace BeMusicSeeker.Views;
 
 internal sealed partial class PlaybackChartRenderer
 {
-    private const double LabelGap = 12;
+    private const double LabelGap = PlaybackChartViewerAnnotationAt.Height;
     private const int AnnotationCacheLimit = 512;
 
-    private readonly Dictionary<PlaybackChartViewerKey, LabelLine> leftLabels = [];
-    private readonly List<LabelLine> labelLines = [];
     private readonly Dictionary<(PlaybackChartViewerMarkKind Kind, double Value), DrawnLabel> annotationText = [];
     private IDWriteFactory? textFactory;
     private IDWriteTextFormat? annotationFormat;
 
+    /// <summary>表示索引が間引いた注記の行を、そのまま線と同じ物理画素行へ描きます。</summary>
     private void DrawAnnotationLabels(double left, double right, double width, double height)
     {
-        leftLabels.Clear();
-        labelLines.Clear();
-        foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
-        {
-            if (mark.Kind < PlaybackChartViewerMarkKind.Measure || mark.Y < 0 || mark.Y > height
-                || (mark.Kind == PlaybackChartViewerMarkKind.Measure && !settings.ShowMeasureNumbers))
-            {
-                continue;
-            }
-
-            if (mark.Kind == PlaybackChartViewerMarkKind.Bpm)
-            {
-                labelLines.Add(new LabelLine(mark.Y, null, null, mark.Value));
-            }
-            else
-            {
-                leftLabels.TryGetValue(mark.Key, out LabelLine line);
-                line = mark.Kind switch
-                {
-                    PlaybackChartViewerMarkKind.Measure => line with { Measure = (int)mark.Value },
-                    PlaybackChartViewerMarkKind.Scroll => line with { Scroll = mark.Value },
-                    _ => line with { BpmOrStop = mark.Value },
-                };
-                leftLabels[mark.Key] = line with { Y = mark.Y };
-            }
-        }
-
         DrawSide(true, right + 3);
-        labelLines.Clear();
-        labelLines.AddRange(leftLabels.Values);
         DrawSide(false, left - 3);
 
         void DrawSide(bool isRight, double edge)
@@ -65,18 +35,13 @@ internal sealed partial class PlaybackChartRenderer
                 : Rectangle(0, 0, edge, height), AntialiasMode.Aliased);
             try
             {
-                labelLines.Sort(static (a, b) => a.Y.CompareTo(b.Y));
-                double previous = double.NegativeInfinity;
-                foreach (LabelLine line in labelLines)
+                foreach (PlaybackChartViewerAnnotationAt line in frame.Annotations)
                 {
-                    // 重なりは丸める前の位置で判定し、行へ揃えた位置の差でフレームごとに表示を切り替えません。
-                    double unaligned = line.Y - LabelGap / 2;
-                    if (unaligned - previous < LabelGap)
+                    if (line.IsRight != isRight)
                     {
                         continue;
                     }
 
-                    previous = unaligned;
                     // 文字は線と同じ物理画素行に揃えて一緒に動かし、譜面の上下端では枠で切ります。
                     double y = PhysicalRow(line.Y) / dpi.DpiScaleY - LabelGap / 2;
                     if (isRight)
@@ -189,6 +154,4 @@ internal sealed partial class PlaybackChartRenderer
     }
 
     private readonly record struct DrawnLabel(IDWriteTextLayout Layout, float Width, int Color);
-
-    private readonly record struct LabelLine(double Y, int? Measure, double? Scroll, double? BpmOrStop);
 }
