@@ -1,6 +1,5 @@
 #nullable enable
 using System;
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
@@ -16,6 +15,9 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     private DrawingGroup? bars;
     private bool showSpeedLines = true;
     private Size barsSize;
+    private readonly DrawingVisual progress = new();
+    private readonly TranslateTransform progressOffset = new();
+    private Size progressSize;
 
     /// <summary>現在の索引で棒の描画に失敗した状態です。背景と進行線の描画は継続します。</summary>
     internal bool BarsRenderFailed { get; private set; }
@@ -24,10 +26,23 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     internal event Action<Exception>? RenderFailed;
 
     /// <summary>密度面が重なっても下のシーク操作に入力を渡します。</summary>
+    /// <remarks>
+    /// 進行線は毎フレーム動くため、子ビジュアルの変換だけで移動させます。
+    /// 密度面自体を再描画の対象にすると、棒と速度線の描画内容も毎フレーム描き直されます。
+    /// </remarks>
     public PlaybackChartViewerDensitySurface()
     {
         IsHitTestVisible = false;
+        progress.Transform = progressOffset;
+        AddVisualChild(progress);
     }
+
+    /// <summary>進行線の子ビジュアルだけを持ちます。</summary>
+    protected override int VisualChildrenCount => 1;
+
+    /// <summary>棒と速度線は <see cref="OnRender"/> の内容として、その上に進行線を重ねます。</summary>
+    protected override Visual GetVisualChild(int index)
+        => index == 0 ? progress : throw new ArgumentOutOfRangeException(nameof(index));
 
     /// <summary>現在曲の秒別集計を表示します。</summary>
     internal PlaybackChartViewerDensity? Data
@@ -60,7 +75,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         }
     }
 
-    /// <summary>グラフの進行線と音源の末端を更新します。</summary>
+    /// <summary>グラフの進行線と音源の末端を更新します。位置だけの変化では棒と速度線を描き直しません。</summary>
     public void SetPosition(TimeSpan position, TimeSpan duration)
     {
         if (this.duration != duration)
@@ -70,11 +85,8 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
             InvalidateVisual();
         }
 
-        if (this.position != position)
-        {
-            this.position = position;
-            InvalidateVisual();
-        }
+        this.position = position;
+        UpdateProgress();
     }
 
     /// <summary>密度面には既定で32 DIPを割り当てます。</summary>
@@ -88,7 +100,14 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         InvalidateVisual();
     }
 
-    /// <summary>棒を再利用し、描画時の最新時刻に進行線を引きます。</summary>
+    /// <summary>寸法に合わせて進行線の長さと位置を求め直します。</summary>
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        UpdateProgress();
+    }
+
+    /// <summary>棒と速度線を再利用して描きます。進行線は子ビジュアルが描きます。</summary>
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
@@ -97,12 +116,28 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         {
             dc.DrawRectangle(Brushes.Black, null, new Rect(RenderSize));
         }
-        if (duration <= TimeSpan.Zero) { return; }
+    }
 
+    private void UpdateProgress()
+    {
+        bool visible = duration > TimeSpan.Zero && ActualWidth > 0 && ActualHeight > 0;
         double lineWidth = Math.Min(3, ActualWidth);
-        double center = (double)position.Ticks / duration.Ticks * ActualWidth;
-        double left = Math.Clamp(center - lineWidth / 2, 0, ActualWidth - lineWidth);
-        dc.DrawRectangle(Brushes.Red, null, new Rect(left, 0, lineWidth, ActualHeight));
+        Size size = visible ? new Size(lineWidth, ActualHeight) : Size.Empty;
+        if (size != progressSize)
+        {
+            progressSize = size;
+            using DrawingContext dc = progress.RenderOpen();
+            if (visible)
+            {
+                dc.DrawRectangle(Brushes.Red, null, new Rect(size));
+            }
+        }
+
+        if (visible)
+        {
+            double center = (double)position.Ticks / duration.Ticks * ActualWidth;
+            progressOffset.X = Math.Clamp(center - lineWidth / 2, 0, ActualWidth - lineWidth);
+        }
     }
 
     private bool TryDrawBars(DrawingContext dc)
@@ -113,7 +148,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         {
             if (bars is null || barsSize != RenderSize)
             {
-                bars = BuildBars(density, VisualTreeHelper.GetDpi(this).DpiScaleX);
+                bars = BuildBars(density, VisualTreeHelper.GetDpi(this));
                 barsSize = RenderSize;
             }
 
@@ -128,8 +163,9 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         }
     }
 
-    private DrawingGroup BuildBars(PlaybackChartViewerDensity density, double dpi)
+    private DrawingGroup BuildBars(PlaybackChartViewerDensity density, DpiScale dpiScale)
     {
+        double dpi = dpiScale.DpiScaleX;
         double widthInPixels = ActualWidth * dpi;
         int pixels = (int)Math.Ceiling(widthInPixels);
         var counts = new PlaybackChartViewerDensityCount[pixels];
@@ -167,7 +203,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
 
             if (ShowSpeedLines)
             {
-                DrawSpeedLines(dc, density.SpeedTimeline);
+                DrawSpeedLines(dc, density.SpeedTimeline, widthInPixels, dpiScale);
             }
         }
 
@@ -175,52 +211,29 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
         return drawing;
     }
 
-    private void DrawSpeedLines(DrawingContext dc, PlaybackChartViewerSpeedTimeline timeline)
+    private void DrawSpeedLines(DrawingContext dc, PlaybackChartViewerSpeedTimeline timeline, double widthInPixels, DpiScale scale)
     {
-        IReadOnlyList<PlaybackChartViewerSpeedChange> changes = timeline.Changes;
-        if (changes.Count < 2 || changes[1].Start >= duration) { return; }
-
-        int count = 0;
-        double minimum = double.PositiveInfinity;
-        double maximum = 0;
-        while (count < changes.Count && changes[count].Start < duration)
+        // 線の厚みと行を物理画素に揃え、同じ画素で重なる線の色を描画順の優先度だけで決めます。
+        double rowsPerDip = scale.DpiScaleY;
+        int thickness = Math.Max(1, (int)Math.Round(Math.Min(1, ActualHeight) * rowsPerDip));
+        int usableRows = Math.Max(0, (int)Math.Floor(ActualHeight * rowsPerDip) - thickness);
+        foreach (PlaybackChartViewerSpeedLineRun line in timeline.BuildLines(duration, widthInPixels, usableRows))
         {
-            double speed = changes[count++].Speed;
-            if (double.IsFinite(speed) && speed > 0)
+            Brush brush = line.Kind switch
             {
-                minimum = Math.Min(minimum, speed);
-                maximum = Math.Max(maximum, speed);
-            }
-        }
-
-        double main = timeline.Speeds.MainBpm;
-        double thickness = Math.Min(1, ActualHeight);
-        double usableHeight = ActualHeight - thickness;
-        double mainLog = Math.Log2(main);
-        for (int i = 0; i < count; i++)
-        {
-            PlaybackChartViewerSpeedChange change = changes[i];
-            double speed = change.Speed;
-            if (double.IsNaN(speed) || (speed > 0 && (!double.IsFinite(speed) || double.IsNaN(main))))
-            {
-                continue;
-            }
-
-            Brush brush = speed switch
-            {
-                <= 0 => Brushes.Magenta,
-                _ when speed == main => Brushes.Lime,
-                _ when speed == minimum => Brushes.Blue,
-                _ when speed == maximum => Brushes.Red,
+                PlaybackChartViewerSpeedLineKind.Stopped => Brushes.Magenta,
+                PlaybackChartViewerSpeedLineKind.Main => Brushes.Lime,
+                PlaybackChartViewerSpeedLineKind.Minimum => Brushes.Blue,
+                PlaybackChartViewerSpeedLineKind.Maximum => Brushes.Red,
                 _ => Brushes.Yellow,
             };
-            double y = speed <= 0 ? usableHeight
-                : usableHeight * (3 - Math.Clamp(Math.Log2(speed) - mainLog, -3, 3)) / 6;
-            double left = (double)change.Start.Ticks / duration.Ticks * ActualWidth;
-            double end = i + 1 < count ? (double)changes[i + 1].Start.Ticks / duration.Ticks * ActualWidth : ActualWidth;
-            if (end > left)
+            double left = line.Column / scale.DpiScaleX;
+            double width = Math.Min(line.ColumnCount / scale.DpiScaleX, ActualWidth - left);
+            double top = line.Row / rowsPerDip;
+            double height = Math.Min(thickness / rowsPerDip, ActualHeight - top);
+            if (width > 0 && height > 0)
             {
-                dc.DrawRectangle(brush, null, new Rect(left, y, end - left, thickness));
+                dc.DrawRectangle(brush, null, new Rect(left, top, width, height));
             }
         }
     }
