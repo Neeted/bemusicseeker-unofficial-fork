@@ -395,66 +395,173 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>整数行の間を進むノーツは1/4画素ごとに先端の画素が変わり、整数行へ固定されません。</summary>
+    /// <summary>
+    /// 小数倍率で譜面の原点が物理画素の途中にあるとき、ノーツ頭は同じ物理画素行の中のどの位置にあっても
+    /// 揃えた行から上へ四捨五入した厚さの画素数で均一に描かれ、同時刻の小節線・小節番号と一緒に1行単位で動きます。
+    /// 頭の縁を補間する、原点を揃えない、厚さを偶数丸めする、注記だけを小数位置に残す誤りを検出します。
+    /// </summary>
     [TestMethod]
-    public void ViewerNoteMovesInQuarterPixelSteps()
+    [DataRow(1.25, 0.3f, 0.375f, 10.0)]
+    [DataRow(1.5, 0.4f, 0.5f, 7.0)]
+    public void ViewerNoteAndMeasureAdvanceByWholePhysicalRows(double scale, float originX, float originY, double thickness)
     {
         TestUiDispatcherHost.Invoke(() =>
         {
             const int lane = 1;
-            const int referenceY = 127;
+            const int otherLane = 3;
+            const int row = 130;
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(lane, 1)], measures: [new(1, SkinPoint(1))]);
             PlaybackChartViewerSettings settings = SkinProbe.Settings with
             {
                 Mode = PlaybackChartViewerMode.Time,
                 NoteSkin = PlaybackChartViewerNoteSkin.Simple,
-                TimePixelsPerSecond = 200,
+                NoteThickness = thickness,
             };
-            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(lane, 1)]);
-            int x = chart.LaneCenter(lane);
-            uint[] edgePixels = [.. Enumerable.Range(0, 4).Select(step =>
+            int top = NearestEdge(originY * scale);
+            int head = RoundedPixels(thickness, scale);
+            int measure = RoundedPixels(settings.MeasureLineThickness, scale);
+            int x = NearestEdge(originX * scale) + (int)(chart.LaneCenter(lane) * scale);
+            int otherX = NearestEdge(originX * scale) + (int)(chart.LaneCenter(otherLane) * scale);
+
+            SkinPixels[] images = [.. new[] { 0.125, 0.375, 0.625, 0.875 }.Select(fraction =>
+                chart.Render(chart.TimeAtRow(row + fraction, scale, settings), settings, scale, originY, originX))];
+            SkinPixels first = images[0];
+            foreach (SkinPixels image in images.Skip(1))
             {
-                double y = referenceY + step * 0.25;
-                double position = 1 - (SkinProbe.Judge - y) / settings.TimePixelsPerSecond;
-                SkinPixels image = chart.Render(position, settings);
-                return image.At(x, referenceY);
-            })];
-            Assert.HasCount(4, edgePixels.Distinct().ToArray(),
-                "0、0.25、0.5、0.75物理画素の移動はそれぞれ異なる辺画素を生みます。");
+                Assert.IsFalse(image.DiffersFrom(first, image.Frame), "同じ物理画素行の中の位置では描画が変わりません。");
+            }
+
+            int bottom = top + row;
+            for (int y = bottom - head; y < bottom; y++)
+            {
+                Assert.AreEqual((uint)PlaybackChartViewerLanes.WhiteNote, first.At(x, y), $"頭の行{y}は全面が頭の色です。");
+            }
+
+            Assert.AreEqual(0x1e1e1eu, first.At(x, bottom - head - 1), "頭の上は白鍵の背景です。");
+            Assert.AreEqual(0x1e1e1eu, first.At(x, bottom), "頭の下は白鍵の背景です。");
+            for (int y = bottom - measure; y < bottom; y++)
+            {
+                Assert.AreEqual(0xffffffu, first.At(otherX, y), $"小節線の行{y}は頭と同じ下端に揃います。");
+            }
+
+            Assert.AreEqual(0x1e1e1eu, first.At(otherX, bottom - measure - 1), "小節線の上は白鍵の背景です。");
+            Assert.AreEqual(0x1e1e1eu, first.At(otherX, bottom), "小節線の下は白鍵の背景です。");
+            first.AssertLaneColors(chart, scale, [PlaybackChartViewerLanes.WhiteNote, 0xffffff]);
+
+            SkinPixels moved = chart.Render(chart.TimeAtRow(row + 1.375, scale, settings), settings, scale, originY, originX);
+            var moving = new Int32Rect(0, top + row - 60, first.Frame.Width, 66);
+            Assert.IsTrue(first.EqualsShifted(moved, moving, 1), "頭・小節線・小節番号はそろって1行下へ移ります。");
         });
     }
 
-    /// <summary>125% DPIで譜面の原点が物理画素の途中にあるとき、通常LNの露出した終端を1/4画素ずつ進めると、同じ行の胴色が被覆率に応じて背景色へ近づきます。</summary>
+    /// <summary>
+    /// 小数倍率で譜面の原点が物理画素の途中にあるとき、通常LNの露出した終端を1/4画素ずつ進めても、
+    /// 胴は終端を含む物理画素行から均一な胴色で描かれ、その上は背景のままです。端を被覆率で薄める誤りを検出します。
+    /// </summary>
     [TestMethod]
-    public void ViewerLongBodyEndBlendsInQuarterPixelSteps()
+    [DataRow(1.25, 0.375f)]
+    [DataRow(1.5, 0.5f)]
+    public void ViewerLongBodyStaysOnWholePhysicalRows(double scale, float originY)
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            const double scale = 1.25;
-            const float chartOriginY = 0.375f;
             const int row = 159;
             const int lane = 1;
             var chart = new SkinProbe(PlaybackLaneMode.Beat7,
                 [new(lane, PlaybackNoteKind.Long, SkinPoint(0.8), SkinPoint(1))]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with
-            {
-                Mode = PlaybackChartViewerMode.Time,
-                LaneBackgroundIntensity = 100,
-            };
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with { Mode = PlaybackChartViewerMode.Time };
             int x = (int)(chart.LaneCenter(lane) * scale);
-            // 白鍵の背景は30、全面を覆う胴は190×0.42を丸めた80です。
-            for (int step = 0; step < 4; step++)
+            int end = NearestEdge(originY * scale) + row;
+            // 白鍵の背景は30、胴は190×0.42を丸めた80です。
+            foreach (double fraction in new[] { 0.125, 0.375, 0.625, 0.875 })
             {
-                double fraction = step * 0.25;
-                double localEndY = (row + fraction) / scale - chartOriginY;
-                double position = 1 - (SkinProbe.Judge - localEndY) / settings.TimePixelsPerSecond;
-                SkinPixels image = chart.Render(position, settings, scale, chartOriginY);
-                Assert.AreEqual(0x1e1e1eu, image.At(x, row - 1), "終端の上は白鍵の背景です。");
-                Assert.AreEqual(0x505050u, image.At(x, row + 1), "終端の下はLN胴に覆われます。");
-                Assert.AreEqual(80 - fraction * (80 - 30), SkinColor(image.At(x, row)).R, 1.0,
-                    $"終端が物理行の{fraction}を過ぎた位置で、残りの面積を胴色で覆います。");
+                double localEnd = (row + fraction) / scale;
+                double position = 1 - (SkinProbe.Judge - localEnd) / settings.TimePixelsPerSecond;
+                SkinPixels image = chart.Render(position, settings, scale, originY);
+                Assert.AreEqual(0x1e1e1eu, image.At(x, end - 1), $"終端が行の{fraction}にあっても、終端の行の上は背景です。");
+                for (int y = end; y < end + 4; y++)
+                {
+                    Assert.AreEqual(0x505050u, image.At(x, y), $"終端が行の{fraction}にあっても、行{y}は均一な胴色です。");
+                }
             }
         });
     }
+
+    /// <summary>
+    /// 小数倍率で原点が画素の途中にある止まった1フレームで、判定線は揃えた判定線の行から上へ四捨五入した厚さで描かれ、
+    /// 0.2 DIPのBPM線は1画素、0 DIPの小節線は描かれません。レーンの範囲には既知の色だけが現れ、縁の混色がありません。
+    /// 中点を偶数丸めする、0に最小1画素を適用する、判定線やレーン境界を揃えない誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(1.25, 0.3f, 0.375f)]
+    [DataRow(1.5, 0.4f, 0.5f)]
+    public void ViewerLinesAndLanesUseRoundedPhysicalPixels(double scale, float originX, float originY)
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int row = 130;
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [], measures: [new(1, SkinPoint(1))],
+                controls: [new(SkinPoint(1), PlaybackDisplayControlKind.Bpm, 120)]);
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            {
+                Mode = PlaybackChartViewerMode.Time,
+                JudgmentLineThickness = 3,
+                EventLineThickness = 0.2,
+                MeasureLineThickness = 0,
+            };
+            SkinPixels image = chart.Render(chart.TimeAtRow(row + 0.375, scale, settings), settings, scale, originY, originX);
+            int top = NearestEdge(originY * scale);
+            int left = NearestEdge(originX * scale);
+            int x = left + (int)(chart.LaneCenter(1) * scale);
+
+            int judge = top + (int)Math.Floor(SkinProbe.Judge * scale);
+            int[] red = [.. Enumerable.Range(0, image.Frame.Height).Where(y => image.At(x, y) == 0xff0000u)];
+            CollectionAssert.AreEqual(Enumerable.Range(judge - RoundedPixels(3, scale), RoundedPixels(3, scale)).ToArray(), red,
+                "判定線は揃えた判定線の行から上へ、3 DIPを四捨五入した画素数で描きます。");
+
+            int bpmX = left + (int)((chart.Left + chart.Layout.Width + 4) * scale);
+            int[] green = [.. Enumerable.Range(0, image.Frame.Height).Where(y => image.At(bpmX, y) == 0x00ff00u)];
+            CollectionAssert.AreEqual(new[] { top + row - 1 }, green, "0.2 DIPのBPM線は揃えた行の直上の1画素です。");
+            image.AssertLaneColors(chart, scale, []);
+        });
+    }
+
+    /// <summary>
+    /// 不可視ノーツの枠は整数画素の太さで描き、厚さが1画素になる頭では中を抜かずに全面を枠の色で塗ります。
+    /// 厚い頭では中央が背景のまま残ります。枠の辺が重なる寸法で素材の作成に失敗し、譜面が描けなくなる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(1.0, 1.0, true)]
+    [DataRow(1.25, 1.0, true)]
+    [DataRow(1.0, 9.0, false)]
+    public void ViewerInvisibleOutlineFollowsWholePixelThickness(double scale, double thickness, bool filled)
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int lane = 1;
+            const int row = 130;
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [new(lane, PlaybackNoteKind.Invisible, SkinPoint(1), SkinPoint(1))]);
+            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            {
+                Mode = PlaybackChartViewerMode.Time,
+                NoteThickness = thickness,
+                ShowInvisible = true,
+            };
+            SkinPixels image = chart.Render(chart.TimeAtRow(row + 0.375, scale, settings), settings, scale);
+            int x = (int)(chart.LaneCenter(lane) * scale);
+            int head = RoundedPixels(thickness, scale);
+            Assert.AreEqual(0xffff00u, image.At(x, row - head), "頭の上端の行は枠の色です。");
+            Assert.AreEqual(0xffff00u, image.At(x, row - 1), "頭の下端の行は枠の色です。");
+            Assert.AreEqual(filled ? 0xffff00u : 0x1e1e1eu, image.At(x, row - head / 2 - 1),
+                filled ? "1画素の頭は全面を枠の色で塗ります。" : "厚い頭の中央は抜かれて背景が見えます。");
+            Assert.AreEqual(0x1e1e1eu, image.At(x, row - head - 1), "頭の上は背景です。");
+        });
+    }
+
+    private static int NearestEdge(double pixel) => (int)Math.Floor(pixel + 0.5);
+
+    private static int RoundedPixels(double length, double scale)
+        => length > 0 ? Math.Max(1, (int)Math.Round(length * scale, MidpointRounding.AwayFromZero)) : 0;
 
     private static BitmapSource ReadSpriteSheet(string name)
     {
@@ -517,18 +624,23 @@ public sealed partial class PlaybackViewerPanelTests
         private readonly PlaybackChartViewerPlacement placement;
         private readonly PlaybackChartViewerData data;
 
-        internal SkinProbe(PlaybackLaneMode mode, PlaybackDisplayNote[] notes, PlaybackChartViewerSettings? settings = null)
+        internal SkinProbe(PlaybackLaneMode mode, PlaybackDisplayNote[] notes, PlaybackChartViewerSettings? settings = null,
+            PlaybackMeasureLine[]? measures = null, PlaybackDisplayControl[]? controls = null)
         {
             settings ??= Settings;
             placement = new PlaybackChartViewerPlacement(mode, settings);
             Layout = new PlaybackChartViewerLanes(placement, settings);
-            data = new PlaybackChartViewerData(new PlaybackDisplayData(mode, 120, 120, notes, [], []));
+            data = new PlaybackChartViewerData(new PlaybackDisplayData(mode, 120, 120, notes, measures ?? [], controls ?? []));
         }
 
         internal PlaybackChartViewerLanes Layout { get; }
         internal int Left => (Width - (int)Layout.Width) / 2;
         internal int Width => (int)Layout.Width + 168;
         internal Int32Rect Frame => new(0, 0, Width, Height);
+
+        /// <summary>時間軸で、1秒の点が譜面内の物理画素の座標 <paramref name="pixelY"/> に来る再生位置です。</summary>
+        internal double TimeAtRow(double pixelY, double scale, PlaybackChartViewerSettings settings)
+            => 1 - (Judge - pixelY / scale) / settings.TimePixelsPerSecond;
 
         internal static double GameY(double afterPosition) => Judge - afterPosition * Judge * 1000 / Settings.GameTravelMilliseconds;
 
@@ -538,7 +650,8 @@ public sealed partial class PlaybackViewerPanelTests
             return Left + (int)(lane.X + lane.Width / 2);
         }
 
-        internal SkinPixels Render(double seconds, PlaybackChartViewerSettings settings, double scale = 1, float chartOriginY = 0)
+        internal SkinPixels Render(double seconds, PlaybackChartViewerSettings settings, double scale = 1, float chartOriginY = 0,
+            float chartOriginX = 0)
         {
             const Dxgi.Format format = Dxgi.Format.B8G8R8A8_UNorm;
             D3D11.D3D11.D3D11CreateDevice(nint.Zero, D3D.DriverType.Warp, D3D11.DeviceCreationFlags.BgraSupport,
@@ -577,7 +690,7 @@ public sealed partial class PlaybackViewerPanelTests
                 renderer.Prepare(data, settings, placement, "GREAT", "COOL!!", dpi, size);
                 target.BeginDraw();
                 target.Clear(new Vortice.Mathematics.Color4(0, 0, 0, 1));
-                target.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, chartOriginY);
+                target.Transform = System.Numerics.Matrix3x2.CreateTranslation(chartOriginX, chartOriginY);
                 renderer.Draw(new PlaybackClockFrame(TimeSpan.FromSeconds(seconds)), size);
                 target.EndDraw().CheckError();
                 target.Target = null;
@@ -591,7 +704,43 @@ public sealed partial class PlaybackViewerPanelTests
         private readonly uint[] pixels = ReadPixels(bitmap);
         private readonly int width = bitmap.PixelWidth;
 
+        internal Int32Rect Frame => new(0, 0, width, pixels.Length / width);
+
         internal uint At(int x, int y) => pixels[y * width + x];
+
+        /// <summary>範囲の各行が、<paramref name="other"/> で <paramref name="rows"/> 行下の同じ列と一致するかを返します。</summary>
+        internal bool EqualsShifted(SkinPixels other, Int32Rect area, int rows)
+        {
+            for (int y = area.Y; y < area.Y + area.Height; y++)
+            {
+                if (!pixels.AsSpan(y * width + area.X, area.Width)
+                    .SequenceEqual(other.pixels.AsSpan((y + rows) * width + area.X, area.Width)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 譜面枠の高さ全体で、レーンの左右端から2画素内側の範囲に、背景・境界・判定線と指定した色だけが現れることを表明します。
+        /// 縁を混色すると、どの既知の色とも異なる画素が現れます。
+        /// </summary>
+        internal void AssertLaneColors(SkinProbe chart, double scale, int[] drawnColors)
+        {
+            HashSet<uint> known = [0x000000, 0x0a0a0a, 0x1e1e1e, 0x404040, 0xff0000, .. drawnColors.Select(color => (uint)color)];
+            int left = (int)Math.Ceiling(chart.Left * scale) + 2;
+            int right = (int)Math.Floor((chart.Left + chart.Layout.Width) * scale) - 2;
+            int bottom = (int)Math.Floor(SkinProbe.Height * scale) - 2;
+            for (int y = 2; y < bottom; y++)
+            {
+                for (int x = left; x < right; x++)
+                {
+                    Assert.IsTrue(known.Contains(At(x, y)), $"({x}, {y}) の画素 {At(x, y):x6} は既知の色ではありません。");
+                }
+            }
+        }
 
         internal bool DiffersFrom(SkinPixels other, Int32Rect area)
         {

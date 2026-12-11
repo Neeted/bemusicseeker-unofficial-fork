@@ -69,14 +69,16 @@ internal sealed partial class PlaybackChartRenderer
                 double previous = double.NegativeInfinity;
                 foreach (LabelLine line in labelLines)
                 {
-                    // 文字は線と一緒に動かし、譜面の上下端では枠で切ります。
-                    double y = line.Y - LabelGap / 2;
-                    if (y - previous < LabelGap)
+                    // 重なりは丸める前の位置で判定し、行へ揃えた位置の差でフレームごとに表示を切り替えません。
+                    double unaligned = line.Y - LabelGap / 2;
+                    if (unaligned - previous < LabelGap)
                     {
                         continue;
                     }
 
-                    previous = y;
+                    previous = unaligned;
+                    // 文字は線と同じ物理画素行に揃えて一緒に動かし、譜面の上下端では枠で切ります。
+                    double y = PhysicalRow(line.Y) / dpi.DpiScaleY - LabelGap / 2;
                     if (isRight)
                     {
                         DrawLabel(Annotation(PlaybackChartViewerMarkKind.Bpm, line.BpmOrStop.GetValueOrDefault(), BpmColor), edge, y);

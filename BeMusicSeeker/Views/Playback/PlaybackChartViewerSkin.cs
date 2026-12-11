@@ -165,7 +165,9 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     /// <summary>
     /// 面・群の中央に判定を描きます。位置は判定線から素材ごとの基準位置と上下補正で決め、譜面枠の外へ出た部分は枠で切れます。
     /// </summary>
-    internal void DrawJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale)
+    /// <param name="judgeLine">物理画素行へ揃えた判定線の下端のDIP座標です。</param>
+    internal void DrawJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale,
+        double judgeLine)
     {
         if (frame.Judgments.Count == 0)
         {
@@ -174,7 +176,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
         if (layout.IsPopn)
         {
-            DrawPopnJudgments(frame, layout, laneLeft, xScale);
+            DrawPopnJudgments(frame, layout, laneLeft, xScale, judgeLine);
             return;
         }
 
@@ -184,7 +186,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        double judge = frame.Projection.Judge - frame.Settings.JudgmentOffsetY;
+        double judge = judgeLine - frame.Settings.JudgmentOffsetY;
         double scale = frame.Settings.JudgmentScalePercent / 100;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
@@ -211,7 +213,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    private void DrawPopnJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale)
+    private void DrawPopnJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale,
+        double judgeLine)
     {
         if (popnGlyphs is not { } glyphs)
         {
@@ -220,7 +223,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
         // コンボが移動しても全群の判定文字の上端と倍率を保ちます。
         double scale = frame.Settings.JudgmentScalePercent / 100;
-        double top = frame.Projection.Judge - PopnTopAboveJudge - frame.Settings.JudgmentOffsetY;
+        double top = judgeLine - PopnTopAboveJudge - frame.Settings.JudgmentOffsetY;
         double digitWidth = glyphs.DigitPixels.Width / dpi.DpiScaleX;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)

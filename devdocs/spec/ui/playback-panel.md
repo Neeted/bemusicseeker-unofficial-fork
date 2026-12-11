@@ -90,7 +90,7 @@ BMS/BME/BML/PMSでは、次の曲の開始時に[設定した時刻方式](../li
 
 メイン画面の終了処理は大型再生面への描画要求を閉じ、UIスレッドがメッセージを処理できる状態で描画スレッドの資源回収を待ちます。回収が完了してからアプリケーションの終了へ進みます。描画スレッドが失敗で終わった場合も、失敗は再生面の診断に記録し、回収の終端を待った後に終了へ進みます。
 
-譜面・BGA・背景・説明・再生情報を一枚のバックバッファーに描きます。ノーツ頭とLN胴は元の重なり順に並べ、一枚のアトラスからDirect2Dのスプライトバッチで描きます。ノーツ頭の縁を補間し、LN胴の端は物理画素を覆う割合に応じた濃さで描きます。固定スキンは譜面の初回提示に備えて用意し、ボム・判定文字・数字は転送済みの元シート上の矩形を切り替えます。ボムは元のRGBを背後の色へ加算します。背景・説明・再生情報の画像は内容や配置が変わったときに更新します。
+譜面・BGA・背景・説明・再生情報を一枚のバックバッファーに描きます。ノーツ頭とLN胴は元の重なり順に並べ、一枚のアトラスからDirect2Dのスプライトバッチで描きます。ノーツ・線・LN胴の縁は、[物理画素の整列](#物理画素の整列)に従って画素の境界に揃えます。固定スキンは譜面の初回提示に備えて用意し、ボム・判定文字・数字は転送済みの元シート上の矩形を切り替えます。ボムは元のRGBを背後の色へ加算します。背景・説明・再生情報の画像は内容や配置が変わったときに更新します。
 
 標準シークの軌道・つまみ、キーボードフォーカス枠、反復マーカー、操作時刻が譜面の下端に重なるときは、既存のWPF部品がその位置に描く部分をバックバッファーの最前面に合成します。密度表示のときも、操作時刻とマーカーはそのときの配置に従います。入力は従来のシーク部品が受け付けます。
 
@@ -124,6 +124,19 @@ LN胴と保持の強調は配置先の単色の各RGB成分をそれぞれ0.42�
 | 表示高 / 判定線位置 | 321 DIP / 上から100% | 80～1080 DIP / 1～100%。一覧と操作帯に使える高さを確保し、横幅が不足すると横方向に縮小 |
 | 演奏の通過時間 | 500 ms | 1～5000 ms |
 | 時間軸 / 拍軸の速度 | 256 DIP/秒 / 64 DIP/拍 | 各1～2160 |
+
+##### 物理画素の整列
+
+譜面の部品は、表示倍率にかかわらず物理画素の境界に揃えて描きます。スクロールする部品が画素の途中に来ても、太さや濃さは落下位置で変わりません。
+
+- 譜面の原点は、描画のたびに最も近い物理画素の境界へ移します。移動は各軸0.5物理画素以下です。
+- 縦の位置は、部品の基準位置（ノーツ頭・線は下端、LN胴は上端と下端）を含む物理画素行の上端に揃えます。同じレーン・種別の頭を一行にまとめる行と、描画する行は同じです。判定線と、判定線を基準とするグロー・キービーム・ボム・判定文字も、揃えた判定線の位置を使います。
+- 厚さは、0より大きい設定値に倍率を掛けて四捨五入した物理画素数とし、最小1画素です。0の線は描きません。基準位置から上へ、この画素数で描きます。PMSの頭は、厚さを整数にした画素数の3倍で、基準位置の上へ2倍分、下へ1倍分を描きます。保持の強調の縁の約1 DIPも同じ規則で整数にします。不可視ノーツの枠の太さも同じ規則で整数にし、向かい合う辺が重なるほど薄い頭では中を抜かずに全面を枠の色で描きます。
+- LN胴は揃えた上端から下端までを均一な濃さで描きます。上端と下端が同じ行になる胴は、下端の直上の1行に描きます。
+- 横の位置は、レーン背景・ノーツ・線・印の左右端をそれぞれ最も近い物理画素の境界に揃えます。正の幅は最小1画素です。両端を個別に丸めるため、同じ設定幅のレーン境界でも位置によって1画素異なることがあります。同じレーンのノーツは常に同じ画素幅で、頭の絵はその画素幅と厚さで用意します。
+- 小節番号・BPMなどの注記の文字は、対応する線と同じ行に揃えた位置へ描きます。注記どうしの重なりは揃える前の位置で判定し、揃えた位置の差で表示を切り替えません。
+
+このため、移動は1物理画素単位で進みます。1フレームの移動が整数の画素数でない速度では、移動量が隣り合う2つの画素数の間で交互に変わります。たとえば約1.3画素なら1画素と2画素、1画素未満なら0画素と1画素です。
 
 スキン欄にはbeat・keyboard用の「ノーツ」と「PMSノーツ」を並べ、再生状態や現在の譜面の種類にかかわらず両方を変更できます。
 
@@ -717,6 +730,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | ウィンドウ外枠と再生面の寸法 | [外枠の物理境界](../../../BeMusicSeeker/Views/MainWindow/WindowChromeFrameBounds.cs)、[再生面の子ウィンドウ](../../../BeMusicSeeker/Views/Playback/PlaybackViewerHwndHost.cs) | [実ウィンドウの外枠試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.FrameClip.cs)で、WPFの外枠の直内側に子ウィンドウのクリップ領域が一致し、元の描画寸法を保つことを確認します。 |
 | 譜面の下端に重なるシーク表示 | [再生パネル](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml)、[反復マーカー](../../../BeMusicSeeker/Views/Playback/PlaybackLoopAdorner.cs) | [シーク表示の実パネル試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.SeekOverlay.cs)で、既存シーク部品と反復マーカーがネイティブ面に重なる部分の画素、キーボードフォーカス枠と操作時刻の表示・解除を確かめます。 |
 | ノーツ、レーン、演奏演出の外観 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs)、[演出の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs) | [実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で停止中と曲中のノーツ2欄の表示、独立した選択の表示設定と保存への反映を検査します。[画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)でボムの重なりと範囲、保持から通常ボムへの切替、PMSノーツが同じ画素行に重なったときの画面端の表示、48鍵の背景・境界線の色強度の独立、素材判定の動静とPMSの配置を確認します。[点の抽出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.Skin.cs)でPMS各列の鍵幅とbeat系の配色、LN種別ごとの頭・胴・判定と演奏の打切りを確認します。`ViewerCentersJudgmentWithFixedComboCells` は、99から100で一桁分広がる中央揃えと、110から112まで末尾だけを描き替えること、面を狭めても表示幅を保つことを確認します。ノーツの装飾、LNの保持配色、重なり順は描画処理を静的に照合します。ボム・判定の基準寸法と固定換算は、素材の可視範囲・配置と描画式を静的に照合します。素材を表示の画素数で用意することによる輪郭の滑らかさは、自動テストでは確認せず実機で確認します。 |
+| 物理画素の整列 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs) の `Draw`・`PhysicalLength`・`Columns`、[ノーツのアトラス](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Atlas.cs) | [画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)で、125%・150%と画素の途中にある原点を条件に確認します。`ViewerNoteAndMeasureAdvanceByWholePhysicalRows` は、同じ行の中の4つの位置で描画が変わらないこと、頭と小節線が揃えた行から上へ四捨五入した厚さで均一に描かれること、頭・小節線・小節番号が1行単位でそろって動くことを確認します。`ViewerLongBodyStaysOnWholePhysicalRows` は、LN胴の端が被覆率で薄まらないことを確認します。`ViewerLinesAndLanesUseRoundedPhysicalPixels` は、判定線の位置と中点の丸め、0.2 DIPの線が1画素、0 DIPの線を描かないこと、レーンの範囲に混色がないことを確認します。`ViewerInvisibleOutlineFollowsWholePixelThickness` は、1画素の厚さでも不可視ノーツの枠が描画を失敗させずに全面を塗り、厚い頭では中を抜くことを確認します。頭をまとめる行の規則は[点の抽出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)の既存テストが分担します。判定線を基準とする演出の位置、上端と下端が同じ行のLN胴、保持の強調の縁、Default系の頭の絵の寸法は描画処理を静的に照合します。移動量が隣り合う2つの画素数の間で交互に変わる見た目は実機で確認します。 |
 | 再生設定と現在曲の操作 | [パネルの表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs)、[採用曲と設定](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.Viewer.cs) | [実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で、再抽選した配置の数値指定への引継ぎ、設定メニューの入力と表示への反映、曲切替・停止後の表示を確認します。 |
 | BGAの発火、層と同位置の優先、採用枝と音声時計 | [PlaybackChart.CreateBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackChart.cs)、採用済みの譜面から発火列を抽出する [BMS実装](../../../BeMusicSeeker/Ribbit/BMS/BMSFileDisplay.cs)・[bmson実装](../../../BeMusicSeeker/Ribbit/BMS/BmsonPlaybackParser.Display.cs)、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | Coreの [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) はBMSとbmsonの定義・層・時刻・巻戻しと曲長の独立を確認します。 |
 | BGAの素材解決と一時配置 | [PlaybackBgaResources](../../../BeMusicSeeker/Models/Playback/PlaybackBgaResources.cs) | Coreの [PlaybackBgaResourcesTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackBgaResourcesTests.cs) は配置先の優先、静止画の拡張子探索、コピー回収後も続く原本の解決、原本探索の範囲を確認します。 |

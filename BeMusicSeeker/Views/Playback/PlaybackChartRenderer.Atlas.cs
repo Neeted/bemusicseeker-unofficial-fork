@@ -28,27 +28,36 @@ internal sealed partial class PlaybackChartRenderer
     private Color4[] tints = [];
     private int spriteCount;
 
+    /// <summary>
+    /// 譜面幅で決まる各レーンのノーツの画素幅と、整数画素にした厚さで頭の絵を用意します。
+    /// 描画時は同じ画素の範囲へ拡縮せずに置くため、頭の縁は補間されません。
+    /// </summary>
     private void PrepareNoteAtlas(PlaybackChartViewerLanes currentLayout, PlaybackChartViewerSettings currentSettings,
-        double xScale, DpiScale currentDpi)
+        double chartWidth, DpiScale currentDpi)
     {
         PlaybackChartViewerNoteSkin? style = currentSettings.GetBeatNoteSkin(currentLayout.IsPopn);
         bool pms = currentSettings.ShowsPmsNoteBands(currentLayout.IsPopn);
         PlaybackChartViewerNoteSkin? decoration = style == PlaybackChartViewerNoteSkin.Simple ? null : style;
         bool needsTint = !pms && decoration is null;
         double thickness = currentSettings.NoteThickness;
+        int unit = PhysicalLength(thickness, currentDpi.DpiScaleY);
+        (double left, _, double xScale) = Fit(currentLayout, chartWidth);
         var materials = new HashSet<NoteMaterial>();
         var laneMaterials = new List<(int Lane, NoteMaterial Head, NoteMaterial Mine, NoteMaterial Outline)>();
         foreach (PlaybackChartViewerLane lane in currentLayout.Lanes)
         {
             double width = lane.NoteWidth(currentSettings) * xScale;
+            (int noteLeft, int noteRight) = Columns(left + lane.NoteX(currentSettings) * xScale, width);
+            int pixels = noteRight - noteLeft;
             Brush brush = pms ? GetPmsColor(lane.Color) : decoration is { } selected
                 ? PlaybackChartViewerNoteBrushes.GetBeat(selected, lane.Color) : Brushes.White;
             // 角半径はレーンの自然幅からではなく、横縮小後に表示する幅から求めます。
             double radius = pms ? Math.Min(6, Math.Min(width / 2, 1.5 * thickness)) : 0;
-            var head = new NoteMaterial(width, pms ? 3 * thickness : thickness, radius, brush);
-            var mine = new NoteMaterial(width, thickness, 0, Brushes.White);
-            var outline = new NoteMaterial(width, thickness, 0, Brushes.White,
-                Math.Min(xScale, width / 3), Math.Min(1, thickness / 3));
+            var head = new NoteMaterial(pixels, pms ? 3 * unit : unit, radius, brush);
+            var mine = new NoteMaterial(pixels, unit, 0, Brushes.White);
+            var outline = new NoteMaterial(pixels, unit, 0, Brushes.White,
+                PhysicalLength(Math.Min(xScale, width / 3), currentDpi.DpiScaleX),
+                PhysicalLength(Math.Min(1, thickness / 3), currentDpi.DpiScaleY));
             materials.Add(head);
             materials.Add(mine);
             if (currentSettings.ShowInvisible)
@@ -85,8 +94,8 @@ internal sealed partial class PlaybackChartRenderer
         int rowHeight = WhiteTileSize;
         foreach (NoteMaterial material in materials)
         {
-            int width = (int)Math.Ceiling(material.Width * dpi.DpiScaleX) + 2 * AtlasPadding;
-            int height = (int)Math.Ceiling(material.Height * dpi.DpiScaleY) + 2 * AtlasPadding;
+            int width = material.Width + 2 * AtlasPadding;
+            int height = material.Height + 2 * AtlasPadding;
             if (x + width > limit)
             {
                 y += rowHeight;
@@ -95,8 +104,7 @@ internal sealed partial class PlaybackChartRenderer
             }
 
             var source = new RawRect(x, y, x + width, y + height);
-            regions.Add(material, new SpriteRegion(source, width / dpi.DpiScaleX, height / dpi.DpiScaleY,
-                AtlasPadding / dpi.DpiScaleX, AtlasPadding / dpi.DpiScaleY));
+            regions.Add(material, new SpriteRegion(source, width, height));
             x += width;
             atlasWidth = Math.Max(atlasWidth, x);
             rowHeight = Math.Max(rowHeight, height);
@@ -114,11 +122,16 @@ internal sealed partial class PlaybackChartRenderer
             foreach ((NoteMaterial material, SpriteRegion region) in regions)
             {
                 var bounds = new Rect(region.Source.Left + AtlasPadding, region.Source.Top + AtlasPadding,
-                    material.Width * dpi.DpiScaleX, material.Height * dpi.DpiScaleY);
-                if (material.OutlineX > 0)
+                    material.Width, material.Height);
+                if (material.OutlineX > 0 && (2 * material.OutlineX >= material.Width || 2 * material.OutlineY >= material.Height))
                 {
-                    double edgeX = material.OutlineX * dpi.DpiScaleX;
-                    double edgeY = material.OutlineY * dpi.DpiScaleY;
+                    // 最小1画素の枠が向かい合う辺と重なるほど薄い頭では、中を抜かずに全面を枠にします。
+                    dc.DrawRectangle(Brushes.White, null, bounds);
+                }
+                else if (material.OutlineX > 0)
+                {
+                    double edgeX = material.OutlineX;
+                    double edgeY = material.OutlineY;
                     double middleHeight = bounds.Height - 2 * edgeY;
                     dc.DrawRectangle(Brushes.White, null, new Rect(bounds.X, bounds.Y, bounds.Width, edgeY));
                     dc.DrawRectangle(Brushes.White, null, new Rect(bounds.X, bounds.Bottom - edgeY, bounds.Width, edgeY));
@@ -153,44 +166,24 @@ internal sealed partial class PlaybackChartRenderer
         return brush;
     }
 
-    private void AddTile(SpriteRegion sprite, int tint, double x, double top)
-        => AddSprite(Rectangle(x - sprite.PaddingX, top - sprite.PaddingY, sprite.Width, sprite.Height), sprite.Source, tint);
+    /// <summary>頭の絵を、左上の物理画素の位置へ拡縮せずに置きます。</summary>
+    private void AddTile(SpriteRegion sprite, int tint, int left, int top)
+        => AddSprite(PixelRectangle(left - AtlasPadding, top - AtlasPadding, sprite.Width, sprite.Height), sprite.Source, tint);
 
-    private void AddSolid(int color, double x, double width, double top, double bottom, double chartOriginY)
+    /// <summary>白セルを色乗算し、物理画素の範囲を均一な濃さで塗ります。</summary>
+    private void AddSolid(int color, int left, int right, int top, int bottom)
     {
-        if (width <= 0 || bottom <= top)
+        if (right > left && bottom > top)
         {
-            return;
-        }
-
-        // 白セルには頭のような透明余白がないため、譜面原点を含む物理画素で縁の被覆を求めます。
-        double scale = dpi.DpiScaleY;
-        double first = (chartOriginY + top) * scale;
-        double last = (chartOriginY + bottom) * scale;
-        double fullStart = Math.Ceiling(first);
-        double fullEnd = Math.Floor(last);
-        if (first < fullStart)
-        {
-            AddRows(fullStart - 1, fullStart, Math.Min(last, fullStart) - first);
-            if (last <= fullStart) { return; }
-        }
-        if (fullStart < fullEnd)
-        {
-            AddRows(fullStart, fullEnd, 1);
-        }
-        if (last > fullEnd)
-        {
-            AddRows(fullEnd, fullEnd + 1, last - fullEnd);
-        }
-
-        void AddRows(double startRow, double endRow, double coverage)
-        {
-            AddSprite(Rectangle(x, startRow / scale - chartOriginY, width, (endRow - startRow) / scale),
-                WhiteTile, color, (float)coverage);
+            AddSprite(PixelRectangle(left, top, right - left, bottom - top), WhiteTile, color);
         }
     }
 
-    private void AddSprite(RawRectF destination, RawRect source, int color, float opacity = 1)
+    private RawRectF PixelRectangle(int left, int top, int width, int height)
+        => new((float)(left / dpi.DpiScaleX), (float)(top / dpi.DpiScaleY),
+            (float)((left + width) / dpi.DpiScaleX), (float)((top + height) / dpi.DpiScaleY));
+
+    private void AddSprite(RawRectF destination, RawRect source, int color)
     {
         if (spriteCount == destinations.Length)
         {
@@ -202,7 +195,7 @@ internal sealed partial class PlaybackChartRenderer
 
         destinations[spriteCount] = destination;
         sources[spriteCount] = source;
-        tints[spriteCount] = Rgb(color, opacity);
+        tints[spriteCount] = Rgb(color);
         spriteCount++;
     }
 
@@ -218,7 +211,7 @@ internal sealed partial class PlaybackChartRenderer
             throw new InvalidOperationException("ノーツの描画資源が準備されていません。");
         }
 
-        // 透明な余白と線形補間で頭の縁を描き、Aliasedでスプライトの外接矩形に丸め込みません。
+        // 頭と胴は物理画素の境界に置くため、線形補間でも隣の画素と混色しません。
         // Direct2DのSpriteBatchはAliasedを要求するため、この呼出しの周囲だけ切り替えます。
         const uint rectangleStride = 4 * sizeof(float);
         const uint colorStride = 4 * sizeof(float);
@@ -236,10 +229,12 @@ internal sealed partial class PlaybackChartRenderer
         }
     }
 
-    private readonly record struct NoteMaterial(double Width, double Height, double Radius, Brush Brush,
-        double OutlineX = 0, double OutlineY = 0);
+    /// <summary>頭の絵の物理画素の寸法です。角半径はDIPで、絵を描くときに倍率を掛けます。</summary>
+    private readonly record struct NoteMaterial(int Width, int Height, double Radius, Brush Brush,
+        int OutlineX = 0, int OutlineY = 0);
 
-    private readonly record struct SpriteRegion(RawRect Source, double Width, double Height, double PaddingX, double PaddingY);
+    /// <summary>アトラス上の範囲と、透明な余白を含む物理画素の寸法です。</summary>
+    private readonly record struct SpriteRegion(RawRect Source, int Width, int Height);
 
     private readonly record struct NoteTiles(SpriteRegion Head, SpriteRegion Mine, SpriteRegion Outline, bool IsPms, bool NeedsTint);
 }

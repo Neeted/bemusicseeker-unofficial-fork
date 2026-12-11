@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Windows;
 using BeMusicSeeker.Models;
 using Ribbit.BMS;
@@ -52,6 +53,9 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             ClearAnnotations();
         }
 
+        // 頭の絵の画素幅は描画時と同じ倍率で求めます。
+        this.dpi = dpi;
+
         if (!ReferenceEquals(this.data, data) || this.settings != settings || !ReferenceEquals(this.placement, placement))
         {
             layout = data is { IsSupported: true } && placement is not null
@@ -68,7 +72,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         {
             if (chartSize.Width > 0)
             {
-                PrepareNoteAtlas(layout, settings, Math.Min(1, AvailableLaneWidth(chartSize.Width) / layout.Width), dpi);
+                PrepareNoteAtlas(layout, settings, chartSize.Width, dpi);
             }
 
             skin.Prepare(settings, layout.IsPopn, greatLabel, coolLabel, dpi);
@@ -77,10 +81,12 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         this.data = data;
         this.settings = settings;
         this.placement = placement;
-        this.dpi = dpi;
     }
 
-    /// <summary>譜面枠を黒で描き、現在位置のノーツ・注記・演出を枠内に描きます。原点は描画先の変換に含まれます。</summary>
+    /// <summary>
+    /// 譜面枠を黒で描き、現在位置のノーツ・注記・演出を枠内に描きます。原点は描画先の変換に含まれます。
+    /// 原点は描画中だけ最も近い物理画素の境界へ移し、部品の縁を画素の境界へ揃えます。
+    /// </summary>
     internal void Draw(PlaybackClockFrame clock, Size size)
     {
         if (data is null || layout is null || size.Width <= 0 || size.Height <= 0)
@@ -88,21 +94,24 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             return;
         }
 
-        double width = Math.Min(layout.Width, AvailableLaneWidth(size.Width));
-        double xScale = width / layout.Width;
-        double left = (size.Width - width) / 2;
+        (double left, double width, double xScale) = Fit(layout, size.Width);
         double right = left + width;
         double height = size.Height;
-        double chartOriginY = target.Transform.M32;
         data.Collect(clock, height, dpi.DpiScaleY, settings, frame, layout);
 
+        Matrix3x2 transform = target.Transform;
+        target.Transform = transform with
+        {
+            M31 = (float)(NearestEdge(transform.M31 * dpi.DpiScaleX) / dpi.DpiScaleX),
+            M32 = (float)(NearestEdge(transform.M32 * dpi.DpiScaleY) / dpi.DpiScaleY),
+        };
         target.PushAxisAlignedClip(Rectangle(0, 0, size.Width, height), AntialiasMode.Aliased);
         try
         {
             Fill(Black, 0, 0, size.Width, height);
             foreach (PlaybackChartViewerLaneBand band in layout.Bands)
             {
-                Fill(band.Color, left + band.X * xScale, 0, band.Width * xScale, height);
+                FillColumns(band.Color, Columns(left + band.X * xScale, band.Width * xScale), 0, (int)Math.Ceiling(height * dpi.DpiScaleY));
             }
 
             foreach (PlaybackChartViewerGridLine line in frame.Grid)
@@ -130,21 +139,25 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 }
             }
 
-            double judge = frame.Projection.Judge;
+            // 判定線を基準とする演出も、画素行へ揃えた判定線の下端を使います。
+            int judgeRow = frame.Projection.Row(frame.Projection.Judge);
+            double judge = judgeRow / dpi.DpiScaleY;
             if (frame.GlowPhase is double phase)
             {
-                skin.DrawGlow(layout, left, xScale, judge - settings.JudgmentLineThickness, phase);
+                skin.DrawGlow(layout, left, xScale, (judgeRow - PixelsY(settings.JudgmentLineThickness)) / dpi.DpiScaleY, phase);
             }
 
-            DrawLaneLine(JudgmentColor, judge, settings.JudgmentLineThickness);
+            DrawLaneLine(JudgmentColor, frame.Projection.Judge, settings.JudgmentLineThickness);
             foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
             {
                 PlaybackChartViewerLane lane = lanes[effect.Lane];
+                (int laneLeft, int laneRight) = Columns(left + lane.X * xScale, lane.Width * xScale);
                 skin.DrawBeam(effect, lane, settings, layout.IsPopn,
-                    left + lane.X * xScale, lane.Width * xScale, judge);
+                    laneLeft / dpi.DpiScaleX, (laneRight - laneLeft) / dpi.DpiScaleX, judge);
             }
 
             spriteCount = 0;
+            int unit = PixelsY(settings.NoteThickness);
             DrawBodies(frame.Bodies, false, held: false);
             DrawBodies(frame.HeldLongs, false, held: true);
             DrawBodies(frame.Bodies, true, held: false);
@@ -172,12 +185,68 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 }
             }
 
-            skin.DrawJudgments(frame, layout, left, xScale);
+            skin.DrawJudgments(frame, layout, left, xScale, judge);
             DrawAnnotationLabels(left - markerWidth, right + markerWidth, size.Width, height);
+
+            void DrawBodies(List<PlaybackChartViewerBody> bodies, bool overlay, bool held)
+            {
+                foreach (PlaybackChartViewerBody body in bodies)
+                {
+                    PlaybackChartViewerLane lane = lanes[body.Lane];
+                    if (lane.IsOverlay == overlay)
+                    {
+                        double noteWidth = lane.NoteWidth(settings) * xScale;
+                        (int noteLeft, int noteRight) = Columns(left + lane.NoteX(settings) * xScale, noteWidth);
+                        int bottom = frame.Projection.Row(body.Bottom);
+                        AddSolid(held ? lane.HeldColor : lane.BodyColor, noteLeft, noteRight,
+                            Math.Min(frame.Projection.Row(body.Top), bottom - 1), bottom);
+                        if (held)
+                        {
+                            double edge = Math.Min(1, noteWidth / 6);
+                            int edgeX = PixelsX(edge);
+                            int edgeY = PixelsY(edge);
+                            AddSolid(lane.HeldColor, noteLeft - edgeX, noteRight + edgeX, bottom - unit - edgeY, bottom);
+                        }
+                    }
+                }
+            }
+
+            void DrawHeads(bool overlay)
+            {
+                foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
+                {
+                    if (mark.Kind >= PlaybackChartViewerMarkKind.Invisible)
+                    {
+                        continue;
+                    }
+
+                    PlaybackChartViewerLane lane = lanes[mark.Lane];
+                    if (lane.IsOverlay == overlay)
+                    {
+                        NoteTiles tiles = noteTiles[mark.Lane];
+                        bool mine = mark.Kind == PlaybackChartViewerMarkKind.Mine;
+                        SpriteRegion sprite = mine ? tiles.Mine : tiles.Head;
+                        // PMSの頭は基準位置の上へ厚さの2倍、下へ1倍を描きます。
+                        int top = frame.Projection.Row(mark.Y) - unit * (tiles.IsPms && !mine ? 2 : 1);
+                        int tint = mine ? Mine : tiles.NeedsTint ? lane.Color : White;
+                        AddTile(sprite, tint, NoteLeft(lane), top);
+                    }
+                }
+            }
+
+            void DrawOutline(PlaybackChartViewerMarkAt mark)
+            {
+                PlaybackChartViewerLane lane = lanes[mark.Lane];
+                AddTile(noteTiles[mark.Lane].Outline, Invisible, NoteLeft(lane), frame.Projection.Row(mark.Y) - unit);
+            }
+
+            int NoteLeft(PlaybackChartViewerLane lane)
+                => Columns(left + lane.NoteX(settings) * xScale, lane.NoteWidth(settings) * xScale).Left;
         }
         finally
         {
             target.PopAxisAlignedClip();
+            target.Transform = transform;
         }
 
         void DrawLaneLine(int color, double y, double thickness)
@@ -193,56 +262,6 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             {
                 Line(color, left, width, y, thickness);
             }
-        }
-
-        void DrawBodies(List<PlaybackChartViewerBody> bodies, bool overlay, bool held)
-        {
-            foreach (PlaybackChartViewerBody body in bodies)
-            {
-                PlaybackChartViewerLane lane = lanes[body.Lane];
-                if (lane.IsOverlay == overlay)
-                {
-                    double x = left + lane.NoteX(settings) * xScale;
-                    double width = lane.NoteWidth(settings) * xScale;
-                    AddSolid(held ? lane.HeldColor : lane.BodyColor, x, width, body.Top, body.Bottom, chartOriginY);
-                    if (held)
-                    {
-                        double edge = Math.Min(1, width / 6);
-                        AddSolid(lane.HeldColor, x - edge, width + 2 * edge, body.Bottom - settings.NoteThickness - edge,
-                            body.Bottom, chartOriginY);
-                    }
-                }
-            }
-        }
-
-        void DrawHeads(bool overlay)
-        {
-            foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
-            {
-                if (mark.Kind >= PlaybackChartViewerMarkKind.Invisible)
-                {
-                    continue;
-                }
-
-                PlaybackChartViewerLane lane = lanes[mark.Lane];
-                if (lane.IsOverlay == overlay)
-                {
-                    double x = left + lane.NoteX(settings) * xScale;
-                    NoteTiles tiles = noteTiles[mark.Lane];
-                    bool mine = mark.Kind == PlaybackChartViewerMarkKind.Mine;
-                    SpriteRegion sprite = mine ? tiles.Mine : tiles.Head;
-                    double top = mark.Y - settings.NoteThickness * (tiles.IsPms && !mine ? 2 : 1);
-                    int tint = mine ? Mine : tiles.NeedsTint ? lane.Color : White;
-                    AddTile(sprite, tint, x, top);
-                }
-            }
-        }
-
-        void DrawOutline(PlaybackChartViewerMarkAt mark)
-        {
-            PlaybackChartViewerLane lane = lanes[mark.Lane];
-            double x = left + lane.NoteX(settings) * xScale;
-            AddTile(noteTiles[mark.Lane].Outline, Invisible, x, mark.Y - settings.NoteThickness);
         }
     }
 
@@ -281,11 +300,56 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         }
     }
 
+    /// <summary>譜面幅に収めたレーン全体の左端・幅と、自然幅からの横倍率を返します。</summary>
+    private static (double Left, double Width, double XScale) Fit(PlaybackChartViewerLanes lanes, double chartWidth)
+    {
+        double width = Math.Min(lanes.Width, AvailableLaneWidth(chartWidth));
+        return ((chartWidth - width) / 2, width, width / lanes.Width);
+    }
+
     private static double AvailableLaneWidth(double chartWidth)
         => chartWidth - 2 * Math.Min(chartWidth * 0.18, LabelSpace);
 
+    /// <summary>
+    /// 0より大きい厚さ・幅を、倍率を掛けて四捨五入した物理画素数にします。最小は1画素、0以下は描かない0画素です。
+    /// </summary>
+    /// <remarks>位置によって厚さが変わらないよう、両端を個別に丸めずに画素数を先に確定します。</remarks>
+    private static int PhysicalLength(double length, double scale)
+        => length > 0 ? Math.Max(1, (int)Math.Round(length * scale, MidpointRounding.AwayFromZero)) : 0;
+
+    /// <summary>物理画素の座標に最も近い画素の境界です。中点は正の向きへ丸め、平行移動で丸め方を変えません。</summary>
+    private static double NearestEdge(double pixel) => Math.Floor(pixel + 0.5);
+
+    private int PixelsX(double length) => PhysicalLength(length, dpi.DpiScaleX);
+
+    private int PixelsY(double length) => PhysicalLength(length, dpi.DpiScaleY);
+
+    /// <summary>DIPの下端を、頭をまとめる行と同じ規則で物理画素行の境界へ揃えます。</summary>
+    private int PhysicalRow(double y) => frame.Projection.Row(y);
+
+    /// <summary>横の範囲の左右端を個別に最も近い画素の境界へ揃えます。正の幅は最小1画素にします。</summary>
+    private (int Left, int Right) Columns(double x, double width)
+    {
+        int left = (int)NearestEdge(x * dpi.DpiScaleX);
+        int right = (int)NearestEdge((x + width) * dpi.DpiScaleX);
+        return (left, width > 0 ? Math.Max(right, left + 1) : left);
+    }
+
+    /// <summary>基準位置を下端として、揃えた行から上へ整数画素の厚さで横線を描きます。</summary>
     private void Line(int color, double x, double width, double y, double thickness)
-        => Fill(color, x, y - thickness, width, thickness);
+    {
+        int bottom = PhysicalRow(y);
+        FillColumns(color, Columns(x, width), bottom - PixelsY(thickness), bottom);
+    }
+
+    private void FillColumns(int color, (int Left, int Right) columns, int top, int bottom)
+    {
+        if (columns.Right > columns.Left && bottom > top)
+        {
+            target.FillRectangle(new RawRectF((float)(columns.Left / dpi.DpiScaleX), (float)(top / dpi.DpiScaleY),
+                (float)(columns.Right / dpi.DpiScaleX), (float)(bottom / dpi.DpiScaleY)), solidBrushes[color]);
+        }
+    }
 
     private void Fill(int color, double x, double y, double width, double height)
     {
@@ -298,8 +362,8 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
     private static RawRectF Rectangle(double x, double y, double width, double height)
         => new((float)x, (float)y, (float)(x + width), (float)(y + height));
 
-    private static Vortice.Mathematics.Color4 Rgb(int color, float opacity = 1)
-        => new((byte)(color >> 16) / 255f, (byte)(color >> 8) / 255f, (byte)color / 255f, opacity);
+    private static Vortice.Mathematics.Color4 Rgb(int color)
+        => new((byte)(color >> 16) / 255f, (byte)(color >> 8) / 255f, (byte)color / 255f, 1);
 
     /// <summary>譜面が描画先に作成したCOM資源を解放します。描画先は呼出元が所有します。</summary>
     public void Dispose()

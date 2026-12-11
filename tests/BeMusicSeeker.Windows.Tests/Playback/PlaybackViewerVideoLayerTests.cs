@@ -142,8 +142,9 @@ public sealed class PlaybackViewerVideoLayerTests
     {
         WithWarpDrawing(1, (scene, render) =>
         {
-            // 素材の矩形に負の高さを渡し、デバイス固有の寸法上限や実メモリ不足に依存せず準備を失敗させる。
-            PlaybackChartViewerSettings settings = scene.Settings with { NoteThickness = -1 };
+            // 正規化を通さずに10億DIPの厚さを渡し、どの描画先の最大寸法も超えるアトラスで準備を失敗させる。
+            // 実メモリ不足やデバイスごとの上限値の違いには依存しない。
+            PlaybackChartViewerSettings settings = scene.Settings with { NoteThickness = 1e9 };
             var healthy = new PlaybackBgaFrame(SolidPixel(0, 0, 255), TimeSpan.Zero, 0);
             var errors = new List<Exception>();
             scene = scene with
@@ -160,7 +161,7 @@ public sealed class PlaybackViewerVideoLayerTests
             {
                 BitmapSource result = render(scene);
                 Assert.HasCount(1, errors);
-                Assert.IsInstanceOfType<ArgumentException>(errors[0]);
+                Assert.IsInstanceOfType<InvalidOperationException>(errors[0]);
                 AssertPixel(result, 4, 0, 0, 0);
                 AssertPixel(result, 13, 0, 0, 255);
             }
