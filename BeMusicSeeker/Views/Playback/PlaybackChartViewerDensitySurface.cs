@@ -33,6 +33,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     public PlaybackChartViewerDensitySurface()
     {
         IsHitTestVisible = false;
+        ClipToBounds = true;
         progress.Transform = progressOffset;
         AddVisualChild(progress);
     }
@@ -120,8 +121,8 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
 
     private void UpdateProgress()
     {
+        const double lineWidth = 3;
         bool visible = duration > TimeSpan.Zero && ActualWidth > 0 && ActualHeight > 0;
-        double lineWidth = Math.Min(3, ActualWidth);
         Size size = visible ? new Size(lineWidth, ActualHeight) : Size.Empty;
         if (size != progressSize)
         {
@@ -135,8 +136,8 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
 
         if (visible)
         {
-            double center = (double)position.Ticks / duration.Ticks * ActualWidth;
-            progressOffset.X = Math.Clamp(center - lineWidth / 2, 0, ActualWidth - lineWidth);
+            // 線は現在位置を中心に描き、帯の両端では帯の外側を切ります。
+            progressOffset.X = (double)position.Ticks / duration.Ticks * ActualWidth - lineWidth / 2;
         }
     }
 

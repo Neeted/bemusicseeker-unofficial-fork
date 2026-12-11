@@ -11,6 +11,7 @@ using Vortice.Direct2D1;
 using Vortice.DXGI;
 using Vortice.Mathematics;
 using D2DPixelFormat = Vortice.DCommon.PixelFormat;
+using Point = System.Windows.Point;
 using Premultiply = Vortice.Direct2D1.Effects.Premultiply;
 using Rect = System.Windows.Rect;
 
@@ -161,6 +162,33 @@ internal sealed class PlaybackViewerBitmap(ID2D1DeviceContext target) : IDisposa
             target.UnitMode = previousUnit;
             target.Transform = previousTransform;
         }
+    }
+
+    /// <summary>転送済みの画像の画素数です。画像がなければ空です。</summary>
+    internal SizeI PixelSize => bitmap?.PixelSize ?? default;
+
+    /// <summary>
+    /// 表示寸法で作った画像を、左上を物理画素の境目に揃えて等倍で描きます。拡縮しないため補間で輪郭がぼけません。
+    /// </summary>
+    internal void DrawAligned(Point topLeft, DpiScale dpi)
+    {
+        if (bitmap is not null)
+        {
+            Point origin = AlignToPixel(target, topLeft, dpi);
+            SizeI size = bitmap.PixelSize;
+            var destination = new RawRectF((float)origin.X, (float)origin.Y,
+                (float)(origin.X + size.Width / dpi.DpiScaleX), (float)(origin.Y + size.Height / dpi.DpiScaleY));
+            target.DrawBitmap(bitmap, destination, 1, BitmapInterpolationMode.NearestNeighbor, null);
+        }
+    }
+
+    /// <summary>描画先の平行移動を含め、DIPの点を最も近い物理画素の境目へ移します。</summary>
+    internal static Point AlignToPixel(ID2D1DeviceContext target, Point point, DpiScale dpi)
+    {
+        Matrix3x2 transform = target.Transform;
+        return new Point(
+            Math.Round((point.X + transform.M31) * dpi.DpiScaleX) / dpi.DpiScaleX - transform.M31,
+            Math.Round((point.Y + transform.M32) * dpi.DpiScaleY) / dpi.DpiScaleY - transform.M32);
     }
 
     /// <summary>既に転送した画像を指定したDIP矩形へ描きます。元のアルファと指定した不透明度を掛け合わせます。</summary>

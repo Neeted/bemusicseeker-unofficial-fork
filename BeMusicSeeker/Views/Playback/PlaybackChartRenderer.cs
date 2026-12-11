@@ -172,7 +172,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 }
             }
 
-            skin.DrawJudgments(frame, layout, new Rect(left, 0, width, height), xScale);
+            skin.DrawJudgments(frame, layout, left, xScale);
             DrawAnnotationLabels(left - markerWidth, right + markerWidth, size.Width, height);
         }
         finally

@@ -56,7 +56,7 @@ internal sealed partial class PlaybackChartRenderer
 
         void DrawSide(bool isRight, double edge)
         {
-            if (height < LabelGap || edge <= 0 || edge >= width)
+            if (edge <= 0 || edge >= width)
             {
                 return;
             }
@@ -69,7 +69,8 @@ internal sealed partial class PlaybackChartRenderer
                 double previous = double.NegativeInfinity;
                 foreach (LabelLine line in labelLines)
                 {
-                    double y = Math.Clamp(line.Y - LabelGap / 2, 0, height - LabelGap);
+                    // 文字は線と一緒に動かし、譜面の上下端では枠で切ります。
+                    double y = line.Y - LabelGap / 2;
                     if (y - previous < LabelGap)
                     {
                         continue;

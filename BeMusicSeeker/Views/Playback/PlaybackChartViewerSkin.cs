@@ -9,12 +9,21 @@ using Vortice;
 using Vortice.Direct2D1;
 using Color4 = Vortice.Mathematics.Color4;
 using Rect = System.Windows.Rect;
+using SizeI = Vortice.Mathematics.SizeI;
 
 namespace BeMusicSeeker.Views;
 
 /// <summary>判定と打鍵演出の固定素材を準備し、再生位置に応じた絵を描画先に重ねます。</summary>
+/// <remarks>
+/// 判定文字と標準ボムは、DPI・判定倍率・ボム径から決まる表示の画素数で素材を作り、その画素数が変わったときだけ作り直します。
+/// 高解像度の素材を毎フレーム線形補間で大きく縮めると、補間が画素を間引いて輪郭が欠けるためです。
+/// </remarks>
 internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDisposable
 {
+    private const double BeatLabelWidth = 77, BeatHeight = 35, BeatDigitWidth = 17, BeatGap = 3, BeatTopAboveJudge = 86;
+    private const double PopnLabelWidth = 58.8, PopnLetterHeight = 11.4, PopnTopAboveJudge = 54;
+    private const double PopnDigitWidth = 8.8, PopnDigitHeight = 10.45, PopnDigitTop = 12.475;
+
     private static readonly Typeface JudgmentTypeface = new(
         new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
     private static readonly Typeface PopnTypeface = new(
@@ -33,6 +42,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         Gradient(Color.FromRgb(0xa0, 0xa0, 0xa0), Colors.White),
     ]);
 
+    private static readonly Lazy<DrawingGroup> BombDrawing = new(CreateBomb);
+
     private readonly PlaybackChartViewerSprites sprites = new(target);
     private ID2D1LinearGradientBrush? glow;
     private ID2D1LinearGradientBrush? whiteKeyBeam;
@@ -40,18 +51,15 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private ID2D1LinearGradientBrush? scratchBeam;
     private ID2D1LinearGradientBrush? popnBeam;
     private PlaybackViewerBitmap? bomb;
-    private PlaybackViewerBitmap?[,]? beatDigits;
-    private PlaybackViewerBitmap?[,]? popnDigits;
-    private PlaybackViewerBitmap?[,]? beatLabel;
-    private PlaybackViewerBitmap?[,]? popnLabel;
-    private string? preparedGreatLabel;
-    private string? preparedCoolLabel;
-    private DpiScale glyphDpi;
+    private GlyphSet? beatGlyphs;
+    private GlyphSet? popnGlyphs;
+    private DpiScale dpi = new(1, 1);
 
     /// <summary>現在の表示で使う全コマ・文字・数字と配色を初回描画の前に用意します。</summary>
     internal void Prepare(PlaybackChartViewerSettings settings, bool popn, string greatLabel, string coolLabel, DpiScale dpi)
     {
-        sprites.Prepare();
+        this.dpi = dpi;
+        sprites.Prepare(settings, popn, dpi);
         if (settings.Mode != PlaybackChartViewerMode.Game)
         {
             return;
@@ -76,15 +84,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             }
         }
 
-        if (settings.ShowHitExplosion && settings.HitExplosionSkin != PlaybackChartViewerHitExplosionSkin.Ninth && bomb is null)
+        if (settings.ShowHitExplosion && settings.HitExplosionSkin != PlaybackChartViewerHitExplosionSkin.Ninth)
         {
-            DrawingGroup drawing = CreateBomb();
-            bomb = PlaybackChartRenderer.CreateTexture(target, drawing.Bounds, 512, dc => dc.DrawDrawing(drawing));
+            PrepareBomb(settings.BombDiameter);
         }
 
         if (settings.ShowJudgmentText && (popn || settings.JudgmentSkin == PlaybackChartViewerJudgmentSkin.Standard))
         {
-            PrepareGlyphs(popn, popn ? coolLabel : greatLabel, dpi);
+            PrepareGlyphs(popn, popn ? coolLabel : greatLabel, settings.JudgmentScalePercent / 100);
         }
     }
 
@@ -148,14 +155,17 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
+        // 最大径の素材を毎フレーム58～100%へ縮めます。2倍未満の縮小なので線形補間でも輪郭は欠けません。
         double progress = effect.HitAge / PlaybackChartViewerEffectAt.BombSeconds;
         double diameter = maxDiameter * (1 - 0.42 * (1 - progress) * (1 - progress));
         bomb?.Draw(new Rect(center - diameter / 2, centerY - diameter / 2, diameter, diameter),
             (float)(1 - progress * progress));
     }
 
-    /// <summary>面・群の中央に判定を描きます。倍率と上下補正を適用し、横方向は譜面枠まで広がります。</summary>
-    internal void DrawJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, Rect laneBounds, double xScale)
+    /// <summary>
+    /// 面・群の中央に判定を描きます。位置は判定線から素材ごとの基準位置と上下補正で決め、譜面枠の外へ出た部分は枠で切れます。
+    /// </summary>
+    internal void DrawJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale)
     {
         if (frame.Judgments.Count == 0)
         {
@@ -164,12 +174,12 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
         if (layout.IsPopn)
         {
-            DrawPopnJudgments(frame, layout, laneBounds, xScale);
+            DrawPopnJudgments(frame, layout, laneLeft, xScale);
             return;
         }
 
         PlaybackChartViewerJudgmentSkin style = frame.Settings.JudgmentSkin;
-        if (style == PlaybackChartViewerJudgmentSkin.Standard && string.IsNullOrEmpty(preparedGreatLabel))
+        if (style == PlaybackChartViewerJudgmentSkin.Standard && beatGlyphs is null)
         {
             return;
         }
@@ -185,83 +195,102 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
                 combo.TryFormat(number, out digitCount, provider: CultureInfo.InvariantCulture);
             }
 
-            double center = laneBounds.Left + layout.JudgmentGroups[judgment.Group].Center * xScale;
-            if (sprites.DrawJudgment(style, judgment.Age, number[..digitCount], center, judge, laneBounds.Height, scale))
+            double center = laneLeft + layout.JudgmentGroups[judgment.Group].Center * xScale;
+            if (sprites.DrawJudgment(style, judgment.Age, number[..digitCount], center, judge, scale) || beatGlyphs is not { } glyphs)
             {
                 continue;
             }
 
-            const double height = 35, labelWidth = 77, digitWidth = 17, gap = 3;
-            double glyphScale = Math.Min(scale, laneBounds.Height / height);
-            double width = labelWidth + (digitCount > 0 ? gap + digitWidth * digitCount : 0);
-            double left = center - width * glyphScale / 2;
-            double centerY = judge - 86 + height / 2;
-            double top = Math.Clamp(centerY - height * glyphScale / 2, 0, Math.Max(0, laneBounds.Height - height * glyphScale));
+            // 文字と数字を合わせた中心を、倍率によらず基準の中心に保ちます。
+            double width = BeatLabelWidth + (digitCount > 0 ? BeatGap + BeatDigitWidth * digitCount : 0);
+            double left = center - width * scale / 2;
+            double top = judge - BeatTopAboveJudge + BeatHeight / 2 - BeatHeight * scale / 2;
             int palette = (int)(judgment.Age / 0.0625) & 1;
-            beatLabel?[palette, 0]?.Draw(new Rect(left, top, labelWidth * glyphScale, height * glyphScale));
-            DrawDigits(beatDigits, palette, number[..digitCount],
-                new Rect(left + (labelWidth + gap) * glyphScale, top, digitWidth * glyphScale, height * glyphScale));
+            glyphs.Labels[palette, 0]?.DrawAligned(new Point(left, top), dpi);
+            DrawDigits(glyphs, palette, number[..digitCount], new Point(left + (BeatLabelWidth + BeatGap) * scale, top));
         }
     }
 
-    private void DrawPopnJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, Rect laneBounds, double xScale)
+    private void DrawPopnJudgments(PlaybackChartViewerFrame frame, PlaybackChartViewerLanes layout, double laneLeft, double xScale)
     {
-        if (string.IsNullOrEmpty(preparedCoolLabel))
+        if (popnGlyphs is not { } glyphs)
         {
             return;
         }
 
-        const double labelWidth = 58.8, letterHeight = 11.4;
-        const double digitWidth = 8.8, digitHeight = 10.45, digitTop = 12.475;
-        const double fullHeight = digitTop + digitHeight;
         // コンボが移動しても全群の判定文字の上端と倍率を保ちます。
-        double scale = Math.Min(frame.Settings.JudgmentScalePercent / 100, laneBounds.Height / fullHeight);
-        double top = Math.Clamp(frame.Projection.Judge - 54 - frame.Settings.JudgmentOffsetY, 0,
-            Math.Max(0, laneBounds.Height - fullHeight * scale));
+        double scale = frame.Settings.JudgmentScalePercent / 100;
+        double top = frame.Projection.Judge - PopnTopAboveJudge - frame.Settings.JudgmentOffsetY;
+        double digitWidth = glyphs.DigitPixels.Width / dpi.DpiScaleX;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
         {
-            double center = laneBounds.Left + layout.JudgmentGroups[judgment.Group].Center * xScale;
-            popnLabel?[0, 0]?.Draw(new Rect(center - labelWidth * scale / 2, top, labelWidth * scale, letterHeight * scale));
+            double center = laneLeft + layout.JudgmentGroups[judgment.Group].Center * xScale;
+            glyphs.Labels[0, 0]?.DrawAligned(new Point(center - PopnLabelWidth * scale / 2, top), dpi);
             if (judgment.Combo is long combo)
             {
                 combo.TryFormat(number, out int digitCount, provider: CultureInfo.InvariantCulture);
-                double width = digitWidth * scale;
-                DrawDigits(popnDigits, 0, number[..digitCount],
-                    new Rect(center - width * digitCount / 2, top + digitTop * scale, width, digitHeight * scale));
+                DrawDigits(glyphs, 0, number[..digitCount],
+                    new Point(center - digitWidth * digitCount / 2, top + PopnDigitTop * scale));
             }
         }
     }
 
-    private void PrepareGlyphs(bool popn, string label, DpiScale dpi)
+    private void PrepareBomb(double diameter)
     {
-        if (glyphDpi.DpiScaleX != dpi.DpiScaleX || glyphDpi.DpiScaleY != dpi.DpiScaleY)
+        var pixels = new SizeI(PlaybackChartRenderer.PixelLength(diameter * dpi.DpiScaleX),
+            PlaybackChartRenderer.PixelLength(diameter * dpi.DpiScaleY));
+        if (bomb is not null && bomb.PixelSize == pixels)
         {
-            ReleaseGlyphs();
-            glyphDpi = dpi;
+            return;
         }
 
-        ref PlaybackViewerBitmap?[,]? labelTextures = ref (popn ? ref popnLabel : ref beatLabel);
-        ref string? preparedLabel = ref (popn ? ref preparedCoolLabel : ref preparedGreatLabel);
-        if (label != preparedLabel)
-        {
-            PlaybackViewerBitmap?[,] replacement = CreateGlyphs([label], popn, isLabel: true);
-            DisposeTextures(labelTextures);
-            labelTextures = replacement;
-            preparedLabel = label;
-        }
-
-        if (!string.IsNullOrEmpty(label))
-        {
-            ref PlaybackViewerBitmap?[,]? digits = ref (popn ? ref popnDigits : ref beatDigits);
-            digits ??= CreateGlyphs(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], popn, isLabel: false);
-        }
+        DrawingGroup drawing = BombDrawing.Value;
+        PlaybackViewerBitmap replacement = PlaybackChartRenderer.CreateTexture(target, drawing.Bounds, pixels.Width, pixels.Height,
+            dc => dc.DrawDrawing(drawing));
+        bomb?.Dispose();
+        bomb = replacement;
     }
 
-    private PlaybackViewerBitmap?[,] CreateGlyphs(string[] values, bool popn, bool isLabel)
+    private void PrepareGlyphs(bool popn, string label, double scale)
     {
-        // 既定より大きい判定倍率でも輪郭を保つため、素材の字形より高い解像度で用意します。
-        double scale = 4 * Math.Max(glyphDpi.DpiScaleX, glyphDpi.DpiScaleY);
+        ref GlyphSet? glyphs = ref (popn ? ref popnGlyphs : ref beatGlyphs);
+        if (string.IsNullOrEmpty(label))
+        {
+            glyphs?.Dispose();
+            glyphs = null;
+            return;
+        }
+
+        SizeI labelPixels = popn ? Pixels(PopnLabelWidth, PopnLetterHeight, scale) : Pixels(BeatLabelWidth, BeatHeight, scale);
+        SizeI digitPixels = popn ? Pixels(PopnDigitWidth, PopnDigitHeight, scale) : Pixels(BeatDigitWidth, BeatHeight, scale);
+        if (glyphs is not null && glyphs.Label == label && glyphs.LabelPixels == labelPixels && glyphs.DigitPixels == digitPixels)
+        {
+            return;
+        }
+
+        PlaybackViewerBitmap?[,] labels = CreateGlyphs([label], popn, isLabel: true, labelPixels);
+        PlaybackViewerBitmap?[,] digits;
+        try
+        {
+            digits = CreateGlyphs(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], popn, isLabel: false, digitPixels);
+        }
+        catch
+        {
+            DisposeTextures(labels);
+            throw;
+        }
+
+        glyphs?.Dispose();
+        glyphs = new GlyphSet(label, labelPixels, digitPixels, labels, digits);
+    }
+
+    private SizeI Pixels(double width, double height, double scale)
+        => new(PlaybackChartRenderer.PixelLength(width * scale * dpi.DpiScaleX),
+            PlaybackChartRenderer.PixelLength(height * scale * dpi.DpiScaleY));
+
+    private PlaybackViewerBitmap?[,] CreateGlyphs(string[] values, bool popn, bool isLabel, SizeI pixels)
+    {
         var textures = new PlaybackViewerBitmap?[popn ? 1 : 2, values.Length];
         try
         {
@@ -270,17 +299,17 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
                 string value = values[index];
                 if (popn && isLabel)
                 {
-                    DrawingGroup drawing = BuildPopnLabel(value, glyphDpi.PixelsPerDip);
+                    DrawingGroup drawing = BuildPopnLabel(value, dpi.PixelsPerDip);
                     if (!drawing.Bounds.IsEmpty && drawing.Bounds.Width > 0 && drawing.Bounds.Height > 0)
                     {
-                        textures[0, index] = PlaybackChartRenderer.CreateTexture(target, drawing.Bounds, scale,
+                        textures[0, index] = PlaybackChartRenderer.CreateTexture(target, drawing.Bounds, pixels.Width, pixels.Height,
                             dc => dc.DrawDrawing(drawing));
                     }
 
                     continue;
                 }
 
-                Geometry outline = FormatGlyph(value, popn ? PopnTypeface : JudgmentTypeface, glyphDpi.PixelsPerDip).BuildGeometry(new Point());
+                Geometry outline = FormatGlyph(value, popn ? PopnTypeface : JudgmentTypeface, dpi.PixelsPerDip).BuildGeometry(new Point());
                 if (outline.Bounds.IsEmpty || outline.Bounds.Width <= 0 || outline.Bounds.Height <= 0)
                 {
                     continue;
@@ -289,7 +318,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
                 for (int palette = 0; palette < textures.GetLength(0); palette++)
                 {
                     Brush brush = popn ? Brushes.White : palette == 0 ? JudgmentBluePink : JudgmentRedGreen;
-                    textures[palette, index] = PlaybackChartRenderer.CreateTexture(target, outline.Bounds, scale,
+                    textures[palette, index] = PlaybackChartRenderer.CreateTexture(target, outline.Bounds, pixels.Width, pixels.Height,
                         dc => dc.DrawGeometry(brush, null, outline));
                 }
             }
@@ -325,15 +354,15 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private static FormattedText FormatGlyph(string text, Typeface typeface, double pixelsPerDip)
         => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 40, Brushes.White, pixelsPerDip);
 
-    private static void DrawDigits(PlaybackViewerBitmap?[,]? digits, int palette, ReadOnlySpan<char> number, Rect bounds)
+    /// <summary>数字を物理画素に揃えた先頭から、素材の画素数ずつ送って並べます。桁が増えても各桁の間隔は一定です。</summary>
+    private void DrawDigits(GlyphSet glyphs, int palette, ReadOnlySpan<char> number, Point start)
     {
-        if (digits is not null)
+        Point position = PlaybackViewerBitmap.AlignToPixel(target, start, dpi);
+        double advance = glyphs.DigitPixels.Width / dpi.DpiScaleX;
+        foreach (char digit in number)
         {
-            foreach (char digit in number)
-            {
-                digits[palette, digit - '0']?.Draw(bounds);
-                bounds.X += bounds.Width;
-            }
+            glyphs.Digits[palette, digit - '0']?.DrawAligned(position, dpi);
+            position.X += advance;
         }
     }
 
@@ -403,16 +432,6 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    private void ReleaseGlyphs()
-    {
-        DisposeTextures(beatDigits);
-        DisposeTextures(popnDigits);
-        DisposeTextures(beatLabel);
-        DisposeTextures(popnLabel);
-        beatDigits = popnDigits = beatLabel = popnLabel = null;
-        preparedGreatLabel = preparedCoolLabel = null;
-    }
-
     /// <summary>描画先が所有する資源ドメインから、このスキンの資源を解放します。</summary>
     public void Dispose()
     {
@@ -423,6 +442,19 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         scratchBeam?.Dispose();
         popnBeam?.Dispose();
         bomb?.Dispose();
-        ReleaseGlyphs();
+        beatGlyphs?.Dispose();
+        popnGlyphs?.Dispose();
+        beatGlyphs = popnGlyphs = null;
+    }
+
+    /// <summary>一つの判定文字と数字0～9を、同じ表示の画素数で作った組です。</summary>
+    private sealed record GlyphSet(string Label, SizeI LabelPixels, SizeI DigitPixels,
+        PlaybackViewerBitmap?[,] Labels, PlaybackViewerBitmap?[,] Digits) : IDisposable
+    {
+        public void Dispose()
+        {
+            DisposeTextures(Labels);
+            DisposeTextures(Digits);
+        }
     }
 }

@@ -18,14 +18,14 @@ public sealed class PlaybackChartViewerDensitySurfaceTests
     private const double Height = 32;
 
     /// <summary>
-    /// 曲長を変えずに位置だけを更新しても密度面を再配置・再描画の対象にせず、純赤・幅3 DIPの進行線が新しい位置へ移り、両端でも帯の内側に収まることを確認します。
+    /// 曲長を変えずに位置だけを更新しても密度面を再配置・再描画の対象にせず、純赤の進行線が新しい位置へ移ることを確認します。
     /// </summary>
     /// <remarks>
     /// 位置の更新で密度面全体を描き直す実装に戻ると、InvalidateVisual が配置を無効にするため IsArrangeValid が false になります。
     /// 速度線の色と行は Core の速度線テストが分担し、ここでは主BPMの緑が帯に描かれることだけを確認します。
     /// </remarks>
     [TestMethod]
-    public void ProgressLineMovesWithoutInvalidatingDensityAndStaysInsideBand()
+    public void ProgressLineMovesWithoutInvalidatingDensity()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = Path.Combine(workspace.RootDirectory, "density.bms");
@@ -50,16 +50,6 @@ public sealed class PlaybackChartViewerDensitySurfaceTests
             Assert.IsTrue(moved.IsRedColumn(150), "新しい位置に上端から下端までの進行線がありません。");
             Assert.IsFalse(moved.IsRed(50, 0), "旧位置に進行線が残っています。");
             Assert.IsTrue(moved.HasLimeInColumn(20), "主BPMの速度線が描かれていません。");
-
-            surface.SetPosition(TimeSpan.Zero, duration);
-            Pixels start = Capture(surface, dpi);
-            Assert.IsTrue(start.IsRedColumn(0) && start.IsRedColumn(2.5), "曲頭の進行線が帯の左端から幅3 DIPで描かれていません。");
-            Assert.IsFalse(start.IsRed(3.5, 0), "曲頭の進行線が幅3 DIPを超えています。");
-
-            surface.SetPosition(duration, duration);
-            Pixels end = Capture(surface, dpi);
-            Assert.IsTrue(end.IsRedColumn(Width - 0.5) && end.IsRedColumn(Width - 2.5), "曲末の進行線が帯の右端の内側に描かれていません。");
-            Assert.IsFalse(end.IsRed(Width - 3.5, 0), "曲末の進行線が幅3 DIPを超えています。");
         });
     }
 
