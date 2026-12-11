@@ -79,9 +79,16 @@ internal sealed partial class PlaybackChartViewerPointIndex
                 }
             }
         }
+        annotationGame = game;
         if (gameIsMonotone)
         {
             return;
+        }
+
+        if (kind >= PlaybackChartViewerMarkKind.Measure)
+        {
+            // 注記は譜面の先頭から座標順に詰めるため、時系列とは別に座標順の全点を持ちます。
+            annotationGame = Sorted(marks, PlaybackChartViewerMode.Game, cancellationToken);
         }
 
         blockSize = Math.Max(32, (int)Math.Ceiling(Math.Sqrt(game.Length)));

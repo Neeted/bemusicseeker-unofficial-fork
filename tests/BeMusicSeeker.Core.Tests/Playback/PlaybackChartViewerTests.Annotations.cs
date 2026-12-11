@@ -8,7 +8,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaybackChartViewerTests
 {
-    // 1 DIPを1/64拍・1/64秒とし、区間の境界（12 DIPの倍数）に誤差なく注記を置ける条件です。
+    // 1 DIPを1/64拍・1/64秒とし、12 DIPの間隔を誤差なく比べられる条件です。
     // 判定線を下端に置き、再生位置0ではY = 256 - DIP位置になります。
     private const double AnnotationBase = 120;
     private const double AnnotationHeight = 256;
@@ -24,22 +24,26 @@ public sealed partial class PlaybackChartViewerTests
     };
 
     /// <summary>
-    /// 区間ごとに優先の高い種類の最も上の注記を代表にし、隣の区間の代表と12 DIP未満なら優先の低い方、同じ優先なら下を隠します。
-    /// 代表でない注記を他の行から離れていても表示する誤り、隠れた代表の抑制を省く誤り、左右を混ぜる誤りを検出します。
+    /// 種類ごとに優先の高い順で、譜面の先頭から直前の注記より12 DIP以上進んだ最初の注記を配置し、優先の高い注記と12 DIP未満なら譲ります。
+    /// 区間の代表で間引いて12 DIP弱の間隔の連なりを全滅させる誤り、配置されなかった注記にも譲る誤り、上を残す誤り、左右を混ぜる誤りを検出します。
     /// </summary>
     /// <param name="input">種類（M: 小節、C: SCROLL、S: STOP、B: BPM）と、基準位置からのDIPです。</param>
-    /// <param name="expected">表示する行の代表です。</param>
+    /// <param name="expected">表示する行の、配置した点です。</param>
     [TestMethod]
-    [DataRow("S+1 S+11 S+13", "S+13", DisplayName = "代表でないSTOPは表示しない")]
-    [DataRow("C+13 S+23", "C+13", DisplayName = "区間内ではSCROLLがSTOPに優先する")]
-    [DataRow("M+12 C+23", "M+12", DisplayName = "区間内では小節がSCROLLに優先する")]
-    [DataRow("S+11 M+13", "M+13", DisplayName = "上の小節が下の隣のSTOPを隠す")]
-    [DataRow("M+11 S+13", "M+11", DisplayName = "下の小節が上の隣のSTOPを隠す")]
-    [DataRow("M+11 M+13", "M+13", DisplayName = "近い小節どうしは上を残す")]
+    [DataRow("S+1 S+11 S+13", "S+1 S+13", DisplayName = "同じ種類は先頭から詰める")]
+    [DataRow("S+0 S+11.5 S+23 S+34.5 S+46", "S+0 S+23 S+46", DisplayName = "12 DIP弱の間隔でも一つおきに並べる")]
+    [DataRow("S+3 C+13", "C+13", DisplayName = "下にあるSTOPもSCROLLに譲る")]
+    [DataRow("C+13 S+23", "C+13", DisplayName = "上にあるSTOPもSCROLLに譲る")]
+    [DataRow("M+12 C+23", "M+12", DisplayName = "SCROLLは小節に譲る")]
+    [DataRow("S+11 M+13", "M+13", DisplayName = "下にあるSTOPは小節に譲る")]
+    [DataRow("M+11 S+13", "M+11", DisplayName = "上にあるSTOPは小節に譲る")]
+    [DataRow("M+11 M+13", "M+11", DisplayName = "近い小節どうしは先を残す")]
     [DataRow("M+12 M+24", "M+12 M+24", DisplayName = "ちょうど12 DIPなら両方を表示する")]
-    [DataRow("S+11 C+13 M+24", "M+24", DisplayName = "隠れたSCROLLも下のSTOPを隠す")]
-    [DataRow("B+11 B+13 S+11 M+13", "M+13 B+13", DisplayName = "左右は独立に間引く")]
-    public void LeftAnnotationsKeepOneRepresentativePerBucketByPriority(string input, string expected)
+    [DataRow("S+11 C+13 M+24", "S+11 M+24", DisplayName = "配置されなかったSCROLLにはSTOPが譲らない")]
+    [DataRow("M+0 S+6 S+12 S+18 C+24 S+30 S+36", "M+0 S+12 C+24 S+36", DisplayName = "優先の高い注記の隙間を詰める")]
+    [DataRow("S+0 M+8 S+15 S+20", "M+8 S+20", DisplayName = "譲った後は優先の高い注記から12 DIP先で探す")]
+    [DataRow("B+11 B+13 S+11 M+13", "M+13 B+11", DisplayName = "左右は独立に詰める")]
+    public void AnnotationsArePlacedFromTheChartStartByPriority(string input, string expected)
     {
         PlaybackChartViewerData data = CreateAnnotationData(input);
         var frame = new PlaybackChartViewerFrame();
@@ -51,7 +55,54 @@ public sealed partial class PlaybackChartViewerTests
     }
 
     /// <summary>
-    /// 代表と同じ時刻・拍にある優先の低い左の注記を同じ行へまとめ、同じ区間の別の点はまとめず表示しません。
+    /// 2の累乗でない尺度で、優先の高い注記からちょうど12 DIP上にある注記を両立させ、近い注記を飛ばした後もその位置で探し直します。
+    /// 重なりの判定と次の探索位置を別の式で丸め、同じ候補を探し直し続けて描画が返らない誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(36d)]
+    [DataRow(72d)]
+    [DataRow(144d)]
+    public void AnnotationsPlacedExactlyTwelveDipAboveAHigherOneWithAnyScale(double pixelsPerBeat)
+    {
+        double gap = 12 / pixelsPerBeat;
+        var measures = new List<PlaybackMeasureLine>();
+        var controls = new List<PlaybackDisplayControl>();
+        for (int i = 0; i < 64; i++)
+        {
+            double beat = i * 4;
+            measures.Add(new PlaybackMeasureLine(i, BeatPoint(beat)));
+            controls.Add(new PlaybackDisplayControl(BeatPoint(beat + gap / 2), PlaybackDisplayControlKind.Scroll, 1));
+            controls.Add(new PlaybackDisplayControl(BeatPoint(beat + gap), PlaybackDisplayControlKind.Stop, 0));
+        }
+
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [], measures, controls));
+        var frame = new PlaybackChartViewerFrame();
+        // 各位置で小節が判定線から半拍上に来ます。
+        foreach (double seconds in new[] { 3.5, 63.5, 199.5, 251.5 })
+        {
+            data.Collect(TimeSpan.FromSeconds(seconds), AnnotationHeight, 1, AnnotationSettings with
+            {
+                BeatPixelsPerBeat = pixelsPerBeat,
+                ShowScroll = false,
+            }, frame);
+            PlaybackChartViewerAnnotationAt[] rows = [.. frame.Annotations.OrderBy(row => row.Key)];
+            PlaybackChartViewerAnnotationAt[] measuresInView = [.. rows.Where(row => row.Measure != null && row.Y >= 13)];
+            Assert.IsNotEmpty(measuresInView);
+            foreach (PlaybackChartViewerAnnotationAt measure in measuresInView)
+            {
+                Assert.IsTrue(rows.Any(row => row.Measure == null && row.BpmOrStop != null
+                        && Math.Abs(row.Key.Beat - (measure.Key.Beat + gap)) < 1e-9),
+                    $"小節の12 DIP上のSTOPを表示します。beat={measure.Key.Beat}, seconds={seconds}");
+            }
+        }
+
+        frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(100), AnnotationHeight, 1, AnnotationSettings with { BeatPixelsPerBeat = pixelsPerBeat }, frame);
+        Assert.IsTrue(frame.Annotations.Any(row => row.Measure != null), "SCROLLを含めても描画を終えます。");
+    }
+
+    /// <summary>
+    /// 配置した注記と同じ時刻・拍にある優先の低い左の注記を同じ行へまとめ、近くの別の点はまとめず表示しません。
     /// </summary>
     [TestMethod]
     public void LeftAnnotationsMergeLowerPriorityValuesAtTheSameTimeAndBeat()
@@ -71,9 +122,9 @@ public sealed partial class PlaybackChartViewerTests
         }
     }
 
-    /// <summary>演奏軸で同じ座標に並ぶ点は、時刻・拍の大きい小節番号を代表にし、同じ座標の別の点はまとめません。</summary>
+    /// <summary>演奏軸で同じ座標に並ぶ点は、時刻・拍の小さい小節番号を配置し、同じ座標の別の点はまとめません。</summary>
     [TestMethod]
-    public void GameAnnotationsPreferTheLaterPointAtTheSamePosition()
+    public void GameAnnotationsPlaceTheEarlierPointAtTheSamePosition()
     {
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
             [new PlaybackMeasureLine(2, BeatPoint(1.25)), new PlaybackMeasureLine(3, BeatPoint(1.75))],
@@ -84,10 +135,10 @@ public sealed partial class PlaybackChartViewerTests
         data.Collect(TimeSpan.Zero, AnnotationHeight, 1, AnnotationSettings with { Mode = PlaybackChartViewerMode.Game }, frame);
 
         PlaybackChartViewerAnnotationAt row = frame.Annotations.Single(row => row.Key.Beat > 1 && row.Key.Beat < 2);
-        Assert.AreEqual((3, (double?)null, (double?)null), (row.Measure, row.BpmOrStop, row.Scroll));
+        Assert.AreEqual((2, (double?)null, (double?)null), (row.Measure, row.BpmOrStop, row.Scroll));
     }
 
-    /// <summary>画面の上下端の外にある隣の区間の小節が、端の内側にあるSTOPを抑えます。</summary>
+    /// <summary>画面の上下端の外に配置した小節にも、端の内側の近いSTOPが譲ります。画面端を起点に詰める誤りを検出します。</summary>
     [TestMethod]
     [DataRow("Beat", true)]
     [DataRow("Beat", false)]
@@ -96,7 +147,7 @@ public sealed partial class PlaybackChartViewerTests
     public void AnnotationsJudgeNeighborsOutsideTheVisibleEdges(string modeName, bool top)
     {
         PlaybackChartViewerMode mode = Enum.Parse<PlaybackChartViewerMode>(modeName);
-        // 上端は再生位置のDIP + 256、下端は再生位置のDIPです。端をDIP 600に置き、両者を区間49と50へ分けます。
+        // 上端は再生位置のDIP + 256、下端は再生位置のDIPです。端をDIP 600に置き、小節を外側、STOPを内側の10 DIP離れた位置に置きます。
         PlaybackChartViewerData data = CreateAnnotationData(top ? "M+485 S+475" : "M+475 S+485");
         var frame = new PlaybackChartViewerFrame();
         data.Collect(TimeSpan.FromSeconds((top ? 600 - AnnotationHeight : 600) / 64), AnnotationHeight, 1,
@@ -138,24 +189,174 @@ public sealed partial class PlaybackChartViewerTests
         }
     }
 
-    /// <summary>演奏軸で判定線を過ぎた小節は候補から外れ、それまで抑えていたSTOPを表示します。</summary>
+    /// <summary>
+    /// 演奏軸で判定線を過ぎた小節と上端の打切りより先の小節は描きませんが、配置には残り、近いSTOPは譲ったままです。
+    /// 描かない点を配置から外して譲っていた注記を出す誤りと、判定線から配置を始める誤りを、新しいフレームでも検出します。
+    /// </summary>
     [TestMethod]
-    public void GameAnnotationsDropPassedPoints()
+    public void GameAnnotationsKeepUndrawnPointsInPlacement()
     {
-        PlaybackChartViewerData data = CreateAnnotationData("M+11 S+19");
-        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game };
+        PlaybackChartViewerData data = CreateAnnotationData("M+11 S+19", stopSeconds: 0);
+        // 判定線を画面の下端より上に置き、通過した小節が画面内に残る条件にします。尺度は48 DIP/拍です。
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, JudgmentPercent = 75 };
         var frame = new PlaybackChartViewerFrame();
 
         data.Collect(TimeSpan.FromSeconds(1), AnnotationHeight, 1, settings, frame);
         Assert.AreEqual("M+11", DescribeAnnotations(frame));
 
-        data.Collect(TimeSpan.FromSeconds(134.4 / 64), AnnotationHeight, 1, settings, frame);
-        Assert.AreEqual("S+19", DescribeAnnotations(frame));
+        var passed = TimeSpan.FromSeconds(134.4 / 64);
+        data.Collect(passed, AnnotationHeight, 1, settings, frame);
+        Assert.AreEqual(string.Empty, DescribeAnnotations(frame));
+        var fresh = new PlaybackChartViewerFrame();
+        data.Collect(passed, AnnotationHeight, 1, settings, fresh);
+        double passedY = fresh.Projection.Y(131d / 64);
+        Assert.IsTrue(passedY > fresh.Projection.Judge && passedY < AnnotationHeight, "通過した小節は判定線より下の画面内にあります。");
+        Assert.AreEqual(string.Empty, DescribeAnnotations(fresh), "判定線から配置を始めません。");
+        Assert.IsTrue(fresh.Marks.Any(mark => mark.Kind == PlaybackChartViewerMarkKind.Stop), "STOPの短線は描きます。");
+
+        // 逆走で戻る y=1320 の小節は打切りより先で描きませんが、画面内の同じ高さにあり、打切り前のSTOPはそれに譲ります。
+        PlaybackChart chart = Load("""
+            {"info":{"init_bpm":120,"resolution":240},
+             "lines":[{"y":0},{"y":1320},{"y":2400}],
+             "stop_events":[{"y":372,"duration":1}],
+             "scroll_events":[{"y":360,"rate":-1},{"y":600,"rate":1},{"y":1080,"rate":-1}],
+             "sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":300}]}],
+             "key_channels":[{"name":"hidden.wav","notes":[{"x":3,"y":1020}]}]}
+            """);
+        var reverse = new PlaybackChartViewerData(chart.CreateDisplayData());
+        var cutoff = new PlaybackChartViewerFrame();
+        // 逆走の始点のSCROLLもSTOPの近くにあるため、小節だけが譲る先になるよう外します。
+        reverse.Collect(TimeSpan.FromSeconds(0.5), 256, 1, CoordinateSettings with { ShowScroll = false }, cutoff);
+        Assert.AreEqual(1, cutoff.Marks.Count(mark => mark.Kind == PlaybackChartViewerMarkKind.Stop), "STOPの短線は画面内に描きます。");
+        Assert.IsFalse(cutoff.Marks.Any(mark => mark.Kind == PlaybackChartViewerMarkKind.Measure && mark.Y > 0 && mark.Y < 192),
+            "打切りより先の小節線は描きません。");
+        Assert.IsFalse(cutoff.Annotations.Any(row => row.BpmOrStop != null || row.Measure != null), "近いSTOPは打切りより先の小節に譲ります。");
     }
 
     /// <summary>
-    /// 1拍ごとの小節の間に1/48拍ごとのSTOPが並ぶ譜面を少しずつ進め、窓内の注記の表示有無が再生位置と表示倍率で変わらないことを確認します。
-    /// 画面上端や物理画素行の代表を起点に間引いて、小節番号や密集したSTOPがフレームごとに出入りする誤りを検出します。
+    /// 演奏軸で表示の高さにより間隔が12 DIPの前後に変わっても、STOPを先頭から一定の周期で並べ、連なりが全滅しません。
+    /// 区間の代表で間引いて12 DIP弱で一つしか残らない誤りと、画面の下端から詰めて周期の起点がずれる誤りを検出します。
+    /// </summary>
+    /// <param name="height">表示の高さです。尺度は高さ/4 DIP/拍になります。</param>
+    /// <param name="period">表示するSTOPの周期です。</param>
+    [TestMethod]
+    [DataRow(256d, 1)]
+    [DataRow(255d, 2)]
+    [DataRow(128d, 2)]
+    [DataRow(127d, 3)]
+    public void GameAnnotationSpacingFollowsHeightWithoutCollapsing(double height, int period)
+    {
+        PlaybackDisplayControl[] stops = [.. Enumerable.Range(0, 64).Select(k =>
+            new PlaybackDisplayControl(BeatPoint(k * 0.1875), PlaybackDisplayControlKind.Stop, 0))];
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [], [], stops));
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.9), height, 1, AnnotationSettings with { Mode = PlaybackChartViewerMode.Game }, frame);
+
+        PlaybackChartViewerProjection view = frame.Projection;
+        Assert.AreEqual(height / 4, view.Scale, 1e-9);
+        HashSet<double> shown = [.. frame.Annotations.Select(row => row.Key.Beat)];
+        int checkedCount = 0;
+        for (int k = 0; k < 64; k++)
+        {
+            double y = view.Y(k * 0.1875);
+            if (y < 12 || y > view.Judge - 24)
+            {
+                continue;
+            }
+
+            checkedCount++;
+            Assert.AreEqual(k % period == 0, shown.Contains(k * 0.1875), $"k={k}");
+        }
+
+        Assert.IsGreaterThan(3, checkedCount);
+    }
+
+    /// <summary>時間軸・拍軸では、表示の高さを変えても共通する範囲で表示する注記が変わりません。</summary>
+    [TestMethod]
+    [DataRow("Time")]
+    [DataRow("Beat")]
+    public void TimeAndBeatAnnotationsDoNotDependOnHeight(string modeName)
+    {
+        PlaybackChartViewerMode mode = Enum.Parse<PlaybackChartViewerMode>(modeName);
+        var data = new PlaybackChartViewerData(LoadDenseStops().CreateDisplayData());
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode };
+        foreach (double seconds in new[] { 1.0, 2.37, 5.5 })
+        {
+            var small = new PlaybackChartViewerFrame();
+            var large = new PlaybackChartViewerFrame();
+            data.Collect(TimeSpan.FromSeconds(seconds), 256, 1, settings, small);
+            data.Collect(TimeSpan.FromSeconds(seconds), 1024, 1, settings, large);
+            Assert.IsNotEmpty(small.Annotations);
+            CollectionAssert.AreEquivalent(small.Annotations.Select(row => row.Key).ToArray(),
+                large.Annotations.Where(row => row.Y >= 1024 - 256).Select(row => row.Key).ToArray(), $"seconds={seconds}");
+        }
+    }
+
+    /// <summary>
+    /// 使い回すフレームで前進・飛越し・巻戻し・尺度や表示設定や表示方式・dpi・表示索引の切替と復帰を経ても、
+    /// 毎回、同じ入力を新しいフレームに与えた結果と注記の行が一致します。延長の境界や使い回しの無効化の漏れを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("Time")]
+    [DataRow("Beat")]
+    [DataRow("Game")]
+    public void ReusedAnnotationPlacementMatchesAFreshFrame(string modeName)
+    {
+        PlaybackChartViewerMode mode = Enum.Parse<PlaybackChartViewerMode>(modeName);
+        var data = new PlaybackChartViewerData(LoadMixedAnnotations().CreateDisplayData());
+        var other = new PlaybackChartViewerData(LoadDenseStops().CreateDisplayData());
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode, JudgmentPercent = 75 };
+        var frame = new PlaybackChartViewerFrame();
+        int step = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            AssertSame(data, 2 + i * 0.0037, settings);
+        }
+
+        AssertSame(data, 9, settings);
+        AssertSame(data, 0.5, settings);
+        AssertSame(data, 4, settings);
+        AssertSame(data, 4, settings with { TimePixelsPerSecond = 100, BeatPixelsPerBeat = 100, GameTravelMilliseconds = 2500 });
+        AssertSame(data, 4.1, settings);
+        AssertSame(data, 4.1, settings, rate: 1.5);
+        AssertSame(data, 4.2, settings);
+        AssertSame(data, 4.2, settings, height: 300);
+        AssertSame(data, 4.2, settings with { JudgmentPercent = 50 });
+        AssertSame(data, 4.2, settings with { ReferenceBpm = PlaybackChartViewerReferenceBpm.Maximum });
+        AssertSame(data, 4.3, settings);
+        foreach (PlaybackChartViewerSettings toggled in new[]
+        {
+            settings with { ShowMeasureNumbers = false }, settings with { ShowScroll = false },
+            settings with { ShowStop = false }, settings with { ShowBpm = false },
+        })
+        {
+            AssertSame(data, 4.4, toggled);
+            AssertSame(data, 4.4, settings);
+        }
+
+        AssertSame(data, 4.5, settings with { Mode = mode == PlaybackChartViewerMode.Time ? PlaybackChartViewerMode.Beat : PlaybackChartViewerMode.Time });
+        AssertSame(data, 4.5, settings);
+        AssertSame(data, 4.6, settings, dpi: 1.25);
+        AssertSame(other, 4.6, settings);
+        AssertSame(data, 4.6, settings);
+        AssertSame(data, 1, settings);
+
+        void AssertSame(PlaybackChartViewerData current, double seconds, PlaybackChartViewerSettings currentSettings,
+            double rate = 1, double height = AnnotationHeight, double dpi = 1)
+        {
+            var playback = new PlaybackClockFrame(TimeSpan.FromSeconds(seconds), 0, new PlaybackRateTimeline(rate));
+            current.Collect(playback, height, dpi, currentSettings, frame);
+            var fresh = new PlaybackChartViewerFrame();
+            current.Collect(playback, height, dpi, currentSettings, fresh);
+            CollectionAssert.AreEquivalent(fresh.Annotations, frame.Annotations, $"step={step}, seconds={seconds}");
+            step++;
+        }
+    }
+
+    /// <summary>
+    /// 1拍ごとの小節の間に1/48拍ごとのSTOPが並ぶ譜面を少しずつ進め、窓内の注記の表示有無が再生位置と表示倍率で変わらず、
+    /// 表示しない注記には必ずそれが譲った注記があり、隙間なく詰まることを確認します。
+    /// 画面上端や物理画素行の代表を起点に間引いて、小節番号や密集したSTOPがフレームごとに出入りする誤りと、必要以上に間引く誤りを検出します。
     /// </summary>
     [TestMethod]
     [DataRow("Time")]
@@ -171,10 +372,11 @@ public sealed partial class PlaybackChartViewerTests
         data.Collect(TimeSpan.Zero, AnnotationHeight, 1, settings, frame);
         var shown = new Dictionary<PlaybackChartViewerKey, bool>();
         // SCROLLはすべて1倍なので、演奏軸の座標は拍と一致します。
-        (PlaybackChartViewerKey Key, bool IsMeasure)[] candidates =
+        (PlaybackChartViewerKey Key, int Priority)[] candidates =
         [
-            .. source.Measures.Select(measure => (new PlaybackChartViewerKey(measure.Position.Time, measure.Position.Beat), true)),
-            .. source.Controls.Select(control => (new PlaybackChartViewerKey(control.Position.Time, control.Position.Beat), false)),
+            .. source.Measures.Select(measure => (new PlaybackChartViewerKey(measure.Position.Time, measure.Position.Beat), 3)),
+            .. source.Controls.Select(control => (new PlaybackChartViewerKey(control.Position.Time, control.Position.Beat),
+                control.Kind == PlaybackDisplayControlKind.Scroll ? 2 : 1)),
         ];
         Assert.IsGreaterThan(1000, candidates.Length);
 
@@ -201,9 +403,9 @@ public sealed partial class PlaybackChartViewerTests
             double low = mode == PlaybackChartViewerMode.Game ? 12 : 0;
             double high = mode == PlaybackChartViewerMode.Game ? view.Judge - 24 : view.Height;
             HashSet<PlaybackChartViewerKey> keys = [.. current.Annotations.Select(row => row.Key)];
-            foreach ((PlaybackChartViewerKey key, bool isMeasure) in candidates)
+            foreach ((PlaybackChartViewerKey key, int priority) in candidates)
             {
-                double y = view.Y(mode == PlaybackChartViewerMode.Time ? key.Time.TotalSeconds : key.Beat);
+                double y = view.Y(Coordinate(key));
                 if (y < low || y > high)
                 {
                     continue;
@@ -219,12 +421,23 @@ public sealed partial class PlaybackChartViewerTests
                     shown.Add(key, isShown);
                 }
 
-                if (isMeasure)
+                if (!isShown && y >= low + 12 && y <= high - 12)
+                {
+                    // 同じ種類で12 DIP未満だけ下にあるか、優先の高い種類で上下12 DIP未満にある表示中の注記に譲ったはずです。
+                    Assert.IsTrue(current.Annotations.Any(row => !row.IsRight && (Placed(row) == priority
+                            ? row.Y - y > 0 && row.Y - y < 12 - 1e-6
+                            : Placed(row) > priority && Math.Abs(y - row.Y) < 12 - 1e-6)),
+                        $"譲る先なしに表示しません。beat={key.Beat}, {label}");
+                }
+
+                if (priority == 3)
                 {
                     Assert.IsTrue(current.Annotations.Any(row => row.Key == key && row.Measure != null && row.BpmOrStop != null),
                         $"小節番号が同じ位置のSTOPと並んでいません。beat={key.Beat}, {label}");
                 }
             }
+
+            double Coordinate(PlaybackChartViewerKey key) => mode == PlaybackChartViewerMode.Time ? key.Time.TotalSeconds : key.Beat;
 
             foreach (bool isRight in new[] { false, true })
             {
@@ -235,6 +448,23 @@ public sealed partial class PlaybackChartViewerTests
                 }
             }
         }
+    }
+
+    private static int Placed(PlaybackChartViewerAnnotationAt row) => row.Measure != null ? 3 : row.Scroll != null ? 2 : 1;
+
+    private static PlaybackChart LoadMixedAnnotations()
+    {
+        // 1拍ごとの小節線、7単位ごとのSTOP、小節線のすぐ下に密集するSTOP、0倍・逆走を含むSCROLLとBPMの変化を置きます。
+        var json = new StringBuilder("""{"info":{"init_bpm":120,"resolution":240},"lines":[""");
+        json.AppendJoin(',', Enumerable.Range(0, 24).Select(beat => $$"""{"y":{{beat * 240}}}"""));
+        json.Append("""],"stop_events":[""");
+        json.AppendJoin(',', Enumerable.Range(0, 24 * 240 / 7).Select(i => i * 7)
+            .Concat(Enumerable.Range(1, 23).SelectMany(beat => new[] { beat * 240 - 3, beat * 240 - 2, beat * 240 - 1 }))
+            .Distinct().Order().Select(y => $$"""{"y":{{y}},"duration":1}"""));
+        json.Append("""],"scroll_events":[{"y":600,"rate":0.5},{"y":1200,"rate":0},{"y":1500,"rate":-1},{"y":1800,"rate":1},"""
+            + """{"y":3000,"rate":2},{"y":3600,"rate":1}],"bpm_events":[{"y":610,"bpm":180},{"y":2400,"bpm":90},{"y":2405,"bpm":95},"""
+            + """{"y":3600,"bpm":150}],"sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":5760}]}]}""");
+        return Load(json.ToString());
     }
 
     private static PlaybackChart LoadDenseStops()
@@ -250,7 +480,8 @@ public sealed partial class PlaybackChartViewerTests
         return Load(json.ToString());
     }
 
-    private static PlaybackChartViewerData CreateAnnotationData(string input)
+    /// <param name="stopSeconds">STOPの秒数です。省略すると種類ごとの小数を加えた見分け用の値にします。</param>
+    private static PlaybackChartViewerData CreateAnnotationData(string input, double? stopSeconds = null)
     {
         var measures = new List<PlaybackMeasureLine>();
         var controls = new List<PlaybackDisplayControl>();
@@ -269,7 +500,7 @@ public sealed partial class PlaybackChartViewerTests
                     controls.Add(new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Scroll, value + 0.5));
                     break;
                 case 'S':
-                    controls.Add(new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Stop, value + 0.25));
+                    controls.Add(new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Stop, stopSeconds ?? value + 0.25));
                     break;
                 default:
                     controls.Add(new PlaybackDisplayControl(point, PlaybackDisplayControlKind.Bpm, value + 0.75));

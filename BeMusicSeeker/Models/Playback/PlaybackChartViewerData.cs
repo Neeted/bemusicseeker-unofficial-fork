@@ -29,7 +29,10 @@ internal readonly record struct PlaybackChartViewerJudgmentAt(int Group, double 
     internal const double VisibleSeconds = 0.5;
 }
 
-/// <summary>一回の描画に使う作業領域です。譜面索引や曲内時計の状態を所有しません。</summary>
+/// <summary>
+/// 描画に使う作業領域です。譜面索引や曲内時計の状態は所有しません。
+/// 各一覧は描画ごとに作り直し、注記の配置だけは同じ条件の間、描画をまたいで使い回します。
+/// </summary>
 internal sealed class PlaybackChartViewerFrame
 {
     /// <summary>現在の描画に適用する設定です。</summary>
@@ -59,8 +62,10 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>間引いた後に画面内へ描く注記の行です。</summary>
     internal List<PlaybackChartViewerAnnotationAt> Annotations { get; } = [];
 
-    /// <summary>注記の区間ごとの候補を、描画のたびに確保せず使い回す作業領域です。</summary>
-    internal PlaybackChartViewerAnnotationCandidate[] AnnotationBuckets { get; set; } = [];
+    /// <summary>
+    /// 譜面の先頭から詰めた注記の配置です。表示索引・表示方式・尺度・表示設定が変わるまで、<see cref="Reset"/> をまたいで使い回します。
+    /// </summary>
+    internal PlaybackChartViewerAnnotationLayout? AnnotationLayout { get; set; }
 
     /// <summary>グローを描く場合の、小節頭を起点とする現在の拍内位相です。</summary>
     internal double? GlowPhase { get; set; }

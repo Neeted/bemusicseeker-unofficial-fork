@@ -221,6 +221,71 @@ public sealed class PlaybackChartViewerPerformanceTests
         }
     }
 
+    /// <summary>
+    /// 曲の長さと配置する注記の数をほぼ同じにし、譲って表示しないSTOPの総数だけを4,096件から524,288件に増やします。
+    /// 終端付近での初回の配置、続くフレーム、巻戻し後のフレームの時間と割当を報告し、配置の費用が全注記数に比例しないことを比べます。
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Suite.audio")]
+    [DataRow(4096)]
+    [DataRow(524288)]
+    public void DenseAnnotations_ReportPlacementCostsWithDifferentHiddenCounts(int hidden)
+    {
+        const double beats = 600;
+        var measures = new PlaybackMeasureLine[(int)beats / 4];
+        for (int i = 0; i < measures.Length; i++)
+        {
+            measures[i] = new PlaybackMeasureLine(i, Point(i * 4));
+        }
+
+        var controls = new PlaybackDisplayControl[hidden];
+        for (int i = 0; i < hidden; i++)
+        {
+            controls[i] = new PlaybackDisplayControl(Point(beats * i / hidden), PlaybackDisplayControlKind.Stop, 0);
+        }
+
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, [], measures, controls));
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Mode = PlaybackChartViewerMode.Beat,
+            BeatPixelsPerBeat = 64,
+            JudgmentPercent = 75,
+        };
+        var frame = new PlaybackChartViewerFrame();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        data.Collect(TimeSpan.FromSeconds(beats / 2 - 4), 256, 1.25, settings, frame);
+        double firstMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long firstBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.IsTrue(frame.Annotations.Any(row => row.Measure != null), "小節番号が表示されていません。");
+        TestContext.WriteLine($"hidden={hidden}, firstPlacementMs={firstMs:F3}, firstPlacementBytes={firstBytes}");
+
+        foreach ((string label, double from) in new[] { ("following", beats / 2 - 3.9), ("rewound", 10.0) })
+        {
+            double[] times = new double[128];
+            long[] allocated = new long[times.Length];
+            for (int i = -8; i < times.Length; i++)
+            {
+                var position = TimeSpan.FromSeconds(from + i * 0.004);
+                before = GC.GetAllocatedBytesForCurrentThread();
+                start = Stopwatch.GetTimestamp();
+                data.Collect(position, 256, 1.25, settings, frame);
+                double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.IsTrue(frame.Annotations.Any(row => row.Measure != null), "小節番号が表示されていません。");
+                if (i >= 0)
+                {
+                    times[i] = elapsed;
+                    allocated[i] = bytes;
+                }
+            }
+
+            Report($"hidden={hidden}, frames={label}", times, allocated);
+        }
+
+        static PlaybackDisplayPoint Point(double beat) => new(beat, TimeSpan.FromSeconds(beat / 2));
+    }
+
     private void Report(string label, double[] times, long[] allocated)
     {
         Array.Sort(times);
