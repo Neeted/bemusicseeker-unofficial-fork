@@ -1814,6 +1814,7 @@
   "Playback_viewer_bpm_start": "START",
   "Playback_viewer_bpm_max": "MAX",
   "Playback_viewer_bpm_min": "MIN",
+  "Playback_viewer_bpm_off": "OFF",
   "Playback_viewer_left_arrangement": "건반 배치 (SP / DP 왼쪽)",
   "Playback_viewer_right_arrangement": "건반 배치 (DP 오른쪽)",
   "Playback_viewer_arrangement_normal": "정규",

@@ -12,6 +12,7 @@ public sealed class PlaybackViewerSettingsStoreTests
     /// <summary>
     /// 譜面の寸法・注記、3方式の速度とBGAの明示的なオフを保存し、新しい設定インスタンスから復元します。
     /// 旧JSONの明示値、未保存の演出設定の既定値、既定復元後に残す他の再生設定も確認します。
+    /// 演奏の基準BPMは追加したOFFも往復し、従来の保存番号0～3はMAIN・START・MAX・MINのまま読みます。
     /// </summary>
     [TestMethod]
     public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
@@ -66,6 +67,17 @@ public sealed class PlaybackViewerSettingsStoreTests
             Assert.AreEqual(PlaybackChartViewerSettings.Default with { NoteSkin = legacyNoteSkins[number] }, store.LoadViewerPreferences().Chart);
         }
 
+        // 基準BPMの選択肢を追加しても、従来の保存番号の意味は変えません。
+        PlaybackChartViewerReferenceBpm[] legacyReferenceBpms = [PlaybackChartViewerReferenceBpm.Main, PlaybackChartViewerReferenceBpm.Start,
+            PlaybackChartViewerReferenceBpm.Maximum, PlaybackChartViewerReferenceBpm.Minimum];
+        for (int number = 0; number < legacyReferenceBpms.Length; number++)
+        {
+            settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), $$$"""
+                {"Chart":{"ReferenceBpm":{{{number}}}}}
+                """));
+            Assert.AreEqual(PlaybackChartViewerSettings.Default with { ReferenceBpm = legacyReferenceBpms[number] }, store.LoadViewerPreferences().Chart);
+        }
+
         var requested = new PlaybackViewerPreferences
         {
             UseDensity = true,
@@ -103,7 +115,7 @@ public sealed class PlaybackViewerSettingsStoreTests
                 ShowScroll = false,
                 ShowStop = false,
                 ShowInvisible = true,
-                ReferenceBpm = PlaybackChartViewerReferenceBpm.Maximum,
+                ReferenceBpm = PlaybackChartViewerReferenceBpm.Off,
                 Left = new()
                 {
                     Arrangement = PlaybackChartViewerArrangement.Numeric,

@@ -1814,6 +1814,7 @@
   "Playback_viewer_bpm_start": "START",
   "Playback_viewer_bpm_max": "MAX",
   "Playback_viewer_bpm_min": "MIN",
+  "Playback_viewer_bpm_off": "OFF",
   "Playback_viewer_left_arrangement": "Disposition des touches (SP / DP gauche)",
   "Playback_viewer_right_arrangement": "Disposition des touches (DP droite)",
   "Playback_viewer_arrangement_normal": "Normale",

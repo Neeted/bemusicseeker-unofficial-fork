@@ -1814,6 +1814,7 @@
   "Playback_viewer_bpm_start": "START",
   "Playback_viewer_bpm_max": "MAX",
   "Playback_viewer_bpm_min": "MIN",
+  "Playback_viewer_bpm_off": "OFF",
   "Playback_viewer_left_arrangement": "鍵位排列（SP / DP 左）",
   "Playback_viewer_right_arrangement": "鍵位排列（DP 右）",
   "Playback_viewer_arrangement_normal": "原始",

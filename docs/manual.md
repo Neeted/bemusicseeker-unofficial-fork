@@ -883,7 +883,7 @@ Open **Player settings**, then choose a **View mode** under **Chart viewer**. Yo
 | Time axis | Set the distance for one second of playback. At half speed, the gap between the same two notes doubles. This view also shows the time between hits across a STOP. |
 | Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and playback speed changes. |
 
-For **Play view reference BPM**, choose MAIN (main BPM), START (initial), MAX (fastest), or MIN (slowest). For example, choose MAX to make the fastest passage easier to follow.
+For **Play view reference BPM**, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF. For example, choose MAX to make the fastest passage easier to follow. OFF uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF.
 
 ![Player settings with Beat axis and With note density selected, followed by the Skin controls for dimensions and speed](img/manual/en/playback-viewer-settings.png)
 

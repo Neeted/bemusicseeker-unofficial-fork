@@ -90,6 +90,37 @@ public sealed partial class PlaybackChartViewerTests
         }
     }
 
+    /// <summary>
+    /// 基準BPMのOFFは譜面のBPMによらずBPM 150と再生倍率を基準にし、大量のSTOPで遅くした超高BPMの譜面でも、
+    /// 実際に進んだ拍に比例した位置へノーツを置きます。MAIN等への退避や再生倍率の掛け忘れを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(1d, 38.4, 115.2)]
+    [DataRow(2d, 115.2, 153.6)]
+    public void GameOffUsesFixedBpmInsteadOfStopDelayedChartBpm(double rate, double atThreeBeats, double atThreeAndHalfBeats)
+    {
+        // 1/48拍ごとのSTOPは1000000/48拍 × 60/1.2e8秒 = 1/96秒止まり、実際の進行はBPM 120相当になります。
+        var data = new PlaybackChartViewerData(Load(
+            "#BPM 120000000\n#STOP01 1000000\n#00009:" + string.Concat(Enumerable.Repeat("01", 192)) + "\n#00111:01\n",
+            ".bms").CreateDisplayData());
+        double moveSeconds = 60d / (120000000d * 48);
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            JudgmentPercent = 75,
+            GameTravelMilliseconds = 500,
+            ReferenceBpm = PlaybackChartViewerReferenceBpm.Off,
+        };
+        foreach ((int stop, double expected) in new[] { (144, atThreeBeats), (168, atThreeAndHalfBeats) })
+        {
+            // j番目のSTOPの中点では、現在拍がj/48拍に止まっています。
+            double seconds = stop * (1d / 96 + moveSeconds) + 1d / 192;
+            var frame = new PlaybackChartViewerFrame();
+            data.Collect(new PlaybackClockFrame(TimeSpan.FromSeconds(seconds), 0, new PlaybackRateTimeline(rate)), 256, 1, settings, frame);
+            AssertPositions(frame, (1, expected));
+        }
+    }
+
     /// <summary>逆走中に下端から戻る頭を拾い、上端を越える不可視点で先を打ち切ります。保持LNは判定線から上端、逆向きのLNは胴なしになります。</summary>
     [TestMethod]
     public void GameStopsAtTheFirstUpperExitAndKeepsActiveLongNotes()

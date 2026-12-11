@@ -936,6 +936,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Both settings use fonts installed on Windows. Characters missing from the selected font use the default for that setting. Icons, clear lamps, and DJ LEVEL indicators use their own fonts.</p>
 <h3 id="playback">Playback</h3>
 <p><img alt="Playback Settings" src="img/manual/en/settings-playback.png"/></p>
+<p><strong>Expanded panel view</strong> chooses what the expanded panel shows while a chart is playing: the chart with <strong>BMS player</strong> (default), or only the artwork and song title with <strong>Sound only</strong>. This is the same setting as the button on the playback panel. See <a href="#viewing-the-chart-and-bga">Viewing the Chart and BGA</a>.</p>
 <p>Choose how to play charts from the list.</p>
 <div class="table-scroll"><table>
 <thead>
@@ -947,7 +948,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <tbody>
 <tr>
 <td>Internal player</td>
-<td>Listen to BMS, BME, BML, PMS, and bmson charts and <a href="#viewing-the-chart-and-bga">view the chart and its BGA</a>. Also select this option to preview a pending chart that needs temporary placement in its <code>INSTL DST</code> folder.</td>
+<td>Listen to BMS, BME, BML, PMS, and bmson charts and <a href="#viewing-the-chart-and-bga">view the chart and its BGA</a>. Also select this option to preview a pending chart that needs temporary placement in its <code>INSTL DST</code> folder. Turn on <strong>Open and close the panel automatically</strong> to open the panel when playback starts and close it when playback ends. This setting is off by default.</td>
 </tr>
 <tr>
 <td>mBMplay</td>
@@ -1721,7 +1722,9 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>The current, minimum, and maximum BPM shown in the playback panel’s <code>Info</code> display follow the playback speed. For example, a 160 BPM passage shows 120 BPM at 0.75×. The BPM marker alongside the chart still reads 160.</p>
 <p><img alt="Player settings with BGM at 0 percent, speed at 0.75×, pitch at 0, and Link speed and pitch off" src="img/manual/en/playback-audio-settings.png"/></p>
 <h3 id="viewing-the-chart-and-bga">Viewing the Chart and BGA</h3>
-<p>Start a chart in the internal player. If the panel is compact, expand it with <strong>Show / hide player panel</strong>. If you see the artwork, click <strong>View mode</strong> to show the chart on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.</p>
+<p>Start a chart in the internal player. If the panel is compact, expand it with <strong>Show / hide player panel</strong>. The chart appears on the left and the BGA (background images or video) on the right. The compact panel shows the artwork and seek bar, leaving more room for the list.</p>
+<p><strong>Expanded panel view</strong> chooses whether the expanded panel shows the chart or only the artwork and song title. Each click of the <strong>Expanded panel view</strong> button on the control bar switches between <strong>BMS player</strong> (default) and <strong>Sound only</strong>. You can choose the same setting under <a href="#playback">Playback</a> in the settings. Use <strong>Sound only</strong> to listen without drawing the chart.</p>
+<p>Turn on <strong>Open and close the panel automatically</strong> under <a href="#playback">Playback</a> in the settings to open the panel when playback starts in the internal player and close it when playback ends. Pausing or moving to the next song does not close it. If you open or close the panel yourself during playback, it is not opened or closed automatically until that playback ends.</p>
 <p><img alt="Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar" src="img/manual/en/playback-panel.png"/></p>
 <p>In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note (LN), with a cap at the end for CN and HCN notes. On 24- and 48-key charts, blue wheel notes indicate an upward turn and red ones a downward turn.</p>
 <p>Open <strong>Player settings</strong>, then choose a <strong>View mode</strong> under <strong>Chart viewer</strong>. You can switch views at the same position while playing or paused.</p>
@@ -1747,7 +1750,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </tr>
 </tbody>
 </table></div>
-<p>For <strong>Play view reference BPM</strong>, choose MAIN (main BPM), START (initial), MAX (fastest), or MIN (slowest). For example, choose MAX to make the fastest passage easier to follow.</p>
+<p>For <strong>Play view reference BPM</strong>, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF. For example, choose MAX to make the fastest passage easier to follow. OFF uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF.</p>
 <p><img alt="Player settings with Beat axis and With note density selected, followed by the Skin controls for dimensions and speed" src="img/manual/en/playback-viewer-settings.png"/></p>
 <p>In single play, choose which side of the keys shows the scratch (five- and seven-key charts) or both wheel directions (24-key charts). In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.</p>
 <p>Choose the original key layout (default), MIRROR, RANDOM, or R-RANDOM. RANDOM and R-RANDOM show the current order using the original key numbers. Click the refresh button to the left of the numbers to draw a new order for that side. To keep an arrangement you like or change a few keys, switch to <strong>Enter key order</strong>. The field starts with the current arrangement and saves it for that side and key count.</p>

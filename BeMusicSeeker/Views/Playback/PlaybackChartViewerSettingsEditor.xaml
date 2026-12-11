@@ -65,6 +65,7 @@
           <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bpm_start, Mode=OneWay}" />
           <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bpm_max, Mode=OneWay}" />
           <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bpm_min, Mode=OneWay}" />
+          <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bpm_off, Mode=OneWay}" />
         </ComboBox>
       </DockPanel>
       <CheckBox x:Name="ScratchOnRight" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_scratch_on_right, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" />

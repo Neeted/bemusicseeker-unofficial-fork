@@ -5220,6 +5220,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_bpm_start" xml:space="preserve"><value>START</value></data>
   <data name="Playback_viewer_bpm_max" xml:space="preserve"><value>MAX</value></data>
   <data name="Playback_viewer_bpm_min" xml:space="preserve"><value>MIN</value></data>
+  <data name="Playback_viewer_bpm_off" xml:space="preserve"><value>OFF</value></data>
   <data name="Playback_viewer_left_arrangement" xml:space="preserve"><value>鍵配置 (SP・DP左)</value></data>
   <data name="Playback_viewer_right_arrangement" xml:space="preserve"><value>鍵配置 (DP右)</value></data>
   <data name="Playback_viewer_arrangement_normal" xml:space="preserve"><value>正規</value></data>

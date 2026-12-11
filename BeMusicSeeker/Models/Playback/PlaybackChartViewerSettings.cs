@@ -14,13 +14,17 @@ internal enum PlaybackChartViewerMode
     Beat,
 }
 
-/// <summary>演奏の通過時間を換算するためのBPM基準です。</summary>
+/// <summary>演奏の通過時間を換算するためのBPM基準です。数値は保存済みの設定に対応します。</summary>
 internal enum PlaybackChartViewerReferenceBpm
 {
-    Main,
-    Start,
-    Maximum,
-    Minimum,
+    Main = 0,
+    Start = 1,
+    Maximum = 2,
+    Minimum = 3,
+
+    /// <summary>譜面のBPMを使わず、固定のBPM 150を基準にするHS-FIX OFF相当の選択です。</summary>
+    /// <remarks>大量のSTOPで実際の進行を遅くした超高BPMの譜面では、譜面のBPMを基準にすると全ノーツが判定線へ潰れます。</remarks>
+    Off = 4,
 }
 
 /// <summary>画面の片側で採用する鍵盤の並び方です。</summary>

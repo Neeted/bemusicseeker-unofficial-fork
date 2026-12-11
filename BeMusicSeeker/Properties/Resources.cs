@@ -4229,6 +4229,9 @@ public class Resources
     /// <summary>演奏表示の基準に最小BPMを使う選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_bpm_min => ResourceManager.GetString("Playback_viewer_bpm_min", resourceCulture);
 
+    /// <summary>演奏表示の基準に譜面のBPMを使わず固定のBPM 150を使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_off => ResourceManager.GetString("Playback_viewer_bpm_off", resourceCulture);
+
     /// <summary>SPとDP左側の鍵配置を選ぶ欄のラベルを取得します。</summary>
     public static string Playback_viewer_left_arrangement => ResourceManager.GetString("Playback_viewer_left_arrangement", resourceCulture);
 

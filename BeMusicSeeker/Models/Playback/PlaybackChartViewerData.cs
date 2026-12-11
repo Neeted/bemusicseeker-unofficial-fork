@@ -103,6 +103,10 @@ internal sealed class PlaybackChartViewerFrame
 /// <summary>採用済みの譜面から作る変更不能な表示索引です。表示方式や設定の切替では作り直しません。</summary>
 internal sealed class PlaybackChartViewerData
 {
+    /// <summary>基準BPMのOFFで使う固定BPMです。</summary>
+    /// <remarks>LR2が緑数字固定で `150 / 基準BPM` を速度倍率とし、固定しない場合を倍率1とする扱いに合わせます。</remarks>
+    internal const double FixedReferenceBpm = 150;
+
     private readonly PlaybackChartViewerAxes axes;
     private readonly TimeSpan? reverseTime;
     private readonly PlaybackChartViewerGameCutoff cutoff;
@@ -295,6 +299,7 @@ internal sealed class PlaybackChartViewerData
             PlaybackChartViewerReferenceBpm.Start => Speeds.StartBpm,
             PlaybackChartViewerReferenceBpm.Maximum => Speeds.MaximumBpm,
             PlaybackChartViewerReferenceBpm.Minimum => Speeds.MinimumBpm,
+            PlaybackChartViewerReferenceBpm.Off => FixedReferenceBpm,
             _ => Speeds.MainBpm,
         };
         PlaybackChartViewerProjection view = axes.At(playback, height, dpi, settings, referenceBpm);
