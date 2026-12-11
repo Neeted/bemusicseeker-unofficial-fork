@@ -148,6 +148,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         DataContextChanged += SettingsDataContextChanged;
         AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
             new System.Windows.Controls.Primitives.DragCompletedEventHandler(settingsSliderDragCompleted));
+        SliderWheelBehavior.AddStepCompletedHandler(this, settingsSliderWheelStepCompleted);
         categoryPages = new UserControl[Enum.GetValues<SettingsCategory>().Length];
         GetOrCreateCategoryPage(SettingsCategory.General);
         LogSettingsDialogPerformance("settings_window_construct", construction);

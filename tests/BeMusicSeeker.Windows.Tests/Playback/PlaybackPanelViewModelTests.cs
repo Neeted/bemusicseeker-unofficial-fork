@@ -312,9 +312,15 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(81, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
                 Assert.IsTrue(popup.IsOpen);
 
+                // ホイールの1段階は操作の終端と同じで、閉じる・フォーカス移動なしで保存値が新しい値になる。
+                Assert.IsTrue(SliderWheelBehavior.Step(bgm, 120, hasKeyboardFocus: true));
+                Assert.AreEqual(82, panel.BgmVolume);
+                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.IsTrue(popup.IsOpen);
+
                 bgm.SetCurrentValue(Slider.ValueProperty, 57d);
                 Assert.AreEqual(57, panel.BgmVolume);
-                Assert.AreEqual(81, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 EventHandler onClosed = (_, _) => closed.TrySetResult();
                 popup.Closed += onClosed;
@@ -1029,6 +1035,18 @@ public sealed class PlaybackPanelViewModelTests
                     player.CurrentTime = TimeSpan.FromSeconds(40);
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(40d, slider.Value, 0.001);
+
+                    // シークバーはホイールで位置もシーク要求も変えず、処理済みにもしない。
+                    Assert.IsFalse(SliderWheelBehavior.GetIsEnabled(slider), "シークバーはホイール動作の対象外です。");
+                    foreach (RoutedEvent wheelEvent in new[] { Mouse.PreviewMouseWheelEvent, Mouse.MouseWheelEvent })
+                    {
+                        var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, 120)
+                        { RoutedEvent = wheelEvent, Source = slider };
+                        slider.RaiseEvent(wheel);
+                        Assert.IsFalse(wheel.Handled);
+                    }
+                    Assert.AreEqual(40d, slider.Value, 0.001);
+                    Assert.AreEqual(40d, player.CurrentTime.TotalSeconds, 0.001);
 
                     panel.TogglePause();
                     Assert.IsTrue(panel.IsPaused);

@@ -15,7 +15,6 @@
     <v:timeSpanToDoubleSecConverter x:Key="timeSpanToDoubleSecConverter" />
     <v:playerTitleVisibilityConverter x:Key="playerTitleVisibilityConverter" />
     <BooleanToVisibilityConverter x:Key="Playback.BooleanToVisibilityConverter" />
-    <v:MenuMaxHeightConverter x:Key="Playback.SettingsMaxHeightConverter" />
     <v:addStringToEndConverter x:Key="addStringToEndConverter" />
     <v:doubleSecToTimeStrConverter x:Key="doubleSecToTimeStrConverter" />
     <ControlTemplate x:Key="Playback.ButtonTemplate" TargetType="{x:Type ButtonBase}">
@@ -90,6 +89,8 @@
         </DataTemplate>
       </Style.Resources>
       <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False" />
+      <!-- シークバーはホイールで位置もシーク要求も変えず、親のスクロールへ渡す。 -->
+      <Setter Property="v:SliderWheelBehavior.IsEnabled" Value="False" />
     </Style>
   </UserControl.Resources>
 <Grid Name="gridBMSPlayer" Row="0" Column="0" ColumnSpan="2" Width="{Binding Width, ElementName=gridBMSPlayerBody}">
@@ -257,9 +258,8 @@
                   Data="F1 M57.5692,88 L99.1384,16 L16,16 L57.5692,88" />
           </Grid>
         </Button>
-        <Popup x:Name="playerSettingsPopup" PlacementTarget="{Binding ElementName=playerSettingsButton}" Placement="Bottom" StaysOpen="False" Focusable="False" FlowDirection="LeftToRight" Opened="PlayerSettingsPopupOpened" Closed="PlayerSettingsPopupClosed" DataContext="{x:Null}">
+        <Popup x:Name="playerSettingsPopup" PlacementTarget="{Binding ElementName=playerSettingsButton}" Placement="Relative" StaysOpen="False" Focusable="False" FlowDirection="LeftToRight" Opened="PlayerSettingsPopupOpened" Closed="PlayerSettingsPopupClosed" DataContext="{x:Null}">
           <Border x:Name="playerSettingsContent" Background="{DynamicResource App.PopupBackgroundBrush}" BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1" Padding="0,8" MinWidth="210"
-                  MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height, Converter={StaticResource Playback.SettingsMaxHeightConverter}}"
                   KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="PlayerSettingsPreviewKeyDown">
             <ScrollViewer x:Name="playerSettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                           Focusable="False">
@@ -317,6 +317,7 @@
                         <EventSetter Event="Thumb.DragCompleted" Handler="PlayerVolumeInputCompleted" />
                         <EventSetter Event="PreviewMouseLeftButtonUp" Handler="PlayerVolumeInputCompleted" />
                         <EventSetter Event="PreviewKeyUp" Handler="PlayerVolumeKeyUp" />
+                        <EventSetter Event="v:SliderWheelBehavior.StepCompleted" Handler="PlayerVolumeInputCompleted" />
                         <EventSetter Event="LostKeyboardFocus" Handler="PlayerVolumeInputCompleted" />
                         <EventSetter Event="Unloaded" Handler="PlayerVolumeInputCompleted" />
                       </Style>

@@ -1207,6 +1207,12 @@
     <Setter Property="Template" Value="{StaticResource App.Canonical.TextBoxTemplate}" />
   </Style>
 
+  <!-- 通常版から寸法だけを変え、テンプレート・文字サイズ・意味色・入力状態の枠・テーマ追随は共有する。省スペースのComboBoxと同じ高さになる。 -->
+  <Style x:Key="App.Canonical.CompactTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource App.Canonical.TextBoxStyle}">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
   <Style x:Key="App.Canonical.ComboBoxStyle" TargetType="{x:Type ComboBox}" BasedOn="{x:Null}">
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="Padding" Value="8,3" />
@@ -1276,6 +1282,8 @@
 
   <Style x:Key="App.Canonical.SliderStyle" TargetType="{x:Type Slider}" BasedOn="{x:Null}">
     <Setter Property="FocusVisualStyle" Value="{DynamicResource App.FocusVisualStyle}" />
+    <!-- キーボードフォーカス中のホイールを方向キーと同じ1段階として扱う。シークバーのように対象外のSliderは派生スタイルで外す。 -->
+    <Setter Property="v:SliderWheelBehavior.IsEnabled" Value="True" />
     <Setter Property="Template" Value="{StaticResource App.Canonical.HorizontalSliderTemplate}" />
     <Style.Triggers>
       <Trigger Property="Orientation" Value="Vertical">

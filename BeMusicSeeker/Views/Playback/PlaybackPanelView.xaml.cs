@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -75,8 +76,77 @@ public partial class PlaybackPanelView : UserControl
 
         // 開くときにだけ接続し、未使用の設定コマンドを画面表示だけで生成しない。
         playerSettingsPopup.DataContext = DataContext;
+        PlacePlayerSettingsPopup();
         playerSettingsPopup.IsOpen = true;
     }
+
+    /// <summary>
+    /// 開く直前に、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、位置と大きさの上限を固定します。
+    /// </summary>
+    /// <remarks>
+    /// 開いている間は決め直さないため、内容の高さが変わっても位置は動きません。自然な大きさを超える分は、パネル内のスクロールで到達できます。
+    /// 内容が増えて上限を超えた場合も同じです。
+    /// </remarks>
+    private void PlacePlayerSettingsPopup()
+    {
+        if (PresentationSource.FromVisual(playerSettingsButton) is not HwndSource source || source.CompositionTarget is null)
+        {
+            throw new InvalidOperationException("再生設定ボタンが表示面へ接続されていません。");
+        }
+
+        double scale = source.CompositionTarget.TransformToDevice.M11;
+        Point topLeft = playerSettingsButton.PointToScreen(new Point(0, 0));
+        Point bottomRight = playerSettingsButton.PointToScreen(new Point(playerSettingsButton.ActualWidth, playerSettingsButton.ActualHeight));
+        var deviceAnchor = new Rect(topLeft, bottomRight);
+        // ウィンドウが複数のモニターにまたがっても、ウィンドウ全体ではなくボタンの中心があるモニターを基準にする。
+        Point deviceCenter = new(deviceAnchor.Left + deviceAnchor.Width / 2, deviceAnchor.Top + deviceAnchor.Height / 2);
+        Rect workArea = ScaleFromDevice(MonitorGeometry.WorkAreaAt(deviceCenter), scale);
+        Rect anchor = ScaleFromDevice(deviceAnchor, scale);
+
+        // 縮小しない大きさを、作業領域を上限として測る。
+        Size natural = MeasurePlayerSettings(workArea.Width, workArea.Height);
+        Rect bounds = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+        for (int pass = 0; pass < 3 && bounds.Height < natural.Height - 0.5; pass++)
+        {
+            // 高さを制限すると縦スクロールバーの幅が加わるため、制限後の高さで測り直した幅で配置を決め直す。
+            double limitedWidth = MeasurePlayerSettings(workArea.Width, bounds.Height).Width;
+            if (limitedWidth <= bounds.Width + 0.5)
+            {
+                break;
+            }
+
+            natural = new Size(limitedWidth, natural.Height);
+            bounds = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+        }
+
+        playerSettingsContent.MaxWidth = bounds.Width;
+        playerSettingsContent.MaxHeight = bounds.Height;
+        playerSettingsPopup.HorizontalOffset = bounds.Left - anchor.Left;
+        playerSettingsPopup.VerticalOffset = bounds.Top - anchor.Top;
+    }
+
+    /// <summary>上限の大きさで再生設定の内容を測り、スキン欄の高さが安定した後の希望寸法を返します。</summary>
+    private Size MeasurePlayerSettings(double maxWidth, double maxHeight)
+    {
+        var limit = new Size(maxWidth, maxHeight);
+        playerSettingsContent.MaxWidth = maxWidth;
+        playerSettingsContent.MaxHeight = maxHeight;
+        // スキン欄の高さが外側の上限で決まるため、安定するまで繰り返す。
+        for (int pass = 0; pass < 3; pass++)
+        {
+            playerSettingsContent.Measure(limit);
+            if (viewerSettingsEditor.Visibility == Visibility.Visible)
+            {
+                ApplySkinSettingsHeight();
+            }
+        }
+
+        playerSettingsContent.Measure(limit);
+        return playerSettingsContent.DesiredSize;
+    }
+
+    private static Rect ScaleFromDevice(Rect device, double scale)
+        => new(device.Left / scale, device.Top / scale, device.Width / scale, device.Height / scale);
 
     private void PlayerSettingsButtonIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -112,12 +182,15 @@ public partial class PlaybackPanelView : UserControl
 
     private void FitSkinSettingsHeight(object sender, EventArgs e)
     {
-        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
-        if (!skin.IsVisible)
+        if (viewerSettingsEditor.SkinSettingsScroll.IsVisible)
         {
-            return;
+            ApplySkinSettingsHeight();
         }
+    }
 
+    private void ApplySkinSettingsHeight()
+    {
+        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
         Thickness border = playerSettingsContent.BorderThickness;
         Thickness padding = playerSettingsContent.Padding;
         double height = playerSettingsContent.MaxHeight - border.Top - border.Bottom - padding.Top - padding.Bottom

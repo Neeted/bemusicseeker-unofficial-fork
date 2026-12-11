@@ -472,7 +472,27 @@ public sealed class VirtualPlaylistRowDesktopTests
             ?? throw new InvalidOperationException("削除menuを取得できませんでした。");
     }
 
-    /// <summary>再生設定の末尾へ移動し、Esc・同じ座標の再クリック・外側クリックで閉じられることを確認します。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { internal int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        internal int Size;
+        internal NativeRect Monitor, Work;
+        internal uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromPoint(System.Drawing.Point point, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    /// <summary>
+    /// 再生設定の末尾へ移動し、Esc・同じ座標の再クリック・外側クリックで閉じられることを確認します。
+    /// 開いた実ポップアップがボタンのモニターの作業領域内でボタンの辺に接して重ならないこと、音量のつまみを実クリックした後の実ホイールが小刻み1つ分だけ値を動かすことも確認します。
+    /// </summary>
     private static void VerifyPlaybackSettingsInput(DesktopApplicationSession session, AutomationElement table,
         ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
     {
@@ -521,12 +541,67 @@ public sealed class VirtualPlaylistRowDesktopTests
         Click(playbackSettings, settingsPoint, "再生設定ボタンの同じ座標の再クリック");
         WaitForVolume(visible: false, "同じ座標の再クリック");
 
-        OpenByInvoke();
+        AutomationElement openedVolume = OpenByInvoke();
+        Rectangle popupBounds = PopupBounds();
+        AssertPopupPlacement(popupBounds, playbackSettings.BoundingRectangle);
+        AssertWheelStep(openedVolume);
+
         Rectangle tableBounds = table.BoundingRectangle;
-        // 右側に開く再生設定と重ならない一覧内の左寄りを外側クリックの候補にします。
-        var outsidePoint = new Point(tableBounds.Left + tableBounds.Width / 4, tableBounds.Top + tableBounds.Height / 2);
+        // 開く向きは作業領域で決まるため、実際のポップアップ矩形の外にある一覧内の点を外側クリックの候補にします。
+        Point outsidePoint = new[] { 4, 2, 6, 1, 3 }
+            .Select(quarter => new Point(tableBounds.Left + tableBounds.Width * quarter / 8, tableBounds.Top + tableBounds.Height / 2))
+            .FirstOrDefault(point => !popupBounds.Contains(point));
+        Assert.AreNotEqual(default, outsidePoint, "ポップアップの外側に一覧内の点がありません。");
         Click(table, outsidePoint, "再生設定の外側の一覧");
         WaitForVolume(visible: false, "外側の一覧クリック");
+
+        Rectangle PopupBounds()
+        {
+            AutomationElement root = desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
+                .First(candidate => candidate.FindFirstDescendant(cf => cf.ByAutomationId("PlaybackVolume")) is { IsOffscreen: false });
+            return root.BoundingRectangle;
+        }
+
+        // 実ポップアップがボタンのモニターの作業領域内にあり、ボタンと重ならず辺に接することを確認します。
+        void AssertPopupPlacement(Rectangle popup, Rectangle button)
+        {
+            var center = new System.Drawing.Point(button.Left + button.Width / 2, button.Top + button.Height / 2);
+            nint monitor = MonitorFromPoint(center, 2);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            Assert.IsTrue(GetMonitorInfo(monitor, ref info), "ボタンのモニター情報を取得できません。");
+            var work = Rectangle.FromLTRB(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom);
+            Assert.IsTrue(popup.Left >= work.Left - 1 && popup.Top >= work.Top - 1
+                && popup.Right <= work.Right + 1 && popup.Bottom <= work.Bottom + 1,
+                $"ポップアップ {popup} がボタンのモニターの作業領域 {work} に収まりません。");
+            var overlap = Rectangle.Intersect(popup, button);
+            Assert.IsTrue(overlap.Width <= 1 || overlap.Height <= 1, $"ポップアップ {popup} がボタン {button} と重なります。");
+            Assert.IsTrue(Math.Abs(popup.Bottom - button.Top) <= 2 || Math.Abs(popup.Top - button.Bottom) <= 2
+                || Math.Abs(popup.Left - button.Right) <= 2 || Math.Abs(popup.Right - button.Left) <= 2,
+                $"ポップアップ {popup} がボタン {button} のどの辺にも接していません。");
+        }
+
+        // 音量のつまみを実クリックして、実ホイールの1段階が小刻み1つ分だけ値を動かし、逆回転で戻ることを確認します。
+        void AssertWheelStep(AutomationElement slider)
+        {
+            AutomationElement thumb = slider.FindFirstDescendant(cf => cf.ByControlType(ControlType.Thumb))
+                ?? throw new InvalidOperationException("音量のつまみがありません。");
+            Click(thumb, thumb.GetClickablePoint(), "音量のつまみをクリック");
+            IRangeValuePattern range = slider.Patterns.RangeValue.Pattern;
+            double before = range.Value.Value;
+            double up = before + range.SmallChange.Value <= range.Maximum.Value ? 1 : -1;
+            inputGate("音量のつまみ上でホイール");
+            EnsureInputDeadline(deadline);
+            Mouse.Scroll(up);
+            _ = Retry.WhileFalse(() => Math.Abs(range.Value.Value - (before + up * range.SmallChange.Value)) < 1e-6,
+                timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: "ホイールで音量が小刻み1つ分動きません。");
+            inputGate("音量のつまみ上で逆方向のホイール");
+            EnsureInputDeadline(deadline);
+            Mouse.Scroll(-up);
+            _ = Retry.WhileFalse(() => Math.Abs(range.Value.Value - before) < 1e-6,
+                timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: "逆方向のホイールで音量が戻りません。");
+        }
 
         AutomationElement OpenByInvoke()
         {

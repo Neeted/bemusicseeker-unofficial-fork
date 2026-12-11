@@ -181,8 +181,9 @@ internal static class LibraryScenes
             Button settingsButton = Find<Button>(panel, "playerSettingsButton");
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             // 一般的な1080 DIPの作業領域を想定し、共通操作と譜面設定をそれぞれ実際の配置から切り出す。
+            // 開いた時点の上限は実行環境の作業領域で決まるため、作業領域の高さに当たる1080 DIPへそろえて画像を一定にする。
             Border settingsFrame = Find<Border>(panel, "playerSettingsContent");
-            settingsFrame.SetCurrentValue(FrameworkElement.MaxHeightProperty, 810d);
+            settingsFrame.SetCurrentValue(FrameworkElement.MaxHeightProperty, 1080d);
             Find<Slider>(panel, "playerBgmVolumeSlider").SetCurrentValue(RangeBase.ValueProperty, 0d);
             Find<Slider>(panel, "playerPlaybackSpeedSlider").SetCurrentValue(RangeBase.ValueProperty, 0.75d);
             TestUiDispatcherHost.ProcessQueuedPresentation();

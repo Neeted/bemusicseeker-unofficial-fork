@@ -87,7 +87,7 @@
           <v:AppFontIcon Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Sync}"
                          Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
         </Button>
-        <TextBox x:Name="LeftSequence" Style="{StaticResource App.Canonical.TextBoxStyle}"
+        <TextBox x:Name="LeftSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}"
                  AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
       </DockPanel>
       <DockPanel x:Name="RightArrangementRow" Margin="0,1">
@@ -107,7 +107,7 @@
           <v:AppFontIcon Style="{StaticResource App.Canonical.FontIconStyle}" Glyph="{StaticResource App.IconGlyph.Sync}"
                          Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
         </Button>
-        <TextBox x:Name="RightSequence" Style="{StaticResource App.Canonical.TextBoxStyle}"
+        <TextBox x:Name="RightSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}"
                  AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
       </DockPanel>
       <TextBlock x:Name="SkinTitle" Margin="0,4,0,0" FontWeight="SemiBold" Foreground="{DynamicResource App.TextBrush}"

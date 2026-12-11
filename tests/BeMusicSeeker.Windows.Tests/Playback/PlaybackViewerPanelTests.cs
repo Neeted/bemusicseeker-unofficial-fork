@@ -171,7 +171,11 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>小型・画像面で索引を作らず、採用譜面に応じた側と鍵数の設定を表示します。再抽選した側の数列を数値指定に保存し、保存失敗時には再抽選結果を保ちます。</summary>
-    /// <remarks>鍵の配置計算はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。</remarks>
+    /// <remarks>
+    /// 鍵の配置計算はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。
+    /// 開いたまま数列欄の行が増えて内容の高さが変わっても、ポップアップの位置と上限を開いた時点から決め直さず、描画処理を重ねても振動しないことも確認します。
+    /// 開いた後に再配置する誤りは、内容が作業領域に収まる間は上限の高さの変化として検出します。
+    /// </remarks>
     [TestMethod]
     public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
     {
@@ -237,9 +241,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(popup.IsOpen);
                 Assert.IsTrue(beatNotes.IsVisible && beatNotes.IsEnabled);
                 Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
+                var content = (Border)view.FindName("playerSettingsContent");
+                var fields = (FrameworkElement)editor.FindName("ViewerSettingsFields");
+                (PlacementMode, double, double, Rect, double, double) Placement() => (popup.Placement, popup.HorizontalOffset,
+                    popup.VerticalOffset, popup.PlacementRectangle, content.MaxWidth, content.MaxHeight);
+                (PlacementMode, double, double, Rect, double, double) openedPlacement = Placement();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen && leftArrangement.IsVisible && rightArrangement.IsVisible);
+                Assert.IsFalse(left.IsVisible || right.IsVisible || rightReroll.IsVisible);
+                double fieldsHeightBeforeRows = fields.DesiredSize.Height;
 
                 leftArrangement.SelectedIndex = (int)PlaybackChartViewerArrangement.Numeric;
                 Assert.AreEqual("7654321", left.Text);
@@ -247,6 +258,28 @@ public sealed partial class PlaybackViewerPanelTests
 
                 rightArrangement.SelectedIndex = (int)PlaybackChartViewerArrangement.RotationalRandom;
                 Assert.IsTrue(left.IsVisible && right.IsVisible && right.IsReadOnly && rightReroll.IsEnabled);
+                // 数値欄・再抽選ボタン・数列欄は、同じ画面の省スペースComboBoxと同じ高さ（1物理画素以内）。
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                TextBox numberInput = ((PlaybackViewerNumberInput)editor.FindName("KeyWidth")).TextEditor;
+                double pixel = 1d / VisualTreeHelper.GetDpi(left).DpiScaleY;
+                foreach (FrameworkElement field in new FrameworkElement[] { left, right, rightReroll, numberInput })
+                {
+                    Assert.AreEqual(leftArrangement.ActualHeight, field.ActualHeight, pixel, field.ToString());
+                }
+
+                // 開いたまま数列欄・再抽選ボタンの行が増えて内容の高さが変わっても、開いた時点の位置と上限を決め直さず、
+                // 描画処理を重ねても高さが振動しない。横幅も開いた時点の上限に収まり、横スクロールバーを出さない。
+                Assert.IsGreaterThan(fieldsHeightBeforeRows, fields.DesiredSize.Height, "前提: 開いたまま内容の高さが増えています。");
+                var settingsScroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+                double settledHeight = content.ActualHeight;
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(openedPlacement, Placement());
+                    Assert.AreEqual(settledHeight, content.ActualHeight);
+                }
+                Assert.AreNotEqual(Visibility.Visible, settingsScroll.ComputedHorizontalScrollBarVisibility,
+                    "横スクロールが不要な内容に横スクロールバーを出しません。");
                 string firstRight = right.Text;
                 Assert.AreEqual(7, firstRight.Length);
                 right.SelectAll();

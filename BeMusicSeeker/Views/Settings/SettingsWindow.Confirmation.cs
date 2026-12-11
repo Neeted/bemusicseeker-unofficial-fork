@@ -102,6 +102,12 @@ public partial class SettingsWindow
         if (GetInputSlider(e.OriginalSource) is Slider slider) { CompleteSliderInput(slider); }
     }
 
+    /// <summary>ホイールの1段階を、ドラッグ完了・キー操作の終端と同じ操作完了として項目へ保存します。</summary>
+    private void settingsSliderWheelStepCompleted(object sender, RoutedEventArgs e)
+    {
+        if (GetInputSlider(e.OriginalSource) is Slider slider) { CompleteSliderInput(slider); }
+    }
+
     private static Slider GetInputSlider(object source)
     {
         if (source is DependencyObject element)

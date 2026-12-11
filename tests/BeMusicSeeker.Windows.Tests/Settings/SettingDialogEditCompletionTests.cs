@@ -293,6 +293,7 @@ public sealed class SettingDialogEditCompletionTests
     [DataRow("drag", false)]
     [DataRow("mouse", false)]
     [DataRow("keyboard", false)]
+    [DataRow("wheel", false)]
     [DataRow("close", false)]
     [DataRow("drag", true)]
     [DataRow("close", true)]
@@ -371,6 +372,10 @@ public sealed class SettingDialogEditCompletionTests
                         case "keyboard":
                             slider.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, System.Windows.Input.Key.Right)
                             { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyUpEvent }); break;
+                        case "wheel":
+                            // ホイールの1段階（59から60）が、その場で項目保存まで至る操作完了になる。
+                            slider.SetCurrentValue(Slider.ValueProperty, 59d);
+                            Assert.IsTrue(SliderWheelBehavior.Step(slider, 120, hasKeyboardFocus: true)); break;
                         case "close": window.Close(); TestUiDispatcherHost.AwaitPresentationOnDispatcher(closed.Task, "volume-close-final-value"); break;
                     }
                 }

@@ -78,7 +78,7 @@ internal static class PlaylistLampWindowPlacement
         window.VerifyAccess();
         Window owner = window.Owner ?? throw new InvalidOperationException("初期配置のOwnerがありません。");
         nint ownerHandle = new WindowInteropHelper(owner).EnsureHandle();
-        Rect work = WorkArea(ownerHandle);
+        Rect work = MonitorGeometry.WorkArea(ownerHandle);
         Rect reference = owner.WindowState == WindowState.Normal ? WindowRect(ownerHandle) : work;
         nint handle = new WindowInteropHelper(window).EnsureHandle();
 
@@ -86,7 +86,7 @@ internal static class PlaylistLampWindowPlacement
         window.MinWidth = 0;
         window.MinHeight = 0;
         SetRectangle(handle, new Rect(work.Left, work.Top, Math.Min(320, work.Width), Math.Min(240, work.Height)));
-        double scale = DpiScale(handle);
+        double scale = MonitorGeometry.DpiScale(handle);
         HwndSource source = HwndSource.FromHwnd(handle)
             ?? throw new InvalidOperationException("配置対象のHwndSourceがありません。");
         Matrix transform = source.CompositionTarget?.TransformToDevice
@@ -106,7 +106,7 @@ internal static class PlaylistLampWindowPlacement
     internal static void UpdateMinimum(Window window, Size normalMinimum)
     {
         nint handle = new WindowInteropHelper(window).Handle;
-        if (handle != 0) { ApplyMinimum(window, WorkArea(handle), normalMinimum, DpiScale(handle)); }
+        if (handle != 0) { ApplyMinimum(window, MonitorGeometry.WorkArea(handle), normalMinimum, MonitorGeometry.DpiScale(handle)); }
     }
 
     private static void ApplyMinimum(Window window, Rect work, Size normalMinimum, double scale)
@@ -116,27 +116,10 @@ internal static class PlaylistLampWindowPlacement
         window.MinHeight = minimum.Height;
     }
 
-    private static Rect WorkArea(nint handle)
-    {
-        nint monitor = MonitorFromWindow(handle, 2);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (monitor == 0 || !GetMonitorInfo(monitor, ref info)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
-        var work = info.Work.ToRect();
-        if (work.Width <= 0 || work.Height <= 0) { throw new InvalidOperationException("モニターの作業領域が無効です。"); }
-        return work;
-    }
-
     private static Rect WindowRect(nint handle)
     {
-        if (!GetWindowRect(handle, out NativeRect rectangle)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
+        if (!GetWindowRect(handle, out MonitorGeometry.NativeRect rectangle)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
         return rectangle.ToRect();
-    }
-
-    private static double DpiScale(nint handle)
-    {
-        uint dpi = GetDpiForWindow(handle);
-        if (dpi == 0) { throw new InvalidOperationException("配置対象のDPIを取得できません。"); }
-        return dpi / 96d;
     }
 
     private static void SetRectangle(nint handle, Rect rectangle)
@@ -146,31 +129,9 @@ internal static class PlaylistLampWindowPlacement
         { throw new Win32Exception(Marshal.GetLastWin32Error()); }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
-    {
-        internal int Left, Top, Right, Bottom;
-        internal readonly Rect ToRect() => new(Left, Top, Right - Left, Bottom - Top);
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        internal int Size;
-        internal NativeRect Monitor, Work;
-        internal uint Flags;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromWindow(nint handle, uint flags);
-    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(nint handle, out NativeRect rectangle);
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint handle);
+    private static extern bool GetWindowRect(nint handle, out MonitorGeometry.NativeRect rectangle);
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(nint handle, nint insertAfter, int x, int y, int width, int height, uint flags);

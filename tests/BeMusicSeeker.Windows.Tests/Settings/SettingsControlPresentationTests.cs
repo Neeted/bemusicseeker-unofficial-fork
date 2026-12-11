@@ -251,6 +251,19 @@ public sealed class SettingsControlPresentationTests
                 compactButton.Command = command;
                 controls.Children.Add(button);
                 controls.Children.Add(compactButton);
+                var textBox = new TextBox { Text = "Ag", Width = 80, VerticalAlignment = VerticalAlignment.Center, Style = (Style)host.FindResource("App.Canonical.TextBoxStyle") };
+                var compactTextBox = new TextBox { Text = "Ag", Width = 80, VerticalAlignment = VerticalAlignment.Center, Style = (Style)host.FindResource("App.Canonical.CompactTextBoxStyle") };
+                var compactComboBox = new ComboBox
+                {
+                    ItemsSource = new[] { "Ag" },
+                    SelectedIndex = 0,
+                    Width = 80,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Style = (Style)host.FindResource("App.Canonical.CompactComboBoxStyle")
+                };
+                controls.Children.Add(textBox);
+                controls.Children.Add(compactTextBox);
+                controls.Children.Add(compactComboBox);
                 var sliders = new List<Slider>();
                 foreach (bool compact in new[] { false, true })
                 {
@@ -280,6 +293,15 @@ public sealed class SettingsControlPresentationTests
                 Assert.AreSame(button.Template, compactButton.Template);
                 Assert.AreEqual(button.FontSize, compactButton.FontSize);
                 Assert.IsTrue(compactButton.ActualHeight < button.ActualHeight);
+                // B1: 省スペースTextBoxは通常版とテンプレート・文字サイズ・意味色・入力状態の枠を共有し、高さだけが低い。
+                Assert.AreSame(textBox.Template, compactTextBox.Template);
+                Assert.AreEqual(textBox.FontSize, compactTextBox.FontSize);
+                Assert.IsNull(compactTextBox.FocusVisualStyle);
+                Assert.IsNull(textBox.FocusVisualStyle);
+                Assert.IsTrue(compactTextBox.ActualHeight < textBox.ActualHeight, $"{compactTextBox.ActualHeight} vs {textBox.ActualHeight}; min {compactTextBox.MinHeight} vs {textBox.MinHeight}");
+                // B2: 同じ文字条件で省スペースComboBoxと同じ高さ（1物理画素以内）。
+                double pixel = VisualTreeHelper.GetDpi(compactTextBox).DpiScaleY;
+                Assert.AreEqual(compactComboBox.ActualHeight, compactTextBox.ActualHeight, 1d / pixel);
                 var buttonPeer = new ButtonAutomationPeer(compactButton);
                 ((IInvokeProvider)buttonPeer.GetPattern(PatternInterface.Invoke)).Invoke();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(invoked.Task, "compact-button-invoke");
@@ -335,6 +357,8 @@ public sealed class SettingsControlPresentationTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     AssertBrushColor(host, "App.ControlBackgroundBrush", compactButton.Background);
                     AssertBrushColor(host, "App.BorderBrush", compactButton.BorderBrush);
+                    AssertBrushColor(host, "App.ControlBackgroundBrush", compactTextBox.Background);
+                    AssertBrushColor(host, "App.TextBrush", compactTextBox.Foreground);
                     foreach (Slider slider in sliders)
                     {
                         var track = (Track)slider.Template.FindName("PART_Track", slider);
@@ -429,6 +453,7 @@ public sealed class SettingsControlPresentationTests
                 }
 
                 var textBox = new TextBox { Text = "text", Width = 200, Style = Find("App.Canonical.TextBoxStyle") };
+                var compactTextBox = new TextBox { Text = "text", Width = 200, Style = Find("App.Canonical.CompactTextBoxStyle") };
                 var datePicker = new DatePicker { Width = 200, Style = Find("App.Canonical.DatePickerStyle") };
                 var editableCombo = new ComboBox
                 {
@@ -441,6 +466,7 @@ public sealed class SettingsControlPresentationTests
                 foreach (Control control in ringTargets) { panel.Children.Add(control); }
                 panel.Children.Add(listBox);
                 panel.Children.Add(textBox);
+                panel.Children.Add(compactTextBox);
                 panel.Children.Add(datePicker);
                 panel.Children.Add(editableCombo);
                 panel.Children.Add(comboBoxItem);
@@ -463,7 +489,7 @@ public sealed class SettingsControlPresentationTests
                         FocusVisualAssert.AssertNoFocusConditionedTriggers(control);
                     }
 
-                    foreach (Control input in new Control[] { textBox, datePicker, editableCombo })
+                    foreach (Control input in new Control[] { textBox, compactTextBox, datePicker, editableCombo })
                     {
                         FocusVisualAssert.AssertInputFocusBorderRoute(input);
                         FocusVisualAssert.AssertNoFocusConditionedTriggers(input, allowInputFocusWithin: true);
@@ -473,6 +499,194 @@ public sealed class SettingsControlPresentationTests
                     FocusVisualAssert.AssertNoFocusConditionedTriggers(comboBoxItem);
                     FocusVisualAssert.AssertNoFocusConditionedTriggers(listBox);
                 }
+            }
+            finally
+            {
+                window?.Close();
+                application.Resources.MergedDictionaries.Clear();
+                foreach (ResourceDictionary dictionary in previous) { application.Resources.MergedDictionaries.Add(dictionary); }
+            }
+        });
+    }
+
+    private static readonly string[] WheelSliderStyleKeys =
+        ["App.Canonical.SliderStyle", "App.Canonical.CompactSliderStyle", "SettingsSliderStyle"];
+
+    private static Slider CreateWheelSlider(Grid host, string styleKey, Orientation orientation, bool reversed)
+        => new()
+        {
+            Style = (Style)host.FindResource(styleKey),
+            Orientation = orientation,
+            IsDirectionReversed = reversed,
+            Width = orientation == Orientation.Horizontal ? 180 : 40,
+            Height = orientation == Orientation.Horizontal ? 40 : 180,
+            Minimum = 0,
+            Maximum = 10,
+            Value = 5,
+            // SmallChangeが目盛間隔の倍数でない場合も、目盛への吸着を含め方向キーと同じ結果になることを見る。
+            SmallChange = 0.7,
+            LargeChange = 3,
+            TickFrequency = 0.5,
+            IsSnapToTickEnabled = true
+        };
+
+    private static void RaiseArrowKey(Slider slider, Key key)
+        => slider.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(slider)!, 0, key)
+        { RoutedEvent = Keyboard.KeyDownEvent });
+
+    /// <summary>
+    /// 通常・省スペース・設定の暗黙スタイルの縦横・反転Sliderで、フォーカス中のホイール1回が同条件の別Sliderへの↑/↓キーと同じ値になることを確認します（A1/A2）。
+    /// ホイールの大きさによる段数の変化、反転での向きの取り違え、目盛吸着の無視を検出します。
+    /// </summary>
+    /// <remarks>OSのフォーカス取得は合否にせず、入口へ「フォーカスあり」を明示して渡します。</remarks>
+    [TestMethod]
+    public void SliderWheel_FocusedStepEqualsArrowKeyForEverySharedStyle()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Application application = Application.Current;
+            ResourceDictionary[] previous = application.Resources.MergedDictionaries.ToArray();
+            Window? window = null;
+            try
+            {
+                AppThemeService.ApplyTheme(AppThemeService.Light);
+                Grid host = CreateSettingsControlHost(useApplicationTheme: true);
+                var panel = new WrapPanel();
+                var cases = new List<(Slider Wheel, Slider Key, int Delta, bool Up)>();
+                foreach (string styleKey in WheelSliderStyleKeys)
+                {
+                    foreach (Orientation orientation in new[] { Orientation.Horizontal, Orientation.Vertical })
+                    {
+                        foreach (bool reversed in new[] { false, true })
+                        {
+                            foreach (int delta in new[] { 40, 120, 240 })
+                            {
+                                foreach (bool up in new[] { true, false })
+                                {
+                                    Slider wheel = CreateWheelSlider(host, styleKey, orientation, reversed);
+                                    Slider key = CreateWheelSlider(host, styleKey, orientation, reversed);
+                                    panel.Children.Add(wheel);
+                                    panel.Children.Add(key);
+                                    cases.Add((wheel, key, up ? delta : -delta, up));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                host.Children.Add(panel);
+                window = new Window { Content = host, Width = 500, Height = 300, ShowInTaskbar = false };
+                scope.ShowAndWaitForContentRendered(window);
+                foreach ((Slider wheel, Slider key, int delta, bool up) in cases)
+                {
+                    // 各スタイルから添付ビヘイビアが実際に有効化されていること（Setterの削除や継承の切断を検出する）。
+                    Assert.IsTrue(SliderWheelBehavior.GetIsEnabled(wheel), "共通スタイルがホイール動作を有効にしていません。");
+                    bool handled = SliderWheelBehavior.Step(wheel, delta, hasKeyboardFocus: true);
+                    RaiseArrowKey(key, up ? Key.Up : Key.Down);
+                    Assert.IsTrue(handled);
+                    Assert.AreNotEqual(5d, key.Value, "比較元のキー操作が値を動かしていません。");
+                    Assert.AreEqual(key.Value, wheel.Value, $"{wheel.Orientation} reversed={wheel.IsDirectionReversed} delta={delta}");
+                }
+            }
+            finally
+            {
+                window?.Close();
+                application.Resources.MergedDictionaries.Clear();
+                foreach (ResourceDictionary dictionary in previous) { application.Resources.MergedDictionaries.Add(dictionary); }
+            }
+        });
+    }
+
+    /// <summary>
+    /// フォーカス中は端で値が動かなくても処理済みにし（A3）、無効なSliderは値を変えず（A5）、フォーカスがないSliderは値を変えず処理済みにしないことを確認します。
+    /// </summary>
+    [TestMethod]
+    public void SliderWheel_ConsumesAtEdgeAndLeavesDisabledOrUnfocusedAlone()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Application application = Application.Current;
+            ResourceDictionary[] previous = application.Resources.MergedDictionaries.ToArray();
+            Window? window = null;
+            try
+            {
+                AppThemeService.ApplyTheme(AppThemeService.Light);
+                Grid host = CreateSettingsControlHost(useApplicationTheme: true);
+                Slider edge = CreateWheelSlider(host, "App.Canonical.SliderStyle", Orientation.Horizontal, false);
+                Slider disabled = CreateWheelSlider(host, "App.Canonical.SliderStyle", Orientation.Horizontal, false);
+                disabled.IsEnabled = false;
+                Slider unfocused = CreateWheelSlider(host, "App.Canonical.SliderStyle", Orientation.Horizontal, false);
+                var panel = new StackPanel();
+                panel.Children.Add(edge);
+                panel.Children.Add(disabled);
+                panel.Children.Add(unfocused);
+                host.Children.Add(panel);
+                window = new Window { Content = host, Width = 500, Height = 300, ShowInTaskbar = false };
+                scope.ShowAndWaitForContentRendered(window);
+
+                int completed = 0;
+                edge.AddHandler(SliderWheelBehavior.StepCompletedEvent, new RoutedEventHandler((_, _) => completed++));
+                edge.Value = edge.Maximum;
+                Assert.IsTrue(SliderWheelBehavior.Step(edge, 120, hasKeyboardFocus: true));
+                Assert.AreEqual(edge.Maximum, edge.Value);
+                edge.Value = edge.Minimum;
+                Assert.IsTrue(SliderWheelBehavior.Step(edge, -120, hasKeyboardFocus: true));
+                Assert.AreEqual(edge.Minimum, edge.Value);
+                Assert.AreEqual(0, completed, "値が動かない端では確定を通知しません。");
+                Assert.IsTrue(SliderWheelBehavior.Step(edge, 120, hasKeyboardFocus: true));
+                Assert.AreEqual(1, completed);
+
+                Assert.IsFalse(SliderWheelBehavior.Step(disabled, 120, hasKeyboardFocus: true));
+                Assert.AreEqual(5d, disabled.Value);
+                Assert.IsFalse(SliderWheelBehavior.Step(unfocused, 120, hasKeyboardFocus: false));
+                Assert.AreEqual(5d, unfocused.Value);
+            }
+            finally
+            {
+                window?.Close();
+                application.Resources.MergedDictionaries.Clear();
+                foreach (ResourceDictionary dictionary in previous) { application.Resources.MergedDictionaries.Add(dictionary); }
+            }
+        });
+    }
+
+    /// <summary>
+    /// フォーカスがないSliderへの実ホイールイベントが、値を変えず処理済みにもならず、親のScrollViewerをスクロールさせることを確認します（A4）。
+    /// 共通スタイルが添付する実ハンドラーの経路（Previewと通常段）で、無条件に処理済みにして親のスクロールを奪う誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void SliderWheel_WithoutFocusPassesWheelToParentScroll()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Application application = Application.Current;
+            ResourceDictionary[] previous = application.Resources.MergedDictionaries.ToArray();
+            Window? window = null;
+            try
+            {
+                AppThemeService.ApplyTheme(AppThemeService.Light);
+                Grid host = CreateSettingsControlHost(useApplicationTheme: true);
+                Slider slider = CreateWheelSlider(host, "App.Canonical.SliderStyle", Orientation.Horizontal, false);
+                var content = new StackPanel();
+                content.Children.Add(slider);
+                content.Children.Add(new Border { Height = 600 });
+                var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                host.Children.Add(scroll);
+                window = new Window { Content = host, Width = 400, Height = 200, ShowInTaskbar = false };
+                scope.ShowAndWaitForContentRendered(window);
+                Assert.IsTrue(scroll.ScrollableHeight > 0);
+                Assert.IsFalse(slider.IsKeyboardFocused);
+
+                var preview = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = Mouse.PreviewMouseWheelEvent, Source = slider };
+                slider.RaiseEvent(preview);
+                Assert.IsFalse(preview.Handled);
+                var bubble = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = Mouse.MouseWheelEvent, Source = slider };
+                slider.RaiseEvent(bubble);
+                Assert.AreEqual(5d, slider.Value);
+                scroll.UpdateLayout();
+                Assert.IsTrue(scroll.VerticalOffset > 0, "親のスクロールへ渡ります。");
             }
             finally
             {

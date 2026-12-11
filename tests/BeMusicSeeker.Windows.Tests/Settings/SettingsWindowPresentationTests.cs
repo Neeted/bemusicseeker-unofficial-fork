@@ -3406,6 +3406,15 @@ public sealed class SettingsWindowPresentationTests
                 AssertTableDimensions(14.5d, 31d, 37d);
                 AssertFonts("Yu Gothic UI", "Meiryo UI");
 
+                // ホイールの1段階も操作完了と同じで、その場で項目へ保存される（上回転で増え、下回転で元の値へ戻る）。
+                Slider rowHeightSlider = sliders["CustomTableRowHeight"];
+                Assert.IsTrue(SliderWheelBehavior.Step(rowHeightSlider, 120, hasKeyboardFocus: true));
+                Assert.IsTrue(rowHeightSlider.Value > 31d);
+                Assert.AreEqual(rowHeightSlider.Value, settings.CustomTableRowHeight);
+                Assert.IsTrue(SliderWheelBehavior.Step(rowHeightSlider, -120, hasKeyboardFocus: true));
+                Assert.AreEqual(31d, rowHeightSlider.Value);
+                Assert.AreEqual(31d, settings.CustomTableRowHeight);
+
                 var fontComboBox = (ComboBox)page.FindName("appearanceFontComboBox");
                 var tableFontComboBox = (ComboBox)page.FindName("customTableFontComboBox");
                 Assert.AreEqual(string.Empty, settings.AppearanceFontFamily);
