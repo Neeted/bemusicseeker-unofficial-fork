@@ -1845,7 +1845,7 @@ public partial class BMSFile
                                     {
                                         lr2.InitialBpm = Lr2TimingDefinitions.ParseBpm(parameter);
                                     }
-                                    else if (TryParseNumber(parameter, false, out BmsNumber result6))
+                                    else if (TryParseNumber(parameter, out BmsNumber result6))
                                     {
                                         Bpm = result6;
                                     }
@@ -1869,7 +1869,7 @@ public partial class BMSFile
                                 }
                             case "#TOTAL":
                                 {
-                                    if (double.TryParse(parameter, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double result7) && result7 > 0.0)
+                                    if (TryParseDouble(parameter, out double result7) && result7 > 0.0)
                                     {
                                         Total = result7;
                                     }
@@ -1890,7 +1890,7 @@ public partial class BMSFile
                                 break;
                             case "#PLAYLEVEL":
                                 {
-                                    if (double.TryParse(parameter, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double result8) && result8 >= 0.0)
+                                    if (TryParseDouble(parameter, out double result8) && result8 >= 0.0)
                                     {
                                         Playlevel = result8;
                                     }
@@ -1916,7 +1916,7 @@ public partial class BMSFile
                                 if (command.Length == 9 && command.StartsWith("#SCROLL", StringComparison.OrdinalIgnoreCase))
                                 {
                                     if (lr2 == null && GetDisplayScrollId(command[7..]) is int id
-                                        && double.TryParse(parameter, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double scroll)
+                                        && TryParseDouble(parameter, out double scroll)
                                         && double.IsFinite(scroll))
                                     {
                                         scrollDefinitions.Add((id, scroll));
@@ -1964,7 +1964,7 @@ public partial class BMSFile
                                                         int num5 = BMSBase64.ToInt(s);
                                                         if (num5 != 0)
                                                         {
-                                                            if (TryParseNumber(parameter, true, out BmsNumber result4))
+                                                            if (TryParseNumber(parameter, out BmsNumber result4))
                                                             {
                                                                 BpmArray[num5] = result4;
                                                             }
@@ -1981,6 +1981,7 @@ public partial class BMSFile
                                                     string text3 = new(command.ToCharArray(), 1, 3);
                                                     string text4 = command.Substring(4, 2).ToUpperInvariant();
                                                     int num2 = text3.TryParseOrDefault(-1);
+                                                    string rawParameter = parameter;
                                                     parameter = parameter.Replace(" ", string.Empty);
                                                     List<Chart.Note> list = null;
                                                     Chart.Note.NoteType type = Chart.Note.NoteType.BAR_LINE;
@@ -1996,7 +1997,17 @@ public partial class BMSFile
                                                                 goto end_IL_0c52;
                                                             case "02":
                                                                 {
-                                                                    if (TryParseNumber(parameter, false, out BmsNumber result2))
+                                                                    // LR2互換は空白を除く前の値をatof相当で読み、標準は空白を除いた値の先頭部分を読みます。
+                                                                    if (lr2 != null)
+                                                                    {
+                                                                        double lr2Length = Lr2TimingDefinitions.ParseBpm(rawParameter);
+                                                                        if (lr2Length > 0)
+                                                                        {
+                                                                            Measures[num2].Length = double.IsPositiveInfinity(lr2Length)
+                                                                                ? BmsNumber.PositiveInfinity : ToLr2BmsNumber(lr2Length);
+                                                                        }
+                                                                    }
+                                                                    else if (TryParseNumber(parameter, out BmsNumber result2))
                                                                     {
                                                                         Measures[num2].Length = result2;
                                                                     }
@@ -2432,7 +2443,7 @@ public partial class BMSFile
                                             {
                                                 string s = command.ReplaceFromStart("#STOP", string.Empty, isIgnoreCase: true);
                                                 lr2?.DefineStop(s, parameter);
-                                                if (s.IsBMSBase64() && TryParseNumber(parameter, false, out BmsNumber result))
+                                                if (s.IsBMSBase64() && TryParseNumber(parameter, out BmsNumber result))
                                                 {
                                                     StopArray[BMSBase64.ToInt(s)] = result;
                                                 }

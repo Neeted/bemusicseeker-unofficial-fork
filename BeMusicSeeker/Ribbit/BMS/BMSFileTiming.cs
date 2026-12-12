@@ -11,7 +11,7 @@ namespace Ribbit.BMS;
 
 public partial class BMSFile
 {
-    // 従来のen-US入力で受理する符号・桁区切り・特殊値を、OSの地域設定から独立させます。
+    // 整数の定義を従来のen-USの書式で読み、OSの地域設定から独立させます。
     private static readonly CultureInfo NumericCulture = CultureInfo.GetCultureInfo("en-US");
 
     private void RecordRandomChoice(RandomNumber choice)
@@ -20,96 +20,37 @@ public partial class BMSFile
         parseOptions?.RandomChoice?.Invoke(choice);
     }
 
-    /// <summary>固定en-USの既存字句規則で正値を検査し、丸める前の十進文字列を厳密値へ分解します。</summary>
-    private bool TryParseNumber(string text, bool decimalSyntax, out BmsNumber value)
+    /// <summary>値の先頭の数値を読み、正の厳密値を作ります。BPM・STOP・小節長の共通の入口です。</summary>
+    /// <remarks>
+    /// 厳密値を二進64ビットへ丸めて0になる値と、負の値・負の無限大は無視します。丸めると正の無限大になる有限文字列は、
+    /// 有限の厳密値のまま分類だけを保持し、特殊STOPの受理に使います。
+    /// </remarks>
+    private bool TryParseNumber(string text, out BmsNumber value)
     {
         value = default;
-        bool wasParsedAsPositiveInfinity = false;
-        // 旧TryParseの数値は演算へ戻さず、特殊STOPの受理に必要な正∞分類だけを保持します。
-        if (decimalSyntax)
+        if (!BmsNumericPrefix.TryRead(text, out BmsNumericPrefix prefix) || !(prefix.Nearest > 0))
         {
-            if (!decimal.TryParse(text, NumberStyles.Number, NumericCulture, out decimal parsed) || parsed <= 0)
-            {
-                return false;
-            }
+            return false;
         }
-        else
-        {
-            if (!double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double parsed) || !(parsed > 0))
-            {
-                return false;
-            }
-
-            wasParsedAsPositiveInfinity = double.IsPositiveInfinity(parsed);
-        }
-
-        NumberFormatInfo format = NumericCulture.NumberFormat;
-        string input = text.Trim().TrimEnd('\0').TrimEnd();
-        if (!decimalSyntax && (input.Equals(format.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase)
-            || input.Equals(format.PositiveSign + format.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase)))
+        if (prefix.IsInfinity)
         {
             value = BmsNumber.PositiveInfinity;
             return true;
         }
-        if (input.StartsWith(format.PositiveSign, StringComparison.Ordinal))
-        {
-            input = input[format.PositiveSign.Length..];
-        }
 
-        if (decimalSyntax && input.EndsWith(format.PositiveSign, StringComparison.Ordinal))
-        {
-            input = input[..^format.PositiveSign.Length].TrimEnd();
-        }
-
-        BigInteger exponent = BigInteger.Zero;
-        int exponentAt = input.IndexOfAny(['e', 'E']);
-        if (!decimalSyntax && exponentAt >= 0)
-        {
-            exponent = BigInteger.Parse(input[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, format);
-            input = input[..exponentAt];
-        }
-        if (!string.IsNullOrEmpty(format.NumberGroupSeparator))
-        {
-            input = input.Replace(format.NumberGroupSeparator, string.Empty);
-        }
-        int point = input.IndexOf(format.NumberDecimalSeparator, StringComparison.Ordinal);
-        if (point >= 0)
-        {
-            exponent -= input.Length - point - format.NumberDecimalSeparator.Length;
-            input = input.Remove(point, format.NumberDecimalSeparator.Length);
-        }
-        parseOptions?.TimingDiagnostic?.Invoke(new BmsTimingDiagnostic(-1, "input", 0, 0, CoefficientDigits: input.Length,
-            DecimalExponent: exponent.ToString(CultureInfo.InvariantCulture)));
-        var coefficient = BigInteger.Parse(input, NumberStyles.None, CultureInfo.InvariantCulture);
-        BigInteger scale = PowerOfTen(BigInteger.Abs(exponent));
-        value = new BmsNumber(exponent.Sign < 0 ? new Fraction(coefficient, scale) : new Fraction(coefficient * scale, BigInteger.One),
-            wasParsedAsPositiveInfinity);
+        // 厳密値が巨大になり得るため、診断は係数と指数だけの段階で通知します。
+        parseOptions?.TimingDiagnostic?.Invoke(new BmsTimingDiagnostic(-1, "input", 0, 0, CoefficientDigits: prefix.CoefficientDigits,
+            DecimalExponent: prefix.DecimalExponent));
+        value = new BmsNumber(prefix.CreateExact(), double.IsPositiveInfinity(prefix.Nearest));
         return true;
     }
 
-    private static BigInteger PowerOfTen(BigInteger exponent)
+    /// <summary>値の先頭の数値を、最も近い二進64ビットの値として読みます。#TOTAL・#PLAYLEVEL・#SCROLLxxの入口です。</summary>
+    private static bool TryParseDouble(string text, out double value)
     {
-        if (exponent <= int.MaxValue)
-        {
-            return BigInteger.Pow(10, (int)exponent);
-        }
-
-        BigInteger result = BigInteger.One;
-        BigInteger power = 10;
-        while (exponent > 0)
-        {
-            if (!exponent.IsEven)
-            {
-                result *= power;
-            }
-
-            exponent >>= 1;
-            if (exponent > 0)
-            {
-                power *= power;
-            }
-        }
-        return result;
+        bool read = BmsNumericPrefix.TryRead(text, out BmsNumericPrefix prefix);
+        value = read ? prefix.Nearest : 0;
+        return read;
     }
 
     /// <summary>各小節の制御とノーツの絶対時刻を設定し、同じ時計から追加レイヤーの発火を返します。</summary>

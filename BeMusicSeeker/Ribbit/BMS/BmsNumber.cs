@@ -8,7 +8,7 @@ namespace Ribbit.BMS;
 public readonly struct BmsNumber : IComparable<BmsNumber>, IEquatable<BmsNumber>
 {
     private readonly Fraction finite;
-    /// <summary>有限入力を旧doubleパースが正∞に分類した印です。明示∞STOPの旧ゼロ作用だけに使います。</summary>
+    /// <summary>有限入力を二進64ビットへ丸めると正∞になる印です。明示∞STOPの旧ゼロ作用だけに使います。</summary>
     internal bool WasParsedAsPositiveInfinity { get; }
     /// <summary>明示的な正∞の場合だけtrueです。</summary>
     public bool IsPositiveInfinity { get; }
@@ -18,7 +18,7 @@ public readonly struct BmsNumber : IComparable<BmsNumber>, IEquatable<BmsNumber>
     public static BmsNumber PositiveInfinity => new(true);
     /// <summary>有限値を厳密に保持します。</summary>
     public BmsNumber(Fraction value) : this(value, false) { }
-    /// <summary>有限の厳密値と特殊STOP受理に必要な旧入力分類を保持します。分類は数学的等値に含めません。</summary>
+    /// <summary>有限の厳密値と特殊STOP受理に必要な入力分類を保持します。分類は数学的等値に含めません。</summary>
     internal BmsNumber(Fraction value, bool wasParsedAsPositiveInfinity)
     {
         finite = value;

@@ -219,6 +219,34 @@ public sealed class Lr2PlaybackTimingTests
         Assert.AreEqual(standardNoteSeconds, AudioStarts(Load(source, lr2: false)).Single(), 1e-7);
     }
 
+    /// <summary>
+    /// LR2互換の小節長（02）は空白を除かずatof相当で先頭の数値を読み、正の値だけを更新する。
+    /// 標準方式の規則（空白除去、桁区切り）を使う誤りや、数値でも0の定義が直前の値を消す誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("#00002:0.75abc", 1.5d)]
+    [DataRow("#00002:0.75\n#00002:1,5", 2d)]
+    [DataRow("#00002:0.75\n#00002:0. 5", 1.5d)]
+    public void Lr2MeasureLengthReadsTheLeadingNumberLikeAtof(string definition, double expectedSeconds)
+    {
+        PlaybackChart chart = Load($"#BPM 120\n#WAV01 note.wav\n{definition}\n#00111:01\n");
+        Assert.AreEqual(expectedSeconds, AudioStarts(chart).Single(), 1e-9);
+    }
+
+    /// <summary>
+    /// 指数表記の拡張BPMと大きなBPMの下のSTOPで、標準方式の絶対tickと両方式の音の開始時刻が一致する。
+    /// 指数表記を読み損なって拡張BPMが無視され、時刻が大きく変わる誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void ExponentExtendedBpmGivesTheSameStartInBothModes()
+    {
+        const string source = "#BPM 130\n#BPM02 1.3E+07\n#STOP01 400000\n#WAV01 note.wav\n#00008:02\n#00009:01\n#00111:01\n";
+        PlaybackChart standard = Load(source, lr2: false);
+        Assert.AreEqual(384800L, standard.Bms?.Measures[1].Note1PVis01.Single().AbsoluteTime.Ticks);
+        Assert.AreEqual(0.03848d, AudioStarts(standard).Single(), 1e-6);
+        Assert.AreEqual(0.03848d, AudioStarts(Load(source)).Single(), 1e-6);
+    }
+
     private static PlaybackChart Load(string text, bool lr2 = true)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);

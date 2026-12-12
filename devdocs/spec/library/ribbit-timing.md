@@ -26,34 +26,50 @@ bmsonは[専用の再生仕様](bmson-playback.md)に従います。全曲のpul
 
 `Fraction` は常に既約で分母が正であり、ゼロは論理的な `0/1`、`default` もゼロです。比較・等値・ハッシュは近似へ落とさず、decimal は係数と位取りから厳密に変換します。
 
-BMSの有限の十進文字列は、係数と指数から厳密に作ります。旧い `double.TryParse` が正の無限大を返す `1e400` も、有限の数として扱います。表示・再生への接続に使う `ToDouble()` の近似値を、時刻の計算や比較へ戻しません。
+BMSの有限の数値文字列は、係数と指数から厳密に作ります。二進64ビットへ丸めると正の無限大になる `1e400` も、有限の数として扱います。表示・再生への接続に使う `ToDouble()` の近似値を、時刻の計算や比較へ戻しません。
 
 #### 字句の受理
 
-字句の受理と正の値の検査は、固定のen-USで解析し、OSの地域設定で変えません。
+標準方式は、多少崩れた記述でも作者の意図を現実的な範囲で復元し、できるだけ譜面を再生する方針です。小数を取る定義は、すべて同じ規則で値の先頭部分を読みます。字句の受理と値の検査はOSの地域設定で変えません。
 
 | 定義 | 受理の規則 |
 | --- | --- |
-| `#BPM`、`#STOPxx`、`#xxx02` | `double.TryParse` の `Float \| AllowThousands` |
-| `#BPMxx`（拡張BPM） | `decimal.TryParse` の `Number` |
-| `#TOTAL`・`#PLAYLEVEL` のdouble、`#RANK`・`#DIFFICULTY`・RANDOM/IF・小節番号の整数、03の16進値 | 固定の書式で読み、既存の値域と、不正なときの既定値を維持する。 |
+| `#BPM`、`#BPMxx`（拡張BPM）、`#STOPxx`、`#xxx02`、`#SCROLLxx`、`#TOTAL`、`#PLAYLEVEL` | 下記の数値の先頭部分を読み、続く文字を無視する。先頭部分がなければ、その定義を無視する。 |
+| `#RANK`・`#DIFFICULTY`・`#LNMODE`・`#BASE`・RANDOM/IF・小節番号の整数、03の16進値 | 固定の書式で文字列全体を読み、既存の値域と、不正なときの既定値を維持する。 |
 
-事前の検査と、係数・指数への分解でも同じ固定の書式を使い、小数点は `.`、桁区切りは `,`、符号と特殊値もen-USの扱いを保ちます。その解析結果は演算の基準にせず、受理した文字列から有限の値を作ります。
+数値の先頭部分は、前後の空白を除いた値の先頭から、次のいずれかとして最も長く読める部分です。
 
-たとえば、en-USの指数 `1e2` は `double.TryParse` 系の定義では受理し、拡張BPMでは無視します。末尾の正符号 `120+` は拡張BPMで受理し、`double.TryParse` 系では無視します。`1e-400` のように旧い解析で0になる値は、正の値の検査で無視します。無効な後続の定義は、前の定義を消しません。小節長（02）では、ASCIIの空白を除いてから数値を解釈します。
+| 形 | 内容 |
+| --- | --- |
+| 十進数 | 任意の符号 `+` / `-`、1桁以上の数字、任意の小数点と数字、任意の指数（`e` / `E`、任意の符号、1桁以上の数字）。整数部の2文字目以降の `,` は桁区切りとして読み飛ばす。整数部の数字がない場合は、小数点の後に1桁以上の数字を要する。 |
+| 16進数 | 任意の符号、`0x` / `0X`、16進数字の整数部と任意の小数点・小数部（どちらかに1桁以上）、任意の二進指数（`p` / `P`、任意の符号、1桁以上の十進数字）。`0x.8` は0.5、16進数字のない `0x` は十進の `0` として読む。 |
+| 無限大 | 任意の符号と、大文字・小文字を区別しない `Infinity`、または en-US の無限大の記号 `∞`。 |
+
+指数の記号の後に数字が続かない場合は、その記号の手前までを数値とします。`NaN` は数値として読みません。小数部の桁を差し引いた二進指数が32ビット符号付き整数に収まらない16進数は、厳密値を作らずにその定義を無視します。
+
+| 入力の例 | 読む値 |
+| --- | --- |
+| `1.3E+07`、`1e2` | 13000000、100 |
+| `120+`、`120-`、`120 BPM`、`0.75abc` | 120、120、120、0.75 |
+| `1,000`、`1.5f`、`0x1.8p1`、`0x10` | 1000、1.5、3、16 |
+| `-Infinity` | 負の無限大 |
+
+読んだ値には、定義ごとの既存の範囲の検査を適用します。BPM・STOP・小節長は正の値、`#TOTAL` は正の値、`#PLAYLEVEL` は0以上、`#SCROLLxx` は有限の値（0・負値を含む）だけを受理します。BPM・STOP・小節長は読んだ文字列から厳密な値を作り、`#TOTAL`・`#PLAYLEVEL`・`#SCROLLxx` は最も近い二進64ビットの値にします。そのため `#TOTAL`・`#PLAYLEVEL` の `1e400` と `Infinity` は正の無限大として受理し、`#SCROLLxx` では有限の検査で無視します。二進64ビットへ丸めると0になる `1e-400` のような値は、正の値の検査で無視します。無効な後続の定義は、前の定義を消しません。小節長（02）では、ASCIIの空白を除いてから数値を解釈します。
+
+ライブラリの[譜面情報](parser-compatibility.md#整数と浮動小数点数)はjbms-parser互換の規則で読むため、`120+` などの記述では表示用の値と標準方式の再生がずれることがあります。
 
 #### 正の無限大
 
 明示的な正の無限大のBPMの時間係数はゼロです。正の無限大のBPMの下で正の無限大のSTOPを参照した場合も、STOPの増分はゼロです。
 
-有限のBPM文字列を旧いdoubleの解析が正の無限大に分類した場合（例: `1e400`）も、明示的な正の無限大のSTOPの個別の時間と累積への増分をゼロとし、旧い受理を維持します。この入力時の分類は `BmsNumber` に保持し、この特殊なSTOPの作用にだけ使います。分類は数学的な等値・ハッシュ・大小の比較に含めません。BPM03または拡張BPMで区間のBPMが変わると、分類もその値のものへ切り替わります。
+有限のBPM文字列が二進64ビットへ丸めると正の無限大になる場合（例: `1e400`）も、明示的な正の無限大のSTOPの個別の時間と累積への増分をゼロとし、旧い受理を維持します。この入力時の分類は `BmsNumber` に保持し、この特殊なSTOPの作用にだけ使います。分類は数学的な等値・ハッシュ・大小の比較に含めません。BPM03または拡張BPMで区間のBPMが変わると、分類もその値のものへ切り替わります。
 
 有限のSTOPと通常の小節の係数には厳密な値を使います。BPM・小節長がともに `1e400` で、先頭に明示的な無限大のSTOPを置くと、個別のSTOPの時間は0tick、中間の位置1/2は1,200,000,000tick、終端は2,400,000,000tickです。STOPも有限の文字列 `1e400` なら、増分は12,500,000tick、中間の位置は1,212,500,000tick、終端は2,412,500,000tickです。
 
 参照されない正の無限大のSTOPなどを、入力時に一括で拒否しません。次の参照は、旧い版と同じく失敗します。
 
-- 旧い解析でも有限となるBPMの下での、正の無限大のSTOPの参照
-- 正の無限大の小節長の時刻計算（正の無限大のBPMの下や、旧い解析で正の無限大に分類した有限のBPMの下でも失敗する）
+- 二進64ビットでも有限となるBPMの下での、正の無限大のSTOPの参照
+- 正の無限大の小節長の時刻計算（正の無限大のBPMの下や、二進64ビットへ丸めると正の無限大になる有限のBPMの下でも失敗する）
 
 有限のtickにできない参照時の組合せは、算術・範囲のエラーとして表に出します。NaN・無限大の汎用の算術を、有限の `Fraction` へ持ち込みません。除算後のlongの範囲外やゼロ除算を、別の値へ置き換えません。旧い版で成功し、新しい版で算術・範囲のエラーになる実際の入力が見つかった場合は、受理の互換性の問題として個別に調査します。
 
@@ -112,6 +128,7 @@ BMS/BME/BML/PMSの表示は、音声と同じ採用枝の確定済みノーツ�
 | --- | --- |
 | `#BPMxx` と08 | 大文字と小文字を区別しない36進IDで、最後の宣言を参照する。経過時間は値の絶対値で計算する。未定義の初期値は−1。 |
 | `#STOPxx` と09 | 宣言の先頭の十進整数が正の場合だけ、そのIDの値を更新する。正の定義が一度もなければ−1となる。正の定義の後のゼロ・負値は直前の正値を保つ。 |
+| `#xxx02` | `:` の後の空白を除かない値を、`#BPMxx` と同じatof相当の規則で先頭部分を読む（`0.75abc` は0.75、`1,5` は1、`0. 5` は0）。正の場合だけその小節の長さを更新し、ゼロ・負値・NaN・数値のない定義は直前の値を保つ。`inf` や `1e400` は正の無限大の長さとして更新し、その小節の時刻を求めるときに読込みを失敗させる。標準方式の小節長の規則は使わない。 |
 | BPMとSTOPの同位置 | その位置の音・画像・ノーツには到着時刻を付ける。03、08の順にBPMを適用し、同位置の最後の09により、後続位置の時刻を `STOP値 / 192 × 240 / BPM` 秒だけ動かす。この時間は小節長によらない。 |
 | 特殊STOP | −1は1/192小節分だけ後続の時刻を早める。譜面位置の前後と発火時刻の前後が入れ替わることがある。再生とシークは同じ実時間順を使う。 |
 | 負の拡張BPM | 値をゼロ方向に整数化して負になる最初のBPMが発火すると、その位置を逆走の基点にする。以後の正のBPMも区間の経過時間には作用するが、新しい発音・BGA・制御の受付は再開しない。既に始まった音と動画は進み続ける。 |
@@ -145,14 +162,14 @@ BMS/BME/BML/PMSの表示は、音声と同じ採用枝の確定済みノーツ�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| LR2互換の同位置BPM・STOP、特殊STOP、逆走、採用枝と制御ID | [BMSFileLr2Timing](../../../BeMusicSeeker/Ribbit/BMS/BMSFileLr2Timing.cs)、[Lr2PlaybackClock](../../../BeMusicSeeker/Ribbit/BMS/Lr2PlaybackClock.cs) | [Lr2PlaybackTimingTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/Lr2PlaybackTimingTests.cs) が発音時刻・現在拍・逆走後の受付・読込み失敗の条件を確認する。[PlaybackChartViewerTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs) は特殊STOPを挟むCNの頭・終端・胴を、前後の位置から両軸で照合する。 |
+| LR2互換の同位置BPM・STOP、特殊STOP、逆走、採用枝と制御ID、atof相当の小節長 | [BMSFileLr2Timing](../../../BeMusicSeeker/Ribbit/BMS/BMSFileLr2Timing.cs)、[Lr2PlaybackClock](../../../BeMusicSeeker/Ribbit/BMS/Lr2PlaybackClock.cs)、[BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs) の02 | [Lr2PlaybackTimingTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/Lr2PlaybackTimingTests.cs) が発音時刻・現在拍・逆走後の受付・読込み失敗の条件を確認する。同じテストの `Lr2MeasureLengthReadsTheLeadingNumberLikeAtof` は後続の文字・`,`・空白を含む小節長を、`ExponentExtendedBpmGivesTheSameStartInBothModes` は指数表記の拡張BPMと同位置のSTOPを両方式で同じ時刻に評価することを確認する。[PlaybackChartViewerTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs) は特殊STOPを挟むCNの頭・終端・胴を、前後の位置から両軸で照合する。 |
 | 再生方式の選択と長音の途中シーク、書出しの標準時刻 | [NextSongPreloadOwner](../../../BeMusicSeeker/Models/Playback/NextSongPreloadOwner.cs)、[BmsAudioFrameSchedule](../../../BeMusicSeeker/Ribbit/BMS/BmsAudioFrameSchedule.cs) | [先読みの採用](../../../tests/BeMusicSeeker.Core.Tests/Playback/NextSongPreloadOwnerTests.cs)、[再生パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)、[実時間の音声予約](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)、[書出し](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs)が同じ曲の開始・時刻変更・フレーム位置・終端を確認する。 |
 | 有限の正規形、既定値、符号、任意精度の演算、整数の範囲、巨大な比のdouble化、decimalの位取り | [Fraction](../../../BeMusicSeeker/Ribbit/Math/Fraction.cs) | [FractionTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/FractionTests.cs) が、独立した整数比と `2^160` の代数式で確認する。 |
 | 小節の境界、tickの直前の小数のBPM、分数のSTOP、小節長とSTOP、有限であふれる文字列、旧い正の値の検査 | [BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs) | [RibbitBmsFileTimingTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/RibbitBmsFileTimingTests.cs) の `MeasureBoundariesDiscardFractionalTicksInsteadOfCompensatingLater`、`DecimalBpmAboveOneTickBoundaryProducesZeroTicks`、`StopsAccumulateFractionalTicksAndIgnoreMeasureLengthMultiplier`、`FiniteOverflowTextRemainsExactAndUnderflowKeepsTheOldPositiveGuard`。 |
-| 字句の規則、無効な上書き、ASCIIの空白、奇数の末尾、同位置の制御とSTOP、明示的な正の無限大のBPMと特殊値の参照の成功・失敗の境界 | [BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs)、[BmsNumber](../../../BeMusicSeeker/Ribbit/BMS/BmsNumber.cs) | 同じテストの `NumericChannelsKeepTheirExistingLexicalRules`、`NumericInputAndEventTicksAreIndependentOfCurrentCulture`、`OnlyMeasureLengthRemovesEmbeddedAsciiSpacesAndInvalidDefinitionsKeepPreviousValues`、`OddDataTailsKeepTheirChannelSpecificMeaning`、`SamePositionControlsStampNotesBeforeChangesAndOnlyLastStopAffectsLaterTime`、`ExplicitInfiniteBpmHasZeroCoefficientAndUnusedInfiniteStopIsAccepted`、`ReferencedInfiniteLengthAndFiniteBpmInfiniteStopPreserveParsingFailure`。 |
-| 数値の入力の地域非依存、小数点・桁区切り・符号・特殊値と整数の分岐 | [BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs)、[BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs)、[StringExt](../../../BeMusicSeeker/Ribbit/Util/Extensions/StringExt.cs) | 同じテストの `NumericInputAndEventTicksAreIndependentOfCurrentCulture` は、同じ入力を ja-JP/en-US/de-DE/fr-FR/th-TH/ar-SA と符号を変えたカルチャへ渡し、数値・発音・STOP・終端のtickを検査する。`NumericChannelsKeepTheirExistingLexicalRules` は同じ字句の境界を、`ExplicitInfiniteBpmHasZeroCoefficientAndUnusedInfiniteStopIsAccepted` は同じ特殊値の異なるカルチャでの扱いを検査する。 |
+| 数値の先頭部分の規則（十進・桁区切り・指数・16進・無限大・続く文字）、定義ごとの範囲の検査と無効な上書き、整数の定義の維持、ASCIIの空白、奇数の末尾、同位置の制御とSTOP、明示的な正の無限大のBPMと特殊値の参照の成功・失敗の境界 | [BmsNumericPrefix](../../../BeMusicSeeker/Ribbit/BMS/BmsNumericPrefix.cs)、[BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs)、`BMSFileTiming.TryParseNumber` / `TryParseDouble`、[BmsNumber](../../../BeMusicSeeker/Ribbit/BMS/BmsNumber.cs) | 同じテストの `SevenNumericDefinitionsReadTheLeadingNumberWithTheSameRule` は7定義が同じ入力から同じ厳密値・最も近いdoubleを読むことを、`UnreadableAndOutOfRangeInputsKeepPreviousValues` は数値のない入力と定義ごとの範囲外の値で前の値が残ることを、`IntegerDefinitionsKeepReadingTheWholeValue` は整数の定義が文字列全体を読むことを、`HexadecimalNumbersRoundOnceToTheNearestBinary64` は `BmsNumericPrefix.NearestHexadecimal` が16進数を正規数・非正規化数の範囲で二重丸めせず最も近い二進64ビットの値へ一度だけ丸めることを確認する。`NumericInputAndEventTicksAreIndependentOfCurrentCulture`、`OnlyMeasureLengthRemovesAsciiSpacesWhileOtherDefinitionsReadTheLeadingNumber`、`OddDataTailsKeepTheirChannelSpecificMeaning`、`SamePositionControlsStampNotesBeforeChangesAndOnlyLastStopAffectsLaterTime`、`ExplicitInfiniteBpmHasZeroCoefficientAndUnusedInfiniteStopIsAccepted`、`ReferencedInfiniteLengthAndFiniteBpmInfiniteStopPreserveParsingFailure`。 |
+| 数値の入力の地域非依存、小数点・桁区切り・符号・特殊値と整数の分岐 | [BmsNumericPrefix](../../../BeMusicSeeker/Ribbit/BMS/BmsNumericPrefix.cs)、[BMSFile](../../../BeMusicSeeker/Ribbit/BMS/BMSFile.cs)、[BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs)、[StringExt](../../../BeMusicSeeker/Ribbit/Util/Extensions/StringExt.cs) | 同じテストの `NumericInputAndEventTicksAreIndependentOfCurrentCulture` は、同じ入力を ja-JP/en-US/de-DE/fr-FR/th-TH/ar-SA と符号を変えたカルチャへ渡し、数値・発音・STOP・終端のtickを検査する。`SevenNumericDefinitionsReadTheLeadingNumberWithTheSameRule` は de-DE で同じ先頭部分の規則を、`ExplicitInfiniteBpmHasZeroCoefficientAndUnusedInfiniteStopIsAccepted` は同じ特殊値の異なるカルチャでの扱いを検査する。 |
 | 03の奇数の末尾のBPM 0の保持、係数を使わない終端・次の小節の先頭での正のBPMへの復帰、0でない進行でのゼロ除算 | [BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs) | 同じ時刻のテストの `TerminalOddZeroBpmKeepsItsControlAndTheAlreadyStampedMeasureTime` は位置1の小節線・BPMの時刻と値0の保持を、`NextMeasureStartCanRestorePositiveBpmBeforeAnyPositionAdvance` は03・08での復帰を検査する。`ZeroBpmStillFailsWhenTheNextMeasureNeedsNonzeroPositionAdvance` は、復帰しない場合の解析失敗を確認する。 |
-| 旧い解析で正の無限大に分類した有限のBPMの下での特殊なSTOPのゼロの作用、有限のSTOPと小節の係数の厳密性、BPM変更時の分類の切替え | [BmsNumber](../../../BeMusicSeeker/Ribbit/BMS/BmsNumber.cs)、`BMSFileTiming.TryParseNumber` / `CalculateMeasureTiming` | 同じテストの `HugeFiniteBpmKeepsInfiniteStopZeroAndFiniteStopExact` は、個別のSTOP・中間・終端のtickと、入力の分類に依存しない等値・ハッシュを確認し、`TempoChangeReplacesTheInitialInfiniteStopInputClassification` は03・08の後の失敗を確認する。`ReferencedInfiniteLengthAndFiniteBpmInfiniteStopPreserveParsingFailure` は、有限の `1e400` のBPMの下での正の無限大の小節長の失敗も確認する。 |
+| 二進64ビットへ丸めると正の無限大になる有限のBPMの下での特殊なSTOPのゼロの作用、有限のSTOPと小節の係数の厳密性、BPM変更時の分類の切替え | [BmsNumber](../../../BeMusicSeeker/Ribbit/BMS/BmsNumber.cs)、`BMSFileTiming.TryParseNumber` / `CalculateMeasureTiming` | 同じテストの `HugeFiniteBpmKeepsInfiniteStopZeroAndFiniteStopExact` は、個別のSTOP・中間・終端のtickと、入力の分類に依存しない等値・ハッシュを確認し、`TempoChangeReplacesTheInitialInfiniteStopInputClassification` は03・08の後の失敗を確認する。`ReferencedInfiniteLengthAndFiniteBpmInfiniteStopPreserveParsingFailure` は、有限の `1e400` のBPMの下での正の無限大の小節長の失敗も確認する。 |
 | 再生・書出しの時間の接続、独立したフレームの期待値 | [BMSPlayer](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[BMSAutoPlayWriter](../../../BeMusicSeeker/Ribbit/BMS/BMSAutoPlayWriter.cs) | [BMSPlayerControlTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs)、[BmsAudioFrameScheduleTests](../../../tests/BeMusicSeeker.Core.Tests/Playback/BmsAudioFrameScheduleTests.cs)、[BMSAutoPlayWriterTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BMSAutoPlayWriterTests.cs)、[BmsRealtimeAudioSchedulerTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs) の `ParsedTempoStopAndMeasureChangesMatchIndependentWriterAndRealtimeFrames` の既存の期待値を維持する。 |
 | 採用枝のBGA素材と基数、同位置の重なり、巻き戻し、追加レイヤーと曲終端 | [BMSFileDisplay](../../../BeMusicSeeker/Ribbit/BMS/BMSFileDisplay.cs)、[BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs)、[PlaybackBgaTimeline](../../../BeMusicSeeker/Ribbit/BMS/PlaybackBgaTimeline.cs) | [PlaybackDisplayDataTests](../../../tests/BeMusicSeeker.Core.Tests/Chart/PlaybackDisplayDataTests.cs) の `BmsBgaUsesSelectedDefinitionsAndRestoresLayersWhenSeeking`、`BmsUpperLayerAfterLastMeasureDoesNotExtendTheChart`、`BmsUpperLayerCannotInvalidateAudioAtTerminalZeroBpm`。 |
 | 明示的な正の無限大のSTOP・小節長の失敗理由の表示言語 | [BMSFileTiming](../../../BeMusicSeeker/Ribbit/BMS/BMSFileTiming.cs)、[表示リソース](../../../BeMusicSeeker/Properties/Resources.resx)、[言語辞書](../../../lang) | [LocalizationResourceParityTests](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs) の全件の検査で、アクセサー・6言語のキーと空でない値・日本語の正本との一致を確認する。上の有限でない参照のテストで、失敗の条件と例外の種類を維持する。 |

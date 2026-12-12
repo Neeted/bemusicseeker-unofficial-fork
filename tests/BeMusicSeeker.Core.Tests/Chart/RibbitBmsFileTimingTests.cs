@@ -296,23 +296,105 @@ public sealed class RibbitBmsFileTimingTests
     }
 
     /// <summary>
-    /// 指数表記と末尾符号の受理を直接BPM・拡張BPMそれぞれの規則で保ち、チャンネル間の字句規則の混同を検出する。
+    /// #BPM・#BPMxx・#STOPxx・#xxx02・#SCROLLxx・#TOTAL・#PLAYLEVELの7定義が、地域設定によらず同じ規則で値の先頭の数値を読む。
+    /// 指数、末尾の記号と文字、桁区切り、16進と二進指数、整数部のない小数を受理し、定義ごとに読み方が分かれる誤りを検出する。
     /// </summary>
     [TestMethod]
-    [DataRow("1e2", 100L, 120L)]
-    [DataRow("120+", 120L, 120L)]
-    [DataRow("240+", 120L, 240L)]
-    [DataRow("120-", 120L, 120L)]
-    public void NumericChannelsKeepTheirExistingLexicalRules(string input, long direct, long extended)
+    [DataRow("1.3E+07", 13000000L, 1L)]
+    [DataRow("120+", 120L, 1L)]
+    [DataRow("120-", 120L, 1L)]
+    [DataRow("120 BPM", 120L, 1L)]
+    [DataRow("0.75abc", 3L, 4L)]
+    [DataRow("1,000", 1000L, 1L)]
+    [DataRow("1.5f", 3L, 2L)]
+    [DataRow("0x1.8p1", 3L, 1L)]
+    [DataRow("0x10", 16L, 1L)]
+    [DataRow("1e+", 1L, 1L)]
+    [DataRow(".5", 1L, 2L)]
+    [DataRow("1.1e-1x", 11L, 100L)]
+    public void SevenNumericDefinitionsReadTheLeadingNumberWithTheSameRule(string input, long numerator, long denominator)
     {
-        foreach (string culture in new[] { "ja-JP", "en-US", "de-DE", "fr-FR", "th-TH", "different-signs" })
+        var expected = new Fraction(numerator, denominator);
+        double expectedDouble = (double)expected.Numerator / (double)expected.Denominator;
+        string source = $"#BPM {input}\n#BPM01 {input}\n#STOP01 {input}\n#00002:{input}\n#SCROLL01 {input}\n#TOTAL {input}\n#PLAYLEVEL {input}\n"
+            + "#00008:01\n#000SC:01\n#00103:7D\n#00109:01\n";
+        WithChart(source, bms =>
         {
-            WithChart("#BPM 120\n#BPM " + input + "\n#BPM01 120\n#BPM01 " + input + "\n#00008:01\n#00011:01\n", bms =>
-            {
-                Assert.AreEqual(new Fraction(direct), RequireFinite(bms.Bpm));
-                Assert.AreEqual(new Fraction(extended), RequireFinite((BmsNumber)bms.Measures[0].ExBpm.Single().Value));
-            }, culture);
+            Assert.AreEqual(expected, RequireFinite(bms.Bpm));
+            Assert.AreEqual(expected, RequireFinite((BmsNumber)bms.Measures[0].ExBpm.Single().Value));
+            Assert.AreEqual(expected, RequireFinite(bms.Measures[0].Length));
+            Assert.AreEqual(BigInteger.Divide(expected.Numerator * 100000, expected.Denominator),
+                (BigInteger)((TimeSpan)bms.Measures[1].Stop.Single().Value).Ticks);
+            PlaybackDisplayControl scroll = PlaybackChart.FromBms(bms).CreateDisplayData().Controls
+                .Single(control => control.Kind == PlaybackDisplayControlKind.Scroll);
+            Assert.AreEqual(expectedDouble, scroll.Value);
+            Assert.AreEqual(expectedDouble, bms.Total);
+            Assert.AreEqual(expectedDouble, bms.Playlevel);
+        }, "de-DE");
+    }
+
+    /// <summary>
+    /// 数値の先頭部分がない入力や範囲外の値は、前の定義を消さず、定義ごとの範囲の検査だけが異なる。
+    /// 負の値や0を正の定義へ受理する誤り、SCROLLとPLAYLEVELの範囲の取り違えを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("abc", 7d, 0.5d)]
+    [DataRow("NaN", 7d, 0.5d)]
+    [DataRow("-Infinity", 7d, 0.5d)]
+    [DataRow("0", 0d, 0d)]
+    [DataRow("-2", 7d, -2d)]
+    [DataRow("0x1p4000000000", 7d, 0.5d)]
+    public void UnreadableAndOutOfRangeInputsKeepPreviousValues(string input, double playlevel, double scrollValue)
+    {
+        string source = "#BPM 120\n#BPM01 120\n#STOP01 48\n#00002:2\n#SCROLL01 0.5\n#TOTAL 300\n#PLAYLEVEL 7\n"
+            + $"#BPM {input}\n#BPM01 {input}\n#STOP01 {input}\n#00002:{input}\n#SCROLL01 {input}\n#TOTAL {input}\n#PLAYLEVEL {input}\n"
+            + "#00008:01\n#000SC:01\n#00103:7D\n#00109:01\n";
+        WithChart(source, bms =>
+        {
+            Assert.AreEqual(new Fraction(120), RequireFinite(bms.Bpm));
+            Assert.AreEqual(new Fraction(120), RequireFinite((BmsNumber)bms.Measures[0].ExBpm.Single().Value));
+            Assert.AreEqual(new Fraction(2), RequireFinite(bms.Measures[0].Length));
+            Assert.AreEqual(4800000L, ((TimeSpan)bms.Measures[1].Stop.Single().Value).Ticks);
+            PlaybackDisplayControl scroll = PlaybackChart.FromBms(bms).CreateDisplayData().Controls
+                .Single(control => control.Kind == PlaybackDisplayControlKind.Scroll);
+            Assert.AreEqual(scrollValue, scroll.Value);
+            Assert.AreEqual(300d, bms.Total);
+            Assert.AreEqual(playlevel, bms.Playlevel);
+        }, "de-DE");
+    }
+
+    /// <summary>
+    /// 16進の#TOTALを最近接偶数で一度だけ二進64ビットへ丸める。53ビット超の仮数の同点・同点超と、非正規化数の範囲での同点超を確かめ、
+    /// doubleへ丸めてから縮める二重丸めや、同点で偶数側へ寄せない誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void HexadecimalNumbersRoundOnceToTheNearestBinary64()
+    {
+        (string Input, double Expected)[] cases =
+        [
+            ("0x1.00000000000008p0", 1d),
+            ("0x1.00000000000018p0", 1d + System.Math.ScaleB(1, -51)),
+            ("0x1.0000000000000801p0", 1d + System.Math.ScaleB(1, -52)),
+            ("0x1.000000000008000004p-1030", System.Math.ScaleB(1, -1030) + double.Epsilon),
+        ];
+        foreach ((string input, double expected) in cases)
+        {
+            WithChart($"#BPM 120\n#TOTAL {input}\n#00011:01\n", bms => Assert.AreEqual(expected, bms.Total, input));
         }
+    }
+
+    /// <summary>
+    /// #RANK・#DIFFICULTYなどの整数の定義は、数値の先頭部分を読まず文字列全体を整数として読み、不正な値は前の値を保つ。
+    /// 小数の定義の規則が整数の定義へ及ぶ誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void IntegerDefinitionsKeepReadingTheWholeValue()
+    {
+        WithChart("#BPM 120\n#RANK 2\n#RANK 3abc\n#DIFFICULTY 4\n#DIFFICULTY 5.0\n#00011:01\n", bms =>
+        {
+            Assert.AreEqual(2, bms.Rank);
+            Assert.AreEqual(4, bms.Difficulty);
+        });
     }
 
     /// <summary>
@@ -344,17 +426,18 @@ public sealed class RibbitBmsFileTimingTests
     }
 
     /// <summary>
-    /// 埋込ASCII空白を小節長だけで除去し、不正BPM・STOP・小節長は前値を保って指示ごとの受理規則の混同を検出する。
+    /// 埋込ASCII空白を除くのは小節長（02）だけで、BPM・STOPは空白の手前の数値を読む。
+    /// 空白を全定義で除く誤りや、02が空白の手前で打ち切る誤りを検出する。
     /// </summary>
     [TestMethod]
-    public void OnlyMeasureLengthRemovesEmbeddedAsciiSpacesAndInvalidDefinitionsKeepPreviousValues()
+    public void OnlyMeasureLengthRemovesAsciiSpacesWhileOtherDefinitionsReadTheLeadingNumber()
     {
-        WithChart("#BPM 120\n#BPM 2 40\n#BPM01 120\n#BPM01 invalid\n#STOP01 48\n#STOP01 4 8\n#00002:1 0\n#00002:invalid\n#00008:01\n#00009:01\n#00011:01\n", bms =>
+        WithChart("#BPM 120\n#BPM 2 40\n#BPM01 120\n#STOP01 48\n#STOP01 24 8\n#00002:1 0\n#00008:01\n#00009:01\n#00011:01\n", bms =>
         {
-            Assert.AreEqual(new Fraction(120), RequireFinite(bms.Bpm));
+            Assert.AreEqual(new Fraction(2), RequireFinite(bms.Bpm));
             Assert.AreEqual(new Fraction(10), RequireFinite(bms.Measures[0].Length));
             Assert.AreEqual(new Fraction(120), RequireFinite((BmsNumber)bms.Measures[0].ExBpm.Single().Value));
-            Assert.AreEqual(TimeSpan.FromTicks(5000000), bms.Measures[0].Stop.Single().Value);
+            Assert.AreEqual(TimeSpan.FromTicks(2500000), bms.Measures[0].Stop.Single().Value);
         });
     }
 
