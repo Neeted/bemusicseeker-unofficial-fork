@@ -37,7 +37,7 @@ public sealed partial class PlaybackViewerPanelTests
                 PlayerPanelState = PlayerPanelState.TITLE_LARGE,
                 PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER
             };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 600 };
             var window = new Window { Content = new AdornerDecorator { Child = view }, Width = 1000, Height = 640 };
@@ -104,7 +104,7 @@ public sealed partial class PlaybackViewerPanelTests
                 PlayerPanelState = PlayerPanelState.TITLE_LARGE,
                 PlayerPanelExpandedView = view
             };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var panelView = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 600 };
             var window = new Window { Content = new AdornerDecorator { Child = panelView }, Width = 1000, Height = 640 };
@@ -153,7 +153,7 @@ public sealed partial class PlaybackViewerPanelTests
                 PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY,
                 AutoTogglePlayerPanel = true
             };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 600 };
             var window = new Window { Content = new AdornerDecorator { Child = view }, Width = 1000, Height = 640 };
@@ -201,7 +201,7 @@ public sealed partial class PlaybackViewerPanelTests
                 PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER,
                 AutoTogglePlayerPanel = true
             };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 600 };
             var window = new Window { Content = new AdornerDecorator { Child = view }, Width = 1000, Height = 640 };

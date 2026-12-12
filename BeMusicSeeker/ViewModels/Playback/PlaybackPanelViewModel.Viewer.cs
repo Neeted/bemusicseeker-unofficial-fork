@@ -72,14 +72,11 @@ public sealed partial class PlaybackPanelViewModel
         RaisePropertyChanged(nameof(ViewerPreferences));
     }
 
-    /// <summary>表示中の曲と対応する側の方式を保存します。数値指定では実配置も同時に保存します。</summary>
+    /// <summary>表示中の曲または再生前の、対応する側の方式を保存します。数値指定では鍵列のある側の実配置も同時に保存します。</summary>
+    /// <remarks>DP右は鍵列がなくても方式を変更できます。鍵列がない側は実配置を持たないため、数列は保存済みの値のままです。</remarks>
     internal void CommitViewerArrangement(PlaybackViewerPlayback? expected, bool isRight, PlaybackChartViewerArrangement arrangement)
     {
-        if (!ReferenceEquals(expected, ViewerPlayback)
-            || (isRight && (expected == null || expected.Placement.SourceKeys(true).IsEmpty)))
-        {
-            return;
-        }
+        if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
 
         PlaybackViewerPreferences preferences = viewerPreferences;
         PlaybackChartViewerSideSettings side = ViewerSide(preferences.Chart, isRight);
@@ -91,14 +88,15 @@ public sealed partial class PlaybackPanelViewModel
         CommitViewerSide(preferences, isRight, side with { Arrangement = arrangement });
     }
 
-    /// <summary>画面に表示した曲が引き続き有効なときだけ、その側の数値指定を保存します。</summary>
-    internal void CommitViewerSequence(PlaybackViewerPlayback expected, bool isRight, string text)
+    /// <summary>画面に表示した曲（再生前はなし）が引き続き有効なときだけ、その側の数値指定を保存します。</summary>
+    /// <remarks>鍵数は表示と同じく、その側の鍵列、左側の鍵列、7鍵の順で決めます。</remarks>
+    internal void CommitViewerSequence(PlaybackViewerPlayback? expected, bool isRight, string text)
     {
         if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
-        int count = expected.Placement.SourceKeys(isRight).Length;
+        int count = PlaybackChartViewerPlacement.DisplayKeyCount(expected?.Placement, isRight);
         PlaybackViewerPreferences preferences = viewerPreferences;
         PlaybackChartViewerSideSettings side = ViewerSide(preferences.Chart, isRight);
-        if (count > 0 && side.Arrangement == PlaybackChartViewerArrangement.Numeric)
+        if (side.Arrangement == PlaybackChartViewerArrangement.Numeric)
         {
             CommitViewerSide(preferences, isRight, side.WithSequence(count, text));
         }
@@ -111,6 +109,19 @@ public sealed partial class PlaybackPanelViewModel
         {
             if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
             PlaybackChartViewerPlacement next = expected.Placement.Reroll(isRight, ViewerSide(viewerPreferences.Chart, isRight));
+            if (ReferenceEquals(next, expected.Placement)) { return; }
+            expected.Placement = next;
+        }
+        RaisePropertyChanged(nameof(ViewerPlacement));
+    }
+
+    /// <summary>R-RANDOMまたはSPLITの選択欄で選んだ配置を、表示中の曲のその側だけへ反映します。保存はしません。</summary>
+    internal void SelectViewerArrangement(PlaybackViewerPlayback expected, bool isRight, ReadOnlySpan<int> keys)
+    {
+        lock (sessionGate)
+        {
+            if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
+            PlaybackChartViewerPlacement next = expected.Placement.WithSelectedKeys(isRight, ViewerSide(viewerPreferences.Chart, isRight), keys);
             if (ReferenceEquals(next, expected.Placement)) { return; }
             expected.Placement = next;
         }

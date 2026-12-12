@@ -54,7 +54,7 @@ public sealed partial class PlaybackViewerPanelTests
             {
                 Chart = noteSettings,
                 ShowBga = false,
-                UseDensity = false,
+                SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                 OuterBackgroundTransparency = 0,
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, [
@@ -190,7 +190,7 @@ public sealed partial class PlaybackViewerPanelTests
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { ShowBga = false, UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { ShowBga = false, SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
                 ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 630 };

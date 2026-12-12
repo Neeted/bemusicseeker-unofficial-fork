@@ -56,10 +56,11 @@ public partial class PlaybackPanelView
         bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface;
         bool showBga = showChart && preferences.ShowBga;
         bool showSeekBar = panel is { ShowSeekBar: true };
-        bool useDensity = panel is { HasAcceptedViewerSession: true } && preferences.UseDensity;
+        bool useDensity = panel is { HasAcceptedViewerSession: true } && preferences.SeekDisplay == PlaybackViewerSeekDisplay.Density;
         if (!showChart) { chartViewerRenderFailed = false; }
         gridInternalPlayerHost.Visibility = showChart ? Visibility.Visible : Visibility.Collapsed;
-        viewerLayout.SetArrangement(preferences.WidescreenBga ? 16d / 9 : 1, preferences.SwapBga);
+        viewerLayout.SetArrangement(preferences.BgaAspect == PlaybackViewerBgaAspect.Widescreen ? 16d / 9 : 1,
+            preferences.BgaPosition == PlaybackViewerBgaPosition.Left);
         viewerOuterBackground.Opacity = 1 - preferences.OuterBackgroundTransparency / 100;
         viewerBgaSurface.Visibility = showBga ? Visibility.Visible : Visibility.Collapsed;
         if (showSeekBar)

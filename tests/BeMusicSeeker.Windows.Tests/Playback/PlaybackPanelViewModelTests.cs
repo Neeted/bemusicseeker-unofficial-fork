@@ -51,7 +51,7 @@ public sealed class PlaybackPanelViewModelTests
             InternalBMSAutoPlayerSoundOnly player = PlaybackPracticeTestSupport.CreatePlayer();
             var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
             var settings = new InMemoryPlaybackSettingsStore();
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
             var panel = new PlaybackPanelViewModel(player,
                 new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                 new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
@@ -976,7 +976,7 @@ public sealed class PlaybackPanelViewModelTests
                         beforeReady: () => releaseReady.Task.GetAwaiter().GetResult());
                     var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
                     var settings = new InMemoryPlaybackSettingsStore();
-                    settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+                    settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
                     panel = new PlaybackPanelViewModel(player,
                         new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
                         new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
@@ -1128,7 +1128,7 @@ public sealed class PlaybackPanelViewModelTests
                 (InternalBMSAutoPlayerSoundOnly? player, PlaybackPracticeTestSupport.SeekClockPlayer? clock) = PlaybackPracticeTestSupport.CreateSeekPlayer(path);
                 var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
                 var settings = new InMemoryPlaybackSettingsStore();
-                settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { UseDensity = false });
+                settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard });
                 var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
                     settings, new FakePlaybackDialogService(), _ => Assert.Fail("Unexpected invalid chart warning."),
                     new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);

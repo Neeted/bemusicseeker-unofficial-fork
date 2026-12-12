@@ -126,7 +126,7 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
         };
         settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
         {
-            UseDensity = false,
+            SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             ShowBga = showBga,
             Chart = PlaybackChartViewerSettings.Default with
             {

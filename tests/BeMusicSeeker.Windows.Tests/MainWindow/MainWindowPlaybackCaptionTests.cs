@@ -123,7 +123,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 const double chartHeight = 310;
                 viewModel.PlaybackPanel.CommitViewerPreferences(viewModel.PlaybackPanel.ViewerPreferences with
                 {
-                    UseDensity = false,
+                    SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                     ShowBga = true,
                     Chart = viewModel.PlaybackPanel.ViewerPreferences.Chart with { ViewHeight = chartHeight }
                 });

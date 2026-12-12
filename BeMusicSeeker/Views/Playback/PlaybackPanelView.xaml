@@ -423,11 +423,11 @@
                       <Button x:Name="playerPracticeNextMeasureButton" AutomationProperties.AutomationId="PlaybackPracticeNextMeasure" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeNextMeasure, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSeekNextMeasure}" Command="{Binding SeekNextMeasureCommand}" />
                     </UniformGrid>
                   </StackPanel>
-                  <StackPanel Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
-                    <CheckBox x:Name="playerRepeatCheckBox" AutomationProperties.AutomationId="PlaybackRepeat" Content="REPEAT" Style="{StaticResource App.Canonical.CheckBoxStyle}" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
-                    <CheckBox x:Name="playerFolderSkipCheckBox" Content="FOLDER SKIP" Style="{StaticResource App.Canonical.CheckBoxStyle}" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
-                  </StackPanel>
-                  <CheckBox x:Name="playerSinglePlayCheckBox" Content="SINGLE PLAY" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanConfigureAutomaticPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
+                  <UniformGrid Rows="1" Margin="0,2">
+                    <CheckBox x:Name="playerRepeatCheckBox" AutomationProperties.AutomationId="PlaybackRepeat" Content="REPEAT" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
+                    <CheckBox x:Name="playerFolderSkipCheckBox" Content="FOLDER SKIP" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
+                    <CheckBox x:Name="playerSinglePlayCheckBox" Content="SINGLE PLAY" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanConfigureAutomaticPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
+                  </UniformGrid>
                 </StackPanel>
                 <v:PlaybackChartViewerSettingsEditor x:Name="viewerSettingsEditor"
                                                      Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" />

@@ -81,10 +81,6 @@ internal sealed class PlaybackChartViewerPlacement
     internal static bool IsDouble(PlaybackLaneMode mode)
         => mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
 
-    /// <summary>単独の皿またはホイールを左右へ動かせる譜面モードです。</summary>
-    internal static bool SupportsScratchSide(PlaybackLaneMode mode)
-        => mode is PlaybackLaneMode.Beat5 or PlaybackLaneMode.Beat7 or PlaybackLaneMode.Keyboard24;
-
     /// <summary>保存された変更を適用します。方式または使用中の数値指定が変わった側だけを確定し直します。</summary>
     internal PlaybackChartViewerPlacement WithSettings(PlaybackChartViewerSettings previous, PlaybackChartViewerSettings next)
     {
@@ -126,12 +122,183 @@ internal sealed class PlaybackChartViewerPlacement
     internal PlaybackChartViewerPlacement Reroll(bool isRight, PlaybackChartViewerSideSettings settings)
     {
         ReadOnlySpan<int> keys = SourceKeys(isRight);
-        if (keys.IsEmpty || !settings.UsesRandomArrangement) { return this; }
+        if (keys.IsEmpty || !CanRandomize(settings.Arrangement, keys.Length)) { return this; }
 
         int[] next = CreateKeys(keys.Length, settings, keys);
-        return isRight
-            ? new PlaybackChartViewerPlacement(Mode, left, next)
-            : new PlaybackChartViewerPlacement(Mode, next, right);
+        return WithSide(isRight, next);
+    }
+
+    /// <summary>R-RANDOMまたはSPLITの選択欄で選んだ配置を、保存せずにその再生の対象側へ反映します。</summary>
+    /// <remarks>鍵列がない側、選択中の方式で選べない配置、現在と同じ配置は変更しません。</remarks>
+    internal PlaybackChartViewerPlacement WithSelectedKeys(bool isRight, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> selected)
+    {
+        ReadOnlySpan<int> keys = SourceKeys(isRight);
+        if (keys.IsEmpty || keys.SequenceEqual(selected) || !IsSelectable(settings.Arrangement, selected))
+        {
+            return this;
+        }
+
+        return WithSide(isRight, selected.ToArray());
+    }
+
+    private PlaybackChartViewerPlacement WithSide(bool isRight, int[] keys)
+        => isRight
+            ? new PlaybackChartViewerPlacement(Mode, left, keys)
+            : new PlaybackChartViewerPlacement(Mode, keys, right);
+
+    /// <summary>再抽選に対応する自動配置が、その鍵数で抽選できるかを判定します。7鍵以外のRANDOM(2356)とSPLITは正規配置になります。</summary>
+    internal static bool CanRandomize(PlaybackChartViewerArrangement arrangement, int count) => arrangement switch
+    {
+        PlaybackChartViewerArrangement.Random or PlaybackChartViewerArrangement.RotationalRandom => count > 1,
+        PlaybackChartViewerArrangement.Random2356 or PlaybackChartViewerArrangement.Split1P or PlaybackChartViewerArrangement.Split2P
+            => count == SplitKeyCount,
+        _ => false,
+    };
+
+    /// <summary>RANDOM(2356)とSPLITが対象とする鍵数です。</summary>
+    internal const int SplitKeyCount = 7;
+
+    private static readonly int[] SplitBlackKeys = [2, 4, 6];
+    private static readonly int[] SplitWhiteKeys = [1, 3, 5, 7];
+
+    /// <summary>7鍵のSPLITで黒鍵の並べ替えを選べる全配置を、辞書順に返します。</summary>
+    internal static IReadOnlyList<int[]> SplitBlackChoices { get; } = Permutations(SplitBlackKeys);
+
+    /// <summary>7鍵のSPLITで白鍵の並べ替えを選べる全配置を、辞書順に返します。</summary>
+    internal static IReadOnlyList<int[]> SplitWhiteChoices { get; } = Permutations(SplitWhiteKeys);
+
+    /// <summary>R-RANDOMで選べる、正規とMIRRORを除く循環配置です。順方向を左端の鍵番号の昇順、続いて逆方向を左端の鍵番号の昇順で返します。</summary>
+    internal static IReadOnlyList<int[]> RotationChoices(int count)
+    {
+        var choices = new List<int[]>(Math.Max(0, 2 * (count - 1)));
+        for (int shift = 1; shift < count; shift++)
+        {
+            choices.Add(Rotate(count, shift, reverse: false));
+        }
+
+        for (int shift = count - 1; shift >= 1; shift--)
+        {
+            choices.Add(Rotate(count, shift, reverse: true));
+        }
+
+        return choices;
+    }
+
+    private static int[] Rotate(int count, int shift, bool reverse)
+    {
+        int[] keys = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            int rotated = (i + shift) % count;
+            keys[i] = reverse ? count - rotated : rotated + 1;
+        }
+
+        return keys;
+    }
+
+    /// <summary>SPLITまたはRANDOM(2356)で、黒鍵を置く位置です。0から数えます。</summary>
+    internal static ReadOnlySpan<int> BlackPositions(PlaybackChartViewerArrangement arrangement) => arrangement switch
+    {
+        PlaybackChartViewerArrangement.Random2356 => [0, 3, 6],
+        PlaybackChartViewerArrangement.Split1P => [0, 1, 2],
+        PlaybackChartViewerArrangement.Split2P => [4, 5, 6],
+        _ => [],
+    };
+
+    private static int[] WhitePositions(PlaybackChartViewerArrangement arrangement)
+    {
+        ReadOnlySpan<int> black = BlackPositions(arrangement);
+        var positions = new List<int>(4);
+        for (int i = 0; i < SplitKeyCount; i++)
+        {
+            if (!black.Contains(i)) { positions.Add(i); }
+        }
+
+        return positions.ToArray();
+    }
+
+    /// <summary>黒鍵・白鍵を置く位置に、それぞれ指定した並びを入れた7鍵の配置を作ります。</summary>
+    internal static int[] ComposeSplit(PlaybackChartViewerArrangement arrangement, ReadOnlySpan<int> black, ReadOnlySpan<int> white)
+    {
+        int[] keys = new int[SplitKeyCount];
+        ReadOnlySpan<int> blackPositions = BlackPositions(arrangement);
+        for (int i = 0; i < blackPositions.Length; i++) { keys[blackPositions[i]] = black[i]; }
+        int[] whitePositions = WhitePositions(arrangement);
+        for (int i = 0; i < whitePositions.Length; i++) { keys[whitePositions[i]] = white[i]; }
+        return keys;
+    }
+
+    private static bool IsSelectable(PlaybackChartViewerArrangement arrangement, ReadOnlySpan<int> keys)
+    {
+        if (arrangement == PlaybackChartViewerArrangement.RotationalRandom)
+        {
+            foreach (int[] choice in RotationChoices(keys.Length))
+            {
+                if (keys.SequenceEqual(choice)) { return true; }
+            }
+
+            return false;
+        }
+
+        if (arrangement is not (PlaybackChartViewerArrangement.Split1P or PlaybackChartViewerArrangement.Split2P)
+            || keys.Length != SplitKeyCount)
+        {
+            return false;
+        }
+
+        // 鍵番号が1～7の並べ替えで、黒鍵を置く位置がすべて黒鍵なら、白鍵は残りの位置に収まる。
+        int occupied = 0;
+        foreach (int key in keys)
+        {
+            if (key < 1 || key > SplitKeyCount || (occupied & (1 << key)) != 0) { return false; }
+            occupied |= 1 << key;
+        }
+
+        foreach (int position in BlackPositions(arrangement))
+        {
+            if (keys[position] % 2 != 0) { return false; }
+        }
+
+        return true;
+    }
+
+    /// <summary>辞書順に並べた全順列を作ります。</summary>
+    private static int[][] Permutations(int[] source)
+    {
+        var results = new List<int[]>();
+        var current = new List<int>(source.Length);
+        bool[] used = new bool[source.Length];
+        Build();
+        return results.ToArray();
+
+        void Build()
+        {
+            if (current.Count == source.Length)
+            {
+                results.Add(current.ToArray());
+                return;
+            }
+
+            for (int i = 0; i < source.Length; i++)
+            {
+                if (used[i]) { continue; }
+                used[i] = true;
+                current.Add(source[i]);
+                Build();
+                current.RemoveAt(current.Count - 1);
+                used[i] = false;
+            }
+        }
+    }
+
+    /// <summary>設定欄が表示する鍵数です。その側に鍵列があればその鍵数、なければ左側の鍵数、左にもなければ7鍵です。</summary>
+    internal static int DisplayKeyCount(PlaybackChartViewerPlacement? placement, bool isRight)
+    {
+        if (placement is null) { return SplitKeyCount; }
+        int own = placement.SourceKeys(isRight).Length;
+        if (own > 0) { return own; }
+        int leftCount = placement.SourceKeys(false).Length;
+        return leftCount > 0 ? leftCount : SplitKeyCount;
     }
 
     private static int[] CreateKeys(int count, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> excluded = default)
@@ -143,29 +310,41 @@ internal sealed class PlaybackChartViewerPlacement
         }
 
         int[] keys = Enumerable.Range(1, count).ToArray();
-        switch (settings.Arrangement)
+        if (settings.Arrangement == PlaybackChartViewerArrangement.Mirror)
         {
-            case PlaybackChartViewerArrangement.Mirror:
-                Array.Reverse(keys);
-                break;
-            case PlaybackChartViewerArrangement.Random:
-                do { Random.Shared.Shuffle(keys); }
-                while (excluded.SequenceEqual(keys));
-                break;
-            case PlaybackChartViewerArrangement.RotationalRandom:
-                // 正規とMIRRORを除いた、両方向の循環配置から選びます。
-                do
-                {
-                    int shift = Random.Shared.Next(1, count);
-                    bool reverse = Random.Shared.Next(2) == 0;
-                    for (int i = 0; i < count; i++)
+            Array.Reverse(keys);
+        }
+        else if (CanRandomize(settings.Arrangement, count))
+        {
+            switch (settings.Arrangement)
+            {
+                case PlaybackChartViewerArrangement.Random:
+                    do { Random.Shared.Shuffle(keys); }
+                    while (excluded.SequenceEqual(keys));
+                    break;
+                case PlaybackChartViewerArrangement.RotationalRandom:
+                    // 正規とMIRRORを除いた、両方向の循環配置から選びます。
+                    do
                     {
-                        int rotated = (i + shift) % count;
-                        keys[i] = reverse ? count - rotated : rotated + 1;
+                        int shift = Random.Shared.Next(1, count);
+                        bool reverse = Random.Shared.Next(2) == 0;
+                        keys = Rotate(count, shift, reverse);
                     }
-                }
-                while (excluded.SequenceEqual(keys));
-                break;
+                    while (excluded.SequenceEqual(keys));
+                    break;
+                default:
+                    // 黒鍵と白鍵を別々に並べ替え、直前と異なる配置になるまで引き直す。
+                    int[] black = [.. SplitBlackKeys];
+                    int[] white = [.. SplitWhiteKeys];
+                    do
+                    {
+                        Random.Shared.Shuffle(black);
+                        Random.Shared.Shuffle(white);
+                        keys = ComposeSplit(settings.Arrangement, black, white);
+                    }
+                    while (excluded.SequenceEqual(keys));
+                    break;
+            }
         }
 
         return keys;
@@ -220,7 +399,7 @@ internal sealed class PlaybackChartViewerLanes
         int rightLaneStart = 0;
         if (mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48)
         {
-            if (isDouble || !settings.ScratchOnRight)
+            if (isDouble || settings.Playside != PlaybackChartViewerPlayside.P2)
             {
                 Wheel(flip ? 51 : 25);
             }
@@ -233,7 +412,7 @@ internal sealed class PlaybackChartViewerLanes
                 Keys(flip ? 1 : 27, placement.SourceKeys(true));
                 Wheel(flip ? 25 : 51);
             }
-            else if (settings.ScratchOnRight)
+            else if (settings.Playside == PlaybackChartViewerPlayside.P2)
             {
                 Wheel(25);
             }
@@ -252,7 +431,7 @@ internal sealed class PlaybackChartViewerLanes
         }
         else if (mode != PlaybackLaneMode.Unsupported)
         {
-            if (isDouble || !settings.ScratchOnRight)
+            if (isDouble || settings.Playside != PlaybackChartViewerPlayside.P2)
             {
                 Disc(flip ? 16 : 8);
             }
@@ -268,7 +447,7 @@ internal sealed class PlaybackChartViewerLanes
                 BeatKeys(flip ? 0 : 8, placement.SourceKeys(true));
                 Disc(flip ? 8 : 16);
             }
-            else if (settings.ScratchOnRight)
+            else if (settings.Playside == PlaybackChartViewerPlayside.P2)
             {
                 Disc(8);
             }

@@ -18,6 +18,7 @@ using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using Ribbit.BMS;
 using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
+using Resources = BeMusicSeeker.Properties.Resources;
 
 namespace BeMusicSeeker.Tests;
 
@@ -100,9 +101,9 @@ public sealed partial class PlaybackViewerPanelTests
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 ShowBga = true,
-                WidescreenBga = false,
-                SwapBga = false,
-                UseDensity = false,
+                BgaAspect = PlaybackViewerBgaAspect.Square,
+                BgaPosition = PlaybackViewerBgaPosition.Right,
+                SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, [
                 ChartTestValues.Empty() with { Path = bmsPath },
@@ -172,15 +173,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(popup.IsOpen);
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
                 var aspectRatio = (ComboBox)editor.FindName("BgaAspectRatio");
-                aspectRatio.SelectedIndex = 1;
+                SelectChoice(aspectRatio, "16:9");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(chart.IsVisible && bga.IsVisible);
                 Assert.IsTrue(HorizontalPosition(chart) < HorizontalPosition(bga), "左右交換前は譜面が左に表示されます。");
+                Assert.AreEqual(16d / 9, bga.ActualWidth / bga.ActualHeight, 0.02, "BgaAspectのWidescreenでBGA枠が16:9になります（D9）。");
 
-                var swap = (CheckBox)editor.FindName("viewerSwapBga");
-                ((IToggleProvider)new CheckBoxAutomationPeer(swap)).Toggle();
-                Assert.IsTrue(settings.LoadViewerPreferences().WidescreenBga);
-                Assert.IsTrue(settings.LoadViewerPreferences().SwapBga);
+                var position = (ComboBox)editor.FindName("BgaPosition");
+                SelectChoice(position, Resources.Playback_viewer_position_left);
+                Assert.AreEqual(PlaybackViewerBgaAspect.Widescreen, settings.LoadViewerPreferences().BgaAspect);
+                Assert.AreEqual(PlaybackViewerBgaPosition.Left, settings.LoadViewerPreferences().BgaPosition);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(chart.IsVisible && bga.IsVisible);
                 Assert.IsTrue(HorizontalPosition(bga) < HorizontalPosition(chart), "左右交換後はBGAが左に表示されます。");
@@ -283,9 +285,9 @@ public sealed partial class PlaybackViewerPanelTests
             {
                 Chart = chartSettings,
                 ShowBga = true,
-                UseDensity = false,
-                WidescreenBga = false,
-                SwapBga = false,
+                SeekDisplay = PlaybackViewerSeekDisplay.Standard,
+                BgaAspect = PlaybackViewerBgaAspect.Square,
+                BgaPosition = PlaybackViewerBgaPosition.Right,
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 500 };
@@ -336,7 +338,7 @@ public sealed partial class PlaybackViewerPanelTests
                     AwaitBgaPixels(view, bga, "譜面失敗後の先頭BGA", [new(3, Colors.Red)]);
                     SetSeekPosition(slider, adopted, secondSeek);
                     AwaitBgaPixels(view, bga, "譜面失敗後にシークしたBGA", [new(3, Colors.Blue)]);
-                    panel.CommitViewerPreferences(panel.ViewerPreferences with { SwapBga = true });
+                    panel.CommitViewerPreferences(panel.ViewerPreferences with { BgaPosition = PlaybackViewerBgaPosition.Left });
                     AwaitViewerPresentation(view, "BGAの左右交換", (scene, frame) =>
                         ReferenceEquals(scene.Playback, adopted) && scene.BgaBounds.Left < scene.ChartBounds.Left
                         && frame.Position == TimeSpan.FromSeconds(secondSeek));

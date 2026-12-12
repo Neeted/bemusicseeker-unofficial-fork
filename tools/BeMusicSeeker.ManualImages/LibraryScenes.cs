@@ -194,7 +194,7 @@ internal static class LibraryScenes
             ScrollViewer menuScroll = Find<ScrollViewer>(panel, "playerSettingsScroll");
             menuScroll.ScrollToVerticalOffset(editor.TranslatePoint(new Point(), menuScroll).Y + menuScroll.VerticalOffset);
             TestUiDispatcherHost.ProcessQueuedPresentation();
-            Require(Find<Popup>(panel, "playerSettingsPopup").IsOpen && model.ViewerPreferences.UseDensity
+            Require(Find<Popup>(panel, "playerSettingsPopup").IsOpen && model.ViewerPreferences.SeekDisplay == PlaybackViewerSeekDisplay.Density
                 && model.ViewerPreferences.Chart.Mode == PlaybackChartViewerMode.Beat, "譜面設定の選択を表示できません。");
             capture.Save("playback-viewer-settings", settingsFrame, editor);
             settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

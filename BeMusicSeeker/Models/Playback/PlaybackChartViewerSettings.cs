@@ -3,10 +3,17 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>表示設定の列挙値を名前で保存し、数値の保存値は受理しない変換です。</summary>
+/// <remarks>列挙の宣言順や数値を変えても、保存済みの設定の意味が変わらないようにします。</remarks>
+internal sealed class PlaybackViewerEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(allowIntegerValues: false)
+    where TEnum : struct, Enum;
+
 /// <summary>譜面の縦方向を決める三つの表示方式です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerMode>))]
 internal enum PlaybackChartViewerMode
 {
     Game,
@@ -14,39 +21,60 @@ internal enum PlaybackChartViewerMode
     Beat,
 }
 
-/// <summary>演奏の通過時間を換算するためのBPM基準です。数値は保存済みの設定に対応します。</summary>
+/// <summary>演奏の通過時間を換算するためのBPM基準です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerReferenceBpm>))]
 internal enum PlaybackChartViewerReferenceBpm
 {
-    Main = 0,
-    Start = 1,
-    Maximum = 2,
-    Minimum = 3,
+    Main,
+    Start,
+    Maximum,
+    Minimum,
 
     /// <summary>譜面のBPMを使わず、固定のBPM 150を基準にするHS-FIX OFF相当の選択です。</summary>
     /// <remarks>大量のSTOPで実際の進行を遅くした超高BPMの譜面では、譜面のBPMを基準にすると全ノーツが判定線へ潰れます。</remarks>
-    Off = 4,
+    Off,
 }
 
 /// <summary>画面の片側で採用する鍵盤の並び方です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerArrangement>))]
 internal enum PlaybackChartViewerArrangement
 {
     Normal,
     Mirror,
     Random,
     RotationalRandom,
+
+    /// <summary>7鍵だけで、2・3・5・6番目に白鍵、1・4・7番目に黒鍵を並べ替えて置く自動配置です。</summary>
+    Random2356,
+
+    /// <summary>7鍵だけで、左の3鍵に黒鍵、右の4鍵に白鍵を並べ替えて置く自動配置です。</summary>
+    Split1P,
+
+    /// <summary>7鍵だけで、左の4鍵に白鍵、右の3鍵に黒鍵を並べ替えて置く自動配置です。</summary>
+    Split2P,
     Numeric,
 }
 
-/// <summary>beat・keyboardのノーツ頭の外観です。数値は保存済みの設定に対応します。</summary>
+/// <summary>SPの単独の皿またはホイールを置く側です。P1は左、P2は右です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerPlayside>))]
+internal enum PlaybackChartViewerPlayside
+{
+    P1,
+    P2,
+}
+
+/// <summary>beat・keyboardのノーツ頭の外観です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerNoteSkin>))]
 internal enum PlaybackChartViewerNoteSkin
 {
-    Simple = 0,
-    Default = 1,
-    Pastel = 2,
-    Light = 3,
+    Simple,
+    Default,
+    Pastel,
+    Light,
 }
 
 /// <summary>PMSのノーツ頭に使う、専用またはbeat系の外観です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerPmsNoteSkin>))]
 internal enum PlaybackChartViewerPmsNoteSkin
 {
     Default,
@@ -58,6 +86,7 @@ internal enum PlaybackChartViewerPmsNoteSkin
 }
 
 /// <summary>演奏表示で配送された判定点に描く通常ボムです。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerHitExplosionSkin>))]
 internal enum PlaybackChartViewerHitExplosionSkin
 {
     Standard,
@@ -65,6 +94,7 @@ internal enum PlaybackChartViewerHitExplosionSkin
 }
 
 /// <summary>演奏表示でLNを保持している間に描くボムです。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerHeldLongExplosionSkin>))]
 internal enum PlaybackChartViewerHeldLongExplosionSkin
 {
     None,
@@ -72,6 +102,7 @@ internal enum PlaybackChartViewerHeldLongExplosionSkin
 }
 
 /// <summary>PMS以外の演奏表示で使う判定文字と数字です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerJudgmentSkin>))]
 internal enum PlaybackChartViewerJudgmentSkin
 {
     Standard,
@@ -86,9 +117,6 @@ internal sealed record PlaybackChartViewerSideSettings
 {
     /// <summary>その側の配置方式です。</summary>
     public PlaybackChartViewerArrangement Arrangement { get; init; }
-
-    /// <summary>現在の方式が再抽選に対応する自動配置かを判定します。</summary>
-    internal bool UsesRandomArrangement => Arrangement is PlaybackChartViewerArrangement.Random or PlaybackChartViewerArrangement.RotationalRandom;
 
     /// <summary>左から順に並べる元の5鍵の番号です。未指定なら正規列を使います。</summary>
     public string? Keys5 { get; init; }
@@ -219,7 +247,7 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>現在の表示方式です。</summary>
     public PlaybackChartViewerMode Mode { get; init; }
 
-    /// <summary>白鍵とPMSの奇数列の内容幅です。保存済みのKeyWidthを引き継ぎます。</summary>
+    /// <summary>白鍵とPMSの奇数列の内容幅です。</summary>
     public double KeyWidth { get; init; } = 22;
 
     /// <summary>黒鍵とPMSの偶数列の内容幅です。</summary>
@@ -292,8 +320,8 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>演奏の通過時間を換算するBPMです。</summary>
     public PlaybackChartViewerReferenceBpm ReferenceBpm { get; init; }
 
-    /// <summary>SPの皿または上下ホイールを右に配置します。</summary>
-    public bool ScratchOnRight { get; init; }
+    /// <summary>SPの単独の皿または上下ホイールを置く側です。P1は左、P2は右です。</summary>
+    public PlaybackChartViewerPlayside Playside { get; init; }
 
     /// <summary>DPの元パートを交換してから左右の配置を適用します。</summary>
     public bool FlipDouble { get; init; }
@@ -360,6 +388,7 @@ internal sealed record PlaybackChartViewerSettings
     {
         Mode = Enum.IsDefined(Mode) ? Mode : Default.Mode,
         ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : Default.ReferenceBpm,
+        Playside = Enum.IsDefined(Playside) ? Playside : Default.Playside,
         NoteSkin = Enum.IsDefined(NoteSkin) ? NoteSkin : Default.NoteSkin,
         PmsNoteSkin = Enum.IsDefined(PmsNoteSkin) ? PmsNoteSkin : Default.PmsNoteSkin,
         HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : Default.HitExplosionSkin,

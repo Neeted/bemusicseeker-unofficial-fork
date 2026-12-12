@@ -2,8 +2,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
@@ -11,13 +15,28 @@ using Ribbit.BMS;
 
 namespace BeMusicSeeker.Views;
 
+/// <summary>配置表示欄の選択欄に並べる、元鍵番号の配置の一項目です。</summary>
+/// <param name="Keys">左から順の元鍵番号です。</param>
+/// <param name="IsColored">鍵番号で色分けして表示するかです。</param>
+public sealed record PlaybackKeyChoice(IReadOnlyList<int> Keys, bool IsColored)
+{
+    /// <summary>表示・保存と同じ書式の数列を返します。</summary>
+    /// <remarks>選択欄は、項目の自動化名とキー入力による項目の検索にこの文字列を使います。</remarks>
+    public override string ToString() => PlaybackChartViewerSideSettings.FormatSequence([.. Keys]);
+}
+
 /// <summary>再生設定のポップアップで、内蔵プレイヤーの表示設定を一項目ずつ確定します。</summary>
 public partial class PlaybackChartViewerSettingsEditor : UserControl
 {
-    // 表示順は保存済みの列挙値の順と異なります。
-    private static readonly PlaybackChartViewerNoteSkin[] BeatNoteChoices =
-        [PlaybackChartViewerNoteSkin.Default, PlaybackChartViewerNoteSkin.Simple, PlaybackChartViewerNoteSkin.Pastel, PlaybackChartViewerNoteSkin.Light];
+    private static readonly PlaybackChartViewerArrangement[] ArrangementChoices =
+    [
+        PlaybackChartViewerArrangement.Normal, PlaybackChartViewerArrangement.Mirror, PlaybackChartViewerArrangement.Random,
+        PlaybackChartViewerArrangement.RotationalRandom, PlaybackChartViewerArrangement.Random2356,
+        PlaybackChartViewerArrangement.Split1P, PlaybackChartViewerArrangement.Split2P, PlaybackChartViewerArrangement.Numeric,
+    ];
+
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
+    private readonly List<Action> updateSides = [];
     private bool updating;
     private PlaybackViewerPlayback? playback;
     private PlaybackChartViewerPlacement? placement;
@@ -45,28 +64,81 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddNumber(ViewHeight, chart => chart.ViewHeight, (chart, value) => chart with { ViewHeight = value });
         AddNumber(JudgmentPercent, chart => chart.JudgmentPercent, (chart, value) => chart with { JudgmentPercent = value });
         AddNumber(GameTravelMilliseconds, chart => chart.GameTravelMilliseconds, (chart, value) => chart with { GameTravelMilliseconds = value });
+        AddGreenNumber();
         AddNumber(TimePixelsPerSecond, chart => chart.TimePixelsPerSecond, (chart, value) => chart with { TimePixelsPerSecond = value });
         AddNumber(BeatPixelsPerBeat, chart => chart.BeatPixelsPerBeat, (chart, value) => chart with { BeatPixelsPerBeat = value });
         AddPreferenceNumber(OuterBackgroundTransparency, preferences => preferences.OuterBackgroundTransparency,
             (preferences, value) => preferences with { OuterBackgroundTransparency = value });
         AddToggle(viewerShowSpeedLines, preferences => preferences.ShowSpeedLines, (preferences, value) => preferences with { ShowSpeedLines = value });
-        AddToggle(viewerSwapBga, preferences => preferences.SwapBga, (preferences, value) => preferences with { SwapBga = value });
         AddToggle(viewerShowBga, preferences => preferences.ShowBga, (preferences, value) => preferences with { ShowBga = value });
         AddChartToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
         AddChartToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
         AddChartToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
         AddChartToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
         AddChartToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
-        AddChartToggle(ScratchOnRight, chart => chart.ScratchOnRight, (chart, value) => chart with { ScratchOnRight = value });
         AddChartToggle(FlipDouble, chart => chart.FlipDouble, (chart, value) => chart with { FlipDouble = value });
         AddChartToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
         AddChartToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
         AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
         AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
         AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
-        AddSequence(LeftSequenceRow, LeftSequence, LeftReroll, isRight: false);
-        AddSequence(RightSequenceRow, RightSequence, RightReroll, isRight: true);
+
+        AddChoice(ViewerMode, [PlaybackChartViewerMode.Game, PlaybackChartViewerMode.Time, PlaybackChartViewerMode.Beat],
+            preferences => preferences.Chart.Mode, (preferences, value) => preferences with { Chart = preferences.Chart with { Mode = value } });
+        AddChoice(SeekDisplay, [PlaybackViewerSeekDisplay.Standard, PlaybackViewerSeekDisplay.Density],
+            preferences => preferences.SeekDisplay, (preferences, value) => preferences with { SeekDisplay = value });
+        AddChoice(BgaAspectRatio, [PlaybackViewerBgaAspect.Square, PlaybackViewerBgaAspect.Widescreen],
+            preferences => preferences.BgaAspect, (preferences, value) => preferences with { BgaAspect = value });
+        AddChoice(BgaPosition, [PlaybackViewerBgaPosition.Right, PlaybackViewerBgaPosition.Left],
+            preferences => preferences.BgaPosition, (preferences, value) => preferences with { BgaPosition = value });
+        AddChoice(ReferenceBpm,
+            [PlaybackChartViewerReferenceBpm.Main, PlaybackChartViewerReferenceBpm.Start, PlaybackChartViewerReferenceBpm.Maximum,
+                PlaybackChartViewerReferenceBpm.Minimum, PlaybackChartViewerReferenceBpm.Off],
+            preferences => preferences.Chart.ReferenceBpm, (preferences, value) => preferences with { Chart = preferences.Chart with { ReferenceBpm = value } });
+        AddChoice(Playside, [PlaybackChartViewerPlayside.P1, PlaybackChartViewerPlayside.P2],
+            preferences => preferences.Chart.Playside, (preferences, value) => preferences with { Chart = preferences.Chart with { Playside = value } });
+        AddChoice(NoteSkin,
+            [PlaybackChartViewerNoteSkin.Default, PlaybackChartViewerNoteSkin.Simple, PlaybackChartViewerNoteSkin.Pastel, PlaybackChartViewerNoteSkin.Light],
+            preferences => preferences.Chart.NoteSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { NoteSkin = value } });
+        AddChoice(PmsNoteSkin,
+            [PlaybackChartViewerPmsNoteSkin.Default, PlaybackChartViewerPmsNoteSkin.Simple, PlaybackChartViewerPmsNoteSkin.BeatDefault,
+                PlaybackChartViewerPmsNoteSkin.BeatSimple, PlaybackChartViewerPmsNoteSkin.BeatPastel, PlaybackChartViewerPmsNoteSkin.BeatLight],
+            preferences => preferences.Chart.PmsNoteSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { PmsNoteSkin = value } });
+        AddChoice(HitExplosionSkin, [PlaybackChartViewerHitExplosionSkin.Standard, PlaybackChartViewerHitExplosionSkin.Ninth],
+            preferences => preferences.Chart.HitExplosionSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { HitExplosionSkin = value } });
+        AddChoice(HeldLongExplosionSkin, [PlaybackChartViewerHeldLongExplosionSkin.None, PlaybackChartViewerHeldLongExplosionSkin.SmogStar],
+            preferences => preferences.Chart.HeldLongExplosionSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { HeldLongExplosionSkin = value } });
+        AddChoice(JudgmentSkin,
+            [PlaybackChartViewerJudgmentSkin.Standard, PlaybackChartViewerJudgmentSkin.Default, PlaybackChartViewerJudgmentSkin.DefaultStatic,
+                PlaybackChartViewerJudgmentSkin.Tricolor, PlaybackChartViewerJudgmentSkin.TricolorStatic],
+            preferences => preferences.Chart.JudgmentSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { JudgmentSkin = value } });
+        BmsTimingMode.SelectionChanged += (_, args) =>
+        {
+            if (updating || DataContext is not PlaybackPanelViewModel panel || BmsTimingMode.SelectedIndex < 0
+                || !ReferenceEquals(args.OriginalSource, BmsTimingMode))
+            {
+                return;
+            }
+
+            panel.CommitViewerBmsTimingMode(BmsTimingMode.SelectedIndex == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
+            RefreshFields();
+        };
+        AddArrangement(LeftArrangement, isRight: false);
+        AddArrangement(RightArrangement, isRight: true);
+        AddSide(isRight: false, LeftArrangementCell, LeftReroll, LeftSequence, LeftKeys, LeftRotation, LeftSplit, LeftSplitFirst, LeftSplitSecond);
+        AddSide(isRight: true, RightArrangementCell, RightReroll, RightSequence, RightKeys, RightRotation, RightSplit, RightSplitFirst, RightSplitSecond);
         DataContextChanged += (_, _) => RefreshFields();
+    }
+
+    /// <summary>スキン欄の一行分の高さです。外側のメニューが、スキン欄の高さを行数で決めるために使います。</summary>
+    internal double SkinRowPitch
+    {
+        get
+        {
+            if (SkinSettingsItems.Children.Count == 0 || SkinSettingsItems.Children[0] is not FrameworkElement first) { return 0; }
+            // DesiredSizeは行の余白を含む、実際の行ピッチです。
+            return first.DesiredSize.Height;
+        }
     }
 
     /// <summary>画面が採用した再生と、その描画にも使う確定済みの鍵配置を受け取ります。</summary>
@@ -78,42 +150,76 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         RefreshFields();
     }
 
-    private void AddSequence(FrameworkElement row, TextBox input, Button reroll, bool isRight)
+    private void AddArrangement(ComboBox combo, bool isRight)
     {
-        void UpdateSequence(PlaybackViewerPreferences preferences)
+        updateFields.Add(preferences =>
+            combo.SelectedIndex = Array.IndexOf(ArrangementChoices, (isRight ? preferences.Chart.Right : preferences.Chart.Left).Arrangement));
+        combo.SelectionChanged += (_, args) =>
         {
-            PlaybackChartViewerSideSettings side = isRight ? preferences.Chart.Right : preferences.Chart.Left;
-            bool numeric = side.Arrangement == PlaybackChartViewerArrangement.Numeric;
-            string text = numeric || side.UsesRandomArrangement ? placement?.Sequence(isRight) ?? "" : "";
-            row.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            input.IsReadOnly = !numeric;
-            input.Text = text;
-            reroll.IsEnabled = side.UsesRandomArrangement && text.Length > 0;
-            reroll.Visibility = reroll.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
-        }
-        updateFields.Add(UpdateSequence);
-
-        void CommitSequence()
-        {
-            if (updating || input.IsReadOnly || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
+            if (updating || DataContext is not PlaybackPanelViewModel panel || combo.SelectedIndex < 0 || !ReferenceEquals(args.OriginalSource, combo))
             {
                 return;
             }
 
-            panel.CommitViewerSequence(current, isRight, input.Text);
-            UpdateSequence(panel.ViewerPreferences);
+            panel.CommitViewerArrangement(playback, isRight, ArrangementChoices[combo.SelectedIndex]);
+            RefreshFields();
+        };
+    }
+
+    private void AddSide(bool isRight, FrameworkElement cell, Button reroll, TextBox sequence, PlaybackKeyArrangementView keys,
+        ComboBox rotation, UniformGrid split, ComboBox first, ComboBox second)
+    {
+        var display = PlaybackChartViewerArrangementDisplay.Create(null, PlaybackChartViewerSettings.Default, isRight);
+        updateSides.Add(() =>
+        {
+            if (DataContext is not PlaybackPanelViewModel panel) { return; }
+            display = PlaybackChartViewerArrangementDisplay.Create(placement, panel.ViewerPreferences.Chart, isRight);
+            PlaybackChartViewerArrangementContent content = display.Content;
+            reroll.IsEnabled = display.CanReroll;
+            sequence.Visibility = content == PlaybackChartViewerArrangementContent.Numeric ? Visibility.Visible : Visibility.Collapsed;
+            keys.Visibility = content == PlaybackChartViewerArrangementContent.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
+            rotation.Visibility = content == PlaybackChartViewerArrangementContent.Rotation ? Visibility.Visible : Visibility.Collapsed;
+            split.Visibility = content == PlaybackChartViewerArrangementContent.Split ? Visibility.Visible : Visibility.Collapsed;
+            sequence.Text = display.Sequence;
+            keys.IsColored = display.IsColored;
+            keys.Keys = display.Keys;
+            SetChoices(rotation, display.RotationChoices, display.IsColored);
+            rotation.IsEnabled = display.CanSelect;
+            rotation.SelectedIndex = display.RotationIndex;
+            SetChoices(first, display.FirstSplitChoices, display.IsColored);
+            SetChoices(second, display.SecondSplitChoices, display.IsColored);
+            first.IsEnabled = second.IsEnabled = display.CanSelect;
+            first.SelectedIndex = display.FirstSplitIndex;
+            second.SelectedIndex = display.SecondSplitIndex;
+            string black = Properties.Resources.Playback_viewer_split_black;
+            string white = Properties.Resources.Playback_viewer_split_white;
+            AutomationProperties.SetName(first, display.FirstSplitIsBlack ? black : white);
+            AutomationProperties.SetName(second, display.FirstSplitIsBlack ? white : black);
+        });
+
+        void CommitSequence()
+        {
+            if (updating || sequence.Visibility != Visibility.Visible || DataContext is not PlaybackPanelViewModel panel)
+            {
+                return;
+            }
+
+            panel.CommitViewerSequence(playback, isRight, sequence.Text);
+            updating = true;
+            sequence.Text = PlaybackChartViewerArrangementDisplay.Create(placement, panel.ViewerPreferences.Chart, isRight).Sequence;
+            updating = false;
         }
 
-        input.PreviewKeyDown += (_, args) =>
+        sequence.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Enter && !input.IsReadOnly)
+            if (args.Key == Key.Enter)
             {
                 args.Handled = true;
                 CommitSequence();
             }
         };
-        input.LostFocus += (_, _) => CommitSequence();
-        input.LostKeyboardFocus += (_, _) => CommitSequence();
+        sequence.LostFocus += (_, _) => CommitSequence();
+        sequence.LostKeyboardFocus += (_, _) => CommitSequence();
         reroll.Click += (_, _) =>
         {
             if (!updating && reroll.IsEnabled && playback is { } current && DataContext is PlaybackPanelViewModel panel)
@@ -121,6 +227,112 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
                 panel.RerollViewerArrangement(current, isRight);
             }
         };
+        rotation.SelectionChanged += (_, args) =>
+        {
+            if (updating || !ReferenceEquals(args.OriginalSource, rotation) || rotation.SelectedIndex < 0 || rotation.SelectedIndex >= display.RotationChoices.Count
+                || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
+            {
+                return;
+            }
+
+            panel.SelectViewerArrangement(current, isRight, display.RotationChoices[rotation.SelectedIndex]);
+        };
+        first.SelectionChanged += (_, args) => SelectSplit(args, first, firstSelect: true);
+        second.SelectionChanged += (_, args) => SelectSplit(args, second, firstSelect: false);
+
+        void SelectSplit(SelectionChangedEventArgs args, ComboBox choice, bool firstSelect)
+        {
+            IReadOnlyList<int[]> choices = firstSelect ? display.FirstSplitChoices : display.SecondSplitChoices;
+            if (updating || !ReferenceEquals(args.OriginalSource, choice) || choice.SelectedIndex < 0 || choice.SelectedIndex >= choices.Count
+                || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
+            {
+                return;
+            }
+
+            int[] keys7 = display.WithSplitChoice(current.Placement.SourceKeys(isRight), firstSelect, choices[choice.SelectedIndex]);
+            panel.SelectViewerArrangement(current, isRight, keys7);
+        }
+    }
+
+    // 選択欄の項目は、鍵数と色分けが同じなら作り直さず、選択だけを更新する。
+    private static void SetChoices(ComboBox combo, IReadOnlyList<int[]> choices, bool colored)
+    {
+        string signature = choices.Count == 0 ? "" : $"{choices.Count}:{colored}:{string.Join(',', choices[0])}:{string.Join(',', choices[^1])}";
+        if ((combo.Tag as string ?? "") == signature) { return; }
+        combo.Tag = signature;
+        combo.ItemsSource = choices.Select(keys => new PlaybackKeyChoice(keys, colored)).ToList();
+    }
+
+    private void AddChoice<T>(ComboBox combo, T[] values, Func<PlaybackViewerPreferences, T> read,
+        Func<PlaybackViewerPreferences, T, PlaybackViewerPreferences> edit) where T : struct, Enum
+    {
+        updateFields.Add(preferences => combo.SelectedIndex = Array.IndexOf(values, read(preferences)));
+        combo.SelectionChanged += (_, args) =>
+        {
+            if (updating || DataContext is not PlaybackPanelViewModel panel || combo.SelectedIndex < 0 || !ReferenceEquals(args.OriginalSource, combo))
+            {
+                return;
+            }
+
+            panel.CommitViewerPreferences(edit(panel.ViewerPreferences, values[combo.SelectedIndex]));
+            RefreshFields();
+        };
+    }
+
+    // 緑数字は保存せず、保存したミリ秒から表示する。確定した整数だけをミリ秒へ換算して保存する。
+    private void AddGreenNumber()
+    {
+        TextBox input = GreenNumber.TextEditor;
+        // 見える見出しを持たないため、フォーカスを受ける入力欄そのものに、表示言語へ追随する名前を付ける。
+        input.SetBinding(AutomationProperties.NameProperty, new Binding($"{nameof(ResourceService.Resources)}.{nameof(Properties.Resources.Playback_viewer_green_number)}")
+        {
+            Source = ResourceService.Current,
+            Mode = BindingMode.OneWay,
+        });
+        string shown = "";
+        updateFields.Add(preferences =>
+        {
+            shown = PlaybackChartViewerGreenNumber.FromMilliseconds(preferences.Chart.GameTravelMilliseconds).ToString(CultureInfo.CurrentCulture);
+            input.Text = shown;
+        });
+
+        bool TryReadGreen(out int value) => int.TryParse(input.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out value);
+
+        void CommitGreen()
+        {
+            if (updating || DataContext is not PlaybackPanelViewModel panel) { return; }
+            // 表示から変えていない確定では、保存したミリ秒を換算し直さない。
+            if (input.Text != shown && TryReadGreen(out int green)
+                && PlaybackChartViewerGreenNumber.TryToMilliseconds(green, out double milliseconds))
+            {
+                PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+                panel.CommitViewerPreferences(preferences with { Chart = preferences.Chart with { GameTravelMilliseconds = milliseconds } });
+            }
+
+            ApplyFields(panel.ViewerPreferences);
+        }
+
+        GreenNumber.StepRequested += direction =>
+        {
+            if (updating || DataContext is not PlaybackPanelViewModel panel || !TryReadGreen(out int green)) { return; }
+            if (PlaybackChartViewerGreenNumber.TryToMilliseconds(green + direction, out double milliseconds))
+            {
+                PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+                panel.CommitViewerPreferences(preferences with { Chart = preferences.Chart with { GameTravelMilliseconds = milliseconds } });
+            }
+
+            ApplyFields(panel.ViewerPreferences);
+        };
+        input.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Enter)
+            {
+                args.Handled = true;
+                CommitGreen();
+            }
+        };
+        input.LostFocus += (_, _) => CommitGreen();
+        input.LostKeyboardFocus += (_, _) => CommitGreen();
     }
 
     private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
@@ -132,8 +344,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         Func<PlaybackViewerPreferences, double, PlaybackViewerPreferences> edit)
     {
         TextBox input = numberInput.TextEditor;
-        void UpdateText(PlaybackViewerPreferences preferences) => input.Text = read(preferences).ToString(CultureInfo.CurrentCulture);
-        updateFields.Add(UpdateText);
+        updateFields.Add(preferences => input.Text = read(preferences).ToString(CultureInfo.CurrentCulture));
         bool TryReadNumber(out double value) =>
             double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
 
@@ -145,7 +356,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             {
                 panel.CommitViewerPreferences(edit(preferences, value));
             }
-            UpdateText(panel.ViewerPreferences);
+            // 同じ設定を別の形で見せる欄（ミリ秒と緑数字）も、直ちに保存値へ追随させる。
+            ApplyFields(panel.ViewerPreferences);
         }
 
         numberInput.StepRequested += direction =>
@@ -164,7 +376,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             }
 
             panel.CommitViewerPreferences(candidate);
-            UpdateText(panel.ViewerPreferences);
+            ApplyFields(panel.ViewerPreferences);
         };
         input.PreviewKeyDown += (_, args) =>
         {
@@ -202,44 +414,6 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         input.Unchecked += commit;
     }
 
-    private void SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (updating || DataContext is not PlaybackPanelViewModel panel || sender is not ComboBox { SelectedIndex: >= 0 } choice
-            || !ReferenceEquals(e.OriginalSource, choice))
-        {
-            return;
-        }
-        int selected = choice.SelectedIndex;
-        if (ReferenceEquals(choice, BmsTimingMode))
-        {
-            panel.CommitViewerBmsTimingMode(selected == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard);
-        }
-        else if (ReferenceEquals(choice, LeftArrangement) || ReferenceEquals(choice, RightArrangement))
-        {
-            panel.CommitViewerArrangement(playback, ReferenceEquals(choice, RightArrangement), (PlaybackChartViewerArrangement)selected);
-        }
-        else
-        {
-            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            PlaybackChartViewerSettings chart = preferences.Chart;
-            PlaybackViewerPreferences candidate = choice.Name switch
-            {
-                nameof(SeekDisplay) => preferences with { UseDensity = selected == 1 },
-                nameof(BgaAspectRatio) => preferences with { WidescreenBga = selected == 1 },
-                nameof(ViewerMode) => preferences with { Chart = chart with { Mode = (PlaybackChartViewerMode)selected } },
-                nameof(ReferenceBpm) => preferences with { Chart = chart with { ReferenceBpm = (PlaybackChartViewerReferenceBpm)selected } },
-                nameof(NoteSkin) => preferences with { Chart = chart with { NoteSkin = BeatNoteChoices[selected] } },
-                nameof(PmsNoteSkin) => preferences with { Chart = chart with { PmsNoteSkin = (PlaybackChartViewerPmsNoteSkin)selected } },
-                nameof(HitExplosionSkin) => preferences with { Chart = chart with { HitExplosionSkin = (PlaybackChartViewerHitExplosionSkin)selected } },
-                nameof(HeldLongExplosionSkin) => preferences with { Chart = chart with { HeldLongExplosionSkin = (PlaybackChartViewerHeldLongExplosionSkin)selected } },
-                nameof(JudgmentSkin) => preferences with { Chart = chart with { JudgmentSkin = (PlaybackChartViewerJudgmentSkin)selected } },
-                _ => preferences,
-            };
-            panel.CommitViewerPreferences(candidate);
-        }
-        RefreshFields();
-    }
-
     private void ResetClicked(object sender, RoutedEventArgs e)
     {
         if (DataContext is not PlaybackPanelViewModel panel) { return; }
@@ -247,34 +421,34 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         RefreshFields();
     }
 
+    private void ApplyFields(PlaybackViewerPreferences preferences)
+    {
+        bool wasUpdating = updating;
+        updating = true;
+        foreach (Action<PlaybackViewerPreferences> update in updateFields)
+        {
+            update(preferences);
+        }
+        updating = wasUpdating;
+    }
+
     private void RefreshFields()
     {
         if (DataContext is not PlaybackPanelViewModel panel) { return; }
         updating = true;
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-        ViewerMode.SelectedIndex = (int)preferences.Chart.Mode;
-        SeekDisplay.SelectedIndex = preferences.UseDensity ? 1 : 0;
-        BgaAspectRatio.SelectedIndex = preferences.WidescreenBga ? 1 : 0;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
-        ReferenceBpm.SelectedIndex = (int)preferences.Chart.ReferenceBpm;
-        NoteSkin.SelectedIndex = Array.IndexOf(BeatNoteChoices, preferences.Chart.NoteSkin);
-        PmsNoteSkin.SelectedIndex = (int)preferences.Chart.PmsNoteSkin;
-        HitExplosionSkin.SelectedIndex = (int)preferences.Chart.HitExplosionSkin;
-        HeldLongExplosionSkin.SelectedIndex = (int)preferences.Chart.HeldLongExplosionSkin;
-        JudgmentSkin.SelectedIndex = (int)preferences.Chart.JudgmentSkin;
-        LeftArrangement.SelectedIndex = (int)preferences.Chart.Left.Arrangement;
-        RightArrangement.SelectedIndex = (int)preferences.Chart.Right.Arrangement;
-        PlaybackLaneMode mode = placement?.Mode ?? PlaybackLaneMode.Unsupported;
-        bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
-        bool isPms = PlaybackChartViewerPlacement.IsPms(mode);
-        RightArrangementRow.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
-        FlipDouble.Visibility = RightArrangementRow.Visibility;
-        ScratchOnRight.Visibility = playback is null || PlaybackChartViewerPlacement.SupportsScratchSide(mode)
-            ? Visibility.Visible : Visibility.Collapsed;
-        ScratchWidthRow.Visibility = isPms ? Visibility.Collapsed : Visibility.Visible;
+        // 譜面の種類で切り替えるのは、プレイサイドとDP FLIPの入替えだけ。同じセルで隠し合い、メニューの寸法を変えない。
+        bool isDouble = PlaybackChartViewerPlacement.IsDouble(placement?.Mode ?? PlaybackLaneMode.Unsupported);
+        FlipDouble.Visibility = isDouble ? Visibility.Visible : Visibility.Hidden;
+        PlaysideCell.Visibility = isDouble ? Visibility.Hidden : Visibility.Visible;
         foreach (Action<PlaybackViewerPreferences> update in updateFields)
         {
             update(preferences);
+        }
+        foreach (Action update in updateSides)
+        {
+            update();
         }
         updating = false;
     }

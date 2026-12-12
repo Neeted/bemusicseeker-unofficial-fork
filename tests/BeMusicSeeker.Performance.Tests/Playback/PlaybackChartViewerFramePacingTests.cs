@@ -134,7 +134,7 @@ public sealed class PlaybackChartViewerFramePacingTests
         };
         settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
         {
-            UseDensity = false,
+            SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             ShowBga = false,
             Chart = chartSettings,
         });

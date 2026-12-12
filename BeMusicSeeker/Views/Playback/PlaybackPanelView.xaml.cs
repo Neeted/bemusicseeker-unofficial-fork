@@ -188,6 +188,9 @@ public partial class PlaybackPanelView : UserControl
         }
     }
 
+    private const int SkinSettingsVisibleRows = 6;
+    private const double DefaultSkinRowPitch = 26;
+
     private void ApplySkinSettingsHeight()
     {
         ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
@@ -198,8 +201,10 @@ public partial class PlaybackPanelView : UserControl
         double fixedHeight = playerSettingsCommon.DesiredSize.Height
             + viewerSettingsEditor.ViewerSettingsFields.DesiredSize.Height
             + viewerSettingsEditor.ResetViewer.DesiredSize.Height;
-        // 一項目を表示する高さを残し、それでも収まらない場合は外側のスクロールで到達できるようにします。
-        skin.MaxHeight = Math.Clamp(height - fixedHeight, 32d, 230d);
+        // スキン欄は行のピッチの6行分までとし、一項目を表示する高さを残してもなお収まらない場合は外側のスクロールで到達できるようにします。
+        double pitch = viewerSettingsEditor.SkinRowPitch;
+        double rowsHeight = SkinSettingsVisibleRows * (pitch > 0 ? pitch : DefaultSkinRowPitch);
+        skin.MaxHeight = Math.Clamp(height - fixedHeight, 32d, rowsHeight);
     }
 
     private void PlayerSettingsSkinMouseWheel(object sender, MouseWheelEventArgs e)

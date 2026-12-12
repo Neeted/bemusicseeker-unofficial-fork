@@ -1174,7 +1174,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>BGM</value>
   </data>
   <data name="Playback_audio_speed" xml:space="preserve">
-    <value>再生速度</value>
+    <value>速度</value>
   </data>
   <data name="Playback_audio_pitch" xml:space="preserve">
     <value>音程</value>
@@ -5171,7 +5171,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_legacy_players" xml:space="preserve"><value>プレイヤー (レガシー)</value></data>
   <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
-  <data name="Settings_playback_bms_timing" xml:space="preserve"><value>BMS再生タイミング</value></data>
+  <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
   <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。</value></data>
   <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
   <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
@@ -5186,11 +5186,11 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_custom_description" xml:space="preserve"><value>BMS系・bmsonの譜面を、指定したプレイヤーの別窓で開きます。</value></data>
   <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
   <data name="Playback_viewer_skin" xml:space="preserve"><value>スキン</value></data>
+  <data name="Playback_viewer_play_options" xml:space="preserve"><value>演奏オプション</value></data>
   <data name="Playback_viewer_note_skin" xml:space="preserve"><value>ノーツ</value></data>
   <data name="Playback_viewer_pms_note_skin" xml:space="preserve"><value>PMSノーツ</value></data>
   <data name="Playback_viewer_hit_explosion_skin" xml:space="preserve"><value>通常ボム</value></data>
-  <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LN保持ボム</value></data>
-  <data name="Playback_viewer_judgment_skin" xml:space="preserve"><value>判定文字</value></data>
+  <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LNボム</value></data>
   <data name="Playback_viewer_skin_simple" xml:space="preserve"><value>Simple</value></data>
   <data name="Playback_viewer_skin_standard" xml:space="preserve"><value>Original</value></data>
   <data name="Playback_viewer_skin_none" xml:space="preserve"><value>なし</value></data>
@@ -5209,70 +5209,73 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_skin_tricolor_static" xml:space="preserve"><value>Tricolor (Not glow)</value></data>
   <data name="Playback_viewer_reroll_left" xml:space="preserve"><value>左の鍵配置を再抽選</value></data>
   <data name="Playback_viewer_reroll_right" xml:space="preserve"><value>右の鍵配置を再抽選</value></data>
-  <data name="Playback_viewer_mode" xml:space="preserve"><value>表示方式</value></data>
-  <data name="Playback_viewer_game" xml:space="preserve"><value>演奏表示</value></data>
+  <data name="Playback_viewer_split_black" xml:space="preserve"><value>黒鍵</value></data>
+  <data name="Playback_viewer_split_white" xml:space="preserve"><value>白鍵</value></data>
+  <data name="Playback_viewer_mode" xml:space="preserve"><value>表示</value></data>
+  <data name="Playback_viewer_game" xml:space="preserve"><value>演奏</value></data>
   <data name="Playback_viewer_time" xml:space="preserve"><value>時間軸</value></data>
   <data name="Playback_viewer_beat" xml:space="preserve"><value>拍軸</value></data>
-  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵幅 (DIP)</value></data>
-  <data name="Playback_viewer_black_key_width" xml:space="preserve"><value>黒鍵の幅 (DIP)</value></data>
-  <data name="Playback_viewer_reference_bpm" xml:space="preserve"><value>演奏の基準BPM</value></data>
+  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵幅</value></data>
+  <data name="Playback_viewer_black_key_width" xml:space="preserve"><value>黒鍵幅</value></data>
+  <data name="Playback_viewer_reference_bpm" xml:space="preserve"><value>基準BPM</value></data>
   <data name="Playback_viewer_bpm_main" xml:space="preserve"><value>MAIN</value></data>
   <data name="Playback_viewer_bpm_start" xml:space="preserve"><value>START</value></data>
   <data name="Playback_viewer_bpm_max" xml:space="preserve"><value>MAX</value></data>
   <data name="Playback_viewer_bpm_min" xml:space="preserve"><value>MIN</value></data>
-  <data name="Playback_viewer_bpm_off" xml:space="preserve"><value>OFF</value></data>
-  <data name="Playback_viewer_left_arrangement" xml:space="preserve"><value>鍵配置 (SP・DP左)</value></data>
-  <data name="Playback_viewer_right_arrangement" xml:space="preserve"><value>鍵配置 (DP右)</value></data>
+  <data name="Playback_viewer_bpm_off" xml:space="preserve"><value>OFF(150)</value></data>
+  <data name="Playback_viewer_left_arrangement" xml:space="preserve"><value>配置</value></data>
+  <data name="Playback_viewer_right_arrangement" xml:space="preserve"><value>DP右</value></data>
   <data name="Playback_viewer_arrangement_normal" xml:space="preserve"><value>正規</value></data>
   <data name="Playback_viewer_arrangement_mirror" xml:space="preserve"><value>MIRROR</value></data>
   <data name="Playback_viewer_arrangement_random" xml:space="preserve"><value>RANDOM</value></data>
   <data name="Playback_viewer_arrangement_rotational" xml:space="preserve"><value>R-RANDOM</value></data>
   <data name="Playback_viewer_arrangement_numeric" xml:space="preserve"><value>数値指定</value></data>
   <data name="Playback_viewer_key_sequence" xml:space="preserve"><value>左から順に元の鍵番号を入力</value></data>
-  <data name="Playback_viewer_scratch_on_right" xml:space="preserve"><value>SPの皿・ホイールを右に置く</value></data>
+  <data name="Playback_viewer_playside" xml:space="preserve"><value>プレイサイド</value></data>
   <data name="Playback_viewer_double_flip" xml:space="preserve"><value>DP FLIP</value></data>
-  <data name="Playback_viewer_held_long" xml:space="preserve"><value>保持中のロングノーツを強調</value></data>
-  <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボムを表示</value></data>
-  <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービームを表示</value></data>
-  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定とコンボを表示</value></data>
-  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グローを表示</value></data>
-  <data name="Playback_viewer_beat_double_gap" xml:space="preserve"><value>beat DPの間隔 (DIP、0～256、0で接する)</value></data>
-  <data name="Playback_viewer_bomb_diameter" xml:space="preserve"><value>ボムの最大径 (DIP、1～512)</value></data>
-  <data name="Playback_viewer_key_beam_length" xml:space="preserve"><value>キービームの長さ (DIP、1～1080)</value></data>
-  <data name="Playback_viewer_judgment_offset_y" xml:space="preserve"><value>判定の上下補正 (DIP、±1080、正で上へ)</value></data>
-  <data name="Playback_viewer_judgment_scale" xml:space="preserve"><value>判定の倍率 (25～400%)</value></data>
+  <data name="Playback_viewer_held_long" xml:space="preserve"><value>LN保持を強調</value></data>
+  <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボム</value></data>
+  <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービーム</value></data>
+  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字</value></data>
+  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グロー</value></data>
+  <data name="Playback_viewer_double_gap" xml:space="preserve"><value>DPの間隔(DIP)</value></data>
+  <data name="Playback_viewer_bomb_diameter" xml:space="preserve"><value>直径(DIP)</value></data>
+  <data name="Playback_viewer_key_beam_length" xml:space="preserve"><value>長さ(DIP)</value></data>
+  <data name="Playback_viewer_judgment_offset_y" xml:space="preserve"><value>上下補正(DIP)</value></data>
+  <data name="Playback_viewer_judgment_scale" xml:space="preserve"><value>倍率(%)</value></data>
   <data name="Playback_viewer_great" xml:space="preserve"><value>GREAT</value></data>
   <data name="Playback_viewer_cool" xml:space="preserve"><value>COOL!!</value></data>
-  <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿・ホイール幅 (DIP)</value></data>
-  <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅 (%)</value></data>
-  <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ (DIP)</value></data>
-  <data name="Playback_viewer_lane_line" xml:space="preserve"><value>レーン境界線 (DIP)</value></data>
-  <data name="Playback_viewer_lane_background_intensity" xml:space="preserve"><value>レーン背景の色強度 (%)</value></data>
-  <data name="Playback_viewer_lane_line_intensity" xml:space="preserve"><value>レーン境界線の色強度 (%)</value></data>
-  <data name="Playback_viewer_measure_line" xml:space="preserve"><value>小節線 (DIP)</value></data>
-  <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線 (DIP)</value></data>
-  <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線の厚さ (DIP)</value></data>
-  <data name="Playback_viewer_view_height" xml:space="preserve"><value>譜面の表示高 (DIP)</value></data>
-  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置（上から %）</value></data>
-  <data name="Playback_viewer_game_speed" xml:space="preserve"><value>上端から判定線までの時間 (ms)</value></data>
-  <data name="Playback_viewer_time_speed" xml:space="preserve"><value>時間軸の速度 (DIP/秒)</value></data>
-  <data name="Playback_viewer_beat_speed" xml:space="preserve"><value>拍軸の速度 (DIP/拍)</value></data>
+  <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿幅</value></data>
+  <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅</value></data>
+  <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ</value></data>
+  <data name="Playback_viewer_lane_line" xml:space="preserve"><value>境界線</value></data>
+  <data name="Playback_viewer_lane_background_intensity" xml:space="preserve"><value>レーン背景色の濃さ</value></data>
+  <data name="Playback_viewer_lane_line_intensity" xml:space="preserve"><value>境界線の濃さ</value></data>
+  <data name="Playback_viewer_measure_line" xml:space="preserve"><value>小節線</value></data>
+  <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線</value></data>
+  <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線</value></data>
+  <data name="Playback_viewer_view_height" xml:space="preserve"><value>レーン高</value></data>
+  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置</value></data>
+  <data name="Playback_viewer_game_travel" xml:space="preserve"><value>ノーツ表示時間(ms,緑数字)</value></data>
+  <data name="Playback_viewer_green_number" xml:space="preserve"><value>緑数字</value></data>
   <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
   <data name="Playback_viewer_bpm" xml:space="preserve"><value>BPM変化</value></data>
   <data name="Playback_viewer_scroll" xml:space="preserve"><value>SCROLL変化</value></data>
   <data name="Playback_viewer_stop" xml:space="preserve"><value>STOP</value></data>
   <data name="Playback_viewer_invisible" xml:space="preserve"><value>不可視ノーツ</value></data>
-  <data name="PlaybackViewerShowBga" xml:space="preserve"><value>BGAを表示</value></data>
+  <data name="PlaybackViewerShowBga" xml:space="preserve"><value>BGA</value></data>
   <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
   <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
   <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
   <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
   <data name="Playback_viewer_speed_lines" xml:space="preserve"><value>速度線</value></data>
-  <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>BGA枠の縦横比</value></data>
-  <data name="Playback_viewer_bga_square" xml:space="preserve"><value>正方形（既定）</value></data>
-  <data name="Playback_viewer_swap_bga" xml:space="preserve"><value>譜面とBGAを左右交換</value></data>
-  <data name="Playback_viewer_outer_transparency" xml:space="preserve"><value>外側背景の透明度（%）</value></data>
+  <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>縦横比</value></data>
+  <data name="Playback_viewer_bga_square" xml:space="preserve"><value>正方形</value></data>
+  <data name="Playback_viewer_bga_position" xml:space="preserve"><value>位置</value></data>
+  <data name="Playback_viewer_position_right" xml:space="preserve"><value>右</value></data>
+  <data name="Playback_viewer_position_left" xml:space="preserve"><value>左</value></data>
+  <data name="Playback_viewer_outer_transparency" xml:space="preserve"><value>外側背景の透明度(%)</value></data>
   <data name="Playback_viewer_failed" xml:space="preserve"><value>譜面を表示できませんでした。</value></data>
   <data name="Playback_viewer_density_failed" xml:space="preserve"><value>ノーツ密度を表示できませんでした。</value></data>
 </root>

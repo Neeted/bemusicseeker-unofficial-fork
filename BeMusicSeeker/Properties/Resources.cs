@@ -4127,6 +4127,9 @@ public class Resources
     /// <summary>スキン設定の見出しを取得します。</summary>
     public static string Playback_viewer_skin => ResourceManager.GetString("Playback_viewer_skin", resourceCulture);
 
+    /// <summary>演奏オプションの節見出しです。</summary>
+    public static string Playback_viewer_play_options => ResourceManager.GetString("Playback_viewer_play_options", resourceCulture);
+
     /// <summary>ノーツの外観選択の表示名を取得します。</summary>
     public static string Playback_viewer_note_skin => ResourceManager.GetString("Playback_viewer_note_skin", resourceCulture);
 
@@ -4138,9 +4141,6 @@ public class Resources
 
     /// <summary>保持中のLNのボムの外観選択の表示名を取得します。</summary>
     public static string Playback_viewer_held_long_explosion_skin => ResourceManager.GetString("Playback_viewer_held_long_explosion_skin", resourceCulture);
-
-    /// <summary>判定文字の外観選択の表示名を取得します。</summary>
-    public static string Playback_viewer_judgment_skin => ResourceManager.GetString("Playback_viewer_judgment_skin", resourceCulture);
 
     /// <summary>単色ノーツの選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_skin_simple => ResourceManager.GetString("Playback_viewer_skin_simple", resourceCulture);
@@ -4196,10 +4196,16 @@ public class Resources
     /// <summary>画面右側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
     public static string Playback_viewer_reroll_right => ResourceManager.GetString("Playback_viewer_reroll_right", resourceCulture);
 
-    /// <summary>表示方式の表示リソースを取得します。</summary>
+    /// <summary>SPLITで黒鍵の並びを選ぶ欄の名前です。</summary>
+    public static string Playback_viewer_split_black => ResourceManager.GetString("Playback_viewer_split_black", resourceCulture);
+
+    /// <summary>SPLITで白鍵の並びを選ぶ欄の名前です。</summary>
+    public static string Playback_viewer_split_white => ResourceManager.GetString("Playback_viewer_split_white", resourceCulture);
+
+    /// <summary>譜面ビューアの表示方式を選ぶ欄の見出しを取得します。</summary>
     public static string Playback_viewer_mode => ResourceManager.GetString("Playback_viewer_mode", resourceCulture);
 
-    /// <summary>演奏表示の表示リソースを取得します。</summary>
+    /// <summary>表示方式の演奏表示の選択肢の表示名を取得します。</summary>
     public static string Playback_viewer_game => ResourceManager.GetString("Playback_viewer_game", resourceCulture);
 
     /// <summary>時間軸の表示リソースを取得します。</summary>
@@ -4256,13 +4262,13 @@ public class Resources
     /// <summary>配置先の左から順に元の鍵番号を入力するための案内文を取得します。</summary>
     public static string Playback_viewer_key_sequence => ResourceManager.GetString("Playback_viewer_key_sequence", resourceCulture);
 
-    /// <summary>SPの皿・ホイールを右端に置く設定の表示名を取得します。</summary>
-    public static string Playback_viewer_scratch_on_right => ResourceManager.GetString("Playback_viewer_scratch_on_right", resourceCulture);
+    /// <summary>SPの皿・ホイールを置くプレイサイドを選ぶ欄の見出しです。</summary>
+    public static string Playback_viewer_playside => ResourceManager.GetString("Playback_viewer_playside", resourceCulture);
 
     /// <summary>DPの左右の元パートを交換する設定の表示名を取得します。</summary>
     public static string Playback_viewer_double_flip => ResourceManager.GetString("Playback_viewer_double_flip", resourceCulture);
 
-    /// <summary>保持中のロングノーツを強調する設定の表示名を取得します。</summary>
+    /// <summary>LN保持を強調する設定の表示名を取得します。</summary>
     public static string Playback_viewer_held_long => ResourceManager.GetString("Playback_viewer_held_long", resourceCulture);
 
     /// <summary>判定時のボムを表示する設定の表示名を取得します。</summary>
@@ -4271,8 +4277,8 @@ public class Resources
     /// <summary>押されたレーンにキービームを表示する設定の表示名を取得します。</summary>
     public static string Playback_viewer_key_beam => ResourceManager.GetString("Playback_viewer_key_beam", resourceCulture);
 
-    /// <summary>beat DPの余白の表示名と入力範囲を取得します。</summary>
-    public static string Playback_viewer_beat_double_gap => ResourceManager.GetString("Playback_viewer_beat_double_gap", resourceCulture);
+    /// <summary>DPの両面の間隔を入力する欄の表示名を取得します。</summary>
+    public static string Playback_viewer_double_gap => ResourceManager.GetString("Playback_viewer_double_gap", resourceCulture);
 
     /// <summary>ボムの最大径の表示名と入力範囲を取得します。</summary>
     public static string Playback_viewer_bomb_diameter => ResourceManager.GetString("Playback_viewer_bomb_diameter", resourceCulture);
@@ -4298,16 +4304,16 @@ public class Resources
     /// <summary>PMSに表示するCOOL!!を取得します。</summary>
     public static string Playback_viewer_cool => ResourceManager.GetString("Playback_viewer_cool", resourceCulture);
 
-    /// <summary>皿・ホイール幅 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>皿幅の表示リソースを取得します。</summary>
     public static string Playback_viewer_scratch_width => ResourceManager.GetString("Playback_viewer_scratch_width", resourceCulture);
 
-    /// <summary>ノーツ幅 (%)の表示リソースを取得します。</summary>
+    /// <summary>ノーツ幅の表示リソースを取得します。</summary>
     public static string Playback_viewer_note_width => ResourceManager.GetString("Playback_viewer_note_width", resourceCulture);
 
-    /// <summary>ノーツ厚さ (DIP)の表示リソースを取得します。</summary>
+    /// <summary>ノーツ厚さの表示リソースを取得します。</summary>
     public static string Playback_viewer_note_thickness => ResourceManager.GetString("Playback_viewer_note_thickness", resourceCulture);
 
-    /// <summary>レーン境界線 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>境界線の表示リソースを取得します。</summary>
     public static string Playback_viewer_lane_line => ResourceManager.GetString("Playback_viewer_lane_line", resourceCulture);
 
     /// <summary>レーン背景の色強度の表示名を取得します。</summary>
@@ -4316,29 +4322,26 @@ public class Resources
     /// <summary>レーン境界線の色強度の表示名を取得します。</summary>
     public static string Playback_viewer_lane_line_intensity => ResourceManager.GetString("Playback_viewer_lane_line_intensity", resourceCulture);
 
-    /// <summary>小節線 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>小節線の表示リソースを取得します。</summary>
     public static string Playback_viewer_measure_line => ResourceManager.GetString("Playback_viewer_measure_line", resourceCulture);
 
-    /// <summary>イベント線 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>イベント線の表示リソースを取得します。</summary>
     public static string Playback_viewer_event_line => ResourceManager.GetString("Playback_viewer_event_line", resourceCulture);
 
-    /// <summary>判定線の厚さ (DIP)の表示リソースを取得します。</summary>
+    /// <summary>判定線の表示リソースを取得します。</summary>
     public static string Playback_viewer_judgment_line => ResourceManager.GetString("Playback_viewer_judgment_line", resourceCulture);
 
-    /// <summary>譜面の表示高 (DIP)の表示リソースを取得します。</summary>
+    /// <summary>レーン高の表示リソースを取得します。</summary>
     public static string Playback_viewer_view_height => ResourceManager.GetString("Playback_viewer_view_height", resourceCulture);
 
-    /// <summary>判定線の位置（上から %）の表示リソースを取得します。</summary>
+    /// <summary>判定線の位置の表示リソースを取得します。</summary>
     public static string Playback_viewer_judgment_position => ResourceManager.GetString("Playback_viewer_judgment_position", resourceCulture);
 
     /// <summary>演奏表示で基準BPM・SCROLL倍率1のときに上端から判定線まで進む時間（ms）を入力する欄のラベルを取得します。</summary>
-    public static string Playback_viewer_game_speed => ResourceManager.GetString("Playback_viewer_game_speed", resourceCulture);
+    public static string Playback_viewer_game_travel => ResourceManager.GetString("Playback_viewer_game_travel", resourceCulture);
 
-    /// <summary>時間軸の速度 (DIP/秒)の表示リソースを取得します。</summary>
-    public static string Playback_viewer_time_speed => ResourceManager.GetString("Playback_viewer_time_speed", resourceCulture);
-
-    /// <summary>拍軸の速度 (DIP/拍)の表示リソースを取得します。</summary>
-    public static string Playback_viewer_beat_speed => ResourceManager.GetString("Playback_viewer_beat_speed", resourceCulture);
+    /// <summary>ノーツ表示時間と換算する緑数字の入力欄の名前です。</summary>
+    public static string Playback_viewer_green_number => ResourceManager.GetString("Playback_viewer_green_number", resourceCulture);
 
     /// <summary>小節番号の表示リソースを取得します。</summary>
     public static string Playback_viewer_measure_numbers => ResourceManager.GetString("Playback_viewer_measure_numbers", resourceCulture);
@@ -4355,7 +4358,7 @@ public class Resources
     /// <summary>不可視ノーツの表示リソースを取得します。</summary>
     public static string Playback_viewer_invisible => ResourceManager.GetString("Playback_viewer_invisible", resourceCulture);
 
-    /// <summary>BGAを表示する設定項目の文言を取得します。</summary>
+    /// <summary>BGAを表示するかを切り替える設定項目の文言を取得します。</summary>
     public static string PlaybackViewerShowBga => ResourceManager.GetString("PlaybackViewerShowBga", resourceCulture);
 
     /// <summary>シークバーの表示リソースを取得します。</summary>
@@ -4381,16 +4384,22 @@ public class Resources
     /// <summary>速度線の設定に使用する文言です。</summary>
     public static string Playback_viewer_speed_lines => ResourceManager.GetString("Playback_viewer_speed_lines", resourceCulture);
 
-    /// <summary>BGA枠の縦横比の設定に使用する文言です。</summary>
+    /// <summary>縦横比の設定に使用する文言です。</summary>
     public static string Playback_viewer_bga_ratio => ResourceManager.GetString("Playback_viewer_bga_ratio", resourceCulture);
 
-    /// <summary>正方形（既定）の設定に使用する文言です。</summary>
+    /// <summary>正方形の設定に使用する文言です。</summary>
     public static string Playback_viewer_bga_square => ResourceManager.GetString("Playback_viewer_bga_square", resourceCulture);
 
-    /// <summary>譜面とBGAを左右交換の設定に使用する文言です。</summary>
-    public static string Playback_viewer_swap_bga => ResourceManager.GetString("Playback_viewer_swap_bga", resourceCulture);
+    /// <summary>BGAの位置を選ぶ欄の見出しです。</summary>
+    public static string Playback_viewer_bga_position => ResourceManager.GetString("Playback_viewer_bga_position", resourceCulture);
 
-    /// <summary>外側背景の透明度（%）の設定に使用する文言です。</summary>
+    /// <summary>BGAを譜面の右に置く選択肢です。</summary>
+    public static string Playback_viewer_position_right => ResourceManager.GetString("Playback_viewer_position_right", resourceCulture);
+
+    /// <summary>BGAを譜面の左に置く選択肢です。</summary>
+    public static string Playback_viewer_position_left => ResourceManager.GetString("Playback_viewer_position_left", resourceCulture);
+
+    /// <summary>外側背景の透明度(%)の設定に使用する文言です。</summary>
     public static string Playback_viewer_outer_transparency => ResourceManager.GetString("Playback_viewer_outer_transparency", resourceCulture);
 
 }

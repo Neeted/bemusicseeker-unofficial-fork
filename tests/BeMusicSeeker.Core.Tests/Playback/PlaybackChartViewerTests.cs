@@ -390,7 +390,7 @@ public sealed partial class PlaybackChartViewerTests
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "1357246" },
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror },
-            ScratchOnRight = true,
+            Playside = PlaybackChartViewerPlayside.P2,
         };
         PlaybackChartViewerLanes single = CreateLayout(PlaybackLaneMode.Beat7, settings);
         CollectionAssert.AreEqual(new[] { 1, 3, 5, 7, 2, 4, 6, 8 }, single.Lanes.Select(lane => lane.Input).ToArray());

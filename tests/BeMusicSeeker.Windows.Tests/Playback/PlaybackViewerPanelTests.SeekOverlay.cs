@@ -36,7 +36,7 @@ public sealed partial class PlaybackViewerPanelTests
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 ShowBga = false,
-                UseDensity = useDensity,
+                SeekDisplay = useDensity ? PlaybackViewerSeekDisplay.Density : PlaybackViewerSeekDisplay.Standard,
                 OuterBackgroundTransparency = 0,
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
