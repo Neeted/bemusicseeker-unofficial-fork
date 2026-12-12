@@ -6,7 +6,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using BeMusicSeeker.Models;
@@ -167,7 +166,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     }
 
     private void AddSide(bool isRight, FrameworkElement cell, Button reroll, TextBox sequence, PlaybackKeyArrangementView keys,
-        ComboBox rotation, UniformGrid split, ComboBox first, ComboBox second)
+        ComboBox rotation, StackPanel split, ComboBox first, ComboBox second)
     {
         var display = PlaybackChartViewerArrangementDisplay.Create(null, PlaybackChartViewerSettings.Default, isRight);
         updateSides.Add(() =>
@@ -438,7 +437,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         updating = true;
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
-        // 譜面の種類で切り替えるのは、プレイサイドとDP FLIPの入替えだけ。同じセルで隠し合い、メニューの寸法を変えない。
+        ArrangementSides.Columns = placement?.Mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48 ? 1 : 2;
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(placement?.Mode ?? PlaybackLaneMode.Unsupported);
         FlipDouble.Visibility = isDouble ? Visibility.Visible : Visibility.Hidden;
         PlaysideCell.Visibility = isDouble ? Visibility.Hidden : Visibility.Visible;

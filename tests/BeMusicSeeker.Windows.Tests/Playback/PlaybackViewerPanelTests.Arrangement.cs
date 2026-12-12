@@ -93,6 +93,7 @@ public sealed partial class PlaybackViewerPanelTests
         PlaybackLaneMode.Beat14 => "beat-14k",
         PlaybackLaneMode.Popn9 => "popn-9k",
         PlaybackLaneMode.Keyboard24 => "keyboard-24k",
+        PlaybackLaneMode.Keyboard48 => "keyboard-24k-double",
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
     };
 
@@ -288,56 +289,84 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>
-    /// 配置方式を固定すると、再生前・Beat7・Beat14・PMS 9鍵・停止後で、設定部の幅と高さが変わりません（D8）。
-    /// 24鍵は数列の長さで幅が変わることがあるため、寸法は比べず、項目の表示と有効状態だけを確認します。
+    /// 数値指定の入力中に必要幅が増えると使える幅まで広がり、超えた分は横スクロールで末尾まで到達できます。
+    /// 初回の幅に固定する誤りと、拡大後に内容が切れたままになる誤りを検出します。
     /// </summary>
-    /// <remarks>
-    /// 各状態で、プレイサイド・DP FLIP・皿幅の表示と有効状態を実パネルで確認します（D7）。
-    /// 譜面の種類で切り替えるのはプレイサイドとDP FLIPの入替えだけです。再生前・Beat7・PMS 9鍵・24鍵はプレイサイドが表示・有効、
-    /// Beat14は同じセルがDP FLIPに替わり、プレイサイドは場所を保って隠れます。
-    /// 皿幅の行、DP右、右の配置表示は、どの状態でも表示・有効です。
-    /// 入替えの条件の取り違え、譜面の種類による余計な無効化・非表示、行を畳んで寸法を変える誤りを検出します。
-    /// </remarks>
     [TestMethod]
-    public void ViewerSettingsSizeDoesNotDependOnTheChartState()
+    public void ViewerSettingsExpandAndScrollForLongSequenceInput()
+    {
+        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        {
+            Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric },
+        };
+        RunArrangementFixture([PlaybackLaneMode.Beat7], chart, fixture =>
+        {
+            StartRow(fixture, 0);
+            var content = (Border)fixture.Popup.Child;
+            var scroll = (ScrollViewer)fixture.View.FindName("playerSettingsScroll");
+            TextBox sequence = Named<TextBox>(fixture, "LeftSequence");
+            Assert.IsTrue(sequence.IsVisible && sequence.IsEnabled);
+            double initial = content.ActualWidth;
+            sequence.Text = new string('1', 2048);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+
+            Assert.IsGreaterThan(initial, content.ActualWidth);
+            Assert.IsGreaterThan(0d, scroll.ScrollableWidth);
+            scroll.ScrollToRightEnd();
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(scroll.ScrollableWidth, scroll.HorizontalOffset, 1d);
+        });
+    }
+
+    /// <summary>
+    /// 24鍵・48鍵だけ配置とDP右が縦に並び、停止すると横並びに戻ることを実パネルで確認します。
+    /// 鍵数とDPの取り違え、配置欄の重なり、プレイサイドとDP FLIPの切替誤りや皿幅・DP右の無効化を検出します。
+    /// </summary>
+    [TestMethod]
+    public void ViewerSettingsStackArrangementsOnlyForKeyboardCharts()
     {
         PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.Normal },
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Normal },
         };
-        RunArrangementFixture([PlaybackLaneMode.Beat7, PlaybackLaneMode.Beat14, PlaybackLaneMode.Popn9, PlaybackLaneMode.Keyboard24], chart, fixture =>
+        PlaybackLaneMode[] modes = [PlaybackLaneMode.Beat7, PlaybackLaneMode.Beat14, PlaybackLaneMode.Popn9,
+            PlaybackLaneMode.Keyboard24, PlaybackLaneMode.Keyboard48];
+        RunArrangementFixture(modes, chart, fixture =>
         {
-            FrameworkElement fields = Named<FrameworkElement>(fixture, "ViewerSettingsFields");
-            FrameworkElement skin = Named<FrameworkElement>(fixture, "SkinSettingsItems");
-            (double, double, double, double) Size() => (Math.Round(fields.ActualWidth, 1), Math.Round(fields.ActualHeight, 1),
-                Math.Round(skin.ActualWidth, 1), Math.Round(fixture.Editor.ActualWidth, 1));
-
-            (double, double, double, double) initial = Size();
-            Assert.IsGreaterThan(0, initial.Item1);
             AssertPlayOptionStates(fixture, PlaybackLaneMode.Unsupported, "再生前");
-            PlaybackLaneMode[] modes = [PlaybackLaneMode.Beat7, PlaybackLaneMode.Beat14, PlaybackLaneMode.Popn9];
             for (int row = 0; row < modes.Length; row++)
             {
                 StartRow(fixture, row);
                 Assert.AreEqual(modes[row], fixture.Panel.ViewerPlacement?.Mode, "row " + row);
-                Assert.AreEqual(initial, Size(), "row " + row);
-                AssertPlayOptionStates(fixture, modes[row], "row " + row);
+                AssertPlayOptionStates(fixture, modes[row], modes[row].ToString());
             }
 
             TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.Panel.HandleStopButton(), "arrangement-stop");
             TestUiDispatcherHost.ProcessQueuedPresentation();
-            Assert.AreEqual(initial, Size(), "停止後");
             AssertPlayOptionStates(fixture, PlaybackLaneMode.Unsupported, "停止後");
-
-            StartRow(fixture, 3);
-            Assert.AreEqual(PlaybackLaneMode.Keyboard24, fixture.Panel.ViewerPlacement?.Mode);
-            AssertPlayOptionStates(fixture, PlaybackLaneMode.Keyboard24, "24鍵");
         });
 
         static void AssertPlayOptionStates(ArrangementFixture fixture, PlaybackLaneMode mode, string state)
         {
-            bool isDouble = mode == PlaybackLaneMode.Beat14;
+            Rect Bounds(string name)
+            {
+                FrameworkElement field = Named<FrameworkElement>(fixture, name);
+                return new Rect(field.TranslatePoint(new Point(), fixture.Editor), field.RenderSize);
+            }
+
+            Rect left = Bounds("LeftArrangement");
+            Rect right = Bounds("RightArrangement");
+            if (mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48)
+            {
+                Assert.IsTrue(Bounds("LeftArrangementCell").Bottom <= right.Top && right.Left < left.Right, state);
+            }
+            else
+            {
+                Assert.IsTrue(left.Right <= right.Left && right.Top < left.Bottom, state);
+            }
+
+            bool isDouble = mode is PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
             FrameworkElement playsideCell = Named<FrameworkElement>(fixture, "PlaysideCell");
             ComboBox playside = Named<ComboBox>(fixture, "Playside");
             CheckBox flipDouble = Named<CheckBox>(fixture, "FlipDouble");

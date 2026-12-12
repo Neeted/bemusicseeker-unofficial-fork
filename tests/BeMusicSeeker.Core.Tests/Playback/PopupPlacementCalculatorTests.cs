@@ -10,7 +10,7 @@ public sealed class PopupPlacementCalculatorTests
     private const double WorkLeft = 0, WorkTop = 0, WorkWidth = 1000, WorkHeight = 800;
 
     /// <summary>
-    /// 上下の広い側・右・左・高さ制限の順序と、各配置の揃え方・寄せ方・作業領域内への包含を行ごとに確認します。
+    /// 下・上・右・左・高さ制限の順序と、各配置の揃え方・寄せ方・作業領域内への包含を行ごとに確認します。
     /// 順序の取り違え、同じ空きでの上下の選択誤り、等号境界の判定誤り、はみ出しを検出します。
     /// </summary>
     [TestMethod]
@@ -18,7 +18,9 @@ public sealed class PopupPlacementCalculatorTests
     [DataRow(100, 100, 40, 30, 300, 200, 100, 130, 300, 200)]
     // C1: 高さ=下の空き（等号）
     [DataRow(100, 100, 40, 30, 300, 670, 100, 130, 300, 670)]
-    // C2: 上が広く収まる→上、下端=ボタン上
+    // 上の方が広くても下に収まる場合に、空きの広さだけで上を選ぶ誤りを検出する。
+    [DataRow(100, 500, 40, 30, 300, 200, 100, 530, 300, 200)]
+    // C2: 下に収まらず上に収まる→上、下端=ボタン上
     [DataRow(100, 600, 40, 30, 300, 200, 100, 400, 300, 200)]
     // C3: 同じ空きで収まる→下
     [DataRow(100, 385, 40, 30, 300, 200, 100, 415, 300, 200)]
@@ -40,7 +42,7 @@ public sealed class PopupPlacementCalculatorTests
     {
         var work = new Rect(WorkLeft, WorkTop, WorkWidth, WorkHeight);
         var anchor = new Rect(anchorLeft, anchorTop, anchorWidth, anchorHeight);
-        Rect result = PopupPlacementCalculator.Calculate(work, anchor, new Size(width, height));
+        Rect result = InitialBounds(work, anchor, new Size(width, height));
         Assert.AreEqual(new Rect(expectedLeft, expectedTop, expectedWidth, expectedHeight), result);
         Assert.IsTrue(work.Contains(result), "結果は常に作業領域内です。");
     }
@@ -51,10 +53,10 @@ public sealed class PopupPlacementCalculatorTests
     {
         var work = new Rect(0, 0, 1000, 800);
         // 下の空き=800-(300+30)=470、上の空き=300。右の空き=1000-(200+40)=760 < 幅、左の空き=200 < 幅。
-        Rect below = PopupPlacementCalculator.Calculate(work, new Rect(200, 300, 40, 30), new Size(900, 780));
+        Rect below = InitialBounds(work, new Rect(200, 300, 40, 30), new Size(900, 780));
         Assert.AreEqual(new Rect(100, 330, 900, 470), below);
         // 上が広い配置: 上の空き=600、下の空き=170。
-        Rect above = PopupPlacementCalculator.Calculate(work, new Rect(200, 600, 40, 30), new Size(900, 780));
+        Rect above = InitialBounds(work, new Rect(200, 600, 40, 30), new Size(900, 780));
         Assert.AreEqual(new Rect(100, 0, 900, 600), above);
         Assert.IsTrue(work.Contains(below) && work.Contains(above));
     }
@@ -64,9 +66,9 @@ public sealed class PopupPlacementCalculatorTests
     public void Calculate_handlesNegativeWorkAreaOrigin()
     {
         var work = new Rect(-1920, -200, 1920, 1040);
-        Rect below = PopupPlacementCalculator.Calculate(work, new Rect(-1000, -150, 40, 30), new Size(300, 400));
+        Rect below = InitialBounds(work, new Rect(-1000, -150, 40, 30), new Size(300, 400));
         Assert.AreEqual(new Rect(-1000, -120, 300, 400), below);
-        Rect shifted = PopupPlacementCalculator.Calculate(work, new Rect(-30, 300, 30, 30), new Size(300, 900));
+        Rect shifted = InitialBounds(work, new Rect(-30, 300, 30, 30), new Size(300, 900));
         Assert.IsTrue(work.Contains(shifted));
         Assert.AreEqual(new Rect(-330, -60, 300, 900), shifted);
     }
@@ -83,10 +85,40 @@ public sealed class PopupPlacementCalculatorTests
                 foreach (Size size in new Size[] { new(50, 50), new(300, 400), new(300, 900), new(1500, 300), new(1500, 1000) })
                 {
                     var anchor = new Rect(left, top, 40, 30);
-                    Rect result = PopupPlacementCalculator.Calculate(work, anchor, size);
+                    Rect result = InitialBounds(work, anchor, size);
                     Assert.IsTrue(work.Contains(result), $"anchor={anchor}, size={size}, result={result}");
                 }
             }
         }
     }
+
+    /// <summary>
+    /// 開いた後に幅が増えても、選んだ側を変えずに使える幅まで広げます。
+    /// ボタンを覆う拡大、作業領域からのはみ出し、初回の幅のまま広がらない誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(480, 600, 560, 540, 560)]
+    [DataRow(780, 600, 100, 680, 280)]
+    [DataRow(480, 200, 100, 1000, 480)]
+    public void WidthChangesStayOnTheOpeningSide(int buttonX, int height, int finalX, int limit, int intermediateX)
+    {
+        var work = new Rect(100, 0, 1000, 800);
+        var button = new Rect(buttonX, 350, 80, 30);
+        PopupPlacement placement = PopupPlacementCalculator.Calculate(work, button, new Size(400, height));
+        Rect initial = placement.BoundsForWidth(400);
+        foreach (int width in new[] { 400, 500, 1200 })
+        {
+            Rect bounds = placement.BoundsForWidth(width);
+            Assert.AreEqual((double)Math.Min(width, limit), bounds.Width);
+            Assert.AreEqual(initial.Top, bounds.Top);
+            Assert.IsTrue(work.Contains(bounds));
+            Assert.IsFalse(Rect.Intersect(bounds, button) is { Width: > 0, Height: > 0 });
+        }
+
+        Assert.AreEqual((double)intermediateX, placement.BoundsForWidth(500).Left);
+        Assert.AreEqual((double)finalX, placement.BoundsForWidth(1200).Left);
+    }
+
+    private static Rect InitialBounds(Rect work, Rect anchor, Size size)
+        => PopupPlacementCalculator.Calculate(work, anchor, size).BoundsForWidth(size.Width);
 }

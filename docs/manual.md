@@ -841,7 +841,7 @@ With mBMplay, Play opens the selected chart. Click Previous or Next once to open
 
 The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.
 
-Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens above or below the button, whichever side has more room. If it fits in neither direction, it opens to the right, or to the left if the right side is also too narrow. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
+Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
 
 | Playback mode | Behavior |
 | --- | --- |
@@ -889,7 +889,7 @@ For **Reference BPM** under **Play options**, choose MAIN (main BPM), START (ini
 
 Use **Play side** to put the scratch of a five- or seven-key single-play chart on the left (1P) or right (2P) of the keys. On 24-key single-play charts, the same setting moves both wheel directions together. While a double-play chart is playing, the same field becomes **DP FLIP**. In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
 
-Choose the key arrangement under **Layout**. Single play and the left side of double play use **Layout**, and the right side of double play uses **DP right**. You can change **DP right** before playback and while a single-play chart is playing.
+Choose the key arrangement under **Layout**. Single play and the left side of double play use **Layout**, and the right side of double play uses **DP right**. For 24-key and 48-key charts, **DP right** appears below **Layout**. You can change **DP right** before playback and while a single-play chart is playing.
 
 | Layout | Order |
 | --- | --- |

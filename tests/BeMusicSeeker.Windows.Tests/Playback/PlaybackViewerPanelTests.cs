@@ -385,7 +385,7 @@ public sealed partial class PlaybackViewerPanelTests
     /// <summary>小型・画像面で索引を作らず、採用譜面に応じた側と鍵数の設定を表示します。再抽選した側の数列を数値指定に保存し、保存失敗時には再抽選結果を保ちます。</summary>
     /// <remarks>
     /// 鍵の配置計算と配置表示欄の状態判断はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。
-    /// 方式を変えても配置表示欄の行は出入りせず、ポップアップの位置と上限を開いた時点から決め直さず、描画処理を重ねても振動しないことも確認します。
+    /// 方式を変えても配置表示欄の行は出入りせず、ポップアップの縦位置と上限を開いた時点から決め直さず、描画処理を重ねても振動しないことも確認します。
     /// 開いた後に再配置する誤りは、内容が作業領域に収まる間は上限の高さの変化として検出します。
     /// 初回に開いた直後と開き直した直後に、スキン欄の上下とメニューの末尾に空白がなく、作業領域で制限されない限りスキン欄が6行分で、
     /// 全要素を再計測しても配置が変わらないことを確認します。祖先が高さ制限前の計測結果を保ち、スキン欄が広い枠の中央に置かれる誤りを検出します。
@@ -458,9 +458,11 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
                 var content = (Border)view.FindName("playerSettingsContent");
                 var fields = (FrameworkElement)editor.FindName("ViewerSettingsFields");
-                (PlacementMode, double, double, Rect, double, double) Placement() => (popup.Placement, popup.HorizontalOffset,
+                (PlacementMode, double, Rect, double, double) Placement() => (popup.Placement,
                     popup.VerticalOffset, popup.PlacementRectangle, content.MaxWidth, content.MaxHeight);
-                (PlacementMode, double, double, Rect, double, double) openedPlacement = Placement();
+                (PlacementMode, double, Rect, double, double) openedPlacement = Placement();
+                double openedWidth = content.ActualWidth;
+                double openedX = popup.HorizontalOffset;
                 AssertOpenedMenuLayout(view, "初回に開いた直後");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -488,15 +490,22 @@ public sealed partial class PlaybackViewerPanelTests
                     Assert.AreEqual(leftArrangement.ActualHeight, field.ActualHeight, pixel, field.ToString());
                 }
 
-                // 方式を変えても行の出入りがなく、メニューの寸法・開いた時点の位置と上限は変わらず、描画処理を重ねても振動しない。
+                // 方式を変えても行の出入りがなく、開いた時点の縦位置と上限は変わらず、描画処理を重ねても振動しない。
                 // 横幅も開いた時点の上限に収まり、横スクロールバーを出さない。
                 Assert.AreEqual(fieldsHeightBeforeRows, fields.DesiredSize.Height, 0.5, "方式を変えても設定部の高さは変わりません。");
                 var settingsScroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+                // 幅に応じた横位置の補正は許し、同じ幅での移動や描画ごとの振動は検出する。
+                double settledX = popup.HorizontalOffset;
+                if (content.ActualWidth == openedWidth)
+                {
+                    Assert.AreEqual(openedX, settledX);
+                }
                 double settledHeight = content.ActualHeight;
                 for (int pass = 0; pass < 3; pass++)
                 {
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(openedPlacement, Placement());
+                    Assert.AreEqual(settledX, popup.HorizontalOffset);
                     Assert.AreEqual(settledHeight, content.ActualHeight);
                 }
                 Assert.AreNotEqual(Visibility.Visible, settingsScroll.ComputedHorizontalScrollBarVisibility,

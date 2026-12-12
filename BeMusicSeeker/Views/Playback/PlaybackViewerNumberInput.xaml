@@ -5,7 +5,7 @@
              Focusable="False" IsTabStop="False" PreviewMouseWheel="OnPreviewWheel">
   <Grid>
     <!-- 右の内側余白は増減ボタンの幅とフォーカス枠の分を空けます。 -->
-    <TextBox x:Name="Editor" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" Padding="6,2,24,2"
+    <TextBox x:Name="Editor" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" Padding="2,2,24,2"
              VerticalContentAlignment="Center" PreviewKeyDown="OnEditorPreviewKeyDown" />
     <UniformGrid Style="{StaticResource App.Canonical.NumberStepButtonsPanelStyle}">
       <Button x:Name="IncreaseButton" Click="OnIncrease" Style="{StaticResource App.Canonical.NumberIncreaseButtonStyle}" />

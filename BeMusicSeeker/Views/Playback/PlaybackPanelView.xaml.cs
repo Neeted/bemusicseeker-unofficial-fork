@@ -45,6 +45,7 @@ public partial class PlaybackPanelView : UserControl
     private long playbackPanelSubscriptionVersion;
     private BitmapSource externalPanelImage;
     private bool isClosingOrClosed;
+    private PopupPlacement settingsPlacement;
 
     /// <summary>同じUI Dispatcher上の500msタイマーで前曲ボタンを判定するパネルを作成します。</summary>
     public PlaybackPanelView() : this(dispatcher => new PreviousButtonDispatcherTimer(dispatcher))
@@ -81,11 +82,10 @@ public partial class PlaybackPanelView : UserControl
     }
 
     /// <summary>
-    /// 開く直前に、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、位置と大きさの上限を固定します。
+    /// 開く直前に、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、開く側と大きさの上限を固定します。
     /// </summary>
     /// <remarks>
-    /// 開いている間は決め直さないため、内容の高さが変わっても位置は動きません。自然な大きさを超える分は、パネル内のスクロールで到達できます。
-    /// 内容が増えて上限を超えた場合も同じです。
+    /// 内容幅が変わるときは、ボタンを隠さず作業領域に収まるよう横位置だけを調整します。上限を超えた分はパネル内でスクロールできます。
     /// </remarks>
     private void PlacePlayerSettingsPopup()
     {
@@ -105,24 +105,33 @@ public partial class PlaybackPanelView : UserControl
 
         // 縮小しない大きさを、作業領域を上限として測る。
         Size natural = MeasurePlayerSettings(workArea.Width, workArea.Height);
-        Rect bounds = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
-        for (int pass = 0; pass < 3 && bounds.Height < natural.Height - 0.5; pass++)
+        PopupPlacement placement = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+        for (int pass = 0; pass < 3 && placement.Available.Height < natural.Height - 0.5; pass++)
         {
             // 高さを制限すると縦スクロールバーの幅が加わるため、制限後の高さで測り直した幅で配置を決め直す。
-            double limitedWidth = MeasurePlayerSettings(workArea.Width, bounds.Height).Width;
-            if (limitedWidth <= bounds.Width + 0.5)
+            double limitedWidth = MeasurePlayerSettings(workArea.Width, placement.Available.Height).Width;
+            if (limitedWidth <= natural.Width + 0.5)
             {
                 break;
             }
 
             natural = new Size(limitedWidth, natural.Height);
-            bounds = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+            placement = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
         }
 
-        playerSettingsContent.MaxWidth = bounds.Width;
-        playerSettingsContent.MaxHeight = bounds.Height;
-        playerSettingsPopup.HorizontalOffset = bounds.Left - anchor.Left;
-        playerSettingsPopup.VerticalOffset = bounds.Top - anchor.Top;
+        settingsPlacement = placement;
+        playerSettingsContent.MaxWidth = placement.Available.Width;
+        playerSettingsContent.MaxHeight = placement.Available.Height;
+        playerSettingsPopup.HorizontalOffset = placement.BoundsForWidth(natural.Width).Left - anchor.Left;
+        playerSettingsPopup.VerticalOffset = placement.Available.Top - anchor.Top;
+    }
+
+    private void PlayerSettingsContentSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged && playerSettingsPopup.IsOpen)
+        {
+            playerSettingsPopup.HorizontalOffset = settingsPlacement.BoundsForWidth(e.NewSize.Width).Left - settingsPlacement.AnchorLeft;
+        }
     }
 
     /// <summary>上限の大きさで再生設定の内容を測り、スキン欄の高さが安定した後の希望寸法を返します。</summary>

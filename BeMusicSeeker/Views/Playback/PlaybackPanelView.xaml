@@ -259,7 +259,7 @@
           </Grid>
         </Button>
         <Popup x:Name="playerSettingsPopup" PlacementTarget="{Binding ElementName=playerSettingsButton}" Placement="Relative" StaysOpen="False" Focusable="False" FlowDirection="LeftToRight" Opened="PlayerSettingsPopupOpened" Closed="PlayerSettingsPopupClosed" DataContext="{x:Null}">
-          <Border x:Name="playerSettingsContent" Background="{DynamicResource App.PopupBackgroundBrush}" BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1" Padding="0,8" MinWidth="210"
+          <Border x:Name="playerSettingsContent" SizeChanged="PlayerSettingsContentSizeChanged" Background="{DynamicResource App.PopupBackgroundBrush}" BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1" Padding="0,8" MinWidth="210"
                   KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="PlayerSettingsPreviewKeyDown">
             <ScrollViewer x:Name="playerSettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                           Focusable="False">

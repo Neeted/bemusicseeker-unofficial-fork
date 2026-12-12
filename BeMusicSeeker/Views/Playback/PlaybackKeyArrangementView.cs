@@ -116,13 +116,13 @@ public sealed class PlaybackKeyArrangementView : ContentControl
             {
                 Background = black ? BlackBackground : WhiteBackground,
                 Margin = new Thickness(0, 0, 1, 0),
-                MinWidth = 14,
+                MinWidth = 10,
                 Child = new TextBlock
                 {
                     Text = key.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Foreground = black ? BlackForeground : WhiteForeground,
                     TextAlignment = TextAlignment.Center,
-                    Padding = new Thickness(2, 0, 2, 0),
+                    Padding = new Thickness(1, 0, 1, 0),
                 },
             });
         }
