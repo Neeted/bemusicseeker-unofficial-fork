@@ -204,7 +204,27 @@ public partial class PlaybackPanelView : UserControl
         // スキン欄は行のピッチの6行分までとし、一項目を表示する高さを残してもなお収まらない場合は外側のスクロールで到達できるようにします。
         double pitch = viewerSettingsEditor.SkinRowPitch;
         double rowsHeight = SkinSettingsVisibleRows * (pitch > 0 ? pitch : DefaultSkinRowPitch);
-        skin.MaxHeight = Math.Clamp(height - fixedHeight, 32d, rowsHeight);
+        double maxHeight = Math.Clamp(height - fixedHeight, 32d, rowsHeight);
+        if (skin.MaxHeight.Equals(maxHeight))
+        {
+            return;
+        }
+
+        skin.MaxHeight = maxHeight;
+        // 開く前の範囲外の計測では、スキン欄の計測の無効化が祖先へ伝わらず、祖先が高さ制限前の希望寸法を保ったまま
+        // 次の計測を省きます。そのまま開くとスキン欄が広い枠の中央に置かれて上下に空白が残るため、メニューの内容まで無効化します。
+        for (DependencyObject node = skin; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is UIElement element)
+            {
+                element.InvalidateMeasure();
+            }
+
+            if (ReferenceEquals(node, playerSettingsContent))
+            {
+                break;
+            }
+        }
     }
 
     private void PlayerSettingsSkinMouseWheel(object sender, MouseWheelEventArgs e)

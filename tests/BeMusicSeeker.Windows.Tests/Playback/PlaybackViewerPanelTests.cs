@@ -7,6 +7,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BeMusicSeeker.Models;
@@ -299,6 +300,82 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.AreEqual("300", greenText.Text);
     }
 
+    /// <summary>開いた直後の再生設定メニューで、スキン欄の上下とメニューの末尾に1行分以上の空白がないことを表明します。</summary>
+    /// <remarks>
+    /// 作業領域で高さが制限されない場合はスキン欄が行ピッチの6行分、制限される場合は6行分未満で作業領域に収まることも確認します。
+    /// 最後に全要素を再計測して配置し直し、開いた直後の寸法と1物理画素以内で一致することで、古い計測結果が残っていないことを確かめます。
+    /// </remarks>
+    private static void AssertOpenedMenuLayout(PlaybackPanelView view, string context)
+    {
+        var content = (Border)view.FindName("playerSettingsContent");
+        var scroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+        var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+        var title = (FrameworkElement)editor.FindName("SkinTitle");
+        var reset = (FrameworkElement)editor.FindName("ResetViewer");
+        ScrollViewer skin = editor.SkinSettingsScroll;
+        var scrollContent = (FrameworkElement)scroll.Content;
+        double pixel = 1d / VisualTreeHelper.GetDpi(content).DpiScaleY;
+
+        double Top(FrameworkElement element) => element.TransformToAncestor(content).Transform(new Point()).Y;
+        double[] Layout()
+        {
+            double pitch = Top((FrameworkElement)editor.SkinSettingsItems.Children[1]) - Top((FrameworkElement)editor.SkinSettingsItems.Children[0]);
+            double skinTop = Top(skin);
+            double upper = skinTop - (Top(title) + title.ActualHeight);
+            double lower = Top(reset) - (skinTop + skin.ActualHeight);
+            double trailing = Top(scrollContent) + scrollContent.ActualHeight - (Top(reset) + reset.ActualHeight);
+            return [pitch, upper, lower, trailing, skin.ActualHeight, editor.ActualHeight, content.ActualHeight, scroll.ExtentHeight];
+        }
+
+        double[] opened = Layout();
+        double rowPitch = opened[0];
+        Assert.IsGreaterThan(0d, rowPitch, context);
+        Assert.IsTrue(opened[1] >= -pixel && opened[1] < rowPitch, $"{context}: スキン欄の上の空白 {opened[1]}");
+        Assert.IsTrue(opened[2] >= -pixel && opened[2] < rowPitch, $"{context}: スキン欄の下の空白 {opened[2]}");
+        Assert.IsTrue(opened[3] < rowPitch, $"{context}: メニュー末尾の空白 {opened[3]}");
+        Assert.IsLessThanOrEqualTo(6 * rowPitch + pixel, opened[4], $"{context}: スキン欄は6行分までです。");
+
+        var button = (Button)view.FindName("playerSettingsButton");
+        var source = (HwndSource)PresentationSource.FromVisual(button);
+        double scale = source.CompositionTarget!.TransformToDevice.M11;
+        Point center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+        double workHeight = MonitorGeometry.WorkAreaAt(center).Height / scale;
+        if (opened[6] < workHeight - pixel)
+        {
+            Assert.AreEqual(6 * rowPitch, opened[4], pixel, $"{context}: 作業領域に収まる間、スキン欄は6行分です。");
+        }
+        else
+        {
+            Assert.IsLessThanOrEqualTo(workHeight + pixel, opened[6], $"{context}: メニューは作業領域に収まります。");
+            Assert.IsLessThan(6 * rowPitch, opened[4], $"{context}: 制限時のスキン欄は6行分未満です。");
+        }
+
+        foreach (UIElement element in Descendants(content).Prepend(content).OfType<UIElement>())
+        {
+            element.InvalidateMeasure();
+            element.InvalidateArrange();
+        }
+        TestUiDispatcherHost.ProcessQueuedPresentation();
+        double[] settled = Layout();
+        for (int index = 0; index < opened.Length; index++)
+        {
+            Assert.AreEqual(settled[index], opened[index], pixel, $"{context}: 再計測で配置が変わります（項目 {index}）。");
+        }
+
+        static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, index);
+                yield return child;
+                foreach (DependencyObject descendant in Descendants(child))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+
     private static void SelectChoice(ComboBox choice, string content)
     {
         Assert.IsTrue(choice.IsEnabled, choice.Name);
@@ -310,6 +387,9 @@ public sealed partial class PlaybackViewerPanelTests
     /// 鍵の配置計算と配置表示欄の状態判断はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。
     /// 方式を変えても配置表示欄の行は出入りせず、ポップアップの位置と上限を開いた時点から決め直さず、描画処理を重ねても振動しないことも確認します。
     /// 開いた後に再配置する誤りは、内容が作業領域に収まる間は上限の高さの変化として検出します。
+    /// 初回に開いた直後と開き直した直後に、スキン欄の上下とメニューの末尾に空白がなく、作業領域で制限されない限りスキン欄が6行分で、
+    /// 全要素を再計測しても配置が変わらないことを確認します。祖先が高さ制限前の計測結果を保ち、スキン欄が広い枠の中央に置かれる誤りを検出します。
+    /// 作業領域で高さが制限される分岐は、内容の自然な高さが作業領域を超える環境でだけ実行されます。
     /// </remarks>
     [TestMethod]
     public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
@@ -381,6 +461,7 @@ public sealed partial class PlaybackViewerPanelTests
                 (PlacementMode, double, double, Rect, double, double) Placement() => (popup.Placement, popup.HorizontalOffset,
                     popup.VerticalOffset, popup.PlacementRectangle, content.MaxWidth, content.MaxHeight);
                 (PlacementMode, double, double, Rect, double, double) openedPlacement = Placement();
+                AssertOpenedMenuLayout(view, "初回に開いた直後");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen && leftArrangement.IsVisible && rightArrangement.IsVisible);
@@ -471,6 +552,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual("7654321", left.Text);
                 Assert.AreEqual(rerolledRight, right.Text);
                 Assert.AreEqual(fieldsHeightBeforeRows, fields.DesiredSize.Height, 0.5);
+
+                // 閉じて開き直した直後も、同じ配置になる。
+                Assert.IsTrue(popup.IsOpen);
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(popup.IsOpen);
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                AssertOpenedMenuLayout(view, "開き直した直後");
             }
             finally
             {
