@@ -305,7 +305,7 @@ List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no 
 
 Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
 
-You can change **BMS playback timing** in the application settings or in **Player settings** on the playback panel. For ordinary playback, use **Standard (default)**. **LR2-style** timing skips ahead on a negative STOP, reverses on a negative extended BPM, and ignores SCROLL events. The setting applies to audio, the chart display, BGA, and seeking the next time you start a BMS, BME, BML, or PMS chart. To try it on the current chart, double-click the chart in the list to start it again. The setting does not affect bmson playback or audio file conversion.
+**Chart parsing** chooses how the internal player interprets the timing of BMS charts. You can change it in the application settings or in **Player settings** on the playback panel. For ordinary playback, use **Standard (default)**. **LR2-style** timing skips ahead on a negative STOP, reverses on a negative extended BPM, and ignores SCROLL events. The setting applies to audio, the chart display, BGA, and seeking the next time you start a BMS, BME, BML, or PMS chart. To try it on the current chart, double-click the chart in the list to start it again. The setting does not affect bmson playback or audio file conversion.
 
 ### Audio
 
@@ -841,7 +841,7 @@ With mBMplay, Play opens the selected chart. Click Previous or Next once to open
 
 The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.
 
-Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
+Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens above or below the button, whichever side has more room. If it fits in neither direction, it opens to the right, or to the left if the right side is also too narrow. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
 
 | Playback mode | Behavior |
 | --- | --- |
@@ -875,31 +875,44 @@ Turn on **Open and close the panel automatically** under [Playback](#playback) i
 
 In the seven-key chart above, red notes on the far left are scratches. Gray and blue notes are keys. A vertical bar marks a long note (LN), with a cap at the end for CN and HCN notes. On 24- and 48-key charts, blue wheel notes indicate an upward turn and red ones a downward turn.
 
-Open **Player settings**, then choose a **View mode** under **Chart viewer**. You can switch views at the same position while playing or paused.
+Open **Player settings**, then choose a view under **Chart viewer → View**. You can switch views at the same position while playing or paused.
 
-| View mode | What it shows |
+| View | What it shows |
 | --- | --- |
-| Play view (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten the travel time to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change playback speed. |
+| Play (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten **Note time** under **Skin** to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change the speed. |
 | Time axis | Set the distance for one second of playback. At half speed, the gap between the same two notes doubles. This view also shows the time between hits across a STOP. |
-| Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and playback speed changes. |
+| Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and speed changes. |
 
-For **Play view reference BPM**, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF. For example, choose MAX to make the fastest passage easier to follow. OFF uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF.
+For **Reference BPM** under **Play options**, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF(150). For example, choose MAX to make the fastest passage easier to follow. OFF(150) uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF(150).
 
-![Player settings with Beat axis and With note density selected, followed by the Skin controls for dimensions and speed](img/manual/en/playback-viewer-settings.png)
+![Chart viewer with Beat axis and With note density selected, followed by the Play options and Skin settings](img/manual/en/playback-viewer-settings.png)
 
-In single play, choose which side of the keys shows the scratch (five- and seven-key charts) or both wheel directions (24-key charts). In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
+Use **Play side** to put the scratch of a five- or seven-key single-play chart on the left (1P) or right (2P) of the keys. On 24-key single-play charts, the same setting moves both wheel directions together. While a double-play chart is playing, the same field becomes **DP FLIP**. In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
 
-Choose the original key layout (default), MIRROR, RANDOM, or R-RANDOM. RANDOM and R-RANDOM show the current order using the original key numbers. Click the refresh button to the left of the numbers to draw a new order for that side. To keep an arrangement you like or change a few keys, switch to **Enter key order**. The field starts with the current arrangement and saves it for that side and key count.
+Choose the key arrangement under **Layout**. Single play and the left side of double play use **Layout**, and the right side of double play uses **DP right**. You can change **DP right** before playback and while a single-play chart is playing.
 
-Enter the original key numbers in the order you want to see them from left to right. For example, `1357246` on a seven-key chart places the original second key in the fifth lane. On a 24-key chart, separate the numbers with spaces or commas. Press Enter or move to another field to apply the order. Seeking and A–B looping preserve the current arrangement.
+| Layout | Order |
+| --- | --- |
+| Normal (default) / MIRROR | Show the original order or its mirror image. |
+| RANDOM | Shuffle all keys. |
+| R-RANDOM | Keep the key order but shift it, and optionally reverse it. On seven-key charts, choose one of 12 orders from the list. |
+| RANDOM(2356) | On seven-key charts, shuffle the original white keys (1, 3, 5, 7) into lanes 2, 3, 5, and 6 and the original black keys (2, 4, 6) into lanes 1, 4, and 7. |
+| SPLIT(1P) / SPLIT(2P) | On seven-key charts, shuffle the original black keys into the three left lanes and the white keys into the four right lanes. SPLIT(2P) puts the white keys in the four left lanes and the black keys in the three right lanes. Use the black-key and white-key lists to choose each order. |
+| Enter key order | Use the order you type. |
 
-**Show BGA** is on by default. The chart and BGA are centered together in the panel. You can swap their positions and choose square (default) or 16:9 under **BGA frame ratio**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+RANDOM, R-RANDOM, RANDOM(2356), and SPLIT show the current order using the original key numbers. On five- and seven-key charts, the original black keys (2, 4, 6) have a blue background and the white keys a gray one. Each song draws a new order. Click the refresh button on the left to draw a new order for that side only. An order you pick from the R-RANDOM or SPLIT lists applies only to the current playback. RANDOM(2356) and SPLIT work on seven-key charts only. Other charts use the normal layout.
+
+To keep an arrangement you like or change a few keys, switch to **Enter key order**. The field starts with the current arrangement and saves it for that side and key count. Enter the original key numbers in the order you want to see them from left to right. For example, `1357246` on a seven-key chart places the original second key in the fifth lane. On a 24-key chart, separate the numbers with spaces or commas. Press Enter or move to another field to apply the order. Seeking and A–B looping preserve the current arrangement.
+
+**BGA** is on by default. The chart and BGA are centered together in the panel. Use **Position** to place the BGA to the right (default) or left of the chart, and choose square (default) or 16:9 under **Aspect**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
 
 ### Adjusting the Chart Skin and Hit Effects
 
-Open **Player settings → Skin** to adjust the chart height, judgment line position, and scroll speed for each view. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to apply it.
+Open **Player settings → Skin** to adjust the lane height, judgment line position, and scroll speed for each view. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to apply it.
 
-White keys, black keys, and scratches or wheels have separate width settings. On PMS charts, odd-numbered lanes from the left use the white key width and even-numbered lanes use the black key width. On 10- and 14-key charts, you can also adjust the gap between the two sides (42 DIP by default). Set **Lane background intensity** and **Lane divider intensity** independently from 0% (black) to 100%. Changing the intensity preserves the divider width and the color of the center line on 48-key charts.
+In the **Play** view, **Note time** sets how many milliseconds a note takes to travel from the top to the judgment line. **Green number** beside it shows the same time as a green number (milliseconds × 3/5). Enter either value and the other follows. For example, a green number of 300 equals 500 ms. The Time axis and Beat axis views use the distance (DIP) per second or per beat.
+
+White keys, black keys, and scratches or wheels have separate width settings. On PMS charts, odd-numbered lanes from the left use the white key width and even-numbered lanes use the black key width. On 10- and 14-key charts, use **DP gap** to adjust the gap between the two sides (42 DIP by default). Set **Lane shade** and **Divider shade** independently from 0% (black) to 100%. Changing the shade preserves the divider width and the color of the center line on 48-key charts.
 
 You can adjust note width and thickness (6 DIP thick by default). Use **Notes** for keyboard charts and **PMS notes** for PMS charts. You can change both skins regardless of which chart is playing.
 
@@ -908,16 +921,16 @@ You can adjust note width and thickness (6 DIP thick by default). Use **Notes** 
 | Notes | Default (the initial setting) has a metallic sheen. Simple uses solid colors, Pastel uses soft colors and beveled edges, and Light has a bright center and a dark border. |
 | PMS notes | Default draws rounded notes at three times the usual thickness, with a white stripe between two bands of the button color. Read the hit at the bottom edge of the white stripe. Choose Simple(PMS) for a single band in the button color. With any of the four “(beat)” skins, odd-numbered lanes use white key colors and even-numbered lanes use black key colors, including on long notes. |
 | Hit explosion | Choose ninth (default) or the cyan Original effect. |
-| Held LN explosion | Smog-Star (default) repeats while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end. |
+| LN bomb | Smog-Star (default) repeats while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end. |
 | Judgment text | Tricolor (default) and Original show GREAT. Howan’s Default shows “すごーい！”. Tricolor and Default cycle through three colors. Their “Not glow” versions keep the first color. |
 
-In Play view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts center the judgment and combo together in each play area, even when extra digits extend beyond the lanes. With any judgment style, PMS shows a rainbow COOL!! centered over each button group hit (left, middle, or right). The white combo count appears below the most recently hit group.
+In the **Play** view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts center the judgment and combo together in each play area, even when extra digits extend beyond the lanes. With any judgment style, PMS shows a rainbow COOL!! centered over each button group hit (left, middle, or right). The white combo count appears below the most recently hit group.
 
-You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the size and vertical position of the judgment and combo. The hit explosion switch controls both types of explosions. Key beams and held long-note highlighting have separate switches. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed.
+You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the vertical offset and scale of the judgment and combo. **Bomb** controls both the hit explosion and the LN bomb. **Key beam** and **Highlight held LN** have separate switches. Turn the judgment display on or off with the **Judgment text** checkbox to the left of its skin list. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed.
 
 Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. These settings apply to all charts, and each view keeps its own speed. Your saved skins and dimensions carry over when you update the app. **Reset display settings** restores the current defaults, including the seek bar.
 
-![Play view with the judgment line at 80 percent. A simultaneous scratch and key hit lights up the explosions and key beams, with GREAT 28 centered above them.](img/manual/en/playback-hit-effects.png)
+![The Play view with the judgment line at 80 percent. A simultaneous scratch and key hit lights up the explosions and key beams, with GREAT 28 centered above them.](img/manual/en/playback-hit-effects.png)
 
 ### Finding and Looping a Dense Passage
 
