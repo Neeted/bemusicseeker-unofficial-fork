@@ -17,7 +17,7 @@ public sealed class PlaybackPanelAutoToggleTests
 {
     private const string PanelState = nameof(PlaybackPanelViewModel.PlayerPanelState);
 
-    /// <summary>D1: 既定（項目なし相当）とオフでは、シークバーの条件を満たしても閉じたままです。</summary>
+    /// <summary>D1: 自動開閉がオフのときは、シークバーの条件を満たしても閉じたままです。</summary>
     [TestMethod]
     public async Task DisabledSettingNeverOpensThePanel()
     {

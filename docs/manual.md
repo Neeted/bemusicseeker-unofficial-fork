@@ -297,7 +297,7 @@ Choose how to play charts from the list.
 
 | Player | When to use it |
 | --- | --- |
-| Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. Turn on **Open and close the panel automatically** to open the panel when playback starts and close it when playback ends. This setting is off by default. |
+| Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. **Open and close the panel automatically** is on by default. The panel opens when playback starts and closes when it ends. |
 | mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
 
@@ -869,7 +869,7 @@ Start a chart in the internal player. If the panel is compact, expand it with **
 
 **Expanded panel view** chooses whether the expanded panel shows the chart or only the artwork and song title. Each click of the **Expanded panel view** button on the control bar switches between **BMS player** (default) and **Sound only**. You can choose the same setting under [Playback](#playback) in the settings. Use **Sound only** to listen without drawing the chart.
 
-Turn on **Open and close the panel automatically** under [Playback](#playback) in the settings to open the panel when playback starts in the internal player and close it when playback ends. Pausing or moving to the next song does not close it. If you open or close the panel yourself during playback, it is not opened or closed automatically until that playback ends.
+By default, the panel opens when playback starts in the internal player and closes when playback ends. To disable this behavior, turn off **Open and close the panel automatically** under [Playback](#playback) in the settings. Pausing or moving to the next song does not close it. If you open or close the panel yourself during playback, it is not opened or closed automatically until that playback ends.
 
 ![Aurora Signal paused in measure 004, with the beat grid, BGA, and loop range on the note density bar](img/manual/en/playback-panel.png)
 

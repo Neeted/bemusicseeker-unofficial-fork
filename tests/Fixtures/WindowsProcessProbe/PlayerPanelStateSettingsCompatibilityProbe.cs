@@ -72,18 +72,18 @@ internal sealed class PlayerPanelStateSettingsCompatibilityProbe
         File.Delete(configPath);
         TestSettingsFactory.OpenSettings(configPath).Commit(
             (nameof(Settings.PlayerPanelExpandedView), PlayerPanelExpandedView.SOUND_ONLY),
-            (nameof(Settings.AutoTogglePlayerPanel), true));
+            (nameof(Settings.AutoTogglePlayerPanel), false));
 
         Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
         reloaded.Reload();
         Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, reloaded.PlayerPanelExpandedView);
-        Assert.IsTrue(reloaded.AutoTogglePlayerPanel);
+        Assert.IsFalse(reloaded.AutoTogglePlayerPanel);
         Assert.IsFalse(File.ReadAllText(configPath).Contains("BeMusicSeeker.Models.PlayerPanelExpandedView", StringComparison.Ordinal));
 
         File.Delete(configPath);
         Settings defaults = TestSettingsFactory.OpenSettings(configPath);
         Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, defaults.PlayerPanelExpandedView);
-        Assert.IsFalse(defaults.AutoTogglePlayerPanel);
+        Assert.IsTrue(defaults.AutoTogglePlayerPanel);
     }
 
     private static string GetPlayerPanelStateValue(XDocument document)

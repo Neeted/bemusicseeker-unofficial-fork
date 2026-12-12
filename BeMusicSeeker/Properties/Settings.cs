@@ -1090,7 +1090,7 @@ internal sealed class Settings : ApplicationSettingsBase
     /// <summary>内蔵プレイヤーの再生の一続きに合わせて、再生パネルを自動で開閉するかどうかです。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
+    [DefaultSettingValue("True")]
     public bool AutoTogglePlayerPanel
     {
         get => (bool)this[nameof(AutoTogglePlayerPanel)];

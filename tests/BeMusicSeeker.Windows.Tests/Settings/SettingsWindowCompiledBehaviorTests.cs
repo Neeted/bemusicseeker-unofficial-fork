@@ -365,22 +365,22 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 var bms = (RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer");
                 var soundOnly = (RadioButton)page.FindName("radioButtonExpandedViewSoundOnly");
                 var auto = (CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox");
-                Assert.IsTrue(bms.IsChecked == true && soundOnly.IsChecked != true && auto.IsChecked != true, "既定は BMSプレイヤーと自動開閉オフです。");
+                Assert.IsTrue(bms.IsChecked == true && soundOnly.IsChecked != true && auto.IsChecked == true, "既定は BMSプレイヤーと自動開閉オンです。");
                 Assert.AreEqual(Resources.Playback_expanded_view_bms_player, bms.Content);
                 Assert.AreEqual(Resources.Playback_expanded_view_sound_only, soundOnly.Content);
                 soundOnly.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                auto.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                auto.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Settings saved = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, saved.PlayerPanelExpandedView);
-                Assert.IsTrue(saved.AutoTogglePlayerPanel);
+                Assert.IsFalse(saved.AutoTogglePlayerPanel);
             });
 
             ShowPlaybackSettings(page =>
             {
                 Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewSoundOnly")).IsChecked == true);
                 Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer")).IsChecked != true);
-                Assert.IsTrue(((CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox")).IsChecked == true);
+                Assert.IsTrue(((CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox")).IsChecked == false);
             });
         });
     }

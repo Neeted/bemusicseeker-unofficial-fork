@@ -128,7 +128,7 @@ public sealed class PortableSettingsMigrationTests
         Assert.AreEqual(expected, (int)TestSettingsFactory.OpenSettings(path).PlayerPanelState);
     }
 
-    /// <summary>拡大時の表示を旧版の開閉の値から引き継がず、項目がなければ旧値が画像の指定でも既定の BMS_PLAYER になることを確認します。</summary>
+    /// <summary>拡大時の表示を旧版の開閉の値から引き継がず、項目がなければ旧値が画像の指定でも既定の BMS_PLAYER と自動開閉オンになることを確認します。</summary>
     [TestMethod]
     [DataRow("0")]
     [DataRow("1")]
@@ -143,7 +143,7 @@ public sealed class PortableSettingsMigrationTests
 
         Settings settings = TestSettingsFactory.OpenSettings(path);
         Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView);
-        Assert.IsFalse(settings.AutoTogglePlayerPanel);
+        Assert.IsTrue(settings.AutoTogglePlayerPanel);
     }
 
     /// <summary>拡大時の表示と自動開閉の設定を保存して読み直すと復元され、保存文字列に型の完全名を含まないことを確認します。</summary>
@@ -153,11 +153,11 @@ public sealed class PortableSettingsMigrationTests
         string path = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
         TestSettingsFactory.OpenSettings(path).Commit(
             (nameof(Settings.PlayerPanelExpandedView), PlayerPanelExpandedView.SOUND_ONLY),
-            (nameof(Settings.AutoTogglePlayerPanel), true));
+            (nameof(Settings.AutoTogglePlayerPanel), false));
 
         Settings restored = TestSettingsFactory.OpenSettings(path);
         Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, restored.PlayerPanelExpandedView);
-        Assert.IsTrue(restored.AutoTogglePlayerPanel);
+        Assert.IsFalse(restored.AutoTogglePlayerPanel);
         XElement section = GetSettingsSection(XDocument.Load(path));
         Assert.AreEqual("SOUND_ONLY", GetSettingValue(section, "PlayerPanelExpandedView"));
         Assert.IsFalse(File.ReadAllText(path).Contains("BeMusicSeeker.Models.PlayerPanelExpandedView", StringComparison.Ordinal));

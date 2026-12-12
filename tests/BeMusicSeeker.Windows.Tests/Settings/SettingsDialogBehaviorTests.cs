@@ -713,7 +713,7 @@ public sealed class SettingsDialogBehaviorTests
         SettingsDialogViewModel dialog = harness.Dialog;
         Assert.IsTrue(dialog.UseBmsPlayerExpandedView);
         Assert.IsFalse(dialog.UseSoundOnlyExpandedView);
-        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
+        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
 
         dialog.UseSoundOnlyExpandedView = true;
         Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
@@ -724,23 +724,23 @@ public sealed class SettingsDialogBehaviorTests
         panel.ToggleExpandedView();
         Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView, "パネル側で切り替えた後の値を設定画面が表示します。");
 
-        dialog.AutoTogglePlayerPanel = true;
-        Assert.IsTrue(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
-        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+        dialog.AutoTogglePlayerPanel = false;
+        Assert.IsFalse(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
+        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
 
         panelChanges.Clear();
         File.SetAttributes(path, FileAttributes.ReadOnly);
         try
         {
             dialog.UseSoundOnlyExpandedView = true;
-            dialog.AutoTogglePlayerPanel = false;
+            dialog.AutoTogglePlayerPanel = true;
         }
         finally { File.SetAttributes(path, FileAttributes.Normal); }
         Assert.AreEqual(2, failures.Count);
         Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
         Assert.IsFalse(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
         Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView);
-        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
         Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
     }
 
