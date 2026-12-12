@@ -39,6 +39,38 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.6.0.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>「メンテナンス」の「譜面ビューア未登録」で、導入済みの譜面を絞り込み、表示中の譜面をまとめて登録できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>譜面一覧の「移動」で、登録済みのBMSディレクトリ内の整理用フォルダへ楽曲フォルダごと移動できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>取り込み時に、サブフォルダの譜面が使う音源が楽曲フォルダ直下でのみ見つかる場合、譜面を直下へ移動します。ノーツのない譜面の拡張子を変更する設定も追加しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>内蔵プレイヤーで譜面とBGAを表示できます。再生パネルは既定で再生開始時に開き、終了時に閉じます。自動開閉は「設定」の「再生」でオフにできます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>外部プレイヤーに mBMplay と任意の実行ファイルを指定できます。uBMplay、BMIIDXView2015、LR2 との連携は非推奨になりました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>難易度表をHTMLファイルからも取り込めます。日時の読み取りに失敗しても取り込みを続けます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>譜面一覧とプレイリスト詳細に、ノーツ数に対するBPの割合を示す「BP%」列を追加しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>LR2IRの終了に伴い、個人成績の取得、順位の推定、T-SCORE・ΔMAX列、未送信表示と未送信フォルダを廃止しました。LR2の成績はローカルのスコアDBから表示します。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>Windowsの短縮名によるバックアップの取り違え、自動収集終了後の進捗表示、指数表記の拡張BPMを使う譜面の曲長計算の不具合を修正しました。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.5.0.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>
