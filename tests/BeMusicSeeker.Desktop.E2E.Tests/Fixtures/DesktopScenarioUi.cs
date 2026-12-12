@@ -209,6 +209,15 @@ internal static class DesktopScenarioUi
     [DllImport("user32.dll")]
     private static extern nint GetAncestor(nint window, uint flags);
 
+    /// <summary>UIAの論理ツリーと別のウィンドウに表示される要素について、画面上の点を覆う自プロセスのルートを取得します。</summary>
+    internal static nint OwnedRootAt(Point point, int ownedPid)
+    {
+        nint root = GetAncestor(WindowFromPoint(new POINT { X = point.X, Y = point.Y }), 2); // GA_ROOT
+        if (root == 0 || GetWindowThreadProcessId(root, out uint pid) == 0 || pid != (uint)ownedPid)
+        { throw new InvalidOperationException($"座標 {point} にテスト対象のウィンドウがありません。"); }
+        return root;
+    }
+
     /// <summary>cached所有情報とnative foregroundを照合し、外部window情報を収集せず実入力の前提を確認します。</summary>
     internal static void RequireOwnedForeground(int ownedPid, nint mainWindow, string phase, Action<string> step)
     {

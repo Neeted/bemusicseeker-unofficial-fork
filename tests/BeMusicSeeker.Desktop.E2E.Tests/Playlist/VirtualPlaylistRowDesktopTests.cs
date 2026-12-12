@@ -484,6 +484,9 @@ public sealed class VirtualPlaylistRowDesktopTests
     }
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out NativeRect rect);
+    [DllImport("user32.dll")]
     private static extern nint MonitorFromPoint(System.Drawing.Point point, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -542,6 +545,11 @@ public sealed class VirtualPlaylistRowDesktopTests
         WaitForVolume(visible: false, "同じ座標の再クリック");
 
         AutomationElement openedVolume = OpenByInvoke();
+        AutomationElement thumb = openedVolume.FindFirstDescendant(cf => cf.ByControlType(ControlType.Thumb))
+            ?? throw new InvalidOperationException("音量のつまみがありません。");
+        Rectangle bounds = thumb.BoundingRectangle;
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, $"音量のつまみの表示領域がありません: {bounds}");
+        var thumbPoint = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
         Rectangle popupBounds = PopupBounds();
         AssertPopupPlacement(popupBounds, playbackSettings.BoundingRectangle);
         AssertWheelStep(openedVolume);
@@ -557,9 +565,14 @@ public sealed class VirtualPlaylistRowDesktopTests
 
         Rectangle PopupBounds()
         {
-            AutomationElement root = desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
-                .First(candidate => candidate.FindFirstDescendant(cf => cf.ByAutomationId("PlaybackVolume")) is { IsOffscreen: false });
-            return root.BoundingRectangle;
+            // UIAではPopupの音量もMainWindowの子孫になるため、実際にクリックするつまみの位置から表示先を特定します。
+            nint popup = OwnedRootAt(thumbPoint, ownedPid);
+            Assert.AreNotEqual(session.Window.Properties.NativeWindowHandle.Value, popup,
+                $"音量のつまみ {thumbPoint} がメイン画面上にあります。");
+            Assert.IsTrue(GetWindowRect(popup, out NativeRect rect), "ポップアップの矩形を取得できません。");
+            var result = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            Assert.IsTrue(result.Contains(thumbPoint), $"ポップアップ {result} が音量のつまみ {thumbPoint} を含みません。");
+            return result;
         }
 
         // 実ポップアップがボタンのモニターの作業領域内にあり、ボタンと重ならず辺に接することを確認します。
@@ -575,17 +588,18 @@ public sealed class VirtualPlaylistRowDesktopTests
                 $"ポップアップ {popup} がボタンのモニターの作業領域 {work} に収まりません。");
             var overlap = Rectangle.Intersect(popup, button);
             Assert.IsTrue(overlap.Width <= 1 || overlap.Height <= 1, $"ポップアップ {popup} がボタン {button} と重なります。");
-            Assert.IsTrue(Math.Abs(popup.Bottom - button.Top) <= 2 || Math.Abs(popup.Top - button.Bottom) <= 2
-                || Math.Abs(popup.Left - button.Right) <= 2 || Math.Abs(popup.Right - button.Left) <= 2,
+            bool touchesHorizontalEdge = popup.Left < button.Right && button.Left < popup.Right
+                && (Math.Abs(popup.Bottom - button.Top) <= 2 || Math.Abs(popup.Top - button.Bottom) <= 2);
+            bool touchesVerticalEdge = popup.Top < button.Bottom && button.Top < popup.Bottom
+                && (Math.Abs(popup.Left - button.Right) <= 2 || Math.Abs(popup.Right - button.Left) <= 2);
+            Assert.IsTrue(touchesHorizontalEdge || touchesVerticalEdge,
                 $"ポップアップ {popup} がボタン {button} のどの辺にも接していません。");
         }
 
         // 音量のつまみを実クリックして、実ホイールの1段階が小刻み1つ分だけ値を動かし、逆回転で戻ることを確認します。
         void AssertWheelStep(AutomationElement slider)
         {
-            AutomationElement thumb = slider.FindFirstDescendant(cf => cf.ByControlType(ControlType.Thumb))
-                ?? throw new InvalidOperationException("音量のつまみがありません。");
-            Click(thumb, thumb.GetClickablePoint(), "音量のつまみをクリック");
+            Click(thumb, thumbPoint, "音量のつまみをクリック");
             IRangeValuePattern range = slider.Patterns.RangeValue.Pattern;
             double before = range.Value.Value;
             double up = before + range.SmallChange.Value <= range.Maximum.Value ? 1 : -1;
