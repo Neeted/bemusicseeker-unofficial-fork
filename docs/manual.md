@@ -1156,7 +1156,7 @@ With the keep-existing-files option enabled, disabling global output stops autom
 
 ### Import External Playlist
 
-Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose `Import playlists`. By default, external table HTML is limited to `10 MiB`; header and chart-data JSON are each limited to `100 MiB`. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)).
+Register multiple playlists together from the table list, URLs, local HTML pages, or JSON headers. Right-click the playlist tree root and choose `Import playlists`. By default, external table HTML is limited to `10 MiB`; header and chart-data JSON are each limited to `100 MiB`. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under `Advanced` → `Network` (see [Advanced Settings Reference](#advanced-settings-reference)).
 
 ![Import playlists](img/manual/en/playlist-import.png)
 
@@ -1164,7 +1164,11 @@ Register multiple playlists together from the table list, URLs, or JSON files. R
 | --- | --- |
 | Table list | Search by name, symbol, category, or part of a URL, then check the tables to import. |
 | Built-in tables | Check the [built-in difficulty estimates and recommendations](#built-in-difficulty-estimates-and-recommendations) to import. |
-| URL / file | Enter one table URL or JSON file path per line, then press `Add to selection`. The file picker appends a path to the input box. |
+| URL / file | Enter one table URL or file path per line, then press `Add to selection`. Use `Open difficulty table file` to append the path of a table page (`.html` or `.htm`) or a header (`.json`). |
+
+The table’s update time comes from `last_update`. If that field is missing or invalid, BeMusicSeeker reads `update`. Both the update time and the date a chart was added (`adddate`) accept eight-digit dates such as `20250102` and Unix timestamps of `883580400` seconds or more. Unix timestamps are converted to local time.
+
+Missing or invalid dates do not prevent import. New tables and charts use the import time when no valid date is available. Syncing preserves the dates added for existing charts.
 
 Use category checkboxes, or `All` in the table list, to select or clear all tables matching the display conditions. `Hide registered URLs` is ON by default. To also hide candidates whose names match existing tables, turn on `Hide matching names`.
 

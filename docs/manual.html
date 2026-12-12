@@ -1992,7 +1992,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Turning a playlist's <code>BMT OUTPUT</code> OFF removes its managed <code>.bmt</code> and registered URL at the next output. Before disabling output globally, enable <code>Keep existing .bmt files when output is disabled</code> if you want to preserve them.</p></div>
 <p>With the keep-existing-files option enabled, disabling global output stops automatic re-export while retaining the existing <code>.bmt</code> files and registered URLs.</p>
 <h3 id="import-external-playlist">Import External Playlist</h3>
-<p>Register multiple playlists together from the table list, URLs, or JSON files. Right-click the playlist tree root and choose <code>Import playlists</code>. By default, external table HTML is limited to <code>10 MiB</code>; header and chart-data JSON are each limited to <code>100 MiB</code>. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under <code>Advanced</code> → <code>Network</code> (see <a href="#advanced-settings-reference">Advanced Settings Reference</a>).</p>
+<p>Register multiple playlists together from the table list, URLs, local HTML pages, or JSON headers. Right-click the playlist tree root and choose <code>Import playlists</code>. By default, external table HTML is limited to <code>10 MiB</code>; header and chart-data JSON are each limited to <code>100 MiB</code>. Compressed responses are measured after decompression. You can change the limits, the fetch time limit, and the number of tables fetched at the same time under <code>Advanced</code> → <code>Network</code> (see <a href="#advanced-settings-reference">Advanced Settings Reference</a>).</p>
 <p><img alt="Import playlists" src="img/manual/en/playlist-import.png"/></p>
 <div class="table-scroll"><table>
 <thead>
@@ -2012,10 +2012,12 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </tr>
 <tr>
 <td>URL / file</td>
-<td>Enter one table URL or JSON file path per line, then press <code>Add to selection</code>. The file picker appends a path to the input box.</td>
+<td>Enter one table URL or file path per line, then press <code>Add to selection</code>. Use <code>Open difficulty table file</code> to append the path of a table page (<code>.html</code> or <code>.htm</code>) or a header (<code>.json</code>).</td>
 </tr>
 </tbody>
 </table></div>
+<p>The table’s update time comes from <code>last_update</code>. If that field is missing or invalid, BeMusicSeeker reads <code>update</code>. Both the update time and the date a chart was added (<code>adddate</code>) accept eight-digit dates such as <code>20250102</code> and Unix timestamps of <code>883580400</code> seconds or more. Unix timestamps are converted to local time.</p>
+<p>Missing or invalid dates do not prevent import. New tables and charts use the import time when no valid date is available. Syncing preserves the dates added for existing charts.</p>
 <p>Use category checkboxes, or <code>All</code> in the table list, to select or clear all tables matching the display conditions. <code>Hide registered URLs</code> is ON by default. To also hide candidates whose names match existing tables, turn on <code>Hide matching names</code>.</p>
 <p>Selections stay on the right when you change tabs or search conditions. Use <code>Remove</code> for individual items or <code>Clear all</code> for the whole selection. Review the selection, then press <code>Import</code>.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Items marked <code>Same URL</code> are skipped. <code>Matching name</code> warns of a possible duplicate name; the item is skipped if the loaded table name duplicates another table. Check the result dialog for skipped or failed items.</p></div>

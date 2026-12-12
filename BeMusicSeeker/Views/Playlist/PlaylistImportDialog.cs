@@ -85,20 +85,20 @@ public partial class PlaylistImportDialog : ThemedWindow
 
     private static void TryLogPickerFailure(Exception exception)
     {
-        try { Ribbit.Logging.NLogWrapper.FileLogger?.Error(exception, "Playlist import JSON picker failed."); }
+        try { Ribbit.Logging.NLogWrapper.FileLogger?.Error(exception, "Playlist import file picker failed."); }
         catch { /* 診断先の失敗で元の入力やpicker結果を変更しません。 */ }
     }
 
-    /// <summary>JSON pickerの受理結果だけを入力へ追記し、失敗原因を呼出元へ返します。</summary>
+    /// <summary>難易度表ファイルの選択で受理結果だけを入力へ追記し、失敗原因を呼出元へ返します。</summary>
     internal async Task HandleOpenLocalFileAsync()
     {
         UiFilePickerResult result = await dialogService.PickFileAsync(new UiFilePickerRequest(
-            BeMusicSeeker.Properties.Resources.Open_PlaylistHeader,
-            filter: BeMusicSeeker.Properties.Resources.Json_file_exts,
+            BeMusicSeeker.Properties.Resources.Open_PlaylistTable,
+            filter: BeMusicSeeker.Properties.Resources.Playlist_table_file_exts,
             defaultExtension: ".json", owner: this));
         if (result == null)
         {
-            throw new InvalidOperationException("Playlist JSON picker returned no result.");
+            throw new InvalidOperationException("Playlist file picker returned no result.");
         }
 
         if (result.Status is UiDialogStatus.CancelledByUser or UiDialogStatus.ClosedByUser)
@@ -108,7 +108,7 @@ public partial class PlaylistImportDialog : ThemedWindow
 
         if (result.Status != UiDialogStatus.Accepted)
         {
-            throw new InvalidOperationException("Playlist JSON picker failed: " + result.Status, result.Error);
+            throw new InvalidOperationException("Playlist file picker failed: " + result.Status, result.Error);
         }
 
         if (DataContext == null)

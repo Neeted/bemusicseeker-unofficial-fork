@@ -24,14 +24,7 @@ beatorajaに登録した難易度表URLを、プレイリストとBMT出力の�
 
 確認後、既存表のページURLまたは絶対ヘッダーURLとの一致を調べます。一致する表は再取得せず、順序の反映だけを行います。未登録URLは通常の外部表取得を試み、失敗時は既存の受付条件で対応するBMTキャッシュから復元します。
 
-JSONの日時は[JSON日時の読取り](storage-and-export.md#json日時の読取り)の方針で読みます。この入口では、方針の違いがBMTキャッシュからの復元にも及びます。
-
-| 取得元 | 方針 | 日時が不適合な場合 |
-| --- | --- | --- |
-| URLからの初回取込み | `Compatible` | その日時だけを省略し、採用行をすべて保つ。古いBMTキャッシュへは戻さない。 |
-| ローカルJSONの初回取込み | `Strict` | ヘッダー・データのどちらが原因かを識別し、有効なキャッシュがあっても復元せず、保存前に止める。 |
-
-既存のUI訂正要求、独立した他表の登録、既存表、URL順と所有規則は保持します。
+URL・ローカルファイルとも[JSON日時の読取り](storage-and-export.md#json日時の読取り)に従います。日時が不適合でもその値だけを省略し、取得した全採用行を保持します。日時を理由に取込みを中止したりBMTキャッシュから復元したりしません。
 
 外部取得は通常の再読込みと同じ上限で並列化します。取得後に元のURL順へ戻し、DB登録、重複名の解消、表示集合、参照、URL補完、BMTの出力と終端をまとめて進めます。DBと表示の変更は並列化しません。進捗は、URL取得だけでなく登録・参照・順序反映・完了処理も含みます。
 
@@ -39,7 +32,7 @@ JSONの日時は[JSON日時の読取り](storage-and-export.md#json日時の読�
 
 #### 一致・取得・復元の分岐
 
-`Strict` のローカルJSON初回で日時が不適合になった対象を除き、一つのURLについて取得元を選び、既存表またはDB登録候補へ振り分けるまでを示します。矢印は判定と処理の順です。外部取得は上限内で並列化できますが、DB登録・参照更新・順序反映の成否はこの図に含めません。
+一つのURLについて取得元を選び、既存表またはDB登録候補へ振り分けるまでを示します。矢印は判定と処理の順です。外部取得は上限内で並列化できますが、DB登録・参照更新・順序反映の成否はこの図に含めません。
 
 ```mermaid
 flowchart TB
@@ -62,7 +55,7 @@ BMTからの復元は、この入口で規定した経路だけです。取得�
 
 ### キャッシュからの復元
 
-検索するファイル名は、設定に書かれた元のURLのSHA-256に `.bmt` を付けたものです。表名、タグ、フォルダ・譜面・コースを復元し、譜面の `title`、`artist`、`md5`、`sha256`、`url`、`appendurl`、`org_md5` を引き継ぎます。DBへ直接書かず、合成したヘッダー・データのJSONを、常に `Compatible` を明示した `LoadHeaderJSON` / `LoadDataJSON` へ渡します。BMTの読取りが採用していない日時の項目は新たに渡さず、元の操作の日時の方針も継承しません。
+検索するファイル名は、設定に書かれた元のURLのSHA-256に `.bmt` を付けたものです。表名、タグ、フォルダ・譜面・コースを復元し、譜面の `title`、`artist`、`md5`、`sha256`、`url`、`appendurl`、`org_md5` を引き継ぎます。DBへ直接書かず、合成したヘッダー・データのJSONを、共通の `LoadHeaderJSON` / `LoadDataJSON` へ渡します。BMTの読取りが採用していない日時の項目は新たに渡しません。
 
 非数値のフォルダ所属も保持し、数値を抽出できない所属の `level` は null にします。合成JSONでは `folder` と、明示的な null を含む `org_level` を渡し、数値所属との混在や、同じハッシュの異なる所属を保ちます。通常の登録・DB保存・読戻しでも所属と nullable な `level` を維持し、BMTの再出力では各フォルダへ所属を引き継ぎます。
 
@@ -93,7 +86,7 @@ BMT出力を無効から有効へ切り替える際、有効なbeatorajaルー�
 | 実storeのモード別出力名検査・Unicode実名と成功分の登録 | [`PlaylistWorkspaceViewModel.BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs) | `PlaylistWorkspaceExternalSourceTests.StartBeatorajaTableUrlImport_NewTablePublishesOwnedProgressAndSuccessfulSummary` はスタンドアロンのUnicode実名・ASCIIタグを実DB・実gzipの曲集合と元URL・管理台帳・config登録まで照合する。`StartBeatorajaTableUrlImport_Lr2ModeRejectsOnlyEmptyOutputNameAndImportsValidTable` はWorkspaceと異なる実storeのLR2モードで対象別失敗と正常表の保存・実出力・元URL順を担う。登録本体のモード×単表・一括の検査は `BmsPlaylistMigrationAndRegistrationTests.ExternalTableRegistration_EmptyDerivedOutputNameUsesCapturedMode` へ分担する。 |
 | キャッシュ復元の非数値所属・nullable level・同hashの別所属 | [`BeatorajaBmtTableImportService`](../../../BeMusicSeeker/Models/Playlist/BeatorajaBmtTableImportService.cs) | [`BmtTableExportServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmtTableExportServiceTests.cs) の `BeatorajaBmtTableImportService_CreateTable_PreservesMembershipsAndNullableLevels` は、共通タグの非数値二所属とタグなし数値混在を実JSON変換・解析後のhash/所属/level集合で確認する。既存の `BeatorajaBmtTableImportService_LoadCachedTable_RestoresTableWithConfigRawUrl` は数値level・実gzip・属性・コース・生URLを担い、一般JSONのnull・受理範囲は既存の `BMSTableLoadTests` へ分担する。 |
 | BMT復元から通常登録・保存・読戻し・再生成への接続 | [`PlaylistWorkspaceViewModel.BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs)、[`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) | [`PlaylistWorkspaceExternalSourceTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs) の `StartBeatorajaTableUrlImport_CachedNonnumericMembershipsSurvivePersistenceAndReexport` はloopback HTTP 404からUnicode実名の実gzipを復元する一例。復元成功と外部同期失敗STATUSを区別し、実名・タグ・同hashの非数値二所属・数値一所属を登録モデル、新しいreadonly DB接続、通常DB読戻し、実BMT再生成で確認する。levelはモデルとDB、BMTは所属とhashを観測する。設定URLと異なる元cacheおよび再生成前のファイル除去により、既存ファイル残存だけの成功を防ぐ。取得元の終了後も再取込みは既存一致となり、同一IDと保存内容を保持する。実取込みTaskの結果の要約（件数・結果の種別と順序・例外）と窓口へ届いた要約の本文、残余Taskを回収し、store/library・HTTP・一時領域を解放する。 |
-| 混合対象の実取込み・日時方針・BMT復元境界と終端 | [`PlaylistWorkspaceViewModel.BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs) | `PlaylistWorkspaceExternalSourceTests.StartBeatorajaTableUrlImport_NewTablePublishesOwnedProgressAndSuccessfulSummary` は通常成功・既存一致・通常取得失敗・順序・ID/所属・管理台帳/config/管理外BMT・通信中Busyと進捗・実Task終端を担う。取込み結果の件数・種別・順序・例外は、実終端のTaskが返す要約で確認する。日時は別の `StartBeatorajaTableUrlImport_InvalidOptionalDatesKeepExternalRowsAndStrictLocalCacheBoundary` へ分担し、有効cacheがあるURLのheader/data不適合でも外部全行を保存し、Strictのlocal JSON初回は復元せず拒否する。`StartBeatorajaTableUrlImport_CachedNonnumericMembershipsSurvivePersistenceAndReexport` は404の実gzip復元・DB・再出力と404 STATUSの対照を維持する。BMT readerのCompatible接続は静的確認し、現在転送しない日時fieldのためのtestは加えない。日時の文法・診断・通常取込/再取得は[保存仕様](storage-and-export.md#実装とテストの対応)へ分担する。 |
+| 混合対象の実取込み・日時方針・BMT復元境界と終端 | [`PlaylistWorkspaceViewModel.BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs) | `PlaylistWorkspaceExternalSourceTests.StartBeatorajaTableUrlImport_NewTablePublishesOwnedProgressAndSuccessfulSummary` は通常成功・既存一致・通常取得失敗・順序・ID/所属・管理台帳/config/管理外BMT・通信中Busyと進捗・実Task終端を担う。取込み結果の件数・種別・順序・例外は、実終端のTaskが返す要約で確認する。日時は別の `StartBeatorajaTableUrlImport_InvalidOptionalDatesKeepExternalRowsWithoutRestoringCache` へ分担し、有効なキャッシュがあってもURL・ローカルJSONともに日時不適合の行を含めて取得元の全行を保存する。`StartBeatorajaTableUrlImport_CachedNonnumericMembershipsSurvivePersistenceAndReexport` は404の実gzip復元・DB・再出力と404 STATUSの対照を維持する。BMT readerの共通読取りへの接続は静的確認し、現在転送しない日時fieldのためのtestは加えない。日時の文法・診断・通常取込/再取得は[保存仕様](storage-and-export.md#実装とテストの対応)へ分担する。 |
 | 順序と台帳・設定URL同期 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) | [`BmsPlaylistCustomFolderOutputTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) / [`BmsPlaylistCustomFolderOutputTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) |
 
 ## 関連資料

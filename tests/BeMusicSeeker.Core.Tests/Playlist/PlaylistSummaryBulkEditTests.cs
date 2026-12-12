@@ -37,7 +37,7 @@ public sealed class PlaylistSummaryBulkEditTests
             string path = CreateTempSongDbPath(databaseScope, directory); PlaylistPersistenceRepository.EnsureSchema(databaseScope, path);
             string header = Path.Combine(directory, "header.json"), data = Path.Combine(directory, "data.json");
             File.WriteAllText(header, "{\"name\":\"External name\",\"symbol\":\"EX\",\"last_update\":\"invalid header\",\"data_url\":\"data.json\"}");
-            File.WriteAllText(data, "[{\"title\":\"external row\",\"adddate\":1700000000}]");
+            File.WriteAllText(data, "[{\"title\":\"external row\",\"adddate\":1700000000000}]");
             Settings settings = TestSettingsFactory.CreateIsolatedSettings(values => { values.OperationModeLR2DB = false; values.EnablePlaylistUrlCompletion = false; });
             playlist = new TestBmsPlaylist(databaseScope, path, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false }, settings: settings, uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };

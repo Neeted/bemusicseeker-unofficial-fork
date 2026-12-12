@@ -3022,9 +3022,6 @@ public class Resources
     /// <summary>ENTRY LEVELの固定数値入力形式を案内します。</summary>
     public static string Error_PlaylistEntryLevelFormat => ResourceManager.GetString("Error_PlaylistEntryLevelFormat", resourceCulture);
 
-    /// <summary>採用日時の欄名、固定形式と元データ訂正後の再実行を案内します。</summary>
-    public static string Error_PlaylistJsonDateFormat => ResourceManager.GetString("Error_PlaylistJsonDateFormat", resourceCulture);
-
     /// <summary>ヘッダーの解析に失敗しました。</summary>
     public static string Error_PlaylistHeaderParseFailed => ResourceManager.GetString("Error_PlaylistHeaderParseFailed", resourceCulture);
 
@@ -3067,8 +3064,11 @@ public class Resources
     /// <summary>SQLファイル(*.sql)|*.sql</summary>
     public static string Sql_file_exts => ResourceManager.GetString("Sql_file_exts", resourceCulture);
 
-    /// <summary>ヘッダーファイルを開く</summary>
-    public static string Open_PlaylistHeader => ResourceManager.GetString("Open_PlaylistHeader", resourceCulture);
+    /// <summary>難易度表ファイルを開く</summary>
+    public static string Open_PlaylistTable => ResourceManager.GetString("Open_PlaylistTable", resourceCulture);
+
+    /// <summary>難易度表のJSON・HTMLをまとめて、または形式別に選択するフィルターです。</summary>
+    public static string Playlist_table_file_exts => ResourceManager.GetString("Playlist_table_file_exts", resourceCulture);
 
     /// <summary>プレイリストデータを保存</summary>
     public static string Save_PlaylistBackup => ResourceManager.GetString("Save_PlaylistBackup", resourceCulture);

@@ -560,46 +560,35 @@ JSON出力では、専用のウィンドウでヘッダーとデータの保存�
 
 #### JSON日時の読取り
 
-JSONの日時は、読取りの操作元によって、厳格（`Strict`）または互換（`Compatible`）の方針で読みます。他の仕様はこの節を正本として参照します。
+モデルの直接読取り、URL・ローカルファイル（HTML・JSON）の初回取込み、再読込み・同期、外部プロパティの初期化、BMTの合成JSONに共通の規則を使います。BMTから転送する項目は[Table URL取込み](table-url-import.md#キャッシュからの復元)に従います。
 
-| 方針 | 操作元 |
-| --- | --- |
-| `Strict` | モデルの直接の読取りと、ローカルJSONの初回取込み。ローカルJSONからHTTPのデータを読む場合も含む。 |
-| `Compatible` | URLからの初回取込み、登録済みのfile・httpの再読込み・同期、外部プロパティの初期化、BMTの読取り。 |
-
-初回か再取得かは、呼出し元が一時的な引数で渡します。初回の元の指定と、既存の本文のJSON分類から、ヘッダーの解析前に一度決めます。設定の継承、既存の表の有無、転送先、ヘッダー・データの参照先では切り替えません。BMTの読取りがこの方針を受け渡す範囲は[Table URL取込み](table-url-import.md#キャッシュからの復元)に従います。
-
-両方針は、Gregorian・Invariantで値全体が一致する次の書式を読みます。
+前後の空白を除き、Gregorian・Invariantで値全体が一致する次の書式を読みます。
 
 - `yyyy/M/d`、`yyyy/M/d H:m:s`、オフセットが直結した `yyyy/M/d H:m:szzz`
 - ISOの日付 `yyyy-MM-dd`
 - T区切りの秒までの日時（小数0～7桁、オフセットなし・`Z`・`±HH:mm`）
-
-オフセットなしの値は `Unspecified` の壁時計として、オフセット付きの値は `DateTimeOffset.LocalDateTime` へ変換して、tickを保ちます。オフセットの前の空白は受理しません。
-
-`Compatible` だけは、前後の空白を除いたうえで、次の書式も読みます。
-
 - `yyyy.M.d`
 - 8桁のASCII文字列、または8桁の整数トークンの `yyyyMMdd`
 - 秒が0の `yyyy/M/d H:m`
 - 4桁の年が末尾にあるスラッシュ・ドット区切りの日付。日月順・月日順の有効な候補が同じ一日に定まる場合だけ採用する。
 - `yyyy/M/d (曜日)`。曜日は日・月・火・水・木・金・土、またはSun・Mon・Tue・Wed・Thu・Fri・Satで、日付と一致する場合だけ採用する。
 
-曖昧な月日順、2桁の年、10桁の数値、小数・指数のトークン、任意の文章からの抽出、範囲外の値、7桁を超える小数の丸めは受理しません。
+オフセットなしの値は `Unspecified` の壁時計として、オフセット付きの値は `DateTimeOffset.LocalDateTime` へ変換して、tickを保ちます。オフセットの前の空白は受理しません。
 
-検査するのは、実際に採用する `last_update` と、行の `adddate` だけです。空・null・省略は既定値を保ち、入力の `output_date` と採用しない行は検査しません。不適合な値の扱いは方針で異なります。
+8桁の年月日と重ならない `883580400`（日本時間1998年1月1日0時）以上の整数トークンまたはASCII数字列は、UTCとローカル日時の両方で表現できる場合にUnix秒としてローカル日時へ変換します。ミリ秒への読み替えはしません。
 
-| 方針 | 不適合な日時の扱い |
-| --- | --- |
-| `Strict` | 正常な先行行を含む一つの表を、保存前に止める。既存のヘッダー・データの分類と、画面の訂正要求を保つ。 |
-| `Compatible` | 日時の代入だけを省略し、採用する全行と他の値を保持する。新規の項目は生成時の現在時刻、既存の項目は統合で旧adddate・memoを保つ。日時を理由とする画面通知、失敗STATUS、失敗の結果記録は作らない。 |
+曖昧な月日順、2桁の年、小数・指数のトークン、任意の文章からの抽出、範囲外の値、7桁を超える小数の丸めは受理しません。
+
+表は有効な `last_update` を優先し、未指定・無効の場合だけ `update` を読みます。行は `adddate` を読みます。入力の `output_date` と採用しない行は検査しません。空・null・省略・不適合は未指定とし、日時の代入だけを省略します。採用する全行と他の値を保持し、日時による画面通知、失敗STATUS、失敗の結果記録は作りません。
+
+未指定の新規表は登録時、未指定の新規項目は生成時の現在時刻を使います。登録済みの項目は取得元の日時が有効でも、統合で旧adddate・memoを保ちます。
 
 表の更新日時は、既知のヘッダー・データの差だけで進み、ハッシュの初期化・移行・項目の指紋の差だけでは進めません。日時以外の構文・取得・DB・内部故障の停止範囲は変えません。
 
 日時の不適合は、既存の診断窓口から、文書ごとの警告へ集約します。
 
 - 表、操作、元の取得元、実際の文書URI、項目、トークンの型、最初に現れた行の位置・識別値、理由を追えるようにします。
-- 文字列はTrim前のデコード済みの値、数値はInvariantの値を記録します。項目・型・値が同じものは最初の出現と件数にまとめ、異なる値を件数の上限で捨てません。`Strict` で拒否した元の値も同じ診断へ残します。
+- 文字列はTrim前のデコード済みの値、数値はInvariantの値を記録します。項目・型・値が同じものは最初の出現と件数にまとめ、異なる値を件数の上限で捨てません。
 - JSONの字句の完全な再現は保証しません。診断先の故障で、本来の読取り結果を変えません。集計は文書の中だけで保持します。
 
 元のDOMの日時・未知のキーは削除・書換えしません。ヘッダーの生のSHA-256、既存のDOMの再出力による比較用ハッシュ、データ原文全体のハッシュの規則と、同じ原文の未変更の省略を保ちます。未知のキーの新たなDB保存・出力の保証や、既存DBの全件の日時補正は加えません。
@@ -727,7 +716,7 @@ LR2連携での旧配置の整理と、スタンドアロンでの扱いは[LR2�
 | JSON出力のデータ参照・既存参照の優先・正本の保持 | [`PlaylistWorkspaceViewModel.PlaylistExport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistExport.cs)、`BMSTable.HeaderToJson` | `PlaylistWorkspacePersistenceCommandTests.PlaylistWorkspaceExportPlaylistTableAsync_WritesJsonAndPreservesDataUrl`: 同じディレクトリ・別ディレクトリの同名・予約文字で、出力した参照が選んだデータへ解決されること。[`PlaylistWorkspacePersistenceCommandTests`（Compatibility）](../../../tests/BeMusicSeeker.Compatibility.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) の `PlaylistWorkspaceExportPlaylistTableAsync_DifferentDriveWritesAbsoluteFileReference`: 別ドライブでの `file:` の絶対URI。`PlaylistWorkspaceExportPlaylistTableAsync_PreservesExistingDataReference`: 既存の非空参照の優先と、シリアライズ中・終端後の正本URLの保持。 |
 | JSON出力の旧内容の保全・書込み順・部分状態と通知の故障 | [`PlaylistWorkspaceViewModel.PlaylistExport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistExport.cs)、[`AtomicFileWriter`](../../../BeMusicSeeker/Models/Utils/FileOperations/AtomicFileWriter.cs) | [`PlaylistWorkspacePersistenceCommandTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs): 置換を失敗させ、新ヘッダーと旧データ、旧ヘッダーと未着手のデータ、初回失敗で不完全なファイルがないこと。元原因・段階・保存先、部分失敗の通知、表示・診断の故障後の終端と次の出力。一時ファイルの細かな失敗と主原因・残存パスの保持は [`AtomicFileWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/AtomicFileWriterTests.cs) が分担する。 |
 | 見出し・項目の型と不正なJSONの失敗 | [`BMSTable`](../../../BeMusicSeeker/Models/Playlist/BMSTable.cs) | [`BMSTableLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BMSTableLoadTests.cs)。 |
-| JSON日時の文法・tick・診断・方針の選択 | [`PlaylistJsonDate`](../../../BeMusicSeeker/Models/Playlist/PlaylistJsonDate.cs)、`BMSTable`、`BMSTableEntry`、`PlaylistExternalSyncOwner` | `BMSTableLoadTests` の `LoadJson_DatePoliciesPreserveFixedGrammarTicksAndOffset`、`LoadJson_CompatibleAcceptsOnlyUnambiguousAdditionalDates`、`LoadJson_CompatibleOmitsInvalidDatesWithoutDroppingRows`、`LoadJson_CompatibleDateGrammarIsIndependentOfCultureAndCalendar`、`LoadJson_DateWarningsKeepEveryDecodedValueAndOriginalHashes`: 文法・トークン・文化圏・元の値の集約・独立したハッシュ。`PlaylistWorkspaceExternalSourceTests.TryStartPlaylistImport_DatePolicyFollowsOriginalSourceAndBodyKind`: 初回取込みの方針の選択。`TryStartPlaylistImport_NewExternalTablePreservesFourDigitAddDateInDatabase`: `Strict` の拒否・訂正後の成功とDBの1tick。 |
+| JSON日時の文法・tick・診断・取込み経路 | [`PlaylistJsonDate`](../../../BeMusicSeeker/Models/Playlist/PlaylistJsonDate.cs)、`BMSTable`、`BMSTableEntry`、`PlaylistExternalSyncOwner` | `BMSTableLoadTests` の `LoadJson_PreservesFixedGrammarTicksAndOffset`、`LoadJson_CompatibleAcceptsOnlyUnambiguousAdditionalDates`、`LoadJson_CompatibleOmitsInvalidDatesWithoutDroppingRows`、`LoadJson_CompatibleDateGrammarIsIndependentOfCultureAndCalendar`、`LoadJson_DateWarningsKeepEveryDecodedValueAndOriginalHashes`: 文法・トークン・文化圏・元の値の集約・独立したハッシュ。`PlaylistWorkspaceExternalSourceTests.TryStartPlaylistImport_ReadsDatesAcrossSources` は各経路の初回登録とDBを、`BMSTableLoadTests.LoadJson_UnixSecondsAndUpdatePriority` と `LoadJson_UnixSecondsRequireRepresentableLocalTime` はUnix秒の上下限と更新日時の優先順を確認する。`TryStartPlaylistImport_NewExternalTablePreservesFourDigitAddDateInDatabase`: 通常名・空名の登録とDBの1tick。 |
 | 登録済みの表の同期・再取得・外部属性の初期化での日時 | `PlaylistExternalSyncOwner`、`PlaylistWorkspaceViewModel.PlaylistSummaryBulkEdit` | `PlaylistExternalFailureBoundaryTests.ExternalSync_CompatibleDatesPreserveAdoptedRowsAndLocalState`: 全行・DB・旧ローカル値の保持と、STATUS・結果記録を失敗にしないこと。`ExternalLoad_CompatibleDateWarningsUseExistingPortWithoutFailure`: 診断窓口とログの故障。`BmsPlaylistExternalReloadTests.ReloadPlaylistTargetsAsync_InvalidDatesKeepLocalValuesAndSkipUnchangedWrites`: ハッシュ初期化での日時の維持と、同じ原文での無書込み。`PlaylistSummaryBulkEditTests.BulkExternalProperties_InvalidOptionalDatesStillInitializeNameAndSymbol`: 外部属性の初期化。BMTの境界は[Table URL取込みの対応表](table-url-import.md#実装とテストの対応)が分担する。 |
 | SQLバックアップの値・型・所属と旧世代の保全 | [`LR2SongDBExtended`](../../../BeMusicSeeker/Models/LR2/LR2SongDBExtended.cs)、[`PlaylistPersistenceRepository`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs) | [`PlaylistSchemaMigrationTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSchemaMigrationTests.cs): 三表の往復、二つの文化圏、途中のSQL失敗、対象外の表の保全。 |
 | バックアップの公開結果と任意通知、復元の終了許可 | [`PlaylistWorkspaceViewModel.PlaylistBackup`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistBackup.cs)、[`PlaylistWorkspaceViewModel.PlaylistRestore`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistRestore.cs) | [`PlaylistWorkspacePersistenceCommandTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) / [`PlaylistWorkspacePersistenceCommandTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) の `PlaylistWorkspaceBackupPlaylistAsync_PublishesSuccessWarningAndFailureReceipts`: 既存内容の保護と結果通知。`PlaylistWorkspaceRestorePlaylistBackupAsync_AwaitsUiCompletionAndRejectsCompetingWrites`: 必須UIの終端、通知前のP解放、任意のURL補完の予約の失敗。`PlaylistWorkspaceRestorePlaylistBackupAsync_UiApplyFailureKeepsCommittedDatabaseAndOldCollection`: 確定後の失敗と終了の拒否。`PlaylistWorkspaceRestorePlaylistBackupAsync_RollsBackInvalidDumpAndReleasesLock`: 不正なSQLの巻戻しと次の保存。`PlaylistWorkspaceRestorePlaylistBackupAsync_ReportsReadFailureWithoutAuthorizingExit`: 読取り失敗後の保持、終了不可、通知前のLとPの解放。画面のボタンと閉鎖は[設定画面の対応表](../runtime/settings.md#実装とテストの対応)が分担する。 復元の失敗で BMT 出力の失敗が先に集まっていても、復元の失敗の通知を補い、BMT の警告と両方を表示すること: [PlaylistWorkspacePersistenceCommandTests（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) の `PlaylistRestore_BmtOutputFailureDoesNotSuppressTheRestoreFailureNotice` |

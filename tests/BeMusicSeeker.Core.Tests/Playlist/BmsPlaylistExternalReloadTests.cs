@@ -268,15 +268,15 @@ public sealed partial class BmsPlaylistExternalReloadTests
             string path = CreateTempSongDbPath(databaseScope, directory); PlaylistPersistenceRepository.EnsureSchema(databaseScope, path);
             string headerPath = Path.Combine(directory, "header.json"), dataPath = Path.Combine(directory, "data.json");
             string header = "{\"name\":\"Hash dates\",\"last_update\":\"bad A\",\"data_url\":\"data.json\",\"unknown\":19}";
-            const string data = "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Keep\",\"adddate\":1700000000,\"unknown\":23}]";
+            const string data = "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Keep\",\"adddate\":1700000000000,\"unknown\":23}]";
             File.WriteAllText(headerPath, header); File.WriteAllText(dataPath, data);
             testSettings.EnablePlaylistUrlCompletion = false; testSettings.OperationModeLR2DB = false;
             playlist = new TestBmsPlaylist(databaseScope, path, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false }, settings: testSettings, uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };
             playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { tasks.Enqueue(Task.Run(work)); return true; };
             var seed = new BMSTable();
-            seed.LoadHeaderJSON(header, PlaylistJsonDatePolicy.Compatible, __header_url: new Uri(headerPath));
-            seed.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible);
+            seed.LoadHeaderJSON(header, __header_url: new Uri(headerPath));
+            seed.LoadDataJSON(data);
             seed.playlist_id = 7920; seed.header_sha256 = null; seed.data_sha256 = null; seed.is_bmt_output = false;
             DateTime originalUpdate = new(2020, 2, 3, 4, 5, 6), originalAdd = new(2019, 1, 2, 3, 4, 5);
             seed.last_update = originalUpdate; seed.entries.Single().adddate = originalAdd; seed.entries.Single().memo = "Keep memo";

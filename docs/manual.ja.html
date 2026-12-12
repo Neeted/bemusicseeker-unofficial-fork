@@ -1994,7 +1994,7 @@ BMS SEARCH が有効な場合、ほかの取得候補から譜面や必要な本
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>BMT OUTPUT</code> を OFF にした表の管理対象 <code>.bmt</code> と登録 URL は、次回出力時に削除されます。全体の出力を OFF にする際、既存出力を残したい場合は先に <code>.bmt出力を無効化しても既存ファイルを削除しない</code> を ON にしてください。</p></div>
 <p>既存ファイルを残す設定で全体出力を OFF にすると、自動再出力だけを止め、既存 <code>.bmt</code> と登録 URL を引き続き使えます。</p>
 <h3 id="外部プレイリストのインポート">外部プレイリストのインポート</h3>
-<p>難易度表リスト、URL、JSONファイルから、複数のプレイリストをまとめて登録できます。プレイリストツリーのルートを右クリックし、<code>プレイリストをインポート</code> を選びます。既定では、外部表のHTMLは <code>10 MiB</code>、ヘッダーと譜面データのJSONは各 <code>100 MiB</code> まで読み込めます。圧縮された応答は展開後のサイズで判定します。上限、取得期限、同時に取得する表の数は <code>詳細設定</code> → <code>通信</code> で変更できます（<a href="#詳細設定の参照表">詳細設定の参照表</a>）。</p>
+<p>難易度表リスト、URL、ローカルのHTMLやヘッダーJSONから、複数のプレイリストをまとめて登録できます。プレイリストツリーのルートを右クリックし、<code>プレイリストをインポート</code> を選びます。既定では、外部表のHTMLは <code>10 MiB</code>、ヘッダーと譜面データのJSONは各 <code>100 MiB</code> まで読み込めます。圧縮された応答は展開後のサイズで判定します。上限、取得期限、同時に取得する表の数は <code>詳細設定</code> → <code>通信</code> で変更できます（<a href="#詳細設定の参照表">詳細設定の参照表</a>）。</p>
 <p><img alt="プレイリストをインポート" src="img/manual/ja/playlist-import.png"/></p>
 <div class="table-scroll"><table>
 <thead>
@@ -2014,10 +2014,12 @@ BMS SEARCH が有効な場合、ほかの取得候補から譜面や必要な本
 </tr>
 <tr>
 <td>URL・ファイル</td>
-<td>難易度表のURLやJSONファイルのパスを1行に一つ入力し、<code>選択に追加</code> を押します。ファイル選択ボタンでも入力欄へ追記できます。</td>
+<td>難易度表のURLやファイルパスを1行に一つ入力し、<code>選択に追加</code> を押します。<code>難易度表ファイルを開く</code> で難易度表のページ（<code>.html</code>、<code>.htm</code>）やヘッダー（<code>.json</code>）を選ぶと、入力欄にパスが追加されます。</td>
 </tr>
 </tbody>
 </table></div>
+<p>難易度表の更新日時は <code>last_update</code> を優先し、未指定または読み取れない場合は <code>update</code> を使います。更新日時と譜面の追加日時（<code>adddate</code>）には、<code>20250102</code> のような8桁の年月日や <code>883580400</code> 以上のUnix秒も使えます。Unix秒はパソコンの現地時刻に変換します。</p>
+<p>読み取れない日時は未指定として扱い、表や譜面は取り込みます。新規登録時に日時がない場合は取込み時の日時を使います。登録済みの譜面の追加日時は再同期しても変わりません。</p>
 <p>分類のチェックや、難易度表リストの <code>すべて</code> を使うと、表示条件に合う表をまとめて選択・解除できます。<code>同URLの登録済みを非表示</code> は初期状態でONです。既存表と同じ名前の候補も隠したい場合は、<code>同名候補を非表示</code> をONにします。</p>
 <p>タブや検索条件を切り替えても、選択済みの表は右側に残ります。不要な対象は <code>解除</code>、選択全体は <code>すべて解除</code> で取り消せます。選択一覧を確認し、<code>インポート</code> を押してください。</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>同URL</code> の対象はスキップされます。<code>同名候補</code> は既存表と名前が重複する可能性を示し、実際に読み込んだ表名が重複するとスキップされます。スキップや失敗は結果ダイアログで確認できます。</p></div>

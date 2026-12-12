@@ -2,20 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using BeMusicSeeker.Properties;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace BeMusicSeeker.Models;
-
-/// <summary>モデル直接読取りとローカルJSON初回の厳格性を、外部表の任意日時の互換読取りから区別します。</summary>
-internal enum PlaylistJsonDatePolicy
-{
-    /// <summary>固定文法以外の採用日時で表を拒否します。</summary>
-    Strict,
-    /// <summary>限定した互換文法を追加し、不適合日時の代入だけを省略します。</summary>
-    Compatible
-}
 
 /// <summary>表JSONの採用日時だけを固定文法で読み、壁時計のtickと明示offsetの既存変換を保ちます。</summary>
 internal static class PlaylistJsonDate
@@ -35,23 +25,18 @@ internal static class PlaylistJsonDate
     /// <summary>採用tokenを読み、欠落または互換読取りの不適合では代入を省略します。原tokenは変更しません。</summary>
     /// <param name="token">DateParseHandling.Noneで読んだ解析前の値。</param>
     /// <param name="field">採用する日時の欄名。</param>
-    /// <param name="policy">操作元で確定した日時方針。</param>
     /// <param name="diagnostics">文書内の不適合値を集約する一時診断。単独行の直接読取りではnull。</param>
     /// <param name="rowIndex">元data配列のindex。headerでは-1。</param>
     /// <param name="identity">不適合の初出行を追う識別値。</param>
-    /// <returns>採用日時。欠落又はCompatibleの不適合はnull。</returns>
-    /// <exception cref="PlaylistJsonDateException">Strictで採用する非空日時が固定文法・範囲に適合しません。</exception>
-    internal static DateTime? Read(JToken token, string field, PlaylistJsonDatePolicy policy, Diagnostics diagnostics, int rowIndex = -1, string identity = null)
+    /// <returns>採用日時。欠落又は不適合はnull。</returns>
+    internal static DateTime? Read(JToken token, string field, Diagnostics diagnostics, int rowIndex = -1, string identity = null)
     {
         if (token == null || token.Type == JTokenType.Null || token.Type == JTokenType.String && string.IsNullOrWhiteSpace(token.Value<string>())) { return null; }
         string text = token.Type == JTokenType.String ? token.Value<string>() : token.ToString(Formatting.None);
         string reason = "syntax_or_range";
-        if (token.Type == JTokenType.String || policy == PlaylistJsonDatePolicy.Compatible && token.Type == JTokenType.Integer)
+        if (token.Type is JTokenType.String or JTokenType.Integer)
         {
-            string input = policy == PlaylistJsonDatePolicy.Compatible ? text.Trim() : text;
-            // 数値tokenの受理は8桁整数だけ。浮動小数や指数を丸めて日付へ変換しません。
-            if ((token.Type == JTokenType.String || Regex.IsMatch(input, @"\A[0-9]{8}\z", RegexOptions.CultureInvariant))
-                && TryParse(input, policy, out DateTime value, out reason)) { return value; }
+            if (TryParse(text.Trim(), out DateTime value, out reason)) { return value; }
         }
         else { reason = "unsupported_token"; }
         if (diagnostics != null) { diagnostics.Record(field, token.Type, text, reason, rowIndex, identity); }
@@ -60,11 +45,10 @@ internal static class PlaylistJsonDate
             using var single = new Diagnostics("entry", null);
             single.Record(field, token.Type, text, reason, rowIndex, identity);
         }
-        if (policy == PlaylistJsonDatePolicy.Strict) { throw new PlaylistJsonDateException(field); }
         return null;
     }
 
-    private static bool TryParse(string text, PlaylistJsonDatePolicy policy, out DateTime value, out string reason)
+    private static bool TryParse(string text, out DateTime value, out string reason)
     {
         value = default;
         reason = "syntax_or_range";
@@ -84,12 +68,20 @@ internal static class PlaylistJsonDate
             }
             return DateTime.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
         }
-        if (policy != PlaylistJsonDatePolicy.Compatible) { return false; }
         if (CompatibleSyntax.IsMatch(text))
         {
             string format = text.Length == 8 && !text.Contains('.') && !text.Contains('/') ? "yyyyMMdd"
                 : text.Contains('.') ? "yyyy.M.d" : "yyyy/M/d H:m";
             return DateTime.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+        }
+        // 1998年1月1日（日本時間）以降のUnix秒。8桁の年月日とは重ならない。
+        if (text.Length >= 9 && !text.AsSpan().ContainsAnyExceptInRange('0', '9')
+            && long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long seconds)
+            && seconds >= 883580400 && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
+            value = DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
+            // 整数秒は端数を持つMaxValueにならないため、現地時刻への変換で上限に丸められたと分かる。
+            return value != DateTime.MaxValue;
         }
         if (YearLastSyntax.IsMatch(text))
         {
@@ -155,15 +147,4 @@ internal static class PlaylistJsonDate
             catch { /* 日時診断先の故障で元の取得・構文・保存結果を変えません。 */ }
         }
     }
-
-    /// <summary>既存header/data分類に包まれた日時原因だけを識別し、他の取得失敗のBMT復元を維持します。</summary>
-    internal static bool IsDateFailure(Exception exception) => exception is PlaylistHeaderParseException or PlaylistDataParseException
-        && exception.InnerException is PlaylistJsonDateException;
-}
-
-/// <summary>利用者が訂正する必要のある採用日時の不適合を、取得・構文等の失敗から区別します。</summary>
-internal sealed class PlaylistJsonDateException : FormatException
-{
-    internal PlaylistJsonDateException(string field)
-        : base(string.Format(CultureInfo.InvariantCulture, Resources.Error_PlaylistJsonDateFormat, field)) { }
 }
