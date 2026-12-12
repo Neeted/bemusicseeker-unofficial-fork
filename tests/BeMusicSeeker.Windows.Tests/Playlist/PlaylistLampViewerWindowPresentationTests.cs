@@ -1437,7 +1437,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                     AutomationProperties.GetAutomationId(button) == "PlaylistLampViewerSegment").ToArray();
                 Assert.AreEqual(8, buttons.Length, "全体とフォルダそれぞれのclear/rankの正値を捕捉する");
                 Assert.AreEqual(4, buttons.Count(button =>
-                    button.DataContext is PlaylistLampViewerSegmentViewModel segment && segment.Count == 25000),
+                    button.DataContext is PlaylistLampViewerSegmentViewModel segment && segment.Count == LargeStatisticsBuildExecutor.UnplayedCount),
                     "全体とフォルダのclear/rankそれぞれで十分幅のあるNPの表示文字を確認する");
                 object[] buttonSegments = buttons.Select(button => button.DataContext).ToArray();
                 TextBlock[] legendLabels = FindDescendants<Border>(window)
@@ -1476,7 +1476,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                                 Resources.PlaylistLampViewer_percentage_less_than_format,
                                 string.Format(CultureInfo.InvariantCulture, Resources.PlaylistLampViewer_percentage_format, 0.01d))
                             : string.Format(CultureInfo.InvariantCulture, Resources.PlaylistLampViewer_percentage_format,
-                                segment.Count == 25000 ? 100d : 0d);
+                                segment.Count == LargeStatisticsBuildExecutor.UnplayedCount ? 100d : 0d);
                         string detail = string.Format(CultureInfo.InvariantCulture,
                             segment.Denominator == 0 ? Resources.PlaylistLampViewer_segment_unavailable_detail_format
                                 : Resources.PlaylistLampViewer_segment_detail_adaptive_format,
@@ -1494,9 +1494,9 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                         foreach (Button button in buttons.Where(button => ReferenceEquals(button.DataContext, segment)))
                         {
                             Assert.AreEqual(detail, button.ToolTip);
-                            if (segment.Count == 25000)
+                            if (segment.Count == LargeStatisticsBuildExecutor.UnplayedCount)
                             {
-                                Assert.AreEqual(expectedCountMode ? "25000" : percentage, button.Content,
+                                Assert.AreEqual(expectedCountMode ? LargeStatisticsBuildExecutor.UnplayedCount.ToString(CultureInfo.InvariantCulture) : percentage, button.Content,
                                     "同じボタンの割合文字列は言語変更だけで更新し、曲数と区別する");
                             }
                             var peer = new ButtonAutomationPeer(button);
@@ -1770,6 +1770,95 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.DisposeAsync().AsTask(), "lamp presentation session actual drain");
             }
         });
+    }
+
+    /// <summary>
+    /// BMZの過去日でランクが一件欠けると、所属数を分母にしたフォルダと全体のバーに余白が残ります。
+    /// 過去日にだけ凡例や精度注記を増やす誤りと、曲数表示の尺度や割合の書式を変える誤りを検出します。
+    /// </summary>
+    /// <remarks>固定の捕捉入力で実集計とWPFのBinding・配置を通します。履歴の値の復元はCoreが担います。</remarks>
+    [TestMethod]
+    public void Viewer_bmzPastDateKeepsUnscoredSpaceAndOrdinaryPresentation()
+    {
+        TestUiDispatcherHost.RunWindowTest(windowTest =>
+        {
+            DateTime day = DateTime.Today.AddDays(-1);
+            var range = new PlaylistLampHistoricalDateRange(day, DateTime.Today);
+            var scores = new PlaylistLampScoreSnapshot(
+                ActiveScoreSource.Bmz, ScoreTableLoadStatus.Loaded, 1, 1, null,
+                scoresBySha256: new Dictionary<string, PlaylistLampScore>
+                {
+                    ["full"] = PlaylistLampScore.FromBmzObservation("full", ClearType.HARD, 160, 100),
+                    ["lamp-only"] = PlaylistLampScore.FromBmzObservation("lamp-only", ClearType.HARD, null, null)
+                });
+            PlaylistLampEntrySnapshot[] entries =
+            [
+                new("partial", "full", true, sha256: "full"),
+                new("partial", "lamp-only", true, sha256: "lamp-only"),
+                new("larger", "unplayed-1", true),
+                new("larger", "unplayed-2", true),
+                new("larger", "unplayed-3", true),
+                new("larger", "unplayed-4", true)
+            ];
+            var source = new FixedLampSource(new PlaylistLampAggregationRequest(
+                "playlist", ["partial", "larger"], entries, scores, historicalDateRange: range));
+            var session = new PlaylistLampViewerSession("playlist", source);
+            var viewModel = new PlaylistLampViewerViewModel(
+                "playlist", "BMZ", session, TestUiDispatcherHost.Dispatcher, _ => { });
+            var owner = new Window { Width = 480, Height = 320, ShowInTaskbar = false, Content = new Grid() };
+            windowTest.ShowAndWaitForContentRendered(owner);
+            var window = new PlaylistLampViewerWindow(owner, viewModel);
+            try
+            {
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.StartAndWaitForPresentableAsync(), "BMZ latest");
+                windowTest.ShowAndWaitForContentRendered(window);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                window.UpdateLayout();
+                string[] latestLabels = VisibleLabels(window);
+
+                source.Replace(new PlaylistLampAggregationRequest(
+                    "playlist", ["partial", "larger"], entries, scores, historicalDateRange: range,
+                    historicalStatus: PlaylistLampHistoricalSnapshotStatus.Available));
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(session.UpdateSelectedAsOfDateAsync(day), "BMZ past date");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                window.UpdateLayout();
+                Assert.AreEqual(day, FindByAutomationId<DatePicker>(window, "PlaylistLampViewerAsOfDatePicker").SelectedDate);
+                CollectionAssert.AreEqual(latestLabels, VisibleLabels(window));
+                Assert.AreEqual(Resources.PlayerNameBmz, viewModel.ScoreSourceText);
+
+                Border folder = FindRenderedFolder(window, "partial");
+                Border rank = FindByAutomationId<Border>(folder, "PlaylistLampViewerRankFolderBarHost");
+                Button knownRank = FindDescendants<Button>(rank).Single();
+                string percentage = string.Format(CultureInfo.InvariantCulture, Resources.PlaylistLampViewer_percentage_format, 50d);
+                Assert.AreEqual(percentage, knownRank.Content);
+                Assert.AreEqual(rank.ActualWidth / 2d, knownRank.ActualWidth, 1d);
+                Border overall = FindByAutomationId<Border>(window, "PlaylistLampViewerRankGraphHost");
+                Assert.AreEqual(overall.ActualWidth * 5d / 6d,
+                    FindDescendants<Button>(overall).Sum(button => button.ActualWidth), 1d);
+
+                SelectDisplayMode(window, true);
+                Assert.AreEqual(rank.ActualWidth / 4d, knownRank.ActualWidth, 1d);
+                Assert.AreEqual("1", knownRank.Content);
+                StringAssert.Contains(knownRank.ToolTip as string ?? throw new AssertFailedException("区間の詳細がありません。"), percentage);
+            }
+            finally
+            {
+                if (window.IsVisible)
+                {
+                    window.Close();
+                }
+                if (owner.IsVisible)
+                {
+                    owner.Close();
+                }
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.DisposeAsync().AsTask(), "BMZ presentation session drain");
+            }
+        });
+
+        static string[] VisibleLabels(Window window)
+            => FindDescendants<TextBlock>(window)
+                .Where(block => block.IsVisible && FindAncestor<DatePicker>(block) == null)
+                .Select(block => block.Text).Order().ToArray();
     }
 
     /// <summary>画面外の実フォルダ名[NO SONG]を最大行として共通件数尺度へ含め、表示モード・DPI変更時は選択・スクロール・既存投影を維持し、明示日付変更時だけ尺度を再計算する。実名を特殊扱いする誤りと、NP操作の対象欠落も検出する。</summary>
@@ -2515,8 +2604,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
             RankType.MAX,
             100,
             0,
-            100,
-            3);
+            100);
         var assist = new PlaylistLampScore(
             "hash-assist",
             "sha-assist",
@@ -2524,8 +2612,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
             RankType.A,
             50,
             50,
-            100,
-            1);
+            100);
         var byHash = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase)
         {
             [max.Hash] = max,
@@ -2616,8 +2703,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                     index == 0 ? RankType.F : RankType.A,
                     50,
                     50,
-                    100,
-                    1);
+                    100);
             })
             .ToArray();
         Dictionary<string, PlaylistLampScore> bySha256 = scores.ToDictionary(score => score.Sha256, StringComparer.OrdinalIgnoreCase);
@@ -2657,8 +2743,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
                 RankType.A,
                 50,
                 50,
-                100,
-                1))
+                100))
             .ToArray();
         Dictionary<string, PlaylistLampScore> bySha256 = scores.ToDictionary(score => score.Sha256, StringComparer.OrdinalIgnoreCase);
         PlaylistLampEntrySnapshot[] entries = (folderNames ?? [])
@@ -2697,8 +2782,7 @@ public sealed class PlaylistLampViewerWindowPresentationTests
             RankType.A,
             50,
             50,
-            100,
-            1);
+            100);
         var bySha256 = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase)
         {
             [score.Sha256] = score
@@ -2741,9 +2825,9 @@ public sealed class PlaylistLampViewerWindowPresentationTests
     {
         PlaylistLampScore[] scores = new[]
         {
-            new PlaylistLampScore("hard-a", "hard-a", ClearType.HARD, RankType.A, 50, 50, 100, 1),
-            new PlaylistLampScore("hard-f", "hard-f", ClearType.HARD, RankType.F, 50, 50, 100, 1),
-            new PlaylistLampScore("assist-f", "assist-f", ClearType.L_ASSIST, RankType.F, 50, 50, 100, 1)
+            new PlaylistLampScore("hard-a", "hard-a", ClearType.HARD, RankType.A, 50, 50, 100),
+            new PlaylistLampScore("hard-f", "hard-f", ClearType.HARD, RankType.F, 50, 50, 100),
+            new PlaylistLampScore("assist-f", "assist-f", ClearType.L_ASSIST, RankType.F, 50, 50, 100)
         };
         PlaylistLampEntrySnapshot[] entries = Enumerable.Range(0, 50).Select(index =>
         {
@@ -2762,33 +2846,37 @@ public sealed class PlaylistLampViewerWindowPresentationTests
 
     private sealed class LargeStatisticsBuildExecutor : IPlaylistLampViewerBuildExecutor
     {
+        private const int TotalCount = 2_100_000_000;
+        private const int OwnedCount = 1_450_000_000;
+        internal const int UnplayedCount = TotalCount - 1;
+
         internal int BuildCount { get; private set; }
 
         public Task<PlaylistLampAggregationResult> BuildAsync(PlaylistLampAggregationRequest request, PlaylistLampAggregationService aggregation, CancellationToken token)
         {
             BuildCount++;
             PlaylistLampAggregationResult actual = aggregation.Aggregate(request, token);
-            // 有効なint件数の大数値を、巨大なエントリ集合の生成なしで表示境界へ与える。
-            var statistics = new PlaylistLampStatistics(2100000000, 1450000000, 650000000, 1230000000, 870000000,
-                145d / 210, 123d / 210, 0.734, 0.41, true, null, new DateTime(2026, 8, 29, 10, 49, 7));
-            // 表示用の不変入力で1/25001の小正値と空フォルダを用意し、巨大entryや実DBを不要にする。
+            // 区間と統計に共通の所属総数を使い、巨大なエントリ集合を作らず小さな正の割合と大きな件数を表示します。
+            var statistics = new PlaylistLampStatistics(
+                TotalCount, OwnedCount, TotalCount - OwnedCount, 1, UnplayedCount,
+                (double)OwnedCount / TotalCount, 1d / TotalCount, 1d, 1d / TotalCount, true, null, new DateTime(2026, 8, 29, 10, 49, 7));
             PlaylistLampSegment[] ClearSegments(string? folder, int denominator) => actual.ClearSegments.Select(segment =>
                 PlaylistLampSegment.CreateClear(segment.ClearCategory ?? throw new AssertFailedException("clear category is required"),
                     denominator == 0 ? 0 : segment.ClearCategory == PlaylistLampClearCategory.MAX ? 1
-                        : segment.ClearCategory == PlaylistLampClearCategory.NP ? 25000 : 0,
+                        : segment.ClearCategory == PlaylistLampClearCategory.NP ? UnplayedCount : 0,
                     denominator, true, folder != null, folder)).ToArray();
             PlaylistLampSegment[] RankSegments(string? folder, int denominator) => actual.RankSegments.Select(segment =>
                 PlaylistLampSegment.CreateRank(segment.RankCategory ?? throw new AssertFailedException("rank category is required"),
                     denominator == 0 ? 0 : segment.RankCategory == PlaylistLampRankCategory.AAA ? 1
-                        : segment.RankCategory == PlaylistLampRankCategory.NP ? 25000 : 0,
+                        : segment.RankCategory == PlaylistLampRankCategory.NP ? UnplayedCount : 0,
                     denominator, true, folder != null, folder)).ToArray();
             PlaylistLampFolderRow[] rows =
             [
-                new("folder", 25001, 1, 25000, ClearSegments("folder", 25001), RankSegments("folder", 25001)),
+                new("folder", TotalCount, OwnedCount, TotalCount - OwnedCount, ClearSegments("folder", TotalCount), RankSegments("folder", TotalCount)),
                 new("empty", 0, 0, 0, ClearSegments("empty", 0), RankSegments("empty", 0))
             ];
             return Task.FromResult(new PlaylistLampAggregationResult(actual.PlaylistId, actual.State, rows,
-                ClearSegments(null, 25001), RankSegments(null, 25001), statistics, actual.ScoreSnapshot, actual.FailureMessage, actual.Query));
+                ClearSegments(null, TotalCount), RankSegments(null, TotalCount), statistics, actual.ScoreSnapshot, actual.FailureMessage, actual.Query));
         }
     }
 

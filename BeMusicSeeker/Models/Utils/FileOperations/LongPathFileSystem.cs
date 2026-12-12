@@ -416,6 +416,69 @@ internal static class LongPathFileSystem
     private static extern bool ReadByHandleFileInformation(
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, out ByHandleFileInformation info);
 
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadDirectoryCaseSensitivity(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, int informationClass, out uint flags, uint size);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadVolumeFlags(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, IntPtr volumeName, uint volumeNameSize,
+        IntPtr serialNumber, IntPtr maximumComponentLength, out uint flags, IntPtr fileSystemName, uint fileSystemNameSize);
+
+    /// <summary>大小文字を無視して一致する正規化済みパスについて、表記が異なる要素だけ親ディレクトリの大小文字の規則を確認します。</summary>
+    /// <param name="requested">指定されたパスのうち、照合する全体またはディレクトリまでの部分です。</param>
+    /// <param name="knownPath">配置時に使った同じ長さのパスです。ドライブ名・UNC共有名はWindowsのルートとして照合済みです。</param>
+    internal static bool HasMatchingPathCasing(ReadOnlySpan<char> requested, string knownPath)
+    {
+        if (requested.SequenceEqual(knownPath)) { return true; }
+        int start = Path.GetPathRoot(knownPath).Length;
+        while (start < knownPath.Length)
+        {
+            int separator = knownPath.IndexOf(Path.DirectorySeparatorChar, start);
+            int end = separator < 0 ? knownPath.Length : separator;
+            if (!requested[start..end].SequenceEqual(knownPath.AsSpan(start, end - start))
+                && !AllowsCaseInsensitiveChildNames(Path.TrimEndingDirectorySeparator(knownPath[..start])))
+            {
+                return false;
+            }
+            start = end + 1;
+        }
+        return true;
+    }
+
+    /// <summary>Windowsで、子の名前を大小文字を区別せずに探せるディレクトリのときだけ真を返します。回収済みの一時子ディレクトリは、残る親から継承した規則を使います。</summary>
+    private static bool AllowsCaseInsensitiveChildNames(string directory)
+    {
+        const int fileCaseSensitiveInfo = 23;
+        const uint caseSensitiveDirectory = 1;
+        const uint volumeSupportsCaseSensitiveSearch = 1;
+
+        if (!OperatingSystem.IsWindows()) { return false; }
+        for (string current = directory; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+        {
+            using Microsoft.Win32.SafeHandles.SafeFileHandle handle = OpenDirectoryForIdentity(
+                ToExtendedPath(current), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                const int fileNotFound = 2;
+                const int pathNotFound = 3;
+                if (Marshal.GetLastWin32Error() is fileNotFound or pathNotFound) { continue; }
+                return false;
+            }
+            if (ReadDirectoryCaseSensitivity(handle, fileCaseSensitiveInfo, out uint directoryFlags, sizeof(uint)))
+            {
+                return (directoryFlags & caseSensitiveDirectory) == 0;
+            }
+
+            // FATなど、ディレクトリごとの規則を取得できなくても、大小を区別できないボリュームは判別できます。
+            return ReadVolumeFlags(handle, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint volumeFlags, IntPtr.Zero, 0)
+                && (volumeFlags & volumeSupportsCaseSensitiveSearch) == 0;
+        }
+        return false;
+    }
+
     /// <summary>
     /// ディレクトリのボリュームとファイルIDを読みます。既定は128bitのFileIdInfo(NTFS/ReFS)で、legacyではFileIdInfo非対応のFS(FAT・exFAT・一部のネットワーク共有)向けにBY_HANDLE_FILE_INFORMATIONの64bit索引を使います。
     /// 異なる方式の識別子は比較できないため、呼出し側が両パスを同じ方式で読みます。
@@ -562,6 +625,110 @@ internal static class LongPathFileSystem
     public static FileAttributes GetAttributes(string path)
     {
         return File.GetAttributes(ToExtendedPath(path));
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern FileAttributes ReadFileAttributes(string path);
+
+    /// <summary>通常の存在確認で見つからなかった資源候補について、ファイルの不存在を確定できるかを返します。アクセス拒否・媒体の未準備や先の結果と食い違う実在は、原本を変更する根拠にしません。</summary>
+    internal static bool IsResourceFileDefinitelyMissing(string path)
+    {
+        try
+        {
+            // FileInfo.Attributesは媒体の未準備も-1に置き換えます。欠損する候補拡張子ごとに例外を生成せず、Win32の結果を区別します。
+            FileAttributes attributes = ReadFileAttributes(ToExtendedPath(path));
+            if (attributes != (FileAttributes)(-1)) { return (attributes & FileAttributes.Directory) != 0; }
+            int error = Marshal.GetLastPInvokeError();
+            return error is 2 or 3 or 123; // ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND / ERROR_INVALID_NAME
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint ReadLongPath(string path, StringBuilder buffer, uint size);
+
+    /// <summary>実在する衝突先の短縮名を展開します。発見済みの譜面と同じ親パスの表記を維持し、ファイル名だけを実名へ置き換えます。確認不能なら元ファイルの消費を中止できるよう例外を伝えます。</summary>
+    internal static string ResolveExistingFileName(string path)
+    {
+        string extended = ToExtendedPath(path);
+        var buffer = new StringBuilder(extended.Length + 1);
+        while (true)
+        {
+            uint length = ReadLongPath(extended, buffer, (uint)buffer.Capacity);
+            if (length == 0)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                throw new IOException(new Win32Exception(error).Message + " " + path, unchecked((int)0x80070000) | error);
+            }
+            if (length < buffer.Capacity)
+            {
+                return Path.Combine(Path.GetDirectoryName(path), Path.GetFileName(buffer.ToString()));
+            }
+            buffer.EnsureCapacity(checked((int)length));
+        }
+    }
+
+    /// <summary>
+    /// 実在するパスの各要素を実名へ展開した表記を返します。存在しない・権限がないなど、どの理由で確認できない場合も null を返します。
+    /// 登録ルートの表記を利用者へ案内する判断だけに使い、保存値やパスの比較には使いません。
+    /// </summary>
+    /// <param name="path">展開するパス。</param>
+    /// <returns>実名の表記。確認できなければ null。</returns>
+    internal static string TryReadLongPath(string path)
+    {
+        try
+        {
+            string extended = ToExtendedPath(path);
+            var buffer = new StringBuilder(extended.Length + 1);
+            while (true)
+            {
+                uint length = ReadLongPath(extended, buffer, (uint)buffer.Capacity);
+                if (length == 0) { return null; }
+                if (length < buffer.Capacity) { return RemoveExtendedPathPrefix(buffer.ToString()); }
+                buffer.EnsureCapacity(checked((int)length));
+            }
+        }
+        catch (Exception failure) when (failure is ArgumentException or NotSupportedException or PathTooLongException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// ルート部分（ドライブ、UNCのサーバー名・共有名）より下に、実名と異なる要素（8.3短縮名）があるかを判定します。
+    /// Windowsが生成する短縮名は必ず <c>~</c> を含むため、含まないパスは実名を照会しません。
+    /// 実名の要素と大文字小文字を区別せずに比べるので、実名が <c>ABC~1</c> の要素や大文字小文字だけの違いは短縮名として扱いません。
+    /// </summary>
+    /// <param name="path">判定する保存済みのパス。</param>
+    /// <param name="readLongPath">実名の表記を返す関数。確認できなければ null を返します。</param>
+    /// <returns>短縮名の要素を確認できた場合はtrue。確認できない場合はfalse。</returns>
+    internal static bool ContainsShortNameElement(string path, Func<string, string> readLongPath)
+    {
+        ArgumentNullException.ThrowIfNull(readLongPath);
+        if (string.IsNullOrWhiteSpace(path) || !path.Contains('~', StringComparison.Ordinal)) { return false; }
+        string longPath = readLongPath(path);
+        if (string.IsNullOrEmpty(longPath)) { return false; }
+        string[] saved = SplitBelowRoot(path);
+        string[] actual = SplitBelowRoot(longPath);
+        if (saved.Length != actual.Length) { return false; }
+        for (int index = 0; index < saved.Length; index++)
+        {
+            if (!string.Equals(saved[index], actual[index], StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+
+        static string[] SplitBelowRoot(string value)
+        {
+            string root = Path.GetPathRoot(value) ?? string.Empty;
+            return value.Substring(root.Length).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        }
     }
 
     public static void SetAttributes(string path, FileAttributes attributes)

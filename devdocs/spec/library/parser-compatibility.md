@@ -163,7 +163,7 @@ RANDOMは、すべて分岐1を最初に試します。使用フラグは行の�
 
 `speedchange` は初期BPMと時刻0で始め、各時点の `bpm * scroll` を記録します。停止中は速度0とし、変化の時刻は参照実装のミリ秒値です。最後の記録と最終イベントの時刻が異なれば、末尾を補います。時刻、イベント数、数値の文字列表現を分けて検証します。
 
-`mainbpm` は滞在時間ではなく、BPMごとの `getTotalNotes()` の合計で選びます。同点の場合は、参照実装のJava `HashMap<Double, Integer>` の走査順に合わせます。
+`mainbpm` は滞在時間ではなく、BPMごとの `getTotalNotes()` の合計で選びます。同点の場合は、参照実装のJava `HashMap<Double, Integer>` の走査順に合わせます。 バケットの容量と同じバケット内の順には、打鍵が0のBPMも含めます。内蔵再生用の主BPMも[同じ選択処理](../../../BeMusicSeeker/Ribbit/BMS/MainBpmSelection.cs)を使い、採用した譜面の打鍵を数えます。無打鍵時は有効な初期BPMを表示の基準にします。判定点の扱いは[BMSの譜面ビューア](ribbit-timing.md#譜面ビューアに渡す配置と制御)と[bmsonの譜面ビューア](bmson-playback.md#譜面ビューアに渡す配置と制御)を参照します。
 
 ### 譜面文字列とハッシュ
 

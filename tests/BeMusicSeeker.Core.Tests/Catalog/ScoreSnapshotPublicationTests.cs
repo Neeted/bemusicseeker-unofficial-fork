@@ -3,23 +3,41 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>実score setterと全lookup再公開から、独立rangeが通常queueへ登録されるmodel境界を検証します。</summary>
+/// <summary>確定した成績の変更範囲を、通常一覧への通知キューで保持します。</summary>
 [TestClass]
 public sealed class ScoreSnapshotPublicationTests
 {
-    /// <summary>補助通知だけの破棄は独立score結果を消さず、catalog resetの整理とも独立して同じrangeを返す。</summary>
+    /// <summary>カタログ全置換と補助通知破棄があっても、逆順に届く通知から成績の変更範囲を確定順に一度だけ取得します。</summary>
     [TestMethod]
-    public void Publisher_LegacyClearPreservesIndependentScoreRange()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Publisher_ResetAndLegacyClearPreserveIndependentScoreRangesAcrossReversedWake(bool scoreFirst)
     {
         var publisher = new NormalLibraryRefreshPublisher();
-        var score = new ScoreSnapshotChange(4, 5, ["a"], []);
-        int scoreNotification = publisher.Register(score);
-        int legacy = publisher.Publish(new NormalLibraryRefreshPublishRequest { ResetsPriorNotifications = true });
+        var first = new ScoreSnapshotChange(4, 5, ["a"], []);
+        var second = new ScoreSnapshotChange(5, 6, ["b"], []);
+        int firstNotification = scoreFirst ? publisher.Register(first) : 0;
+        publisher.Publish(new NormalLibraryRefreshPublishRequest { ResetsPriorNotifications = true });
+        if (!scoreFirst) { firstNotification = publisher.Register(first); }
+        int secondNotification = publisher.Register(second);
+        int legacy = publisher.Publish(new NormalLibraryRefreshPublishRequest());
         publisher.ClearLegacyNotification(legacy);
-        publisher.ClearLegacyNotification(scoreNotification);
-        NormalLibraryRefreshNotificationBatch batch = publisher.GetNotificationsAfter(0);
-        Assert.AreSame(score, batch.ScoreChanges.Single());
-        Assert.IsTrue(batch.HasRefreshNotification);
+        publisher.ClearLegacyNotification(firstNotification);
+
+        int handled = 0;
+        NormalLibraryRefreshNotificationBatch Wake()
+        {
+            NormalLibraryRefreshNotificationBatch batch = publisher.GetNotificationsAfter(handled);
+            handled = batch.LatestVersion;
+            return batch;
+        }
+        NormalLibraryRefreshNotificationBatch newest = Wake();
+        Assert.IsTrue(newest.ResetsPriorNotifications);
+        CollectionAssert.AreEqual(new[] { first, second }, newest.ScoreChanges.ToArray());
+        Assert.AreEqual(secondNotification, newest.LatestVersion);
+        NormalLibraryRefreshNotificationBatch delayed = Wake();
+        Assert.IsFalse(delayed.HasRefreshNotification);
+        Assert.IsEmpty(delayed.ScoreChanges);
     }
 
 }

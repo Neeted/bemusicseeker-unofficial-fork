@@ -615,6 +615,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         gridTreePane.AddHandler(TreeViewItem.SelectedEvent, new RoutedEventHandler(gridTreePane_TreeViewItemSelected), true);
 
         viewModel.ShellActivationWorkflow.ActivateConstructedShell();
+        _ = new PlaybackCaptionOverlay(this, playbackPanelView, windowCaptionPresenter, windowCaptionPanel, windowChromeFrame);
     }
 #nullable restore
 
@@ -1548,13 +1549,16 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         Task settingsAudioTask = viewModel?.SettingDialog.AudioSettingsCompletionTask ?? Task.CompletedTask;
         Task lampCleanupTask = playlistLampViewerWindowManager.DisposeAsync().AsTask();
         Task chartPropertiesReadTask = chartPropertiesWindowManager.CompleteShutdownAsync();
+        // 描画スレッドの失敗は再生面の停止処理が診断へ記録済みです。回収の終端だけを待ち、失敗で終了を止めません。
+        Task viewerCloseTask = playbackPanelView.CloseNativeViewerAsync()
+            .ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
         // The dialog owns its operation and session lifetime.  Keep the owner alive until
         // the operation, forced close, DataContext detach, and workspace cleanup have all
         // reached their terminal signals.
         await Task.WhenAll(propertyOperationTask, bulkApplyTask, settingsAudioTask, settingsOperationTask,
             lampCleanupTask, propertyCleanupTask, bulkCleanupTask, chartPropertiesReadTask,
-            playlistImportDialogCleanupTask).ConfigureAwait(true);
+            playlistImportDialogCleanupTask, viewerCloseTask).ConfigureAwait(true);
 
         CaptureWindowStateForClosing();
         if (viewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow)
@@ -4891,6 +4895,50 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    private async void scoreViewerUnregisteredSelect(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ShouldBlockStartupUiInteraction("tree_score_viewer_unregistered_select")) { return; }
+        try
+        {
+            await maintenanceTreeTerminal.NavigateAsync(MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, nameof(scoreViewerUnregisteredSelect));
+        }
+    }
+
+    private void scoreViewerUnregisteredKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && sender is TreeViewItem { IsSelected: true } item)
+        {
+            e.Handled = true;
+            ForceRefreshMainTreeSelection(item);
+        }
+    }
+
+    private async void registerDisplayedScoreViewerChartsClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ShouldBlockStartupUiInteraction("register_displayed_score_viewer_charts")
+            || DataContext is not MainWindowViewModel viewModel) { return; }
+        try
+        {
+            await viewModel.RegularChartList.RegisterDisplayedScoreViewerChartsAsync(customTableView.ItemsSource);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, nameof(registerDisplayedScoreViewerChartsClick));
+        }
+    }
+
     private async void zeronoteFolderSelect(object sender, RoutedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("tree_zero_note_select"))
@@ -7981,40 +8029,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         catch (Exception exception)
         {
             await NotifyMainWindowOperationFailureAsync(exception, "tableContextMenuItemRemoveBMSFileClick");
-        }
-    }
-
-    private async void tableContextMenuItemMoveFileClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (ShouldBlockChartPackageMutationInteraction("datagrid_move_chart"))
-            {
-                e.Handled = true;
-                return;
-            }
-            List<ChartOperationTarget> targets = GetSelectedChartTargets(ChartOperationCapabilities.MoveInLibrary);
-            if (sender is not MenuItem menuItem)
-            {
-                return;
-            }
-            if (base.DataContext is not MainWindowViewModel viewModel
-                || menuItem.DataContext is not string dstDir)
-            {
-                return;
-            }
-            e.Handled = true;
-            SelectedChartMutationResult result = await selectedChartContextMenuTerminals.SelectedChartMutation.MoveAsync(
-                new SelectedChartMoveRequest(targets, dstDir));
-            if (!result.Succeeded && result.Failure != null
-                && result.MutationReceipt == null && result.RemovalOutcome == null)
-            {
-                await NotifyMainWindowOperationFailureAsync(result.Failure, "tableContextMenuItemMoveFileClick");
-            }
-        }
-        catch (Exception exception)
-        {
-            await NotifyMainWindowOperationFailureAsync(exception, "tableContextMenuItemMoveFileClick");
         }
     }
 

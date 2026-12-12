@@ -75,6 +75,7 @@ internal sealed class MainWindowSelectedChartContextMenuTerminals
     }
 }
 
+#nullable enable
 /// <summary>
 /// Narrows selected-chart mutation requests to the existing mutation workflow owner.
 /// </summary>
@@ -84,15 +85,21 @@ internal sealed class MainWindowSelectedChartMutationTerminal
     private readonly Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions;
     private readonly Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move;
 
+    /// <summary>譜面操作と、差し替える場合はメニューの一段の宛先取得を接続します。</summary>
     internal MainWindowSelectedChartMutationTerminal(
         Func<SelectedChartDeleteRequest, Task<SelectedChartMutationResult>> delete,
         Func<SelectedInvalidExtensionRenameRequest, Task<SelectedChartMutationResult>> renameInvalidExtensions,
-        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move)
+        Func<SelectedChartMoveRequest, Task<SelectedChartMutationResult>> move,
+        Func<string, string, Task<IReadOnlyList<string>>>? readMoveDestinationChildren = null)
     {
         this.delete = delete ?? throw new ArgumentNullException(nameof(delete));
         this.renameInvalidExtensions = renameInvalidExtensions ?? throw new ArgumentNullException(nameof(renameInvalidExtensions));
         this.move = move ?? throw new ArgumentNullException(nameof(move));
+        ReadMoveDestinationChildren = readMoveDestinationChildren;
     }
+
+    /// <summary>フォルダと登録ルートから一段の候補を返す差し替え先。未指定時は通常の取得を使います。</summary>
+    internal Func<string, string, Task<IReadOnlyList<string>>>? ReadMoveDestinationChildren { get; }
 
     internal Task<SelectedChartMutationResult> DeleteAsync(SelectedChartDeleteRequest request)
         => delete(request ?? throw new ArgumentNullException(nameof(request)));
@@ -103,6 +110,7 @@ internal sealed class MainWindowSelectedChartMutationTerminal
     internal Task<SelectedChartMutationResult> MoveAsync(SelectedChartMoveRequest request)
         => move(request ?? throw new ArgumentNullException(nameof(request)));
 }
+#nullable restore
 
 /// <summary>
 /// 選択譜面の文字コード操作（指定・修正済みとしてマーク・文字コード再判定）の要求を、共有の保守の管理主体へ渡す入口だけに絞ります。
@@ -185,7 +193,7 @@ internal sealed class MainWindowChartInfoParseFailureRemovalTerminal
 
 /// <summary>
 /// 譜面ビューアの項目の判定を本番の実装で持ち、判定後の処理だけを差し替え可能にして担当へ接続します。
-/// 通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューが、表示時とクリック時の両方で同じ判定を使います。
+/// 通常の譜面一覧、未所持のプレイリスト項目、プレイログの3つのメニューで表示判定とクリック時の対象固定を共用します。
 /// </summary>
 internal sealed class MainWindowScoreViewerTerminal
 {
@@ -209,18 +217,15 @@ internal sealed class MainWindowScoreViewerTerminal
         => ScoreViewerMenuDecision.ResolveMode(candidates ?? throw new ArgumentNullException(nameof(candidates)));
 
     /// <summary>
-    /// クリック時の候補から判定し直して処理します。判定が非表示なら通知もせず何もしません。
-    /// 全件のファイルの実在確認はUIスレッドの外で行います。
+    /// クリック時の候補を固定して処理します。ファイルの実在は登録処理の受付後に確認します。
     /// </summary>
     /// <param name="candidates">クリック時点の選択した行ごとの候補。</param>
     /// <param name="logName">失敗の記録へ添える入口名。</param>
-    internal async Task<ScoreViewerRegistrationResult> RunAsync(
+    internal Task<ScoreViewerRegistrationResult> RunAsync(
         IReadOnlyList<ScoreViewerCandidate> candidates,
         string logName)
     {
-        ArgumentNullException.ThrowIfNull(candidates);
-        ScoreViewerMenuDecision decision = await Task.Run(() => ScoreViewerMenuDecision.Resolve(candidates));
-        return await RunAsync(decision, logName);
+        return RunAsync(ScoreViewerMenuDecision.Resolve(candidates), logName);
     }
 
     /// <summary>判定済みの結果を処理します。非表示の判定なら何もしません。</summary>

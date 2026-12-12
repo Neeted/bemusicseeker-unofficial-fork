@@ -148,8 +148,9 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         DataContextChanged += SettingsDataContextChanged;
         AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
             new System.Windows.Controls.Primitives.DragCompletedEventHandler(settingsSliderDragCompleted));
-        categoryPages = new UserControl[11];
-        GetOrCreateCategoryPage(0);
+        SliderWheelBehavior.AddStepCompletedHandler(this, settingsSliderWheelStepCompleted);
+        categoryPages = new UserControl[Enum.GetValues<SettingsCategory>().Length];
+        GetOrCreateCategoryPage(SettingsCategory.General);
         LogSettingsDialogPerformance("settings_window_construct", construction);
     }
 
@@ -158,8 +159,9 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     internal void SetPresentationRequestedTimestamp(long timestamp)
         => presentationRequestedTimestamp = timestamp;
 
-    private UserControl GetOrCreateCategoryPage(int index)
+    private UserControl GetOrCreateCategoryPage(SettingsCategory category)
     {
+        int index = (int)category;
         if (categoryPages[index] is UserControl existing)
         {
             return existing;
@@ -169,20 +171,21 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         LogSettingsDialogPerformance("settings_page_construct_start", null, "category=" + index);
         try
         {
-            UserControl page = index switch
+            UserControl page = category switch
             {
-                0 => new GeneralSettingsPage(),
-                1 => new AppearanceSettingsPage(),
-                2 => new PlaybackSettingsPage(),
-                3 => new AudioSettingsPage { PlaybackPanel = PlaybackPanel },
-                4 => new RecordingSettingsPage(),
-                5 => new PlaylistSettingsPage(),
-                6 => new InstallSettingsPage(),
-                7 => new BackupSettingsPage(),
-                8 => new AdvancedSettingsPage(),
-                9 => new RightClickSettingsPage(),
-                10 => new AboutSettingsPage(),
-                _ => throw new ArgumentOutOfRangeException(nameof(index))
+                SettingsCategory.General => new GeneralSettingsPage(),
+                SettingsCategory.PlayerIntegration => new PlayerIntegrationSettingsPage(),
+                SettingsCategory.Appearance => new AppearanceSettingsPage(),
+                SettingsCategory.Playback => new PlaybackSettingsPage(),
+                SettingsCategory.Audio => new AudioSettingsPage { PlaybackPanel = PlaybackPanel },
+                SettingsCategory.Recording => new RecordingSettingsPage(),
+                SettingsCategory.Playlist => new PlaylistSettingsPage(),
+                SettingsCategory.Install => new InstallSettingsPage(),
+                SettingsCategory.Backup => new BackupSettingsPage(),
+                SettingsCategory.Advanced => new AdvancedSettingsPage(),
+                SettingsCategory.RightClick => new RightClickSettingsPage(),
+                SettingsCategory.About => new AboutSettingsPage(),
+                _ => throw new ArgumentOutOfRangeException(nameof(category))
             };
             // 非表示の間も同じ編集元を保ち、再接続による未確定入力の上書きを防ぎます。
             page.SetBinding(DataContextProperty, new Binding(nameof(DataContext))
@@ -211,7 +214,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     private static void playbackPanelChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs e)
     {
         if (dependencyObject is SettingsWindow window
-            && window.categoryPages?.ElementAtOrDefault(3) is AudioSettingsPage audioPage)
+            && window.categoryPages?.ElementAtOrDefault((int)SettingsCategory.Audio) is AudioSettingsPage audioPage)
         {
             audioPage.PlaybackPanel = (PlaybackPanelViewModel)e.NewValue;
         }
@@ -398,7 +401,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     /// <param name="settingDialogViewModel">接続されたページが共有する設定編集セッション。</param>
     internal void RefreshAppearanceThemeSelection(SettingsDialogViewModel settingDialogViewModel)
     {
-        if (categoryPages[1] is AppearanceSettingsPage appearancePage
+        if (categoryPages[(int)SettingsCategory.Appearance] is AppearanceSettingsPage appearancePage
             && appearancePage.IsLoaded && ReferenceEquals(appearancePage.DataContext, settingDialogViewModel))
         {
             appearancePage.RefreshThemeSelection();
@@ -423,7 +426,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         }
 
         // 各ページは初回の選択時に一度だけ作り、タブ項目の内容へ接続する。本文を先頭へ戻す処理はタブ自身が行う。
-        GetOrCreateCategoryPage(settingsNavigation.SelectedIndex);
+        GetOrCreateCategoryPage((SettingsCategory)settingsNavigation.SelectedIndex);
     }
 
     private async void buttonOKClick(object sender, RoutedEventArgs e)
@@ -746,6 +749,20 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
             PathToDirectoryOrSelf(settingDialogViewModel.StagefilePath));
     }
 
+    /// <summary>再生ページで別窓プレイヤーの実行ファイルを選び、直接入力と同じ候補へ反映します。</summary>
+    internal void HandleBrowseExternalPlaybackExecutable(string propertyName)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string path = propertyName switch
+        {
+            nameof(SettingsDialogViewModel.MbmplayExecutablePath) => settings.MbmplayExecutablePath,
+            nameof(SettingsDialogViewModel.CustomPlaybackExecutablePath) => settings.CustomPlaybackExecutablePath,
+            _ => throw new ArgumentOutOfRangeException(nameof(propertyName))
+        };
+        PickFileForSetting(propertyName, BeMusicSeeker.Properties.Resources.RightClick_executable_picker_title, null,
+            BeMusicSeeker.Properties.Resources.RightClick_executable_filter, PathToDirectoryOrSelf(path));
+    }
+
     /// <summary>Owns the uBMplay executable picker route for the Playback page.</summary>
     internal void HandleBrowseUbmplayPath()
     {
@@ -886,7 +903,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     private void ShowDeficiencyField(SettingsCategory category, SettingsDeficiencyField field)
     {
         settingsNavigation.SelectedIndex = (int)category;
-        UserControl page = GetOrCreateCategoryPage((int)category);
+        UserControl page = GetOrCreateCategoryPage(category);
         FrameworkElement target = FindDeficiencyTarget(page, field.ToString());
         if (target == null) { return; }
         for (DependencyObject current = target; current != null; current = LogicalTreeHelper.GetParent(current) ?? (current is Visual ? VisualTreeHelper.GetParent(current) : null))

@@ -34,7 +34,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     public void PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork()
     {
         int cancelRequests = 0;
-        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => cancelRequests++, () => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => cancelRequests++, () => { }, () => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -83,7 +83,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
             using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime) { HoldPostInitializeGc = true };
             fixture.Owner.StartupUpdateWorkflow.NotifyClosing();
             using var ownership = new MainWindowTestLifetime(fixture.Owner, lifetime.ShutdownRequested.Task);
-            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
             MainWindow window = ownership.CreateWindow(() => new MainWindow(fixture.Owner, settingsWindowCreated: null, libraryReloadMenuTerminal: null,
                 regularLibraryTreeTerminal: null, maintenanceTreeTerminal: null, installTreeTerminal: null,
                 zeroNoteRecheckTerminal: null,
@@ -185,7 +185,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     [TestMethod]
     public void ProgressStatusBar_RendersConcurrentRowsWithFlexibleLabelWidthAndMeasuredHeight()
     {
-        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -242,7 +242,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
         CultureInfo? previous = Resources.Culture;
         try
         {
-            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
             RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
             {
                 ResourceService.Current.ChangeCulture("ja-JP");
@@ -341,14 +341,14 @@ public sealed class MainWindowProgressStatusBarWpfTests
         }
     }
 
-    /// <summary>導入・URL取得・メンテナンス・起動時の更新の各進捗ボタンから対応する取消入口だけを一回呼ぶことを確認し、compiled行テンプレートで別作業を取り消す誤りを検出します。</summary>
+    /// <summary>各進捗行のボタンから対応する中断・取消の入口を一回呼ぶことを確認し、compiled行テンプレートで別作業を取り消す誤りを検出します。</summary>
     [TestMethod]
     public void ProgressStatusBarButtons_InvokeEachRowsOwnerExactlyOnce()
     {
         var calls = new List<string>();
         var terminals = new MainWindowProgressStatusBarTerminals(
             () => calls.Add("install"), () => calls.Add("maintenance"),
-            () => calls.Add("url"), () => calls.Add("update"));
+            () => calls.Add("url"), () => calls.Add("update"), () => calls.Add("score_viewer"));
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             viewModel.ProgressHub.StartupProgress.ApplyPresentation(true, "startup", "", 1, 13);
@@ -358,7 +358,8 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 new OperationProgressRow("install", "install", "", Action: OperationProgressAction.CancelInstall),
                 new OperationProgressRow("url", "url", "", Action: OperationProgressAction.CancelUrlDownload),
                 new OperationProgressRow("maintenance", "maintenance", "", Action: OperationProgressAction.CancelMaintenance),
-                new OperationProgressRow("update", "update", "", Action: OperationProgressAction.CancelStartupUpdate)
+                new OperationProgressRow("update", "update", "", Action: OperationProgressAction.CancelStartupUpdate),
+                new OperationProgressRow("score_viewer", "score_viewer", "", Action: OperationProgressAction.CancelScoreViewerRegistration)
             };
             rows.ApplyTemplate();
             host.UpdateLayout();
@@ -367,7 +368,156 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
             }
         });
-        CollectionAssert.AreEqual(new[] { "install", "url", "maintenance", "update" }, calls);
+        CollectionAssert.AreEqual(new[] { "install", "url", "maintenance", "update", "score_viewer" }, calls);
+    }
+
+    /// <summary>
+    /// 標準構成の右クリック登録ではコピー・照会・送信の件数を実ステータスバーの一行で示す。
+    /// 一覧から別画面へ切り替えてその行で中断すると、開始済み送信の結果を通知して行が消え、次の送信と別作業の取消は行わない。
+    /// </summary>
+    [TestMethod]
+    public void ScoreViewerRegistrationFromContextMenu_RendersStagesAndCancelsAfterNavigation()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+            ChartFile first = ScoreViewerRegistrationShellTestFixture.CreateChart(workspace.RootDirectory, "first");
+            ChartFile second = ScoreViewerRegistrationShellTestFixture.CreateChart(workspace.RootDirectory, "second");
+            var fixture = new ScoreViewerRegistrationShellTestFixture { HeldQueryNumber = 2 };
+            fixture.Run(scope, (viewModel, window, _) =>
+            {
+                const string registrationKey = "score_viewer_registration";
+                ItemsControl progressRows = GetNamedElement<ItemsControl>(window, "progressRows");
+                var copyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var copyRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                ScoreViewerRegistrationWorkflowOwner registration = viewModel.ScoreViewerRegistration;
+                void HoldCopy()
+                {
+                    if (registration.Progress is { Phase: ScoreViewerRegistrationPhase.Copy, Processed: 0 })
+                    {
+                        copyEntered.TrySetResult();
+                        copyRelease.Task.GetAwaiter().GetResult();
+                    }
+                }
+
+                int unrelatedCancelRequests = 0;
+                void CountUnrelatedCancel() => unrelatedCancelRequests++;
+                registration.ProgressChanged += HoldCopy;
+                viewModel.PackageInstallWorkflow.CancelAllRequested += CountUnrelatedCancel;
+                viewModel.MaintenanceRescanWorkflow.CancellationRequested += CountUnrelatedCancel;
+                Task? menuWork = null;
+                try
+                {
+                    CustomTableView table = GetNamedElement<CustomTableView>(window, "customTableView");
+                    LibraryChartRow[] rows = [LibraryChartRow.FromChartFile(first), LibraryChartRow.FromChartFile(second)];
+                    table.ItemsSource = rows;
+                    table.SelectRowsByPredicate(_ => true);
+                    viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                    var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                    menu.PlacementTarget = new FrameworkElement { DataContext = rows[0] };
+                    menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, menu));
+                    MenuItem register = menu.Items.OfType<MenuItem>().Single(item => item.Name == "tableContextMenuItemRegisterScore");
+                    Assert.AreEqual(Resources.Register_chart_with_viewer, register.Header);
+                    Assert.IsTrue(register.IsEnabled);
+                    var click = new RoutedEventArgs(MenuItem.ClickEvent, register);
+                    menuWork = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => register.RaiseEvent(click));
+                    Assert.IsTrue(click.Handled);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(copyEntered.Task, menuWork, "登録コピーの開始"), "登録コピーの開始");
+                    AssertRenderedRow(Resources.Statusbar_progress_score_viewer_registration_copy_format, 0, 2, canCancel: true);
+
+                    copyRelease.TrySetResult();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(fixture.QueryEntered.Task, menuWork, "登録照会の2件目"), "登録照会の2件目");
+                    AssertRenderedRow(Resources.Statusbar_progress_score_viewer_registration_query_format, 1, 2, canCancel: true);
+
+                    fixture.ReleaseQuery();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(fixture.UploadEntered.Task, menuWork, "登録送信の開始"), "登録送信の開始");
+                    AssertRenderedRow(Resources.Statusbar_progress_score_viewer_registration_upload_format, 0, 2, canCancel: true);
+
+                    // 送信を止めたまま実ツリー選択を変え、別画面に移ってから同じ表示行で中断します。
+                    CustomTableView summary = GetNamedElement<CustomTableView>(window, "customTablePlaylistSummary");
+                    Assert.IsFalse(summary.IsVisible);
+                    AwaitSummarySelection();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(summary.IsVisible);
+                    Assert.IsFalse(table.IsVisible);
+                    viewModel.ProgressHub.UpdateInstallEstimationProgress(
+                        new() { IsActive = true, TotalWorkCount = 2, CurrentDisplayName = "independent.bms" });
+                    Button cancel = AssertRenderedRow(Resources.Statusbar_progress_score_viewer_registration_upload_format, 0, 2, canCancel: true);
+                    cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));
+                    AssertRenderedRow(Resources.Statusbar_progress_score_viewer_registration_upload_format, 0, 2, canCancel: false);
+                    Assert.IsFalse(menuWork.IsCompleted);
+                    Assert.IsTrue(File.Exists(fixture.UploadEntered.Task.Result));
+
+                    fixture.ReleaseUpload();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(menuWork, "右クリック登録の実終端");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.HasCount(1, fixture.UploadedPaths, "中断後の送信はありません。");
+                    CollectionAssert.AreEquivalent(new[] { first.Md5, second.Md5 }, fixture.QueriedHashes.ToArray());
+                    Assert.HasCount(1, fixture.Dialogs.ConfirmationRequests);
+                    CollectionAssert.AreEqual(new[] { Resources.Msg_success_register_chart },
+                        fixture.Dialogs.MessageRequests.Select(request => request.MessageBoxText).ToArray());
+                    Assert.IsEmpty(fixture.ShellRequests);
+                    Assert.IsFalse(File.Exists(fixture.UploadedPaths[0]));
+                    Assert.IsFalse(progressRows.Items.OfType<OperationProgressRow>().Any(row => row.Key == registrationKey));
+                    Assert.IsTrue(FindVisualChildren<ProgressBar>(progressRows).Any(bar =>
+                        bar.IsVisible && bar.DataContext is OperationProgressRow { Key: "estimate" }));
+                    Assert.AreEqual(0, unrelatedCancelRequests);
+                }
+                finally
+                {
+                    copyRelease.TrySetResult();
+                    fixture.ReleaseQuery();
+                    fixture.ReleaseUpload();
+                    registration.ProgressChanged -= HoldCopy;
+                    viewModel.PackageInstallWorkflow.CancelAllRequested -= CountUnrelatedCancel;
+                    viewModel.MaintenanceRescanWorkflow.CancellationRequested -= CountUnrelatedCancel;
+                    if (menuWork != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(menuWork, "右クリック登録の後片付け"); }
+                }
+
+                Button AssertRenderedRow(string labelFormat, int processed, int total, bool canCancel)
+                {
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    OperationProgressRow row = progressRows.Items.OfType<OperationProgressRow>().Single(row => row.Key == registrationKey);
+                    ProgressBar bar = FindVisualChildren<ProgressBar>(progressRows).Single(bar => ReferenceEquals(bar.DataContext, row));
+                    TextBlock label = FindVisualChildren<TextBlock>(progressRows)
+                        .Single(text => ReferenceEquals(text.DataContext, row) && text.Inlines.Count > 0);
+                    var rowGrid = (Grid)VisualTreeHelper.GetParent(label);
+                    Button button = FindVisualChildren<Button>(rowGrid).Single();
+                    Assert.IsTrue(bar.IsVisible && label.IsVisible);
+                    Assert.IsFalse(bar.IsIndeterminate);
+                    Assert.AreEqual((double)processed, bar.Value);
+                    Assert.AreEqual((double)total, bar.Maximum);
+                    Assert.AreEqual(string.Format(labelFormat, processed, total),
+                        string.Concat(label.Inlines.OfType<Run>().Select(run => run.Text)).TrimEnd());
+                    Assert.AreEqual(canCancel, button.IsVisible);
+                    if (canCancel) { Assert.IsTrue(button.IsEnabled); }
+                    return button;
+                }
+
+                void AwaitSummarySelection()
+                {
+                    Task? build = null;
+                    void CaptureBuild(long generation, Task work) => build = work;
+                    viewModel.PlaylistWorkspace.PlaylistSummaryBuildStarted += CaptureBuild;
+                    try
+                    {
+                        GetNamedElement<TreeViewItem>(window, "treeViewItemPlaylist").IsSelected = true;
+                        TestUiDispatcherHost.ProcessQueuedBackground();
+                        Assert.IsNotNull(build, "プレイリストのツリー選択からサマリー集計を開始します。");
+                        TestUiDispatcherHost.AwaitTaskOnDispatcher(build, "プレイリストサマリーの画面採用");
+                    }
+                    finally
+                    {
+                        viewModel.PlaylistWorkspace.PlaylistSummaryBuildStarted -= CaptureBuild;
+                    }
+                }
+            });
+        });
     }
 
     /// <summary>実URL取得を保持した間でも導入取消とURL取消を別主体へ届け、それぞれの終端通知を一回保つことを確認し、構成標準の取消接続が別作業を巻き込む誤りを検出します。</summary>

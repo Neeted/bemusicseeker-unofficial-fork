@@ -410,11 +410,7 @@ public class Resources
     /// <summary>取り込み用一時入力の回収失敗を、削除できなかった対象パスとともに表示します。</summary>
     public static string PackageInstallReport_InputCleanupFailure => ResourceManager.GetString("PackageInstallReport_InputCleanupFailure", resourceCulture);
 
-    public static string Details_estimate_offline_score_ranking => ResourceManager.GetString("Details_estimate_offline_score_ranking", resourceCulture);
-
     public static string Details_update_lr2ir_ranking_cache_on_startup => ResourceManager.GetString("Details_update_lr2ir_ranking_cache_on_startup", resourceCulture);
-
-    public static string Details_download_lr2ir_score_and_detect_unsent => ResourceManager.GetString("Details_download_lr2ir_score_and_detect_unsent", resourceCulture);
 
     public static string Details_test_notcheck_playlists => ResourceManager.GetString("Details_test_notcheck_playlists", resourceCulture);
 
@@ -437,8 +433,7 @@ public class Resources
 
     public static string Msg_confirm_skip_init_playlist_load => ResourceManager.GetString("Msg_confirm_skip_init_playlist_load", resourceCulture);
 
-    public static string Msg_confirm_enable_offline_score_ranking_estimation => ResourceManager.GetString("Msg_confirm_enable_offline_score_ranking_estimation", resourceCulture);
-
+    /// <summary>起動後に順位と順位データの更新日を取り込む設定の確認文言を取得します。</summary>
     public static string Msg_confirm_enable_lr2ir_ranking_cache_startup_update => ResourceManager.GetString("Msg_confirm_enable_lr2ir_ranking_cache_startup_update", resourceCulture);
 
     public static string Audio => ResourceManager.GetString("Audio", resourceCulture);
@@ -893,6 +888,15 @@ public class Resources
 
     public static string Play_history_summary_clear_update => ResourceManager.GetString("Play_history_summary_clear_update", resourceCulture);
 
+    /// <summary>そのプレイのクリアランプを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_clear => ResourceManager.GetString("Play_history_column_play_clear", resourceCulture);
+
+    /// <summary>そのプレイのBPを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_bp => ResourceManager.GetString("Play_history_column_play_bp", resourceCulture);
+
+    /// <summary>そのプレイの最大コンボを示す履歴列と表示メニューの見出しです。</summary>
+    public static string Play_history_column_play_combo => ResourceManager.GetString("Play_history_column_play_combo", resourceCulture);
+
     public static string Play_history_display_target_set_format => ResourceManager.GetString("Play_history_display_target_set_format", resourceCulture);
 
     public static string Play_history_display_target_folder_only_set_format => ResourceManager.GetString("Play_history_display_target_folder_only_set_format", resourceCulture);
@@ -1063,7 +1067,23 @@ public class Resources
 
     public static string Msg_merge_bms_target => ResourceManager.GetString("Msg_merge_bms_target", resourceCulture);
 
-    public static string Msg_move_to_other_root => ResourceManager.GetString("Msg_move_to_other_root", resourceCulture);
+    /// <summary>移動先をフォルダーピッカーで選ぶ項目名です。</summary>
+    public static string MoveDestinationPick => ResourceManager.GetString("MoveDestinationPick", resourceCulture);
+
+    /// <summary>選んだ親フォルダのパスを示す移動確認です。</summary>
+    public static string MoveDestinationConfirm => ResourceManager.GetString("MoveDestinationConfirm", resourceCulture);
+
+    /// <summary>登録ルートの範囲外を選んだときの案内です。</summary>
+    public static string MoveDestinationOutside => ResourceManager.GetString("MoveDestinationOutside", resourceCulture);
+
+    /// <summary>所持譜面があるフォルダへの入れ子を防ぐ案内です。</summary>
+    public static string MoveDestinationOwned => ResourceManager.GetString("MoveDestinationOwned", resourceCulture);
+
+    /// <summary>移動先がディレクトリリンクを経由するときの案内です。</summary>
+    public static string MoveDestinationLink => ResourceManager.GetString("MoveDestinationLink", resourceCulture);
+
+    /// <summary>移動先の存在やアクセスを確認できないときの案内です。</summary>
+    public static string MoveDestinationUnavailable => ResourceManager.GetString("MoveDestinationUnavailable", resourceCulture);
 
     public static string Msg_move_to_recycle => ResourceManager.GetString("Msg_move_to_recycle", resourceCulture);
 
@@ -1102,8 +1122,6 @@ public class Resources
     public static string Msg_success_uninstall => ResourceManager.GetString("Msg_success_uninstall", resourceCulture);
 
     public static string Msg_unregister_root_folder => ResourceManager.GetString("Msg_unregister_root_folder", resourceCulture);
-
-    public static string Msg_warn_play_temp_install => ResourceManager.GetString("Msg_warn_play_temp_install", resourceCulture);
 
     public static string Msg_warn_playlist_backup => ResourceManager.GetString("Msg_warn_playlist_backup", resourceCulture);
 
@@ -1176,6 +1194,24 @@ public class Resources
 
     public static string Player_Internal_desc => ResourceManager.GetString("Player_Internal_desc", resourceCulture);
 
+    /// <summary>再生パネルを拡大したときの表示の見出しです。</summary>
+    public static string Playback_expanded_view => ResourceManager.GetString("Playback_expanded_view", resourceCulture);
+
+    /// <summary>拡大時の表示として、プレイヤー面（BMSプレイヤー）を選ぶ項目です。</summary>
+    public static string Playback_expanded_view_bms_player => ResourceManager.GetString("Playback_expanded_view_bms_player", resourceCulture);
+
+    /// <summary>拡大時の表示として、画像と曲名だけの音声のみを選ぶ項目です。</summary>
+    public static string Playback_expanded_view_sound_only => ResourceManager.GetString("Playback_expanded_view_sound_only", resourceCulture);
+
+    /// <summary>拡大時の表示を選ぶ設定の説明です。</summary>
+    public static string Playback_expanded_view_description => ResourceManager.GetString("Playback_expanded_view_description", resourceCulture);
+
+    /// <summary>パネルを自動で開閉する設定の項目名です。</summary>
+    public static string Settings_playback_auto_toggle_panel => ResourceManager.GetString("Settings_playback_auto_toggle_panel", resourceCulture);
+
+    /// <summary>パネルを自動で開閉する設定の説明です。</summary>
+    public static string Settings_playback_auto_toggle_panel_description => ResourceManager.GetString("Settings_playback_auto_toggle_panel_description", resourceCulture);
+
     public static string Player_LR2_savewpos => ResourceManager.GetString("Player_LR2_savewpos", resourceCulture);
 
     public static string Player_LR2_wsize => ResourceManager.GetString("Player_LR2_wsize", resourceCulture);
@@ -1183,6 +1219,34 @@ public class Resources
     public static string Player_Name_Internal => ResourceManager.GetString("Player_Name_Internal", resourceCulture);
 
     public static string Player_uBMplay_desc => ResourceManager.GetString("Player_uBMplay_desc", resourceCulture);
+
+    public static string Player_PracticeSetA => ResourceManager.GetString("Player_PracticeSetA", resourceCulture);
+
+    public static string Player_PracticeSetB => ResourceManager.GetString("Player_PracticeSetB", resourceCulture);
+
+    public static string Player_PracticeRepeat => ResourceManager.GetString("Player_PracticeRepeat", resourceCulture);
+
+    /// <summary>   マスター に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_master => ResourceManager.GetString("Playback_audio_master", resourceCulture);
+
+    /// <summary>   キー音 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_key => ResourceManager.GetString("Playback_audio_key", resourceCulture);
+
+    /// <summary>   BGM に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_bgm => ResourceManager.GetString("Playback_audio_bgm", resourceCulture);
+
+    /// <summary>   再生速度 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_speed => ResourceManager.GetString("Playback_audio_speed", resourceCulture);
+
+    /// <summary>   音程 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_pitch => ResourceManager.GetString("Playback_audio_pitch", resourceCulture);
+
+    /// <summary>   速度と音程を連動 に類似したローカライズされた文字列を検索します。</summary>
+    public static string Playback_audio_link_speed_pitch => ResourceManager.GetString("Playback_audio_link_speed_pitch", resourceCulture);
+
+    public static string Player_PracticePreviousMeasure => ResourceManager.GetString("Player_PracticePreviousMeasure", resourceCulture);
+
+    public static string Player_PracticeNextMeasure => ResourceManager.GetString("Player_PracticeNextMeasure", resourceCulture);
 
     public static string Player_Use => ResourceManager.GetString("Player_Use", resourceCulture);
 
@@ -1471,11 +1535,7 @@ public class Resources
 
     public static string Title => ResourceManager.GetString("Title", resourceCulture);
 
-    public static string Tooltip_bms_player => ResourceManager.GetString("Tooltip_bms_player", resourceCulture);
-
     public static string Tooltip_fast_forward => ResourceManager.GetString("Tooltip_fast_forward", resourceCulture);
-
-    public static string Tooltip_image_file => ResourceManager.GetString("Tooltip_image_file", resourceCulture);
 
     public static string Tooltip_loading => ResourceManager.GetString("Tooltip_loading", resourceCulture);
 
@@ -1485,11 +1545,7 @@ public class Resources
 
     public static string Tooltip_rewind => ResourceManager.GetString("Tooltip_rewind", resourceCulture);
 
-    public static string Tooltip_score_unsent => ResourceManager.GetString("Tooltip_score_unsent", resourceCulture);
-
     public static string Tooltip_searching => ResourceManager.GetString("Tooltip_searching", resourceCulture);
-
-    public static string Tooltip_view_mode => ResourceManager.GetString("Tooltip_view_mode", resourceCulture);
 
     public static string Unregistered => ResourceManager.GetString("Unregistered", resourceCulture);
 
@@ -1512,9 +1568,27 @@ public class Resources
 
     public static string Use_LR2_DB => ResourceManager.GetString("Use_LR2_DB", resourceCulture);
 
-    public static string Beatoraja_integration => ResourceManager.GetString("Beatoraja_integration", resourceCulture);
+    /// <summary>プレイヤー連携の見出しに使うLR2の名称です。</summary>
+    public static string PlayerNameLr2 => ResourceManager.GetString("PlayerNameLr2", resourceCulture);
 
-    public static string Use_beatoraja_scoreDB => ResourceManager.GetString("Use_beatoraja_scoreDB", resourceCulture);
+    public static string Player_integration => ResourceManager.GetString("Player_integration", resourceCulture);
+    public static string Score_and_play_history_source => ResourceManager.GetString("Score_and_play_history_source", resourceCulture);
+
+    /// <summary>BMZ Playerの表示名です。</summary>
+    public static string PlayerNameBmz => ResourceManager.GetString("PlayerNameBmz", resourceCulture);
+
+    /// <summary>BMZ Playerのデータフォルダ欄のラベルです。</summary>
+    public static string Settings_bmz_data_directory => ResourceManager.GetString("Settings_bmz_data_directory", resourceCulture);
+
+    /// <summary>BMZ Playerのプロファイル欄のラベルです。</summary>
+    public static string Settings_bmz_profile => ResourceManager.GetString("Settings_bmz_profile", resourceCulture);
+
+    /// <summary>BMZ Playerのデータフォルダが成立しないときに表示する理由です。</summary>
+    public static string Error_InvalidBmzDataDirectory => ResourceManager.GetString("Error_InvalidBmzDataDirectory", resourceCulture);
+
+    /// <summary>BMZ Playerのプロファイル設定が成立しないときに表示する理由です。</summary>
+    public static string Error_InvalidBmzProfile => ResourceManager.GetString("Error_InvalidBmzProfile", resourceCulture);
+    public static string Settings_lr2_score_source_requires_linked_mode => ResourceManager.GetString("Settings_lr2_score_source_requires_linked_mode", resourceCulture);
 
     public static string Use_beatoraja_bmt_output => ResourceManager.GetString("Use_beatoraja_bmt_output", resourceCulture);
 
@@ -1617,9 +1691,6 @@ public class Resources
     public static string MessageBoxTitle_Confirm => ResourceManager.GetString("MessageBoxTitle_Confirm", resourceCulture);
 
 
-
-
-    public static string Error_LR2ScoreDBNotConnected => ResourceManager.GetString("Error_LR2ScoreDBNotConnected", resourceCulture);
 
 
     public static string Warning_AlreadyInstalled => ResourceManager.GetString("Warning_AlreadyInstalled", resourceCulture);
@@ -1779,6 +1850,9 @@ public class Resources
 
     public static string Header_InstallDstArtist => ResourceManager.GetString("Header_InstallDstArtist", resourceCulture);
 
+    /// <summary>BPを解析ノーツ数に対する割合で表示する列の見出しです。</summary>
+    public static string Header_BpPercent => ResourceManager.GetString("Header_BpPercent", resourceCulture);
+
 
     public static string Error_FileNotFound => ResourceManager.GetString("Error_FileNotFound", resourceCulture);
 
@@ -1823,6 +1897,24 @@ public class Resources
     /// <summary>同じ見出し・重要度の通知を一つにまとめるときの件数の行です。{0}は件数です。</summary>
     public static string Notice_GroupedCount => ResourceManager.GetString("Notice_GroupedCount", resourceCulture);
 
+
+    /// <summary>サブフォルダ譜面の整理に関する2設定をまとめる小見出しです。</summary>
+    public static string Details_nested_charts_header => ResourceManager.GetString("Details_nested_charts_header", resourceCulture);
+
+    /// <summary>サブフォルダ譜面の定義、2設定の対象条件、元ファイルの変更と、整理しない場合に保留で止まりうることを説明します。</summary>
+    public static string Details_nested_charts_header_description => ResourceManager.GetString("Details_nested_charts_header_description", resourceCulture);
+
+    /// <summary>取り込み時に0ノーツ譜面を無効化する設定の表示名です。</summary>
+    public static string Details_disable_zero_note_nested_charts => ResourceManager.GetString("Details_disable_zero_note_nested_charts", resourceCulture);
+
+    /// <summary>無効化の判定、BMSONを対象外とすることと、移動より優先することを説明します。</summary>
+    public static string Details_disable_zero_note_nested_charts_description => ResourceManager.GetString("Details_disable_zero_note_nested_charts_description", resourceCulture);
+
+    /// <summary>取り込み時に音源充足率が改善する譜面を移動する設定の表示名です。</summary>
+    public static string Details_move_nested_charts_with_missing_audio => ResourceManager.GetString("Details_move_nested_charts_with_missing_audio", resourceCulture);
+
+    /// <summary>移動の条件、BMSONも対象とすることと、移動しない譜面を説明します。</summary>
+    public static string Details_move_nested_charts_with_missing_audio_description => ResourceManager.GetString("Details_move_nested_charts_with_missing_audio_description", resourceCulture);
 
     /// <summary>全使用リソースを必須にする詳細設定の表示名です。</summary>
     public static string Details_require_complete_used_resources_for_auto_install => ResourceManager.GetString("Details_require_complete_used_resources_for_auto_install", resourceCulture);
@@ -2446,6 +2538,10 @@ public class Resources
     public static string About_original_credit => ResourceManager.GetString("About_original_credit", resourceCulture);
     public static string About_fork_credit => ResourceManager.GetString("About_fork_credit", resourceCulture);
     public static string About_mit_license_link => ResourceManager.GetString("About_mit_license_link", resourceCulture);
+
+    /// <summary>アプリが利用する FFmpeg のライセンスと対応ソースへの案内を取得します。</summary>
+    public static string About_ffmpeg_license_link => ResourceManager.GetString("About_ffmpeg_license_link", resourceCulture);
+
     public static string About_links => ResourceManager.GetString("About_links", resourceCulture);
     public static string About_project_link => ResourceManager.GetString("About_project_link", resourceCulture);
     public static string About_original_site_link => ResourceManager.GetString("About_original_site_link", resourceCulture);
@@ -2926,9 +3022,6 @@ public class Resources
     /// <summary>ENTRY LEVELの固定数値入力形式を案内します。</summary>
     public static string Error_PlaylistEntryLevelFormat => ResourceManager.GetString("Error_PlaylistEntryLevelFormat", resourceCulture);
 
-    /// <summary>採用日時の欄名、固定形式と元データ訂正後の再実行を案内します。</summary>
-    public static string Error_PlaylistJsonDateFormat => ResourceManager.GetString("Error_PlaylistJsonDateFormat", resourceCulture);
-
     /// <summary>ヘッダーの解析に失敗しました。</summary>
     public static string Error_PlaylistHeaderParseFailed => ResourceManager.GetString("Error_PlaylistHeaderParseFailed", resourceCulture);
 
@@ -2971,8 +3064,11 @@ public class Resources
     /// <summary>SQLファイル(*.sql)|*.sql</summary>
     public static string Sql_file_exts => ResourceManager.GetString("Sql_file_exts", resourceCulture);
 
-    /// <summary>ヘッダーファイルを開く</summary>
-    public static string Open_PlaylistHeader => ResourceManager.GetString("Open_PlaylistHeader", resourceCulture);
+    /// <summary>難易度表ファイルを開く</summary>
+    public static string Open_PlaylistTable => ResourceManager.GetString("Open_PlaylistTable", resourceCulture);
+
+    /// <summary>難易度表のJSON・HTMLをまとめて、または形式別に選択するフィルターです。</summary>
+    public static string Playlist_table_file_exts => ResourceManager.GetString("Playlist_table_file_exts", resourceCulture);
 
     /// <summary>プレイリストデータを保存</summary>
     public static string Save_PlaylistBackup => ResourceManager.GetString("Save_PlaylistBackup", resourceCulture);
@@ -2998,8 +3094,47 @@ public class Resources
     /// <summary>プレイリスト名・URI・出力先フォルダ名を確認してください。</summary>
     public static string Error_PlaylistPropertiesInvalid => ResourceManager.GetString("Error_PlaylistPropertiesInvalid", resourceCulture);
 
-    /// <summary>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</summary>
-    public static string Error_ScoreViewerRegistrationPartialFailure => ResourceManager.GetString("Error_ScoreViewerRegistrationPartialFailure", resourceCulture);
+    /// <summary>譜面ビューア登録用のコピーの処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_copy_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_copy_format", resourceCulture);
+
+    /// <summary>譜面ビューアの登録状況の照会の処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_query_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_query_format", resourceCulture);
+
+    /// <summary>譜面ビューアへの送信の処理済み件数と対象件数を表示します。</summary>
+    public static string Statusbar_progress_score_viewer_registration_upload_format => ResourceManager.GetString("Statusbar_progress_score_viewer_registration_upload_format", resourceCulture);
+
+    /// <summary>メンテナンスツリーに表示する未登録譜面の項目名です。</summary>
+    public static string ScoreViewerUnregisteredCharts => ResourceManager.GetString("ScoreViewerUnregisteredCharts", resourceCulture);
+
+    /// <summary>表示中の候補を一括登録するボタン名です。</summary>
+    public static string RegisterDisplayedScoreViewerCharts => ResourceManager.GetString("RegisterDisplayedScoreViewerCharts", resourceCulture);
+
+    /// <summary>譜面ビューアの初回準備中に表示する案内です。</summary>
+    public static string ScoreViewerCatalogueLoading => ResourceManager.GetString("ScoreViewerCatalogueLoading", resourceCulture);
+
+    /// <summary>未登録一覧の準備失敗と再試行の方法を知らせる文言です。</summary>
+    public static string Error_ScoreViewerCataloguePreparation => ResourceManager.GetString("Error_ScoreViewerCataloguePreparation", resourceCulture);
+
+    /// <summary>表示譜面の登録前に、照会する候補件数を示す確認文です。</summary>
+    public static string Msg_RegisterDisplayedScoreViewerCandidates => ResourceManager.GetString("Msg_RegisterDisplayedScoreViewerCandidates", resourceCulture);
+
+    /// <summary>譜面ビューア登録の永続除外を読み込めないか保存できないときの通知です。</summary>
+    public static string Warn_ScoreViewerExclusionStorage => ResourceManager.GetString("Warn_ScoreViewerExclusionStorage", resourceCulture);
+
+    /// <summary>譜面ビューア登録の別の操作を受付できないことを表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationBusy => ResourceManager.GetString("Warn_ScoreViewerRegistrationBusy", resourceCulture);
+
+    /// <summary>登録先が対応できない譜面の合計件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationUnsupportedFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationUnsupportedFormat", resourceCulture);
+
+    /// <summary>ファイルサイズが上限を超えた譜面の件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationFileTooLargeFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationFileTooLargeFormat", resourceCulture);
+
+    /// <summary>登録先がBMSとして認識できなかった譜面の件数を表示します。</summary>
+    public static string Warn_ScoreViewerRegistrationInvalidBmsFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationInvalidBmsFormat", resourceCulture);
+
+    /// <summary>処理に失敗した件数を示し、ログの確認を案内します。</summary>
+    public static string Warn_ScoreViewerRegistrationProcessingFailureFormat => ResourceManager.GetString("Warn_ScoreViewerRegistrationProcessingFailureFormat", resourceCulture);
 
     /// <summary>譜面ビューアへの登録処理に失敗しました。</summary>
     public static string Error_ScoreViewerRegistrationFailedFormat => ResourceManager.GetString("Error_ScoreViewerRegistrationFailedFormat", resourceCulture);
@@ -3071,7 +3206,7 @@ public class Resources
     /// <summary>保留パッケージの導入操作を案内するローカライズ済み文言を取得します。</summary>
     public static string Confirm_NewPackageInstall => ResourceManager.GetString("Confirm_NewPackageInstall", resourceCulture);
 
-    /// <summary>スコアDBが設定されていません。一般設定でプレイヤーとスコアDBを選択してください。</summary>
+    /// <summary>スコアDBが設定されていません。設定の「プレイヤー連携」で取得元を選んでください。beatorajaを使う場合は同じページでプレイヤーを選び、LR2を使う場合は「一般」で動作モードを「LR2 連携」にしてください。</summary>
     public static string Error_RecommendationScoreNotConfigured => ResourceManager.GetString("Error_RecommendationScoreNotConfigured", resourceCulture);
 
     /// <summary>選択中のスコアDBを読み込めませんでした。</summary>
@@ -3289,6 +3424,8 @@ public class Resources
     public static string Settings_bms_candidate_unconfirmed => ResourceManager.GetString("Settings_bms_candidate_unconfirmed", resourceCulture);
     /// <summary>LR2ディレクトリが未解決でBMSディレクトリ欄が無効な間の案内です。</summary>
     public static string Settings_bms_editor_requires_lr2_root => ResourceManager.GetString("Settings_bms_editor_requires_lr2_root", resourceCulture);
+    /// <summary>8.3短縮名を含む確定BMSディレクトリの警告の書式です。{0} は保存されている表記です。対応は必須ではありません。</summary>
+    public static string Settings_bms_root_short_name_warning_format => ResourceManager.GetString("Settings_bms_root_short_name_warning_format", resourceCulture);
     /// <summary>新規インストール先の欄の見出しです。</summary>
     public static string Settings_new_install_section => ResourceManager.GetString("Settings_new_install_section", resourceCulture);
     /// <summary>新規インストール先の欄の説明です。</summary>
@@ -3944,4 +4081,325 @@ public class Resources
     public static string Network_collection_source_Lr2Ir => ResourceManager.GetString("Network_collection_source_Lr2Ir", resourceCulture);
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
+    public static string Settings_playback_custom_player => ResourceManager.GetString("Settings_playback_custom_player", resourceCulture);
+
+    public static string Settings_playback_legacy_players => ResourceManager.GetString("Settings_playback_legacy_players", resourceCulture);
+
+    public static string Settings_playback_legacy_players_description => ResourceManager.GetString("Settings_playback_legacy_players_description", resourceCulture);
+
+    public static string Settings_playback_install_notice => ResourceManager.GetString("Settings_playback_install_notice", resourceCulture);
+
+    /// <summary>内蔵プレイヤーのBMS再生タイミングを選ぶ欄の見出しです。</summary>
+    public static string Settings_playback_bms_timing => ResourceManager.GetString("Settings_playback_bms_timing", resourceCulture);
+
+    /// <summary>再生タイミングの変更が適用される時機の案内です。</summary>
+    public static string Settings_playback_bms_timing_description => ResourceManager.GetString("Settings_playback_bms_timing_description", resourceCulture);
+
+    /// <summary>既定のBMS再生タイミングの選択肢です。</summary>
+    public static string Settings_playback_bms_timing_standard => ResourceManager.GetString("Settings_playback_bms_timing_standard", resourceCulture);
+
+    /// <summary>LR2風のBMS再生タイミングの選択肢です。</summary>
+    public static string Settings_playback_bms_timing_lr2 => ResourceManager.GetString("Settings_playback_bms_timing_lr2", resourceCulture);
+
+    /// <summary>LR2互換の再生時刻を確定できないときに表示します。{0}は確定できなかった値の説明です。</summary>
+    public static string Lr2PlaybackTimingUnsupportedValue => ResourceManager.GetString("Lr2PlaybackTimingUnsupportedValue", resourceCulture);
+
+    public static string Settings_playback_arguments => ResourceManager.GetString("Settings_playback_arguments", resourceCulture);
+
+    public static string Settings_playback_executable_invalid => ResourceManager.GetString("Settings_playback_executable_invalid", resourceCulture);
+
+    public static string Playback_external_requires_internal => ResourceManager.GetString("Playback_external_requires_internal", resourceCulture);
+
+    public static string Tooltip_play_external => ResourceManager.GetString("Tooltip_play_external", resourceCulture);
+
+    public static string Tooltip_mbmplay_previous => ResourceManager.GetString("Tooltip_mbmplay_previous", resourceCulture);
+
+    /// <summary>mBMplayでbmsonも再生する選択肢の表示名です。</summary>
+    public static string Settings_playback_mbmplay_bmson => ResourceManager.GetString("Settings_playback_mbmplay_bmson", resourceCulture);
+
+    public static string Settings_playback_mbmplay_description => ResourceManager.GetString("Settings_playback_mbmplay_description", resourceCulture);
+
+    public static string Settings_playback_custom_description => ResourceManager.GetString("Settings_playback_custom_description", resourceCulture);
+
+    /// <summary>譜面ビューアの表示リソースを取得します。</summary>
+    public static string Playback_viewer_title => ResourceManager.GetString("Playback_viewer_title", resourceCulture);
+
+    /// <summary>スキン設定の見出しを取得します。</summary>
+    public static string Playback_viewer_skin => ResourceManager.GetString("Playback_viewer_skin", resourceCulture);
+
+    /// <summary>演奏オプションの節見出しです。</summary>
+    public static string Playback_viewer_play_options => ResourceManager.GetString("Playback_viewer_play_options", resourceCulture);
+
+    /// <summary>ノーツの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_note_skin => ResourceManager.GetString("Playback_viewer_note_skin", resourceCulture);
+
+    /// <summary>PMSノーツの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_pms_note_skin => ResourceManager.GetString("Playback_viewer_pms_note_skin", resourceCulture);
+
+    /// <summary>通常ボムの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_hit_explosion_skin => ResourceManager.GetString("Playback_viewer_hit_explosion_skin", resourceCulture);
+
+    /// <summary>保持中のLNのボムの外観選択の表示名を取得します。</summary>
+    public static string Playback_viewer_held_long_explosion_skin => ResourceManager.GetString("Playback_viewer_held_long_explosion_skin", resourceCulture);
+
+    /// <summary>単色ノーツの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_simple => ResourceManager.GetString("Playback_viewer_skin_simple", resourceCulture);
+
+    /// <summary>Originalの演出の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_standard => ResourceManager.GetString("Playback_viewer_skin_standard", resourceCulture);
+
+    /// <summary>保持ボムなしの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_none => ResourceManager.GetString("Playback_viewer_skin_none", resourceCulture);
+
+    /// <summary>Defaultの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_default => ResourceManager.GetString("Playback_viewer_skin_default", resourceCulture);
+
+    /// <summary>Pastelの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_pastel => ResourceManager.GetString("Playback_viewer_skin_pastel", resourceCulture);
+
+    /// <summary>Lightの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_light => ResourceManager.GetString("Playback_viewer_skin_light", resourceCulture);
+
+    /// <summary>PMSの単色の表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_simple => ResourceManager.GetString("Playback_viewer_pms_skin_simple", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Defaultの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_default => ResourceManager.GetString("Playback_viewer_pms_skin_beat_default", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Simpleの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_simple => ResourceManager.GetString("Playback_viewer_pms_skin_beat_simple", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Pastelの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_pastel => ResourceManager.GetString("Playback_viewer_pms_skin_beat_pastel", resourceCulture);
+
+    /// <summary>PMSで使うbeat系Lightの表示名を取得します。</summary>
+    public static string Playback_viewer_pms_skin_beat_light => ResourceManager.GetString("Playback_viewer_pms_skin_beat_light", resourceCulture);
+
+    /// <summary>ninthの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_ninth => ResourceManager.GetString("Playback_viewer_skin_ninth", resourceCulture);
+
+    /// <summary>Smog-Starの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_smog_star => ResourceManager.GetString("Playback_viewer_skin_smog_star", resourceCulture);
+
+    /// <summary>Default (Not glow)の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_default_static => ResourceManager.GetString("Playback_viewer_skin_default_static", resourceCulture);
+
+    /// <summary>Tricolorの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_tricolor => ResourceManager.GetString("Playback_viewer_skin_tricolor", resourceCulture);
+
+    /// <summary>Tricolor (Not glow)の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_skin_tricolor_static => ResourceManager.GetString("Playback_viewer_skin_tricolor_static", resourceCulture);
+
+    /// <summary>画面左側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
+    public static string Playback_viewer_reroll_left => ResourceManager.GetString("Playback_viewer_reroll_left", resourceCulture);
+
+    /// <summary>画面右側の鍵配置を再抽選するボタンの表示名を取得します。</summary>
+    public static string Playback_viewer_reroll_right => ResourceManager.GetString("Playback_viewer_reroll_right", resourceCulture);
+
+    /// <summary>SPLITで黒鍵の並びを選ぶ欄の名前です。</summary>
+    public static string Playback_viewer_split_black => ResourceManager.GetString("Playback_viewer_split_black", resourceCulture);
+
+    /// <summary>SPLITで白鍵の並びを選ぶ欄の名前です。</summary>
+    public static string Playback_viewer_split_white => ResourceManager.GetString("Playback_viewer_split_white", resourceCulture);
+
+    /// <summary>譜面ビューアの表示方式を選ぶ欄の見出しを取得します。</summary>
+    public static string Playback_viewer_mode => ResourceManager.GetString("Playback_viewer_mode", resourceCulture);
+
+    /// <summary>表示方式の演奏表示の選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_game => ResourceManager.GetString("Playback_viewer_game", resourceCulture);
+
+    /// <summary>時間軸の表示リソースを取得します。</summary>
+    public static string Playback_viewer_time => ResourceManager.GetString("Playback_viewer_time", resourceCulture);
+
+    /// <summary>拍軸の表示リソースを取得します。</summary>
+    public static string Playback_viewer_beat => ResourceManager.GetString("Playback_viewer_beat", resourceCulture);
+
+    /// <summary>白鍵とPMS鍵のレーン幅（DIP）を入力する欄のラベルを取得します。</summary>
+    public static string Playback_viewer_key_width => ResourceManager.GetString("Playback_viewer_key_width", resourceCulture);
+
+    /// <summary>黒鍵のレーン幅（DIP）を入力する欄のラベルを取得します。</summary>
+    public static string Playback_viewer_black_key_width => ResourceManager.GetString("Playback_viewer_black_key_width", resourceCulture);
+
+    /// <summary>演奏表示の速度の基準となるBPMを選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_reference_bpm => ResourceManager.GetString("Playback_viewer_reference_bpm", resourceCulture);
+
+    /// <summary>演奏表示の基準に主BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_main => ResourceManager.GetString("Playback_viewer_bpm_main", resourceCulture);
+
+    /// <summary>演奏表示の基準に開始時のBPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_start => ResourceManager.GetString("Playback_viewer_bpm_start", resourceCulture);
+
+    /// <summary>演奏表示の基準に最大BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_max => ResourceManager.GetString("Playback_viewer_bpm_max", resourceCulture);
+
+    /// <summary>演奏表示の基準に最小BPMを使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_min => ResourceManager.GetString("Playback_viewer_bpm_min", resourceCulture);
+
+    /// <summary>演奏表示の基準に譜面のBPMを使わず固定のBPM 150を使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_bpm_off => ResourceManager.GetString("Playback_viewer_bpm_off", resourceCulture);
+
+    /// <summary>SPとDP左側の鍵配置を選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_left_arrangement => ResourceManager.GetString("Playback_viewer_left_arrangement", resourceCulture);
+
+    /// <summary>DP右側の鍵配置を選ぶ欄のラベルを取得します。</summary>
+    public static string Playback_viewer_right_arrangement => ResourceManager.GetString("Playback_viewer_right_arrangement", resourceCulture);
+
+    /// <summary>正規の鍵配置を使う選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_normal => ResourceManager.GetString("Playback_viewer_arrangement_normal", resourceCulture);
+
+    /// <summary>鍵の並びを左右反転する選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_mirror => ResourceManager.GetString("Playback_viewer_arrangement_mirror", resourceCulture);
+
+    /// <summary>鍵の並びをランダムに入れ替える選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_random => ResourceManager.GetString("Playback_viewer_arrangement_random", resourceCulture);
+
+    /// <summary>鍵の並びを循環させるR-RANDOMの選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_rotational => ResourceManager.GetString("Playback_viewer_arrangement_rotational", resourceCulture);
+
+    /// <summary>元の鍵番号で配置を指定する選択肢の表示名を取得します。</summary>
+    public static string Playback_viewer_arrangement_numeric => ResourceManager.GetString("Playback_viewer_arrangement_numeric", resourceCulture);
+
+    /// <summary>配置先の左から順に元の鍵番号を入力するための案内文を取得します。</summary>
+    public static string Playback_viewer_key_sequence => ResourceManager.GetString("Playback_viewer_key_sequence", resourceCulture);
+
+    /// <summary>SPの皿・ホイールを置くプレイサイドを選ぶ欄の見出しです。</summary>
+    public static string Playback_viewer_playside => ResourceManager.GetString("Playback_viewer_playside", resourceCulture);
+
+    /// <summary>DPの左右の元パートを交換する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_double_flip => ResourceManager.GetString("Playback_viewer_double_flip", resourceCulture);
+
+    /// <summary>LN保持を強調する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_held_long => ResourceManager.GetString("Playback_viewer_held_long", resourceCulture);
+
+    /// <summary>判定時のボムを表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_hit_explosion => ResourceManager.GetString("Playback_viewer_hit_explosion", resourceCulture);
+
+    /// <summary>押されたレーンにキービームを表示する設定の表示名を取得します。</summary>
+    public static string Playback_viewer_key_beam => ResourceManager.GetString("Playback_viewer_key_beam", resourceCulture);
+
+    /// <summary>DPの両面の間隔を入力する欄の表示名を取得します。</summary>
+    public static string Playback_viewer_double_gap => ResourceManager.GetString("Playback_viewer_double_gap", resourceCulture);
+
+    /// <summary>ボムの最大径の表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_bomb_diameter => ResourceManager.GetString("Playback_viewer_bomb_diameter", resourceCulture);
+
+    /// <summary>キービームの長さの表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_key_beam_length => ResourceManager.GetString("Playback_viewer_key_beam_length", resourceCulture);
+
+    /// <summary>判定の上下補正の表示名・単位・範囲・正方向を取得します。</summary>
+    public static string Playback_viewer_judgment_offset_y => ResourceManager.GetString("Playback_viewer_judgment_offset_y", resourceCulture);
+
+    /// <summary>判定の倍率の表示名と入力範囲を取得します。</summary>
+    public static string Playback_viewer_judgment_scale => ResourceManager.GetString("Playback_viewer_judgment_scale", resourceCulture);
+
+    /// <summary>拍に合わせて発光するグローの設定名を取得します。</summary>
+    public static string Playback_viewer_hit_glow => ResourceManager.GetString("Playback_viewer_hit_glow", resourceCulture);
+
+    /// <summary>判定文字とコンボを表示する設定名を取得します。</summary>
+    public static string Playback_viewer_judgment_text => ResourceManager.GetString("Playback_viewer_judgment_text", resourceCulture);
+
+    /// <summary>beatとkeyboardに表示するGREATを取得します。</summary>
+    public static string Playback_viewer_great => ResourceManager.GetString("Playback_viewer_great", resourceCulture);
+
+    /// <summary>PMSに表示するCOOL!!を取得します。</summary>
+    public static string Playback_viewer_cool => ResourceManager.GetString("Playback_viewer_cool", resourceCulture);
+
+    /// <summary>皿幅の表示リソースを取得します。</summary>
+    public static string Playback_viewer_scratch_width => ResourceManager.GetString("Playback_viewer_scratch_width", resourceCulture);
+
+    /// <summary>ノーツ幅の表示リソースを取得します。</summary>
+    public static string Playback_viewer_note_width => ResourceManager.GetString("Playback_viewer_note_width", resourceCulture);
+
+    /// <summary>ノーツ厚さの表示リソースを取得します。</summary>
+    public static string Playback_viewer_note_thickness => ResourceManager.GetString("Playback_viewer_note_thickness", resourceCulture);
+
+    /// <summary>境界線の表示リソースを取得します。</summary>
+    public static string Playback_viewer_lane_line => ResourceManager.GetString("Playback_viewer_lane_line", resourceCulture);
+
+    /// <summary>レーン背景の色強度の表示名を取得します。</summary>
+    public static string Playback_viewer_lane_background_intensity => ResourceManager.GetString("Playback_viewer_lane_background_intensity", resourceCulture);
+
+    /// <summary>レーン境界線の色強度の表示名を取得します。</summary>
+    public static string Playback_viewer_lane_line_intensity => ResourceManager.GetString("Playback_viewer_lane_line_intensity", resourceCulture);
+
+    /// <summary>小節線の表示リソースを取得します。</summary>
+    public static string Playback_viewer_measure_line => ResourceManager.GetString("Playback_viewer_measure_line", resourceCulture);
+
+    /// <summary>イベント線の表示リソースを取得します。</summary>
+    public static string Playback_viewer_event_line => ResourceManager.GetString("Playback_viewer_event_line", resourceCulture);
+
+    /// <summary>判定線の表示リソースを取得します。</summary>
+    public static string Playback_viewer_judgment_line => ResourceManager.GetString("Playback_viewer_judgment_line", resourceCulture);
+
+    /// <summary>レーン高の表示リソースを取得します。</summary>
+    public static string Playback_viewer_view_height => ResourceManager.GetString("Playback_viewer_view_height", resourceCulture);
+
+    /// <summary>判定線の位置の表示リソースを取得します。</summary>
+    public static string Playback_viewer_judgment_position => ResourceManager.GetString("Playback_viewer_judgment_position", resourceCulture);
+
+    /// <summary>演奏表示で基準BPM・SCROLL倍率1のときに上端から判定線まで進む時間（ms）を入力する欄のラベルを取得します。</summary>
+    public static string Playback_viewer_game_travel => ResourceManager.GetString("Playback_viewer_game_travel", resourceCulture);
+
+    /// <summary>ノーツ表示時間と換算する緑数字の入力欄の名前です。</summary>
+    public static string Playback_viewer_green_number => ResourceManager.GetString("Playback_viewer_green_number", resourceCulture);
+
+    /// <summary>小節番号の表示リソースを取得します。</summary>
+    public static string Playback_viewer_measure_numbers => ResourceManager.GetString("Playback_viewer_measure_numbers", resourceCulture);
+
+    /// <summary>BPM変化の表示リソースを取得します。</summary>
+    public static string Playback_viewer_bpm => ResourceManager.GetString("Playback_viewer_bpm", resourceCulture);
+
+    /// <summary>SCROLL変化の表示リソースを取得します。</summary>
+    public static string Playback_viewer_scroll => ResourceManager.GetString("Playback_viewer_scroll", resourceCulture);
+
+    /// <summary>STOPの表示リソースを取得します。</summary>
+    public static string Playback_viewer_stop => ResourceManager.GetString("Playback_viewer_stop", resourceCulture);
+
+    /// <summary>不可視ノーツの表示リソースを取得します。</summary>
+    public static string Playback_viewer_invisible => ResourceManager.GetString("Playback_viewer_invisible", resourceCulture);
+
+    /// <summary>BGAを表示するかを切り替える設定項目の文言を取得します。</summary>
+    public static string PlaybackViewerShowBga => ResourceManager.GetString("PlaybackViewerShowBga", resourceCulture);
+
+    /// <summary>シークバーの表示リソースを取得します。</summary>
+    public static string Playback_viewer_seek => ResourceManager.GetString("Playback_viewer_seek", resourceCulture);
+
+    /// <summary>標準の表示リソースを取得します。</summary>
+    public static string Playback_viewer_standard => ResourceManager.GetString("Playback_viewer_standard", resourceCulture);
+
+    /// <summary>ノーツ密度付きの表示リソースを取得します。</summary>
+    public static string Playback_viewer_density => ResourceManager.GetString("Playback_viewer_density", resourceCulture);
+
+    /// <summary>表示を既定に戻すの表示リソースを取得します。</summary>
+    public static string Playback_viewer_reset => ResourceManager.GetString("Playback_viewer_reset", resourceCulture);
+
+    /// <summary>この譜面のレーン配置は表示に対応していません。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_unsupported => ResourceManager.GetString("Playback_viewer_unsupported", resourceCulture);
+
+    /// <summary>譜面を表示できませんでした。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_failed => ResourceManager.GetString("Playback_viewer_failed", resourceCulture);
+
+    /// <summary>ノーツ密度を表示できませんでした。の表示リソースを取得します。</summary>
+    public static string Playback_viewer_density_failed => ResourceManager.GetString("Playback_viewer_density_failed", resourceCulture);
+    /// <summary>速度線の設定に使用する文言です。</summary>
+    public static string Playback_viewer_speed_lines => ResourceManager.GetString("Playback_viewer_speed_lines", resourceCulture);
+
+    /// <summary>縦横比の設定に使用する文言です。</summary>
+    public static string Playback_viewer_bga_ratio => ResourceManager.GetString("Playback_viewer_bga_ratio", resourceCulture);
+
+    /// <summary>正方形の設定に使用する文言です。</summary>
+    public static string Playback_viewer_bga_square => ResourceManager.GetString("Playback_viewer_bga_square", resourceCulture);
+
+    /// <summary>BGAの位置を選ぶ欄の見出しです。</summary>
+    public static string Playback_viewer_bga_position => ResourceManager.GetString("Playback_viewer_bga_position", resourceCulture);
+
+    /// <summary>BGAを譜面の右に置く選択肢です。</summary>
+    public static string Playback_viewer_position_right => ResourceManager.GetString("Playback_viewer_position_right", resourceCulture);
+
+    /// <summary>BGAを譜面の左に置く選択肢です。</summary>
+    public static string Playback_viewer_position_left => ResourceManager.GetString("Playback_viewer_position_left", resourceCulture);
+
+    /// <summary>外側背景の透明度(%)の設定に使用する文言です。</summary>
+    public static string Playback_viewer_outer_transparency => ResourceManager.GetString("Playback_viewer_outer_transparency", resourceCulture);
+
 }

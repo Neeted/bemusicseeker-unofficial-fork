@@ -1,10 +1,15 @@
 using System.Configuration;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Media;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -211,7 +216,7 @@ public sealed class SettingsDialogBehaviorTests
             }
             Settings values = OpenPersistedSettings(directory.Path);
             values.BeatorajaRootPath = oldRoot;
-            values.UseBeatorajaScoreDb = oldUseScore;
+            values.ScoreSource = oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
             values.BeatorajaPlayerId = "old-player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "old-player", "score.db");
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "tables");
@@ -242,7 +247,7 @@ public sealed class SettingsDialogBehaviorTests
             harness.Dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = !keepFiles;
             harness.Dialog.RegisterBeatorajaBmtUrls = !registerUrls;
             harness.Dialog.BeatorajaBmtHashOutputMode = "PreferSha256Only";
-            harness.Dialog.UseBeatorajaScoreDb = draftUseScore;
+            harness.Dialog.ScoreSource = draftUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
             harness.Dialog.BeatorajaRootPath = newRoot;
             await harness.Dialog.CommitBeatorajaRootSettingsAsync();
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
@@ -260,8 +265,8 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(keepFiles, saved.KeepBeatorajaBmtFilesWhenOutputDisabled);
             Assert.AreEqual(registerUrls, saved.RegisterBeatorajaBmtUrls);
             Assert.AreEqual("new-player", saved.BeatorajaPlayerId);
-            Assert.AreEqual(oldUseScore, saved.UseBeatorajaScoreDb);
-            Assert.AreEqual(oldUseScore, harness.Dialog.UseBeatorajaScoreDb);
+            Assert.AreEqual(oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, saved.ScoreSource);
+            Assert.AreEqual(oldUseScore ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, harness.Dialog.ScoreSource);
             Assert.IsFalse(harness.Dialog.CanCancelBmtSettings);
             Assert.AreEqual(0, harness.State.InitializeCount);
             Assert.AreEqual(oldUseScore ? 1 : 0, harness.State.ScoreReloadCount);
@@ -303,7 +308,7 @@ public sealed class SettingsDialogBehaviorTests
             await harness.Dialog.CommitBmtSettingsAsync();
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             harness.Dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = !values.KeepBeatorajaBmtFilesWhenOutputDisabled;
-            harness.Dialog.UseBeatorajaScoreDb = true;
+            harness.Dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             harness.State.ThrowOnScoreReload = true;
             await harness.Dialog.CommitScoreSettingsAsync();
             Assert.IsTrue(harness.Dialog.IsScoreSelectionEnabled);
@@ -315,10 +320,22 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             Assert.AreEqual(0, dialogs.ConfirmationCount);
             harness.State.ThrowOnScoreReload = false;
-            harness.Dialog.UseBeatorajaScoreDb = false;
+            harness.Dialog.BeatorajaPlayerId = "missing-score";
+            Assert.IsFalse(harness.Dialog.IsScoreSelectionValid);
+            string settingsPath = Path.Combine(directory.Path, "user.config");
+            byte[] beforeInvalidPlayer = File.ReadAllBytes(settingsPath);
+            await harness.Dialog.CommitScoreSettingsAsync();
+            CollectionAssert.AreEqual(beforeInvalidPlayer, File.ReadAllBytes(settingsPath));
+            Assert.AreEqual(1, harness.State.ScoreReloadCount);
+            Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource);
+
+            harness.Dialog.ScoreSource = ActiveScoreSource.Lr2;
             await harness.Dialog.CommitScoreSettingsAsync();
             Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-            Assert.IsFalse(fresh.UseBeatorajaScoreDb);
+            Assert.AreEqual(ActiveScoreSource.Lr2, fresh.ScoreSource);
+            Assert.AreEqual("player", fresh.BeatorajaPlayerId);
+            Assert.AreEqual(Path.Combine(root, "player", "player", "score.db"), fresh.BeatorajaScoreDbPath);
+            Assert.AreEqual("missing-score", harness.Dialog.BeatorajaPlayerId);
             Assert.AreEqual(root, fresh.BeatorajaRootPath);
             Assert.IsTrue(harness.Dialog.CanCancelBmtSettings);
             Assert.AreEqual(2, harness.State.ScoreReloadCount);
@@ -328,7 +345,7 @@ public sealed class SettingsDialogBehaviorTests
             CollectionAssert.AreEqual(savedScoreSettings, File.ReadAllBytes(Path.Combine(directory.Path, "user.config")));
             Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
             harness.Workspace.ThrowOnBmt = false;
-            harness.Dialog.UseBeatorajaScoreDb = true;
+            harness.Dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             harness.Dialog.BeatorajaPlayerId = "missing-score";
             Assert.IsFalse(harness.Dialog.IsScoreSelectionValid);
             await harness.Dialog.CommitBmtSettingsAsync();
@@ -339,7 +356,7 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(0, dialogs.ConfirmationCount);
             Assert.AreEqual(2, failures.Count);
             // 確定済みscoreが外部操作で不備となった場合も、BMTだけの明示更新を受け付けます。
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             File.Delete(values.BeatorajaScoreDbPath);
             int scoreCalls = harness.State.ScoreReloadCount;
@@ -348,9 +365,95 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(3, harness.Workspace.BmtRequests.Count);
             Assert.AreEqual("missing-score", harness.Dialog.BeatorajaPlayerId);
             Assert.AreEqual(otherRoot, harness.Dialog.BeatorajaRootPath);
-            Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UseBeatorajaScoreDb);
+            Assert.AreEqual(ActiveScoreSource.Beatoraja, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).ScoreSource);
             Assert.AreEqual(2, failures.Count);
         }, nameof(ScoreConfirmation_KeepsRootAndBmtCandidatesAndNeverRestartsBmt));
+    }
+
+    /// <summary>取得元の両方向の切替でuser.configの置換に失敗した場合、稼働中と再読込みの確定値が保たれ、再取得せず、未確定の入力を残して次の明示操作を受け付けます。</summary>
+    /// <remarks>実providerと設定の局所確定を接続します。成績処理は呼出し回数で観測し、画面の入力経路と成功時の保存範囲は別ケースが確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ScoreSourceCommit_SaveFailureKeepsConfirmedSettingsAndCandidate(bool selectBeatoraja)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "score-source-save-failure");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string settingsPath = Path.Combine(directory.Path, "user.config");
+            string root = CreateBeatorajaRoot(directory.Path, "saved");
+            ActiveScoreSource confirmedSource = selectBeatoraja ? ActiveScoreSource.Lr2 : ActiveScoreSource.Beatoraja;
+            ActiveScoreSource requestedSource = selectBeatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2;
+            const string confirmedPlayer = "player";
+            string confirmedScoreDb = Path.Combine(root, "player", confirmedPlayer, "score.db");
+            const string otherPlayer = "next-player";
+            string requestedPlayer = selectBeatoraja ? otherPlayer : confirmedPlayer;
+            string requestedScoreDb = confirmedScoreDb;
+            if (selectBeatoraja)
+            {
+                File.Delete(confirmedScoreDb);
+                string playerDirectory = Directory.CreateDirectory(Path.Combine(root, "player", otherPlayer)).FullName;
+                requestedScoreDb = Path.Combine(playerDirectory, "score.db");
+                File.WriteAllBytes(requestedScoreDb, []);
+            }
+            values.ScoreSource = confirmedSource;
+            values.BeatorajaRootPath = root;
+            values.BeatorajaPlayerId = confirmedPlayer;
+            values.BeatorajaScoreDbPath = confirmedScoreDb;
+            values.Save();
+
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            dialog.EnableBeatorajaBmtOutput = true;
+            dialog.ScoreSource = requestedSource;
+            if (selectBeatoraja)
+            {
+                // 旧プレイヤーでは選択が成立しないため、候補を保持した画面から別のプレイヤーを選べます。
+                Assert.IsFalse(dialog.IsScoreSelectionValid);
+                dialog.BeatorajaPlayerId = requestedPlayer;
+            }
+            Assert.IsTrue(dialog.IsScoreSelectionValid);
+            Assert.IsTrue(dialog.HasScoreSelectionChanges);
+
+            byte[] before = File.ReadAllBytes(settingsPath);
+            using (File.Open(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                await dialog.CommitScoreSettingsAsync();
+
+                Assert.AreEqual(1, failures.Count);
+                Assert.IsInstanceOfType<PortableSettingsException>(failures[0]);
+                var failure = (PortableSettingsException)failures[0];
+                Assert.AreEqual("Save", failure.Operation);
+                Assert.AreEqual(settingsPath, failure.FilePath);
+                foreach (Settings confirmed in new[] { values, TestSettingsFactory.OpenSettings(settingsPath) })
+                {
+                    Assert.AreEqual(confirmedSource, confirmed.ScoreSource);
+                    Assert.AreEqual(confirmedPlayer, confirmed.BeatorajaPlayerId);
+                    Assert.AreEqual(confirmedScoreDb, confirmed.BeatorajaScoreDbPath);
+                    Assert.IsFalse(confirmed.EnableBeatorajaBmtOutput);
+                }
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(settingsPath));
+            }
+
+            Assert.AreEqual(requestedSource, dialog.ScoreSource);
+            Assert.AreEqual(requestedPlayer, dialog.BeatorajaPlayerId);
+            Assert.AreEqual(requestedScoreDb, dialog.BeatorajaScoreDbPath);
+            Assert.IsTrue(dialog.EnableBeatorajaBmtOutput);
+            Assert.IsTrue(dialog.IsScoreSelectionEnabled);
+            Assert.IsTrue(dialog.HasScoreSelectionChanges);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(0, harness.State.ScoreReloadCount);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(settingsPath), "ロック解除だけでは再試行しません。");
+
+            dialog.ScoreSource = confirmedSource;
+            dialog.ScoreSource = requestedSource;
+            await dialog.CommitScoreSettingsAsync();
+            Assert.AreEqual(1, failures.Count);
+            Assert.AreEqual(1, harness.State.ScoreReloadCount);
+            Assert.AreEqual(requestedSource, TestSettingsFactory.OpenSettings(settingsPath).ScoreSource);
+        }, nameof(ScoreSourceCommit_SaveFailureKeepsConfirmedSettingsAndCandidate));
     }
 
     /// <summary>BMT/scoreの過去失敗後も通常LR2確定へ進み、確認中に要求した別の設定実操作だけを拒否します。独立score保存と無関係な同期保存も維持します。</summary>
@@ -378,7 +481,7 @@ public sealed class SettingsDialogBehaviorTests
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "table");
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             int restarts = 0;
             var failures = new List<Exception>();
@@ -406,9 +509,9 @@ public sealed class SettingsDialogBehaviorTests
                 if (bmtFails)
                 {
                     await harness.Dialog.CommitScoreSettingsAsync();
-                    harness.Dialog.UseBeatorajaScoreDb = false;
+                    harness.Dialog.ScoreSource = ActiveScoreSource.Lr2;
                     await harness.Dialog.CommitScoreSettingsAsync();
-                    Assert.IsFalse(values.UseBeatorajaScoreDb, "BMT未了でも独立したscore使用切替は保存できます。");
+                    Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource, "BMT未了でも独立したscore使用切替は保存できます。");
                     Assert.AreEqual(1, harness.Workspace.BmtRequests.Count);
                 }
                 else { Assert.IsTrue(harness.Dialog.IsScoreSelectionEnabled); }
@@ -472,7 +575,7 @@ public sealed class SettingsDialogBehaviorTests
             values.BeatorajaBmtTablePath = Path.Combine(oldRoot, "table");
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(oldRoot, "player", "player", "score.db");
-            values.UseBeatorajaScoreDb = true;
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
             values.Save();
             var failures = new List<Exception>();
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
@@ -591,8 +694,58 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest));
     }
 
-    /// <summary>実player選択の自動保存は現在曲・操作能力・実効面を維持し、次回開始で実BMIIDXViewへ置換した通知がcompiled controlと実効面を変えます。</summary>
-    /// <remarks>実BMIIDXViewの曲開始まで通し、processとwindow操作は既存gatewayで代替します。実Viewはcompiled controlと実効面の通知を担当します。</remarks>
+    /// <summary>
+    /// 設定画面の「パネル拡大時の表示」と「自動でパネルを開閉する」を即時保存し、表示中の再生パネルの ViewModel へ値と変更通知を届けます。
+    /// 再生パネル側の切替は設定画面から読め、保存に失敗した場合は確定値・パネル・通知を変えません。
+    /// </summary>
+    /// <remarks>実の設定ファイルと実の再生パネルを接続し、読取り専用の媒体で保存失敗を再現します。</remarks>
+    [TestMethod]
+    public void PlayerPanelExpandedViewAndAutoToggleSavePerItemAndReachThePanel()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        Settings values = OpenPersistedSettings(root);
+        string path = Path.Combine(root, "user.config");
+        PlaybackPanelViewModel panel = PlaybackPanelTestSupport.CreatePanel(values, new FakeBmsPlayer());
+        var panelChanges = new List<string?>();
+        panel.PropertyChanged += (_, e) => panelChanges.Add(e.PropertyName);
+        var failures = new List<Exception>();
+        using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add, playbackRuntime: panel);
+        SettingsDialogViewModel dialog = harness.Dialog;
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView);
+        Assert.IsFalse(dialog.UseSoundOnlyExpandedView);
+        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+
+        dialog.UseSoundOnlyExpandedView = true;
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, panel.PlayerPanelExpandedView);
+        Assert.IsTrue(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
+        Assert.IsTrue(dialog.UseSoundOnlyExpandedView && !dialog.UseBmsPlayerExpandedView);
+
+        panel.ToggleExpandedView();
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView, "パネル側で切り替えた後の値を設定画面が表示します。");
+
+        dialog.AutoTogglePlayerPanel = false;
+        Assert.IsFalse(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
+        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
+
+        panelChanges.Clear();
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            dialog.UseSoundOnlyExpandedView = true;
+            dialog.AutoTogglePlayerPanel = true;
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+        Assert.AreEqual(2, failures.Count);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
+        Assert.IsFalse(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
+        Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView);
+        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+    }
+
+    /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
+    /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]
     [DoNotParallelize]
     public void CompiledPlayerSelection_AutomaticallySavesAndDefersFactoryUntilNextPlayback()
@@ -603,13 +756,17 @@ public sealed class SettingsDialogBehaviorTests
             Settings values = OpenPersistedSettings(directory.Path);
             values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
             File.WriteAllBytes(values.BMIIDXViewPath, []);
-            values.PlayerPanelState = PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER;
+            values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+            values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
             values.UseExternalPanelImage = false;
             values.Save();
-            string[] paths = [Path.Combine(directory.Path, "first.bms"), Path.Combine(directory.Path, "next.bms")];
-            foreach (string path in paths) { File.WriteAllText(path, "#TITLE test"); }
-            var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var currentPlayer = new PreloadBmsPlayer { Completion = playing.Task };
+            string[] paths =
+            [
+                AudioContractFixture.WritePlaybackChart(directory.Path, "first.bms", 120, 4),
+                AudioContractFixture.WritePlaybackChart(directory.Path, "next.bms", 120, 4)
+            ];
+            List<string> audioEvents = [];
+            (InternalBMSAutoPlayerSoundOnly? currentPlayer, PlaybackPracticeTestSupport.SeekClockPlayer? clock) = PlaybackPracticeTestSupport.CreateSeekPlayer(paths[0], audioEvents: audioEvents);
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
                 defaultBmsPlayerFactory: () => currentPlayer, audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 reportSettingsApplyFailure: exception => Assert.Fail(exception.ToString()),
@@ -620,41 +777,71 @@ public sealed class SettingsDialogBehaviorTests
             var processGateway = new RecordingExternalPlayerProcessGateway();
             processGateway.Session.KeepRunning = true;
             processGateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
+            var windowHost = new RecordingExternalPlayerWindowHost(default)
+            {
+                ForegroundWindow = new ExternalWindowHandle(new IntPtr(22))
+            };
+            var highSpeedKeys = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wait = new ExternalPlayerWaitPolicy(TimeSpan.FromSeconds(10), wait: _ =>
+            {
+                // フォーカスを元の窓へ戻す経路で、キーの押下と解放が両方届いた時点を観測します。
+                if (windowHost.KeyEvents.Count == 2) { highSpeedKeys.TrySetResult(windowHost.KeyEvents.ToArray()); }
+            });
             var factory = new TestSettingsDialogPlayerFactoryPort
             {
                 ConfiguredPlayerFactory = snapshot => new BMIIDXView2015(snapshot.BMIIDXViewPath,
-                    new RecordingPlayerSettingsGateway(),
-                    processGateway)
+                    new RecordingPlayerSettingsGateway(), processGateway, wait)
             };
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition,
                 playerFactory: factory, playbackRuntime: owner.PlaybackPanel);
             SettingsWindow? window = null;
             var playbackView = new PlaybackPanelView { DataContext = owner.PlaybackPanel };
             var playbackWindow = new Window { Content = playbackView, Width = 640d, Height = 360d, ShowInTaskbar = false };
-            ContextMenu? menu = null;
-            IEnumerable<DependencyObject> Descendants(DependencyObject item)
+            var gear = (Button)playbackView.FindName("playerSettingsButton");
+            var menu = (Popup)playbackView.FindName("playerSettingsPopup");
+            var highSpeed = (Button)playbackView.FindName("playerHighSpeedUpButton");
+            var forward = (Button)playbackView.FindName("buttonBMSPlayerControlsFastForwardButton");
+            Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            void ShowPlaybackSettings()
             {
-                for (int index = 0; index < VisualTreeHelper.GetChildrenCount(item); index++)
+                if (!menu.IsOpen)
                 {
-                    DependencyObject child = VisualTreeHelper.GetChild(item, index);
-                    yield return child;
-                    foreach (DependencyObject descendant in Descendants(child)) { yield return descendant; }
+                    gear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, gear));
                 }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(menu.IsOpen);
+            }
+            void ChangePlaybackAndObserveHighSpeed(Func<Task> changePlayback, bool enabled, string observation)
+            {
+                var availabilityChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                DependencyPropertyChangedEventHandler onAvailabilityChanged = (_, change) =>
+                {
+                    if (change.NewValue is bool value && value == enabled) { availabilityChanged.TrySetResult(); }
+                };
+                highSpeed.IsEnabledChanged += onAvailabilityChanged;
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(changePlayback(), observation);
+                    ShowPlaybackSettings();
+                    Assert.IsTrue(highSpeed.IsVisible, "次回のBMIIDXViewが使用するHS操作を表示します。");
+                    if (highSpeed.IsEnabled != enabled)
+                    {
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(availabilityChanged.Task, observation + "-hs");
+                    }
+                    Assert.AreEqual(enabled, highSpeed.IsEnabled);
+                }
+                finally { highSpeed.IsEnabledChanged -= onAvailabilityChanged; }
             }
             try
             {
-                owner.MainChartList.Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList();
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                var rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList();
+                owner.MainChartList.Rows = new List<object> { rows[0] };
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(0), "player-auto-initial-playback");
+                owner.MainChartList.Rows = rows;
                 ChartFile? current = owner.PlaybackPanel.NowPlayingChart;
+                int initialFreeCount = audioEvents.Count(value => value == "free");
                 scope.ShowAndWaitForContentRendered(playbackWindow);
-                DropDownMenuButton dropdown = Descendants(playbackView).OfType<DropDownMenuButton>().Single();
-                menu = dropdown.DropDownContextMenu;
-                menu.PlacementTarget = dropdown;
-                menu.IsOpen = true;
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Button highSpeed = Descendants(menu).OfType<Button>().Single(button => Equals(button.Content, "HS UP"));
-                Assert.IsFalse(highSpeed.IsEnabled);
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
                 scope.ShowAndWaitForContentRendered(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
@@ -664,38 +851,299 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UsePlayerBMIIDXView);
                 Assert.AreSame(current, owner.PlaybackPanel.NowPlayingChart);
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.AreEqual(0, currentPlayer.CloseProcessCount);
+                Assert.AreEqual(initialFreeCount, audioEvents.Count(value => value == "free"));
                 Assert.IsNull(factory.LastConfiguredSettings);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsFalse(highSpeed.IsEnabled, "保存時点では現在playerの操作能力を維持します。");
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, playbackView.EffectivePlayerPanelState);
-                owner.PlaybackPanel.AttachWindowHost(new RecordingExternalPlayerWindowHost(default));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(1), "player-auto-next-playback");
-                Assert.AreEqual(1, currentPlayer.CloseProcessCount);
+                window.CloseForOwnerShutdown();
+                window = null;
+                ShowPlaybackSettings();
+                Assert.IsFalse(highSpeed.IsVisible, "保存時点では現在曲の操作項目を維持します。");
+                if (!forward.IsEnabled)
+                {
+                    var windingAvailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    DependencyPropertyChangedEventHandler onWindingAvailable = (_, change) =>
+                    {
+                        if (change.NewValue is true) { windingAvailable.TrySetResult(); }
+                    };
+                    forward.IsEnabledChanged += onWindingAvailable;
+                    try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(windingAvailable.Task, "player-auto-internal-winding"); }
+                    finally { forward.IsEnabledChanged -= onWindingAvailable; }
+                }
+                Assert.IsTrue(forward.IsEnabled);
+                TimeSpan oldPosition = clock.CurrentTime;
+                Assert.IsGreaterThanOrEqualTo(oldPosition + TimeSpan.FromSeconds(1),
+                    ChangeWinding(UIElement.PreviewMouseLeftButtonDownEvent, enabled: true, "player-auto-wind-start"));
+                ChangeWinding(UIElement.PreviewMouseLeftButtonUpEvent, enabled: false, "player-auto-wind-end");
+
+                TimeSpan ChangeWinding(RoutedEvent input, bool enabled, string observation)
+                {
+                    var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void ObserveStatus()
+                    {
+                        if (((ChartFileStatus)owner.PlaybackPanel.PlaybackStatusValue).HasFlag(ChartFileStatus.FORWARD) == enabled)
+                        {
+                            changed.TrySetResult();
+                        }
+                    }
+
+                    owner.PlaybackPanel.PlaybackStatusChanged += ObserveStatus;
+                    try
+                    {
+                        forward.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = input });
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(changed.Task, observation);
+                        // 状態通知を出す操作と同じ排他の時計を読み、実プレイヤーへ操作が届いた後の値を採ります。
+                        return owner.PlaybackPanel.CurrentlyPlayingTime;
+                    }
+                    finally { owner.PlaybackPanel.PlaybackStatusChanged -= ObserveStatus; }
+                }
+
+                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StopPlayback(), enabled: false, "player-auto-stop");
+                Assert.IsNull(factory.LastConfiguredSettings, "停止中の設定表示に次回の生成は不要です。");
+                Assert.AreEqual(initialFreeCount + 1, audioEvents.Count(value => value == "free"));
+                owner.PlaybackPanel.AttachWindowHost(windowHost);
+                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StartAtIndex(1), enabled: true, "player-auto-next-playback");
+                Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
                 Assert.IsNotNull(factory.LastConfiguredSettings);
-                Assert.IsTrue(factory.LastConfiguredSettings.UsePlayerBMIIDXView);
+                Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, factory.LastConfiguredSettings.PlaybackPlayer);
                 Assert.IsTrue(processGateway.Session.Started);
                 StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
                 Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
-                Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.AreEqual(values.BMIIDXViewPath, factory.LastConfiguredSettings.BMIIDXViewPath);
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsTrue(highSpeed.IsEnabled, "実playerの置換完了通知でcompiled controlを更新します。");
-                Assert.AreEqual(PlayerPanelState.TITLE_LARGE | PlayerPanelState.BMS_PLAYER, playbackView.EffectivePlayerPanelState);
+                ((IInvokeProvider)new ButtonAutomationPeer(highSpeed).GetPattern(PatternInterface.Invoke)).Invoke();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(highSpeedKeys.Task, "player-auto-bmi-high-speed");
+                CollectionAssert.AreEqual(new[] { "78:False:True", "78:False:False" },
+                    highSpeedKeys.Task.GetAwaiter().GetResult());
             }
             finally
             {
-                processGateway.Session.KeepRunning = false;
-                playing.TrySetResult();
-                if (menu != null) { menu.IsOpen = false; }
-                window?.CloseForOwnerShutdown();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");
-                owner.SettingDialog.Dispose();
-                playbackView.DisposePlayerHost();
-                playbackWindow.Content = null;
-                playbackWindow.Close();
+                try
+                {
+                    processGateway.Session.KeepRunning = false;
+                    menu.IsOpen = false;
+                    window?.CloseForOwnerShutdown();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");
+                    owner.SettingDialog.Dispose();
+                    playbackView.DisposePlayerHost();
+                    playbackWindow.Content = null;
+                    playbackWindow.Close();
+                }
+                finally { Livet.DispatcherHelper.UIDispatcher = priorDispatcher; }
             }
         });
+    }
+
+    /// <summary>再生ページの実コントロールで二群の排他選択と案内を確認します。独立したexe・引数を検証し、自動保存失敗からの再試行、再読込みと次の起動への反映を確認します。</summary>
+    [TestMethod]
+    public void CompiledExternalPlayerSettings_EditValidateRetryAndLaunchSavedCommand()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "external-playback");
+            string configPath = Path.Combine(directory.Path, "user.config");
+            Settings values = OpenPersistedSettings(directory.Path);
+            values.Save();
+            string executable = Path.Combine(directory.Path, "custom player.exe");
+            string chart = Path.Combine(directory.Path, "preview song.bms");
+            File.WriteAllBytes(executable, []);
+            File.WriteAllText(chart, "#TITLE preview");
+            var failures = new List<Exception>();
+            var starter = new PlaybackPanelTestSupport.RecordingExternalProgramStarter();
+            var composition = new ApplicationComposition(MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                settingsEditSession: new SettingsEditSession(values), defaultBmsPlayerFactory: () => new FakeBmsPlayer(),
+                externalProgramLaunchGateway: starter.Gateway, audioDeviceCatalog: new TestAudioDeviceCatalog(),
+                reportSettingsApplyFailure: failures.Add,
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+                dialogService: UndeclaredDialogs.Create());
+            MainWindowViewModel owner = composition.CreateMainWindowViewModelForTest();
+            using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition,
+                playbackRuntime: owner.PlaybackPanel);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var page = (BeMusicSeeker.Views.Settings.Pages.PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
+                var normal = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("standardPlayerSection");
+                var legacy = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("legacyPlayerSection");
+                Assert.AreEqual(Resources.Player, normal.Header);
+                Assert.AreEqual(Resources.Settings_playback_legacy_players, legacy.Header);
+                Assert.AreEqual(Resources.Settings_playback_legacy_players_description, legacy.Description);
+                Assert.AreEqual(Resources.Settings_playback_install_notice, ((TextBlock)page.FindName("temporaryPreviewNotice")).Text);
+                var internalPlayer = (RadioButton)page.FindName("radioButtonInternalPlayer");
+                var mbmplay = (RadioButton)page.FindName("radioButtonMbmplay");
+                var custom = (RadioButton)page.FindName("radioButtonCustomPlayback");
+                var legacyPlayer = (RadioButton)page.FindName("radioButtonPlayBMIIDXView");
+                Assert.AreEqual(internalPlayer.GroupName, legacyPlayer.GroupName);
+                legacyPlayer.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.IsFalse(internalPlayer.IsChecked == true);
+                mbmplay.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.IsFalse(legacyPlayer.IsChecked == true);
+                var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
+                Assert.AreEqual("{filePath}", mbmplayArguments.Text);
+                var bmsonCheck = (CheckBox)page.FindName("MbmplayPlaysBmsonCheckBox");
+                Assert.AreEqual(false, bmsonCheck.IsChecked);
+                bmsonCheck.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                EditField(mbmplayArguments, "--mBMplay {filePath}");
+                custom.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(mbmplay.IsChecked == true);
+                Assert.IsTrue(custom.IsChecked == true);
+                var picker = (BeMusicSeeker.Views.Settings.SettingsPathPicker)page.FindName("CustomPlaybackExecutablePicker");
+                var arguments = (TextBox)page.FindName("CustomPlaybackArgumentsEditor");
+                picker.ApplyTemplate();
+                var executableEditor = (TextBox)picker.Template.FindName("PART_PathEditor", picker);
+                Assert.IsFalse(executableEditor.IsReadOnly);
+                Assert.AreEqual("{filePath}", arguments.Text);
+                EditField(arguments, "--missing-path");
+                EditField(executableEditor, "relative.exe");
+                Assert.AreEqual("relative.exe", harness.Dialog.CustomPlaybackExecutablePath);
+                Assert.AreEqual(Resources.RightClick_executable_absolute_required, harness.Dialog.FieldReasons[nameof(SettingsDeficiencyField.CustomPlaybackExecutable)]);
+                Assert.IsFalse(string.IsNullOrEmpty(harness.Dialog.FieldReasons[nameof(SettingsDeficiencyField.CustomPlaybackArguments)]));
+                EditField(executableEditor, executable);
+                Assert.AreEqual(PlaybackPlayerKind.Internal, PlaybackPlayerSelection.Read(TestSettingsFactory.OpenSettings(configPath)));
+
+                const string validArguments = "--preview {filePath}";
+                using (File.Open(configPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    EditField(arguments, validArguments);
+                    Assert.AreEqual(1, failures.Count);
+                    Assert.AreEqual(PlaybackPlayerKind.Internal, PlaybackPlayerSelection.Read(values));
+                    Assert.AreEqual(validArguments, harness.Dialog.CustomPlaybackArguments);
+                }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var retry = (Button)page.FindName("retryPlayerSettings");
+                Assert.IsTrue(retry.IsVisible);
+                retry.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, retry));
+
+                Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+                Assert.AreEqual(PlaybackPlayerKind.Custom, PlaybackPlayerSelection.Read(reloaded));
+                Assert.AreEqual("{filePath}", reloaded.MbmplayArguments, "別方式に入力した候補は便乗保存しません。");
+                Assert.IsFalse(reloaded.MbmplayPlaysBmson);
+                using var restored = SettingsDialogHarness.Create(reloaded);
+                Assert.IsTrue(restored.Dialog.UseCustomPlaybackPlayer);
+                Assert.AreEqual(executable, restored.Dialog.CustomPlaybackExecutablePath);
+                Assert.AreEqual(validArguments, restored.Dialog.CustomPlaybackArguments);
+                var startup = StartupSettingsSnapshot.CreateCurrent(reloaded);
+                Assert.AreEqual(executable, startup.ExternalPlaybackProgram.ExecutablePath);
+                CollectionAssert.AreEqual(new[] { "--preview", chart }, startup.ExternalPlaybackProgram.Arguments.Expand(chart).ToArray());
+
+                owner.MainChartList.Rows = new List<object> { ChartTestValues.Empty() with { Path = chart } };
+                owner.MainChartList.SelectedIndex = 0;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.HandlePlayButton(null), "saved external playback");
+                ProcessStartInfo started = starter.Starts.Single();
+                Assert.AreEqual(executable, started.FileName);
+                CollectionAssert.AreEqual(new[] { "--preview", chart }, started.ArgumentList.ToArray());
+                Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
+
+                mbmplay.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(true, bmsonCheck.IsChecked);
+                var mbmplayPicker = (BeMusicSeeker.Views.Settings.SettingsPathPicker)page.FindName("MbmplayExecutablePicker");
+                mbmplayPicker.ApplyTemplate();
+                EditField((TextBox)mbmplayPicker.Template.FindName("PART_PathEditor", mbmplayPicker), executable);
+                string bmsonPath = Path.Combine(directory.Path, "preview song.bmson");
+                File.WriteAllText(bmsonPath, "{}");
+                ChartFile bmsonChart = ChartTestValues.Empty() with { Path = bmsonPath, Kind = ChartFileKind.Bmson };
+                owner.MainChartList.Rows = new List<object> { bmsonChart };
+                owner.MainChartList.SelectedIndex = 0;
+                int expectedStarts = starter.Starts.Length;
+                foreach (bool enabled in new[] { true, false })
+                {
+                    bmsonCheck.SetCurrentValue(ToggleButton.IsCheckedProperty, enabled);
+                    Settings saved = TestSettingsFactory.OpenSettings(configPath);
+                    using var reopened = SettingsDialogHarness.Create(saved);
+                    Assert.IsTrue(reopened.Dialog.UsePlayerMbmplay);
+                    Assert.AreEqual(enabled, reopened.Dialog.MbmplayPlaysBmson);
+                    Assert.AreEqual(enabled, StartupSettingsSnapshot.CreateCurrent(saved).ExternalPlaybackProgram.CanOpen(bmsonChart));
+                    Assert.AreEqual(expectedStarts, starter.Starts.Length);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.HandlePlayButton(null), "bmson playback after settings change");
+                    if (enabled)
+                    {
+                        expectedStarts++;
+                        CollectionAssert.AreEqual(new[] { "--mBMplay", bmsonPath }, starter.Starts.Last().ArgumentList.ToArray());
+                    }
+                    Assert.AreEqual(expectedStarts, starter.Starts.Length);
+                }
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "external playback settings shutdown");
+                owner.SettingDialog.Dispose();
+            }
+        });
+
+        static void EditField(TextBox editor, string text)
+        {
+            editor.SetCurrentValue(TextBox.TextProperty, text);
+            BindingExpression binding = editor.GetBindingExpression(TextBox.TextProperty)
+                ?? throw new AssertFailedException("編集欄に入力バインディングがありません。");
+            binding.UpdateSource();
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+        }
+    }
+
+    /// <summary>bmson再生設定がない既存のmBMplay設定は、プレイヤーの選択を保ってbmsonを無効にします。</summary>
+    [TestMethod]
+    public void ExternalPlayerSettings_MbmplayWithoutBmsonSettingDefaultsToOff()
+    {
+        using var directory = new TemporaryDirectory(CaseWorkspace, "old-mbmplay");
+        string configPath = Path.Combine(directory.Path, "user.config");
+        Settings values = OpenPersistedSettings(directory.Path);
+        values.ExternalPlaybackPlayer = nameof(PlaybackPlayerKind.Mbmplay);
+        values.MbmplayExecutablePath = Path.Combine(directory.Path, "mBMplay.exe");
+        values.MbmplayPlaysBmson = true;
+        values.Save();
+        var document = XDocument.Load(configPath);
+        document.Descendants("setting").Single(setting => (string?)setting.Attribute("name") == nameof(Settings.MbmplayPlaysBmson)).Remove();
+        document.Save(configPath);
+
+        var startup = StartupSettingsSnapshot.CreateCurrent(TestSettingsFactory.OpenSettings(configPath));
+        Assert.AreEqual(PlaybackPlayerKind.Mbmplay, startup.PlaybackPlayer);
+        Assert.AreEqual(values.MbmplayExecutablePath, startup.ExternalPlaybackProgram.ExecutablePath);
+        Assert.IsFalse(startup.ExternalPlaybackProgram.SupportsBmson);
+    }
+
+    /// <summary>追加設定の存在しない旧XMLから、四つの選択とそれぞれの実行ファイル設定を実際の設定画面と起動用設定へ復元します。</summary>
+    [TestMethod]
+    [DataRow("Internal")]
+    [DataRow("Ubmplay")]
+    [DataRow("BmiIdxView")]
+    [DataRow("Lr2")]
+    public void ExternalPlayerSettings_RestoresLegacySelectionFromOldXml(string kindName)
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "old-playback");
+            string configPath = Path.Combine(directory.Path, "user.config");
+            Settings values = OpenPersistedSettings(directory.Path);
+            PlaybackPlayerKind kind = Enum.Parse<PlaybackPlayerKind>(kindName);
+            values.UsePlayeruBMplay = kind == PlaybackPlayerKind.Ubmplay;
+            values.UsePlayerBMIIDXView = kind == PlaybackPlayerKind.BmiIdxView;
+            values.UsePlayerLR2body = kind == PlaybackPlayerKind.Lr2;
+            values.uBMplayPath = Path.Combine(directory.Path, "uBMplay.exe");
+            values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
+            values.LR2RootPath = directory.Path;
+            values.Save();
+            var document = XDocument.Load(configPath);
+            document.Descendants("setting").Where(setting => (string?)setting.Attribute("name")
+                is nameof(Settings.ExternalPlaybackPlayer) or nameof(Settings.MbmplayExecutablePath) or nameof(Settings.MbmplayArguments)
+                or nameof(Settings.MbmplayPlaysBmson) or nameof(Settings.CustomPlaybackExecutablePath) or nameof(Settings.CustomPlaybackArguments)).Remove();
+            document.Save(configPath);
+
+            Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+            using var harness = SettingsDialogHarness.Create(reloaded);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Internal, harness.Dialog.UseInternalPlayer);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Ubmplay, harness.Dialog.UsePlayeruBMplay);
+            Assert.AreEqual(kind == PlaybackPlayerKind.BmiIdxView, harness.Dialog.UsePlayerBMIIDXView);
+            Assert.AreEqual(kind == PlaybackPlayerKind.Lr2, harness.Dialog.UsePlayerLR2body);
+            Assert.IsFalse(harness.Dialog.UsePlayerMbmplay);
+            Assert.IsFalse(harness.Dialog.UseCustomPlaybackPlayer);
+            Assert.AreEqual(values.uBMplayPath, harness.Dialog.uBMplayPath);
+            Assert.AreEqual(values.BMIIDXViewPath, harness.Dialog.BMIIDXViewPath);
+            Assert.AreEqual(kind, StartupSettingsSnapshot.CreateCurrent(reloaded).PlaybackPlayer);
+            return Task.CompletedTask;
+        }, nameof(ExternalPlayerSettings_RestoresLegacySelectionFromOldXml));
     }
 
     /// <summary>複数カテゴリの未確定候補を持った通常項目保存から、実XML・標準composition・次回音声要求へ候補が漏れないことを確認します。</summary>
@@ -1246,7 +1694,7 @@ public sealed class SettingsDialogBehaviorTests
             Task operation;
             switch (section)
             {
-                case "score": dialog.BeatorajaPlayerId = "next-player"; dialog.UseBeatorajaScoreDb = true; operation = dialog.CommitScoreSettingsAsync(); break;
+                case "score": dialog.BeatorajaPlayerId = "next-player"; dialog.ScoreSource = ActiveScoreSource.Beatoraja; operation = dialog.CommitScoreSettingsAsync(); break;
                 case "bmt": dialog.KeepBeatorajaBmtFilesWhenOutputDisabled = true; operation = dialog.CommitBmtSettingsAsync(); break;
                 case "root": dialog.BeatorajaRootPath = nextRoot; operation = dialog.CommitBeatorajaRootSettingsAsync(); break;
                 default: dialog.LR2CustomFolderOutputDir = nextOutput; operation = dialog.CommitOutputSettingsAsync("normal"); break;
@@ -1271,7 +1719,7 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.IsTrue(dialog.UseExternalPanelImage);
                 Assert.IsFalse(values.UseExternalPanelImage);
                 Assert.AreEqual(values.BeatorajaRootPath, dialog.BeatorajaRootPath);
-                Assert.AreEqual(values.UseBeatorajaScoreDb, dialog.UseBeatorajaScoreDb);
+                Assert.AreEqual(values.ScoreSource, dialog.ScoreSource);
                 Assert.AreEqual(values.BeatorajaPlayerId, dialog.BeatorajaPlayerId);
                 Assert.AreEqual(values.BeatorajaScoreDbPath, dialog.BeatorajaScoreDbPath);
                 Assert.IsFalse(dialog.HasScoreSelectionChanges);
@@ -1279,11 +1727,11 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(values.LR2CustomFolderOutputBaseDir, dialog.LR2CustomFolderOutputDir);
                 if (section == "score")
                 {
-                    Assert.IsTrue(values.UseBeatorajaScoreDb); Assert.AreEqual(nextScore, values.BeatorajaScoreDbPath); Assert.IsTrue(dialog.IsScoreSelectionEnabled);
+                    Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource); Assert.AreEqual(nextScore, values.BeatorajaScoreDbPath); Assert.IsTrue(dialog.IsScoreSelectionEnabled);
                     harness.State.ThrowOnScoreReload = false;
-                    dialog.UseBeatorajaScoreDb = false;
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     await dialog.CommitScoreSettingsAsync();
-                    Assert.IsFalse(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Lr2, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).ScoreSource);
                 }
                 if (section == "bmt") { Assert.IsTrue(values.KeepBeatorajaBmtFilesWhenOutputDisabled); }
                 if (section == "root") { Assert.AreEqual(nextRoot, values.BeatorajaRootPath); }
@@ -1909,7 +2357,7 @@ public sealed class SettingsDialogBehaviorTests
             string database = composition.ApplicationPathSnapshot.StandaloneSongDbPath;
             Directory.CreateDirectory(Path.GetDirectoryName(database) ?? throw new InvalidOperationException());
             if (!File.Exists(database)) { File.WriteAllBytes(database, []); }
-            var profile = new LibraryProfile(false, database, [root], null, null, false, false, false, false);
+            var profile = new LibraryProfile(false, database, [root], null, null, false, false, false);
             BMSLibrary library = composition.CreateBmsLibrary(profile);
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition);
             string candidate = Path.Combine(directory.Path, "Unconfirmed");
@@ -2075,7 +2523,7 @@ public sealed class SettingsDialogBehaviorTests
         Settings values = TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config"));
         string bms = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
         values.OperationModeLR2DB = false; values.StandaloneBmsRootPaths = bms; values.BMSRootPath = bms; values.BMSInstallDir = bms;
-        values.BeatorajaRootPath = string.Empty; values.UseBeatorajaScoreDb = false; values.EnableBeatorajaBmtOutput = false;
+        values.BeatorajaRootPath = string.Empty; values.ScoreSource = ActiveScoreSource.Lr2; values.EnableBeatorajaBmtOutput = false;
         values.UseExternalPanelImage = false; values.UsePlayeruBMplay = false; values.UsePlayerLR2body = false; values.UsePlayerBMIIDXView = false;
         values.ScanBmsFilesOnStartup = false; values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
         values.Save(); return values;

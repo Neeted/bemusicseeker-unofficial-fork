@@ -49,7 +49,7 @@ internal sealed class PlaylistLampAggregationService
     internal IReadOnlyList<PlaylistLampRankCategory> RankCategoryOrder => rankCategoryOrder;
 
     /// <summary>
-    /// immutable request を集計します。
+    /// 変更不能な要求を集計します。欠損した指標はカテゴリへ入れず、所属総数を分母に使います。
     /// </summary>
     /// <param name="request">集計対象 snapshot。</param>
     /// <param name="cancellationToken">長い playlist の集計を中断する token。</param>
@@ -73,7 +73,7 @@ internal sealed class PlaylistLampAggregationService
 
         PlaylistLampScoreSnapshot scoreSnapshot = request.ScoreSnapshot;
         bool scoreDataAvailable = scoreSnapshot.IsScoreDataAvailable;
-        List<string> folderOrder = BuildFolderOrder(request);
+        var folderOrder = new List<string>(request.FolderOrder);
         var entriesByFolder = folderOrder.ToDictionary(
             folder => folder,
             _ => new List<PlaylistLampEntrySnapshot>(),
@@ -88,9 +88,7 @@ internal sealed class PlaylistLampAggregationService
             string folder = entry.FolderName ?? string.Empty;
             if (!entriesByFolder.TryGetValue(folder, out List<PlaylistLampEntrySnapshot> folderEntries))
             {
-                // Request builders normally source this list directly from BMSTable.folder_list.
-                // Keeping an unexpected active folder at the end prevents data loss in a manually
-                // constructed snapshot while preserving the repository's canonical order first.
+                // 既定のフォルダ順を維持し、そこにない所属は末尾に追加します。
                 folderEntries = [];
                 entriesByFolder.Add(folder, folderEntries);
                 folderOrder.Add(folder);
@@ -105,61 +103,62 @@ internal sealed class PlaylistLampAggregationService
         int ownedCount = 0;
         int playedCount = 0;
         int clearCount = 0;
-        var exRates = new List<double>();
+        int unplayedCount = 0;
+        double exRateSum = 0;
+        int ratedCount = 0;
         foreach (string folder in folderOrder)
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<PlaylistLampEntrySnapshot> uniqueEntries = DistinctEntries(entriesByFolder[folder]);
             int folderCount = uniqueEntries.Count;
-            int folderOwnedCount = uniqueEntries.Count(entry => entry.IsOwned);
-            int folderMissingCount = folderCount - folderOwnedCount;
+            int folderOwnedCount = 0;
             Dictionary<PlaylistLampClearCategory, int> folderClearCounts = CreateClearCounts();
             Dictionary<PlaylistLampRankCategory, int> folderRankCounts = CreateRankCounts();
             foreach (PlaylistLampEntrySnapshot entry in uniqueEntries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                totalCount++;
                 if (entry.IsOwned)
                 {
-                    ownedCount++;
+                    folderOwnedCount++;
                 }
                 if (!scoreDataAvailable)
                 {
                     continue;
                 }
                 PlaylistLampScore score = scoreSnapshot.Resolve(entry);
-                if (score == null)
+                if (score is null or { HasPlayed: false })
                 {
+                    unplayedCount++;
                     Increment(clearCounts, folderClearCounts, PlaylistLampClearCategory.NP);
                     Increment(rankCounts, folderRankCounts, PlaylistLampRankCategory.NP);
                     continue;
                 }
-
-                if (IsNoPlay(score.Clear))
+                if (score.HasPlayed == true)
                 {
-                    Increment(clearCounts, folderClearCounts, PlaylistLampClearCategory.NP);
-                    Increment(rankCounts, folderRankCounts, PlaylistLampRankCategory.NP);
-                    continue;
+                    playedCount++;
                 }
-                playedCount++;
-                PlaylistLampClearCategory clearCategory = ToClearCategory(scoreSnapshot.Source, score.Clear);
-                PlaylistLampRankCategory rankCategory = ToRankCategory(score.Rank);
-                Increment(clearCounts, folderClearCounts, clearCategory);
-                Increment(rankCounts, folderRankCounts, rankCategory);
-                if (IsCleared(clearCategory))
+                if (score.Clear is { } clear)
                 {
-                    clearCount++;
-                }
-                if (score.TotalNotes > 0)
-                {
-                    double? rate = ScoreValueCalculator.CalculateRateDouble(score.ExScore, score.TotalNotes);
-                    if (rate.HasValue)
+                    PlaylistLampClearCategory category = ToClearCategory(scoreSnapshot.Source, clear);
+                    Increment(clearCounts, folderClearCounts, category);
+                    if (IsCleared(category))
                     {
-                        exRates.Add(rate.Value);
+                        clearCount++;
                     }
+                }
+                if (score.Rank is { } rank)
+                {
+                    Increment(rankCounts, folderRankCounts, ToRankCategory(rank));
+                }
+                if (ScoreValueCalculator.CalculateRateDouble(score.ExScore, score.TotalNotes) is { } rate)
+                {
+                    exRateSum += rate;
+                    ratedCount++;
                 }
             }
 
+            totalCount += folderCount;
+            ownedCount += folderOwnedCount;
             IReadOnlyList<PlaylistLampSegment> clearSegments = BuildClearSegments(
                 folderClearCounts,
                 folderCount,
@@ -176,82 +175,22 @@ internal sealed class PlaylistLampAggregationService
                 folder,
                 folderCount,
                 folderOwnedCount,
-                folderMissingCount,
+                folderCount - folderOwnedCount,
                 clearSegments,
                 rankSegments));
-        }
-
-        // The dictionaries above are used as global counters while each folder is built.
-        // Recompute them from rows' immutable source entries so that the global graph remains
-        // independent from any later mutation of the input collection.
-        clearCounts = CreateClearCounts();
-        rankCounts = CreateRankCounts();
-        playedCount = 0;
-        clearCount = 0;
-        exRates.Clear();
-        foreach (PlaylistLampFolderRow row in folderRows)
-        {
-            foreach (PlaylistLampSegment segment in row.ClearSegments)
-            {
-                if (segment.ClearCategory.HasValue)
-                {
-                    clearCounts[segment.ClearCategory.Value] += segment.Count;
-                }
-            }
-            foreach (PlaylistLampSegment segment in row.RankSegments)
-            {
-                if (segment.RankCategory.HasValue)
-                {
-                    rankCounts[segment.RankCategory.Value] += segment.Count;
-                }
-            }
-        }
-        // Counts needed for statistics are derived directly from the folder rows and entries to
-        // avoid depending on graph presentation mechanics when score source is degraded.
-        if (scoreDataAvailable)
-        {
-            foreach (string folder in folderOrder)
-            {
-                foreach (PlaylistLampEntrySnapshot entry in DistinctEntries(entriesByFolder[folder]))
-                {
-                    PlaylistLampScore score = scoreSnapshot.Resolve(entry);
-                    if (score == null)
-                    {
-                        continue;
-                    }
-                    if (IsNoPlay(score.Clear))
-                    {
-                        continue;
-                    }
-                    playedCount++;
-                    PlaylistLampClearCategory category = ToClearCategory(scoreSnapshot.Source, score.Clear);
-                    if (IsCleared(category))
-                    {
-                        clearCount++;
-                    }
-                    if (score.TotalNotes > 0)
-                    {
-                        double? rate = ScoreValueCalculator.CalculateRateDouble(score.ExScore, score.TotalNotes);
-                        if (rate.HasValue)
-                        {
-                            exRates.Add(rate.Value);
-                        }
-                    }
-                }
-            }
         }
 
         int missingCount = totalCount - ownedCount;
         double? ownershipRate = Ratio(ownedCount, totalCount);
         double? playRate = scoreDataAvailable ? Ratio(playedCount, totalCount) : null;
-        double? averageExRate = scoreDataAvailable && exRates.Count > 0 ? exRates.Average() : null;
+        double? averageExRate = ratedCount > 0 ? exRateSum / ratedCount : null;
         double? clearRate = scoreDataAvailable ? Ratio(clearCount, totalCount) : null;
         var statistics = new PlaylistLampStatistics(
             totalCount,
             ownedCount,
             missingCount,
             scoreDataAvailable ? playedCount : null,
-            scoreDataAvailable ? totalCount - playedCount : null,
+            scoreDataAvailable ? unplayedCount : null,
             ownershipRate,
             playRate,
             averageExRate,
@@ -320,25 +259,6 @@ internal sealed class PlaylistLampAggregationService
             request.HistoricalDateRange,
             request.HistoricalStatus,
             request.HistoricalFailureMessage);
-    }
-
-    private static List<string> BuildFolderOrder(PlaylistLampAggregationRequest request)
-    {
-        var folders = new List<string>(request.FolderOrder);
-        var known = new HashSet<string>(folders, StringComparer.Ordinal);
-        foreach (PlaylistLampEntrySnapshot entry in request.Entries)
-        {
-            if (entry == null || !entry.IsActiveRealEntry)
-            {
-                continue;
-            }
-            string folder = entry.FolderName ?? string.Empty;
-            if (known.Add(folder))
-            {
-                folders.Add(folder);
-            }
-        }
-        return folders;
     }
 
     private static List<PlaylistLampEntrySnapshot> DistinctEntries(IReadOnlyList<PlaylistLampEntrySnapshot> entries)
@@ -441,11 +361,6 @@ internal sealed class PlaylistLampAggregationService
     private static double? Ratio(int numerator, int denominator)
     {
         return denominator > 0 ? (double)numerator / denominator : null;
-    }
-
-    private static bool IsNoPlay(ClearType clear)
-    {
-        return clear == ClearType.NO_PLAY || clear == ClearType.NO_SONG;
     }
 
     private static bool IsCleared(PlaylistLampClearCategory category)

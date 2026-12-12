@@ -9,13 +9,9 @@ internal class panelStateToStringConverter2 : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        if (value is PlayerPanelState)
+        if (value is PlayerPanelSurface surface)
         {
-            if (((PlayerPanelState)value).HasFlag(PlayerPanelState.TITLE_SMALL))
-            {
-                return "full";
-            }
-            return "small";
+            return surface == PlayerPanelSurface.CompactImage ? "full" : "small";
         }
         return Binding.DoNothing;
     }

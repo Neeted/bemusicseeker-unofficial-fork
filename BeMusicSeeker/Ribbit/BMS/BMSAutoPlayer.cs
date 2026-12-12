@@ -21,7 +21,11 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     private BmsDirectVoiceTable? directVoices;
     private BmsRealtimeAudioScheduler? realtimeScheduler;
     private readonly IBassScheduledMixerNativeBoundary realtimeMixerNative;
+    private readonly Func<long>? getTimestamp;
     private int playbackGeneration;
+    private (double Pitch, bool LinkSpeedAndPitch) playbackPitch;
+    private (int KeyVolume, int BgmVolume) busVolumes = (100, 100);
+    private long audioEndSongFrame;
 
     public BMSAutoPlayer(BMSFile bms)
         : this(PlaybackChart.FromBms(bms), new BassMixerSourceNativeBoundary())
@@ -38,11 +42,15 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     public BMSAutoPlayer(PlaybackChart chart) : this(chart, new BassMixerSourceNativeBoundary()) { }
 
     /// <summary>形式共通の譜面とnative境界を捕捉します。</summary>
-    internal BMSAutoPlayer(PlaybackChart bms, IBassScheduledMixerNativeBoundary realtimeMixerNative)
-        : base(bms)
+    /// <param name="bms">再生対象の譜面。</param>
+    /// <param name="realtimeMixerNative">schedulerが使うnative mixer境界。</param>
+    /// <param name="getTimestamp">Stopwatch tick単位の単調時計です。省略時は実時計を使います。</param>
+    internal BMSAutoPlayer(PlaybackChart bms, IBassScheduledMixerNativeBoundary realtimeMixerNative, Func<long>? getTimestamp = null)
+        : base(bms, getTimestamp)
     {
         this.realtimeMixerNative = realtimeMixerNative
             ?? throw new ArgumentNullException(nameof(realtimeMixerNative));
+        this.getTimestamp = getTimestamp;
         audioResourcesByIndex = Array.AsReadOnly(new BmsAudioResource?[bms.ResourceNames.Count]);
     }
 
@@ -72,41 +80,92 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
     /// <summary>BMS resourceへ捕捉するvoice source gainを取得します。</summary>
     protected virtual float ResourceSourceGain => BassAudioPlayer.DefaultVolume;
 
-    /// <summary>再生速度を取得し、変更時は先行予約後にnative tempoを更新します。</summary>
+    /// <summary>再生速度を取得し、変更時は現在の音程・連動設定と組み合わせて適用します。</summary>
     public override float PlaybackRate
     {
         get => base.PlaybackRate;
         set
         {
-            if (!float.IsFinite(value) || value < 0.05f || value > 50f)
-            {
-                throw new ArgumentOutOfRangeException(nameof(value));
-            }
             lock (playbackControlSync)
             {
-                try
-                {
-                    if (realtimeScheduler != null)
-                    {
-                        realtimeScheduler.ApplyPlaybackRate(value, () => BassAudioPlayer.SetBmsTempoChange(value));
-                    }
-                    else if (resourceSession?.State == BassAudioSessionState.Active)
-                    {
-                        BassAudioPlayer.SetBmsTempoChange(value);
-                    }
-                    base.PlaybackRate = value;
-                }
-                catch (Exception exception)
-                {
-                    resourceSession?.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
-                    if (PlayState == PlayState.Paused)
-                    {
-                        // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
-                        FailPlayback(exception);
-                    }
-                    throw;
-                }
+                SetPlaybackTuning(value, playbackPitch.Pitch, playbackPitch.LinkSpeedAndPitch);
             }
+        }
+    }
+
+    /// <summary>譜面時計に適用済みの速度倍率を、BPM表示の計算に使う精度で取得します。</summary>
+    internal double AppliedPlaybackRate => PlaybackRateCore;
+
+    /// <summary>内蔵再生のキー音・背景音の音量を更新します。開始前の設定は最初の発音から適用します。</summary>
+    /// <param name="keyVolume">キー音の音量（0〜100）です。</param>
+    /// <param name="bgmVolume">背景音の音量（0〜100）です。</param>
+    public void SetBusVolumes(int keyVolume, int bgmVolume)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(keyVolume, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keyVolume, 100);
+        ArgumentOutOfRangeException.ThrowIfLessThan(bgmVolume, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(bgmVolume, 100);
+        lock (playbackControlSync)
+        {
+            if (busVolumes == (keyVolume, bgmVolume))
+            {
+                return;
+            }
+            try
+            {
+                realtimeScheduler?.SetBusVolumes(keyVolume, bgmVolume);
+                busVolumes = (keyVolume, bgmVolume);
+            }
+            catch (Exception exception)
+            {
+                RecordPlaybackControlFailure(exception);
+                throw;
+            }
+        }
+    }
+
+    /// <summary>必要な発音を予約して速度と音程を適用し、成功後に速度だけを譜面時計へ反映します。</summary>
+    /// <param name="speed">譜面時間に対する再生速度（0.05〜50倍）です。</param>
+    /// <param name="pitch">独立モードでの元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="linkSpeedAndPitch">連動モードでは速度から音程も変えます。</param>
+    public void SetPlaybackTuning(double speed, double pitch, bool linkSpeedAndPitch = false)
+    {
+        if (!double.IsFinite(speed) || speed < 0.05d || speed > 50d)
+        {
+            throw new ArgumentOutOfRangeException(nameof(speed));
+        }
+        if (!double.IsFinite(pitch) || pitch is < -12 or > 12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pitch));
+        }
+        lock (playbackControlSync)
+        {
+            if (speed == PlaybackRateCore && playbackPitch == (pitch, linkSpeedAndPitch))
+            {
+                return;
+            }
+            try
+            {
+                realtimeScheduler?.ApplyPlaybackTuning(speed, pitch, linkSpeedAndPitch);
+                PlaybackRateCore = speed;
+                playbackPitch = (pitch, linkSpeedAndPitch);
+            }
+            catch (Exception exception)
+            {
+                RecordPlaybackControlFailure(exception);
+                throw;
+            }
+        }
+    }
+
+    private void RecordPlaybackControlFailure(Exception exception)
+    {
+        resourceSession?.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+        FreezePlaybackClock();
+        if (PlayState == PlayState.Paused)
+        {
+            // Pause中も出力を凍結したまま、再生Taskの終了処理へ主失敗を渡す。
+            FailPlayback(exception);
         }
     }
 
@@ -131,10 +190,10 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
 
             try
             {
-                realtimeScheduler?.EnsureLeadForRate(base.PlaybackRate);
-                base.Pause();
+                realtimeScheduler?.EnsureLeadForRate(PlaybackRateCore);
                 realtimeScheduler?.ResetControlInterval();
                 session?.SetCallbackOutputPaused(false);
+                base.Pause();
             }
             catch (Exception exception)
             {
@@ -160,23 +219,13 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
                 {
                     throw new InvalidOperationException("A prior realtime BMS playback segment is still owned.");
                 }
-                BassAudioPlayer.SetBmsTempoChange(base.PlaybackRate);
                 long segmentStartFrame = AudioFrameMath.TimeToFrame(
                     currentTime < TimeSpan.Zero ? TimeSpan.Zero : currentTime,
                     AudioSchedule.SampleRate);
                 segmentStartFrame = System.Math.Min(
                     segmentStartFrame,
                     AudioFrameMath.TimeToFrame(Duration < TimeSpan.Zero ? TimeSpan.Zero : Duration, AudioSchedule.SampleRate));
-                realtimeScheduler = new BmsRealtimeAudioScheduler(
-                    AudioSchedule,
-                    AudioResourcesByIndex,
-                    session,
-                    realtimeMixerNative,
-                    Duration,
-                    segmentStartFrame,
-                    base.PlaybackRate,
-                    checked(playbackGeneration++),
-                    directVoices: directVoices);
+                CreateRealtimeSegment(session, segmentStartFrame);
                 session.SetCallbackOutputPaused(false);
             }
             catch
@@ -201,6 +250,9 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
             realtimeScheduler?.Tick();
         }
     }
+
+    /// <summary>曲長に達した後、テンポ処理に残った最終音の取得を待ってから自然終了します。</summary>
+    protected override bool IsNaturalPlaybackComplete() => realtimeScheduler?.IsOutputDrained() ?? true;
 
     /// <summary>再生ループ終了後に予約voiceとtempo処理器を解放し、Stopと次曲移行へ完了を返します。</summary>
     protected override void OnPlaybackStopping()
@@ -266,70 +318,68 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
         }
     }
 
-    /// <summary>音声区間をseek位置から再構築し、操作前のpause状態を保持します。</summary>
-    protected override void MoveTo(TimeSpan time)
+    /// <summary>曲内時計を凍結したまま、譜面と音声区間を指定時刻から再構築します。</summary>
+    protected override void RebuildPlaybackAt(TimeSpan time)
     {
-        lock (playbackControlSync)
+        if (realtimeScheduler == null || resourceSession == null)
         {
-            if (realtimeScheduler == null || resourceSession == null)
-            {
-                base.MoveTo(time);
-                return;
-            }
+            base.RebuildPlaybackAt(time);
+            return;
+        }
 
-            TimeSpan boundedTime = time < TimeSpan.Zero
-                ? TimeSpan.Zero
-                : time > Duration ? Duration : time;
-            bool resumeAfterSeek = PlayState == PlayState.Playing;
-            BassAudioSession session = resourceSession;
-            session.SetCallbackOutputPaused(true);
-            try
+        bool resumeAfterSeek = PlayState == PlayState.Playing;
+        BassAudioSession session = resourceSession;
+        session.SetCallbackOutputPaused(true);
+        try
+        {
+            realtimeScheduler.Dispose();
+            realtimeScheduler = null;
+            BassAudioPlayer.ResetTempoChange();
+            if (BassAudioPlayer.OutputMixerHandle != session.MixerHandle)
             {
-                realtimeScheduler.Dispose();
-                realtimeScheduler = null;
-                BassAudioPlayer.ResetTempoChange();
-                if (BassAudioPlayer.OutputMixerHandle != session.MixerHandle)
-                {
-                    throw new InvalidOperationException("The BMS tempo output could not be released before seek.");
-                }
-                base.MoveTo(boundedTime);
-                BassAudioPlayer.SetBmsTempoChange(base.PlaybackRate);
-                long songFrame = AudioFrameMath.TimeToFrame(boundedTime, AudioSchedule.SampleRate);
-                songFrame = System.Math.Min(
-                    songFrame,
-                    AudioFrameMath.TimeToFrame(Duration < TimeSpan.Zero ? TimeSpan.Zero : Duration, AudioSchedule.SampleRate));
-                realtimeScheduler = new BmsRealtimeAudioScheduler(
-                    AudioSchedule,
-                    AudioResourcesByIndex,
-                    session,
-                    realtimeMixerNative,
-                    Duration,
-                    songFrame,
-                    base.PlaybackRate,
-                    checked(playbackGeneration++),
-                    directVoices: directVoices);
-                realtimeScheduler.ResetControlInterval();
-                if (resumeAfterSeek)
-                {
-                    ResetPlaybackClock();
-                    session.SetCallbackOutputPaused(false);
-                }
+                throw new InvalidOperationException("The BMS tempo output could not be released before seek.");
             }
-            catch (Exception exception)
+            base.RebuildPlaybackAt(time);
+            long songFrame = AudioFrameMath.TimeToFrame(time, AudioSchedule.SampleRate);
+            CreateRealtimeSegment(session, songFrame).ResetControlInterval();
+            if (resumeAfterSeek)
             {
-                session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
-                if (resumeAfterSeek)
-                {
-                    session.SetCallbackOutputPaused(false);
-                }
-                else
-                {
-                    // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
-                    FailPlayback(exception);
-                }
-                throw;
+                session.SetCallbackOutputPaused(false);
             }
         }
+        catch (Exception exception)
+        {
+            session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+            if (!resumeAfterSeek)
+            {
+                // Pause中はnative graphを凍結したまま、Start Taskの終了所有者へ失敗を渡す。
+                FailPlayback(exception);
+            }
+            throw;
+        }
+    }
+
+    private BmsRealtimeAudioScheduler CreateRealtimeSegment(BassAudioSession session, long songFrame)
+    {
+        double rate = PlaybackRateCore;
+        BassAudioPlayer.SetBmsTempoChange(rate, playbackPitch.Pitch, playbackPitch.LinkSpeedAndPitch);
+        bool usesRawNullOutput = session.ActualBackend == BassAudioPlayer.DeviceDriver.NULL_DEVICE
+            && session.NullOutputProcessing == NullOutputProcessing.Raw;
+        return realtimeScheduler = new BmsRealtimeAudioScheduler(
+            AudioSchedule,
+            AudioResourcesByIndex,
+            session,
+            realtimeMixerNative,
+            Duration,
+            songFrame,
+            rate,
+            checked(playbackGeneration++),
+            getTimestamp: session.NullOutputProcessing == NullOutputProcessing.Processed ? getTimestamp : null,
+            directVoices: directVoices,
+            pitch: playbackPitch.Pitch,
+            busVolumes: usesRawNullOutput ? null : busVolumes,
+            audioEndSongFrame: audioEndSongFrame,
+            linkSpeedAndPitch: playbackPitch.LinkSpeedAndPitch);
     }
 
     /// <summary>再生に使う音源を事前に復号します。</summary>
@@ -450,8 +500,32 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
         audioSchedule = schedule;
         directVoices = voiceTable;
         durationProvider = () => base.MusicDuration;
-        base.MusicDuration = base.Bms != null
-            ? base.Bms.Measures.SelectMany(measure =>
+        if (base.Bms is BMSFile bms)
+        {
+            base.MusicDuration = GetBmsMusicDuration(bms);
+        }
+        else
+        {
+            base.MusicDuration = AudioFrameMath.FrameToTime(
+                schedule.Events.Select(item => item.EndFrame ?? item.StartFrame).DefaultIfEmpty(0).Max(), schedule.SampleRate);
+        }
+        base.BgaDuration = TimeSpan.Zero;
+        // 欠落音源や発音を伴わない譜面の末尾は、曲長に含まれていてもテンポ出力を待つ必要がない。
+        audioEndSongFrame = 0;
+        foreach (BmsAudioFrameEvent audioEvent in schedule.Events)
+        {
+            if (audioEvent.AbsoluteTime <= Duration && audioEvent.EndFrame is long endFrame && endFrame > audioEvent.StartFrame)
+            {
+                audioEndSongFrame = System.Math.Max(audioEndSongFrame, endFrame);
+            }
+        }
+    }
+
+    private TimeSpan GetBmsMusicDuration(BMSFile bms)
+    {
+        Lr2PlaybackClock? clock = bms.Lr2Clock;
+        // BMSの曲長には発音対象外のLN末端と、音源が欠落している配置の時刻も含めます。
+        return bms.Measures.SelectMany(measure =>
             new ReadOnlyCollection<Func<IList<BMSFile.Chart.Note>>>[5]
             {
                 measure.GetPropertiesAllBgmNotes,
@@ -461,12 +535,16 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
                 measure.GetPropertiesAll2PLngNotes
             }
             .SelectMany(properties => properties)
-            .SelectMany(getter => getter())
-            .Select(note => note.AbsoluteTime + (audioResourcesByIndex[note.Index]?.Duration ?? TimeSpan.Zero)))
+            .SelectMany(getter => getter()))
+            .Where(note => clock == null || clock.IsDispatched(note.AbsoluteTime))
+            .Select(note =>
+            {
+                // 互換方式の負時刻の発音は、予約表と同じく曲の先頭に配置します。
+                TimeSpan start = clock != null && note.AbsoluteTime < TimeSpan.Zero ? TimeSpan.Zero : note.AbsoluteTime;
+                return start + (audioResourcesByIndex[note.Index]?.Duration ?? TimeSpan.Zero);
+            })
             .DefaultIfEmpty(TimeSpan.Zero)
-            .Max()
-            : AudioFrameMath.FrameToTime(schedule.Events.Select(item => item.EndFrame ?? item.StartFrame).DefaultIfEmpty(0).Max(), schedule.SampleRate);
-        base.BgaDuration = TimeSpan.Zero;
+            .Max();
     }
 
     /// <summary>次曲の出力接続前に旧曲sourceを停止・解放し、未確認をSourceReleaseで通知します。</summary>
@@ -488,6 +566,7 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
 
         audioResourcesByIndex = Array.AsReadOnly(Array.Empty<BmsAudioResource?>());
         audioSchedule = null;
+        audioEndSongFrame = 0;
         directVoices = null;
         resourceSession = null;
     }

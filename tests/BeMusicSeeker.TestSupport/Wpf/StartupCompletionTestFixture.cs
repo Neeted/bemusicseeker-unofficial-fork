@@ -211,7 +211,7 @@ internal static class StartupCompletionTestFixture
                 values.SkipInitPlaylistLoad = true;
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.UsePlayeruBMplay = false;
                 values.UsePlayerLR2body = false;
                 values.UsePlayerBMIIDXView = false;

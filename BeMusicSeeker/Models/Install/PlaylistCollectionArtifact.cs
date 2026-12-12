@@ -155,7 +155,8 @@ internal sealed record PlaylistCollectionInstallChoice(string Md5, PlaylistColle
 
 /// <summary>一回の収集で、新規導入の認定と導入先の自動確定に使う開始時の設定です。</summary>
 internal sealed record PlaylistCollectionInstallPolicy(bool RequireCompleteUsedResourcesForAutoInstall, int AutoNewInstallMinAudioHealth,
-    int InstallDestinationAutoApplyMinAudioHealth, bool AutoApplyAmbiguousInstallDestination);
+    int InstallDestinationAutoApplyMinAudioHealth, bool AutoApplyAmbiguousInstallDestination,
+    bool DisableZeroNoteNestedCharts = false, bool MoveNestedChartsWithMissingAudio = true);
 
 /// <summary>変更受付の終端で観測した選択譜面と参加作品の所持・保留です。</summary>
 internal sealed record PlaylistCollectionInstallState(HashSet<string> Owned, HashSet<string> Pending,

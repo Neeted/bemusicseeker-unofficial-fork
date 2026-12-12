@@ -63,11 +63,6 @@ internal static class ClearTypeStorageConverter
         return clear;
     }
 
-    internal static int GetLr2IrDataOptionHistory(ClearType clear)
-    {
-        return clear == ClearType.EASY ? OptionHistoryEasy : 0;
-    }
-
     internal static int ToLr2Value(ClearType clear)
     {
         return clear switch

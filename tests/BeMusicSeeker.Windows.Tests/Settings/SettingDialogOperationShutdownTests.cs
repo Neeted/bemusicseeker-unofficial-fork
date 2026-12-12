@@ -150,6 +150,8 @@ public sealed class SettingDialogOperationShutdownTests
                     {
                         if (boundary == "local-bmt")
                         {
+                            ((TabControl)presented.FindName("settingsNavigation")).SelectedItem = presented.FindName("navigationPlayerIntegration");
+                            TestUiDispatcherHost.ProcessQueuedPresentation();
                             FindDescendants<Button>(presented).Single(button => Equals(button.Tag, "confirm:bmt"))
                                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
@@ -278,6 +280,8 @@ public sealed class SettingDialogOperationShutdownTests
                     scope.PrepareForOwnedPresentation(created);
                     created.ContentRendered += (_, _) => created.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)(() =>
                     {
+                        ((TabControl)created.FindName("settingsNavigation")).SelectedItem = created.FindName("navigationPlayerIntegration");
+                        created.UpdateLayout();
                         // 実確認のモーダルloopで既存OKボタンを承認します。物理入力やフォーカスは使いません。
                         created.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)(() =>
                         {

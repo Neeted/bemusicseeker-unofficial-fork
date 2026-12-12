@@ -1777,7 +1777,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 PlaylistDetailSourceRow row = new(
                     entry,
                     resolvedChart: null,
-                    scoreSnapshot: CreateScore(entry.md5, clear, rank));
+                    scoreSnapshot: ChartScoreSnapshot.FromBmsScore(CreateScore(entry.md5, clear, rank), string.Empty));
                 sourceRows.Add(row);
                 return row;
             }
@@ -1992,9 +1992,9 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             BMSScore maxScore = CreateScore(maxEntry.md5, ClearType.CLEAR, RankType.MAX, rate: 100);
             BMSScore noPlayScore = CreateScore(noPlayEntry.md5, ClearType.NO_PLAY, RankType.INVALID);
             BMSScore noSongScore = CreateScore(noSongEntry.md5, ClearType.NO_SONG, RankType.INVALID);
-            PlaylistDetailSourceRow maxRow = new(maxEntry, resolvedChart: null, scoreSnapshot: maxScore);
-            PlaylistDetailSourceRow noPlayRow = new(noPlayEntry, resolvedChart: null, scoreSnapshot: noPlayScore);
-            PlaylistDetailSourceRow noSongRow = new(noSongEntry, resolvedChart: null, scoreSnapshot: noSongScore);
+            PlaylistDetailSourceRow maxRow = new(maxEntry, resolvedChart: null, scoreSnapshot: ChartScoreSnapshot.FromBmsScore(maxScore, string.Empty));
+            PlaylistDetailSourceRow noPlayRow = new(noPlayEntry, resolvedChart: null, scoreSnapshot: ChartScoreSnapshot.FromBmsScore(noPlayScore, string.Empty));
+            PlaylistDetailSourceRow noSongRow = new(noSongEntry, resolvedChart: null, scoreSnapshot: ChartScoreSnapshot.FromBmsScore(noSongScore, string.Empty));
             IReadOnlyList<PlaylistDetailSourceRow> sourceRows = [maxRow, noPlayRow, noSongRow];
             var publications = new List<PlaylistLampNavigationRequestedEventArgs>();
             workspace.PlaylistLampNavigationRequested += (_, args) => publications.Add(args);
@@ -2086,7 +2086,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 new ChartListFilterSnapshot("previous keyword", ChartModeFilter._7KEYS));
 
             BMSScore noPlayScore = CreateScore(entry.md5, ClearType.NO_PLAY, RankType.INVALID);
-            PlaylistDetailSourceRow noPlayRow = new(entry, resolvedChart: null, scoreSnapshot: noPlayScore);
+            PlaylistDetailSourceRow noPlayRow = new(entry, resolvedChart: null, scoreSnapshot: ChartScoreSnapshot.FromBmsScore(noPlayScore, string.Empty));
             IReadOnlyList<PlaylistDetailSourceRow> sourceRows = [noPlayRow];
             var publications = new List<PlaylistLampNavigationRequestedEventArgs>();
             workspace.PlaylistLampNavigationRequested += (_, args) => publications.Add(args);

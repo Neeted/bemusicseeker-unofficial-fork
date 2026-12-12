@@ -67,4 +67,58 @@ public sealed class LongPathFileSystemTests
     public void NormalizedDirectoryContainment_RespectsRootAndElementBoundaries(string candidate, string ancestor, bool expected)
         => Assert.AreEqual(expected, LongPathFileSystem.IsSameOrDescendantNormalizedDirectoryPath(candidate, ancestor));
 
+    /// <summary>
+    /// 保存表記と実名の表記を要素ごとに大文字小文字を区別せず比べ、ルート部分より下に異なる要素がある場合だけ短縮名を含むと判定することを確認します。
+    /// 実名の読取りは差し替え、実際の8.3名の生成に依存しません。
+    /// </summary>
+    /// <remarks>
+    /// <c>~数字</c> の形だけで判定する誤り（実名が <c>ABC~1</c> の要素、UNCのサーバー名・共有名）、文字列全体の完全一致で比べる誤り（大文字小文字・末尾の区切り）、
+    /// 確認できないパスを短縮名とする誤り、<c>~</c> を含まないパスまで照会する誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow(@"D:\PROGRA~1\Songs", @"D:\Program Files\Songs", true)]
+    [DataRow(@"D:\PROGRA~1\Songs\", @"D:\Program Files\Songs", true)]
+    [DataRow(@"D:\Songs\LONGNA~1", @"D:\Songs\Long name", true)]
+    [DataRow(@"\\server\share\SONGSL~1", @"\\server\share\Songs long name", true)]
+    [DataRow(@"D:\abc~1\Songs", @"D:\ABC~1\Songs\", false)]
+    [DataRow(@"\\SERVER~1\SHARE~1\Songs", @"\\server long\share long\Songs", false)]
+    [DataRow(@"D:\PROGRA~1\Songs", null, false)]
+    [DataRow(@"D:\Songs", @"D:\Other", false)]
+    [DataRow(@"C:\", @"D:\Other", false)]
+    [DataRow("", @"D:\Other", false)]
+    public void ContainsShortNameElement_ComparesElementsBelowRootWithActualNames(string saved, string? actual, bool expected)
+    {
+        var queried = new List<string>();
+        bool result = LongPathFileSystem.ContainsShortNameElement(saved, path => { queried.Add(path); return actual; });
+        Assert.AreEqual(expected, result);
+        // 短縮名は必ず ~ を含むため、含まないパスでは実名を照会しません。
+        Assert.AreEqual(saved.Contains('~', StringComparison.Ordinal) ? 1 : 0, queried.Count);
+    }
+
+    /// <summary>
+    /// 実際のファイルシステムの実名の読取りで、通常の名前、実名が <c>ABC~1</c> のディレクトリ、存在しないパスを短縮名と判定せず、
+    /// 長い名前のディレクトリに8.3の別名が実在すれば短縮名と判定することを確認します。
+    /// </summary>
+    /// <remarks>
+    /// 8.3名を生成しないボリュームでは別名が存在せず、存在しないパスとして短縮名なしを期待します。どちらの環境でもスキップしません。
+    /// 実名の読取りが失敗した場合に例外を伝える誤り、実名の展開を接続し損ねる誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    public void ContainsShortNameElement_UsesActualFileSystemNames()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string normal = Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "Songs")).FullName;
+        string tildeName = Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "ABC~1")).FullName;
+        Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "Long directory name for short name"));
+        string alias = Path.Combine(workspace.RootDirectory, "LONGDI~1");
+        string missing = Path.Combine(workspace.RootDirectory, "MISSIN~1");
+
+        Assert.IsTrue(string.Equals(normal, LongPathFileSystem.TryReadLongPath(normal), StringComparison.OrdinalIgnoreCase));
+        Assert.IsNull(LongPathFileSystem.TryReadLongPath(missing));
+        Assert.IsFalse(LongPathFileSystem.ContainsShortNameElement(normal, LongPathFileSystem.TryReadLongPath));
+        Assert.IsFalse(LongPathFileSystem.ContainsShortNameElement(tildeName, LongPathFileSystem.TryReadLongPath));
+        Assert.IsFalse(LongPathFileSystem.ContainsShortNameElement(missing, LongPathFileSystem.TryReadLongPath));
+        Assert.AreEqual(Directory.Exists(alias), LongPathFileSystem.ContainsShortNameElement(alias, LongPathFileSystem.TryReadLongPath));
+    }
+
 }

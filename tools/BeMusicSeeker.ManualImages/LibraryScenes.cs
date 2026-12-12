@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -41,22 +43,58 @@ internal static class LibraryScenes
             #WAV01 lead.wav
             #WAV02 spare.wav
             #00111:0103
+            #WAV04 pulse.wav
+            #BMP01 aurora.jpg
+            #LNTYPE 1
+            #00004:01
+            #00114:00040004
+            #00211:04000400
+            #00215:00040004
+            #00216:0400
+            #00312:04000400
+            #00314:00040004
+            #00318:00000404
+            #00316:04000004
+            #00353:00040000
+            #00411:0400040004000400
+            #00412:0004000000040000
+            #00414:0000000400000004
+            #00415:04000004
+            #00418:00040400
+            #00419:0000000400000400
+            #00416:04000400
+            #00553:00000400
+            #00515:04000400
+            #00518:00040004
+            #00516:0004
+            #00611:04000400
+            #00619:00040004
+            #00714:0404
+            #00816:04
             """);
+        // 診断例の欠落・未使用・未定義を保ち、同じ譜面で実際に読める音と背景を用意する。
+        DuplicateMergeAudioTestFiles.WriteWave(workspace.GetPath("pulse.wav"), 48000, 1, new float[480]);
+        var background = new Uri("/BeMusicSeeker;component/Assets/Images/Playback/NeonViolet.jpg", UriKind.Relative);
+        using (Stream source = Application.GetResourceStream(background).Stream)
+        using (Stream destination = File.Create(workspace.GetPath("aurora.jpg")))
+        {
+            source.CopyTo(destination);
+        }
         ChartFile[] charts = CreateCharts(chartPath);
-        capture.RunMainWindow(
-            TestSettingsFactory.CreateIsolatedSettings(settings =>
-            {
-                settings.Lang = capture.Culture.Name;
-                settings.StartupSelectInstallPending = false;
-                settings.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
-                capture.ConfigureMainWindowPlacement(settings, 1160, 740);
-            }),
-            (scope, viewModel, window) => CaptureScenes(capture, scope, viewModel, window, charts),
+        Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
+        {
+            values.Lang = capture.Culture.Name;
+            values.StartupSelectInstallPending = false;
+            values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+            capture.ConfigureMainWindowPlacement(values, 1160, 740);
+        });
+        capture.RunMainWindow(settings,
+            (scope, viewModel, window) => CaptureScenes(capture, scope, viewModel, window, charts, settings),
             allowStartupUiInteraction: true);
     }
 
     private static void CaptureScenes(ManualCapture capture, TestWindowPresentationScope scope,
-        MainWindowViewModel viewModel, MainWindow window, ChartFile[] charts)
+        MainWindowViewModel viewModel, MainWindow window, ChartFile[] charts, Settings settings)
     {
         capture.ShowMainWindow(scope, window);
         WaitForLibrarySelection(Find<TreeViewItem>(window, "treeViewItemLibraryRoot"));
@@ -94,7 +132,7 @@ internal static class LibraryScenes
         table.SetCurrentValue(CustomTableView.SelectedIndexProperty, 0);
         CaptureContextMenu(capture, window, table);
         CaptureSearchSuggestions(capture, scope, window, viewModel, search);
-        CapturePlayback(capture, viewModel.PlaybackPanel, panel);
+        CapturePlayback(capture, viewModel.PlaybackPanel, panel, settings);
         CaptureChartProperties(capture, scope, charts[0]);
     }
 
@@ -121,30 +159,69 @@ internal static class LibraryScenes
         finally { library.Selected -= selected; }
     }
 
-    private static void CapturePlayback(ManualCapture capture, PlaybackPanelViewModel model, PlaybackPanelView panel)
+    private static void CapturePlayback(ManualCapture capture, PlaybackPanelViewModel model, PlaybackPanelView panel, Settings settings)
     {
-        // 撮影時刻は固定し、製品の再生受付・表示更新を音声デバイスなしで通す。
-        var player = new FakeBmsPlayer
-        {
-            Duration = TimeSpan.FromSeconds(110),
-            BmsDuration = TimeSpan.FromSeconds(110),
-            MusicDuration = TimeSpan.FromSeconds(110),
-            CurrentTime = TimeSpan.FromSeconds(37),
-            Bpm = 144,
-            MinBpm = 144,
-            MaxBpm = 144
-        };
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), new NullOutputPlaybackRuntime());
         model.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
-        TestUiDispatcherHost.AwaitTaskOnDispatcher(model.ReplacePlayerAsync(player), "撮影用の再生先");
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(model.ReplacePlayerAsync(player), "撮影用の無音出力");
         try
         {
             TestUiDispatcherHost.AwaitTaskOnDispatcher(model.StartAtIndex(0), "見本譜面の再生開始");
+            Require(model.IsPlaying && model.PlayerHeaderTitle == ExampleTitle, "選択した見本譜面の再生を開始できません。");
+            model.TogglePause();
+            // #004 の中間に皿と鍵盤を配置し、ここをまたぐロングノートを両言語で同じ位置に写す。
+            var position = TimeSpan.FromSeconds(7.5);
+            model.CurrentlyPlayingTime = position;
+            model.SeekPreviousMeasureCommand.Execute();
+            model.SetLoopStartCommand.Execute();
+            model.SeekNextMeasureCommand.Execute();
+            model.SetLoopEndCommand.Execute();
+            model.CurrentlyPlayingTime = position;
+            model.IsPracticeLoopEnabled = true;
+            Button settingsButton = Find<Button>(panel, "playerSettingsButton");
+            settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            // 一般的な1080 DIPの作業領域を想定し、共通操作と譜面設定をそれぞれ実際の配置から切り出す。
+            // 開いた時点の上限は実行環境の作業領域で決まるため、作業領域の高さに当たる1080 DIPへそろえて画像を一定にする。
+            Border settingsFrame = Find<Border>(panel, "playerSettingsContent");
+            settingsFrame.SetCurrentValue(FrameworkElement.MaxHeightProperty, 1080d);
+            Find<Slider>(panel, "playerBgmVolumeSlider").SetCurrentValue(RangeBase.ValueProperty, 0d);
+            Find<Slider>(panel, "playerPlaybackSpeedSlider").SetCurrentValue(RangeBase.ValueProperty, 0.75d);
             TestUiDispatcherHost.ProcessQueuedPresentation();
-            WaitForPlaybackPanelTransition(panel);
+            capture.Save("playback-audio-settings", settingsFrame, Find<StackPanel>(panel, "playerSettingsCommon"));
+            PlaybackChartViewerSettingsEditor editor = Find<PlaybackChartViewerSettingsEditor>(panel, "viewerSettingsEditor");
+            Find<ComboBox>(editor, "ViewerMode").SelectedIndex = (int)PlaybackChartViewerMode.Beat;
+            Find<ComboBox>(editor, "SeekDisplay").SelectedIndex = 1;
+            ScrollViewer menuScroll = Find<ScrollViewer>(panel, "playerSettingsScroll");
+            menuScroll.ScrollToVerticalOffset(editor.TranslatePoint(new Point(), menuScroll).Y + menuScroll.VerticalOffset);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Require(Find<Popup>(panel, "playerSettingsPopup").IsOpen && model.ViewerPreferences.SeekDisplay == PlaybackViewerSeekDisplay.Density
+                && model.ViewerPreferences.Chart.Mode == PlaybackChartViewerMode.Beat, "譜面設定の選択を表示できません。");
+            capture.Save("playback-viewer-settings", settingsFrame, editor);
+            settingsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            BitmapSource frame = CapturePlaybackDrawing(panel);
+            Require(model.IsPaused && model.IsPracticeLoopEnabled && model.LoopStart < position && position < model.LoopEnd
+                && model.CurrentlyPlayingTime == position, "見本の反復区間内で一時停止できません。");
+            // 反復範囲はパネルの外にある実ウィンドウの装飾層に描かれるため、パネルと同じ画像に含める。
             Slider slider = Find<Slider>(panel, "sliderPlayer");
-            Require(model.IsPlaying && model.PlayerHeaderTitle == ExampleTitle && slider.IsVisible
-                && slider.Maximum == 110 && slider.Value == 37, "選択した譜面の再生位置を表示できません。");
-            capture.Save("playback-panel", panel);
+            PlaybackLoopAdorner range = AdornerLayer.GetAdornerLayer(slider)?.GetAdorners(slider)?.OfType<PlaybackLoopAdorner>().Single()
+                ?? throw new InvalidOperationException("シークバーの反復範囲が表示されていません。");
+            capture.SavePlayback("playback-panel", panel, frame, null, (range, range.TranslatePoint(new Point(), panel)));
+
+            PlaybackViewerPreferences preferences = model.ViewerPreferences;
+            model.CommitViewerPreferences(preferences with
+            {
+                Chart = preferences.Chart with
+                {
+                    Mode = PlaybackChartViewerMode.Game,
+                    ShowJudgmentText = true,
+                    ShowHitGlow = true,
+                    JudgmentPercent = 80,
+                },
+            });
+            // #004 の中間で皿と複数の鍵が同時に鳴る。発光の途中を一時停止したまま写す。
+            model.CurrentlyPlayingTime = position + TimeSpan.FromMilliseconds(48);
+            frame = CapturePlaybackDrawing(panel);
+            capture.SavePlayback("playback-hit-effects", panel, frame, Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface"));
         }
         finally
         {
@@ -152,20 +229,50 @@ internal static class LibraryScenes
         }
     }
 
-    private static void WaitForPlaybackPanelTransition(PlaybackPanelView panel)
+    private static BitmapSource CapturePlaybackDrawing(PlaybackPanelView panel)
     {
-        if (!DependencyPropertyHelper.GetValueSource(panel, FrameworkElement.HeightProperty).IsAnimated) { return; }
+        PlaybackChartViewerSurface chart = Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface");
+        PlaybackChartViewerDensitySurface density = Find<PlaybackChartViewerDensitySurface>(panel, "viewerDensitySurface");
+        FrameworkElement bga = Find<FrameworkElement>(panel, "viewerBgaSurface");
+        FrameworkElement host = Find<FrameworkElement>(panel, "gridInternalPlayerHost");
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler rendering = (_, _) =>
         {
-            if (!DependencyPropertyHelper.GetValueSource(panel, FrameworkElement.HeightProperty).IsAnimated)
+            if (!DependencyPropertyHelper.GetValueSource(panel, FrameworkElement.HeightProperty).IsAnimated
+                && chart.IsVisible && chart.Data is { IsSupported: true }
+                && density.IsVisible && density.Data is not null && VisualTreeHelper.GetDrawing(density) is { Bounds.IsEmpty: false }
+                && bga.IsVisible && bga.ActualWidth > 0)
             {
                 completed.TrySetResult();
             }
         };
         CompositionTarget.Rendering += rendering;
-        try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(completed.Task, "再生パネルの切り替え"); }
+        try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(completed.Task, "見本譜面・密度・背景画像の描画"); }
         finally { CompositionTarget.Rendering -= rendering; }
+
+        using var cancellation = new CancellationTokenSource();
+        Task<BitmapSource> capture = ReadBgaAsync(cancellation.Token);
+        try
+        {
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(capture, "再生面の譜面と見本BGAの提示");
+            return capture.Result;
+        }
+        finally { cancellation.Cancel(); }
+
+        async Task<BitmapSource> ReadBgaAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                BitmapSource image = await panel.CaptureViewerFrameAsync().WaitAsync(token);
+                Point center = bga.TranslatePoint(new Point(bga.ActualWidth / 2, bga.ActualHeight / 2), host);
+                int x = (int)(center.X * image.PixelWidth / host.ActualWidth);
+                int y = (int)(center.Y * image.PixelHeight / host.ActualHeight);
+                byte[] pixel = new byte[4];
+                image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                // 見本のNeonViolet.jpgが非同期で読み込まれるまで、中央はBGA枠の黒地です。
+                if ((pixel[0] | pixel[1] | pixel[2]) != 0) { return image; }
+            }
+        }
     }
 
     private static void ShowRows(MainWindowViewModel viewModel, CustomTableView table, LibraryChartRow[] rows)

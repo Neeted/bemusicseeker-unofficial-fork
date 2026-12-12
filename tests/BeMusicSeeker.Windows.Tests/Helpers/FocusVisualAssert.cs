@@ -40,7 +40,9 @@ internal static class FocusVisualAssert
     /// WPF が実際に枠を表示する装飾と同じく、ウィンドウの装飾層の子として描くため、動的資源は同じ経路で解決されます。
     /// Style のオブジェクト同一性は合否にせず、最後の入力機器を作れないため装飾の有無も確認しません。
     /// </remarks>
-    public static void AssertKeyboardFocusRing(FrameworkElement target)
+    /// <param name="target">フォーカス枠のスタイルを採用している実部品。</param>
+    /// <param name="observeWhileShown">枠の実体化と画素の確認後、装飾層から外す前に行う表示先の検査。</param>
+    public static void AssertKeyboardFocusRing(FrameworkElement target, Action? observeWhileShown = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         string name = Describe(target);
@@ -92,6 +94,7 @@ internal static class FocusVisualAssert
                     }
                 }
             }
+            observeWhileShown?.Invoke();
         }
         finally
         {

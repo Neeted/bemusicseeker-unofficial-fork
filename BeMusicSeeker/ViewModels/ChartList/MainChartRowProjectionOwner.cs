@@ -165,12 +165,12 @@ internal sealed class MainChartRowProjectionOwner
             (kind, count) => NormalInputWorkObserver?.Invoke(kind, count), scoreInput, referenceInput);
     }
 
-    /// <summary>同じ読取り境界で捕捉したentry値・順序と所持currentを一回の詳細投影へ渡します。参照入力がある場合はその不変値を共有します。</summary>
+    /// <summary>捕捉済みのentry値・順序・所持譜面・個人成績・順位を詳細行へ渡します。参照入力があればその不変値を共有します。</summary>
     internal PlaylistDetailSourceRow CreatePlaylistDetailSourceRow(
         BMSLibrary library,
         BMSTableEntry entry,
         ChartFile resolvedChart,
-        BMSScore scoreSnapshot,
+        ChartScoreSnapshot scoreSnapshot,
         BeMusicSeeker.Models.ChartDetails entryChartInfo,
         LibraryChartRef resolvedChartRef,
         PlaylistEntryValue entryValue = null,

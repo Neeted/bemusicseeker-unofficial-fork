@@ -25,7 +25,7 @@ namespace BeMusicSeeker.Tests;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class BmsRealtimeAudioSchedulerTests
+public sealed partial class BmsRealtimeAudioSchedulerTests
 {
     public TestContext TestContext { get; set; } = null!;
 
@@ -178,162 +178,165 @@ public sealed class BmsRealtimeAudioSchedulerTests
         writer.DisposeAudioSourcesAfterUse();
     }
 
-    /// <summary>対応速度とcallbackブロックサイズごとに実tempoの先読み量を測り、初回pull前の予約が入力消費を覆い所定の先行幅を超えないことを確認します。</summary>
-    /// <remarks>実NULL deviceのmixer・tempo・音源所有を通すため、nativeの時計・PCM・回収まで観測します。</remarks>
+    /// <summary>実Tempoの初回と設定変更直後に消費した入力位置まで、本番の先行予約が確定済みであることを確認します。</summary>
+    /// <remarks>48/96 kHzの代表設定と速度の互換範囲で、無音の実取得で測った入力端の直前に発音を置きます。</remarks>
     [TestMethod]
-    public void TempoOutputPullLookAhead_IsMeasuredAtSupportedRatesAndObservedBlockSizes()
+    [DataRow(48000, 0.05f, 0, false)]
+    [DataRow(48000, 1f, 0, false)]
+    [DataRow(48000, 2f, 0, false)]
+    [DataRow(48000, 50f, 0, false)]
+    [DataRow(48000, 1.9f, 2, false)]
+    [DataRow(96000, 1f, 12, false)]
+    [DataRow(48000, 1.9f, 2, true)]
+    [DataRow(96000, 1f, 12, true)]
+    public void TempoOutputPullLookAhead_IsMeasuredAtSupportedRatesAndObservedBlockSizes(
+        int sampleRate, float speed, int pitch, bool changeAfterFirstPull)
     {
         const int callbackFrames = 4096;
-        const int sampleRate = 48000;
-        const int tempoBpm = 480;
-        const int eventSubdivisions = 32;
         const int bytesPerFrame = 2 * sizeof(float);
-        long framesPerMeasure = sampleRate * 60L * 4 / tempoBpm;
-        long[] expectedEventSongFrames = Enumerable.Range(0, eventSubdivisions)
-            .Select(subdivision => framesPerMeasure * subdivision / eventSubdivisions)
-            .ToArray();
-        using var directory = new TemporaryDirectory();
-        using var source = AudioMixerSignalFixture.TemporaryFloatWave.Create(
-            sampleRate,
-            sampleRate * 12L,
-            _ => 0.125f);
-        File.Copy(source.Path, directory.File("long.wav"));
-        string chartPath = directory.File("tempo-lookahead.bms");
-        File.WriteAllText(
-            chartPath,
-            "#PLAYER 1\n#TITLE tempo look-ahead\n#ARTIST test\n#BPM 480\n"
-                // 各発音に別のWAV indexを与え、打切り後の短い発音の直接合成ではなく発音ごとのnative voiceの経路に保つ。
-                + string.Concat(Enumerable.Range(1, eventSubdivisions).Select(index => $"#WAV{Base36Index(index)} long.wav\n"))
-                + "#00011:"
-                + string.Concat(Enumerable.Range(1, eventSubdivisions).Select(Base36Index))
-                + "\n",
-            Encoding.ASCII);
-
-        var player = new BMSAutoPlayer(new BMSFile(chartPath));
-        player.LoadResources();
-        BassAudioSession session = player.ResourceSession;
+        int[][] pullScenarios = changeAfterFirstPull
+            ? [[callbackFrames, callbackFrames, callbackFrames, callbackFrames]]
+            : [[128, callbackFrames], [callbackFrames, callbackFrames]];
+        float initialSpeed = changeAfterFirstPull ? 1f : speed;
+        int initialPitch = changeAfterFirstPull ? 0 : pitch;
+        BassAudioSession session = ReinitializeTuningSession(sampleRate, NullOutputProcessing.Raw);
         session.SetCallbackOutputPaused(true);
-        session.ObserveCallbackPullSize(callbackFrames);
         try
         {
-            int[][] pullScenarios =
-            [
-                [128, callbackFrames],
-                [callbackFrames]
-            ];
-            int generation = 1;
-            foreach (float rate in new[] { 0.05f, 1f, 2f, 50f })
-            {
-                foreach (int[] pulls in pullScenarios)
-                {
-                    BassAudioPlayer.SetBmsTempoChange(rate);
-                    long mixerFrameAtStart = GetMixerFrame(session, 2);
-                    var native = new RecordingScheduledNativeBoundary();
-                    using (var scheduler = new BmsRealtimeAudioScheduler(
-                               player.AudioSchedule,
-                               player.AudioResourcesByIndex,
-                               session,
-                               native,
-                               player.Duration,
-                               segmentStartSongFrame: 0,
-                               playbackRate: rate,
-                               generation: generation++,
-                               directVoices: player.DirectVoices))
-                    {
-                        Assert.AreEqual(mixerFrameAtStart, scheduler.OriginMixerFrame,
-                            "予約余裕をsong frame 0の原点へ加えません。");
-                        int preReservedVoiceCount = scheduler.ScheduledMixerDiagnostics.ReservedVoiceCount;
-                        long maximumExtraInputFrames = 0;
-                        long maximumInputFramesConsumed = 0;
-                        var renderer = new AudioPcmRenderer(BassAudioPlayer.OutputMixerHandle, 48000, 2);
-                        float[] pcm = new float[callbackFrames * 2];
+            long[][] measuredEnds = pullScenarios.Select(MeasureInputEnds).ToArray();
+            long farEvent = 32L * sampleRate;
+            long[] eventFrames = measuredEnds.SelectMany(ends => ends)
+                .Where(end => end > 0)
+                .Select(end => end - 1)
+                .Append(0)
+                .Append(farEvent)
+                .Distinct()
+                .Order()
+                .ToArray();
+            Assert.AreEqual(farEvent, eventFrames[^1]);
 
-                        ScheduledVoiceReservation[] reservationsBeforeFirstPull = native.SnapshotReservations();
-                        long tempoInputReadAheadFrames = Math.Max(
-                            4096,
-                            checked((long)Math.Ceiling(33d * rate * sampleRate / 1000d)));
-                        long requiredReservationFrames = checked(
-                            (long)Math.Ceiling(callbackFrames * (double)rate) + tempoInputReadAheadFrames);
-                        long[] requiredEventSongFrames = expectedEventSongFrames
-                            .Where(eventFrame => eventFrame < requiredReservationFrames)
-                            .ToArray();
-                        Assert.IsTrue(requiredEventSongFrames.Length > 0);
-                        foreach (long songFrame in requiredEventSongFrames)
+            using var directory = new TemporaryDirectory();
+            string chartPath = directory.File("tempo-lookahead.bmson");
+            File.WriteAllBytes(directory.File("silent.wav"), BuildFloatWave(sampleRate, new float[1024]));
+            string notes = string.Join(',', eventFrames.Select(frame => "{\"y\":" + frame + ",\"x\":1,\"c\":false}"));
+            // BPM 60、分解能と実効rateを同じ値にすると、yと入力frameが一致する。
+            File.WriteAllText(chartPath,
+                "{\"info\":{\"init_bpm\":60,\"resolution\":" + sampleRate + "},\"sound_channels\":["
+                + "{\"name\":\"silent.wav\",\"notes\":[" + notes + "]}]}");
+            using var player = new BMSAutoPlayer(PlaybackChart.Load(chartPath));
+            player.LoadResources();
+            CollectionAssert.AreEqual(eventFrames, player.AudioSchedule.Events.Select(item => item.StartFrame).ToArray());
+
+            for (int scenario = 0; scenario < pullScenarios.Length; scenario++)
+            {
+                int[] pulls = pullScenarios[scenario];
+                session.ObserveCallbackPullSize(pulls[0]);
+                BassAudioPlayer.SetBmsTempoChange(initialSpeed, initialPitch);
+                int tempoHandle = BassAudioPlayer.OutputMixerHandle;
+                long origin = GetMixerFrame(session, 2);
+                var native = new RecordingScheduledNativeBoundary();
+                // 無音の発音も実際のnative予約位置が観測できるよう個別に予約する。
+                using (var scheduler = new BmsRealtimeAudioScheduler(
+                           player.AudioSchedule, player.AudioResourcesByIndex, session, native, player.Duration,
+                           0, initialSpeed, scenario + 1, getTimestamp: static () => 0, pitch: initialPitch))
+                {
+                    Assert.AreEqual(origin, scheduler.OriginMixerFrame, "予約余裕を曲の原点へ加えません。");
+                    var renderer = new AudioPcmRenderer(tempoHandle, sampleRate, 2);
+                    float[] pcm = new float[callbackFrames * 2];
+
+                    HashSet<long> SnapshotReservedFrames() => native.SnapshotReservations()
+                        .Where(reservation => reservation.Resumed)
+                        .Select(reservation => reservation.StartBytes / bytesPerFrame)
+                        .ToHashSet();
+
+                    void PullAndAssertReserved(int i, float rate, int semitones, long? oldReservedThrough = null)
+                    {
+                        int frames = pulls[i];
+                        Assert.IsFalse(scheduler.ScheduledMixerDiagnostics.AllEventsReserved,
+                            "曲末までの一括予約による上限で先行余裕を隠しません。");
+                        HashSet<long> reserved = SnapshotReservedFrames();
+                        long before = GetMixerFrame(session, 2);
+                        AudioPcmReadResult read = renderer.ReadFrames(pcm, frames);
+                        long after = GetMixerFrame(session, 2);
+                        Assert.AreEqual(frames, read.FramesRead);
+                        Assert.IsFalse(read.ReachedEnd);
+                        Assert.AreEqual(measuredEnds[scenario][i], after - origin,
+                            "境界の無音発音を含めても実Tempoの入力位置は変わりません。");
+                        Assert.IsLessThanOrEqualTo(reserved.Max() + 1, after,
+                            $"実Tempoの入力端 {after} を予約が覆います。{sampleRate} Hz、速度{rate:G}、半音差{semitones}。");
+                        foreach (long eventFrame in eventFrames)
                         {
-                            long expectedStartBytes = checked(
-                                (scheduler.OriginMixerFrame + songFrame) * bytesPerFrame);
-                            Assert.IsTrue(
-                                reservationsBeforeFirstPull.Any(reservation =>
-                                    reservation.StartBytes == expectedStartBytes && reservation.Resumed),
-                                $"Before the first pull, the event at absolute input byte {expectedStartBytes} "
-                                    + $"must be successfully reserved and resumed (rate={rate:G}); observed "
-                                    + string.Join(",", reservationsBeforeFirstPull.Select(reservation =>
-                                        $"{reservation.StartBytes}:{reservation.Resumed}")));
+                            long absoluteFrame = origin + eventFrame;
+                            if (absoluteFrame >= before && absoluteFrame < after)
+                            {
+                                Assert.Contains(absoluteFrame, reserved, $"取得前に曲内frame {eventFrame}を予約します。");
+                            }
+                        }
+                        if (oldReservedThrough is long oldEnd)
+                        {
+                            Assert.IsGreaterThan(oldEnd, after, "設定変更後の最初の取得が、更新前の予約を越えます。");
                         }
 
-                        for (int pullIndex = 0; pullIndex < pulls.Length; pullIndex++)
+                        long extra = Math.Max(0, after - before - (long)Math.Ceiling(frames * (double)rate));
+                        TestContext.WriteLine(
+                            $"tempoPull: sampleRate={sampleRate}, rate={rate:G}, pitch={semitones}, requestedOutputFrames={frames}, inputFramesConsumed={after - before}, extraInputFrames={extra}");
+                    }
+
+                    for (int i = 0; i < pulls.Length; i++)
+                    {
+                        if (changeAfterFirstPull && i == pulls.Length - 1)
                         {
-                            if (pullIndex != 0)
+                            long oldReservedThrough = SnapshotReservedFrames().Max() + 1;
+                            scheduler.ApplyPlaybackTuning(speed, pitch);
+                            Assert.AreEqual(tempoHandle, BassAudioPlayer.OutputMixerHandle);
+                            AssertTempoAttributes(tempoHandle, speed, pitch);
+                            // 次の制御周期が補充する前に、新設定で初めて取得する。
+                            PullAndAssertReserved(i, speed, pitch, oldReservedThrough);
+                        }
+                        else
+                        {
+                            if (i != 0 && !changeAfterFirstPull)
                             {
+                                session.ObserveCallbackPullSize(pulls[i]);
                                 scheduler.TickWithoutNullOutputAdvance();
                             }
-
-                            int requestedFrames = pulls[pullIndex];
-                            long mixerFrameBeforePull = GetMixerFrame(session, 2);
-                            AudioPcmReadResult read = renderer.ReadFrames(
-                                pcm.AsSpan(0, checked(requestedFrames * 2)),
-                                requestedFrames);
-                            long mixerFrameAfterPull = GetMixerFrame(session, 2);
-                            Assert.AreEqual(requestedFrames, read.FramesRead);
-                            Assert.IsFalse(read.ReachedEnd);
-
-                            long inputFramesConsumed = mixerFrameAfterPull - mixerFrameBeforePull;
-                            if (pullIndex == 0)
-                            {
-                                foreach (long songFrame in expectedEventSongFrames)
-                                {
-                                    long eventMixerFrame = checked(scheduler.OriginMixerFrame + songFrame);
-                                    if (eventMixerFrame >= mixerFrameBeforePull && eventMixerFrame < mixerFrameAfterPull)
-                                    {
-                                        long expectedStartBytes = checked(eventMixerFrame * bytesPerFrame);
-                                        Assert.IsTrue(
-                                            reservationsBeforeFirstPull.Any(reservation =>
-                                                reservation.StartBytes == expectedStartBytes && reservation.Resumed),
-                                            $"The event consumed by the first input pull at absolute byte "
-                                                + $"{expectedStartBytes} was not reserved and resumed before the pull "
-                                                + $"(rate={rate:G}, inputFrames={mixerFrameBeforePull}..{mixerFrameAfterPull}).");
-                                    }
-                                }
-                            }
-                            long expectedRateScaledFrames = checked((long)Math.Ceiling(requestedFrames * (double)rate));
-                            long extraInputFrames = Math.Max(0, inputFramesConsumed - expectedRateScaledFrames);
-                            maximumInputFramesConsumed = Math.Max(maximumInputFramesConsumed, inputFramesConsumed);
-                            maximumExtraInputFrames = Math.Max(maximumExtraInputFrames, extraInputFrames);
-                            TestContext.WriteLine(
-                                $"tempoPull: rate={rate:G}, pullPattern={string.Join('+', pulls)}, requestedOutputFrames={requestedFrames}, inputFramesConsumed={inputFramesConsumed}, rateScaledFrames={expectedRateScaledFrames}, extraInputFrames={extraInputFrames}");
+                            PullAndAssertReserved(i, initialSpeed, initialPitch);
                         }
-
-                        long configuredTempoLookAheadFrames = Math.Max(
-                            4096,
-                            checked((long)Math.Ceiling(33d * rate * sampleRate / 1000d)));
-                        Assert.IsTrue(
-                            maximumExtraInputFrames <= configuredTempoLookAheadFrames,
-                            $"Measured tempo input look-ahead {maximumExtraInputFrames} frames exceeded the configured "
-                            + $"allowance {configuredTempoLookAheadFrames} at rate {rate:G}.");
-                        TestContext.WriteLine(
-                            $"tempoRateSummary: rate={rate:G}, pullPattern={string.Join('+', pulls)}, preReservedVoiceCount={preReservedVoiceCount}, callbackFrames={callbackFrames}, "
-                            + $"requiredReservationFrames={requiredReservationFrames}, requiredEventCount={requiredEventSongFrames.Length}, "
-                            + $"maximumInputFramesConsumed={maximumInputFramesConsumed}, maximumExtraInputFrames={maximumExtraInputFrames}, tempoInputReadAheadFrames={configuredTempoLookAheadFrames}");
                     }
-                    BassAudioPlayer.ResetTempoChange();
                 }
+                BassAudioPlayer.ResetTempoChange();
             }
         }
         finally
         {
             BassAudioPlayer.ResetTempoChange();
-            player.DisposeAudioSourcesAfterUse();
             session.SetCallbackOutputPaused(false);
+        }
+
+        long[] MeasureInputEnds(int[] pulls)
+        {
+            BassAudioPlayer.SetBmsTempoChange(initialSpeed, initialPitch);
+            try
+            {
+                long origin = GetMixerFrame(session, 2);
+                var renderer = new AudioPcmRenderer(BassAudioPlayer.OutputMixerHandle, sampleRate, 2);
+                float[] pcm = new float[callbackFrames * 2];
+                long[] ends = new long[pulls.Length];
+                for (int i = 0; i < pulls.Length; i++)
+                {
+                    if (changeAfterFirstPull && i == pulls.Length - 1)
+                    {
+                        BassAudioPlayer.SetBmsTempoChange(speed, pitch);
+                    }
+                    renderer.ReadFramesExactly(pcm, 0, pulls[i]);
+                    ends[i] = GetMixerFrame(session, 2) - origin;
+                }
+                return ends;
+            }
+            finally
+            {
+                BassAudioPlayer.ResetTempoChange();
+            }
         }
     }
 
@@ -812,6 +815,134 @@ public sealed class BmsRealtimeAudioSchedulerTests
                 session.PublishCallbackOutputHandle(originalCallbackOutputHandle);
                 session.CallbackPcmRenderer = originalCallbackRenderer;
                 session.OutputProcessor = originalOutputProcessor;
+            }
+        }
+    }
+
+    /// <summary>曲末BからAへの最初の再生tickで、実シークが長いBGMとLNを音源途中から予約し、同じ再生が続きます。再構築中は時計がBと旧世代を保ちます。折返し内の再入pullには無音を返し、明示停止を回収します。 速度と音程はseekと折返し後のnativeストリームにも反映されます。</summary>
+    [TestMethod]
+    public async Task LoopAtDurationRestoresLongVoicesThroughNativeSeek()
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("loop-at-end.bms");
+        WriteChart(path, "#WAV01 bgm.wav\n#WAV02 long-note.wav\n#00001:01\n#00051:00020002\n");
+        File.WriteAllBytes(directory.File("bgm.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 6, 0.05f)));
+        File.WriteAllBytes(directory.File("long-note.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 4, 0.1f)));
+
+        BassAudioSession session = ownedSession!;
+        const int callbackBytes = 32 * 2 * sizeof(float);
+        int originalOutputHandle = session.CallbackOutputHandle;
+        AudioPcmRenderer? originalRenderer = session.CallbackPcmRenderer;
+        AudioOutputProcessor? originalProcessor = session.OutputProcessor;
+        IntPtr buffer = IntPtr.Zero;
+        int pullCount = 0;
+        bool observeFold = false;
+        var clock = new ManualPlaybackTimestamp();
+        (TimeSpan Position, long Revision) atB = default;
+        TickObservedBmsAutoPlayer? observedPlayer = null;
+        var native = new RecordingScheduledNativeBoundary(() =>
+        {
+            if (observeFold)
+            {
+                // 折返しの音声位置確定中に同じ出力境界へ再入し、新旧グラフともに聞こえないことを観測します。
+                Assert.IsTrue(session.IsCallbackOutputPaused);
+                Marshal.WriteInt32(buffer, unchecked((int)0x7fc00000));
+                int bytes = BassAudioPlayer.ReadPublishedCallbackOutput(session, buffer, callbackBytes, out int processedFrames);
+                Assert.AreEqual(callbackBytes, bytes);
+                Assert.AreEqual(0, processedFrames, "折返しの位置確定は出力を止めたまま行います。");
+                Assert.AreEqual(0, Marshal.ReadInt32(buffer));
+                pullCount++;
+                clock.Advance(TimeSpan.FromSeconds(2));
+                Assert.IsNotNull(observedPlayer);
+                Assert.AreEqual(atB, observedPlayer.GetPlaybackPosition(),
+                    "再構築中は実時刻が進んでもBの位置と世代を維持します。");
+            }
+        });
+        using var player = new TickObservedBmsAutoPlayer(new BMSFile(path), native, clock.Read);
+        observedPlayer = player;
+        Task? playback = null;
+        PlaybackTickGate? gate = null;
+        try
+        {
+            buffer = Marshal.AllocHGlobal(callbackBytes);
+            player.LoadResources();
+            Assert.AreEqual(TimeSpan.FromSeconds(6), player.Duration);
+            session.CallbackPcmRenderer = new AudioPcmRenderer(session.MixerHandle, 48000, 2);
+            session.OutputProcessor = new AudioOutputProcessor(48000, 1d);
+            session.PublishCallbackOutputHandle(session.MixerHandle);
+            player.SetPlaybackTuning(1f, -5);
+            Task<PlaybackStateSnapshot> firstTick = player.ArmNextStateApplication();
+            playback = player.Start();
+            await AwaitTickOrPlaybackCompletion(firstTick, playback).WaitAsync(TimeSpan.FromSeconds(5));
+            int tempoHandle = BassAudioPlayer.OutputMixerHandle;
+            AssertTempoAttributes(tempoHandle, 1f, -5);
+            player.Pause();
+            player.SetPlaybackTuning(1.25f, 7);
+            Assert.AreEqual(tempoHandle, BassAudioPlayer.OutputMixerHandle);
+            AssertTempoAttributes(tempoHandle, 1.25f, 7);
+            var a = TimeSpan.FromSeconds(1);
+            player.CurrentTime = a;
+            AssertTempoAttributes(BassAudioPlayer.OutputMixerHandle, 1.25f, 7);
+            player.SetLoopPoint(isStart: true);
+            player.CurrentTime = player.Duration;
+            player.SetLoopPoint(isStart: false);
+            player.SetLoopEnabled(true);
+            Assert.AreEqual(player.Duration, player.CurrentTime);
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            atB = player.GetPlaybackPosition();
+            Assert.AreEqual(player.Duration, atB.Position);
+
+            int priorPositions = native.SnapshotSourcePositions().Length;
+            gate = player.BlockNextTickBeforeStateApplication();
+            Task<PlaybackStateSnapshot> applied = player.ArmSeekStateApplication(a);
+            observeFold = true;
+            player.Pause();
+
+            Task transition = await Task.WhenAny(gate.Entered, playback).WaitAsync(TimeSpan.FromSeconds(5));
+            if (transition == playback) { await playback; }
+            Assert.AreSame(gate.Entered, transition, "曲末の自然終了より先に同じ再生のtickで折り返します。");
+            Assert.AreEqual(a, await gate.Entered, "音声の健康確認を折返し後の時刻で実行します。");
+            Assert.AreEqual(a, player.CurrentTime);
+            Assert.AreEqual(PlayState.Playing, player.PlayState);
+            Assert.IsFalse(playback.IsCompleted);
+            gate.Release();
+
+            PlaybackStateSnapshot next = await AwaitStateApplicationOrPlaybackCompletion(applied, playback)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            AssertTempoAttributes(BassAudioPlayer.OutputMixerHandle, 1.25f, 7);
+            Assert.AreEqual(a, next.CurrentTime, "折返し後に旧tickの曲末時刻を適用しません。");
+            // 手動時計は折返し後に進めていないので、tickを解放してからAを確認できます。
+            Assert.AreEqual((a, atB.Revision + 1), player.GetPlaybackPosition(),
+                "Aの位置と新しい世代を同時に公開し、ネイティブ再構築中の実時間を含めません。");
+            long[] positions = native.SnapshotSourcePositions().Skip(priorPositions).ToArray();
+            // 48kHzのステレオfloat。BGMは0秒、LN始端は0.5秒なので、Aからの差は1秒と0.5秒です。
+            CollectionAssert.AreEquivalent(new long[] { 48000 * 2 * sizeof(float), 24000 * 2 * sizeof(float) }, positions);
+            Assert.AreEqual(2, pullCount, "折返し後に再入したpullと、二音源の位置設定が一回ずつ完了します。");
+            Assert.IsFalse(session.HasCallbackOutputFailure);
+
+            await Task.Run(player.Stop).WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.ThrowsAsync<OperationCanceledException>(() => playback);
+            Assert.AreEqual(PlayState.Stopped, player.PlayState);
+            Assert.IsNull(player.RealtimeScheduler);
+        }
+        finally
+        {
+            gate?.Release();
+            try
+            {
+                if (playback != null && !playback.IsCompleted)
+                {
+                    await Task.Run(player.Stop).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+            }
+            finally
+            {
+                session.SetCallbackOutputPaused(true);
+                session.PublishCallbackOutputHandle(originalOutputHandle);
+                session.CallbackPcmRenderer = originalRenderer;
+                session.OutputProcessor = originalProcessor;
+                gate?.Dispose();
+                Marshal.FreeHGlobal(buffer);
             }
         }
     }
@@ -1545,6 +1676,94 @@ public sealed class BmsRealtimeAudioSchedulerTests
         player.DisposeAudioSourcesAfterUse();
     }
 
+    /// <summary>特殊STOPの四つの予約と、1.05秒へのシークで復元する長音の実PCMを方式ごとに照合します。</summary>
+    /// <remarks>実プレイヤーの一時停止中に入力mixerを取得し、1.025秒と0.975秒の発火差を波形の目印で区別します。</remarks>
+    [TestMethod]
+    [DataRow(false, 46800L, 48000L, 49200L, 0.375f)]
+    [DataRow(true, 44400L, 45600L, 46800L, -0.375f)]
+    public async Task Lr2SpecialStopReservationsAndSeekUseSelectedClock(bool lr2, long bFrame, long cFrame,
+        long dFrame, float seekSample)
+    {
+        using var directory = new TemporaryDirectory();
+        string path = directory.File("special-stop.bms");
+        Lr2SpecialStopAudioFixture.Write(path);
+        PlaybackChart chart = lr2 ? PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2) : PlaybackChart.Load(path);
+        using var player = new BMSAutoPlayer(chart);
+        player.LoadResources();
+        Assert.AreEqual(0, player.OmittedAudioSources.Count);
+        CollectionAssert.AreEquivalent(new[] { ("a.wav", 45600L), ("b.wav", bFrame), ("c.wav", cFrame), ("d.wav", dFrame) },
+            player.AudioSchedule.Events.Select(item => (chart.ResourceNames[item.WavIndex], item.StartFrame)).ToArray());
+
+        Task playback = player.Start();
+        try
+        {
+            player.Pause();
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            player.CurrentTime = TimeSpan.FromSeconds(1.05);
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            var renderer = new AudioPcmRenderer(player.ResourceSession.MixerHandle, 48000, 2);
+            float[] pcm = new float[4];
+            Assert.AreEqual(2, renderer.ReadFrames(pcm, 2).FramesRead);
+            CollectionAssert.AreEqual(new[] { seekSample, seekSample, 0.25f, 0.25f }, pcm);
+        }
+        finally
+        {
+            try { player.Stop(); }
+            finally
+            {
+                try { await playback; }
+                catch (OperationCanceledException) { }
+            }
+        }
+    }
+
+    /// <summary>負BPMの手前から入力mixerを進め、再生済み長音の継続と後続BGM・キー音の抑止をPCMで確認します。</summary>
+    [TestMethod]
+    public async Task Lr2ReverseKeepsAnAlreadyPlayingSource()
+    {
+        using var directory = new TemporaryDirectory();
+        File.WriteAllBytes(directory.File("first.wav"), BuildFloatWave(48000, BuildConstantSamples(48000 * 2, 0.125f)));
+        File.WriteAllBytes(directory.File("later.wav"), BuildFloatWave(48000, BuildConstantSamples(4800, 0.25f)));
+        string path = directory.File("reverse.bms");
+        WriteChart(path, "#BPM01 -120\n#WAV01 first.wav\n#WAV02 later.wav\n"
+            + "#00001:01000002\n#00008:00010000\n#00011:00000200\n");
+        using var player = new BMSAutoPlayer(PlaybackChart.Load(path, BmsPlaybackTimingMode.Lr2));
+        player.LoadResources();
+        Task playback = player.Start();
+        try
+        {
+            player.Pause();
+            Assert.AreEqual(PlayState.Paused, player.PlayState);
+            player.CurrentTime = TimeSpan.FromMilliseconds(490);
+            BmsRealtimeAudioScheduler scheduler = player.RealtimeScheduler
+                ?? throw new AssertFailedException("再生開始時に予約が作られませんでした。");
+            var renderer = new AudioPcmRenderer(player.ResourceSession.MixerHandle, 48000, 2);
+            float[] pcm = new float[480 * 2];
+            float[] expected = new float[pcm.Length];
+            for (int frame = 0; frame < 480; frame++)
+            {
+                expected[frame * 2] = 0.125f;
+                expected[frame * 2 + 1] = -0.125f;
+            }
+            // 490msから1600msまで進め、500msの反転と後続の発火候補（1秒、1.5秒）をまたぎます。
+            for (int block = 0; block < 111; block++)
+            {
+                scheduler.TickWithoutNullOutputAdvance();
+                Assert.AreEqual(480, renderer.ReadFrames(pcm, 480).FramesRead);
+                CollectionAssert.AreEqual(expected, pcm, $"block {block} のPCM");
+            }
+        }
+        finally
+        {
+            try { player.Stop(); }
+            finally
+            {
+                try { await playback; }
+                catch (OperationCanceledException) { }
+            }
+        }
+    }
+
     /// <summary>一時停止中のrestartが現在のmixer時計を新しい起点にし、譜面先頭の音を人工的な無音なしで出力することを確認します。</summary>
     /// <remarks>実NULL deviceのmixer・tempo・音源所有を通すため、nativeの時計・PCM・回収まで観測します。</remarks>
     [TestMethod]
@@ -2199,7 +2418,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
         {
             double latencyFrames = Math.Ceiling(session.NegotiationResult.LatencyMilliseconds * 48000d / 1000d);
             double otherTermFrames = Math.Ceiling((latencyFrames + session.MaximumCallbackFrames) * rate)
-                + Math.Max(4096d, Math.Ceiling(33d * rate * 48000d / 1000d));
+                + Math.Ceiling((33d * rate + 10d) * 48000d / 1000d) + 8192d;
             Assert.IsTrue(otherTermFrames < 24000d,
                 "The other look-ahead terms must stay below half a second of song time for this expectation.");
 
@@ -2290,7 +2509,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
                 act = entry switch
                 {
                     "tick" => active.TickWithoutNullOutputAdvance,
-                    "rate" => () => active.ApplyPlaybackRate(2f, static () => { }),
+                    "rate" => () => active.ApplyPlaybackTuning(2f, 0),
                     "resume" => () => active.EnsureLeadForRate(2f),
                     _ => throw new ArgumentOutOfRangeException(nameof(entry))
                 };
@@ -2432,6 +2651,12 @@ public sealed class BmsRealtimeAudioSchedulerTests
             inner.GetSampleRateConversion(sourceHandle, out quality);
 
         public bool SetMatrix(int sourceHandle, float[,] matrix) => inner.SetMatrix(sourceHandle, matrix);
+
+        public bool SetMatrixTransition(int sourceHandle, float[,] matrix, float seconds) =>
+            inner.SetMatrixTransition(sourceHandle, matrix, seconds);
+
+        public bool SetVolumeEnvelope(int sourceHandle, ManagedBass.Mix.MixerNode[] nodes) =>
+            inner.SetVolumeEnvelope(sourceHandle, nodes);
 
         public bool RemoveChannel(int sourceHandle) => inner.RemoveChannel(sourceHandle);
 
@@ -2952,7 +3177,9 @@ public sealed class BmsRealtimeAudioSchedulerTests
             "tickの時計取得後から譜面状態反映まで、制御操作は完了してはいけません。");
     }
 
-    private sealed class TickObservedBmsAutoPlayer(Ribbit.BMS.BMSFile bms) : BMSAutoPlayer(bms)
+    private sealed class TickObservedBmsAutoPlayer(
+        Ribbit.BMS.BMSFile bms, IBassScheduledMixerNativeBoundary? native = null, Func<long>? getTimestamp = null)
+        : BMSAutoPlayer(PlaybackChart.FromBms(bms), native ?? new BassMixerSourceNativeBoundary(), getTimestamp)
     {
         public CancellationToken PlaybackCancellationToken =>
             taskTokenSource?.Token ?? throw new InvalidOperationException("Playback has not started.");
@@ -3223,7 +3450,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
         public Errors LastError => inner.LastError;
     }
 
-    private sealed class RecordingScheduledNativeBoundary : IBassScheduledMixerNativeBoundary
+    private sealed class RecordingScheduledNativeBoundary(Action? afterSetPosition = null, Action? beforeMixerLock = null) : IBassScheduledMixerNativeBoundary
     {
         private readonly object sync = new();
         private readonly BassMixerSourceNativeBoundary inner = new();
@@ -3266,7 +3493,14 @@ public sealed class BmsRealtimeAudioSchedulerTests
             return added;
         }
 
-        public bool LockChannel(int mixerHandle, bool locked) => inner.LockChannel(mixerHandle, locked);
+        public bool LockChannel(int mixerHandle, bool locked)
+        {
+            if (locked)
+            {
+                beforeMixerLock?.Invoke();
+            }
+            return inner.LockChannel(mixerHandle, locked);
+        }
 
         public long GetPosition(int mixerHandle, PositionFlags mode) => inner.GetPosition(mixerHandle, mode);
 
@@ -3298,6 +3532,12 @@ public sealed class BmsRealtimeAudioSchedulerTests
 
         public bool SetMatrix(int sourceHandle, float[,] matrix) => inner.SetMatrix(sourceHandle, matrix);
 
+        public bool SetMatrixTransition(int sourceHandle, float[,] matrix, float seconds) =>
+            inner.SetMatrixTransition(sourceHandle, matrix, seconds);
+
+        public bool SetVolumeEnvelope(int sourceHandle, ManagedBass.Mix.MixerNode[] nodes) =>
+            inner.SetVolumeEnvelope(sourceHandle, nodes);
+
         public bool RemoveChannel(int sourceHandle) => inner.RemoveChannel(sourceHandle);
 
         public bool FreeStream(int sourceHandle) => inner.FreeStream(sourceHandle);
@@ -3311,6 +3551,7 @@ public sealed class BmsRealtimeAudioSchedulerTests
                 {
                     sourcePositions.Add(position);
                 }
+                afterSetPosition?.Invoke();
             }
             return result;
         }

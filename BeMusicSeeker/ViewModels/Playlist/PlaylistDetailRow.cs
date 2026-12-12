@@ -118,7 +118,11 @@ internal sealed class PlaylistDetailRow : NotificationObject
 
     public double? rate => source.rate;
 
-    public double? rateDouble => score.HasValue && totalnotes.HasValue && totalnotes.Value > 0 ? (double?)((double)score.Value / 2.0 / totalnotes.Value) : null;
+    /// <summary>元行と検索で共有する達成率です。</summary>
+    public double? rateDouble => source.rateDouble;
+
+    /// <summary>BP% の表示に使う丸め前の割合です。</summary>
+    public double? BpRatio => source.BpRatio;
 
     public int? score => source.score;
 
@@ -131,10 +135,6 @@ internal sealed class PlaylistDetailRow : NotificationObject
     public string rankingString => source.rankingString;
 
     public DateTime? rankingLastupdate => source.rankingLastupdate;
-
-    public double? stddevVal => source.stddevVal;
-
-    public double? scoreDifficulty => source.scoreDifficulty;
 
     /// <summary>
     /// 譜面の現在状態です。接続された共通の再生管理主体から BMS・bmson の再生状態を読み、再生以外の投影状態を保ちます。

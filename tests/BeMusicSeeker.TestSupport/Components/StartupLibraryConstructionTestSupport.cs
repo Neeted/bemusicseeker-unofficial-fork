@@ -52,7 +52,6 @@ internal static class StartupLibraryConstructionTestSupport
             canWriteLr2Config: false,
             canOutputLr2Folders: false,
             canUseLr2Backup: false,
-            canUseLr2IrScore: false,
             startupRequiredFileScanReason: "startup-owner-test");
     }
 

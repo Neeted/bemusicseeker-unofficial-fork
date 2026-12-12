@@ -4,6 +4,7 @@ using System.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using Ribbit.Util.Extensions;
 
@@ -12,6 +13,13 @@ namespace BeMusicSeeker.ViewModels;
 public partial class SettingsDialogViewModel
 {
     private IReadOnlyList<SettingsDeficiency> deficiencies = [];
+
+    /// <summary>
+    /// BMSディレクトリ欄に出す、8.3短縮名を含む確定ルートの警告です。不備の一覧とは別に持ち、開始ボタン・ページの印・起動時検査には使いません。
+    /// 不備の一覧と同じ時機だけで作り直し、欄の理由の取得のたびにファイルシステムを照会しません。
+    /// </summary>
+    private IReadOnlyList<string> shortNameRootWarnings = [];
+    private readonly Func<string, string> readLongPath;
     private SettingsKeyedText deficiencyCategoryMarks;
     private SettingsKeyedText fieldReasons;
     private SettingsKeyedText fieldReasonStatuses;
@@ -35,11 +43,15 @@ public partial class SettingsDialogViewModel
     /// <summary>
     /// 欄の直下に出す理由です。鍵は <see cref="SettingsDeficiencyField"/> の列挙名です。
     /// 同じ欄の既存の検証表示、未成立の局所候補の理由、一覧の理由を同じ文言は一度だけにして改行で並べます。
+    /// BMSディレクトリ欄には、不備ではない短縮名の警告も並べます。
     /// </summary>
     public SettingsKeyedText FieldReasons => fieldReasons ??= new SettingsKeyedText(key =>
         Enum.TryParse(key, out SettingsDeficiencyField target) ? GetFieldReason(target) : string.Empty);
 
-    /// <summary>欄の理由の検証表示状態です。一覧または未成立の候補の理由があれば <c>Error</c>、なければ既存の検証表示の状態を返します。</summary>
+    /// <summary>
+    /// 欄の理由の検証表示状態です。一覧または未成立の候補の理由があれば <c>Error</c>、なければ既存の検証表示の状態を返します。
+    /// BMSディレクトリ欄は、未確定の案内・LR2ディレクトリの案内・短縮名の警告だけなら <c>Warning</c> です。
+    /// </summary>
     public SettingsKeyedText FieldReasonStatuses => fieldReasonStatuses ??= new SettingsKeyedText(key =>
         Enum.TryParse(key, out SettingsDeficiencyField target) ? GetFieldReasonStatus(target) : string.Empty);
 
@@ -77,6 +89,7 @@ public partial class SettingsDialogViewModel
     private IReadOnlyList<SettingsDeficiency> PublishDeficiencies(IReadOnlyList<SettingsDeficiency> current)
     {
         ArgumentNullException.ThrowIfNull(current);
+        shortNameRootWarnings = BuildShortNameRootWarnings();
         if (!HaveSameContent(deficiencies, current))
         {
             deficiencies = current;
@@ -89,6 +102,17 @@ public partial class SettingsDialogViewModel
         RaiseFieldReasonsChanged();
         return deficiencies;
     }
+
+    /// <summary>
+    /// 確定BMS一覧のうち、8.3短縮名の要素を含むルートごとに一行の警告を作ります。表記は確定一覧の項目のままで、長い名前へ展開しません。
+    /// 通常の登録経路（フォルダ選択、ドラッグ＆ドロップ、LR2本体の操作）は長い名前を保存するため、設定ファイルを手で書き換えた場合だけが対象です。
+    /// 対応は必須ではないため不備にせず、保存値も書き換えません。
+    /// </summary>
+    private IReadOnlyList<string> BuildShortNameRootWarnings()
+        => GetConfirmedBmsRoots()
+            .Where(root => LongPathFileSystem.ContainsShortNameElement(root, readLongPath))
+            .Select(root => FormatResource(Resources.Settings_bms_root_short_name_warning_format, root))
+            .ToArray();
 
     private static bool HaveSameContent(IReadOnlyList<SettingsDeficiency> published, IReadOnlyList<SettingsDeficiency> current)
     {
@@ -197,19 +221,30 @@ public partial class SettingsDialogViewModel
         }
         bool beatorajaRootValid = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath);
         // スコアDBは確定ルートから解決するため、ルートが無効な間はルートの項目だけを示します。
-        if (settings.UseBeatorajaScoreDb && beatorajaRootValid && !IsBeatorajaScoreDbPathValid(settings.BeatorajaScoreDbPath))
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath); }
-        if ((settings.UseBeatorajaScoreDb || settings.EnableBeatorajaBmtOutput) && !beatorajaRootValid)
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath); }
+        if (settings.ScoreSource == ActiveScoreSource.Beatoraja && beatorajaRootValid && !IsBeatorajaScoreDbPathValid(settings.BeatorajaScoreDbPath))
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath); }
+        if ((settings.ScoreSource == ActiveScoreSource.Beatoraja || settings.EnableBeatorajaBmtOutput) && !beatorajaRootValid)
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath); }
         if (settings.EnableBeatorajaBmtOutput && beatorajaRootValid && string.IsNullOrWhiteSpace(BeatorajaConfigService.GetTablePath(settings.BeatorajaRootPath)))
-        { Add(SettingsCategory.General, SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaBmtTablePath); }
+        { Add(SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaBmtTablePath); }
+        if (settings.ScoreSource == ActiveScoreSource.Bmz
+            && EvaluateBmzSettings(settings.BmzDataDirectory, settings.BmzProfileId).InvalidField is SettingsDeficiencyField bmzField)
+        { Add(SettingsCategory.PlayerIntegration, bmzField, GetBmzUnmetReason(bmzField)); }
         if (settings.UseExternalPanelImage && !IsStagefilePathValid(settings.StagefilePath))
         { Add(SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath); }
-        if (settings.UsePlayeruBMplay && !IsuBMplayPathValid(settings.uBMplayPath))
+        PlaybackPlayerKind playbackPlayer = PlaybackPlayerSelection.Read(settings);
+        if (PlaybackPlayerSelection.IsLaunchOnly(playbackPlayer))
+        {
+            (string path, string arguments) = PlaybackPlayerSelection.ReadProgram(settings, playbackPlayer);
+            (SettingsDeficiencyField pathField, SettingsDeficiencyField argumentsField) = GetPlaybackProgramFields(playbackPlayer);
+            if (GetPlaybackExecutableError(path) is string pathError) { Add(SettingsCategory.Playback, pathField, pathError); }
+            if (GetPlaybackArgumentsError(arguments) is string argumentsError) { Add(SettingsCategory.Playback, argumentsField, argumentsError); }
+        }
+        if (playbackPlayer == PlaybackPlayerKind.Ubmplay && !IsuBMplayPathValid(settings.uBMplayPath))
         { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay, Resources.Error_InvalidUBMPlayExecutablePath); }
-        if (settings.UsePlayerBMIIDXView && !IsBMIIDXViewPathValid(settings.BMIIDXViewPath))
+        if (playbackPlayer == PlaybackPlayerKind.BmiIdxView && !IsBMIIDXViewPathValid(settings.BMIIDXViewPath))
         { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerBMIIDXView, Resources.Error_InvalidBMIIDXViewPath); }
-        if (settings.UsePlayerLR2body)
+        if (playbackPlayer == PlaybackPlayerKind.Lr2)
         {
             if (!IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath) || !lr2ConfigSession.TryResolve(settings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _))
             { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, Resources.Error_InvalidLR2RootPath); }
@@ -299,8 +334,11 @@ public partial class SettingsDialogViewModel
         if (field == SettingsDeficiencyField.BmsDirectories && HasBmsRootCandidateChanges) { return Resources.Settings_bms_candidate_unconfirmed; }
         IEnumerable<string> reasons = new[] { GetExistingFieldValidation(field).Message, GetCandidateUnmetReason(field) }
             .Concat(deficiencies.Where(item => item.Field == field).Select(item => item.Reason));
-        if (field == SettingsDeficiencyField.BmsDirectories && IsBmsDirectoryEditorBlockedByLr2)
-        { reasons = reasons.Append(Resources.Settings_bms_editor_requires_lr2_root); }
+        if (field == SettingsDeficiencyField.BmsDirectories)
+        {
+            reasons = reasons.Concat(shortNameRootWarnings);
+            if (IsBmsDirectoryEditorBlockedByLr2) { reasons = reasons.Append(Resources.Settings_bms_editor_requires_lr2_root); }
+        }
         return string.Join(Environment.NewLine, reasons.Where(reason => !string.IsNullOrWhiteSpace(reason)).Distinct(StringComparer.Ordinal));
     }
 
@@ -309,7 +347,8 @@ public partial class SettingsDialogViewModel
         if (field == SettingsDeficiencyField.BmsDirectories)
         {
             if (HasBmsRootCandidateChanges) { return "Warning"; }
-            if (!deficiencies.Any(item => item.Field == field) && IsBmsDirectoryEditorBlockedByLr2) { return "Warning"; }
+            // 短縮名の警告は対応が必須ではないため、同じ欄に不備がなければ Warning にします。
+            if (!deficiencies.Any(item => item.Field == field) && (IsBmsDirectoryEditorBlockedByLr2 || shortNameRootWarnings.Count > 0)) { return "Warning"; }
         }
         return !string.IsNullOrEmpty(GetCandidateUnmetReason(field)) || deficiencies.Any(item => item.Field == field)
             ? "Error" : GetExistingFieldValidation(field).Status;
@@ -331,21 +370,37 @@ public partial class SettingsDialogViewModel
     /// </summary>
     private string GetCandidateUnmetReason(SettingsDeficiencyField field) => field switch
     {
-        SettingsDeficiencyField.BeatorajaScoreDb => ScoreCandidateUnmetReason,
+        SettingsDeficiencyField.BeatorajaRoot or SettingsDeficiencyField.BeatorajaScoreDb
+            => GetScoreCandidateUnmetReason(out SettingsDeficiencyField unmetField) is string reason && field == unmetField ? reason : null,
         SettingsDeficiencyField.BeatorajaBmtOutput => BmtCandidateUnmetReason,
+        SettingsDeficiencyField.BmzDataDirectory or SettingsDeficiencyField.BmzProfileId
+            => (IsBmzScoreSourceSelected || HasBmzScoreSettingsChanges) && bmzCandidate.InvalidField == field
+                ? GetBmzUnmetReason(field) : null,
         SettingsDeficiencyField.ExternalImage => imageUseExternalPanelImage && !IsStagefilePathValid(imageStagefilePath) ? Resources.Error_InvalidStagefilePath : null,
-        SettingsDeficiencyField.PlayeruBMplay => externalPlayerUsePlayeruBMplay ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerBMIIDXView => externalPlayerUsePlayerBMIIDXView ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerLR2body => externalPlayerUsePlayerLR2body ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.MbmplayExecutable => UsePlayerMbmplay ? GetPlaybackExecutableError(mbmplayExecutablePath) : null,
+        SettingsDeficiencyField.MbmplayArguments => UsePlayerMbmplay ? GetPlaybackArgumentsError(mbmplayArguments) : null,
+        SettingsDeficiencyField.CustomPlaybackExecutable => UseCustomPlaybackPlayer ? GetPlaybackExecutableError(customPlaybackExecutablePath) : null,
+        SettingsDeficiencyField.CustomPlaybackArguments => UseCustomPlaybackPlayer ? GetPlaybackArgumentsError(customPlaybackArguments) : null,
+        SettingsDeficiencyField.PlayeruBMplay => UsePlayeruBMplay ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.PlayerBMIIDXView => UsePlayerBMIIDXView ? ExternalPlayerValidationError : null,
+        SettingsDeficiencyField.PlayerLR2body => UsePlayerLR2body ? ExternalPlayerValidationError : null,
         SettingsDeficiencyField.Lr2BackupOutput => lr2BackupEnabledCandidate && ApplicationSettings.OperationModeLR2DB
             && !IsLR2BackupPathValid(ApplicationSettings.LR2BackupPath) ? Resources.Error_LR2BackupPathNotSet : null,
         _ => null
     };
 
     /// <summary>スコアの候補が未成立の理由です。確定ルートが無効ならルート、それ以外はスコアDBの理由です。</summary>
-    private string ScoreCandidateUnmetReason => IsScoreSelectionValid ? null
-        : BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath)
-            ? Resources.Error_InvalidBeatorajaScoreDbPath : Resources.Error_InvalidBeatorajaRootPath;
+    private string GetScoreCandidateUnmetReason(out SettingsDeficiencyField field)
+    {
+        field = SettingsDeficiencyField.BeatorajaScoreDb;
+        if (!IsBeatorajaScoreSourceSelected) { return null; }
+        if (!BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath))
+        {
+            field = SettingsDeficiencyField.BeatorajaRoot;
+            return Resources.Error_InvalidBeatorajaRootPath;
+        }
+        return IsBeatorajaScoreDbPathValid(scoreBeatorajaScoreDbPath) ? null : Resources.Error_InvalidBeatorajaScoreDbPath;
+    }
 
     /// <summary>BMTの候補が未成立の理由です。確定ルートが無効ならルート、表の出力先が得られなければ表の出力先の理由です。確定ボタンの可否と確定時の検査も同じ条件を使います。</summary>
     private string BmtCandidateUnmetReason

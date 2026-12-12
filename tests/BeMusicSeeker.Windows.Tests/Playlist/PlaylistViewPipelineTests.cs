@@ -161,7 +161,7 @@ public sealed class PlaylistViewPipelineTests
         Assert.IsFalse(viewLockHeldDuringColumnModeEvent);
     }
 
-    /// <summary>BMS・bmsonの既存表示行と重複行は最新再生状態を読む一方、未所持は未送信印だけを保ち、編集値・scoreを再生成で失いません。</summary>
+    /// <summary>BMS・bmsonの既存表示行と重複行は最新再生状態を読む一方、未所持に再生状態は付きません。再生状態が変わっても行・編集値・成績を保持します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -179,20 +179,19 @@ public sealed class PlaylistViewPipelineTests
                         Path = "Owned.bmson",
                         RawTitle = "Owned",
                         ModeHint = "beat-7k"
-                    }), scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true });
+                    }), scoreSnapshot: ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, "Owned.bmson"));
             }
             ChartFileStatus currentStatus = ChartFileStatus.NONE;
             source.PlaybackStatusProvider = _ => currentStatus;
             var missingEntry = new TestablePlaylistEntry();
             missingEntry.SetTitle("Missing");
-            var missing = new PlaylistDetailSourceRow(missingEntry, resolvedChart: null,
-                scoreSnapshot: new BMSScore { IsLr2IrScoreUnsent = true });
+            var missing = new PlaylistDetailSourceRow(missingEntry, resolvedChart: null);
             BMSTableEntry duplicateEntry = source.Entry.Duplicate();
             duplicateEntry.folder = "duplicate folder";
             var table = new BMSTable { entries = [source.Entry, duplicateEntry] };
             Assert.AreEqual(2, table.entries.Count, "同譜面でも別folderの独立entryは正規所属で保持されます。");
             var duplicateSource = new PlaylistDetailSourceRow(duplicateEntry, source.OwnedCurrent,
-                scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true }, entryOrder: 1);
+                scoreSnapshot: source.Chart.Score, entryOrder: 1);
             duplicateSource.PlaybackStatusProvider = _ => currentStatus;
             var view = new PlaylistDetailVirtualView([source, duplicateSource, missing]);
             try
@@ -206,9 +205,9 @@ public sealed class PlaylistViewPipelineTests
                 foreach (ChartFileStatus status in new[] { ChartFileStatus.LOADING, ChartFileStatus.PLAY, ChartFileStatus.PAUSE, ChartFileStatus.PLAY, ChartFileStatus.NONE })
                 {
                     currentStatus = status;
-                    Assert.AreEqual(status | ChartFileStatus.SCORE_UNSENT, first.status);
-                    Assert.AreEqual(status | ChartFileStatus.SCORE_UNSENT, duplicate.status);
-                    Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, absent.status);
+                    Assert.AreEqual(status, first.status);
+                    Assert.AreEqual(status, duplicate.status);
+                    Assert.AreEqual(ChartFileStatus.NONE, absent.status);
                     Assert.AreSame(first, view[0]);
                     Assert.AreEqual(3, view.RealizedRowCount);
                 }
@@ -216,7 +215,7 @@ public sealed class PlaylistViewPipelineTests
                 Assert.AreEqual("edited comment", first.comment);
                 Assert.AreEqual("edited memo", first.memo);
                 Assert.AreEqual("9", first.Level);
-                Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, file.Status);
+                Assert.AreEqual(ChartFileStatus.NONE, file.Status);
             }
             finally
             {
@@ -243,7 +242,7 @@ public sealed class PlaylistViewPipelineTests
                         Path = "Unrealized.bmson",
                         RawTitle = "Unrealized",
                         ModeHint = "beat-7k"
-                    }), scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true });
+                    }), scoreSnapshot: ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, "Unrealized.bmson"));
             }
             ChartFileStatus currentStatus = ChartFileStatus.PLAY;
             source.PlaybackStatusProvider = _ => currentStatus;
@@ -252,22 +251,22 @@ public sealed class PlaylistViewPipelineTests
             var table = new BMSTable { entries = [source.Entry, duplicateEntry] };
             Assert.AreEqual(2, table.entries.Count);
             var duplicateSource = new PlaylistDetailSourceRow(duplicateEntry, source.OwnedCurrent,
-                scoreSnapshot: new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true }, entryOrder: 1);
+                scoreSnapshot: source.Chart.Score, entryOrder: 1);
             duplicateSource.PlaybackStatusProvider = _ => currentStatus;
             var view = new PlaylistDetailVirtualView([source, duplicateSource]);
             try
             {
                 var first = (PlaylistDetailRow)view[0];
-                Assert.AreEqual(ChartFileStatus.PLAY | ChartFileStatus.SCORE_UNSENT, first.status);
+                Assert.AreEqual(ChartFileStatus.PLAY, first.status);
                 currentStatus = ChartFileStatus.PAUSE;
                 Assert.AreEqual(1, view.RealizedRowCount);
                 var late = (PlaylistDetailRow)view[1];
                 Assert.AreEqual(2, view.RealizedRowCount);
-                Assert.AreEqual(ChartFileStatus.PAUSE | ChartFileStatus.SCORE_UNSENT, first.status);
+                Assert.AreEqual(ChartFileStatus.PAUSE, first.status);
                 Assert.AreEqual(first.status, late.status);
                 Assert.AreEqual(212, late.score);
                 currentStatus = ChartFileStatus.NONE;
-                Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, late.status);
+                Assert.AreEqual(ChartFileStatus.NONE, late.status);
             }
             finally
             {
@@ -410,8 +409,7 @@ public sealed class PlaylistViewPipelineTests
             hash = hash,
             perfect = 100,
             great = 12,
-            totalnotes = 200,
-            IsLr2IrScoreUnsent = true
+            totalnotes = 200
         }, file.Path));
         return new PlaylistDetailSourceRow(
             new TestablePlaylistEntry(file),

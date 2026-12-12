@@ -49,7 +49,7 @@
   - 一覧表示は独自テーブル表示へ整理し、列設定、ソート、ツールチップ、プレイリストサマリーなどを大規模環境でも扱いやすくしています。
 - **bmson 対応**
   - bmson を BMS / PMS と同じく譜面ファイルとしてライブラリ、インストール、重複チェック、プレイリスト表示などで扱えるようにしています。
-  - bmson 1.0.0 と旧 0.21 の内蔵音声再生と音声ファイル変換に対応しています。詳細は [マニュアルの再生・録音](docs/manual.ja.md#再生録音) を参照してください。
+  - bmson 1.0.0 と旧 0.21 は、内蔵プレイヤーで譜面とBGAを見ながら再生でき、音声ファイルにも変換できます。詳細は [マニュアルの再生・録音](docs/manual.ja.md#再生録音) を参照してください。
 
 ### その他の主な改善
 
@@ -64,6 +64,7 @@
   - beatoraja の `table` フォルダへ全プレイリストの `.bmt` 難易度表キャッシュを出力できます。beatoraja 側の level 集約処理が重い環境で、BeMusicSeeker 側の集約済みデータを使わせるための互換処理です。
 - **メンテナンス機能の強化**
   - LR2互換性警告、ゼロノート検索、解析エラー、リソース不足チェック、重複ファイルチェックなど、状態確認用の画面を拡充しています。
+  - 導入済みBMSから譜面ビューアの未登録候補を検索し、[表示した譜面を一括登録](docs/manual.ja.md#譜面ビューア未登録)できます。
 - **UI・ログ・多言語対応**
   - テーマ対応、設定ダイアログ整理、ステータスバー進捗表示、ログ出力、多言語リソース管理を改善しています。
 - **プレイログ機能**
@@ -75,11 +76,8 @@
 
 現状で思いついたアイデアのメモです。思いついた順で、優先度は混在しています。対応済みになったものは随時この一覧から外します。
 
-1. BMS Score Viewer の未登録譜面確認画面
-    - （5MB超などのアップロード制限で送れなかった）未登録md5を自前でローカルDBに持つべきか？ そうしないと未登録画面のリストから延々と消えない問題がある。
-    - 基本的には [bms-score-uploader](https://github.com/Neeted/bms-score-uploader) のアプローチを踏襲すれば良さそう。
-2. LR2のライバル DB を song.db に取り込んで難易度表毎の WIN/LOSE フォルダを作る機能
-3. コース内容の表示、および順番編集機能
+1. LR2のライバル DB を song.db に取り込んで難易度表毎の WIN/LOSE フォルダを作る機能
+2. コース内容の表示、および順番編集機能
 
 <div class="repository-only" markdown="1">
 
@@ -101,6 +99,10 @@
 
 - [`ThirdPartyNotices.ja.txt`](ThirdPartyNotices.ja.txt): 各依存コンポーネントごとの注意事項や法的リスク状態のリスト
 - [`third_party/licenses/`](third_party/licenses/): 同梱されている、プロプライエタリなコンポーネントやフォント等の利用許諾条項の原文ファイル
+
+### FFmpeg
+
+このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。対応ソース、ライセンス、再ビルド手順は、入手したアプリと同じタグの GitHub リリースの **Assets** から `ffmpeg-9.1-source.zip` をダウンロードして確認できます。[FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### BASSに関する重要事項
 

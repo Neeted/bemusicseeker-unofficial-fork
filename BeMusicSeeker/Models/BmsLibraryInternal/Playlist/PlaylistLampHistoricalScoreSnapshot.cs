@@ -7,7 +7,7 @@ using BeMusicSeeker.Models.LR2;
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 /// <summary>
-/// provider-specific history row reduced to the fields required by the lamp rollback.
+/// LR2・beatorajaの履歴行からランプの巻戻しに使う値を保持します。
 /// </summary>
 internal sealed class PlaylistLampHistoricalScoreChange
 {
@@ -73,7 +73,7 @@ internal sealed class PlaylistLampHistoricalScoreSnapshotReader
     /// <summary>
     /// 取得済みの全履歴から指定時刻帯の日付境界で過去スコアを復元します。
     /// </summary>
-    /// <param name="sourceContext">使用中の情報源と解決済みの取得元パス。</param>
+    /// <param name="sourceContext">現在成績と同時に捕捉した履歴の取得元と読取り結果。</param>
     /// <param name="currentScoreSnapshot">現在の変更不能なスコア。</param>
     /// <param name="selectedLocalDate">基準日のローカル日付。nullは最新。</param>
     /// <param name="cancellationToken">読取りの取消トークン。</param>
@@ -103,6 +103,17 @@ internal sealed class PlaylistLampHistoricalScoreSnapshotReader
         if (!currentScoreSnapshot.IsScoreDataAvailable)
         {
             return CreateUnavailable(currentScoreSnapshot, selectedLocalDate, today, currentScoreSnapshot.FailureMessage);
+        }
+
+        if (sourceContext.ActiveScoreSource == ActiveScoreSource.Bmz)
+        {
+            return PlaylistLampHistoricalScoreSnapshotBuilder.BuildBmz(
+                currentScoreSnapshot,
+                selectedLocalDate,
+                sourceContext.PlayHistorySnapshot?.Bmz?.LampObservations,
+                today,
+                timeZone,
+                cancellationToken);
         }
 
         ReadChangesResult readResult = ReadChanges(sourceContext, cancellationToken);
@@ -268,7 +279,7 @@ internal sealed class PlaylistLampHistoricalScoreSnapshotReader
 }
 
 /// <summary>
-/// Applies provider-neutral local-midnight rollback semantics to immutable score maps.
+/// 公開済みの現在成績と履歴から、情報源ごとの規則で基準日の成績を作ります。
 /// </summary>
 internal static class PlaylistLampHistoricalScoreSnapshotBuilder
 {
@@ -327,12 +338,7 @@ internal static class PlaylistLampHistoricalScoreSnapshotBuilder
         var selected = DateTime.SpecifyKind(selectedLocalDate.Value.Date, DateTimeKind.Unspecified);
         if (!range.Contains(selected))
         {
-            return new PlaylistLampHistoricalScoreSnapshotResult(
-                CreateFailedScoreSnapshot(currentScoreSnapshot, "Selected historical date is outside the available range."),
-                range,
-                selected,
-                PlaylistLampHistoricalSnapshotStatus.Unavailable,
-                "Selected historical date is outside the available range.");
+            return CreateOutsideRange(currentScoreSnapshot, range, selected);
         }
 
         long cutoffUnixSeconds = LocalDateBoundary.ToUnixSeconds(selected.AddDays(1), timeZone);
@@ -393,6 +399,120 @@ internal static class PlaylistLampHistoricalScoreSnapshotBuilder
             range,
             selected,
             PlaylistLampHistoricalSnapshotStatus.Available);
+    }
+
+#nullable enable annotations
+    /// <summary>
+    /// BMZで基準日までに確認したプレイから、最高ランプと最高EXスコアを個別に復元します。
+    /// 観測のない現在プレイ済みの譜面は基準日の成績とプレイの有無を不明とします。
+    /// </summary>
+    /// <param name="currentScoreSnapshot">履歴と同時に取得した現在成績。</param>
+    /// <param name="selectedLocalDate">基準日のローカル日付。nullは最新。</param>
+    /// <param name="observations">通常ベストと同じ区分の実プレイから発行された観測。nullは読取不可。</param>
+    /// <param name="today">指定時刻帯の今日。</param>
+    /// <param name="timeZone">観測の日付と翌日境界に使う時刻帯。</param>
+    /// <param name="cancellationToken">復元を中断するトークン。</param>
+    /// <returns>変更不能な過去スコアの復元結果。</returns>
+    internal static PlaylistLampHistoricalScoreSnapshotResult BuildBmz(
+        PlaylistLampScoreSnapshot currentScoreSnapshot,
+        DateTime? selectedLocalDate,
+        IReadOnlyList<BmzLampObservation>? observations,
+        DateTime today,
+        TimeZoneInfo timeZone,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (observations == null)
+        {
+            return CreateUnavailable(
+                currentScoreSnapshot, selectedLocalDate, today, "BMZ lamp history is unavailable.");
+        }
+
+        DateTime? selected = selectedLocalDate is { } date ? DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified) : null;
+        long? cutoff = selected.HasValue && selected.Value <= today
+            ? LocalDateBoundary.ToUnixSeconds(selected.Value.AddDays(1), timeZone)
+            : null;
+        long? earliestUnixSeconds = null;
+        var bestBySha256 = new Dictionary<string, (ClearType? Clear, int? ExScore, int? ScoredNotes)>(StringComparer.OrdinalIgnoreCase);
+        foreach (BmzLampObservation observation in observations)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (earliestUnixSeconds == null || observation.PlayedAtUnixSeconds < earliestUnixSeconds)
+            {
+                earliestUnixSeconds = observation.PlayedAtUnixSeconds;
+            }
+            if (cutoff == null || observation.PlayedAtUnixSeconds >= cutoff)
+            {
+                continue;
+            }
+
+            bestBySha256.TryGetValue(observation.Sha256, out (ClearType? Clear, int? ExScore, int? ScoredNotes) best);
+            if (observation.Clear is { } clear && (best.Clear == null || clear > best.Clear))
+            {
+                best.Clear = clear;
+            }
+            if (observation.ExScore is { } exScore && (best.ExScore == null || exScore > best.ExScore))
+            {
+                best.ExScore = exScore;
+                best.ScoredNotes = observation.ScoredNotes;
+            }
+            bestBySha256[observation.Sha256] = best;
+        }
+
+        DateTime? earliest = null;
+        if (earliestUnixSeconds is { } seconds)
+        {
+            if (!TryToLocalDate(seconds, timeZone, out DateTime localDate))
+            {
+                return CreateUnavailable(
+                    currentScoreSnapshot, selectedLocalDate, today, "BMZ lamp history has an invalid Unix timestamp.");
+            }
+            earliest = localDate;
+        }
+        var range = new PlaylistLampHistoricalDateRange(earliest <= today ? earliest : null, today);
+        if (!selected.HasValue)
+        {
+            return new PlaylistLampHistoricalScoreSnapshotResult(
+                currentScoreSnapshot, range, null, PlaylistLampHistoricalSnapshotStatus.Latest);
+        }
+        if (!range.Contains(selected.Value))
+        {
+            return CreateOutsideRange(currentScoreSnapshot, range, selected.Value);
+        }
+
+        var bySha256 = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string sha256, (ClearType? Clear, int? ExScore, int? ScoredNotes) best) in bestBySha256)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bySha256.Add(sha256, PlaylistLampScore.FromBmzObservation(sha256, best.Clear, best.ExScore, best.ScoredNotes));
+        }
+        foreach ((string sha256, PlaylistLampScore current) in currentScoreSnapshot.ScoresBySha256)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (current.HasPlayed == true)
+            {
+                bySha256.TryAdd(sha256, PlaylistLampScore.UnknownHistory);
+            }
+        }
+
+        return new PlaylistLampHistoricalScoreSnapshotResult(
+            currentScoreSnapshot.WithScores(null, bySha256), range, selected, PlaylistLampHistoricalSnapshotStatus.Available);
+    }
+
+#nullable restore annotations
+
+    private static PlaylistLampHistoricalScoreSnapshotResult CreateOutsideRange(
+        PlaylistLampScoreSnapshot currentScoreSnapshot,
+        PlaylistLampHistoricalDateRange range,
+        DateTime selected)
+    {
+        const string message = "Selected historical date is outside the available range.";
+        return new PlaylistLampHistoricalScoreSnapshotResult(
+            CreateFailedScoreSnapshot(currentScoreSnapshot, message),
+            range,
+            selected,
+            PlaylistLampHistoricalSnapshotStatus.Unavailable,
+            message);
     }
 
     private static bool TryBuildOldScore(

@@ -9,7 +9,7 @@ using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>SQL復元の配置整理だけに使う実SQLite・専用LR2設定・物理出力を所有します。画面は生成しません。</summary>
+/// <summary>SQL復元と通常修復で使う実SQLite・専用LR2設定・物理出力を所有します。画面は生成しません。</summary>
 internal sealed class PlaylistRestoreOutputFixture : IAsyncDisposable
 {
     private readonly TestWorkspace ownedWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);

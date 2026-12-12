@@ -107,32 +107,31 @@ public sealed class ScoreViewerMenuDecisionTests
     }
 
     /// <summary>
-    /// 2行以上を選んだとき、ファイルが実在する所持BMSを1件以上含めば、BMSON・MD5なし・MD5不正・ファイルなし・解決できない行が混ざっても
-    /// 「登録」になり、登録対象は所持BMSだけ（同じMD5の重複は畳まない）になることを確認します。
-    /// 所持BMSを含まない選択（全件ファイルなし、BMSONだけ、ファイルがあってもMD5が空・不正）は非表示になることも確認します。
-    /// 件数だけで登録を決める誤り、ファイルのない対象・BMSONを登録対象へ含める誤り、所持BMSがないのに項目を出す誤りを検出します。
+    /// 2行以上の選択では、実在する所持BMSがあれば項目を有効に表示します。クリックは有効なMD5とパスを持つBMSを選択順に固定します。
+    /// パスだけ残った行をクリック前に捨てる誤り、パスなし・BMSON・無効なMD5を渡す誤り、同じMD5の行を畳む誤りを検出します。
     /// </summary>
     [TestMethod]
     [DataRow(MultipleScenario.TwoOwned, true, 2, DisplayName = "所持BMS2件は登録")]
-    [DataRow(MultipleScenario.OwnedAndFileless, true, 1, DisplayName = "所持BMSとファイルなしの混在は所持だけを登録")]
-    [DataRow(MultipleScenario.OwnedAndBmson, true, 1, DisplayName = "所持BMSとBMSONの混在は所持BMSだけを登録")]
-    [DataRow(MultipleScenario.OwnedAndEmptyMd5, true, 1, DisplayName = "所持BMSとMD5なしの混在は所持BMSだけを登録")]
-    [DataRow(MultipleScenario.OwnedAndInvalidMd5, true, 1, DisplayName = "所持BMSとMD5不正の混在は所持BMSだけを登録")]
-    [DataRow(MultipleScenario.OwnedAndUnresolvedRow, true, 1, DisplayName = "所持BMSと解決できない行の混在は所持BMSだけを登録")]
+    [DataRow(MultipleScenario.OwnedAndFileless, true, 2, DisplayName = "所持BMSとパスあり実体なしは両方を固定")]
+    [DataRow(MultipleScenario.OwnedAndBmson, true, 1, DisplayName = "所持BMSとBMSONの混在は所持BMSだけを固定")]
+    [DataRow(MultipleScenario.OwnedAndEmptyMd5, true, 1, DisplayName = "所持BMSとMD5なしの混在は所持BMSだけを固定")]
+    [DataRow(MultipleScenario.OwnedAndInvalidMd5, true, 1, DisplayName = "所持BMSとMD5不正の混在は所持BMSだけを固定")]
+    [DataRow(MultipleScenario.OwnedAndUnresolvedRow, true, 1, DisplayName = "所持BMSと解決できない行の混在は所持BMSだけを固定")]
     [DataRow(MultipleScenario.OwnedDuplicateMd5, true, 2, DisplayName = "同じMD5の所持BMS2件は畳まず2件")]
-    [DataRow(MultipleScenario.AllFileless, false, 0, DisplayName = "全件ファイルなしは非表示")]
+    [DataRow(MultipleScenario.AllFileless, false, 1, DisplayName = "実在しないと非表示、クリック判定ではパスありの行を固定")]
     [DataRow(MultipleScenario.BmsonOnlyWithFile, false, 0, DisplayName = "BMSONだけはファイルがあっても非表示")]
     [DataRow(MultipleScenario.BmsWithFileButEmptyMd5, false, 0, DisplayName = "ファイルがあってもMD5が空は非表示")]
     [DataRow(MultipleScenario.BmsWithFileButInvalidMd5, false, 0, DisplayName = "ファイルがあってもMD5が不正は非表示")]
-    public void Resolve_MultipleCandidates_RegistersOwnedBmsOnly(
+    public void Resolve_MultipleCandidates_ShowsForOwnedBmsAndCapturesBmsPaths(
         MultipleScenario scenario,
-        bool expectedRegister,
+        bool showsRegistration,
         int expectedTargetCount)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         ScoreViewerCandidate owned1 = CreateCandidate(workspace, ChartFileKind.Bms, Md5A, FileState.Exists, "owned1");
         ScoreViewerCandidate owned2 = CreateCandidate(workspace, ChartFileKind.Bms, Md5B, FileState.Exists, "owned2");
         ScoreViewerCandidate fileless = CreateCandidate(workspace, ChartFileKind.Bms, Md5C, FileState.Missing, "fileless");
+        ScoreViewerCandidate duplicate = CreateCandidate(workspace, ChartFileKind.Bms, Md5A, FileState.Exists, "duplicate");
         ScoreViewerCandidate[] candidates = scenario switch
         {
             MultipleScenario.TwoOwned => [owned1, owned2],
@@ -144,8 +143,7 @@ public sealed class ScoreViewerMenuDecisionTests
             MultipleScenario.OwnedAndInvalidMd5 =>
                 [CreateCandidate(workspace, ChartFileKind.Bms, "invalid", FileState.Exists, "invalid"), owned1],
             MultipleScenario.OwnedAndUnresolvedRow => [ScoreViewerCandidate.NotTarget, owned1],
-            MultipleScenario.OwnedDuplicateMd5 =>
-                [owned1, CreateCandidate(workspace, ChartFileKind.Bms, Md5A, FileState.Exists, "duplicate")],
+            MultipleScenario.OwnedDuplicateMd5 => [owned1, duplicate],
             MultipleScenario.AllFileless =>
                 [fileless, CreateCandidate(workspace, ChartFileKind.Bms, Md5B, FileState.NoPath, "no path")],
             MultipleScenario.BmsonOnlyWithFile =>
@@ -158,46 +156,50 @@ public sealed class ScoreViewerMenuDecisionTests
                 [CreateCandidate(workspace, ChartFileKind.Bms, "invalid", FileState.Exists, "a"),
                  CreateCandidate(workspace, ChartFileKind.Bms, new string('z', 32), FileState.Exists, "b")],
         };
+        string[] expectedPaths = scenario switch
+        {
+            MultipleScenario.TwoOwned => [owned1.Path, owned2.Path],
+            MultipleScenario.OwnedAndFileless => [fileless.Path, owned1.Path],
+            MultipleScenario.OwnedAndBmson or MultipleScenario.OwnedAndEmptyMd5
+                or MultipleScenario.OwnedAndInvalidMd5 or MultipleScenario.OwnedAndUnresolvedRow => [owned1.Path],
+            MultipleScenario.OwnedDuplicateMd5 => [owned1.Path, duplicate.Path],
+            MultipleScenario.AllFileless => [fileless.Path],
+            _ => [],
+        };
 
+        Assert.AreEqual(showsRegistration ? ScoreViewerMenuMode.Register : ScoreViewerMenuMode.Hidden,
+            ScoreViewerMenuDecision.ResolveMode(candidates));
         var decision = ScoreViewerMenuDecision.Resolve(candidates);
 
-        Assert.AreEqual(
-            expectedRegister ? ScoreViewerMenuMode.Register : ScoreViewerMenuMode.Hidden,
+        Assert.AreEqual(expectedTargetCount == 0 ? ScoreViewerMenuMode.Hidden : ScoreViewerMenuMode.Register,
             decision.Mode);
-        Assert.AreEqual(decision.Mode, ScoreViewerMenuDecision.ResolveMode(candidates), "表示時の判定とクリック時の判定が食い違わない。");
         Assert.AreEqual(expectedTargetCount, decision.Targets.Count);
-        string[] expectedPaths = [.. candidates.Where(candidate => candidate.IsOwnedTarget).Select(candidate => candidate.Path)];
-        CollectionAssert.AreEqual(
-            expectedRegister ? expectedPaths : Array.Empty<string>(),
-            decision.Targets.Select(target => target.Path).ToArray(),
-            "登録対象は選択順の所持BMSだけ。");
-        Assert.IsTrue(decision.Targets.All(target => File.Exists(target.Path)), "ファイルのない対象を登録対象へ含めない。");
+        CollectionAssert.AreEqual(expectedPaths, decision.Targets.Select(target => target.Path).ToArray());
     }
 
     /// <summary>
-    /// 判定の後にファイルの有無や選択が変わったとき、古い判定を使い回さず、その時点の候補から判定し直すことを確認します。
-    /// 2件所持から1件が消えると所持1件の登録、両方が消えると非表示、選択が未所持の1件へ変わると開く、になります。
-    /// 表示時の判定結果をクリック時へ使い回す誤りを検出します。
+    /// 表示を判定した後のクリックでは、実在を再検査せずその時点の行を固定します。
+    /// クリック後に選択行の配列を書き換えても、固定したタイトル・MD5・パスが変わることを防ぎます。
     /// </summary>
     [TestMethod]
-    public void Resolve_AfterFileOrSelectionChanges_UsesTheCurrentCandidates()
+    public void Resolve_AfterFileOrSelectionChanges_CapturesClickTargetsByValue()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         ScoreViewerCandidate first = CreateCandidate(workspace, ChartFileKind.Bms, Md5A, FileState.Exists, "first");
         ScoreViewerCandidate second = CreateCandidate(workspace, ChartFileKind.Bms, Md5B, FileState.Exists, "second");
         ScoreViewerCandidate[] selection = [first, second];
-
-        var shown = ScoreViewerMenuDecision.Resolve(selection);
-        Assert.AreEqual(ScoreViewerMenuMode.Register, shown.Mode);
-        Assert.AreEqual(2, shown.Targets.Count);
+        Assert.AreEqual(ScoreViewerMenuMode.Register, ScoreViewerMenuDecision.ResolveMode(selection));
 
         File.Delete(first.Path);
-        var afterOneDeleted = ScoreViewerMenuDecision.Resolve(selection);
-        Assert.AreEqual(ScoreViewerMenuMode.Register, afterOneDeleted.Mode);
-        CollectionAssert.AreEqual(new[] { second.Path }, afterOneDeleted.Targets.Select(target => target.Path).ToArray());
-
         File.Delete(second.Path);
-        Assert.AreEqual(ScoreViewerMenuMode.Hidden, ScoreViewerMenuDecision.Resolve(selection).Mode);
+        Assert.AreEqual(ScoreViewerMenuMode.Hidden, ScoreViewerMenuDecision.ResolveMode(selection));
+        var clicked = ScoreViewerMenuDecision.Resolve(selection);
+        selection[0] = ScoreViewerCandidate.NotTarget;
+
+        Assert.AreEqual(ScoreViewerMenuMode.Register, clicked.Mode);
+        CollectionAssert.AreEqual(new[] { first.Path, second.Path }, clicked.Targets.Select(target => target.Path).ToArray());
+        CollectionAssert.AreEqual(new[] { Md5A, Md5B }, clicked.Targets.Select(target => target.Hash).ToArray());
+        CollectionAssert.AreEqual(new[] { "first", "second" }, clicked.Targets.Select(target => target.Title).ToArray());
 
         var afterNarrowed = ScoreViewerMenuDecision.Resolve([first]);
         Assert.AreEqual(ScoreViewerMenuMode.Open, afterNarrowed.Mode);

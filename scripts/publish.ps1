@@ -249,8 +249,10 @@ function Copy-AppFilesToStaging($targetStagingDir) {
     Copy-Item (Join-Path $devRoot "ThirdPartyNotices.txt")    $targetStagingDir
     Copy-Item (Join-Path $devRoot "ThirdPartyNotices.ja.txt") $targetStagingDir
 
-    # third_party
-    Copy-Item (Join-Path $devRoot "third_party") (Join-Path $targetStagingDir "third_party") -Recurse
+    # third_party からはライセンスのディレクトリをコピーします。
+    $targetThirdPartyDir = Join-Path $targetStagingDir "third_party"
+    New-Item -ItemType Directory -Path $targetThirdPartyDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $devRoot "third_party/licenses") -Destination $targetThirdPartyDir -Recurse
 
     # docs の元資料と画像だけをコピーする。配布用HTMLはBuild-DocHtmlで生成する。
     $sourceDocsDir = Join-Path $devRoot "docs"

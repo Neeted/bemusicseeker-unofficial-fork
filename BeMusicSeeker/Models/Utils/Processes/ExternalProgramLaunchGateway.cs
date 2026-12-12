@@ -17,12 +17,26 @@ internal sealed class ExternalProgramLaunchRequest
         string executablePath,
         string chartFilePath,
         IEnumerable<string> arguments)
+        : this(actionId, executablePath, chartFilePath ?? string.Empty, arguments, requiresChart: true)
+    {
+    }
+
+    private ExternalProgramLaunchRequest(string actionId, string executablePath, string chartFilePath,
+        IEnumerable<string> arguments, bool requiresChart)
     {
         ActionId = actionId ?? string.Empty;
         ExecutablePath = executablePath ?? string.Empty;
-        ChartFilePath = chartFilePath ?? string.Empty;
+        ChartFilePath = chartFilePath;
+        RequiresChart = requiresChart;
         Arguments = Array.AsReadOnly([.. arguments ?? throw new ArgumentNullException(nameof(arguments))]);
     }
+
+    /// <summary>譜面を渡さない明示操作を、一回のプロセス起動として作ります。</summary>
+    internal static ExternalProgramLaunchRequest WithoutChart(string actionId, string executablePath, params string[] arguments) =>
+        new(actionId, executablePath, string.Empty, arguments, requiresChart: false);
+
+    /// <summary>譜面の実在を起動条件にするかを示します。</summary>
+    internal bool RequiresChart { get; }
 
     /// <summary>設定された action の安定 ID。</summary>
     internal string ActionId { get; }
@@ -149,7 +163,7 @@ internal sealed class WindowsExternalProgramLaunchGateway : IExternalProgramLaun
                 ExternalProgramLaunchFailureKind.MissingExecutable,
                 "The configured executable does not exist.");
         }
-        if (!Path.IsPathFullyQualified(request.ChartFilePath) || !fileExists(request.ChartFilePath))
+        if (request.RequiresChart && (!Path.IsPathFullyQualified(request.ChartFilePath) || !fileExists(request.ChartFilePath)))
         {
             return ExternalProgramLaunchResult.Failure(
                 ExternalProgramLaunchFailureKind.MissingChart,

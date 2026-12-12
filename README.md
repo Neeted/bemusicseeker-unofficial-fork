@@ -49,7 +49,7 @@ This section highlights representative improvements. See the [User Manual](docs/
   - The main list view has been reorganized around a custom table view with column settings, sorting, tooltips, and playlist summaries that remain usable in large environments.
 - **bmson support**
   - bmson files can be handled as chart files alongside BMS / PMS in the library, installation, duplicate checking, and playlist display.
-  - Built-in audio playback and audio conversion support bmson 1.0.0 and legacy 0.21. See [Playback / Recording](docs/manual.md#playback--recording).
+  - The internal player can show the chart and its BGA during playback of bmson 1.0.0 and legacy 0.21. Both versions also support audio file conversion. See [Playback / Recording](docs/manual.md#playback--recording).
 
 ### Other notable improvements
 
@@ -64,6 +64,7 @@ This section highlights representative improvements. See the [User Manual](docs/
   - Can export all playlists as aggregated `.bmt` table cache files under beatoraja's `table` directory. This is intended for environments where beatoraja's own level aggregation is slow.
 - **Maintenance improvements**
   - Adds and expands status-check screens such as LR2 compatibility warnings, zero-note search, parse errors, resource shortage check, and duplicate-file checking.
+  - Find installed BMS charts missing from the chart viewer, filter the list, and [register the displayed charts](docs/manual.md#unregistered-in-chart-viewer).
 - **UI, logs, and multilingual support**
   - Improves theme support, settings dialog organization, status-bar progress, log output, and multilingual resource handling.
 - **Play history**
@@ -75,11 +76,8 @@ This section highlights representative improvements. See the [User Manual](docs/
 
 These are rough notes. Priority is mixed, and completed items are removed over time.
 
-1. BMS Score Viewer screen for unregistered charts
-   - Should md5 values that could not be uploaded, for example because the chart was too large, be stored locally? Otherwise they may remain in the unregistered list indefinitely.
-   - The approach used by [bms-score-uploader](https://github.com/Neeted/bms-score-uploader) seems like a good reference.
-2. Download LR2IR rival data, import it into `song.db`, and create WIN/LOSE folders per difficulty table
-3. Course content display and ordering editor
+1. Download LR2IR rival data, import it into `song.db`, and create WIN/LOSE folders per difficulty table
+2. Course content display and ordering editor
 
 <div class="repository-only" markdown="1">
 
@@ -101,6 +99,10 @@ The project's first-party source code is distributed under the **MIT License**, 
 
 - [`ThirdPartyNotices.txt`](ThirdPartyNotices.txt): notices and legal-risk notes for bundled dependencies.
 - [`third_party/licenses/`](third_party/licenses/): original license texts for bundled proprietary components, fonts, and similar assets.
+
+### FFmpeg
+
+This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. To get the corresponding source, license texts, and rebuild instructions, download `ffmpeg-9.1-source.zip` from **Assets** in the GitHub release with the same tag as your copy of BeMusicSeeker. [FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub Releases](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### Important Notice About BASS
 

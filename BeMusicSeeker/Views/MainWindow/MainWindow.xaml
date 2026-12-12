@@ -234,16 +234,11 @@
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_reinstall_estimation, Mode=OneWay}" Click="tableContextMenuRemoveInstallDestinationClick" />
         </MenuItem>
         <Separator Name="tableContextMenuSeparatorForFolderview" />
-        <MenuItem Name="tableContextMenuItemMoveFile" ItemsSource="{Binding LibraryFolderTree.BMSParentFolderList, Source={StaticResource vm}}">
+        <MenuItem Name="tableContextMenuItemMoveFile" SubmenuOpened="ChartMoveMenuOpened" SubmenuClosed="ChartMoveMenuClosed">
           <MenuItem.Header>
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Move_to, Mode=OneWay}" />
           </MenuItem.Header>
-          <ItemsControl.ItemContainerStyle>
-            <Style TargetType="{x:Type MenuItem}" BasedOn="{StaticResource {x:Type MenuItem}}">
-              <Setter Property="HeaderTemplate" Value="{x:Static v:LiteralMenuHeader.Template}" />
-              <EventSetter Event="Click" Handler="tableContextMenuItemMoveFileClick" />
-            </Style>
-          </ItemsControl.ItemContainerStyle>
+          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.MoveDestinationPick, Mode=OneWay}" Click="PickChartMoveDestinationClick" />
         </MenuItem>
         <MenuItem Name="tableContextMenuItemDeleteEntry" AutomationProperties.AutomationId="DeletePlaylistEntry" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_playlist_entry, Mode=OneWay}" Click="tableContextMenuItemDeleteEntryClick" />
         <MenuItem Name="tableContextMenuItemDeleteFile">
@@ -439,8 +434,7 @@
         <MenuItem Header="SCORE" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Score.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="COMBO" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Combo.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="BP" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Bp.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
-        <MenuItem Header="T-SCORE" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.TScore.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
-        <MenuItem Header="ΔMAX" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.ScoreDifficulty.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Header_BpPercent, Mode=OneWay}" IsCheckable="True" Style="{StaticResource styleContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.BpPercent.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <Separator />
         <MenuItem Style="{StaticResource styleContextMenuLeftAlignment}" StaysOpenOnClick="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Init_column_setting, Mode=OneWay}" Click="tableInitializeColumnSetting" />
       </ContextMenu>
@@ -467,7 +461,10 @@
         <MenuItem Header="TYPE" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryKind.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="OPTION" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryOption.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="OP HISTORY" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryOpHistory.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Play_history_column_play_clear, Mode=OneWay}" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryPlayClear.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="PLAY EXSCORE" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryPlayExscore.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Play_history_column_play_bp, Mode=OneWay}" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryPlayBp.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
+        <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Play_history_column_play_combo, Mode=OneWay}" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryPlayCombo.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <MenuItem Header="JUDGES" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.PlayHistoryJudges.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
         <Separator />
         <MenuItem Header="MD5 HASH" IsCheckable="True" Style="{StaticResource stylePlayHistoryContextMenuLeftAlignment}" IsChecked="{Binding MainChartList.ColumnsSettings.Hash.Visibility, Source={StaticResource vm}, Converter={StaticResource visibilityToIsCheckedConverter}}" />
@@ -731,7 +728,18 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
-          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" DataContext="{Binding PlaybackPanel}" OverlayVisibility="{Binding PlaybackOverlayVisibility, ElementName=window}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted" />
+          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted">
+            <v:PlaybackPanelView.Style>
+              <Style TargetType="{x:Type v:PlaybackPanelView}">
+                <Setter Property="OverlayVisibility" Value="{Binding PlaybackOverlayVisibility, ElementName=window}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsVisible, ElementName=initialSetupLanguageDialog}" Value="True">
+                    <Setter Property="OverlayVisibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </v:PlaybackPanelView.Style>
+          </v:PlaybackPanelView>
           <Border x:Name="mainTableToolbar" BorderThickness="0" Grid.Row="1" Grid.ColumnSpan="1" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}">
             <DockPanel>
               <ComboBox Style="{StaticResource App.Canonical.CompactComboBoxStyle}" DockPanel.Dock="Right" Margin="0,0,4,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="{Binding PlayHistory.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Width="180" FontSize="12" ItemsSource="{Binding PlayHistory.DisplayTargets}" SelectedValue="{Binding PlayHistory.SelectedDisplayTargetIdentity, Mode=TwoWay}" SelectedValuePath="Identity" DisplayMemberPath="DisplayName" />
@@ -983,6 +991,27 @@
               <Button x:Name="pendingInstallEstimateButton" Click="pendingInstallEstimateClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_estimate, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc, Mode=OneWay}" />
               <Button x:Name="pendingInstallExecuteButton" Click="pendingInstallExecuteClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install_to_estimation, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install_to_estimation, Mode=OneWay}" />
               <Button x:Name="pendingInstallClearButton" Click="pendingInstallClearClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_clear, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" />
+            </StackPanel>
+          </Border>
+          <Border x:Name="scoreViewerRegistrationBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
+            <Border.Style>
+              <Style TargetType="{x:Type Border}">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding MainChartList.IsScoreViewerViewSelected}" Value="True" />
+                      <Condition Binding="{Binding PlaylistWorkspace.IsPlaylistSummaryMode}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible" />
+                  </MultiDataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+              <Button x:Name="registerDisplayedScoreViewerChartsButton" Style="{StaticResource App.Canonical.CompactButtonStyle}" Click="registerDisplayedScoreViewerChartsClick" IsEnabled="{Binding MainChartList.CanRegisterDisplayedScoreViewerCharts}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RegisterDisplayedScoreViewerCharts, Mode=OneWay}" />
+              <TextBlock x:Name="scoreViewerCatalogueLoadingText" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" Visibility="{Binding MainChartList.IsScoreViewerCatalogueLoading, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.ScoreViewerCatalogueLoading, Mode=OneWay}" />
+              <TextBlock x:Name="scoreViewerCatalogueFailureText" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource App.TextBrush}" Visibility="{Binding MainChartList.HasScoreViewerCataloguePreparationFailed, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Error_ScoreViewerCataloguePreparation, Mode=OneWay}" />
             </StackPanel>
           </Border>
            <Border x:Name="playHistorySummaryBar" Grid.Row="2" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}" Padding="4">
@@ -1726,6 +1755,7 @@
                 </ResourceDictionary>
               </FrameworkElement.Resources>
               <TreeViewItem HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Unregistered_in_lr2_db, Mode=OneWay}" Selected="unregisteredToDBFolderSelect" />
+              <TreeViewItem x:Name="scoreViewerUnregisteredTreeItem" AutomationProperties.AutomationId="ScoreViewerUnregistered" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.ScoreViewerUnregisteredCharts, Mode=OneWay}" Selected="scoreViewerUnregisteredSelect" KeyDown="scoreViewerUnregisteredKeyDown" />
               <TreeViewItem HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceZeroNote}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Search_zero_note, Mode=OneWay}" Selected="zeronoteFolderSelect" ContextMenu="{StaticResource treeViewZeroNoteContextMenu}" />
               <TreeViewItem Name="treeViewItemChartInfoParseError" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenance}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Chart_info_parse_errors, Mode=OneWay}" Selected="chartInfoParseErrorFolderSelect" />
               <TreeViewItem Name="treeViewItemFullScanCheck" HeaderTemplate="{StaticResource templateTreeViewItemHeaderMaintenanceHealthStatus}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Full_scan_check, Mode=OneWay}" Selected="fullScanCheckFolderSelect">
@@ -1912,12 +1942,14 @@
         </Grid>
       </DockPanel>
       <v:InitialSetupLanguageDialog x:Name="initialSetupLanguageDialog" DataContext="{Binding SettingDialog}" IsVisibleChanged="dialogIsVisibleChanged" Visibility="Hidden" Panel.ZIndex="1" />
-      <StackPanel Name="windowCaptionPanel" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Top">
-        <Button Content="0" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MinimizeWindowCommand}" />
-        <Button Content="1" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Maximized}" />
-        <Button Content="2" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Normal}" />
-        <Button Content="r" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.CloseWindowCommand}" />
-      </StackPanel>
+      <Border x:Name="windowCaptionPresenter" HorizontalAlignment="Right" VerticalAlignment="Top">
+        <StackPanel Name="windowCaptionPanel" Orientation="Horizontal">
+          <Button Content="0" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MinimizeWindowCommand}" />
+          <Button Content="1" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Maximized}" />
+          <Button Content="2" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.MaximizeWindowCommand}" Visibility="{Binding WindowState, ElementName=window, Converter={StaticResource WindowStateToCaptionVisibilityConverter}, ConverterParameter=Normal}" />
+          <Button Content="r" Style="{DynamicResource CaptionButtonStyleKey}" Command="{x:Static SystemCommands.CloseWindowCommand}" />
+        </StackPanel>
+      </Border>
       <Border Name="windowChromeFrame" BorderThickness="1" IsHitTestVisible="False" Panel.ZIndex="5" SnapsToDevicePixels="True">
         <Border.Style>
           <Style TargetType="{x:Type Border}">

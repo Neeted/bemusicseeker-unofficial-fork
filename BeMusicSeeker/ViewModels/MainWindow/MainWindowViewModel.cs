@@ -69,6 +69,7 @@ public partial class MainWindowViewModel : ViewModel,
     /// </summary>
     internal FolderAutoRenameWorkflowOwner FolderAutoRenameWorkflow { get; private set; }
 
+    /// <summary>譜面ビューア登録の操作、進捗、中断と終了を共有する管理主体です。</summary>
     internal ScoreViewerRegistrationWorkflowOwner ScoreViewerRegistration { get; private set; }
 
     internal ZeroNoteMaintenanceWorkflowOwner ZeroNoteMaintenance { get; private set; }
@@ -2583,6 +2584,7 @@ public partial class MainWindowViewModel : ViewModel,
         ShellShutdownWorkflow = new ShellShutdownWorkflowOwner(
             applicationComposition.DatabaseScope,
             StartupUpdateWorkflow,
+            ScoreViewerRegistration,
             ElevatedProcessWarningWorkflow,
             startupBackgroundTaskScheduler,
             regularChartListOwner,
@@ -2614,6 +2616,7 @@ public partial class MainWindowViewModel : ViewModel,
             DispatchMainChartListAction,
             () => ShellShutdownWorkflow?.IsClosingOrClosed == true);
         ProgressHub.AttachChartInfoBackfillProgressSource(DispatchMainChartListAction);
+        ProgressHub.AttachScoreViewerRegistrationProgressSource(ScoreViewerRegistration, uiScheduler);
         PlayHistory.SortChanged += PlayHistorySortChanged;
         PlayHistory.SortRefreshRequested += ChartListOwnerSortRefreshRequested;
         PlayHistory.RestoreDisplayTargetIdentity(playHistoryDisplaySettingsStore.SelectedDisplayTargetIdentity);
@@ -2774,7 +2777,8 @@ public partial class MainWindowViewModel : ViewModel,
         {
             UpdateChartKeywordSearchContext();
         }
-        if (request.Mode == MainViewUpdateMode.DuplicateFilterSelected)
+        if (request.Mode == MainViewUpdateMode.DuplicateFilterSelected
+            || request.Mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected && !request.RefreshRequested)
         {
             SetTreeViewFilterSelection(request.Mode, request.Parameter, request.Navigation);
             UpdateChartKeywordSearchContext();
@@ -2895,6 +2899,7 @@ public partial class MainWindowViewModel : ViewModel,
             treeViewFilterParameterSelected = null;
             appliedNavigation = navigation;
         }
+        MainChartList.SetScoreViewerViewSelected(false);
         DuplicateMergeCandidateList.SetTreeSelected(false);
         SplitPlacementMergeCandidateList.SetTreeSelected(false);
         AudioDuplicateCandidateList.SetTreeSelected(false);
@@ -3848,6 +3853,10 @@ public partial class MainWindowViewModel : ViewModel,
             {
                 await PlaybackPanel.ReplacePlayerAsync(configuredBmsPlayer, deferWindowHostAttachment: true);
             }
+            if (startupSettings.ExternalPlaybackProgram is { } externalProgram)
+            {
+                PlaybackPanel.UseExternalProgramForNextPlayback(externalProgram);
+            }
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             operationToken = startupProgressWorkflowOwner.StartStartupProgressOperation(
                 StartupProgressOperationKind.Startup);
@@ -4474,6 +4483,7 @@ public partial class MainWindowViewModel : ViewModel,
                 appliedNavigation = navigation;
             }
         });
+        MainChartList.SetScoreViewerViewSelected(mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
         bool candidateListSelected = parameter is DuplicateViewContext { Kind: DuplicateViewContextKind.CandidateList };
         DuplicateMergeCandidateList.SetTreeSelected(mode == MainViewUpdateMode.DuplicateFilterSelected && candidateListSelected);
         SplitPlacementMergeCandidateList.SetTreeSelected(mode == MainViewUpdateMode.SplitPlacementFilterSelected && candidateListSelected);

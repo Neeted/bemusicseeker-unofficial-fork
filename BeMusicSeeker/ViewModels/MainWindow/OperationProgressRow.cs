@@ -32,7 +32,7 @@ public sealed record OperationProgressRow(
     /// <summary>末尾の取消操作を表示するかを取得します。</summary>
     public bool CanCancel => Action is OperationProgressAction.CancelInstall
         or OperationProgressAction.CancelUrlDownload or OperationProgressAction.CancelMaintenance
-        or OperationProgressAction.CancelStartupUpdate;
+        or OperationProgressAction.CancelStartupUpdate or OperationProgressAction.CancelScoreViewerRegistration;
 
 }
 
@@ -43,5 +43,7 @@ public enum OperationProgressAction
     CancelInstall,
     CancelUrlDownload,
     CancelMaintenance,
-    CancelStartupUpdate
+    CancelStartupUpdate,
+    /// <summary>譜面ビューア登録の後続処理を中断します。</summary>
+    CancelScoreViewerRegistration
 }

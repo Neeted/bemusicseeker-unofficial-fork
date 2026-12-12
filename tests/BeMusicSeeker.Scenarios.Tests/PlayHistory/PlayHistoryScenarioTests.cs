@@ -52,7 +52,7 @@ public sealed class PlayHistoryScenarioTests
                 await app.SettingsSectionAsync(ScenarioSettingsSectionAction.BeatorajaScoreCommit, "selected", "", deadline);
                 Assert.AreEqual("selected", PlayHistoryScenarioOracle.Setting(fixture, "BeatorajaPlayerId"));
                 Assert.AreEqual(fixture.BeatScore, PlayHistoryScenarioOracle.Setting(fixture, "BeatorajaScoreDbPath"));
-                Assert.IsTrue(bool.Parse(PlayHistoryScenarioOracle.Setting(fixture, "UseBeatorajaScoreDb")));
+                Assert.AreEqual("Beatoraja", PlayHistoryScenarioOracle.Setting(fixture, "ScoreSource"));
                 Assert.IsTrue(bool.Parse(PlayHistoryScenarioOracle.Setting(fixture, "OperationModeLR2DB")), "provider変更は第三の動作modeを作りません。");
                 ScenarioHistoryCompleted beat = await app.HistoryAsync(ScenarioHistoryAction.PeriodDay, deadline, PlayHistoryScenarioFixture.BeatDay);
                 PlayHistoryScenarioOracle.BeatorajaView(fixture, beat, keyword: false);
@@ -63,7 +63,9 @@ public sealed class PlayHistoryScenarioTests
                 PlayHistoryScenarioOracle.Navigation(fixture, await app.HistoryAsync(ScenarioHistoryAction.Library, deadline));
                 PlayHistoryScenarioOracle.Lamp(await app.HistoryAsync(ScenarioHistoryAction.Lamp, deadline, tableId: PlayHistoryScenarioFixture.PlaylistId), "NORMAL");
                 await app.SettingsSectionAsync(ScenarioSettingsSectionAction.Lr2ScoreCommit, "", "", deadline);
-                Assert.IsFalse(bool.Parse(PlayHistoryScenarioOracle.Setting(fixture, "UseBeatorajaScoreDb")));
+                Assert.AreEqual("Lr2", PlayHistoryScenarioOracle.Setting(fixture, "ScoreSource"));
+                Assert.AreEqual("selected", PlayHistoryScenarioOracle.Setting(fixture, "BeatorajaPlayerId"));
+                PlayHistoryScenarioOracle.Lamp(await app.HistoryAsync(ScenarioHistoryAction.Lamp, deadline, tableId: PlayHistoryScenarioFixture.PlaylistId), "HARD");
                 PlayHistoryScenarioOracle.Lr2View(fixture, raw,
                     await app.HistoryAsync(ScenarioHistoryAction.PeriodRecent7Days, deadline, periodAnchor), keyword: false);
                 PlayHistoryScenarioOracle.Lr2Raw(fixture, interval.From, interval.To);

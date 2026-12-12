@@ -202,9 +202,6 @@ internal sealed class PlaylistExternalSyncOwner
         try
         {
             (string input, bool isJson, Uri responseUri) = await GetExternalContentAsync(pageUri, options, cancellationToken, detectKind: true).ConfigureAwait(false);
-            // 初回の元指定と既存本文分類だけで確定し、redirectやdata_urlで方針を変えません。
-            PlaylistJsonDatePolicy datePolicy = initialImport && originalPageUri.IsFile && isJson
-                ? PlaylistJsonDatePolicy.Strict : PlaylistJsonDatePolicy.Compatible;
             string operation = initialImport ? "initial_import" : "reload";
             string headerJson;
             if (isJson)
@@ -235,7 +232,7 @@ internal sealed class PlaylistExternalSyncOwner
             {
                 bmsTable.compat_prefix = baseTable.compat_prefix;
             }
-            bmsTable.LoadHeaderJSON(headerJson, datePolicy, pageUri, headerUri, preserveLoadedCompatPrefix: baseTable != null,
+            bmsTable.LoadHeaderWithDiagnostics(headerJson, pageUri, headerUri, preserveLoadedCompatPrefix: baseTable != null,
                 logDateWarning: logWarning, dateContext: "operation=" + operation + " source=" + FormatUriForLog(originalPageUri) + " uri=" + FormatUriForLog(responseHeaderUri));
             // 元pageは次の同期元として保ち、転送やbaseで参照先が変わる相対headerだけを材料化する。
             if (!Uri.Equals(bmsTable.GetAbsoluteHeaderUrl(), resolvedHeaderUri))
@@ -274,7 +271,7 @@ internal sealed class PlaylistExternalSyncOwner
             {
                 bmsTable.Data_url = responseDataUri;
             }
-            bmsTable.LoadDataJSON(dataJson, datePolicy, logWarning,
+            bmsTable.LoadDataJSON(dataJson, logWarning,
                 "operation=" + operation + " source=" + FormatUriForLog(originalPageUri) + " uri=" + FormatUriForLog(responseDataUri));
             return bmsTable;
         }
@@ -324,7 +321,7 @@ internal sealed class PlaylistExternalSyncOwner
     /// <param name="reason">ログと後処理へ渡す理由。</param>
     /// <param name="cancellationToken">取得待機・原入力読取り・計算を取り消すトークン。</param>
     /// <param name="schedulePlaylistUrlCompletionRefresh">独立したURL補完の更新を予約するか。</param>
-    /// <param name="initialImport">未登録元からの初回取込みか。設定継承やbaseTableの有無から推定せず、ローカルJSONだけStrictにします。</param>
+    /// <param name="initialImport">未登録元からの初回取込みか。診断に操作元を記録します。</param>
     /// <returns>各対象の取得結果。個別の失敗を成功表へ置き換えません。</returns>
     internal async Task<List<PlaylistExternalTableLoadResult>> LoadExternalTableSnapshotsAsync(
         IEnumerable<BMSTable> targets,
@@ -718,7 +715,7 @@ internal sealed class PlaylistExternalSyncOwner
         return RegistrateExternalTableAsync(pageUri).GetAwaiter().GetResult();
     }
 
-    /// <summary>URI入力の通信前に保存受付を判定し、初回取込みの日時方針で取得して実登録・管理出力・必要公開の終端まで待ちます。</summary>
+    /// <summary>URI入力の通信前に保存受付を判定し、初回取得して実登録・管理出力・必要公開の終端まで待ちます。</summary>
     /// <param name="capability">同じ受理済み変更の生存局所権限。nullは通信前に新規受付を判定します。</param>
     internal async Task<BMSTable> RegistrateExternalTableAsync(
         Uri pageUri,
@@ -733,7 +730,7 @@ internal sealed class PlaylistExternalSyncOwner
             cancellationToken, capability).ConfigureAwait(false);
     }
 
-    /// <summary>元URIの文字列契約と初回取込みの日時方針で取得し、準備済み入力の登録へ生存権限を転送します。ローカルJSON初回はStrictに保ち、保存後の失敗と確定事実を返します。</summary>
+    /// <summary>元URIの文字列契約と初回取得し、準備済み入力の登録へ生存権限を転送します。保存後の失敗と確定事実を返します。</summary>
     /// <param name="capability">既に受理された同じ変更の局所権限。nullの新規要求は通信前に受付を判定します。</param>
     internal async Task<BMSTable> RegistrateExternalTableAsync(
         Uri pageUri,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
 using BeMusicSeeker.Models.LR2;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -36,7 +37,8 @@ internal enum PlaylistLampScoreSource
 {
     None,
     Lr2,
-    Beatoraja
+    Beatoraja,
+    Bmz
 }
 
 /// <summary>
@@ -91,14 +93,13 @@ internal enum PlaylistLampSegmentKind
     Rank
 }
 
-/// <summary>
-/// score row から読み取った値を、mutable な <see cref="BMSScore"/> から切り離して保持します。
-/// </summary>
+/// <summary>ランプ、採点結果、プレイの有無を個別に保持する変更不能な成績です。</summary>
 internal sealed class PlaylistLampScore
 {
-    /// <summary>
-    /// score を生成します。
-    /// </summary>
+    /// <summary>現在はプレイ済みで、基準日までのプレイと成績を確認できない状態です。</summary>
+    internal static PlaylistLampScore UnknownHistory { get; } = new(null, null, null, null, null, null, null);
+
+    /// <summary>判定数を持つ従来のプレイヤーの保存成績を作ります。</summary>
     public PlaylistLampScore(
         string hash,
         string sha256,
@@ -106,128 +107,108 @@ internal sealed class PlaylistLampScore
         RankType rank,
         int perfect,
         int great,
-        int totalNotes,
-        int playCount)
+        int totalNotes)
+        : this(hash, sha256, clear, rank, ScoreValueCalculator.CalculateExScore(perfect, great), totalNotes,
+            clear is not (ClearType.NO_PLAY or ClearType.NO_SONG))
     {
-        Hash = Normalize(hash);
-        Sha256 = Normalize(sha256);
-        Clear = clear;
-        Rank = rank;
-        Perfect = perfect;
-        Great = great;
-        TotalNotes = totalNotes;
-        PlayCount = playCount;
-        ExScore = ScoreValueCalculator.CalculateExScore(perfect, great);
     }
 
-    /// <summary>
-    /// EX score を直接保持する score projection を生成します。
-    /// 履歴 source は判定数を持たず EX score だけを保存するために使用します。
-    /// </summary>
-    /// <param name="hash">LR2 の MD5。</param>
-    /// <param name="sha256">beatoraja の SHA256。</param>
-    /// <param name="clear">保存されていた clear 値。</param>
-    /// <param name="rank">保存されていた DJレベル。</param>
-    /// <param name="exScore">保存されていた EX score。</param>
-    /// <param name="totalNotes">譜面の総ノーツ数。</param>
-    /// <param name="playCount">プレイ回数。</param>
-    internal PlaylistLampScore(
+    private PlaylistLampScore(
         string hash,
         string sha256,
-        ClearType clear,
-        RankType rank,
-        int exScore,
-        int totalNotes,
-        int playCount)
+        ClearType? clear,
+        RankType? rank,
+        int? exScore,
+        int? totalNotes,
+        bool? hasPlayed)
     {
         Hash = Normalize(hash);
         Sha256 = Normalize(sha256);
         Clear = clear;
         Rank = rank;
-        ExScore = Math.Max(0, exScore);
-        Perfect = ExScore / 2;
-        Great = ExScore - Perfect * 2;
+        ExScore = exScore;
         TotalNotes = totalNotes;
-        PlayCount = playCount;
+        HasPlayed = hasPlayed;
     }
 
-    /// <summary>LR2 score の MD5 です。</summary>
+    /// <summary>LR2の成績を照合するMD5です。</summary>
     public string Hash { get; }
 
-    /// <summary>beatoraja score の SHA256 です。</summary>
+    /// <summary>SHA-256で照合する成績の譜面識別子です。</summary>
     public string Sha256 { get; }
 
-    /// <summary>保存されていた clear 値です。</summary>
-    public ClearType Clear { get; }
+    /// <summary>記録を確認できたランプです。</summary>
+    public ClearType? Clear { get; }
 
-    /// <summary>保存されていた DJレベル です。</summary>
-    public RankType Rank { get; }
+    /// <summary>ランクが確定できればその値です。BMZの不明なランクはnullです。</summary>
+    public RankType? Rank { get; }
 
-    /// <summary>PERFECT 判定数です。</summary>
-    public int Perfect { get; }
+    /// <summary>記録を確認できたEXスコアです。0点と未記録を区別します。</summary>
+    public int? ExScore { get; }
 
-    /// <summary>GREAT 判定数です。</summary>
-    public int Great { get; }
+    /// <summary>採点対象のノーツ数です。</summary>
+    public int? TotalNotes { get; }
 
-    /// <summary>
-    /// source-neutral な EX score です。履歴 score を含むすべての集計はこの値を使用します。
-    /// </summary>
-    public int ExScore { get; }
+    /// <summary>プレイの有無です。基準日までプレイしたか確認できなければnullです。</summary>
+    public bool? HasPlayed { get; }
 
-    /// <summary>譜面の総ノーツ数です。</summary>
-    public int TotalNotes { get; }
-
-    /// <summary>プレイ回数です。</summary>
-    public int PlayCount { get; }
-
-    /// <summary>
-    /// mutable な score row の値を immutable projection へコピーします。
-    /// </summary>
-    /// <param name="score">コピー元の score row。</param>
-    /// <returns>コピーした score。<paramref name="score"/> が null の場合は null。</returns>
-    public static PlaylistLampScore FromBmsScore(BMSScore score)
+    /// <summary>公開済みの現在成績をコピーします。BMZでは一覧と同じ未記録の扱いを使います。</summary>
+    internal static PlaylistLampScore FromBmsScore(BMSScore score, ActiveScoreSource source, string sha256 = null)
     {
         if (score == null)
         {
             return null;
         }
+        if (source == ActiveScoreSource.Bmz)
+        {
+            var chartScore = ChartScoreSnapshot.FromBmsScore(score, string.Empty);
+            return new PlaylistLampScore(
+                null,
+                sha256,
+                chartScore.Clear,
+                chartScore.Rank == RankType.INVALID ? null : chartScore.Rank,
+                chartScore.Score,
+                chartScore.TotalNotes,
+                chartScore.IsPlayed);
+        }
         return new PlaylistLampScore(
             score.hash,
-            null,
+            sha256,
             score.clear,
             score.rank,
             score.perfect,
             score.great,
-            score.totalnotes,
-            score.playcount);
+            score.totalnotes);
     }
 
-    /// <summary>
-    /// EX score と譜面情報から immutable score を生成します。
-    /// </summary>
-    /// <param name="hash">LR2 の MD5。</param>
-    /// <param name="sha256">beatoraja の SHA256。</param>
-    /// <param name="clear">clear 値。</param>
-    /// <param name="exScore">EX score。</param>
-    /// <param name="totalNotes">総ノーツ数。</param>
-    /// <param name="playCount">プレイ回数。</param>
-    /// <returns>source-neutral score projection。</returns>
+    /// <summary>LR2・beatorajaの履歴から巻き戻した成績を作ります。</summary>
     internal static PlaylistLampScore FromExScore(
         string hash,
         string sha256,
         ClearType clear,
         int exScore,
-        int totalNotes,
-        int playCount = 1)
+        int totalNotes)
     {
         return new PlaylistLampScore(
             hash,
             sha256,
             clear,
             ScoreValueCalculator.CalculateRank(exScore, totalNotes),
-            exScore,
+            Math.Max(0, exScore),
             totalNotes,
-            playCount);
+            clear is not (ClearType.NO_PLAY or ClearType.NO_SONG));
+    }
+
+    /// <summary>BMZで基準日までに確認できた成績を作ります。指標が未記録でもプレイ済みです。</summary>
+    internal static PlaylistLampScore FromBmzObservation(
+        string sha256,
+        ClearType? clear,
+        int? exScore,
+        int? scoredNotes)
+    {
+        RankType rank = ScoreValueCalculator.CalculateRank(exScore, scoredNotes);
+        return new PlaylistLampScore(
+            null, sha256, clear, rank == RankType.INVALID ? null : rank, exScore, scoredNotes, true);
     }
 
     private static string Normalize(string value)
@@ -317,7 +298,7 @@ internal sealed class PlaylistLampEntrySnapshot
     /// <summary>LR2 source lookup に使う MD5 の優先解決値です。</summary>
     public string ScoreHash => !string.IsNullOrWhiteSpace(ResolvedMd5) ? ResolvedMd5 : Md5;
 
-    /// <summary>beatoraja source lookup に使う SHA256 の優先解決値です。</summary>
+    /// <summary>beatorajaとBMZの成績照合に使うSHA-256 の優先解決値です。</summary>
     public string ScoreSha256 => !string.IsNullOrWhiteSpace(ResolvedSha256)
         ? ResolvedSha256
         : !string.IsNullOrWhiteSpace(Sha256)
@@ -411,7 +392,7 @@ internal sealed class PlaylistLampScoreSnapshot
     /// <summary>LR2 source の immutable score index です。</summary>
     public IReadOnlyDictionary<string, PlaylistLampScore> ScoresByHash { get; }
 
-    /// <summary>beatoraja source の immutable score index です。</summary>
+    /// <summary>beatorajaとBMZのSHA-256成績索引 です。</summary>
     public IReadOnlyDictionary<string, PlaylistLampScore> ScoresBySha256 { get; }
 
     /// <summary>score load failure の診断メッセージです。</summary>
@@ -425,6 +406,7 @@ internal sealed class PlaylistLampScoreSnapshot
     {
         ActiveScoreSource.Lr2 => PlaylistLampScoreSource.Lr2,
         ActiveScoreSource.Beatoraja => PlaylistLampScoreSource.Beatoraja,
+        ActiveScoreSource.Bmz => PlaylistLampScoreSource.Bmz,
         _ => PlaylistLampScoreSource.None
     };
 
@@ -440,8 +422,11 @@ internal sealed class PlaylistLampScoreSnapshot
     /// BMSLibrary の mutable score snapshot をランプ用 immutable snapshot へ投影します。
     /// </summary>
     /// <param name="snapshot">BMSLibrary の score snapshot。</param>
+    /// <param name="cancellationToken">成績の投影を中断するトークン。</param>
     /// <returns>ランプ用 snapshot。入力が null の場合は未設定 snapshot。</returns>
-    internal static PlaylistLampScoreSnapshot FromBmsLibrarySnapshot(BMSLibrary.ScoreSnapshot snapshot)
+    internal static PlaylistLampScoreSnapshot FromBmsLibrarySnapshot(
+        BMSLibrary.ScoreSnapshot snapshot,
+        CancellationToken cancellationToken = default)
     {
         if (snapshot == null)
         {
@@ -452,22 +437,32 @@ internal sealed class PlaylistLampScoreSnapshot
                 0L,
                 null);
         }
-        var byHash = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase);
-        foreach (BMSScore score in snapshot.Scores ?? [])
+        Dictionary<string, PlaylistLampScore> byHash = null;
+        Dictionary<string, PlaylistLampScore> bySha256 = null;
+        if (snapshot.ActiveScoreSource.UsesSha256())
         {
-            var projected = PlaylistLampScore.FromBmsScore(score);
-            if (projected != null && !string.IsNullOrWhiteSpace(projected.Hash))
+            bySha256 = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, BMSScore> pair in snapshot.ScoresBySha256 ?? new Dictionary<string, BMSScore>())
             {
-                byHash[projected.Hash] = projected;
+                cancellationToken.ThrowIfCancellationRequested();
+                var projected = PlaylistLampScore.FromBmsScore(pair.Value, snapshot.ActiveScoreSource, pair.Key);
+                if (projected != null && !string.IsNullOrWhiteSpace(pair.Key))
+                {
+                    bySha256[pair.Key.Trim()] = projected;
+                }
             }
         }
-        var bySha256 = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase);
-        foreach (KeyValuePair<string, BMSScore> pair in snapshot.ScoresBySha256 ?? new Dictionary<string, BMSScore>())
+        else
         {
-            var projected = PlaylistLampScore.FromBmsScore(pair.Value);
-            if (projected != null && !string.IsNullOrWhiteSpace(pair.Key))
+            byHash = new Dictionary<string, PlaylistLampScore>(StringComparer.OrdinalIgnoreCase);
+            foreach (BMSScore score in snapshot.Scores ?? [])
             {
-                bySha256[pair.Key.Trim()] = projected;
+                cancellationToken.ThrowIfCancellationRequested();
+                var projected = PlaylistLampScore.FromBmsScore(score, snapshot.ActiveScoreSource);
+                if (projected != null && !string.IsNullOrWhiteSpace(projected.Hash))
+                {
+                    byHash[projected.Hash] = projected;
+                }
             }
         }
         return new PlaylistLampScoreSnapshot(
@@ -492,7 +487,7 @@ internal sealed class PlaylistLampScoreSnapshot
         {
             return null;
         }
-        if (Source == ActiveScoreSource.Beatoraja)
+        if (Source.UsesSha256())
         {
             return !string.IsNullOrWhiteSpace(entry.ScoreSha256)
                 && ScoresBySha256.TryGetValue(entry.ScoreSha256, out PlaylistLampScore bySha256)
@@ -509,7 +504,7 @@ internal sealed class PlaylistLampScoreSnapshot
     /// 同じ source identity を保った score index の immutable 差し替えを生成します。
     /// </summary>
     /// <param name="scoresByHash">差し替える LR2 score index。</param>
-    /// <param name="scoresBySha256">差し替える beatoraja score index。</param>
+    /// <param name="scoresBySha256">差し替えるbeatoraja・BMZのSHA-256成績索引。</param>
     /// <param name="failureMessage">差し替え後の診断メッセージ。</param>
     /// <param name="loadStatus">差し替え後の load 状態。</param>
     /// <returns>新しい immutable score snapshot。</returns>

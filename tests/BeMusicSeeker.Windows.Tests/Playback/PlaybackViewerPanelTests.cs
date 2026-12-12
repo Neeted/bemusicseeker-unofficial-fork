@@ -1,0 +1,1666 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.TestSupport.Wpf;
+using BeMusicSeeker.ViewModels;
+using BeMusicSeeker.Views;
+using Livet.Commands;
+using Ribbit.BMS;
+using Ribbit.Math;
+using Ribbit.Media.Audio;
+using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
+using Resources = BeMusicSeeker.Properties.Resources;
+
+namespace BeMusicSeeker.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed partial class PlaybackViewerPanelTests
+{
+    /// <summary>同じ再生設定ポップアップで数値・方式・密度・譜面演出を続けて確定します。無効値の棄却、未確定・同値の保存抑止、保存失敗からの表示復帰と既定への初期化を検査します。</summary>
+    /// <remarks>実ポップアップで増減ボタンによる小数の保持と保存、未フォーカスのホイールイベントが処理されないことを確認します。フォーカス中のホイールから増減への接続は静的レビューで確認します。</remarks>
+    [TestMethod]
+    public void ViewerSettingsInOpenPopupCommitRestoreAndRejectInvalidText()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = workspace.GetPath("user.config");
+        string savedCopy = workspace.GetPath("settings-before-failure.config");
+        Settings values = TestSettingsFactory.OpenSettings(path);
+        values.uBMplayVolume = 27;
+        values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard;
+        values.Save();
+        var settings = new SettingsPlaybackSettingsStore(() => values);
+        PlaybackChartViewerSettingsEditor? openedEditor = null;
+        settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+        {
+            SeekDisplay = PlaybackViewerSeekDisplay.Standard,
+            Chart = PlaybackChartViewerSettings.Default with { KeyWidth = 24, Mode = PlaybackChartViewerMode.Game, ShowKeyBeam = true },
+        });
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            using IDisposable culture = TestCultureScope.UseCulture("fr-FR");
+            List<Exception> failures = [];
+            PlaybackPanelViewModel panel = CreateViewerPanel(new FakeBmsPlayer(), settings, reportSettingsSaveFailure: failures.Add);
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var settingsButton = (Button)view.FindName("playerSettingsButton");
+                Click(settingsButton);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                openedEditor = editor;
+                var widthField = (PlaybackViewerNumberInput)editor.FindName("KeyWidth");
+                TextBox width = widthField.TextEditor;
+                var increaseWidth = (Button)widthField.FindName("IncreaseButton");
+                var decreaseWidth = (Button)widthField.FindName("DecreaseButton");
+                var mode = (ComboBox)editor.FindName("ViewerMode");
+                var seek = (ComboBox)editor.FindName("SeekDisplay");
+                var timing = (ComboBox)editor.FindName("BmsTimingMode");
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                var travelMilliseconds = (PlaybackViewerNumberInput)editor.FindName("GameTravelMilliseconds");
+                var greenNumber = (PlaybackViewerNumberInput)editor.FindName("GreenNumber");
+
+                double previousWidth = surface.Settings.KeyWidth;
+                string fractional = 21.5.ToString(CultureInfo.CurrentCulture);
+                width.Text = fractional;
+                Assert.AreEqual(previousWidth, surface.Settings.KeyWidth);
+                PressKey(width, Key.Enter);
+                SelectChoice(mode, Resources.Playback_viewer_time);
+                SelectChoice(seek, Resources.Playback_viewer_density);
+                Assert.IsTrue(popup.IsOpen);
+                Assert.AreEqual(21.5, surface.Settings.KeyWidth);
+                Assert.AreEqual(PlaybackChartViewerMode.Time, surface.Settings.Mode);
+                PlaybackViewerPreferences saved = ReadSavedPreferences();
+                Assert.AreEqual(21.5, saved.Chart.KeyWidth);
+                Assert.AreEqual(PlaybackChartViewerMode.Time, saved.Chart.Mode);
+                Assert.AreEqual(PlaybackViewerSeekDisplay.Density, saved.SeekDisplay);
+
+                Click(increaseWidth);
+                Assert.AreEqual(22.5, ReadSavedPreferences().Chart.KeyWidth);
+                Click(decreaseWidth);
+                Assert.AreEqual(21.5, ReadSavedPreferences().Chart.KeyWidth);
+
+                var showKeyBeam = (CheckBox)editor.FindName("ShowKeyBeam");
+                ((IToggleProvider)new CheckBoxAutomationPeer(showKeyBeam)).Toggle();
+                Assert.IsFalse(surface.Settings.ShowKeyBeam);
+                Assert.IsFalse(ReadSavedPreferences().Chart.ShowKeyBeam);
+
+                width.Text = "65";
+                Click(decreaseWidth);
+                Assert.AreEqual(21.5, ReadSavedPreferences().Chart.KeyWidth, "入力値が範囲外なら、減算後の64が範囲内でも保存しません。");
+
+                width.Text = "invalid";
+                Assert.IsTrue(PressKey(width, Key.Down));
+                Assert.AreEqual("invalid", width.Text);
+                width.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, width));
+                Assert.AreEqual(fractional, width.Text, "通常の離脱時は従来の表示値へ戻します。");
+                Assert.AreEqual(21.5, ReadSavedPreferences().Chart.KeyWidth);
+
+                var unfocusedWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                Assert.IsFalse(width.IsKeyboardFocused);
+                width.RaiseEvent(unfocusedWheel);
+                Assert.IsFalse(unfocusedWheel.Handled);
+                Assert.AreEqual(fractional, width.Text);
+
+                AssertTravelTimeAndGreenNumber();
+                AssertAccessibleNames();
+
+                File.Move(path, savedCopy);
+                Directory.CreateDirectory(path);
+                try
+                {
+                    width.Text = fractional;
+                    PressKey(width, Key.Enter);
+                    Assert.IsEmpty(failures);
+                    width.Text = "31";
+                    Click(increaseWidth);
+                    Assert.HasCount(1, failures);
+                    Assert.AreEqual(fractional, width.Text);
+                    Assert.AreEqual(21.5, surface.Settings.KeyWidth);
+                    SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
+                    Assert.HasCount(2, failures);
+                    Assert.AreEqual(BmsPlaybackTimingMode.Standard, values.InternalBmsPlaybackTimingMode);
+                    Assert.IsTrue(popup.IsOpen);
+                }
+                finally
+                {
+                    Directory.Delete(path);
+                    File.Move(savedCopy, path);
+                }
+
+                Assert.IsTrue(PressKey(width, Key.Up));
+                Click(settingsButton);
+                Assert.IsFalse(popup.IsOpen);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Click(settingsButton);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual("22,5", width.Text, "再度開くと直前の保存値を読み込みます。");
+                SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
+                SelectChoice(seek, Resources.Playback_viewer_standard);
+                // 選択を表す新しい項目も、既定へ戻す対象に含まれる（A7）。
+                SelectChoice((ComboBox)editor.FindName("BgaAspectRatio"), "16:9");
+                SelectChoice((ComboBox)editor.FindName("BgaPosition"), Resources.Playback_viewer_position_left);
+                SelectChoice((ComboBox)editor.FindName("Playside"), "2P");
+                // 再生前でもDP右の方式と数列を変更・保存できる（D6）。
+                SelectChoice((ComboBox)editor.FindName("RightArrangement"), Resources.Playback_viewer_arrangement_numeric);
+                var preplayRight = (TextBox)editor.FindName("RightSequence");
+                Assert.IsTrue(preplayRight.IsVisible && !preplayRight.IsReadOnly);
+                preplayRight.Text = "7654321";
+                PressKey(preplayRight, Key.Enter);
+                Assert.AreEqual("7654321", ReadSavedPreferences().Chart.Right.Keys7);
+                SelectChoice((ComboBox)editor.FindName("LeftArrangement"), "SPLIT(1P)");
+                SelectChoice((ComboBox)editor.FindName("RightArrangement"), "RANDOM(2356)");
+                PlaybackViewerPreferences changedBeforeReset = ReadSavedPreferences();
+                Assert.AreEqual(PlaybackViewerBgaAspect.Widescreen, changedBeforeReset.BgaAspect);
+                Assert.AreEqual(PlaybackViewerBgaPosition.Left, changedBeforeReset.BgaPosition);
+                Assert.AreEqual(PlaybackChartViewerPlayside.P2, changedBeforeReset.Chart.Playside);
+                Assert.AreEqual(PlaybackChartViewerArrangement.Split1P, changedBeforeReset.Chart.Left.Arrangement);
+                Assert.AreEqual(PlaybackChartViewerArrangement.Random2356, changedBeforeReset.Chart.Right.Arrangement);
+                Click((Button)editor.FindName("ResetViewer"));
+                Settings reloaded = TestSettingsFactory.OpenSettings(path);
+                Assert.AreEqual(BmsPlaybackTimingMode.Lr2, reloaded.InternalBmsPlaybackTimingMode);
+                Assert.AreEqual(27, reloaded.uBMplayVolume);
+                Assert.AreEqual(PlaybackViewerPreferences.Default, ReadSavedPreferences());
+                Assert.AreEqual(PlaybackChartViewerSettings.Default.KeyWidth, surface.Settings.KeyWidth);
+                Assert.AreEqual("500", travelMilliseconds.TextEditor.Text, "既定へ戻すとミリ秒と緑数字の両方が既定の表示になります。");
+                Assert.AreEqual("300", greenNumber.TextEditor.Text);
+                Assert.IsTrue(popup.IsOpen);
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+
+        PlaybackViewerPreferences ReadSavedPreferences() =>
+            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences();
+
+        void AssertTravelTimeAndGreenNumber() => AssertTravelTimeAndGreenNumberCore(openedEditor!, ReadSavedPreferences);
+
+        void AssertAccessibleNames()
+        {
+            // 緑数字の欄の名前は、フォーカスを受ける内部の入力欄に現在の言語の表示リソースで付き、
+            // 判定スキンの選択欄はチェックボックスを見出しとし、チェックでは有効状態を変えない（E2）。
+            var greenField = (PlaybackViewerNumberInput)openedEditor!.FindName("GreenNumber");
+            Assert.IsTrue(greenField.TextEditor.Focusable);
+            Assert.AreEqual(Resources.Playback_viewer_green_number, AutomationProperties.GetName(greenField.TextEditor));
+            Assert.AreEqual(Resources.Playback_viewer_green_number, new TextBoxAutomationPeer(greenField.TextEditor).GetName());
+            var judgmentText = (CheckBox)openedEditor.FindName("ShowJudgmentText");
+            var judgmentSkin = (ComboBox)openedEditor.FindName("JudgmentSkin");
+            Assert.AreSame(judgmentText, AutomationProperties.GetLabeledBy(judgmentSkin));
+            bool wasEnabled = judgmentSkin.IsEnabled;
+            Assert.IsTrue(wasEnabled);
+            ((IToggleProvider)new CheckBoxAutomationPeer(judgmentText)).Toggle();
+            Assert.AreEqual(wasEnabled, judgmentSkin.IsEnabled);
+            Assert.IsFalse(ReadSavedPreferences().Chart.ShowJudgmentText);
+            ((IToggleProvider)new CheckBoxAutomationPeer(judgmentText)).Toggle();
+        }
+    }
+
+    /// <summary>ノーツ表示時間(ms)と緑数字の確定・上下操作・相互追随を、小数の書式が異なる文化圏で確認します（B2〜B5）。</summary>
+    private static void AssertTravelTimeAndGreenNumberCore(PlaybackChartViewerSettingsEditor editor, Func<PlaybackViewerPreferences> readSaved)
+    {
+        var travel = (PlaybackViewerNumberInput)editor.FindName("GameTravelMilliseconds");
+        var green = (PlaybackViewerNumberInput)editor.FindName("GreenNumber");
+        TextBox travelText = travel.TextEditor;
+        TextBox greenText = green.TextEditor;
+        var increase = (Button)green.FindName("IncreaseButton");
+        var decrease = (Button)green.FindName("DecreaseButton");
+        double Saved() => readSaved().Chart.GameTravelMilliseconds;
+        string Format(double value) => value.ToString(CultureInfo.CurrentCulture);
+
+        Assert.AreEqual(Format(500), travelText.Text);
+        Assert.AreEqual("300", greenText.Text);
+
+        // 緑数字の確定は、ミリ秒を小数第2位に丸めて保存し、ミリ秒欄の表示にも直ちに追随する。
+        greenText.Text = "301";
+        PressKey(greenText, Key.Enter);
+        Assert.AreEqual(501.67, Saved());
+        Assert.AreEqual(Format(501.67), travelText.Text);
+        Assert.AreEqual("301", greenText.Text);
+        greenText.Text = "300";
+        greenText.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, greenText));
+        Assert.AreEqual(500d, Saved());
+
+        // ミリ秒欄の確定は、緑数字の表示にも直ちに追随する。表示から変えない確定では保存値を換算し直さない。
+        travelText.Text = Format(500.3);
+        PressKey(travelText, Key.Enter);
+        Assert.AreEqual(500.3, Saved());
+        Assert.AreEqual("300", greenText.Text);
+        PressKey(greenText, Key.Enter);
+        greenText.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, greenText));
+        Assert.AreEqual(500.3, Saved(), "変更なしの確定では保存値を変えません。");
+
+        // 範囲外・小数・無効な文字列は保存せず、直前の表示へ戻す。
+        foreach (string invalid in new[] { "3001", "0", "-1", Format(300.5), "300x", "" })
+        {
+            greenText.Text = invalid;
+            greenText.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, greenText));
+            Assert.AreEqual(500.3, Saved(), invalid);
+            Assert.AreEqual("300", greenText.Text, invalid);
+        }
+
+        // 上下操作は表示中の緑数字の前後を保存し、保存範囲を超える操作は何もしない。
+        Click(increase);
+        Assert.AreEqual(501.67, Saved());
+        Assert.AreEqual("301", greenText.Text);
+        Click(decrease);
+        Assert.AreEqual(500d, Saved());
+        Assert.AreEqual("300", greenText.Text);
+        Assert.IsTrue(PressKey(greenText, Key.Down));
+        Assert.AreEqual(498.33, Saved());
+        Assert.AreEqual("299", greenText.Text);
+        Assert.IsTrue(PressKey(greenText, Key.Up));
+        Assert.AreEqual(500d, Saved());
+
+        travelText.Text = Format(5000);
+        PressKey(travelText, Key.Enter);
+        Assert.AreEqual("3000", greenText.Text);
+        Click(increase);
+        Assert.AreEqual(5000d, Saved());
+        travelText.Text = Format(4999);
+        PressKey(travelText, Key.Enter);
+        Assert.AreEqual("2999", greenText.Text);
+        Click(increase);
+        Assert.AreEqual(5000d, Saved());
+        Assert.AreEqual("3000", greenText.Text);
+        travelText.Text = Format(1);
+        PressKey(travelText, Key.Enter);
+        Assert.AreEqual("1", greenText.Text);
+        Click(decrease);
+        Assert.AreEqual(1d, Saved());
+        Assert.AreEqual("1", greenText.Text);
+
+        travelText.Text = Format(500);
+        PressKey(travelText, Key.Enter);
+        Assert.AreEqual(500d, Saved());
+        Assert.AreEqual("300", greenText.Text);
+    }
+
+    /// <summary>開いた直後の再生設定メニューで、スキン欄の上下とメニューの末尾に1行分以上の空白がないことを表明します。</summary>
+    /// <remarks>
+    /// 作業領域で高さが制限されない場合はスキン欄が行ピッチの6行分、制限される場合は6行分未満で作業領域に収まることも確認します。
+    /// 最後に全要素を再計測して配置し直し、開いた直後の寸法と1物理画素以内で一致することで、古い計測結果が残っていないことを確かめます。
+    /// </remarks>
+    private static void AssertOpenedMenuLayout(PlaybackPanelView view, string context)
+    {
+        var content = (Border)view.FindName("playerSettingsContent");
+        var scroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+        var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+        var title = (FrameworkElement)editor.FindName("SkinTitle");
+        var reset = (FrameworkElement)editor.FindName("ResetViewer");
+        ScrollViewer skin = editor.SkinSettingsScroll;
+        var scrollContent = (FrameworkElement)scroll.Content;
+        double pixel = 1d / VisualTreeHelper.GetDpi(content).DpiScaleY;
+
+        double Top(FrameworkElement element) => element.TransformToAncestor(content).Transform(new Point()).Y;
+        double[] Layout()
+        {
+            double pitch = Top((FrameworkElement)editor.SkinSettingsItems.Children[1]) - Top((FrameworkElement)editor.SkinSettingsItems.Children[0]);
+            double skinTop = Top(skin);
+            double upper = skinTop - (Top(title) + title.ActualHeight);
+            double lower = Top(reset) - (skinTop + skin.ActualHeight);
+            double trailing = Top(scrollContent) + scrollContent.ActualHeight - (Top(reset) + reset.ActualHeight);
+            return [pitch, upper, lower, trailing, skin.ActualHeight, editor.ActualHeight, content.ActualHeight, scroll.ExtentHeight];
+        }
+
+        double[] opened = Layout();
+        double rowPitch = opened[0];
+        Assert.IsGreaterThan(0d, rowPitch, context);
+        Assert.IsTrue(opened[1] >= -pixel && opened[1] < rowPitch, $"{context}: スキン欄の上の空白 {opened[1]}");
+        Assert.IsTrue(opened[2] >= -pixel && opened[2] < rowPitch, $"{context}: スキン欄の下の空白 {opened[2]}");
+        Assert.IsTrue(opened[3] < rowPitch, $"{context}: メニュー末尾の空白 {opened[3]}");
+        Assert.IsLessThanOrEqualTo(6 * rowPitch + pixel, opened[4], $"{context}: スキン欄は6行分までです。");
+
+        var button = (Button)view.FindName("playerSettingsButton");
+        var source = (HwndSource)PresentationSource.FromVisual(button);
+        double scale = source.CompositionTarget!.TransformToDevice.M11;
+        Point center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+        double workHeight = MonitorGeometry.WorkAreaAt(center).Height / scale;
+        if (opened[6] < workHeight - pixel)
+        {
+            Assert.AreEqual(6 * rowPitch, opened[4], pixel, $"{context}: 作業領域に収まる間、スキン欄は6行分です。");
+        }
+        else
+        {
+            Assert.IsLessThanOrEqualTo(workHeight + pixel, opened[6], $"{context}: メニューは作業領域に収まります。");
+            Assert.IsLessThan(6 * rowPitch, opened[4], $"{context}: 制限時のスキン欄は6行分未満です。");
+        }
+
+        foreach (UIElement element in Descendants(content).Prepend(content).OfType<UIElement>())
+        {
+            element.InvalidateMeasure();
+            element.InvalidateArrange();
+        }
+        TestUiDispatcherHost.ProcessQueuedPresentation();
+        double[] settled = Layout();
+        for (int index = 0; index < opened.Length; index++)
+        {
+            Assert.AreEqual(settled[index], opened[index], pixel, $"{context}: 再計測で配置が変わります（項目 {index}）。");
+        }
+
+        static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, index);
+                yield return child;
+                foreach (DependencyObject descendant in Descendants(child))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+
+    private static void SelectChoice(ComboBox choice, string content)
+    {
+        Assert.IsTrue(choice.IsEnabled, choice.Name);
+        choice.SelectedItem = choice.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, content));
+    }
+
+    /// <summary>小型・画像面で索引を作らず、採用譜面に応じた側と鍵数の設定を表示します。再抽選した側の数列を数値指定に保存し、保存失敗時には再抽選結果を保ちます。</summary>
+    /// <remarks>
+    /// 鍵の配置計算と配置表示欄の状態判断はCoreで検査します。ここでは譜面面を開く前でも配置を切り替え、停止中にも同じポップアップでノーツとPMSノーツの外観を選べることを確認します。
+    /// 方式を変えても配置表示欄の行は出入りせず、ポップアップの縦位置と上限を開いた時点から決め直さず、描画処理を重ねても振動しないことも確認します。
+    /// 開いた後に再配置する誤りは、内容が作業領域に収まる間は上限の高さの変化として検出します。
+    /// 初回に開いた直後と開き直した直後に、スキン欄の上下とメニューの末尾に空白がなく、作業領域で制限されない限りスキン欄が6行分で、
+    /// 全要素を再計測しても配置が変わらないことを確認します。祖先が高さ制限前の計測結果を保ち、スキン欄が広い枠の中央に置かれる誤りを検出します。
+    /// 作業領域で高さが制限される分岐は、内容の自然な高さが作業領域を超える環境でだけ実行されます。
+    /// </remarks>
+    [TestMethod]
+    public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string settingsPath = workspace.GetPath("user.config");
+        string savedCopy = workspace.GetPath("settings-before-arrangement-failure.config");
+        string dp = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "double.bms", 120, 0);
+        string pms = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "popn.pms", 120, 0);
+        bool preparedWhileHidden = false;
+        PlaybackChart TestChart(string path, string hint, PlaybackLaneMode mode) => CreateChart(path, hint, _ =>
+        {
+            Volatile.Write(ref preparedWhileHidden, true);
+            return ChartDisplay(mode);
+        }, hint);
+        PlaybackChart first = TestChart(dp, "beat-14k", PlaybackLaneMode.Beat14);
+        PlaybackChart second = TestChart(pms, "popn-9k", PlaybackLaneMode.Popn9);
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        Settings values = TestSettingsFactory.OpenSettings(settingsPath);
+        values.SinglePlayMode = true;
+        values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+        values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
+        var settings = new SettingsPlaybackSettingsStore(() => values);
+        settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+        {
+            SeekDisplay = PlaybackViewerSeekDisplay.Standard,
+            Chart = PlaybackChartViewerSettings.Default with
+            {
+                Left = new() { Arrangement = PlaybackChartViewerArrangement.Mirror, Keys7 = "2345671", Keys9 = "234567891" },
+                Right = new() { Arrangement = PlaybackChartViewerArrangement.Normal, Keys7 = "7654321" },
+            },
+        });
+        var player = new ViewerPanelPlayer(new SettingsPlayerSettingsGateway(() => values), runtime,
+            path => new ViewerClockPlayer(string.Equals(path, dp, StringComparison.OrdinalIgnoreCase) ? first : second));
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            List<Exception> failures = [];
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings,
+                [ChartTestValues.Empty() with { Path = dp }, ChartTestValues.Empty() with { Path = pms }], failures.Add);
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                Click((Button)view.FindName("playerSettingsButton"));
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var left = (TextBox)editor.FindName("LeftSequence");
+                var right = (TextBox)editor.FindName("RightSequence");
+                var leftArrangement = (ComboBox)editor.FindName("LeftArrangement");
+                var rightArrangement = (ComboBox)editor.FindName("RightArrangement");
+                var rightReroll = (Button)editor.FindName("RightReroll");
+                var beatNotes = (ComboBox)editor.FindName("NoteSkin");
+                var pmsNotes = (ComboBox)editor.FindName("PmsNoteSkin");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                Assert.IsTrue(popup.IsOpen);
+                Assert.IsTrue(beatNotes.IsVisible && beatNotes.IsEnabled);
+                Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
+                var content = (Border)view.FindName("playerSettingsContent");
+                var fields = (FrameworkElement)editor.FindName("ViewerSettingsFields");
+                (PlacementMode, double, Rect, double, double) Placement() => (popup.Placement,
+                    popup.VerticalOffset, popup.PlacementRectangle, content.MaxWidth, content.MaxHeight);
+                (PlacementMode, double, Rect, double, double) openedPlacement = Placement();
+                double openedWidth = content.ActualWidth;
+                double openedX = popup.HorizontalOffset;
+                AssertOpenedMenuLayout(view, "初回に開いた直後");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen && leftArrangement.IsVisible && rightArrangement.IsVisible);
+                // 配置表示欄は常に表示し、方式に合わない内容と無効な再抽選ボタンは操作できない（D2・D7）。
+                var leftKeys = (PlaybackKeyArrangementView)editor.FindName("LeftKeys");
+                var rightKeys = (PlaybackKeyArrangementView)editor.FindName("RightKeys");
+                var rightRotation = (ComboBox)editor.FindName("RightRotation");
+                Assert.IsFalse(left.IsVisible || right.IsVisible);
+                Assert.IsTrue(leftKeys.IsVisible && rightKeys.IsVisible && rightReroll.IsVisible && !rightReroll.IsEnabled);
+                double fieldsHeightBeforeRows = fields.DesiredSize.Height;
+
+                SelectChoice(leftArrangement, Resources.Playback_viewer_arrangement_numeric);
+                Assert.AreEqual("7654321", left.Text);
+                Assert.AreEqual("7654321", ReadSavedChart().Left.Keys7);
+
+                SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_rotational);
+                Assert.IsTrue(left.IsVisible && rightRotation.IsVisible && rightRotation.IsEnabled && rightReroll.IsEnabled);
+                // 数値欄・再抽選ボタン・数列欄・選択欄は、同じ画面の省スペースComboBoxと同じ高さ（1物理画素以内）。
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                TextBox numberInput = ((PlaybackViewerNumberInput)editor.FindName("KeyWidth")).TextEditor;
+                double pixel = 1d / VisualTreeHelper.GetDpi(left).DpiScaleY;
+                foreach (FrameworkElement field in new FrameworkElement[] { left, rightRotation, rightReroll, numberInput })
+                {
+                    Assert.AreEqual(leftArrangement.ActualHeight, field.ActualHeight, pixel, field.ToString());
+                }
+
+                // 方式を変えても行の出入りがなく、開いた時点の縦位置と上限は変わらず、描画処理を重ねても振動しない。
+                // 横幅も開いた時点の上限に収まり、横スクロールバーを出さない。
+                Assert.AreEqual(fieldsHeightBeforeRows, fields.DesiredSize.Height, 0.5, "方式を変えても設定部の高さは変わりません。");
+                var settingsScroll = (ScrollViewer)view.FindName("playerSettingsScroll");
+                // 幅に応じた横位置の補正は許し、同じ幅での移動や描画ごとの振動は検出する。
+                double settledX = popup.HorizontalOffset;
+                if (content.ActualWidth == openedWidth)
+                {
+                    Assert.AreEqual(openedX, settledX);
+                }
+                double settledHeight = content.ActualHeight;
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(openedPlacement, Placement());
+                    Assert.AreEqual(settledX, popup.HorizontalOffset);
+                    Assert.AreEqual(settledHeight, content.ActualHeight);
+                }
+                Assert.AreNotEqual(Visibility.Visible, settingsScroll.ComputedHorizontalScrollBarVisibility,
+                    "横スクロールが不要な内容に横スクロールバーを出しません。");
+                string firstRight = Join(rightRotation);
+                Assert.AreEqual(7, firstRight.Length);
+
+                string rerolledRight;
+                File.Move(settingsPath, savedCopy);
+                Directory.CreateDirectory(settingsPath);
+                try
+                {
+                    Click(rightReroll);
+                    rerolledRight = Join(rightRotation);
+                    Assert.AreNotEqual(firstRight, rerolledRight);
+                    Assert.AreEqual("7654321", left.Text);
+                    Assert.IsEmpty(failures, "再抽選では設定ファイルを更新しません。");
+
+                    SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_numeric);
+                    Assert.HasCount(1, failures);
+                    Assert.AreEqual(Resources.Playback_viewer_arrangement_rotational,
+                        ((ComboBoxItem)rightArrangement.SelectedItem).Content);
+                    Assert.IsTrue(rightRotation.IsVisible && !right.IsVisible);
+                    Assert.AreEqual(rerolledRight, Join(rightRotation));
+                }
+                finally
+                {
+                    Directory.Delete(settingsPath);
+                    File.Move(savedCopy, settingsPath);
+                }
+
+                SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_numeric);
+                Assert.IsTrue(right.IsVisible && !right.IsReadOnly);
+                Assert.AreEqual(rerolledRight, right.Text);
+                PlaybackChartViewerSettings saved = ReadSavedChart();
+                Assert.AreEqual(PlaybackChartViewerArrangement.Numeric, saved.Right.Arrangement);
+                Assert.AreEqual(rerolledRight, saved.Right.Keys7);
+                Assert.AreEqual("7654321", saved.Left.Keys7);
+
+                panel.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(1), "hidden-viewer-pms-ready");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                // PMSの右側は鍵列がなく、左側の9鍵の保存済みの数列を表示して編集できる（D1・U5）。
+                Assert.IsTrue(left.IsVisible && right.IsVisible);
+                Assert.AreEqual("234567891", left.Text);
+                Assert.AreEqual("123456789", right.Text);
+                Assert.IsTrue(rightArrangement.IsEnabled && right.IsEnabled);
+                Assert.IsTrue(beatNotes.IsVisible && beatNotes.IsEnabled);
+                Assert.IsTrue(pmsNotes.IsVisible && pmsNotes.IsEnabled);
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.HandleStopButton(), "hidden-viewer-stop");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual("7654321", left.Text);
+                Assert.AreEqual(rerolledRight, right.Text);
+                Assert.AreEqual(fieldsHeightBeforeRows, fields.DesiredSize.Height, 0.5);
+
+                // 閉じて開き直した直後も、同じ配置になる。
+                Assert.IsTrue(popup.IsOpen);
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(popup.IsOpen);
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                AssertOpenedMenuLayout(view, "開き直した直後");
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+        Assert.IsFalse(Volatile.Read(ref preparedWhileHidden));
+
+        PlaybackChartViewerSettings ReadSavedChart() =>
+            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(settingsPath)).LoadViewerPreferences().Chart;
+
+        static string Join(ComboBox choice) => string.Concat(((PlaybackKeyChoice)choice.SelectedItem).Keys);
+    }
+
+    /// <summary>数列配置の設定をEnterとフォーカス離脱で確定し、鍵が重複する入力は確定前の数列へ戻します。</summary>
+    /// <remarks>数列の制約は設定モデルで扱い、ここではEnterとフォーカス離脱が編集中の文字列を実際の譜面設定へ渡すことを確認します。</remarks>
+    [TestMethod]
+    public void ViewerCommitsNumericArrangement()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "arrangement.bms", 120, 0);
+        File.AppendAllText(path, "#00018:01\n");
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                ShowBga = false,
+                SeekDisplay = PlaybackViewerSeekDisplay.Standard,
+                Chart = PlaybackChartViewerSettings.Default with { Left = new() { Arrangement = PlaybackChartViewerArrangement.Normal } },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
+                ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 800, Height = 650, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-arrangement-start");
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var arrangement = (ComboBox)editor.FindName("LeftArrangement");
+                var sequence = (TextBox)editor.FindName("LeftSequence");
+                SelectChoice(arrangement, Resources.Playback_viewer_arrangement_numeric);
+                Assert.IsTrue(sequence.IsVisible);
+                sequence.Text = "3157246";
+                PressKey(sequence, Key.Enter);
+                Assert.AreEqual("3157246", surface.Settings.Left.Keys7);
+                sequence.Text = "3157244";
+                sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
+                Assert.AreEqual("3157246", sequence.Text);
+                sequence.Text = "1357246";
+                sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
+                Assert.AreEqual("1357246", surface.Settings.Left.Keys7);
+
+                // DP右はSP再生中も方式と数列を変更・保存でき、SPの表示は変わらない（D6）。
+                var rightArrangement = (ComboBox)editor.FindName("RightArrangement");
+                var rightSequence = (TextBox)editor.FindName("RightSequence");
+                int[] leftKeys = surface.Placement!.SourceKeys(false).ToArray();
+                Assert.IsTrue(rightArrangement.IsEnabled);
+                SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_numeric);
+                Assert.IsTrue(rightSequence.IsVisible && !rightSequence.IsReadOnly);
+                Assert.AreEqual("1234567", rightSequence.Text);
+                rightSequence.Text = "7654321";
+                PressKey(rightSequence, Key.Enter);
+                Assert.AreEqual("7654321", surface.Settings.Right.Keys7);
+                Assert.AreEqual("7654321", settings.LoadViewerPreferences().Chart.Right.Keys7);
+                Assert.IsTrue(surface.Placement.SourceKeys(true).IsEmpty);
+                CollectionAssert.AreEqual(leftKeys, surface.Placement.SourceKeys(false).ToArray());
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    /// <summary>全体設定と再生設定の入口を区別し、再生設定ポップアップからスキン、速度線の表示、音量、A地点を変更できます。</summary>
+    /// <remarks>実パネルの入口を確認します。7鍵譜面でbeat・PMSの選択が独立して表示設定と保存に届くことと、beatの外観を変えると表示中のノーツにも反映されることを確認します。</remarks>
+    [TestMethod]
+    public void ViewerPopupAppliesDisplayAndPlaybackSettings()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "practice-popup.bms", 30, 4);
+        File.AppendAllText(path, "#00118:0001\n");
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { PlayerVolume = 30, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                SeekDisplay = PlaybackViewerSeekDisplay.Density,
+                ShowSpeedLines = true,
+                Chart = PlaybackChartViewerSettings.Default with { NoteSkin = PlaybackChartViewerNoteSkin.Default },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
+                ChartTestValues.Empty() with { Path = path });
+            int applicationSettingRequests = 0;
+            var view = new PlaybackPanelView
+            {
+                DataContext = panel,
+                ViewerAvailableHeight = 400,
+                SettingsCommand = new ViewModelCommand(() => applicationSettingRequests++)
+            };
+            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var playbackSettings = (Button)view.FindName("playerSettingsButton");
+                Button applicationSettings = ((StackPanel)playbackSettings.Parent).Children.OfType<Button>()
+                    .Single(button => AutomationProperties.GetAutomationId(button) == "OpenSettings");
+
+                ((IInvokeProvider)new ButtonAutomationPeer(applicationSettings)).Invoke();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.AreEqual(1, applicationSettingRequests);
+                Assert.IsFalse(popup.IsOpen);
+
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "playback-settings-ready");
+                panel.TogglePause();
+                // BPM 30の001小節後半にある打点が、まだ判定されずに見える位置で止めます。
+                var pausedPosition = TimeSpan.FromSeconds(11.75);
+                panel.CurrentlyPlayingTime = pausedPosition;
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                AwaitSurfaceData(surface);
+                PlaybackChartViewerData? currentChart = surface.Data;
+                Assert.AreEqual(PlaybackLaneMode.Beat7, currentChart?.LaneMode);
+                Assert.IsTrue(surface.IsVisible);
+
+                Click(playbackSettings);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                Assert.AreEqual(1, applicationSettingRequests);
+
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                PlaybackChartViewerSettings expected = surface.Settings;
+                var before = new SkinPixels(AwaitViewerPixels(view, "viewer-before-note-skin"));
+                Int32Rect chartArea = ViewerPixelBounds(view, surface);
+                SelectSkin("NoteSkin", Resources.Playback_viewer_skin_light,
+                    expected with { NoteSkin = PlaybackChartViewerNoteSkin.Light });
+                AwaitViewerPresentation(view, "viewer-after-note-skin", (scene, clock) =>
+                    scene.Settings.NoteSkin == PlaybackChartViewerNoteSkin.Light && clock.Position == pausedPosition);
+                var after = new SkinPixels(AwaitViewerPixels(view, "viewer-light-note-skin-pixels"));
+                Assert.IsTrue(after.DiffersFrom(before, chartArea),
+                    "同じ曲位置でDefaultからLightへ変更すると、表示中のノーツにも反映されます。");
+                SelectSkin("PmsNoteSkin", Resources.Playback_viewer_pms_skin_beat_light,
+                    expected with { PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.BeatLight });
+
+                SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_standard,
+                    expected with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard });
+                SelectSkin("HeldLongExplosionSkin", Resources.Playback_viewer_skin_none,
+                    expected with { HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None });
+                SelectSkin("JudgmentSkin", Resources.Playback_viewer_skin_tricolor_static,
+                    expected with { JudgmentSkin = PlaybackChartViewerJudgmentSkin.TricolorStatic });
+                SetIntensity("LaneBackgroundIntensity", 0, expected with { LaneBackgroundIntensity = 0 });
+                SetIntensity("LaneLineIntensity", 60, expected with { LaneLineIntensity = 60 });
+
+                void SelectSkin(string name, string displayName, PlaybackChartViewerSettings changed)
+                {
+                    var choice = (ComboBox)editor.FindName(name);
+                    Assert.IsTrue(choice.IsVisible && choice.IsEnabled);
+                    choice.SelectedItem = choice.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, displayName));
+                    AssertCurrentChartSettings(changed);
+                }
+
+                void SetIntensity(string name, int value, PlaybackChartViewerSettings changed)
+                {
+                    TextBox input = ((PlaybackViewerNumberInput)editor.FindName(name)).TextEditor;
+                    input.Text = value.ToString(CultureInfo.CurrentCulture);
+                    input.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, input));
+                    AssertCurrentChartSettings(changed);
+                }
+
+                void AssertCurrentChartSettings(PlaybackChartViewerSettings changed)
+                {
+                    Assert.AreSame(currentChart, surface.Data);
+                    Assert.AreEqual(changed, surface.Settings);
+                    Assert.AreEqual(changed, settings.LoadViewerPreferences().Chart);
+                    expected = changed;
+                }
+
+                var speedLines = (CheckBox)editor.FindName("viewerShowSpeedLines");
+                ((IToggleProvider)new CheckBoxAutomationPeer(speedLines)).Toggle();
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                Assert.IsFalse(settings.LoadViewerPreferences().ShowSpeedLines);
+                Assert.IsFalse(density.ShowSpeedLines);
+
+                var volume = (Slider)view.FindName("playerVolumeSlider");
+                var setA = (Button)view.FindName("playerPracticeSetAButton");
+                AwaitViewerObservation(window, () => setA.IsEnabled, "playback-settings-practice-ready");
+                Assert.IsTrue(volume.IsVisible && volume.IsEnabled && setA.IsVisible);
+                Slider.IncreaseSmall.Execute(null, volume);
+                Assert.AreEqual(31, settings.PlayerVolume);
+                ((IInvokeProvider)new ButtonAutomationPeer(setA)).Invoke();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.AreEqual(pausedPosition, panel.LoopStart);
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    /// <summary>実パネルは祖先の非表示・最小化・切離しの間は再生時計の表示用読取りを止め、各復帰後に再開します。</summary>
+    /// <remarks>祖先の非表示、最小化、切離しとその復帰で、WPFの密度とネイティブ提示それぞれが表示状態に追従します。</remarks>
+    [TestMethod]
+    public void ViewerReadsTheClockOnlyDuringVisibleConnection()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "visible.bms", 120, 0);
+        PlaybackChart chart = CreateChart(path, "visible", _ => ChartDisplay(PlaybackLaneMode.Beat7));
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult()
+        };
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            int displayReads = 0;
+            var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+                autoPlayerFactory: _ => new ViewerClockPlayer(chart, () =>
+                {
+                    if (dispatcher.CheckAccess()) { displayReads++; }
+                    return 0;
+                }));
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE },
+                ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 400 };
+            var hwndHost = (PlaybackViewerHwndHost)view.FindName("viewerHwndHost");
+            var container = new Grid { Children = { view } };
+            var window = new Window { Content = container, Width = 760, Height = 540, ShowInTaskbar = false, ShowActivated = false };
+            // 最小化した窓と同じDispatcherで、実Renderingの境界を引き続き観測します。
+            var presentation = new Window { Width = 120, Height = 80, Content = new Border() };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = dispatcher;
+                scope.ShowAndWaitForContentRendered(presentation);
+                scope.ShowAndWaitForContentRendered(window);
+                panel.CommitViewerPreferences(panel.ViewerPreferences with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-visibility-ready");
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                AssertClockRead("viewer-visible-clock");
+
+                container.Visibility = Visibility.Collapsed;
+                AssertNoClockRead("viewer-ancestor-hidden");
+                container.Visibility = Visibility.Visible;
+                AssertClockRead("viewer-ancestor-shown");
+
+                window.WindowState = WindowState.Minimized;
+                AssertNoClockRead("viewer-minimized");
+                window.WindowState = WindowState.Normal;
+                AssertClockRead("viewer-window-restored");
+
+                container.Children.Remove(view);
+                AwaitViewerObservation(presentation, () => !view.IsLoaded, "viewer-unloaded");
+                AssertNoClockRead("viewer-disconnected");
+                container.Children.Add(view);
+                AssertClockRead("viewer-reconnected");
+
+                void AssertClockRead(string stage)
+                {
+                    int before = displayReads;
+                    AwaitViewerObservation(window, () => view.IsLoaded && density.IsVisible && displayReads > before, stage);
+                    AwaitViewerPresentation(view, stage + "-native", (scene, _) => scene.Data is { IsSupported: true });
+                }
+            }
+            finally
+            {
+                ClosePanel(panel, view, previousDispatcher);
+            }
+
+            void AssertNoClockRead(string stage)
+            {
+                int before = displayReads;
+                AwaitViewerObservation(presentation, () => true, stage);
+                Assert.AreEqual(before, displayReads, stage);
+                AssertViewerCaptureUnavailable(view, hwndHost);
+            }
+        });
+    }
+
+    /// <summary>同じ譜面を開始し直すとReady前はシークできず、古い索引は表示しません。Ready後は索引がまだなくても現在曲をシークできます。</summary>
+    /// <remarks>音声出力の準備と譜面索引の完了順を制御し、実パネルのシーク入力と表示で確かめます。</remarks>
+    [TestMethod]
+    public void ViewerAdoptsOnlyReadyGenerationAndKeepsSeekAvailable()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "same.bms", 120, 0);
+        var oldPrepareEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newPrepareEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outputReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outputObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNew = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldPrepareEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newPrepareEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        PlaybackChart first = CreateChart(path, "first", _ =>
+        {
+            oldPrepareEntered.TrySetResult();
+            try
+            {
+                releaseOld.Task.GetAwaiter().GetResult();
+                return ChartDisplay(PlaybackLaneMode.Beat5);
+            }
+            finally { oldPrepareEnded.TrySetResult(); }
+        }, modeHint: "beat-5k");
+        PlaybackChart second = CreateChart(path, "second", _ =>
+        {
+            newPrepareEntered.TrySetResult();
+            try
+            {
+                releaseNew.Task.GetAwaiter().GetResult();
+                return ChartDisplay(PlaybackLaneMode.Beat7);
+            }
+            finally { newPrepareEnded.TrySetResult(); }
+        });
+        bool restarting = false;
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+            OutputReady = () =>
+            {
+                if (!Volatile.Read(ref restarting)) { return Task.CompletedTask; }
+                outputObserved.TrySetResult();
+                return outputReady.Task;
+            },
+        };
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+            autoPlayerFactory: _ => new ViewerClockPlayer(Volatile.Read(ref restarting) ? second : first));
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            Task start = Task.CompletedTask;
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                var slider = (Slider)view.FindName("sliderPlayer");
+
+                start = panel.StartAtIndex(0);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "viewer-first-ready");
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(oldPrepareEntered.Task, "viewer-previous-preparation");
+
+                Volatile.Write(ref restarting, true);
+                start = panel.StartAtIndex(0);
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(
+                    TestUiDispatcherHost.AwaitNotificationAsync(outputObserved.Task, start, "viewer-restart-before-ready"), "viewer-restart-before-ready");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(slider.IsVisible || slider.IsEnabled);
+
+                outputReady.TrySetResult();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "viewer-restart-ready");
+                releaseOld.TrySetResult();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(newPrepareEntered.Task, "viewer-new-preparation-after-old");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "viewer-restart-pause");
+                AwaitViewerObservation(window, () => slider.IsVisible && slider.IsEnabled && density.IsVisible, "viewer-restart-before-index");
+                Assert.IsTrue(panel.IsPaused);
+                Assert.IsNull(surface.Data);
+                Assert.IsNull(density.Data);
+
+                // 索引準備中も、密度面の見える位置からシーク入力が届きます。
+                Point center = density.TranslatePoint(new Point(density.ActualWidth / 2, density.ActualHeight / 2), slider);
+                var hit = window.InputHitTest(slider.TranslatePoint(center, window)) as Visual;
+                Assert.IsTrue(hit == slider || (hit != null && slider.IsAncestorOf(hit)));
+                PlaybackViewerPlayback? playback = panel.ViewerPlayback;
+                Assert.IsNotNull(playback);
+                TimeSpan positionBeforeSeek = playback.CurrentTime;
+                view.SeekFromPoint(center);
+                Assert.AreNotEqual(positionBeforeSeek, playback.CurrentTime);
+                Assert.IsTrue(panel.IsPaused);
+
+                releaseNew.TrySetResult();
+                AwaitSurfaceData(surface);
+                Assert.AreEqual(PlaybackLaneMode.Beat7, surface.Data?.LaneMode);
+            }
+            finally
+            {
+                outputReady.TrySetResult();
+                releaseOld.TrySetResult();
+                releaseNew.TrySetResult();
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "viewer-start-cleanup");
+                    if (oldPrepareEntered.Task.IsCompleted) { TestUiDispatcherHost.AwaitPresentationOnDispatcher(oldPrepareEnded.Task, "viewer-old-test-gate-cleanup"); }
+                    if (newPrepareEntered.Task.IsCompleted) { TestUiDispatcherHost.AwaitPresentationOnDispatcher(newPrepareEnded.Task, "viewer-new-test-gate-cleanup"); }
+                }
+                finally { ClosePanel(panel, view, previousDispatcher); }
+            }
+        });
+    }
+
+    /// <summary>標準へ変更しても一時停止中の曲と位置、LR2の密度集計を保ち、次回の開始で標準の時刻を使います。</summary>
+    /// <remarks>未定義STOPの直後の鍵が異なる秒へ集計される譜面を実ロードし、どの方式の時刻が表示へ接続されたかを識別します。</remarks>
+    [TestMethod]
+    public void ViewerAndDensityKeepTheCurrentTimingUntilANewStart()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string chartPath = workspace.GetPath("timing.bms");
+        string settingsPath = workspace.GetPath("user.config");
+        // BPM25の1小節9.6秒を96等分し、0.5秒に未定義STOP、1秒に鍵を置きます。
+        // LR2ではSTOPの後に時計が50ms戻ります。末尾の鍵は操作中の自然終了を防ぎます。
+        string TimingRow(int slot) => string.Concat(Enumerable.Range(0, 96).Select(index => index == slot ? "01" : "00"));
+        File.WriteAllText(chartPath, "#PLAYER 1\n#TITLE timing\n#BPM 25\n"
+            + $"#00009:{TimingRow(5)}\n#00011:{TimingRow(10)}\n"
+            + "#01011:01\n");
+        Settings values = TestSettingsFactory.OpenSettings(settingsPath);
+        values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Lr2;
+        values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+        values.SinglePlayMode = true;
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), new NullOutputPlaybackRuntime());
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new SettingsPlaybackSettingsStore(() => values);
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = chartPath });
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                var slider = (Slider)view.FindName("sliderPlayer");
+
+                StartPausedWithDensity("viewer-timing-lr2");
+                var position = TimeSpan.FromSeconds(0.5);
+                slider.SetCurrentValue(Slider.ValueProperty, position.TotalSeconds);
+
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var timing = (ComboBox)editor.FindName("BmsTimingMode");
+                timing.SetCurrentValue(Selector.SelectedIndexProperty, 0);
+                Assert.AreEqual(BmsPlaybackTimingMode.Standard, TestSettingsFactory.OpenSettings(settingsPath).InternalBmsPlaybackTimingMode);
+                Assert.AreEqual(chartPath, panel.NowPlayingChart?.Path);
+                Assert.IsTrue(panel.IsPaused);
+                Assert.AreEqual(position, panel.CurrentlyPlayingTime);
+                AssertFirstSecondKeys(1);
+
+                popup.IsOpen = false;
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestStopPlayback(), "viewer-timing-stop");
+                StartPausedWithDensity("viewer-timing-standard");
+                AssertFirstSecondKeys(0);
+
+                void StartPausedWithDensity(string stage)
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), stage + "-start");
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), stage + "-pause");
+                    AwaitViewerObservation(window, () => panel.IsPaused && slider.IsVisible
+                        && density.IsVisible && density.Data is not null, stage + "-index");
+                }
+
+                void AssertFirstSecondKeys(int expected)
+                {
+                    PlaybackChartViewerDensity? data = density.Data;
+                    Assert.IsNotNull(data);
+                    Assert.AreEqual(expected, data.GetColumn(TimeSpan.FromSeconds(2), 0, 2).Keys);
+                }
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    /// <summary>表示索引の準備に失敗しても、失敗通知を表示し、一時停止した曲を引き続きシークできます。</summary>
+    /// <remarks>索引の準備に故障を起こし、実パネルへの通知の配送と、表示後もSliderの入力が現曲の時計へ届くことを確認します。</remarks>
+    [TestMethod]
+    public void ViewerDensityKeepsSeekPositionAfterPreparationFails()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "density-prepare-failure.bms", 120, 0);
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        PlaybackChart chart = CreateChart(path, "density prepare failure",
+            _ => throw new InvalidOperationException("テスト用の索引準備失敗"));
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+            autoPlayerFactory: _ => new ViewerClockPlayer(chart, () => 0));
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE, PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "density-prepare-failure-ready");
+                var slider = (Slider)view.FindName("sliderPlayer");
+                var notice = (TextBlock)view.FindName("viewerDensityFailureNotice");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(slider.IsVisible && slider.IsEnabled,
+                    $"密度の準備に失敗してもシークできます。再生中={panel.IsPlaying}、曲長={panel.CurrentlyPlayingDuration}。");
+                AwaitViewerNotice(notice, "density-prepare-failure-notice");
+                Assert.IsTrue(panel.IsPlaying);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), "density-prepare-failure-pause");
+                Assert.IsTrue(panel.IsPaused);
+                PlaybackViewerPlayback? playback = panel.ViewerPlayback;
+                Assert.IsNotNull(playback);
+
+                SetSeekPosition(slider, playback, 7.375);
+                Assert.IsTrue(panel.IsPaused);
+            }
+            finally { ClosePanel(panel, view, previousDispatcher); }
+        });
+    }
+
+    /// <summary>配置未対応の通知を表示しても再生は継続し、自然終了で通知が消えます。</summary>
+    /// <remarks>未対応の譜面を実パネルで採用し、再生の終端通知が譜面面の表示へ反映されることを確認します。</remarks>
+    [TestMethod]
+    public void ViewerUnsupportedModeStaysLocalAndClearsOnNaturalEnd()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "unsupported.bms", 120, 0);
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        PlaybackChart chart = CreateChart(path, "unsupported", _ => ChartDisplay(PlaybackLaneMode.Unsupported), modeHint: "unsupported");
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        var clock = new ManualPlaybackTimestamp();
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+            autoPlayerFactory: _ => new ViewerClockPlayer(chart, clock.Read));
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Standard, ShowBga = false });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-unsupported-start");
+                var notice = (TextBlock)view.FindName("viewerUnsupportedNotice");
+                AwaitViewerNotice(notice, "viewer-unsupported-notice");
+                AwaitViewerPresentation(view, "非対応の通知を提示", (scene, _) => scene.Notice.Image is not null);
+                Assert.IsTrue(new SkinPixels(AwaitViewerPixels(view, "非対応の通知の画素"))
+                    .HasLightText(ViewerPixelBounds(view, notice)));
+                Assert.IsTrue(panel.IsPlaying);
+                TimeSpan duration = panel.CurrentlyPlayingDuration;
+                Assert.IsGreaterThan(TimeSpan.Zero, duration);
+
+                var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnCurrentChart(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                {
+                    if (e.PropertyName == nameof(PlaybackPanelViewModel.NowPlayingChart) && !panel.HasNowPlayingChart)
+                    {
+                        ended.TrySetResult();
+                    }
+                }
+                panel.PropertyChanged += OnCurrentChart;
+                try
+                {
+                    clock.Advance(duration);
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(ended.Task, "viewer-natural-end");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+                finally { panel.PropertyChanged -= OnCurrentChart; }
+
+                Assert.IsFalse(notice.IsVisible);
+            }
+            finally { ClosePanel(panel, view, previousDispatcher); }
+        });
+    }
+
+    private static void AwaitViewerNotice(TextBlock notice, string stage)
+    {
+        if (!notice.IsVisible)
+        {
+            var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+            {
+                if (args.NewValue is true) { shown.TrySetResult(); }
+            }
+
+            notice.IsVisibleChanged += OnVisibilityChanged;
+            try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(shown.Task, stage); }
+            finally { notice.IsVisibleChanged -= OnVisibilityChanged; }
+        }
+
+        Assert.IsTrue(notice.IsVisible);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(notice.Text));
+    }
+
+    /// <summary>自然な曲替えでは密度を選んだ場合だけ帯を保ち、旧曲の集計と入力を解除します。次曲がReadyになってから新しい曲長でシークできます。</summary>
+    /// <remarks>候補照合と出力準備を個別に待たせて、準備中の表示と現曲の長さが実Sliderに届いた後の入力を確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ViewerSeekUsesOnlyTheReadyGenerationAcrossNaturalEnd(bool useDensity)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string firstPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "ending.bms", 120, 4);
+        string secondPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "next.bms", 60, 4);
+        ChartFile first = ChartTestValues.Empty() with { Path = firstPath };
+        ChartFile second = ChartTestValues.Empty() with { Path = secondPath };
+        var rows = new MainChartListViewModel { Rows = new List<object> { first } };
+        var queue = new GatedNaturalNextQueue(new MainChartListPlaybackQueue(rows));
+        var nextOutputRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNextOutput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool holdNextOutput = false;
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+            OutputReady = () =>
+            {
+                if (!Volatile.Read(ref holdNextOutput)) { return Task.CompletedTask; }
+                nextOutputRequested.TrySetResult();
+                return releaseNextOutput.Task;
+            },
+        };
+        // 表示待ちの間は曲を進めず、曲末へのシークで自然終了を起こします。
+        var player = new ViewerPanelPlayer(new RecordingPlayerSettingsGateway(), runtime, path =>
+        {
+            var chart = PlaybackChart.Load(path);
+            return new ViewerClockPlayer(chart, () => 0, chart.Duration);
+        });
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = false, RepeatPlay = false, FolderSkipPlay = false };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = useDensity ? PlaybackViewerSeekDisplay.Density : PlaybackViewerSeekDisplay.Standard });
+            var panel = new PlaybackPanelViewModel(player, new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
+                queue, settings, new FakePlaybackDialogService(), _ => Assert.Fail("入力譜面の準備に失敗しました。"),
+                new ChartFileOperationSynchronizer());
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            var slider = (Slider)view.FindName("sliderPlayer");
+            var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+            bool bandHidden = false;
+            void OnDensityVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+            {
+                if (args.NewValue is false) { bandHidden = true; }
+            }
+
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "natural-seek-first-ready");
+                PlaybackViewerPlayback? firstPlayback = panel.ViewerPlayback;
+                Assert.IsNotNull(firstPlayback);
+                AwaitViewerObservation(window, () => CanUseSeek(firstPlayback.Duration) && (!useDensity || density.Data is not null),
+                    "natural-seek-first-visible");
+                Point formerSeekPoint = new(slider.ActualWidth / 2, slider.ActualHeight / 2);
+                if (useDensity) { density.IsVisibleChanged += OnDensityVisibilityChanged; }
+
+                // 候補の照合と次曲の出力準備を別々に待たせ、その間の表示と入力を観測します。
+                rows.Rows = new List<object> { first, second };
+                Volatile.Write(ref holdNextOutput, true);
+                queue.BlockNextLookup();
+                panel.CurrentlyPlayingTime = firstPlayback.Duration;
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(queue.Entered, "natural-seek-next-lookup");
+                Assert.AreEqual(firstPath, panel.NowPlayingChart?.Path);
+                AssertSeekUnavailable("natural-seek-between-charts");
+                double valueBeforeInput = slider.Value;
+                view.SeekFromPoint(formerSeekPoint);
+                Assert.AreEqual(valueBeforeInput, slider.Value);
+
+                queue.ReleaseLookup();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(nextOutputRequested.Task, "natural-seek-next-output");
+                AssertSeekUnavailable("natural-seek-next-before-ready");
+                releaseNextOutput.TrySetResult();
+
+                AwaitViewerObservation(window, () => panel.ViewerPlayback is { } playback && playback.Chart.Path == secondPath
+                    && CanUseSeek(playback.Duration), "natural-seek-next-ready");
+                PlaybackViewerPlayback? nextPlayback = panel.ViewerPlayback;
+                Assert.IsNotNull(nextPlayback);
+                Assert.IsFalse(bandHidden);
+                Assert.IsGreaterThan(firstPlayback.Duration, nextPlayback.Duration);
+
+                panel.TogglePause();
+                AwaitViewerObservation(window, () => panel.IsPaused && CanUseSeek(nextPlayback.Duration), "natural-seek-next-paused");
+                double seekTime = (firstPlayback.Duration.TotalSeconds + nextPlayback.Duration.TotalSeconds) / 2;
+                SetSeekPosition(slider, nextPlayback, seekTime);
+
+                void AssertSeekUnavailable(string stage) =>
+                    AwaitViewerObservation(window, () => !slider.IsVisible && !slider.IsEnabled && density.IsVisible == useDensity
+                        && density.Data is null, stage);
+
+                bool CanUseSeek(TimeSpan duration) => slider.IsVisible && slider.IsEnabled && density.IsVisible == useDensity
+                    && slider.Maximum == duration.TotalSeconds;
+            }
+            finally
+            {
+                density.IsVisibleChanged -= OnDensityVisibilityChanged;
+                queue.ReleaseLookup();
+                releaseNextOutput.TrySetResult();
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    private sealed class GatedNaturalNextQueue(IPlaybackChartQueue backingQueue) : IPlaybackChartQueue
+    {
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int blockNextLookup;
+
+        internal Task Entered => entered.Task;
+
+        internal void BlockNextLookup() => Interlocked.Exchange(ref blockNextLookup, 1);
+
+        internal void ReleaseLookup() => release.TrySetResult();
+
+        public int Count => backingQueue.Count;
+
+        public int SelectedIndex
+        {
+            get => backingQueue.SelectedIndex;
+            set => backingQueue.SelectedIndex = value;
+        }
+
+        public object GetRow(int index) => backingQueue.GetRow(index);
+
+        public PlaybackQueueItem CapturePlaybackItem(int index, object? expectedRow = null) =>
+            backingQueue.CapturePlaybackItem(index, expectedRow);
+
+        public int IndexOfPlaybackItem(object locator, ChartFile chart)
+        {
+            if (Interlocked.Exchange(ref blockNextLookup, 0) != 0)
+            {
+                entered.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+            }
+
+            return backingQueue.IndexOfPlaybackItem(locator, chart);
+        }
+    }
+
+    /// <summary>表示索引の準備中に停止または終了を受理し、取消後の旧結果を捨てます。終了は音声解放後も索引の実終端まで非同期に待ちます。</summary>
+    /// <remarks>音声解放と索引の終端を分け、停止後の実パネルの表示と終了時の処理回収を確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ViewerStoppingOrShuttingDownCancelsPendingPreparation(bool shutdown)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "pending.bms", 120, 0);
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PlaybackChart chart = CreateChart(path, "pending", token =>
+        {
+            entered.TrySetResult(token);
+            release.Task.GetAwaiter().GetResult();
+            return ChartDisplay(PlaybackLaneMode.Beat7);
+        });
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        var player = new ViewerShutdownProbePlayer(new SettingsPlayerSettingsGateway(() => values), runtime, chart);
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = path });
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
+            Task<Task>? closing = null;
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-pending-start");
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(entered.Task, "viewer-pending-prepare");
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                Assert.IsTrue(surface.IsVisible && density.IsVisible);
+                PlaybackViewerPlayback? playback = panel.ViewerPlayback;
+                Assert.IsNotNull(playback);
+                PlaybackViewerPreparation? preparation = panel.TryStartViewerPreparation(playback);
+                Assert.IsNotNull(preparation);
+
+                if (shutdown)
+                {
+                    panel.BeginShutdown();
+                    Assert.IsTrue(entered.Task.Result.IsCancellationRequested);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(player.CloseAudioAsync(), "viewer-pending-audio-closed");
+                }
+                else
+                {
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(view.RequestStopPlayback(), "viewer-pending-stop");
+                    Assert.IsTrue(entered.Task.Result.IsCancellationRequested);
+                    Assert.IsFalse(panel.HasNowPlayingChart);
+                    var slider = (Slider)view.FindName("sliderPlayer");
+                    AwaitViewerObservation(window, () => !slider.IsVisible && !slider.IsEnabled && !density.IsVisible,
+                        "viewer-pending-stop-hides-seek");
+                    panel.BeginShutdown();
+                }
+
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsNull(panel.ViewerPlayback);
+                Assert.IsNull(surface.Data);
+                Assert.IsNull(density.Data);
+
+                // 音声解放を済ませ、workerからの呼出しの復帰と終了Taskの終端を別に観測します。
+                closing = Task.Factory.StartNew(panel.CloseForShutdown, CancellationToken.None,
+                    TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(closing, "viewer-shutdown-returned-task");
+                Assert.IsFalse(closing.Result.IsCompleted, "索引の実終端まで終了を完了しません。");
+                release.TrySetResult();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(closing.Unwrap(), "viewer-shutdown-joined-preparation");
+                Assert.IsTrue(preparation.Work.IsCompletedSuccessfully);
+                Assert.IsNull(preparation.Work.Result);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsNull(surface.Data);
+                Assert.IsNull(density.Data);
+            }
+            finally
+            {
+                release.TrySetResult();
+                ClosePanel(panel, view, previousDispatcher, closing?.Unwrap());
+            }
+        });
+    }
+
+    /// <summary>画像面は大型題名を、内蔵譜面と外部プレイヤーは操作帯に現在曲の題名・字幕・作者を表示します。外部へ移ると旧索引と内蔵用シークを消し、保存した表示要求を保ちます。</summary>
+    /// <remarks>外部プロセスの受付は記録用の窓口で制御し、実パネルで外部ホストの表示と内蔵用操作の失効を確認します。</remarks>
+    [TestMethod]
+    public void ViewerReleasesInternalDisplayWhenTheExternalPlayerTakesOver()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "external-switch.bms", 120, 0);
+        Settings values = TestSettingsFactory.CreateIsolatedSettings();
+        PlaybackChart chart = CreateChart(path, "external-switch", _ => ChartDisplay(PlaybackLaneMode.Beat7));
+        var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+        };
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
+            autoPlayerFactory: _ => new ViewerClockPlayer(chart));
+        var gateway = new RecordingExternalPlayerProcessGateway();
+        gateway.Session.KeepRunning = true;
+        gateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
+        BMIIDXView2015 external = CreateBmiPlayer(workspace.RootDirectory, gateway);
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
+            ChartFile file = ChartTestValues.Empty() with { Path = path, RawTitle = "題名", Subtitle = "字幕", Artist = "作者" };
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, file);
+            var view = new PlaybackPanelView { DataContext = panel };
+            var window = new Window { Content = view, Width = 800, Height = 540, ShowInTaskbar = false };
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                panel.AttachWindowHost(new RecordingExternalPlayerWindowHost(new ExternalWindowHandle(view.PlayerHostHandle)));
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-internal-start");
+                var host = (FrameworkElement)view.FindName("gridInternalPlayerHost");
+                var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+                var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
+                AwaitSurfaceData(surface);
+                Assert.IsTrue(host.IsVisible && density.IsVisible);
+                Assert.IsNotNull(density.Data);
+
+                var bandTitle = (TextBlock)view.FindName("gridBMSPlayerControlsTitle2");
+                var largeTitle = (TextBlock)view.FindName("gridBMSPlayerControlsTitle");
+                var subtitle = (TextBlock)view.FindName("gridBMSPlayerControlsSubtitle");
+                var artist = (TextBlock)view.FindName("gridBMSPlayerControlsArtist");
+                var face = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState");
+                void AssertTitleInBand()
+                {
+                    Assert.IsTrue(bandTitle.IsVisible);
+                    Assert.AreEqual("題名 字幕 / 作者", bandTitle.Text);
+                    Assert.IsFalse(largeTitle.IsVisible);
+                }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                AssertTitleInBand();
+                Click(face);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(host.IsVisible || bandTitle.IsVisible);
+                Assert.IsTrue(largeTitle.IsVisible && subtitle.IsVisible && artist.IsVisible);
+                Assert.AreEqual("題名", largeTitle.Text);
+                Assert.AreEqual("字幕", subtitle.Text);
+                Assert.AreEqual("作者", artist.Text);
+                Click(face);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(host.IsVisible);
+                AssertTitleInBand();
+
+                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.BmiIdxView,
+                    () => external, supportsBmson: false, allowsTemporaryInstall: false);
+                Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
+                Assert.IsNotNull(surface.Data);
+                var externalReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnExternalStarted(object? sender, EventArgs args)
+                {
+                    if (panel.UsesBmiIdxView && gateway.Session.Started && panel.IsPlaybackReady) { externalReady.TrySetResult(); }
+                }
+                panel.PlaybackStarted += OnExternalStarted;
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-external-start");
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(externalReady.Task, "viewer-switch-external-ready");
+                }
+                finally { panel.PlaybackStarted -= OnExternalStarted; }
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, panel.ControlsPlayerKind);
+                Assert.AreEqual(path, panel.NowPlayingChart?.Path);
+                Assert.IsTrue(gateway.Session.Started && panel.IsPlaying);
+                Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
+                Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
+                Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
+                Assert.AreEqual(PlaybackViewerSeekDisplay.Density, panel.ViewerPreferences.SeekDisplay);
+                Assert.IsNull(panel.ViewerPlayback);
+                Assert.IsFalse(host.IsVisible || density.IsVisible);
+                Assert.IsNull(surface.Data);
+                Assert.IsNull(density.Data);
+                var slider = (Slider)view.FindName("sliderPlayer");
+                Assert.IsFalse(slider.IsVisible || slider.IsEnabled);
+                Assert.IsTrue(((FrameworkElement)view.FindName("externalPlayerHost")).IsVisible);
+                AssertTitleInBand();
+                Assert.IsTrue(((Button)view.FindName("buttonBMSPlayerControlsPlayStopButton")).IsEnabled);
+                var forward = (Button)view.FindName("buttonBMSPlayerControlsFastForwardButton");
+                if (!forward.IsEnabled)
+                {
+                    var enabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void OnEnabledChanged(object sender, DependencyPropertyChangedEventArgs args)
+                    {
+                        if (args.NewValue is true) { enabled.TrySetResult(); }
+                    }
+                    forward.IsEnabledChanged += OnEnabledChanged;
+                    try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(enabled.Task, "viewer-switch-external-fast-forward"); }
+                    finally { forward.IsEnabledChanged -= OnEnabledChanged; }
+                }
+                Assert.IsTrue(forward.IsEnabled);
+            }
+            finally
+            {
+                gateway.Session.KeepRunning = false;
+                ClosePanel(panel, view, previousDispatcher);
+            }
+        });
+    }
+
+    private static PlaybackPanelViewModel CreateViewerPanel(IBMSPlayer player, IPlaybackSettingsStore settings,
+        ChartFile? file = null, Action<Exception>? reportSettingsSaveFailure = null)
+        => CreateViewerPanel(player, settings, file is null ? [] : [file], reportSettingsSaveFailure);
+
+    private static PlaybackPanelViewModel CreateViewerPanel(IBMSPlayer player, IPlaybackSettingsStore settings,
+        List<object> files, Action<Exception>? reportSettingsSaveFailure = null)
+    {
+        var rows = new MainChartListViewModel { Rows = files };
+        return new PlaybackPanelViewModel(player, new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
+            new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
+            _ => Assert.Fail("入力譜面の準備に失敗しました。"), new ChartFileOperationSynchronizer(), reportSettingsSaveFailure);
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+
+    private static bool PressKey(TextBox input, Key key)
+    {
+        var source = PresentationSource.FromVisual(input);
+        Assert.IsNotNull(source, "表示済みポップアップの入力コントロールを使う。");
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        input.RaiseEvent(args);
+        return args.Handled;
+    }
+
+    private static void SetSeekPosition(Slider slider, PlaybackViewerPlayback playback, double seconds)
+    {
+        Assert.IsTrue(slider.IsVisible && slider.IsEnabled);
+        slider.SetCurrentValue(Slider.ValueProperty, seconds);
+        Assert.AreEqual(seconds, playback.CurrentTime.TotalSeconds, 0.0001);
+    }
+
+    private static void AwaitSurfaceData(PlaybackChartViewerSurface surface)
+    {
+        if (surface.Data is not null) { return; }
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnFrame(object? sender, EventArgs e)
+        {
+            if (surface.Data is not null) { rendered.TrySetResult(); }
+        }
+        CompositionTarget.Rendering += OnFrame;
+        try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(rendered.Task, "viewer-current-data"); }
+        finally { CompositionTarget.Rendering -= OnFrame; }
+    }
+
+    private static void ClosePanel(PlaybackPanelViewModel panel, PlaybackPanelView view, Dispatcher previousDispatcher, Task? closing = null)
+    {
+        try
+        {
+            panel.BeginShutdown();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(closing ?? panel.CloseForShutdown(), "viewer-shutdown");
+        }
+        finally
+        {
+            try
+            {
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.CloseNativeViewerAsync(), "viewer-native-shutdown");
+            }
+            finally
+            {
+                try { view.DisposePlayerHost(); }
+                finally { Livet.DispatcherHelper.UIDispatcher = previousDispatcher; }
+            }
+        }
+    }
+
+    private static PlaybackChart CreateChart(string path, string name, Func<CancellationToken, PlaybackDisplayData> display,
+        string modeHint = "beat-7k", Func<CancellationToken, PlaybackBgaTimeline>? createBgaTimeline = null)
+    {
+        Fraction bpm = new(120, 1);
+        return new PlaybackChart(path, name, name, "", "", "", "", bpm, bpm, bpm, 100, modeHint,
+            PlaybackTime.FromTimeSpan(TimeSpan.FromSeconds(2)), [], [], [], [],
+            createDisplayData: display, createBgaTimeline: createBgaTimeline);
+    }
+
+    private static PlaybackDisplayData ChartDisplay(PlaybackLaneMode mode)
+    {
+        var point = new PlaybackDisplayPoint(1, TimeSpan.FromSeconds(0.5));
+        return new PlaybackDisplayData(mode, 120, 120, [new PlaybackDisplayNote(1, PlaybackNoteKind.Normal, point, point)], [], []);
+    }
+
+    private sealed class ViewerShutdownProbePlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime, PlaybackChart chart)
+        : InternalBMSAutoPlayerSoundOnly(settings, runtime, autoPlayerFactory: _ => new ViewerClockPlayer(chart)), INextSongPreloadPlayer
+    {
+        private Task? audioClose;
+
+        // 実音声を解放したTaskを共有し、終了Taskが索引だけを待つ状態を順序立てて検査します。
+        internal Task CloseAudioAsync() => audioClose ??= base.CloseAsync();
+
+        Task INextSongPreloadPlayer.CloseAsync() => CloseAudioAsync();
+    }
+
+    private sealed class ViewerPanelPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime, Func<string, BMSAutoPlayer> createPlayer)
+        : InternalBMSAutoPlayerSoundOnly(settings, runtime, autoPlayerFactory: createPlayer), INextSongPreloadPlayer
+    {
+        // 音声出力を置換したケースの先読みでは、実デバイスの音声セッションを取得しません。
+        Task INextSongPreloadPlayer.PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
+    }
+
+    private sealed class ViewerClockPlayer(PlaybackChart chart, Func<long>? getTimestamp = null, TimeSpan? musicDuration = null)
+        : BMSAutoPlayer(chart, new BassMixerSourceNativeBoundary(), getTimestamp)
+    {
+        public override void LoadResources() => MusicDuration = musicDuration ?? TimeSpan.FromSeconds(40);
+
+        protected override void OnPlaybackStarting()
+        {
+        }
+    }
+}

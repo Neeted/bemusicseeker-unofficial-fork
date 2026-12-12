@@ -60,12 +60,18 @@ internal sealed class TestSettingsDialogPlaybackRuntimePort : ISettingsDialogPla
 
     internal IBMSPlayer? LastReplacementPlayer { get; private set; }
 
-    public void UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer, bool supportsBmson)
+    public void UsePlayerForNextPlayback(PlaybackPlayerKind kind, Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall)
     {
         ApplyCount++;
         LastReplacementPlayer = null;
         sequence?.Add("apply");
         return;
+    }
+
+    public void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program)
+    {
+        ApplyCount++;
+        sequence?.Add("apply");
     }
 
     public void NotifySettingsChanged()

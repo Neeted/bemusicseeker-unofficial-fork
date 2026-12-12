@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using ManagedBass;
+using ManagedBass.Mix;
 using Ribbit.Media;
 using Ribbit.Media.Audio;
 
@@ -110,8 +111,8 @@ internal readonly record struct BmsReservationBudget(Func<long> GetTimestamp, lo
 
 /// <summary>WriterとRealtimeが共有する有限発音区間の生成・予約・回収処理です。</summary>
 /// <remarks>
-/// 打切り後の実効出力長が短い発音は、<see cref="BmsDirectVoiceTable"/>の変換済み波形を一回の予約につき一つのブロックへ加算し、
-/// ブロックを有限voiceとして予約します。対象外の発音は発音ごとのnative voiceのままです。
+/// 打切り後の実効出力長が短い発音は、<see cref="BmsDirectVoiceTable"/>の変換済み波形を一回の予約につきバスごとのブロックへ加算します。
+/// バス無効時のブロックは一つです。短音以外で役割が切り替わる発音は、同じPCM区間を読む二つのnative voiceを使います。
 /// 発音数は予約済みの論理的な発音を標本点で数え、native voice数とは別に報告します。
 /// </remarks>
 internal sealed class BmsScheduledAudioMixer : IDisposable
@@ -124,6 +125,7 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         | BassFlags.MixerChanNoRampin;
 
     private const BassFlags PauseFlag = BassFlags.MixerChanPause;
+    private const float BusVolumeRampSeconds = 0.005f;
 
     private const string DirectBlockSourceName = "BMS direct voice block";
 
@@ -148,6 +150,8 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
     private long segmentStartSongFrame;
     private long segmentStartMixerFrame;
     private readonly Dictionary<uint, float[,]> matricesBySpeakerMask = [];
+    private readonly Dictionary<(float[,] BaseMatrix, int Volume), float[,]> busMatrices = [];
+    private (int KeyVolume, int BgmVolume)? busVolumes;
     private int nextEventIndex;
     private int generation;
     private int preparationFailureCount;
@@ -177,6 +181,7 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
     /// <param name="originMixerFrame">省略時は現在mixer位置を曲frame 0にします。</param>
     /// <param name="generation">restart／seekごとに増加する区間世代。</param>
     /// <param name="directVoices">短い発音を直接合成するための変換済み波形の表。省略時はすべての発音をnative voiceとして予約します。</param>
+    /// <param name="busVolumes">内蔵再生のKEY/BGM音量(0～100)。省略時は従来の単一経路で合成します。</param>
     internal BmsScheduledAudioMixer(
         BmsAudioFrameSchedule schedule,
         IReadOnlyList<BmsAudioResource?> resourcesByIndex,
@@ -184,13 +189,18 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         IBassScheduledMixerNativeBoundary native,
         long? originMixerFrame = null,
         int generation = 0,
-        BmsDirectVoiceTable? directVoices = null)
+        BmsDirectVoiceTable? directVoices = null,
+        (int KeyVolume, int BgmVolume)? busVolumes = null)
     {
         this.schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
         this.resourcesByIndex = resourcesByIndex ?? throw new ArgumentNullException(nameof(resourcesByIndex));
         this.session = session ?? throw new ArgumentNullException(nameof(session));
         this.native = native ?? throw new ArgumentNullException(nameof(native));
         this.directVoices = directVoices;
+        if (busVolumes is { } volumes)
+        {
+            this.busVolumes = ClampBusVolumes(volumes.KeyVolume, volumes.BgmVolume);
+        }
         if (session.State != BassAudioSessionState.Active || session.MixerHandle == 0)
         {
             throw new InvalidOperationException("An active input mixer session is required for BMS scheduling.");
@@ -349,6 +359,18 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         }
     }
 
+    /// <summary>現在の予約カーソルが指す次の発音の開始位置を取得します。すべて処理済みなら null です。</summary>
+    internal long? NextEventStartFrame
+    {
+        get
+        {
+            lock (sync)
+            {
+                return nextEventIndex < schedule.Events.Count ? schedule.Events[nextEventIndex].StartFrame : null;
+            }
+        }
+    }
+
     /// <summary>指定song frameより前に始まる全イベントをまとめて予約します。</summary>
     /// <param name="exclusiveSongFrame">このframeより前に開始するイベントを予約する上限。</param>
     /// <param name="currentSongFrame">直前に観測したsong mixer frame。</param>
@@ -474,13 +496,8 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         var pending = new List<PendingVoice>();
         // BMSでは次の同index発音で打切り済み、bmsonでは同channelのEOF tailも重なります。
         // 最後のpriorだけを選ばず、半開区間に含まれるすべての独立voiceを復元します。
-        foreach (BmsAudioFrameEvent activeEvent in schedule.Events)
+        foreach (BmsAudioFrameEvent activeEvent in schedule.GetSeekCandidates(segmentStartSongFrame))
         {
-            if (activeEvent.StartFrame >= segmentStartSongFrame)
-            {
-                break;
-            }
-
             if ((uint)activeEvent.WavIndex >= (uint)resourcesByIndex.Count)
             {
                 throw CreateFailure("resource index", activeEvent, 0, currentMixerFrame: null);
@@ -550,6 +567,155 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
 
     /// <summary>現在のinput mixer位置を曲頭基準のframeで取得します。</summary>
     internal long GetCurrentSongFrame() => checked(GetCurrentMixerFrame() - originMixerFrame);
+
+    /// <summary>KEY/BGMの音量を現在の予約済みvoiceと今後の予約に反映します。単一経路では適用しません。</summary>
+    internal void SetBusVolumes(int keyVolume, int bgmVolume)
+    {
+        lock (sync)
+        {
+            ThrowIfDisposed();
+            (int KeyVolume, int BgmVolume) next = ClampBusVolumes(keyVolume, bgmVolume);
+            if (busVolumes is not { } previous || previous == next)
+            {
+                return;
+            }
+
+            busMatrices.Clear();
+            if (voices.Count != 0)
+            {
+                UpdateBusMatrices(previous, next);
+            }
+            busVolumes = next;
+        }
+    }
+
+    private void UpdateBusMatrices(
+        (int KeyVolume, int BgmVolume) previous,
+        (int KeyVolume, int BgmVolume) next)
+    {
+        ScheduledVoice diagnosticVoice = voices[0];
+        long? observedFrame = null;
+        try
+        {
+            using BassAudioOperationLease operation = BassAudioRuntime.EnterAudioOperation();
+            if (!ReferenceEquals(BassAudioPlayer.CurrentSessionForAdmittedOperation, session)
+                || session.State != BassAudioSessionState.Active)
+            {
+                throw new InvalidOperationException("The scheduled mixer session is no longer active.");
+            }
+            if (session.CoreDeviceIndex >= 0)
+            {
+                Bass.CurrentDevice = session.CoreDeviceIndex;
+            }
+            if (!native.LockChannel(mixerHandle, locked: true))
+            {
+                throw NativeFailure("BASS_ChannelLock(bus update)", native.GetError(), diagnosticVoice);
+            }
+
+            Exception? updateFailure = null;
+            try
+            {
+                long positionBytes = native.GetPosition(mixerHandle, PositionFlags.Bytes);
+                if (positionBytes < 0)
+                {
+                    throw NativeFailure("BASS_ChannelGetPosition", native.GetError(), diagnosticVoice);
+                }
+                if (positionBytes % bytesPerFrame != 0)
+                {
+                    throw NativeFailure("mixer position frame alignment", null, diagnosticVoice);
+                }
+
+                long currentFrame = positionBytes / bytesPerFrame;
+                observedFrame = currentFrame;
+                foreach (ScheduledVoice voice in voices)
+                {
+                    int volume = GetBusVolume(voice.Role, next);
+                    if (currentFrame >= voice.EndMixerFrame || volume == GetBusVolume(voice.Role, previous))
+                    {
+                        continue;
+                    }
+
+                    diagnosticVoice = voice;
+                    // 開始前に確定した音量は、発音の最初のframeから適用します。
+                    float seconds = currentFrame <= voice.StartMixerFrame ? 0f : BusVolumeRampSeconds;
+                    if (!native.SetMatrixTransition(
+                            voice.Player.NativeHandleForScheduledVoice,
+                            GetBusMatrix(voice.Matrix, volume),
+                            seconds))
+                    {
+                        throw NativeFailure("BASS_Mixer_ChannelSetMatrixEx", native.GetError(), voice);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                updateFailure = exception;
+                // 部分適用した行列で出力を再開しないよう、mixerを解放する前に失敗を確定します。
+                _ = session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+            }
+
+            try
+            {
+                if (!native.LockChannel(mixerHandle, locked: false))
+                {
+                    throw NativeFailure("BASS_ChannelLock(unlock bus update)", native.GetError(), diagnosticVoice);
+                }
+            }
+            catch (Exception exception)
+            {
+                updateFailure = updateFailure == null ? exception : new AggregateException(updateFailure, exception);
+            }
+
+            if (updateFailure != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(updateFailure).Throw();
+            }
+        }
+        catch (Exception exception)
+        {
+            ClearLogicalVoices();
+            throw RecordAndCreateFailure("bus volume update", diagnosticVoice.Event, diagnosticVoice.StartMixerFrame,
+                observedFrame, exception);
+        }
+    }
+
+    private static (int KeyVolume, int BgmVolume) ClampBusVolumes(int keyVolume, int bgmVolume) =>
+        (System.Math.Clamp(keyVolume, 0, 100), System.Math.Clamp(bgmVolume, 0, 100));
+
+    private static int GetBusVolume(BmsAudioRole? role, (int KeyVolume, int BgmVolume)? volumes) =>
+        role switch
+        {
+            BmsAudioRole.Key => volumes?.KeyVolume ?? 100,
+            BmsAudioRole.Bgm => volumes?.BgmVolume ?? 100,
+            _ => 100
+        };
+
+    private float[,] GetBusMatrix(float[,] baseMatrix, int volume)
+    {
+        if (volume == 100)
+        {
+            return baseMatrix;
+        }
+
+        (float[,] baseMatrix, int volume) key = (baseMatrix, volume);
+        if (!busMatrices.TryGetValue(key, out float[,]? matrix))
+        {
+            int rows = baseMatrix.GetLength(0);
+            int columns = baseMatrix.GetLength(1);
+            matrix = new float[rows, columns];
+            float gain = volume / 100f;
+            for (int row = 0; row < rows; row++)
+            {
+                for (int column = 0; column < columns; column++)
+                {
+                    matrix[row, column] = baseMatrix[row, column] * gain;
+                }
+            }
+            busMatrices.Add(key, matrix);
+        }
+
+        return matrix;
+    }
 
     private void CommitPrepared(IReadOnlyList<ScheduledVoice> prepared)
     {
@@ -638,7 +804,17 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
                 }
                 added.Add(voice);
 
-                voice.Player.ConfigureScheduledVoice(mixerHandle, voice.Matrix);
+                voice.Player.ConfigureScheduledVoice(
+                    mixerHandle, GetBusMatrix(voice.Matrix, GetBusVolume(voice.Role, busVolumes)));
+                if (voice.Envelope is { } envelope)
+                {
+                    if (!native.SetVolumeEnvelope(voice.Player.NativeHandleForScheduledVoice, envelope))
+                    {
+                        throw NativeFailure("BASS_Mixer_ChannelSetEnvelope", native.GetError(), voice);
+                    }
+                    // BASSmixが節点を保持するため、予約後は managed 配列の参照を解放します。
+                    voice.Envelope = null;
+                }
                 BassFlags updatedFlags = native.SetMixerChannelFlags(
                     voice.Player.NativeHandleForScheduledVoice,
                     BassFlags.Default,
@@ -755,15 +931,21 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         }
 
         int nativeCount = 0;
+        bool hasKeyBlock = false;
+        bool hasBgmOrUnroutedBlock = false;
         foreach (PendingVoice voice in pending)
         {
             if (voice.Wave == null)
             {
-                nativeCount++;
+                nativeCount += voice.HasRoleChanges ? 2 : 1;
+            }
+            else
+            {
+                hasKeyBlock |= voice.Role == BmsAudioRole.Key || voice.HasRoleChanges;
+                hasBgmOrUnroutedBlock |= voice.Role != BmsAudioRole.Key || voice.HasRoleChanges;
             }
         }
-        // 直接合成の対象は、予約一回につき一つのブロックvoiceへ加算する。
-        int blockCount = nativeCount == pending.Count ? 0 : 1;
+        int blockCount = (hasKeyBlock ? 1 : 0) + (hasBgmOrUnroutedBlock ? 1 : 0);
         int voiceCount = nativeCount + blockCount;
         var prepared = new List<ScheduledVoice>(voiceCount);
         var createdPlayers = new List<BassAudioPlayer>(voiceCount);
@@ -785,24 +967,32 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
                 failedVoice = voice;
                 // 全voiceを準備してから判定せず、音源作成の合間で予算超過を検出して残りの作成を省く。
                 ThrowIfBudgetExceeded(budget, preparedIndex, voiceCount, ref budgetExceeded);
-                var player = new BassAudioPlayer(voice.Resource.Path, voice.Resource.Audio, session, native, voice.Event.SourceEndFrame);
-                createdPlayers.Add(player);
-                long startMixerFrame = checked(originMixerFrame + voice.PlaybackStartSongFrame);
-                long endMixerFrame = checked(originMixerFrame + voice.EndSongFrame);
-                float[,] matrix = GetMatrix(player);
-                prepared.Add(new ScheduledVoice(voice.Event, player, startMixerFrame, endMixerFrame, matrix));
-                player.Volume = voice.Resource.SourceGain;
-                if (voice.SourceStartFrame != 0)
+                if (voice.HasRoleChanges)
                 {
-                    player.SetScheduledSourceFrame(voice.SourceStartFrame);
+                    (MixerNode[] key, MixerNode[] bgm) = CreateRoleEnvelopes(voice);
+                    prepared.Add(CreateSourceVoice(voice, BmsAudioRole.Key, key, createdPlayers));
+                    preparedIndex++;
+                    ThrowIfBudgetExceeded(budget, preparedIndex, voiceCount, ref budgetExceeded);
+                    prepared.Add(CreateSourceVoice(voice, BmsAudioRole.Bgm, bgm, createdPlayers));
+                }
+                else
+                {
+                    prepared.Add(CreateSourceVoice(voice, voice.Role, null, createdPlayers));
                 }
                 preparedIndex++;
             }
 
-            if (blockCount != 0)
+            if (hasBgmOrUnroutedBlock)
+            {
+                BmsAudioRole? role = busVolumes.HasValue ? BmsAudioRole.Bgm : null;
+                prepared.Add(CreateDirectBlockVoice(
+                    pending, role, budget, preparedIndex, voiceCount, createdPlayers, ref failedVoice, ref budgetExceeded));
+                preparedIndex++;
+            }
+            if (hasKeyBlock)
             {
                 prepared.Add(CreateDirectBlockVoice(
-                    pending, budget, preparedIndex, voiceCount, createdPlayers, ref failedVoice, ref budgetExceeded));
+                    pending, BmsAudioRole.Key, budget, preparedIndex, voiceCount, createdPlayers, ref failedVoice, ref budgetExceeded));
             }
         }
         catch (Exception exception)
@@ -843,6 +1033,57 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         SampleLogicalVoices(GetCurrentMixerFrame());
     }
 
+    private ScheduledVoice CreateSourceVoice(
+        PendingVoice voice, BmsAudioRole? role, MixerNode[]? envelope, List<BassAudioPlayer> createdPlayers)
+    {
+        var player = new BassAudioPlayer(
+            voice.Resource.Path, voice.Resource.Audio, session, native, voice.Event.SourceEndFrame);
+        createdPlayers.Add(player);
+        long startMixerFrame = checked(originMixerFrame + voice.PlaybackStartSongFrame);
+        long endMixerFrame = checked(originMixerFrame + voice.EndSongFrame);
+        float[,] matrix = GetMatrix(player);
+        player.Volume = voice.Resource.SourceGain;
+        if (voice.SourceStartFrame != 0)
+        {
+            player.SetScheduledSourceFrame(voice.SourceStartFrame);
+        }
+        return new ScheduledVoice(voice.Event, player, startMixerFrame, endMixerFrame, matrix, role, envelope);
+    }
+
+    private (MixerNode[] Key, MixerNode[] Bgm) CreateRoleEnvelopes(PendingVoice voice)
+    {
+        var keyNodes = new List<MixerNode>
+        {
+            new() { Position = 0, Value = voice.Role == BmsAudioRole.Key ? 1f : 0f }
+        };
+        var spans = new RoleSpans(voice);
+        _ = spans.MoveNext(out _, out _, out _);
+        while (spans.MoveNext(out long start, out _, out BmsAudioRole? role))
+        {
+            long boundary = checked((start - voice.PlaybackStartSongFrame) * bytesPerFrame);
+            MixerNode previous = keyNodes[^1];
+            if (previous.Position < boundary)
+            {
+                keyNodes.Add(new MixerNode { Position = boundary, Value = previous.Value });
+            }
+            // BASSmixはサンプルの終端位置で補間値を適用するため、切替frameの末尾で新しい値に達する。
+            keyNodes.Add(new MixerNode
+            {
+                Position = checked(boundary + bytesPerFrame),
+                Value = role == BmsAudioRole.Key ? 1f : 0f
+            });
+        }
+
+        MixerNode[] key = keyNodes.ToArray();
+        var bgm = new MixerNode[key.Length];
+        for (int index = 0; index < key.Length; index++)
+        {
+            // 両voiceの補間区間が同じ出力frameで切り替わるよう、節点の位置も揃える。
+            bgm[index] = new MixerNode { Position = key[index].Position, Value = 1f - key[index].Value };
+        }
+        return (key, bgm);
+    }
+
     private static void ThrowIfBudgetExceeded(
         BmsReservationBudget? budget,
         int preparedCount,
@@ -870,12 +1111,13 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
     }
 
     /// <summary>
-    /// 一回の予約に含まれる直接合成の発音を、各発音の打切り後の波形全体で一つのブロックへ加算し、
-    /// ミキサーと同じレート・チャンネル配置、ゲイン1の有限voiceにします。
+    /// 一回の予約に含まれる直接合成の発音を、指定したバスの区間だけ一つのブロックへ加算し、
+    /// ミキサーと同じレート・チャンネル配置の有限voiceにします。
     /// </summary>
     /// <remarks>ブロック同士の重なりは許し、次の予約へ繰り越す状態は持ちません。</remarks>
     private ScheduledVoice CreateDirectBlockVoice(
         IReadOnlyList<PendingVoice> pending,
+        BmsAudioRole? role,
         BmsReservationBudget? budget,
         int preparedCount,
         int voiceCount,
@@ -886,20 +1128,26 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         long blockStartSongFrame = long.MaxValue;
         long blockEndSongFrame = long.MinValue;
         PendingVoice first = default;
-        bool hasFirst = false;
         foreach (PendingVoice voice in pending)
         {
-            if (voice.Wave == null)
+            if (voice.Wave == null || (voice.Role != role && !voice.HasRoleChanges))
             {
                 continue;
             }
-            if (!hasFirst || voice.PlaybackStartSongFrame < blockStartSongFrame)
+            var spans = new RoleSpans(voice);
+            while (spans.MoveNext(out long start, out long end, out BmsAudioRole? spanRole))
             {
-                first = voice;
-                hasFirst = true;
+                if (spanRole != role)
+                {
+                    continue;
+                }
+                if (start < blockStartSongFrame)
+                {
+                    blockStartSongFrame = start;
+                    first = voice;
+                }
+                blockEndSongFrame = System.Math.Max(blockEndSongFrame, end);
             }
-            blockStartSongFrame = System.Math.Min(blockStartSongFrame, voice.PlaybackStartSongFrame);
-            blockEndSongFrame = System.Math.Max(blockEndSongFrame, voice.EndSongFrame);
         }
 
         failedVoice = first;
@@ -908,28 +1156,36 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         foreach (PendingVoice voice in pending)
         {
             BmsDirectVoiceTable.DirectVoiceWave? wave = voice.Wave;
-            if (wave == null)
+            if (wave == null || (voice.Role != role && !voice.HasRoleChanges))
             {
                 continue;
             }
             failedVoice = voice;
             ThrowIfBudgetExceeded(budget, preparedCount, voiceCount, ref budgetExceeded);
-            // シーク復元では、区間開始frameを跨ぐ発音を変換済み波形の該当する出力frameから入れる。
-            int waveOffsetFrames = checked((int)(voice.PlaybackStartSongFrame - voice.Event.StartFrame));
-            int frames = checked((int)(voice.EndSongFrame - voice.PlaybackStartSongFrame));
-            if (waveOffsetFrames < 0 || frames <= 0 || waveOffsetFrames + frames > wave.FrameCount)
+            var spans = new RoleSpans(voice);
+            while (spans.MoveNext(out long start, out long end, out BmsAudioRole? spanRole))
             {
-                throw new InvalidOperationException(
-                    "The direct voice waveform is shorter than the effective output length of WAV index "
-                    + voice.Event.WavIndex + ".");
-            }
-            int destination = checked((int)(voice.PlaybackStartSongFrame - blockStartSongFrame) * channelCount);
-            int source = checked(waveOffsetFrames * channelCount);
-            int length = checked(frames * channelCount);
-            float[] samples = wave.Samples;
-            for (int index = 0; index < length; index++)
-            {
-                block[destination + index] += samples[source + index];
+                if (spanRole != role)
+                {
+                    continue;
+                }
+                // シーク位置と役割境界の両方を、同じ変換済み波形の再開原点から数える。
+                int waveOffsetFrames = checked((int)(start - voice.Event.StartFrame));
+                int frames = checked((int)(end - start));
+                if (waveOffsetFrames < 0 || frames <= 0 || waveOffsetFrames + frames > wave.FrameCount)
+                {
+                    throw new InvalidOperationException(
+                        "The direct voice waveform is shorter than the effective output length of WAV index "
+                        + voice.Event.WavIndex + ".");
+                }
+                int destination = checked((int)(start - blockStartSongFrame) * channelCount);
+                int source = checked(waveOffsetFrames * channelCount);
+                int length = checked(frames * channelCount);
+                float[] samples = wave.Samples;
+                for (int index = 0; index < length; index++)
+                {
+                    block[destination + index] += samples[source + index];
+                }
             }
         }
 
@@ -944,7 +1200,8 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
             player,
             checked(originMixerFrame + blockStartSongFrame),
             checked(originMixerFrame + blockEndSongFrame),
-            matrix);
+            matrix,
+            role);
         // 波形には音源ゲインを含めてあるため、ブロックのゲインは1にする。
         player.Volume = 1f;
         return blockVoice;
@@ -972,7 +1229,35 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
             && directVoices.IsDirect(endSongFrame - audioEvent.StartFrame)
                 ? directVoices.GetWave(resource, audioEvent)
                 : null;
-        return new PendingVoice(audioEvent, resource, playbackStartSongFrame, endSongFrame, sourceStartFrame, wave);
+        BmsAudioRole? role = busVolumes.HasValue ? audioEvent.Role : null;
+        int nextRoleChange = -1;
+        if (role.HasValue && audioEvent.RoleChanges is { Count: > 0 } changes)
+        {
+            int low = 0;
+            int high = changes.Count;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (changes[middle].SongFrame <= playbackStartSongFrame)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            if (low > 0)
+            {
+                role = changes[low - 1].Role;
+            }
+            if (low < changes.Count && changes[low].SongFrame < endSongFrame)
+            {
+                nextRoleChange = low;
+            }
+        }
+        return new PendingVoice(
+            audioEvent, resource, playbackStartSongFrame, endSongFrame, sourceStartFrame, wave, role, nextRoleChange);
     }
 
     private long GetEndFrame(BmsAudioFrameEvent audioEvent, BmsAudioResource resource) =>
@@ -1138,7 +1423,7 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
             mixerHandle,
             operation,
             error,
-            operation + " failed while reserving WAV index " + voice.Event.WavIndex + ".",
+            operation + " failed for WAV index " + voice.Event.WavIndex + ".",
             session);
 
     private BmsScheduledAudioException CreateFailure(
@@ -1357,7 +1642,9 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         BassAudioPlayer player,
         long startMixerFrame,
         long endMixerFrame,
-        float[,] matrix)
+        float[,] matrix,
+        BmsAudioRole? role,
+        MixerNode[]? envelope = null)
     {
         internal BmsAudioFrameEvent Event { get; } = audioEvent;
 
@@ -1368,6 +1655,10 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         internal long EndMixerFrame { get; } = endMixerFrame;
 
         internal float[,] Matrix { get; } = matrix;
+
+        internal BmsAudioRole? Role { get; } = role;
+
+        internal MixerNode[]? Envelope { get; set; } = envelope;
     }
 
     /// <summary>予約待ちの一つの論理的な発音です。<see cref="Wave"/>があれば直接合成の対象です。</summary>
@@ -1377,7 +1668,40 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         long PlaybackStartSongFrame,
         long EndSongFrame,
         long SourceStartFrame,
-        BmsDirectVoiceTable.DirectVoiceWave? Wave);
+        BmsDirectVoiceTable.DirectVoiceWave? Wave,
+        BmsAudioRole? Role,
+        int NextRoleChange)
+    {
+        internal bool HasRoleChanges => NextRoleChange >= 0;
+    }
+
+    // 先頭の役割をシーク開始位置で確定した後、残りの半開区間だけを列挙する。
+    private struct RoleSpans(PendingVoice voice)
+    {
+        private readonly IReadOnlyList<BmsAudioRoleChange>? changes = voice.HasRoleChanges ? voice.Event.RoleChanges : null;
+        private readonly long endFrame = voice.EndSongFrame;
+        private long nextFrame = voice.PlaybackStartSongFrame;
+        private BmsAudioRole? nextRole = voice.Role;
+        private int nextChange = voice.NextRoleChange;
+
+        internal bool MoveNext(out long start, out long end, out BmsAudioRole? role)
+        {
+            start = nextFrame;
+            role = nextRole;
+            if (changes != null && nextChange < changes.Count && changes[nextChange].SongFrame < endFrame)
+            {
+                BmsAudioRoleChange change = changes[nextChange++];
+                nextFrame = change.SongFrame;
+                nextRole = change.Role;
+            }
+            else
+            {
+                nextFrame = endFrame;
+            }
+            end = nextFrame;
+            return start < end;
+        }
+    }
 
     /// <summary>標本点での発音数の計数に使う、絶対mixer frame上の半開区間です。</summary>
     private readonly record struct LogicalVoice(long StartMixerFrame, long EndMixerFrame);

@@ -1563,6 +1563,93 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
         }
     }
 
+    /// <summary>
+    /// 実Windowを閉じると譜面ビューアの新規受付を閉じ、開始済み送信の応答確定と一時コピー回収後に初めてClosedへ進む。
+    /// 終了開始後に確認・結果通知やブラウザー起動が発生する誤りも検出する。
+    /// </summary>
+    [TestMethod]
+    public void WindowClose_AwaitsScoreViewerUploadResponseAndTemporaryCopyCleanup()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+            ChartFile chart = ScoreViewerRegistrationShellTestFixture.CreateChart(workspace.RootDirectory, "closing");
+            var fixture = new ScoreViewerRegistrationShellTestFixture();
+            string? temporaryPath = null;
+            bool cleanedAtShutdownRequest = false;
+            bool IsTemporaryCopyCleaned() => temporaryPath != null
+                && !File.Exists(temporaryPath)
+                && !Directory.Exists(Path.GetDirectoryName(temporaryPath));
+            fixture.Run(scope, (viewModel, window, shutdownRequested) =>
+            {
+                ScoreViewerRegistrationWorkflowOwner registration = viewModel.ScoreViewerRegistration;
+                var open = ScoreViewerMenuDecision.Resolve([ScoreViewerCandidate.FromChart(chart)]);
+                Task<ScoreViewerRegistrationResult?> upload = registration.RunAsync(open, "score-viewer-before-close");
+                var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void ObserveClosed(object? sender, EventArgs args) => closed.TrySetResult(IsTemporaryCopyCleaned());
+                window.Closed += ObserveClosed;
+                try
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(fixture.UploadEntered.Task, upload, "終了前の譜面送信"), "終了前の譜面送信");
+                    temporaryPath = fixture.UploadEntered.Task.Result;
+                    Assert.AreNotEqual(chart.Path, temporaryPath);
+                    Assert.IsTrue(File.Exists(temporaryPath));
+                    Assert.HasCount(1, fixture.Dialogs.ConfirmationRequests);
+
+                    window.Close();
+                    Task windowClose = window.CloseCompletion;
+                    Task<ShellShutdownWorkflowCompletionReceipt> preparation = viewModel.ShellShutdownWorkflow.RequestWindowCloseAsync();
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    Assert.IsTrue(viewModel.ShellShutdownWorkflow.IsShutdownPreparationStarted);
+                    Assert.IsFalse(preparation.IsCompleted);
+                    Assert.IsFalse(windowClose.IsCompleted);
+                    Assert.IsFalse(closed.Task.IsCompleted);
+                    Assert.IsFalse(shutdownRequested.IsCompleted);
+                    Assert.IsTrue(window.IsVisible);
+                    Assert.IsTrue(File.Exists(temporaryPath));
+
+                    // パスのないOpenは登録実行中でも独立するため、終了で受付自体が閉じたことを判定できます。
+                    var hashOnly = ScoreViewerMenuDecision.Resolve(
+                        [new ScoreViewerCandidate(ChartFileKind.Bms, chart.Md5, string.Empty, chart.Title)]);
+                    Task<ScoreViewerRegistrationResult?> newOpen = registration.RunAsync(hashOnly, "score-viewer-during-close");
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(newOpen, "終了中の新規Openの拒否");
+                    Assert.IsNull(newOpen.Result);
+                    Assert.IsFalse(upload.IsCompleted);
+                    Assert.IsEmpty(fixture.ShellRequests);
+                    Assert.IsEmpty(fixture.Dialogs.MessageRequests);
+
+                    fixture.ReleaseUpload();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(upload, "終了時の開始済み送信の実終端");
+                    ScoreViewerRegistrationResult? result = upload.Result;
+                    Assert.IsNotNull(result);
+                    Assert.AreEqual(1, result.UploadedCount);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(windowClose, "譜面送信後の実Application終了要求");
+                    Assert.IsTrue(shutdownRequested.IsCompletedSuccessfully);
+                    Assert.IsTrue(cleanedAtShutdownRequest, "実Application終了要求の発行時に一時コピーは回収済みです。");
+                    // テストLifetimeは共有Applicationへの終了要求を記録するため、許可済みの実WindowのCloseを行います。
+                    window.Close();
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(closed.Task, "実WindowのClosed");
+                    Assert.IsTrue(preparation.Result.PreparationSucceeded);
+                    Assert.IsTrue(closed.Task.Result, "実Closedの時点で一時コピーは回収済みです。");
+                    Assert.IsTrue(File.Exists(chart.Path));
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    CollectionAssert.AreEqual(new[] { chart.Md5 }, fixture.QueriedHashes.ToArray());
+                    CollectionAssert.AreEqual(new[] { temporaryPath }, fixture.UploadedPaths.ToArray());
+                    Assert.HasCount(1, fixture.Dialogs.ConfirmationRequests);
+                    Assert.IsEmpty(fixture.Dialogs.MessageRequests);
+                    Assert.IsEmpty(fixture.ShellRequests);
+                }
+                finally
+                {
+                    fixture.ReleaseUpload();
+                    window.Closed -= ObserveClosed;
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(upload, "終了テストの譜面送信の後片付け");
+                }
+            }, () => cleanedAtShutdownRequest = IsTemporaryCopyCleaned());
+        });
+    }
+
     /// <summary>実構成の再起動失敗通知を保持した間は終端を完了せず、通知後に最小保存済みモード・履歴を維持して終了入口を一度実行します。</summary>
     [TestMethod]
     public void ComposedOperationModeRestartFailureAwaitsNotificationBeforeTerminalCompletion()
@@ -1901,7 +1988,7 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
     private sealed class AsyncCloseBmsPlayer(Action onClose) : FakeBmsPlayer(onClose), INextSongPreloadPlayer
     {
         public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
-            Action<Exception>? onPlaybackFailure = null)
+            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
             => throw new NotSupportedException();
 
         public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;

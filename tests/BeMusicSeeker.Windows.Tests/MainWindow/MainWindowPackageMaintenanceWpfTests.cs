@@ -119,7 +119,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 IStartupLibraryApplicationPort applicationPort = vm;
                 applicationPort.AttachStartupLibrary(library);
                 applicationPort.AttachStartupServices(new StartupLibraryServices(
-                    new LibraryProfile(false, database, [a, b], null, null, false, false, false, false), library, playlist));
+                    new LibraryProfile(false, database, [a, b], null, null, false, false, false), library, playlist));
                 vm.InstallTree.AttachLibrary(library);
                 SettingsRootTestFixture.SetActiveLibraryProfile(vm, true);
                 SettingsRootTestFixture.SetPrivateField(vm, "initializationCompleted", true);

@@ -498,7 +498,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             { playlist_id = 7910, last_update = new DateTime(2021, 2, 3), is_bmt_output = false };
             old.entries.Single().memo = "local memo";
             playlist.BMSTables.Add(old); playlist.CommitBMSTableWithEntriesToDB(old);
-            const string invalidRows = "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Updated\",\"adddate\":\"12/11/2025\"},{\"title\":\"Keep valid\",\"adddate\":\"2026-10-19\"},{\"title\":\"Keep invalid\",\"adddate\":1700000000}]";
+            const string invalidRows = "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Updated\",\"adddate\":\"12/11/2025\"},{\"title\":\"Keep valid\",\"adddate\":\"2026-10-19\"},{\"title\":\"Keep invalid\",\"adddate\":1700000000000}]";
             File.WriteAllText(dataPath, invalidRows);
             string invalidHeader = "{\"name\":\"Date external\",\"last_update\":\"bad header date\",\"data_url\":\"" + new Uri(dataPath).AbsoluteUri + "\"}";
             File.WriteAllText(headerPath, invalidHeader);
@@ -703,7 +703,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
         {
             string header = Path.Combine(directory, "header.json"), data = Path.Combine(directory, "data.json");
             File.WriteAllText(header, "{\"name\":\"Diagnostic table\",\"last_update\":\" original invalid \",\"data_url\":\"data.json\"}");
-            File.WriteAllText(data, "[{\"title\":\"first\",\"adddate\":1700000000},{\"title\":\"second\",\"adddate\":1700000000}]");
+            File.WriteAllText(data, "[{\"title\":\"first\",\"adddate\":1700000000000},{\"title\":\"second\",\"adddate\":1700000000000}]");
             var recommended = new PlaylistRecommendedTableOwner(static _ => Task.FromException<WalkureScoreInput>(new InvalidOperationException("対象外")), new PlaylistOperationNotificationOwner(), static () => new CustomFolderOutputSettingsSnapshot());
             var warnings = new List<string>();
             var owner = new PlaylistExternalSyncOwner(AppHttpClient.Shared, recommended, (_, message) =>
@@ -714,7 +714,7 @@ public sealed class PlaylistExternalFailureBoundaryTests
             Assert.IsTrue(warnings.All(message => message.Contains("source=" + new Uri(header), StringComparison.Ordinal)));
             StringAssert.Contains(warnings[0], "document=header"); StringAssert.Contains(warnings[0], " original invalid ");
             StringAssert.Contains(warnings[1], "document=data"); StringAssert.Contains(warnings[1], "uri=" + new Uri(data));
-            StringAssert.Contains(warnings[1], "1700000000"); StringAssert.Contains(warnings[1], "Integer");
+            StringAssert.Contains(warnings[1], "1700000000000"); StringAssert.Contains(warnings[1], "Integer");
             StringAssert.Contains(warnings[1], "\"count\":2"); StringAssert.Contains(warnings[1], "\"firstIndex\":0");
         }
         finally { Directory.Delete(directory, recursive: true); }

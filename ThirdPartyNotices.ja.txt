@@ -1,6 +1,6 @@
 BeMusicSeeker サードパーティ・ノーティス
 
-最終更新: 2026-11-16
+最終更新: 2026-12-08
 適用範囲: 現行の .NET 10 x64 プロジェクトによって参照され、self-contained x64 publish/package 出力、native/、および BeMusicSeeker/Assets/ 下で配布されるサードパーティ製ファイル。
 
 ステータスの凡例:
@@ -311,6 +311,17 @@ NET10で保持するx64セット: bass_fx.dll 2.4.12.6（API 0x02040C06、SHA-25
 再配布条件: 上流の著作権表示と MIT ライセンス全文を同梱します。
 
 ================================================================================
+25) Tomlyn
+================================================================================
+ステータス: GREEN
+コンポーネント: Tomlyn 2.11.1（Tomlyn.dll、BeMusicSeeker.exe に内包）
+著作権表示: Copyright (c) 2019-2026, Alexandre Mutel
+ライセンス: BSD 2-Clause
+ソース: https://www.nuget.org/packages/Tomlyn/2.11.1
+ライセンス本文: third_party/licenses/25-Tomlyn-BSD-2-Clause.txt
+再配布条件: 上流の著作権表示と BSD 2-Clause ライセンス全文を同梱します。
+
+================================================================================
 GitHub リリース準備状況におけるアクション・サマリー
 ================================================================================
 直ちに解決しなければならないブロッカー（RED）:
@@ -325,7 +336,7 @@ GitHub リリース準備状況におけるアクション・サマリー
   7z.dll, Livet, NLog, .NET の MIT ランタイム依存関係,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  AngleSharp, bms_vorbis.dll,
+  AngleSharp, Tomlyn, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   フォント "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 
@@ -333,3 +344,28 @@ GitHub リリース準備状況におけるアクション・サマリー
 - 現行リリースは非商用・非収益のエンドユーザー向けです。
 - 将来、商用または収益化する場合はアップストリーム条項を再確認します。
   これは現行のYELLOW理由ではありません。
+
+================================================================================
+26) FFmpeg 9.1（Windows x64 動画復号用共有ライブラリ）
+================================================================================
+ステータス: GREEN
+コンポーネント: libs/x64/avcodec-63.dll、avformat-63.dll、avutil-61.dll、swscale-10.dll
+著作権: FFmpeg の貢献者（ソース内の CREDITS と各ファイルの著作権表示を参照）
+ライセンス: GNU Lesser General Public License バージョン 2.1 以降（LGPL-2.1-or-later）
+ライセンス本文: third_party/licenses/03-LGPL-2.1.txt
+配布元のソース: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+対応ソース: 入手したアプリと同じタグの GitHub リリースの Assets から
+  ffmpeg-9.1-source.zip をダウンロードしてください。
+  https://github.com/Neeted/bemusicseeker-unofficial-fork/releases
+  ZIP に無改変の third_party/ffmpeg/ffmpeg-9.1.tar.xz が入っています。
+  再ビルド手順、差し替え方法、構成、各 DLL のバージョンとハッシュは、
+  ZIP 内の third_party/ffmpeg/README.md を参照してください。
+再配布時の注意:
+- BeMusicSeeker は bms_video.dll を介して FFmpeg のライブラリを動的リンクで使用します。
+  利用者は4本の FFmpeg DLL をインターフェース互換のビルドに差し替えられます。
+  利用者自身の使用を目的とする改変と、その改変のデバッグに必要なリバースエンジニアリングが認められています。
+- 本ソフトウェアの一部は Independent JPEG Group の成果に基づきます。
+  同グループ由来の jfdctfst.c、jfdctint_template.c、jrevdct.c は FFmpeg の配布元の版を使用しています。
+  著作権とライセンスは各ファイルの冒頭を参照してください。
+- DLL には MinGW-w64 ランタイムの一部が含まれます。
+  著作権とライセンスは third_party/licenses/26-MinGW-w64-runtime.txt を参照してください。

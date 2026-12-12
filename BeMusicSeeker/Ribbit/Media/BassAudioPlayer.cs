@@ -1705,6 +1705,12 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         return default;
     }
 
+    /// <summary>BASS_FXのシーケンス長です。BMSの先行予約でも同じ値を使います。</summary>
+    internal const int TempoSequenceMilliseconds = 33;
+
+    /// <summary>BASS_FXのシーク幅です。BMSの先行予約でも同じ値を使います。</summary>
+    internal const int TempoSeekWindowMilliseconds = 10;
+
     /// <summary>Updates the active output graph to play at the requested tempo.</summary>
     public static void SetTempoChange(float speed, bool changeFreq = false)
     {
@@ -1718,17 +1724,49 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             using (SessionLifecycle.Enter())
             {
-                SetTempoChangeCore(speed, changeFreq, preserveTempoAtUnity: false);
+                if (!SessionLifecycle.IsActive)
+                {
+                    return;
+                }
+                if ((double)speed < 0.05 || speed > 50f)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(speed));
+                }
+                if (speed == 1f)
+                {
+                    ResetTempoChangeCore();
+                    return;
+                }
+                EnsureTempoStream();
+                if (changeFreq)
+                {
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency, speed * GetInputFrequency());
+                }
+                else
+                {
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, 100f * (speed - 1f));
+                }
+                playbackRate = speed;
             }
         }
     }
 
-    /// <summary>BMS再生graphのtempo streamを速度1でも維持して属性を更新します。</summary>
-    internal static void SetBmsTempoChange(float speed)
+    /// <summary>BMSの合流済み出力に速度と音程を適用します。等倍でも同じテンポストリームを維持します。</summary>
+    /// <param name="speed">譜面時間に対する再生速度（0.05〜50倍）です。</param>
+    /// <param name="pitch">独立モードでの元の音程からの半音差（−12〜12）です。</param>
+    /// <param name="linkSpeedAndPitch">連動モードでは速度を周波数に適用し、テンポと音程の補正を中立にします。</param>
+    /// <param name="hasReservedInput">指定時は出力取得を止めた区間で入力の予約完了を判定します。</param>
+    /// <returns>全属性を適用した場合は true、追加予約が必要な場合は false です。</returns>
+    internal static bool SetBmsTempoChange(double speed, double pitch = 0, bool linkSpeedAndPitch = false,
+        Func<bool>? hasReservedInput = null)
     {
-        if ((double)speed < 0.05 || speed > 50f)
+        if (!double.IsFinite(speed) || speed < 0.05d || speed > 50d)
         {
             throw new ArgumentOutOfRangeException(nameof(speed));
+        }
+        if (!double.IsFinite(pitch) || pitch is < -12 or > 12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pitch));
         }
 
         using BassAudioOperationLease operation = Ribbit.Media.Audio.BassAudioRuntime.EnterAudioOperation();
@@ -1736,66 +1774,75 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         {
             if (!SessionLifecycle.IsActive)
             {
-                throw new InvalidOperationException("An active BASS session is required to change BMS playback speed.");
+                throw new InvalidOperationException("An active BASS session is required to change BMS playback tuning.");
             }
-            SetTempoChangeCore(speed, changeFreq: false, preserveTempoAtUnity: true);
+
+            BassAudioSession session = CurrentSession;
+            return session.WithCallbackOutputPull(_ =>
+            {
+                session.ThrowIfCallbackOutputFailed();
+                try
+                {
+                    if (hasReservedInput != null && !hasReservedInput())
+                    {
+                        return false;
+                    }
+                    EnsureTempoStream();
+                    float inputFrequency = GetInputFrequency();
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency,
+                        linkSpeedAndPitch ? (float)(inputFrequency * speed) : inputFrequency);
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, linkSpeedAndPitch ? 0f : (float)(100d * (speed - 1d)));
+                    SetTempoAttribute(tempoChanger, ChannelAttribute.Pitch, linkSpeedAndPitch ? 0f : (float)pitch);
+                    playbackRate = (float)speed;
+                }
+                catch
+                {
+                    // 属性を一部だけ変更した出力を次の取得へ渡さない。
+                    session.TryRecordCallbackOutputFailure(AudioPcmRenderStage.ScheduledPlayback);
+                    throw;
+                }
+                return true;
+            });
         }
     }
 
-    private static void SetTempoChangeCore(float speed, bool changeFreq, bool preserveTempoAtUnity)
+    private static void EnsureTempoStream()
     {
-        if (!SessionLifecycle.IsActive)
+        if (tempoChanger != 0)
         {
             return;
         }
-        if ((double)speed < 0.05 || speed > 50f)
+        BassFlags flags = BassFlags.Decode;
+        switch (DriverType)
         {
-            throw new ArgumentOutOfRangeException("speed");
+            case DeviceDriver.NULL_DEVICE:
+            case DeviceDriver.WASAPI_SHARED:
+            case DeviceDriver.WASAPI_EXCLUSIVE:
+            case DeviceDriver.ASIO:
+                outputMixer = (tempoChanger = BassFx.TempoCreate(inputMixer, flags));
+                if (outputMixer == 0)
+                {
+                    Errors error = Bass.LastError;
+                    throw new Exception("BASS_FX_TempoCreate failed: " + BassNativeErrorFormatter.Format(error));
+                }
+                CurrentSession.TrackOutputHandle(outputMixer);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException();
         }
-        if (speed == 1f && !preserveTempoAtUnity)
+        SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, TempoSequenceMilliseconds);
+        SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, TempoSeekWindowMilliseconds);
+    }
+
+    private static float GetInputFrequency()
+    {
+        if (!Bass.ChannelGetAttribute(inputMixer, ChannelAttribute.Frequency, out float value))
         {
-            ResetTempoChangeCore();
-            return;
+            Errors error = Bass.LastError;
+            throw new InvalidOperationException(
+                "BASS_ChannelGetAttribute(Frequency) failed: " + BassNativeErrorFormatter.Format(error));
         }
-        if (tempoChanger == 0)
-        {
-            BassFlags flags = BassFlags.Decode;
-            switch (DriverType)
-            {
-                case DeviceDriver.NULL_DEVICE:
-                case DeviceDriver.WASAPI_SHARED:
-                case DeviceDriver.WASAPI_EXCLUSIVE:
-                case DeviceDriver.ASIO:
-                    outputMixer = (tempoChanger = BassFx.TempoCreate(inputMixer, flags));
-                    if (outputMixer == 0)
-                    {
-                        Errors error = Bass.LastError;
-                        throw new Exception("BASS_FX_TempoCreate failed: " + BassNativeErrorFormatter.Format(error));
-                    }
-                    CurrentSession.TrackOutputHandle(outputMixer);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException();
-            }
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSequenceMilliseconds, 33f);
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoSeekWindowMilliseconds, 10f);
-        }
-        if (changeFreq)
-        {
-            float value;
-            if (!Bass.ChannelGetAttribute(inputMixer, ChannelAttribute.Frequency, out value))
-            {
-                Errors error = Bass.LastError;
-                throw new InvalidOperationException(
-                    "BASS_ChannelGetAttribute(Frequency) failed: " + BassNativeErrorFormatter.Format(error));
-            }
-            SetTempoAttribute(tempoChanger, ChannelAttribute.TempoFrequency, speed * value);
-        }
-        else
-        {
-            SetTempoAttribute(tempoChanger, ChannelAttribute.Tempo, 100f * (speed - 1f));
-        }
-        playbackRate = speed;
+        return value;
     }
 
     private static void SetTempoAttribute(int handle, ChannelAttribute attribute, float value)

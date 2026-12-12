@@ -19,7 +19,8 @@ public partial class BMSLibrary
     {
         BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
         return new(options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth,
-            options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination);
+            options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination,
+            options.DisableZeroNoteNestedCharts, options.MoveNestedChartsWithMissingAudio);
     }
 
     /// <summary>管理ファイルから実MD5と新規導入候補、入力不良で除外した譜面の集計を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
@@ -102,6 +103,23 @@ public partial class BMSLibrary
             return new(packages, new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth,
                 inspection.ArchiveFormat, source, sourceRoot, emptyReason,
                 excludedChartCount: excludedChartCount, excludedArchiveChartPaths: excludedArchiveChartPaths);
+        }
+        // 手動URLは正式取込みで処理します。自動収集の初回検査だけが、自分で作った展開先をMD5照合前に整理します。
+        if (inspection.ArchiveFormat.HasValue && (policy.DisableZeroNoteNestedCharts || policy.MoveNestedChartsWithMissingAudio))
+        {
+            List<Exception> failures = [];
+            IReadOnlyList<string> registeredRoots = lr2SearchRootSnapshotOwner.CaptureForUpdate(CurrentOptionsSnapshot).RequestedRoots;
+            foreach (ChartPackage package in packages)
+            {
+                if (registeredRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(package.path, root)
+                    || LongPathFileSystem.IsSameOrDescendantDirectoryPath(root, package.path))) { continue; }
+                List<NestedChartAdjustment> adjustments = BmsLibraryPackageInstallService.PlanNestedChartAdjustments(package,
+                    policy.DisableZeroNoteNestedCharts, policy.MoveNestedChartsWithMissingAudio, token);
+                if (adjustments.Count == 0) { continue; }
+                BmsLibraryPackageInstallService.ApplyNestedChartAdjustments(package, adjustments, libraryFileOperationsService,
+                    fileMutationService, targetOnlyFileMutationOptions, token, failures.Add);
+            }
+            if (failures.Count > 0) { throw new AggregateException(failures); }
         }
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 
@@ -11,6 +12,33 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PortableSettingsPersistenceTests
 {
+    /// <summary>旧設定ファイルで本人IR取得とオフライン順位推定がONでも、起動用の順位キャッシュ更新は保存済みの順位設定に従います。</summary>
+    /// <remarks>設定ファイルから起動用のオプションへの読取りを確認します。順位更新の実行条件は起動試験で確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RetiredIrSettingsAllowStartupRankingPreferenceToLoad(bool updateRankingCache)
+    {
+        using var files = new SettingsFiles();
+        const string retiredPersonalIrSetting = "EnableDownloadLr2IrScoreAndDetectUnsent";
+        const string retiredOfflineRankingSetting = "EstimateOfflineScoreRanking";
+        File.WriteAllText(files.Path, $"""
+            <configuration>
+              <userSettings>
+                <BeMusicSeeker.Properties.Settings>
+                  <setting name="{retiredPersonalIrSetting}" serializeAs="String"><value>True</value></setting>
+                  <setting name="{retiredOfflineRankingSetting}" serializeAs="String"><value>True</value></setting>
+                  <setting name="UpdateLr2IrRankingCacheOnStartup" serializeAs="String"><value>{updateRankingCache}</value></setting>
+                </BeMusicSeeker.Properties.Settings>
+              </userSettings>
+            </configuration>
+            """);
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsNull(settings.Properties[retiredPersonalIrSetting]);
+        Assert.IsNull(settings.Properties[retiredOfflineRankingSetting]);
+        Assert.AreEqual(updateRankingCache, BmsLibraryOptionsSnapshot.CreateCurrent(settings).UpdateLr2IrRankingCacheOnStartup);
+    }
+
     /// <summary>局所保存は成功した対象だけを既存readerへ公開し、別wrapperの直近保存・未知キーと、同値保存時の媒体を保持します。</summary>
     [TestMethod]
     public void CommitPublishesOnlySelectedValuesAndKeepsLatestUnrelatedValues()
@@ -432,6 +460,31 @@ public sealed class PortableSettingsPersistenceTests
 
     private static void AssertCollectionSources(Settings settings, params (string Id, bool IsEnabled)[] expected)
         => CollectionAssert.AreEqual(expected, BmsCollectionSource.Decode(settings.BmsCollectionSources).Select(source => (source.Id, source.IsEnabled)).ToArray());
+
+    /// <summary>旧設定の欠損キーは無効化OFF・移動ONで読み、反転した値を新しいreaderと操作スナップショットへ渡します。誤った既定値、二項目の取り違え、捕捉済みの値の更新を検出します。</summary>
+    [TestMethod]
+    public void NestedChartIntakeRoundTripsBothSettings()
+    {
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config());
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsFalse(settings.DisableZeroNoteNestedCharts);
+        Assert.IsTrue(settings.MoveNestedChartsWithMissingAudio);
+        var before = BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+
+        settings.DisableZeroNoteNestedCharts = true;
+        settings.MoveNestedChartsWithMissingAudio = false;
+        settings.Save();
+
+        Settings fresh = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsTrue(fresh.DisableZeroNoteNestedCharts);
+        Assert.IsFalse(fresh.MoveNestedChartsWithMissingAudio);
+        var after = BmsLibraryOptionsSnapshot.CreateCurrent(fresh);
+        Assert.IsTrue(after.DisableZeroNoteNestedCharts);
+        Assert.IsFalse(after.MoveNestedChartsWithMissingAudio);
+        Assert.IsFalse(before.DisableZeroNoteNestedCharts);
+        Assert.IsTrue(before.MoveNestedChartsWithMissingAudio);
+    }
 
     /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>
     // 引数は検査する設定キー。もう一方のキーは既定99のまま変わらないことも確認する。

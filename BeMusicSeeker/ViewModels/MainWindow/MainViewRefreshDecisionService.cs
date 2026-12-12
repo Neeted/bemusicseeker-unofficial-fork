@@ -410,7 +410,7 @@ internal static class MainViewRefreshDecisionService
 
     private static bool IsDisplayRefreshEnough(MainViewDataDependency sortDependency, MainViewDataDependency changedDependency)
     {
-        if (sortDependency == MainViewDataDependency.Unknown || sortDependency == changedDependency)
+        if (sortDependency == MainViewDataDependency.Unknown || (sortDependency & changedDependency) != 0)
         {
             return false;
         }
@@ -434,13 +434,7 @@ internal static class MainViewRefreshDecisionService
                 return false;
         }
 
-        return sortDependency == MainViewDataDependency.IdentitySortKey
-            || sortDependency == MainViewDataDependency.InstallDestination
-            || sortDependency == MainViewDataDependency.ChartInfo
-            || sortDependency == MainViewDataDependency.Score
-            || sortDependency == MainViewDataDependency.Maintenance
-            || sortDependency == MainViewDataDependency.Warning
-            || sortDependency == MainViewDataDependency.ReferenceTables;
+        return sortDependency != MainViewDataDependency.SourceMembership;
     }
 
     private static bool IsScoreSortColumn(string columnName)
@@ -456,9 +450,7 @@ internal static class MainViewRefreshDecisionService
             || string.Equals(columnName, nameof(LibraryChartRow.ranking), StringComparison.Ordinal)
             || string.Equals(columnName, nameof(LibraryChartRow.rankingNum), StringComparison.Ordinal)
             || string.Equals(columnName, nameof(LibraryChartRow.rankingString), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.rankingLastupdate), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.stddevVal), StringComparison.Ordinal)
-            || string.Equals(columnName, nameof(LibraryChartRow.scoreDifficulty), StringComparison.Ordinal);
+            || string.Equals(columnName, nameof(LibraryChartRow.rankingLastupdate), StringComparison.Ordinal);
     }
 
     private static bool IsChartInfoSortColumn(string columnName)

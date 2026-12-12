@@ -80,9 +80,6 @@
   <data name="Details_test_db_read_optimized_pragmas" xml:space="preserve">
     <value>song.dbアクセス最適化PRAGMAを有効にする</value>
   </data>
-  <data name="Details_download_lr2ir_score_and_detect_unsent" xml:space="preserve">
-    <value>LR2IRのスコアをDLしIR未送信を検出する</value>
-  </data>
   <data name="Details_update_lr2ir_ranking_cache_on_startup" xml:space="preserve">
     <value>起動時にLR2IRランキングキャッシュを更新する</value>
   </data>
@@ -106,16 +103,9 @@
 
 再起動後に変更が反映されます</value>
   </data>
-  <data name="Msg_confirm_enable_offline_score_ranking_estimation" xml:space="preserve">
-    <value>LR2IRランキングキャッシュ更新時に、未送信スコアのランキング推定を行います
-ローカルスコアがLR2IR上のスコアより高い譜面では、
-追加でランキングキャッシュXMLを読む場合があります
-
-再起動後に変更が反映されます</value>
-  </data>
   <data name="Msg_confirm_enable_lr2ir_ranking_cache_startup_update" xml:space="preserve">
     <value>起動後にLR2IRランキングキャッシュを更新します
-RANKING/RANK UPDATE/T-SCORE/ΔMAXの表示を更新できますが、
+RANKINGとRANK UPDATEの表示を更新できますが、
 初回構築やLR2ID変更後はCPU/DISK使用率が大きく上昇する可能性があります
 
 再起動後に変更が反映されます</value>
@@ -442,11 +432,6 @@ title:re:^alpha
   <data name="File_scan" xml:space="preserve">
     <value>リソーススキャン</value>
   </data>
-  <data name="Msg_warn_play_temp_install" xml:space="preserve">
-    <value>既にインストールされているBMSファイルを新たに推定先のパスで再生する場合
-LR2をプレイヤーとして使用すると再生できない場合があります
-続行しますか?</value>
-  </data>
   <data name="Msg_merge_bms_destination" xml:space="preserve">
     <value>マージ先（上書きされる場合があります）</value>
   </data>
@@ -460,7 +445,7 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
     <value>7日ごと</value>
   </data>
   <data name="Player_Name_Internal" xml:space="preserve">
-    <value>内蔵プレイヤー (音声のみ)</value>
+    <value>内蔵プレイヤー</value>
   </data>
   <data name="Target" xml:space="preserve">
     <value>対象</value>
@@ -679,9 +664,6 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Estimate_install_loc" xml:space="preserve">
     <value>インストール先を推定</value>
   </data>
-  <data name="Tooltip_score_unsent" xml:space="preserve">
-    <value>スコア未送信</value>
-  </data>
   <data name="Language" xml:space="preserve">
     <value>言語</value>
   </data>
@@ -710,7 +692,25 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
     <value>カスタムフォルダ</value>
   </data>
   <data name="Player_Internal_desc" xml:space="preserve">
-    <value>※オーディオ設定で設定してください。</value>
+    <value>再生パネルを拡大すると譜面を表示できます。表示はプレイヤー設定から、音声出力はオーディオ設定から調整できます。</value>
+  </data>
+  <data name="Playback_expanded_view" xml:space="preserve">
+    <value>パネル拡大時の表示</value>
+  </data>
+  <data name="Playback_expanded_view_bms_player" xml:space="preserve">
+    <value>BMSプレイヤー</value>
+  </data>
+  <data name="Playback_expanded_view_sound_only" xml:space="preserve">
+    <value>音声のみ</value>
+  </data>
+  <data name="Playback_expanded_view_description" xml:space="preserve">
+    <value>譜面の再生中にパネルを拡大したとき、譜面を表示するか、画像のみを表示するかを選びます。</value>
+  </data>
+  <data name="Settings_playback_auto_toggle_panel" xml:space="preserve">
+    <value>自動でパネルを開閉する</value>
+  </data>
+  <data name="Settings_playback_auto_toggle_panel_description" xml:space="preserve">
+    <value>内蔵プレイヤーで再生を始めるとパネルを開き、再生が終わると閉じます。一時停止や曲の切り替えでは閉じません。</value>
   </data>
   <data name="Advanced_settings" xml:space="preserve">
     <value>詳細設定</value>
@@ -729,9 +729,6 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   </data>
   <data name="Player_BMIIDXView_desc" xml:space="preserve">
     <value>※連続再生はできません</value>
-  </data>
-  <data name="Tooltip_bms_player" xml:space="preserve">
-    <value>BMSプレイヤー</value>
   </data>
   <data name="Msg_conversion_completed" xml:space="preserve">
     <value>変換が完了しました</value>
@@ -767,14 +764,35 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   <data name="Use_LR2_DB" xml:space="preserve">
     <value>LR2と連携する</value>
   </data>
-  <data name="Beatoraja_integration" xml:space="preserve">
-    <value>beatoraja連携</value>
+  <data name="PlayerNameLr2" xml:space="preserve">
+    <value>Lunatic Rave 2</value>
   </data>
   <data name="Import_beatoraja_table_urls_button" xml:space="preserve">
     <value>beatoraja の Table URL をインポートする</value>
   </data>
-  <data name="Use_beatoraja_scoreDB" xml:space="preserve">
-    <value>beatorajaのスコアを読み込む</value>
+  <data name="Player_integration" xml:space="preserve">
+    <value>プレイヤー連携</value>
+  </data>
+  <data name="Score_and_play_history_source" xml:space="preserve">
+    <value>スコア・プレイログの取得元</value>
+  </data>
+  <data name="PlayerNameBmz" xml:space="preserve">
+    <value>BMZ Player</value>
+  </data>
+  <data name="Settings_bmz_data_directory" xml:space="preserve">
+    <value>データフォルダ</value>
+  </data>
+  <data name="Settings_bmz_profile" xml:space="preserve">
+    <value>プロファイル</value>
+  </data>
+  <data name="Error_InvalidBmzDataDirectory" xml:space="preserve">
+    <value>library.db がある BMZ Player のデータフォルダを選択してください。</value>
+  </data>
+  <data name="Error_InvalidBmzProfile" xml:space="preserve">
+    <value>有効な profile.toml と score.db がある BMZ Player のプロファイルを選択してください。</value>
+  </data>
+  <data name="Settings_lr2_score_source_requires_linked_mode" xml:space="preserve">
+    <value>LR2のスコアとプレイログを読み込むには、動作モードをLR2連携にしてください。</value>
   </data>
   <data name="Use_beatoraja_bmt_output" xml:space="preserve">
     <value>.bmtを出力する(難易度表読み込み互換処理)</value>
@@ -905,9 +923,6 @@ LR2をプレイヤーとして使用すると再生できない場合があり�
   </data>
   <data name="Msg_success_playlist_restore" xml:space="preserve">
     <value>バックアップからの復元に成功しました。</value>
-  </data>
-  <data name="Tooltip_image_file" xml:space="preserve">
-    <value>イメージファイル</value>
   </data>
   <data name="FilePath_songDB" xml:space="preserve">
     <value>song.db パス: </value>
@@ -1140,6 +1155,39 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="PlaylistProp_make_root" xml:space="preserve">
     <value>ルートフォルダにする</value>
   </data>
+  <data name="Player_PracticeSetA" xml:space="preserve">
+    <value>A を設定</value>
+  </data>
+  <data name="Player_PracticeSetB" xml:space="preserve">
+    <value>B を設定</value>
+  </data>
+  <data name="Player_PracticeRepeat" xml:space="preserve">
+    <value>A–B ループ</value>
+  </data>
+  <data name="Playback_audio_master" xml:space="preserve">
+    <value>マスター</value>
+  </data>
+  <data name="Playback_audio_key" xml:space="preserve">
+    <value>キー音</value>
+  </data>
+  <data name="Playback_audio_bgm" xml:space="preserve">
+    <value>BGM</value>
+  </data>
+  <data name="Playback_audio_speed" xml:space="preserve">
+    <value>速度</value>
+  </data>
+  <data name="Playback_audio_pitch" xml:space="preserve">
+    <value>音程</value>
+  </data>
+  <data name="Playback_audio_link_speed_pitch" xml:space="preserve">
+    <value>速度と音程を連動</value>
+  </data>
+  <data name="Player_PracticePreviousMeasure" xml:space="preserve">
+    <value>前の小節</value>
+  </data>
+  <data name="Player_PracticeNextMeasure" xml:space="preserve">
+    <value>次の小節</value>
+  </data>
   <data name="Player_Use" xml:space="preserve">
     <value>使用するBMSプレイヤー: </value>
   </data>
@@ -1151,9 +1199,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="PlaylistProp_ftype_alphabet_tooltip" xml:space="preserve">
     <value>曲名の先頭文字をまとめたアルファベット別 ALL フォルダを出力します。</value>
-  </data>
-  <data name="Tooltip_view_mode" xml:space="preserve">
-    <value>表示モード</value>
   </data>
   <data name="DirPath_LR2" xml:space="preserve">
     <value>LR2 ディレクトリ: </value>
@@ -1194,9 +1239,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Msg_failed_playlist_restore" xml:space="preserve">
     <value>バックアップからの復元に失敗しました。
 復元したデータがすでに保存されている可能性があります。プレイリストの状態とエラーの詳細を確認してください。</value>
-  </data>
-  <data name="Details_estimate_offline_score_ranking" xml:space="preserve">
-    <value>オフラインスコアのランキング推定を行う</value>
   </data>
   <data name="Playback" xml:space="preserve">
     <value>再生</value>
@@ -1317,7 +1359,7 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
     <value>補助フォルダ</value>
   </data>
   <data name="PlaylistProp_ftype_etc_tooltip" xml:space="preserve">
-    <value>マイベスト、新規、未送信などの補助的なフォルダを出力します。</value>
+    <value>MY BEST、NEW SONGS、REMOVED SONGS の各フォルダを出力します。</value>
   </data>
   <data name="Player_uBMplay_desc" xml:space="preserve">
     <value>※Windows 8 以降では別ウィンドウで再生します</value>
@@ -1734,6 +1776,15 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Play_history_summary_clear_update" xml:space="preserve">
     <value>クリア</value>
   </data>
+  <data name="Play_history_column_play_clear" xml:space="preserve">
+    <value>プレイランプ</value>
+  </data>
+  <data name="Play_history_column_play_bp" xml:space="preserve">
+    <value>プレイBP</value>
+  </data>
+  <data name="Play_history_column_play_combo" xml:space="preserve">
+    <value>プレイコンボ</value>
+  </data>
   <data name="Play_history_display_target_set_format" xml:space="preserve">
     <value>プリセット: {0}</value>
   </data>
@@ -1902,9 +1953,28 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Record_setting_encoder_tooltip" xml:space="preserve">
     <value>エンコーダの実行ファイルが保存されているディレクトリを指定してください</value>
   </data>
-  <data name="Msg_move_to_other_root" xml:space="preserve">
-    <value>対象の楽曲を別のルートフォルダへ移動します。
-よろしいですか？</value>
+  <data name="MoveDestinationPick" xml:space="preserve">
+    <value>フォルダーを選択…</value>
+  </data>
+  <data name="MoveDestinationConfirm" xml:space="preserve">
+    <value>選択した楽曲のフォルダを次の場所に移動しますか？
+{0}</value>
+  </data>
+  <data name="MoveDestinationOutside" xml:space="preserve">
+    <value>移動先は、登録されたBMSディレクトリか、その配下のフォルダを選んでください。
+{0}</value>
+  </data>
+  <data name="MoveDestinationOwned" xml:space="preserve">
+    <value>所持譜面があるフォルダの中には移動できません。
+{0}</value>
+  </data>
+  <data name="MoveDestinationLink" xml:space="preserve">
+    <value>シンボリックリンクまたはジャンクションを通る場所には移動できません。
+{0}</value>
+  </data>
+  <data name="MoveDestinationUnavailable" xml:space="preserve">
+    <value>移動先のフォルダを確認できません。フォルダが存在し、アクセスできることを確認してください。
+{0}</value>
   </data>
   <data name="Install_desc" xml:space="preserve">
     <value>使用可能文字をShift_JISに制限する</value>
@@ -2092,9 +2162,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="MessageBoxTitle_Confirm" xml:space="preserve">
     <value>確認</value>
   </data>
-  <data name="Error_LR2ScoreDBNotConnected" xml:space="preserve">
-    <value>LR2スコアDBと接続されていません。</value>
-  </data>
   <data name="Warning_AlreadyInstalled" xml:space="preserve">
     <value>インストールされています</value>
   </data>
@@ -2262,6 +2329,9 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Header_InstallDstArtist" xml:space="preserve">
     <value>INSTL DST ARTIST</value>
+  </data>
+  <data name="Header_BpPercent" xml:space="preserve">
+    <value>BP%</value>
   </data>
   <data name="Error_FileNotFound" xml:space="preserve">
     <value>ファイルが見つかりませんでした</value>
@@ -3154,6 +3224,7 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="About_original_credit" xml:space="preserve"><value>Original work: Copyright © 2018 ribbit.xyz</value></data>
   <data name="About_fork_credit" xml:space="preserve"><value>Fork modifications: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ</value></data>
   <data name="About_mit_license_link" xml:space="preserve"><value>MIT ライセンスを表示</value></data>
+  <data name="About_ffmpeg_license_link" xml:space="preserve"><value>FFmpeg のライブラリ（© FFmpeg contributors）を LGPL 2.1 以降の条件で使用しています。ライセンス本文は third_party/licenses/03-LGPL-2.1.txt にあります。入手したアプリと同じタグの GitHub リリースの Assets から ffmpeg-9.1-source.zip をダウンロードしてください。</value></data>
   <data name="About_links" xml:space="preserve"><value>リンク</value></data>
   <data name="About_project_link" xml:space="preserve"><value>プロジェクトページ</value></data>
   <data name="About_original_site_link" xml:space="preserve"><value>オリジナルサイト</value></data>
@@ -3450,8 +3521,11 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Sql_file_exts" xml:space="preserve">
     <value>SQLファイル(*.sql)|*.sql</value>
   </data>
-  <data name="Open_PlaylistHeader" xml:space="preserve">
-    <value>ヘッダーファイルを開く</value>
+  <data name="Open_PlaylistTable" xml:space="preserve">
+    <value>難易度表ファイルを開く</value>
+  </data>
+  <data name="Playlist_table_file_exts" xml:space="preserve">
+    <value>難易度表ファイル (*.json;*.html;*.htm)|*.json;*.html;*.htm|JSONファイル (*.json)|*.json|HTMLファイル (*.html;*.htm)|*.html;*.htm</value>
   </data>
   <data name="Save_PlaylistBackup" xml:space="preserve">
     <value>プレイリストデータを保存</value>
@@ -3491,8 +3565,47 @@ uBMplayが正常に動作するか確認してください。</value>
   <data name="Error_PlaylistPropertiesInvalid" xml:space="preserve">
     <value>プレイリスト名・URI・出力先フォルダ名を確認してください。</value>
   </data>
-  <data name="Error_ScoreViewerRegistrationPartialFailure" xml:space="preserve">
-    <value>譜面ビューアへの登録または状態確認に失敗した譜面があります。詳細はログを確認してください。</value>
+  <data name="Statusbar_progress_score_viewer_registration_copy_format" xml:space="preserve">
+    <value>譜面ビューア登録用のコピー {0}/{1}件</value>
+  </data>
+  <data name="Statusbar_progress_score_viewer_registration_query_format" xml:space="preserve">
+    <value>譜面ビューアの登録状況を照会 {0}/{1}件</value>
+  </data>
+  <data name="Statusbar_progress_score_viewer_registration_upload_format" xml:space="preserve">
+    <value>譜面ビューアへ送信 {0}/{1}件</value>
+  </data>
+  <data name="ScoreViewerUnregisteredCharts" xml:space="preserve">
+    <value>譜面ビューア未登録</value>
+  </data>
+  <data name="RegisterDisplayedScoreViewerCharts" xml:space="preserve">
+    <value>表示譜面をすべて登録</value>
+  </data>
+  <data name="ScoreViewerCatalogueLoading" xml:space="preserve">
+    <value>譜面ビューアの登録状況を取得しています…</value>
+  </data>
+  <data name="Error_ScoreViewerCataloguePreparation" xml:space="preserve">
+    <value>譜面ビューアの未登録一覧を準備できませんでした。この項目をもう一度選択すると再試行できます。</value>
+  </data>
+  <data name="Msg_RegisterDisplayedScoreViewerCandidates" xml:space="preserve">
+    <value>{0} 件の候補の登録状況を確認し、未登録の譜面を送信しますか？</value>
+  </data>
+  <data name="Warn_ScoreViewerExclusionStorage" xml:space="preserve">
+    <value>譜面ビューアの登録除外リストを読み込むか保存する際にエラーが発生しました。今回確認した除外情報は、BeMusicSeeker を終了するまで有効です。</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationBusy" xml:space="preserve">
+    <value>譜面ビューアへの登録を実行中です。現在の登録が終わってから、もう一度実行してください。</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationUnsupportedFormat" xml:space="preserve">
+    <value>譜面ビューアが対応していない譜面が {0} 件あります。</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationFileTooLargeFormat" xml:space="preserve">
+    <value>ファイルサイズ超過 {0} 件</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationInvalidBmsFormat" xml:space="preserve">
+    <value>BMS と認識されないファイル {0} 件</value>
+  </data>
+  <data name="Warn_ScoreViewerRegistrationProcessingFailureFormat" xml:space="preserve">
+    <value>譜面ファイルの準備、登録状況の確認、または送信に失敗した譜面が {0} 件あります。詳細はログを確認してください。</value>
   </data>
   <data name="Error_ScoreViewerRegistrationFailedFormat" xml:space="preserve">
     <value>譜面ビューアへの登録処理に失敗しました。
@@ -3592,7 +3705,7 @@ uBMplayが正常に動作するか確認してください。</value>
     <value>リコメンド (FAILEDを未プレイ扱い)</value>
   </data>
   <data name="Error_RecommendationScoreNotConfigured" xml:space="preserve">
-    <value>スコアDBが設定されていません。一般設定でプレイヤーとスコアDBを選択してください。</value>
+    <value>スコアDBが設定されていません。設定の「プレイヤー連携」で取得元を選んでください。beatorajaを使う場合は同じページでプレイヤーを選び、LR2を使う場合は「一般」で動作モードを「LR2 連携」にしてください。</value>
   </data>
   <data name="Error_RecommendationScoreReadFailed" xml:space="preserve">
     <value>選択中のスコアDBを読み込めませんでした。</value>
@@ -3785,6 +3898,25 @@ uBMplayが正常に動作するか確認してください。</value>
   </data>
   <data name="Play_history_read_failed" xml:space="preserve">
     <value>履歴の取得に失敗しました。</value>
+  </data>
+  <data name="Details_nested_charts_header" xml:space="preserve">
+    <value>サブフォルダにある譜面の扱い</value>
+  </data>
+  <data name="Details_nested_charts_header_description" xml:space="preserve">
+    <value>取り込んだ楽曲パッケージの基点（通常の譜面や音源があるフォルダ）より下のフォルダにある譜面を、サブフォルダ譜面と呼びます。以下の2項目は、使用音源が1件以上あるのに、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面に適用します。通常のフォルダを取り込む場合は、元の譜面ファイルを変更します。
+サブフォルダ譜面には「サブフォルダ譜面」の警告が付きます。両方OFFの場合や整理できなかった場合は、音源が見つからない譜面がそのまま残り、作品全体が「自動新規インストールに必要な最低音源充足率」を満たさずに保留で止まることがあります。</value>
+  </data>
+  <data name="Details_disable_zero_note_nested_charts" xml:space="preserve">
+    <value>0ノーツの場合、無効な拡張子 (.bmx/.pmx) にする</value>
+  </data>
+  <data name="Details_disable_zero_note_nested_charts_description" xml:space="preserve">
+    <value>BMS/PMSで可視ノート・ロングノートの記述がない譜面を、元のフォルダのまま無効な拡張子に変更します。BMSONは対象外です。下の移動も有効な場合は、無効化を優先します。</value>
+  </data>
+  <data name="Details_move_nested_charts_with_missing_audio" xml:space="preserve">
+    <value>音源充足率が改善するなら親フォルダに移動する</value>
+  </data>
+  <data name="Details_move_nested_charts_with_missing_audio_description" xml:space="preserve">
+    <value>基点直下へ移すと使用音源が見つかる譜面を、何階層下にあっても基点直下へ移動します。BMSONも対象です。親フォルダを参照する譜面や、移動すると画像・動画などが見つからなくなる譜面は移動しません。</value>
   </data>
   <data name="Details_require_complete_used_resources_for_auto_install" xml:space="preserve">
     <value>自動新規インストールに画像・動画などの使用リソースも要求する</value>
@@ -4095,6 +4227,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_deficiency_page_mark" xml:space="preserve"><value>対応が必要な設定があります</value></data>
   <data name="Settings_bms_candidate_unconfirmed" xml:space="preserve"><value>変更は未確定です。「BMSディレクトリを確定」を押すと保存されます。</value></data>
   <data name="Settings_bms_editor_requires_lr2_root" xml:space="preserve"><value>LR2ディレクトリを設定すると編集できます。</value></data>
+  <data name="Settings_bms_root_short_name_warning_format" xml:space="preserve"><value>BMS ディレクトリ「{0}」は 8.3 形式の短縮名を含むため、同じフォルダを通常の名前で指定した操作とは別の場所として扱われることがあります。通常の名前で登録し直すことをおすすめします（対応は必須ではありません）。</value></data>
   <data name="Settings_new_install_section" xml:space="preserve"><value>新規インストール先</value></data>
   <data name="Settings_new_install_description" xml:space="preserve"><value>BMSを新しく導入するフォルダを、上の一覧から選びます。</value></data>
   <data name="Error_InstallDirNotSelected" xml:space="preserve"><value>新規インストール先を選択してください。</value></data>
@@ -4170,9 +4303,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   </data>
   <data name="Error_PlaylistEntryLevelFormat" xml:space="preserve">
     <value>ENTRY LEVELは小数点をピリオドにした有限数値全体で入力してください（例: -1.5、1e2）。空欄で値を解除できます。</value>
-  </data>
-  <data name="Error_PlaylistJsonDateFormat" xml:space="preserve">
-    <value>{0}の日時が不正です。yyyy-MM-dd、yyyy-MM-ddTHH:mm:ss（小数秒1～7桁、Z/±HH:mmは省略可）、またはyyyy/M/d（H:m:sと±HH:mmは省略可）で元データを訂正し、再実行してください。</value>
   </data>
   <data name="Playlist_reload_processed_label_format" xml:space="preserve">
     <value>{0} {1}/{2}件処理済み</value>
@@ -5037,4 +5167,115 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_setting_range_error_format" xml:space="preserve">
     <value>{0}～{1}の整数で入力してください。</value>
   </data>
+  <data name="Settings_playback_custom_player" xml:space="preserve"><value>任意の外部プレイヤー</value></data>
+  <data name="Settings_playback_legacy_players" xml:space="preserve"><value>プレイヤー (レガシー)</value></data>
+  <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
+  <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
+  <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
+  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。</value></data>
+  <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
+  <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
+  <data name="Lr2PlaybackTimingUnsupportedValue" xml:space="preserve"><value>LR2互換の再生時刻を確定できません（{0}）。</value></data>
+  <data name="Settings_playback_arguments" xml:space="preserve"><value>再生引数</value></data>
+  <data name="Settings_playback_executable_invalid" xml:space="preserve"><value>存在する .exe ファイルを指定してください。</value></data>
+  <data name="Playback_external_requires_internal" xml:space="preserve"><value>この譜面の試聴には INSTL DST への仮配置が必要です。設定の「再生」で内蔵プレイヤーに切り替えると試聴できます。</value></data>
+  <data name="Tooltip_play_external" xml:space="preserve"><value>選択した譜面を別窓で開く</value></data>
+  <data name="Tooltip_mbmplay_previous" xml:space="preserve"><value>前の譜面へ</value></data>
+  <data name="Settings_playback_mbmplay_bmson" xml:space="preserve"><value>bmson も再生する</value></data>
+  <data name="Settings_playback_mbmplay_description" xml:space="preserve"><value>BMS系の譜面を別窓で開きます。bmson 対応版を使う場合は、bmson も有効にできます。再生パネルの前・次・停止ボタンが使えます。</value></data>
+  <data name="Settings_playback_custom_description" xml:space="preserve"><value>BMS系・bmsonの譜面を、指定したプレイヤーの別窓で開きます。</value></data>
+  <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
+  <data name="Playback_viewer_skin" xml:space="preserve"><value>スキン</value></data>
+  <data name="Playback_viewer_play_options" xml:space="preserve"><value>演奏オプション</value></data>
+  <data name="Playback_viewer_note_skin" xml:space="preserve"><value>ノーツ</value></data>
+  <data name="Playback_viewer_pms_note_skin" xml:space="preserve"><value>PMSノーツ</value></data>
+  <data name="Playback_viewer_hit_explosion_skin" xml:space="preserve"><value>通常ボム</value></data>
+  <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LNボム</value></data>
+  <data name="Playback_viewer_skin_simple" xml:space="preserve"><value>Simple</value></data>
+  <data name="Playback_viewer_skin_standard" xml:space="preserve"><value>Original</value></data>
+  <data name="Playback_viewer_skin_none" xml:space="preserve"><value>なし</value></data>
+  <data name="Playback_viewer_skin_default" xml:space="preserve"><value>Default</value></data>
+  <data name="Playback_viewer_skin_pastel" xml:space="preserve"><value>Pastel</value></data>
+  <data name="Playback_viewer_skin_light" xml:space="preserve"><value>Light</value></data>
+  <data name="Playback_viewer_pms_skin_simple" xml:space="preserve"><value>Simple(PMS)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_default" xml:space="preserve"><value>Default (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_simple" xml:space="preserve"><value>Simple (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_pastel" xml:space="preserve"><value>Pastel (beat)</value></data>
+  <data name="Playback_viewer_pms_skin_beat_light" xml:space="preserve"><value>Light (beat)</value></data>
+  <data name="Playback_viewer_skin_ninth" xml:space="preserve"><value>ninth</value></data>
+  <data name="Playback_viewer_skin_smog_star" xml:space="preserve"><value>Smog-Star</value></data>
+  <data name="Playback_viewer_skin_default_static" xml:space="preserve"><value>Default (Not glow)</value></data>
+  <data name="Playback_viewer_skin_tricolor" xml:space="preserve"><value>Tricolor</value></data>
+  <data name="Playback_viewer_skin_tricolor_static" xml:space="preserve"><value>Tricolor (Not glow)</value></data>
+  <data name="Playback_viewer_reroll_left" xml:space="preserve"><value>左の鍵配置を再抽選</value></data>
+  <data name="Playback_viewer_reroll_right" xml:space="preserve"><value>右の鍵配置を再抽選</value></data>
+  <data name="Playback_viewer_split_black" xml:space="preserve"><value>黒鍵</value></data>
+  <data name="Playback_viewer_split_white" xml:space="preserve"><value>白鍵</value></data>
+  <data name="Playback_viewer_mode" xml:space="preserve"><value>表示</value></data>
+  <data name="Playback_viewer_game" xml:space="preserve"><value>演奏</value></data>
+  <data name="Playback_viewer_time" xml:space="preserve"><value>時間軸</value></data>
+  <data name="Playback_viewer_beat" xml:space="preserve"><value>拍軸</value></data>
+  <data name="Playback_viewer_key_width" xml:space="preserve"><value>白鍵幅</value></data>
+  <data name="Playback_viewer_black_key_width" xml:space="preserve"><value>黒鍵幅</value></data>
+  <data name="Playback_viewer_reference_bpm" xml:space="preserve"><value>基準BPM</value></data>
+  <data name="Playback_viewer_bpm_main" xml:space="preserve"><value>MAIN</value></data>
+  <data name="Playback_viewer_bpm_start" xml:space="preserve"><value>START</value></data>
+  <data name="Playback_viewer_bpm_max" xml:space="preserve"><value>MAX</value></data>
+  <data name="Playback_viewer_bpm_min" xml:space="preserve"><value>MIN</value></data>
+  <data name="Playback_viewer_bpm_off" xml:space="preserve"><value>OFF(150)</value></data>
+  <data name="Playback_viewer_left_arrangement" xml:space="preserve"><value>配置</value></data>
+  <data name="Playback_viewer_right_arrangement" xml:space="preserve"><value>DP右</value></data>
+  <data name="Playback_viewer_arrangement_normal" xml:space="preserve"><value>正規</value></data>
+  <data name="Playback_viewer_arrangement_mirror" xml:space="preserve"><value>MIRROR</value></data>
+  <data name="Playback_viewer_arrangement_random" xml:space="preserve"><value>RANDOM</value></data>
+  <data name="Playback_viewer_arrangement_rotational" xml:space="preserve"><value>R-RANDOM</value></data>
+  <data name="Playback_viewer_arrangement_numeric" xml:space="preserve"><value>数値指定</value></data>
+  <data name="Playback_viewer_key_sequence" xml:space="preserve"><value>左から順に元の鍵番号を入力</value></data>
+  <data name="Playback_viewer_playside" xml:space="preserve"><value>プレイサイド</value></data>
+  <data name="Playback_viewer_double_flip" xml:space="preserve"><value>DP FLIP</value></data>
+  <data name="Playback_viewer_held_long" xml:space="preserve"><value>LN保持を強調</value></data>
+  <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボム</value></data>
+  <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービーム</value></data>
+  <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字</value></data>
+  <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グロー</value></data>
+  <data name="Playback_viewer_double_gap" xml:space="preserve"><value>DPの間隔(DIP)</value></data>
+  <data name="Playback_viewer_bomb_diameter" xml:space="preserve"><value>直径(DIP)</value></data>
+  <data name="Playback_viewer_key_beam_length" xml:space="preserve"><value>長さ(DIP)</value></data>
+  <data name="Playback_viewer_judgment_offset_y" xml:space="preserve"><value>上下補正(DIP)</value></data>
+  <data name="Playback_viewer_judgment_scale" xml:space="preserve"><value>倍率(%)</value></data>
+  <data name="Playback_viewer_great" xml:space="preserve"><value>GREAT</value></data>
+  <data name="Playback_viewer_cool" xml:space="preserve"><value>COOL!!</value></data>
+  <data name="Playback_viewer_scratch_width" xml:space="preserve"><value>皿幅</value></data>
+  <data name="Playback_viewer_note_width" xml:space="preserve"><value>ノーツ幅</value></data>
+  <data name="Playback_viewer_note_thickness" xml:space="preserve"><value>ノーツ厚さ</value></data>
+  <data name="Playback_viewer_lane_line" xml:space="preserve"><value>境界線</value></data>
+  <data name="Playback_viewer_lane_background_intensity" xml:space="preserve"><value>レーン背景色の濃さ</value></data>
+  <data name="Playback_viewer_lane_line_intensity" xml:space="preserve"><value>境界線の濃さ</value></data>
+  <data name="Playback_viewer_measure_line" xml:space="preserve"><value>小節線</value></data>
+  <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線</value></data>
+  <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線</value></data>
+  <data name="Playback_viewer_view_height" xml:space="preserve"><value>レーン高</value></data>
+  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置</value></data>
+  <data name="Playback_viewer_game_travel" xml:space="preserve"><value>ノーツ表示時間(ms,緑数字)</value></data>
+  <data name="Playback_viewer_green_number" xml:space="preserve"><value>緑数字</value></data>
+  <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
+  <data name="Playback_viewer_bpm" xml:space="preserve"><value>BPM変化</value></data>
+  <data name="Playback_viewer_scroll" xml:space="preserve"><value>SCROLL変化</value></data>
+  <data name="Playback_viewer_stop" xml:space="preserve"><value>STOP</value></data>
+  <data name="Playback_viewer_invisible" xml:space="preserve"><value>不可視ノーツ</value></data>
+  <data name="PlaybackViewerShowBga" xml:space="preserve"><value>BGA</value></data>
+  <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
+  <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
+  <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
+  <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
+  <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
+  <data name="Playback_viewer_speed_lines" xml:space="preserve"><value>速度線</value></data>
+  <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>縦横比</value></data>
+  <data name="Playback_viewer_bga_square" xml:space="preserve"><value>正方形</value></data>
+  <data name="Playback_viewer_bga_position" xml:space="preserve"><value>位置</value></data>
+  <data name="Playback_viewer_position_right" xml:space="preserve"><value>右</value></data>
+  <data name="Playback_viewer_position_left" xml:space="preserve"><value>左</value></data>
+  <data name="Playback_viewer_outer_transparency" xml:space="preserve"><value>外側背景の透明度(%)</value></data>
+  <data name="Playback_viewer_failed" xml:space="preserve"><value>譜面を表示できませんでした。</value></data>
+  <data name="Playback_viewer_density_failed" xml:space="preserve"><value>ノーツ密度を表示できませんでした。</value></data>
 </root>

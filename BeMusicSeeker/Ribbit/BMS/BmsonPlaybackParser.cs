@@ -24,7 +24,7 @@ public sealed class InvalidBmsonFileException : Exception
 }
 
 /// <summary>chart_infoから独立した、十進字句と全曲pulseに基づくbmson再生parserです。</summary>
-internal static class BmsonPlaybackParser
+internal static partial class BmsonPlaybackParser
 {
     private static readonly Regex NumberStringSyntax = new(@"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant);
 
@@ -74,6 +74,11 @@ internal static class BmsonPlaybackParser
             resolution = 240;
         }
 
+        string modeHint = Get(info, "mode_hint").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
+            ? "beat-7k" : Text(Get(info, "mode_hint"));
+        PlaybackLaneMode displayMode = GetDisplayMode(modeHint);
+        PlaybackNoteKind commonLongKind = ReadLongKind(Get(info, "ln_type"), PlaybackNoteKind.Long);
+        Fraction pulseResolution = new(resolution, BigInteger.One);
         Fraction initialBpm = Positive(Number(Alias(info, "init_bpm", "initBPM")), "initial BPM");
         Fraction minBpm = initialBpm, maxBpm = initialBpm;
         var boundaries = new SortedDictionary<BigInteger, Boundary>();
@@ -125,10 +130,10 @@ internal static class BmsonPlaybackParser
         PlaybackTime clock = default;
         BigInteger previousPulse = 0;
         Fraction effectiveBpm = initialBpm;
-        Fraction Ticks(Fraction pulses, Fraction bpm) => pulses * 600000000 / (new Fraction(resolution, BigInteger.One) * bpm);
+
         foreach ((BigInteger pulse, Boundary boundary) in boundaries)
         {
-            clock += PlaybackTime.FromTicks(Ticks(new Fraction(pulse - previousPulse, BigInteger.One), effectiveBpm));
+            clock += PlaybackTime.FromTicks(Ticks(pulseResolution, new Fraction(pulse - previousPulse, BigInteger.One), effectiveBpm));
             _ = clock.ToTimeSpan();
             PlaybackTime arrival = clock;
             if (boundary.Bpm is Fraction bpm)
@@ -136,7 +141,7 @@ internal static class BmsonPlaybackParser
                 effectiveBpm = bpm;
                 controls.Add(new PlaybackControl(arrival, PlaybackControlKind.Bpm, bpm.ToDouble(), default));
             }
-            var stop = PlaybackTime.FromTicks(Ticks(boundary.Stop, effectiveBpm));
+            var stop = PlaybackTime.FromTicks(Ticks(pulseResolution, boundary.Stop, effectiveBpm));
             if (stop.Subticks.Sign > 0)
             {
                 controls.Add(new PlaybackControl(arrival, PlaybackControlKind.Stop, 0, stop));
@@ -144,30 +149,10 @@ internal static class BmsonPlaybackParser
 
             clock += stop;
             _ = clock.ToTimeSpan();
-            anchors.Add(new Anchor(pulse, arrival, clock, effectiveBpm));
+            anchors.Add(new Anchor(pulse, arrival, clock, effectiveBpm, boundary.Bpm.HasValue));
             previousPulse = pulse;
         }
-        PlaybackTime TimeAt(BigInteger pulse)
-        {
-            int low = 0, high = anchors.Count;
-            while (low < high)
-            {
-                int middle = low + (high - low) / 2;
-                if (anchors[middle].Pulse <= pulse)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle;
-                }
-            }
-            Anchor anchor = anchors[low - 1];
-            PlaybackTime time = pulse == anchor.Pulse ? anchor.Arrival
-                : anchor.Departure + PlaybackTime.FromTicks(Ticks(new Fraction(pulse - anchor.Pulse, BigInteger.One), anchor.Bpm));
-            _ = time.ToTimeSpan();
-            return time;
-        }
+        var pulseClock = new PulseClock(pulseResolution, anchors);
         var resources = new List<string>();
         var audio = new List<PlaybackAudioEvent>();
         var playableByLane = new Dictionary<BigInteger, SortedSet<ProgressNote>>();
@@ -206,7 +191,7 @@ internal static class BmsonPlaybackParser
             RequireObject(channel);
             int resourceIndex = resources.Count;
             resources.Add(Text(Get(channel, "name")));
-            var groups = new SortedDictionary<BigInteger, bool>();
+            var groups = new SortedDictionary<BigInteger, (bool Continues, bool HasKey)>();
             var playable = new List<(BigInteger Lane, ProgressNote Note)>();
             foreach (JsonElement note in Array(Get(channel, "notes")))
             {
@@ -215,11 +200,15 @@ internal static class BmsonPlaybackParser
                 BigInteger length = Position(Get(note, "l"), 0);
                 BigInteger x = Integer(Get(note, "x"), 0, allowNull: true);
                 bool continuation = Boolean(Get(note, "c"));
-                groups[y] = groups.TryGetValue(y, out bool existing) ? existing && continuation : continuation;
+                bool hasKey = x > 0;
+                groups[y] = groups.TryGetValue(y, out (bool Continues, bool HasKey) existing)
+                    ? (existing.Continues && continuation, existing.HasKey || hasKey)
+                    : (continuation, hasKey);
                 lastPulse = BigInteger.Max(lastPulse, y + length);
-                if (x > 0 && !Boolean(Get(note, "up")))
+                if (hasKey && !Boolean(Get(note, "up")))
                 {
-                    playable.Add((x, new ProgressNote(y, length)));
+                    PlaybackNoteKind kind = length.IsZero ? PlaybackNoteKind.Normal : ReadLongKind(Get(note, "t"), commonLongKind);
+                    playable.Add((x, new ProgressNote(y, length, kind)));
                 }
             }
             // channel順を保ち、channel内だけyでstableに登録します。音声groupの採否には使いません。
@@ -228,62 +217,85 @@ internal static class BmsonPlaybackParser
                 RegisterPlayable(lane, note);
             }
 
-            KeyValuePair<BigInteger, bool>[] values = groups.ToArray();
+            KeyValuePair<BigInteger, (bool Continues, bool HasKey)>[] values = groups.ToArray();
             PlaybackTime restartTime = default;
             for (int i = 0; i < values.Length; i++)
             {
-                PlaybackTime time = TimeAt(values[i].Key);
-                if (i == 0 || !values[i].Value)
+                PlaybackTime time = pulseClock.TimeAt(values[i].Key);
+                if (i == 0 || !values[i].Value.Continues)
                 {
                     restartTime = time;
                 }
 
-                PlaybackTime? end = i + 1 < values.Length && values[i + 1].Value ? TimeAt(values[i + 1].Key) : null;
+                PlaybackTime? end = i + 1 < values.Length && values[i + 1].Value.Continues
+                    ? pulseClock.TimeAt(values[i + 1].Key) : null;
+                BmsAudioRole role = values[i].Value.HasKey ? BmsAudioRole.Key : BmsAudioRole.Bgm;
                 audio.Add(new PlaybackAudioEvent(resourceIndex, time, time - restartTime,
-                    end is PlaybackTime finite ? finite - restartTime : null, end, stableOrder++));
+                    end is PlaybackTime finite ? finite - restartTime : null, end, stableOrder++, role));
             }
         }
         var countPositions = new List<BigInteger>();
-        foreach (ProgressNote note in playableByLane.Values.SelectMany(notes => notes))
+        var displayNotes = new List<DisplayNote>();
+        foreach ((BigInteger x, SortedSet<ProgressNote> notes) in playableByLane)
         {
-            countPositions.Add(note.Head);
-            if (note.Length > 0)
+            int lane = GetDisplayLane(displayMode, x);
+            foreach (ProgressNote note in notes)
             {
-                countPositions.Add(note.Head + note.Length);
+                BigInteger end = note.Head + note.Length;
+                countPositions.Add(note.Head);
+                if (note.Length > 0)
+                {
+                    countPositions.Add(end);
+                }
+
+                if (lane != 0)
+                {
+                    displayNotes.Add(new DisplayNote(lane, note.Kind, note.Head, end));
+                }
             }
         }
         // release layerは既存のLN終端へ対応する表示情報であり、追加判定位置を生成しません。
         JsonElement lines = Get(root, "lines");
+        List<BigInteger>? displayLines = null;
+        int generatedLineCount = 0;
         if (lines.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
         {
             BigInteger step = resolution * 4;
-            int count = checked((int)(lastPulse / step));
-            for (int i = 1; i <= count; i++)
+            generatedLineCount = checked((int)(lastPulse / step));
+            controls.Add(new PlaybackControl(pulseClock.TimeAt(BigInteger.Zero), PlaybackControlKind.InitialBarLine, 0, default));
+            for (int i = 1; i <= generatedLineCount; i++)
             {
-                controls.Add(new PlaybackControl(TimeAt(step * i), PlaybackControlKind.BarLine, 0, default));
+                controls.Add(new PlaybackControl(pulseClock.TimeAt(step * i), PlaybackControlKind.BarLine, 0, default));
             }
         }
         else
         {
+            displayLines = [];
             foreach (JsonElement line in Array(lines))
             {
                 BigInteger y = Position(Get(line, "y"));
                 lastPulse = BigInteger.Max(lastPulse, y);
-                controls.Add(new PlaybackControl(TimeAt(y), y.IsZero ? PlaybackControlKind.InitialBarLine : PlaybackControlKind.BarLine, 0, default));
+                controls.Add(new PlaybackControl(pulseClock.TimeAt(y), y.IsZero ? PlaybackControlKind.InitialBarLine : PlaybackControlKind.BarLine, 0, default));
+                displayLines.Add(y);
             }
+            displayLines.Sort();
         }
-        PlaybackTime durationTime = TimeAt(lastPulse);
+        PlaybackTime durationTime = pulseClock.TimeAt(lastPulse);
         if (clock.CompareTo(durationTime) > 0)
         {
             durationTime = clock;
         }
 
+        ReadDisplayNotes(root, "key_channels", PlaybackNoteKind.Invisible, displayMode, displayNotes);
+        ReadDisplayNotes(root, "mine_channels", PlaybackNoteKind.Mine, displayMode, displayNotes);
+        var display = new DisplaySource(displayMode, initialBpm.ToDouble(), pulseClock, displayNotes.ToArray(),
+            displayLines?.ToArray(), generatedLineCount, ReadDisplayScrolls(root), ReadDisplayBga(Get(root, "bga")));
         var chart = new PlaybackChart(path, hash, Text(Get(info, "title")), Text(Get(info, "subtitle")),
             Text(Get(info, "artist")), string.Join(" ", Array(Get(info, "subartists")).Select(Text)), Text(Get(info, "genre")),
             initialBpm, minBpm, maxBpm, OptionalNumber(Get(info, "total"), 100).ToDouble(),
-            Get(info, "mode_hint").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? "beat-7k" : Text(Get(info, "mode_hint")),
-            durationTime, resources.ToArray(), audio.OrderBy(item => item.Start).ThenBy(item => item.StableOrder).ToArray(),
-            controls.OrderBy(item => item.Time).ToArray(), countPositions.Select(TimeAt).Order().ToArray());
+            modeHint, durationTime, resources.ToArray(), audio.OrderBy(item => item.Start).ThenBy(item => item.StableOrder).ToArray(),
+            controls.OrderBy(item => item.Time).ToArray(), countPositions.Select(pulseClock.TimeAt).Order().ToArray(),
+            createDisplayData: display.Create, createBgaTimeline: display.CreateBgaTimeline);
         if (ignoredPlayableNotes > 0)
         {
             NLogWrapper.GetLogger(nameof(BmsonPlaybackParser)).Warn("bmson進行統計の競合ノートを不採用にしました: {IgnoredPlayableNotes}", ignoredPlayableNotes);
@@ -406,6 +418,38 @@ internal static class BmsonPlaybackParser
     }
     private sealed class Boundary { internal Fraction? Bpm; internal Fraction Stop; }
     /// <summary>解析中だけ保持する採用済みの進行ノートです。head順でLNの範囲衝突を調べ、音声には適用しません。</summary>
-    private sealed record ProgressNote(BigInteger Head, BigInteger Length);
-    private readonly record struct Anchor(BigInteger Pulse, PlaybackTime Arrival, PlaybackTime Departure, Fraction Bpm);
+    private sealed record ProgressNote(BigInteger Head, BigInteger Length, PlaybackNoteKind Kind = PlaybackNoteKind.Normal);
+    private readonly record struct Anchor(BigInteger Pulse, PlaybackTime Arrival, PlaybackTime Departure, Fraction Bpm, bool ChangesBpm);
+
+    private static Fraction Ticks(Fraction resolution, Fraction pulses, Fraction bpm) =>
+        pulses * 600000000 / (resolution * bpm);
+
+    private sealed class PulseClock(Fraction resolution, IReadOnlyList<Anchor> anchors)
+    {
+        internal Fraction Resolution => resolution;
+        internal IReadOnlyList<Anchor> Anchors => anchors;
+        internal PlaybackTime TimeAt(BigInteger pulse) => TimeAt(pulse, out _);
+        internal PlaybackTime TimeAt(BigInteger pulse, out Fraction bpm)
+        {
+            int low = 0, high = anchors.Count;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (anchors[middle].Pulse <= pulse)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            Anchor anchor = anchors[low - 1];
+            bpm = anchor.Bpm;
+            PlaybackTime time = pulse == anchor.Pulse ? anchor.Arrival
+                : anchor.Departure + PlaybackTime.FromTicks(Ticks(resolution, new Fraction(pulse - anchor.Pulse, BigInteger.One), anchor.Bpm));
+            _ = time.ToTimeSpan();
+            return time;
+        }
+    }
 }

@@ -14,6 +14,59 @@ public sealed class PlaylistLampAggregationTests
 
     private static readonly DateTime ScoreUpdatedAt = new(2026, 8, 28, 2, 3, 4, DateTimeKind.Utc);
 
+    /// <summary>
+    /// BMZの各指標を独立に数え、プレイ未確認の所属を未プレイに含めず、記録済みの0点はFと平均EX率に入れます。
+    /// 欠損のNP・Fへの置換、判明した件数による分母の縮小、MD5での代替照合を検出します。
+    /// </summary>
+    [TestMethod]
+    public void Aggregate_BmzCountsKnownIndicatorsAndKeepsAllMembershipsInDenominators()
+    {
+        var scores = new PlaylistLampScoreSnapshot(
+            ActiveScoreSource.Bmz, ScoreTableLoadStatus.Loaded, 1, 1, ScoreUpdatedAt,
+            scoresByHash: new Dictionary<string, PlaylistLampScore>
+            {
+                ["md5"] = Score("md5", "", ClearType.HARD, RankType.AAA, perfect: 100)
+            },
+            scoresBySha256: new Dictionary<string, PlaylistLampScore>
+            {
+                ["lamp-only"] = PlaylistLampScore.FromBmzObservation("lamp-only", ClearType.L_ASSIST, null, null),
+                ["ex-only"] = PlaylistLampScore.FromBmzObservation("ex-only", null, 160, 100),
+                ["observed"] = PlaylistLampScore.FromBmzObservation("observed", null, null, null),
+                ["zero"] = PlaylistLampScore.FromBmzObservation("zero", ClearType.NO_PLAY, 0, 100),
+                ["unknown"] = PlaylistLampScore.UnknownHistory
+            });
+        PlaylistLampAggregationResult result = Aggregate("bmz", ["folder", "other"],
+            [
+                Entry("folder", "lamp-only", true, sha256: "lamp-only"),
+                Entry("folder", "ex-only", false, sha256: "ex-only"),
+                Entry("folder", "observed", false, sha256: "observed"),
+                Entry("folder", "zero", true, sha256: "zero"),
+                Entry("folder", "unknown", true, sha256: "unknown"),
+                Entry("other", "unplayed", false, md5: "md5")
+            ],
+            scores);
+
+        Assert.AreEqual(6, result.Statistics.TotalCount);
+        Assert.AreEqual(4, result.Statistics.PlayedCount);
+        Assert.AreEqual(1, result.Statistics.UnplayedCount);
+        Assert.AreEqual(4d / 6d, result.Statistics.PlayRate);
+        Assert.AreEqual(1d / 6d, result.Statistics.ClearRate);
+        Assert.AreEqual(0.4d, result.Statistics.AverageExRate);
+        Assert.AreEqual(3, result.ClearSegments.Sum(segment => segment.Count));
+        Assert.AreEqual(3, result.RankSegments.Sum(segment => segment.Count));
+        Assert.AreEqual(2, result.ClearSegments.Single(segment => segment.ClearCategory == PlaylistLampClearCategory.NP).Count);
+        Assert.AreEqual(1, result.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.NP).Count);
+        Assert.AreEqual(1, result.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.F).Count);
+
+        PlaylistLampFolderRow folder = result.FolderRows.Single(row => row.FolderName == "folder");
+        Assert.AreEqual(1, folder.ClearSegments.Single(segment => segment.ClearCategory == PlaylistLampClearCategory.ASSIST).Count);
+        PlaylistLampSegment rank = folder.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.AA);
+        Assert.AreEqual(1, rank.Count);
+        Assert.AreEqual(5, rank.Denominator);
+        Assert.AreEqual(20d, rank.Percentage);
+        Assert.IsTrue(result.RankSegments.All(segment => segment.Denominator == 6));
+    }
+
     /// <summary>同じ実譜面の別保存所属は成績を各一件と数え、同一所属の再配送だけを除きます。80%二所属と20%一所属の平均を60%に保ちます。</summary>
     [TestMethod]
     public void Aggregate_WeightsSavedMembershipsRatherThanResolvedCharts()
@@ -199,8 +252,7 @@ public sealed class PlaylistLampAggregationTests
                 RankType.MAX,
                 100,
                 0,
-                100,
-                1));
+                100));
         PlaylistLampEntrySnapshot[] entries = new[]
         {
             Entry("z", "chart-1", owned: true, sha256: "a"),
@@ -462,7 +514,7 @@ public sealed class PlaylistLampAggregationTests
         int perfect = 0,
         int totalNotes = 100)
     {
-        return new PlaylistLampScore(hash, sha256, clear, rank, perfect, 0, totalNotes, 1);
+        return new PlaylistLampScore(hash, sha256, clear, rank, perfect, 0, totalNotes);
     }
 
     private static PlaylistLampScoreSnapshot CreateScoreSnapshot(

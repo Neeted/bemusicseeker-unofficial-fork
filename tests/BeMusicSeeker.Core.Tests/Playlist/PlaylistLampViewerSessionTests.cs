@@ -385,7 +385,7 @@ public sealed class PlaylistLampViewerSessionTests
                 md5: hash,
                 resolvedMd5: hash,
                 resolvedPath: "C:/charts/" + hash + ".bms"));
-            scoresByHash[hash] = new PlaylistLampScore(hash, "", ClearType.CLEAR, RankType.A, 100, 0, 100, 1);
+            scoresByHash[hash] = new PlaylistLampScore(hash, "", ClearType.CLEAR, RankType.A, 100, 0, 100);
         }
         scoreSnapshot ??= new PlaylistLampScoreSnapshot(
             ActiveScoreSource.Lr2,

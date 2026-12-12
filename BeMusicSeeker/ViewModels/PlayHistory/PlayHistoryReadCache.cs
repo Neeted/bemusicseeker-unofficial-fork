@@ -19,12 +19,15 @@ internal sealed class PlayHistoryReadCache
     }
 
     /// <summary>最新一組の純派生索引です。rawの複製や取得世代の台帳は持ちません。</summary>
-    private sealed record PeriodIndexProjection(WeakReference<ScorePlayHistorySnapshot> Source, Lr2PlayHistoryPeriodIndexResult Lr2 = null, BeatorajaPlayHistoryPeriodIndexResult Beatoraja = null)
+    private sealed record PeriodIndexProjection(WeakReference<ScorePlayHistorySnapshot> Source, PeriodIndexResult Result)
     {
         /// <summary>キーのために旧rawを生存させず、現在の取得組とだけ参照照合します。</summary>
         internal bool IsSameSource(ScorePlayHistorySnapshot snapshot)
             => snapshot != null && Source.TryGetTarget(out ScorePlayHistorySnapshot captured) && ReferenceEquals(captured, snapshot);
     }
+
+    /// <summary>ローカル日別の代表時刻と、生成時の診断を保持します。</summary>
+    internal sealed record PeriodIndexResult(IReadOnlyList<long> PlayedAtUnixSeconds, IReadOnlyList<PlayHistoryDiagnostic> Diagnostics);
 
     /// <summary>同じ取得組のLR2全行に通常一覧のスキーマ条件と期間条件を適用します。</summary>
     internal Lr2PlayHistoryReadResult ReadLr2(ScorePlayHistorySnapshot snapshot, Lr2PlayHistoryReadRequest request, CancellationToken cancellationToken, out bool cacheHit)
@@ -43,54 +46,40 @@ internal sealed class PlayHistoryReadCache
         return FilterBeatoraja(snapshot?.Beatoraja, request);
     }
 
-    /// <summary>取得済みの単曲確定行から日索引を作ります。</summary>
-    internal Lr2PlayHistoryPeriodIndexResult ReadLr2PeriodIndex(ScorePlayHistorySnapshot snapshot, Lr2PlayHistoryPeriodIndexRequest request, CancellationToken cancellationToken, out bool cacheHit)
+    /// <summary>取得済みのBMZ単曲プレイの参照を保持したまま期間投影します。</summary>
+    internal IReadOnlyList<BmzPlayHistoryRecord> ReadBmz(ScorePlayHistorySnapshot snapshot, PlayHistoryPeriodRequest request, CancellationToken cancellationToken, out bool cacheHit)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (periodIndexGate)
-        {
-            cacheHit = true;
-            if (periodIndex?.IsSameSource(snapshot) == true && periodIndex.Lr2 != null)
-            {
-                return periodIndex.Lr2;
-            }
-            Lr2PlayHistoryReadResult read = ReadLr2(snapshot, new Lr2PlayHistoryReadRequest
-            {
-                ScoreDbPath = request?.ScoreDbPath,
-                IsLr2LinkedProfile = request?.IsLr2LinkedProfile ?? true
-            }, cancellationToken, out _);
-            Lr2PlayHistoryPeriodIndexResult result;
-            try
-            {
-                result = new(read.SourceProfile, BuildPeriodIndex(read.Rows.Select(row => row.played_at)), read.Diagnostics, read.SchemaStatus);
-            }
-            catch (Exception failure) when (failure is not OutOfMemoryException)
-            {
-                result = new(read.SourceProfile, [], [CreatePeriodIndexFailure(read.SourceProfile, failure)], Lr2PlayHistorySchemaStatus.Unreadable);
-            }
-            periodIndex = new(new(snapshot), Lr2: result);
-            return result;
-        }
+        cacheHit = true;
+        return FilterFinalizedRows(snapshot?.Bmz?.Rows ?? [], row => row.PlayedAt,
+            request.FinalizationFilter, request.PlayedAtFromInclusive, request.PlayedAtToExclusive);
     }
 
-    /// <summary>同じ取得組のbeatoraja単曲行から日索引を作ります。</summary>
-    internal BeatorajaPlayHistoryPeriodIndexResult ReadBeatorajaPeriodIndex(ScorePlayHistorySnapshot snapshot, BeatorajaPlayHistoryPeriodIndexRequest request, CancellationToken cancellationToken, out bool cacheHit)
+    /// <summary>取得組で選んだ出所の全期間の単曲確定行から、日索引を共有します。</summary>
+    internal PeriodIndexResult ReadPeriodIndex(ScorePlayHistorySnapshot snapshot, CancellationToken cancellationToken, out bool cacheHit)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (periodIndexGate)
         {
             cacheHit = true;
-            if (periodIndex?.IsSameSource(snapshot) == true && periodIndex.Beatoraja != null)
+            if (periodIndex?.IsSameSource(snapshot) == true)
             {
-                return periodIndex.Beatoraja;
+                return periodIndex.Result;
             }
-            BeatorajaPlayHistoryReadResult read = ReadBeatoraja(snapshot, new BeatorajaPlayHistoryReadRequest
+
+            PeriodIndexResult result = snapshot?.Provider switch
             {
-                ScoreDbPath = request?.ScoreDbPath,
-                ScoreLogDbPath = request?.ScoreLogDbPath
-            }, cancellationToken, out _);
-            BeatorajaPlayHistoryPeriodIndexResult result = BuildBeatorajaPeriodIndex(read);
-            periodIndex = new(new(snapshot), Beatoraja: result);
+                PlayHistoryProvider.Bmz when snapshot.Bmz is { } bmz
+                    => BuildPeriodIndex(bmz.SourceProfile, bmz.Rows.Select(row => row.PlayedAt), bmz.Diagnostics),
+                PlayHistoryProvider.Beatoraja when snapshot.Beatoraja is { } beatoraja
+                    => BuildPeriodIndex(beatoraja.SourceProfile, beatoraja.Rows.Select(row => row.played_at), beatoraja.Diagnostics),
+                PlayHistoryProvider.Lr2 when snapshot.Lr2 is { } lr2 => BuildLr2PeriodIndex(lr2),
+                _ => new([], [])
+            };
+            if (snapshot != null)
+            {
+                periodIndex = new(new(snapshot), result);
+            }
             return result;
         }
     }
@@ -110,19 +99,30 @@ internal sealed class PlayHistoryReadCache
 
     private static BeatorajaPlayHistoryReadResult FilterBeatoraja(BeatorajaPlayHistoryReadResult source, BeatorajaPlayHistoryReadRequest request)
     {
-        IEnumerable<BeatorajaPlayHistoryRecord> rows = source?.Rows ?? [];
-        if (request.FinalizationFilter == Lr2PlayHistoryFinalizationFilter.UnfinalizedOnly)
-        {
-            rows = [];
-        }
-        rows = rows.Where(row => MatchesPeriod(row.played_at, request.PlayedAtFromInclusive, request.PlayedAtToExclusive));
         return new BeatorajaPlayHistoryReadResult(
-            source?.SourceProfile ?? PlayHistorySourceProfile.Beatoraja(request?.ScoreLogDbPath),
-            IsUnfiltered(request.FinalizationFilter, request.PlayedAtFromInclusive, request.PlayedAtToExclusive) ? source?.Rows ?? [] : [.. rows],
+            source?.SourceProfile ?? PlayHistorySourceProfile.Beatoraja(request.ScoreLogDbPath),
+            FilterFinalizedRows(source?.Rows ?? [], row => row.played_at,
+                request.FinalizationFilter, request.PlayedAtFromInclusive, request.PlayedAtToExclusive),
             source?.Diagnostics ?? [],
             source?.SchemaStatus ?? Lr2PlayHistorySchemaStatus.Unreadable,
             source?.PlayerSnapshots ?? [],
             source?.PlayerSnapshotsAvailable ?? false);
+    }
+
+    private static IReadOnlyList<TRow> FilterFinalizedRows<TRow>(
+        IReadOnlyList<TRow> rows,
+        Func<TRow, long> getPlayedAt,
+        Lr2PlayHistoryFinalizationFilter finalization,
+        long? fromInclusive,
+        long? toExclusive)
+    {
+        if (finalization == Lr2PlayHistoryFinalizationFilter.UnfinalizedOnly)
+        {
+            return [];
+        }
+        return !fromInclusive.HasValue && !toExclusive.HasValue
+            ? rows
+            : [.. rows.Where(row => MatchesPeriod(getPlayedAt(row), fromInclusive, toExclusive))];
     }
 
     private static bool MatchesFinalization(bool finalized, Lr2PlayHistoryFinalizationFilter filter)
@@ -155,17 +155,24 @@ internal sealed class PlayHistoryReadCache
         return [.. latestByLocalDate.Values.OrderByDescending(playedAt => playedAt)];
     }
 
-    private static BeatorajaPlayHistoryPeriodIndexResult BuildBeatorajaPeriodIndex(BeatorajaPlayHistoryReadResult read)
+    private static PeriodIndexResult BuildLr2PeriodIndex(Lr2PlayHistoryReadResult source)
+    {
+        Lr2PlayHistoryReadResult read = Lr2PlayHistoryReader.ForPurpose(source, false, false);
+        return BuildPeriodIndex(read.SourceProfile, read.Rows.Where(row => row.finalized != 0).Select(row => row.played_at), read.Diagnostics);
+    }
+
+    private static PeriodIndexResult BuildPeriodIndex(
+        PlayHistorySourceProfile source,
+        IEnumerable<long> playedAt,
+        IReadOnlyList<PlayHistoryDiagnostic> diagnostics)
     {
         try
         {
-            return new BeatorajaPlayHistoryPeriodIndexResult(read.SourceProfile,
-                BuildPeriodIndex(read.Rows.Select(row => row.played_at)), read.Diagnostics, read.SchemaStatus);
+            return new(BuildPeriodIndex(playedAt), diagnostics);
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {
-            return new BeatorajaPlayHistoryPeriodIndexResult(read.SourceProfile, [],
-                [CreatePeriodIndexFailure(read.SourceProfile, failure)], Lr2PlayHistorySchemaStatus.Unreadable);
+            return new([], [CreatePeriodIndexFailure(source, failure)]);
         }
     }
 

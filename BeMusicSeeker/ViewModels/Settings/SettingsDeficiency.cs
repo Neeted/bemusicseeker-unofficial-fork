@@ -7,31 +7,33 @@ using BeMusicSeeker.Properties;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>設定画面の11分類です。値はページ一覧の並び順と一致し、不備の並び替えとページ選択の位置に使います。</summary>
+/// <summary>設定画面の分類です。値はページ一覧の並び順と一致し、不備の並び替えとページ選択の位置に使います。</summary>
 public enum SettingsCategory
 {
     /// <summary>一般。</summary>
-    General = 0,
+    General,
+    /// <summary>プレイヤー連携。</summary>
+    PlayerIntegration,
     /// <summary>外観。</summary>
-    Appearance = 1,
+    Appearance,
     /// <summary>再生。</summary>
-    Playback = 2,
+    Playback,
     /// <summary>音声。</summary>
-    Audio = 3,
+    Audio,
     /// <summary>録音。</summary>
-    Recording = 4,
+    Recording,
     /// <summary>プレイリスト。</summary>
-    Playlist = 5,
+    Playlist,
     /// <summary>インストール。</summary>
-    Install = 6,
+    Install,
     /// <summary>バックアップ。</summary>
-    Backup = 7,
+    Backup,
     /// <summary>詳細設定。</summary>
-    Advanced = 8,
+    Advanced,
     /// <summary>右クリックメニュー。</summary>
-    RightClick = 9,
+    RightClick,
     /// <summary>このソフトについて。</summary>
-    About = 10
+    About
 }
 
 /// <summary>利用開始前に修正が必要な設定の欄です。案内の行から移る先と、欄の直下に理由を出す対象を識別します。</summary>
@@ -41,11 +43,11 @@ public enum SettingsDeficiencyField
     Lr2Environment,
     /// <summary>一般ページのBMSディレクトリ。</summary>
     BmsDirectories,
-    /// <summary>一般ページのbeatorajaのルート。</summary>
+    /// <summary>プレイヤー連携ページのbeatorajaのルート。</summary>
     BeatorajaRoot,
-    /// <summary>一般ページのbeatorajaのスコアDB。</summary>
+    /// <summary>プレイヤー連携ページのbeatorajaのスコアDB。</summary>
     BeatorajaScoreDb,
-    /// <summary>一般ページのbeatorajaのBMT出力。</summary>
+    /// <summary>プレイヤー連携ページのbeatorajaのBMT出力。</summary>
     BeatorajaBmtOutput,
     /// <summary>外観ページの外部画像。</summary>
     ExternalImage,
@@ -55,6 +57,14 @@ public enum SettingsDeficiencyField
     PlayerBMIIDXView,
     /// <summary>再生ページのLR2本体。</summary>
     PlayerLR2body,
+    /// <summary>mBMplayの実行ファイル欄です。</summary>
+    MbmplayExecutable,
+    /// <summary>mBMplayの再生引数欄です。</summary>
+    MbmplayArguments,
+    /// <summary>任意の外部プレイヤーの実行ファイル欄です。</summary>
+    CustomPlaybackExecutable,
+    /// <summary>任意の外部プレイヤーの再生引数欄です。</summary>
+    CustomPlaybackArguments,
     /// <summary>プレイリストページの通常出力先。</summary>
     NormalOutput,
     /// <summary>プレイリストページのROOT出力先。</summary>
@@ -64,7 +74,11 @@ public enum SettingsDeficiencyField
     /// <summary>インストールページのインストール先。</summary>
     InstallDirectory,
     /// <summary>バックアップページのLR2バックアップの出力先。</summary>
-    Lr2BackupOutput
+    Lr2BackupOutput,
+    /// <summary>プレイヤー連携ページのBMZ Playerデータフォルダ。</summary>
+    BmzDataDirectory,
+    /// <summary>プレイヤー連携ページのBMZ Playerプロファイル。</summary>
+    BmzProfileId
 }
 
 /// <summary>
@@ -106,6 +120,7 @@ public sealed class SettingsDeficiency
     internal static string GetCategoryName(SettingsCategory category) => category switch
     {
         SettingsCategory.General => Resources.General,
+        SettingsCategory.PlayerIntegration => Resources.Player_integration,
         SettingsCategory.Appearance => Resources.Appearance,
         SettingsCategory.Playback => Resources.Playback,
         SettingsCategory.Audio => Resources.Audio,

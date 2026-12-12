@@ -145,6 +145,12 @@ internal sealed class ChartListOrder
             "virtual_minbp_order",
             typeof(int?).Name,
             MainViewDataDependency.Score),
+        ChartListOrderColumnDefinition.Comparable(
+            nameof(LibraryChartRow.BpRatio),
+            row => row?.BpRatio,
+            "virtual_bp_ratio_order",
+            typeof(double?).Name,
+            MainViewDataDependency.Score | MainViewDataDependency.ChartInfo),
         ChartListOrderColumnDefinition.String(
             nameof(LibraryChartRow.rankingString),
             row => row?.RankingString ?? string.Empty,
@@ -155,18 +161,6 @@ internal sealed class ChartListOrder
             row => row?.RankingLastUpdate,
             "virtual_ranking_lastupdate_order",
             typeof(DateTime?).Name,
-            MainViewDataDependency.Score),
-        ChartListOrderColumnDefinition.Comparable(
-            nameof(LibraryChartRow.stddevVal),
-            row => row?.StdDevVal,
-            "virtual_stddev_order",
-            typeof(double?).Name,
-            MainViewDataDependency.Score),
-        ChartListOrderColumnDefinition.Comparable(
-            nameof(LibraryChartRow.scoreDifficulty),
-            row => row?.ScoreDifficulty,
-            "virtual_score_difficulty_order",
-            typeof(double?).Name,
             MainViewDataDependency.Score),
         ChartListOrderColumnDefinition.Comparable(
             nameof(LibraryChartRow.ChartLevelSortKey),

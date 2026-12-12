@@ -165,8 +165,7 @@ internal sealed class StartupLibraryConstructionOwner
                 lr2ScoreDbPath: scoreDbPath,
                 canWriteLr2Config: true,
                 canOutputLr2Folders: true,
-                canUseLr2Backup: true,
-                canUseLr2IrScore: true);
+                canUseLr2Backup: true);
         }
 
         StandaloneLibraryDatabaseEnsureResult standaloneSongDb = StandaloneLibraryDatabase.EnsurePortableSongDb(
@@ -180,7 +179,6 @@ internal sealed class StartupLibraryConstructionOwner
             canWriteLr2Config: false,
             canOutputLr2Folders: false,
             canUseLr2Backup: false,
-            canUseLr2IrScore: false,
             startupRequiredFileScanReason: standaloneSongDb.RequiresInitialLibraryBuild ? standaloneSongDb.InitialLibraryBuildReason : null);
     }
 

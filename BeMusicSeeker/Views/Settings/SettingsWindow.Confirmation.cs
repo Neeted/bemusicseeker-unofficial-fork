@@ -18,9 +18,10 @@ public partial class SettingsWindow
 
     private async void ScoreSelectionChanged(object sender, EventArgs e)
     {
-        if (!presentationActivated || sender is not SettingsDialogViewModel settings || !settings.HasScoreSelectionChanges
-            || !settings.IsScoreSelectionValid || !settings.IsSettingsOperationAvailable || !settings.IsScoreSelectionEnabled) { return; }
-        try { await RunViewOperationAsync(settings.CommitScoreSettingsCoreAsync, reportFailure: true); }
+        if (!presentationActivated || sender is not SettingsDialogViewModel settings || !settings.IsScoreSelectionEnabled) { return; }
+        bool bmzSettingsChanged = e is SettingsDialogViewModel.BmzScoreSettingsChangedEventArgs;
+        if (bmzSettingsChanged ? !settings.CanCommitBmzScoreSettings : !settings.HasScoreSelectionChanges || !settings.IsScoreSelectionValid) { return; }
+        try { await RunViewOperationAsync(() => settings.CommitScoreSettingsCoreAsync(bmzSettingsChanged), reportFailure: true); }
         catch (Exception failure) { await HandleSettingsRouteFailureAsync(failure, "score selection confirmation"); }
     }
 
@@ -97,6 +98,12 @@ public partial class SettingsWindow
     }
 
     private void settingsSliderDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (GetInputSlider(e.OriginalSource) is Slider slider) { CompleteSliderInput(slider); }
+    }
+
+    /// <summary>ホイールの1段階を、ドラッグ完了・キー操作の終端と同じ操作完了として項目へ保存します。</summary>
+    private void settingsSliderWheelStepCompleted(object sender, RoutedEventArgs e)
     {
         if (GetInputSlider(e.OriginalSource) is Slider slider) { CompleteSliderInput(slider); }
     }

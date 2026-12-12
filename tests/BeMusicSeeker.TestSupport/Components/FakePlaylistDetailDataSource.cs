@@ -112,7 +112,7 @@ internal sealed class FakePlaylistDetailDataSource : IPlaylistDetailDataSource
     public PlaylistDetailSourceRow CreateSourceRow(
         BMSTableEntry entry,
         ChartFile resolvedChart,
-        BMSScore score,
+        ChartScoreSnapshot score,
         BeMusicSeeker.Models.ChartDetails chartInfo,
         LibraryChartRef resolvedChartRef,
         PlaylistEntryValue? entryValue = null,

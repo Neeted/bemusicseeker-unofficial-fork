@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -16,130 +15,38 @@ namespace Ribbit.BMS;
 /// <typeparam name="TImageLoader">譜面画像を表示・解放するloader。</typeparam>
 public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader : class, IImageLoader
 {
-    protected class NoteQueue : IEnumerable<BMSFile.Chart.Note>, IEnumerable
+    // 制御lock内の遷移だけが書き換え、表示は一つの区間を読み取ります。
+    private sealed record ClockSegment(double OriginTicks, long OriginTimestamp, bool IsRunning, long EndTicks,
+        long Revision, PlaybackRateTimeline Rates)
     {
-        public enum QueueType
+        /// <summary>曲内時刻の端数を保ち、曲末または有効なループのBに収めます。</summary>
+        internal double PositionTicksAt(long timestamp) =>
+            System.Math.Min(EndTicks, OriginTicks + (IsRunning
+                ? System.Math.Max(0L, timestamp - OriginTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency) * Rates.Rate
+                : 0));
+
+        internal TimeSpan PositionAt(long timestamp)
         {
-            NOTE,
-            JUDGE,
-            STATICS,
-            RESERVED_03,
-            RESERVED_04,
-            RESERVED_05,
-            RESERVED_06,
-            RESERVED_07,
-            RESERVED_08,
-            RESERVED_09,
-            RESERVED_10,
-            RESERVED_11,
-            RESERVED_12,
-            RESERVED_13,
-            RESERVED_14,
-            RESERVED_15
+            double positionTicks = PositionTicksAt(timestamp);
+            return TimeSpan.FromTicks(positionTicks >= EndTicks ? EndTicks : (long)positionTicks);
         }
+    }
 
-        private readonly BMSFile.Chart.Note[] notes;
+    private sealed class BgaNoteQueue(IEnumerable<BMSFile.Chart.Note> source, Lr2PlaybackClock lr2Clock)
+    {
+        private readonly BMSFile.Chart.Note[] notes = lr2Clock == null
+            ? [.. source]
+            : [.. source.Where(note => lr2Clock.IsDispatched(note.AbsoluteTime)).OrderBy(note => note.AbsoluteTime)];
+        private int index;
 
-        private int[] indices = new int[Enum.GetValues(typeof(QueueType)).Length];
+        public void Reset() => index = 0;
 
-        public int Count => notes.Length;
-
-        public NoteQueue(IEnumerable<BMSFile.Chart.Note> notes)
+        public IEnumerable<BMSFile.Chart.Note> DequeueThrough(TimeSpan time)
         {
-            if (notes == null)
+            while (index < notes.Length && notes[index].AbsoluteTime <= time)
             {
-                throw new ArgumentNullException("notes");
+                yield return notes[index++];
             }
-            this.notes = [.. notes];
-        }
-
-        public void Reset()
-        {
-            indices = new int[Enum.GetValues(typeof(QueueType)).Length];
-        }
-
-        public void Reset(QueueType queue)
-        {
-            indices[(int)queue] = 0;
-        }
-
-        public BMSFile.Chart.Note Dequeue(QueueType queue)
-        {
-            if (CountEnqueued(queue) == 0)
-            {
-                throw new InvalidOperationException(string.Concat("Queue for ", queue, " is empty"));
-            }
-            int num = indices[(int)queue];
-            BMSFile.Chart.Note result = notes[num];
-            indices[(int)queue] = num + 1;
-            return result;
-        }
-
-        public BMSFile.Chart.Note Peek(QueueType queue)
-        {
-            if (CountEnqueued(queue) == 0)
-            {
-                throw new InvalidOperationException(string.Concat("Queue for ", queue, " is empty"));
-            }
-            int num = indices[(int)queue];
-            return notes[num];
-        }
-
-        public void CopyTo(QueueType from, QueueType to)
-        {
-            indices[(int)to] = indices[(int)from];
-        }
-
-        public int CountEnqueued(QueueType queue)
-        {
-            return notes.Length - indices[(int)queue];
-        }
-
-        public int CountDequeued(QueueType queue)
-        {
-            return indices[(int)queue];
-        }
-
-        public IEnumerable<BMSFile.Chart.Note> Enqueued(QueueType queue)
-        {
-            for (int i = indices[(int)queue]; i < notes.Length; i++)
-            {
-                yield return notes[i];
-            }
-        }
-
-        public IEnumerable<BMSFile.Chart.Note> Dequeued(QueueType queue)
-        {
-            for (int i = 0; i < indices[(int)queue]; i++)
-            {
-                yield return notes[i];
-            }
-        }
-
-        public IEnumerable<BMSFile.Chart.Note> DequeWhile(QueueType queue, Func<BMSFile.Chart.Note, bool> condition)
-        {
-            while (CountEnqueued(queue) != 0)
-            {
-                int num = indices[(int)queue];
-                BMSFile.Chart.Note note = notes[num];
-                if (condition(note))
-                {
-                    indices[(int)queue] = num + 1;
-                    yield return note;
-                    continue;
-                }
-                break;
-            }
-        }
-
-        IEnumerator<BMSFile.Chart.Note> IEnumerable<BMSFile.Chart.Note>.GetEnumerator()
-        {
-            return ((IEnumerable<BMSFile.Chart.Note>)notes).GetEnumerator();
-        }
-
-        public IEnumerator GetEnumerator()
-        {
-            return notes.GetEnumerator();
         }
     }
 
@@ -150,47 +57,26 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
     private TimeSpan musicDuration;
 
-    private float playbackRate = 1f;
-
     private TimeSpan bgaDuration;
 
     protected Func<TimeSpan> durationProvider;
 
     private double noteDensity;
 
-    private BMSFile.Chart.Note lastCtrlNote;
+    private static bool HasBgaLoaders => typeof(TImageLoader) != typeof(NullImageLoader);
 
-    private TimeSpan densityRange = new(0, 0, 0, 1);
+    private readonly BMSPlayerDisplayIndex displayIndex;
+    private static readonly Func<long> systemTimestamp = Stopwatch.GetTimestamp;
+    private readonly Func<long> getTimestamp = systemTimestamp;
+    private ClockSegment clock = new(0, 0, false, 0, 0, new PlaybackRateTimeline(1));
 
-    protected readonly NoteQueue ControlNotesQueue;
+    private BMSPlaybackPracticeState practiceState = BMSPlaybackPracticeState.Empty;
 
-    protected readonly NoteQueue BgaBaseNotesQueue;
-
-    protected readonly NoteQueue BgaPoorNotesQueue;
-
-    protected readonly NoteQueue BgaLayerNotesQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> VisibleNotes1PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> VisibleNotes2PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> InvisibleNotes1PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> InvisibleNotes2PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> LongNotes1PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> LongNotes2PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> MineNotes1PQueue;
-
-    protected readonly ReadOnlyCollection<NoteQueue> MineNotes2PQueue;
-
-    protected readonly Stopwatch timer = Stopwatch.StartNew();
+    private readonly BgaNoteQueue bgaBaseNotes;
+    private readonly BgaNoteQueue bgaPoorNotes;
+    private readonly BgaNoteQueue bgaLayerNotes;
 
     protected CancellationTokenSource taskTokenSource;
-
-    protected TimeSpan timerOffset = TimeSpan.Zero;
 
     protected Task playTask;
 
@@ -206,11 +92,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     /// <summary>一回だけ解析した形式共通の再生入力です。</summary>
     public PlaybackChart Chart { get; }
 
-    private int commonControlIndex;
-    private int commonCountIndex;
-    private int commonDensityIndex;
-    private TimeSpan commonStopEnd;
-
+    /// <summary>譜面の統計と制御を適用した曲内時刻です。手動シークの移動先が閉区間外なら曲内反復を解除します。</summary>
     public TimeSpan CurrentTime
     {
         get
@@ -220,6 +102,157 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         set
         {
             MoveTo(value);
+        }
+    }
+
+    private bool CanPractice => Duration > TimeSpan.Zero && PlayState is PlayState.Playing or PlayState.Paused;
+
+    private bool IsInsideLoop(TimeSpan time) => time >= practiceState.LoopStart && time <= practiceState.LoopEnd;
+
+    /// <summary>確定済みの反復候補と操作可否を、再生制御や音声出力を待たずに取得します。</summary>
+    internal BMSPlaybackPracticeState GetPracticeState() => Volatile.Read(ref practiceState);
+
+    private void PublishPracticeState() =>
+        PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, practiceState.IsLoopEnabled);
+
+    private void PublishPracticeState(TimeSpan? loopStart, TimeSpan? loopEnd, bool enabled)
+    {
+        if (!CanPractice)
+        {
+            ClearPracticeState();
+            return;
+        }
+
+        bool canSeekPrevious = FindMeasureDestination(forward: false).HasValue;
+        bool canSeekNext = FindMeasureDestination(forward: true).HasValue;
+        if (!practiceState.CanSetLoopPoint
+            || practiceState.LoopStart != loopStart || practiceState.LoopEnd != loopEnd
+            || practiceState.IsLoopEnabled != enabled
+            || practiceState.CanSeekPreviousMeasure != canSeekPrevious || practiceState.CanSeekNextMeasure != canSeekNext)
+        {
+            // 制御lock内で確定した値だけを公開し、表示側の読取りと定期通知はnativeの終了を待たない。
+            Volatile.Write(ref practiceState, new(loopStart, loopEnd, enabled, CanSetLoopPoint: true,
+                CanSeekPreviousMeasure: canSeekPrevious, CanSeekNextMeasure: canSeekNext));
+        }
+    }
+
+    /// <summary>再生中または一時停止中の現在時刻を、AまたはBの候補に確定します。</summary>
+    internal void SetLoopPoint(bool isStart)
+    {
+        lock (playbackControlSync)
+        {
+            if (!CanPractice)
+            {
+                return;
+            }
+            TimeSpan position = GetPlaybackPosition().Position;
+            TimeSpan? loopStart = isStart ? position : practiceState.LoopStart;
+            TimeSpan? loopEnd = isStart ? practiceState.LoopEnd : position;
+            PublishPracticeState(loopStart, loopEnd, practiceState.IsLoopEnabled && loopStart < loopEnd);
+            UpdateClockEnd();
+        }
+    }
+
+    /// <summary>順序が正しいA・Bの反復を指定状態にします。区間外で有効にするとAへ移動します。</summary>
+    internal void SetLoopEnabled(bool enabled)
+    {
+        lock (playbackControlSync)
+        {
+            if (!CanPractice || !practiceState.HasLoopRange || enabled == practiceState.IsLoopEnabled)
+            {
+                return;
+            }
+            if (enabled && !IsInsideLoop(GetPlaybackPosition().Position) && practiceState.LoopStart is TimeSpan start)
+            {
+                MoveTo(start, keepLoop: true);
+                return;
+            }
+            PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, enabled);
+            UpdateClockEnd();
+        }
+    }
+
+    private TimeSpan? FindMeasureDestination(bool forward)
+    {
+        if (PlayState != PlayState.Paused)
+        {
+            return null;
+        }
+        TimeSpan? destination = displayIndex.FindAdjacentMeasure(currentTime, forward);
+        return destination <= Duration ? destination : null;
+    }
+
+    /// <summary>一時停止を保って、指定方向の最寄りの小節頭へ手動シークします。</summary>
+    internal void SeekAdjacentMeasure(bool forward)
+    {
+        lock (playbackControlSync)
+        {
+            if (CanPractice && FindMeasureDestination(forward) is TimeSpan destination)
+            {
+                CurrentTime = destination;
+            }
+        }
+    }
+
+    /// <summary>制御tickと同じ境界で現在時刻を取得し、その時刻を基準に手動シークします。</summary>
+    internal void SeekBy(TimeSpan offset)
+    {
+        lock (playbackControlSync)
+        {
+            CurrentTime = GetPlaybackPosition().Position + offset;
+        }
+    }
+
+    private void ClearPracticeState() => Volatile.Write(ref practiceState, BMSPlaybackPracticeState.Empty);
+
+    /// <summary>譜面・BGA・密度に渡す位置とシーク世代を、同じ時計区間から制御を待たず取得します。</summary>
+    internal (TimeSpan Position, long Revision) GetPlaybackPosition()
+    {
+        long now = getTimestamp();
+        ClockSegment segment = Volatile.Read(ref clock);
+        return (segment.PositionAt(now), segment.Revision);
+    }
+
+    /// <summary>描画用の位置・シーク世代・再生倍率の履歴を同じ時計区間から取得します。</summary>
+    internal PlaybackClockFrame GetPlaybackFrame() => GetPlaybackFrame(getTimestamp());
+
+    /// <summary>再生時計と同じ原点・単位の時刻で、最新の一つの区間を評価します。</summary>
+    internal PlaybackClockFrame GetPlaybackFrame(long timestamp)
+    {
+        ClockSegment segment = Volatile.Read(ref clock);
+        return new PlaybackClockFrame(segment.PositionAt(timestamp), segment.Revision, segment.Rates);
+    }
+
+    /// <summary>実QPCに基づく表示時刻を評価します。独自時計を注入した再生ではその時計の現在値を使います。</summary>
+    internal PlaybackClockFrame GetPlaybackFrameAtSystemTimestamp(long timestamp) =>
+        GetPlaybackFrame(getTimestamp == systemTimestamp ? timestamp : getTimestamp());
+
+    private long ClockEndTicks =>
+        (practiceState.IsLoopEnabled ? practiceState.LoopEnd ?? Duration : Duration).Ticks;
+
+    private void UpdateClockEnd()
+    {
+        long endTicks = ClockEndTicks;
+        if (clock.EndTicks != endTicks)
+        {
+            long now = getTimestamp();
+            PublishClock(clock.PositionTicksAt(now), now, clock.IsRunning, endTicks, clock.Revision);
+        }
+    }
+
+    private void PublishClock(double originTicks, long timestamp, bool isRunning, long endTicks, long revision)
+    {
+        PlaybackRateTimeline rates = revision == clock.Revision ? clock.Rates : new PlaybackRateTimeline(clock.Rates.Rate);
+        Volatile.Write(ref clock, new ClockSegment(originTicks, timestamp, isRunning, endTicks, revision, rates));
+    }
+
+    /// <summary>制御ロック内で現在の区間を凍結し、出力を止める間は曲内時刻を保持します。</summary>
+    protected void FreezePlaybackClock()
+    {
+        if (clock.IsRunning)
+        {
+            long now = getTimestamp();
+            PublishClock(clock.PositionTicksAt(now), now, false, clock.EndTicks, clock.Revision);
         }
     }
 
@@ -257,23 +290,31 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         }
     }
 
+    /// <summary>従来のプレイヤーAPIで再生倍率を設定・取得します。</summary>
     public virtual float PlaybackRate
     {
-        get
-        {
-            lock (playbackControlSync)
-            {
-                return playbackRate;
-            }
-        }
+        get => (float)PlaybackRateCore;
+        set => PlaybackRateCore = value;
+    }
+
+    /// <summary>音声側で確定した再生倍率を、曲内時計へ倍精度のまま反映します。</summary>
+    protected double PlaybackRateCore
+    {
+        get => Volatile.Read(ref clock).Rates.Rate;
         set
         {
             lock (playbackControlSync)
             {
-                if (playbackRate != value && !(value <= 0f))
+                if (clock.Rates.Rate != value && !(value <= 0))
                 {
-                    playbackRate = value;
-                    ResetTimer();
+                    long now = getTimestamp();
+                    double position = clock.PositionTicksAt(now);
+                    Volatile.Write(ref clock, clock with
+                    {
+                        OriginTicks = position,
+                        OriginTimestamp = now,
+                        Rates = clock.Rates.ChangeAt(position, value),
+                    });
                 }
             }
         }
@@ -333,46 +374,36 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
     public BMSPlayer(BMSFile bms) : this(PlaybackChart.FromBms(bms)) { }
 
-    /// <summary>形式共通の解析結果から表示状態を作ります。BMSの既存laneと画像はそのまま維持します。</summary>
-    protected BMSPlayer(PlaybackChart chart)
+    /// <summary>形式共通の解析結果から表示時刻の索引と画像素材の状態を初期化します。</summary>
+    protected BMSPlayer(PlaybackChart chart) : this(chart, systemTimestamp) { }
+
+    /// <summary>形式共通の解析結果と単調時計を使って再生を初期化します。</summary>
+    /// <param name="chart">再生対象の譜面。</param>
+    /// <param name="getTimestamp">Stopwatchと同じ単位の単調時計です。省略時は実時計を使います。</param>
+    protected BMSPlayer(PlaybackChart chart, Func<long> getTimestamp)
     {
+        this.getTimestamp = getTimestamp ?? systemTimestamp;
         Chart = chart ?? throw new ArgumentNullException(nameof(chart));
         Bms = chart.Bms;
-        ControlNotesQueue = new NoteQueue(Bms?.Measures.ControlNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        BgaBaseNotesQueue = new NoteQueue(Bms?.Measures.BgaBaseNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        BgaPoorNotesQueue = new NoteQueue(Bms?.Measures.BgaPoorNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        BgaLayerNotesQueue = new NoteQueue(Bms?.Measures.BgaLayerNotes ?? Enumerable.Empty<BMSFile.Chart.Note>());
-        VisibleNotes1PQueue = Bms?.Measures.VisibleNotes1P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        VisibleNotes2PQueue = Bms?.Measures.VisibleNotes2P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        InvisibleNotes1PQueue = Bms?.Measures.InvisibleNotes1P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        InvisibleNotes2PQueue = Bms?.Measures.InvisibleNotes2P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        LongNotes1PQueue = Bms?.Measures.LongNotes1P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        LongNotes2PQueue = Bms?.Measures.LongNotes2P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        MineNotes1PQueue = Bms?.Measures.MineNotes1P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
-        MineNotes2PQueue = Bms?.Measures.MineNotes2P.Select(a => new NoteQueue(a)).ToList().AsReadOnly() ?? new List<NoteQueue>().AsReadOnly();
+        displayIndex = new BMSPlayerDisplayIndex(chart);
+        // 音声専用プレイヤーでは画像イベントを処理するローダーが作られません。
+        BMSFile.Measure bgaMeasures = HasBgaLoaders ? Bms?.Measures : null;
+        Lr2PlaybackClock lr2Clock = Bms?.Lr2Clock;
+        bgaBaseNotes = new BgaNoteQueue(bgaMeasures?.BgaBaseNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
+        bgaPoorNotes = new BgaNoteQueue(bgaMeasures?.BgaPoorNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
+        bgaLayerNotes = new BgaNoteQueue(bgaMeasures?.BgaLayerNotes ?? Enumerable.Empty<BMSFile.Chart.Note>(), lr2Clock);
         InitializeLoaders();
-        currentTime = TimeSpan.Zero;
         durationProvider = () => TimeSpan.FromTicks(System.Math.Max(BmsDuration.Ticks, System.Math.Max(BgaDuration.Ticks, MusicDuration.Ticks)));
         MusicDuration = TimeSpan.Zero;
         BgaDuration = TimeSpan.Zero;
-        CurrentBpm = Bms?.Bpm?.ToDouble() ?? Chart.Bpm.ToDouble();
+        CurrentBpm = displayIndex.InitialBpm;
     }
 
-    private double calculateNotesDensity()
-    {
-        if (Bms == null) { return (commonCountIndex - commonDensityIndex) / densityRange.TotalSeconds; }
-        return (double)(VisibleNotes1PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE) - q.CountDequeued(NoteQueue.QueueType.STATICS)) + VisibleNotes2PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE) - q.CountDequeued(NoteQueue.QueueType.STATICS)) + LongNotes1PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE) - q.CountDequeued(NoteQueue.QueueType.STATICS)) + LongNotes2PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE) - q.CountDequeued(NoteQueue.QueueType.STATICS))) / densityRange.TotalSeconds;
-    }
-
-    private int calculateCombo()
-    {
-        if (Bms == null) { return commonCountIndex; }
-        return VisibleNotes1PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE)) + VisibleNotes2PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE)) + LongNotes1PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE)) + LongNotes2PQueue.Sum(q => q.CountDequeued(NoteQueue.QueueType.NOTE));
-    }
-
+    /// <summary>形式と画像ローダーに応じて素材インデックス用の格納先を初期化します。</summary>
     protected virtual void InitializeLoaders()
     {
-        ImageLoaders = new TImageLoader[Bms?.BmpArray.Length ?? 0].ToList().AsReadOnly();
+        int length = HasBgaLoaders ? Bms?.BmpArray.Length ?? 0 : 0;
+        ImageLoaders = Array.AsReadOnly(new TImageLoader[length]);
         BgaBaseLoader = null;
         BgaPoorLoader = null;
         BgaLayerLoader = null;
@@ -396,82 +427,37 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 time = TimeSpan.Zero;
             }
-            if (!(time != TimeSpan.Zero) || !(time <= currentTime))
+            if (time == TimeSpan.Zero || time > currentTime)
             {
                 currentTime = time;
-                ForwardControlNotesToCurrentTime();
+                ApplyDisplayControls();
                 ForwardBgaNotesToCurrentTime();
-                ForwardInvisibleNotesToCurrentTime();
-                ForwardLongNotesToCurrentTime();
-                ForwardMineNotesToCurrentTime();
-                ForwardVisibleNotesToCurrentTime();
-                NoteDensity = calculateNotesDensity();
-                Combo = calculateCombo();
+                ApplyNoteStatistics();
             }
         }
     }
 
-    protected virtual void ForwardControlNotesToCurrentTime()
+    private void ApplyDisplayControls()
     {
-        if (Bms == null)
-        {
-            while (commonControlIndex < Chart.Controls.Count && Chart.Controls[commonControlIndex].Time.ToTimeSpan() <= currentTime)
-            {
-                PlaybackControl control = Chart.Controls[commonControlIndex++];
-                switch (control.Kind)
-                {
-                    case PlaybackControlKind.Bpm: CurrentBpm = control.Bpm; break;
-                    case PlaybackControlKind.BarLine: CurrentMeasure++; break;
-                    case PlaybackControlKind.InitialBarLine: break; // pulse0の線情報は保持し、小節番号には加算しません。
-                    case PlaybackControlKind.Stop: commonStopEnd = (control.Time + control.Stop).ToTimeSpan(); break;
-                }
-            }
-            StopTime = commonStopEnd > currentTime ? commonStopEnd - currentTime : TimeSpan.Zero;
-            return;
-        }
-        foreach (BMSFile.Chart.Note item in ControlNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-        {
-            BMSFile.Chart.Note note = (lastCtrlNote = item);
-            switch (note.Type)
-            {
-                case BMSFile.Chart.Note.NoteType.BAR_LINE:
-                    if (CurrentMeasure < Bms.Measures.LastIndex)
-                    {
-                        CurrentMeasure++;
-                    }
-                    break;
-                case BMSFile.Chart.Note.NoteType.BPM:
-                    if (note.Value != null)
-                    {
-                        CurrentBpm = (int)note.Value;
-                    }
-                    break;
-                case BMSFile.Chart.Note.NoteType.EX_BPM:
-                    if (note.Value != null)
-                    {
-                        CurrentBpm = ((BmsNumber)note.Value).ToDouble();
-                    }
-                    break;
-                default:
-                    throw new NotImplementedException();
-                case BMSFile.Chart.Note.NoteType.STOP:
-                    break;
-            }
-        }
-        StopTime = TimeSpan.Zero;
-        if (lastCtrlNote != null && lastCtrlNote.Type == BMSFile.Chart.Note.NoteType.STOP && lastCtrlNote.Value is TimeSpan)
-        {
-            TimeSpan timeSpan = lastCtrlNote.AbsoluteTime + (TimeSpan)lastCtrlNote.Value;
-            if (currentTime < timeSpan)
-            {
-                StopTime = timeSpan - currentTime;
-            }
-        }
+        (CurrentBpm, CurrentMeasure, StopTime) = displayIndex.GetControlsAt(currentTime);
     }
 
+    private void ApplyNoteStatistics()
+    {
+        (int combo, int density) = displayIndex.GetNoteStatisticsAt(currentTime);
+        NoteDensity = density;
+        Combo = combo;
+    }
+
+    /// <summary>曲の前進で通過した画像イベントを順に画像ローダーへ反映します。</summary>
     protected virtual void ForwardBgaNotesToCurrentTime()
     {
-        foreach (BMSFile.Chart.Note item in BgaBaseNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        if (!HasBgaLoaders)
+        {
+            return;
+        }
+
+        foreach (BMSFile.Chart.Note item in bgaBaseNotes.DequeueThrough(currentTime))
         {
             TImageLoader val = ImageLoaders[item.Index];
             if (val != BgaBaseLoader)
@@ -481,7 +467,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 BgaBaseLoader?.Attach();
             }
         }
-        foreach (BMSFile.Chart.Note item2 in BgaPoorNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        foreach (BMSFile.Chart.Note item2 in bgaPoorNotes.DequeueThrough(currentTime))
         {
             TImageLoader val2 = ImageLoaders[item2.Index];
             if (val2 != BgaPoorLoader)
@@ -491,7 +477,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 BgaPoorLoader?.Attach();
             }
         }
-        foreach (BMSFile.Chart.Note item3 in BgaLayerNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        foreach (BMSFile.Chart.Note item3 in bgaLayerNotes.DequeueThrough(currentTime))
         {
             TImageLoader val3 = ImageLoaders[item3.Index];
             if (val3 != BgaLayerLoader)
@@ -499,113 +485,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 BgaLayerLoader?.Detach();
                 BgaLayerLoader = val3;
                 BgaLayerLoader?.Attach();
-            }
-        }
-    }
-
-    protected virtual void ForwardVisibleNotesToCurrentTime()
-    {
-        if (Bms == null) { AdvanceCommonCounts(); return; }
-        foreach (NoteQueue item in VisibleNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item2;
-            }
-        }
-        foreach (NoteQueue item3 in VisibleNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item4;
-            }
-        }
-        foreach (NoteQueue item5 in VisibleNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item6 in item5.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item6;
-            }
-        }
-        foreach (NoteQueue item7 in VisibleNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item8 in item7.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item8;
-            }
-        }
-    }
-
-    protected virtual void ForwardInvisibleNotesToCurrentTime()
-    {
-        foreach (NoteQueue item in InvisibleNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item2;
-            }
-        }
-        foreach (NoteQueue item3 in InvisibleNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item4;
-            }
-        }
-    }
-
-    protected virtual void ForwardLongNotesToCurrentTime()
-    {
-        foreach (NoteQueue item in LongNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                if (((uint)item2.Type & 0xFFFFFFF0u) == 80)
-                {
-                    _ = item2;
-                }
-            }
-        }
-        foreach (NoteQueue item3 in LongNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                if (((uint)item4.Type & 0xFFFFFFF0u) == 96)
-                {
-                    _ = item4;
-                }
-            }
-        }
-        foreach (NoteQueue item5 in LongNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item6 in item5.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item6;
-            }
-        }
-        foreach (NoteQueue item7 in LongNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item8 in item7.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item8;
-            }
-        }
-    }
-
-    protected virtual void ForwardMineNotesToCurrentTime()
-    {
-        foreach (NoteQueue item in MineNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item2;
-            }
-        }
-        foreach (NoteQueue item3 in MineNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item4;
             }
         }
     }
@@ -623,35 +502,43 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 time = TimeSpan.Zero;
             }
-            timer.Stop();
-            ResetPlaybackState();
-            currentTime = time;
-            MoveControlNotesToCurrentTime();
-            MoveBgaNotesToCurrentTime();
-            MoveInvisibleNotesToCurrentTime();
-            MoveLongNotesToCurrentTime();
-            MoveMineNotesToCurrentTime();
-            MoveVisibleNotesToCurrentTime();
-            timerOffset = currentTime;
-            timer.Reset();
-            if (PlayState == PlayState.Playing)
-            {
-                timer.Start();
-                SuspendLoaders();
-            }
-            NoteDensity = calculateNotesDensity();
-            Combo = calculateCombo();
+            MoveTo(time, keepLoop: practiceState.IsLoopEnabled && IsInsideLoop(time));
         }
     }
 
-    protected virtual void MoveControlNotesToCurrentTime()
+    private void MoveTo(TimeSpan time, bool keepLoop)
     {
-        ForwardControlNotesToCurrentTime();
+        FreezePlaybackClock();
+        RebuildPlaybackAt(time);
+        PublishPracticeState(practiceState.LoopStart, practiceState.LoopEnd, keepLoop);
+        // 音声と譜面を再構築してから、移動先と新世代を同時に公開します。
+        PublishClock(time.Ticks, getTimestamp(), PlayState == PlayState.Playing,
+            ClockEndTicks, clock.Revision + 1);
     }
 
+    /// <summary>時計を凍結している間に指定時刻の譜面状態を再構築します。</summary>
+    protected virtual void RebuildPlaybackAt(TimeSpan time)
+    {
+        ResetPlaybackState();
+        currentTime = time;
+        ApplyDisplayControls();
+        MoveBgaNotesToCurrentTime();
+        if (PlayState == PlayState.Playing)
+        {
+            SuspendLoaders();
+        }
+        ApplyNoteStatistics();
+    }
+
+    /// <summary>シーク位置に対応する画像と素材内の時刻を画像ローダーへ反映します。</summary>
     protected virtual void MoveBgaNotesToCurrentTime()
     {
-        foreach (BMSFile.Chart.Note item in BgaBaseNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        if (!HasBgaLoaders)
+        {
+            return;
+        }
+
+        foreach (BMSFile.Chart.Note item in bgaBaseNotes.DequeueThrough(currentTime))
         {
             TImageLoader val = ImageLoaders[item.Index];
             if (val == BgaBaseLoader)
@@ -670,7 +557,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 }
             }
         }
-        foreach (BMSFile.Chart.Note item2 in BgaPoorNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        foreach (BMSFile.Chart.Note item2 in bgaPoorNotes.DequeueThrough(currentTime))
         {
             TImageLoader val2 = ImageLoaders[item2.Index];
             if (val2 == BgaPoorLoader)
@@ -689,7 +576,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 }
             }
         }
-        foreach (BMSFile.Chart.Note item3 in BgaLayerNotesQueue.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
+        foreach (BMSFile.Chart.Note item3 in bgaLayerNotes.DequeueThrough(currentTime))
         {
             TImageLoader val3 = ImageLoaders[item3.Index];
             if (val3 == BgaLayerLoader)
@@ -710,89 +597,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         }
     }
 
-    protected virtual void MoveInvisibleNotesToCurrentTime()
-    {
-        ForwardInvisibleNotesToCurrentTime();
-    }
-
-    protected virtual void MoveLongNotesToCurrentTime()
-    {
-        foreach (NoteQueue item in LongNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                if (((uint)item2.Type & 0xFFFFFFF0u) != 80)
-                {
-                    continue;
-                }
-                _ = item2;
-            }
-        }
-        foreach (NoteQueue item3 in LongNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                if (((uint)item4.Type & 0xFFFFFFF0u) != 96)
-                {
-                    continue;
-                }
-                _ = item4;
-            }
-        }
-        foreach (NoteQueue item5 in LongNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item6 in item5.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item6;
-            }
-        }
-        foreach (NoteQueue item7 in LongNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item8 in item7.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item8;
-            }
-        }
-    }
-
-    protected virtual void MoveMineNotesToCurrentTime()
-    {
-        ForwardMineNotesToCurrentTime();
-    }
-
-    protected virtual void MoveVisibleNotesToCurrentTime()
-    {
-        if (Bms == null) { AdvanceCommonCounts(); return; }
-        foreach (NoteQueue item in VisibleNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item2 in item.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item2;
-            }
-        }
-        foreach (NoteQueue item3 in VisibleNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item4 in item3.DequeWhile(NoteQueue.QueueType.NOTE, n => n.AbsoluteTime <= currentTime))
-            {
-                _ = item4;
-            }
-        }
-        foreach (NoteQueue item5 in VisibleNotes1PQueue)
-        {
-            foreach (BMSFile.Chart.Note item6 in item5.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item6;
-            }
-        }
-        foreach (NoteQueue item7 in VisibleNotes2PQueue)
-        {
-            foreach (BMSFile.Chart.Note item8 in item7.DequeWhile(NoteQueue.QueueType.STATICS, n => n.AbsoluteTime < currentTime - densityRange))
-            {
-                _ = item8;
-            }
-        }
-    }
-
     /// <summary>再生を取り消し、再生Taskと機能固有の後処理が完了するまで合流します。</summary>
     public virtual void Stop()
     {
@@ -800,6 +604,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         bool resetPlaybackState;
         lock (playbackControlSync)
         {
+            FreezePlaybackClock();
+            ClearPracticeState();
             resetPlaybackState = PlayState != PlayState.Stopped;
             if (resetPlaybackState)
             {
@@ -836,6 +642,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             lock (playbackControlSync)
             {
                 ResetPlaybackState();
+                PublishClock(0, getTimestamp(), false, Duration.Ticks, clock.Revision + 1);
             }
         }
 
@@ -845,60 +652,13 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         }
     }
 
-    private void AdvanceCommonCounts()
-    {
-        while (commonCountIndex < Chart.CountTimes.Count && Chart.CountTimes[commonCountIndex].ToTimeSpan() <= currentTime)
-        {
-            commonCountIndex++;
-        }
-
-        while (commonDensityIndex < Chart.CountTimes.Count && Chart.CountTimes[commonDensityIndex].ToTimeSpan() < currentTime - densityRange)
-        {
-            commonDensityIndex++;
-        }
-    }
-
+    /// <summary>曲内時刻と表示制御を初期状態へ戻し、BGAを巻き戻して切り離します。</summary>
     protected virtual void ResetPlaybackState()
     {
-        commonControlIndex = commonCountIndex = commonDensityIndex = 0;
-        commonStopEnd = TimeSpan.Zero;
         currentTime = TimeSpan.Zero;
-        ControlNotesQueue.Reset();
-        BgaBaseNotesQueue.Reset();
-        BgaPoorNotesQueue.Reset();
-        BgaLayerNotesQueue.Reset();
-        foreach (NoteQueue item in VisibleNotes1PQueue)
-        {
-            item.Reset();
-        }
-        foreach (NoteQueue item2 in VisibleNotes2PQueue)
-        {
-            item2.Reset();
-        }
-        foreach (NoteQueue item3 in InvisibleNotes1PQueue)
-        {
-            item3.Reset();
-        }
-        foreach (NoteQueue item4 in InvisibleNotes2PQueue)
-        {
-            item4.Reset();
-        }
-        foreach (NoteQueue item5 in LongNotes1PQueue)
-        {
-            item5.Reset();
-        }
-        foreach (NoteQueue item6 in LongNotes2PQueue)
-        {
-            item6.Reset();
-        }
-        foreach (NoteQueue item7 in MineNotes1PQueue)
-        {
-            item7.Reset();
-        }
-        foreach (NoteQueue item8 in MineNotes2PQueue)
-        {
-            item8.Reset();
-        }
+        bgaBaseNotes.Reset();
+        bgaPoorNotes.Reset();
+        bgaLayerNotes.Reset();
         foreach (TImageLoader imageLoader in ImageLoaders)
         {
             imageLoader?.Detach();
@@ -910,11 +670,9 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         BannerLoader?.Detach();
         BackbmpLoader?.Detach();
         NoteDensity = 0.0;
-        CurrentBpm = Bms?.Bpm?.ToDouble() ?? Chart.Bpm.ToDouble();
+        CurrentBpm = displayIndex.InitialBpm;
         StopTime = TimeSpan.Zero;
         CurrentMeasure = 0;
-        lastCtrlNote = null;
-        CurrentBpm = Bms?.Bpm?.ToDouble() ?? Chart.Bpm.ToDouble();
     }
 
     public virtual void Pause()
@@ -927,15 +685,20 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             }
             if (PlayState == PlayState.Playing)
             {
-                timer.Stop();
+                FreezePlaybackClock();
+                ForwardTo(GetPlaybackPosition().Position);
                 PlayState = PlayState.Paused;
             }
             else
             {
-                timer.Start();
                 PlayState = PlayState.Playing;
             }
             SuspendLoaders();
+            PublishPracticeState();
+            if (PlayState == PlayState.Playing)
+            {
+                PublishClock(clock.OriginTicks, getTimestamp(), true, clock.EndTicks, clock.Revision);
+            }
         }
     }
 
@@ -953,37 +716,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         BackbmpLoader?.Suspend();
     }
 
-    private void ResetTimer()
-    {
-        switch (PlayState)
-        {
-            case PlayState.Playing:
-                timerOffset = currentTime;
-                timer.Restart();
-                break;
-            case PlayState.Paused:
-                timerOffset = currentTime;
-                timer.Reset();
-                break;
-            case PlayState.Stopped:
-                timerOffset = TimeSpan.Zero;
-                timer.Stop();
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
-    }
-
-    /// <summary>現在の再生状態と曲内時刻から再生時計を再設定します。</summary>
-    /// <remarks>派生playerが再生前の準備を終えて再開する直前に呼び、準備時間を再生時間へ含めないために使います。</remarks>
-    protected void ResetPlaybackClock()
-    {
-        lock (playbackControlSync)
-        {
-            ResetTimer();
-        }
-    }
-
     /// <summary>再生を開始し、再生・機能固有の後処理の両方が終わった時点で完了します。</summary>
     public virtual async Task Start()
     {
@@ -998,19 +730,23 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             try
             {
                 playbackControlFailure = null;
+                ClearPracticeState();
                 OnPlaybackStarting();
                 PlayState = PlayState.Playing;
+                PublishClock(currentTime.Ticks, getTimestamp(), true, ClockEndTicks, clock.Revision + 1);
                 taskTokenSource = new CancellationTokenSource();
                 CancellationToken token = taskTokenSource.Token;
                 // tokenはTaskの開始条件にせず、開始前取消でも本体の後処理を必ず通します。
                 playbackCompletion = new Task(() => RunPlaybackAndCleanup(token));
                 playTask = playbackCompletion;
                 playbackCompletion.Start();
+                PublishPracticeState();
             }
             catch (Exception playbackFailure)
             {
                 playTask = null;
                 Exception stoppingFailure = null;
+                FreezePlaybackClock();
                 try
                 {
                     OnPlaybackStopping();
@@ -1021,8 +757,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 }
                 finally
                 {
+                    ClearPracticeState();
                     PlayState = PlayState.Stopped;
-                    ResetTimer();
                 }
 
                 if (stoppingFailure != null)
@@ -1046,7 +782,6 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
         ExceptionDispatchInfo playbackFailure = null;
         Exception stoppingFailure = null;
         bool completed = false;
-        bool timerStarted = false;
         while (!completed)
         {
             lock (playbackControlSync)
@@ -1056,18 +791,25 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                     token.ThrowIfCancellationRequested();
                     if (PlayState == PlayState.Playing)
                     {
-                        if (!timerStarted)
+                        TimeSpan playbackTime = GetPlaybackPosition().Position;
+                        if (practiceState.IsLoopEnabled && playbackTime >= practiceState.LoopEnd
+                            && practiceState.LoopStart is TimeSpan start)
                         {
-                            timer.Restart();
-                            timerStarted = true;
+                            // シーク後の時刻で出力を確認し、折返し前の時刻を譜面へ再適用しません。
+                            MoveTo(start);
+                            OnPlaybackTick(start);
                         }
-
-                        TimeSpan wallClockTime = timerOffset
-                            + TimeSpan.FromTicks((long)((float)timer.Elapsed.Ticks * playbackRate));
-                        completed = wallClockTime >= Duration;
-                        TimeSpan playbackTime = completed ? Duration : wallClockTime;
-                        OnPlaybackTick(playbackTime);
-                        ForwardTo(playbackTime);
+                        else
+                        {
+                            bool reachedEnd = playbackTime >= Duration;
+                            if (reachedEnd)
+                            {
+                                FreezePlaybackClock();
+                            }
+                            OnPlaybackTick(playbackTime);
+                            ForwardTo(playbackTime);
+                            completed = reachedEnd && IsNaturalPlaybackComplete();
+                        }
                     }
                 }
                 catch (OperationCanceledException exception)
@@ -1085,6 +827,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
 
                 if (completed)
                 {
+                    FreezePlaybackClock();
                     try
                     {
                         OnPlaybackStopping();
@@ -1095,8 +838,8 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                     }
                     finally
                     {
+                        ClearPracticeState();
                         PlayState = PlayState.Stopped;
-                        ResetTimer();
                     }
                 }
             }
@@ -1143,6 +886,9 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
     {
     }
 
+    /// <summary>曲内時計が曲長で止まった後、通常の制御周期で機能固有の出力が自然終了したかを判定します。</summary>
+    protected virtual bool IsNaturalPlaybackComplete() => true;
+
     /// <summary>再生ループ終了後、再生Taskが完了する前に機能固有の資源を回収します。</summary>
     protected virtual void OnPlaybackStopping()
     {
@@ -1160,6 +906,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
                 return;
             }
 
+            FreezePlaybackClock();
             playbackControlFailure ??= ExceptionDispatchInfo.Capture(exception);
             taskTokenSource?.Cancel();
         }
@@ -1176,6 +923,7 @@ public abstract class BMSPlayer<TImageLoader> : IDisposable where TImageLoader :
             {
                 if (!disposedValue)
                 {
+                    FreezePlaybackClock();
                     taskTokenSource?.Cancel();
                 }
                 // 素材の解放済み状態で、再生Taskに残る未回収のnative故障を成功へ変えません。

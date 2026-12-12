@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Tests;
@@ -10,20 +9,6 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PlaylistConcurrencyArchitectureTests
 {
-    /// <summary>rankingを変更して同じ値を再代入しても通知は対象プロパティに一回だけ届く。変更通知漏れと同値再代入の重複通知を検出する。</summary>
-    [TestMethod]
-    public void ModelPropertyMutation_PublishesExistingPropertyNameOnce()
-    {
-        BMSScore score = new();
-        List<string> changedProperties = [];
-        score.PropertyChanged += (_, eventArgs) => changedProperties.Add(eventArgs.PropertyName!);
-
-        score.ranking = 7;
-        score.ranking = 7;
-
-        CollectionAssert.AreEqual(new[] { nameof(BMSScore.ranking) }, changedProperties);
-    }
-
     /// <summary>実読取りロックの取得・解放で読取り回数のプロパティ通知を各一回届ける。ロック状態が変わっても画面へ通知しない誤りを検出する。</summary>
     [TestMethod]
     public void ReaderWriterLock_PublishesLockCountThroughBclNotificationContract()
@@ -42,16 +27,16 @@ public sealed class PlaylistConcurrencyArchitectureTests
     [TestMethod]
     public void PropertyChangedSubscription_ForwardsRegisteredPropertyAndStopsAfterDispose()
     {
-        BMSScore score = new();
-        int callbackCount = 0;
-        var subscription = PropertyChangedSubscription.Create(score);
-        subscription.RegisterHandler(() => score.ranking, () => callbackCount++);
-
-        score.ranking = 1;
-        subscription.Dispose();
-        score.ranking = 2;
-
-        Assert.AreEqual(1, callbackCount);
+        var readerWriterLock = new ReaderWriterLockSlimWrapper();
+        try
+        {
+            int callbackCount = 0;
+            using var subscription = PropertyChangedSubscription.Create(readerWriterLock);
+            subscription.RegisterHandler(() => readerWriterLock.LockingReadCount, () => callbackCount++);
+            using (readerWriterLock.GetReaderGuard()) { subscription.Dispose(); }
+            Assert.AreEqual(1, callbackCount);
+        }
+        finally { readerWriterLock.Dispose(); }
     }
 
     /// <summary>正常または毎回throwする表示購読者の下でも実読取り・書込み・昇格可能読取りを取得し、既存の計上区分と全解放後の0・未保持を保ちます。通知を実lock取得・解放の失敗へ変える誤りを検出します。</summary>

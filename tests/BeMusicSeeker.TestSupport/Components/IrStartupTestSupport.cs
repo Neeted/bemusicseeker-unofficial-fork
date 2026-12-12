@@ -1,5 +1,5 @@
-#nullable disable
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -9,73 +9,47 @@ using BeMusicSeeker.TestSupport.Wpf;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
-/// <summary>同じ機能の複数moduleが必要とする入力・観測だけを共用します。</summary>
+/// <summary>実起動と終了のテストで、同じ順位XML・ローカルDB・順位workerの観測を使います。</summary>
 internal static class IrStartupTestSupport
 {
-
-    /// <remarks>分割先のケースが同じ入力・観測を共用します。モデル・Task・媒体の所有と終端は元の呼出元・fixtureに従います。</remarks>
     internal sealed class StartupFixture : IAsyncDisposable
     {
-        private readonly TestWorkspace ownedWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        internal readonly ApplicationDatabaseScope databaseScope;
-        internal const string IrHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        internal const string CacheHash = "cccccccccccccccccccccccccccccccc";
-        private readonly bool exercisePublication;
+        internal const string RankingTaskName = "ranking_refresh_deferred";
+        internal const int PlayerId = 123;
         internal const string Hash = "abcdefabcdefabcdefabcdefabcdefab";
-        private readonly string root;
+        internal const string CacheHash = "cccccccccccccccccccccccccccccccc";
+        internal static readonly DateTime XmlUpdate = new(2026, 10, 10, 12, 0, 0);
+        private const string ScorePlayerKey = "ir-startup";
+        private readonly TestWorkspace workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        private readonly ApplicationDatabaseScope databaseScope;
         private readonly BmsLibraryDbGateway gateway;
-        private readonly DateTime metadataUpdatedAt;
-        internal readonly ControlledIrClient Client;
-        internal readonly TestBmsLibrary Library;
-        internal readonly TaskCompletionSource RankingStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource RankingCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly ConcurrentQueue<(string Status, bool Failed)> RankingReports = new();
-        internal bool FailedReport;
-        internal string FailureDetail;
-
+        private readonly string scorePath;
+        private readonly string irDirectory;
         private readonly ConcurrentBag<Task> scheduledWorkers = [];
+        private readonly ConcurrentQueue<(string Status, bool Failed)> rankingReports = new();
+        private readonly TaskCompletionSource<int> firstRankingStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource releaseFirstRanking = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>呼出し元アプリと同じDB所有者で、起動時IR処理の専用入力とライブラリを準備します。</summary>
-        /// <param name="databaseScope">接続と終了待機を共有するアプリケーションのDB所有者。</param>
-        /// <param name="waitForCancellation">IR要求を取消まで保留するか。</param>
-        /// <param name="failFirstRequest">最初のIR要求を失敗させるか。</param>
-        /// <param name="exerciseReadFailure">保存済みIR読取りの失敗を準備するか。</param>
-        /// <param name="exerciseSaveFailure">IR保存の失敗を準備するか。</param>
-        /// <param name="exercisePublication">ランキング結果の公開を観測するか。</param>
-        /// <param name="exerciseRankingReadFailure">ランキング読取りの失敗を準備するか。</param>
-        /// <param name="exerciseUnrecognizedResponse">認識不能なIR応答を準備するか。</param>
-        /// <param name="exerciseDerivedValues">保存済みスコアとランキング由来の値を準備するか。</param>
-        internal StartupFixture(ApplicationDatabaseScope databaseScope, bool waitForCancellation, bool failFirstRequest = true, bool exerciseReadFailure = false, bool exerciseSaveFailure = false, bool exercisePublication = false, bool exerciseRankingReadFailure = false, bool exerciseUnrecognizedResponse = false, bool exerciseDerivedValues = false)
+        /// <summary>旧本人IRテーブルのない専有DBと順位XMLで実起動を準備し、順位workerの初回開始を制御できます。</summary>
+        internal StartupFixture(ApplicationDatabaseScope databaseScope, ChartFileOperationSynchronizer? operationAdmission = null,
+            IBmsLibraryDialogService? dialogService = null)
         {
+            this.databaseScope = databaseScope;
             try
             {
-                root = Path.Combine(ownedWorkspace.RootDirectory, "BmsIrStartup", Guid.NewGuid().ToString("N"));
-                this.databaseScope = databaseScope;
-                this.exercisePublication = exercisePublication;
-                bool exerciseRankingCache = exerciseReadFailure || exerciseSaveFailure || exercisePublication || exerciseRankingReadFailure || exerciseUnrecognizedResponse || exerciseDerivedValues;
-                Directory.CreateDirectory(root);
-                string songPath = Path.Combine(root, "song.db");
-                string scorePath = exerciseRankingCache
-                    ? Path.Combine(root, "LR2files", "Database", "score.db")
-                    : Path.Combine(root, "score.db");
-                Directory.CreateDirectory(Path.GetDirectoryName(scorePath));
-                using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songPath))
+                string root = workspace.RootDirectory;
+                SongDbPath = Path.Combine(root, "song.db");
+                string databaseDirectory = Directory.CreateDirectory(Path.Combine(root, "LR2files", "Database")).FullName;
+                scorePath = Path.Combine(databaseDirectory, "score.db");
+                using (LR2SongDBExtended db = databaseScope.OpenSongWrite(SongDbPath))
                 {
                     db.RunInTransaction(() =>
                     {
                         db.CreateTable<LR2SongDB.song>();
                         db.CreateTable<LR2SongDB.folder>();
                         db.CreateTable<LR2SongDBExtended.install>();
-                        db.CreateTable<LR2SongDBExtended.ir_score>();
-                        db.CreateTable<LR2SongDBExtended.ir_score_refresh_metadata>();
-                        if (exerciseRankingCache)
-                        {
-                            db.Insert(new LR2SongDB.song { hash = Hash, path = Path.Combine(root, "owned.bms"), title = "Owned chart" });
-                        }
-                        if (exerciseDerivedValues)
-                        {
-                            db.Insert(new LR2SongDB.song { hash = CacheHash, path = Path.Combine(root, "new-cache.bms"), title = "New cache chart" });
-                        }
+                        db.Insert(new LR2SongDB.song { hash = Hash, path = Path.Combine(root, "owned.bms"), title = "Owned chart" });
+                        db.Insert(new LR2SongDB.song { hash = CacheHash, path = Path.Combine(root, "new-cache.bms"), title = "New cache chart" });
                     });
                 }
                 using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath))
@@ -84,285 +58,196 @@ internal static class IrStartupTestSupport
                     {
                         db.CreateTable<LR2ScoreDB.player>();
                         db.CreateTable<LR2ScoreDB.score>();
-                        db.Insert(new LR2ScoreDB.player { id = "ir-startup", irid = 123 });
-                        var savedScore = new LR2ScoreDB.score { hash = Hash, perfect = 321, great = 45 };
-                        if (exerciseDerivedValues)
+                        db.Insert(new LR2ScoreDB.player { id = ScorePlayerKey, irid = PlayerId });
+                        db.Insert(new LR2ScoreDB.score
                         {
-                            savedScore.totalnotes = 500;
-                            savedScore.rate = 68;
-                            savedScore.rank = RankType.A;
-                            savedScore.clear = ClearType.HARD;
-                        }
-                        db.Insert(savedScore);
-                        if (exerciseRankingReadFailure)
-                        {
-                            db.Insert(new LR2ScoreDB.score { hash = CacheHash, perfect = 222, great = 33 });
-                        }
+                            hash = Hash,
+                            perfect = 450,
+                            great = 100,
+                            totalnotes = 650,
+                            rate = 76,
+                            rank = RankType.A,
+                            clear = ClearType.HARD
+                        });
                     });
                 }
-                gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songPath, scorePath);
-                gateway.ReplaceIrScoreTableAndRefreshMetadata([new LR2IRScore { hash = Hash, pg = 123, gr = 67 }], 123, "retained-startup-digest");
-                metadataUpdatedAt = gateway.LoadIrScoreRefreshMetadata(123).updated_at;
-                if (exerciseRankingCache)
-                {
-                    string irDirectory = Path.Combine(root, "Ir");
-                    Directory.CreateDirectory(irDirectory);
-                    File.WriteAllText(Path.Combine(irDirectory, Hash + ".xml"),
-                        "<root>\n<ranking>\n\t\t<score>\n\t\t<id>123</id>\n\t\t<clear>0</clear>\n"
-                        + "\t\t<notes>1000</notes>\n\t\t<combo>300</combo>\n\t\t<pg>321</pg>\n"
-                        + "\t\t<gr>45</gr>\n\t\t<minbp>20</minbp>\n\t\t</score>\n</ranking>\n"
-                        + "<lastupdate>2026-10-10 12:00:00</lastupdate>\n", Encoding.UTF8);
-                }
-                if (exercisePublication || exerciseRankingReadFailure)
-                {
-                    File.Copy(Path.Combine(root, "Ir", Hash + ".xml"), Path.Combine(root, "Ir", CacheHash + ".xml"));
-                    string cachePath = Path.Combine(root, "Ir", CacheHash + ".xml");
-                    File.WriteAllText(cachePath, File.ReadAllText(cachePath).Replace("<pg>321</pg>", "<pg>500</pg>").Replace("<gr>45</gr>", "<gr>100</gr>"), Encoding.UTF8);
-                }
-                if (exerciseDerivedValues)
-                {
-                    string cachePath = Path.Combine(root, "Ir", Hash + ".xml");
-                    File.WriteAllText(cachePath, File.ReadAllText(cachePath).Replace("<pg>321</pg>", "<pg>800</pg>")
-                        .Replace("<gr>45</gr>", "<gr>200</gr>").Replace("<clear>0</clear>", "<clear>4</clear>"), Encoding.UTF8);
-                    File.Copy(cachePath, Path.Combine(root, "Ir", CacheHash + ".xml"));
-                }
-                Client = new ControlledIrClient(waitForCancellation, failFirstRequest, emptyFirstRequest: exerciseReadFailure,
-                    extraScoreHash: exercisePublication ? IrHash : null, unrecognizedFirstResponse: exerciseUnrecognizedResponse);
+                gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), SongDbPath, scorePath);
+                irDirectory = Directory.CreateDirectory(Path.Combine(root, "Ir")).FullName;
+                WriteRankingXml(Hash, XmlUpdate, (PlayerId, 800, 200));
+                WriteRankingXml(CacheHash, XmlUpdate, (PlayerId, 800, 200));
                 var options = new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
                     LR2RootPath = root,
-                    EnableDownloadLr2IrScoreAndDetectUnsent = true,
-                    UpdateLr2IrRankingCacheOnStartup = exerciseRankingCache,
+                    UpdateLr2IrRankingCacheOnStartup = true,
                     PendingInstallEstimateMaxParallelPackages = 1
                 };
                 var lr2Owner = new Lr2ConfigOwner(TestLr2ConfigFactory.CreateLr2Config(root));
-                Library = new TestBmsLibrary(databaseScope, songPath, lr2Owner, scorePath, null, () => options,
+                Library = new TestBmsLibrary(databaseScope, SongDbPath, lr2Owner, scorePath, null, () => options,
                     TestBmsFactory.MissingEverythingBridge,
-                    uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), irClient: Client);
-                Library.StartupBackgroundTaskScheduler = (name, _, _, process) =>
+                    uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), operationAdmission: operationAdmission,
+                    dialogService: dialogService);
+                Library.StartupBackgroundTaskScheduler = (name, _, _, work) =>
                 {
-                    if (name != "ranking_refresh_deferred") { return false; }
-                    scheduledWorkers.Add(Task.Run(process));
+                    if (name != RankingTaskName) { return false; }
+                    scheduledWorkers.Add(Task.Run(work));
                     return true;
                 };
-                Library.StartupBackgroundTaskReporter = (name, status, _, failed, detail) =>
+                Library.StartupBackgroundTaskReporter = (name, status, _, failed, _) =>
                 {
-                    if (name != "ranking_refresh_deferred")
-                    {
-                        return;
-                    }
-                    RankingReports.Enqueue((status, failed));
-
-                    if (status == "start")
-                    {
-                        RankingStarted.TrySetResult();
-                    }
-
-                    if (failed)
-                    {
-                        FailedReport = true;
-                        FailureDetail = detail;
-                    }
+                    if (name == RankingTaskName) { rankingReports.Enqueue((status, failed)); }
                 };
-                Library.PropertyChanged += (_, args) =>
-                {
-                    if (args.PropertyName == nameof(BMSLibrary.RankingRefreshRunning) && !Library.RankingRefreshRunning)
-                    {
-                        RankingCompleted.TrySetResult();
-                    }
-                };
-
+                Library.StartupExecutionProgressReporterFactory = name => name == RankingTaskName ? HoldFirstRankingExecution : null;
             }
             catch (Exception primaryFailure)
             {
-                try { ownedWorkspace.Dispose(); }
+                try { workspace.Dispose(); }
                 catch (Exception cleanupFailure) { throw new AggregateException(primaryFailure, cleanupFailure); }
                 throw;
             }
         }
 
-        internal string SongDbPath => Path.Combine(root, "song.db");
+        internal TestBmsLibrary Library { get; }
 
+        internal string SongDbPath { get; }
+
+        internal Task<int> FirstRankingStarted => firstRankingStarted.Task;
+
+        /// <summary>必須起動を呼び出し、受理された背景処理は既存のスケジューラーに渡します。</summary>
         internal Task InitializeAsync() => Task.Run(() => Library.InitializeStartup(null));
 
+        /// <summary>実開始した初回の順位処理を、XMLの準備へ進めます。</summary>
+        internal void ReleaseRanking() => releaseFirstRanking.TrySetResult();
+
+        /// <summary>必須初期化がスケジューラーへ渡した実workerの終端を待ちます。</summary>
         internal Task WaitForWorkersAsync() => Task.WhenAll(scheduledWorkers.ToArray());
 
-        internal void CorruptSavedRanking()
+        internal (string Status, bool Failed)[] TerminalReports
+            => rankingReports.Where(report => report.Status is not ("queued" or "start")).ToArray();
+
+        /// <summary>LR2の順位キャッシュと同じ末尾形式で、指定した参加者のXMLを用意します。</summary>
+        internal void WriteRankingXml(string hash, DateTime updatedAt, params (int Id, int Perfect, int Great)[] players)
         {
-            // 必須の実起動が順位schemaを準備した後、通信gate中に旧行と読取り障害を用意します。
-            gateway.UpsertIrData([new LR2IRData(CacheHash)
+            // 旧LR2キャッシュの末尾は、更新日時の直後に閉じタグとLFだけが続きます。
+            var xml = new StringBuilder("<ranking>\n");
+            foreach ((int id, int perfect, int great) in players)
             {
-                lr2id = 123, rank = 20, players_num = 100, pg = 200, gr = 20,
-                lastupdate = new DateTime(2026, 10, 1)
-            }]);
-            using (LR2SongDBExtended db = gateway.OpenSongDb())
-            {
-                db.Execute("INSERT INTO ir_data (hash, lr2id) VALUES ('unmaterializable-hash', 123)");
+                xml.Append(CultureInfo.InvariantCulture, $"<score><id>{id}</id><clear>2</clear><notes>1000</notes><combo>300</combo><pg>{perfect}</pg><gr>{great}</gr><minbp>20</minbp></score>\n");
             }
-            bool readFailed = false;
-            try { gateway.LoadIrDataWithMetrics(123); }
-            catch (Exception) { readFailed = true; }
-            Assert.IsTrue(readFailed, "実Gatewayの順位DB読取りが失敗するfixtureが必要です。");
+            xml.Append(CultureInfo.InvariantCulture, $"</ranking>\n<lastupdate>{updatedAt:yyyy-MM-dd HH:mm:ss}</lastupdate>\n");
+            string path = RankingXmlPath(hash);
+            File.WriteAllText(path, xml.ToString(), Encoding.UTF8);
+            File.SetLastWriteTime(path, updatedAt.AddHours(1));
         }
 
-        internal void RestoreSavedRanking()
+        /// <summary>順位フォルダを残して個別キャッシュだけを取り除きます。</summary>
+        internal void DeleteRankingXml(string hash) => File.Delete(RankingXmlPath(hash));
+
+        /// <summary>通常起動で所有譜面として読めるsong.db行を追加します。</summary>
+        internal void AddOwnedChart(string hash)
+        {
+            using LR2SongDBExtended db = databaseScope.OpenSongWrite(SongDbPath);
+            db.Insert(new LR2SongDB.song { hash = hash, path = Path.Combine(workspace.RootDirectory, hash + ".bms"), title = hash });
+        }
+
+        /// <summary>次の取得で使う実LR2 score.dbの成績を追加・置換します。</summary>
+        internal void SetLocalScores(params LR2ScoreDB.score[] scores)
+        {
+            using LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath);
+            db.RunInTransaction(() =>
+            {
+                foreach (LR2ScoreDB.score score in scores) { db.InsertOrReplace(score); }
+            });
+        }
+
+        /// <summary>次の取得に使うプレイヤーIDと、正常空のscore表を準備します。</summary>
+        internal void UseEmptyScoreTable(int playerId)
+        {
+            using LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath);
+            db.RunInTransaction(() =>
+            {
+                db.Execute("UPDATE player SET irid = ? WHERE id = ?", playerId, ScorePlayerKey);
+                db.DeleteAll<LR2ScoreDB.score>();
+            });
+        }
+
+        /// <summary>次の選択済みscore.dbの読取りを実SQLで失敗させます。</summary>
+        internal void BreakScoreSelect()
+        {
+            using LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath);
+            db.Execute("DROP TABLE score");
+        }
+
+        private string RankingXmlPath(string hash) => Path.Combine(irDirectory, hash + ".xml");
+
+        /// <summary>選択中のプレイヤーが前回保存した順位を、起動前にも準備します。</summary>
+        internal void SeedSavedRanking(string hash, Lr2IrRanking ranking)
+        {
+            using (LR2SongDBExtended db = gateway.OpenSongDb()) { BmsLibraryDbGateway.EnsureIrDataSchema(db); }
+            gateway.UpsertIrData([new LR2SongDBExtended.ir_data
+            {
+                hash = hash, lr2id = PlayerId, rank = ranking.Rank, players_num = ranking.PlayersNum,
+                lastupdate = ranking.LastUpdate
+            }]);
+        }
+
+        /// <summary>順位表の列名を変更し、実読取りを失敗させます。</summary>
+        internal void BreakSavedRankingSelect()
         {
             using LR2SongDBExtended db = gateway.OpenSongDb();
-            db.Execute("DELETE FROM ir_data WHERE hash = 'unmaterializable-hash'");
+            db.Execute("ALTER TABLE ir_data RENAME COLUMN rank TO unavailable_rank");
         }
 
-        internal string CaptureRawRankingDatabase()
+        /// <summary>列名を戻して同じ保存済み順位を再取得できるようにします。</summary>
+        internal void RestoreSavedRankingSelect()
+        {
+            using LR2SongDBExtended db = gateway.OpenSongDb();
+            db.Execute("ALTER TABLE ir_data RENAME COLUMN unavailable_rank TO rank");
+        }
+
+        /// <summary>型変換せず順位表の保存値を比較します。</summary>
+        internal string? CaptureRawRankingDatabase()
         {
             using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
-            return db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(hash)||','||quote(rank)||','||quote(players_num)||','||quote(lr2id)||','||quote(clear)||','||quote(notes)||','||quote(combo)||','||quote(pg)||','||quote(gr)||','||quote(minbp)||','||quote(average)||','||quote(sigma)||','||quote(lastupdate)||','||quote(lastcacheupdate) AS value FROM ir_data ORDER BY lr2id, hash)");
+            return db.ExecuteScalar<string>("""
+                SELECT group_concat(value, ';') FROM (
+                    SELECT quote(hash)||','||quote(rank)||','||quote(players_num)||','||quote(lr2id)||','||
+                           quote(lastupdate)||','||quote(lastcacheupdate) AS value
+                        FROM ir_data ORDER BY lr2id, hash
+                )
+                """);
         }
 
+        /// <summary>選択したプレイヤーに両方のXML結果が確定済みであることを実DBで調べます。</summary>
         internal void AssertRankingCacheCommitted()
         {
-            LR2IRData row = gateway.LoadIrData(123).Single(data => data.hash == CacheHash);
-            Assert.AreEqual(500, row.pg);
-            Assert.AreEqual(100, row.gr);
-            Assert.AreEqual(1, row.rank);
-            Assert.AreEqual(1, row.players_num);
-        }
-
-        internal void InstallMetadataWriteFailure()
-        {
-            using LR2SongDBExtended db = gateway.OpenSongDb();
-            db.Execute("CREATE TRIGGER reject_ir_metadata BEFORE INSERT ON ir_score_refresh_metadata BEGIN SELECT RAISE(ABORT, 'controlled metadata failure'); END;");
-        }
-
-        internal void RemoveMetadataWriteFailure()
-        {
-            using LR2SongDBExtended db = gateway.OpenSongDb();
-            db.Execute("DROP TRIGGER reject_ir_metadata;");
-        }
-
-        internal void CorruptSavedIrScore()
-        {
-            using (LR2SongDBExtended db = gateway.OpenSongDb())
+            LR2SongDBExtended.ir_data[] rows = gateway.LoadIrData(PlayerId).ToArray();
+            CollectionAssert.AreEquivalent(new[] { Hash, CacheHash }, rows.Select(row => row.hash).ToArray());
+            foreach (LR2SongDBExtended.ir_data row in rows)
             {
-                db.Execute("UPDATE ir_score SET hash = 'unmaterializable-hash'");
+                Assert.AreEqual(1, row.rank);
+                Assert.AreEqual(1, row.players_num);
+                Assert.AreEqual(XmlUpdate, row.lastupdate);
             }
-            bool readFailed = false;
-            try { gateway.LoadIrScoreRows(); }
-            catch (Exception) { readFailed = true; }
-            Assert.IsTrue(readFailed, "保存スコアの実読取りが失敗するfixtureが必要です。");
         }
 
-        internal void RestoreSavedIrScore()
+        private void HoldFirstRankingExecution(int version, bool running)
         {
-            using LR2SongDBExtended db = gateway.OpenSongDb();
-            db.Execute("UPDATE ir_score SET hash = ?", Hash);
-        }
-
-        internal string CaptureRawIrDatabase()
-        {
-            using LR2SongDBExtended db = gateway.OpenSongDbReadOnly();
-            string scores = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(hash)||','||quote(clear)||','||quote(notes)||','||quote(combo)||','||quote(pg)||','||quote(gr)||','||quote(gd)||','||quote(bd)||','||quote(pr)||','||quote(minbp)||','||quote(option)||','||quote(lastupdate) AS value FROM ir_score ORDER BY hash)");
-            string metadata = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(lr2id)||','||quote(score_digest_sha256)||','||quote(updated_at) AS value FROM ir_score_refresh_metadata ORDER BY lr2id)");
-            string schema = db.ExecuteScalar<string>("SELECT group_concat(value, ';') FROM (SELECT quote(type)||','||quote(name)||','||quote(tbl_name)||','||quote(sql) AS value FROM sqlite_master ORDER BY type, name)");
-            return scores + "\n" + metadata + "\n" + schema;
-        }
-        internal void AssertDatabaseRetained()
-        {
-            LR2IRScore score = gateway.LoadIrScoreRows().Single();
-            Assert.AreEqual(Hash, score.hash);
-            Assert.AreEqual(123, score.pg);
-            Assert.AreEqual(67, score.gr);
-            Assert.AreEqual("retained-startup-digest", gateway.LoadIrScoreRefreshMetadata(123).score_digest_sha256);
-            Assert.AreEqual(metadataUpdatedAt, gateway.LoadIrScoreRefreshMetadata(123).updated_at);
-        }
-
-        internal void AssertDatabaseCommitted()
-        {
-            List<LR2IRScore> rows = gateway.LoadIrScoreRows();
-            Assert.AreEqual(exercisePublication ? 2 : 1, rows.Count);
-            if (exercisePublication) { Assert.AreEqual(500, rows.Single(row => row.hash == IrHash).pg); }
-            LR2IRScore score = rows.Single(row => row.hash == Hash);
-            Assert.AreEqual(Hash, score.hash);
-            Assert.AreEqual(500, score.pg);
-            Assert.AreEqual(100, score.gr);
-            Assert.AreNotEqual("retained-startup-digest", gateway.LoadIrScoreRefreshMetadata(123).score_digest_sha256);
+            if (running && firstRankingStarted.TrySetResult(version))
+            {
+                releaseFirstRanking.Task.GetAwaiter().GetResult();
+            }
         }
 
         public async ValueTask DisposeAsync()
         {
-            Library.RequestShutdown("ir-fixture-cleanup");
-            Client.Release.TrySetResult();
-            if (Client.Started.Task.IsCompleted)
+            try { Library.RequestShutdown("ranking-fixture-cleanup"); }
+            finally
             {
-                await Client.Completed.Task;
+                ReleaseRanking();
+                try { await WaitForWorkersAsync(); }
+                finally { workspace.Dispose(); }
             }
-
-            if (Library.RankingRefreshRunning)
-            {
-                await RankingCompleted.Task;
-            }
-
-            await Task.WhenAll(scheduledWorkers.ToArray());
-            Directory.Delete(root, recursive: true); ownedWorkspace.Dispose();
         }
     }
-
-    /// <remarks>分割先のケースが同じ入力・観測を共用します。モデル・Task・媒体の所有と終端は元の呼出元・fixtureに従います。</remarks>
-    internal sealed class ControlledIrClient(bool waitForCancellation, bool failFirstRequest, bool ignoreCancellation = false, bool emptyFirstRequest = false, string extraScoreHash = null, bool unrecognizedFirstResponse = false) : IBmsLibraryIrClient
-    {
-        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal int RequestCount;
-
-        public string GetPlayerScoresXml(int lr2Id, CancellationToken cancellationToken = default)
-            => FetchAsync(cancellationToken).GetAwaiter().GetResult();
-
-        internal async Task<string> FetchAsync(CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref RequestCount);
-            using CancellationTokenRegistration registration = cancellationToken.Register(() => Cancelled.TrySetResult());
-            Started.TrySetResult();
-            try
-            {
-                // cleanup は production のキャンセル接続を壊した negative control も回収する。
-                if (waitForCancellation)
-                {
-                    await Task.WhenAny(Cancelled.Task, Release.Task);
-                }
-
-                await Release.Task;
-                if (!ignoreCancellation) { cancellationToken.ThrowIfCancellationRequested(); }
-                if (RequestCount == 1 && failFirstRequest)
-                {
-                    throw new IOException("controlled unavailable IR");
-                }
-
-                if (RequestCount == 1 && emptyFirstRequest)
-                {
-                    return "<scorelist/>";
-                }
-
-                if (RequestCount == 1 && unrecognizedFirstResponse)
-                {
-                    return "<html><body>Service unavailable</body></html>";
-                }
-
-                string xml = "<root>\n\t<score>\n\t\t<hash>abcdefabcdefabcdefabcdefabcdefab</hash>\n"
-                    + "\t\t<clear>4</clear>\n\t\t<notes>1000</notes>\n\t\t<combo>900</combo>\n"
-                    + "\t\t<pg>500</pg>\n\t\t<gr>100</gr>\n\t\t<gd>10</gd>\n\t\t<bd>2</bd>\n"
-                    + "\t\t<pr>1</pr>\n\t\t<minbp>12</minbp>\n\t\t<option>0</option>\n"
-                    + "\t\t<lastupdate>20261010</lastupdate>\n\t</score>\n</root>\n";
-                if (extraScoreHash != null)
-                {
-                    string extra = xml.Replace("abcdefabcdefabcdefabcdefabcdefab", extraScoreHash).Replace("<root>", "").Replace("</root>", "");
-                    xml = xml.Replace("</root>", extra + "</root>");
-                }
-                return xml;
-            }
-            finally { Completed.TrySetResult(); }
-        }
-
-    }
-
 }

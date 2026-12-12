@@ -260,8 +260,8 @@ While you type, this screen suggests Search fields but not Search values.
 | `folder` | Name shown in the FOLDER column |
 | `playlist` / `ref` / `table` | Referenced playlist name |
 | `md5` | MD5 |
-| `hash` | Hash recorded in the history: MD5 for LR2 and SHA256 for beatoraja |
-| `sha256` | SHA256 |
+| `hash` | Hash saved with the play (MD5 for LR2, SHA-256 for beatoraja and BMZ Player). Works even for charts you do not own |
+| `sha256` | SHA-256. For beatoraja and BMZ Player, this also finds charts you do not own. |
 | `date` | Play date and time |
 | `year` | Play year |
 | `month` | Play month, such as `2026-08`, `2026/08`, or `8` |
@@ -315,6 +315,10 @@ rank:undefined
 
 Missing chart-analysis or score information matches `undefined`. In the main chart list and playlist detail, `clear` always has a status, including NO SONG or NO PLAY, so it does not match `clear:undefined`. In Play Log, `clear:defined` shows rows that have a clear status recorded after the update.
 
+For example, a BMZ Player chart with only a clear lamp matches `score:undefined` in the chart list and playlist details. Use `score:0` to find a recorded EX score of zero. If the EX score is known but the note count needed for the DJ level is missing, the chart matches `score:defined rank:undefined`.
+
+In the chart list and playlist details, `rank:np` finds currently unplayed charts. `clear:np` finds entries whose clear status is `NO PLAY`. For example, a BMZ Player chart with that lamp and a recorded zero score that gives it rank F matches `clear:np rank:f`. To find played charts whose DJ level is unknown, use `rank:undefined -rank:np`.
+
 ### Common Suggested Values
 
 | Search field | Common values |
@@ -322,7 +326,7 @@ Missing chart-analysis or score information matches `undefined`. In the main cha
 | `difficulty` | `beginner`, `normal`, `hyper`, `another`, `insane` |
 | `judge` | `veryhard`, `hard`, `normal`, `easy`, `veryeasy` |
 | `feature` | `ln`, `mine`, `random`, `lnmode`, `cn`, `hcn`, `stop`, `scroll` |
-| `rank` / `djlevel` / `dj` | `F`, `E`, `D`, `C`, `B`, `A`, `AA`, `AAA`, `MAX` |
+| `rank` / `djlevel` / `dj` | `F`, `E`, `D`, `C`, `B`, `A`, `AA`, `AAA`, `MAX`, `NP` |
 | Play Log `type` / `kind` | `score`, `bp`, `clear`, `combo`, `play` |
 | Play Log `finalized` | `true`, `false` |
 | Playlist detail `base` | `true`, `false` |

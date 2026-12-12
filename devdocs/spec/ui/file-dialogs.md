@@ -78,9 +78,9 @@ LR2の場所の選択と、`song.db`・設定XMLの個別選択の検証・採�
 | --- | --- | --- | --- |
 | プレイリストのJSON出力 | ヘッダーとデータを個別に保存 | 現在の入力、なければ元URLの名前または `header.json` / `data.json`。要求で `.json` を指定、補完あり | 出力処理へ渡す。 |
 | 音声ファイルへの変換 | 出力フォルダ | 拡張子なし | 音声変換へ渡す。 |
-| プレイリストURL読込みのローカル選択 | ヘッダーJSON | `*.json`、要求で `.json` を指定 | URI入力欄へローカルパスを追加する。 |
+| プレイリストURL読込みのローカル選択 | 難易度表のヘッダーJSON・HTML | 一括・形式別のフィルターを使用し、既定拡張子に `.json` を指定 | URI入力欄へローカルパスを追加する。 |
 
-プレイリストURL読込みのローカル選択では、形式指定は一組の `表示名|*.json` とし、表示名は翻訳リソース `Resources.Json_file_exts` に従います。
+プレイリストURL読込みのローカル選択では、形式指定は一括（`*.json;*.html;*.htm`）、JSON（`*.json`）、HTML（`*.html;*.htm`）の順とし、表示名は翻訳リソース `Resources.Playlist_table_file_exts` に従います。
 
 ## 実装とテストの対応
 
@@ -88,7 +88,7 @@ LR2の場所の選択と、`song.db`・設定XMLの個別選択の検証・採�
 | --- | --- | --- |
 | 開くダイアログの形式指定・既定拡張子・初期フォルダの整形 | [`UiFilePickerUtilities`](../../../BeMusicSeeker/Views/Dialogs/UiFilePickerUtilities.cs)、[`UiDialogCoordinator`](../../../BeMusicSeeker/Views/Dialogs/UiDialogCoordinator.cs) の `CreateOpenFileDialog` / `CreateOpenFolderDialog` | [`WpfPickerBoundaryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Dialogs/WpfPickerBoundaryTests.cs)、[`WpfPickerBoundaryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Dialogs/WpfPickerBoundaryTests.cs) |
 | 保存ダイアログへの要求値の受渡し | `UiDialogCoordinator.CreateSaveFileDialog` | 要求値をそのまま渡し、整形・補完しないことは静的確認で扱う。 |
-| プレイリストURL読込みのローカル選択 | [`PlaylistImportDialog`](../../../BeMusicSeeker/Views/Playlist/PlaylistImportDialog.cs) | [`PlaylistImportDialogTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistImportDialogTests.cs): 形式指定を `Resources.Json_file_exts` と比較して訳文を固定せずに確認し、JSON形式、既定拡張子、親ウィンドウ、承諾時の入力追加、取消・失敗時の入力保持、非同期の完了を確認する。 |
+| プレイリストURL読込みのローカル選択 | [`PlaylistImportDialog`](../../../BeMusicSeeker/Views/Playlist/PlaylistImportDialog.cs) | [`PlaylistImportDialogTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistImportDialogTests.cs): 形式指定を `Resources.Playlist_table_file_exts` と比較して訳文を固定せずに確認し、一括・形式別の拡張子、既定拡張子、親ウィンドウ、承諾時の入力追加、取消・失敗時の入力保持、非同期の完了を確認する。 |
 | LR2のルートと個別パス、確認・取消時の保持 | [`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs) | [`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs)、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) |
 | 右クリック操作の編集用選択 | [`RightClickActionSettingsEditor`](../../../BeMusicSeeker/ViewModels/Settings/RightClickActionSettingsEditor.cs) | [`RightClickActionSettingsEditorTests`](../../../tests/BeMusicSeeker.Core.Tests/ExternalActions/RightClickActionSettingsEditorTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) |
 

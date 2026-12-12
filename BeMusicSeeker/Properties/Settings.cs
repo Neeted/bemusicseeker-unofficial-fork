@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.BMS;
@@ -184,19 +185,38 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>通常成績とプレイログの取得元。利用開始前に選択し、新規の設定ではLR2を使用します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UseBeatorajaScoreDb
+    [DefaultSettingValue(nameof(ActiveScoreSource.Lr2))]
+    public ActiveScoreSource ScoreSource
     {
-        get
-        {
-            return (bool)this["UseBeatorajaScoreDb"];
-        }
+        get => (ActiveScoreSource)this[nameof(ScoreSource)];
         set
         {
-            this["UseBeatorajaScoreDb"] = value;
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja or ActiveScoreSource.Bmz)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            this[nameof(ScoreSource)] = value;
         }
+    }
+
+    /// <summary>成績の取得に使う、利用者が確定したBMZ Playerのデータフォルダです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string BmzDataDirectory
+    {
+        get => (string)this[nameof(BmzDataDirectory)];
+        set => this[nameof(BmzDataDirectory)] = value;
+    }
+
+    /// <summary>データフォルダの中で利用者が確定したBMZ PlayerのプロファイルIDです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string BmzProfileId
+    {
+        get => (string)this[nameof(BmzProfileId)];
+        set => this[nameof(BmzProfileId)] = value;
     }
 
     [UserScopedSetting]
@@ -317,6 +337,66 @@ internal sealed class Settings : ApplicationSettingsBase
         {
             this["BeatorajaBmtTablePath"] = value;
         }
+    }
+
+    /// <summary>従来方式では空の、追加外部プレイヤーの選択です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string ExternalPlaybackPlayer
+    {
+        get => (string)this[nameof(ExternalPlaybackPlayer)];
+        set => this[nameof(ExternalPlaybackPlayer)] = value;
+    }
+
+    /// <summary>mBMplayの実行ファイルのパスです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string MbmplayExecutablePath
+    {
+        get => (string)this[nameof(MbmplayExecutablePath)];
+        set => this[nameof(MbmplayExecutablePath)] = value;
+    }
+
+    /// <summary>mBMplayの再生引数テンプレートです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("{filePath}")]
+    public string MbmplayArguments
+    {
+        get => (string)this[nameof(MbmplayArguments)];
+        set => this[nameof(MbmplayArguments)] = value;
+    }
+
+    /// <summary>bmson対応版のmBMplayへbmson譜面を渡すかを示します。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("False")]
+    public bool MbmplayPlaysBmson
+    {
+        get => (bool)this[nameof(MbmplayPlaysBmson)];
+        set => this[nameof(MbmplayPlaysBmson)] = value;
+    }
+
+    /// <summary>任意の外部プレイヤーの実行ファイルのパスです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string CustomPlaybackExecutablePath
+    {
+        get => (string)this[nameof(CustomPlaybackExecutablePath)];
+        set => this[nameof(CustomPlaybackExecutablePath)] = value;
+    }
+
+    /// <summary>任意の外部プレイヤーの再生引数テンプレートです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("{filePath}")]
+    public string CustomPlaybackArguments
+    {
+        get => (string)this[nameof(CustomPlaybackArguments)];
+        set => this[nameof(CustomPlaybackArguments)] = value;
     }
 
     [UserScopedSetting]
@@ -555,6 +635,21 @@ internal sealed class Settings : ApplicationSettingsBase
             this["uBMplayVolume"] = value;
         }
     }
+
+    /// <summary>内蔵プレイヤーで全曲に共通するキー音の音量です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("100")]
+    public int InternalPlayerKeyVolume => Math.Clamp((int)this[nameof(InternalPlayerKeyVolume)], 0, 100);
+
+    /// <summary>内蔵プレイヤーで全曲に共通するBGMの音量です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("100")]
+    public int InternalPlayerBgmVolume => Math.Clamp((int)this[nameof(InternalPlayerBgmVolume)], 0, 100);
+
+    /// <summary>内蔵プレイヤーの速度と音程を連動させる保存済みの設定です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("False")]
+    public bool InternalPlayerLinkSpeedAndPitch => (bool)this[nameof(InternalPlayerLinkSpeedAndPitch)];
 
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -982,6 +1077,26 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>再生パネルを開いたときの表示です。パネルの開閉とは別に、項目ごとに即時保存します。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(nameof(PlayerPanelExpandedView.BMS_PLAYER))]
+    public PlayerPanelExpandedView PlayerPanelExpandedView
+    {
+        get => (PlayerPanelExpandedView)this[nameof(PlayerPanelExpandedView)];
+        set => this[nameof(PlayerPanelExpandedView)] = value;
+    }
+
+    /// <summary>内蔵プレイヤーの再生の一続きに合わせて、再生パネルを自動で開閉するかどうかです。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool AutoTogglePlayerPanel
+    {
+        get => (bool)this[nameof(AutoTogglePlayerPanel)];
+        set => this[nameof(AutoTogglePlayerPanel)] = value;
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
@@ -1302,21 +1417,6 @@ internal sealed class Settings : ApplicationSettingsBase
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
-    public bool EstimateOfflineScoreRanking
-    {
-        get
-        {
-            return (bool)this["EstimateOfflineScoreRanking"];
-        }
-        set
-        {
-            this["EstimateOfflineScoreRanking"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get
@@ -1326,21 +1426,6 @@ internal sealed class Settings : ApplicationSettingsBase
         set
         {
             this["UpdateLr2IrRankingCacheOnStartup"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent
-    {
-        get
-        {
-            return (bool)this["EnableDownloadLr2IrScoreAndDetectUnsent"];
-        }
-        set
-        {
-            this["EnableDownloadLr2IrScoreAndDetectUnsent"] = value;
         }
     }
 
@@ -1571,6 +1656,16 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>内蔵プレイヤーが次のBMS系譜面の開始時に使う再生タイミングの方式です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(nameof(BmsPlaybackTimingMode.Standard))]
+    public BmsPlaybackTimingMode InternalBmsPlaybackTimingMode
+    {
+        get => (BmsPlaybackTimingMode)this[nameof(InternalBmsPlaybackTimingMode)];
+        set => this[nameof(InternalBmsPlaybackTimingMode)] = value;
+    }
+
     /// <summary>通常再生とデバイステストで使うSRCミキサーthread数を取得または設定します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -1746,6 +1841,26 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>取り込み時、使用音源が1件以上あり、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面のうち、0ノーツのBMS・PMSを拡張子の変更で無効化します。既定は無効です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("False")]
+    public bool DisableZeroNoteNestedCharts
+    {
+        get => (bool)this[nameof(DisableZeroNoteNestedCharts)];
+        set => this[nameof(DisableZeroNoteNestedCharts)] = value;
+    }
+
+    /// <summary>取り込み時、使用音源が1件以上あり、譜面のフォルダを基準に1件も見つからないサブフォルダ譜面を、楽曲パッケージの基点で音源充足率が改善する場合に基点直下へ移動します。既定は有効です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool MoveNestedChartsWithMissingAudio
+    {
+        get => (bool)this[nameof(MoveNestedChartsWithMissingAudio)];
+        set => this[nameof(MoveNestedChartsWithMissingAudio)] = value;
+    }
+
     /// <summary>自動新規導入に音声以外を含む全使用リソースの完全性を要求します。既定は無効です。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
@@ -1856,6 +1971,11 @@ internal sealed class Settings : ApplicationSettingsBase
             this["PlaylistSummaryKeywordSearchFavorites"] = value;
         }
     }
+
+    /// <summary>再生パネルの譜面面と密度シークの確定済み表示設定です。</summary>
+    [UserScopedSetting]
+    [DefaultSettingValue("")]
+    public string PlaybackViewerPreferencesJson => (string)this[nameof(PlaybackViewerPreferencesJson)];
 
     [UserScopedSetting]
     [DebuggerNonUserCode]

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.ViewModels;
@@ -121,6 +122,7 @@ internal sealed class CustomTableTextStyle
     }
 }
 
+/// <summary>譜面一覧で使う再生・検索状態のアイコンです。</summary>
 internal enum CustomTableStatusIconKind
 {
     None,
@@ -129,8 +131,7 @@ internal enum CustomTableStatusIconKind
     Play,
     Loading,
     Pause,
-    Searching,
-    ScoreUnsent
+    Searching
 }
 
 public sealed class CustomTableColumn
@@ -527,10 +528,9 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Score", "SCORE", settings.Score, 45, "score", TextAlignment.Right, row => GetString(row, "score")),
             new CustomTableColumn("Combo", "COMBO", settings.Combo, 46, "maxcombo", TextAlignment.Right, row => GetString(row, "maxcombo")),
             new CustomTableColumn("Bp", "BP", settings.Bp, 47, "minbp", TextAlignment.Right, row => GetString(row, "minbp")),
-            new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 48, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
-            new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 49, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
-            new CustomTableColumn("TScore", "T-SCORE", settings.TScore, 50, "stddevVal", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "stddevVal"))),
-            new CustomTableColumn("ScoreDifficulty", "ΔMAX", settings.ScoreDifficulty, 51, "scoreDifficulty", TextAlignment.Right, row => FormatFixedTwo(GetValue(row, "scoreDifficulty"))),
+            new CustomTableColumn("BpPercent", null, settings.BpPercent, 48, nameof(LibraryChartRow.BpRatio), TextAlignment.Right, row => FormatPercentTwo(GetValue(row, nameof(LibraryChartRow.BpRatio))), autoTrimTooltip: false, headerSelector: () => Resources.Header_BpPercent),
+            new CustomTableColumn("Ranking", "RANKING", settings.Ranking, 49, "rankingString", TextAlignment.Center, row => GetString(row, "rankingString")),
+            new CustomTableColumn("RankingLastupdate", "RANK UPDATE", settings.RankingLastupdate, 50, "rankingLastupdate", TextAlignment.Center, row => FormatShortDate(GetValue(row, "rankingLastupdate"))),
             // 本体候補の列はプレイリスト詳細にだけ置く。並べ替えは、元行が持つ判定の値（Available、None、Owned の順）で行う。
             new CustomTableColumn(BaseCandidateColumnId, "BASE", settings.BaseCandidate, 52, nameof(PlaylistDetailSourceRow.BaseCandidateState), TextAlignment.Center, row => ConvertLigatureSymbolText(GetString(row, nameof(PlaylistDetailRow.BaseCandidateIconText))), tooltipSelector: row => GetString(row, nameof(PlaylistDetailRow.BaseCandidateToolTipText)), minWidth: 40, maxWidth: 40, canResize: false, cellKind: CustomTableCellKind.FolderIcon, autoTrimTooltip: false, tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true)
         ];
@@ -547,7 +547,7 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("FolderLabels", "FOLDER", settings.PlayHistoryFolderLabels, 1, nameof(PlayHistoryRow.FolderLabels), TextAlignment.Left, row => GetString(row, nameof(PlayHistoryRow.FolderLabels)), tooltipSelector: row => GetString(row, nameof(PlayHistoryRow.PlaylistNames))),
             new CustomTableColumn("Title", "TITLE", settings.Title, 2, nameof(PlayHistoryRow.Title), TextAlignment.Left, row => GetString(row, nameof(PlayHistoryRow.Title))),
             new CustomTableColumn("Artist", "ARTIST", settings.Artist, 3, nameof(PlayHistoryRow.Artist), TextAlignment.Left, row => GetString(row, nameof(PlayHistoryRow.Artist))),
-            new CustomTableColumn("BestClear", "CLEAR", settings.PlayHistoryBestClear, 4, "BestClear", TextAlignment.Center, row => GetString(row, nameof(PlayHistoryRow.BestClear)), row => GetPlayHistoryBestClearBrush(row), textRunSelector: GetPlayHistoryBestClearTextRuns, textStyle: CustomTableTextStyle.Score),
+            new CustomTableColumn("BestClear", "CLEAR", settings.PlayHistoryBestClear, 4, "BestClear", TextAlignment.Center, row => GetString(row, nameof(PlayHistoryRow.BestClear)), row => GetPlayHistoryClearBrush((row as PlayHistoryRow)?.NewBestClear), textRunSelector: GetPlayHistoryBestClearTextRuns, textStyle: CustomTableTextStyle.Score),
             new CustomTableColumn("BestDjLevel", "BEST DJ", settings.PlayHistoryBestDjLevel, 5, "BestDjLevel", TextAlignment.Center, row => GetString(row, nameof(PlayHistoryRow.BestDjLevelText)), row => GetPlayHistoryBestDjLevelBrush(row), textRunSelector: GetPlayHistoryBestDjLevelTextRuns, textStyle: CustomTableTextStyle.Score),
             new CustomTableColumn("BestRate", "BEST RATE", settings.PlayHistoryBestRate, 6, "BestRate", TextAlignment.Right, row => GetString(row, nameof(PlayHistoryRow.BestRateText))),
             new CustomTableColumn("BestExscore", "BEST EXSCORE", settings.PlayHistoryBestExscore, 7, "BestExscore", TextAlignment.Right, row => GetString(row, nameof(PlayHistoryRow.BestExscore))),
@@ -556,7 +556,10 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Kind", "TYPE", settings.PlayHistoryKind, 10, nameof(PlayHistoryRow.Kind), TextAlignment.Center, row => GetString(row, nameof(PlayHistoryRow.Kind))),
             new CustomTableColumn("Option", "OPTION", settings.PlayHistoryOption, 11, nameof(PlayHistoryRow.Option), TextAlignment.Left, row => GetString(row, nameof(PlayHistoryRow.Option))),
             new CustomTableColumn("OpHistory", "OP HISTORY", settings.PlayHistoryOpHistory, 12, "OpHistory", TextAlignment.Center, row => GetString(row, nameof(PlayHistoryRow.OpHistory))),
+            new CustomTableColumn(nameof(PlayHistoryRow.PlayClear), null, settings.PlayHistoryPlayClear, 21, nameof(PlayHistoryRow.PlayClear), TextAlignment.Center, row => (row as PlayHistoryRow)?.PlayClear is ClearType clear ? ScoreDisplayTextFormatter.FormatClear(clear) : string.Empty, row => GetPlayHistoryClearBrush((row as PlayHistoryRow)?.PlayClear), textStyle: CustomTableTextStyle.Score, headerSelector: () => Resources.Play_history_column_play_clear),
             new CustomTableColumn("PlayExscore", "PLAY EXSCORE", settings.PlayHistoryPlayExscore, 13, "PlayExscore", TextAlignment.Right, row => GetString(row, nameof(PlayHistoryRow.PlayExscore))),
+            new CustomTableColumn(nameof(PlayHistoryRow.PlayBp), null, settings.PlayHistoryPlayBp, 22, nameof(PlayHistoryRow.PlayBp), TextAlignment.Right, row => (row as PlayHistoryRow)?.PlayBp?.ToString(CultureInfo.InvariantCulture), headerSelector: () => Resources.Play_history_column_play_bp),
+            new CustomTableColumn(nameof(PlayHistoryRow.PlayCombo), null, settings.PlayHistoryPlayCombo, 23, nameof(PlayHistoryRow.PlayCombo), TextAlignment.Right, row => (row as PlayHistoryRow)?.PlayCombo?.ToString(CultureInfo.InvariantCulture), headerSelector: () => Resources.Play_history_column_play_combo),
             new CustomTableColumn("Judges", "JUDGES", settings.PlayHistoryJudges, 14, "JudgeTotal", TextAlignment.Left, row => GetString(row, nameof(PlayHistoryRow.Judges))),
             new CustomTableColumn("Hash", "MD5 HASH", settings.Hash, 20, nameof(PlayHistoryRow.Md5), TextAlignment.Center, row => (row as PlayHistoryRow)?.Md5, maxWidth: 240),
             new CustomTableColumn("Sha256", "SHA256", settings.Sha256, 15, nameof(PlayHistoryRow.Sha256), TextAlignment.Center, row => (row as PlayHistoryRow)?.Sha256, maxWidth: 480),
@@ -786,10 +789,6 @@ internal static class CustomTableColumnFactory
         {
             return CustomTableStatusIconKind.Searching;
         }
-        if (status.HasFlag(ChartFileStatus.SCORE_UNSENT))
-        {
-            return CustomTableStatusIconKind.ScoreUnsent;
-        }
         return CustomTableStatusIconKind.None;
     }
 
@@ -828,10 +827,6 @@ internal static class CustomTableColumnFactory
         if (status.HasFlag(ChartFileStatus.SEARCHING))
         {
             return Resources.Tooltip_searching;
-        }
-        if (status.HasFlag(ChartFileStatus.SCORE_UNSENT))
-        {
-            return Resources.Tooltip_score_unsent;
         }
         return null;
     }
@@ -969,11 +964,10 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.minbp) => libraryRow.minbp,
                 nameof(LibraryChartRow.rankingString) => libraryRow.rankingString,
                 nameof(LibraryChartRow.rankingLastupdate) => libraryRow.rankingLastupdate,
-                nameof(LibraryChartRow.stddevVal) => libraryRow.stddevVal,
-                nameof(LibraryChartRow.scoreDifficulty) => libraryRow.scoreDifficulty,
                 nameof(LibraryChartRow.ChartMainBpmText) => libraryRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => libraryRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => libraryRow.ChartMinBpmText,
+                nameof(LibraryChartRow.BpRatio) => libraryRow.BpRatio,
                 nameof(LibraryChartRow.ChartDurationText) => libraryRow.ChartDurationText,
                 nameof(LibraryChartRow.ChartJudgePercentText) => libraryRow.ChartJudgePercentText,
                 nameof(LibraryChartRow.ChartFeatureText) => libraryRow.ChartFeatureText,
@@ -1019,11 +1013,10 @@ internal static class CustomTableColumnFactory
                 nameof(LibraryChartRow.minbp) => playlistRow.minbp,
                 nameof(LibraryChartRow.rankingString) => playlistRow.rankingString,
                 nameof(LibraryChartRow.rankingLastupdate) => playlistRow.rankingLastupdate,
-                nameof(LibraryChartRow.stddevVal) => playlistRow.stddevVal,
-                nameof(LibraryChartRow.scoreDifficulty) => playlistRow.scoreDifficulty,
                 nameof(LibraryChartRow.ChartMainBpmText) => playlistRow.ChartMainBpmText,
                 nameof(LibraryChartRow.ChartMaxBpmText) => playlistRow.ChartMaxBpmText,
                 nameof(LibraryChartRow.ChartMinBpmText) => playlistRow.ChartMinBpmText,
+                nameof(PlaylistDetailRow.BpRatio) => playlistRow.BpRatio,
                 nameof(LibraryChartRow.ChartDurationText) => playlistRow.ChartDurationText,
                 nameof(LibraryChartRow.ChartJudgePercentText) => playlistRow.ChartJudgePercentText,
                 nameof(LibraryChartRow.ChartFeatureText) => playlistRow.ChartFeatureText,
@@ -1068,11 +1061,6 @@ internal static class CustomTableColumnFactory
             return dateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
         return string.Empty;
-    }
-
-    private static string FormatFixedTwo(object value)
-    {
-        return value is IFormattable formattable ? formattable.ToString("F2", CultureInfo.InvariantCulture) : string.Empty;
     }
 
     private static string FormatDateTime(object value)
@@ -1175,10 +1163,10 @@ internal static class CustomTableColumnFactory
         return CustomTableScoreBrushProvider.DefaultForeground;
     }
 
-    private static Brush GetPlayHistoryBestClearBrush(object row)
+    private static Brush GetPlayHistoryClearBrush(ClearType? clear)
     {
-        return row is PlayHistoryRow playHistoryRow && playHistoryRow.NewBestClear.HasValue
-            ? CustomTableScoreBrushProvider.ResolveBrush(CustomTableScoreBrushProvider.ConvertClear(playHistoryRow.NewBestClear.Value), CustomTableScoreBrushProvider.DefaultForeground)
+        return clear.HasValue
+            ? CustomTableScoreBrushProvider.ResolveBrush(CustomTableScoreBrushProvider.ConvertClear(clear.Value), CustomTableScoreBrushProvider.DefaultForeground)
             : CustomTableScoreBrushProvider.DefaultForeground;
     }
 

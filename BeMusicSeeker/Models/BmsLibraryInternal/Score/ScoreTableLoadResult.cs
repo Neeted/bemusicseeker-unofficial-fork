@@ -3,13 +3,25 @@ using System.Collections.Generic;
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 /// <summary>
-/// アプリ内で有効化されている score source を表します。
+/// 通常成績とプレイログの取得元です。
 /// </summary>
 internal enum ActiveScoreSource
 {
+    /// <summary>読込み時に利用可能な取得元がない状態です。</summary>
     None,
+    /// <summary>LR2の成績と履歴を使います。</summary>
     Lr2,
-    Beatoraja
+    /// <summary>beatorajaの成績と履歴を使います。</summary>
+    Beatoraja,
+    /// <summary>BMZ Playerの選択プロファイルを使います。</summary>
+    Bmz
+}
+
+/// <summary>取得元が使用する譜面の照合キーを表します。</summary>
+internal static class ActiveScoreSourceExtensions
+{
+    /// <summary>譜面のSHA-256で成績を照合する取得元かどうかを返します。</summary>
+    internal static bool UsesSha256(this ActiveScoreSource source) => source is ActiveScoreSource.Beatoraja or ActiveScoreSource.Bmz;
 }
 
 /// <summary>
@@ -44,10 +56,11 @@ internal sealed class ScoreTableLoadResult
     /// <summary>通常成績と同じ取得操作で固定した全履歴。通常成績の成否から独立します。</summary>
     internal ScorePlayHistorySnapshot PlayHistorySnapshot { get; set; }
 
-    /// <summary>
-    /// ロードできた beatoraja score 行を SHA256 で引いた辞書です。
-    /// </summary>
-    public Dictionary<string, BMSScore> BeatorajaScoresBySha256 { get; } = new Dictionary<string, BMSScore>(System.StringComparer.OrdinalIgnoreCase);
+    /// <summary>beatoraja・BMZの取得を完了した成績を譜面のSHA-256で照合します。</summary>
+    public Dictionary<string, BMSScore> ScoresBySha256 { get; set; } = new(System.StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>BMZの通常成績と履歴を取得するために固定したプロファイルと区分です。</summary>
+    internal BmzScoreReadContext BmzContext { get; set; }
 
     /// <summary>
     /// ロード処理が選択した score source です。失敗時も選択された source を保持します。
@@ -68,8 +81,6 @@ internal sealed class ScoreTableLoadResult
     public string FailureMessage { get; set; } = string.Empty;
 
     public int LR2Id { get; set; }
-
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent { get; set; }
 
     public bool ReadOnly { get; set; }
 

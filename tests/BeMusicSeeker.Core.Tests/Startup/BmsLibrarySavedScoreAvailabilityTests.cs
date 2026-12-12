@@ -14,6 +14,175 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class BmsLibrarySavedScoreAvailabilityTests
 {
+    /// <summary>通常成績と単曲履歴のSELECTをそれぞれ壊し、成功側の公開と、両側とも正常な0件を区別します。</summary>
+    [TestMethod]
+    public void InitializeScoresOnly_BmzPublishesEachSuccessfulSideAndDistinguishesEmptyFromFailure()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var fixture = new BmzPlayHistoryTestFixture(workspace);
+        var scope = new ApplicationDatabaseScope();
+        var dialogs = new RecordingDialogs();
+        BmsLibraryOptionsSnapshot options = CreateBmzOptions(fixture);
+        TestBmsLibrary library = CreateBmzLibrary(workspace, scope, dialogs, () => options);
+        try
+        {
+            library.InitializeScoresOnly(null);
+            Assert.AreEqual(180, ReadBmzChartScore(library).Score);
+            Assert.AreEqual(0, ReadBmzChartScore(library, BmzPlayHistoryTestFixture.ZeroSha256).Score);
+            Assert.AreEqual(0, ReadBmzChartScore(library, BmzPlayHistoryTestFixture.ZeroSha256).MinBp);
+            Assert.IsNull(ReadBmzChartScore(library, BmzPlayHistoryTestFixture.LampOnlySha256).Score);
+
+            Execute("ALTER TABLE score_best RENAME TO unavailable_best");
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot failedScore = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(ScoreTableLoadStatus.Failed, failedScore.LoadStatus);
+            Assert.IsNull(ReadBmzChartScore(library).Score);
+            BmzPlayHistoryReadResult? goodHistory = failedScore.PlayHistorySnapshot.Bmz;
+            Assert.IsNotNull(goodHistory);
+            Assert.AreEqual(Lr2PlayHistorySchemaStatus.Installed, goodHistory.SchemaStatus);
+            Assert.AreEqual(13, goodHistory.Rows.Single(row => row.HistoryId == 11).PlayExscore);
+            Assert.AreEqual(1, dialogs.Messages.Count);
+
+            Execute("ALTER TABLE unavailable_best RENAME TO score_best");
+            Execute("ALTER TABLE score_history RENAME COLUMN fast_empty_poor TO unavailable_fast_empty_poor");
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot goodScore = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(ScoreTableLoadStatus.Loaded, goodScore.LoadStatus);
+            Assert.AreEqual(180, ReadBmzChartScore(library).Score);
+            BmzPlayHistoryReadResult? failedHistory = goodScore.PlayHistorySnapshot.Bmz;
+            Assert.IsNotNull(failedHistory);
+            Assert.AreEqual(Lr2PlayHistorySchemaStatus.Unreadable, failedHistory.SchemaStatus);
+            Assert.HasCount(0, failedHistory.Rows);
+            Assert.IsTrue(failedHistory.Diagnostics.Any(item => item.IsUnexpectedFailure));
+            Assert.IsNull(failedHistory.Statistics);
+            Assert.AreEqual(1, dialogs.Messages.Count);
+
+            Execute("ALTER TABLE score_history RENAME COLUMN unavailable_fast_empty_poor TO fast_empty_poor");
+            Execute("DELETE FROM score_history");
+            Execute("DELETE FROM score_best");
+            Execute("DELETE FROM chart_select_counts");
+            Execute("DELETE FROM score_unrecorded_plays");
+            Execute("DELETE FROM imported_daily_stats");
+            Execute("DELETE FROM imported_player_stats");
+            Execute("DELETE FROM imported_lr2_player");
+            Execute("""
+                UPDATE player_stats SET play_count = 0, playtime_seconds = 0, fast_pgreat = 0, slow_pgreat = 0,
+                    fast_great = 0, slow_great = 0, fast_good = 0, slow_good = 0, fast_bad = 0, slow_bad = 0,
+                    fast_poor = 0, slow_poor = 0, fast_empty_poor = 0, slow_empty_poor = 0
+                """);
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot empty = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(ScoreTableLoadStatus.Loaded, empty.LoadStatus);
+            Assert.AreEqual(ClearType.NO_PLAY, ReadBmzChartScore(library).Clear);
+            BmzPlayHistoryReadResult? emptyHistory = empty.PlayHistorySnapshot.Bmz;
+            Assert.IsNotNull(emptyHistory);
+            Assert.AreEqual(Lr2PlayHistorySchemaStatus.Installed, emptyHistory.SchemaStatus);
+            Assert.HasCount(0, emptyHistory.Rows);
+            Assert.IsFalse(emptyHistory.Diagnostics.Any(item => item.IsUnexpectedFailure));
+            Assert.IsNotNull(emptyHistory.Statistics);
+            Assert.AreEqual<(long?, long?, long?)>((0, 0, 0), emptyHistory.Statistics.GetTotals(null, null));
+
+            options = options with { BmzProfileId = string.Empty };
+            string unselectedDb = Path.Combine(fixture.DataDirectory, "profiles", "score.db");
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot unconfigured = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(ActiveScoreSource.Bmz, unconfigured.ActiveScoreSource);
+            Assert.AreEqual(ScoreTableLoadStatus.NotConfigured, unconfigured.LoadStatus);
+            Assert.AreEqual(string.Empty, unconfigured.ScoreDbPath);
+            Assert.IsFalse(unconfigured.PlayHistorySnapshot.Bmz?.Diagnostics.Any(item => item.IsUnexpectedFailure) == true);
+            Assert.IsFalse(File.Exists(unselectedDb));
+            Assert.AreEqual(1, dialogs.Messages.Count);
+        }
+        finally { library.RequestShutdown("bmz-history-availability-test"); }
+
+        void Execute(string statement)
+        {
+            using SQLiteConnectionEx db = scope.OpenProviderConnection(fixture.ScoreDbPath);
+            db.Execute(statement);
+        }
+    }
+
+    /// <summary>設定のプロファイルとBMZ本体のactive_profileが異なる時、許可取得の次の回から同じプロファイルの最新値と履歴を公開します。</summary>
+    [TestMethod]
+    public void InitializeScoresOnly_BmzUsesConfirmedProfileForBothSidesOnNextAcquisition()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var fixture = new BmzPlayHistoryTestFixture(workspace);
+        var scope = new ApplicationDatabaseScope();
+        var dialogs = new RecordingDialogs();
+        BmsLibraryOptionsSnapshot options = CreateBmzOptions(fixture);
+        const string alternateProfileId = "second-profile";
+        string profiles = Path.Combine(fixture.DataDirectory, "profiles");
+        string originalConfig = File.ReadAllText(Path.Combine(fixture.DataDirectory, "config.toml"));
+        string alternateDirectory = Directory.CreateDirectory(Path.Combine(profiles, alternateProfileId)).FullName;
+        string alternateDb = Path.Combine(alternateDirectory, "score.db");
+        File.Copy(fixture.ScoreDbPath, alternateDb);
+        string originalProfile = File.ReadAllText(Path.Combine(profiles, BmzPlayHistoryTestFixture.ProfileId, "profile.toml"));
+        File.WriteAllText(Path.Combine(alternateDirectory, "profile.toml"),
+            originalProfile.Replace(BmzPlayHistoryTestFixture.ProfileId, alternateProfileId, StringComparison.Ordinal));
+        using (SQLiteConnectionEx db = scope.OpenProviderConnection(alternateDb))
+        {
+            db.Execute("""
+                UPDATE score_best SET ex_score = 170
+                WHERE chart_sha256 = ? AND ln_policy = 'AutoCn' AND rule_mode = 'Beatoraja' AND double_option = 'Off'
+                """, BmzPlayHistoryTestFixture.ChartSha256);
+            db.Execute("UPDATE score_history SET ex_score = 25, replay_path = '' WHERE id = 11");
+        }
+
+        TestBmsLibrary library = CreateBmzLibrary(workspace, scope, dialogs, () => options);
+        try
+        {
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot before = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(180, ReadBmzChartScore(library).Score);
+            Assert.AreEqual(fixture.ScoreDbPath, before.PlayHistorySnapshot.ScoreDbPath);
+            BmzPlayHistoryReadResult? firstHistory = before.PlayHistorySnapshot.Bmz;
+            Assert.IsNotNull(firstHistory);
+            Assert.AreEqual(13, firstHistory.Rows.Single(row => row.HistoryId == 11).PlayExscore);
+
+            options = options with { BmzProfileId = alternateProfileId };
+            File.Move(fixture.ScoreDbPath, workspace.GetPath("moved-original.db"));
+            File.Move(fixture.ReplayPath, workspace.GetPath("moved-original.toml"));
+            Assert.AreEqual(180, ReadBmzChartScore(library).Score);
+            Assert.AreSame(firstHistory, library.CaptureScoreSnapshotForView().PlayHistorySnapshot.Bmz);
+
+            library.InitializeScoresOnly(null);
+            BMSLibrary.ScoreSnapshot after = library.CaptureScoreSnapshotForView();
+            Assert.IsTrue(after.SourceGeneration > before.SourceGeneration);
+            Assert.AreEqual(alternateDb, after.ScoreDbPath);
+            Assert.AreEqual(alternateDb, after.PlayHistorySnapshot.ScoreDbPath);
+            Assert.AreEqual(170, ReadBmzChartScore(library).Score);
+            BmzPlayHistoryReadResult? secondHistory = after.PlayHistorySnapshot.Bmz;
+            Assert.IsNotNull(secondHistory);
+            BmzPlayHistoryRecord changed = secondHistory.Rows.Single(row => row.HistoryId == 11);
+            Assert.AreEqual(25, changed.PlayExscore);
+            Assert.AreEqual(61, changed.PlaytimeSeconds);
+            Assert.AreEqual(30, firstHistory.Rows.Single(row => row.HistoryId == 11).PlaytimeSeconds);
+            Assert.AreEqual(originalConfig, File.ReadAllText(Path.Combine(fixture.DataDirectory, "config.toml")));
+            Assert.IsFalse(File.Exists(fixture.ScoreDbPath));
+            Assert.IsFalse(File.Exists(fixture.ReplayPath));
+            Assert.AreEqual(0, dialogs.Messages.Count);
+        }
+        finally { library.RequestShutdown("bmz-history-profile-test"); }
+    }
+
+    private static BmsLibraryOptionsSnapshot CreateBmzOptions(BmzPlayHistoryTestFixture fixture) => new()
+    {
+        ScoreSource = ActiveScoreSource.Bmz,
+        BmzDataDirectory = fixture.DataDirectory,
+        BmzProfileId = BmzPlayHistoryTestFixture.ProfileId
+    };
+
+    private static TestBmsLibrary CreateBmzLibrary(TestWorkspace workspace, ApplicationDatabaseScope scope, RecordingDialogs dialogs,
+        Func<BmsLibraryOptionsSnapshot> options)
+        => new(scope, PlaylistTestFixture.CreateTempSongDbPath(scope, workspace.RootDirectory), null, null,
+            fileMutationService: null, dialogService: dialogs, uiScheduler: new TestUiScheduler(() => null),
+            optionsSnapshotProvider: options)
+        { BmsCharts = [] };
+
+    private static ChartScoreSnapshot ReadBmzChartScore(TestBmsLibrary library, string sha256 = BmzPlayHistoryTestFixture.ChartSha256)
+        => library.ResolveChartScoreSnapshot(ChartFileKind.Bmson, "fixture.bmson", "11111111111111111111111111111111", sha256);
+
     /// <summary>設定済みLR2・beatorajaの初回SELECT失敗はFailedと対象pathを保持して一度案内し、通常一覧をNO PLAYへ投影します。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -30,7 +199,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(fixture.ScorePath, snapshot.ScoreDbPath);
         Assert.AreEqual(beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, snapshot.ActiveScoreSource);
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
         Assert.AreEqual(Resources.Error_RecommendationScoreReadFailed, fixture.Dialogs.Messages.Single().Message);
         Assert.AreEqual(0, fixture.Dialogs.SyncShowCount, "モデルは失敗の案内を同期の表示で要求せず、解放後に投函します。");
@@ -55,7 +223,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
         Assert.AreEqual(0, snapshot.Scores.Count);
         Assert.AreEqual(0, snapshot.ScoresBySha256.Count);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
         fixture.AssertNoPlayProjection();
     }
@@ -79,7 +246,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         fixture.AssertNoPlayProjection();
     }
 
-    /// <summary>同じLR2・beatoraja DBのSELECT失敗は旧成績を流用せず、一度警告してNO PLAYへ投影します。次の正常空を採用し、旧実体のsetterを再購読しません。</summary>
+    /// <summary>同じLR2・beatoraja DBのSELECT失敗は旧成績を流用せず、一度警告してNO PLAYへ投影します。障害を除いた次の正常空を採用します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -87,8 +254,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
     {
         using var fixture = new ScoreFixture(beatoraja, empty: false);
         fixture.Library.InitializeScoresOnly(null);
-        BMSLibrary.ScoreSnapshot loaded = fixture.Library.GetScoreSnapshotForDiagnostics();
-        BMSScore score = beatoraja ? loaded.ScoresBySha256.Values.Single() : loaded.Scores.Single();
         Assert.AreEqual(20, fixture.Lookup().Score);
         fixture.BreakScoreSelect();
 
@@ -99,12 +264,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(fixture.ScorePath, failed.ScoreDbPath);
         Assert.AreEqual(beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, failed.ActiveScoreSource);
         Assert.IsFalse(fixture.Library.ScoreSnapshotReady);
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
-        fixture.AssertNoPlayProjection();
-        int failedVersion = fixture.Library.ScoreSnapshotVersion;
-        score.ranking = 7;
-        Assert.AreEqual(failedVersion, fixture.Library.ScoreSnapshotVersion);
         fixture.AssertNoPlayProjection();
 
         fixture.RestoreEmptyScoreTable();
@@ -113,7 +273,6 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(ScoreTableLoadStatus.Loaded, fixture.Library.GetScoreSnapshotForDiagnostics().LoadStatus);
         Assert.IsTrue(fixture.Library.ScoreSnapshotReady);
         fixture.AssertNoPlayProjection();
-        Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
         Assert.AreEqual(1, fixture.Dialogs.Messages.Count);
     }
 
@@ -142,14 +301,13 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         Assert.AreEqual(0, fixture.Dialogs.SyncShowCount, "モデルは失敗の案内を同期の表示で要求しません。");
     }
 
-    /// <summary>再読込み失敗は旧未送信表示を含む成績を外し、一回のsnapshot公開と一度の案内で非成功を投影します。</summary>
+    /// <summary>再読込み失敗は公開済みの成績を外し、一回のsnapshot公開と一度の案内で非成功を投影します。</summary>
     [TestMethod]
-    public void InitializeScoresOnly_FailedReloadStillClearsUnsentStatusWithOnePublication()
+    public void InitializeScoresOnly_FailedReloadClearsPreviousScoresWithOnePublication()
     {
         using var fixture = new ScoreFixture(beatoraja: false, empty: false);
         fixture.Library.InitializeScoresOnly(null);
-        BMSScore score = fixture.Library.GetBMSScores().Single();
-        score.IsLr2IrScoreUnsent = true;
+        Assert.AreEqual(1, fixture.Library.GetBMSScores().Count);
         BMSLibrary.ScoreSnapshot previous = fixture.Library.GetScoreSnapshotForDiagnostics();
         fixture.BreakScoreSelect();
         int publications = 0;
@@ -280,7 +438,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
                         if (!empty) { db.Insert(new LR2ScoreDB.score { hash = Md5, perfect = 10, totalnotes = 100 }); }
                     }
                 }
-                options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = beatoraja, BeatorajaScoreDbPath = configured ? scorePath : string.Empty };
+                options = new BmsLibraryOptionsSnapshot { ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2, BeatorajaScoreDbPath = configured ? scorePath : string.Empty };
                 Library = new TestBmsLibrary(databaseScope, songPath, null, beatoraja || !configured ? null : scorePath,
                     fileMutationService: null, dialogService: Dialogs,
                     uiScheduler: new TestUiScheduler(() => null), optionsSnapshotProvider: () => options)
@@ -331,7 +489,7 @@ public sealed class BmsLibrarySavedScoreAvailabilityTests
         {
             scorePath = Path.Combine(root, "other-score.db");
             using (SQLiteConnectionEx db = databaseScope.OpenProviderConnection(scorePath)) { db.Execute("CREATE TABLE unrelated (id INTEGER)"); }
-            options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scorePath };
+            options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scorePath };
         }
 
         internal void BreakScoreSelect()

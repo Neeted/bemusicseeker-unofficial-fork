@@ -30,7 +30,7 @@ public sealed class PlaylistCustomFolderOutputOwnerTests
         };
         var owner = new PlaylistCustomFolderOutputOwner(
             () => settings,
-            (table, _) => Enumerable.Range(0, table.playlist_id == 1 ? 2 : 1)
+            table => Enumerable.Range(0, table.playlist_id == 1 ? 2 : 1)
                 .Select(index => new PlaylistCustomFolderOutputOwner.CustomFolderDefinition
                 {
                     RelativeDirectory = string.Empty,
@@ -130,7 +130,7 @@ public sealed class PlaylistCustomFolderOutputOwnerTests
         };
         var owner = new PlaylistCustomFolderOutputOwner(
             () => settings,
-            (_, _) => [],
+            _ => [],
             (_, _) => root,
             (_, _) => CustomFolderOutputPhysicalSurface.Empty,
             (_, _, _) => [root],
@@ -177,7 +177,7 @@ public sealed class PlaylistCustomFolderOutputOwnerTests
         };
         var owner = new PlaylistCustomFolderOutputOwner(
             () => settings,
-            (currentTable, currentSettings) =>
+            _ =>
             [
                 new PlaylistCustomFolderOutputOwner.CustomFolderDefinition
                 {
@@ -231,7 +231,7 @@ public sealed class PlaylistCustomFolderOutputOwnerTests
         };
         var owner = new PlaylistCustomFolderOutputOwner(
             () => settings,
-            (currentTable, currentSettings) =>
+            _ =>
             [
                 new PlaylistCustomFolderOutputOwner.CustomFolderDefinition
                 {
@@ -298,7 +298,7 @@ public sealed class PlaylistCustomFolderOutputOwnerTests
         };
         var owner = new PlaylistCustomFolderOutputOwner(
             () => settings,
-            (currentTable, currentSettings) =>
+            _ =>
             [
                 new PlaylistCustomFolderOutputOwner.CustomFolderDefinition
                 {

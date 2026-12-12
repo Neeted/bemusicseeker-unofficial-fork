@@ -76,25 +76,28 @@ internal sealed class BmsLibraryMaintenanceService
             return null;
         }
         var resources = ChartResourceSnapshot.Create(chart.Resources ?? throw new InvalidOperationException("Resource references have not been acquired."), includeUnused);
-        ResourceHealthLookupContext.ResourceHealthSetSignature signature = BuildResourceHealthSetSignature(resources);
-        int? placementAudio = placement?.CountExisting(resources.AudioReferences, ChartResourceKind.Audio);
-        int? placementVisual = placement?.CountExisting(resources.VisualReferences, ChartResourceKind.Image);
-        int? placementMovie = placement?.CountExisting(resources.MovieReferences, ChartResourceKind.Movie);
-        ResourceHealthLookupContext.ResourceHealthCounts counts;
-        if (placement != null)
+        ResourceHealthLookupContext.ResourceHealthCounts counts = default;
+        int? audioExisting;
+        int? visualExisting;
+        int? movieExisting;
+        if (placement == null)
         {
-            counts = new ResourceHealthLookupContext.ResourceHealthCounts(
-                resources.AudioReferences.Count, placementAudio ?? 0,
-                resources.VisualReferences.Count, placementVisual ?? 0,
-                resources.MovieReferences.Count, placementMovie ?? 0,
-                IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Stagefile)), resources.GetOptionalImage(ChartResourceUsage.Stagefile) is { } stage && placement.Exists(stage) == true,
-                IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Backbmp)), resources.GetOptionalImage(ChartResourceUsage.Backbmp) is { } back && placement.Exists(back) == true,
-                IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Banner)), resources.GetOptionalImage(ChartResourceUsage.Banner) is { } banner && placement.Exists(banner) == true);
+            ResourceHealthLookupContext.ResourceHealthSetSignature signature = lookupContext == null ? default : BuildResourceHealthSetSignature(resources);
+            if (lookupContext?.TryGetResourceHealthCounts(chartDirectory, signature, out counts) != true)
+            {
+                counts = ComputeResourceHealthCounts(chart, chartDirectory, resources, lookupContext);
+                lookupContext?.SetResourceHealthCounts(chartDirectory, signature, counts);
+            }
+            audioExisting = counts.AudioExisting;
+            visualExisting = counts.VisualExisting;
+            movieExisting = counts.MovieExisting;
         }
-        else if (lookupContext?.TryGetResourceHealthCounts(chartDirectory, signature, out counts) != true)
+        else
         {
-            counts = ComputeResourceHealthCounts(chart, chartDirectory, resources, lookupContext);
-            lookupContext?.SetResourceHealthCounts(chartDirectory, signature, counts);
+            InstallAudioEvaluation audio = placement.EvaluateAudioResources(resources);
+            audioExisting = audio.Completeness == InstallAudioCompleteness.Unverifiable ? null : audio.Existing;
+            visualExisting = placement.CountExisting(resources.VisualReferences, ChartResourceKind.Image);
+            movieExisting = placement.CountExisting(resources.MovieReferences, ChartResourceKind.Movie);
         }
         Lr2ChartPathEvaluation path = chart.Kind == ChartFileKind.Bms
             ? Lr2CompatibilityEvaluator.EvaluateChartPath(chart.Path) : default;
@@ -106,12 +109,12 @@ internal sealed class BmsLibraryMaintenanceService
             Hash = chart.Md5,
             Encoding = chart.Kind == ChartFileKind.Bmson ? "utf-8" : null,
             Origin = MaintenanceInfoOrigin.Calculated,
-            WavFilesDefined = (placement != null && !placementAudio.HasValue) ? null : counts.AudioDefined + resources.UnmatchableAudioReferenceCount,
-            WavFilesExisting = (placement != null && !placementAudio.HasValue) ? null : counts.AudioExisting,
-            BgaFilesDefined = (placement != null && !placementVisual.HasValue) ? null : counts.VisualDefined + resources.UnmatchableVisualReferenceCount,
-            BgaFilesExisting = (placement != null && !placementVisual.HasValue) ? null : counts.VisualExisting,
-            MovieFilesDefined = (placement != null && !placementMovie.HasValue) ? null : counts.MovieDefined + resources.UnmatchableMovieReferenceCount,
-            MovieFilesExisting = (placement != null && !placementMovie.HasValue) ? null : counts.MovieExisting,
+            WavFilesDefined = audioExisting.HasValue ? resources.AudioReferenceCount : null,
+            WavFilesExisting = audioExisting,
+            BgaFilesDefined = visualExisting.HasValue ? resources.VisualReferenceCount : null,
+            BgaFilesExisting = visualExisting,
+            MovieFilesDefined = movieExisting.HasValue ? resources.MovieReferenceCount : null,
+            MovieFilesExisting = movieExisting,
             StagefileDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Stagefile)),
             StagefileExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Stagefile), placement, counts.StagefileExisting),
             BackbmpDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Backbmp)),

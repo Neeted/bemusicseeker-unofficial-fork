@@ -7,6 +7,7 @@ using BeMusicSeeker.Desktop.E2E.Tests.Fixtures;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
+using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.EventHandlers;
@@ -25,7 +26,11 @@ namespace BeMusicSeeker.Desktop.E2E.Tests.Playlist;
 [TestClass]
 public sealed class VirtualPlaylistRowDesktopTests
 {
-    /// <summary>専有syncOFF表の画面外検索で投影・選択・scrollを保ち、実F2編集と削除のTask・DB・旧peer失効、言語/テーマの即時保存と再表示を確認します。</summary>
+    /// <summary>
+    /// 専有syncOFF表の画面外検索で投影・選択・scrollを保ち、実F2編集と削除のTask・DB・旧peer失効、言語/テーマの即時保存と再表示を確認します。
+    /// 再生設定をUIAで開き、実キーでスキン設定の末尾に到達してEscで閉じます。同じ座標での再クリックとポップアップの外側からも閉じられます。
+    /// </summary>
+    /// <remarks>実ポップアップのキーボード入力の配送と、ボタンの座標判定およびポップアップの外側からの閉鎖を確認します。設定値の確定と保存はWindowsの局所テストが扱います。</remarks>
     [TestMethod(DisplayName = "[DT-03] 仮想playlist行の実編集・削除と設定保存")]
     [TestCategory("Daily")]
     public async Task FindAndRealize_UseExternalUiaForAnInitiallyOffscreenPlaylistRow()
@@ -57,11 +62,7 @@ public sealed class VirtualPlaylistRowDesktopTests
                 nint ownedWindow = session.Window.Properties.NativeWindowHandle.Value;
                 int ownedPid = session.Driver.ProcessId;
                 mainHandle = ownedWindow.ToString();
-                Step("after MainWindow.NativeWindowHandle; before initial owned caption click");
-                EnsureInputDeadline(deadline);
-                ActivateOwnedCaption(session.Window, ownedPid, ownedWindow, deadline, Step);
                 void InputGate(string phase) => RequireOwnedForeground(ownedPid, ownedWindow, phase, Step);
-                InputGate("after initial owned caption click");
                 TreeItem playlistRoot = FindUnique(session.Window, "PlaylistTreeRoot", deadline, Step).AsTreeItem();
                 Step("before PlaylistTreeRoot nonLeaf wait");
                 _ = Retry.WhileFalse(() => playlistRoot.ExpandCollapseState != ExpandCollapseState.LeafNode,
@@ -161,7 +162,7 @@ public sealed class VirtualPlaylistRowDesktopTests
                 Step("after row metadata/selection checks; before real edit/delete");
                 await EditAndDeleteAsync(session, fixture, table, target, targetChart, deadline, Step, InputGate);
                 Step("after real edit/delete");
-                ChangeSettingsAndReopen(session, fixture, table, deadline, Step);
+                ChangeSettingsAndReopen(session, fixture, table, deadline, Step, InputGate);
                 Step("before session CloseAsync");
                 await session.CloseAsync(deadline);
                 Step("after session CloseAsync");
@@ -224,7 +225,7 @@ public sealed class VirtualPlaylistRowDesktopTests
         Assert.IsTrue(status.Patterns.Value.Pattern.IsReadOnly.Value);
         Assert.IsFalse(memo.Patterns.Value.Pattern.IsReadOnly.Value);
         Assert.AreEqual(before[chart.Md5].Memo, memo.Patterns.Value.Pattern.Value.Value);
-        Assert.IsFalse(target.Patterns.SelectionItem.Pattern.IsSelected.Value, "実クリック前の対象行は未選択でなければなりません。");
+        Assert.IsFalse(target.Patterns.SelectionItem.Pattern.IsSelected.Value, "選択通知の購読前は対象行を選択していません。");
         var selectionChanged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var selectionFailures = new ConcurrentQueue<Exception>();
         PropertyId selectedProperty = target.Patterns.SelectionItem.Pattern.PropertyIds.IsSelected;
@@ -240,14 +241,18 @@ public sealed class VirtualPlaylistRowDesktopTests
         Exception? selectionPrimary = null;
         try
         {
-            ClickCell(status, deadline, step, inputGate);
+            EnsureInputDeadline(deadline);
+            target.Patterns.SelectionItem.Pattern.Select();
             await selectionChanged.Task.WaitAsync(deadline.Remaining);
-            CollectionAssert.AreEqual(new[] { targetId }, SelectionIds(table), "Statusクリック後の対象行が異なります。");
+            CollectionAssert.AreEqual(new[] { targetId }, SelectionIds(table), "UIAで選択した行が異なります。");
             Assert.IsTrue(target.Patterns.SelectionItem.Pattern.IsSelected.Value);
         }
         catch (Exception failure) { selectionPrimary = failure; throw; }
         finally { FinishSubscription(selectionSubscription, selectionFailures, selectionPrimary); }
-        ClickCell(memo, deadline, step, inputGate);
+        // セルのUIAフォーカスは表に届き、F2の対象列は選べないためMemoセルにクリックを送ります。
+        EnsureInputDeadline(deadline);
+        session.Window.SetForeground();
+        ClickCell(memo, deadline, step, inputGate, MouseButton.Left);
         CollectionAssert.AreEqual(new[] { targetId }, SelectionIds(table), "Memoクリック後の対象行が異なります。");
         var editTarget = new ScenarioCellEditTarget(targetId, "memo", DesktopPlaylistFixture.EditedMemo, true);
         var valueChanged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -347,10 +352,11 @@ public sealed class VirtualPlaylistRowDesktopTests
             ScenarioObservationRegistered registration = await session.Driver.RegisterObservationAsync(deleteTarget, deadline);
             Assert.AreEqual("Playlist", registration.TableState.OperationSection);
             Assert.AreEqual(fixture.Charts.Count, registration.TableState.Count);
-            step("after EntryDelete ACK; before real right click");
+            // 実WPFではApps・Shift+F10で削除メニューを取得できないため、対象行の可視セルを一回だけ右クリックします。
+            step("after EntryDelete ACK; before opening the row menu");
             ClickCell(status, deadline, step, inputGate, MouseButton.Right);
-            step("after real right click; before DeletePlaylistEntry lookup");
-            CollectionAssert.AreEqual(new[] { targetId }, SelectionIds(table), "右クリック後の対象行が異なります。");
+            step("after row menu right click; before DeletePlaylistEntry lookup");
+            CollectionAssert.AreEqual(new[] { targetId }, SelectionIds(table), "行メニューを開いた後の対象行が異なります。");
             AutomationElement menu = FindDeleteMenu(session, deadline, step);
             step("after DeletePlaylistEntry lookup; before IsEnabled");
             Assert.IsTrue(menu.IsEnabled);
@@ -433,15 +439,15 @@ public sealed class VirtualPlaylistRowDesktopTests
         Assert.IsNull(pattern, "削除された旧cellからValue patternを再取得できました。");
     }
 
-    private static void ClickCell(AutomationElement cell, ProcessDeadline deadline, Action<string> step, Action<string> inputGate, MouseButton button = MouseButton.Left)
+    private static void ClickCell(AutomationElement cell, ProcessDeadline deadline, Action<string> step, Action<string> inputGate, MouseButton button)
     {
         Rectangle bounds = cell.BoundingRectangle;
         Assert.IsFalse(cell.IsOffscreen);
         Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0);
         EnsureInputDeadline(deadline);
-        var point = new System.Drawing.Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
+        var point = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
         step($"cell click id={cell.AutomationId} bounds={bounds} point={point} button={button}");
-        inputGate("before cell click");
+        inputGate("before clicking the selected test cell");
         Mouse.Click(point, button);
     }
 
@@ -462,13 +468,201 @@ public sealed class VirtualPlaylistRowDesktopTests
             if (found.Length > 1) { throw new InvalidOperationException("所有PID内の削除menuが重複しています。"); }
             return found.SingleOrDefault();
         }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
-            timeoutMessage: "実右クリックのDeletePlaylistEntry menuがありません。").Result
+            timeoutMessage: "行メニューにDeletePlaylistEntryがありません。").Result
             ?? throw new InvalidOperationException("削除menuを取得できませんでした。");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { internal int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        internal int Size;
+        internal NativeRect Monitor, Work;
+        internal uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out NativeRect rect);
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromPoint(System.Drawing.Point point, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    /// <summary>
+    /// 再生設定の末尾へ移動し、Esc・同じ座標の再クリック・外側クリックで閉じられることを確認します。
+    /// 開いた実ポップアップがボタンのモニターの作業領域内でボタンの辺に接して重ならないこと、音量のつまみを実クリックした後の実ホイールが小刻み1つ分だけ値を動かすことも確認します。
+    /// </summary>
+    private static void VerifyPlaybackSettingsInput(DesktopApplicationSession session, AutomationElement table,
+        ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
+    {
+        AutomationElement playbackSettings = FindUnique(session.Window, "PlaybackSettings", deadline, step);
+        int ownedPid = session.Driver.ProcessId;
+        AutomationElement desktop = session.Automation.GetDesktop();
+        ITreeWalker walker = session.Automation.TreeWalkerFactory.GetRawViewWalker();
+
+        AutomationElement volume = OpenByInvoke();
+        inputGate("再生設定の音量にフォーカス");
+        EnsureInputDeadline(deadline);
+        volume.Focus();
+        _ = Retry.WhileFalse(() => volume.Properties.HasKeyboardFocus.Value, timeout: deadline.Remaining,
+            throwOnTimeout: true, ignoreException: false, timeoutMessage: "再生設定の音量にフォーカスがありません。");
+
+        AutomationElement focused = volume;
+        do
+        {
+            inputGate("再生設定でShift+Tab");
+            EnsureInputDeadline(deadline);
+            using (Keyboard.Pressing(VirtualKeyShort.SHIFT)) { Keyboard.Type(VirtualKeyShort.TAB); }
+            AutomationElement previous = focused;
+            focused = Retry.WhileNull(() =>
+            {
+                AutomationElement? current = session.Automation.FocusedElement();
+                return current != null && current.Properties.ProcessId.ValueOrDefault == ownedPid && !current.Equals(previous)
+                    ? current : null;
+            }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: "再生設定でShift+Tabによってフォーカスが移りません。").Result
+                ?? throw new InvalidOperationException("再生設定のフォーカス先を取得できませんでした。");
+        }
+        while (focused.Properties.AutomationId.ValueOrDefault != "ShowHitGlow" && !focused.Equals(volume));
+
+        Assert.AreEqual("ShowHitGlow", focused.Properties.AutomationId.ValueOrDefault);
+        _ = Retry.WhileFalse(() => !focused.IsOffscreen, timeout: deadline.Remaining,
+            throwOnTimeout: true, ignoreException: false, timeoutMessage: "フォーカスしたグロー設定が表示されません。");
+
+        inputGate("再生設定をEscで閉じる");
+        EnsureInputDeadline(deadline);
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+        WaitForVolume(visible: false, "Esc");
+
+        Point settingsPoint = playbackSettings.GetClickablePoint();
+        Click(playbackSettings, settingsPoint, "再生設定ボタンの初回クリック");
+        WaitForVolume(visible: true, "最初のクリック");
+        Click(playbackSettings, settingsPoint, "再生設定ボタンの同じ座標の再クリック");
+        WaitForVolume(visible: false, "同じ座標の再クリック");
+
+        AutomationElement openedVolume = OpenByInvoke();
+        AutomationElement thumb = openedVolume.FindFirstDescendant(cf => cf.ByControlType(ControlType.Thumb))
+            ?? throw new InvalidOperationException("音量のつまみがありません。");
+        Rectangle bounds = thumb.BoundingRectangle;
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, $"音量のつまみの表示領域がありません: {bounds}");
+        var thumbPoint = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+        Rectangle popupBounds = PopupBounds();
+        AssertPopupPlacement(popupBounds, playbackSettings.BoundingRectangle);
+        AssertWheelStep(openedVolume);
+
+        Rectangle tableBounds = table.BoundingRectangle;
+        // 開く向きは作業領域で決まるため、実際のポップアップ矩形の外にある一覧内の点を外側クリックの候補にします。
+        Point outsidePoint = new[] { 4, 2, 6, 1, 3 }
+            .Select(quarter => new Point(tableBounds.Left + tableBounds.Width * quarter / 8, tableBounds.Top + tableBounds.Height / 2))
+            .FirstOrDefault(point => !popupBounds.Contains(point));
+        Assert.AreNotEqual(default, outsidePoint, "ポップアップの外側に一覧内の点がありません。");
+        Click(table, outsidePoint, "再生設定の外側の一覧");
+        WaitForVolume(visible: false, "外側の一覧クリック");
+
+        Rectangle PopupBounds()
+        {
+            // UIAではPopupの音量もMainWindowの子孫になるため、実際にクリックするつまみの位置から表示先を特定します。
+            nint popup = OwnedRootAt(thumbPoint, ownedPid);
+            Assert.AreNotEqual(session.Window.Properties.NativeWindowHandle.Value, popup,
+                $"音量のつまみ {thumbPoint} がメイン画面上にあります。");
+            Assert.IsTrue(GetWindowRect(popup, out NativeRect rect), "ポップアップの矩形を取得できません。");
+            var result = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            Assert.IsTrue(result.Contains(thumbPoint), $"ポップアップ {result} が音量のつまみ {thumbPoint} を含みません。");
+            return result;
+        }
+
+        // 実ポップアップがボタンのモニターの作業領域内にあり、ボタンと重ならず辺に接することを確認します。
+        void AssertPopupPlacement(Rectangle popup, Rectangle button)
+        {
+            var center = new System.Drawing.Point(button.Left + button.Width / 2, button.Top + button.Height / 2);
+            nint monitor = MonitorFromPoint(center, 2);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            Assert.IsTrue(GetMonitorInfo(monitor, ref info), "ボタンのモニター情報を取得できません。");
+            var work = Rectangle.FromLTRB(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom);
+            Assert.IsTrue(popup.Left >= work.Left - 1 && popup.Top >= work.Top - 1
+                && popup.Right <= work.Right + 1 && popup.Bottom <= work.Bottom + 1,
+                $"ポップアップ {popup} がボタンのモニターの作業領域 {work} に収まりません。");
+            var overlap = Rectangle.Intersect(popup, button);
+            Assert.IsTrue(overlap.Width <= 1 || overlap.Height <= 1, $"ポップアップ {popup} がボタン {button} と重なります。");
+            bool touchesHorizontalEdge = popup.Left < button.Right && button.Left < popup.Right
+                && (Math.Abs(popup.Bottom - button.Top) <= 2 || Math.Abs(popup.Top - button.Bottom) <= 2);
+            bool touchesVerticalEdge = popup.Top < button.Bottom && button.Top < popup.Bottom
+                && (Math.Abs(popup.Left - button.Right) <= 2 || Math.Abs(popup.Right - button.Left) <= 2);
+            Assert.IsTrue(touchesHorizontalEdge || touchesVerticalEdge,
+                $"ポップアップ {popup} がボタン {button} のどの辺にも接していません。");
+        }
+
+        // 音量のつまみを実クリックして、実ホイールの1段階が小刻み1つ分だけ値を動かし、逆回転で戻ることを確認します。
+        void AssertWheelStep(AutomationElement slider)
+        {
+            Click(thumb, thumbPoint, "音量のつまみをクリック");
+            IRangeValuePattern range = slider.Patterns.RangeValue.Pattern;
+            double before = range.Value.Value;
+            double up = before + range.SmallChange.Value <= range.Maximum.Value ? 1 : -1;
+            inputGate("音量のつまみ上でホイール");
+            EnsureInputDeadline(deadline);
+            Mouse.Scroll(up);
+            _ = Retry.WhileFalse(() => Math.Abs(range.Value.Value - (before + up * range.SmallChange.Value)) < 1e-6,
+                timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: "ホイールで音量が小刻み1つ分動きません。");
+            inputGate("音量のつまみ上で逆方向のホイール");
+            EnsureInputDeadline(deadline);
+            Mouse.Scroll(-up);
+            _ = Retry.WhileFalse(() => Math.Abs(range.Value.Value - before) < 1e-6,
+                timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: "逆方向のホイールで音量が戻りません。");
+        }
+
+        AutomationElement OpenByInvoke()
+        {
+            EnsureInputDeadline(deadline);
+            playbackSettings.Patterns.Invoke.Pattern.Invoke();
+            return WaitForVolume(visible: true, "UIA Invoke")
+                ?? throw new InvalidOperationException("再生設定の音量がありません。");
+        }
+
+        void Click(AutomationElement target, Point position, string phase)
+        {
+            inputGate(phase);
+            EnsureInputDeadline(deadline);
+            AutomationElement? hit = session.Automation.FromPoint(position);
+            while (hit != null && hit.Properties.ProcessId.ValueOrDefault == ownedPid && !target.Equals(hit))
+            {
+                hit = walker.GetParent(hit);
+            }
+            Assert.AreEqual(target, hit, $"{phase}の座標が所有プロセス内の対象を指していません。");
+            EnsureInputDeadline(deadline);
+            Mouse.Click(position);
+        }
+
+        AutomationElement? WaitForVolume(bool visible, string phase)
+        {
+            AutomationElement? result = null;
+            _ = Retry.WhileFalse(() =>
+            {
+                try
+                {
+                    // Popupは別HWNDに表示されることがあるため、所有プロセスのルートを検索します。
+                    result = desktop.FindAllChildren(cf => cf.ByProcessId(ownedPid))
+                        .SelectMany(root => root.FindAllDescendants(cf => cf.ByAutomationId("PlaybackVolume")))
+                        .FirstOrDefault(element => !element.IsOffscreen);
+                    return (result != null) == visible;
+                }
+                catch (FlaUI.Core.Exceptions.ElementNotAvailableException) { return false; }
+                catch (COMException failure) when (failure.HResult == unchecked((int)0x80040201)) { return false; }
+            }, timeout: deadline.Remaining, throwOnTimeout: true, ignoreException: false,
+                timeoutMessage: $"{phase}で再生設定が{(visible ? "開き" : "閉じ")}ません。");
+            return result;
+        }
     }
 
     /// <summary>同梱辞書の一意な候補を実UIAで選び、Settings singletonを使わず保存fileと再表示結果を照合します。</summary>
     private static void ChangeSettingsAndReopen(DesktopApplicationSession session, DesktopPlaylistFixture fixture,
-        AutomationElement table, ProcessDeadline deadline, Action<string> step)
+        AutomationElement table, ProcessDeadline deadline, Action<string> step, Action<string> inputGate)
     {
         string assets = Path.GetDirectoryName(DesktopPlaylistFixture.ExecutablePath)
             ?? throw new InvalidOperationException("実製品assetsの親がありません。");
@@ -480,6 +674,7 @@ public sealed class VirtualPlaylistRowDesktopTests
         step("before MainChartTable original Name read");
         string originalTableName = table.Name;
         step("after MainChartTable original Name read");
+        VerifyPlaybackSettingsInput(session, table, deadline, step, inputGate);
         Window settings = OpenSettings(session.Window, deadline, step);
         string settingsHandle = settings.Properties.NativeWindowHandle.Value.ToString();
         void SettingsStep(string message) => step($"settingsHwnd={settingsHandle} {message}");

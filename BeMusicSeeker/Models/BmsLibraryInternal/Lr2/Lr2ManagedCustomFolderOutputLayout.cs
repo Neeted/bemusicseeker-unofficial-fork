@@ -59,10 +59,10 @@ internal static class Lr2ManagedCustomFolderOutputLayout
             hasNullLevel ? new HashSet<int> { playlistId } : new HashSet<int>());
     }
 
+    /// <summary>表の出力種類と所属件数から、本文を生成せずに修復対象のファイル配置を求めます。</summary>
     internal static IReadOnlyList<string> CreateRelativeFilePaths(
         BMSTable table,
-        Lr2ManagedCustomFolderOutputCounts outputCounts,
-        bool enableUnsentSongs)
+        Lr2ManagedCustomFolderOutputCounts outputCounts)
     {
         if (table?.playlist_id == null)
         {
@@ -117,7 +117,7 @@ internal static class Lr2ManagedCustomFolderOutputLayout
         }
         if (IsCustomFolderTypeEnabled(ignored, LR2SongDBExtended.playlist.CustomFolderType.OtherFolder))
         {
-            rootFileCount += enableUnsentSongs ? 4 : 3;
+            rootFileCount += 3;
         }
         AddSequentialRelativePaths(result, string.Empty, rootFileCount);
         if (IsCustomFolderTypeEnabled(ignored, LR2SongDBExtended.playlist.CustomFolderType.ClearFolder))

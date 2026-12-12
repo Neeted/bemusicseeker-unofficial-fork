@@ -40,7 +40,7 @@
 
 委譲した実装の不備は、まず元の実装担当へ差し戻します。差し戻し先の選択は[不備の差し戻し](devdocs/spec/development/agent-workflow.md#不備の差し戻し)、レビューの反復が上限に達したときの再計画と `issue-resolver` への切替は[反復回数と再計画](devdocs/spec/development/agent-workflow.md#反復回数と再計画)に従います。
 
-静的レビューと実行検証は独立した合格条件です。局所検証の成功と凍結ができれば全体テストの完了を待たず予備レビューを開始し、統合・完了時には最終差分へ適用できる両方の合格を要求します。軽微な修正で省略できる工程は[工程の適用範囲](devdocs/spec/development/agent-workflow.md#工程の適用範囲)に従います。開始条件、凍結、予備・最終レビューの進め方は[レビューの進行](devdocs/spec/development/agent-workflow.md#レビューの進行)に従います。
+静的レビューと実行検証は独立した合格条件です。通常開発では局所検証の成功後、コミット候補の最終 `verify` で整形した差分を凍結し、予備レビューと残りのテストを並行して進めます。統合・完了時には最終差分へ適用できる両方の合格を要求します。軽微な修正で省略できる工程は[工程の適用範囲](devdocs/spec/development/agent-workflow.md#工程の適用範囲)に従います。開始条件、凍結、予備・最終レビューの進め方は[レビューの進行](devdocs/spec/development/agent-workflow.md#レビューの進行)に従います。
 
 ## 実装で守る境界
 

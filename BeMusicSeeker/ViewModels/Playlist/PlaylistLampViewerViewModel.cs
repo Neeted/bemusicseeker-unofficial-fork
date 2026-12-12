@@ -243,8 +243,11 @@ internal sealed class PlaylistLampViewerViewModel : ViewModel, IDisposable
         }
     }
 
-    /// <summary>曲数表示の共通尺度。割合表示の0は各行での自己正規化を表します。</summary>
+    /// <summary>曲数表示で使う最大フォルダの所属件数です。割合表示では各行の件数を使います。</summary>
     public double FolderBarScale => isCountMode ? maximumFolderCount : 0d;
+
+    /// <summary>全体バーの分母となる所属件数です。</summary>
+    public double OverallBarScale => result?.Statistics?.TotalCount ?? 0;
 
     /// <summary>Latest/current score snapshotへ戻す command。</summary>
     public ViewModelCommand LatestCommand => latestCommand ??= new ViewModelCommand(
@@ -279,6 +282,7 @@ internal sealed class PlaylistLampViewerViewModel : ViewModel, IDisposable
             {
                 PlaylistLampScoreSource.Lr2 => Resources.PlaylistLampViewer_source_lr2,
                 PlaylistLampScoreSource.Beatoraja => Resources.PlaylistLampViewer_source_beatoraja,
+                PlaylistLampScoreSource.Bmz => Resources.PlayerNameBmz,
                 _ => Resources.PlaylistLampViewer_source_none
             };
             if (snapshot?.Health == PlaylistLampScoreHealth.Failed)

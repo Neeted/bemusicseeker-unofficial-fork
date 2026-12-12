@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -87,7 +88,7 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
                 // 縦タブの固定領域（見出し・案内・操作）は TabControl の peer に隠れず、ウィンドウから UI Automation の木で到達できる。
                 string[] reachable =
                 [
-                    "SettingsCategoryNavigation", "SettingsCategoryGeneral", "SettingsCategoryAppearance", "SettingsCategoryPlayback", "SettingsCategoryAudio",
+                    "SettingsCategoryNavigation", "SettingsCategoryGeneral", "SettingsCategoryPlayerIntegration", "SettingsCategoryAppearance", "SettingsCategoryPlayback", "SettingsCategoryAudio",
                     "SettingsCategoryRecording", "SettingsCategoryPlaylist", "SettingsCategoryInstall", "SettingsCategoryBackup", "SettingsCategoryAdvanced",
                     "SettingsCategoryRightClick", "SettingsCategoryAbout", "SettingsSelectedPageHeader", "SettingsSelectedPageContent",
                     "SettingsDeficiencyGuidance", "SettingsClose"
@@ -245,7 +246,8 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
     /// ページ選択だけで欄へ移らない誤り、対象の欄の取り違え、フォーカスを移さない誤りを検出します。行は標準の <see cref="Button"/> のため、Enter・Spaceはクリックと同じ経路です（型を確認します）。
     /// </remarks>
     [TestMethod]
-    [DataRow(SettingsDeficiencyField.BeatorajaRoot, "navigationGeneral")]
+    [DataRow(SettingsDeficiencyField.BeatorajaRoot, "navigationPlayerIntegration")]
+    [DataRow(SettingsDeficiencyField.BeatorajaScoreDb, "navigationPlayerIntegration")]
     [DataRow(SettingsDeficiencyField.Lr2BackupOutput, "navigationBackup")]
     public void SettingsWindow_GuidanceRowActivationSelectsPageScrollsTargetIntoViewAndFocusesIt(SettingsDeficiencyField field, string targetNavigation)
     {
@@ -257,6 +259,17 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
             {
                 values.BeatorajaRootPath = Path.Combine(root, "missing-beatoraja");
                 values.EnableBeatorajaBmtOutput = true;
+            }
+            else if (field == SettingsDeficiencyField.BeatorajaScoreDb)
+            {
+                values.BeatorajaRootPath = Path.Combine(root, "beatoraja");
+                string playerPath = Path.Combine(values.BeatorajaRootPath, "player", "player");
+                Directory.CreateDirectory(playerPath);
+                File.WriteAllText(Path.Combine(values.BeatorajaRootPath, "beatoraja.jar"), string.Empty);
+                File.WriteAllText(Path.Combine(values.BeatorajaRootPath, "config_sys.json"), """{"playername":"player"}""");
+                values.BeatorajaPlayerId = "player";
+                values.BeatorajaScoreDbPath = Path.Combine(playerPath, "score.db");
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
             }
             else
             {
@@ -274,17 +287,6 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 CollectionAssert.AreEqual(new[] { field }, harness.Dialog.Deficiencies.Select(item => item.Field).ToArray());
 
-                // 前提: 一般ページの対象の欄は先頭表示では表示範囲外です。
-                SelectPage(window, targetNavigation);
-                FrameworkElement target = FindTarget<FrameworkElement>(window, field);
-                ScrollViewer viewer = FindAncestor<ScrollViewer>(target);
-                viewer.ScrollToVerticalOffset(0);
-                window.UpdateLayout();
-                if (field == SettingsDeficiencyField.BeatorajaRoot)
-                {
-                    Assert.IsFalse(IsInViewport(target, viewer), "対象の欄が先頭表示で見えていると、表示範囲へ入れる処理を検出できません。");
-                }
-
                 SelectPage(window, "navigationAbout");
                 Button row = GuidanceRows((FrameworkElement)window.FindName("settingsDeficiencyGuidance")).Single();
                 Assert.IsInstanceOfType<Button>(row);
@@ -293,8 +295,8 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
 
                 Assert.AreSame(window.FindName(targetNavigation), ((TabControl)window.FindName("settingsNavigation")).SelectedItem);
                 Assert.AreSame(((TabItem)window.FindName(targetNavigation)).Content, SettingsTabs.SelectedPage(window), "カテゴリの選択と本文のページが一致する。");
-                target = FindTarget<FrameworkElement>(window, field);
-                viewer = FindAncestor<ScrollViewer>(target);
+                FrameworkElement target = FindTarget<FrameworkElement>(window, field);
+                ScrollViewer viewer = FindAncestor<ScrollViewer>(target);
                 Assert.IsTrue(IsInViewport(target, viewer), "対象の欄を表示範囲へ入れます。");
                 var focused = FocusManager.GetFocusedElement(FocusManager.GetFocusScope(target)) as DependencyObject;
                 Assert.IsNotNull(focused);

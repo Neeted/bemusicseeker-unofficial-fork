@@ -295,6 +295,16 @@ internal sealed class LibraryChartRow : NotificationObject
 
     public int? minbp => Chart?.Score?.MinBp;
 
+    /// <summary>BP% の表示に使う丸め前の割合です。</summary>
+    public double? BpRatio
+    {
+        get
+        {
+            ChartFile chart = Chart;
+            return chart?.Score?.GetBpRatio(chart.ChartInfo?.notes);
+        }
+    }
+
     public int? maxcombo => Chart?.Score?.MaxCombo;
 
     public int? ranking => Chart?.Score?.Ranking;
@@ -304,10 +314,6 @@ internal sealed class LibraryChartRow : NotificationObject
     public string rankingString => Chart?.Score?.RankingString ?? string.Empty;
 
     public DateTime? rankingLastupdate => Chart?.Score?.RankingLastUpdate;
-
-    public double? stddevVal => Chart?.Score?.StdDevVal;
-
-    public double? scoreDifficulty => Chart?.Score?.ScoreDifficulty;
 
     /// <summary>元の再生以外の状態を保ち、現在対象の再生bitを読取り時だけ合成します。</summary>
     public ChartFileStatus status => ((Chart?.Status ?? ChartFileStatus.NONE) & ~ChartFileStatus.PLAYALL)
@@ -446,6 +452,7 @@ internal sealed class LibraryChartRow : NotificationObject
         RaisePropertyChanged(nameof(ChartFeatureText));
         RaisePropertyChanged(nameof(ChartFeatureSortKey));
         RaisePropertyChanged(nameof(ChartNotes));
+        RaisePropertyChanged(nameof(BpRatio));
         RaisePropertyChanged(nameof(ChartLongNotes));
         RaisePropertyChanged(nameof(ChartScratchNotes));
         RaisePropertyChanged(nameof(ChartTotalText));
@@ -473,13 +480,12 @@ internal sealed class LibraryChartRow : NotificationObject
         RaisePropertyChanged(nameof(rateDouble));
         RaisePropertyChanged(nameof(totalnotes));
         RaisePropertyChanged(nameof(minbp));
+        RaisePropertyChanged(nameof(BpRatio));
         RaisePropertyChanged(nameof(maxcombo));
         RaisePropertyChanged(nameof(ranking));
         RaisePropertyChanged(nameof(rankingNum));
         RaisePropertyChanged(nameof(rankingString));
         RaisePropertyChanged(nameof(rankingLastupdate));
-        RaisePropertyChanged(nameof(stddevVal));
-        RaisePropertyChanged(nameof(scoreDifficulty));
         RaisePropertyChanged(nameof(status));
     }
 

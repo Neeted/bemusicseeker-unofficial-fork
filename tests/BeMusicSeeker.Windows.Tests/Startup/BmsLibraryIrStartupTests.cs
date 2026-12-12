@@ -1,331 +1,287 @@
-using BeMusicSeeker.TestSupport.Files;
-using BeMusicSeeker.TestSupport.Wpf;
-using BeMusicSeeker.TestSupport.Components;
-#nullable disable
 using System.Collections.Concurrent;
-using System.IO;
+using System.ComponentModel;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
-using Newtonsoft.Json;
-
 using static BeMusicSeeker.TestSupport.Components.IrStartupTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>startup の実入口から IR 失敗と shutdown drain を検証します。</summary>
+/// <summary>実起動から順位XMLの保存・公開と、競合する終了処理を検証します。</summary>
 [TestClass]
 [TestCategory("Windows.Library")]
 public sealed class BmsLibraryIrStartupTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
 
-    /// <summary>実起動の既存/新規cache成績をAAA/90で公開し、既存通常ownerのrank検索への加入と同snapshotのDJ集計へ接続します。</summary>
-    /// <remarks>局所の高/低/同点条件表はサービス試験へ分担し、ここでは実DB/XML・worker・通常配送の終端と購読解放を確認します。</remarks>
+    /// <summary>実起動・配信後も一覧と成績検索・ランプ集計はローカル成績を使い、順位欄だけにXMLの順位と日時を表示します。</summary>
+    /// <remarks>個人成績の上書き、順位だけの譜面への架空の0点生成、本人不在の更新日消失を検出します。</remarks>
     [TestMethod]
-    public async Task InitializeStartup_RankingCacheDerivedValuesReachNormalSearchAndLampAggregation()
+    public async Task InitializeStartup_PublishesXmlRankingAlongsideLocalScoresAndUnplayedCharts()
     {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exerciseDerivedValues: true);
+        await using var fixture = new StartupFixture(databaseScope);
+        const string higherHash = "dddddddddddddddddddddddddddddddd";
+        const string zeroHash = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        const string absentHash = "ffffffffffffffffffffffffffffffff";
+        foreach (string hash in new[] { higherHash, zeroHash, absentHash }) { fixture.AddOwnedChart(hash); }
+        fixture.SetLocalScores(
+            new LR2ScoreDB.score { hash = higherHash, perfect = 1000, totalnotes = 1200, rank = RankType.AA, clear = ClearType.HARD },
+            new LR2ScoreDB.score { hash = zeroHash, totalnotes = 1000, rank = RankType.F, clear = ClearType.FAILED });
+        fixture.WriteRankingXml(higherHash, StartupFixture.XmlUpdate, (456, 950, 0), (StartupFixture.PlayerId, 800, 200));
+        fixture.WriteRankingXml(zeroHash, StartupFixture.XmlUpdate, (456, 50, 0), (StartupFixture.PlayerId, 0, 0));
+        fixture.WriteRankingXml(StartupFixture.CacheHash, StartupFixture.XmlUpdate, (456, 50, 0), (StartupFixture.PlayerId, 0, 0));
+        fixture.WriteRankingXml(absentHash, StartupFixture.XmlUpdate, (456, 50, 0));
         await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
+        await AwaitRankingStartAsync(fixture);
         using var table = new MainChartListViewModel(action => action());
         using PlaylistWorkspaceViewModel workspace = RegularChartListOwnerTestSupport.CreateWorkspaceForOwner(table);
         using RegularChartListOwner owner = RegularChartListOwnerTestSupport.CreateOwner(table, workspace);
         owner.AttachNormalLibraryRefreshSource(fixture.Library);
         await owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
-        Assert.IsTrue(owner.TryApplyVirtualNormalLibrary(new RegularVirtualNormalLibraryApplyRequest
+        LibraryChartRow[] ApplySearch(string keyword)
         {
-            Library = fixture.Library,
-            ModeFilter = ChartModeFilter.All,
-            KeywordFilter = "rank:AAA",
-            SortColumnName = nameof(LibraryChartRow.Title),
-            SortDirection = System.ComponentModel.ListSortDirection.Ascending,
-            ColumnSelection = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
-                MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings()),
-            Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected
-        }).WasCommitted);
-        Assert.AreEqual(0, table.Rows.Count, "更新前のAとスコア未取得はAAA検索へ入りません。");
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-            await owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
-
-            Assert.IsFalse(fixture.FailedReport);
-            string[] hashes = [StartupFixture.Hash, StartupFixture.CacheHash];
-            BMSLibrary.ScoreSnapshot snapshot = fixture.Library.CaptureScoreSnapshotForView();
-            foreach (string hash in hashes)
+            Assert.IsTrue(owner.TryApplyVirtualNormalLibrary(new RegularVirtualNormalLibraryApplyRequest
             {
-                BMSScore adopted = snapshot.ScoresByHash[hash];
-                Assert.AreEqual(1800, adopted.score);
-                Assert.AreEqual(1000, adopted.totalnotes);
-                Assert.AreEqual(RankType.AAA, adopted.rank);
-                Assert.AreEqual(90, adopted.rate);
-                ChartScoreSnapshot projected = fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, hash + ".bms", hash, null, snapshot);
-                Assert.AreEqual(RankType.AAA, projected.Rank);
-                Assert.AreEqual(90, projected.Rate);
-            }
-            LibraryChartRow[] rows = table.Rows.Cast<LibraryChartRow>().ToArray();
-            CollectionAssert.AreEquivalent(hashes, rows.Select(row => row.hash).ToArray());
-            Assert.IsTrue(rows.All(row => row.rank == RankType.AAA && row.rate == 90));
-
-            var lampScores = PlaylistLampScoreSnapshot.FromBmsLibrarySnapshot(snapshot);
-            PlaylistLampAggregationResult result = new PlaylistLampAggregationService().Aggregate(new PlaylistLampAggregationRequest(
-                "ir-derived-values", ["folder"], hashes.Select(hash => new PlaylistLampEntrySnapshot("folder", hash, true, md5: hash)), lampScores));
-            Assert.AreEqual(2, result.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.AAA).Count);
-            Assert.AreEqual(0, result.RankSegments.Where(segment => segment.RankCategory != PlaylistLampRankCategory.AAA).Sum(segment => segment.Count));
+                Library = fixture.Library,
+                ModeFilter = ChartModeFilter.All,
+                KeywordFilter = keyword,
+                SortColumnName = nameof(LibraryChartRow.Title),
+                SortDirection = ListSortDirection.Ascending,
+                ColumnSelection = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
+                    MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings()),
+                Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected
+            }).WasCommitted);
+            return table.Rows.Cast<LibraryChartRow>().ToArray();
         }
-        finally
-        {
-            fixture.Client.Release.TrySetResult();
-        }
-    }
+        Assert.IsTrue(ApplySearch(string.Empty).All(row => row.rankingString.Length == 0));
 
-    /// <summary>
-    /// 起動時IR先読みの判別不能なHTTP200応答は一度報告して再試行せず、既存score・未送信判定・保存値を保持する。
-    /// 独立順位cacheを同周で反映し、次の通常要求では正常な本人IR成績を採用する。
-    /// </summary>
-    /// <remarks>実起動・所有譜面・score DB・IR解析・順位cache・worker実終端の接続を確認する代表例。応答条件表はサービス試験に集約する。</remarks>
-    [TestMethod]
-    public async Task InitializeStartup_FailedPrefetchIsReportedWithoutRetryOrScoreMutation()
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exerciseUnrecognizedResponse: true);
-        await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
-        BMSScore before = fixture.Library.GetBMSScores().Single();
-        Assert.IsTrue(fixture.Library.GetPlaylistLibraryResolveIndexSnapshot(CancellationToken.None, out _, out _)
-            .ContainsBmsMd5(before.hash));
-        Assert.IsFalse(before.IsLr2IrScoreUnsent);
-        string databaseBefore = fixture.CaptureRawIrDatabase();
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(1, fixture.Client.RequestCount);
-            Assert.IsTrue(fixture.FailedReport);
-            Assert.AreEqual("parse_failed", fixture.FailureDetail);
-            Assert.AreSame(before, fixture.Library.GetBMSScores().Single());
-            Assert.AreEqual(321, before.perfect);
-            Assert.AreEqual(45, before.great);
-            Assert.IsFalse(before.IsLr2IrScoreUnsent);
-            Assert.AreEqual(databaseBefore, fixture.CaptureRawIrDatabase());
-            fixture.AssertDatabaseRetained();
-            Assert.AreEqual(1, before.ranking);
-            Assert.AreEqual(1, before.rankingNum, "判別不能な本人成績を採用せず、独立した順位cacheは反映します。");
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-
-            fixture.FailedReport = false;
-            await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(2, fixture.Client.RequestCount);
-            Assert.IsFalse(fixture.FailedReport);
-            BMSScore current = fixture.Library.GetBMSScores().Single();
-            Assert.AreEqual(500, current.perfect);
-            Assert.AreEqual(100, current.great);
-            Assert.IsFalse(current.IsLr2IrScoreUnsent);
-            fixture.AssertDatabaseCommitted();
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-        }
-        finally
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-        }
-    }
-
-    /// <summary>
-    /// 起動時IRの通信を保持したまま終了取消を伝えて終了阻害を保ち、通信解放とranking停止状態の通知後に阻害解除・scoreとDBの不変を確認する。
-    /// </summary>
-    /// <remarks>実起動入口とscore DBを使い、IR通信の取消からranking停止状態の通知への接続を観測する。阻害保持は通信gate中で確認し、rankingの実worker Task終端はfixtureのDisposeAsyncで回収する。</remarks>
-    [TestMethod]
-    public async Task RequestShutdown_CancelsInflightIrAndDrainsRankingBeforeBecomingIdle()
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: true);
-        await fixture.InitializeAsync();
-        await fixture.Client.Started.Task;
-        await fixture.RankingStarted.Task;
-        BMSScore before = fixture.Library.GetBMSScores().Single();
-        fixture.Library.RequestShutdown("ir-test");
-        await fixture.Client.Cancelled.Task;
-        Assert.IsTrue(fixture.Library.HasShutdownBlockingWork, "通信が完了するまでは idle にしない。");
-        fixture.Client.Release.TrySetResult();
-        await fixture.Client.Completed.Task;
-        await fixture.RankingCompleted.Task;
-
-        Assert.IsFalse(fixture.Library.HasShutdownBlockingWork);
-        Assert.AreEqual(1, fixture.Client.RequestCount);
-        Assert.AreSame(before, fixture.Library.GetBMSScores().Single());
-        Assert.AreEqual(321, before.perfect);
-        fixture.AssertDatabaseRetained();
-    }
-
-    /// <summary>
-    /// IR通信中は共有操作受付を占有せず、既に持つLの解放後に現モデルだけを保存して退役モデルの結果を破棄する。
-    /// </summary>
-    /// <remarks>実起動・score DB・IR XML解析・ranking workerを接続し、通信と保存の受付分離および終了時の資源回収を確認する。</remarks>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task IrCommunication_LeavesAdmissionFreeAndRetiredResultDoesNotCommit(bool retire)
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false);
-        await fixture.InitializeAsync();
-        await fixture.Client.Started.Task;
-        Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out IDisposable parent), "通信中に設定の新規Lを拒否しません。");
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.Client.Completed.Task;
-            Assert.IsTrue(fixture.Library.RankingRefreshRunning);
-            fixture.AssertDatabaseRetained();
-            if (retire)
-            {
-                fixture.Library.RequestStop("replaced_pair");
-                Assert.IsFalse(fixture.Library.OperationAdmission.IsAdmissionClosed, "モデル退役は構成の共有受付を閉じません。");
-            }
-        }
-        finally { parent.Dispose(); }
-        await fixture.RankingCompleted.Task;
-        if (retire) { fixture.AssertDatabaseRetained(); }
-        else { fixture.AssertDatabaseCommitted(); }
-        Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out IDisposable next));
-        next.Dispose();
-    }
-
-    /// <summary>
-    /// score再読込みで旧購読を外し、通常setterの版・snapshot通知故障を局所化して実lookupを保持し、終了後は全購読を解除する。
-    /// </summary>
-    /// <remarks>実起動・score DB・IR XML解析・ranking workerを接続し、通信と保存の受付分離および終了時の資源回収を確認する。</remarks>
-    [TestMethod]
-    public async Task ScoreSubscriptions_ReloadAndShutdownDetachPreviousScore()
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false);
-        fixture.Client.Release.TrySetResult();
-        await fixture.InitializeAsync();
-        await fixture.RankingCompleted.Task;
+        fixture.ReleaseRanking();
         await fixture.WaitForWorkersAsync();
-        BMSScore previous = fixture.Library.GetBMSScores().Single();
-        Assert.AreEqual(1, fixture.Library.ScoreSubscriptionCount);
-        Assert.AreEqual(previous.score, fixture.Library.ResolveChartScoreSnapshot(
-            ChartFileKind.Bms, "captured.bms", previous.hash, string.Empty).Score);
-        Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(
-            ChartFileKind.Bms, "missing.bms", "missing", string.Empty).Score);
-        Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(
-            ChartFileKind.Bmson, "captured.bmson", previous.hash, string.Empty).Score);
+        await owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
 
-        var reloadCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int rankingVersion = fixture.Library.RankingRefreshCompletedVersion;
-        System.ComponentModel.PropertyChangedEventHandler reloadHandler = (_, args) =>
+        CollectionAssert.AreEqual(new[] { ("done", false) }, fixture.TerminalReports);
+        string[] hashes = [StartupFixture.Hash, higherHash, zeroHash, StartupFixture.CacheHash, absentHash];
+        var rows = table.Rows.Cast<LibraryChartRow>().ToDictionary(row => row.hash);
+        CollectionAssert.AreEquivalent(hashes, rows.Keys.ToArray());
+        Assert.AreEqual(ClearType.HARD, rows[StartupFixture.Hash].clear);
+        Assert.AreEqual(1000, rows[StartupFixture.Hash].score);
+        Assert.AreEqual(RankType.A, rows[StartupFixture.Hash].rank);
+        Assert.AreEqual("1/1", rows[StartupFixture.Hash].rankingString);
+        Assert.AreEqual(2000, rows[higherHash].score);
+        Assert.AreEqual("2/2", rows[higherHash].rankingString, "ローカルの自己ベストがXMLより上でもIR内の本人順位を使います。");
+        Assert.AreEqual(0, rows[zeroHash].score);
+        Assert.AreEqual(RankType.F, rows[zeroHash].rank);
+        Assert.AreEqual("2/2", rows[zeroHash].rankingString);
+        foreach (string hash in new[] { StartupFixture.CacheHash, absentHash })
         {
-            if (args.PropertyName == nameof(BMSLibrary.RankingRefreshCompletedVersion)
-                && fixture.Library.RankingRefreshCompletedVersion > rankingVersion)
-            {
-                reloadCompleted.TrySetResult();
-            }
+            Assert.AreEqual(ClearType.NO_PLAY, rows[hash].clear);
+            Assert.IsNull(rows[hash].score);
+            Assert.AreEqual(string.Empty, rows[hash].RankDisplayText);
+        }
+        Assert.AreEqual("2/2", rows[StartupFixture.CacheHash].rankingString);
+        Assert.AreEqual(string.Empty, rows[absentHash].rankingString);
+        Assert.AreEqual(StartupFixture.XmlUpdate, rows[absentHash].rankingLastupdate);
+
+        BMSLibrary.ScoreSnapshot snapshot = fixture.Library.CaptureScoreSnapshotForView();
+        Assert.AreEqual(new Lr2IrRanking(-1, 1, StartupFixture.XmlUpdate), snapshot.RankingsByHash[absentHash]);
+        CollectionAssert.AreEquivalent(new[] { StartupFixture.Hash, higherHash, zeroHash }, snapshot.ScoresByHash.Keys.ToArray());
+        Assert.IsEmpty(ApplySearch("rank:AAA"));
+        CollectionAssert.AreEqual(new[] { zeroHash }, ApplySearch("score:0 rank:F").Select(row => row.hash).ToArray());
+        CollectionAssert.AreEquivalent(new[] { StartupFixture.CacheHash, absentHash }, ApplySearch("score:undefined rank:undefined clear:NP").Select(row => row.hash).ToArray());
+
+        var lampScores = PlaylistLampScoreSnapshot.FromBmsLibrarySnapshot(snapshot);
+        PlaylistLampAggregationResult result = new PlaylistLampAggregationService().Aggregate(new PlaylistLampAggregationRequest(
+            "local-score-aggregation", ["folder"], hashes.Select(hash => new PlaylistLampEntrySnapshot("folder", hash, true, md5: hash)), lampScores));
+        Assert.AreEqual(2, result.ClearSegments.Single(segment => segment.ClearCategory == PlaylistLampClearCategory.HARD).Count);
+        Assert.AreEqual(2, result.ClearSegments.Single(segment => segment.ClearCategory == PlaylistLampClearCategory.NP).Count);
+        Assert.AreEqual(1, result.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.F).Count);
+        Assert.AreEqual(2, result.RankSegments.Single(segment => segment.RankCategory == PlaylistLampRankCategory.NP).Count);
+    }
+
+    /// <summary>有効なIDならscoreが正常空でも順位を採用し、同一DB・IDの再取得と個別XML消失では保存順位を維持します。</summary>
+    [TestMethod]
+    public async Task InitializeStartup_EmptyLocalScoresAdoptPlayerRankingAndRetainItAfterXmlDeletion()
+    {
+        await using var fixture = new StartupFixture(databaseScope);
+        fixture.UseEmptyScoreTable(StartupFixture.PlayerId);
+        var saved = new Lr2IrRanking(3, 20, StartupFixture.XmlUpdate.AddDays(-1));
+        fixture.SeedSavedRanking(StartupFixture.CacheHash, saved);
+        fixture.DeleteRankingXml(StartupFixture.CacheHash);
+        await fixture.InitializeAsync();
+        await AwaitRankingStartAsync(fixture);
+        fixture.ReleaseRanking();
+        await fixture.WaitForWorkersAsync();
+
+        BMSLibrary.ScoreSnapshot initial = fixture.Library.CaptureScoreSnapshotForView();
+        Assert.AreEqual(ScoreTableLoadStatus.Loaded, initial.LoadStatus);
+        Assert.IsEmpty(initial.Scores);
+        var refreshed = new Lr2IrRanking(1, 1, StartupFixture.XmlUpdate);
+        Assert.AreEqual(saved, initial.RankingsByHash[StartupFixture.CacheHash]);
+        Assert.AreEqual(refreshed, initial.RankingsByHash[StartupFixture.Hash]);
+        fixture.DeleteRankingXml(StartupFixture.Hash);
+        string? databaseBefore = fixture.CaptureRawRankingDatabase();
+        await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
+        await fixture.WaitForWorkersAsync();
+
+        BMSLibrary.ScoreSnapshot reloaded = fixture.Library.CaptureScoreSnapshotForView();
+        Assert.AreEqual(ScoreTableLoadStatus.Loaded, reloaded.LoadStatus);
+        Assert.IsEmpty(reloaded.Scores);
+        Assert.AreEqual(saved, reloaded.RankingsByHash[StartupFixture.CacheHash]);
+        Assert.AreEqual(refreshed, reloaded.RankingsByHash[StartupFixture.Hash]);
+        Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).Score);
+        Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+    }
+
+    /// <summary>実score.db再取得でIDが0・別人または読取り失敗になると、以前の本人順位を新しい取得結果へ持ち越しません。</summary>
+    [TestMethod]
+    [DataRow("zero")]
+    [DataRow("different")]
+    [DataRow("failed")]
+    public async Task InitializeScoresOnly_DropsRankingWhenPlayerIsUnavailableOrChanged(string next)
+    {
+        var dialogs = new BmsLibraryInitializationTestSupport.RecordingDialogService();
+        await using var fixture = new StartupFixture(databaseScope, dialogService: dialogs);
+        await fixture.InitializeAsync();
+        await AwaitRankingStartAsync(fixture);
+        fixture.ReleaseRanking();
+        await fixture.WaitForWorkersAsync();
+        Assert.AreEqual(new Lr2IrRanking(1, 1, StartupFixture.XmlUpdate),
+            fixture.Library.CaptureScoreSnapshotForView().RankingsByHash[StartupFixture.CacheHash]);
+        fixture.DeleteRankingXml(StartupFixture.CacheHash);
+        if (next == "failed") { fixture.BreakScoreSelect(); }
+        else { fixture.UseEmptyScoreTable(next == "zero" ? 0 : 456); }
+
+        var published = new ConcurrentQueue<BMSLibrary.ScoreSnapshot>();
+        PropertyChangedEventHandler record = (_, args) =>
+        {
+            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion)) { published.Enqueue(fixture.Library.CaptureScoreSnapshotForView()); }
         };
-        fixture.Library.PropertyChanged += reloadHandler;
-        int count = 0;
-        ScoreSnapshotChange lastChange = null;
-        System.ComponentModel.PropertyChangedEventHandler scoreHandler = null;
+        fixture.Library.PropertyChanged += record;
         try
         {
             await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await reloadCompleted.Task;
             await fixture.WaitForWorkersAsync();
-            BMSScore current = fixture.Library.GetBMSScores().Single();
-            Assert.AreNotSame(previous, current);
-            Assert.AreEqual(1, fixture.Library.ScoreSubscriptionCount);
-            // reload/順位の登録範囲は完了済み。ここから旧実体の解除と新実体の局所変更だけを観測します。
-            scoreHandler = ScoreSnapshotTestSupport.CreateChangeHandler(fixture.Library, change => { count++; lastChange = change; });
-            fixture.Library.PropertyChanged += scoreHandler;
-            previous.ranking = 1;
-            current.ranking = 2;
-            Assert.AreEqual(1, count);
-            CollectionAssert.AreEqual(new[] { current.hash }, lastChange.Md5Keys.ToArray());
-            Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, lastChange.Version);
-            System.ComponentModel.PropertyChangedEventHandler failingVersion = (_, args) =>
+        }
+        finally { fixture.Library.PropertyChanged -= record; }
+
+        Assert.IsEmpty(published.First().RankingsByHash, "新しいローカル成績の採用時点で前回のプレイヤーの順位を外します。");
+        BMSLibrary.ScoreSnapshot reloaded = fixture.Library.CaptureScoreSnapshotForView();
+        Assert.AreEqual(next == "failed" ? ScoreTableLoadStatus.Failed : ScoreTableLoadStatus.Loaded, reloaded.LoadStatus);
+        Assert.IsEmpty(reloaded.Scores);
+        Assert.IsFalse(reloaded.RankingsByHash.ContainsKey(StartupFixture.CacheHash));
+        Assert.AreEqual(string.Empty, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).RankingString);
+        if (next == "different")
+        {
+            Assert.AreEqual(new Lr2IrRanking(-1, 1, StartupFixture.XmlUpdate), reloaded.RankingsByHash[StartupFixture.Hash]);
+        }
+        else { Assert.IsEmpty(reloaded.RankingsByHash); }
+        Assert.HasCount(next == "failed" ? 1 : 0, dialogs.Posted);
+        fixture.AssertRankingCacheCommitted();
+    }
+
+    /// <summary>準備した順位は現行モデルだけが保存します。モデル退役・終了時は実workerが終わるまで終了を阻害し、準備結果を破棄します。</summary>
+    /// <remarks>順位workerがXML準備後に取得した実受付を通知で観測し、その直後に退役・終了を要求します。</remarks>
+    [TestMethod]
+    [DataRow("current")]
+    [DataRow("retired")]
+    [DataRow("shutdown")]
+    public async Task RankingCache_CommitsPreparedResultOnlyWhileModelIsCurrent(string state)
+    {
+        await using var fixture = new StartupFixture(databaseScope);
+        await fixture.InitializeAsync();
+        await AwaitRankingStartAsync(fixture);
+        BMSLibrary.ScoreSnapshot before = fixture.Library.GetScoreSnapshotForDiagnostics();
+        string? databaseBefore = fixture.CaptureRawRankingDatabase();
+        ChartFileOperationSynchronizer admission = fixture.Library.OperationAdmission;
+        Assert.IsTrue(admission.CanEnter);
+
+        var commitAdmissionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void HoldCommitAdmission(object? sender, EventArgs args)
+        {
+            if (admission.IsActive && commitAdmissionStarted.TrySetResult())
             {
-                if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
-                {
-                    throw new InvalidOperationException("controlled version notification failure");
-                }
-            };
-            fixture.Library.PropertyChanged += failingVersion;
-            try
-            {
-                int version = fixture.Library.ScoreSnapshotVersion;
-                current.ranking = 4;
-                Assert.AreEqual(version + 1, fixture.Library.ScoreSnapshotVersion);
-                Assert.AreEqual(fixture.Library.GetScoreSnapshotForDiagnostics().Version, fixture.Library.ScoreSnapshotVersion);
-                Assert.AreEqual(2, count, "版通知の故障後にも独立したsnapshot通知を試みます。");
-                Assert.AreEqual(4, fixture.Library.ResolveChartScoreSnapshot(
-                    ChartFileKind.Bms, "captured.bms", current.hash, string.Empty).Ranking);
+                releaseCommit.Task.GetAwaiter().GetResult();
             }
-            finally { fixture.Library.PropertyChanged -= failingVersion; }
-            System.ComponentModel.PropertyChangedEventHandler failingSnapshot = ScoreSnapshotTestSupport.CreateChangeHandler(fixture.Library, _ => throw new InvalidOperationException("controlled snapshot notification failure"));
-            fixture.Library.PropertyChanged += failingSnapshot;
-            try
+        }
+        admission.AvailabilityChanged += HoldCommitAdmission;
+        try
+        {
+            fixture.ReleaseRanking();
+            Task worker = fixture.WaitForWorkersAsync();
+            await TestUiDispatcherHost.AwaitNotificationAsync(commitAdmissionStarted.Task, worker, "順位準備後の保存受付");
+            Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+            if (state == "retired") { fixture.Library.RequestStop("replaced_pair"); }
+            if (state == "shutdown") { fixture.Library.RequestShutdown("ranking-test"); }
+            Assert.AreEqual(state == "shutdown", admission.IsAdmissionClosed);
+            Assert.IsTrue(fixture.Library.HasShutdownBlockingWork);
+            Assert.IsFalse(worker.IsCompleted);
+            Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+
+            releaseCommit.TrySetResult();
+            await worker;
+
+            if (state == "current")
             {
-                int version = fixture.Library.ScoreSnapshotVersion;
-                current.ranking = 5;
-                Assert.AreEqual(version + 1, fixture.Library.ScoreSnapshotVersion);
-                Assert.AreEqual(5, fixture.Library.ResolveChartScoreSnapshot(
-                    ChartFileKind.Bms, "captured.bms", current.hash, string.Empty).Ranking);
+                fixture.AssertRankingCacheCommitted();
+                Assert.AreEqual(1, fixture.Library.ResolveChartScoreSnapshot(
+                    ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).Ranking);
+                CollectionAssert.AreEqual(new[] { ("done", false) }, fixture.TerminalReports);
             }
-            finally { fixture.Library.PropertyChanged -= failingSnapshot; }
-            current.IsLr2IrScoreUnsent = true;
-            Assert.IsTrue(fixture.Library.ResolveChartScoreSnapshot(
-                ChartFileKind.Bms, "captured.bms", current.hash, string.Empty).IsLr2IrScoreUnsent);
-            CollectionAssert.AreEqual(new[] { current.hash }, lastChange.Md5Keys.ToArray());
-            fixture.Library.RequestShutdown("score-subscription-test");
-            current.ranking = 3;
-            Assert.AreEqual(4, count);
-            Assert.AreEqual(0, fixture.Library.ScoreSubscriptionCount);
+            else
+            {
+                Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+                Assert.AreSame(before, fixture.Library.GetScoreSnapshotForDiagnostics());
+                CollectionAssert.AreEqual(new[] { ("cancelled", false) }, fixture.TerminalReports);
+            }
+            Assert.AreEqual(state != "shutdown", admission.CanEnter);
+            Assert.IsFalse(fixture.Library.HasShutdownBlockingWork);
+            AssertRankingRequestCompleted(fixture.Library);
         }
         finally
         {
-            fixture.Library.PropertyChanged -= reloadHandler;
-            fixture.Library.PropertyChanged -= scoreHandler;
+            admission.AvailabilityChanged -= HoldCommitAdmission;
+            releaseCommit.TrySetResult();
+            fixture.ReleaseRanking();
+            await fixture.WaitForWorkersAsync();
         }
     }
 
-    /// <summary>
-    /// 連続するranking要求は受付時のreporterと要求世代で開始・終端を通知し、次reporterの例外でも旧通知を混同せず全作業を終端する。
-    /// </summary>
-    /// <remarks>実起動・score DB・IR XML解析・ranking workerを接続し、通信と保存の受付分離および終了時の資源回収を確認する。</remarks>
+    /// <summary>準備済みの旧順位要求は新しい要求の受理後に保存・公開せず、新要求が受付時のreporterの例外を局所化して確定します。</summary>
+    /// <remarks>取得済みのスコアはそのままで、旧要求の保存受付後に次の順位要求だけを受理します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public Task RankingRefresh_UsesAcceptanceReporterForNextRequestAndIsolatesPublicationFailure(bool failNextPublication)
-        => VerifyAcceptanceReporterAsync(failNextPublication);
-
-    private async Task VerifyAcceptanceReporterAsync(bool failNextPublication)
+    public async Task RankingRefresh_SupersedesPreparedRequestAndUsesNextAcceptanceReporter(bool failNextPublication)
     {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false);
-        const string taskName = "ranking_refresh_deferred";
+        await using var fixture = new StartupFixture(databaseScope);
+        BMSLibrary library = fixture.Library;
+        ChartFileOperationSynchronizer admission = library.OperationAdmission;
         var reports = new ConcurrentQueue<(int Callback, int Version, bool Running)>();
-        var firstStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new ManualResetEventSlim(false);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commitAdmissionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNext = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int captures = 0;
-        fixture.Library.StartupExecutionProgressReporterFactory = name =>
+        library.StartupExecutionProgressReporterFactory = name =>
         {
-            if (name != taskName)
-            {
-                return null;
-            }
+            if (name != StartupFixture.RankingTaskName) { return null; }
             int callback = Interlocked.Increment(ref captures);
             return (version, running) =>
             {
                 reports.Enqueue((callback, version, running));
                 if (callback == 1 && running)
                 {
-                    firstStarted.TrySetResult(version);
-                    release.Wait();
+                    firstStarted.TrySetResult();
+                }
+                if (callback == 2 && running)
+                {
+                    nextStarted.TrySetResult();
+                    releaseNext.Task.GetAwaiter().GetResult();
                 }
                 if (callback == 2 && failNextPublication)
                 {
@@ -333,331 +289,169 @@ public sealed class BmsLibraryIrStartupTests
                 }
             };
         };
-        Task initialize = Task.CompletedTask;
-        Task initializeScores = Task.CompletedTask;
-        fixture.Client.Release.TrySetResult();
+
+        void HoldCommitAdmission(object? sender, EventArgs args)
+        {
+            // 初回順位処理の開始後だけを対象にし、必須起動が取得した受付と区別します。
+            if (firstStarted.Task.IsCompletedSuccessfully && admission.IsActive && commitAdmissionStarted.TrySetResult())
+            {
+                releaseCommit.Task.GetAwaiter().GetResult();
+            }
+        }
+        admission.AvailabilityChanged += HoldCommitAdmission;
         try
         {
-            initialize = fixture.InitializeAsync();
-            await initialize;
-            int firstVersion = await firstStarted.Task;
-            initializeScores = Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await initializeScores;
-            int nextVersion = fixture.Library.RankingRefreshRequestedVersion;
-            Assert.IsTrue(nextVersion > firstVersion);
-            release.Set();
-            await fixture.RankingCompleted.Task;
+            await fixture.InitializeAsync();
+            Task worker = fixture.WaitForWorkersAsync();
+            await TestUiDispatcherHost.AwaitNotificationAsync(commitAdmissionStarted.Task, worker, "初回順位準備後の保存受付");
+            int firstVersion = library.RankingRefreshRequestedVersion;
+            BMSLibrary.ScoreSnapshot before = library.CaptureScoreSnapshotForView();
+            int notificationBefore = library.NormalLibraryRefreshNotificationVersion;
+            string? databaseBefore = fixture.CaptureRawRankingDatabase();
 
-            Assert.IsTrue(reports.Contains((1, firstVersion, false)), "旧周の終端が旧callbackと要求版へ届きませんでした。");
-            Assert.IsFalse(reports.Any(report => report.Callback == 1 && report.Version == nextVersion));
-            Assert.IsTrue(reports.Contains((2, nextVersion, true)));
-            Assert.IsTrue(reports.Contains((2, nextVersion, false)));
-            Assert.AreEqual(nextVersion, fixture.Library.RankingRefreshCompletedVersion);
-            Assert.IsFalse(fixture.Library.ScoreHydrationRunning);
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.IsFalse(fixture.Library.HasShutdownBlockingWork);
+            DateTime renewed = StartupFixture.XmlUpdate.AddDays(1);
+            fixture.WriteRankingXml(StartupFixture.CacheHash, renewed, (456, 950, 0), (StartupFixture.PlayerId, 800, 200));
+            library.ScheduleInitializationFollowUp(new LibraryInitializationFollowUp("ranking_superseded_test", false, 0));
+            int nextVersion = library.RankingRefreshRequestedVersion;
+            Assert.AreEqual(firstVersion + 1, nextVersion);
+            releaseCommit.TrySetResult();
+
+            await TestUiDispatcherHost.AwaitNotificationAsync(nextStarted.Task, worker, "次の順位要求の準備前");
+            CollectionAssert.AreEqual(new[] { ("cancelled", false) }, fixture.TerminalReports);
+            Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+            Assert.AreSame(before, library.CaptureScoreSnapshotForView());
+            Assert.AreEqual(notificationBefore, library.NormalLibraryRefreshNotificationVersion);
+            releaseNext.TrySetResult();
+            await fixture.WaitForWorkersAsync();
+
+            CollectionAssert.AreEqual(new[] { (1, firstVersion, true), (1, firstVersion, false), (2, nextVersion, true), (2, nextVersion, false) },
+                reports.ToArray());
+            CollectionAssert.AreEqual(new[] { ("cancelled", false), ("done", false) }, fixture.TerminalReports);
+            var expected = new Lr2IrRanking(2, 2, renewed);
+            BMSLibrary.ScoreSnapshot after = library.CaptureScoreSnapshotForView();
+            Assert.AreEqual(expected, after.RankingsByHash[StartupFixture.CacheHash]);
+            Assert.AreEqual(before.SourceGeneration, after.SourceGeneration);
+            using (LR2SongDBExtended db = databaseScope.OpenSongReadOnly(fixture.SongDbPath))
+            {
+                LR2SongDBExtended.ir_data saved = db.Query<LR2SongDBExtended.ir_data>(
+                    "SELECT rank, players_num, lastupdate FROM ir_data WHERE lr2id = ? AND hash = ?",
+                    StartupFixture.PlayerId, StartupFixture.CacheHash).Single();
+                Assert.AreEqual(expected, new Lr2IrRanking(saved.rank, saved.players_num, saved.lastupdate));
+            }
+            Assert.AreEqual(nextVersion, library.RankingRefreshCompletedVersion);
+            Assert.IsFalse(library.ScoreHydrationRunning);
+            Assert.IsFalse(library.HasShutdownBlockingWork);
+            AssertRankingRequestCompleted(library);
         }
         finally
         {
-            release.Set();
-            fixture.Client.Release.TrySetResult();
-            await Task.WhenAll(initialize, initializeScores);
-            if (fixture.Library.RankingRefreshRunning)
-            {
-                await fixture.RankingCompleted.Task;
-            }
-            if (fixture.Client.Started.Task.IsCompleted)
-            {
-                await fixture.Client.Completed.Task;
-            }
+            admission.AvailabilityChanged -= HoldCommitAdmission;
+            releaseCommit.TrySetResult();
+            releaseNext.TrySetResult();
+            await fixture.WaitForWorkersAsync();
         }
     }
 
-    /// <summary>順位DB読取り失敗はfailedで終端して順位対象を保持し、独立本人IRの正常採用と障害除去後の次要求を妨げない。</summary>
-    /// <remarks>実起動・通信gate・順位DB実体化・背景仕事の報告と要求版・実worker終端を接続する。読取り失敗時の全保存列保持はサービス試験と分担する。</remarks>
+    /// <summary>順位DBの読取り失敗で保存済み行と現在の成績snapshotを保持し、障害を除いた次の要求では採用します。</summary>
+    /// <remarks>列名の変更で実DB読取りを失敗させ、終端報告・保存値・成績lookupを実workerの終了後に確認します。</remarks>
     [TestMethod]
     public async Task InitializeStartup_SavedRankingReadFailurePreservesCacheAndAllowsNextRequest()
     {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exerciseRankingReadFailure: true);
+        await using var fixture = new StartupFixture(databaseScope);
         await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
-        BMSScore before = fixture.Library.GetBMSScores().Single(score => score.hash == StartupFixture.CacheHash);
-        string scoreBefore = JsonConvert.SerializeObject(before);
+        await AwaitRankingStartAsync(fixture);
+        BMSLibrary.ScoreSnapshot before = fixture.Library.GetScoreSnapshotForDiagnostics();
         int requestedVersion = fixture.Library.RankingRefreshRequestedVersion;
-        fixture.CorruptSavedRanking();
-        string databaseBefore = fixture.CaptureRawRankingDatabase();
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
+        fixture.SeedSavedRanking(StartupFixture.CacheHash, new Lr2IrRanking(20, 100, StartupFixture.XmlUpdate.AddDays(-1)));
+        string? databaseBefore = fixture.CaptureRawRankingDatabase();
+        Assert.IsNotNull(databaseBefore);
+        fixture.BreakSavedRankingSelect();
 
-            Assert.AreEqual(1, fixture.Client.RequestCount, "同じ要求内で取得を再試行しません。");
-            Assert.IsTrue(fixture.FailedReport);
-            CollectionAssert.AreEqual(new[] { ("failed", true) }, fixture.RankingReports.Where(report => report.Status is not ("queued" or "start")).ToArray());
-            Assert.AreSame(before, fixture.Library.GetBMSScores().Single(score => score.hash == StartupFixture.CacheHash));
-            Assert.AreEqual(scoreBefore, JsonConvert.SerializeObject(before));
-            Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
-            fixture.AssertDatabaseCommitted();
-            Assert.AreEqual(500, fixture.Library.GetBMSScores().Single(score => score.hash != StartupFixture.CacheHash).perfect,
-                "別hashの本人IRは正常に確定・採用します。");
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(requestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-            Assert.IsTrue(fixture.Library.OperationAdmission.TryEnter(out IDisposable next));
-            next.Dispose();
+        fixture.ReleaseRanking();
+        await fixture.WaitForWorkersAsync();
 
-            fixture.RestoreSavedRanking();
-            fixture.FailedReport = false;
-            await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await fixture.WaitForWorkersAsync();
+        CollectionAssert.AreEqual(new[] { ("failed", true) }, fixture.TerminalReports);
+        Assert.AreSame(before, fixture.Library.GetScoreSnapshotForDiagnostics());
+        Assert.AreEqual(1000, fixture.Library.ResolveChartScoreSnapshot(
+            ChartFileKind.Bms, "owned.bms", StartupFixture.Hash, null).Score);
+        Assert.IsNull(fixture.Library.ResolveChartScoreSnapshot(
+            ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).Score);
+        Assert.AreEqual(requestedVersion, fixture.Library.RankingRefreshCompletedVersion);
+        AssertRankingRequestCompleted(fixture.Library);
+        Assert.IsTrue(fixture.Library.OperationAdmission.CanEnter);
 
-            Assert.AreEqual(2, fixture.Client.RequestCount);
-            Assert.IsFalse(fixture.FailedReport);
-            CollectionAssert.AreEqual(new[] { ("failed", true), ("done", false) }, fixture.RankingReports.Where(report => report.Status is not ("queued" or "start")).ToArray());
-            BMSScore current = fixture.Library.GetBMSScores().Single(score => score.hash == StartupFixture.CacheHash);
-            Assert.AreEqual(500, current.perfect);
-            Assert.AreEqual(100, current.great);
-            Assert.AreEqual(1, current.ranking);
-            Assert.AreEqual(1, current.rankingNum);
-            fixture.AssertRankingCacheCommitted();
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.IsTrue(fixture.Library.RankingRefreshRequestedVersion > requestedVersion);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-        }
-        finally
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-        }
+        fixture.RestoreSavedRankingSelect();
+        Assert.AreEqual(databaseBefore, fixture.CaptureRawRankingDatabase());
+        await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
+        await fixture.WaitForWorkersAsync();
+
+        CollectionAssert.AreEqual(new[] { ("failed", true), ("done", false) }, fixture.TerminalReports);
+        ChartScoreSnapshot current = fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null);
+        Assert.IsNull(current.Score);
+        Assert.AreEqual(1, current.Ranking);
+        Assert.AreEqual(1, current.RankingNum);
+        fixture.AssertRankingCacheCommitted();
+        Assert.IsTrue(fixture.Library.RankingRefreshRequestedVersion > requestedVersion);
+        AssertRankingRequestCompleted(fixture.Library);
     }
 
-    /// <summary>
-    /// 起動中の保存IR成績読取り失敗は一度報告し、スコア・未送信判定・保存値を保持する。
-    /// 独立順位cacheは同周で反映し、障害除去後の次の明示要求は通常保存・メモリ更新を完了する。
-    /// </summary>
-    /// <remarks>実InitializeStartupから通信gate・DB実体化・model非採用・順位XML・worker実終端を接続する代表例。読取り条件の組合せはサービス側で保証する。</remarks>
-    [TestMethod]
-    public async Task InitializeStartup_SavedIrScoreReadFailurePreservesScoresAndAllowsNextRequest()
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exerciseReadFailure: true);
-        await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
-        BMSScore before = fixture.Library.GetBMSScores().Single();
-        Assert.IsTrue(fixture.Library.GetPlaylistLibraryResolveIndexSnapshot(CancellationToken.None, out _, out _)
-            .ContainsBmsMd5(before.hash), "未送信判定の対象となる所持譜面が必要です。");
-        Assert.IsFalse(before.IsLr2IrScoreUnsent);
-        fixture.CorruptSavedIrScore();
-        string databaseBefore = fixture.CaptureRawIrDatabase();
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(1, fixture.Client.RequestCount, "同じ失敗更新をその場で再要求しません。");
-            Assert.IsTrue(fixture.FailedReport);
-            Assert.AreEqual("db_read_failed", fixture.FailureDetail, "空応答の解析失敗でDB読取りの検証を迂回しません。");
-            Assert.AreSame(before, fixture.Library.GetBMSScores().Single());
-            Assert.AreEqual(321, before.perfect);
-            Assert.AreEqual(45, before.great);
-            Assert.IsFalse(before.IsLr2IrScoreUnsent, "失敗を正常空として採用すると所持譜面が未送信へ変わります。");
-            Assert.AreEqual(databaseBefore, fixture.CaptureRawIrDatabase());
-            Assert.AreEqual(1, before.ranking);
-            Assert.AreEqual(1, before.rankingNum, "本人成績失敗とは独立して順位cacheを反映します。");
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-
-            fixture.RestoreSavedIrScore();
-            fixture.FailedReport = false;
-            await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(2, fixture.Client.RequestCount);
-            Assert.IsFalse(fixture.FailedReport);
-            BMSScore current = fixture.Library.GetBMSScores().Single();
-            Assert.AreEqual(500, current.perfect);
-            Assert.AreEqual(100, current.great);
-            Assert.IsFalse(current.IsLr2IrScoreUnsent);
-            fixture.AssertDatabaseCommitted();
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-        }
-        finally
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-        }
-    }
-    /// <summary>
-    /// 正常な異成績取得でもmetadata保存が失敗したら、一度失敗報告し本人score・未送信判定・保存値を保持する。
-    /// 独立cacheの同周反映と、障害除去後の次の明示要求での通常保存・メモリ採用を確認する。
-    /// </summary>
-    /// <remarks>実InitializeStartup・通信gate・DB transaction・model非採用・順位cache・worker実終端を接続する。保存失敗の条件分担はサービス側で検証する。</remarks>
-    [TestMethod]
-    public async Task InitializeStartup_IrMetadataSaveFailurePreservesScoresAndAllowsNextRequest()
-    {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exerciseSaveFailure: true);
-        await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
-        BMSScore before = fixture.Library.GetBMSScores().Single();
-        Assert.IsTrue(fixture.Library.GetPlaylistLibraryResolveIndexSnapshot(CancellationToken.None, out _, out _)
-            .ContainsBmsMd5(before.hash));
-        Assert.IsFalse(before.IsLr2IrScoreUnsent);
-        fixture.InstallMetadataWriteFailure();
-        string databaseBefore = fixture.CaptureRawIrDatabase();
-        try
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(1, fixture.Client.RequestCount);
-            Assert.IsTrue(fixture.FailedReport);
-            Assert.AreSame(before, fixture.Library.GetBMSScores().Single());
-            Assert.AreEqual(321, before.perfect);
-            Assert.AreEqual(45, before.great);
-            Assert.IsFalse(before.IsLr2IrScoreUnsent);
-            Assert.AreEqual(databaseBefore, fixture.CaptureRawIrDatabase());
-            Assert.AreEqual(1, before.ranking);
-            Assert.AreEqual(1, before.rankingNum, "本人成績の保存失敗とは独立して順位cacheを反映します。");
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-
-            fixture.RemoveMetadataWriteFailure();
-            fixture.FailedReport = false;
-            await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-            await fixture.WaitForWorkersAsync();
-
-            Assert.AreEqual(2, fixture.Client.RequestCount);
-            Assert.IsFalse(fixture.FailedReport);
-            BMSScore current = fixture.Library.GetBMSScores().Single();
-            Assert.AreEqual(500, current.perfect);
-            Assert.AreEqual(100, current.great);
-            Assert.IsFalse(current.IsLr2IrScoreUnsent);
-            fixture.AssertDatabaseCommitted();
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
-        }
-        finally
-        {
-            fixture.Client.Release.TrySetResult();
-            await fixture.WaitForWorkersAsync();
-        }
-    }
-
-    /// <summary>本人IRと独立cacheの新hashを実起動で採用し、版またはsnapshot通知の通常故障でも保存・lookup・購読・要求終端を保持します。</summary>
-    /// <remarks>通信gate後に故障購読を接続し、callbackは採用状態とL解放を記録して処理後に検証します。全subscriber配送や初期化の通知時点は保証しません。</remarks>
+    /// <summary>順位公開には確定済みのsnapshotが見え、版または変更通知が失敗してもDB・lookup・要求終端を保ちます。</summary>
+    /// <remarks>通知callback内で実受付を試し、L解放と閲覧可能な状態を記録してworkerの終了後に確認します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task InitializeStartup_NotificationFailurePreservesCommittedSnapshotAndIndependentCache(bool failSnapshot)
+    public async Task InitializeStartup_RankingNotificationFailurePreservesCommittedSnapshot(bool failSnapshot)
     {
-        await using var fixture = new StartupFixture(databaseScope, waitForCancellation: false, failFirstRequest: false, exercisePublication: true);
+        await using var fixture = new StartupFixture(databaseScope);
         await fixture.InitializeAsync();
-        await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Client.Started.Task, fixture.WaitForWorkersAsync(), "本人IR通信開始");
-        var observations = new ConcurrentQueue<(int Version, int SnapshotVersion, bool Ready, int Subscriptions, int? Score, bool AdmissionFree)>();
+        await AwaitRankingStartAsync(fixture);
+        var observations = new ConcurrentQueue<(int Version, int SnapshotVersion, bool Ready, string Ranking, bool AdmissionFree)>();
         void RecordAndFail()
         {
             BMSLibrary.ScoreSnapshot snapshot = fixture.Library.GetScoreSnapshotForDiagnostics();
             bool admitted = fixture.Library.OperationAdmission.TryEnter(out IDisposable lease);
             lease?.Dispose();
             observations.Enqueue((fixture.Library.ScoreSnapshotVersion, snapshot.Version, fixture.Library.ScoreSnapshotReady,
-                fixture.Library.ScoreSubscriptionCount, fixture.Library.ResolveChartScoreSnapshot(
-                    ChartFileKind.Bms, "new-ir.bms", StartupFixture.IrHash, string.Empty).Score, admitted));
+                fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).RankingString, admitted));
             throw new InvalidOperationException("controlled score publication failure");
         }
-        System.ComponentModel.PropertyChangedEventHandler propertyHandler = (_, args) =>
-        {
-            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion)) { RecordAndFail(); }
-        };
-        System.ComponentModel.PropertyChangedEventHandler snapshotHandler = ScoreSnapshotTestSupport.CreateChangeHandler(fixture.Library, _ => RecordAndFail());
-        if (failSnapshot) { fixture.Library.PropertyChanged += snapshotHandler; }
-        else { fixture.Library.PropertyChanged += propertyHandler; }
+        PropertyChangedEventHandler handler = failSnapshot
+            ? ScoreSnapshotTestSupport.CreateChangeHandler(fixture.Library, _ => RecordAndFail())
+            : (_, args) =>
+            {
+                if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion)) { RecordAndFail(); }
+            };
+        fixture.Library.PropertyChanged += handler;
         try
         {
-            fixture.Client.Release.TrySetResult();
+            fixture.ReleaseRanking();
             await fixture.WaitForWorkersAsync();
-            Assert.IsFalse(fixture.FailedReport);
-            Assert.AreEqual(1, fixture.Client.RequestCount);
-            fixture.AssertDatabaseCommitted();
-            Assert.IsTrue(observations.Count >= 2, "本人IR通知の故障後にも独立cacheを公開します。");
-            foreach ((int Version, int SnapshotVersion, bool Ready, int Subscriptions, int? Score, bool AdmissionFree) observation in observations)
-            {
-                Assert.AreEqual(observation.Version, observation.SnapshotVersion);
-                Assert.IsTrue(observation.Ready);
-                Assert.IsTrue(observation.Subscriptions >= 2);
-                Assert.AreEqual(1100, observation.Score);
-                Assert.IsTrue(observation.AdmissionFree, "IRとcacheはL解放後に公開します。");
-            }
-            Assert.AreEqual(1100, fixture.Library.ResolveChartScoreSnapshot(
-                ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, string.Empty).Score);
-            Assert.AreEqual(fixture.Library.GetBMSScores().Count, fixture.Library.ScoreSubscriptionCount);
-            Assert.IsFalse(fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-ir.bms", StartupFixture.IrHash, string.Empty).IsLr2IrScoreUnsent);
-            Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-            Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
+
+            CollectionAssert.AreEqual(new[] { ("done", false) }, fixture.TerminalReports);
+            fixture.AssertRankingCacheCommitted();
+            (int Version, int SnapshotVersion, bool Ready, string Ranking, bool AdmissionFree) observation = observations.Single();
+            Assert.AreEqual(observation.Version, observation.SnapshotVersion);
+            Assert.IsTrue(observation.Ready);
+            Assert.AreEqual("1/1", observation.Ranking);
+            Assert.IsTrue(observation.AdmissionFree, "順位をL解放後に公開します。");
+            Assert.AreEqual("1/1", fixture.Library.ResolveChartScoreSnapshot(
+                ChartFileKind.Bms, "new-cache.bms", StartupFixture.CacheHash, null).RankingString);
+            AssertRankingRequestCompleted(fixture.Library);
         }
         finally
         {
-            fixture.Library.PropertyChanged -= propertyHandler;
-            fixture.Library.PropertyChanged -= snapshotHandler;
-            fixture.Client.Release.TrySetResult();
+            fixture.Library.PropertyChanged -= handler;
+            fixture.ReleaseRanking();
             await fixture.WaitForWorkersAsync();
         }
-        BMSScore adopted = fixture.Library.GetBMSScores().Single(score => score.hash == StartupFixture.IrHash);
-        ScoreSnapshotChange change = null;
-        System.ComponentModel.PropertyChangedEventHandler recordChange = ScoreSnapshotTestSupport.CreateChangeHandler(fixture.Library, current => change = current);
-        fixture.Library.PropertyChanged += recordChange;
-        try
-        {
-            int version = fixture.Library.ScoreSnapshotVersion;
-            adopted.ranking = 7;
-            Assert.AreEqual(version + 1, fixture.Library.ScoreSnapshotVersion);
-            Assert.AreEqual(7, fixture.Library.ResolveChartScoreSnapshot(ChartFileKind.Bms, "new-ir.bms", adopted.hash, string.Empty).Ranking);
-            CollectionAssert.Contains(change.Md5Keys.ToArray(), adopted.hash);
-        }
-        finally { fixture.Library.PropertyChanged -= recordChange; }
-        await Task.Run(() => fixture.Library.InitializeScoresOnly(null));
-        await fixture.WaitForWorkersAsync();
-        Assert.AreEqual(2, fixture.Client.RequestCount);
-        Assert.IsFalse(fixture.FailedReport);
-        Assert.IsFalse(fixture.Library.RankingRefreshRunning);
-        Assert.AreEqual(fixture.Library.RankingRefreshRequestedVersion, fixture.Library.RankingRefreshCompletedVersion);
     }
 
-    /// <summary>score取得元未設定のon-demand lookupは空snapshotを一度採用し、readyをfalseに保ちながら公開版と実snapshot版を一致させます。</summary>
-    [TestMethod]
-    public void GetBMSScores_UnconfiguredSourcePublishesOneEmptySnapshotDespiteNotificationFailure()
+    private static Task AwaitRankingStartAsync(StartupFixture fixture)
+        => TestUiDispatcherHost.AwaitNotificationAsync(fixture.FirstRankingStarted, fixture.WaitForWorkersAsync(), "順位worker開始");
+
+    private static void AssertRankingRequestCompleted(BMSLibrary library)
     {
-        using var caseWorkspace1 = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string root = Path.Combine(caseWorkspace1.RootDirectory, "BmsScoreOnDemand", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        string songPath = Path.Combine(root, "song.db");
-        using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songPath)) { db.CreateTable<LR2SongDB.song>(); }
-        var library = new TestBmsLibrary(databaseScope, songPath);
-        int attempts = 0;
-        System.ComponentModel.PropertyChangedEventHandler handler = (_, args) =>
-        {
-            if (args.PropertyName == nameof(BMSLibrary.ScoreSnapshotVersion))
-            {
-                attempts++;
-                throw new InvalidOperationException("controlled on-demand notification failure");
-            }
-        };
-        library.PropertyChanged += handler;
-        try
-        {
-            Assert.AreEqual(0, library.GetBMSScores().Count);
-            Assert.IsFalse(library.ScoreSnapshotReady);
-            int version = library.ScoreSnapshotVersion;
-            Assert.IsTrue(version > 0);
-            Assert.AreEqual(version, library.GetScoreSnapshotForDiagnostics().Version);
-            Assert.AreEqual(0, library.GetBMSScores().Count);
-            Assert.AreEqual(version, library.ScoreSnapshotVersion);
-            Assert.AreEqual(1, attempts);
-        }
-        finally
-        {
-            library.PropertyChanged -= handler;
-            library.RequestShutdown("on-demand-fixture-cleanup");
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.IsFalse(library.RankingRefreshRunning);
+        Assert.AreEqual(library.RankingRefreshRequestedVersion, library.RankingRefreshCompletedVersion);
     }
-
 }

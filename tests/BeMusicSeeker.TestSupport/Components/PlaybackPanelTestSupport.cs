@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.ViewModels;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
@@ -12,7 +14,7 @@ internal static class PlaybackPanelTestSupport
 {
     /// <summary>
     /// 保持の長さそのものを検査しないケースが使う一時試聴の保持時間です。開始境界・保持・回収の順序は変えず、製品既定2秒の実時間だけを短くします。
-    /// 保持中の読取りと所有を観測するケースは製品既定の値を明示し、製品の構成が既定値を使うことは構成経由のケースで確認します。
+    /// 製品の構成が既定値を使うことは構成経由のケースで確認します。
     /// </summary>
     internal static readonly TimeSpan ShortTemporaryPreviewHold = TimeSpan.FromMilliseconds(100);
 
@@ -135,8 +137,37 @@ internal static class PlaybackPanelTestSupport
     /// <summary>保存を伴わないパネル状態をケース単位で所有します。</summary>
     internal sealed class InMemoryPlaybackSettingsStore : IPlaybackSettingsStore
     {
+        /// <inheritdoc />
+        public PlaybackViewerPreferences LoadViewerPreferences() => viewerPreferences;
+
+        /// <inheritdoc />
+        public void CommitViewerPreferences(PlaybackViewerPreferences value) => viewerPreferences = value;
+
+        private PlaybackViewerPreferences viewerPreferences = PlaybackViewerPreferences.Default;
+
+        /// <inheritdoc />
+        public BmsPlaybackTimingMode BmsTimingMode { get; private set; }
+
+        /// <inheritdoc />
+        public void CommitBmsTimingMode(BmsPlaybackTimingMode value) => BmsTimingMode = value;
+
+        /// <inheritdoc />
+        public bool LinkSpeedAndPitch { get; private set; }
+
+        /// <inheritdoc />
+        public void CommitLinkSpeedAndPitch(bool value) => LinkSpeedAndPitch = value;
+
         /// <summary>保存先の代わりに保持するパネル表示状態です。</summary>
         public PlayerPanelState PlayerPanelState { get; set; }
+
+        /// <summary>保存先の代わりに保持する拡大時の表示です。既定は本番と同じ BMS_PLAYER です。</summary>
+        public PlayerPanelExpandedView PlayerPanelExpandedView { get; set; } = PlayerPanelExpandedView.BMS_PLAYER;
+
+        /// <inheritdoc />
+        public void CommitPlayerPanelExpandedView(PlayerPanelExpandedView value) => PlayerPanelExpandedView = value;
+
+        /// <summary>ケースが指定する、パネルの自動開閉の設定です。</summary>
+        public bool AutoTogglePlayerPanel { get; set; }
 
         /// <summary>ケースが指定する繰返し設定です。</summary>
         public bool RepeatPlay { get; set; }
@@ -156,11 +187,15 @@ internal static class PlaybackPanelTestSupport
         /// <summary>previewと保存判断へ渡すケース専用音量です。</summary>
         public int PlayerVolume { get; set; }
 
-        /// <summary>永続化を持たないstoreの音量確定を受け付けます。</summary>
-        public void CommitPlayerVolume() { }
+        /// <inheritdoc />
+        public int KeyVolume { get; set; } = 100;
 
-        /// <summary>LR2 DBを使う場合の条件を保持します。</summary>
-        public bool UsesLr2Database { get; set; }
+        /// <inheritdoc />
+        public int BgmVolume { get; set; } = 100;
+
+        /// <summary>永続化を持たないstoreの音量確定を受け付けます。</summary>
+        public void CommitVolumeAdjustments() { }
+
     }
 
     /// <summary>確認・通知の結果と故障をケースから制御し、配送回数を観測します。</summary>
@@ -192,14 +227,15 @@ internal static class PlaybackPanelTestSupport
             return Task.CompletedTask;
         }
 
-        /// <summary>一時導入再生の確認に返す選択です。</summary>
-        internal bool TemporaryInstallConfirmationResult { get; set; } = true;
+        /// <summary>外部方式から内蔵へ切り替える案内の回数です。</summary>
+        internal int TemporaryPlaybackRequiresInternalPlayerCount { get; private set; }
 
-        /// <summary>確認を失敗させる元例外です。</summary>
-        internal Exception? TemporaryInstallConfirmationException { get; set; }
-
-        /// <summary>一時導入確認の呼出し回数です。</summary>
-        internal int TemporaryInstallConfirmationCount { get; private set; }
+        /// <summary>外部方式から内蔵への切替案内を記録します。</summary>
+        public Task NotifyTemporaryPlaybackRequiresInternalPlayerAsync()
+        {
+            TemporaryPlaybackRequiresInternalPlayerCount++;
+            return Task.CompletedTask;
+        }
 
         /// <summary>直近の再生失敗通知で受け取った元例外です。</summary>
         internal Exception? LastPlaybackFailure { get; private set; }
@@ -219,17 +255,6 @@ internal static class PlaybackPanelTestSupport
         /// <summary>通知自身を失敗させる元例外です。</summary>
         internal Exception? PlaybackFailureException { get; set; }
 
-        /// <summary>確認を数え、指定した選択または元例外を返します。</summary>
-        public bool ConfirmTemporaryInstallPlayback()
-        {
-            TemporaryInstallConfirmationCount++;
-            if (TemporaryInstallConfirmationException != null)
-            {
-                throw TemporaryInstallConfirmationException;
-            }
-            return TemporaryInstallConfirmationResult;
-        }
-
         /// <summary>元例外と回数を記録し、待機を終端してから指定した通知故障を返します。</summary>
         public void NotifyPlaybackFailure(Exception exception)
         {
@@ -241,6 +266,29 @@ internal static class PlaybackPanelTestSupport
             {
                 throw PlaybackFailureException;
             }
+        }
+    }
+
+    /// <summary>本番の起動窓口で解決された要求を、OSに渡す境界で記録します。</summary>
+    internal sealed class RecordingExternalProgramStarter
+    {
+        private readonly ConcurrentQueue<ProcessStartInfo> starts = new();
+        private readonly SemaphoreSlim startObserved = new(0);
+
+        internal WindowsExternalProgramLaunchGateway Gateway => new(starter: Start);
+
+        internal ProcessStartInfo[] Starts => starts.ToArray();
+
+        internal Exception? Failure { get; set; }
+
+        internal Task WaitForStartAsync() => startObserved.WaitAsync();
+
+        private Process Start(ProcessStartInfo request)
+        {
+            starts.Enqueue(request);
+            startObserved.Release();
+            if (Failure != null) { throw Failure; }
+            return new Process();
         }
     }
 

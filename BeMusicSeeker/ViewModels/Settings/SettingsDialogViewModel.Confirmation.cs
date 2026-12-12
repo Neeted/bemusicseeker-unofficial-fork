@@ -16,7 +16,7 @@ public partial class SettingsDialogViewModel
     private string environmentLR2SongDBPath;
     private string environmentLR2ConfigXmlPath;
     private string environmentBeatorajaRootPath;
-    private bool scoreUseBeatorajaScoreDb;
+    private ActiveScoreSource scoreSource;
     private string scoreBeatorajaPlayerId;
     private string scoreBeatorajaScoreDbPath;
     private string beatorajaBmtTablePath;
@@ -26,9 +26,12 @@ public partial class SettingsDialogViewModel
     private bool bmtRegisterBeatorajaBmtUrls;
     private string externalPlayeruBMplayPath;
     private string externalPlayerBMIIDXViewPath;
-    private bool externalPlayerUsePlayeruBMplay;
-    private bool externalPlayerUsePlayerLR2body;
-    private bool externalPlayerUsePlayerBMIIDXView;
+    private PlaybackPlayerKind playbackPlayerCandidate;
+    private string mbmplayExecutablePath;
+    private string mbmplayArguments;
+    private bool mbmplayPlaysBmson;
+    private string customPlaybackExecutablePath;
+    private string customPlaybackArguments;
     private bool imageUseExternalPanelImage;
     private string imageStagefilePath;
     private string outputLR2CustomFolderOutputBaseDir;
@@ -41,7 +44,7 @@ public partial class SettingsDialogViewModel
         environmentLR2SongDBPath = ApplicationSettings.LR2SongDBPath;
         environmentLR2ConfigXmlPath = ApplicationSettings.LR2ConfigXmlPath;
         environmentBeatorajaRootPath = ApplicationSettings.BeatorajaRootPath;
-        scoreUseBeatorajaScoreDb = ApplicationSettings.UseBeatorajaScoreDb;
+        scoreSource = ApplicationSettings.ScoreSource;
         scoreBeatorajaPlayerId = ApplicationSettings.BeatorajaPlayerId;
         scoreBeatorajaScoreDbPath = ApplicationSettings.BeatorajaScoreDbPath;
         bmtEnableBeatorajaBmtOutput = ApplicationSettings.EnableBeatorajaBmtOutput;
@@ -50,9 +53,10 @@ public partial class SettingsDialogViewModel
         bmtRegisterBeatorajaBmtUrls = ApplicationSettings.RegisterBeatorajaBmtUrls;
         externalPlayeruBMplayPath = ApplicationSettings.uBMplayPath;
         externalPlayerBMIIDXViewPath = ApplicationSettings.BMIIDXViewPath;
-        externalPlayerUsePlayeruBMplay = ApplicationSettings.UsePlayeruBMplay;
-        externalPlayerUsePlayerLR2body = ApplicationSettings.UsePlayerLR2body;
-        externalPlayerUsePlayerBMIIDXView = ApplicationSettings.UsePlayerBMIIDXView;
+        playbackPlayerCandidate = PlaybackPlayerSelection.Read(ApplicationSettings);
+        (mbmplayExecutablePath, mbmplayArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Mbmplay);
+        mbmplayPlaysBmson = ApplicationSettings.MbmplayPlaysBmson;
+        (customPlaybackExecutablePath, customPlaybackArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Custom);
         imageUseExternalPanelImage = ApplicationSettings.UseExternalPanelImage;
         imageStagefilePath = ApplicationSettings.StagefilePath;
         lr2BackupEnabledCandidate = ApplicationSettings.IsLR2BackupEnabled;
@@ -136,6 +140,7 @@ public partial class SettingsDialogViewModel
     {
         operationModeLR2DB = ApplicationSettings.OperationModeLR2DB;
         RefreshSectionCandidates();
+        RefreshBmzCandidatesFromSettings();
         RefreshParsedLr2ConfigState(showSelectionError: false, useLr2Mode: ApplicationSettings.OperationModeLR2DB);
         RefreshBmsRootCandidatesFromSettings();
         CancelBmsRoots();
@@ -163,7 +168,7 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(LR2SongDBPath));
         RaisePropertyChanged(nameof(LR2ConfigXmlPath));
         RaisePropertyChanged(nameof(BeatorajaRootPath));
-        RaisePropertyChanged(nameof(UseBeatorajaScoreDb));
+        RaiseScoreSourceChanged();
         RaisePropertyChanged(nameof(BeatorajaPlayerId));
         RaisePropertyChanged(nameof(BeatorajaScoreDbPath));
         RaisePropertyChanged(nameof(BeatorajaBmtTablePath));
@@ -172,12 +177,16 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(EnvironmentBeatorajaBmtTablePath));
         RaisePropertyChanged(nameof(uBMplayPath));
         RaisePropertyChanged(nameof(BMIIDXViewPath));
-        RaisePropertyChanged(nameof(UsePlayeruBMplay));
-        RaisePropertyChanged(nameof(UsePlayerLR2body));
-        RaisePropertyChanged(nameof(UsePlayerBMIIDXView));
-        RaisePropertyChanged(nameof(UseInternalPlayer));
+        RaisePlaybackPlayerSelectionChanged();
+        RaisePropertyChanged(nameof(MbmplayExecutablePath));
+        RaisePropertyChanged(nameof(MbmplayArguments));
+        RaisePropertyChanged(nameof(MbmplayPlaysBmson));
+        RaisePropertyChanged(nameof(CustomPlaybackExecutablePath));
+        RaisePropertyChanged(nameof(CustomPlaybackArguments));
         RaisePropertyChanged(nameof(UseExternalPanelImage));
         RaisePropertyChanged(nameof(StagefilePath));
+        RaisePlayerPanelExpandedViewChanged();
+        RaisePropertyChanged(nameof(AutoTogglePlayerPanel));
         RaisePropertyChanged(nameof(IsLR2BackupEnabled));
         RaisePropertyChanged(nameof(LR2CustomFolderOutputDir));
         RaisePropertyChanged(nameof(LR2CustomFolderAsRootOutputDir));
@@ -191,15 +200,17 @@ public partial class SettingsDialogViewModel
     /// <summary>実入力でスコア候補が変わったことを画面へ渡し、画面が非同期確定のTaskを所有します。</summary>
     internal event EventHandler ScoreSelectionChanged;
 
-    /// <summary>確定rootを使うスコア候補だけに未保存差分があるかを示します。</summary>
-    public bool HasScoreSelectionChanges => scoreUseBeatorajaScoreDb != ApplicationSettings.UseBeatorajaScoreDb
-        || scoreBeatorajaPlayerId != ApplicationSettings.BeatorajaPlayerId
+    /// <summary>取得元または選択中の取得元に必要な候補に未保存差分があるかを示します。</summary>
+    public bool HasScoreSelectionChanges => scoreSource != ApplicationSettings.ScoreSource
+        || IsBeatorajaScoreSourceSelected && HasBeatorajaPlayerChanges
+        || IsBmzScoreSourceSelected && HasBmzScoreSettingsChanges;
+
+    private bool HasBeatorajaPlayerChanges => scoreBeatorajaPlayerId != ApplicationSettings.BeatorajaPlayerId
         || scoreBeatorajaScoreDbPath != ApplicationSettings.BeatorajaScoreDbPath;
 
-    /// <summary>確定rootに対するスコア候補が有効かを示します。BMT候補は検査しません。</summary>
-    public bool IsScoreSelectionValid => !scoreUseBeatorajaScoreDb
-        || BeatorajaConfigService.IsBeatorajaRootPathValid(ApplicationSettings.BeatorajaRootPath)
-            && IsBeatorajaScoreDbPathValid(scoreBeatorajaScoreDbPath);
+    /// <summary>選択した取得元に必要なスコア候補が成立しているかを示します。</summary>
+    public bool IsScoreSelectionValid => IsBmzScoreSourceSelected
+        ? IsBmzCandidateValid : GetScoreCandidateUnmetReason(out _) == null;
 
     /// <summary>現在の実操作と競合しないときにroot変更を受け付けます。</summary>
     public bool IsBeatorajaSelectionEnabled => IsSettingsOperationAvailable && IsBeatorajaSelectionCoreEnabled;
@@ -209,9 +220,9 @@ public partial class SettingsDialogViewModel
     /// <summary>スコア入力はBMTと過去の読込み失敗から独立し、現在の実操作中だけ制限します。</summary>
     public bool IsScoreSelectionEnabled => IsEnvironmentSelectionEnabled;
 
-    private void OnScoreSelectionChanged()
+    private void OnScoreSelectionChanged(bool bmzSettingsChanged = false)
     {
-        ScoreSelectionChanged?.Invoke(this, EventArgs.Empty);
+        ScoreSelectionChanged?.Invoke(this, bmzSettingsChanged ? BmzScoreSettingsChangedEventArgs.Instance : EventArgs.Empty);
     }
 
     /// <summary>音声出力の候補だけを確定し、現在の再生と譜面を維持します。</summary>
@@ -330,34 +341,46 @@ public partial class SettingsDialogViewModel
         }
     }
 
-    /// <summary>確定rootで解決したスコア項目だけを保存し、スコア読込みと必須表示の実終端を待ちます。</summary>
-    internal Task CommitScoreSettingsAsync() => RunSettingsOperationAsync(() => CommitScoreSettingsCoreAsync());
+    /// <summary>取得元の切替またはBMZ設定の入力を受理し、必要なスコア読込みと必須表示の終端を待ちます。</summary>
+    /// <param name="bmzSettingsChanged">取得元の選択ではなくBMZ欄から確定する場合はtrueです。</param>
+    internal Task CommitScoreSettingsAsync(bool bmzSettingsChanged = false)
+        => RunSettingsOperationAsync(() => CommitScoreSettingsCoreAsync(bmzSettingsChanged));
 
-    /// <summary>受理済み設定操作として実行し、設定の単一受付を再取得しません。</summary>
-    internal async Task CommitScoreSettingsCoreAsync()
+    /// <summary>今回の入力に必要な項目を受理済みの設定操作で確定し、取得元に影響する変更を再読込みします。</summary>
+    /// <param name="bmzSettingsChanged">BMZ欄からの入力の場合は、別取得元の選択候補をそのまま保ちます。</param>
+    internal async Task CommitScoreSettingsCoreAsync(bool bmzSettingsChanged = false)
     {
         if (!IsSectionCompletionEnabled || statePort.IsLibraryOperationInProgress) { return; }
-        if (ScoreCandidateUnmetReason is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
-        if (!HasScoreSelectionChanges) { return; }
-        bool useScore = scoreUseBeatorajaScoreDb;
-        string player = scoreBeatorajaPlayerId;
-        string scorePath = scoreBeatorajaScoreDbPath;
-        bool requiresReload = ApplicationSettings.UseBeatorajaScoreDb || useScore;
+
+        bool saveBmz = bmzSettingsChanged || IsBmzScoreSourceSelected;
+        if (saveBmz && !CanCommitBmzScoreSettings) { return; }
+        if (!saveBmz && GetScoreCandidateUnmetReason(out _) is string unmetReason) { ShowSettingValidationError(unmetReason); return; }
+        if (!saveBmz && !HasScoreSelectionChanges) { return; }
+
+        ActiveScoreSource source = bmzSettingsChanged && !IsBmzScoreSourceSelected ? ApplicationSettings.ScoreSource : scoreSource;
+        bool requiresReload = statePort.HasActiveLibraryProfile && (!saveBmz || source == ActiveScoreSource.Bmz);
+        (string Name, object Value)[] changes = (saveBmz, source) switch
+        {
+            (true, ActiveScoreSource.Bmz) => [(nameof(Settings.ScoreSource), source),
+                (nameof(Settings.BmzDataDirectory), bmzDataDirectory), (nameof(Settings.BmzProfileId), bmzProfileId)],
+            (true, _) => [(nameof(Settings.BmzDataDirectory), bmzDataDirectory), (nameof(Settings.BmzProfileId), bmzProfileId)],
+            (false, ActiveScoreSource.Beatoraja) => [(nameof(Settings.ScoreSource), source),
+                (nameof(Settings.BeatorajaPlayerId), scoreBeatorajaPlayerId), (nameof(Settings.BeatorajaScoreDbPath), scoreBeatorajaScoreDbPath)],
+            _ => [(nameof(Settings.ScoreSource), source)]
+        };
+
         IsEditCompletionInProgress = true;
         try
         {
             async Task<StartupInitializationResult> SaveAndReload(LibraryFileMutationCapability capability)
             {
-                if (useScore != ApplicationSettings.UseBeatorajaScoreDb || player != ApplicationSettings.BeatorajaPlayerId || scorePath != ApplicationSettings.BeatorajaScoreDbPath)
-                {
-                    ApplicationSettings.Commit((nameof(Settings.UseBeatorajaScoreDb), useScore),
-                        (nameof(Settings.BeatorajaPlayerId), player),
-                        (nameof(Settings.BeatorajaScoreDbPath), scorePath));
-                    DiscardConflictingCandidates(ConflictingCandidates.BeatorajaScore);
-                }
-                return statePort.HasActiveLibraryProfile && requiresReload ? await statePort.ReloadScoresOnlyAsync(capability) : null;
+                ApplicationSettings.Commit(changes);
+                if (!saveBmz && source == ActiveScoreSource.Beatoraja)
+                { DiscardConflictingCandidates(ConflictingCandidates.BeatorajaScore); }
+                else if (!bmzSettingsChanged) { RaiseScoreSourceChanged(); }
+                return requiresReload ? await statePort.ReloadScoresOnlyAsync(capability) : null;
             }
-            if (statePort.HasActiveLibraryProfile) { await RunLibrarySettingsOperationAsync(SaveAndReload); }
+            if (requiresReload) { await RunLibrarySettingsOperationAsync(SaveAndReload); }
             else if (operationAdmission.CanEnter && customFolderOutputPort.CanBeginOutputOperation) { await SaveAndReload(null); }
         }
         catch (Exception exception) { if (!operationAdmission.IsAdmissionClosed) { reportApplyFailure(exception); } }
@@ -387,7 +410,7 @@ public partial class SettingsDialogViewModel
             RegisterBeatorajaBmtUrls = previous.RegisterBeatorajaBmtUrls,
             BeatorajaBmtHashOutputMode = previous.BeatorajaBmtHashOutputMode
         };
-        bool useScore = ApplicationSettings.UseBeatorajaScoreDb;
+        bool useScore = ApplicationSettings.ScoreSource == ActiveScoreSource.Beatoraja;
         if (!BeatorajaConfigService.IsBeatorajaRootPathValid(root)
             || target.EnableBeatorajaBmtOutput && string.IsNullOrWhiteSpace(tablePath))
         { ShowSettingValidationError(Resources.Error_InvalidBeatorajaRootPath); return; }
@@ -527,7 +550,9 @@ public partial class SettingsDialogViewModel
         ConflictingCandidates result = ConflictingCandidates.None;
         if (sections.HasFlag(ConflictingCandidates.Bms) && HasBmsRootOrInstallSelectionChanges) { result |= ConflictingCandidates.Bms; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Details) && (CaptureEnvironmentCandidate() with { OperationModeLR2DB = ApplicationSettings.OperationModeLR2DB }) != EnvironmentSettingsChange.Capture(ApplicationSettings)) { result |= ConflictingCandidates.Lr2Details; }
-        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore) && HasScoreSelectionChanges) { result |= ConflictingCandidates.BeatorajaScore; }
+        if (sections.HasFlag(ConflictingCandidates.BeatorajaScore)
+            && (HasBeatorajaPlayerChanges || !IsBmzScoreSourceSelected && scoreSource != ApplicationSettings.ScoreSource))
+        { result |= ConflictingCandidates.BeatorajaScore; }
         if (sections.HasFlag(ConflictingCandidates.Bmt) && HasBmtSelectionChanges) { result |= ConflictingCandidates.Bmt; }
         if (sections.HasFlag(ConflictingCandidates.Lr2Mode) && operationModeLR2DB != ApplicationSettings.OperationModeLR2DB) { result |= ConflictingCandidates.Lr2Mode; }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaRoot) && !string.Equals(environmentBeatorajaRootPath, ApplicationSettings.BeatorajaRootPath, StringComparison.OrdinalIgnoreCase)) { result |= ConflictingCandidates.BeatorajaRoot; }
@@ -545,7 +570,7 @@ public partial class SettingsDialogViewModel
         var names = new List<string>();
         if (conflicts.HasFlag(ConflictingCandidates.Bms)) { names.Add(Resources.Standalone_BMSDirectories.Trim().TrimEnd(':', '：')); }
         if (conflicts.HasFlag(ConflictingCandidates.Lr2Details)) { names.Add(Resources.Settings_lr2_detailed_paths); }
-        if (conflicts.HasFlag(ConflictingCandidates.BeatorajaScore)) { names.Add(Resources.Use_beatoraja_scoreDB); }
+        if (conflicts.HasFlag(ConflictingCandidates.BeatorajaScore)) { names.Add(Resources.Score_and_play_history_source); }
         if (conflicts.HasFlag(ConflictingCandidates.Bmt)) { names.Add(Resources.Use_beatoraja_bmt_output); }
         if (conflicts.HasFlag(ConflictingCandidates.Lr2Mode)) { names.Add(Resources.Operation_Mode_LR2); }
         if (conflicts.HasFlag(ConflictingCandidates.BeatorajaRoot)) { names.Add(Resources.FilePath_beatoraja_root); }
@@ -577,10 +602,10 @@ public partial class SettingsDialogViewModel
         }
         if (sections.HasFlag(ConflictingCandidates.BeatorajaScore))
         {
-            scoreUseBeatorajaScoreDb = ApplicationSettings.UseBeatorajaScoreDb;
+            if (!IsBmzScoreSourceSelected) { scoreSource = ApplicationSettings.ScoreSource; }
             scoreBeatorajaPlayerId = ApplicationSettings.BeatorajaPlayerId;
             scoreBeatorajaScoreDbPath = ApplicationSettings.BeatorajaScoreDbPath;
-            RaisePropertyChanged(nameof(UseBeatorajaScoreDb));
+            RaiseScoreSourceChanged();
             RaiseEnvironmentBeatorajaCandidateChanged();
         }
         if (conflicts.HasFlag(ConflictingCandidates.Bmt)) { CancelBmtSettings(); }
@@ -954,6 +979,7 @@ public partial class SettingsDialogViewModel
                 ResetLr2PlayHistorySchemaStatus();
                 CancelBmsRoots();
                 RaisePropertyChanged(nameof(CanUseLr2Features));
+                RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
                 RaisePropertyChanged(nameof(LR2bodyPath));
                 RaiseValidationStateChanged();
             }
@@ -1040,44 +1066,6 @@ public partial class SettingsDialogViewModel
         RaiseEnvironmentAvailabilityChanged();
     }
 
-    /// <summary>再生方式と必要な実行ファイルだけを確定し、次の再生開始へ渡します。</summary>
-    internal void CommitExternalPlayerSettings()
-    {
-        if (!IsIndependentSectionEnabled) { return; }
-        if (ExternalPlayerValidationError != null) { return; }
-        bool changed = ApplicationSettings.UsePlayeruBMplay != externalPlayerUsePlayeruBMplay
-            || ApplicationSettings.UsePlayerLR2body != externalPlayerUsePlayerLR2body
-            || ApplicationSettings.UsePlayerBMIIDXView != externalPlayerUsePlayerBMIIDXView
-            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath;
-        if (!changed) { return; }
-        if (!TryCommitSetting(nameof(UseInternalPlayer),
-            (nameof(Settings.UsePlayeruBMplay), externalPlayerUsePlayeruBMplay),
-            (nameof(Settings.UsePlayerLR2body), externalPlayerUsePlayerLR2body),
-            (nameof(Settings.UsePlayerBMIIDXView), externalPlayerUsePlayerBMIIDXView),
-            (nameof(Settings.uBMplayPath), externalPlayeruBMplayPath), (nameof(Settings.BMIIDXViewPath), externalPlayerBMIIDXViewPath))) { return; }
-        var settings = StartupSettingsSnapshot.CreateCurrent(ApplicationSettings);
-        if (changed && statePort.HasActiveLibraryProfile)
-        {
-            playbackRuntimePort.UsePlayerForNextPlayback(() => playerFactoryPort.CreateBmsPlayerForSettings(settings),
-                supportsBmson: !settings.UsePlayeruBMplay && !settings.UsePlayerLR2body && !settings.UsePlayerBMIIDXView);
-        }
-        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
-    }
-
-    private string ExternalPlayerValidationError => externalPlayerUsePlayeruBMplay && !IsuBMplayPathValid(externalPlayeruBMplayPath) ? Resources.Error_InvalidUBMPlayExecutablePath
-            : externalPlayerUsePlayerBMIIDXView && !IsBMIIDXViewPathValid(externalPlayerBMIIDXViewPath) ? Resources.Error_InvalidBMIIDXViewPath
-            : externalPlayerUsePlayerLR2body && (!IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath)
-                || !lr2ConfigSession.TryResolve(ApplicationSettings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _)
-                || !System.IO.File.Exists(StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath)) ? Resources.Error_InvalidLR2RootPath : null;
-    /// <summary>成立した再生方式の保存が未完了であることを示します。</summary>
-    public bool CanRetryExternalPlayerSettings => ExternalPlayerValidationError == null
-        && (ApplicationSettings.UsePlayeruBMplay != externalPlayerUsePlayeruBMplay
-            || ApplicationSettings.UsePlayerLR2body != externalPlayerUsePlayerLR2body
-            || ApplicationSettings.UsePlayerBMIIDXView != externalPlayerUsePlayerBMIIDXView
-            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath);
-
-
-
     /// <summary>初期設定の段階訂正では未設定・旧予約領域だけを他区分の衝突根拠から外し、有効な既存基点の一般検査を維持します。</summary>
     private CustomFolderOutputSettingsSnapshot CaptureOutputValidationPlacement(CustomFolderOutputSettingsSnapshot target, string section)
     {
@@ -1127,7 +1115,6 @@ public partial class SettingsDialogViewModel
                 LR2CustomFolderOutputBaseDir = section is null or "normal" ? outputLR2CustomFolderOutputBaseDir : baseline.LR2CustomFolderOutputBaseDir,
                 LR2CustomFolderOutputBaseDirRootType = section is null or "root" ? outputLR2CustomFolderOutputBaseDirRootType : baseline.LR2CustomFolderOutputBaseDirRootType,
                 LR2CustomFolderAdditionalOutputBaseDirs = section is null or "additional" ? outputLR2CustomFolderAdditionalOutputBaseDirs : baseline.LR2CustomFolderAdditionalOutputBaseDirs,
-                EnableDownloadLr2IrScoreAndDetectUnsent = ApplicationSettings.EnableDownloadLr2IrScoreAndDetectUnsent,
                 PlaylistDefaultIgnoreFolderOutput = ApplicationSettings.PlaylistDefaultIgnoreFolderOutput,
                 ShowRecommUpdatedMsg = ApplicationSettings.ShowRecommUpdatedMsg
             };
@@ -1318,7 +1305,6 @@ public partial class SettingsDialogViewModel
             LR2CustomFolderOutputBaseDir = normal ?? source.LR2CustomFolderOutputBaseDir,
             LR2CustomFolderOutputBaseDirRootType = root ?? source.LR2CustomFolderOutputBaseDirRootType,
             LR2CustomFolderAdditionalOutputBaseDirs = additional ?? source.LR2CustomFolderAdditionalOutputBaseDirs,
-            EnableDownloadLr2IrScoreAndDetectUnsent = source.EnableDownloadLr2IrScoreAndDetectUnsent,
             PlaylistDefaultIgnoreFolderOutput = source.PlaylistDefaultIgnoreFolderOutput,
             ShowRecommUpdatedMsg = source.ShowRecommUpdatedMsg
         };

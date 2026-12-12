@@ -1,4 +1,5 @@
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Files;
 
@@ -65,7 +66,7 @@ internal static class SettingsMediaTestFixture
             values.EnablePlaylistUrlCompletion = false;
             values.ScanBmsFilesOnStartup = false;
             values.SkipInitPlaylistLoad = true;
-            values.UseBeatorajaScoreDb = false;
+            values.ScoreSource = ActiveScoreSource.Lr2;
             values.EnableBeatorajaBmtOutput = false;
             values.UseExternalPanelImage = false;
             values.UsePlayeruBMplay = false;

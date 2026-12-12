@@ -9,7 +9,7 @@
 | BMS | テキスト形式の譜面と、その形式固有の処理。BME・BML・PMSを含む範囲は各仕様で示す。 | BMS、`ChartFileKind.Bms`、再生解析用 `Ribbit.BMS.BMSFile` |
 | BMSON | JSON形式の譜面。BMSの保存行へ偽装せず扱う。 | BMSON、`bmson_song` |
 | 共通現在値 | 保存形式の違いを越えて参照・表示・操作に使う、譜面の不変な現在値。保存行へ戻る参照を持たず、所持カタログやパッケージ内の項目が保持する。 | `ChartFile` |
-| 保存モデル | DB入出力の境界で既存列を表現するDTO。アプリの現在値・解析結果・スコア購読は保持しない。その一行を保存行と呼ぶ。 | `LR2SongDB.song`、`bmson_song` |
+| 保存モデル | DB入出力の境界で既存列を表現するDTO。アプリの現在値と解析結果は保持しない。その一行を保存行と呼ぶ。 | `LR2SongDB.song`、`bmson_song` |
 | 読取りモデル | 表示や判定に必要な値を、書込み用の内部状態から分けて提供するモデル。 | read model、projection |
 | 投影 | 元データから、特定の用途に必要な値を取り出した表現。 | projection、`ChartFileProjection` |
 | カタログ | 管理対象の譜面とフォルダの正本。ファイルの実在確認やリソース逆引きとは別の役割。 | catalog、`OwnedChartCollectionState` |

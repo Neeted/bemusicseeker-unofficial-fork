@@ -693,7 +693,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         history.Execute("CREATE TABLE scorelog (sha256 TEXT NOT NULL, mode INTEGER, clear INTEGER, oldclear INTEGER, score INTEGER, oldscore INTEGER, combo INTEGER, oldcombo INTEGER, minbp INTEGER, oldminbp INTEGER, date INTEGER)");
                         history.Execute("INSERT INTO scorelog VALUES (?, 0, 4, 3, 100, 90, 50, 40, 5, 6, 1700000000)", sha256);
                     }
-                    values.UseBeatorajaScoreDb = true;
+                    values.ScoreSource = ActiveScoreSource.Beatoraja;
                     values.BeatorajaRootPath = playerRoot;
                     values.BeatorajaPlayerId = "selection";
                     values.BeatorajaScoreDbPath = scorePath;
@@ -2795,7 +2795,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
         });
     }
 
-    /// <summary>実MainWindowの単一配送から、開いたplaylistへ保守値・独立score・別表参照を局所配送します。score測定は外部主行のBinding・選択と表示反映後から始め、実batch・行通知・drain終端と無関係行・実体化数不増を確認します。正の描画領域と現在セルはNext/Navigation/Editing系列へ分担します。</summary>
+    /// <summary>実MainWindowの単一配送から、開いたplaylistへ保守値・順位・別表参照を局所配送します。順位差分の測定は外部主行のBinding・選択と表示反映後から始め、実batch・行通知・drain終端と無関係行・実体化数不増を確認します。正の描画領域と現在セルはNext/Navigation/Editing系列へ分担します。</summary>
     [TestMethod]
     public void CatalogMaintenance_ActualMainWindowRefreshesOpenPlaylistAndBoundCells()
     {
@@ -2818,8 +2818,9 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 var gateway = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(fixture.Root, "data", "song.db"));
                 gateway.UpsertSongs([first]);
                 gateway.UpsertBmsonSongs([last]);
-                using (SQLiteConnectionEx scoreDb = fixture.Library.DatabaseScope.OpenProviderConnection(Path.Combine(fixture.Root, "data", "score.db")))
+                using (SQLiteConnectionEx scoreDb = fixture.Library.DatabaseScope.OpenProviderConnection(ScoreSnapshotTestSupport.PrepareLr2ScorePath(fixture.Root)))
                 {
+                    scoreDb.Insert(new LR2ScoreDB.player { id = "playlist-render", irid = 123 });
                     scoreDb.Insert(new LR2ScoreDB.score { hash = first.Md5, perfect = 1, totalnotes = 10 });
                 }
                 fixture.Library.InitializeScoresOnly(null);
@@ -2870,6 +2871,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 Console.WriteLine("catalog_main_window playlist_ready");
                 // 表示値を観測する列は、このfixtureで明示的に表示して既定の非表示設定へ依存しません。
                 fixture.ViewModel.MainChartList.ColumnsSettings.WavHealth.Visibility = Visibility.Visible;
+                fixture.ViewModel.MainChartList.ColumnsSettings.Ranking.Visibility = Visibility.Visible;
                 fixture.ViewModel.MainChartList.ColumnsSettings.PlaylistSymbols.Visibility = Visibility.Visible;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var control = (CustomTableView)fixture.Window.FindName("customTableView");
@@ -2943,13 +2945,14 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         Assert.AreSame(unrelated, control.ItemsSource[1]);
                     }
                     finally { selection.RemoveValueChanged(control, ObserveSelection); }
-                    // 新しい主行の可視化で必要な行を実体化してから、score配送だけの仕事量を測る。
+                    // 新しい主行の可視化で必要な行を実体化してから、順位配送だけの仕事量を測る。
                     int scoreRealized = metadata.RealizedRowCount;
                     var scoreWork = new List<string>();
                     workspace.DetailWorkObserver = scoreWork.Add;
                     int scoreVersion = fixture.Library.ScoreSnapshotVersion;
                     var scoreBatchApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var scoreRowUpdated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Task rankingWorker = Task.CompletedTask;
                     Task initialScoreDelivery = Task.CompletedTask;
                     Task targetScoreDelivery = Task.CompletedTask;
                     Task initialScoreObservation = Task.CompletedTask;
@@ -2962,17 +2965,23 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                             scoreBatchApplied.TrySetResult();
                         }
                     };
+                    CustomTableColumn rankingColumn = control.Columns.Single(column => column.Id == "Ranking");
+                    Assert.AreEqual(string.Empty, rankingColumn.GetText(visible));
                     System.ComponentModel.PropertyChangedEventHandler scoreChanged = (_, args) =>
                     {
-                        if ((string.IsNullOrEmpty(args.PropertyName) || args.PropertyName == nameof(PlaylistDetailRow.stddevVal))
-                            && visible.stddevVal == 7) { scoreRowUpdated.TrySetResult(); }
+                        if ((string.IsNullOrEmpty(args.PropertyName) || args.PropertyName == nameof(PlaylistDetailRow.rankingString))
+                            && rankingColumn.GetText(visible) == " 7/10") { scoreRowUpdated.TrySetResult(); }
                     };
                     fixture.ViewModel.RegularChartList.NormalLibraryRefreshApplied += scoreApplied;
                     visible.PropertyChanged += scoreChanged;
                     try
                     {
-                        BMSScore score = fixture.Library.GetBMSScores().Single();
-                        score.stddevVal = 7;
+                        DateTime rankingDate = new(2026, 2, 3);
+                        ScoreSnapshotTestSupport.SaveRankings(fixture.Library.DatabaseScope, Path.Combine(fixture.Root, "data", "song.db"),
+                            [new LR2SongDBExtended.ir_data { hash = first.Md5, lr2id = 123, rank = 7, players_num = 10, lastupdate = rankingDate }]);
+                        fixture.Library.FixtureSettings.UpdateLr2IrRankingCacheOnStartup = true;
+                        rankingWorker = ScoreSnapshotTestSupport.RefreshRankingsAsync(fixture.Library);
+                        TestUiDispatcherHost.AwaitTaskOnDispatcher(rankingWorker, "catalog-main-window-ranking-worker");
                         initialScoreDelivery = fixture.ViewModel.RegularChartList.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
                         // 旧drainの正常終端後に対象batchが予約される場合も待つ。失敗・取消だけは直ちに伝える。
                         initialScoreObservation = initialScoreDelivery.ContinueWith(completed =>
@@ -2984,7 +2993,9 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(initialScoreDelivery, targetScoreDelivery), "catalog-main-window-score-delivery");
                         TestUiDispatcherHost.AwaitPresentationOnDispatcher(scoreRowUpdated.Task, "catalog-main-window-score-row");
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForDetailBuildIdleAsync(), "catalog-main-window-score-consumer");
-                        Assert.AreEqual(7d, visible.stddevVal);
+                        Assert.AreEqual(" 7/10", rankingColumn.GetText(visible));
+                        Assert.AreEqual(rankingDate, visible.rankingLastupdate);
+                        Assert.AreEqual(2, visible.score);
                         Assert.AreSame(rows, fixture.ViewModel.MainChartList.Rows);
                         Assert.AreSame(rows, control.ItemsSource);
                         Assert.AreSame(visible, rows[0]);
@@ -3001,7 +3012,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         visible.PropertyChanged -= scoreChanged;
                         try
                         {
-                            TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(initialScoreDelivery, targetScoreDelivery, initialScoreObservation),
+                            TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(rankingWorker, initialScoreDelivery, targetScoreDelivery, initialScoreObservation),
                                 "catalog-main-window-score-cleanup");
                         }
                         finally { workspace.DetailWorkObserver = null; }
@@ -5386,7 +5397,11 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 if (system == "Summary")
                 {
                     table = (CustomTableView)fixture.Window.FindName("customTablePlaylistSummary");
-                    workspace.SetPlaylistSummaryMode(true);
+                    // 実際のツリー選択で保留中の通常一覧を失効させ、概要表の集計と表示反映を待ちます。
+                    var playlistRoot = (TreeViewItem)fixture.Window.FindName("treeViewItemPlaylist");
+                    playlistRoot.IsSelected = true;
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForPlaylistSummaryDataBuildIdleAsync(), "header-sort.summary-build");
                     viewModelSort = () => (workspace.PlaylistSummarySortParameters?.ColumnsName, workspace.PlaylistSummarySortParameters?.Direction);
                     sortOwner = workspace;
                     sortPropertyName = nameof(PlaylistWorkspaceViewModel.PlaylistSummarySortParameters);
@@ -8209,7 +8224,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 values.EnablePlaylistUrlCompletion = false;
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
                 values.UsePlayeruBMplay = false;
@@ -8236,7 +8251,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             playlistWorkspaceDialogService: actualRouteDialogService);
         StartupLibraryConstructionTestSupport.CreateSongDatabase(composition.DatabaseScope, songDbPath);
         PlaylistPersistenceRepository.EnsureSchema(composition.DatabaseScope, songDbPath);
-        string? scoreDbPath = withScoreDatabase ? Path.Combine(applicationPath.DataDirectoryPath, "score.db") : null;
+        string? scoreDbPath = withScoreDatabase ? ScoreSnapshotTestSupport.PrepareLr2ScorePath(root) : null;
         if (scoreDbPath != null)
         {
             using SQLiteConnectionEx scoreDb = composition.DatabaseScope.OpenProviderConnection(scoreDbPath);

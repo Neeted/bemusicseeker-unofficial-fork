@@ -35,12 +35,14 @@ LR2のカスタムフォルダとbeatorajaのBMTについて、本書は設定�
 
 - 有効な選択をしたとき。
 - 自由入力でEnterを押したとき、またはフォーカスが離れたとき。
-- スライダーの操作が完了したとき。
+- スライダーの操作が完了したとき（ホイールの1段階も操作の完了と同じに扱い、その場で保存します）。
 
 同じ値は再保存しません。保存に失敗した場合は、当該の確定値、現在の表示、次回の入力を旧値に保ち、別の項目の確定値は戻しません。項目ごとの追加の規則は次のとおりです。
 
 - **録音形式**: 現在の `Settings.Encoder` を表示し、外部エンコーダーの実行ファイルが見つからないだけではWAVE表示に置き換えません。明示的なWAVEの選択は通常の項目保存に通し、他のセクションの候補を保存・破棄しません。別の利用できない形式を選んだ場合は、警告を表示して保存を拒否し、選択の表示を現在の設定値へ戻します。変換の開始前の利用可否の確認（WAVEでの続行か中止の選択を含む。共有設定の形式は書き換えない）は、[音声変換](audio-conversion.md#出力形式と命令の生成)に従います。
-- **音量**: `PlaybackPanelViewModel` と `PlaybackSettingsStore` が操作中の値を所有し、現在の再生へ即時に反映します。ドラッグ・マウス・キー操作の終了、フォーカス離脱、画面の閉鎖で、最終の有効値だけを保存します。操作中の値は確定値として公開せず、別の項目の保存や終了時の通常保存にも混ぜません。主画面と設定画面は同じ再生担当を使います。同じ値の終端と保存失敗時の扱いは[音声実行基盤](audio.md#音量の反映)に従います。
+- **内蔵の譜面・BGA・密度シーク** は再生パネルの再生設定（工具ボタン）で編集します。選択とチェックは操作時、数値は直接入力の確定時または1ずつ増減したときに保存し、成功後に同じ曲の表示へ適用します。BGA表示は既定でオンです。保存済みの表示設定にBGAの項目がない場合もオンとし、明示的なオフは再起動後も維持します。範囲・全曲共通の既定値・一括復帰は[内蔵の譜面表示](../ui/playback-panel.md#内蔵の譜面表示)に従います。
+- **音量**は `PlaybackPanelViewModel` と `PlaybackSettingsStore` が操作中の値を保持し、現在の再生へ即時に反映します。マスターは主画面と設定画面で共有し、内蔵プレイヤーのKEY・BGM音量はそれぞれ既定100%です。ドラッグ・マウス・キー操作の終了、ホイールの1段階、フォーカス離脱、画面の閉鎖で、変更した音量の最終有効値を保存します。操作中の値は別項目の保存に混ぜません。重複する操作終端と保存失敗時の扱いは[音声実行基盤](audio.md#音量の反映)に従います。
+- **内蔵プレイヤーの速度と音程**はアプリの起動中だけ保持します。曲の切替や譜面のスキン設定の初期化後も現在値を使い、次回起動は速度1.00倍・音程0半音で始めます。「速度と音程を連動」は既定オフで、切替時にこの項目だけを保存します。保存に失敗した場合は設定の保存失敗を通知し、連動の状態と再生中の速度・音程を保ちます。
 - **音声出力**: 候補と確定値に同じ正規化を使い、既定の機器の空文字とnullを差分としません。自動保存の失敗が解消していない間は、音声設定の保存の再試行であることが分かるボタンと案内を表示し、保存の成功または確定値への復帰で解消します。機器テストの再実行とは区別します。
 
 #### 局所候補
@@ -48,7 +50,7 @@ LR2のカスタムフォルダとbeatorajaのBMTについて、本書は設定�
 局所候補の編集範囲は、BMS一覧、beatorajaの選択、BMT、音声出力、外部プレイヤー、外部画像、出力配置、LR2の詳細パス、LR2バックアップの有効化、レコード(右クリックの項目・履歴プリセット)に限ります。
 
 - beatorajaの有効な選択、音声、再生方式、外部画像は、組が成立した入力イベントで、当該の組だけを自動で確定します。未成立の組と保存に失敗した入力はその欄に保持し、明示的な再操作で修復できます。
-- スコア・外部画像・BMT・外部プレイヤーの有効化の候補が前提を満たさない間は保存せず、[欄の理由](#欄の理由)を表示します。理由は、組が成立して保存したとき、チェックを外したとき、取消・再表示で候補を確定値へ戻したときに消えます。BMTの確定ボタンは理由がある間は無効で、確定時の検査も同じ条件と理由を使います。
+- スコア・外部画像・BMT・外部プレイヤーの有効化の候補が前提を満たさない間は保存せず、[欄の理由](#欄の理由)を表示します。理由は、組が成立して保存したとき、別の取得元を選ぶかチェックを外したとき、取消・再表示で候補を確定値へ戻したときに消えます。BMTの確定ボタンは理由がある間は無効で、確定時の検査も同じ条件と理由を使います。
 - LR2バックアップの有効化は、[出力先と組で保存](#lr2バックアップの有効化と出力先)します。
 - 画面を開く、ページの初期接続、同じ値の通知では、保存要求も実処理も開始しません。他のセクションの候補は読み込まず、確定時に最新の確定値で再検証します。
 - BMSの部分保存の後も候補を修正できます。次の明示確定は、その時点の一覧と、必要な明示代替の導入先を関連媒体へ再保存し、前回成功した媒体も省略しません。旧要求の読取専用の表示や、その要求だけを再開するUIは設けません。通常の閉鎖と再表示では、媒体を再読込み・再保存しません。
@@ -88,7 +90,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 
 ### 分類と表示
 
-分類は11個で、末尾は詳細設定、右クリックメニュー、このソフトについての順です。外枠と局所操作は設定ViewModelが接続し、音声の候補・照会・テストの表示は `AudioDeviceTestWorkflowOwner` が所有します。
+分類の先頭は一般、プレイヤー連携の順で、末尾は詳細設定、右クリックメニュー、このソフトについての順です。外枠と局所操作は設定ViewModelが接続し、音声の候補・照会・テストの表示は `AudioDeviceTestWorkflowOwner` が所有します。
 
 - 左の分類はクライアント端まで、右の本文の `ScrollViewer` はペイン端まで配置し、本文の内側の16 DIPを一回だけ適用します。見出し・下部操作の左右も16へ揃え、区切り線から各領域の内容を16離します。本文は幅に追従し、分類を変更したときに本文の縦スクロールを先頭へ戻します。
 - 採用する最小の寸法でも、入力と固定操作へ到達でき、長いラベル・状態文は折り返します。横スクロールや、固定の最大幅による余白は作りません。セクション・フィールド・関連操作の間隔は[共通の内容余白](../ui/appearance.md#内容余白と間隔)に従います。
@@ -102,7 +104,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 | --- | --- |
 | インストール先 | 確定済みの一覧から選ぶ `BMSInstallDir`、「BMSディレクトリを編集」ボタン（一般ページのBMSディレクトリ欄を表示範囲へ入れ、欄が有効ならフォーカスを移し、無効なら表示範囲へ入れるだけにする）、検証表示。 |
 | 新規フォルダの命名 | `FolderNameFormat`、`%ARTIST%` / `%TITLE%` の案内、`UseOnlyShiftJISChars`。命名書式と文字制限は自動リネームにも共通で使用する。 |
-| 取り込み・新規インストール | `EnableAutoInstall`、`KeepInstallablePackagesPending`、`AutoNewInstallMinAudioHealth`、`RequireCompleteUsedResourcesForAutoInstall`。 |
+| 取り込み・新規インストール | `EnableAutoInstall`、`KeepInstallablePackagesPending`、`AutoNewInstallMinAudioHealth`、`RequireCompleteUsedResourcesForAutoInstall`、`DisableZeroNoteNestedCharts`、`MoveNestedChartsWithMissingAudio`。 |
 | 導入先の自動推定 | `AutoApplyAmbiguousInstallDestination`、`InstallDestinationAutoApplyMinAudioHealth`、`AutoInstallAfterAutomaticEstimation`。 |
 | 上書き・元パッケージの整理 | `EnableSmartComponentOverwrite`、`KeepSmartOverwriteProtectedFilesByRenaming`、`DeletePendingPackageSourceAfterInstall`。 |
 | 確認メッセージ | `ShowDiffBMSInstallConfirmMsg`、`ShowNewPackageInstallConfirmMsg`。 |
@@ -117,7 +119,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 
 #### 一般ページとその他の分類
 
-一般ページは、言語、環境、BMSディレクトリ、LR2の手動同期、LR2プレイログ、beatoraja連携の順に配置し、LR2の場所、状態、手動同期、履歴DBの状態を区別します。
+一般ページには言語、動作モード、LR2ディレクトリと詳細パス、BMSディレクトリを置きます。その次の「プレイヤー連携」ページには、スコア・プレイログの取得元に続いて「Lunatic Rave 2」「beatoraja」「BMZ Player」の3セクションを設定画面共通の間隔で並べます。LR2の手動同期とプレイログは「Lunatic Rave 2」内の個別の項目です。スタンドアローンでLR2を選んだときは、未設定の成績のまま開始でき、取得元の欄でLR2連携モードを案内します。手動同期と履歴スキーマの利用可否はLR2連携環境で判定します。
 
 - LR2の個別パスとbeatorajaの派生パスは、初期状態で閉じた詳細欄に置き、操作グループの間に余白を設けます。
 - 変更・確定のボタンは、適用できる局所差分がある場合に強調表示し、不要なときは無効にします。取消は、無効な入力を含む取消可能な編集があるときだけ有効です。レコードは選択中の一件で判断し、他のレコードの変更では有効にしません。BMSの明示再保存、出力先の明示再選択、BMTの同じ値での全表の再更新は、差分がない場合も最新の入力で実行できます。
@@ -128,7 +130,11 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 設定ページ内の意味上の重複した見出しは整理し、言語・テーマ・音量・録音ファイル名・LR2プレイログの単純な囲みを除きます。
 
 - BMS一覧、インストール先、二種のプレイリストURL、右クリックのWeb／プログラム一覧は、入力名・一覧編集・検証の役割を保持して、直下の見出しだけを非表示にします。
-- 再生方式は、ラジオ入力の名称一回と各説明を残します。
+- 「再生」ページの最上部に「パネル拡大時の表示」を置き、「BMSプレイヤー」（既定）と「音声のみ」から選びます。再生パネルの表示切替ボタンと同じ保存値を即時に保存します。内蔵プレイヤーの項目には「自動でパネルを開閉する」（既定オン）を置き、変更時に保存します。[再生パネルの保存状態](../ui/playback-panel.md#保存状態と有効な表示)、[パネルの自動開閉](../ui/playback-panel.md#パネルの自動開閉)
+- 再生方式は二つのセクションで一つを選びます。「プレイヤー」は内蔵プレイヤー、mBMplay、任意の外部プレイヤーの順で、仮配置の試聴が内蔵専用であることを示します。「プレイヤー (レガシー)」はuBMplay、BMIIDXView2015、LR2の順で、非推奨、今後の不具合修正の予定がないこと、mBMplay等への移行を案内します。
+- 内蔵プレイヤーのBMS系譜面の時刻方式は「標準」が既定です。アプリ設定と再生パネルのプレイヤー設定が同じ保存値を編集します。「LR2風」を選ぶと次に開始するBMS系譜面に適用します。再生中の曲は、一時停止・再開・シーク・区間反復を通じて開始時の方式を使います。[BMSの再生時刻](../library/ribbit-timing.md#lr2-100201の再生時刻)
+- mBMplayと任意の外部プレイヤーは、各方式が開く譜面と使える主な操作をラジオ入力の直下と支援技術向けの説明に表示します。実行ファイルと再生引数はこのページで直接編集できます。実行ファイルの参照も同じ欄に反映します。既定引数は `{filePath}` です。選んだ方式の実在する絶対パスの.exeと、[プログラムから開く](../ui/external-launch.md#引数テンプレートの分解)と同じ規則で有効な引数が揃うと、その組を自動保存します。mBMplayでは「bmson も再生する」も同じ組で保存し、次の再生から適用します。この項目の既定値はオフで、項目のない既存設定もオフとして読み込みます。他の方式の候補は一緒に保存しません。
+- 追加方式は `ExternalPlaybackPlayer` に保存し、従来方式の選択には従来のフラグを使います。保存時に追加方式と従来方式の選択を排他にし、追加設定の存在しない旧データの選択・実行ファイルを読み取ります。設定再表示とアプリ起動は同じ保存済みの選択を復元します。
 - 他の具体的な項目名、説明・検証状態と文言、ボタン・チェックボックスが示す操作・状態は保ち、分類や確定方式は変更しません。
 
 表示とアクセシビリティの詳細は[設定用の表示部品](../ui/appearance.md#設定用の表示部品)に従います。
@@ -242,6 +248,10 @@ LR2パスとURL入力の拒否は、受理済みの値とは別に理由・事�
 詳細設定の「メッセージ表示」に `ShowNewPackageInstallConfirmMsg` を配置します。既定値はtrueで、旧設定にキーがない場合も確認を有効にします。変更時の項目保存と、保存に成功した後のプロパティ通知は、他の確認設定と同じ経路を使います。
 
 falseで省略するのは、導入先が未設定の保留パッケージを新規として導入するときの確認だけです。設定済みの導入先を使わない場合の確認は常に残し、画面の説明でも、導入先が設定済みの場合は省略できないことを明記します。表示する確認はNoを既定とし、未選択で閉じても新規導入を承認しません。
+
+### サブフォルダ譜面の整理
+
+「取り込み・新規インストール」の末尾に小見出し「サブフォルダにある譜面の扱い」を置き、使用音源が1件以上あり、現位置で1件も見つからないサブフォルダ譜面向けの2設定をまとめます。小見出しの説明には、サブフォルダ譜面の定義、2設定に共通する対象条件、通常フォルダでは原本を変更すること、整理しない場合は音源のない譜面が残り、自動新規導入の最低音源充足率を満たさずに保留になりうることを置きます。各設定の説明には、その設定だけの判定と、無効化を優先する関係を置きます。`DisableZeroNoteNestedCharts`（0ノーツ譜面の無効化）の既定はOFF、`MoveNestedChartsWithMissingAudio`（音源充足率が改善する場合の親フォルダへの移動）の既定はONです。旧設定でキーが欠けている場合もこの既定を使います。個別に即時保存し、通常取込みと自動収集それぞれの操作開始時に捕捉します。無効化を優先し、bmsonは移動だけを評価します。保存の往復は [PortableSettingsPersistenceTests](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) の `NestedChartIntakeRoundTripsBothSettings`、画面からの個別保存は [SettingDialogCategoryPersistenceTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) の `CompiledCategoryEditors_SaveReachesFreshProviderLiveSettingsAndNewDialog` が確認します。適用範囲・基点・参照の保護・原本の取扱いは[取り込み時の整理](../library/drop-install.md#取り込み時のサブフォルダ譜面の整理)に従います。
 
 ### 自動新規導入に必要な音源充足率
 
@@ -456,6 +466,10 @@ LR2バックアップの有効化と出力先は、「有効かつ出力先が�
 
 LR2連携で「有効かつ出力先が有効」の組が新たに成立した保存の直後に限り、次回の起動から適用されることを一回案内します。保存済みの「有効・出力先なし」に出力先を選んだ場合も含みます。案内が失敗しても保存済みの値を戻さず、成立済みの組の再保存、スコアなどの別の局所確定や再試行で同じ案内を重ねません。LR2で扱えない文字を含む出力先は、従来どおり保存せずに検証の警告を出します。
 
+#### LR2IR順位キャッシュの更新
+
+詳細ページの「起動時にLR2IRランキングキャッシュを更新する」の既定値はOFFです。ONにすると、選択したLR2プレイヤーのローカル順位キャッシュを起動後に読み込みます。利用条件と読取りの契約は[順位キャッシュの利用](../integration/lr2-ranking.md#順位キャッシュの利用)を参照します。
+
 ### LR2設定の所有・候補・公開
 
 `ApplicationComposition` の `Lr2ConfigSession` が採用先を保持し、`Lr2ConfigOwner` がそのXML全文の正本を一つ所有します。
@@ -479,19 +493,27 @@ LR2連携で「有効かつ出力先が有効」の組が新たに成立した�
 
 ### beatorajaの局所反映
 
-beatorajaのルート、スコア、BMTは、独立した確定操作です。BMTの出力先・生成・整理の契約は[BMT出力](../playlist/bmt-export.md)に従い、本節は設定側の入力と受付を定めます。
+プレイヤー連携ページでは、LR2、beatoraja、BMZ Playerから一つの取得元を選びます。取得元と、beatorajaのルートおよびBMTは、それぞれ独立して確定します。BMTの出力先・生成・整理の契約は[BMT出力](../playlist/bmt-export.md)に従い、本節は設定側の入力と受付を定めます。
 
 | 確定操作 | 使う入力 | 保存・処理 | 要求しないこと |
 | --- | --- | --- | --- |
-| スコア(使用のON/OFFとプレイヤー) | 確定ルートの `playerpath` から解決したscore.db | 使用方針・プレイヤー・score.dbだけを保存し、有効な組は入力イベントで自動確定する。必要なスコアと全履歴の再取得、現在要求の置換、必須の表示まで待つ。 | 別のルート候補・BMT候補の確定・破棄。外部configの `tablepath` が変わっていても、BMT先の再解決・保存・出力・旧先の整理・管理URLの同期を行わない。共通のスコア限定の完了も、プレイリストURLの補完を予約しない。 |
-| ルート | 選択画面で検証した新ルート。確定済みのスコア使用がONなら、必要なプレイヤーとscore.dbも検証する | 確定済みのスコア使用とBMT方針で処理する。再起動は要求しない。 | 別の候補の便乗保存。 |
+| 取得元とプレイヤー | LR2は取得元のみ。beatorajaは確定ルートの `playerpath` から解決したプレイヤーとscore.db | LR2を選ぶと取得元だけを保存する。beatorajaは有効なプレイヤー・score.dbが揃った入力で取得元と一緒に保存する。必要なスコアと全履歴の再取得、現在要求の置換、必須の表示まで待つ。 | 別のルート候補・BMT候補の確定・破棄。外部configの `tablepath` が変わっていても、BMT先の再解決・保存・出力・旧先の整理・管理URLの同期を行わない。共通のスコア限定の完了も、プレイリストURLの補完を予約しない。 |
+| ルート | 選択画面で検証した新ルート。確定済みの取得元がbeatorajaなら、必要なプレイヤーとscore.dbも検証する | 確定済みの取得元とBMT方針で処理する。再起動は要求しない。 | 別の候補の便乗保存。 |
 | BMT(確定と、同じ値での全表の再更新) | 確定ルートとBMT自身の候補。外部configの `tablepath` の変更はこの入口で解決する | 全表の出力と、[BMT出力](../playlist/bmt-export.md#順序と出力契機)に定める必要処理を待つ。 | スコア使用・プレイヤーの不備への依存。別のスコア候補の確定・破棄。 |
 
-ルートの確定では、構成のプレイヤー名が一覧にあれば採用し、なければ名前順の先頭、一覧が空なら空値に揃えます。旧ルートを前提とした未確定のスコア・BMT候補は破棄を確認し、採用時だけ関係する候補を確定値へ戻します。ルートが無効なために保存しなかったスコアの使用の候補も同じで、ルートの確定では採用せず、確定済みのスコア使用で処理して候補を確定値へ戻します。スコアを使うには、ルートの確定後に改めて選び直します。取消・同値・検証の失敗・受付の拒否では、元の候補を保持します。
+ルートの確定では、構成のプレイヤー名が一覧にあれば採用し、なければ名前順の先頭、一覧が空なら空値に揃えます。旧ルートを前提とした未確定のスコア・BMT候補は破棄を確認し、採用時だけ関係する候補を確定値へ戻します。ルートが無効でbeatorajaへの切替が未確定の場合も、ルートを確定すると元の取得元に戻ります。beatorajaを使うには、ルートの確定後に改めて取得元を選びます。取消・同値・検証の失敗・受付の拒否では、元の候補を保持します。
 
 物理的に異なるBMT先へ変わる場合は、新先の準備の後に設定を採用します。採用後の必要なスコア処理、履歴キャッシュの失効、必須の表示は、BMTのURL・旧先の整理が失敗しても、同じ受理済みTaskで回収します。スコア・UIの二次的な失敗で、BMTの元の原因を置き換えません。通常の自動BMT出力がconfigを動的に解決する規則は、[BMT出力](../playlist/bmt-export.md#有効条件と場所)に従います。
 
 スコアの読込みに失敗した新しい設定の結果として、旧スコアを表示しません。旧情報の退避・復元や失敗要求の固定は行わず、別の有効な設定への変更と再読込みを認めます。必要な読込み・キャッシュの失効・表示のTaskは、終端まで回収します。BMTが失敗した場合も、スコア操作へBMT処理を便乗させず、過去のBMT・スコア要求を失うという理由で、LR2環境の確定・復元・再起動を拒否しません。
+
+### BMZ Playerのデータフォルダとプロファイル
+
+- データフォルダの参照はインストーラー版の標準位置 `%APPDATA%\BMZ Player` から始めます。ポータブル版は実行ファイルの隣の `data` を選べます。選択済みのフォルダがある場合はその場所から始めます。
+- フォルダを選んだときに、そのフォルダのプロファイルを一覧にし、`config.toml` の `active_profile` が一覧にあれば初期候補とします。確定済みのデータフォルダのプロファイルは、設定の再表示・起動・成績の取得で利用者が確定したIDを使います。
+- フォルダの `library.db` と、選んだプロファイルの `score.db` が存在し、`profile.toml` から採点ルール・LN設定を解決できれば成立します。「詳細」には `profiles/<ID>/score.db` の解決先を表示します。設定の検査でSQLiteを開く必要はありません。スキーマ・破損などによる読取りの成否は取得時に扱います。
+- 取得元候補がBMZ Playerなら、成立した組で取得元・データフォルダ・プロファイルを一回の設定保存で確定します。既に利用中のライブラリでは、選んだ取得元の通常成績と履歴を同じスコア再読込みで取り直します。BMZ Playerの単曲一覧・期間集計は[プレイ履歴](../playlist/play-history.md)に従います。
+- BMZ Playerを選んでいない間も、成立した組を準備値として保存できます。準備値だけの変更では成績の再取得は発生しません。取得元や他の連携設定はそれぞれの編集経路で確定します。不成立の候補は理由を欄に表示し、成立する入力へ修正できます。保存に失敗した場合は確定済みの組と取得元を保ちます。
 
 ### 競合する候補の切替
 
@@ -545,10 +567,10 @@ BMS一覧の確定後は、確定候補と保存済みの導入先を揃えて�
 | 確定単位 | 保存後の処理 |
 | --- | --- |
 | BMS一覧と、必要な場合だけ明示選択した代替導入先 | 今回の最終一覧を関連媒体へ保存し、実行時への反映と必要な差分再読込みを行う。初期接続・表示の同値通知は非保存だが、明示確定では同値でも両媒体を再保存できる。LR2のXMLの正本コピーでは利用者のルートだけを変更し、管理出力の登録を保持する。 |
-| スコアの取得元とプレイヤー | 有効な選択時に保存し、スコアだけを再読込みする。保存後に失敗しても、次の有効な入力の保存と再読込みを認める。差分再読込み・BMT・全体の再読込み・再起動を合成しない。 |
+| スコアの取得元とプレイヤー | 有効な選択時に保存し、スコアだけを再読込みする。他を取得元にしたままのBMZ Playerの準備では、データフォルダとプロファイルだけを保存する。保存後に失敗しても、次の有効な入力の保存と再読込みを認める。差分再読込み・BMT・全体の再読込み・再起動を合成しない。 |
 | BMTの有効・保持・URL登録・ハッシュ方式 | 今回の旧新の出力先と組を捕捉し、BMT担当の処理の終端を待つ。異なる物理先への変更の順序と失敗時の扱いは[BMT出力のTable URL同期](../playlist/bmt-export.md#table-url同期)に従う。同値の明示再更新も、現在の設定で全表を強制的に再投影できる。 |
 | 音声の方式・機器・レート・形式・バッファ・WASAPI | 有効な組だけを保存し、現在の再生Task・譜面・プレイヤーは維持して、次回の開始から使う。品質・並列度は独立した項目、音量は現在の再生へ即時に反映する。デバイステスト自体は追加保存せず、交渉結果を書き戻さない。 |
-| 再生方式と必要な実行ファイル、外部画像の有効とパス | 有効な組が成立した時に、それぞれの組だけを自動で確定する。方式は現在のプレイヤー・曲・Taskを維持して、次回の新規開始で置換し、その方式の形式能力で選曲する。操作能力と表示面は実際の置換に伴って更新し、画像は現在の表示へ反映する。`LR2bodyPath` は確定環境から導出する。 |
+| 再生方式と必要な実行ファイル・引数、外部画像の有効とパス | 有効な組が成立した時に、それぞれの組だけを自動で確定する。方式は現在のプレイヤー・曲・Taskを維持し、次回の新規開始で使う。利用可能な開始・操作は[再生パネル](../ui/playback-panel.md#再生方式の次回適用)に従う。画像は現在の表示へ反映する。`LR2bodyPath` は確定環境から導出する。 |
 | 右クリックの項目、履歴プリセット | 一件のレコードを確定し、他のレコードの入力を混ぜない。削除と既定値への復帰は、保存の前に設定画面の確認窓口（OK/キャンセル）で確認し、OKのときだけ保存する。取消では保存要求を出さず、一覧・各行の未確定の入力・選択を変えない。確認の表示に失敗した場合は、取消や承認へ置き換えず、保存と一覧の変更を始めないまま失敗として扱い、設定画面の失敗の経路へ渡す。右クリックの項目の削除の確認は、行の現在の入力名（未確定の編集中の名前を含む）を示し、名前が空白だけの行は名前を含まない文言を使う。既定値への復帰の確認は、現在値が既定値と同じでも毎回出す。並替・項目の確定・取消には確認を加えない。確認は受付や寿命を増やさず、既存の入口条件の後、保存の前に同期で行う。右クリックの項目の保存順は、未確定の行を含む画面順から確定IDだけを投影し、新しい行の確定時にも表示位置を反映する。他の行の未確定の内容は保存しない。保存形式のJSONは変えない。履歴プリセットの確定名と継続編集・削除は[表示対象とプリセット](../playlist/play-history.md#表示対象とプリセット)に従う。 |
 | 出力配置と追加先名 | 通常・ROOTはフォルダの選択と移行確認、追加先は追加・削除・改名から、操作対象だけを確定する。追加は、一回の選択で選んだ複数のフォルダを選択順に一件ずつ検査し、拒否したものだけを除いて受理分を一回の確定でまとめて保存する（[追加出力先の複数追加と確定後の選択](#追加出力先の複数追加と確定後の選択)）。取消は副作用なし。未受理の入力は確定配置へ戻し、明示的な再操作では最新の入力を再保存・再生成する。必要な保存、登録の改名、検索ルートのディスク保存、公開と通知まで追跡する。BMS候補を混ぜない。配置条件は[カスタムフォルダと検索対象](#カスタムフォルダと検索対象)に従う。 |
 | beatorajaのルート・プレイヤー・派生パス | 有効な選択で、確定方針のBMTを準備して整合する組を保存し、採用後のBMTの部分失敗でも、必要なスコア・キャッシュ・必須の表示を同じTaskで回収する。再起動しない。 |
@@ -596,11 +618,13 @@ LR2出力の追加先の改名・削除は、対象の表の不変なヘッダ�
 | --- | --- | --- |
 | LR2の `song.db`・設定XMLが無効、設定XMLを解決できない | 一般 | LR2環境 |
 | 登録済みのBMSディレクトリ同士の親子関係、LR2で扱えないルート、確定BMS一覧が空。親子関係と確定BMS一覧が空はモードを問わず（確定BMS一覧が空の行は、LR2環境の行がある間を除く）、LR2で扱えないルートは単独動作だけで検査する。親子関係は存在確認で絞る前の保存値で比べ、存在しない登録も含めて、親と子を示す | 一般 | BMSディレクトリ |
-| スコアの使用でscore.dbが無効（ルートが有効な場合だけ） | 一般 | スコアDB |
-| スコア・BMTの使用でbeatorajaのルートが無効 | 一般 | beatorajaのルート |
-| BMTの使用で表の出力先がない | 一般 | BMT出力 |
+| beatorajaを選択してscore.dbが無効（ルートが有効な場合だけ） | プレイヤー連携 | beatorajaのプレイヤー |
+| beatorajaの成績・BMTを使用する設定でルートが無効 | プレイヤー連携 | beatorajaのルート |
+| BMTの使用で表の出力先がない | プレイヤー連携 | BMT出力 |
+| BMZ Playerを選択してデータフォルダが未設定、またはそのフォルダに `library.db` がない | プレイヤー連携 | BMZ Playerのデータフォルダ |
+| BMZ Playerを選択してプロファイルが未設定、または `score.db` や `profile.toml` に不備がある（データフォルダが成立する場合） | プレイヤー連携 | BMZ Playerのプロファイル |
 | 外部画像の使用で画像が無効 | 外観 | 外部画像 |
-| 外部プレイヤーの使用でプレイヤーのパス・LR2本体・窓の大きさが無効 | 再生 | 各プレイヤー |
+| 外部プレイヤーの使用で実行ファイル・再生引数・LR2本体・窓の大きさが無効 | 再生 | 各プレイヤー |
 | 通常・ROOT出力先の未設定（未設定の行だけ）、設定済みの出力先の検査例外 | プレイリスト | 原因の出力先（通常・ROOT・追加） |
 | 追加出力先の名前の重複・出力先同士の重なり | プレイリスト | 後に検査した出力先 |
 | 導入先が登録済みのBMSディレクトリにない（確定BMS一覧が空の間と、LR2環境の行がある間を除く） | インストール | インストール先 |
@@ -614,7 +638,7 @@ LR2出力の追加先の改名・削除は、対象の表の不変なヘッダ�
 - 確定BMS一覧が空でなく導入先が不備なら、導入先の理由は、確定導入先が空なら「新規インストール先を選択してください。」、LR2連携で確定導入先が出力先（通常・ROOT・追加）と同じかその配下なら出力先を使えない旨の従来の文言、それ以外は「新規インストール先を登録済みのBMSディレクトリから選択してください。」です。
 - 通常・ROOT出力先が未設定の場合は、その出力先の行を「通常出力先が設定されていません」「ルートフォルダ出力先が設定されていません」の一行にし、「選択されていません」の行を重ねません。設定済みの出力先の検査（文字種、検索ルートとの重なり、名前の重複、出力先同士の重なり）は、未設定の出力先を除いた残りに対して行います。
 
-その他の理由の文言は従来の検査と同じ表示リソースを使います。行は作成時の表示言語で「ページ名: 理由」（ページ名はページ一覧の表示名）に固定します。並びはページ一覧の順で、同じページ内は検査順（一般では LR2環境、BMSディレクトリ、スコアDB、beatorajaのルート、BMT出力の順）です。
+その他の理由の文言は従来の検査と同じ表示リソースを使います。行は作成時の表示言語で「ページ名: 理由」（ページ名はページ一覧の表示名）に固定します。並びはページ一覧の順で、同じページ内は検査順（一般ではLR2環境、BMSディレクトリの順、プレイヤー連携ではbeatorajaのスコアDB、ルート、BMT出力、BMZ Playerの不備の順）です。
 
 一覧を作り直すのは、設定画面の表示開始、この画面から確定値を変えた操作（項目の保存、局所確定、環境の変更）の終端、表示言語の変更、起動時検査（設定画面からの明示開始を含む）の終端だけです。起動時検査は作った一覧をそのまま公開します。画面外で確定値が変わっても、次の時機まで一覧を変えません。
 
@@ -634,17 +658,22 @@ BMSディレクトリ欄には次の規則を加えます。
 
 - BMS候補が確定BMS一覧と異なる間は、確定値由来の理由を表示せず、「変更は未確定です。「BMSディレクトリを確定」を押すと保存されます。」だけを `Warning` で表示します。BMS候補が確定BMS一覧と同じになれば（確定・取消を含む）、確定値由来の理由を表示します。下部の一覧は、従来どおり確定値だけから作ります。
 - LR2連携でLR2設定を解決できず、欄が無効な間は、「LR2ディレクトリを設定すると編集できます。」を表示します。解決できて設定操作の進行中だけで無効な間は表示しません。
+- 確定BMS一覧に8.3短縮名の要素を含むルートがあれば、動作モードを問わず、ルートごとに一行の警告を表示します。行には確定一覧の表記をそのまま示し、同じフォルダを通常の名前で指定した操作と別の場所として扱われることがあること、通常の名前で登録し直すことを勧めること、対応は必須ではないことを伝えます。方針は[登録ルートの8.3短縮名](../core/path-identity.md#登録ルートの83短縮名)に従います。
+  - 不備の一覧には加えず、開始ボタンの可否、ページの印、起動時検査を変えません。保存値も書き換えません。
+  - 同じ欄に不備がなければ `Warning`、あれば一覧の理由と並べて `Error` で表示します。
+  - 作り直しの時機は不備の一覧と同じです。存在しない、または実名を確認できないルートと、確定前の候補にだけあるルートには表示しません。
 
 前提を満たさない候補の理由は次のとおりで、スコアとBMTの確定時の検査も同じ理由を通知します。
 
 | 候補 | 理由 |
 | --- | --- |
 | スコアの使用 | 確定ルートが無効ならbeatorajaのルート、それ以外はscore.db。 |
+| BMZ Playerの取得元と準備 | データフォルダに `library.db` がなければデータフォルダ欄、プロファイルを選べないか、その設定や `score.db` に不備があればプロファイル欄。案内の行から参照ボタンまたはプロファイル欄へフォーカスを移す。 |
 | 外部画像の使用 | 画像のパス。 |
 | BMTの使用 | 確定ルートが無効ならbeatorajaのルート、表の出力先がなければ表の出力先。 |
 | 外部プレイヤーの使用 | 選んだプレイヤーのパスまたはLR2のルート。 |
 
-旧版で保存できた「有効化済み・前提なし」の組は、一覧と欄の理由に表示します。チェックを外して保存する（BMTは外して確定する）か、前提を満たす修正（スコアは表示開始時の再検査を含む）で消えます。
+旧版で保存できた「有効化済み・前提なし」の組は、一覧と欄の理由に表示します。別の取得元を選ぶ、チェックを外して保存する（BMTは外して確定する）、または前提を満たす修正（スコアは表示開始時の再検査を含む）で消えます。
 
 #### 起動時の失敗
 
@@ -782,6 +811,7 @@ setterや、通常の走査・表の編集・出力・同期では、組込み�
 | 一時フォルダの入力・検証・現在使用中の場所・退避の警告 | [`SettingsDialogViewModel.TempDirectory`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.TempDirectory.cs)、[`AdvancedSettingsPage`](../../../BeMusicSeeker/Views/Settings/Pages/AdvancedSettingsPage.xaml)、[`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs) の `HandleBrowseTempDirectory` | `SettingsDialogBehaviorTests.TempDirectoryField_*` が、検査の各条件、拒否時の保存値の保持、確定後にだけ表示する現在使用中の場所と退避の警告を確認し、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) の `AdvancedPageTempDirectory*` が、実画面のEnter・フォーカス移動・フォルダ選択の接続と表示を確認する。 |
 | 不備の一覧の生成・並び・作り直しの時機、局所候補の不参照、開始ボタンの可否 | [`SettingsDialogViewModel.Deficiencies`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Deficiencies.cs) の `BuildDeficiencies`・`RefreshDeficiencies`・`RefreshStartupDeficiencies`、[`SettingsDeficiency`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDeficiency.cs)、`CanStartEnvironment` | [`SettingsDeficiencyListTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDeficiencyListTests.cs) の `DeficiencyList_AssignsEachConfirmedFailureToContractPageFieldAndReason` が、有効な基準から1か所崩した各行（LR2のsong.db・設定XML、LR2ディレクトリが空のsong.db欠落、LR2環境の行による出力先・導入先の抑止、登録済みBMSディレクトリなし、親子の検索ルート、スタンドアロンのルートなし、スタンドアロンで残った出力先と同じ導入先、スコアDB、beatorajaのルート、画像、uBMplay、LR2本体、通常・ROOTの未設定と未設定を除いた文字種の検査、追加の名前重複・重なり、導入先の未設定・出力先と同じ・出力先の配下・それ以外、LR2バックアップ、スタンドアロンのバックアップ、有効な基準）のページ・欄・理由と、空と開始可否の一致を、`DeficiencyList_OrdersByPageListThenCurrentCheckOrder` が並びを、`BmsDirectoriesField_ShowsOnlyUnconfirmedGuidanceWhileCandidateDiffersAndRestoresConfirmedReason` がBMS候補が未確定の間の欄の理由・状態と一覧の不変、候補を戻す編集・取消・確定での復帰を、`BmsDirectoriesField_GuidesToLr2DirectoryOnlyWhileConfirmedLr2ConfigIsUnresolved` がLR2設定を解決できない間だけの案内を、`DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemSaveReopenAndLanguageChange` が局所候補・画面外の変更での不変と、項目保存・確定の終端・表示開始・言語変更での作り直しと通知、内容が同じ作り直しで一覧を差し替えないことを確認する。`SettingDialogCategoryPersistenceTests.CompiledInitialLr2OutputPickers_SaveEachRequiredPlacementBeforeAllowingInitialization` は初回の出力先の段階保存ごとの一覧・実際の開始ボタン・案内欄を確認する。`StartupUnresolvedLr2Config_ListsLr2EnvironmentAndSuppressesDependentRowsUntilNextRefresh`（LR2ディレクトリの保存値あり・空、登録済みBMSディレクトリなし）が、設定画面ではLR2設定を解決できる確定値で起動時検査が設定XMLを解決できなかったと報告した場合のLR2環境の行と理由の選択、出力先・導入先・BMSディレクトリの追加を求める行と出力先・導入先の欄の検証表示の抑止、無関係な行の維持、次の作り直しでの復帰を確認する。起動経路で設定XMLを解決できなかった場合のLR2環境の行は、`SettingDialogEnvironmentConfirmationTests.UnconfiguredLr2ModeSave_ExplicitStartAndFreshStartupRequireSettings` が確認する。BMTの表の出力先なしは、有効なルートでは表の出力先が既定値へ解決されるため実FSで作れず、自動テストでは確認していない。 |
 | BMSディレクトリ同士の同一・親子関係を両モードで拒否する（追加・確定・不備の一覧・起動時検査） | `SettingsDialogViewModel` の `AddBmsSearchRootPathsCoreAsync`・`ThrowIfBmsRootAdditionOverlaps`・`CheckBmsRootsBeforeConfirmation`・`BuildDeficiencies`・`CollectNestedBmsSearchRootConflicts` | Core の `SettingDialogCustomFolderOutputBaseTests.CollectNestedBmsSearchRootConflicts_DetectsParentChildOnly` が判定の条件（接頭辞だけ共通の兄弟、大文字小文字と末尾の区切り、存在しないパス、入力順）を確認する。Windows の `SettingsDialogBehaviorTests.BmsRootAddition_RejectsSameOrNestedRootsAndAcceptsPrefixSibling` は両モードで、候補の子・親・表記違いの同一・同時の親子・確定前の候補の子の追加が候補と保存媒体を変えず通知一件で拒否されることと、接頭辞だけ共通の兄弟・候補から外した確定値の子が受理されることを、`BmsRootConfirmation_RejectsNestedFinalListInBothModesUntilOneIsRemoved` は旧版の親子登録で無関係な追加は受理し、確定は親と子を示して拒否し、一方を外せば保存できて不備の行が消えることを確認する。[`SettingsDeficiencyListTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDeficiencyListTests.cs) の `DeficiencyList_AssignsEachConfirmedFailureToContractPageFieldAndReason` は単独動作の親子（子が存在しない場合を含む）の行と兄弟で行が出ないことを、`SettingDialogEditCompletionTests.InitializeAsync_StandaloneNestedRootsStopWithBmsDirectoryDeficiencyAndKeepSettings` は起動が設定不備で止まり、保存値を変えないことを確認する。保存済みの欠落・親子・順序をそのまま読むことは `BmsRootRegistrationTests.StandaloneRegistration_PreservesMissingNestedRootsAndPublishesOnlyAfterSave` が確認する。 |
+| BMSディレクトリ欄の8.3短縮名の警告 | `SettingsDialogViewModel.Deficiencies` の `BuildShortNameRootWarnings`、[`LongPathFileSystem`](../../../BeMusicSeeker/Models/Utils/FileOperations/LongPathFileSystem.cs) の `ContainsShortNameElement`・`TryReadLongPath` | [`SettingsDeficiencyListTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDeficiencyListTests.cs) の `BmsDirectoriesField_WarnsConfirmedShortNameRootsWithoutAddingDeficiencies`（単独動作、LR2連携、不備と重なる場合）が、実名の読取りを差し替えて、ルートごとの警告の行と表記、欄の状態、一覧・開始ボタン・ページの印・保存値の不変を、`BmsDirectoriesField_RebuildsShortNameWarningsAtDeficiencyListTimingsOnly` が作り直しの時機、候補にだけある短縮名、未確定の案内、言語変更を確認する。[`LongPathFileSystemTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/LongPathFileSystemTests.cs) の `ContainsShortNameElement_ComparesElementsBelowRootWithActualNames` が判定の条件（ドライブ・UNCのルート、実名の `~`、大文字小文字と末尾の区切り、確認できないパス）を、`ContainsShortNameElement_UsesActualFileSystemNames` が実際のファイルシステムでの読取りを確認する。8.3名を生成しないボリュームでは別名が存在しないため、実際の短縮名を短縮名と判定することは確認できない。アクセス拒否やオフラインの媒体での読取り失敗は自動テストでは確認していない。 |
 | 前提を要する有効化の候補の理由、保存済みの不整合 | `SettingsDialogViewModel.Deficiencies` の欄の理由、`CanConfirmBmtSettings`、`CommitBmtSettingsCoreAsync`、`CommitScoreSettingsCoreAsync` | `SettingsDeficiencyListTests.UnmetPrerequisiteCandidates_ShowFieldReasonWithoutSavingAndClearWhenResolved`（スコアのルート・score.db、画像、BMTのルート、uBMplay、BMIIDXView）が理由・非保存・確定可否と確定時の理由の一致・解消を、`SavedUnmetPairs_AreListedWithFieldReasonAndClearAfterEitherFix` が保存済みの組の表示と、チェックを外す保存・前提の修正・表示開始時の再検査での解消を確認する。 |
 | 案内欄・ページの印・欄の理由・行の操作 | [`SettingsWindow.xaml`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.xaml)、[`SettingsWindow.ShowDeficiencyField`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs)、[`SettingsNavigationMark`・`SettingsDeficiencyTarget`](../../../BeMusicSeeker/Views/Settings/SettingsPresentationControls.cs)、各設定ページ | [`SettingsWindowDeficiencyGuidanceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowDeficiencyGuidanceTests.cs) の `SettingsWindow_GuidanceRowsMarksAndFieldReasonsFollowDeficiencyListInInitialAndNormalSettings`（初回・通常）が見出しと行、オートメーションから読める印、導入先と二重にしない理由、開始ボタンと下部の案内文（初回だけの表示と、不備の解消前後の切替）、最小寸法での下部操作と解消後の追従を、`SettingsWindow_GuidanceRowActivationSelectsPageScrollsTargetIntoViewAndFocusesIt` が範囲外の欄へのページ選択・表示範囲・フォーカスを、`SettingsWindow_Lr2ConfigResolutionGuidesBmsAndOutputEditingAndRoutesToTargetFields`（LR2設定を解決できる・できない）がBMSディレクトリ欄の無効化と案内、出力先の参照・追加・削除・改名の有効・無効と案内、案内の操作によるLR2環境の欄への移動、インストールページのボタンによるBMSディレクトリ欄への移動を確認する。`SettingsWindowPresentationTests.SettingsPages_RequiredValidationBindingsUseSharedWarningAndErrorPresentation` が欄の理由のBindingと従来の検証表示の統合を確認する。開始ボタンと案内文を表示しない処理中の状態は、`SettingDialogEnvironmentConfirmationTests.NormalStartupPreparation_RejectsEnvironmentChangesBeforeLibraryCreation`（通常起動の準備段階）、`MainWindowViewModelStartupProgressTests.StartupRequiredUi_ActualTaskOwnsCompletionBeforeOptionalWorkStarts`（必須UIの公開待ち）、`MainWindowViewHostTests.MainWindow_InitialEnvironmentStartClosesBeforeInitializationAndReopensAfterFailureNotice`（明示開始の処理中は設定画面が閉じて表示されず、失敗後に再表示した画面で再び表示）、`SettingDialogEnvironmentConfirmationTests.SettingsGuidance_ExplicitStartSucceedsWhileOriginalModalInitializationIsPending`（案内で止まった起動が未完了でも表示）が確認する。 |
 | 新規インストール先の選択（事前選択、確定前の保存なし、取消、確定）と、導入先の欄の三状態 | [`SettingsDialogViewModel.Confirmation`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) の `IsBmsInstallDirReplacement`・`IsNewBmsInstallDir`・`IsBmsInstallDirFieldVisible`・`AdoptNewInstallSelection`・`ReplacementBmsInstallDir`・`CanCancelBmsRoots`、[`GeneralSettingsPage.xaml`](../../../BeMusicSeeker/Views/Settings/Pages/GeneralSettingsPage.xaml) | [`SettingsDialogBehaviorTests.NewInstallDestination_FollowsCandidateStatePreselectsSingleCandidateAndSavesOnlyOnConfirmation`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs)（スタンドアロン・LR2、導入先が空・一覧外）が欄の表示条件、1件の事前選択と非保存、2件同時の追加、選択の保持、削除後の事前選択、取消、確定、「不要」を、`BmsRootConfirmationUsesFinalListAndExplicitInstallReplacement` が置換で事前選択しないことと従来の拒否文言、候補から外れた選択と選び直しが不要になった選択の破棄、確定値へ戻した候補で取消の可否・候補の破棄確認が成立しないことを、[`SettingsWindowCompiledBehaviorTests.GeneralPageNewInstallDestination_ShowsGuidanceHeaderAndPreselectionAndSavesOnConfirmation`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) が見出し・説明・事前選択の表示、確定前の案内の状態、確定ボタンの可否、確定後に欄が消えることを確認する。 |
@@ -807,14 +837,15 @@ setterや、通常の走査・表の編集・出力・同期では、組込み�
 | LR2ディレクトリ欄の警告の切替 | `SettingsDialogViewModel.Lr2RootPathValidationMessage` | [`SettingDialogPathSelectionTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogPathSelectionTests.cs) が、推測できる場合の推測パス入りの警告、推測できない場合の制約の警告、ルート設定済み・単独動作での非表示、入力欄へ推測値を入れないこと、`song.db` の候補変更での切替と通知を確認する。辞書の整合は[全件共通検査](../development/test-authoring.md#表示リソースの検査)が担う。 |
 | LR2の初回・未採用の入力の検査 | [`Lr2ConfigSession.TryResolve`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`LR2ConfigTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/LR2ConfigTests.cs) が、未指定・不正なパス、不完全なXML・必須構造の欠落の拒否と元ファイルの保持、xml/xmh・欠落した登録・空のjukeboxの受理と、参照時の非変更を確認する。採用後の外部変更を採用しないことは、所有者の局所検証が分担する。 |
 | BMS候補の確認後の破棄、正本と公開入力の分離 | `SettingsDialogViewModel.Confirmation`、`Lr2ConfigOwner` | `ConflictingBmsCandidates_SwitchOnlyAfterValidAcceptedOperation` が、取消・承認・確認中のP先着と、無関係な候補の保持を、通常の入口で分担する。`Lr2OutputConfirmationDiscardsApprovedCandidatesWithoutResurrectingOldOutput`、`Lr2UserRootAdoptionDiscardsCandidatesBeforeMovingOutputAndConfirmingBms` が、候補の破棄後の旧管理登録の非復活と一般ファイルの保全を、実際の所有者で確認する。XMLの部分成功・管理表の削除は既存の `Lr2Partial*` 系列、コンパイル済みの選択画面・実Bindingは `CompiledOutputSelection_CommitsOnlySelectedPlacementAndKeepsCancelledMedia` が分担する。 |
-| 本文端と余白の一回の適用、分類・見出し・操作の固定 | `SettingsWindow.xaml`、`SettingsControls.xaml`、11の設定ページ | `SettingsWindowPresentationTests.SettingsWindow_SidebarReachesNativeClientEdgeWhilePageKeepsInnerSpacing` が左分類・本文端と内容のinsetを、`SettingsWindow_AllPagesFitActualMinimumWidthViewport` が11ページの横方向の到達性を、`AudioSettingsPage_LongDeviceTestStatusWrapsAtMinimumWindowWidthAndKeepsFullAutomationName` が採用する最小幅での長文の折返しを確認する。`SettingsControlPresentationTests.SettingsWindow_NavigationAutomationSelectionSynchronizesPageAndResetsScroll` が、本文の移動中の見出し・フッターの固定と、分類の変更時の先頭復帰を分担する。 |
+| 本文端と余白の一回の適用、分類・見出し・操作の固定 | `SettingsWindow.xaml`、`SettingsControls.xaml`、各設定ページ | `SettingsWindowPresentationTests.SettingsWindow_SidebarReachesNativeClientEdgeWhilePageKeepsInnerSpacing` が左分類・本文端と内容のinsetを、`SettingsWindow_AllPagesFitActualMinimumWidthViewport` が全設定ページの横方向の到達性を、`AudioSettingsPage_LongDeviceTestStatusWrapsAtMinimumWindowWidthAndKeepsFullAutomationName` が採用する最小幅での長文の折返しを確認する。`SettingsControlPresentationTests.SettingsWindow_NavigationAutomationSelectionSynchronizesPageAndResetsScroll` が、本文の移動中の見出し・フッターの固定と、分類の変更時の先頭復帰を分担する。 |
 | 環境カードの入力・確認・取消と表示 | [`GeneralSettingsPage`](../../../BeMusicSeeker/Views/Settings/Pages/GeneralSettingsPage.xaml)、[`SettingsControls`](../../../BeMusicSeeker/Views/Settings/SettingsControls.xaml) | `SettingDialogEditCompletionTests.OperationModeRadio_*` が、両方向の選択状態と明示的なClickから、確認一回・保存一回、取消時の選択の復元と無保存を確認する。標準のRadioButtonのキーの接続は、型・イベントの接続を静的に確認し、実OSのSpace・Tab入力は実機での確認の推奨へ分担する。`SettingsWindowPresentationTests.SettingsWindow_EnvironmentCardsFitAndKeepWholeSurfaceInputAcrossLanguages` が、通常/初期設定の最小幅、全6言語、全表面のhit-test、テーマ、選択不可を担う。 |
 | 重複した見出しの整理と、名前・説明・検証の保持 | [`SettingsField`](../../../BeMusicSeeker/Views/Settings/SettingsPresentationControls.cs)、設定の各ページ | `SettingsWindowPresentationTests.SettingsPages_HeadingsAppearOnceAndEditorsKeepLocalizedAutomationNames` が実ページの単一の見出しと入力名を、`SettingsField_HiddenHeaderPreservesMeaningDescriptionAndValidationWithoutEmptySpace` が非表示時の領域・説明・状態・文言を確認する。既存の、名前の所有、検証の配送、全ページの最小幅のケースを併用する。 |
 | 項目保存、成功後の公開、画面外の保存、未知キー | [`Settings.Commit`](../../../BeMusicSeeker/Properties/Settings.cs)、[`PortableSettingsProvider`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | [`PortableSettingsPersistenceTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) の専用providerと新しい設定読取り窓口。候補が漏れないことと保存の失敗は、[`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) の実XML・標準composition・次回のgatewayで確認する。 |
-| 入力確定、カテゴリ、再表示 | [`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.Confirmation.cs)、既存のコンパイル済みの各ページ | [`SettingDialogCategoryPersistenceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) の、実BAMLの選択・Enter・離脱・slider終端から、実際の保存、reader、再表示。ページの寿命とネイティブの制約は、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) が分担する。 |
-| 音量のプレビュー、操作終端の保存、失敗時の復帰 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackSettingsStore`](../../../BeMusicSeeker/Models/Playback/PlaybackSettingsStore.cs)、[`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.Confirmation.cs) | [`SettingDialogEditCompletionTests.SettingDialogVolumeBinding_UsesComposedPlaybackOwner`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) が、実際のコンパイル済みのSliderからランタイムへの即時反映、別の保存中に漏れないこと、drag/mouse/key/closeの項目保存、同じ値の終端での再保存0、実際の保存失敗時に最新の確定値(dragの失敗の行では保存60の後のプレビュー70に対して60)へ表示・再生・readerを戻すことを確認する。[`PlaybackPanelViewModelTests.PlaybackPanelView_VolumeMenuCommitsOnMouseCompletionAndShutdown`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs) が、主画面のPopup・binding・操作終端と、終了開始時の保存を確認する。 |
+| 入力確定、カテゴリ、再表示 | [`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.Confirmation.cs)、既存のコンパイル済みの各ページ | [`SettingDialogCategoryPersistenceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) の、実BAMLの選択・Enter・離脱・slider終端から、実際の保存、reader、再表示。ページの寿命とネイティブの制約は、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) が分担する。外観ページの一覧の寸法Sliderで、フォーカス中のホイール1段階がその場で項目へ保存され、逆回転で元の値に戻ることは `SettingsWindowPresentationTests.SettingsWindow_AppearanceControlsPersistThroughMainViewSettingsAndClose` が確認する。 |
+| 音量のプレビュー、操作終端の保存、失敗時の復帰 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`PlaybackSettingsStore`](../../../BeMusicSeeker/Models/Playback/PlaybackSettingsStore.cs)、[`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.Confirmation.cs) | [`SettingDialogEditCompletionTests.SettingDialogVolumeBinding_UsesComposedPlaybackOwner`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) が、実際のコンパイル済みのSliderからランタイムへの即時反映、別の保存中に漏れないこと、drag/mouse/key/wheel/closeの項目保存（wheelはフォーカス中のホイール1段階）、同じ値の終端での再保存0、実際の保存失敗時に最新の確定値(dragの失敗の行では保存60の後のプレビュー70に対して60)へ表示・再生・readerを戻すことを確認する。[`PlaybackPanelViewModelTests.PlaybackPanelView_VolumeMenuCommitsOnMouseCompletionAndShutdown`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs) が、主画面のPopup・binding・操作終端と、終了開始時の保存を確認する。 |
 | BMSの最終一覧、明示代替、最新入力の再保存 | `SettingsDialogViewModel.CommitBmsRootsAsync` | `SettingsDialogBehaviorTests.BmsRootConfirmationUsesFinalListAndExplicitInstallReplacement` が最終バッチと明示代替を、`SettingsDialogBehaviorTests.Lr2BmsConfirmation_PartialSaveCloseKeepsPublishedInputsUntilExplicitSave` が部分保存の後の候補・旧公開値・通常Close/reopen・最新入力の確定を、`BmsRootRegistrationTests.Lr2Registration_ExplicitSaveResavesLatestInputAcrossMediaFailures` が実XML/config媒体の部分失敗と、別入力・同じ入力・旧公開値と同値(実行時と同値)の明示再保存を確認する。`BmsConfirmation_FileDiffFailureAllowsLatestInputResave` が、後段の失敗の後の別入力とconfigの再保存を分担する。未知キー・変更項目だけの保存は `PortableSettingsPersistenceTests`、未知のXMLと限定公開は `Lr2ConfigOwnerTests`、実ROOTの表削除の後の管理登録の非復活は `SettingDialogLr2OwnerTests.Lr2PartialBmsSaveRetainsDeletedManagedRootThroughExplicitRetry` が担う。 |
 | scoreの独立、必要処理の終端と、失敗後の次操作 | 設定の局所確定と既存のscore担当 | `SettingsDialogBehaviorTests.ScoreConfirmation_KeepsRootAndBmtCandidatesAndNeverRestartsBmt` が、過去のBMT失敗・score例外の後の別入力と候補の独立を、`SettingDialogEditCompletionTests.ScoreConfirmation_ReadFailureAllowsAnotherPlayerWithoutChangingBmt` が、実際の保存・実SELECTの失敗の後の別playerの成功と、BMT媒体・URLへの無影響を確認する。`MainWindowViewModelStartupProgressTests.SettingsScoreCompletion_RequiredUiFailureAndSavedNoticeFailureKeepDistinctFollowUp` が、履歴キャッシュの失効、必須UIの終端までの設定Taskの所有、次の入力とURL補完の非予約を担う。 |
+| 一覧起動用の別窓プレイヤー設定と旧保存値の復元 | [再生ページ](../../../BeMusicSeeker/Views/Settings/Pages/PlaybackSettingsPage.xaml)、[設定の保存](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Playback.cs)、[選択の解決](../../../BeMusicSeeker/Models/Playback/PlaybackPlayerSelection.cs) | Windowsの [SettingsDialogBehaviorTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) の `CompiledExternalPlayerSettings_EditValidateRetryAndLaunchSavedCommand` が、実ページの排他・二群と案内、実行ファイル・引数の候補検査、保存失敗の再試行に加え、bmson の初期値がオフであることと、オン・オフが選択中の方式だけで保存され、再読込と次の再生要求に反映されることを確認する。`ExternalPlayerSettings_MbmplayWithoutBmsonSettingDefaultsToOff` は新項目のない旧XMLでmBMplayの選択を維持してbmsonをオフにすること、`ExternalPlayerSettings_RestoresLegacySelectionFromOldXml` は旧XMLの四選択の復元を確認する。 |
 | 音声候補、現在の再生の維持、次回の入力、テストの非保存 | [`AudioDeviceTestWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Settings/AudioDeviceTestWorkflowOwner.Presentation.cs)、[`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`SettingsDialogBehaviorTests.AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) の、実XML・gatewayと現在のTask/曲/player。方式の交換は[`PlaybackPanelViewModelTests.ConfirmedPlayerFactoryIsUsedOnlyAtNextPlaybackStart`](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)、機器・能力・ネイティブの寿命は既存のaudio open/list/testの系列が分担する。 |
 | root採用後のBMT失敗と、必要なscore・必須UIの回収 | [設定の局所確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、既存のscore-only完了 | `SettingsDialogBehaviorTests.BeatorajaRootConfirmation_BmtFailureStillAwaitsScoresAndRequiredUi` が、URL/整理の失敗の後のscoreへの到達、親LとPの保持と解放後の必須UIの待機、score/UIの二次失敗でもBMTの元の原因が保持されることを確認する。`SettingDialogEditCompletionTests.BeatorajaRootConfirmation_UrlFailurePublishesRealNewRootScoreBeforeTerminal` が、標準compositionの実SQLite score・採用後の旧URL解除の失敗・必要な表示を、Windowなしで確認する。 |
 | 有効な選択の自動保存、現在の画像と、保存失敗・同値・別項目の保存 | [局所保存](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[画像表示](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.xaml.cs) | `SettingDialogCategoryPersistenceTests.CompiledImageSelection_AutomaticallySavesAndUpdatesCurrentArtworkOrKeepsFailure` が、実際のコンパイル済みの選択、新しく読んだXML、実PlaybackPanelの画像の画素、実際の保存失敗と明示的な再試行を確認する。`SettingsDialogBehaviorTests.AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest` が実際の再生Taskと次回の音声readerを、`SettingsDialogBehaviorTests.CompiledPlayerSelection_AutomaticallySavesAndDefersFactoryUntilNextPlayback` が、実際のplayerの選択から、現在の再生の維持、次回のfactoryの捕捉済みの設定、実際の置換時の操作能力・表示面のBindingの更新を分担する。 |
@@ -823,7 +854,9 @@ setterや、通常の走査・表の編集・出力・同期では、組込み�
 | LR2詳細の局所差分、検証、受付と履歴対象 | [LR2反映](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[General](../../../BeMusicSeeker/Views/Settings/Pages/GeneralSettingsPage.xaml) | [`SettingDialogEnvironmentConfirmationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEnvironmentConfirmationTests.cs) が、詳細の無差分・有効な差分・無効な差分・LとPの競合・取消、モードとルートの自動反映、個別パスの一括確定を分担する。`Lr2EnvironmentConfirmation_RefreshesHistoryTargetOnlyAfterSaving` が、初回rootと修復XMLの候補、保存失敗で旧履歴の対象を維持すること、確定後の実際のスキーマ操作が新しいDBだけへ届くことを確認する。 |
 | 追加先の改名での生入力の保持、通常閉鎖での破棄、確定時の正規化 | [`SettingsDialogViewModel.SelectedCustomFolderAdditionalOutputBaseName`、`RenameSelectedCustomFolderAdditionalOutputBaseDir`、`ExecuteCloseCommand`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs)、`CustomFolderOutputBaseRegistry.RenameLastDirectoryName` | [`CompiledAdditionalOutputRename_PreservesInputSpacesUntilConfirmation`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) が、実Bindingの逐次の追記、確定前のprovider書込み要求なしと二媒体の不変、実際の改名後の正規化と新しい保存先の保存値を確認する。正常に確定した後の同値の明示改名では、表示だけを正規化し、保存先への書込み・確認・通知・二媒体のいずれも変わらないこと、BMT候補の保持と確定値への非混入を確認する。別ページでの通常保存の後の生候補の保持、通常Closeでの最新の公開名への復帰、同じVMの再表示で追加保存がないこと、次の明示改名に破棄した名前が混ざらないことも同じテストで確認する。複数追加は `SettingDialogOutputConfirmationTests.AdditionalOutputMultiAdd_SavesAcceptedInOneCommitAndReportsRejectionsOnce` が、拒否だけを除いた受理分の一回の保存・公開・XML登録、拒否の通知の一回と内容、全件拒否・単独拒否の不変、確認の取消を、`AdditionalOutputConfirmation_KeepsSelectionWhileItRemains` が、改名・削除の確定後と、拒否・確認の取消・保存失敗で確定配置へ戻したときの選択を確認する。BMS一覧の確定後の選択は `SettingsDialogBehaviorTests.BmsRootConfirmation_KeepsSelectionWhileItRemains` が単独・LR2の両モードで確認する。`SettingDialogCustomFolderOutputBaseTests.AdditionalOutputBaseRename_RejectsCurrentDirectoryName` が `.`・空白だけの拒否を、`SettingsWindowPresentationTests.RunViewOperation_NormalCloseAndEscapePreserveTaskAcrossReopen` が、受理済みTaskの通常の閉鎖・再表示の後の継続を分担する。 |
 | 出力配置の再保存、最新の正本からの生成と初回の段階保存 | 設定の局所確定、playlist出力担当 | `SettingDialogCustomFolderOutputBaseTests` の配置・導入先の保護と、`CompiledInitialLr2OutputPickers_SaveEachRequiredPlacementBeforeAllowingInitialization` の初回の段階保存を維持する。`OutputConfirmation_ProtectsInstallDirectoryUntilAnotherConfirmedRootIsSelected` が、確認中のP先着の拒否で設定・XML・実際の表header・旧出力を保ち、新しい出力を作らないこと、Pの解放だけでは再実行せず、次の明示操作だけが実際に出力することを確認する。`SettingDialogOutputConfirmationTests.OutputConfirmation_LatestSelectionResavesBothMediaAfterPartialFailure` が最新入力の二媒体の保存を、`OutputConfirmation_HeaderFailureUsesPublishedNamesOrFreshSavedDefinitions` が、改名のDB失敗の後に同じ実行時と新しい管理主体のそれぞれで読み取った次の操作、内部の空白を含む新名の保存値・実際の表参照・実際の出力先の一致、新しい管理主体で残る未知の旧参照を明示的に再選択するまでの出力の停止を、`BmsPlaylistMigrationAndRegistrationTests.OutputSettings_HeaderFailureKeepsAllPublishedNames` がheaderの一括保存を確認する。 |
-| beatorajaの独立したroot・score・BMTの確定と、失敗後の次操作 | 設定の局所反映、Generalページ、既存のscore/BMT担当 | `SettingDialogEditCompletionTests.BmtSettingsAdoption_PreservesAdoptedMediaAndAllowsCurrentNextInput` が、実際のBMT/manifest/user.config/config/削除の故障、採用時の媒体、root別名の物理的な同じ先、保持ON/OFF、整理失敗後のCを確認する。`SettingsDialogBehaviorTests.BeatorajaRootConfirmation_PassesSavedBmtPolicyWithoutDraftOptions` と既存のroot選択画面は、確定方針・player解決・候補の破棄と実Bindingを分担する。scoreの独立の条件は、上記のscore系列が担う。 |
+| 共通の取得元の選択と案内 | [プレイヤー連携ページ](../../../BeMusicSeeker/Views/Settings/Pages/PlayerIntegrationSettingsPage.xaml)、[局所確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) | `SettingsWindowCompiledBehaviorTests.ScoreSourceControlsKeepInvalidCandidateAcrossNavigationAndLocalizePlayerIntegration` が取得元の選択、スタンドアローンのLR2案内、ページ移動をまたぐ未確定候補を確認する。`SettingsDialogBehaviorTests.ScoreSourceCommit_SaveFailureKeepsConfirmedSettingsAndCandidate` が両方向の切替で実媒体への保存に失敗した場合の旧設定・候補の保持と、再読込みを開始しないことを確認する。`PlayHistoryScenarioTests` がLR2とbeatorajaの間で切り替えた後の成績・履歴の更新を実アプリで確認する。 |
+| BMZ Playerの準備と取得元の確定、案内から修正する操作 | [設定画面](../../../BeMusicSeeker/Views/Settings/Pages/PlayerIntegrationSettingsPage.xaml)、[候補の編集](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Bmz.cs)、`CommitScoreSettingsCoreAsync` | [`BmzScoreSettingsTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/BmzScoreSettingsTests.cs) が準備と他設定の独立、確定IDの保持、成立時の一括保存と再取得、不成立・保存失敗、案内からのフォーカスと実画面での修正を確認する。 |
+| beatorajaの独立したroot・score・BMTの確定と、失敗後の次操作 | 設定の局所反映、プレイヤー連携ページ、既存のscore/BMT担当 | `SettingDialogEditCompletionTests.BmtSettingsAdoption_PreservesAdoptedMediaAndAllowsCurrentNextInput` が、実際のBMT/manifest/user.config/config/削除の故障、採用時の媒体、root別名の物理的な同じ先、保持ON/OFF、整理失敗後のCを確認する。`SettingsDialogBehaviorTests.BeatorajaRootConfirmation_PassesSavedBmtPolicyWithoutDraftOptions` と既存のroot選択画面は、確定方針・player解決・候補の破棄と実Bindingを分担する。scoreの独立の条件は、上記のscore系列が担う。 |
 | モード・LR2の先着保存、通常終了、後継の起動 | [`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) と[LR2反映](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) | [`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs) の先着の受付・保存の失敗と、[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の実Windowのplayer解放と後継の起動の接続を維持する。 |
 | LR2未設定時のモード選択の保存と、利用開始の検証 | [モード選択と環境確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) | [`SettingsDialogBehaviorTests.OperationModeWithoutActiveProfile_PreservesRawPathsAndAllowsExplicitSaveAfterFailure`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) が、未設定・不正な確定パス、候補の非混入、実際の保存失敗と明示的な再操作、未知キーの保全を確認する。`SettingDialogEditCompletionTests.OperationModeRadio_*` が、未設定からの実Click、逆方向の選択、表示だけの非保存、取消、実操作中の拒否を確認する。`Lr2AutomaticSelection_OperationAcceptedDuringConfirmationRejectsWithoutDeferredRestart` が、P側(未設定のスタンドアローンからLR2への選択とBMS候補)とL側(有効なLR2からスタンドアローンへの選択と詳細候補)で、先着の拒否、候補の保持、次の明示保存を確認する。確認の後に最新の確定の組を捕捉する位置は、実装の静的確認で分担する。`UnconfiguredLr2ModeSave_ExplicitStartAndFreshStartupRequireSettings` が、初回と、初回ではない修復での保存の後に、実際の明示開始と新しい設定読取り窓口での通常起動が設定不足で止まることを担当する。既存のルート・詳細パスの検査と、ルートが空で個別パスが有効な設定の互換は維持する。 |
 | 起動中の環境操作の拒否、開始入力と、所有者の終了時の合流、初回開始の閉鎖と失敗後の再表示 | [設定入口](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs)、[`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`SettingDialogEnvironmentConfirmationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEnvironmentConfirmationTests.cs)、[`SettingDialogOperationShutdownTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogOperationShutdownTests.cs)、[`MainWindowViewModelStartupProgressTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowViewModelStartupProgressTests.cs) / [`MainWindowViewModelStartupProgressTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewModelStartupProgressTests.cs) が、事前準備・必須UI待ち、案内中の明示開始、参照の消去後の操作Taskの回収を分担する。`SettingDialogOperationShutdownTests.MainWindow_OwnerShutdownWaitsForAcceptedSettingsOperationBeforeRuntimeShutdown` の必須UI待ちの行は、所有者の終了の前に設定Windowが閉鎖済みであることと、終了の後に設定Windowの再作成・通知・設定の失敗通知がないことも確認する。[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowInitialEnvironmentStartTests.cs) の `MainWindow_InitialEnvironmentStartClosesBeforeInitializationAndReopensAfterFailureNotice` が実Windowでの開始の連続入力・必須UI待ちの前の閉鎖・成功での再表示なし・UI失敗の通知後の再表示と再試行を、[`SettingDialogEditCompletionTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitialEnvironmentStart_FailureAfterCloseNotifiesOnceThenReopensForRetry`（閉鎖後の構築失敗・ディレクトリ消失・閉鎖自体の失敗の通知一回と順序）と `InitialEnvironmentStart_ClosesOnlyAfterConfirmationsAndBeforeWrites`（確認後・書込み前の閉鎖と、取消・保留復元の終了での閉鎖・再表示の有無）が分担する。 |

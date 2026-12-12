@@ -133,6 +133,9 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
     /// <summary>各実行区分が同じ準備と観測を使うための共通補助です。</summary>
     internal class RecordingStore : ISelectedChartMutationStore
     {
+        /// <summary>操作順の試験では、移動先のモデル判定を成功に固定します。</summary>
+        public ChartMoveDestination CheckMoveDestination(BMSLibrary library, string destination) => new(destination);
+
         private readonly List<string>? events;
 
         internal RecordingStore(List<string>? events = null)

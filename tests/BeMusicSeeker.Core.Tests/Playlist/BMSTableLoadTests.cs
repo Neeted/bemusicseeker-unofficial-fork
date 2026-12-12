@@ -87,33 +87,6 @@ public sealed class BMSTableLoadTests
         finally { CultureInfo.CurrentCulture = previous; }
     }
 
-    /// <summary>採用する非空日時の装飾・部分一致・年末尾・桁超過をheader/data分類で拒否し、先行する正常行も一表へ採用しません。</summary>
-    [TestMethod]
-    [DataRow("2024/12/3100")]
-    [DataRow("added [2024/12/31]")]
-    [DataRow("12/31/2024")]
-    [DataRow("31/12/2024")]
-    [DataRow("24/12/31")]
-    [DataRow("2024/99/99")]
-    [DataRow("2024/1/2 1:2")]
-    [DataRow("2024-01-02T01:02")]
-    [DataRow("2024-01-02T01:02:03.12345678")]
-    [DataRow("not-a-date")]
-    public void LoadJson_InvalidAdoptedDateRejectsWholeTable(string text)
-    {
-        var table = new BMSTable { entries = [new BMSTableEntry { title = "Keep" }] };
-        IReadOnlyList<BMSTableEntry> old = table.entries;
-        PlaylistHeaderParseException headerFailure = Assert.ThrowsExactly<PlaylistHeaderParseException>(() =>
-            table.LoadHeaderJSON(new JObject { ["last_update"] = text }.ToString()));
-        Assert.IsInstanceOfType<PlaylistJsonDateException>(headerFailure.InnerException);
-        StringAssert.Contains(headerFailure.Message, "last_update");
-        PlaylistDataParseException dataFailure = Assert.ThrowsExactly<PlaylistDataParseException>(() =>
-            table.LoadDataJSON(new JArray(new JObject { ["title"] = "Valid first", ["adddate"] = "2024-01-02" },
-                new JObject { ["title"] = "Invalid next", ["adddate"] = text }).ToString()));
-        Assert.IsInstanceOfType<PlaylistJsonDateException>(dataFailure.InnerException);
-        StringAssert.Contains(dataFailure.Message, "adddate");
-        Assert.AreSame(old, table.entries);
-    }
 
     /// <summary>省略・null・空白は既定日時を維持し、output_dateと実採用条件を満たさない行の日時は検査しません。</summary>
     [TestMethod]
@@ -1118,9 +1091,9 @@ public sealed class BMSTableLoadTests
         table.PublishHeaderCommitProperties(edit, receipt);
         return candidate.HasChanges;
     }
-    /// <summary>両方針の固定文法・1〜7桁tickとoffsetを独立literalの壁時計/UTCで照合します。</summary>
+    /// <summary>固定文法・1〜7桁tickとoffsetを独立literalの壁時計/UTCで照合します。</summary>
     [TestMethod]
-    public void LoadJson_DatePoliciesPreserveFixedGrammarTicksAndOffset()
+    public void LoadJson_PreservesFixedGrammarTicksAndOffset()
     {
         (string Text, DateTime Expected)[] cases =
         [
@@ -1140,22 +1113,59 @@ public sealed class BMSTableLoadTests
             ("2026-10-19T03:04:05.1234567Z", TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 10, 19, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567), TimeZoneInfo.Local)),
             ("2026/1/9 3:4:5+05:30", TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 1, 8, 21, 34, 5, DateTimeKind.Utc), TimeZoneInfo.Local))
         ];
-        foreach (PlaylistJsonDatePolicy policy in Enum.GetValues<PlaylistJsonDatePolicy>())
+        foreach ((string text, DateTime expected) in cases)
         {
-            foreach ((string text, DateTime expected) in cases)
-            {
-                var table = new BMSTable();
-                table.LoadHeaderJSON(new JObject { ["last_update"] = text }.ToString(), policy);
-                table.LoadDataJSON(new JArray(new JObject { ["title"] = "date", ["adddate"] = text }).ToString(), policy);
-                Assert.AreEqual(expected.Ticks, table.last_update.Ticks, text);
-                Assert.AreEqual(expected.Kind, table.last_update.Kind, text);
-                Assert.AreEqual(expected.Ticks, table.entries.Single().adddate.Ticks, text);
-                Assert.AreEqual(expected.Kind, table.entries.Single().adddate.Kind, text);
-            }
+            var table = new BMSTable();
+            table.LoadHeaderJSON(new JObject { ["last_update"] = text }.ToString());
+            table.LoadDataJSON(new JArray(new JObject { ["title"] = "date", ["adddate"] = text }).ToString());
+            Assert.AreEqual(expected.Ticks, table.last_update.Ticks, text);
+            Assert.AreEqual(expected.Kind, table.last_update.Kind, text);
+            Assert.AreEqual(expected.Ticks, table.entries.Single().adddate.Ticks, text);
+            Assert.AreEqual(expected.Kind, table.entries.Single().adddate.Kind, text);
         }
     }
 
-    /// <summary>限定互換形式と全曜日をGregorianで受理し、Strictの受理集合を広げません。</summary>
+    /// <summary>境界と実例を独立したUTC日時と照合し、秒の単位・時差・更新日時の優先順を検出します。</summary>
+    [TestMethod]
+    [DataRow("883580400", 1997, 12, 31, 15, 0, 0)]
+    [DataRow("\"883580400\"", 1997, 12, 31, 15, 0, 0)]
+    [DataRow("1527318397", 2018, 5, 26, 7, 6, 37)]
+    [DataRow("\" 1527318397 \"", 2018, 5, 26, 7, 6, 37)]
+    public void LoadJson_UnixSecondsAndUpdatePriority(string token, int year, int month, int day, int hour, int minute, int second)
+    {
+        DateTime expected = TimeZoneInfo.ConvertTimeFromUtc(new DateTime(year, month, day, hour, minute, second, DateTimeKind.Utc), TimeZoneInfo.Local);
+        var table = new BMSTable();
+        table.LoadHeaderJSON("{\"last_update\":\"invalid\",\"update\":" + token + "}", _data_json: "[{\"title\":\"song\",\"adddate\":" + token + "}]");
+        Assert.AreEqual(expected, table.last_update);
+        Assert.AreEqual(DateTimeKind.Local, table.last_update.Kind);
+        Assert.AreEqual(expected, table.entries.Single().adddate);
+        Assert.AreEqual(DateTimeKind.Local, table.entries.Single().adddate.Kind);
+
+        table.last_update = default;
+        table.LoadHeaderJSON("{\"last_update\":" + token + ",\"update\":20240102}");
+        Assert.AreEqual(expected, table.last_update);
+    }
+
+    /// <summary>UTCと現地時刻の両方で表せる最後の整数秒まで採用し、翌秒は最大日時へ丸めずupdateを使います。</summary>
+    [TestMethod]
+    public void LoadJson_UnixSecondsRequireRepresentableLocalTime()
+    {
+        var lastUtc = new DateTime(9999, 12, 31, 23, 59, 59, DateTimeKind.Utc);
+        TimeSpan offset = TimeZoneInfo.Local.GetUtcOffset(lastUtc);
+        long lastSecond = 253402300799L - Math.Max(0L, offset.Ticks / TimeSpan.TicksPerSecond);
+        DateTime expected = offset > TimeSpan.Zero ? lastUtc : lastUtc.Add(offset);
+        var table = new BMSTable();
+        table.LoadHeaderJSON(new JObject { ["last_update"] = lastSecond }.ToString());
+        Assert.AreEqual(expected.Ticks, table.last_update.Ticks);
+
+        var warnings = new List<string>();
+        table.LoadHeaderWithDiagnostics(new JObject { ["last_update"] = lastSecond + 1, ["update"] = 20240102 }.ToString(),
+            logDateWarning: (_, message) => warnings.Add(message));
+        Assert.AreEqual(new DateTime(2024, 1, 2), table.last_update);
+        StringAssert.Contains(warnings.Single(), "last_update");
+    }
+
+    /// <summary>限定互換形式と全曜日をGregorianで受理します。</summary>
     [TestMethod]
     public void LoadJson_CompatibleAcceptsOnlyUnambiguousAdditionalDates()
     {
@@ -1178,10 +1188,8 @@ public sealed class BMSTableLoadTests
             var table = new BMSTable();
             string header = new JObject { ["last_update"] = token }.ToString();
             string data = new JArray(new JObject { ["title"] = "date", ["adddate"] = token }).ToString();
-            Assert.ThrowsExactly<PlaylistHeaderParseException>(() => table.LoadHeaderJSON(header));
-            Assert.ThrowsExactly<PlaylistDataParseException>(() => table.LoadDataJSON(data));
-            table.LoadHeaderJSON(header, PlaylistJsonDatePolicy.Compatible);
-            table.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible);
+            table.LoadHeaderJSON(header);
+            table.LoadDataJSON(data);
             Assert.AreEqual(expected, table.last_update);
             Assert.AreEqual(expected, table.entries.Single().adddate);
             Assert.AreEqual(DateTimeKind.Unspecified, table.entries.Single().adddate.Kind);
@@ -1193,28 +1201,26 @@ public sealed class BMSTableLoadTests
             foreach (string day in new[] { japanese[index], english[index] })
             {
                 var table = new BMSTable();
-                table.LoadDataJSON(new JArray(new JObject { ["title"] = day, ["adddate"] = "2026/10/" + (18 + index).ToString(CultureInfo.InvariantCulture) + " (" + day + ")" }).ToString(), PlaylistJsonDatePolicy.Compatible);
+                table.LoadDataJSON(new JArray(new JObject { ["title"] = day, ["adddate"] = "2026/10/" + (18 + index).ToString(CultureInfo.InvariantCulture) + " (" + day + ")" }).ToString());
                 Assert.AreEqual(new DateTime(2026, 10, 18 + index), table.entries.Single().adddate);
             }
         }
     }
 
-    /// <summary>曖昧・範囲外・未対応tokenをStrictで拒否し、Compatibleでは全行の他値と既定日時を保持します。</summary>
+    /// <summary>曖昧・範囲外・未対応tokenでも全行の他値と既定日時を保持します。</summary>
     [TestMethod]
     public void LoadJson_CompatibleOmitsInvalidDatesWithoutDroppingRows()
     {
-        string[] invalidJson = ["\"12/11/2025\"", "\"19/10/26\"", "\"updated 2026-10-19\"", "\"２０２６１０１９\"", "1700000000", "20261019.0", "2.0261019e7", "true", "{}", "[]", "\"2025/2/29\"", "\"0000-01-01\"", "\"2026-13-01\"", "\"2026-10-19T03:04:05.12345678\"", "\"2026-10-19 tail\"", "\"2024/2/29 (金)\"", "\"2024/2/29 (Thursday)\"", "\"2026/1/9 3:4:5 +05:30\""];
+        string[] invalidJson = ["\"2024/12/3100\"", "\"added [2024/12/31]\"", "\"24/12/31\"", "\"2024/99/99\"", "\"2024-01-02T01:02\"", "\"not-a-date\"", "\"883580399\"", "1527318397000", "253402300800", "1527318397.0", "1.527318397e9", "\"12/11/2025\"", "\"19/10/26\"", "\"updated 2026-10-19\"", "\"２０２６１０１９\"", "883580399", "20261019.0", "2.0261019e7", "true", "{}", "[]", "\"2025/2/29\"", "\"0000-01-01\"", "\"2026-13-01\"", "\"2026-10-19T03:04:05.12345678\"", "\"2026-10-19 tail\"", "\"2024/2/29 (金)\"", "\"2024/2/29 (Thursday)\"", "\"2026/1/9 3:4:5 +05:30\""];
         foreach (string json in invalidJson)
         {
             string header = "{\"name\":\"Keep\",\"last_update\":" + json + "}";
             string data = "[{\"title\":\"Valid first\",\"adddate\":\"2026-10-19\"},{\"title\":\"Keep invalid\",\"artist\":\"Other field\",\"adddate\":" + json + "}]";
             var table = new BMSTable { last_update = new DateTime(2020, 1, 2) };
-            Assert.ThrowsExactly<PlaylistHeaderParseException>(() => table.LoadHeaderJSON(header), json);
-            Assert.ThrowsExactly<PlaylistDataParseException>(() => table.LoadDataJSON(data), json);
             var warnings = new List<string>();
             DateTime before = DateTime.Now;
-            table.LoadHeaderJSON(header, PlaylistJsonDatePolicy.Compatible, logDateWarning: (_, message) => warnings.Add(message));
-            table.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible, (_, message) => warnings.Add(message));
+            table.LoadHeaderWithDiagnostics(header, logDateWarning: (_, message) => warnings.Add(message));
+            table.LoadDataJSON(data, (_, message) => warnings.Add(message));
             DateTime after = DateTime.Now;
             Assert.AreEqual(new DateTime(2020, 1, 2), table.last_update, json);
             CollectionAssert.AreEqual(new[] { "Valid first", "Keep invalid" }, table.entries.Select(entry => entry.title).ToArray());
@@ -1223,12 +1229,11 @@ public sealed class BMSTableLoadTests
             Assert.IsTrue(table.entries[1].adddate >= before && table.entries[1].adddate <= after, json);
             Assert.AreEqual(2, warnings.Count, json);
         }
-        foreach (PlaylistJsonDatePolicy policy in Enum.GetValues<PlaylistJsonDatePolicy>())
         {
             var warnings = new List<string>();
             var table = new BMSTable { last_update = new DateTime(2020, 1, 2) };
-            table.LoadHeaderJSON("{\"last_update\":\" \",\"output_date\":\"invalid\"}", policy, logDateWarning: (_, message) => warnings.Add(message));
-            table.LoadDataJSON("[{\"artist\":\"unused\",\"adddate\":{}},{\"title\":\"null\",\"adddate\":null},{\"title\":\"empty\",\"adddate\":\" \"},{\"title\":\"missing\"}]", policy, (_, message) => warnings.Add(message));
+            table.LoadHeaderWithDiagnostics("{\"last_update\":\" \",\"output_date\":\"invalid\"}", logDateWarning: (_, message) => warnings.Add(message));
+            table.LoadDataJSON("[{\"artist\":\"unused\",\"adddate\":{}},{\"title\":\"null\",\"adddate\":null},{\"title\":\"empty\",\"adddate\":\" \"},{\"title\":\"missing\"}]", (_, message) => warnings.Add(message));
             Assert.AreEqual(3, table.entries.Count);
             Assert.AreEqual(new DateTime(2020, 1, 2), table.last_update);
             Assert.AreEqual(0, warnings.Count);
@@ -1252,12 +1257,12 @@ public sealed class BMSTableLoadTests
             CultureInfo.CurrentCulture = culture;
             var table = new BMSTable();
             var warnings = new List<string>();
-            table.LoadHeaderJSON("{\"last_update\":20261019}", PlaylistJsonDatePolicy.Compatible);
-            table.LoadDataJSON("[{\"title\":\"weekday\",\"adddate\":\"2024/2/29 (Thu)\"},{\"title\":\"ambiguous\",\"adddate\":\"12/11/2025\"},{\"title\":\"number\",\"adddate\":1700000000},{\"title\":\"offset\",\"adddate\":\"2026-10-19T03:04:05.1234567+05:30\"},{\"title\":\"float\",\"adddate\":2.5}]", PlaylistJsonDatePolicy.Compatible, (_, message) => warnings.Add(message));
+            table.LoadHeaderJSON("{\"last_update\":20261019}");
+            table.LoadDataJSON("[{\"title\":\"weekday\",\"adddate\":\"2024/2/29 (Thu)\"},{\"title\":\"ambiguous\",\"adddate\":\"12/11/2025\"},{\"title\":\"number\",\"adddate\":883580399},{\"title\":\"offset\",\"adddate\":\"2026-10-19T03:04:05.1234567+05:30\"},{\"title\":\"float\",\"adddate\":2.5}]", (_, message) => warnings.Add(message));
             Assert.AreEqual(new DateTime(2026, 10, 19), table.last_update);
             Assert.AreEqual(new DateTime(2024, 2, 29), table.entries[0].adddate);
             Assert.AreEqual(TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 10, 18, 21, 34, 5, DateTimeKind.Utc).AddTicks(1234567), TimeZoneInfo.Local), table.entries[3].adddate);
-            StringAssert.Contains(warnings.Single(), "1700000000");
+            StringAssert.Contains(warnings.Single(), "883580399");
             StringAssert.Contains(warnings.Single(), "\"value\":\"2.5\"");
             StringAssert.Contains(warnings.Single(), "ambiguous_month_day");
         }
@@ -1271,10 +1276,10 @@ public sealed class BMSTableLoadTests
         var warnings = new List<string>();
         var table = new BMSTable();
         const string header = "{ \"name\":\"Raw\",\"last_update\":\" raw \",\"unknown\":{\"keep\":17} }";
-        string prefix = "[{\"title\":\"first\",\"adddate\":\" raw \",\"unknown\":17},{\"title\":\"same\",\"adddate\":\" \\u0072aw \"},{\"title\":\"integer\",\"adddate\":1700000000},{\"title\":\"string\",\"adddate\":\"1700000000\"},";
+        string prefix = "[{\"title\":\"first\",\"adddate\":\" raw \",\"unknown\":17},{\"title\":\"same\",\"adddate\":\" \\u0072aw \"},{\"title\":\"integer\",\"adddate\":883580399},{\"title\":\"string\",\"adddate\":\"883580399\"},";
         string data = prefix + string.Join(",", Enumerable.Range(0, 257).Select(index => new JObject { ["title"] = "row " + index, ["adddate"] = "invalid " + index }.ToString(Formatting.None))) + "]";
-        table.LoadHeaderJSON(header, PlaylistJsonDatePolicy.Compatible, logDateWarning: (_, message) => warnings.Add(message));
-        table.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible, (_, message) => warnings.Add(message));
+        table.LoadHeaderWithDiagnostics(header, logDateWarning: (_, message) => warnings.Add(message));
+        table.LoadDataJSON(data, (_, message) => warnings.Add(message));
         Assert.AreEqual(261, table.entries.Count);
         Assert.AreEqual(2, warnings.Count);
         JObject[] rows = JArray.Parse(warnings[1][(warnings[1].IndexOf(" values=", StringComparison.Ordinal) + 8)..]).Cast<JObject>().ToArray();
@@ -1283,7 +1288,7 @@ public sealed class BMSTableLoadTests
         Assert.AreEqual("adddate", repeated.Value<string>("field"));
         Assert.AreEqual(0, repeated.Value<int>("firstIndex"));
         Assert.AreEqual(2, repeated.Value<int>("count"));
-        CollectionAssert.AreEquivalent(new[] { "Integer", "String" }, rows.Where(row => row.Value<string>("value") == "1700000000").Select(row => row.Value<string>("tokenType")).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "Integer", "String" }, rows.Where(row => row.Value<string>("value") == "883580399").Select(row => row.Value<string>("tokenType")).ToArray());
         for (int index = 0; index < 257; index++) { Assert.IsTrue(rows.Any(row => row.Value<string>("value") == "invalid " + index)); }
         string Digest(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
         Assert.AreEqual(Digest(header), table.LoadedRawHeaderSha256);
@@ -1291,24 +1296,21 @@ public sealed class BMSTableLoadTests
         Assert.AreEqual(Digest(data), table.data_sha256);
         string comparisonHash = table.header_sha256;
         const string escapedHeader = "{\"name\":\"Raw\",\"last_update\":\" \\u0072aw \",\"unknown\":{\"keep\":17}}";
-        table.LoadHeaderJSON(escapedHeader, PlaylistJsonDatePolicy.Compatible, logDateWarning: (_, _) => { });
+        table.LoadHeaderWithDiagnostics(escapedHeader, logDateWarning: (_, _) => { });
         Assert.AreEqual(Digest(escapedHeader), table.LoadedRawHeaderSha256);
         Assert.AreNotEqual(Digest(header), table.LoadedRawHeaderSha256);
         Assert.AreEqual(comparisonHash, table.header_sha256, "headerはDOM再出力後の比較hashとrawhashを区別します。");
-        table.LoadHeaderJSON(escapedHeader.Replace("17", "18", StringComparison.Ordinal), PlaylistJsonDatePolicy.Compatible, logDateWarning: (_, _) => { });
+        table.LoadHeaderWithDiagnostics(escapedHeader.Replace("17", "18", StringComparison.Ordinal), logDateWarning: (_, _) => { });
         Assert.AreNotEqual(comparisonHash, table.header_sha256, "未知キーを日時処理で削除しません。");
         var controls = new List<string>();
-        table.LoadDataJSON("[{\"title\":\"controls\",\"adddate\":\" \\tbad\\n\\\"value\\\" \"}]", PlaylistJsonDatePolicy.Compatible, (_, message) => controls.Add(message));
+        table.LoadDataJSON("[{\"title\":\"controls\",\"adddate\":\" \\tbad\\n\\\"value\\\" \"}]", (_, message) => controls.Add(message));
         JToken controlValue = JArray.Parse(controls.Single()[(controls.Single().IndexOf(" values=", StringComparison.Ordinal) + 8)..])[0]["value"] ?? throw new AssertFailedException();
         Assert.AreEqual(" \tbad\n\"value\" ", controlValue.Value<string>());
         Assert.IsFalse(controls.Single().Contains('\n'), "制御文字は一行のJSON値として識別可能にします。");
-        table.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible, (_, message) => warnings.Add(message));
+        table.LoadDataJSON(data, (_, message) => warnings.Add(message));
         Assert.AreEqual(3, warnings.Count);
-        table.LoadDataJSON(data, PlaylistJsonDatePolicy.Compatible, (_, _) => throw new InvalidOperationException("diagnostic failure"));
+        table.LoadDataJSON(data, (_, _) => throw new InvalidOperationException("diagnostic failure"));
         Assert.AreEqual(261, table.entries.Count);
-        var strictWarnings = new List<string>();
-        Assert.ThrowsExactly<PlaylistHeaderParseException>(() => table.LoadHeaderJSON(header, PlaylistJsonDatePolicy.Strict, logDateWarning: (_, message) => strictWarnings.Add(message)));
-        StringAssert.Contains(strictWarnings.Single(), " raw ");
     }
 
 }

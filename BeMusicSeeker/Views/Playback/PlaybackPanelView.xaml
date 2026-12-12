@@ -4,10 +4,9 @@
     <FontFamily x:Key="LigatureSymbols">/BeMusicSeeker;component/Assets/Fonts/#LigatureSymbols</FontFamily>
     <FontFamily x:Key="Commodore">/BeMusicSeeker;component/Assets/Fonts/#Commodore 64 Rounded</FontFamily>
     <v:externalPlayerHostVisibilitiesConverter x:Key="externalPlayerHostVisibilitiesConverter" />
-    <v:panelStateToStringConverter x:Key="panelStateToStringConverter" />
+    <v:expandedViewToStringConverter x:Key="expandedViewToStringConverter" />
     <v:panelStateToStringConverter2 x:Key="panelStateToStringConverter2" />
-    <v:panelStateToTooltipConverter x:Key="panelStateToTooltipConverter" />
-    <v:panelStateIsTitleSmallConverter x:Key="panelStateIsTitleSmallConverter" />
+    <v:expandedViewToTooltipConverter x:Key="expandedViewToTooltipConverter" />
     <v:panelStateToVisibilityConverter x:Key="panelStateToVisibilityConverter" />
     <v:combineTitleAndArtistConverter x:Key="combineTitleAndArtistConverter" />
     <v:nowPlayingBMStoPlayButtonStringComverter x:Key="nowPlayingBMStoPlayButtonStringComverter" />
@@ -15,7 +14,7 @@
     <v:playingBmsInfoConverter x:Key="playingBmsInfoConverter" />
     <v:timeSpanToDoubleSecConverter x:Key="timeSpanToDoubleSecConverter" />
     <v:playerTitleVisibilityConverter x:Key="playerTitleVisibilityConverter" />
-    <v:positiveTimeSpanToVisibilityHiddenConverter x:Key="positiveTimeSpanToVisibilityHiddenConverter" />
+    <BooleanToVisibilityConverter x:Key="Playback.BooleanToVisibilityConverter" />
     <v:addStringToEndConverter x:Key="addStringToEndConverter" />
     <v:doubleSecToTimeStrConverter x:Key="doubleSecToTimeStrConverter" />
     <ControlTemplate x:Key="Playback.ButtonTemplate" TargetType="{x:Type ButtonBase}">
@@ -64,7 +63,7 @@
     <Style x:Key="SliderStylePlayer" TargetType="{x:Type Slider}" BasedOn="{StaticResource App.Canonical.CompactSliderStyle}">
       <Style.Resources>
         <DataTemplate x:Key="App.Canonical.SliderThumbOverlay">
-        <TextBlock Text="{Binding Value, Converter={StaticResource doubleSecToTimeStrConverter}}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="-30,-18,-30,0" IsHitTestVisible="False">
+        <TextBlock x:Name="SeekThumbTime" Text="{Binding Value, Converter={StaticResource doubleSecToTimeStrConverter}}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="-30,-18,-30,0" IsHitTestVisible="False">
           <TextBlock.Style>
             <Style TargetType="{x:Type TextBlock}">
               <Setter Property="Visibility" Value="Hidden" />
@@ -90,12 +89,14 @@
         </DataTemplate>
       </Style.Resources>
       <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False" />
+      <!-- シークバーはホイールで位置もシーク要求も変えず、親のスクロールへ渡す。 -->
+      <Setter Property="v:SliderWheelBehavior.IsEnabled" Value="False" />
     </Style>
   </UserControl.Resources>
 <Grid Name="gridBMSPlayer" Row="0" Column="0" ColumnSpan="2" Width="{Binding Width, ElementName=gridBMSPlayerBody}">
   <Grid.RowDefinitions>
     <RowDefinition Height="*" />
-    <RowDefinition Height="30" />
+    <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
     <Grid Name="gridBMSPlayerBody" Grid.Row="0">
       <Image Name="gridBMSPlayerImage" Stretch="UniformToFill" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-10,-10,-10,0">
@@ -104,9 +105,16 @@
         </UIElement.Effect>
       </Image>
       <Grid Name="gridPlayerTitle" Height="80" DockPanel.Dock="Bottom" VerticalAlignment="Bottom" ClipToBounds="True">
-        <Grid.Visibility>
-          <Binding Path="Visibility" ElementName="externalPlayerHost" Converter="{StaticResource playerTitleVisibilityConverter}" />
-        </Grid.Visibility>
+        <Grid.Style>
+          <Style TargetType="Grid">
+            <Setter Property="Visibility" Value="{Binding Visibility, ElementName=externalPlayerHost, Converter={StaticResource playerTitleVisibilityConverter}}" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Visibility, ElementName=gridInternalPlayerHost}" Value="Visible">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Grid.Style>
         <DockPanel Name="gridBMSPlayerTitlePanel" Height="40" LastChildFill="False" VerticalAlignment="Bottom" Background="#CC000000">
           <TextBlock Name="gridBMSPlayerControlsArtist" DockPanel.Dock="Bottom" FontSize="12" Margin="0" Foreground="#FFFFFFFF" HorizontalAlignment="Center" Text="{Binding PlayerHeaderArtist}" />
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Bottom" Margin="4,4,4,0" HorizontalAlignment="Center">
@@ -128,10 +136,28 @@
           </UIElement.Visibility>
         </v:ExternalPlayerHwndHost>
       </Grid>
-      <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden">
-        <TextBlock Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CurrentlyPlayingDuration, Converter={StaticResource positiveTimeSpanToVisibilityHiddenConverter}}" Foreground="White">
+      <Grid x:Name="gridInternalPlayerHost" ClipToBounds="True" Visibility="Collapsed" TargetUpdated="ViewerLayerBindingUpdated">
+        <Border x:Name="viewerOuterBackground" Background="Black" IsHitTestVisible="False" />
+        <v:PlaybackChartViewerLayout x:Name="viewerLayout">
+          <Grid x:Name="viewerChartFrame" Background="Black" ClipToBounds="True">
+            <v:PlaybackChartViewerSurface x:Name="chartViewerSurface"
+                  GreatLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_great, Mode=OneWay, NotifyOnTargetUpdated=True}"
+                  CoolLabel="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_cool, Mode=OneWay, NotifyOnTargetUpdated=True}" />
+            <TextBlock x:Name="viewerUnsupportedNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="White" TextWrapping="Wrap" Margin="8"
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_unsupported, Mode=OneWay, NotifyOnTargetUpdated=True}" />
+            <TextBlock x:Name="viewerFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="White" TextWrapping="Wrap" Margin="8"
+                       Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_failed, Mode=OneWay, NotifyOnTargetUpdated=True}" />
+          </Grid>
+          <Border x:Name="viewerBgaSurface" Background="Black" Visibility="Collapsed" />
+        </v:PlaybackChartViewerLayout>
+        <v:PlaybackViewerHwndHost x:Name="viewerHwndHost" Visibility="Hidden" Focusable="False" IsHitTestVisible="False" IsEnabled="False" />
+      </Grid>
+      <Grid Name="gridPlayngBmsInfo" HorizontalAlignment="Right" Width="220" Margin="0" Visibility="Hidden" TargetUpdated="ViewerLayerBindingUpdated">
+        <TextBlock x:Name="viewerInfoText" Margin="0,0,0,-11" VerticalAlignment="Center" FontFamily="{StaticResource Commodore}" FontSize="13" Background="#33000000" Padding="5" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Foreground="White">
           <TextBlock.Text>
-            <MultiBinding Converter="{StaticResource playingBmsInfoConverter}" Mode="OneWay">
+            <MultiBinding Converter="{StaticResource playingBmsInfoConverter}" Mode="OneWay" NotifyOnTargetUpdated="True">
               <Binding Path="CurrentlyPlayingBmsDuration" />
               <Binding Path="CurrentlyPlayingMusicDuration" />
               <Binding Path="CurrentlyPlayingStopTime" />
@@ -152,71 +178,265 @@
         </TextBlock>
       </Grid>
     </Grid>
-    <DockPanel Background="{DynamicResource Playback.ControlBackgroundBrush}" Name="gridBMSPlayerControls" Grid.Row="1" Margin="0" MaxHeight="30" Height="30">
-      <Slider Name="sliderPlayer" Panel.ZIndex="1" DockPanel.Dock="Top" Margin="0,-7,0,-5" VerticalAlignment="Top" Style="{DynamicResource SliderStylePlayer}" IsMoveToPointEnabled="True" LargeChange="0.1" Maximum="{Binding CurrentlyPlayingDuration, Converter={StaticResource timeSpanToDoubleSecConverter}}" Value="{Binding CurrentlyPlayingTime, Mode=TwoWay, Converter={StaticResource timeSpanToDoubleSecConverter}}" Visibility="{Binding CurrentlyPlayingDuration, Converter={StaticResource positiveTimeSpanToVisibilityHiddenConverter}}" MouseMove="sliderPlayerMouseMove" PreviewMouseLeftButtonUp="sliderPlayerSeekDragEnded" MouseLeave="sliderPlayerSeekDragEnded" LostMouseCapture="sliderPlayerSeekDragEnded" />
+    <Border Grid.Row="1" Background="{DynamicResource Playback.ControlBackgroundBrush}" IsHitTestVisible="False" />
+    <v:PlaybackChartViewerDensitySurface Grid.Row="1" x:Name="viewerDensitySurface" Height="32" VerticalAlignment="Top"
+                                        Visibility="Collapsed" IsHitTestVisible="False" />
+    <TextBlock Grid.Row="1" x:Name="viewerDensityFailureNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
+               Foreground="White" IsHitTestVisible="False" Padding="8,0"
+               Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_density_failed, Mode=OneWay}" />
+    <DockPanel Name="gridBMSPlayerControls" Grid.Row="1" Height="30" MaxHeight="30" LayoutUpdated="SeekBarLayoutUpdated">
+      <DockPanel.Style>
+        <Style TargetType="DockPanel">
+          <Setter Property="Background" Value="{DynamicResource Playback.ControlBackgroundBrush}" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Visibility, ElementName=viewerDensitySurface}" Value="Visible">
+              <Setter Property="Background" Value="Transparent" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </DockPanel.Style>
+      <Slider Name="sliderPlayer" IsEnabled="False" Panel.ZIndex="1" DockPanel.Dock="Top" Margin="0,-7,0,-5" Background="Transparent" VerticalAlignment="Top" Style="{DynamicResource SliderStylePlayer}" IsMoveToPointEnabled="True" LargeChange="0.1" Maximum="{Binding CurrentlyPlayingDuration, Converter={StaticResource timeSpanToDoubleSecConverter}}" Value="{Binding CurrentlyPlayingTime, Mode=TwoWay, Converter={StaticResource timeSpanToDoubleSecConverter}}" Visibility="Collapsed" MouseMove="sliderPlayerMouseMove" PreviewMouseLeftButtonUp="sliderPlayerSeekDragEnded" MouseLeave="sliderPlayerSeekDragEnded" LostMouseCapture="sliderPlayerSeekDragEnded" />
       <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="4,0,0,0">
-        <Button Name="buttonBMSPlayerControlsPlayAndPauseButton" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="17" Margin="0,1,0,0" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_pause, Mode=OneWay}" Content="{Binding PlaybackStatusValue, Converter={StaticResource nowPlayingBMStoPlayButtonStringComverter}, FallbackValue=play}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStartButtonClicked" />
-        <Button Content="stop" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_stop, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStopButtonClicked" />
-        <Button Content="backback" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_previous_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPreviousButtonClicked" />
-        <Button Content="nextnext" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_next_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsNextButtonClicked" />
-        <Button Content="leftleft" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_rewind, Mode=OneWay}" IsEnabled="{Binding CanSeek}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastBackwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastBackwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastBackwardButtonReleased" />
-        <Button Content="rightright" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_fast_forward, Mode=OneWay}" IsEnabled="{Binding CanSeek}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastForwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastForwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastForwardButtonReleased" />
+        <Button Name="buttonBMSPlayerControlsPlayAndPauseButton" FontSize="17" Margin="0,1,0,0" Content="{Binding PlaybackStatusValue, Converter={StaticResource nowPlayingBMStoPlayButtonStringComverter}, FallbackValue=play}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStartButtonClicked">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource stylePlayerButtonSymbol}">
+              <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_pause, Mode=OneWay}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding CanControlPlaybackSession}" Value="False">
+                  <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_play_external, Mode=OneWay}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Name="buttonBMSPlayerControlsPlayStopButton" Content="stop" Visibility="{Binding CanStopPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding CanStopPlayback}" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_stop, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPlayStopButtonClicked" />
+        <Button Name="buttonBMSPlayerControlsPreviousButton" Content="backback" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding CanNavigatePlayback}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsPreviousButtonClicked">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource stylePlayerButtonSymbol}">
+              <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_previous_track, Mode=OneWay}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding UsesMbmplayNavigation}" Value="True">
+                  <Setter Property="ToolTip" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_mbmplay_previous, Mode=OneWay}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button Name="buttonBMSPlayerControlsNextButton" Content="nextnext" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding CanNavigatePlayback}" Style="{StaticResource stylePlayerButtonSymbol}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_next_track, Mode=OneWay}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsNextButtonClicked" />
+        <Button Name="buttonBMSPlayerControlsFastBackwardButton" Content="leftleft" Visibility="{Binding CanSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_rewind, Mode=OneWay}" IsEnabled="{Binding IsPlaybackReady}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastBackwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastBackwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastBackwardButtonReleased" />
+        <Button Name="buttonBMSPlayerControlsFastForwardButton" Content="rightright" Visibility="{Binding CanSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" Style="{StaticResource stylePlayerButtonSymbolShrink}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_fast_forward, Mode=OneWay}" IsEnabled="{Binding IsPlaybackReady}" PreviewMouseLeftButtonDown="gridBMSPlayerControlsFastForwardButtonClicked" PreviewMouseLeftButtonUp="gridBMSPlayerControlsFastForwardButtonReleased" MouseLeave="gridBMSPlayerControlsFastForwardButtonReleased" />
       </StackPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" FlowDirection="RightToLeft" Margin="0,0,4,0">
         <Button Name="buttonBMSPlayerControlsRotatePanelState2" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_toggle_player_panel, Mode=OneWay}" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter2}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked2" />
-        <Button Name="buttonBMSPlayerControlsRotatePanelState" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding EffectivePlayerPanelState, ElementName=playbackPanelView, Mode=OneWay, Converter={StaticResource panelStateToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
+        <Button Name="buttonBMSPlayerControlsRotatePanelState" Visibility="Collapsed" IsEnabled="False" FlowDirection="LeftToRight" Style="{StaticResource stylePlayerButtonSymbol}" FontSize="20" Content="{Binding PlayerPanelExpandedView, Mode=OneWay, Converter={StaticResource expandedViewToStringConverter}}" Click="gridBMSPlayerControlsRotatePanelStateButtonClicked">
           <Button.ToolTip>
-            <MultiBinding Mode="OneWay" Converter="{StaticResource panelStateToTooltipConverter}">
-              <Binding Path="EffectivePlayerPanelState" ElementName="playbackPanelView" Mode="OneWay" />
+            <MultiBinding Mode="OneWay" Converter="{StaticResource expandedViewToTooltipConverter}">
+              <Binding Path="PlayerPanelExpandedView" Mode="OneWay" />
               <Binding Source="{x:Static vm:ResourceService.Current}" Path="Resources" Mode="OneWay" />
             </MultiBinding>
           </Button.ToolTip>
         </Button>
         <Button Content="gear" AutomationProperties.AutomationId="OpenSettings" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_window_title, Mode=OneWay}" Style="{StaticResource stylePlayerButtonSymbol}" FlowDirection="LeftToRight" FontSize="20" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_window_title, Mode=OneWay}" Command="{Binding SettingsCommand, ElementName=playbackPanelView}" />
-        <v:DropDownMenuButton Width="25" Height="25" Style="{StaticResource Playback.ButtonBaseStyle}" FontSize="17" FlowDirection="LeftToRight" Margin="0,1,0,0" BorderThickness="0" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_player_settings, Mode=OneWay}">
-          <v:DropDownMenuButton.Content>
-            <Grid>
-              <TextBlock Text="setup" />
-              <Path Width="6" Height="5" Margin="13,0,0,0" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type v:DropDownMenuButton}}}" Data="F1 M57.5692,88 L99.1384,16 L16,16 L57.5692,88" />
-            </Grid>
-          </v:DropDownMenuButton.Content>
-          <v:DropDownMenuButton.DropDownContextMenu>
-            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-              <MenuItem>
-                <HeaderedItemsControl.Header>
-                  <UniformGrid Rows="1" Columns="2" MinWidth="180" IsEnabled="{Binding CanChangeHighSpeed}">
-                    <Button Content="HS UP" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="4,0" Command="{Binding IncreaseHighSpeedCommand}" />
-                    <Button Content="HS DOWN" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="4,0" Command="{Binding DecreaseHighSpeedCommand}" />
+        <Button x:Name="playerSettingsButton" ClickMode="Release" AutomationProperties.AutomationId="PlaybackSettings" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_player_settings, Mode=OneWay}" FlowDirection="LeftToRight" FontSize="17" Margin="0,1,0,0" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Tooltip_player_settings, Mode=OneWay}" Click="PlayerSettingsButtonClicked" IsVisibleChanged="PlayerSettingsButtonIsVisibleChanged" PreviewKeyDown="PlayerSettingsPreviewKeyDown">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource stylePlayerButtonSymbol}">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding CanControlPlaybackSession}" Value="True">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding CanNavigatePlayback}" Value="True">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+          <Grid>
+            <TextBlock Text="setup" />
+            <Path Width="6" Height="5" Margin="13,0,0,0" Stretch="Fill"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                  Data="F1 M57.5692,88 L99.1384,16 L16,16 L57.5692,88" />
+          </Grid>
+        </Button>
+        <Popup x:Name="playerSettingsPopup" PlacementTarget="{Binding ElementName=playerSettingsButton}" Placement="Relative" StaysOpen="False" Focusable="False" FlowDirection="LeftToRight" Opened="PlayerSettingsPopupOpened" Closed="PlayerSettingsPopupClosed" DataContext="{x:Null}">
+          <Border x:Name="playerSettingsContent" SizeChanged="PlayerSettingsContentSizeChanged" Background="{DynamicResource App.PopupBackgroundBrush}" BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1" Padding="0,8" MinWidth="210"
+                  KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="PlayerSettingsPreviewKeyDown">
+            <ScrollViewer x:Name="playerSettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                          Focusable="False">
+              <ScrollViewer.Style>
+                <Style TargetType="{x:Type ScrollViewer}" BasedOn="{StaticResource App.Canonical.ScrollViewerStyle}">
+                  <!-- オーバーレイの内側に操作領域を確保し、通常高ではスキンのバーを外枠の右内縁に揃える。 -->
+                  <Style.Triggers>
+                    <Trigger Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                      <Setter Property="Padding" Value="0,0,16,0" />
+                    </Trigger>
+                    <Trigger Property="ComputedHorizontalScrollBarVisibility" Value="Visible">
+                      <Setter Property="Padding" Value="0,0,0,16" />
+                    </Trigger>
+                    <MultiTrigger>
+                      <MultiTrigger.Conditions>
+                        <Condition Property="ComputedVerticalScrollBarVisibility" Value="Visible" />
+                        <Condition Property="ComputedHorizontalScrollBarVisibility" Value="Visible" />
+                      </MultiTrigger.Conditions>
+                      <Setter Property="Padding" Value="0,0,16,16" />
+                    </MultiTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ScrollViewer.Style>
+              <StackPanel>
+                <StackPanel x:Name="playerSettingsCommon" Margin="8,0">
+                  <UniformGrid Rows="1" Margin="0,2" Visibility="{Binding CanChangeHighSpeed, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}">
+                    <Button x:Name="playerHighSpeedUpButton" Content="HS UP" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding IncreaseHighSpeedCommand}" />
+                    <Button x:Name="playerHighSpeedDownButton" Content="HS DOWN" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding DecreaseHighSpeedCommand}" />
                   </UniformGrid>
-                </HeaderedItemsControl.Header>
-              </MenuItem>
-              <MenuItem>
-                <HeaderedItemsControl.Header>
-                  <UniformGrid Rows="1" Columns="3" MinWidth="210">
-                    <Button Content="Info" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="4,0" IsEnabled="{Binding CanShowInfo}" Click="gridBMSPlayerControlsShowInfoButtonClicked" />
-                    <Button Content="Effect" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="4,0" IsEnabled="{Binding CanShowEffect}" Command="{Binding ShowEffectCommand}" />
-                    <Button Content="1P/2P" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="4,0" IsEnabled="{Binding CanChangePlayside}" Command="{Binding ChangePlaysideCommand}" />
+                  <UniformGrid Rows="1" Margin="0,2" Visibility="{Binding CanShowInfo, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
+                    <Button x:Name="playerInfoButton" Content="Info" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding IsInfoAvailable}" Click="gridBMSPlayerControlsShowInfoButtonClicked" />
+                    <Button x:Name="playerEffectButton" Content="Effect" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Visibility="{Binding CanShowEffect, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ShowEffectCommand}" />
+                    <Button x:Name="playerPlaysideButton" Content="1P/2P" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Visibility="{Binding CanChangePlayside, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ChangePlaysideCommand}" />
                   </UniformGrid>
-                </HeaderedItemsControl.Header>
-              </MenuItem>
-              <MenuItem>
-                <HeaderedItemsControl.Header>
-                  <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="40" /></Grid.ColumnDefinitions>
-                    <TextBlock x:Name="playerVolumePercentage" Grid.Column="1" Foreground="{DynamicResource App.TextBrush}" VerticalAlignment="Center" TextAlignment="Right" Text="{Binding PlayerVolume, Converter={StaticResource addStringToEndConverter}, ConverterParameter=%|}" />
-                    <Slider x:Name="playerVolumeSlider" Thumb.DragCompleted="PlayerVolumeDragCompleted" PreviewMouseLeftButtonUp="PlayerVolumeMouseLeftButtonUp" PreviewKeyUp="PlayerVolumeKeyUp" LostKeyboardFocus="PlayerVolumeLostKeyboardFocus" Unloaded="PlayerVolumeUnloaded" Style="{StaticResource App.Canonical.CompactSliderStyle}" Grid.Column="0" VerticalAlignment="Center" Margin="0" AutoToolTipPlacement="TopLeft" Maximum="100" LargeChange="10" SmallChange="1" RenderTransformOrigin="0.5,0.5" Value="{Binding PlayerVolume, Mode=TwoWay}" />
+                  <Grid Margin="2,4" Grid.IsSharedSizeScope="True">
+                    <Grid.Resources>
+                      <Style x:Key="AudioLabelStyle" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Margin" Value="0,0,8,0" />
+                      </Style>
+                      <Style x:Key="AudioValueStyle" TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="TextAlignment" Value="Right" />
+                      </Style>
+                      <Style x:Key="AudioSliderStyle" TargetType="Slider" BasedOn="{StaticResource App.Canonical.CompactSliderStyle}">
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                      </Style>
+                      <Style x:Key="VolumeSliderStyle" TargetType="Slider" BasedOn="{StaticResource AudioSliderStyle}">
+                        <Setter Property="AutoToolTipPlacement" Value="TopLeft" />
+                        <Setter Property="Maximum" Value="100" />
+                        <Setter Property="LargeChange" Value="10" />
+                        <Setter Property="SmallChange" Value="1" />
+                        <EventSetter Event="Thumb.DragCompleted" Handler="PlayerVolumeInputCompleted" />
+                        <EventSetter Event="PreviewMouseLeftButtonUp" Handler="PlayerVolumeInputCompleted" />
+                        <EventSetter Event="PreviewKeyUp" Handler="PlayerVolumeKeyUp" />
+                        <EventSetter Event="v:SliderWheelBehavior.StepCompleted" Handler="PlayerVolumeInputCompleted" />
+                        <EventSetter Event="LostKeyboardFocus" Handler="PlayerVolumeInputCompleted" />
+                        <EventSetter Event="Unloaded" Handler="PlayerVolumeInputCompleted" />
+                      </Style>
+                    </Grid.Resources>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid Visibility="{Binding CanControlPlaybackSession, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="AudioLabel" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="40" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock x:Name="playerMasterVolumeLabel" Style="{StaticResource AudioLabelStyle}" Visibility="{Binding ShowsInternalAudioControls, Converter={StaticResource Playback.BooleanToVisibilityConverter}}"
+                                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_master, Mode=OneWay}" />
+                      <Slider x:Name="playerVolumeSlider" Grid.Column="1" IsEnabled="{Binding CanControlPlaybackSession}" AutomationProperties.AutomationId="PlaybackVolume"
+                              Value="{Binding PlayerVolume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                        <Slider.Style>
+                          <Style TargetType="Slider" BasedOn="{StaticResource VolumeSliderStyle}">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Device_setting_volume, Mode=OneWay}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding ShowsInternalAudioControls}" Value="True">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_master, Mode=OneWay}" />
+                                <Setter Property="IsSnapToTickEnabled" Value="True" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Slider.Style>
+                      </Slider>
+                      <TextBlock x:Name="playerVolumePercentage" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
+                                 Text="{Binding PlayerVolume, Converter={StaticResource addStringToEndConverter}, ConverterParameter=%|}" />
+                    </Grid>
+                    <Grid Grid.Row="1" MinWidth="160" Visibility="{Binding ShowsInternalAudioControls, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding CanControlPlaybackSession}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="AudioLabel" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="40" />
+                      </Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                      </Grid.RowDefinitions>
+                      <TextBlock x:Name="playerKeyVolumeLabel" Style="{StaticResource AudioLabelStyle}"
+                                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_key, Mode=OneWay}" />
+                      <Slider x:Name="playerKeyVolumeSlider" Grid.Column="1" AutomationProperties.AutomationId="PlaybackKeyVolume" AutomationProperties.LabeledBy="{Binding ElementName=playerKeyVolumeLabel}"
+                              Style="{StaticResource VolumeSliderStyle}" IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding KeyVolume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <TextBlock x:Name="playerKeyVolumePercentage" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
+                                 Text="{Binding KeyVolume, Converter={StaticResource addStringToEndConverter}, ConverterParameter=%|}" />
+                      <TextBlock x:Name="playerBgmVolumeLabel" Grid.Row="1" Style="{StaticResource AudioLabelStyle}"
+                                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_bgm, Mode=OneWay}" />
+                      <Slider x:Name="playerBgmVolumeSlider" Grid.Row="1" Grid.Column="1" AutomationProperties.AutomationId="PlaybackBgmVolume" AutomationProperties.LabeledBy="{Binding ElementName=playerBgmVolumeLabel}"
+                              Style="{StaticResource VolumeSliderStyle}" IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding BgmVolume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <TextBlock x:Name="playerBgmVolumePercentage" Grid.Row="1" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
+                                 Text="{Binding BgmVolume, Converter={StaticResource addStringToEndConverter}, ConverterParameter=%|}" />
+                    </Grid>
+                    <Grid Grid.Column="1" Grid.RowSpan="2" MinWidth="160" Margin="8,0,0,0" VerticalAlignment="Top"
+                          Visibility="{Binding ShowsInternalAudioControls, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding CanControlPlaybackSession}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="40" />
+                      </Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                      </Grid.RowDefinitions>
+                      <TextBlock x:Name="playerPlaybackSpeedLabel" Style="{StaticResource AudioLabelStyle}"
+                                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_speed, Mode=OneWay}" />
+                      <Slider x:Name="playerPlaybackSpeedSlider" Grid.Column="1" AutomationProperties.AutomationId="PlaybackSpeed" AutomationProperties.LabeledBy="{Binding ElementName=playerPlaybackSpeedLabel}"
+                              Style="{StaticResource AudioSliderStyle}" Minimum="0.5" Maximum="2" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                              Value="{Binding PlaybackSpeed, Mode=TwoWay}" />
+                      <TextBlock x:Name="playerPlaybackSpeedValue" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
+                                 Text="{Binding PlaybackSpeed, StringFormat={}{0:0.00}×}" />
+                      <TextBlock x:Name="playerPlaybackPitchLabel" Grid.Row="1" Style="{StaticResource AudioLabelStyle}"
+                                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_pitch, Mode=OneWay}" />
+                      <Slider x:Name="playerPlaybackPitchSlider" Grid.Row="1" Grid.Column="1" AutomationProperties.AutomationId="PlaybackPitch" AutomationProperties.LabeledBy="{Binding ElementName=playerPlaybackPitchLabel}"
+                              Style="{StaticResource AudioSliderStyle}" Minimum="-12" Maximum="12" SmallChange="1" LargeChange="6" TickFrequency="1" IsSnapToTickEnabled="True"
+                              Value="{Binding PlaybackPitch, Mode=TwoWay}" />
+                      <TextBlock x:Name="playerPlaybackPitchValue" Grid.Row="1" Grid.Column="2" Style="{StaticResource AudioValueStyle}"
+                                 Text="{Binding PlaybackPitch, StringFormat={}{0:+0.##;−0.##;0}}" />
+                      <CheckBox x:Name="playerLinkSpeedAndPitchCheckBox" Grid.Row="2" Grid.ColumnSpan="3"
+                                AutomationProperties.AutomationId="PlaybackLinkSpeedAndPitch" Style="{StaticResource App.Canonical.CheckBoxStyle}"
+                                Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_audio_link_speed_pitch, Mode=OneWay}"
+                                IsChecked="{Binding LinkSpeedAndPitch, Mode=TwoWay}" />
+                    </Grid>
                   </Grid>
-                </HeaderedItemsControl.Header>
-              </MenuItem>
-              <Separator />
-              <MenuItem Header="REPEAT" IsCheckable="True" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
-              <MenuItem Header="FOLDER SKIP" IsCheckable="True" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
-              <MenuItem Header="SINGLE PLAY" IsCheckable="True" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
-            </ContextMenu>
-          </v:DropDownMenuButton.DropDownContextMenu>
-        </v:DropDownMenuButton>
+                  <StackPanel Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
+                    <DockPanel Margin="0,2">
+                      <CheckBox x:Name="playerPracticeLoopCheckBox" DockPanel.Dock="Right" Margin="6,0,2,0" AutomationProperties.AutomationId="PlaybackPracticeLoop" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeRepeat, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" IsEnabled="{Binding CanToggleLoop}" IsChecked="{Binding IsPracticeLoopEnabled, Mode=TwoWay}" />
+                      <UniformGrid Rows="1">
+                        <Button x:Name="playerPracticeSetAButton" AutomationProperties.AutomationId="PlaybackPracticeSetA" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetA, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopStartCommand}" />
+                        <Button x:Name="playerPracticeSetBButton" AutomationProperties.AutomationId="PlaybackPracticeSetB" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetB, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopEndCommand}" />
+                      </UniformGrid>
+                    </DockPanel>
+                    <UniformGrid Rows="1" Margin="0,2">
+                      <Button x:Name="playerPracticePreviousMeasureButton" AutomationProperties.AutomationId="PlaybackPracticePreviousMeasure" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticePreviousMeasure, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSeekPreviousMeasure}" Command="{Binding SeekPreviousMeasureCommand}" />
+                      <Button x:Name="playerPracticeNextMeasureButton" AutomationProperties.AutomationId="PlaybackPracticeNextMeasure" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeNextMeasure, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSeekNextMeasure}" Command="{Binding SeekNextMeasureCommand}" />
+                    </UniformGrid>
+                  </StackPanel>
+                  <UniformGrid Rows="1" Margin="0,2">
+                    <CheckBox x:Name="playerRepeatCheckBox" AutomationProperties.AutomationId="PlaybackRepeat" Content="REPEAT" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
+                    <CheckBox x:Name="playerFolderSkipCheckBox" Content="FOLDER SKIP" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
+                    <CheckBox x:Name="playerSinglePlayCheckBox" Content="SINGLE PLAY" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanConfigureAutomaticPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
+                  </UniformGrid>
+                </StackPanel>
+                <v:PlaybackChartViewerSettingsEditor x:Name="viewerSettingsEditor"
+                                                     Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" />
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Popup>
       </StackPanel>
-      <TextBlock Foreground="{DynamicResource Playback.ControlForegroundBrush}" Opacity="0.8" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11" Margin="0,4,4,0" Visibility="{Binding CurrentlyPlayingDuration, Converter={StaticResource positiveTimeSpanToVisibilityHiddenConverter}}">
+      <TextBlock x:Name="playerTimeTextBlock" Foreground="{DynamicResource Playback.ControlForegroundBrush}" Opacity="0.8" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11" Margin="0,4,4,0" Visibility="{Binding CanSeekToPosition, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
         <TextBlock.Text>
           <MultiBinding Converter="{StaticResource currentTimeConverter}" Mode="OneWay">
             <Binding Path="CurrentlyPlayingDuration" />

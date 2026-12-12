@@ -161,8 +161,7 @@ public sealed class ChartListVirtualViewTests
         var entry = PackageChartEntry.FromChart(ChartTestValues.Empty() with
         {
             Path = @"package\cache.bms",
-            Title = "Cache",
-            Status = ChartFileStatus.SCORE_UNSENT
+            Title = "Cache"
         });
         entry.SetSearchingStatus(true);
         ChartListVirtualView? view = null;
@@ -199,7 +198,7 @@ public sealed class ChartListVirtualViewTests
             ChartListVirtualView currentView = view ?? throw new AssertFailedException("仮想一覧が生成されませんでした。");
             read = Task.Run(() => TestUiDispatcherHost.Invoke(() => { _ = currentRow.Chart; }));
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, read, "cache provider arrival");
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT | ChartFileStatus.SEARCHING, (await entered.Task).Status);
+            Assert.AreEqual(ChartFileStatus.SEARCHING, (await entered.Task).Status);
             update = Task.Run(() => entry.SetSearchingStatus(false));
             await TestUiDispatcherHost.AwaitNotificationAsync(notified.Task, update, "package invalidation");
             await update;
@@ -208,7 +207,7 @@ public sealed class ChartListVirtualViewTests
             await read;
             TestUiDispatcherHost.Invoke(() =>
             {
-                Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, currentRow.Chart.Status,
+                Assert.AreEqual(ChartFileStatus.NONE, currentRow.Chart.Status,
                     "更新・通知・先行生成が終端した次の一読取りに旧SEARCHINGを残しません。");
                 Assert.AreSame(currentRow, currentView[0]);
                 Assert.AreEqual(1, currentView.RealizedRowCount);
@@ -251,12 +250,11 @@ public sealed class ChartListVirtualViewTests
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            var entry = PackageChartEntry.FromChart(ChartTestValues.Empty() with
-            { Path = @"package\deferred.bms", Status = ChartFileStatus.SCORE_UNSENT });
+            var entry = PackageChartEntry.FromChart(ChartTestValues.Empty() with { Path = @"package\deferred.bms" });
             entry.SetSearchingStatus(true);
             ChartListSourceRow source = ChartListSourceRow.BuildPackageRows([entry]).Single();
             LibraryChartRow row = new MainChartRowProjectionOwner().CreateSubsetRow(null, source, includeResourceHealth: false);
-            Assert.AreEqual(ChartFileStatus.SCORE_UNSENT | ChartFileStatus.SEARCHING, row.Chart.Status);
+            Assert.AreEqual(ChartFileStatus.SEARCHING, row.Chart.Status);
             int notifications = 0;
             PropertyChangedEventHandler handler = (_, _) => notifications++;
             row.PropertyChanged += handler;
@@ -268,8 +266,8 @@ public sealed class ChartListVirtualViewTests
                     entry.SetSearchingStatus(false);
                     Assert.AreNotEqual(version, entry.ProjectionVersion);
                     Assert.AreEqual(0, notifications);
-                    Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, row.Chart.Status);
-                    Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, source.Chart.Status);
+                    Assert.AreEqual(ChartFileStatus.NONE, row.Chart.Status);
+                    Assert.AreEqual(ChartFileStatus.NONE, source.Chart.Status);
                 }
             }
             finally { row.PropertyChanged -= handler; }

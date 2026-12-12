@@ -138,7 +138,7 @@ internal sealed class BmsLibraryPlaylistLampDataSource : IPlaylistLampViewerData
             out _);
         cancellationToken.ThrowIfCancellationRequested();
         BMSLibrary.ScoreSnapshot scoreSnapshot = library.CaptureScoreSnapshotForView();
-        var currentLampScoreSnapshot = PlaylistLampScoreSnapshot.FromBmsLibrarySnapshot(scoreSnapshot);
+        var currentLampScoreSnapshot = PlaylistLampScoreSnapshot.FromBmsLibrarySnapshot(scoreSnapshot, cancellationToken);
         PlaylistLampHistoricalScoreSnapshotResult historicalResult = ResolveHistoricalScoreSnapshot(
             query,
             scoreSnapshot,

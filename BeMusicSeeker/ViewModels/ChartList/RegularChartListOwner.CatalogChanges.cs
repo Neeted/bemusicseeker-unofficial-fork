@@ -338,10 +338,12 @@ internal sealed partial class RegularChartListOwner
     private static Func<ChartListSourceRow, bool> CreateNormalFilter(RegularVirtualNormalLibraryApplyRequest request)
     {
         RegularNormalLibraryTreeFilter tree = request.TreeFilter;
+        ScoreViewerRegistrationCatalogue scoreViewerCatalogue = request.ScoreViewerCatalogue;
         var query = GridKeywordSearchQuery.Parse(request.KeywordFilter);
         HashSet<int?> modes = request.ModeFilter == ChartModeFilter.All ? null
             : RegularChartListFilterService.CreateModeFilterValueSet(request.ModeFilter);
         return row => (tree == null || tree.Matches(row))
+            && (scoreViewerCatalogue == null || IsScoreViewerCandidate(row, scoreViewerCatalogue.Snapshot))
             && (!query.HasTokens || query.MatchesChartListSourceRow(row))
             && (modes == null || modes.Contains(row.Mode));
     }

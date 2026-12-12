@@ -400,7 +400,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         lock (PresentationState.SyncRoot)
         {
             var snapshot = new HashSet<string>(selectedSummaryFilterKeys, StringComparer.Ordinal);
-            if (provider.HasValue && provider.Value != PlayHistoryProvider.Beatoraja)
+            if (provider == PlayHistoryProvider.Lr2)
             {
                 snapshot.Remove("exhard");
             }
@@ -442,7 +442,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
 
     private void PruneSummaryFilters(PlayHistoryProvider provider)
     {
-        if (provider == PlayHistoryProvider.Beatoraja)
+        if (provider != PlayHistoryProvider.Lr2)
         {
             return;
         }
@@ -491,38 +491,11 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             indexStaleRetries: 0,
             projectionMs: 0L,
             failure: null);
-        Lr2PlayHistoryReadResult lr2ReadResult = null;
-        BeatorajaPlayHistoryReadResult beatorajaReadResult = null;
-        Lr2PlayHistorySchemaStatusSnapshot lr2SchemaStatusSnapshot = null;
-        Lr2PlayHistorySchemaStatus schemaStatus;
-        int rawReadCount;
-        IReadOnlyList<PlayHistoryDiagnostic> readDiagnostics;
+        PlayHistoryDisplayRead read;
         bool readCacheHit;
         try
         {
-            if (request.Source.Provider == PlayHistoryProvider.Beatoraja)
-            {
-                BeatorajaPlayHistoryReadRequest readRequest = periodRequest.ToBeatorajaReadRequest(request.Source.ScoreDbPath);
-                beatorajaReadResult = readCache.ReadBeatoraja(request.Source.PlayHistorySnapshot, readRequest, cancellationToken, out readCacheHit);
-                schemaStatus = beatorajaReadResult.SchemaStatus;
-                rawReadCount = beatorajaReadResult.Rows.Count;
-                readDiagnostics = beatorajaReadResult.Diagnostics;
-            }
-            else
-            {
-                lr2ReadResult = readCache.ReadLr2(
-                    request.Source.PlayHistorySnapshot,
-                    periodRequest.ToLr2ReadRequest(request.Source.ScoreDbPath, request.Source.IsLr2LinkedProfile),
-                    cancellationToken,
-                    out readCacheHit);
-                Lr2PlayHistorySchemaCheckResult schemaCheckResult = lr2ReadResult?.SchemaCheckResult;
-                lr2SchemaStatusSnapshot = schemaCheckResult == null
-                    ? null
-                    : Lr2PlayHistorySchemaStatusSnapshot.FromResult(schemaCheckResult);
-                schemaStatus = lr2ReadResult.SchemaStatus;
-                rawReadCount = lr2ReadResult.Rows.Count;
-                readDiagnostics = lr2ReadResult.Diagnostics;
-            }
+            read = ReadForProjection(request.Source, periodRequest, cancellationToken, out readCacheHit);
         }
         catch (OperationCanceledException)
         {
@@ -537,6 +510,9 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         }
 
         long readMs = readStopwatch.ElapsedMilliseconds;
+        int rawReadCount = read.RowCount;
+        IReadOnlyList<PlayHistoryDiagnostic> readDiagnostics = read.Diagnostics;
+        Lr2PlayHistorySchemaStatus schemaStatus = read.SchemaStatus;
         readStage = new PlayHistoryReadStageMetrics(
             completed: true,
             request.Source.Provider,
@@ -545,6 +521,9 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             rawReadCount,
             readDiagnostics?.Count ?? 0,
             readMs);
+        Lr2PlayHistorySchemaStatusSnapshot lr2SchemaStatusSnapshot = read.Lr2SchemaCheck == null
+            ? null
+            : Lr2PlayHistorySchemaStatusSnapshot.FromResult(read.Lr2SchemaCheck);
         request.ReportProgress?.Invoke(PlayHistoryReadWorkflowProgress.ReadCompleted(readStage, lr2SchemaStatusSnapshot));
         if (!IsCurrentRequest(requestId))
         {
@@ -566,7 +545,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 readStage, periodStage, projectionStage, presentation: null, failedStage: "read", readDiagnostics);
         }
         bool canReadPeriodIndex = schemaStatus is Lr2PlayHistorySchemaStatus.Installed or Lr2PlayHistorySchemaStatus.Repairable
-            && lr2ReadResult?.HasErrors != true && beatorajaReadResult?.HasErrors != true;
+            && !readDiagnostics.Any(diagnostic => diagnostic?.Severity == PlayHistoryDiagnosticSeverity.Error);
 
         IReadOnlyList<long> periodIndexPlayedAt = [];
         IReadOnlyList<PlayHistoryDiagnostic> periodIndexDiagnostics = [];
@@ -575,34 +554,12 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             var periodStopwatch = Stopwatch.StartNew();
             try
             {
-                bool periodCacheHit;
-                if (request.Source.Provider == PlayHistoryProvider.Beatoraja)
-                {
-                    BeatorajaPlayHistoryPeriodIndexResult periodResult = readCache.ReadBeatorajaPeriodIndex(
-                        request.Source.PlayHistorySnapshot,
-                        new BeatorajaPlayHistoryPeriodIndexRequest
-                        {
-                            ScoreDbPath = request.Source.ScoreDbPath
-                        },
-                        cancellationToken,
-                        out periodCacheHit);
-                    periodIndexPlayedAt = periodResult.PlayedAtUnixSeconds;
-                    periodIndexDiagnostics = periodResult.Diagnostics;
-                }
-                else
-                {
-                    Lr2PlayHistoryPeriodIndexResult periodResult = readCache.ReadLr2PeriodIndex(
-                        request.Source.PlayHistorySnapshot,
-                        new Lr2PlayHistoryPeriodIndexRequest
-                        {
-                            ScoreDbPath = request.Source.ScoreDbPath,
-                            IsLr2LinkedProfile = request.Source.IsLr2LinkedProfile
-                        },
-                        cancellationToken,
-                        out periodCacheHit);
-                    periodIndexPlayedAt = periodResult.PlayedAtUnixSeconds;
-                    periodIndexDiagnostics = periodResult.Diagnostics;
-                }
+                PlayHistoryReadCache.PeriodIndexResult periodIndex = readCache.ReadPeriodIndex(
+                    request.Source.PlayHistorySnapshot,
+                    cancellationToken,
+                    out bool periodCacheHit);
+                periodIndexPlayedAt = periodIndex.PlayedAtUnixSeconds;
+                periodIndexDiagnostics = periodIndex.Diagnostics;
                 periodStage = new PlayHistoryPeriodIndexStageMetrics(
                     periodIndexDiagnostics.Any(diagnostic => diagnostic?.Severity == PlayHistoryDiagnosticSeverity.Error)
                         ? PlayHistoryPeriodIndexStageStatus.Failed : PlayHistoryPeriodIndexStageStatus.Completed,
@@ -664,23 +621,14 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         {
             try
             {
-                projectionResult = request.Source.Provider == PlayHistoryProvider.Beatoraja
-                    ? CreateProjectionResult(
-                        library,
-                        beatorajaReadResult,
-                        cancellationToken,
-                        out projectionIndexMs,
-                        out projectionIndexCacheHit,
-                        out projectionIndexStaleRetries,
-                        out projectionMs)
-                    : CreateProjectionResult(
-                        library,
-                        lr2ReadResult,
-                        cancellationToken,
-                        out projectionIndexMs,
-                        out projectionIndexCacheHit,
-                        out projectionIndexStaleRetries,
-                        out projectionMs);
+                projectionResult = CreateProjectionResult(
+                    library,
+                    read,
+                    cancellationToken,
+                    out projectionIndexMs,
+                    out projectionIndexCacheHit,
+                    out projectionIndexStaleRetries,
+                    out projectionMs);
             }
             catch (OperationCanceledException)
             {
@@ -706,9 +654,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         }
         else
         {
-            projectionResult = request.Source.Provider == PlayHistoryProvider.Beatoraja
-                ? PlayHistoryRow.ProjectBeatorajaRows(beatorajaReadResult, PlayHistoryProjectionIndex.Empty)
-                : PlayHistoryRow.ProjectLr2Rows(lr2ReadResult, PlayHistoryProjectionIndex.Empty);
+            projectionResult = read.ProjectRows(PlayHistoryProjectionIndex.Empty);
         }
 
         bool projectionFallback = (projectionResult.Diagnostics ?? [])
@@ -733,9 +679,13 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 readMs + periodStage.ElapsedMs + projectionIndexMs + projectionMs, readStage, periodStage,
                 projectionStage, presentation: null, failedStage: "projection", projectionResult.Diagnostics);
         }
-        PlayHistoryPeriodSummaryOverride summaryOverride = request.Source.Provider == PlayHistoryProvider.Beatoraja
-            ? ResolveBeatorajaPeriodSummaryOverride(periodRequest, beatorajaReadResult)
-            : null;
+        ScorePlayHistorySnapshot snapshot = request.Source.PlayHistorySnapshot;
+        PlayHistoryPeriodSummaryOverride summaryOverride = request.Source.Provider switch
+        {
+            PlayHistoryProvider.Beatoraja => ResolveBeatorajaPeriodSummaryOverride(periodRequest, snapshot?.Beatoraja),
+            PlayHistoryProvider.Bmz => ResolveBmzPeriodSummaryOverride(periodRequest, snapshot?.Bmz?.Statistics),
+            _ => null
+        };
         PlayHistoryReadPresentationBuildResult presentation = BuildReadPresentation(
             new PlayHistoryReadPresentationBuildRequest(
                 requestId,
@@ -753,7 +703,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 request.ViewRequest.DisplayTargetRevision > 0 ? request.ViewRequest.DisplayTargetRevision : DisplayTargetRevision,
                 request.SummaryFilterTexts,
                 summaryOverride,
-                beatorajaReadResult?.SourceProfile ?? lr2ReadResult?.SourceProfile),
+                read.SourceProfile),
             playlist);
         return new PlayHistoryReadWorkflowResult(
             presentation.Built,
@@ -1284,6 +1234,18 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             return second;
         }
         return [.. first, .. second];
+    }
+
+    private static PlayHistoryPeriodSummaryOverride ResolveBmzPeriodSummaryOverride(
+        PlayHistoryPeriodRequest request,
+        BmzPlayHistoryStatistics statistics)
+    {
+        if (statistics == null || request.FinalizationFilter == Lr2PlayHistoryFinalizationFilter.UnfinalizedOnly)
+        {
+            return new(null, null, null);
+        }
+        (long? playCount, long? judgeCount, long? playtimeSeconds) = statistics.GetTotals(request.PlayedAtFromInclusive, request.PlayedAtToExclusive);
+        return new(playCount, judgeCount, playtimeSeconds);
     }
 
     internal static PlayHistoryPeriodSummaryOverride ResolveBeatorajaPeriodSummaryOverride(
@@ -2068,9 +2030,59 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         return filteredRows;
     }
 
-    private PlayHistoryProjectionResult CreateProjectionResult(
+    private sealed record PlayHistoryDisplayRead(
+        PlayHistorySourceProfile SourceProfile,
+        Lr2PlayHistorySchemaStatus SchemaStatus,
+        IReadOnlyList<PlayHistoryDiagnostic> Diagnostics,
+        int RowCount,
+        IEnumerable<string> Hashes,
+        Func<PlayHistoryProjectionIndex, PlayHistoryProjectionResult> ProjectRows,
+        Lr2PlayHistorySchemaCheckResult Lr2SchemaCheck = null);
+
+    private PlayHistoryDisplayRead ReadForProjection(
+        PlayHistoryReadSourceContext source,
+        PlayHistoryPeriodRequest period,
+        CancellationToken cancellationToken,
+        out bool cacheHit)
+    {
+        ScorePlayHistorySnapshot snapshot = source.PlayHistorySnapshot;
+        switch (source.Provider)
+        {
+            case PlayHistoryProvider.Bmz:
+                {
+                    BmzPlayHistoryReadResult captured = snapshot?.Bmz;
+                    IReadOnlyList<BmzPlayHistoryRecord> rows = readCache.ReadBmz(snapshot, period, cancellationToken, out cacheHit);
+                    PlayHistorySourceProfile profile = source.SourceProfile;
+                    IReadOnlyList<PlayHistoryDiagnostic> diagnostics = captured?.Diagnostics ?? [];
+                    return new(
+                        profile, captured?.SchemaStatus ?? Lr2PlayHistorySchemaStatus.Unreadable, diagnostics,
+                        rows.Count, rows.Select(row => row.Sha256),
+                        index => PlayHistoryRow.ProjectBmzRows(rows, diagnostics, profile, index));
+                }
+            case PlayHistoryProvider.Beatoraja:
+                {
+                    BeatorajaPlayHistoryReadResult read = readCache.ReadBeatoraja(
+                        snapshot, period.ToBeatorajaReadRequest(source.ScoreDbPath), cancellationToken, out cacheHit);
+                    return new(
+                        read.SourceProfile, read.SchemaStatus, read.Diagnostics,
+                        read.Rows.Count, read.Rows.Select(row => row?.sha256),
+                        index => PlayHistoryRow.ProjectBeatorajaRows(read, index));
+                }
+            default:
+                {
+                    Lr2PlayHistoryReadResult read = readCache.ReadLr2(
+                        snapshot, period.ToLr2ReadRequest(source.ScoreDbPath, source.IsLr2LinkedProfile), cancellationToken, out cacheHit);
+                    return new(
+                        read.SourceProfile, read.SchemaStatus, read.Diagnostics,
+                        read.Rows.Count, read.Rows.Select(row => row?.hash),
+                        index => PlayHistoryRow.ProjectLr2Rows(read, index), read.SchemaCheckResult);
+                }
+        }
+    }
+
+    private static PlayHistoryProjectionResult CreateProjectionResult(
         BMSLibrary library,
-        Lr2PlayHistoryReadResult readResult,
+        PlayHistoryDisplayRead read,
         CancellationToken cancellationToken,
         out long projectionIndexMs,
         out bool projectionIndexCacheHit,
@@ -2086,14 +2098,15 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             cancellationToken.ThrowIfCancellationRequested();
             var projectionIndexStopwatch = Stopwatch.StartNew();
             PlayHistoryProjectionIndex projectionIndex = library.CreatePlayHistoryProjectionIndex(
-                readResult.Rows,
+                read.Hashes,
+                read.SourceProfile.Provider,
                 cancellationToken,
                 out projectionIndexCacheHit,
                 out projectionIndexStaleRetries);
             projectionIndexMs = projectionIndexStopwatch.ElapsedMilliseconds;
             cancellationToken.ThrowIfCancellationRequested();
             var projectionStopwatch = Stopwatch.StartNew();
-            PlayHistoryProjectionResult projectionResult = PlayHistoryRow.ProjectLr2Rows(readResult, projectionIndex);
+            PlayHistoryProjectionResult projectionResult = read.ProjectRows(projectionIndex);
             projectionMs = projectionStopwatch.ElapsedMilliseconds;
             return projectionResult;
         }
@@ -2103,55 +2116,11 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            projectionMs = 0L;
-            PlayHistoryReadDiagnostics.Report(ex, readResult.SourceProfile.Provider.ToString(), "projection", readResult.SourceProfile.SourcePath);
-            PlayHistoryProjectionResult fallback = PlayHistoryRow.ProjectLr2Rows(readResult, PlayHistoryProjectionIndex.Empty);
+            PlayHistorySourceProfile source = read.SourceProfile;
+            PlayHistoryReadDiagnostics.Report(ex, source.Provider.ToString(), "projection", source.SourcePath);
+            PlayHistoryProjectionResult fallback = read.ProjectRows(PlayHistoryProjectionIndex.Empty);
             List<PlayHistoryDiagnostic> diagnostics = [.. fallback.Diagnostics];
-            diagnostics.Add(CreateProjectionFailureDiagnostic(PlayHistoryProvider.Lr2, ex.Message, readResult?.SourceProfile?.SourcePath));
-            return new PlayHistoryProjectionResult(fallback.Rows, diagnostics);
-        }
-    }
-
-    private PlayHistoryProjectionResult CreateProjectionResult(
-        BMSLibrary library,
-        BeatorajaPlayHistoryReadResult readResult,
-        CancellationToken cancellationToken,
-        out long projectionIndexMs,
-        out bool projectionIndexCacheHit,
-        out int projectionIndexStaleRetries,
-        out long projectionMs)
-    {
-        projectionIndexMs = 0L;
-        projectionIndexCacheHit = false;
-        projectionIndexStaleRetries = 0;
-        projectionMs = 0L;
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var projectionIndexStopwatch = Stopwatch.StartNew();
-            PlayHistoryProjectionIndex projectionIndex = library.CreateBeatorajaPlayHistoryProjectionIndex(
-                readResult.Rows,
-                cancellationToken,
-                out projectionIndexCacheHit,
-                out projectionIndexStaleRetries);
-            projectionIndexMs = projectionIndexStopwatch.ElapsedMilliseconds;
-            cancellationToken.ThrowIfCancellationRequested();
-            var projectionStopwatch = Stopwatch.StartNew();
-            PlayHistoryProjectionResult projectionResult = PlayHistoryRow.ProjectBeatorajaRows(readResult, projectionIndex);
-            projectionMs = projectionStopwatch.ElapsedMilliseconds;
-            return projectionResult;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            projectionMs = 0L;
-            PlayHistoryReadDiagnostics.Report(ex, readResult.SourceProfile.Provider.ToString(), "projection", readResult.SourceProfile.SourcePath);
-            PlayHistoryProjectionResult fallback = PlayHistoryRow.ProjectBeatorajaRows(readResult, PlayHistoryProjectionIndex.Empty);
-            List<PlayHistoryDiagnostic> diagnostics = [.. fallback.Diagnostics];
-            diagnostics.Add(CreateProjectionFailureDiagnostic(PlayHistoryProvider.Beatoraja, ex.Message, readResult?.SourceProfile?.SourcePath));
+            diagnostics.Add(CreateProjectionFailureDiagnostic(source.Provider, ex.Message, source.SourcePath));
             return new PlayHistoryProjectionResult(fallback.Rows, diagnostics);
         }
     }

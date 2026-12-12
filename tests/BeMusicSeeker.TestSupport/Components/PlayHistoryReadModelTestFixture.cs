@@ -80,7 +80,7 @@ internal static class PlayHistoryReadModelTestFixture
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(Path.GetDirectoryName(scoreDbPath) ?? string.Empty, "song.db"), scoreDbPath), new BmsLibraryOptionsSnapshot
             {
                 OperationModeLR2DB = isLr2LinkedProfile,
-                UseBeatorajaScoreDb = beatoraja,
+                ScoreSource = beatoraja ? ActiveScoreSource.Beatoraja : ActiveScoreSource.Lr2,
                 BeatorajaScoreDbPath = beatoraja ? scoreDbPath : string.Empty
             });
         return new BMSLibrary.ScoreSnapshot
@@ -89,7 +89,7 @@ internal static class PlayHistoryReadModelTestFixture
             ScoreDbPath = acquired.ScoreDbPath,
             LoadStatus = acquired.Status,
             Scores = acquired.Scores,
-            ScoresBySha256 = acquired.BeatorajaScoresBySha256,
+            ScoresBySha256 = acquired.ScoresBySha256,
             PlayHistorySnapshot = acquired.PlayHistorySnapshot,
             SourceGeneration = 1
         };

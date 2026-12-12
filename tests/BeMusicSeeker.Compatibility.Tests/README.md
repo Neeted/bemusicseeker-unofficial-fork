@@ -13,10 +13,10 @@
 | chart-info-archive | 1 | 公式Export build出力、導入済み7-Zip、実native抽出 |
 | chartstring-java | 1 | [固定参照と準備JSON](../../tools/chartstring-dump/README.md) |
 | DriveRoot | 10 | 専有・非Z drive alias、必要caseの専有HKCU領域、実WPF、updater |
-| DirectorySymbolicLink | 12 | 実directory symlinkとfile symlinkを作成できる権限 |
+| DirectorySymbolicLink | 14 | 実directory symlinkとfile symlinkを作成できる権限 |
 | CrossVolume | 4 | 異なる実volume上の既存入力rootを明示 |
 | Junction | 31 | PowerShell 7と実junction作成能力 |
-| install-acl | 2 | 専有container/rootのDACLを変更・復旧できるWindows環境 |
+| install-acl | 6 | 専有ディレクトリとファイルのDACLを変更・復旧できるWindows環境 |
 | everything-native-path-identity | 2 | 明示した固定Everything SDK 3.0.0.9とpath identity fixture DLL |
 | audio-encoders | 1 | 明示opt-in、対象encoderと必要decoderの実exe |
 | audio-encoder-child | 2 | BASS/BASSencとSystem32のcscript.exe、実exit 0/7 |
@@ -63,7 +63,7 @@ dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite table-g
 
 旧 `PackageInstallPendingNormalizationWorkflowTests.cs` は [Installの同名ファイル](Install/PackageInstallPendingNormalizationWorkflowTests.cs)、旧 `EverythingNativePathIdentityTests.cs` は [Scanningの同名ファイル](Scanning/EverythingNativePathIdentityTests.cs)、旧 `ExternalAudioEncoderSmokeTests.cs` は [Playbackの同名ファイル](Playback/ExternalAudioEncoderSmokeTests.cs) に所属します。FQNと入力・期待を維持し、音声は方法別の二suiteで選択します。
 
-`install-acl` は専有containerのListDirectoryと対象rootのReadAttributesを非継承Denyにし、実属性拒否を確認します。実操作の終端後に両DACLの復旧・属性取得・列挙・元bytesを確認してからworkspaceを回収します。専有root外のACLは変更せず、権限不足や拒否未再現をskip・成功にしません。
+`install-acl` は専有ディレクトリのListDirectoryと、その直下の対象のReadAttributesを非継承Denyにし、実属性拒否を確認します。保留の重複整理では対象をディレクトリとし、サブフォルダ譜面の整理では対象を音源ファイルとして、現位置・作品直下での確認不能と代替拡張子の実在を検証します。音源ファイルのReadAttributesだけを拒否したケースでは、親の列挙を許可した状態で実在が判明し、通常の健康度と整理の両方で充足となることを確認します。実操作の終端後に変更したDACLの復旧・属性取得・列挙・元bytesを確認してからworkspaceを回収します。専有root外のACLは変更せず、権限不足や拒否未再現をskip・成功にしません。
 
 `everything-native-path-identity` は `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` に固定SDKとfixture DLLを持つ絶対baseを必須指定します。固定入力を読取り専用で使い、可変DLLコピーだけをTestWorkspaceへ置きます。実getter・pack・managed decode・索引・健康度・推定を確認し、実サービスのIPCや索引更新を扱うSC-07の代替にはしません。[nativeの準備と正式入口](../../native/EverythingBridge/README.md#native取得の追加検証)を参照してください。
 

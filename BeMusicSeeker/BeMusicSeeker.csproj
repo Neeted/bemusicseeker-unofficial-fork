@@ -64,9 +64,22 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>native\EverythingBridge_x64.dll</TargetPath>
     </None>
-    <None Include="..\vendor\native\x64\*.dll" Exclude="..\vendor\native\x64\7z.dll;..\vendor\native\x64\sqlite3.dll">
+    <None Include="..\vendor\native\x64\bass.dll;
+                   ..\vendor\native\x64\bassasio.dll;
+                   ..\vendor\native\x64\bassenc.dll;
+                   ..\vendor\native\x64\bassmix.dll;
+                   ..\vendor\native\x64\basswasapi.dll;
+                   ..\vendor\native\x64\bass_fx.dll;
+                   ..\vendor\native\x64\bms_vorbis.dll;
+                   ..\vendor\native\x64\bms_video.dll;
+                   ..\vendor\native\x64\avcodec-63.dll;
+                   ..\vendor\native\x64\avformat-63.dll;
+                   ..\vendor\native\x64\avutil-61.dll;
+                   ..\vendor\native\x64\swscale-10.dll">
       <Link>libs\x64\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       <TargetPath>libs\x64\%(Filename)%(Extension)</TargetPath>
     </None>
     <None Include="..\lang\*.json">
@@ -80,12 +93,14 @@
     </None>
     <None Remove="Assets\Images\default_image.jpg" />
     <None Remove="Assets\Images\Playback\*.jpg" />
+    <None Remove="Assets\Images\Playback\*.png" />
     <None Remove="Assets\Fonts\sovjetboxbd_v0_9.otf" />
     <None Remove="Assets\Images\icon_and_logo.png" />
     <None Remove="Assets\Fonts\ligaturesymbols-2.11.otf" />
     <None Remove="Assets\Fonts\commodore-20rounded-20v1.2.ttf" />
     <Resource Include="Assets\Images\default_image.jpg" />
     <Resource Include="Assets\Images\Playback\*.jpg" />
+    <Resource Include="Assets\Images\Playback\*.png" />
     <Resource Include="Assets\Fonts\sovjetboxbd_v0_9.otf" />
     <Resource Include="Assets\Images\icon_and_logo.png" />
     <Resource Include="Assets\Fonts\ligaturesymbols-2.11.otf" />
@@ -103,6 +118,7 @@
     <PackageReference Include="LivetCask.EventListeners" />
     <PackageReference Include="LivetCask.Mvvm" />
     <PackageReference Include="AngleSharp" />
+    <PackageReference Include="Tomlyn" />
     <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="sqlite-net-pcl" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
@@ -144,9 +160,6 @@
           SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\native\EverythingBridge_x64.dll"
           DestinationFiles="$(PublishDir)native\EverythingBridge_x64.dll"
-          SkipUnchangedFiles="true" />
-    <Copy SourceFiles="..\vendor\native\x64\bass.dll;..\vendor\native\x64\bassasio.dll;..\vendor\native\x64\bassenc.dll;..\vendor\native\x64\bassmix.dll;..\vendor\native\x64\basswasapi.dll;..\vendor\native\x64\bass_fx.dll;..\vendor\native\x64\bms_vorbis.dll"
-          DestinationFiles="$(PublishDir)libs\x64\bass.dll;$(PublishDir)libs\x64\bassasio.dll;$(PublishDir)libs\x64\bassenc.dll;$(PublishDir)libs\x64\bassmix.dll;$(PublishDir)libs\x64\basswasapi.dll;$(PublishDir)libs\x64\bass_fx.dll;$(PublishDir)libs\x64\bms_vorbis.dll"
           SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(PkgSevenZipExtractor)\build\x64\7z.dll"
           DestinationFiles="$(PublishDir)libs\x64\7z.dll"

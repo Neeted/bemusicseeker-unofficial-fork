@@ -1244,16 +1244,16 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
         });
     }
 
-    /// <summary>実libraryの通常score setterがsnapshot変更キーを生産し、接続済み通常一覧の実lookup表示だけを更新して無関係行へ通知しません。</summary>
+    /// <summary>保存済み順位を通常一覧の初回に表示し、順位workerによる追加・削除を対象行だけに通知します。対象行のローカル得点と無関係行を保持します。</summary>
     /// <remarks>既存Attachと部分一覧のfixtureを使い、投影値の条件網羅はChartListVirtualViewTestsとsort engineへ分担します。</remarks>
     [TestMethod]
-    public void AttachedScoreSnapshotSource_RefreshesOnlyMatchingRowFromRealScoreSetter()
+    public void RankingCacheRefresh_AddsAndRemovesRankingOnlyOnMatchingRow()
     {
         var databaseScope = new ApplicationDatabaseScope();
         WithTemporarySongDb(songDbPath =>
         {
             string root = Path.GetDirectoryName(songDbPath)!;
-            string scorePath = Path.Combine(root, "score.db");
+            string scorePath = ScoreSnapshotTestSupport.PrepareLr2ScorePath(root);
             const string affectedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
             const string unrelatedHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
             using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath))
@@ -1267,10 +1267,15 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                     db.Insert(new LR2ScoreDB.score { hash = unrelatedHash, perfect = 100, great = 20 });
                 });
             }
-            var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root };
+            var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root, UpdateLr2IrRankingCacheOnStartup = true };
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, scorePath, null, () => options,
                 TestBmsFactory.MissingEverythingBridge);
+            library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
             library.InitializeScoresOnly(null);
+            var baseline = new DateTime(2026, 2, 3);
+            ScoreSnapshotTestSupport.SaveRankings(databaseScope, songDbPath,
+                [new LR2SongDBExtended.ir_data { hash = unrelatedHash, lr2id = 123, rank = 12, players_num = 100, lastupdate = baseline }]);
+            ScoreSnapshotTestSupport.RefreshRankingsAsync(library).GetAwaiter().GetResult();
             library.BmsCharts =
             [
                 CreateTestableBmsFile(Path.Combine(root, "affected.bms")) with { Title = "Affected" },
@@ -1302,13 +1307,31 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 int unrelatedNotifications = 0;
                 affected.PropertyChanged += (_, _) => affectedNotifications++;
                 unrelated.PropertyChanged += (_, _) => unrelatedNotifications++;
-                BMSScore score = library.GetBMSScores().Single(value => value.hash == affectedHash);
-                score.ranking = 7;
+                Assert.IsNull(affected.ranking);
+                Assert.AreEqual(12, unrelated.ranking);
+                Assert.AreEqual(baseline, unrelated.rankingLastupdate);
+                DateTime update = baseline.AddDays(1);
+                ScoreSnapshotTestSupport.SaveRankings(databaseScope, songDbPath,
+                    [new LR2SongDBExtended.ir_data { hash = affectedHash, lr2id = 123, rank = 7, players_num = 100, lastupdate = update }]);
+                ScoreSnapshotTestSupport.RefreshRankingsAsync(library).GetAwaiter().GetResult();
+                owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None).GetAwaiter().GetResult();
                 Assert.AreEqual(7, affected.ranking);
-                Assert.AreEqual(7, library.ResolveChartScoreSnapshot(ChartFileKind.Bms, affected.Chart.Path, affectedHash, string.Empty).Ranking);
+                Assert.AreEqual(update, affected.rankingLastupdate);
+                Assert.AreEqual(687, affected.score);
                 Assert.IsTrue(affectedNotifications > 0);
                 Assert.AreEqual(0, unrelatedNotifications);
                 Assert.AreEqual(220, unrelated.score);
+
+                using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songDbPath))
+                { db.Execute("DELETE FROM ir_data WHERE hash = ? AND lr2id = ?", affectedHash, 123); }
+                int notificationsBeforeRemoval = affectedNotifications;
+                ScoreSnapshotTestSupport.RefreshRankingsAsync(library).GetAwaiter().GetResult();
+                owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None).GetAwaiter().GetResult();
+                Assert.IsTrue(affectedNotifications > notificationsBeforeRemoval);
+                Assert.IsNull(affected.ranking);
+                Assert.IsNull(affected.rankingLastupdate);
+                Assert.AreEqual(687, affected.score);
+                Assert.AreEqual(0, unrelatedNotifications);
             }
             finally { library.RequestShutdown("row-score-fixture-cleanup"); }
         });

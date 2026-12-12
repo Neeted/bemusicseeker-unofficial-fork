@@ -111,7 +111,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     private readonly IUpdaterProcessGateway updaterProcessGateway;
 
-    private readonly IScoreViewerRegistrationGateway scoreViewerRegistrationGateway;
+    private readonly ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration;
 
     /// <summary>全機能と必須背景入力更新へ同じ論理受付を渡します。</summary>
     internal ChartFileOperationSynchronizer OperationAdmission { get; } = new();
@@ -195,7 +195,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         this.externalProgramLaunchGateway = externalProgramLaunchGateway ?? ExternalProgramLaunchGatewayPolicy.Current;
         this.externalPlayerProcessGateway = externalPlayerProcessGateway ?? ExternalPlayerProcessGatewayPolicy.Current;
         this.updaterProcessGateway = updaterProcessGateway ?? UpdaterProcessGatewayPolicy.Current;
-        this.scoreViewerRegistrationGateway = scoreViewerRegistrationGateway ?? new AppScoreViewerRegistrationGateway();
         Settings registrationSettings = this.settingsEditSession.Values;
         Lr2ConfigSession registrationSession = Lr2ConfigSession;
         BmsRootRegistrations = new BmsRootRegistrationStore(registrationSettings,
@@ -219,6 +218,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         SettingsDialogService = settingsDialogService ?? DialogService;
         this.packageInstallMutationPort = packageInstallMutationPort;
         PlaylistWorkspaceDialogService = playlistWorkspaceDialogService ?? DialogService;
+        scoreViewerRegistration = CreateScoreViewerRegistrationWorkflowOwner(scoreViewerRegistrationGateway ?? new AppScoreViewerRegistrationGateway());
         FileDbMutationDialogs = fileDbMutationDialogService ?? DialogService;
         bmsLibraryDialogService = new BmsLibraryDialogService(libraryDialogService ?? DialogService, this.uiScheduler);
         appliedCustomFolderOutputPlacement = CustomFolderOutputSettingsSnapshot.CreateCurrent(this.settingsEditSession.Values);
@@ -526,7 +526,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             reportFolderAutoRenameNotificationFailure,
             reportFolderAutoRenameFailure,
             FileDbMutationDialogs,
-            scoreViewerRegistrationWorkflow ?? CreateScoreViewerRegistrationWorkflowOwner(),
+            scoreViewerRegistrationWorkflow ?? scoreViewerRegistration,
             zeroNoteLibraryProvider,
             packageCatalogLibraryProvider,
             showDuplicateFileCheckConfirmProvider,
@@ -563,7 +563,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             enableGitHubStarPrompt: enableGitHubStarPrompt);
     }
 
-    private ScoreViewerRegistrationWorkflowOwner CreateScoreViewerRegistrationWorkflowOwner()
+    private ScoreViewerRegistrationWorkflowOwner CreateScoreViewerRegistrationWorkflowOwner(IScoreViewerRegistrationGateway gateway)
     {
         Action<Exception, string> warningLog = (exception, message) =>
         {
@@ -577,13 +577,15 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             }
         };
         return new ScoreViewerRegistrationWorkflowOwner(
-            scoreViewerRegistrationGateway,
+            gateway,
             new WpfScoreViewerRegistrationInteraction(
                 warningLog,
                 externalShellGateway,
                 PlaylistWorkspaceDialogService),
             () => settingsEditSession.Values.ShowScoreViewerRegisterConfirmMsg,
-            warningLog);
+            warningLog,
+            OperationAdmission,
+            new ScoreViewerRegistrationCatalogue(applicationPathSnapshot.ScoreViewerExclusionsPath));
     }
 
     /// <summary>プレイヤーも構成が保持する採用済み正本を使います。</summary>
@@ -598,15 +600,15 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         {
             throw new ArgumentNullException(nameof(startupSettings));
         }
-        if (startupSettings.UsePlayeruBMplay)
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Ubmplay)
         {
             return new uBMplay(startupSettings.uBMplayPath, playerSettingsGateway, externalPlayerProcessGateway);
         }
-        if (startupSettings.UsePlayerBMIIDXView)
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.BmiIdxView)
         {
             return new BMIIDXView2015(startupSettings.BMIIDXViewPath, playerSettingsGateway, externalPlayerProcessGateway);
         }
-        if (startupSettings.UsePlayerLR2body && File.Exists(startupSettings.LR2bodyPath))
+        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Lr2 && File.Exists(startupSettings.LR2bodyPath))
         {
             if (createLr2PlayerConfig == null)
             {
@@ -636,7 +638,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         {
             return player;
         }
-        if (settings.UsePlayerLR2body)
+        if (settings.PlaybackPlayer == PlaybackPlayerKind.Lr2)
         {
             throw new InvalidOperationException("Configured LR2 playback player could not be created.");
         }
@@ -811,7 +813,8 @@ internal sealed class MainWindowChildComposition
             new WpfPlaybackDialogService(dialogService),
             exception => NLogWrapper.TraceLogger?.Warn(exception),
             chartFileOperations,
-            reportPlaybackSettingsSaveFailure);
+            reportPlaybackSettingsSaveFailure,
+            externalProgramLaunchGateway: externalProgramLaunchGateway);
         ChartFilters = new ChartListFilterViewModel(
             keywordSearchHistorySettingsStore,
             keywordSearchFavoritesSettingsStore);
@@ -856,6 +859,8 @@ internal sealed class MainWindowChildComposition
             installDestinationSettingsProvider ?? throw new ArgumentNullException(nameof(installDestinationSettingsProvider)),
             externalShellGateway: externalShellGateway,
             exitForUnrestoredDestination: ExitForUnrestoredDestinationAsync);
+        ScoreViewerRegistrationWorkflow = scoreViewerRegistrationWorkflow
+            ?? throw new ArgumentNullException(nameof(scoreViewerRegistrationWorkflow));
         RegularChartListOwner = new RegularChartListOwner(
             MainChartList,
             PlaylistWorkspace,
@@ -867,7 +872,8 @@ internal sealed class MainWindowChildComposition
             ChartMutationActivity,
             (IChartMutationPlaybackPort)PlaybackPanel,
             uiScheduler,
-            dialogService)
+            dialogService,
+            ScoreViewerRegistrationWorkflow)
         {
             DuplicateCandidateList = DuplicateMergeCandidateList,
             SplitPlacementCandidateList = SplitPlacementMergeCandidateList,
@@ -948,8 +954,6 @@ internal sealed class MainWindowChildComposition
             },
             dispatchPackageInstallUi ?? (_ => false),
             (exception, context) => NLogWrapper.FileLogger?.Warn(exception, context));
-        ScoreViewerRegistrationWorkflow = scoreViewerRegistrationWorkflow
-            ?? throw new ArgumentNullException(nameof(scoreViewerRegistrationWorkflow));
         ZeroNoteMaintenanceWorkflow = new ZeroNoteMaintenanceWorkflowOwner(
             zeroNoteLibraryProvider ?? (() => null),
             chartFileOperations,

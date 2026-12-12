@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
@@ -6,7 +7,9 @@ using System.Xml.Linq;
 using System.Xml.Serialization;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 
@@ -16,6 +19,55 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class CustomTableColumnFactoryTests
 {
+    /// <summary>実セルと通常コピーに、変換済みBPを解析ノーツ数で割った2桁の値を渡します。採点ノーツ、欠損時の代用、100%での打切りを検出します。</summary>
+    [TestMethod]
+    [DataRow(-1, 10, "110.00%")]
+    [DataRow(0, 10, "0.00%")]
+    [DataRow(null, 10, "")]
+    [DataRow(-2, 10, "")]
+    [DataRow(5, null, "")]
+    [DataRow(5, 0, "")]
+    [DataRow(5, -1, "")]
+    public void BpPercent_ProjectsChartNotesAndConvertedBpToCellAndCopy(int? rawBp, int? notes, string expected)
+    {
+        const string path = @"C:\Songs\chart.bms";
+        const string md5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        ChartScoreSnapshot score = rawBp is int bp
+            ? ChartScoreSnapshot.FromBmsScore(new BMSScore { clear = ClearType.HARD, minbp = bp, totalnotes = 11 }, path)
+            : new ChartScoreSnapshot(ClearType.NO_PLAY, totalNotes: 11);
+        ChartDetails? info = notes is int chartNotes ? new ChartDetails { notes = chartNotes } : null;
+        ChartFile chart = ChartFileProjection.WithChartInfo(ChartTestValues.Empty() with { Path = path, Md5 = md5, Title = "Chart", Score = score }, info);
+        var entry = new BMSTableEntry { md5 = md5, title = "Chart" };
+        var regular = LibraryChartRow.FromChartFile(chart);
+        PlaylistDetailRow owned = new PlaylistDetailSourceRow(entry, chart).CreateViewRow();
+        PlaylistDetailRow missing = new PlaylistDetailSourceRow(entry, null, score, info).CreateViewRow();
+        Assert.IsTrue(owned.IsOwned);
+        Assert.IsFalse(missing.IsOwned);
+        Assert.AreEqual(notes, regular.ChartNotes);
+        Assert.AreEqual(notes, owned.ChartNotes);
+        Assert.AreEqual(notes, missing.ChartNotes);
+
+        foreach ((CustomTableColumnSettings.ViewKind kind, object row) in new[]
+        {
+            (CustomTableColumnSettings.ViewKind.STANDARD, (object)regular),
+            (CustomTableColumnSettings.ViewKind.PLAYLIST, owned),
+            (CustomTableColumnSettings.ViewKind.PLAYLIST, missing)
+        })
+        {
+            var settings = new CustomTableColumnSettings(kind);
+            settings.BpPercent.Visibility = Visibility.Visible;
+            CustomTableColumn column = CustomTableColumnFactory.CreateMainColumns(settings).Single(item => item.Id == "BpPercent");
+            Assert.AreEqual("BP%", column.Header);
+            Assert.AreEqual(TextAlignment.Right, column.Alignment);
+            Assert.AreEqual(nameof(LibraryChartRow.BpRatio), column.SortMemberPath);
+            Assert.IsTrue(column.CanResize);
+            Assert.IsTrue(column.CanReorder);
+            Assert.IsNull(column.EditPropertyName);
+            Assert.AreEqual(expected, column.GetText(row));
+            Assert.AreEqual(expected, CustomTableDataTransfer.BuildCellText(row, column));
+        }
+    }
+
     /// <summary>三つのflagは実factoryからセルとTSVへ同じTrue/Falseを渡し、コピー自体は値を変更しません。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -153,6 +205,77 @@ public sealed class CustomTableColumnFactoryTests
             Assert.IsTrue(
                 PlayHistorySortEngine.TryNormalizeSortColumn(column.SortMemberPath, out _),
                 column.Id + " uses unsupported PlayHistory sort path " + column.SortMemberPath);
+        }
+    }
+
+    /// <summary>BMZのベスト未更新プレイの実績を表示・コピーし、ベスト差分を空欄のまま保持します。実EX・BP・コンボの0を更新履歴のみの行の空欄と区別し、実績を数値とランプ順で整列します。</summary>
+    [TestMethod]
+    public void PlayHistoryActualResultColumns_UsePlayedValuesForTextCopyAndSorting()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var fixture = new BmzPlayHistoryTestFixture(workspace);
+        BmzPlayHistoryReadResult history = new BmzPlayHistoryReader(new ApplicationDatabaseScope()).Read(null, fixture.ScoreDbPath);
+        IReadOnlyList<PlayHistoryRow> rows = PlayHistoryRow.ProjectBmzRows(
+            history.Rows, history.Diagnostics, history.SourceProfile, PlayHistoryProjectionIndex.Empty).Rows;
+        PlayHistoryRow failed = rows.Single(row => row.HistoryId == 12);
+        PlayHistoryRow hard = rows.Single(row => row.HistoryId == 11);
+        PlayHistoryRow easy = rows.Single(row => row.HistoryId == 10);
+        PlayHistoryRow zero = rows.Single(row => row.HistoryId == 902);
+        PlayHistoryRow deltaOnly = PlayHistoryRow.ProjectBeatorajaRows(
+            new BeatorajaPlayHistoryReadResult(
+                PlayHistorySourceProfile.Beatoraja("scorelog.db"),
+                [
+                    new BeatorajaPlayHistoryRecord
+                    {
+                        history_id = 1,
+                        sha256 = new string('d', 64),
+                        played_at = 1000,
+                        old_clear = 4, new_clear = 6,
+                        old_minbp = 6, new_minbp = 2,
+                        old_maxcombo = 19, new_maxcombo = 99
+                    }
+                ],
+                [],
+                Lr2PlayHistorySchemaStatus.Installed),
+            PlayHistoryProjectionIndex.Empty).Rows.Single();
+
+        Assert.AreEqual(ClearType.HARD, failed.OldBestClear);
+        Assert.AreEqual(2, failed.OldBestBp);
+        Assert.AreEqual(99, failed.OldBestCombo);
+        var settings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAY_HISTORY);
+        var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
+        CustomTableColumn[] actualResultColumns = [columns["PlayClear"], columns["PlayExscore"], columns["PlayBp"], columns["PlayCombo"]];
+        PlayHistoryRow[] comparedRows = [failed, zero, deltaOnly];
+        string[][] expectedCells =
+        [
+            ["FAILED", "80", "7", "21"],
+            ["FAILED", "0", "0", "0"],
+            [string.Empty, string.Empty, string.Empty, string.Empty]
+        ];
+        CollectionAssert.AreEqual(expectedCells.SelectMany(cells => cells).ToArray(),
+            comparedRows.SelectMany(row => actualResultColumns.Select(column => column.GetText(row))).ToArray());
+        Assert.IsTrue(CustomTableDataTransfer.TryBuildTsv(comparedRows, actualResultColumns, out string text));
+        Assert.AreEqual(string.Join("\r\n", expectedCells.Select(cells => string.Join('\t', cells))), text);
+        foreach (string id in new[] { "BestClear", "BestBp", "BestCombo" })
+        {
+            Assert.AreEqual(string.Empty, columns[id].GetText(failed), id);
+            Assert.IsFalse(string.IsNullOrEmpty(columns[id].GetText(deltaOnly)), id);
+        }
+
+        foreach ((string id, PlayHistoryRow lower, PlayHistoryRow upper) in new[]
+        {
+            ("PlayClear", failed, easy),
+            ("PlayBp", failed, hard),
+            ("PlayCombo", easy, failed)
+        })
+        {
+            var request = new ChartListSortParameters
+            {
+                ColumnsName = columns[id].SortMemberPath,
+                Direction = ListSortDirection.Ascending
+            };
+            Assert.IsTrue(PlayHistorySortEngine.TrySort([upper, lower, deltaOnly], request, out List<PlayHistoryRow> sorted, out _), id);
+            CollectionAssert.AreEqual(new[] { deltaOnly, lower, upper }, sorted, id);
         }
     }
 
@@ -553,7 +676,10 @@ public sealed class CustomTableColumnFactoryTests
         Assert.AreEqual("clear", paths["Clear"]);
         Assert.AreEqual("rank", paths["Rank"]);
         Assert.AreEqual("rateDouble", paths["Rate"]);
-        Assert.AreEqual("stddevVal", paths["TScore"]);
+        Assert.AreEqual("rankingString", paths["Ranking"]);
+        Assert.AreEqual("rankingLastupdate", paths["RankingLastupdate"]);
+        Assert.IsFalse(paths.ContainsKey("TScore"));
+        Assert.IsFalse(paths.ContainsKey("ScoreDifficulty"));
         Assert.AreEqual("ChartLevelSortKey", paths["Level"]);
         Assert.AreEqual("ChartDifficultySortKey", paths["ChartDifficulty"]);
         Assert.AreEqual("ChartJudgeSortKey", paths["ChartJudge"]);
@@ -952,7 +1078,7 @@ public sealed class CustomTableColumnFactoryTests
         Assert.IsFalse(mainColumns["Warning"].TooltipGrowsToContent);
     }
 
-    /// <summary>異文化と非Gregorian暦でも再生中の複合状態・キー数・率・健全率・統計値・日付を固定書式と既存丸めで表示することを確認し、状態分類や数値の尺度を変える誤りを検出します。</summary>
+    /// <summary>異文化と非Gregorian暦でも再生中の複合状態・キー数・率・健全率・順位の更新日を固定書式と既存丸めで表示することを確認し、状態分類や数値の尺度を変える誤りを検出します。</summary>
     [TestMethod]
     [DoNotParallelize]
     [DataRow("en-US")]
@@ -975,12 +1101,10 @@ public sealed class CustomTableColumnFactoryTests
             var columns = CustomTableColumnFactory.CreateMainColumns(settings).ToDictionary(column => column.Id);
             var row = new
             {
-                status = BeMusicSeeker.Models.ChartFileStatus.PLAY | BeMusicSeeker.Models.ChartFileStatus.SCORE_UNSENT,
+                status = BeMusicSeeker.Models.ChartFileStatus.PLAY | BeMusicSeeker.Models.ChartFileStatus.SEARCHING,
                 mode = 7,
                 rateDouble = 0.912345,
                 WAVHealth = 100,
-                stddevVal = 12.345,
-                scoreDifficulty = 6.789,
                 rankingLastupdate = new DateTime(2026, 4, 5, 13, 14, 15)
             };
 
@@ -988,8 +1112,6 @@ public sealed class CustomTableColumnFactoryTests
             Assert.AreEqual("7KEYS", columns["Mode"].GetText(row));
             Assert.AreEqual("91.23%", columns["Rate"].GetText(row));
             Assert.AreEqual("100%", columns["WavHealth"].GetText(row));
-            Assert.AreEqual("12.35", columns["TScore"].GetText(row));
-            Assert.AreEqual("6.79", columns["ScoreDifficulty"].GetText(row));
             Assert.AreEqual("2026-04-05", columns["RankingLastupdate"].GetText(row));
         }
         finally

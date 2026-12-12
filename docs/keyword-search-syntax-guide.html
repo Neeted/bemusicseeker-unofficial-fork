@@ -908,11 +908,11 @@ title:alpha|beta
 </tr>
 <tr>
 <td style="text-align: left;"><code>hash</code></td>
-<td style="text-align: left;">Hash recorded in the history: MD5 for LR2 and SHA256 for beatoraja</td>
+<td style="text-align: left;">Hash saved with the play (MD5 for LR2, SHA-256 for beatoraja and BMZ Player). Works even for charts you do not own</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>sha256</code></td>
-<td style="text-align: left;">SHA256</td>
+<td style="text-align: left;">SHA-256. For beatoraja and BMZ Player, this also finds charts you do not own.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>date</code></td>
@@ -981,6 +981,8 @@ score:defined
 rank:undefined
 </code></pre></div>
 <p>Missing chart-analysis or score information matches <code>undefined</code>. In the main chart list and playlist detail, <code>clear</code> always has a status, including NO SONG or NO PLAY, so it does not match <code>clear:undefined</code>. In Play Log, <code>clear:defined</code> shows rows that have a clear status recorded after the update.</p>
+<p>For example, a BMZ Player chart with only a clear lamp matches <code>score:undefined</code> in the chart list and playlist details. Use <code>score:0</code> to find a recorded EX score of zero. If the EX score is known but the note count needed for the DJ level is missing, the chart matches <code>score:defined rank:undefined</code>.</p>
+<p>In the chart list and playlist details, <code>rank:np</code> finds currently unplayed charts. <code>clear:np</code> finds entries whose clear status is <code>NO PLAY</code>. For example, a BMZ Player chart with that lamp and a recorded zero score that gives it rank F matches <code>clear:np rank:f</code>. To find played charts whose DJ level is unknown, use <code>rank:undefined -rank:np</code>.</p>
 <h3 id="common-suggested-values">Common Suggested Values</h3>
 <div class="table-scroll"><table>
 <thead>
@@ -1004,7 +1006,7 @@ rank:undefined
 </tr>
 <tr>
 <td style="text-align: left;"><code>rank</code> / <code>djlevel</code> / <code>dj</code></td>
-<td style="text-align: left;"><code>F</code>, <code>E</code>, <code>D</code>, <code>C</code>, <code>B</code>, <code>A</code>, <code>AA</code>, <code>AAA</code>, <code>MAX</code></td>
+<td style="text-align: left;"><code>F</code>, <code>E</code>, <code>D</code>, <code>C</code>, <code>B</code>, <code>A</code>, <code>AA</code>, <code>AAA</code>, <code>MAX</code>, <code>NP</code></td>
 </tr>
 <tr>
 <td style="text-align: left;">Play Log <code>type</code> / <code>kind</code></td>

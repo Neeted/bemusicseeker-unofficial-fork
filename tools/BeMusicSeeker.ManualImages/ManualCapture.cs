@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -34,8 +35,8 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
         if (!condition) { throw new InvalidOperationException(message); }
     }
 
-    /// <summary>実際の表示要素を、その内容が占める範囲で保存します。</summary>
-    internal void Save(string id, FrameworkElement visual) => SaveWithPopups(id, visual);
+    /// <summary>実際の表示要素を撮影し、子要素を指定した場合は画面内に見えるその部分を保存します。</summary>
+    internal void Save(string id, FrameworkElement visual, FrameworkElement? region = null) => Render(id, visual, region, []);
 
     /// <summary>別の表示ツリーを持つメニュー等を、背景上の指定位置に重ねて保存します。</summary>
     internal void SaveWithPopup(string id, FrameworkElement background, FrameworkElement popup, Point anchor)
@@ -43,6 +44,18 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
 
     /// <summary>階層メニューの各表示ツリーを背景からの DIP 座標に順に描きます。</summary>
     internal void SaveWithPopups(string id, FrameworkElement background, params (FrameworkElement Popup, Point Anchor)[] overlays)
+        => Render(id, background, null, overlays);
+
+    /// <summary>再生面のバックバッファーをWPFの配置位置に重ね、必要なシーク装飾と一緒に保存します。</summary>
+    internal void SavePlayback(string id, FrameworkElement panel, BitmapSource frame, FrameworkElement? region = null,
+        params (FrameworkElement Popup, Point Anchor)[] overlays)
+    {
+        FrameworkElement host = Find<FrameworkElement>(panel, "gridInternalPlayerHost");
+        Render(id, panel, region, overlays, frame, new Rect(host.TranslatePoint(new Point(), panel), host.RenderSize));
+    }
+
+    private void Render(string id, FrameworkElement background, FrameworkElement? region, (FrameworkElement Popup, Point Anchor)[] overlays,
+        BitmapSource? frame = null, Rect frameBounds = default)
     {
         Console.WriteLine($"{Culture.Name} {id}");
         TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -53,22 +66,41 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
         FrameworkElement content = ContentOf(background);
         var drawing = new DrawingVisual();
         var bounds = new Rect(content.RenderSize);
+        Rect area = region is null ? bounds : new Rect(region.TranslatePoint(new Point(), content), region.RenderSize);
+        area.Intersect(bounds);
+        Require(!area.IsEmpty && area.Width > 0 && area.Height > 0, $"撮影範囲 {id} が表示されていません。");
         using (DrawingContext context = drawing.RenderOpen())
         {
+            context.PushTransform(new TranslateTransform(-area.X, -area.Y));
             context.DrawRectangle(Brushes.White, null, bounds);
             Paint(context, content, bounds);
+            if (frame is not null) { context.DrawImage(frame, frameBounds); }
             foreach ((FrameworkElement? popup, Point anchor) in overlays)
             {
                 FrameworkElement overlay = ContentOf(popup);
                 var overlayBounds = new Rect(anchor, overlay.RenderSize);
-                if (!bounds.Contains(overlayBounds))
+                // 反復区間の装飾は、つまみの半幅だけ撮影範囲を越えるシーク部品の上に描かれる。
+                // 画面に写るのは装飾が実際に描いた範囲だけなので、その範囲を背景と照合する。
+                Rect localBounds = overlay is Adorner ? VisualTreeHelper.GetContentBounds(overlay) : new Rect(overlay.RenderSize);
+                Rect captureBounds = bounds;
+                captureBounds.Offset(-anchor.X, -anchor.Y);
+                if (localBounds.IsEmpty || !captureBounds.Contains(localBounds))
                 {
-                    throw new InvalidOperationException($"{id}: ポップアップ {overlayBounds} が撮影範囲 {bounds} に収まりません。");
+                    throw new InvalidOperationException($"{id}: 重ねる表示 {localBounds} が撮影範囲 {captureBounds} に収まりません。");
+                }
+                // 再生面内の反復範囲はバックバッファーに含まれています。面外だけ実ウィンドウの装飾層を補います。
+                bool outsideFrame = frame is not null && overlay is Adorner;
+                if (outsideFrame)
+                {
+                    context.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude,
+                        new RectangleGeometry(bounds), new RectangleGeometry(frameBounds)));
                 }
                 Paint(context, overlay, overlayBounds);
+                if (outsideFrame) { context.Pop(); }
             }
+            context.Pop();
         }
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height),
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(area.Width), (int)Math.Ceiling(area.Height),
             96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
         var encoder = new PngBitmapEncoder();
@@ -91,6 +123,19 @@ internal sealed partial class ManualCapture(CultureInfo culture, string outputDi
 
     private static void Paint(DrawingContext context, FrameworkElement element, Rect destination)
     {
+        if (element is Adorner)
+        {
+            // 装飾層は親の座標変換を持つ。表示時に描かれた図形を、背景上の実位置へ写す。
+            DrawingGroup drawing = VisualTreeHelper.GetDrawing(element);
+            if (drawing is null || drawing.Bounds.IsEmpty)
+            {
+                throw new InvalidOperationException("画面の装飾がまだ描画されていません。");
+            }
+            context.PushTransform(new TranslateTransform(destination.X, destination.Y));
+            context.DrawDrawing(drawing);
+            context.Pop();
+            return;
+        }
         var brush = new VisualBrush(element)
         {
             ViewboxUnits = BrushMappingMode.Absolute,

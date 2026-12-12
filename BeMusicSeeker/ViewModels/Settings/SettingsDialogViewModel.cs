@@ -648,6 +648,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(IsStandaloneOperationMode));
         RaisePropertyChanged(nameof(IsOperationModeChanged));
         RaisePropertyChanged(nameof(CanUseLr2Features));
+        RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
         RaisePropertyChanged(nameof(CanUninstallApplicationData));
         RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
         RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
@@ -1557,24 +1558,39 @@ public partial class SettingsDialogViewModel : ViewModel
         return lr2ConfigSession.TryResolve(configPath, rootPath, out parsedConfig, adoptInitial: false);
     }
 
-    /// <summary>確定rootに対するスコア使用候補です。有効な実入力だけがスコア項目の自動確定を要求します。</summary>
-    public bool UseBeatorajaScoreDb
+    /// <summary>通常成績とプレイログの取得元候補です。有効な実入力を局所確定の入口へ渡します。</summary>
+    internal ActiveScoreSource ScoreSource
     {
-        get
-        {
-            return scoreUseBeatorajaScoreDb;
-        }
+        get => scoreSource;
         set
         {
-            if (scoreUseBeatorajaScoreDb != value)
-            {
-                scoreUseBeatorajaScoreDb = value;
-                RefreshBeatorajaDerivedSettings();
-                RaisePropertyChanged("UseBeatorajaScoreDb");
-                RaiseValidationStateChanged();
-                OnScoreSelectionChanged();
-            }
+            if (value is not (ActiveScoreSource.Lr2 or ActiveScoreSource.Beatoraja or ActiveScoreSource.Bmz)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (scoreSource == value) { return; }
+            scoreSource = value;
+            if (IsBeatorajaScoreSourceSelected) { RefreshBeatorajaDerivedSettings(); }
+            if (IsBmzScoreSourceSelected) { RefreshBmzCandidate(); }
+            RaiseScoreSourceChanged();
+            RaiseValidationStateChanged();
+            OnScoreSelectionChanged();
         }
+    }
+
+    /// <summary>設定の取得元候補がLR2かを示します。</summary>
+    public bool IsLr2ScoreSourceSelected => scoreSource == ActiveScoreSource.Lr2;
+
+    /// <summary>設定の取得元候補がbeatorajaかを示します。</summary>
+    public bool IsBeatorajaScoreSourceSelected => scoreSource == ActiveScoreSource.Beatoraja;
+
+    /// <summary>スタンドアロンでLR2を選んだとき、LR2連携モードの案内を表示します。</summary>
+    public bool ShowLr2ScoreSourceGuidance => IsLr2ScoreSourceSelected && !CanUseLr2Features;
+
+    /// <summary>画面の選択を現在の候補と揃えます。受付を拒否した入力の復元にも使います。</summary>
+    internal void RaiseScoreSourceChanged()
+    {
+        RaisePropertyChanged(nameof(IsLr2ScoreSourceSelected));
+        RaisePropertyChanged(nameof(IsBeatorajaScoreSourceSelected));
+        RaisePropertyChanged(nameof(IsBmzScoreSourceSelected));
+        RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
     }
 
     /// <summary>独立したroot候補です。同値入力は表記を保ち、選択しても確定rootを使うスコア候補を変更しません。</summary>
@@ -1816,106 +1832,6 @@ public partial class SettingsDialogViewModel : ViewModel
             RaisePropertyChanged(nameof(BMIIDXViewPath));
             RaiseValidationStateChanged();
         }
-    }
-
-    public bool UsePlayeruBMplay
-    {
-        get
-        {
-            return externalPlayerUsePlayeruBMplay;
-        }
-        set
-        {
-            if (value == externalPlayerUsePlayeruBMplay) { return; }
-            if (value)
-            {
-                SetPlayerSelection(usePlayeruBMplay: true, usePlayerLR2body: false, usePlayerBMIIDXView: false);
-                CommitExternalPlayerSettings();
-            }
-            else if (externalPlayerUsePlayeruBMplay)
-            {
-                SetPlayerSelection(usePlayeruBMplay: false, usePlayerLR2body: externalPlayerUsePlayerLR2body, usePlayerBMIIDXView: externalPlayerUsePlayerBMIIDXView);
-            }
-        }
-    }
-
-    public bool UsePlayerLR2body
-    {
-        get
-        {
-            return externalPlayerUsePlayerLR2body;
-        }
-        set
-        {
-            if (value == externalPlayerUsePlayerLR2body) { return; }
-            if (value)
-            {
-                SetPlayerSelection(usePlayeruBMplay: false, usePlayerLR2body: true, usePlayerBMIIDXView: false);
-                CommitExternalPlayerSettings();
-            }
-            else if (externalPlayerUsePlayerLR2body)
-            {
-                SetPlayerSelection(usePlayeruBMplay: externalPlayerUsePlayeruBMplay, usePlayerLR2body: false, usePlayerBMIIDXView: externalPlayerUsePlayerBMIIDXView);
-            }
-        }
-    }
-
-    public bool UsePlayerBMIIDXView
-    {
-        get
-        {
-            return externalPlayerUsePlayerBMIIDXView;
-        }
-        set
-        {
-            if (value == externalPlayerUsePlayerBMIIDXView) { return; }
-            if (value)
-            {
-                SetPlayerSelection(usePlayeruBMplay: false, usePlayerLR2body: false, usePlayerBMIIDXView: true);
-                CommitExternalPlayerSettings();
-            }
-            else if (externalPlayerUsePlayerBMIIDXView)
-            {
-                SetPlayerSelection(usePlayeruBMplay: externalPlayerUsePlayeruBMplay, usePlayerLR2body: externalPlayerUsePlayerLR2body, usePlayerBMIIDXView: false);
-            }
-        }
-    }
-
-    public bool UseInternalPlayer
-    {
-        get
-        {
-            return !externalPlayerUsePlayeruBMplay
-                && !externalPlayerUsePlayerLR2body
-                && !externalPlayerUsePlayerBMIIDXView;
-        }
-        set
-        {
-            if (value && !UseInternalPlayer)
-            {
-                SetPlayerSelection(usePlayeruBMplay: false, usePlayerLR2body: false, usePlayerBMIIDXView: false);
-                CommitExternalPlayerSettings();
-            }
-        }
-    }
-
-    private void SetPlayerSelection(bool usePlayeruBMplay, bool usePlayerLR2body, bool usePlayerBMIIDXView)
-    {
-        if (externalPlayerUsePlayeruBMplay == usePlayeruBMplay
-            && externalPlayerUsePlayerLR2body == usePlayerLR2body
-            && externalPlayerUsePlayerBMIIDXView == usePlayerBMIIDXView)
-        {
-            return;
-        }
-        externalPlayerUsePlayeruBMplay = usePlayeruBMplay;
-        externalPlayerUsePlayerLR2body = usePlayerLR2body;
-        externalPlayerUsePlayerBMIIDXView = usePlayerBMIIDXView;
-        RaisePropertyChanged(nameof(UseInternalPlayer));
-        RaisePropertyChanged(nameof(UsePlayeruBMplay));
-        RaisePropertyChanged(nameof(UsePlayerLR2body));
-        RaisePropertyChanged(nameof(UsePlayerBMIIDXView));
-        RaiseValidationStateChanged();
-        RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
     }
 
     public bool IsSaveLR2bodyWindowPosition
@@ -3144,46 +3060,6 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    public bool EstimateOfflineScoreRanking
-    {
-        get
-        {
-            return ApplicationSettings.EstimateOfflineScoreRanking;
-        }
-        set
-        {
-            if (ApplicationSettings.EstimateOfflineScoreRanking == value)
-            {
-                return;
-            }
-            if (value)
-            {
-                if (!ShowUiConfirmation(BeMusicSeeker.Properties.Resources.Msg_confirm_enable_offline_score_ranking_estimation, BeMusicSeeker.Properties.Resources.Warning, MessageBoxImage.Exclamation, MessageBoxButton.OKCancel, "Offline score ranking estimation confirmation"))
-                {
-                    return;
-                }
-            }
-            if (!TryCommitSetting(nameof(EstimateOfflineScoreRanking), (nameof(Settings.EstimateOfflineScoreRanking), value))) { return; }
-            RaisePropertyChanged("EstimateOfflineScoreRanking");
-        }
-    }
-
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent
-    {
-        get
-        {
-            return ApplicationSettings.EnableDownloadLr2IrScoreAndDetectUnsent;
-        }
-        set
-        {
-            if (ApplicationSettings.EnableDownloadLr2IrScoreAndDetectUnsent != value)
-            {
-                if (!TryCommitSetting(nameof(EnableDownloadLr2IrScoreAndDetectUnsent), (nameof(Settings.EnableDownloadLr2IrScoreAndDetectUnsent), value))) { return; }
-                RaisePropertyChanged("EnableDownloadLr2IrScoreAndDetectUnsent");
-            }
-        }
-    }
-
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get
@@ -3236,6 +3112,34 @@ public partial class SettingsDialogViewModel : ViewModel
             {
                 if (!TryCommitSetting(nameof(KeepInstallablePackagesPending), (nameof(Settings.KeepInstallablePackagesPending), value))) { return; }
                 RaisePropertyChanged("KeepInstallablePackagesPending");
+            }
+        }
+    }
+
+    /// <summary>音源が見つからない0ノーツのサブフォルダ譜面を取り込み時に無効化するかを編集し、この項目を保存します。</summary>
+    public bool DisableZeroNoteNestedCharts
+    {
+        get => ApplicationSettings.DisableZeroNoteNestedCharts;
+        set
+        {
+            if (ApplicationSettings.DisableZeroNoteNestedCharts != value)
+            {
+                if (!TryCommitSetting(nameof(DisableZeroNoteNestedCharts), (nameof(Settings.DisableZeroNoteNestedCharts), value))) { return; }
+                RaisePropertyChanged(nameof(DisableZeroNoteNestedCharts));
+            }
+        }
+    }
+
+    /// <summary>取り込み時に、楽曲パッケージの基点で音源充足率が改善するサブフォルダ譜面を基点直下へ移動するかを編集し、この項目を保存します。</summary>
+    public bool MoveNestedChartsWithMissingAudio
+    {
+        get => ApplicationSettings.MoveNestedChartsWithMissingAudio;
+        set
+        {
+            if (ApplicationSettings.MoveNestedChartsWithMissingAudio != value)
+            {
+                if (!TryCommitSetting(nameof(MoveNestedChartsWithMissingAudio), (nameof(Settings.MoveNestedChartsWithMissingAudio), value))) { return; }
+                RaisePropertyChanged(nameof(MoveNestedChartsWithMissingAudio));
             }
         }
     }
@@ -3835,6 +3739,7 @@ public partial class SettingsDialogViewModel : ViewModel
     /// <param name="applicationDataUninstallWorkflow">同じDB所有者で構成した撤去処理。</param>
     /// <param name="schemaDialogs">schema操作の確認と通知を表示する窓口。null は許されません。</param>
     /// <param name="operationAdmission">構成で推定・変更と共有する論理受付。</param>
+    /// <param name="readLongPath">登録ルートの短縮名の警告に使う実名の読取り。省略時は実際のファイルシステムを照会します。</param>
     internal SettingsDialogViewModel(
         ApplicationDatabaseScope databaseScope,
         ISettingsDialogStatePort statePort,
@@ -3861,9 +3766,10 @@ public partial class SettingsDialogViewModel : ViewModel
         Func<OperationModeRestartRequest, Task<bool>> requestOperationModeRestart = null,
         ChartFileOperationSynchronizer operationAdmission = null,
         Action<CustomFolderOutputSettingsSnapshot> publishOutputPlacement = null, Lr2ConfigSession lr2ConfigSession = null, BmsRootRegistrationStore bmsRootRegistrations = null,
-        IUiScheduler uiScheduler = null)
+        IUiScheduler uiScheduler = null, Func<string, string> readLongPath = null)
     {
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
+        this.readLongPath = readLongPath ?? LongPathFileSystem.TryReadLongPath;
         SettingsDialogViewModel settingDialogViewModel = this;
         this.lr2ConfigSession = lr2ConfigSession ?? new Lr2ConfigSession();
         this.operationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
@@ -4000,6 +3906,7 @@ public partial class SettingsDialogViewModel : ViewModel
         InitializeSectionEditors();
         ResetLr2PlayHistorySchemaStatus();
         deficiencies = BuildDeficiencies();
+        shortNameRootWarnings = BuildShortNameRootWarnings();
         this.operationAdmission.AvailabilityChanged += SettingsOperationAvailabilityChanged;
         this.customFolderOutputPort.OutputOperationAvailabilityChanged += SettingsOperationAvailabilityChanged;
         // 候補と表示状態の構築成功後だけ接続し、未完成の画面を共有storeへ残しません。

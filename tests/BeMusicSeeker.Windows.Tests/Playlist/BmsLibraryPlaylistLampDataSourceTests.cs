@@ -5,6 +5,7 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using static BeMusicSeeker.TestSupport.Components.ChartInfoComponentTestSupport;
@@ -22,6 +23,103 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
 
+    /// <summary>
+    /// BMZのDBを移動しても公開済みの組で過去日を集計でき、次の明示捕捉は再公開した成績・履歴と現在の所属・所持を使います。
+    /// 日付操作でDBを読む誤り、最新と履歴の混在、開いた時点の所属を使い続ける誤りを検出します。
+    /// </summary>
+    /// <remarks>既存のデータ源とcomposition resolverを使い、専有SQLite、通常のスコア再読込み、捕捉の実Taskを通します。</remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public void CaptureAsync_bmzRecapturesPublishedScoresHistoryAndMembership()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var fixture = new BmzPlayHistoryTestFixture(workspace);
+        const string chart = BmzPlayHistoryTestFixture.ChartSha256;
+        const string partial = BmzPlayHistoryTestFixture.LampOnlySha256;
+        string unplayed = new('f', 64);
+        DateTime firstDay = new(2024, 3, 15);
+        WithComposedResolver((viewModel, settings, root, songDbPath) =>
+        {
+            ApplicationDatabaseScope scope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
+            using (SQLiteConnectionEx db = scope.OpenProviderConnection(fixture.ScoreDbPath))
+            {
+                db.Execute("UPDATE score_history SET played_at = ? WHERE id >= 901", LocalNoonUnixSeconds(firstDay.AddDays(10)));
+                db.Execute("""
+                    UPDATE score_history SET played_at = ?, clear_type = 'Easy', ex_score = 80, fast_pgreat = 40,
+                        old_clear_type = NULL, old_ex_score = NULL WHERE id = 10
+                    """, LocalNoonUnixSeconds(firstDay));
+            }
+            settings.ScoreSource = ActiveScoreSource.Bmz;
+            settings.BmzDataDirectory = fixture.DataDirectory;
+            settings.BmzProfileId = BmzPlayHistoryTestFixture.ProfileId;
+            var library = new TestBmsLibrary(scope, songDbPath, settings: settings) { BmsCharts = [] };
+            try
+            {
+                TestBmsPlaylist playlist = CreateScorePlaylist(scope, songDbPath, null, chart, partial);
+                var source = new BmsLibraryPlaylistLampDataSource(playlist, library, viewModel.ResolvePlaylistLampHistoricalScoreSourceContext);
+                library.InitializeScoresOnly(null);
+                PlaylistLampAggregationRequest first = CaptureOnDispatcher(source, null);
+                Assert.AreEqual(PlaylistLampHistoricalSnapshotStatus.Latest, first.HistoricalStatus);
+                Assert.AreEqual(ActiveScoreSource.Bmz, first.ScoreSnapshot.Source);
+                Assert.AreEqual(ClearType.HARD, first.ScoreSnapshot.ScoresBySha256[chart].Clear);
+                Assert.AreEqual(RankType.A, first.ScoreSnapshot.ScoresBySha256[chart].Rank);
+                Assert.IsNull(first.ScoreSnapshot.ScoresBySha256[partial].Rank);
+                Assert.IsNull(first.ScoreSnapshot.ScoresBySha256[partial].ExScore);
+
+                string movedScoreDb = fixture.ScoreDbPath + ".moved";
+                string movedLibraryDb = fixture.LibraryDbPath + ".moved";
+                File.Move(fixture.ScoreDbPath, movedScoreDb);
+                File.Move(fixture.LibraryDbPath, movedLibraryDb);
+                PlaylistLampAggregationRequest earlier = CaptureOnDispatcher(source, firstDay);
+                AssertHistoricalScore(earlier, chart, ClearType.EASY, 80, 120);
+                Assert.AreEqual(firstDay, earlier.HistoricalDateRange.EarliestLocalDate);
+                Assert.IsNull(earlier.ScoreSnapshot.ScoresBySha256[partial].HasPlayed);
+                Assert.IsFalse(earlier.Entries.Any(entry => entry.IsOwned));
+
+                File.Move(movedScoreDb, fixture.ScoreDbPath);
+                File.Move(movedLibraryDb, fixture.LibraryDbPath);
+                using (SQLiteConnectionEx db = scope.OpenProviderConnection(fixture.ScoreDbPath))
+                {
+                    db.Execute("UPDATE score_history SET clear_type = 'Normal', ex_score = 120, fast_pgreat = 60 WHERE id = 10");
+                    db.Execute("""
+                        UPDATE score_best SET clear_type = 'FullCombo', ex_score = 200
+                        WHERE chart_sha256 = ? AND ln_policy = 'AutoCn' AND rule_mode = 'Beatoraja' AND double_option = 'Off'
+                        """, chart);
+                    db.Execute("""
+                        UPDATE score_best SET clear_type = 'NoPlay', ex_score = 160
+                        WHERE chart_sha256 = ? AND ln_policy = 'ForceLn' AND rule_mode = 'Beatoraja' AND double_option = 'Off'
+                        """, partial);
+                }
+                library.InitializeScoresOnly(null);
+                library.BmsCharts = [CreateLibraryFile(Path.Combine(root, "owned.bms"), new string('1', 32), chart)];
+                BMSTable table = playlist.BMSTables.Single();
+                using (table.ReaderWriterLock.GetWriterGuard())
+                {
+                    BMSTableEntry additional = CreateEntry(null, unplayed);
+                    additional.folder = "scores";
+                    table.entries = [.. table.entries, additional];
+                }
+
+                PlaylistLampAggregationRequest updated = CaptureOnDispatcher(source, firstDay.AddDays(1));
+                AssertHistoricalScore(updated, chart, ClearType.CLEAR, 120, 120);
+                Assert.AreEqual(3, updated.Entries.Count);
+                Assert.IsTrue(updated.Entries.Single(entry => entry.ScoreSha256 == chart).IsOwned);
+
+                PlaylistLampAggregationRequest latest = CaptureOnDispatcher(source, null);
+                Assert.AreEqual(PlaylistLampHistoricalSnapshotStatus.Latest, latest.HistoricalStatus);
+                Assert.AreEqual(ClearType.FC, latest.ScoreSnapshot.ScoresBySha256[chart].Clear);
+                Assert.AreEqual(RankType.AA, latest.ScoreSnapshot.ScoresBySha256[chart].Rank);
+                PlaylistLampScore explicitNoPlay = latest.ScoreSnapshot.ScoresBySha256[partial];
+                Assert.AreEqual(ClearType.NO_PLAY, explicitNoPlay.Clear);
+                Assert.AreEqual(RankType.AA, explicitNoPlay.Rank);
+                Assert.AreEqual(true, explicitNoPlay.HasPlayed);
+                AssertHistoricalScore(earlier, chart, ClearType.EASY, 80, 120);
+                Assert.AreEqual(2, earlier.Entries.Count);
+            }
+            finally { library.RequestShutdown("bmz-lamp-source-cleanup"); }
+        });
+    }
+
     /// <summary>現在成績の捕捉直後に同種のBを公開しても、履歴あり・なし双方の成績とノーツ・日付範囲をAで揃え、次の要求だけBへ更新します。取得元の混在と旧入力の書換えを検出します。</summary>
     /// <remarks>実SQLite・通常のスコア公開・標準compositionの実resolverを接続します。Windowは作らず、表示と要求世代の保証は既存Viewerテストへ分担します。</remarks>
     [TestMethod]
@@ -34,7 +132,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
             string h1 = new('1', 64), h2 = new('2', 64), outside = new('3', 64);
             string pathA = CreateBeatorajaSource(Path.Combine(root, "A"), h1, h2, outside, 100, 180, 80, ClearType.CLEAR, ClearType.CLEAR, 150, new DateTime(2026, 8, 1));
             string pathB = CreateBeatorajaSource(Path.Combine(root, "B"), h1, h2, outside, 200, 360, 240, ClearType.HARD, ClearType.HARD, 100, new DateTime(2026, 8, 10));
-            settings.UseBeatorajaScoreDb = true;
+            settings.ScoreSource = ActiveScoreSource.Beatoraja;
             settings.BeatorajaScoreDbPath = pathA;
             var library = new TestBmsLibrary(databaseScope, songDbPath, settings: settings) { BmsCharts = [] };
             try
@@ -90,7 +188,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
         {
             ApplicationDatabaseScope databaseScope = MainWindowViewModelTestFactory.GetComposition(viewModel).DatabaseScope;
             string h1 = new('1', 64), h2 = new('2', 64);
-            settings.UseBeatorajaScoreDb = true;
+            settings.ScoreSource = ActiveScoreSource.Beatoraja;
             settings.BeatorajaScoreDbPath = CreateBeatorajaSource(root, h1, h2, new string('3', 64), 100, 180, 80, ClearType.CLEAR, ClearType.CLEAR, 150, new DateTime(2026, 8, 1));
             var library = new TestBmsLibrary(databaseScope, songDbPath, settings: settings) { BmsCharts = [] };
             int workCount = 0, notificationCount = 0;
@@ -133,11 +231,11 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
         });
     }
 
-    /// <summary>LR2のA公開後に最新設定を連携OFF・別パスへ変えても、Aの連携履歴・成績・日付範囲を使います。捕捉済みLR2取得元を最新設定で無効化する誤りを検出します。</summary>
+    /// <summary>LR2のA公開後に通常成績の取得元を変更し、連携をOFFにしてパスを変えても、Aの連携履歴・成績・日付範囲を使います。捕捉済みLR2取得元を最新設定で無効化する誤りを検出します。</summary>
     /// <remarks>正常トリガーを導入した実LR2 DBと実resolverを接続し、旧値欠落など詳細な巻戻し規則は既存履歴スナップショットテストへ分担します。</remarks>
     [TestMethod]
     [DoNotParallelize]
-    public void CaptureAsync_keepsCapturedLr2SourceAfterLatestSettingsDisableLink()
+    public void CaptureAsync_keepsCapturedLr2SourceAfterSettingsSwitchAwayFromLr2()
     {
         WithComposedResolver((viewModel, settings, root, songDbPath) =>
         {
@@ -163,6 +261,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
                 library.InitializeScoresOnly(null);
                 var source = new BmsLibraryPlaylistLampDataSource(CreateScorePlaylist(databaseScope, songDbPath, hash), library, snapshot =>
                 {
+                    settings.ScoreSource = ActiveScoreSource.Bmz;
                     settings.OperationModeLR2DB = false;
                     settings.LR2RootPath = Path.Combine(root, "B");
                     PlaylistLampHistoricalScoreSourceContext context = viewModel.ResolvePlaylistLampHistoricalScoreSourceContext(snapshot);
@@ -187,7 +286,7 @@ public sealed class BmsLibraryPlaylistLampDataSourceTests
             Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
             {
                 values.OperationModeLR2DB = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.BeatorajaRootPath = string.Empty;
             });
             MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create(settings);

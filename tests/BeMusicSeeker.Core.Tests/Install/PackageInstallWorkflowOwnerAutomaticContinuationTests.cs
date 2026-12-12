@@ -205,12 +205,15 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         }
     }
 
-    /// <summary>通常発見したrootと子の全hash未所持packageを共有事前集約から逆引き推定し、root同梱と子候補の和集合で階層を保って導入・DB確定します。</summary>
+    /// <summary>子譜面の移動を切ると、全譜面が未所持のパッケージを作品直下の同梱音源と候補先の子音源で照合し、階層を保って導入します。既定の移動が有効なら作品直下の音源だけで充足し、導入可能な作品を保留する設定に従って自動推定へ送らず登録します。</summary>
     [TestMethod]
-    public async Task AutomaticContinuation_NestedUnownedPackageUsesPlacedResourceRequests()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AutomaticContinuation_NestedUnownedPackageUsesPlacedResourceRequests(bool useDefaultMove)
     {
         var databaseScope = new ApplicationDatabaseScope();
         await using var fixture = new AutomaticContinuationFixture(databaseScope, true, false, destinationSounds: [Path.Combine("sub", "kick.wav")]);
+        if (!useDefaultMove) { fixture.Options = fixture.Options with { MoveNestedChartsWithMissingAudio = false }; }
         string source = fixture.WriteInput("Input", "root.bms", "unowned-root");
         string childDirectory = fixture.WriteInput(Path.Combine("Input", "sub"), "child.bms", "unowned-child");
         string[] sourceCharts = [Path.Combine(source, "root.bms"), Path.Combine(childDirectory, "child.bms")];
@@ -225,10 +228,31 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         await fixture.Owner.WaitForIdleAsync();
 
         Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+        if (useDefaultMove)
+        {
+            string moved = Path.Combine(source, "child.bms");
+            Assert.IsFalse(File.Exists(sourceCharts[1]));
+            CollectionAssert.AreEqual(sourceBytes[0], File.ReadAllBytes(sourceCharts[0]));
+            CollectionAssert.AreEqual(sourceBytes[1], File.ReadAllBytes(moved));
+            ChartPackage pending = fixture.Library.ChartPackagesPending.Single();
+            Assert.AreEqual(source, pending.path);
+            CollectionAssert.AreEquivalent(new[] { sourceCharts[0], moved }, pending.ChartEntries.Select(entry => entry.Chart.Path).ToArray());
+            ChartFile child = pending.ChartEntries.Single(entry => entry.Chart.Path == moved).Chart;
+            Assert.AreEqual(1, child.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
+            Assert.AreEqual(1, child.ResourceHealthMaintenanceSnapshot.WavFilesExisting);
+            Assert.IsFalse(child.Warnings.Any(warning => warning.Kind is ChartWarningKind.NestedChartFileInPackage or ChartWarningKind.ResourceWavMissing));
+            Assert.IsEmpty(fixture.Observer.PreparedPaths);
+            Assert.IsEmpty(fixture.Library.ChartPackagesInstalled);
+            Assert.AreEqual(ownedHash, fixture.Library.BmsCharts.Single().Md5);
+            Assert.AreEqual(ownedHash, db.Table<LR2SongDB.song>().Single().hash);
+            Assert.AreEqual(source, db.Table<LR2SongDBExtended.install>().Single().path);
+            return;
+        }
+
         Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
         Assert.AreEqual(1, fixture.Library.ChartPackagesInstalled.Count);
         string[] destinations = [Path.Combine(fixture.Destination, "root.bms"), Path.Combine(fixture.Destination, "sub", "child.bms")];
-        using LR2SongDBExtended db = new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
         for (int index = 0; index < destinations.Length; index++)
         {
             CollectionAssert.AreEqual(sourceBytes[index], File.ReadAllBytes(destinations[index]));
@@ -622,6 +646,60 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.AreEqual(installPath, row.path);
             Assert.AreEqual(installDeleteParent, row.delete_parent);
         }
+    }
+
+    /// <summary>管理出力と交差して子譜面の整理を拒否した後、独立作品の再生停止中にPを解放しても、拒否作品は元配置のまま保留・未処理となり、同じ取込みの推定・導入へ進みません。</summary>
+    [TestMethod]
+    public async Task AutomaticContinuation_RegistersBusyNestedPackageWithoutEstimationAfterPlaylistRelease()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(databaseScope, true, false, holdPlayback: true, nestedAudio: true);
+        string managed = Path.Combine(fixture.Root, "Managed");
+        string source = Path.Combine(managed, "Crossing");
+        string subfolder = fixture.WriteInput(Path.Combine("Managed", "Crossing", "sub"), "new.bms", "new");
+        string chart = Path.Combine(subfolder, "new.bms");
+        byte[] original = File.ReadAllBytes(chart);
+        File.Copy(Path.Combine(fixture.Destination, "owned.bms"), Path.Combine(source, "owned.bms"));
+        File.WriteAllBytes(Path.Combine(source, "sound.wav"), [1]);
+        string normal = fixture.WriteInput("Independent", "independent.bms", "independent");
+        File.WriteAllText(Path.Combine(normal, "independent.bms"), CreateValidBmsText("Independent"), Encoding.ASCII);
+        File.WriteAllBytes(Path.Combine(normal, "sound.wav"), [2]);
+        await fixture.InitializeAsync();
+        fixture.Options = fixture.CreateOptions(true, false, keepNewPending: false, lr2: true, managed: managed);
+
+        Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out IDisposable held));
+        Task idle;
+        try
+        {
+            Assert.IsTrue(fixture.Owner.Enqueue([source, normal]));
+            idle = fixture.Owner.WaitForIdleAsync();
+            await Task.WhenAny(fixture.PlaybackEntered.Task, idle);
+            Assert.IsTrue(fixture.PlaybackEntered.Task.IsCompletedSuccessfully);
+            Assert.IsFalse(idle.IsCompleted);
+        }
+        finally
+        {
+            held.Dispose();
+            fixture.ReleasePlayback.TrySetResult();
+        }
+        await idle;
+
+        Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        Assert.IsNotNull(fixture.Result);
+        Assert.IsFalse(fixture.Result.HasRequiredFailure);
+        ChartPackage pending = fixture.Library.ChartPackagesPending.Single();
+        Assert.AreEqual(source, pending.path);
+        Assert.AreSame(pending, fixture.Result.UnprocessedPackages.Single());
+        ChartFile child = pending.ChartEntries.Single(entry => entry.Chart.Path == chart).Chart;
+        Assert.IsTrue(child.Warnings.Any(warning => warning.Kind == ChartWarningKind.NestedChartFileInPackage));
+        Assert.IsTrue(child.Warnings.Any(warning => warning.Kind == ChartWarningKind.ResourceWavMissing));
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(chart));
+        Assert.IsFalse(File.Exists(Path.Combine(source, "new.bms")));
+        Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "sub", "new.bms")));
+        Assert.IsEmpty(fixture.Observer.PreparedPaths);
+        Assert.IsNull(fixture.Result.EstimatedInstallReceipt);
+        Assert.AreEqual(1, fixture.Playback.StopCount);
+        Assert.IsTrue(File.Exists(Path.Combine(fixture.LibraryRoot, "Independent", "independent.bms")));
     }
 
     /// <summary>交差するXだけをBusyで保留し、独立A/Bを一バッチで確定します。未処理を警告し、P解放後にXを再実行しません。</summary>

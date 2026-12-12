@@ -35,7 +35,7 @@ internal sealed class PlayHistoryVirtualView : IList, IChartListViewMetadata, IC
 
     /// <summary>同じ譜面の別プレイを区別する取得時のraw record参照を返します。</summary>
     public object GetSelectionIdentity(int index) => index >= 0 && index < rows.Count
-        ? (object)rows[index].Raw ?? rows[index].BeatorajaRaw : null;
+        ? rows[index].RawIdentity : null;
 
     /// <summary>残っている同じプレイだけを復元し、消失した行を旧添字へ移しません。</summary>
     public int IndexOfSelectionIdentity(object identity)

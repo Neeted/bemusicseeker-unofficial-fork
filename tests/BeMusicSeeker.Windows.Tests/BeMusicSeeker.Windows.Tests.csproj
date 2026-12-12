@@ -15,6 +15,9 @@
     <None Update="TestData/audio/*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="TestData/video/*.avi;TestData/video/*.m1v;TestData/video/*.mp4;TestData/video/*.mpg;TestData/video/*.webm;TestData/video/*.wmv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <ProjectReference Include="../BeMusicSeeker.TestSupport/BeMusicSeeker.TestSupport.csproj" />
     <ProjectReference Include="../../BeMusicSeeker/BeMusicSeeker.csproj" />
   </ItemGroup>

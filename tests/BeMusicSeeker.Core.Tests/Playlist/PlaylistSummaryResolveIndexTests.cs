@@ -158,8 +158,7 @@ public sealed class PlaylistSummaryResolveIndexTests
                 OperationModeLR2DB = false,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -298,8 +297,7 @@ public sealed class PlaylistSummaryResolveIndexTests
                 OperationModeLR2DB = false,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };

@@ -20,7 +20,7 @@ internal sealed class PlaylistCustomFolderOutputOwner
 {
     private readonly Func<CustomFolderOutputSettingsSnapshot> settingsProvider;
 
-    private readonly Func<BMSTable, CustomFolderOutputSettingsSnapshot, IReadOnlyList<CustomFolderDefinition>> definitionsProvider;
+    private readonly Func<BMSTable, IReadOnlyList<CustomFolderDefinition>> definitionsProvider;
 
     private readonly Func<BMSTable, CustomFolderOutputSettingsSnapshot, string> outputDirectoryResolver;
 
@@ -33,10 +33,11 @@ internal sealed class PlaylistCustomFolderOutputOwner
     private readonly Func<IReadOnlyCollection<string>> registeredRootsProvider;
 
     /// <summary>確定プレイリストの定義と物理出力を接続します。公開登録はmaterialization開始で一回捕捉し、必要親のmetadata取得と同じDB同期入力へ渡します。</summary>
+    /// <param name="definitionsProvider">確定済みの表から出力するフォルダ定義を生成します。</param>
     /// <param name="registeredRootsProvider">構成所有者が公開する登録値。未提供の独立構成には登録ルートを追加せず、管理基点だけを使います。</param>
     internal PlaylistCustomFolderOutputOwner(
         Func<CustomFolderOutputSettingsSnapshot> settingsProvider,
-        Func<BMSTable, CustomFolderOutputSettingsSnapshot, IReadOnlyList<CustomFolderDefinition>> definitionsProvider,
+        Func<BMSTable, IReadOnlyList<CustomFolderDefinition>> definitionsProvider,
         Func<BMSTable, CustomFolderOutputSettingsSnapshot, string> outputDirectoryResolver,
         Func<IEnumerable<string>, string, CustomFolderOutputPhysicalSurface> physicalSurfaceResolver,
         Func<string, BMSTable, CustomFolderOutputSettingsSnapshot, IReadOnlyCollection<string>> directoryRowGenerationScopesProvider,
@@ -63,8 +64,7 @@ internal sealed class PlaylistCustomFolderOutputOwner
             : outputDirectoryOverride;
         IReadOnlyList<string> relativeFilePaths = Lr2ManagedCustomFolderOutputLayout.CreateRelativeFilePaths(
             table,
-            Lr2ManagedCustomFolderOutputLayout.CreateCountsFromLoadedTable(table),
-            settings.EnableDownloadLr2IrScoreAndDetectUnsent);
+            Lr2ManagedCustomFolderOutputLayout.CreateCountsFromLoadedTable(table));
         var files = new List<CustomFolderOutputFileProjection>();
         foreach (string relativeFilePath in relativeFilePaths ?? [])
         {
@@ -105,7 +105,7 @@ internal sealed class PlaylistCustomFolderOutputOwner
         string outputDirectory = string.IsNullOrWhiteSpace(outputDirectoryOverride)
             ? outputDirectoryResolver(table, settings)
             : outputDirectoryOverride;
-        IReadOnlyList<CustomFolderDefinition> definitions = OrderDefinitions(definitionsProvider(table, settings));
+        IReadOnlyList<CustomFolderDefinition> definitions = OrderDefinitions(definitionsProvider(table));
         var files = new List<CustomFolderOutputFileProjection>();
         var nextFileIndexByDirectory = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (CustomFolderDefinition definition in definitions)
@@ -325,7 +325,8 @@ internal sealed class PlaylistCustomFolderOutputOwner
         return result;
     }
 
-    internal CustomFolderOutputPhysicalMtimeSignatureIndex CreatePhysicalMtimeSignatureIndex(
+    /// <summary>一括取得した物理ファイルと所有範囲から表ごとの更新時刻の署名を計算します。</summary>
+    internal static CustomFolderOutputPhysicalMtimeSignatureIndex CreatePhysicalMtimeSignatureIndex(
         IEnumerable<string> outputDirectories,
         CustomFolderOutputPhysicalSurface physicalSurface,
         IEnumerable<string> ownerBoundaryDirectories = null)

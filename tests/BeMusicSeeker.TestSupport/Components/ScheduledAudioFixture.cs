@@ -1,6 +1,7 @@
 using System.Text;
 using BeMusicSeeker.Models;
 using ManagedBass;
+using ManagedBass.Mix;
 using Ribbit.BMS;
 using Ribbit.Media;
 using Ribbit.Media.Audio;
@@ -164,6 +165,12 @@ internal static class ScheduledAudioFixture
             inner.GetSampleRateConversion(sourceHandle, out quality);
 
         public bool SetMatrix(int sourceHandle, float[,] matrix) => inner.SetMatrix(sourceHandle, matrix);
+
+        public bool SetMatrixTransition(int sourceHandle, float[,] matrix, float seconds) =>
+            inner.SetMatrixTransition(sourceHandle, matrix, seconds);
+
+        public bool SetVolumeEnvelope(int sourceHandle, MixerNode[] nodes) =>
+            inner.SetVolumeEnvelope(sourceHandle, nodes);
 
         public bool RemoveChannel(int sourceHandle)
         {

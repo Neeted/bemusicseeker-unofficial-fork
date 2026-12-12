@@ -187,7 +187,7 @@ public sealed class AudioMixerPerformanceTests
     }
 
     /// <summary>
-    /// 高密度の短長音・再発音・同一音源aliasを速度50の予約と実tempo出力へ通し、aliasの音源共有・予約失敗なし・handle回収を確認しつつ処理分布を記録する。
+    /// 高密度の短長音・再発音・同一音源aliasを速度50の予約と、ピッチ・2系統音量を有効にした実tempo出力へ通し、aliasの音源共有・予約失敗なし・handle回収を確認しつつ処理分布を記録する。
     /// </summary>
     /// <remarks>本番の実BASS/BASSmix・無音機器graphを使う明示性能測定。共有native sessionと静的音声設定の所有のため非並列とし、生成・初期化を測定外へ保つ。固定時間の合否は設けない。</remarks>
     [TestMethod]
@@ -195,6 +195,9 @@ public sealed class AudioMixerPerformanceTests
     public void BmsRealtimeLookAheadWorkload_ReportsMarginTimingVoiceAndSharedPcmMetrics()
     {
         const int pullFrames = 1024;
+        const int tempoPitch = -3;
+        const int keyVolume = 75;
+        const int bgmVolume = 65;
         SampleRate previousFrequency = BassAudioPlayer.Frequency;
         SampleFormat previousFormat = BassAudioPlayer.Format;
         float previousDefaultVolume = BassAudioPlayer.DefaultVolume;
@@ -245,7 +248,8 @@ public sealed class AudioMixerPerformanceTests
                 [1, 5],
                 [2, 6],
                 [3, 4],
-                [1, 2, 3, 4, 5, 6]
+                // #01との重複を一部除き、元の発音数と時刻を保ったままBGMを作る。
+                [1, 0, 3, 4, 0, 6]
             ];
             const int measureCount = 3;
             const int objectCount = 96;
@@ -306,6 +310,7 @@ public sealed class AudioMixerPerformanceTests
             player.LoadResources();
             Assert.AreEqual(48000, player.AudioSchedule.SampleRate);
             Assert.IsTrue(player.AudioSchedule.Events.Count > 1000);
+            Assert.AreEqual(2, player.AudioSchedule.Events.Select(item => item.Role).Distinct().Count());
             Assert.AreSame(player.AudioResourcesByIndex[1]!.Audio, player.AudioResourcesByIndex[5]!.Audio);
             Assert.AreSame(player.AudioResourcesByIndex[2]!.Audio, player.AudioResourcesByIndex[6]!.Audio);
 
@@ -324,7 +329,7 @@ public sealed class AudioMixerPerformanceTests
                 new BassMixerSourceNativeBoundary(),
                 player.Duration,
                 segmentStartSongFrame: 0,
-                playbackRate: 1f,
+                playbackRate: 50f,
                 generation: 23,
                 directVoices: player.DirectVoices);
             BmsScheduledAudioMixer scheduledMixer = scheduler.ScheduledMixerDiagnostics;
@@ -348,7 +353,6 @@ public sealed class AudioMixerPerformanceTests
                 nativeLockDistribution.Add(nativeLockTotal);
             }
 
-            scheduler.ApplyPlaybackRate(50f, static () => { });
             int scheduledMixerHandle = session.MixerHandle;
             var renderer = new AudioPcmRenderer(scheduledMixerHandle, 48000, 8);
             int[] scheduledInputPullPattern = [31, 509, 97, 1703, 251, 2048];
@@ -418,7 +422,7 @@ public sealed class AudioMixerPerformanceTests
 
             ownedSession.MixerHandle = originalMixer;
             tempoChangeRequested = true;
-            BassAudioPlayer.SetBmsTempoChange(50f);
+            BassAudioPlayer.SetBmsTempoChange(50f, tempoPitch);
             int tempoOutputHandle = BassAudioPlayer.OutputMixerHandle;
             Assert.AreNotEqual(0, tempoOutputHandle);
             // 入力mixerを8channelから2channelへ戻したため、直接合成の表も同じ形式で作り直す。
@@ -433,30 +437,37 @@ public sealed class AudioMixerPerformanceTests
                 segmentStartSongFrame: 0,
                 playbackRate: 50f,
                 generation: 24,
-                directVoices: tempoVoices);
+                directVoices: tempoVoices,
+                pitch: tempoPitch,
+                busVolumes: (keyVolume, bgmVolume));
             var tempoRenderer = new AudioPcmRenderer(tempoOutputHandle, 48000, 2);
             float[] tempoPcm = new float[pullFrames * 2];
             long tempoRenderedFrames = 0;
             long tempoInputFramesConsumed = 0;
-            long tempoInputReadAheadFrames = Math.Max(
-                4096,
-                checked((long)Math.Ceiling(33d * 50d * 48000d / 1000d)));
+            long maximumTempoExtraInputFrames = 0;
+            var tempoTickTicks = new List<long>();
+            var tempoWallWatch = Stopwatch.StartNew();
             long tempoFramesForDuration = checked((long)Math.Ceiling(durationSongFrames / 50d));
             long tempoAllocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
             while (tempoRenderedFrames < tempoFramesForDuration)
             {
+                long tickStarted = Stopwatch.GetTimestamp();
                 tempoScheduler.TickWithoutNullOutputAdvance();
+                tempoTickTicks.Add(Stopwatch.GetTimestamp() - tickStarted);
                 maximumTrackedHandleCount = Math.Max(maximumTrackedHandleCount, session.OwnedStreamCount);
 
                 long mixerPositionBefore = GetMixerFrame(session, 2);
                 int requestedTempoFrames = (int)Math.Min(pullFrames, tempoFramesForDuration - tempoRenderedFrames);
                 AudioPcmReadResult read = tempoRenderer.ReadFrames(tempoPcm, requestedTempoFrames);
                 long mixerPositionAfter = GetMixerFrame(session, 2);
-                tempoInputFramesConsumed += mixerPositionAfter - mixerPositionBefore;
+                long consumed = mixerPositionAfter - mixerPositionBefore;
+                tempoInputFramesConsumed += consumed;
+                maximumTempoExtraInputFrames = Math.Max(maximumTempoExtraInputFrames, consumed - requestedTempoFrames * 50L);
                 tempoRenderedFrames += read.FramesRead;
                 Assert.AreEqual(requestedTempoFrames, read.FramesRead);
             }
             tempoScheduler.TickWithoutNullOutputAdvance();
+            tempoWallWatch.Stop();
             long tempoManagedAllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - tempoAllocatedBefore;
             tempoScheduler.Dispose();
             tempoScheduler = null;
@@ -466,7 +477,7 @@ public sealed class AudioMixerPerformanceTests
             Assert.AreEqual(baselineOwnedHandleCount, afterCleanupHandleCount);
 
             TestContext.WriteLine(
-                $"condition: workload=high-density-short-long-retrigger-alias, events={player.AudioSchedule.Events.Count}, measures={measureCount}, objectSlotsPerChannel={objectCount}, sourceRates=44100,48000, outputRate=48000, scheduledSongFrames={durationSongFrames}, scheduledInputChannels=8, actualScheduledMixerThreads={actualScheduledMixerThreadCount}, requestedRealtimeMixerThreads={realtimeMixerThreadCount}, actualTempoOutputChannels=2, playbackRateForLookAhead=50, tempoPhase=production-stereo-scheduler, tempoOutputRendered=true, tempoOutputHandle={tempoOutputHandle}, tempoFramesForDuration={tempoFramesForDuration}, tempoInputReadAheadFrames={tempoInputReadAheadFrames}, tempoRenderedFrames={tempoRenderedFrames}, tempoInputFramesConsumed={tempoInputFramesConsumed}, tempoManagedAllocatedBytes={tempoManagedAllocatedBytes}, callbackPullFrames={pullFrames}, scheduledInputPullPattern={string.Join('+', scheduledInputPullPattern)}, sharedDecodedPcmBytes={sharedDecodedPcmBytes}, pcmCopiedPerVoiceBytes=0, FloatWaveSourceBackingPayloadPerMonoVoiceBytes={80 + sizeof(int)}, managedAllocatedBytes={managedAllocatedBytes}, managedAllocatedBytesPerPreparedVoice={(double)managedAllocatedBytes / preparedVoices:F2}, minimumReservationMarginFrames={minimumMarginFrames}, preparationCount={scheduledMixer.PreparationOperationCount}, preparationTicks={scheduledMixer.PreparationTicks}, preparationDistribution={DescribeDistribution(prepareDistribution)}, commitCount={scheduledMixer.CommitOperationCount}, commitTicks={scheduledMixer.CommitTicks}, commitDistribution={DescribeDistribution(commitDistribution)}, maximumCommitTicks={maximumCommitTicks}, nativeLockTicks={scheduledMixer.NativeLockTicks}, nativeLockDistribution={DescribeDistribution(nativeLockDistribution)}, maximumNativeLockTicks={maximumNativeLockTicks}, maximumReservationTickTicks={maximumReservationTicks}, maximumControlIntervalTicks={maximumTickIntervalTicks}, preparedNativeVoices={preparedVoices}, reservedLogicalVoices={scheduledMixer.ReservedLogicalVoiceCount}, directVoiceWaves={player.DirectVoices!.WaveCount}, retiredVoices={retiredVoices}, maximumReservedVoices={maximumReservedVoices}, maximumActiveVoices={maximumActiveVoices}, sessionTrackedHandlesBaseline={baselineOwnedHandleCount}, sessionTrackedHandlesPeak={maximumTrackedHandleCount}, sessionTrackedHandlesAfterPlayback={afterPlaybackHandleCount}, sessionTrackedHandlesAfterCleanup={afterCleanupHandleCount}, renderedFrames={renderedFrames}, preparationFailures={preparationFailures}, commitFailures={commitFailures}, callbackFailure={session.HasCallbackOutputFailure}, underruns=0 (reservation failures abort this measurement), timingSource=Stopwatch ticks, noFixedPerformanceThreshold=true.");
+                $"condition: workload=high-density-short-long-retrigger-alias, events={player.AudioSchedule.Events.Count}, measures={measureCount}, objectSlotsPerChannel={objectCount}, sourceRates=44100,48000, outputRate=48000, scheduledSongFrames={durationSongFrames}, scheduledInputChannels=8, actualScheduledMixerThreads={actualScheduledMixerThreadCount}, requestedRealtimeMixerThreads={realtimeMixerThreadCount}, actualTempoOutputChannels=2, playbackRateForLookAhead=50, tempoPhase=production-stereo-scheduler, tempoPitchSemitones={tempoPitch}, keyVolume={keyVolume}, bgmVolume={bgmVolume}, tempoOutputRendered=true, tempoOutputHandle={tempoOutputHandle}, tempoFramesForDuration={tempoFramesForDuration}, maximumTempoExtraInputFrames={maximumTempoExtraInputFrames}, tempoWallMs={tempoWallWatch.Elapsed.TotalMilliseconds:F3}, tempoReservationPerTick={DescribeDistribution(tempoTickTicks)}, tempoRenderedFrames={tempoRenderedFrames}, tempoInputFramesConsumed={tempoInputFramesConsumed}, tempoManagedAllocatedBytes={tempoManagedAllocatedBytes}, callbackPullFrames={pullFrames}, scheduledInputPullPattern={string.Join('+', scheduledInputPullPattern)}, sharedDecodedPcmBytes={sharedDecodedPcmBytes}, pcmCopiedPerVoiceBytes=0, FloatWaveSourceBackingPayloadPerMonoVoiceBytes={80 + sizeof(int)}, managedAllocatedBytes={managedAllocatedBytes}, managedAllocatedBytesPerPreparedVoice={(double)managedAllocatedBytes / preparedVoices:F2}, minimumReservationMarginFrames={minimumMarginFrames}, preparationCount={scheduledMixer.PreparationOperationCount}, preparationTicks={scheduledMixer.PreparationTicks}, preparationDistribution={DescribeDistribution(prepareDistribution)}, commitCount={scheduledMixer.CommitOperationCount}, commitTicks={scheduledMixer.CommitTicks}, commitDistribution={DescribeDistribution(commitDistribution)}, maximumCommitTicks={maximumCommitTicks}, nativeLockTicks={scheduledMixer.NativeLockTicks}, nativeLockDistribution={DescribeDistribution(nativeLockDistribution)}, maximumNativeLockTicks={maximumNativeLockTicks}, maximumReservationTickTicks={maximumReservationTicks}, maximumControlIntervalTicks={maximumTickIntervalTicks}, preparedNativeVoices={preparedVoices}, reservedLogicalVoices={scheduledMixer.ReservedLogicalVoiceCount}, directVoiceWaves={player.DirectVoices!.WaveCount}, retiredVoices={retiredVoices}, maximumReservedVoices={maximumReservedVoices}, maximumActiveVoices={maximumActiveVoices}, sessionTrackedHandlesBaseline={baselineOwnedHandleCount}, sessionTrackedHandlesPeak={maximumTrackedHandleCount}, sessionTrackedHandlesAfterPlayback={afterPlaybackHandleCount}, sessionTrackedHandlesAfterCleanup={afterCleanupHandleCount}, renderedFrames={renderedFrames}, preparationFailures={preparationFailures}, commitFailures={commitFailures}, callbackFailure={session.HasCallbackOutputFailure}, underruns=0 (reservation failures abort this measurement), timingSource=Stopwatch ticks, noFixedPerformanceThreshold=true.");
         }
         catch (Exception exception)
         {
@@ -543,7 +554,7 @@ public sealed class AudioMixerPerformanceTests
     }
 
     /// <summary>
-    /// 1フレーム音源を毎フレーム、16個の64フレーム音源を重ねて鳴らす高密度な短音譜面を、Writerの合成とリアルタイムの予約に通し、合成時間・tickあたりの予約時間・native voice数・論理発音数を記録する。
+    /// 1フレーム音源に16個の64フレーム音源が重なる高密度譜面で、論理発音の総数と同時数、予約一回の最大ブロック数を照合し、合成時間と予約時間を記録する。
     /// </summary>
     /// <remarks>本番の実BASS/BASSmix・無音機器graphを使う明示性能測定。譜面は小節ごとに1920frame・1 slot 1frameで構成する。共有native sessionと静的音声設定の所有のため非並列とし、固定時間の合否は設けない。</remarks>
     [TestMethod]
@@ -553,6 +564,8 @@ public sealed class AudioMixerPerformanceTests
         const int measureFrames = 1920;
         const int measureCount = 100;
         const int blockVoices = 16;
+        const int blockFrames = 64;
+        const int expectedEventCount = measureCount * (measureFrames + blockVoices * (measureFrames / blockFrames));
         const int pullFrames = 1024;
         SampleRate previousFrequency = BassAudioPlayer.Frequency;
         SampleFormat previousFormat = BassAudioPlayer.Format;
@@ -576,7 +589,7 @@ public sealed class AudioMixerPerformanceTests
             BassAudioPlayer.DeviceVolume = 1f;
 
             using var oneWave = AudioMixerSignalFixture.TemporaryFloatWave.Create(48000, 1, _ => 0.0625f);
-            using var blockWave = AudioMixerSignalFixture.TemporaryFloatWave.Create(48000, 64, frame => (frame + 1) / 4096f);
+            using var blockWave = AudioMixerSignalFixture.TemporaryFloatWave.Create(48000, blockFrames, frame => (frame + 1) / 4096f);
             File.Copy(oneWave.Path, directory.GetPath("one.wav"));
             File.Copy(blockWave.Path, directory.GetPath("block.wav"));
             const string digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -586,6 +599,7 @@ public sealed class AudioMixerPerformanceTests
             {
                 chart.Append("#WAV").Append(Index(voice + 2)).Append(" block.wav\n");
             }
+            string[] keyChannels = ["11", "12", "13", "14", "15", "16", "18", "19"];
             string oneLine = string.Concat(Enumerable.Repeat("01", measureFrames));
             for (int measure = 0; measure < measureCount; measure++)
             {
@@ -596,11 +610,12 @@ public sealed class AudioMixerPerformanceTests
                 {
                     string[] slots = new string[measureFrames];
                     Array.Fill(slots, "00");
-                    for (int frame = voice * 4; frame < measureFrames; frame += 64)
+                    for (int frame = voice * 4; frame < measureFrames; frame += blockFrames)
                     {
                         slots[frame] = Index(voice + 2);
                     }
-                    chart.Append('#').Append(number).Append("01:").Append(string.Concat(slots)).Append('\n');
+                    string channel = voice < keyChannels.Length ? keyChannels[voice] : "01";
+                    chart.Append('#').Append(number).Append(channel).Append(':').Append(string.Concat(slots)).Append('\n');
                 }
             }
             string chartPath = directory.GetPath("dense.bms");
@@ -611,6 +626,7 @@ public sealed class AudioMixerPerformanceTests
             writer.LoadResources();
             loadWatch.Stop();
             int eventCount = writer.AudioSchedule.Events.Count;
+            Assert.AreEqual(expectedEventCount, eventCount);
             int waveCount = writer.DirectVoices!.WaveCount;
             var writeWatch = Stopwatch.StartNew();
             writer.Write(EncoderType.WAVE, 0.4f, directory.GetPath("dense-output"), BMSAutoPlayWriter.Normalization.NONE);
@@ -627,14 +643,16 @@ public sealed class AudioMixerPerformanceTests
             var renderer = new AudioPcmRenderer(session.MixerHandle, 48000, 2);
             float[] pcm = new float[pullFrames * 2];
             long durationFrames = AudioFrameMath.TimeToFrame(player.Duration, 48000);
+            Assert.AreEqual(2, player.AudioSchedule.Events.Select(item => item.Role).Distinct().Count());
             var tickTicks = new List<long>();
             int maximumReserved;
+            int maximumBlocksPerReservation;
             int maximumActive;
             long reservedLogical;
             using (var scheduler = new BmsRealtimeAudioScheduler(
                        player.AudioSchedule, player.AudioResourcesByIndex, session, new BassMixerSourceNativeBoundary(),
                        player.Duration, segmentStartSongFrame: 0, playbackRate: 1f, generation: 31,
-                       directVoices: player.DirectVoices))
+                       directVoices: player.DirectVoices, busVolumes: (75, 65)))
             {
                 long rendered = 0;
                 while (rendered < durationFrames)
@@ -648,6 +666,7 @@ public sealed class AudioMixerPerformanceTests
                 }
                 BmsScheduledAudioMixer mixer = scheduler.ScheduledMixerDiagnostics;
                 maximumReserved = mixer.MaximumReservedVoiceCount;
+                maximumBlocksPerReservation = mixer.MaximumPreparedVoiceCount;
                 maximumActive = mixer.MaximumActiveVoiceCount;
                 reservedLogical = mixer.ReservedLogicalVoiceCount;
                 Assert.AreEqual(0, mixer.PreparationFailureCount);
@@ -655,10 +674,14 @@ public sealed class AudioMixerPerformanceTests
             }
             Assert.IsFalse(session.HasCallbackOutputFailure);
             Assert.AreEqual(baselineHandles, session.OwnedStreamCount);
-            Assert.IsTrue(maximumActive > maximumReserved, "論理発音数は予約したnative voice数より多くなります。");
+            Assert.AreEqual((long)expectedEventCount, reservedLogical, "各短音を論理発音として一回ずつ予約します。");
+            Assert.AreEqual(blockVoices + 1, maximumActive,
+                "各64フレーム音源が途切れず一つずつ続き、同じ位置に1フレーム音源が重なります。");
+            Assert.AreEqual(2, maximumBlocksPerReservation,
+                "この短音だけの譜面で一回に準備するブロックは各バス一つまでです。");
 
             TestContext.WriteLine(
-                $"condition: workload=dense-short-voice-direct-mix, events={eventCount}, songFrames={durationFrames}, measures={measureCount}, measureFrames={measureFrames}, oneFrameSourceEveryFrame=true, overlappingBlockSources={blockVoices}x64frames, outputRate=48000, directVoiceWaves={waveCount}, tableBuildAndLoadMs={loadWatch.Elapsed.TotalMilliseconds:F3}, writerSynthesisAndWriteMs={writeWatch.Elapsed.TotalMilliseconds:F3}, tickCount={tickTicks.Count}, reservationPerTick={DescribeDistribution(tickTicks)}, maximumNativeVoices={maximumReserved}, maximumLogicalVoices={maximumActive}, reservedLogicalVoices={reservedLogical}, pullFrames={pullFrames}, timingSource=Stopwatch ticks, noFixedPerformanceThreshold=true.");
+                $"condition: workload=dense-short-voice-direct-mix, events={eventCount}, songFrames={durationFrames}, measures={measureCount}, measureFrames={measureFrames}, oneFrameSourceEveryFrame=true, keyBlockSources={keyChannels.Length}, bgmBlockSources={blockVoices - keyChannels.Length}, keyVolume=75, bgmVolume=65, overlappingBlockSources={blockVoices}x{blockFrames}frames, outputRate=48000, directVoiceWaves={waveCount}, tableBuildAndLoadMs={loadWatch.Elapsed.TotalMilliseconds:F3}, writerSynthesisAndWriteMs={writeWatch.Elapsed.TotalMilliseconds:F3}, tickCount={tickTicks.Count}, reservationPerTick={DescribeDistribution(tickTicks)}, maximumNativeVoices={maximumReserved}, maximumBlocksPerReservation={maximumBlocksPerReservation}, maximumLogicalVoices={maximumActive}, reservedLogicalVoices={reservedLogical}, pullFrames={pullFrames}, timingSource=Stopwatch ticks, noFixedPerformanceThreshold=true.");
         }
         catch (Exception exception)
         {

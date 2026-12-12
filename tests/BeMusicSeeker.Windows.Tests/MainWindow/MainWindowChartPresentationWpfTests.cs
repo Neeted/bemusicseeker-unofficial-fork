@@ -152,7 +152,7 @@ public sealed class MainWindowChartPresentationWpfTests
             Task delivery = Task.CompletedTask;
             try
             {
-                fixture.Change(2, 40);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ChangeRankingsAsync((2, 40)), "editor ranking worker");
                 delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
                 Task<ScheduledScoreOperation> next = fixture.Scheduler.NextAsync();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(next, "editor score callback");
@@ -240,6 +240,49 @@ public sealed class MainWindowChartPresentationWpfTests
                     Assert.AreNotEqual(Visibility.Visible, layout.Visibility, "チェックを外すと非表示になる。");
                     layout.Visibility = Visibility.Visible;
                     Assert.IsTrue(item.IsChecked, "設定の表示状態がチェックへ反映される。");
+                });
+        });
+    }
+
+    /// <summary>通常とプレイリスト詳細の実列メニューで BP% のチェックを切り替え、BP の可視性を保ったまま設定と表示列に反映します。履歴には項目を表示しません。</summary>
+    [TestMethod]
+    public void ColumnHeaderMenu_BpPercentTogglesOnlyItsColumnInRegularAndPlaylistViews()
+    {
+        WithSimpleTextBoxStyles(() =>
+        {
+            MainWindowPresentationTestHarness.RunConstructorOnly(
+                TestSettingsFactory.CreateIsolatedSettings(),
+                (viewModel, window) =>
+                {
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    var menu = (ContextMenu)window.FindResource("tableColumnHeaderContextMenu");
+                    MenuItem[] items = [.. menu.Items.OfType<MenuItem>()];
+                    int bpIndex = Array.FindIndex(items, item => Equals(item.Header, "BP"));
+                    Assert.IsTrue(bpIndex >= 0);
+                    MenuItem ratio = items[bpIndex + 1];
+                    Assert.AreEqual("BP%", ratio.Header);
+                    foreach (CustomTableColumnSettings.ViewKind kind in new[]
+                    {
+                        CustomTableColumnSettings.ViewKind.STANDARD, CustomTableColumnSettings.ViewKind.PLAYLIST
+                    })
+                    {
+                        var settings = new CustomTableColumnSettings(kind);
+                        viewModel.MainChartList.ColumnsSettings = settings;
+                        Assert.IsFalse(ratio.IsChecked);
+                        Assert.IsFalse(table.Columns.Any(column => column.Id == "BpPercent"));
+                        ratio.IsChecked = true;
+                        Assert.AreEqual(Visibility.Visible, settings.BpPercent.Visibility);
+                        string[] ids = table.Columns.Select(column => column.Id).ToArray();
+                        Assert.IsTrue(Array.IndexOf(ids, "Bp") >= 0);
+                        Assert.AreEqual(Array.IndexOf(ids, "Bp") + 1, Array.IndexOf(ids, "BpPercent"));
+                        ratio.IsChecked = false;
+                        Assert.AreNotEqual(Visibility.Visible, settings.BpPercent.Visibility);
+                        Assert.AreEqual(Visibility.Visible, settings.Bp.Visibility);
+                        Assert.IsFalse(table.Columns.Any(column => column.Id == "BpPercent"));
+                    }
+
+                    var history = (ContextMenu)window.FindResource("playHistoryColumnHeaderContextMenu");
+                    Assert.IsFalse(history.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "BP%")));
                 });
         });
     }

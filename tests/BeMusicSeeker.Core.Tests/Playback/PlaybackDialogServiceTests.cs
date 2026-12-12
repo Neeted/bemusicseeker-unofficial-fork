@@ -9,53 +9,26 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class PlaybackDialogServiceTests
 {
-    /// <summary>
-    /// 一時導入の再生確認は警告リソースと要求形式を維持し、Yesだけを受理して拒否・取消・閉鎖・Dispatcher不在を区別する。
-    /// </summary>
+    /// <summary>外部方式の仮配置拒否は内蔵への切替を案内し、通知の表示失敗の原因を保持します。</summary>
     [TestMethod]
-    public void ConfirmTemporaryInstallPlayback_MapsUserChoiceAndPreservesRequest()
+    public async Task NotifyTemporaryPlaybackRequiresInternalPlayer_ShowsLocalizedWarning()
     {
-        var dialogs = new FakeUiDialogService
-        {
-            ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Yes)
-        };
+        var dialogs = new FakeUiDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
         var service = new WpfPlaybackDialogService(dialogs);
 
-        Assert.IsTrue(service.ConfirmTemporaryInstallPlayback());
-        UiConfirmationRequest request = dialogs.ConfirmationRequest ?? throw new AssertFailedException("Confirmation request was not captured.");
-        Assert.AreEqual(Resources.Msg_warn_play_temp_install, request.MessageBoxText);
+        await service.NotifyTemporaryPlaybackRequiresInternalPlayerAsync();
+
+        UiMessageRequest request = dialogs.MessageRequest ?? throw new AssertFailedException("Message request was not captured.");
+        Assert.AreEqual(Resources.Playback_external_requires_internal, request.MessageBoxText);
         Assert.AreEqual(Resources.Warning, request.Caption);
-        Assert.AreEqual(MessageBoxButton.YesNo, request.Button);
+        Assert.AreEqual(MessageBoxButton.OK, request.Button);
         Assert.AreEqual(MessageBoxImage.Exclamation, request.Icon);
-        Assert.AreEqual(MessageBoxResult.None, request.DefaultResult);
 
-        dialogs.ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.No);
-        Assert.IsFalse(service.ConfirmTemporaryInstallPlayback());
-        dialogs.ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel);
-        Assert.IsFalse(service.ConfirmTemporaryInstallPlayback());
-        dialogs.ConfirmationResult = UiDialogResult.ClosedByUser(MessageBoxResult.None);
-        Assert.IsFalse(service.ConfirmTemporaryInstallPlayback());
-
-        dialogs.ConfirmationResult = UiDialogResult.NotShown(UiDialogStatus.DispatcherUnavailable);
-        StringAssert.Contains(
-            Assert.ThrowsExactly<InvalidOperationException>(() => service.ConfirmTemporaryInstallPlayback()).Message,
-            UiDialogStatus.DispatcherUnavailable.ToString());
-    }
-
-    /// <summary>
-    /// 再生確認の表示に失敗したとき、元例外を返し利用者の拒否へ置き換えて隠さない。
-    /// </summary>
-    [TestMethod]
-    public void ConfirmTemporaryInstallPlayback_DoesNotHideDisplayFailure()
-    {
         var failure = new InvalidOperationException("dialog unavailable");
-        var dialogs = new FakeUiDialogService { ConfirmationResult = UiDialogResult.Failed(failure) };
-        var service = new WpfPlaybackDialogService(dialogs);
-
-        InvalidOperationException actual = Assert.ThrowsExactly<InvalidOperationException>(
-            () => service.ConfirmTemporaryInstallPlayback());
-
-        Assert.AreSame(failure, actual);
+        dialogs.MessageResult = UiDialogResult.Failed(failure);
+        InvalidOperationException actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            service.NotifyTemporaryPlaybackRequiresInternalPlayerAsync);
+        Assert.AreSame(failure, actual.InnerException);
     }
 
     /// <summary>

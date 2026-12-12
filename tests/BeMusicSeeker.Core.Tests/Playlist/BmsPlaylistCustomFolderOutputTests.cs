@@ -644,7 +644,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
         }
     }
 
-    /// <summary>保存値と異なる注入配置・未送信検知を採用して実出力し、保存値側には生成しません。出力先や種類を共有設定へ戻す誤りを検出します。</summary>
+    /// <summary>保存値と異なるモードと出力先を注入し、指定先だけに実ファイルが生成されることを確認します。</summary>
     [TestMethod]
     [TestCategory("Playlist")]
     public void ReOutputCustomFolderAndCommitToDB_UsesInjectedCustomFolderOutputSettings()
@@ -660,14 +660,12 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             testSettings.LR2CustomFolderOutputBaseDir = settingsOutputBaseDir;
             testSettings.LR2CustomFolderOutputBaseDirRootType = Path.Combine(tempDirectory, "SettingsRootOutput");
             testSettings.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = false;
             CustomFolderOutputSettingsSnapshot outputSettings = new()
             {
                 OperationModeLR2DB = true,
                 LR2CustomFolderOutputBaseDir = providerOutputBaseDir,
                 LR2CustomFolderOutputBaseDirRootType = Path.Combine(tempDirectory, "ProviderRootOutput"),
-                LR2CustomFolderAdditionalOutputBaseDirs = "[]",
-                EnableDownloadLr2IrScoreAndDetectUnsent = true
+                LR2CustomFolderAdditionalOutputBaseDirs = "[]"
             };
             Func<CustomFolderOutputSettingsSnapshot> getOutputSettings = () =>
             {
@@ -704,8 +702,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
 
             Assert.IsTrue(File.Exists(Path.Combine(providerOutputBaseDir, "InjectedOutputTable", "0001.lr2folder")));
             Assert.IsFalse(File.Exists(Path.Combine(settingsOutputBaseDir, "InjectedOutputTable", "0001.lr2folder")));
-            Assert.IsTrue(Directory.GetFiles(Path.Combine(providerOutputBaseDir, "InjectedOutputTable"), "*.lr2folder")
-                .Any(path => File.ReadAllText(path, Encoding.GetEncoding("shift_jis")).IndexOf("#TITLE UNSENT SONGS", StringComparison.Ordinal) >= 0));
         }
         finally
         {
@@ -2237,7 +2233,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             string outputBaseDir = Path.Combine(tempDirectory, "CustomFolder");
             testSettings.OperationModeLR2DB = true;
             testSettings.LR2CustomFolderOutputBaseDir = outputBaseDir;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             string songDbPath = CreateTempSongDbPath(databaseScope, tempDirectory);
             PlaylistPersistenceRepository.EnsureSchema(databaseScope, songDbPath);
             LR2SongDBExtended.playlist.CustomFolderType enabledTypes =
@@ -2249,7 +2244,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             using (LR2SongDBExtended db = databaseScope.OpenSongWrite(songDbPath))
             {
                 db.CreateTable<LR2ScoreDB.score>();
-                db.CreateTable<LR2SongDBExtended.ir_score>();
                 db.Execute("INSERT INTO playlist (playlist_id, name, symbol, output_dir, folder_order, folder_sort_key, folder_sort_ascending, entry_type, ignore_folder_output) VALUES (7390, 'Legacy', 'L', 'Legacy', ?, ?, ?, ?, ?);",
                     "[\"Group\"]", sortType, sortType == LR2SongDBExtended.playlist.CustomFolderSortType.LEVEL, entryType,
                     LR2SongDBExtended.playlist.CustomFolderType.AllFolders & ~enabledTypes);
@@ -2293,7 +2287,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             AssertCustomFolderCommandHashOrder(verify, commands["Legacy ALL"], expectedOrder);
             AssertCustomFolderCommandHashOrder(verify, commands["Group"], expectedOrder);
             AssertCustomFolderCommandHashOrder(verify, commands["NEW SONGS"], [4, 1, 5, 2]);
-            foreach (string title in new[] { "ALL LONG NOTES", "ALL NORMAL JUDGES", "MY BEST", "UNSENT SONGS" })
+            foreach (string title in new[] { "ALL LONG NOTES", "ALL NORMAL JUDGES", "MY BEST" })
             {
                 AssertCustomFolderCommandMatches(verify, commands[title], [1, 2, 4, 5]);
             }
@@ -3005,8 +2999,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
                 LR2RootPath = lr2RootPath,
                 LR2CustomFolderOutputBaseDir = outputBaseDir,
                 LR2CustomFolderOutputBaseDirRootType = Path.Combine(tempDirectory, "RootOutput"),
-                LR2CustomFolderAdditionalOutputBaseDirs = "[]",
-                EnableDownloadLr2IrScoreAndDetectUnsent = testSettings.EnableDownloadLr2IrScoreAndDetectUnsent
+                LR2CustomFolderAdditionalOutputBaseDirs = "[]"
             };
             Func<CustomFolderOutputSettingsSnapshot> getOutputSettings = () =>
             {

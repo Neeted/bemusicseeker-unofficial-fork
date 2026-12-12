@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.Logging;
 
@@ -13,7 +14,7 @@ internal sealed class temporarilyCopyFiles : IDisposable
 {
     private readonly int sleep;
     private readonly Action<string, Stream> transfer;
-    private readonly HashSet<string> ownedFiles = [];
+    private readonly Dictionary<string, (string Path, HashSet<string> CaseVariants)> ownedFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> createdDirectories = [];
     private int disposed;
     private readonly List<Exception> cleanupFailures = [];
@@ -52,7 +53,7 @@ internal sealed class temporarilyCopyFiles : IDisposable
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) { return; }
         if (sleep > 0) { Thread.Sleep(sleep); }
-        ownedFiles.AsParallel().ForAll(dstFile =>
+        EnumerateOwnedFiles().AsParallel().ForAll(dstFile =>
         {
             try
             {
@@ -101,6 +102,7 @@ internal sealed class temporarilyCopyFiles : IDisposable
         string[] sources = srcFiles.ToArray();
         if (!sources.All(LongPathFileSystem.FileExists)) { throw new ArgumentException(nameof(srcFiles)); }
         if (!LongPathFileSystem.DirectoryExists(dstDir)) { throw new DirectoryNotFoundException(dstDir); }
+        dstDir = LongPathFileSystem.NormalizePathForStorage(dstDir);
         var copies = new List<(string Source, string Destination)>();
         foreach (string source in sources)
         {
@@ -123,16 +125,59 @@ internal sealed class temporarilyCopyFiles : IDisposable
             using (FileStream output = LongPathFileSystem.Open(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 // 作成直後から所有し、転送途中の失敗もDisposeで回収します。
-                lock (ownedFiles) { ownedFiles.Add(staging); }
+                lock (ownedFiles) { RecordOwnedFile(staging); }
                 transfer(copy.Source, output);
             }
             LongPathFileSystem.MoveFile(staging, copy.Destination, overwrite: false);
             lock (ownedFiles)
             {
                 ownedFiles.Remove(staging);
-                ownedFiles.Add(copy.Destination);
+                RecordOwnedFile(copy.Destination);
             }
         });
+    }
+
+    /// <summary>コピー合流後の所有記録を使って、回収後もBGAの素材を解決できるようにします。</summary>
+    /// <param name="playbackPath">一時配置先で実際に再生する譜面です。</param>
+    /// <param name="sourceRoot">コピーに使った入力元ルートです。</param>
+    /// <param name="destinationRoot">コピーに使った配置先ルートです。</param>
+    /// <param name="directoryPackage">フォルダパッケージから試聴する場合は真です。</param>
+    /// <remarks>成功したコピーの直後に呼び、以後は同じ所有者で追加のコピーを行いません。</remarks>
+    internal PlaybackBgaResources CreateBgaResources(string playbackPath, string sourceRoot, string destinationRoot, bool directoryPackage)
+    {
+        if (!directoryPackage) { return new(playbackPath); }
+        Dictionary<string, (string Path, HashSet<string> CaseVariants)> files = ownedFiles;
+        return new(playbackPath, sourceRoot, destinationRoot, path => FindOwnedFile(files, path));
+    }
+
+    private void RecordOwnedFile(string path)
+    {
+        if (ownedFiles.TryAdd(path, (path, null))) { return; }
+        (string Path, HashSet<string> CaseVariants) group = ownedFiles[path];
+        if (string.Equals(path, group.Path, StringComparison.Ordinal)) { return; }
+
+        // 大小文字を無視したキーは候補探索にだけ使い、回収する実パスは区別して保持します。
+        group.CaseVariants ??= new(StringComparer.Ordinal);
+        group.CaseVariants.Add(path);
+        ownedFiles[path] = group;
+    }
+
+    private IEnumerable<string> EnumerateOwnedFiles()
+    {
+        foreach ((string Path, HashSet<string> CaseVariants) group in ownedFiles.Values)
+        {
+            yield return group.Path;
+            if (group.CaseVariants == null) { continue; }
+            foreach (string variant in group.CaseVariants) { yield return variant; }
+        }
+    }
+
+    private static string FindOwnedFile(IReadOnlyDictionary<string, (string Path, HashSet<string> CaseVariants)> files, string path)
+    {
+        if (!files.TryGetValue(path, out (string Path, HashSet<string> CaseVariants) group)) { return null; }
+        if (string.Equals(path, group.Path, StringComparison.Ordinal) || group.CaseVariants?.Contains(path) == true) { return path; }
+        if (LongPathFileSystem.HasMatchingPathCasing(path, group.Path)) { return group.Path; }
+        return group.CaseVariants?.FirstOrDefault(candidate => LongPathFileSystem.HasMatchingPathCasing(path, candidate));
     }
 
     private static void TransferFile(string source, Stream output)

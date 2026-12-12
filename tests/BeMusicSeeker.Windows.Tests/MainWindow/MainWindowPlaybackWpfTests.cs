@@ -220,8 +220,8 @@ public sealed class MainWindowPlaybackWpfTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    /// <summary>実再生パネルの操作可否Bindingと表の選択・Enterが構成済み再生入口へ行とindexを一回渡すことを確認し、画面の状態参照や再生操作接続の欠落を検出します。</summary>
-    /// <remarks>再生状態の判断はPlaybackPanelの下位ケース、Loadedの表とcompiled Binding・編集維持への配送は実WPFで分担します。</remarks>
+    /// <summary>停止中の内蔵方式では早巻きが無効で、表の選択とEnterは構成済み再生入口へ行とindexを一回渡します。</summary>
+    /// <remarks>方式別の条件はPlaybackPanelのケース、構成済みのMainWindowでの操作表示とLoadedの表からの配送はこのケースで確認します。</remarks>
     [TestMethod]
     public void PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner()
     {
@@ -252,12 +252,8 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.IsNull(surface.Effect);
                 }
 
-                IReadOnlyList<Button> seekButtons = FindVisualChildren<Button>(panel)
-                    .Where(button => BindingOperations.GetBindingBase(button, UIElement.IsEnabledProperty) is Binding binding
-                        && string.Equals(binding.Path?.Path, "CanSeek", StringComparison.Ordinal))
-                    .ToArray();
-                Assert.IsTrue(seekButtons.Count > 0);
-                Assert.IsTrue(seekButtons.All(button => button.IsEnabled == viewModel.PlaybackPanel.CanSeek));
+                var forward = (Button)panel.FindName("buttonBMSPlayerControlsFastForwardButton");
+                Assert.IsFalse(forward.IsEnabled);
 
                 object row = new object();
                 var table = (CustomTableView)window.FindName("customTableView");
@@ -299,7 +295,8 @@ public sealed class MainWindowPlaybackWpfTests
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
                     values.BMIIDXViewPath = executable;
-                    values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
+                    values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
                 });
                 var busyDialogs = new FileDbReportRecordingDialogs();
                 var lifetime = new MainWindowPresentationTestHarness.PresentationApplicationLifetime();
@@ -338,8 +335,8 @@ public sealed class MainWindowPlaybackWpfTests
                         var table = (CustomTableView)window.FindName("customTableView");
                         table.SelectRowsByPredicate(row => ReferenceEquals(row, chart));
                         Assert.AreEqual(0, viewModel.MainChartList.SelectedIndex);
-                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panelView.EffectivePlayerPanelState);
-                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                        Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                        Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
                         Task Request() => playButton
                             ? panelView.RequestPlaybackFromPlayButton()
                             : window.RequestPlaybackFromTable(0, chart);
@@ -348,8 +345,8 @@ public sealed class MainWindowPlaybackWpfTests
                         {
                             TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-rejected-request-terminal");
                             TestUiDispatcherHost.ProcessQueuedPresentation();
-                            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panelView.EffectivePlayerPanelState);
-                            Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
+                            Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                            Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "競合で拒否された入力は閉じたままです。");
                             Assert.IsNull(viewModel.PlaybackPanel.NowPlayingChart);
                             Assert.AreEqual(0, starts);
                             Assert.IsFalse(processGateway.Session.Started);
@@ -360,8 +357,9 @@ public sealed class MainWindowPlaybackWpfTests
                         AssertSingleBusyWarning(busyDialogs);
                         TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-accepted-request-terminal");
                         TestUiDispatcherHost.ProcessQueuedPresentation();
-                        Assert.IsTrue(panelView.EffectivePlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
-                        Assert.IsTrue(settings.PlayerPanelState.HasFlag(PlayerPanelState.BMS_PLAYER));
+                        Assert.AreEqual(PlayerPanelSurface.PlayerSurface, panelView.EffectivePlayerPanelState);
+                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState, "受理後に開きます。");
+                        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
                         Assert.AreSame(chart, viewModel.PlaybackPanel.NowPlayingChart);
                         Assert.AreEqual(1, starts);
                         Assert.IsTrue(processGateway.Session.Started);
@@ -412,7 +410,8 @@ public sealed class MainWindowPlaybackWpfTests
                     ChartFile chart = (ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, Md5 = new string('a', 32), RawTitle = "Bmson" });
                     PlaylistDetailRow first = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry { memo = "original" }, chart,
-                        new BMSScore { perfect = 100, great = 12, totalnotes = 200, IsLr2IrScoreUnsent = true }, null, null).CreateViewRow();
+                        ChartScoreSnapshot.FromBmsScore(new BMSScore { perfect = 100, great = 12, totalnotes = 200 }, chart.Path),
+                        null, null).CreateViewRow();
                     PlaylistDetailRow duplicate = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
                         null, new BMSTableEntry(), chart, null, null, null).CreateViewRow();
                     var rows = new List<object> { first, duplicate };
@@ -504,7 +503,7 @@ public sealed class MainWindowPlaybackWpfTests
                         Assert.AreSame(rows, viewModel.MainChartList.Rows);
                         Assert.AreSame(rows, table.ItemsSource);
                         Assert.AreEqual(212, first.score);
-                        Assert.AreEqual(ChartFileStatus.SCORE_UNSENT, first.status);
+                        Assert.AreEqual(ChartFileStatus.NONE, first.status);
                         Assert.AreSame(first, rows[0]);
                         Assert.AreSame(duplicate, rows[1]);
                         Assert.AreEqual(selectedIndex, table.SelectedIndex);
@@ -683,7 +682,7 @@ public sealed class MainWindowPlaybackWpfTests
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(delivered.Task, "foreground-mismatch-ready-view-delivery");
                     TestUiDispatcherHost.ProcessQueuedBackground();
                     Assert.AreEqual(0, attempts.Count);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, panel.EffectivePlayerPanelState);
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, viewModel.PlaybackPanel.PlayerPanelState);
                     var host = (ExternalPlayerHwndHost)panel.FindName("externalPlayerHost");
                     Assert.AreEqual(Visibility.Collapsed, host.Visibility);
@@ -719,6 +718,7 @@ public sealed class MainWindowPlaybackWpfTests
                 Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
                 {
                     values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
+                    values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
                     values.UsePlayerBMIIDXView = false;
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
@@ -767,7 +767,7 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.IsTrue(table.HandleKeyDown(Key.Down, ModifierKeys.None));
                     var panel = (PlaybackPanelView)window.FindName("playbackPanelView");
                     Assert.IsTrue(panel.IsLoaded);
-                    Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelSurface.TitleImage, panel.EffectivePlayerPanelState);
                     Task? request = null;
                     try
                     {

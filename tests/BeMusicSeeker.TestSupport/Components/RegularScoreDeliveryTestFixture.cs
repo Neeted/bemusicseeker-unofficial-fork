@@ -11,22 +11,26 @@ using static BeMusicSeeker.TestSupport.Components.RegularChartListOwnerTestSuppo
 
 namespace BeMusicSeeker.TestSupport.Components;
 
-/// <summary>実SQLite・score setter・通常単一readerを、実UI操作Completionを手動終端する既存ownerへ接続します。</summary>
+/// <summary>実SQLite・順位worker・通常単一readerを、実UI操作Completionを手動終端する既存ownerへ接続します。</summary>
 internal sealed class RegularScoreDeliveryTestFixture : IDisposable
 {
-    /// <summary>同じ実score読込み・通知入力を一覧とMainWindowのcaseで使うため、専有DBと手動終端schedulerを準備します。</summary>
-    /// <param name="songPath">呼出元が寿命を所有するsong DB。同じ親へscore.dbを作るため、helperのDispose後に親媒体を回収します。</param>
+    private readonly string songPath;
+    private readonly string scorePath;
+
+    /// <summary>同じ実score読込みと順位通知を一覧とMainWindowのcaseで使うため、専有DBと手動終端schedulerを準備します。</summary>
+    /// <param name="songPath">呼出元が寿命を所有するsong DB。同じ親へLR2ディレクトリを作るため、helperのDispose後に親媒体を回収します。</param>
     /// <param name="count">そのまま準備するscore・譜面の件数。</param>
-    /// <remarks>schemaとseedのtransaction完了後に実InitializeScoresOnly・setter・初回配信へ進みます。初期化の失敗はそのまま呼出元へ伝播します。</remarks>
+    /// <remarks>schemaとseedのtransaction完了後に実InitializeScoresOnly・順位worker・初回配信へ進みます。初期化の失敗はそのまま呼出元へ伝播します。</remarks>
     internal RegularScoreDeliveryTestFixture(string songPath, int count = 3)
     {
         var databaseScope = new ApplicationDatabaseScope();
         string root = Path.GetDirectoryName(songPath) ?? throw new InvalidOperationException();
-        string scorePath = Path.Combine(root, "score.db");
-        string[] hashes = Enumerable.Range(0, count).Select(i => (i + 1).ToString("x32")).ToArray();
+        this.songPath = songPath;
+        scorePath = ScoreSnapshotTestSupport.PrepareLr2ScorePath(root);
+        Hashes = Enumerable.Range(0, count).Select(i => (i + 1).ToString("x32")).ToArray();
         using (LR2ScoreDBExtended db = databaseScope.OpenScoreWrite(scorePath))
         {
-            // schemaとseedだけをまとめ、実score読込み・setter・通知はcommit後の本番入口へ通します。
+            // schemaとseedだけをまとめ、実score読込み・順位採用・通知はcommit後の本番入口へ通します。
             db.RunInTransaction(() =>
             {
                 db.CreateTable<LR2ScoreDB.player>();
@@ -34,16 +38,16 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
                 db.Insert(new LR2ScoreDB.player { id = "score-delivery", irid = 123 });
                 for (int i = 0; i < count; i++)
                 {
-                    db.Insert(new LR2ScoreDB.score { hash = hashes[i], great = i switch { 0 => 10, 1 => 30, 2 => 20, _ => 0 } });
+                    db.Insert(new LR2ScoreDB.score { hash = Hashes[i], great = i switch { 0 => 10, 1 => 30, 2 => 20, _ => 0 } });
                 }
             });
         }
-        var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root };
-        Library = new TestBmsLibrary(databaseScope, songPath, null, scorePath, null, () => options, TestBmsFactory.MissingEverythingBridge);
+        var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root, UpdateLr2IrRankingCacheOnStartup = true };
+        Library = new TestBmsLibrary(databaseScope, songPath, null, scorePath, null, () => options, TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null));
+        Library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
         Library.InitializeScoresOnly(null);
-        Scores = hashes.Select(hash => Library.GetBMSScores().Single(score => score.hash == hash)).ToArray();
-        for (int i = 0; i < count; i++) { Scores[i].stddevVal = i switch { 0 => 10, 1 => 30, 2 => 20, _ => 100 + i }; }
-        Library.BmsCharts = hashes.Select((hash, i) => CreateTestableBmsFile(Path.Combine(root, i + ".bms")) with
+        ChangeRankings(Enumerable.Range(0, count).Select(i => (i, i switch { 0 => 10, 1 => 30, 2 => 20, _ => 100 + i })).ToArray());
+        Library.BmsCharts = Hashes.Select((hash, i) => CreateTestableBmsFile(Path.Combine(root, i + ".bms")) with
         { Md5 = hash, Title = i switch { 0 => "A", 1 => "B", 2 => "U", _ => "Background " + i } }).ToArray();
         Table = new MainChartListViewModel();
         Owner = CreateOwner(Table, CreateWorkspaceForOwner(Table), action => action(), Scheduler);
@@ -56,14 +60,14 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
     }
 
     internal BMSLibrary Library { get; }
-    internal BMSScore[] Scores { get; }
+    internal string[] Hashes { get; }
     internal MainChartListViewModel Table { get; }
     internal RegularChartListOwner Owner { get; }
     internal ScoreDeliveryUiScheduler Scheduler { get; } = new();
     internal ChartListVirtualView View => Table.Rows as ChartListVirtualView ?? throw new InvalidOperationException("No virtual view was adopted.");
 
     /// <summary>通常一覧または専用subsetの正規要求を、同じ独立比較値と有効なEX score検索へ写像します。</summary>
-    internal bool Build(bool filtered = false, bool subset = false)
+    internal bool Build(bool filtered = false, bool subset = false, string? keyword = null, string? sortColumn = null, bool includeBmsonRows = false)
     {
         var columns = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
             MainViewUpdateMode.FullScanAllChartsFilterSelected, Visibility.Collapsed, new PlaylistSummaryColumnSettings());
@@ -76,9 +80,9 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
                 SourceProjectionMode = ChartListSourceProjectionMode.OwnerBacked,
                 SubsetName = "score_delivery",
                 TreeMode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
-                KeywordFilter = filtered ? "score:>=20" : string.Empty,
+                KeywordFilter = keyword ?? (filtered ? "score:>=20" : string.Empty),
                 ModeFilter = ChartModeFilter.All,
-                SortColumnName = nameof(LibraryChartRow.stddevVal),
+                SortColumnName = sortColumn ?? nameof(LibraryChartRow.rankingLastupdate),
                 SortDirection = ListSortDirection.Ascending,
                 ColumnSelection = columns,
                 Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
@@ -88,9 +92,10 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
         return Owner.TryApplyVirtualNormalLibrary(new RegularVirtualNormalLibraryApplyRequest
         {
             Library = Library,
-            KeywordFilter = filtered ? "score:>=20" : string.Empty,
+            IncludeBmsonRows = includeBmsonRows,
+            KeywordFilter = keyword ?? (filtered ? "score:>=20" : string.Empty),
             ModeFilter = ChartModeFilter.All,
-            SortColumnName = nameof(LibraryChartRow.stddevVal),
+            SortColumnName = sortColumn ?? nameof(LibraryChartRow.rankingLastupdate),
             SortDirection = ListSortDirection.Ascending,
             ColumnSelection = columns,
             Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
@@ -99,11 +104,35 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
         }).WasCommitted;
     }
 
-    /// <summary>EX scoreの生値変更を、通知する実stddevVal setterの確定と同じ変更キーへまとめます。</summary>
-    internal void Change(int index, int value)
+    /// <summary>更新日・順位が変わった保存行を準備し、通常の順位workerの終端まで待ちます。</summary>
+    internal void ChangeRankings(params (int Index, int Value)[] changes)
+        => ChangeRankingsAsync(changes).GetAwaiter().GetResult();
+
+    /// <summary>通知を保留するテストでも、同じ順位workerを呼び出して終端を追跡します。</summary>
+    internal Task ChangeRankingsAsync(params (int Index, int Value)[] changes)
     {
-        Scores[index].great = value;
-        Scores[index].stddevVal = value;
+        ScoreSnapshotTestSupport.SaveRankings(Library.DatabaseScope, songPath, changes.Select(change => new LR2SongDBExtended.ir_data
+        {
+            hash = Hashes[change.Index],
+            lr2id = 123,
+            rank = change.Value,
+            players_num = 1000,
+            lastupdate = ScoreSnapshotTestSupport.RankingDate(change.Value)
+        }));
+        return ScoreSnapshotTestSupport.RefreshRankingsAsync(Library);
+    }
+
+    /// <summary>EXスコアの検索条件を実SQLiteの更新と成績再読込みで変えます。</summary>
+    internal void ReloadScores(params (int Index, int Score)[] changes)
+    {
+        using (LR2ScoreDBExtended db = Library.DatabaseScope.OpenScoreWrite(scorePath))
+        {
+            db.RunInTransaction(() =>
+            {
+                foreach ((int index, int score) in changes) { db.Execute("UPDATE score SET great = ? WHERE hash = ?", score, Hashes[index]); }
+            });
+        }
+        Library.InitializeScoresOnly(null);
     }
 
     /// <summary>観測口を外し、owner停止Taskと保留UI操作を終端してownerを破棄し、library終了要求とscheduler破棄を既存順で行います。</summary>

@@ -31,8 +31,8 @@ internal static partial class PlaylistScenes
             .Where(item => item.chart.Percent > 0)
             .ToDictionary(
                 item => Hash(item.index),
-                item => new PlaylistLampScore(Hash(item.index), string.Empty, item.chart.Clear, item.chart.Rank,
-                    item.chart.ExScore, item.chart.Notes, 3 + item.index),
+                item => PlaylistLampScore.FromExScore(Hash(item.index), string.Empty, item.chart.Clear,
+                    exScore: item.chart.ExScore, totalNotes: item.chart.Notes),
                 StringComparer.Ordinal);
         var snapshot = new PlaylistLampScoreSnapshot(ActiveScoreSource.Lr2, ScoreTableLoadStatus.Loaded,
             1, 1, Updated.AddDays(1), scores, null);

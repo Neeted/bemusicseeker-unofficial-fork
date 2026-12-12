@@ -200,6 +200,8 @@ public partial class BMSLibrary
             progressWriter ??= CollectionInspectionProgress.Instance;
             options = options with
             {
+                DisableZeroNoteNestedCharts = collection.Policy.DisableZeroNoteNestedCharts,
+                MoveNestedChartsWithMissingAudio = collection.Policy.MoveNestedChartsWithMissingAudio,
                 RequireCompleteUsedResourcesForAutoInstall = collection.Policy.RequireCompleteUsedResourcesForAutoInstall,
                 AutoNewInstallMinAudioHealth = collection.Policy.AutoNewInstallMinAudioHealth,
                 InstallDestinationAutoApplyMinAudioHealth = collection.Policy.InstallDestinationAutoApplyMinAudioHealth,
@@ -222,6 +224,30 @@ public partial class BMSLibrary
         List<ChartPackage> unprocessedPackages = [];
         bool playbackStopped = false;
         bool collectionPendingResolved = false;
+
+        bool TryAdmitPhysicalPaths(IEnumerable<string> physicalPaths, bool recursive)
+        {
+            if (!TryEnterManagedOutputMutation(physicalPaths, recursive, out LibraryFileMutationLease acquired,
+                combinedAuthority ?? authority, options)) { return false; }
+            if (acquired == null) { return true; }
+            if (playlistLease != null) { acquired.Dispose(); return true; }
+            playlistLease = acquired;
+            playlistCapability = acquired.CreateMutationCapability();
+            combinedAuthority = authority.WithPlaylistCapability(playlistCapability);
+            if (retainPlaylistLease != null)
+            {
+                retainPlaylistLease(acquired);
+                callerOwnsPlaylistLease = true;
+            }
+            return true;
+        }
+
+        async Task StopPlaybackOnceAsync()
+        {
+            if (playbackStopped || beforePhysicalMutation == null) { return; }
+            await beforePhysicalMutation().ConfigureAwait(false);
+            playbackStopped = true;
+        }
         async Task<PackageInstallCommandResult> ExecuteWorkflowAsync()
         {
             ArgumentNullException.ThrowIfNull(progressWriter);
@@ -255,6 +281,32 @@ public partial class BMSLibrary
                 workflowFailures.AddRange(workflow.DiscoveryFailures);
                 if (collection != null && workflow.DiscoveredPackages.Count == 0) { return new([], null); }
                 token.ThrowIfCancellationRequested();
+                if (workflow.NestedChartAdjustments.Count > 0)
+                {
+                    foreach ((ChartPackage package, List<NestedChartAdjustment> adjustments) in workflow.NestedChartAdjustments)
+                    {
+                        if (TryAdmitPhysicalPaths(adjustments.SelectMany(change => new[] { change.SourcePath, change.DestinationPath }), recursive: false))
+                        { continue; }
+                        workflow.BusyPackages.Add(package);
+                        workflow.RegistrationOnlyPackages.Add(package);
+                        unprocessedPackages.Add(package);
+                    }
+                    if (workflow.NestedChartAdjustments.Keys.Any(package => !workflow.BusyPackages.Contains(package)))
+                    { await StopPlaybackOnceAsync().ConfigureAwait(false); }
+                    await Task.Run(() =>
+                    {
+                        foreach ((ChartPackage package, List<NestedChartAdjustment> adjustments) in workflow.NestedChartAdjustments)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (workflow.BusyPackages.Contains(package)) { continue; }
+                            BmsLibraryPackageInstallService.ApplyNestedChartAdjustments(package, adjustments, libraryFileOperationsService,
+                                fileMutationService, targetOnlyFileMutationOptions, token, workflowFailures.Add);
+                        }
+                        BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, workflow.DiscoveredPackages, null, workflow.InstalledChartLookup,
+                            options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth);
+                        workflow.TotalMs += workflow.ClassificationMs;
+                    }).ConfigureAwait(false);
+                }
                 IReadOnlyList<string> searchRoots = GetAvailableSearchRoots(options);
                 bool canInstall = !options.KeepInstallablePackagesPending && searchRoots.Count > 0
                     && LongPathFileSystem.DirectoryExists(searchRoots[0]) && catalogFileMutationAdmissionOwner.IsConverged;
@@ -269,31 +321,15 @@ public partial class BMSLibrary
                         workflow.PreparedDestinations[package] = destination;
                         string[] scope = package.delete_parent
                             ? [package.path, destination, System.IO.Path.GetDirectoryName(package.path)] : [package.path, destination];
-                        if (!TryEnterManagedOutputMutation(scope, true, out LibraryFileMutationLease acquired, combinedAuthority ?? authority, options))
+                        if (!TryAdmitPhysicalPaths(scope, recursive: true))
                         {
                             workflow.BusyPackages.Add(package);
                             continue;
                         }
-                        if (acquired != null)
-                        {
-                            if (playlistLease != null) { acquired.Dispose(); }
-                            else
-                            {
-                                playlistLease = acquired;
-                                playlistCapability = acquired.CreateMutationCapability();
-                                combinedAuthority = authority.WithPlaylistCapability(playlistCapability);
-                                if (retainPlaylistLease != null)
-                                {
-                                    retainPlaylistLease(acquired);
-                                    callerOwnsPlaylistLease = true;
-                                }
-                            }
-                        }
                         hasPermittedPhysicalMutation = true;
                     }
                 }
-                if (hasPermittedPhysicalMutation && beforePhysicalMutation != null && !token.IsCancellationRequested)
-                { await beforePhysicalMutation().ConfigureAwait(false); playbackStopped = true; }
+                if (hasPermittedPhysicalMutation && !token.IsCancellationRequested) { await StopPlaybackOnceAsync().ConfigureAwait(false); }
             }
             PendingInstallEstimateBatchRequest estimateRequest = null;
             Task<PackageInstallCommandResult> ApplyRegistrationAsync(AutoInstallWorkflowResult stage) => Task.Run(() =>
@@ -357,26 +393,10 @@ public partial class BMSLibrary
                     {
                         if (!preparation.PhysicalScopes.TryGetValue(package, out IReadOnlyList<string> physicalPaths))
                         { permitted.Add(package); continue; }
-                        if (!TryEnterManagedOutputMutation(physicalPaths, true, out LibraryFileMutationLease acquired,
-                            combinedAuthority ?? authority, options))
+                        if (!TryAdmitPhysicalPaths(physicalPaths, recursive: true))
                         {
                             unprocessedPackages.Add(package);
                             continue;
-                        }
-                        if (acquired != null)
-                        {
-                            if (playlistLease != null) { acquired.Dispose(); }
-                            else
-                            {
-                                playlistLease = acquired;
-                                playlistCapability = acquired.CreateMutationCapability();
-                                combinedAuthority = authority.WithPlaylistCapability(playlistCapability);
-                                if (retainPlaylistLease != null)
-                                {
-                                    retainPlaylistLease(acquired);
-                                    callerOwnsPlaylistLease = true;
-                                }
-                            }
                         }
                         permitted.Add(package);
                         hasPhysicalChanges = true;
@@ -387,9 +407,9 @@ public partial class BMSLibrary
                     if (permitted.Count > 0)
                     {
                         // 初段が保留だけでも、同じLと対象別Pの内側で停止完了を待ちます。
-                        if (hasPhysicalChanges && !playbackStopped && beforePhysicalMutation != null && !token.IsCancellationRequested)
+                        if (hasPhysicalChanges && !token.IsCancellationRequested)
                         {
-                            try { await beforePhysicalMutation().ConfigureAwait(false); }
+                            try { await StopPlaybackOnceAsync().ConfigureAwait(false); }
                             catch (OperationCanceledException) { unprocessedPackages.AddRange(permitted); throw; }
                         }
                         PendingInstallBatchResult installed = await Task.Run(() =>
@@ -484,7 +504,7 @@ public partial class BMSLibrary
         }
         AutoInstallWorkflowResult workflow = packageInstallService.PrepareAutoInstallWorkflow(expandedPaths, pending,
             registeredBmsRoots, IsInstalled, installed, token, options.RequireCompleteUsedResourcesForAutoInstall, fullySelectedDirectories,
-            options.AutoNewInstallMinAudioHealth);
+            options.AutoNewInstallMinAudioHealth, options);
         workflow.OptionsSnapshot = options;
         workflow.PendingPackageSnapshot = pending;
         workflow.InstalledChartLookup = installed;

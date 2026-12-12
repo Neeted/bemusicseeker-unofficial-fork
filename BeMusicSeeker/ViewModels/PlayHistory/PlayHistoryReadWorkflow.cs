@@ -12,7 +12,7 @@ internal sealed class PlayHistoryReadSourceContext
     {
         PlayHistorySnapshot = snapshot?.PlayHistorySnapshot;
         SourceGeneration = snapshot?.SourceGeneration ?? 0;
-        Provider = PlayHistorySnapshot?.Source == ActiveScoreSource.Beatoraja ? PlayHistoryProvider.Beatoraja : PlayHistoryProvider.Lr2;
+        Provider = PlayHistorySnapshot?.Provider ?? PlayHistoryProvider.Lr2;
         ScoreDbPath = PlayHistorySnapshot?.ScoreDbPath ?? string.Empty;
         IsLr2LinkedProfile = PlayHistorySnapshot?.Lr2?.SchemaStatus != Lr2PlayHistorySchemaStatus.SkippedProfile;
     }
@@ -22,6 +22,16 @@ internal sealed class PlayHistoryReadSourceContext
     internal string ScoreDbPath { get; }
     /// <summary>取得時点でLR2連携を使ったかを示します。</summary>
     internal bool IsLr2LinkedProfile { get; }
+
+    /// <summary>表示診断には、同じ取得組が固定した履歴の出所を使います。</summary>
+    internal PlayHistorySourceProfile SourceProfile => Provider switch
+    {
+        PlayHistoryProvider.Beatoraja => PlayHistorySnapshot?.Beatoraja?.SourceProfile
+            ?? PlayHistorySourceProfile.Beatoraja(BeatorajaPlayHistoryReader.ResolveRequestPaths(
+                new BeatorajaPlayHistoryReadRequest { ScoreDbPath = ScoreDbPath }).ScoreLogDbPath),
+        PlayHistoryProvider.Bmz => PlayHistorySnapshot?.Bmz?.SourceProfile ?? PlayHistorySourceProfile.Bmz(ScoreDbPath),
+        _ => PlayHistorySnapshot?.Lr2?.SourceProfile ?? PlayHistorySourceProfile.Lr2(ScoreDbPath)
+    };
     /// <summary>表示版とは独立した既存の取得世代です。</summary>
     internal long SourceGeneration { get; }
     /// <summary>生行・診断・集計時系列を保持する取得組です。</summary>

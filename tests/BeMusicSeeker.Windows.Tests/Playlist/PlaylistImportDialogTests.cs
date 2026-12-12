@@ -18,7 +18,7 @@ using BeMusicSeeker.Views.Dialogs;
 namespace BeMusicSeeker.Tests;
 
 
-/// <summary>URI入力の追記と実JSON picker接続・取消・応答性を検証する。</summary>
+/// <summary>URI入力の追記と難易度表ファイルの選択接続・取消・応答性を検証する。</summary>
 /// <remarks>compiledボタンからpicker要求と入力へ渡す接続を実Controlで確認する。表示領域だけ実Window表示を使い、ダウンロード・登録は取込み所有者へ分担する。</remarks>
 [TestClass]
 [TestCategory("Windows.Shell")]
@@ -157,13 +157,13 @@ public sealed class PlaylistImportDialogTests
         });
     }
 
-    /// <summary>compiledボタンは正しい所有WindowとJSON限定条件をpickerへ一回渡し、受理パスを既存URIへ追記する。誤った選択形式・所有者・入力先への配送を検出する。</summary>
+    /// <summary>compiledボタンは正しい所有WindowとJSON・HTMLの選択条件をpickerへ一回渡し、受理パスを既存URIへ追記する。誤った選択形式・所有者・入力先への配送を検出する。</summary>
     [TestMethod]
-    public void OpenLocalFile_UsesInjectedJsonPickerAndAppendsAcceptedPathWithoutShowingModal()
+    public void OpenLocalFile_UsesTablePickerAndAppendsAcceptedPathWithoutShowingModal()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            const string selectedPath = @"C:\tables\accepted.json";
+            const string selectedPath = @"C:\tables\accepted.html";
             var dialogs = new RecordingLoadPlaylistDialogService(
                 new UiFilePickerResult(UiDialogStatus.Accepted, [selectedPath]));
             PlaylistImportDialog dialog = CreateDialog(dialogs);
@@ -182,11 +182,14 @@ public sealed class PlaylistImportDialogTests
                     input.Text);
                 Assert.AreEqual(1, dialogs.FileRequests.Count);
                 Assert.AreEqual(".json", dialogs.FileRequests[0].DefaultExtension);
-                Assert.AreEqual(BeMusicSeeker.Properties.Resources.Json_file_exts, dialogs.FileRequests[0].Filter);
-                // 翻訳される表示名とは別に、JSONだけを選択する形式指定を検証する。
+                Assert.AreEqual(BeMusicSeeker.Properties.Resources.Playlist_table_file_exts, dialogs.FileRequests[0].Filter);
+                // 翻訳される表示名とは別に、一括と形式別の形式指定を検証する。
                 string[] filterParts = dialogs.FileRequests[0].Filter.Split('|');
-                Assert.AreEqual(2, filterParts.Length);
-                Assert.AreEqual("*.json", filterParts[1]);
+                Assert.AreEqual(6, filterParts.Length);
+                Assert.AreEqual("*.json;*.html;*.htm", filterParts[1]);
+                Assert.AreEqual("*.json", filterParts[3]);
+                Assert.AreEqual("*.html;*.htm", filterParts[5]);
+                Assert.AreEqual(BeMusicSeeker.Properties.Resources.Open_PlaylistTable, ((Button)dialog.FindName("openLocalFileButton")).Content);
                 Assert.AreSame(host, dialogs.FileRequests[0].Owner);
                 Assert.AreEqual(0, dialogs.MessageRequestCount);
             }

@@ -11,6 +11,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Localization;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
@@ -27,6 +28,7 @@ using NLog;
 using NLog.Config;
 using NLog.Targets;
 using Ribbit.Media.Audio;
+using BmsPlaybackTimingMode = Ribbit.BMS.BmsPlaybackTimingMode;
 
 namespace BeMusicSeeker.Tests;
 
@@ -68,7 +70,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.BMSInstallDir = Path.GetTempPath();
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UsePlayeruBMplay = false;
                 values.UsePlayerLR2body = false;
@@ -289,6 +291,97 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 owner?.SettingDialog.Dispose();
                 ResourceService.Current.ChangeCulture(previousCulture);
             }
+        });
+    }
+
+    /// <summary>再生設定で選んだLR2風のタイミングを保存し、設定を開き直すと選択を復元します。</summary>
+    /// <remarks>実ページの選択を入力し、Bindingの誤りによる保存漏れと、再読込み後の表示の取り違えを検出します。</remarks>
+    [TestMethod]
+    public void PlaybackPage_TimingSelectionPersistsAcrossReopen()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        string path = CaseWorkspace.GetPath("user.config");
+        Settings values = SettingsMediaTestFixture.CreateValidStandaloneSettings(root, TestSettingsFactory.OpenSettings(path));
+        values.Save();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            void ShowPlaybackSettings(Action<ComboBox> verify)
+            {
+                IUiDialogService dialogs = UndeclaredDialogs.Create();
+                using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
+                var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
+                try
+                {
+                    scope.ShowAndWaitForContentRendered(window);
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    var page = (PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
+                    verify((ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"));
+                }
+                finally { window.CloseForOwnerShutdown(); }
+            }
+
+            ShowPlaybackSettings(combo =>
+            {
+                ComboBoxItem lr2 = combo.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, Resources.Settings_playback_bms_timing_lr2));
+                combo.SetCurrentValue(Selector.SelectedItemProperty, lr2);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
+            });
+
+            ShowPlaybackSettings(combo =>
+                Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.SelectedItem).Content));
+        });
+    }
+
+    /// <summary>再生設定で選んだパネル拡大時の表示と、自動でパネルを開閉する設定を即時保存し、設定を開き直すと復元します。</summary>
+    /// <remarks>実ページのラジオボタンとチェックボックスのBindingを操作し、保存漏れと再読込み後の表示の取り違えを検出します。</remarks>
+    [TestMethod]
+    public void PlaybackPage_ExpandedViewAndAutoToggleSelectionPersistsAcrossReopen()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        string path = CaseWorkspace.GetPath("user.config");
+        Settings values = SettingsMediaTestFixture.CreateValidStandaloneSettings(root, TestSettingsFactory.OpenSettings(path));
+        values.Save();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            void ShowPlaybackSettings(Action<PlaybackSettingsPage> verify)
+            {
+                IUiDialogService dialogs = UndeclaredDialogs.Create();
+                using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
+                var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
+                try
+                {
+                    scope.ShowAndWaitForContentRendered(window);
+                    ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    verify((PlaybackSettingsPage)SettingsTabs.SelectedPage(window));
+                }
+                finally { window.CloseForOwnerShutdown(); }
+            }
+
+            ShowPlaybackSettings(page =>
+            {
+                var bms = (RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer");
+                var soundOnly = (RadioButton)page.FindName("radioButtonExpandedViewSoundOnly");
+                var auto = (CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox");
+                Assert.IsTrue(bms.IsChecked == true && soundOnly.IsChecked != true && auto.IsChecked == true, "既定は BMSプレイヤーと自動開閉オンです。");
+                Assert.AreEqual(Resources.Playback_expanded_view_bms_player, bms.Content);
+                Assert.AreEqual(Resources.Playback_expanded_view_sound_only, soundOnly.Content);
+                soundOnly.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                auto.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Settings saved = TestSettingsFactory.OpenSettings(path);
+                Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, saved.PlayerPanelExpandedView);
+                Assert.IsFalse(saved.AutoTogglePlayerPanel);
+            });
+
+            ShowPlaybackSettings(page =>
+            {
+                Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewSoundOnly")).IsChecked == true);
+                Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer")).IsChecked != true);
+                Assert.IsTrue(((CheckBox)page.FindName("AutoTogglePlayerPanelCheckBox")).IsChecked == false);
+            });
         });
     }
 
@@ -650,7 +743,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
             settings.BMSInstallDir = Path.GetTempPath();
             settings.ScanBmsFilesOnStartup = false;
             settings.SkipInitPlaylistLoad = true;
-            settings.UseBeatorajaScoreDb = false;
+            settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
             settings.UsePlayeruBMplay = false;
             settings.UsePlayerLR2body = false;
@@ -1219,9 +1312,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
         }
     }
 
-    /// <summary>実スコア使用選択を有効にして不正ルートを拒否し、文化変更が欄・hash 選択肢・通知へ届いて既存 option を再作成しないことを確認します。</summary>
+    /// <summary>支援技術で取得元を選び、不成立の候補をページ移動で保持します。取得元と連携ページの翻訳、およびBMTの既存選択肢を再作成せずに翻訳することも確認します。</summary>
     [TestMethod]
-    public void BeatorajaScoreDbControlsUseLocalizedResourcesAndValidation()
+    public void ScoreSourceControlsKeepInvalidCandidateAcrossNavigationAndLocalizePlayerIntegration()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -1239,7 +1332,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.BMSInstallDir = Path.GetTempPath();
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
             }));
@@ -1250,18 +1343,27 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 };
                 Materialize(window);
 
-                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationGeneral");
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
                 Materialize(window);
-                var generalPage = (FrameworkElement)SettingsTabs.SelectedPage(window);
-                var scoreDb = (CheckBox)generalPage.FindName("useBeatorajaScoreDbCheckBox");
-                var hashMode = (ComboBox)generalPage.FindName("beatorajaHashOutputModeComboBox");
-                var hashModeField = (SettingsField)generalPage.FindName("beatorajaHashOutputModeField");
+                var playerPage = (FrameworkElement)SettingsTabs.SelectedPage(window);
+                var navigation = (TabControl)window.FindName("settingsNavigation");
+                var playerTab = (TabItem)window.FindName("navigationPlayerIntegration");
+                Assert.AreEqual((int)SettingsCategory.PlayerIntegration, navigation.Items.IndexOf(playerTab));
+                Assert.AreEqual(Resources.Player_integration, playerTab.Header);
+                var lr2 = (RadioButton)playerPage.FindName("lr2ScoreSourceRadioButton");
+                var beatoraja = (RadioButton)playerPage.FindName("beatorajaScoreSourceRadioButton");
+                var player = (ComboBox)playerPage.FindName("beatorajaPlayerComboBox");
+                SettingsSection source = FindLogicalDescendants<SettingsSection>(playerPage).First();
+                TextBlock guidance = FindLogicalDescendants<TextBlock>(source).Single(element =>
+                    element.GetBindingExpression(TextBlock.VisibilityProperty)?.ParentBinding.Path.Path == nameof(SettingsDialogViewModel.ShowLr2ScoreSourceGuidance));
+                var hashMode = (ComboBox)playerPage.FindName("beatorajaHashOutputModeComboBox");
+                var hashModeField = (SettingsField)playerPage.FindName("beatorajaHashOutputModeField");
 
-                scoreDb.GetBindingExpression(ContentControl.ContentProperty)?.UpdateTarget();
+                source.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
                 hashMode.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.UpdateTarget();
                 hashModeField.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
 
-                Assert.AreEqual(Resources.Use_beatoraja_scoreDB, scoreDb.Content);
+                Assert.AreEqual(Resources.Score_and_play_history_source, source.Header);
                 Assert.AreEqual(Resources.Beatoraja_bmt_hash_output_mode, hashModeField.Header);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption.DisplayName), hashMode.DisplayMemberPath);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption.Key), hashMode.SelectedValuePath);
@@ -1283,16 +1385,35 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     };
                 }
 
-                scoreDb.IsChecked = true;
+                Assert.AreEqual(true, lr2.IsChecked);
+                Assert.AreEqual(false, beatoraja.IsChecked);
+                Assert.AreEqual(Visibility.Visible, guidance.Visibility);
+                Assert.AreEqual(Resources.Settings_lr2_score_source_requires_linked_mode, guidance.Text);
+                Assert.IsFalse(player.IsEnabled);
+                ((ISelectionItemProvider)new RadioButtonAutomationPeer(beatoraja)).Select();
                 Materialize(window);
-                Assert.IsFalse(MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().UseBeatorajaScoreDb, "スコア候補を選ぶだけでは確定値を変更しません。");
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, owner.SettingDialog.ScoreSource);
+                Assert.AreEqual(true, beatoraja.IsChecked);
+                Assert.AreEqual(false, lr2.IsChecked);
+                Assert.AreEqual(Visibility.Collapsed, guidance.Visibility);
+                Assert.IsTrue(player.IsEnabled);
+                Assert.AreEqual(Resources.Error_InvalidBeatorajaRootPath, owner.SettingDialog.FieldReasons[SettingsDeficiencyField.BeatorajaRoot.ToString()]);
+                navigation.SelectedItem = window.FindName("navigationGeneral");
+                Materialize(window);
+                Assert.IsInstanceOfType<GeneralSettingsPage>(SettingsTabs.SelectedPage(window));
+                navigation.SelectedItem = playerTab;
+                Materialize(window);
+                Assert.AreSame(playerPage, SettingsTabs.SelectedPage(window));
+                Assert.AreEqual(true, beatoraja.IsChecked);
+                Assert.AreEqual(ActiveScoreSource.Lr2, MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().ScoreSource, "スコア候補を選ぶだけでは確定値を変更しません。");
 
                 ResourceService.Current.ChangeCulture("ja-JP");
                 Materialize(window);
-                scoreDb.GetBindingExpression(ContentControl.ContentProperty)?.UpdateTarget();
+                source.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
                 hashModeField.GetBindingExpression(HeaderedContentControl.HeaderProperty)?.UpdateTarget();
+                Assert.AreEqual(Resources.Player_integration, playerTab.Header);
                 CollectionAssert.AreEquivalent(englishOptions, displayNameNotifications.ToArray());
-                Assert.AreEqual(Resources.Use_beatoraja_scoreDB, scoreDb.Content);
+                Assert.AreEqual(Resources.Score_and_play_history_source, source.Header);
                 Assert.AreEqual(Resources.Beatoraja_bmt_hash_output_mode, hashModeField.Header);
                 SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption[] japaneseOptions =
                     hashMode.Items.Cast<SettingsDialogViewModel.BeatorajaBmtHashOutputModeOption>().ToArray();
@@ -1304,7 +1425,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 AssertHashOptionDisplayNames(japaneseOptions);
 
                 Materialize(window);
-                Assert.IsFalse(MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().UseBeatorajaScoreDb, "スコア候補を選ぶだけでは確定値を変更しません。");
+                Assert.AreEqual(ActiveScoreSource.Lr2, MainWindowViewModelTestFactory.GetComposition(owner).StartupSettingsProvider().ScoreSource, "スコア候補を選ぶだけでは確定値を変更しません。");
             }
             finally
             {
@@ -1374,9 +1495,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>実 LR2 手動同期と履歴 schema の状態・修復操作がそれぞれの意味を持つ見出しの下に配置され、利用者が操作目的を取り違える配置を検出します。</summary>
+    /// <summary>各プレイヤーの見出しとセクション間隔が揃い、LR2の再同期とプレイログをそれぞれの項目から操作できることを確認します。</summary>
     [TestMethod]
-    public void GeneralLr2MaintenanceActionsHaveDistinctSemanticSectionOwners()
+    public void PlayerIntegrationGroupsMaintenanceActionsUnderPlayerHeadings()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -1391,7 +1512,12 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Materialize(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationGeneral");
                 Materialize(window);
-                var page = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
+                var general = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
+                Assert.IsFalse(FindLogicalDescendants<Button>(general).Any(button =>
+                    GetBindingPath(button, ContentControl.ContentProperty) == "Resources.Lr2_song_db_sync_data_resync"));
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayerIntegration");
+                Materialize(window);
+                var page = (PlayerIntegrationSettingsPage)SettingsTabs.SelectedPage(window);
                 Button resyncButton = FindLogicalDescendants<Button>(page).Single(button =>
                     GetBindingPath(button, ContentControl.ContentProperty) == "Resources.Lr2_song_db_sync_data_resync");
                 SettingsStatusBanner schemaBanner = FindLogicalDescendants<SettingsStatusBanner>(page).Single(banner =>
@@ -1399,19 +1525,23 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Button schemaButton = FindLogicalDescendants<Button>(page).Single(button =>
                     GetBindingPath(button, ContentControl.ContentProperty) == nameof(SettingsDialogViewModel.Lr2PlayHistorySchemaInstallOrRepairButtonText));
 
-                SettingsSection? resyncSection = FindNearestSettingsSection(resyncButton);
-                SettingsSection? schemaSection = FindNearestSettingsSection(schemaBanner);
-                Assert.IsNotNull(resyncSection);
-                Assert.IsNotNull(schemaSection);
-                Assert.AreNotSame(resyncSection, schemaSection);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(resyncSection!.Header?.ToString()));
-                Assert.IsFalse(string.IsNullOrWhiteSpace(schemaSection!.Header?.ToString()));
-                Assert.AreNotEqual(resyncSection!.Header?.ToString(), schemaSection!.Header?.ToString());
-                Assert.AreSame(schemaSection, FindNearestSettingsSection(schemaButton));
-                Assert.AreEqual("Resources.Lr2_song_db_sync_data_resync",
-                    GetBindingPath(resyncSection!, HeaderedContentControl.HeaderProperty));
-                Assert.AreEqual("Resources.Lr2_play_history_schema_label",
-                    GetBindingPath(schemaSection!, HeaderedContentControl.HeaderProperty));
+                SettingsSection[] sections = ((StackPanel)page.Content).Children.OfType<SettingsSection>().ToArray();
+                CollectionAssert.AreEqual(
+                    new[] { Resources.Score_and_play_history_source, Resources.PlayerNameLr2, Resources.PlaylistLampViewer_source_beatoraja, Resources.PlayerNameBmz },
+                    sections.Select(section => section.Header?.ToString()).ToArray());
+                var sectionMargin = (Thickness)page.FindResource("App.Layout.SectionMargin");
+                foreach (SettingsSection section in sections)
+                {
+                    Assert.AreEqual(sectionMargin, section.Margin, section.Header?.ToString());
+                }
+
+                SettingsField resyncField = FindNearestSettingsField(resyncButton);
+                SettingsField schemaField = FindNearestSettingsField(schemaBanner);
+                Assert.AreSame(sections[1], FindNearestSettingsSection(resyncButton));
+                Assert.AreSame(sections[1], FindNearestSettingsSection(schemaBanner));
+                Assert.AreSame(schemaField, FindNearestSettingsField(schemaButton));
+                Assert.AreEqual(Resources.Lr2_song_db_sync_data_resync, resyncField.Header);
+                Assert.AreEqual(Resources.Lr2_play_history_schema_label, schemaField.Header);
             }
             finally
             {

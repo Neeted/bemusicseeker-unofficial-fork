@@ -104,8 +104,8 @@ internal sealed class PlayHistoryScenarioFixture : IAsyncDisposable
             values.LR2RootPath = lr2; values.LR2SongDBPath = SongDb; values.LR2ConfigXmlPath = config;
             values.LR2CustomFolderOutputBaseDir = output; values.LR2CustomFolderOutputBaseDirRootType = rootOutput;
             values.LR2CustomFolderAdditionalOutputBaseDirs = "[]"; values.PlaylistDefaultIgnoreFolderOutput = 4095;
-            values.UpdateLr2IrRankingCacheOnStartup = false; values.EnableDownloadLr2IrScoreAndDetectUnsent = false;
-            values.UseBeatorajaScoreDb = false; values.EnableBeatorajaBmtOutput = false; values.BeatorajaRootPath = "";
+            values.UpdateLr2IrRankingCacheOnStartup = false;
+            values.ScoreSource = ActiveScoreSource.Lr2; values.EnableBeatorajaBmtOutput = false; values.BeatorajaRootPath = "";
             values.UseExternalPanelImage = false; values.UsePlayeruBMplay = false; values.UsePlayerLR2body = false;
             values.UsePlayerBMIIDXView = false; values.IsLR2BackupEnabled = false;
         });

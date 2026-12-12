@@ -2256,6 +2256,7 @@ public sealed class ChartListVirtualViewTests
 
         AssertRegistryDependency(metadata, MainViewDataDependency.IdentitySortKey, nameof(LibraryChartRow.Title));
         AssertRegistryDependency(metadata, MainViewDataDependency.Score, nameof(LibraryChartRow.rateDouble));
+        AssertRegistryDependency(metadata, MainViewDataDependency.Score | MainViewDataDependency.ChartInfo, nameof(LibraryChartRow.BpRatio));
         AssertRegistryDependency(metadata, MainViewDataDependency.ChartInfo, nameof(LibraryChartRow.ChartTotalSortKey));
         AssertRegistryDependency(metadata, MainViewDataDependency.Maintenance, nameof(LibraryChartRow.WAVHealth));
         AssertRegistryDependency(metadata, MainViewDataDependency.Maintenance, nameof(LibraryChartRow.encoding));
@@ -2277,7 +2278,7 @@ public sealed class ChartListVirtualViewTests
         Assert.IsTrue(degree <= Math.Max(1, Environment.ProcessorCount - 1));
     }
 
-    /// <summary>準備範囲0/1/2/3で対象列と既存の優先度内順を固定し、各昇降順・aliasの非重複と範囲外の拒否を確認します。</summary>
+    /// <summary>準備範囲0/1/2/3で対象列と優先度内順を比較し、各昇降順・aliasの非重複、範囲外と廃止列の拒否を確認します。</summary>
     [TestMethod]
     public void VirtualOrderPrewarmDescriptors_SelectExplicitPriorityColumnsAndRejectInvalidBounds()
     {
@@ -2286,7 +2287,7 @@ public sealed class ChartListVirtualViewTests
             ["WAVHealth", "BGAHealth", "MovieHealth", "encoding", "WarningDigestText", "level"],
             ["Title", "Folder", "path", "Artist"],
             ["clear", "rateDouble", "minbp", "ChartJudgeSortKey", "ChartNotes", "ChartLongNotes", "ChartScratchNotes", "ChartMainBpmSortKey", "ChartMinBpmSortKey", "ChartMaxBpmSortKey", "ChartSoflanCount", "ChartTotalSortKey", "ChartTotalPerNoteSortKey", "ChartDurationSortKey", "ChartDensitySortKey", "ChartPeakDensitySortKey", "ChartEndDensitySortKey"],
-            ["genre", "mode", "tag", "hash", "sha256", "instl_dst", "InstallDestinationTitle", "InstallDestinationArtist", "RefTablesSymbols", "score", "maxcombo", "rankingString", "rankingLastupdate", "stddevVal", "scoreDifficulty", "ChartLevelSortKey", "ChartDifficultySortKey", "ChartFeatureSortKey"]
+            ["genre", "mode", "tag", "hash", "sha256", "instl_dst", "InstallDestinationTitle", "InstallDestinationArtist", "RefTablesSymbols", "score", "maxcombo", "BpRatio", "rankingString", "rankingLastupdate", "ChartLevelSortKey", "ChartDifficultySortKey", "ChartFeatureSortKey"]
         ];
         ChartListOrderColumnMetadata[] metadata = [.. ChartListOrder.GetVirtualSortColumnMetadata()];
         for (int priority = 0; priority <= 3; priority++)
@@ -2294,12 +2295,14 @@ public sealed class ChartListVirtualViewTests
             CollectionAssert.AreEquivalent(priorities[priority], metadata.Where(column => column.PrewarmPriority == priority).Select(column => column.NormalizedColumnName).ToArray());
             VirtualNormalLibrarySortDescriptor[] descriptors = [.. RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(priority)];
             string[] expectedColumns = priorities.Skip(1).Take(priority).SelectMany(columns => columns).ToArray();
-            Assert.AreEqual(new[] { 0, 8, 42, 78 }[priority], descriptors.Length);
+            Assert.AreEqual(new[] { 0, 8, 42, 76 }[priority], descriptors.Length);
             CollectionAssert.AreEqual(expectedColumns.SelectMany(column => new[] { column, column }).ToArray(), descriptors.Select(descriptor => descriptor.ColumnName).ToArray());
             CollectionAssert.AreEqual(expectedColumns.SelectMany(_ => new[] { ListSortDirection.Ascending, ListSortDirection.Descending }).ToArray(), descriptors.Select(descriptor => descriptor.Direction).ToArray());
             Assert.AreEqual(descriptors.Length, descriptors.Select(descriptor => (descriptor.ColumnName, descriptor.Direction)).Distinct().Count());
             Assert.IsFalse(descriptors.Any(descriptor => descriptor.ColumnName == "rank"));
         }
+        Assert.IsFalse(ChartListOrder.TryCreate([], "stddevVal", ListSortDirection.Ascending, out _));
+        Assert.IsFalse(ChartListOrder.TryCreate([], "scoreDifficulty", ListSortDirection.Ascending, out _));
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(-1));
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(4));
     }
@@ -2312,7 +2315,7 @@ public sealed class ChartListVirtualViewTests
         int createdCount = 0;
 
         IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors = RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(3);
-        Assert.AreEqual(78, descriptors.Count);
+        Assert.AreEqual(76, descriptors.Count);
         foreach (VirtualNormalLibrarySortDescriptor descriptor in descriptors)
         {
             Assert.IsTrue(ChartListOrder.TryCreate(sourceRows, descriptor.ColumnName, descriptor.Direction, out ChartListOrder order));
@@ -2745,14 +2748,15 @@ public sealed class ChartListVirtualViewTests
         }
     }
 
-    /// <summary>全mode組合せで通常folder・全走査に対応する要求だけ仮想経路へ配送し、別画面の更新を通常一覧として受理する誤りを検出します。</summary>
+    /// <summary>全モードの組合せを照合し、通常フォルダ・全走査・譜面ビューア未登録の選択と各画面の検索・鍵数・並べ替え等の更新が通常の仮想一覧を使うことを確認します。別画面の選択や更新をこの経路へ配送する誤りも検出します。</summary>
     [TestMethod]
-    public void VirtualNormalLibraryRequestModes_CoverRootAndFullScanTrees()
+    public void VirtualNormalLibraryRequestModes_CoverFolderFullScanAndScoreViewerTrees()
     {
         MainViewUpdateMode[] treeModes =
         [
             MainViewUpdateMode.FolderFilterSelected,
-            MainViewUpdateMode.FullScanAllChartsFilterSelected
+            MainViewUpdateMode.FullScanAllChartsFilterSelected,
+            MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected
         ];
         MainViewUpdateMode[] refreshModes =
         [
@@ -2782,12 +2786,13 @@ public sealed class ChartListVirtualViewTests
         }
     }
 
-    /// <summary>通常folderはfolder条件を適用し、全走査は適用しないことで全件表示へ残存条件を掛ける誤りを検出します。</summary>
+    /// <summary>通常フォルダではフォルダ条件を適用し、全走査と譜面ビューア未登録ではライブラリ全体を母集団にします。直前のフォルダ条件で全走査や登録候補が欠ける誤りを検出します。</summary>
     [TestMethod]
-    public void VirtualNormalLibraryFullScanTree_IgnoresFolderFilter()
+    public void VirtualNormalLibraryTreeModes_ApplyFolderFilterOnlyForFolderTree()
     {
         Assert.IsTrue(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.FolderFilterSelected));
         Assert.IsFalse(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.FullScanAllChartsFilterSelected));
+        Assert.IsFalse(RegularChartListOwner.ShouldApplyDefaultTreeFilter(MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected));
     }
 
     /// <summary>全mode組合せで譜面集合とその検索・mode・sort更新だけを受理し、非対応画面へ部分一覧を配送する誤りを検出します。</summary>
@@ -3052,7 +3057,9 @@ public sealed class ChartListVirtualViewTests
             tag: "BmsTag",
             hash: "11111111111111111111111111111111",
             sha256: "1111111111111111111111111111111111111111111111111111111111111111");
-        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(CreateScore(file.Md5, ClearType.HARD, RankType.AA, perfect: 800, great: 200, totalNotes: 1200, maxCombo: 999, minBp: 12, ranking: 42, rankingNum: 500, rankingLastUpdate: new DateTime(2026, 5, 15, 1, 2, 3, DateTimeKind.Local), stdDevVal: 51.5, scoreDifficulty: 78.25), file.Path));
+        BMSScore localScore = CreateScore(file.Md5, ClearType.HARD, RankType.AA, perfect: 800, great: 200, totalNotes: 1200, maxCombo: 999, minBp: 12);
+        var ranking = new Lr2IrRanking(42, 500, new DateTime(2026, 5, 15, 1, 2, 3, DateTimeKind.Local));
+        file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(localScore, file.Path, ranking));
         BeMusicSeeker.Models.ChartDetails bmsChartInfo = CreateChartInfo(file.Sha256, file.Md5, level: 7, difficulty: 3, mainBpm: 150.5, total: 340.0);
         file = ChartFileProjection.WithMaintenance(file, CreateMaintenanceInfo(file.Path, file.Md5, 3));
         file = file with { Warnings = [.. file.Warnings.Where(warning => warning.Kind != ChartWarningKind.DuplicateChart), ChartWarning.Create(ChartWarningKind.DuplicateChart)] };
@@ -3445,8 +3452,6 @@ public sealed class ChartListVirtualViewTests
         Assert.AreEqual(chartRow.rankingNum, sourceRow.RankingNum);
         Assert.AreEqual(chartRow.rankingString, sourceRow.RankingString);
         Assert.AreEqual(chartRow.rankingLastupdate, sourceRow.RankingLastUpdate);
-        Assert.AreEqual(chartRow.stddevVal, sourceRow.StdDevVal);
-        Assert.AreEqual(chartRow.scoreDifficulty, sourceRow.ScoreDifficulty);
         Assert.AreEqual(chartRow.ChartLevelSortKey, sourceRow.ChartLevelSortKey);
         Assert.AreEqual(chartRow.ChartDifficultySortKey, sourceRow.ChartDifficultySortKey);
         Assert.AreEqual(chartRow.ChartMainBpmSortKey, sourceRow.ChartMainBpmSortKey);

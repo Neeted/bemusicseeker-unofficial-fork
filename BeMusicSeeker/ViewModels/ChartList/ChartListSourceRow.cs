@@ -217,6 +217,9 @@ internal sealed class ChartListSourceRow
 
     internal int? MinBp => ScoreSnapshot.MinBp;
 
+    /// <summary>BP% の並べ替えに使う丸め前の割合です。</summary>
+    internal double? BpRatio => ScoreSnapshot.GetBpRatio(ChartInfo?.notes);
+
     internal int? Ranking => ScoreSnapshot.Ranking;
 
     internal int? RankingNum => ScoreSnapshot.RankingNum;
@@ -224,10 +227,6 @@ internal sealed class ChartListSourceRow
     internal string RankingString => ScoreSnapshot.RankingString;
 
     internal DateTime? RankingLastUpdate => ScoreSnapshot.RankingLastUpdate;
-
-    internal double? StdDevVal => ScoreSnapshot.StdDevVal;
-
-    internal double? ScoreDifficulty => ScoreSnapshot.ScoreDifficulty;
 
     private ChartScoreSnapshot ScoreSnapshot => GetScoreSnapshot();
 
@@ -355,6 +354,7 @@ internal sealed class ChartListSourceRow
             return false;
         }
         return left.Clear == right.Clear
+            && left.IsPlayed == right.IsPlayed
             && left.Rank == right.Rank
             && left.Score == right.Score
             && left.Rate == right.Rate
@@ -365,10 +365,7 @@ internal sealed class ChartListSourceRow
             && left.Ranking == right.Ranking
             && left.RankingNum == right.RankingNum
             && string.Equals(left.RankingString, right.RankingString, StringComparison.Ordinal)
-            && left.RankingLastUpdate == right.RankingLastUpdate
-            && left.StdDevVal == right.StdDevVal
-            && left.ScoreDifficulty == right.ScoreDifficulty
-            && left.IsLr2IrScoreUnsent == right.IsLr2IrScoreUnsent;
+            && left.RankingLastUpdate == right.RankingLastUpdate;
     }
 
     private static bool HasWarningProjection(ChartFileTransientState state)

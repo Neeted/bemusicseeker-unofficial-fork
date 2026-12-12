@@ -12,6 +12,15 @@ using Ribbit.Logging;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>内蔵の曲開始が準備完了時に取得する、パネルの音量候補とセッション内の調整値です。</summary>
+/// <param name="MasterVolume">共通音量です。</param>
+/// <param name="KeyVolume">内蔵のキー音の音量です。</param>
+/// <param name="BgmVolume">内蔵のBGMの音量です。</param>
+/// <param name="Speed">譜面時計の速度倍率です。</param>
+/// <param name="Pitch">音程の半音単位の変化量です。</param>
+/// <param name="LinkSpeedAndPitch">速度に応じて音程も変える連動モードです。</param>
+internal sealed record PlaybackPanelAudioSnapshot(int MasterVolume, int KeyVolume, int BgmVolume, double Speed, double Pitch, bool LinkSpeedAndPitch = false);
+
 public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INotifyPropertyChanged, INextSongPreloadPlayer
 {
     /// <summary>内蔵parserと音声経路はbmsonを受理します。</summary>
@@ -37,6 +46,9 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     private BMSAutoPlayer _player;
 
     private readonly object _sharedObjectLock = new();
+
+    // 交換前のプレイヤーで変更した候補を引き継ぐ際、最新のマスター音量操作を上書きしないために使います。
+    private readonly object masterVolumeGate = new();
 
     private readonly Action _playbackThreadAction;
 
@@ -87,7 +99,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     /// <param name="audioPlaybackRuntime">音声出力runtimeです。</param>
     /// <param name="exitEventDispatcher">指定時は捕捉した終了callbackをdispatchします。未指定なら直接呼び出します。</param>
     /// <param name="songPreparation">解析と復号の準備境界です。未指定なら現在のsessionで共通loaderを使います。</param>
-    /// <param name="autoPlayerFactory">指定時は曲pathからplayerを作成します。未指定なら通常のBMS parserとplayerを使います。</param>
+    /// <param name="autoPlayerFactory">指定時は譜面パスからプレイヤーを作成します。未指定なら開始時のタイミング方式で譜面を読み込みます。</param>
     /// <param name="outputReadyTimeout">初回出力観測だけの待機上限です。通常は10秒、期限失敗の検査でのみ差し替えます。</param>
     internal InternalBMSAutoPlayerSoundOnly(
         IPlayerSettingsGateway playerSettingsGateway,
@@ -103,13 +115,12 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             ?? throw new ArgumentNullException(nameof(audioPlaybackRuntime));
         this.exitEventDispatcher = exitEventDispatcher;
         this.outputReadyTimeout = outputReadyTimeout ?? TimeSpan.FromSeconds(10);
-        this.autoPlayerFactory = autoPlayerFactory
-            ?? new Func<string, BMSAutoPlayer>(path => new BMSAutoPlayer(PlaybackChart.Load(path)));
+        this.autoPlayerFactory = autoPlayerFactory;
         preload = new NextSongPreloadOwner(songPreparation ?? ((input, token) =>
         {
             Ribbit.Media.Audio.BassAudioSession session = BmsAudioResourceLoader.CaptureActiveSession();
             token.ThrowIfCancellationRequested();
-            var chart = PlaybackChart.Load(input.Path);
+            var chart = PlaybackChart.Load(input.Path, input.TimingMode);
             return PreparedBmsSong.Prepare(chart, Ribbit.Media.BassAudioPlayer.DefaultVolume, token, session);
         }));
         _playbackThreadAction = CreatePlaybackThreadAction();
@@ -383,6 +394,11 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
+#nullable enable annotations
+    /// <summary>VMがReadyと再生世代を照合した後、現在の採用譜面と時計を捕捉するために使います。</summary>
+    internal BMSAutoPlayer? ReadViewerPlayer() => Volatile.Read(ref _player);
+#nullable restore annotations
+
     /// <summary>現曲の再生位置です。現曲がなければ変更せず、seekの実故障はplayerの演奏Task終端と局所診断へ渡します。</summary>
     public TimeSpan CurrentTime
     {
@@ -410,6 +426,34 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             }
         }
     }
+
+    /// <summary>現曲のエンジンが所有する反復候補と小節移動の可否を返します。</summary>
+    internal BMSPlaybackPracticeState GetPracticeState() => _player?.GetPracticeState() ?? BMSPlaybackPracticeState.Empty;
+
+#nullable enable annotations
+    /// <summary>受付時の演奏にAまたはBを設定する操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureLoopPointSetting(bool isStart)
+    {
+        BMSAutoPlayer? player = _player;
+        return player == null ? null : () => player.SetLoopPoint(isStart);
+    }
+
+    /// <summary>受付時の演奏で反復を切り替える操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureLoopSwitch(bool enabled) => CapturePracticeSeek(player => player.SetLoopEnabled(enabled));
+
+    /// <summary>受付時の演奏で隣の小節頭へシークする操作を捕捉します。現曲がなければnullです。</summary>
+    internal Action? CaptureAdjacentMeasureSeek(bool forward) => CapturePracticeSeek(player => player.SeekAdjacentMeasure(forward));
+
+    private Action? CapturePracticeSeek(Action<BMSAutoPlayer> seek)
+    {
+        BMSAutoPlayer? player = _player;
+        return player == null ? null : () =>
+        {
+            try { seek(player); }
+            catch (Exception failure) { LogPlaybackDiagnostic(failure, "seek"); }
+        };
+    }
+#nullable restore annotations
 
     private void NotifyCurrentTimeChanged() => NotifyPropertyChangedBestEffort(nameof(CurrentTime));
 
@@ -463,11 +507,11 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                                 }
                                 if (_fastForwarding)
                                 {
-                                    _player.CurrentTime += TimeSpan.FromSeconds((double)num2 * num);
+                                    _player.SeekBy(TimeSpan.FromSeconds(num2 * num));
                                 }
                                 else
                                 {
-                                    _player.CurrentTime -= TimeSpan.FromSeconds((double)num2 * num);
+                                    _player.SeekBy(TimeSpan.FromSeconds(-num2 * num));
                                 }
                                 timeSpan = elapsed;
                                 continue;
@@ -478,14 +522,13 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                             num2 = 5;
                             timeSpan = elapsed;
                         }
-                        NotifyPropertyChangedBestEffort(nameof(CurrentTime));
                         StopTime = _player.StopTime;
                         CurrentVoices = audioPlaybackRuntime.CurrentVoices;
                         MaxVoices = audioPlaybackRuntime.MaxVoices;
                         NoteDensity = (int)_player.NoteDensity;
                         NoteDensityMax = (int)_player.NoteDensityMax;
                         Combo = _player.Combo;
-                        Bpm = (int)_player.CurrentBpm;
+                        Bpm = (int)(_player.CurrentBpm * _player.AppliedPlaybackRate);
                         Measure = _player.CurrentMeasure;
                         goto IL_01ff;
                     }
@@ -496,6 +539,8 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 }
                 break;
             IL_01ff:
+                // シークの表示は現曲の状態を読み直すため、監視lockの外で通知します。
+                NotifyCurrentTimeChanged();
                 Thread.Sleep(40);
             }
             while (_fastForwarding || _fastBackwarding)
@@ -550,7 +595,8 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         try
         {
             lock (_sharedObjectLock) { if (_player == null) { return; } }
-            Task<PreparedBmsSong> preparation = preload.Request(input);
+            BmsPlaybackTimingMode timingMode = playerSettingsGateway.CaptureSnapshot().InternalBmsPlaybackTimingMode;
+            Task<PreparedBmsSong> preparation = preload.Request(input.WithTimingMode(timingMode));
             ObservePreloadFailureAsync(preparation, onFailure).ObserveFault("InternalPlayer.NextSong");
         }
         finally { startStopGate.Release(); }
@@ -607,9 +653,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 MaxVoices = audioPlaybackRuntime.MaxVoices;
                 NoteDensity = (int)(releasedPlayer?.NoteDensity ?? 0.0);
                 NoteDensityMax = (int)(releasedPlayer?.NoteDensityMax ?? 0.0);
-                Bpm = (int)(releasedPlayer?.Chart.DisplayBpm ?? 0.0);
-                MinBpm = (int)(releasedPlayer?.Chart.DisplayMinBpm ?? 0.0);
-                MaxBpm = (int)(releasedPlayer?.Chart.DisplayMaxBpm ?? 0.0);
+                UpdateDisplayedBpm(releasedPlayer, resetToInitialBpm: true);
                 Total = releasedPlayer?.Chart.Total ?? 0.0;
                 Combo = releasedPlayer?.Combo ?? 0;
                 Notes = releasedPlayer?.Chart.TotalNoteCount ?? 0;
@@ -657,7 +701,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             _fastBackwarding = true;
             if (_player != null)
             {
-                _player.CurrentTime -= TimeSpan.FromSeconds(1.0);
+                _player.SeekBy(TimeSpan.FromSeconds(-1.0));
             }
         }
     }
@@ -679,7 +723,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             _fastForwarding = true;
             if (_player != null)
             {
-                _player.CurrentTime += TimeSpan.FromSeconds(1.0);
+                _player.SeekBy(TimeSpan.FromSeconds(1.0));
             }
         }
     }
@@ -702,22 +746,25 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
 
     /// <summary>準備・開始の成功と、演奏の終了を独立して観測できる開始操作です。</summary>
     PlaybackStartOperation INextSongPreloadPlayer.BeginStart(string path, Action<object, EventArgs> onExit, bool allowPreload,
-        Action<Exception> onPlaybackFailure) => BeginStart(path, onExit, allowPreload, onPlaybackFailure);
+        Action<Exception> onPlaybackFailure, Func<PlaybackPanelAudioSnapshot> capturePanelAudio)
+        => BeginStart(path, onExit, allowPreload, onPlaybackFailure, capturePanelAudio);
 
     /// <summary>同じ対象の先読みTaskを一回採用し、開始成功と演奏終端を別々に返します。</summary>
     /// <param name="onPlaybackFailure">Ready成功後の停止をこの開始が所有した場合だけ、通常取消以外の終端故障を通知します。</param>
+    /// <param name="capturePanelAudio">指定時は準備中にも更新されるパネル値を取得します。通知や画面の待機を伴わない捕捉境界です。</param>
     internal PlaybackStartOperation BeginStart(string path, Action<object, EventArgs> onExit, bool allowPreload,
-        Action<Exception> onPlaybackFailure = null)
+        Action<Exception> onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot> capturePanelAudio = null)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = ready.Task.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-        Task completion = StartCoreAsync(path, onExit, allowPreload, ready, onPlaybackFailure);
+        Task completion = StartCoreAsync(path, onExit, allowPreload, ready, onPlaybackFailure, capturePanelAudio);
         return new PlaybackStartOperation(ready.Task, completion, audioPlaybackRuntime as IPlaybackNativeObservation);
     }
 
     private async Task StartCoreAsync(string bmsFilePath, Action<object, EventArgs> onExitEventHandler,
-        bool allowPreload, TaskCompletionSource ready, Action<Exception> onPlaybackFailure)
+        bool allowPreload, TaskCompletionSource ready, Action<Exception> onPlaybackFailure,
+        Func<PlaybackPanelAudioSnapshot> capturePanelAudio)
     {
         BMSAutoPlayer bMSAutoPlayer = null;
         Task playbackTask = null;
@@ -740,20 +787,31 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 _fastForwarding = false;
                 _fastBackwarding = false;
             }
+            // 旧曲を外した時点で曲長を無効にします。旧曲の停止合流や先読みの取得を待ちません。
+            Duration = TimeSpan.MinValue;
             await Task.Run(() => previousPlayer?.DisposeBeforeNextSong()).ConfigureAwait(false);
+            PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
+            BmsPlaybackTimingMode timingMode = settings.InternalBmsPlaybackTimingMode;
             PreparedBmsSong prepared = await preload.TakeAsync(
-                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath) : null).ConfigureAwait(false);
+                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath, timingMode) : null).ConfigureAwait(false);
             await Task.Run(() =>
             {
-                PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
-                Duration = TimeSpan.MinValue;
                 MusicDuration = TimeSpan.MinValue;
                 BmsDuration = TimeSpan.MinValue;
                 NotifyCurrentTimeChanged();
                 _ = audioPlaybackRuntime.Initialize(settings);
+                lock (masterVolumeGate)
+                {
+                    if (capturePanelAudio?.Invoke() is { } panelAudio && panelAudio.MasterVolume != settings.PlayerVolume)
+                    {
+                        audioPlaybackRuntime.SetVolume(panelAudio.MasterVolume);
+                    }
+                }
                 if (prepared == null)
                 {
-                    bMSAutoPlayer = autoPlayerFactory(bmsFilePath);
+                    bMSAutoPlayer = autoPlayerFactory != null
+                        ? autoPlayerFactory(bmsFilePath)
+                        : new BMSAutoPlayer(PlaybackChart.Load(bmsFilePath, timingMode));
                     bMSAutoPlayer.LoadResources();
                 }
                 else
@@ -762,12 +820,19 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     bMSAutoPlayer.AdoptPreparedSong(prepared);
                 }
             }).ConfigureAwait(false);
-            // native Startと復号は完了済みです。出力・表示lockを保持せず実pullの一回観測を待ちます。
+            // 出力初期化と復号は完了済みです。出力・表示lockを保持せず実pullの一回観測を待ちます。
             await audioPlaybackRuntime.WaitForOutputReadyAsync().WaitAsync(outputReadyTimeout).ConfigureAwait(false);
             await Task.Run(() =>
             {
                 lock (_sharedObjectLock)
                 {
+                    // まだ予約区間がないため、この時点の調整はBMS側の開始値だけを変更します。
+                    PlaybackPanelAudioSnapshot panelAudio = capturePanelAudio?.Invoke();
+                    bMSAutoPlayer.SetBusVolumes(panelAudio?.KeyVolume ?? settings.KeyVolume, panelAudio?.BgmVolume ?? settings.BgmVolume);
+                    if (panelAudio != null)
+                    {
+                        bMSAutoPlayer.SetPlaybackTuning(panelAudio.Speed, panelAudio.Pitch, panelAudio.LinkSpeedAndPitch);
+                    }
                     _player = bMSAutoPlayer;
                     Duration = bMSAutoPlayer.Duration;
                     CurrentTime = TimeSpan.Zero;
@@ -779,9 +844,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     MaxVoices = audioPlaybackRuntime.MaxVoices;
                     NoteDensity = (int)bMSAutoPlayer.NoteDensity;
                     NoteDensityMax = (int)bMSAutoPlayer.NoteDensityMax;
-                    Bpm = (int)bMSAutoPlayer.CurrentBpm;
-                    MinBpm = (int)(bMSAutoPlayer.Chart.DisplayMinBpm);
-                    MaxBpm = (int)(bMSAutoPlayer.Chart.DisplayMaxBpm);
+                    UpdateDisplayedBpm(bMSAutoPlayer);
                     Total = bMSAutoPlayer.Chart.Total;
                     Combo = bMSAutoPlayer.Combo;
                     Notes = bMSAutoPlayer.Chart.TotalNoteCount;
@@ -928,6 +991,48 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
     /// <summary>保存済み設定を変更せず、現在再生の音量だけを即時更新します。</summary>
     public void VolumeChanged(int volume)
     {
-        audioPlaybackRuntime.SetVolume(volume);
+        lock (masterVolumeGate) { audioPlaybackRuntime.SetVolume(volume); }
+    }
+
+    /// <summary>現在曲のキー音とBGMの音量を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
+    internal void SetBusVolumes(int keyVolume, int bgmVolume)
+    {
+        BMSAutoPlayer player;
+        lock (_sharedObjectLock) { player = _player; }
+        try { player?.SetBusVolumes(keyVolume, bgmVolume); }
+        catch (Exception failure) { LogPlaybackDiagnostic(failure, "bus volumes"); }
+    }
+
+    /// <summary>現在曲の速度・音程・連動を同時に更新します。準備中の曲は開始時にパネル値を取得します。</summary>
+    internal void SetPlaybackTuning(double speed, double pitch, bool linkSpeedAndPitch = false)
+    {
+        BMSAutoPlayer player;
+        lock (_sharedObjectLock) { player = _player; }
+        if (player == null)
+        {
+            return;
+        }
+
+        try
+        {
+            player.SetPlaybackTuning(speed, pitch, linkSpeedAndPitch);
+            lock (_sharedObjectLock)
+            {
+                if (ReferenceEquals(_player, player))
+                {
+                    UpdateDisplayedBpm(player);
+                }
+            }
+        }
+        catch (Exception failure) { LogPlaybackDiagnostic(failure, "playback tuning"); }
+    }
+
+    private void UpdateDisplayedBpm(BMSAutoPlayer player, bool resetToInitialBpm = false)
+    {
+        double rate = player?.AppliedPlaybackRate ?? 1d;
+        double bpm = (resetToInitialBpm ? player?.Chart.DisplayBpm : player?.CurrentBpm) ?? 0d;
+        Bpm = (int)(bpm * rate);
+        MinBpm = (int)((player?.Chart.DisplayMinBpm ?? 0d) * rate);
+        MaxBpm = (int)((player?.Chart.DisplayMaxBpm ?? 0d) * rate);
     }
 }

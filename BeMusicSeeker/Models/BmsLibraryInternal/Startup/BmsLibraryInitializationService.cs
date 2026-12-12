@@ -1865,12 +1865,12 @@ internal sealed class BmsLibraryInitializationService
     }
 
     /// <summary>
-    /// 選択した情報源の通常成績、raw全履歴、beatorajaのplayer時系列と取得時ノーツを同じ取得操作で用意します。
+    /// 選択した情報源の通常成績・全履歴・期間実績と、過去日ランプに使う記録を同じ取得操作で用意します。
     /// 通常成績と履歴は別々に成否を判定し、正常0件・利用不可・失敗も今回の一組へ保持します。
     /// 複数DBをまたぐ原子的なsnapshotは保証せず、全接続を解放してから呼出元へ返します。
     /// </summary>
     /// <param name="dbGateway">LR2スコアDBの読取り窓口。</param>
-    /// <param name="options">選択したbeatoraja設定と既存読取り設定。未指定ならLR2を使います。</param>
+    /// <param name="options">取得開始時に固定した取得元とその設定。未指定ならLR2を使います。</param>
     /// <returns>通常成績の状態と、独立した履歴・playerの結果を持つ取得組。一方の失敗で他方を破棄せず、別情報源へ代替しません。</returns>
     public ScoreTableLoadResult LoadScoreTable(BmsLibraryDbGateway dbGateway, BmsLibraryOptionsSnapshot options = null)
     {
@@ -1879,13 +1879,20 @@ internal sealed class BmsLibraryInitializationService
         {
             return result;
         }
-        if (result.ActiveScoreSource == ActiveScoreSource.Beatoraja)
+        if (result.ActiveScoreSource == ActiveScoreSource.Bmz)
+        {
+            result.Lr2PlayHistorySchemaCheckResult = CheckLr2PlayHistorySchemaForScoreLoad(dbGateway, options);
+            BmzPlayHistoryReadResult history = new BmzPlayHistoryReader(dbGateway.DatabaseScope)
+                .Read(result.BmzContext, result.ScoreDbPath);
+            result.PlayHistorySnapshot = new(result.ActiveScoreSource, result.ScoreDbPath, bmz: history);
+        }
+        else if (result.ActiveScoreSource == ActiveScoreSource.Beatoraja)
         {
             result.Lr2PlayHistorySchemaCheckResult = CheckLr2PlayHistorySchemaForScoreLoad(dbGateway, options);
             BeatorajaPlayHistoryReadResult history = new BeatorajaPlayHistoryReader(dbGateway.DatabaseScope).Read(new BeatorajaPlayHistoryReadRequest
             {
                 ScoreDbPath = result.ScoreDbPath,
-                ScoresBySha256 = result.BeatorajaScoresBySha256,
+                ScoresBySha256 = result.ScoresBySha256,
                 FinalizationFilter = Lr2PlayHistoryFinalizationFilter.All
             });
             result.PlayHistorySnapshot = new(result.ActiveScoreSource, result.ScoreDbPath, beatoraja: history);
@@ -1924,62 +1931,58 @@ internal sealed class BmsLibraryInitializationService
             };
         }
 
-        var result = new ScoreTableLoadResult
+        var result = new ScoreTableLoadResult();
+        try
         {
-            EnableDownloadLr2IrScoreAndDetectUnsent = options?.EnableDownloadLr2IrScoreAndDetectUnsent ?? false
-        };
-
-        if (options?.UseBeatorajaScoreDb == true)
-        {
-            result.ActiveScoreSource = ActiveScoreSource.Beatoraja;
-            result.ScoreDbPath = options.BeatorajaScoreDbPath ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(options.BeatorajaScoreDbPath))
+            if (options?.ScoreSource == ActiveScoreSource.Bmz)
             {
-                return result;
-            }
-            if (!IsBeatorajaScoreDbEnabled(options))
-            {
-                result.Status = ScoreTableLoadStatus.Failed;
-                result.FailureMessage = "configured beatoraja score.db is unavailable.";
-                return result;
-            }
-            try
-            {
-                var loader = new BeatorajaScoreDbLoader(dbGateway.DatabaseScope);
-                foreach (KeyValuePair<string, BMSScore> score in loader.LoadModeZeroScores(options.BeatorajaScoreDbPath))
+                result.ActiveScoreSource = ActiveScoreSource.Bmz;
+                BmzScoreReadContext context = BmzConfigService.CreateReadContext(options.BmzDataDirectory, options.BmzProfileId);
+                result.BmzContext = context;
+                result.ScoreDbPath = context.ScoreDbPath;
+                if (context.FailureMessage.Length > 0)
                 {
-                    result.BeatorajaScoresBySha256[score.Key] = score.Value;
+                    result.Status = ScoreTableLoadStatus.Failed;
+                    result.FailureMessage = context.FailureMessage;
+                    return result;
                 }
-                result.Status = ScoreTableLoadStatus.Loaded;
+                if (context.ScoreDbPath.Length == 0) { return result; }
+                result.ScoresBySha256 = new BmzScoreDbLoader(dbGateway.DatabaseScope).Load(context);
             }
-            catch (Exception ex)
+            else if (options?.ScoreSource == ActiveScoreSource.Beatoraja)
             {
-                result.Status = ScoreTableLoadStatus.Failed;
-                result.FailureMessage = DescribeScoreLoadFailure(ex);
+                result.ActiveScoreSource = ActiveScoreSource.Beatoraja;
+                result.ScoreDbPath = options.BeatorajaScoreDbPath ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(result.ScoreDbPath)) { return result; }
+                if (!IsBeatorajaScoreDbEnabled(options))
+                {
+                    result.Status = ScoreTableLoadStatus.Failed;
+                    result.FailureMessage = "configured beatoraja score.db is unavailable.";
+                    return result;
+                }
+                result.ScoresBySha256 = new BeatorajaScoreDbLoader(dbGateway.DatabaseScope).LoadModeZeroScores(result.ScoreDbPath);
             }
-            return result;
-        }
-
-        if (!string.IsNullOrWhiteSpace(dbGateway.ScoreDbPath))
-        {
-            result.ActiveScoreSource = ActiveScoreSource.Lr2;
-            result.ScoreDbPath = dbGateway.ScoreDbPath;
-            try
+            else if ((options == null || options.ScoreSource == ActiveScoreSource.Lr2) && !string.IsNullOrWhiteSpace(dbGateway.ScoreDbPath))
             {
+                result.ActiveScoreSource = ActiveScoreSource.Lr2;
+                result.ScoreDbPath = dbGateway.ScoreDbPath;
                 ScoreTableLoadResult lr2Result = dbGateway.LoadScoresAndPlayerId();
                 result.Scores.AddRange(lr2Result.Scores);
                 result.LR2Id = lr2Result.LR2Id;
                 result.ReadOnly = lr2Result.ReadOnly;
                 result.DbLockWaitMs = lr2Result.DbLockWaitMs;
-                result.Status = ScoreTableLoadStatus.Loaded;
             }
-            catch (Exception ex)
+            else
             {
-                result.Status = ScoreTableLoadStatus.Failed;
-                result.FailureMessage = DescribeScoreLoadFailure(ex);
+                return result;
             }
+            result.Status = ScoreTableLoadStatus.Loaded;
         }
-
+        catch (Exception ex)
+        {
+            result.Status = ScoreTableLoadStatus.Failed;
+            result.FailureMessage = DescribeScoreLoadFailure(ex);
+        }
         return result;
     }
 
@@ -2044,7 +2047,7 @@ internal sealed class BmsLibraryInitializationService
 
     private static bool IsBeatorajaScoreDbEnabled(BmsLibraryOptionsSnapshot options)
     {
-        if (options?.UseBeatorajaScoreDb != true || string.IsNullOrWhiteSpace(options.BeatorajaScoreDbPath))
+        if (options?.ScoreSource != ActiveScoreSource.Beatoraja || string.IsNullOrWhiteSpace(options.BeatorajaScoreDbPath))
         {
             return false;
         }

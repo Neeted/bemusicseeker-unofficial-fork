@@ -30,7 +30,7 @@ internal static class ChartListVirtualViewTestFixture
         if (scoreSeed.HasValue)
         {
             int seed = scoreSeed.Value;
-            file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(CreateScore(
+            BMSScore localScore = CreateScore(
                 file.Md5,
                 seed == 1 ? ClearType.HARD : seed == 2 ? ClearType.EASY : ClearType.FC,
                 seed == 1 ? RankType.A : seed == 2 ? RankType.AA : RankType.B,
@@ -38,12 +38,9 @@ internal static class ChartListVirtualViewTestFixture
                 great: 50 + seed * 20,
                 totalNotes: 600 + seed * 100,
                 maxCombo: 400 + seed * 10,
-                minBp: seed == 2 ? -1 : seed * 5,
-                ranking: seed * 10,
-                rankingNum: 100,
-                rankingLastUpdate: new DateTime(2026, 5, 15, seed, 0, 0, DateTimeKind.Local),
-                stdDevVal: 40.0 + seed,
-                scoreDifficulty: 70.0 + seed), file.Path));
+                minBp: seed == 2 ? -1 : seed * 5);
+            var ranking = new Lr2IrRanking(seed * 10, 100, new DateTime(2026, 5, 15, seed, 0, 0, DateTimeKind.Local));
+            file = ChartFileProjection.WithScore(file, ChartScoreSnapshot.FromBmsScore(localScore, file.Path, ranking));
         }
         if (maintenanceSeed.HasValue)
         {
@@ -90,7 +87,7 @@ internal static class ChartListVirtualViewTestFixture
         };
     }
 
-    /// <remarks>CoreとWindowsのcaseで同じ入力準備・観測を共用します。渡されたモデルや媒体の寿命と回収は呼出元が所有し、既存の戻り値・失敗伝播を維持します。</remarks>
+    /// <summary>一覧の整列を検証するローカル成績を作ります。順位は呼出元が独立した値で用意します。</summary>
     internal static BMSScore CreateScore(
         string hash,
         ClearType clear,
@@ -99,12 +96,7 @@ internal static class ChartListVirtualViewTestFixture
         int great,
         int totalNotes,
         int maxCombo,
-        int minBp,
-        int ranking,
-        int rankingNum,
-        DateTime rankingLastUpdate,
-        double stdDevVal,
-        double scoreDifficulty)
+        int minBp)
     {
         return new BMSScore
         {
@@ -115,12 +107,7 @@ internal static class ChartListVirtualViewTestFixture
             great = great,
             totalnotes = totalNotes,
             maxcombo = maxCombo,
-            minbp = minBp,
-            ranking = ranking,
-            rankingNum = rankingNum,
-            rankingLastupdate = rankingLastUpdate,
-            stddevVal = stdDevVal,
-            scoreDifficulty = scoreDifficulty
+            minbp = minBp
         };
     }
 

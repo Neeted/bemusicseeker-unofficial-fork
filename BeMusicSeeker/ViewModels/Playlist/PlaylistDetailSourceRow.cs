@@ -53,7 +53,8 @@ internal sealed class PlaylistDetailSourceRow
 
     private readonly Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProjectionProvider;
 
-    private ChartScoreSnapshot effectiveScoreSnapshot;
+    /// <summary>この所属行の表示と検索に共通する現在成績です。</summary>
+    internal ChartScoreSnapshot ScoreSnapshot => Chart?.Score ?? ChartScoreSnapshot.MissingChart;
 
     /// <summary>
     /// 実体譜面を所持しているかどうかです。
@@ -116,33 +117,32 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string RefTablesNames { get; private set; }
 
-    internal ClearType clear { get; private set; }
+    internal ClearType clear => ScoreSnapshot.Clear;
 
-    internal RankType rank { get; private set; }
+    internal RankType rank => ScoreSnapshot.Rank;
 
     internal string ClearDisplayText => ScoreDisplayTextFormatter.FormatClear(clear);
 
     internal string RankDisplayText => ScoreDisplayTextFormatter.FormatRank(rank);
 
-    internal double? rate { get; private set; }
+    internal double? rate => ScoreSnapshot.Rate;
 
-    internal double? rateDouble => score.HasValue && totalnotes.HasValue && totalnotes.Value > 0 ? (double?)((double)score.Value / 2.0 / totalnotes.Value) : null;
+    internal double? rateDouble => ScoreSnapshot.RateDouble;
 
-    internal int? score { get; private set; }
+    internal int? score => ScoreSnapshot.Score;
 
-    internal int? totalnotes { get; private set; }
+    internal int? totalnotes => ScoreSnapshot.TotalNotes;
 
-    internal int? maxcombo { get; private set; }
+    internal int? maxcombo => ScoreSnapshot.MaxCombo;
 
-    internal int? minbp { get; private set; }
+    internal int? minbp => ScoreSnapshot.MinBp;
 
-    internal string rankingString { get; private set; }
+    /// <summary>所持の有無に応じた解析ノーツ数と BP から求める、丸め前の割合です。</summary>
+    internal double? BpRatio => ScoreSnapshot.GetBpRatio(ChartInfo?.notes);
 
-    internal DateTime? rankingLastupdate { get; private set; }
+    internal string rankingString => ScoreSnapshot.RankingString;
 
-    internal double? stddevVal { get; private set; }
-
-    internal double? scoreDifficulty { get; private set; }
+    internal DateTime? rankingLastupdate => ScoreSnapshot.RankingLastUpdate;
 
     internal string lr2_bmsid { get; }
 
@@ -235,10 +235,11 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string SearchText { get; private set; }
 
+    /// <summary>捕捉したentry、所持譜面、成績と参照から詳細の元行を作ります。</summary>
     internal PlaylistDetailSourceRow(
         BMSTableEntry entry,
         ChartFile resolvedChart,
-        BMSScore scoreSnapshot = null,
+        ChartScoreSnapshot scoreSnapshot = null,
         BeMusicSeeker.Models.ChartDetails entryChartInfo = null,
         Func<ChartFile, PlaylistReferenceDisplay> playlistReferenceDisplayProvider = null,
         Func<ChartFile, bool, ChartFileTransientState> chartTransientStateProvider = null,
@@ -254,14 +255,10 @@ internal sealed class PlaylistDetailSourceRow
         EntryChartInfo = entryChartInfo;
         this.chartTransientStateProvider = chartTransientStateProvider;
         this.chartInfoProjectionProvider = chartInfoProjectionProvider;
-        Chart = CreateChartFile();
-        ChartFile chart = Chart;
-        effectiveScoreSnapshot = ResolveInitialScore(chart, scoreSnapshot);
-        if (!ReferenceEquals(effectiveScoreSnapshot, chart?.Score))
-        {
-            Chart = ChartFileProjection.WithScore(chart, effectiveScoreSnapshot);
-            chart = Chart;
-        }
+        ChartFile chart = CreateChartFile();
+        Chart = scoreSnapshot == null || ReferenceEquals(scoreSnapshot, chart?.Score)
+            ? chart
+            : ChartFileProjection.WithScore(chart, scoreSnapshot);
         Title = FirstNonEmpty(chart?.Title, EntryValue.Title);
         Artist = FirstNonEmpty(chart?.Artist, EntryValue.Artist);
         genre = FirstNonEmpty(chart?.Genre);
@@ -289,17 +286,6 @@ internal sealed class PlaylistDetailSourceRow
         encoding = Chart?.EncodingName ?? string.Empty;
         RefTablesSymbols = playlistReferenceDisplay.Symbols;
         RefTablesNames = playlistReferenceDisplay.Names;
-        clear = effectiveScoreSnapshot.Clear;
-        rank = effectiveScoreSnapshot.Rank;
-        rate = effectiveScoreSnapshot.Rate;
-        score = effectiveScoreSnapshot.Score;
-        totalnotes = effectiveScoreSnapshot.TotalNotes;
-        maxcombo = effectiveScoreSnapshot.MaxCombo;
-        minbp = effectiveScoreSnapshot.MinBp;
-        rankingString = effectiveScoreSnapshot.RankingString;
-        rankingLastupdate = effectiveScoreSnapshot.RankingLastUpdate;
-        stddevVal = effectiveScoreSnapshot.StdDevVal;
-        scoreDifficulty = effectiveScoreSnapshot.ScoreDifficulty;
         lr2_bmsid = EntryValue.Lr2BmsId ?? string.Empty;
         EntryLevelSortKey = EntryValue.Level;
         Level = EntryValue.Level?.ToString("R", CultureInfo.InvariantCulture) ?? Chart?.LevelText ?? string.Empty;
@@ -371,23 +357,6 @@ internal sealed class PlaylistDetailSourceRow
         return true;
     }
 
-    private void SetScoreSnapshot(BMSScore scoreSnapshot)
-    {
-        effectiveScoreSnapshot = ChartScoreSnapshot.FromBmsScore(scoreSnapshot, Chart?.Path);
-        Chart = ChartFileProjection.WithScore(Chart, effectiveScoreSnapshot);
-        clear = effectiveScoreSnapshot.Clear;
-        rank = effectiveScoreSnapshot.Rank;
-        rate = effectiveScoreSnapshot.Rate;
-        score = effectiveScoreSnapshot.Score;
-        totalnotes = effectiveScoreSnapshot.TotalNotes;
-        maxcombo = effectiveScoreSnapshot.MaxCombo;
-        minbp = effectiveScoreSnapshot.MinBp;
-        rankingString = effectiveScoreSnapshot.RankingString;
-        rankingLastupdate = effectiveScoreSnapshot.RankingLastUpdate;
-        stddevVal = effectiveScoreSnapshot.StdDevVal;
-        scoreDifficulty = effectiveScoreSnapshot.ScoreDifficulty;
-    }
-
     /// <summary>同じentryの確定編集属性だけを置換し、遅延中の所持・参照投影を保持します。lookupや所属を変更する差分には使いません。</summary>
     internal PlaylistDetailSourceRow WithEditedValues(PlaylistEntryValue value)
     {
@@ -402,7 +371,7 @@ internal sealed class PlaylistDetailSourceRow
             Comment = value.Comment,
             Memo = value.Memo
         };
-        if (resolvedChartSnapshot == null) { copy.Chart = ChartFileProjection.WithScore(copy.CreateChartFile(), effectiveScoreSnapshot); }
+        if (resolvedChartSnapshot == null) { copy.Chart = ChartFileProjection.WithScore(copy.CreateChartFile(), ScoreSnapshot); }
         copy.EntryLevelSortKey = value.Level;
         copy.Level = value.Level?.ToString("R", CultureInfo.InvariantCulture) ?? copy.Chart?.LevelText ?? string.Empty;
         copy.Url = value.EffectiveUrl;
@@ -438,19 +407,18 @@ internal sealed class PlaylistDetailSourceRow
     }
 
     /// <summary>
-    /// chart_info patch と同じ immutable row replacement で score projection も更新します。
-    /// chart_info hydration 後に未所持 entry の score hash が初めて解決できる場合に使います。
+    /// 譜面詳細と、解決したキーで照合済みの個人成績・順位を、一つの元行の差替えで更新します。
     /// </summary>
     /// <param name="chartInfo">更新された entry chart_info。</param>
-    /// <param name="scoreSnapshot">現在のスコア。null は記録なしとして採用し、コピー元の旧スコアを消去します。</param>
+    /// <param name="scoreSnapshot">現在の個人成績と順位。null は記録なしとして採用し、コピー元の旧スコアを消去します。</param>
     /// <returns>更新後の source row。</returns>
     internal PlaylistDetailSourceRow WithEntryChartInfoAndScore(
         BeMusicSeeker.Models.ChartDetails chartInfo,
-        BMSScore scoreSnapshot)
+        ChartScoreSnapshot scoreSnapshot)
     {
         var copy = (PlaylistDetailSourceRow)MemberwiseClone();
         copy.SetEntryChartInfo(chartInfo);
-        copy.SetScoreSnapshot(scoreSnapshot);
+        copy.Chart = ChartFileProjection.WithScore(copy.Chart, scoreSnapshot ?? ChartScoreSnapshot.NoScore(copy.Chart?.Path));
         return copy;
     }
 
@@ -524,13 +492,6 @@ internal sealed class PlaylistDetailSourceRow
         }
         return chartTransientStateProvider?.Invoke(chart, includeWarningSnapshot)
             ?? ChartFileTransientState.Empty;
-    }
-
-    private static ChartScoreSnapshot ResolveInitialScore(ChartFile chart, BMSScore scoreSnapshot)
-    {
-        return scoreSnapshot != null
-            ? ChartScoreSnapshot.FromBmsScore(scoreSnapshot, chart?.Path)
-            : chart?.Score ?? ChartScoreSnapshot.MissingChart;
     }
 
     /// <summary>詳細と表一括取得で共通の所持判定を行います。</summary>

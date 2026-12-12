@@ -462,7 +462,7 @@ public sealed class PlaylistRecommendedTableOwnerTests
                     }
                 });
             }
-            BmsLibraryOptionsSnapshot options = new() { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scoreA };
+            BmsLibraryOptionsSnapshot options = new() { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scoreA };
             library = NewLibrary(databaseScope, songPath, null, () => options);
             library.StartupBackgroundTaskScheduler = (name, _, _, work) => ScheduleOwned("library", name, work);
             string bmtDirectory = Path.Combine(directory, "bmt");
@@ -511,7 +511,7 @@ public sealed class PlaylistRecommendedTableOwnerTests
             string hashA = original.data_sha256, headerHashA = original.header_sha256;
             int? id = original.playlist_id;
 
-            options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scoreB };
+            options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scoreB };
             BMSTable unqualifiedB = await Observe(CreateOwner(library.ReadRecommendationScoresAsync)
                 .LoadWalkureTableAsync(source, cancellationToken: cancellation.Token));
             PlaylistExternalSyncOwner.PlaylistReloadOperationResult changed = await Observe(playlist.ExternalSyncOwner
@@ -795,7 +795,7 @@ public sealed class PlaylistRecommendedTableOwnerTests
                 });
             }
 
-            BmsLibraryOptionsSnapshot options = new() { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scorePath };
+            BmsLibraryOptionsSnapshot options = new() { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scorePath };
             library = NewLibrary(databaseScope, songPath, null, () => options);
             WalkureScoreInput input = await library.ReadRecommendationScoresAsync(CancellationToken.None);
             Assert.AreEqual(ScoreTableLoadStatus.Loaded, input.Status, input.FailureMessage);
@@ -820,9 +820,9 @@ public sealed class PlaylistRecommendedTableOwnerTests
             {
                 db.RunInTransaction(() => db.Execute("UPDATE score SET clear=8 WHERE sha256=? AND mode=0", new string('a', 64)));
             }
-            options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = secondPlayerScore };
+            options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = secondPlayerScore };
             Assert.AreEqual(WalkureLamp.FullCombo, (await library.ReadRecommendationScoresAsync(CancellationToken.None)).Scores[entries[0].Md5]);
-            options = new BmsLibraryOptionsSnapshot { UseBeatorajaScoreDb = true, BeatorajaScoreDbPath = scorePath };
+            options = new BmsLibraryOptionsSnapshot { ScoreSource = ActiveScoreSource.Beatoraja, BeatorajaScoreDbPath = scorePath };
             Assert.AreEqual(WalkureLamp.Hard, (await library.ReadRecommendationScoresAsync(CancellationToken.None)).Scores[entries[0].Md5]);
             options = new BmsLibraryOptionsSnapshot();
             Assert.AreEqual(ScoreTableLoadStatus.NotConfigured, (await library.ReadRecommendationScoresAsync(CancellationToken.None)).Status);

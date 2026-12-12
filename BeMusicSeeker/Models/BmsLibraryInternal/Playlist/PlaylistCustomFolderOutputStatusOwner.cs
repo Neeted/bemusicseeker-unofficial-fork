@@ -7,29 +7,20 @@ using SQLite;
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 /// <summary>
-/// Owns the durable status lifecycle for custom-folder output.
-/// Physical signature calculation remains a capability of the output owner;
-/// database access and status comparison do not leak into <see cref="BMSPlaylist"/>.
+/// カスタムフォルダの出力時の入力と物理署名を保存し、通常修復で表ごとに照合します。
 /// </summary>
 internal sealed class PlaylistCustomFolderOutputStatusOwner
 {
     private readonly PlaylistPersistenceRepository persistenceRepository;
 
-    private readonly PlaylistCustomFolderOutputOwner outputOwner;
-
-    private readonly Func<CustomFolderOutputSettingsSnapshot> settingsProvider;
-
     private readonly Action<string> logPerformance;
 
+    /// <summary>表ごとの出力状態を保存・照合するDB窓口と診断出力を受け取ります。</summary>
     internal PlaylistCustomFolderOutputStatusOwner(
         PlaylistPersistenceRepository persistenceRepository,
-        PlaylistCustomFolderOutputOwner outputOwner,
-        Func<CustomFolderOutputSettingsSnapshot> settingsProvider,
         Action<string> logPerformance)
     {
         this.persistenceRepository = persistenceRepository ?? throw new ArgumentNullException(nameof(persistenceRepository));
-        this.outputOwner = outputOwner ?? throw new ArgumentNullException(nameof(outputOwner));
-        this.settingsProvider = settingsProvider ?? throw new ArgumentNullException(nameof(settingsProvider));
         this.logPerformance = logPerformance;
     }
 
@@ -62,17 +53,8 @@ internal sealed class PlaylistCustomFolderOutputStatusOwner
 
         try
         {
-            CustomFolderOutputSettingsSnapshot settings = projectionList
-                .Select(projection => projection.Settings)
-                .FirstOrDefault(snapshot => snapshot != null)
-                ?? settingsProvider();
-            if (settings == null)
-            {
-                throw new InvalidOperationException("Custom-folder output settings provider returned null.");
-            }
-
             PlaylistCustomFolderOutputOwner.CustomFolderOutputPhysicalMtimeSignatureIndex physicalSignatureIndex =
-                outputOwner.CreatePhysicalMtimeSignatureIndex(
+                PlaylistCustomFolderOutputOwner.CreatePhysicalMtimeSignatureIndex(
                     projectionList.Select(projection => projection.OutputDirectory),
                     physicalSurface ?? projectionList.FirstOrDefault(projection => projection.PhysicalSurface != null)?.PhysicalSurface,
                     ownerBoundaryDirectories);
@@ -94,7 +76,7 @@ internal sealed class PlaylistCustomFolderOutputStatusOwner
                     EntryType = (int)table.entry_type,
                     FolderSortKey = (int)table.folder_sort_key,
                     FolderSortAscending = table.folder_sort_ascending ? 1 : 0,
-                    EnableUnsent = settings.EnableDownloadLr2IrScoreAndDetectUnsent ? 1 : 0,
+                    EnableUnsent = 0,
                     HeaderSha256 = table.header_sha256 ?? string.Empty,
                     DataSha256 = table.data_sha256 ?? string.Empty,
                     LastUpdateTicks = table.last_update.Ticks,
@@ -133,27 +115,25 @@ internal sealed class PlaylistCustomFolderOutputStatusOwner
         }
     }
 
-    internal bool IsConfigCurrent(
+    /// <summary>保存時と現在の出力入力を照合します。旧版で未送信フォルダを出力した表は通常修復で再生成します。</summary>
+    internal static bool IsConfigCurrent(
         BMSTable table,
         string outputDirectory,
-        CustomFolderOutputStatusRow status,
-        CustomFolderOutputSettingsSnapshot settings = null)
+        CustomFolderOutputStatusRow status)
     {
         if (table?.playlist_id == null || status == null)
         {
             return false;
         }
 
-        settings ??= settingsProvider();
-        return settings != null
-            && status.PlaylistId == table.playlist_id.Value
+        return status.PlaylistId == table.playlist_id.Value
             && string.Equals(status.OutputDirectory, NormalizeStatusPath(outputDirectory), StringComparison.OrdinalIgnoreCase)
             && status.IsRootFolder == (table.is_root_folder ? 1 : 0)
             && status.IgnoreFolderOutput == (int)table.ignore_folder_output
             && status.EntryType == (int)table.entry_type
             && status.FolderSortKey == (int)table.folder_sort_key
             && status.FolderSortAscending == (table.folder_sort_ascending ? 1 : 0)
-            && status.EnableUnsent == (settings.EnableDownloadLr2IrScoreAndDetectUnsent ? 1 : 0)
+            && status.EnableUnsent == 0
             && string.Equals(status.HeaderSha256 ?? string.Empty, table.header_sha256 ?? string.Empty, StringComparison.Ordinal)
             && string.Equals(status.DataSha256 ?? string.Empty, table.data_sha256 ?? string.Empty, StringComparison.Ordinal)
             && status.LastUpdateTicks == table.last_update.Ticks;

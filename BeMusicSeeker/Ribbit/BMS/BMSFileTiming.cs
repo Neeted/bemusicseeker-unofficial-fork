@@ -11,7 +11,7 @@ namespace Ribbit.BMS;
 
 public partial class BMSFile
 {
-    // 従来のen-US入力で受理する符号・桁区切り・特殊値を、OSの地域設定から独立させます。
+    // 整数の定義を従来のen-USの書式で読み、OSの地域設定から独立させます。
     private static readonly CultureInfo NumericCulture = CultureInfo.GetCultureInfo("en-US");
 
     private void RecordRandomChoice(RandomNumber choice)
@@ -20,106 +20,55 @@ public partial class BMSFile
         parseOptions?.RandomChoice?.Invoke(choice);
     }
 
-    /// <summary>固定en-USの既存字句規則で正値を検査し、丸める前の十進文字列を厳密値へ分解します。</summary>
-    private bool TryParseNumber(string text, bool decimalSyntax, out BmsNumber value)
+    /// <summary>値の先頭の数値を読み、正の厳密値を作ります。BPM・STOP・小節長の共通の入口です。</summary>
+    /// <remarks>
+    /// 厳密値を二進64ビットへ丸めて0になる値と、負の値・負の無限大は無視します。丸めると正の無限大になる有限文字列は、
+    /// 有限の厳密値のまま分類だけを保持し、特殊STOPの受理に使います。
+    /// </remarks>
+    private bool TryParseNumber(string text, out BmsNumber value)
     {
         value = default;
-        bool wasParsedAsPositiveInfinity = false;
-        // 旧TryParseの数値は演算へ戻さず、特殊STOPの受理に必要な正∞分類だけを保持します。
-        if (decimalSyntax)
+        if (!BmsNumericPrefix.TryRead(text, out BmsNumericPrefix prefix) || !(prefix.Nearest > 0))
         {
-            if (!decimal.TryParse(text, NumberStyles.Number, NumericCulture, out decimal parsed) || parsed <= 0)
-            {
-                return false;
-            }
+            return false;
         }
-        else
-        {
-            if (!double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, NumericCulture, out double parsed) || !(parsed > 0))
-            {
-                return false;
-            }
-
-            wasParsedAsPositiveInfinity = double.IsPositiveInfinity(parsed);
-        }
-
-        NumberFormatInfo format = NumericCulture.NumberFormat;
-        string input = text.Trim().TrimEnd('\0').TrimEnd();
-        if (!decimalSyntax && (input.Equals(format.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase)
-            || input.Equals(format.PositiveSign + format.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase)))
+        if (prefix.IsInfinity)
         {
             value = BmsNumber.PositiveInfinity;
             return true;
         }
-        if (input.StartsWith(format.PositiveSign, StringComparison.Ordinal))
-        {
-            input = input[format.PositiveSign.Length..];
-        }
 
-        if (decimalSyntax && input.EndsWith(format.PositiveSign, StringComparison.Ordinal))
-        {
-            input = input[..^format.PositiveSign.Length].TrimEnd();
-        }
-
-        BigInteger exponent = BigInteger.Zero;
-        int exponentAt = input.IndexOfAny(['e', 'E']);
-        if (!decimalSyntax && exponentAt >= 0)
-        {
-            exponent = BigInteger.Parse(input[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, format);
-            input = input[..exponentAt];
-        }
-        if (!string.IsNullOrEmpty(format.NumberGroupSeparator))
-        {
-            input = input.Replace(format.NumberGroupSeparator, string.Empty);
-        }
-        int point = input.IndexOf(format.NumberDecimalSeparator, StringComparison.Ordinal);
-        if (point >= 0)
-        {
-            exponent -= input.Length - point - format.NumberDecimalSeparator.Length;
-            input = input.Remove(point, format.NumberDecimalSeparator.Length);
-        }
-        parseOptions?.TimingDiagnostic?.Invoke(new BmsTimingDiagnostic(-1, "input", 0, 0, CoefficientDigits: input.Length,
-            DecimalExponent: exponent.ToString(CultureInfo.InvariantCulture)));
-        var coefficient = BigInteger.Parse(input, NumberStyles.None, CultureInfo.InvariantCulture);
-        BigInteger scale = PowerOfTen(BigInteger.Abs(exponent));
-        value = new BmsNumber(exponent.Sign < 0 ? new Fraction(coefficient, scale) : new Fraction(coefficient * scale, BigInteger.One),
-            wasParsedAsPositiveInfinity);
+        // 厳密値が巨大になり得るため、診断は係数と指数だけの段階で通知します。
+        parseOptions?.TimingDiagnostic?.Invoke(new BmsTimingDiagnostic(-1, "input", 0, 0, CoefficientDigits: prefix.CoefficientDigits,
+            DecimalExponent: prefix.DecimalExponent));
+        value = new BmsNumber(prefix.CreateExact(), double.IsPositiveInfinity(prefix.Nearest));
         return true;
     }
 
-    private static BigInteger PowerOfTen(BigInteger exponent)
+    /// <summary>値の先頭の数値を、最も近い二進64ビットの値として読みます。#TOTAL・#PLAYLEVEL・#SCROLLxxの入口です。</summary>
+    private static bool TryParseDouble(string text, out double value)
     {
-        if (exponent <= int.MaxValue)
-        {
-            return BigInteger.Pow(10, (int)exponent);
-        }
-
-        BigInteger result = BigInteger.One;
-        BigInteger power = 10;
-        while (exponent > 0)
-        {
-            if (!exponent.IsEven)
-            {
-                result *= power;
-            }
-
-            exponent >>= 1;
-            if (exponent > 0)
-            {
-                power *= power;
-            }
-        }
-        return result;
+        bool read = BmsNumericPrefix.TryRead(text, out BmsNumericPrefix prefix);
+        value = read ? prefix.Nearest : 0;
+        return read;
     }
 
-    /// <summary>各小節の制御とノーツへ、小節内位置から確定した絶対時刻を設定します。</summary>
+    /// <summary>各小節の制御とノーツの絶対時刻を設定し、同じ時計から追加レイヤーの発火を返します。</summary>
     /// <remarks>
     /// 区間係数 <c>2,400,000,000 × L / b</c> は、0でない位置の進行に初めて必要になった時点で取得し、同じ有効BPMの区間で再利用します。
     /// BPMが変わったときは取得済みの係数を無効にするだけで先行計算しません。末尾のBPM 0のように係数を使わない小節を失敗させないためです。
     /// 小節ごとの作業状態は解析中のローカル変数に集約し、ノーツには元の位置と確定した絶対時刻だけを保持します。
     /// </remarks>
-    private void CalculateMeasureTiming()
+    private PlaybackBgaEvent[] CalculateMeasureTiming(List<ChartBga> upperBga)
     {
+        const long ticksPerMeasureAtBpmOne = 2_400_000_000L;
+        ChartBga[] bgaReferences = [.. upperBga.OrderBy(note => note.Measure).ThenBy(note => note.Position)];
+        var bgaEvents = new List<PlaybackBgaEvent>(bgaReferences.Length);
+        int bgaIndex = 0;
+
+        void AddBga(ChartBga note, TimeSpan time) =>
+            bgaEvents.Add(new PlaybackBgaEvent(time, BmpArray[IndexMapper[note.Id]]));
+
         BmsNumber currentBpm = Bpm.GetValueOrDefault();
         MinBpm = MaxBpm = currentBpm;
         for (int measureIndex = 0; measureIndex <= Measures.LastIndex; measureIndex++)
@@ -143,9 +92,9 @@ public partial class BMSFile
                     BigInteger.Abs(result.Numerator).GetBitLength(), result.Denominator.GetBitLength()));
                 }
             }
-            Fraction Operate(string operation, Fraction left, Fraction right)
+            Fraction Operate(string operation, Fraction left, Fraction right, bool report = true)
             {
-                if (diagnostic != null)
+                if (report && diagnostic != null)
                 {
                     long ln = BigInteger.Abs(left.Numerator).GetBitLength(), ld = left.Denominator.GetBitLength();
                     long rn = BigInteger.Abs(right.Numerator).GetBitLength(), rd = right.Denominator.GetBitLength();
@@ -158,10 +107,13 @@ public partial class BMSFile
                     diagnostic(new BmsTimingDiagnostic(measureIndex, "before-" + operation, 0, 0, upper));
                 }
                 Fraction result = operation switch { "add" => left + right, "multiply" => left * right, _ => left / right };
-                Observe("result", result);
+                if (report)
+                {
+                    Observe("result", result);
+                }
                 return result;
             }
-            Fraction Ratio(long ticks, BmsNumber numerator)
+            Fraction Ratio(long ticks, BmsNumber numerator, bool report = true)
             {
                 // 旧STOP×係数の順序では、正∞STOPでも正∞BPMの係数ゼロが優先されます。
                 if (currentBpm.IsPositiveInfinity)
@@ -180,7 +132,7 @@ public partial class BMSFile
                     throw new ArithmeticException(BeMusicSeeker.Properties.Resources.BmsInfiniteStopTimingFailure);
                 }
                 Fraction bpm = currentBpm.FiniteValue.GetValueOrDefault();
-                return Operate("multiply", Operate("divide", ticks, bpm), numerator.FiniteValue.GetValueOrDefault());
+                return Operate("multiply", Operate("divide", ticks, bpm, report), numerator.FiniteValue.GetValueOrDefault(), report);
             }
             Fraction accumulated = Fraction.Zero;
             Fraction previousPosition = Fraction.Zero;
@@ -195,23 +147,52 @@ public partial class BMSFile
                 throw new ArithmeticException(BeMusicSeeker.Properties.Resources.BmsInfiniteMeasureLengthTimingFailure);
             }
 
-            Fraction TimeAt(Fraction position)
+            Fraction TimeAt(Fraction position, bool report = true)
             {
-                Fraction distance = Operate("add", position, -previousPosition);
+                Fraction distance = Operate("add", position, -previousPosition, report);
                 // 旧処理では距離0の時刻は変わらず、末尾BPM0や次小節先頭での復帰に係数は不要です。
                 if (distance == Fraction.Zero)
                 {
                     return accumulated;
                 }
 
-                coefficient ??= Ratio(2400000000L, measure.Length);
-                return Operate("add", accumulated, Operate("multiply", distance, coefficient.Value));
+                Fraction ratio = coefficient ?? Ratio(ticksPerMeasureAtBpmOne, measure.Length, report);
+                if (report)
+                {
+                    coefficient = ratio;
+                }
+
+                return Operate("add", accumulated, Operate("multiply", distance, ratio, report), report);
             }
+            displayScrolls.TryGetValue(measureIndex, out List<ChartScroll>? scrolls);
+            int scrollIndex = 0;
             foreach (Chart.Note control in measure.Control)
             {
                 if (firstControl || control.Position != groupPosition)
                 {
                     groupTime = TimeAt(control.Position);
+                    // 制御前の時刻を観測します。SCは区間・STOPの累積や解析診断を変えません。
+                    while (scrolls != null && scrollIndex < scrolls.Count && scrolls[scrollIndex].Position <= control.Position)
+                    {
+                        ChartScroll scroll = scrolls[scrollIndex];
+                        Fraction time = scroll.Position == control.Position ? groupTime : TimeAt(scroll.Position, report: false);
+                        scrolls[scrollIndex++] = scroll with { Time = TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())) };
+                    }
+                    while (bgaIndex < bgaReferences.Length && bgaReferences[bgaIndex].Measure == measureIndex
+                        && bgaReferences[bgaIndex].Position <= control.Position)
+                    {
+                        ChartBga note = bgaReferences[bgaIndex++];
+                        // 音声・制御の処理を変えず、制御前の時刻を共有します。
+                        try
+                        {
+                            Fraction time = note.Position == control.Position ? groupTime : TimeAt(note.Position, report: false);
+                            AddBga(note, TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())));
+                        }
+                        catch (ArithmeticException)
+                        {
+                            // 追加レイヤーだけの位置の算術失敗は既存の時刻計算へ伝えません。
+                        }
+                    }
                     // 同位置の全ノーツは制御前時刻です。制御自体には整数tickを逆流させません。
                     for (int laneIndex = 0; laneIndex < lanes.Length; laneIndex++)
                     {
@@ -280,6 +261,37 @@ public partial class BMSFile
                 Observe("control", accumulated);
             }
             Observe("measure-complete", accumulated);
+
+            if (measureIndex == Measures.LastIndex && bgaIndex < bgaReferences.Length)
+            {
+                // 追加レイヤーだけの後続小節は既存の終端を起点にし、小節を作らず通常の長さで時刻化します。
+                long lastBarLine = measure.BarLine[0].AbsoluteTime.Ticks;
+                Fraction? tailCoefficient = null;
+                while (bgaIndex < bgaReferences.Length)
+                {
+                    ChartBga note = bgaReferences[bgaIndex++];
+                    int fullMeasures = note.Measure - measureIndex - 1;
+                    try
+                    {
+                        long ticks = lastBarLine;
+                        if (fullMeasures != 0 || note.Position != Fraction.Zero)
+                        {
+                            Fraction ratio = tailCoefficient ??= Ratio(ticksPerMeasureAtBpmOne, 1L, report: false);
+                            if (fullMeasures != 0)
+                            {
+                                ticks = checked(ticks + fullMeasures * ratio.ToInt64());
+                            }
+                            ticks = checked(ticks + (note.Position * ratio).ToInt64());
+                        }
+                        AddBga(note, TimeSpan.FromTicks(ticks));
+                    }
+                    catch (ArithmeticException)
+                    {
+                        // 後続の表示だけでは到達できない時刻を除き、既存の曲終端を保持します。
+                    }
+                }
+            }
         }
+        return [.. bgaEvents];
     }
 }

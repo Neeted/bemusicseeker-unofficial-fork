@@ -571,20 +571,19 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         return val.ToString(Formatting.Indented);
     }
 
-    /// <summary>モデル直接読取りは固定日時文法を要求し、入力形式の失敗だけをヘッダー解析失敗へ変換します。</summary>
+    /// <summary>ヘッダーの有効なlast_update、updateの順で更新日時を採用し、どちらも無効なら現在値を保ちます。</summary>
     public void LoadHeaderJSON(string _header_json, Uri _page_url_absolute = null, Uri __header_url = null, string _data_json = null, bool preserveLoadedCompatPrefix = false)
-        => LoadHeaderJSON(_header_json, PlaylistJsonDatePolicy.Strict, _page_url_absolute, __header_url, _data_json, preserveLoadedCompatPrefix);
+        => LoadHeaderWithDiagnostics(_header_json, _page_url_absolute, __header_url, _data_json, preserveLoadedCompatPrefix);
 
-    /// <summary>操作元で確定した日時方針でheaderを読み、原文・未知キー・hashの計算を保持します。</summary>
+    /// <summary>日時の診断先を指定してヘッダーを読み、原文・未知キー・hashの計算を保持します。</summary>
     /// <param name="_header_json">未加工のheader原文。</param>
-    /// <param name="datePolicy">ローカルJSON初回と外部再取得を区別した日時方針。</param>
     /// <param name="_page_url_absolute">既存規則で保持するページURI。</param>
     /// <param name="__header_url">相対参照の基準となるヘッダーURI。</param>
-    /// <param name="_data_json">同じ日時方針で同時に読む任意のdata原文。</param>
+    /// <param name="_data_json">同時に読む任意のdata原文。</param>
     /// <param name="preserveLoadedCompatPrefix">既存表の互換接頭辞を維持するか。</param>
     /// <param name="logDateWarning">既存診断窓口。省略時はFileLoggerへ通知します。</param>
     /// <param name="dateContext">元指定・実文書URI・操作を追える一時診断文脈。</param>
-    internal void LoadHeaderJSON(string _header_json, PlaylistJsonDatePolicy datePolicy, Uri _page_url_absolute = null, Uri __header_url = null,
+    internal void LoadHeaderWithDiagnostics(string _header_json, Uri _page_url_absolute = null, Uri __header_url = null,
         string _data_json = null, bool preserveLoadedCompatPrefix = false, Action<Exception, string> logDateWarning = null, string dateContext = null)
     {
         if (_header_json == null)
@@ -646,18 +645,9 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         }
         List<string> headerFolderOrder = null;
         using var dateDiagnostics = new PlaylistJsonDate.Diagnostics("document=header table=" + JsonConvert.SerializeObject(base.name) + " " + dateContext, logDateWarning);
-        if (TryGetNonNullProperty(val, "last_update", out JToken lastUpdateToken))
-        {
-            try
-            {
-                DateTime? parsed = PlaylistJsonDate.Read(lastUpdateToken, "last_update", datePolicy, dateDiagnostics);
-                if (parsed.HasValue) { base.last_update = parsed.Value; }
-            }
-            catch (PlaylistJsonDateException ex)
-            {
-                throw new PlaylistHeaderParseException(ex.Message, ex);
-            }
-        }
+        DateTime? updated = PlaylistJsonDate.Read(val["last_update"], "last_update", dateDiagnostics)
+            ?? PlaylistJsonDate.Read(val["update"], "update", dateDiagnostics);
+        if (updated.HasValue) { base.last_update = updated.Value; }
         if (TryGetNonNullProperty(val, "folder_order", out JToken folderOrderToken))
         {
             try
@@ -722,7 +712,7 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         base.header_sha256 = ComputeHeaderSha256Hex(val);
         if (_data_json != null)
         {
-            LoadDataJSON(_data_json, datePolicy, logDateWarning, dateContext);
+            LoadDataJSON(_data_json, logDateWarning, dateContext);
         }
         EnableExternalSync();
     }
@@ -742,15 +732,14 @@ public partial class BMSTable : LR2SongDBExtended.playlist
             : Lr2CompatibleFolderFallbackPrefix;
     }
 
-    /// <summary>表データを全行解析後に採用します。直接読取りは採用行の非空追加日を固定文法で検査します。</summary>
-    public void LoadDataJSON(string _data_json) => LoadDataJSON(_data_json, PlaylistJsonDatePolicy.Strict);
+    /// <summary>表データを全行解析後に採用します。無効な追加日は未指定として扱います。</summary>
+    public void LoadDataJSON(string _data_json) => LoadDataJSON(_data_json, null);
 
-    /// <summary>操作元の日時方針を全採用行に適用し、互換日時の不適合だけを省略します。他の解析失敗と全行採用の境界は保持します。</summary>
+    /// <summary>日時の診断先を指定して全行を読みます。他の解析失敗と全行採用の境界は保持します。</summary>
     /// <param name="_data_json">hash計算にも使う未加工の原文。</param>
-    /// <param name="datePolicy">header解析前に確定した同じ日時方針。</param>
     /// <param name="logDateWarning">文書内の全不適合値をまとめて渡す診断窓口。</param>
     /// <param name="dateContext">元指定・実文書URI・操作の診断文脈。</param>
-    internal void LoadDataJSON(string _data_json, PlaylistJsonDatePolicy datePolicy, Action<Exception, string> logDateWarning = null, string dateContext = null)
+    internal void LoadDataJSON(string _data_json, Action<Exception, string> logDateWarning, string dateContext = null)
     {
         if (_data_json == null)
         {
@@ -763,12 +752,12 @@ public partial class BMSTable : LR2SongDBExtended.playlist
             JArray val = ParseJson(_data_json) as JArray ?? throw new FormatException("playlist data must be an array.");
             base.data_sha256 = ComputeSha256Hex(_data_json);
             parsedEntries = [.. val
-                .Select((token, index) => new BMSTableEntry(token as JObject ?? throw new FormatException("playlist entry must be an object"), this, datePolicy, dateDiagnostics, index))
+                .Select((token, index) => new BMSTableEntry(token as JObject ?? throw new FormatException("playlist entry must be an object"), this, dateDiagnostics, index))
                 .Where(entry => PlaylistAggregatePersistenceOwner.CreateComparablePlaylistEntryRow(entry) != null)];
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidCastException or OverflowException)
         {
-            throw new PlaylistDataParseException(ex is PlaylistJsonDateException ? ex.Message : BeMusicSeeker.Properties.Resources.Error_PlaylistDataParseFailed, ex);
+            throw new PlaylistDataParseException(BeMusicSeeker.Properties.Resources.Error_PlaylistDataParseFailed, ex);
         }
         entries = parsedEntries;
         ResolveDefaultCompatPrefixFolderOrderAfterDataLoad();

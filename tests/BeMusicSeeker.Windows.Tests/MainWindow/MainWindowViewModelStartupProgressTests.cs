@@ -92,10 +92,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                     Assert.AreEqual(StartupPostInitializationWarmupCompletionKind.Completed, restarted.SortWarmupCompletion.Task.GetAwaiter().GetResult().Kind);
                     string[] selected = log.Logs.Where(message => message.StartsWith("virtual_order_prewarm selected", StringComparison.Ordinal)).ToArray();
                     Assert.AreEqual(3, selected.Length);
-                    Assert.AreEqual("virtual_order_prewarm selected maxPriority=3 descriptorCount=78", selected[2]);
+                    Assert.AreEqual("virtual_order_prewarm selected maxPriority=3 descriptorCount=76", selected[2]);
                     RegularChartListOwner regular = GetPrivateField<RegularChartListOwner>(restarted.Owner, "regularChartListOwner");
                     IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors = RegularChartListOwner.CreateVirtualOrderPrewarmDescriptors(3);
-                    Assert.AreEqual(78, descriptors.Count);
+                    Assert.AreEqual(76, descriptors.Count);
                     foreach (VirtualNormalLibrarySortDescriptor descriptor in descriptors)
                     {
                         NormalLibrarySortCacheKey key = regular.CreateVirtualOrderKey(regular.SourceGeneration, regular.SortKeyGeneration,
@@ -848,8 +848,16 @@ public sealed class MainWindowViewModelStartupProgressTests
                 await fixture.WaitForBackgroundTerminalAsync();
                 Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
                 Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
+                var reentrantRequest = new AsyncLocal<bool>();
+                StartupBackgroundTaskSchedulerOwner scheduler = fixture.Scheduler;
+                long previousGeneration = scheduler.CurrentGeneration;
+                // 新要求の受付前と、旧要求から遅れて届く表示の両方を必須UIの到着から除きます。
+                fixture.Ui.IsCompletionBoundary = () => reentrantRequest.Value && scheduler.CurrentGeneration > previousGeneration
+                    && !fixture.Composition.OperationAdmission.IsActive && !fixture.Composition.PlaylistOperationAdmission.IsActive;
                 fixture.Ui.Arm();
-                next = fixture.Start();
+                reentrantRequest.Value = true;
+                try { next = fixture.Start(); }
+                finally { reentrantRequest.Value = false; }
                 await TestUiDispatcherHost.AwaitNotificationAsync(fixture.Ui.Entered.Task, next, "startup-warning-reentrant-ui");
             };
             Task<bool> previous = fixture.Start();
@@ -1102,8 +1110,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 lr2ScoreDbPath: null,
                 canWriteLr2Config: false,
                 canOutputLr2Folders: false,
-                canUseLr2Backup: false,
-                canUseLr2IrScore: false);
+                canUseLr2Backup: false);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1149,7 +1156,7 @@ public sealed class MainWindowViewModelStartupProgressTests
         TestBmsPlaylist playlist = MainWindowViewModelTestFactory.CreatePlaylist(library.DatabaseScope, scope.SongDbPath, settings, library: library);
         try
         {
-            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null, false, false, false, false);
+            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null, false, false, false);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1279,7 +1286,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 (nameof(Settings.BeatorajaPlayerId), "saved-score-player"), (nameof(Settings.BeatorajaScoreDbPath), scorePath));
             dialog.SetPresentationActive(false);
             dialog.SetPresentationActive(true);
-            dialog.UseBeatorajaScoreDb = true;
+            dialog.ScoreSource = ActiveScoreSource.Beatoraja;
             Assert.IsTrue(dialog.IsScoreSelectionValid);
             // 通常項目の確定をScoreへ混ぜず、後続が採用する既存の確定方針をfixtureへ与えます。
             fixture.Settings.EnablePlaylistUrlCompletion = true;
@@ -1344,7 +1351,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 AssertHistorySelection();
                 Assert.AreEqual(0, registrations);
                 Assert.AreEqual("saved-score-player", fixture.Settings.BeatorajaPlayerId);
-                Assert.IsTrue(fixture.Settings.UseBeatorajaScoreDb);
+                Assert.AreEqual(ActiveScoreSource.Beatoraja, fixture.Settings.ScoreSource);
                 Assert.AreEqual(scorePath, fixture.Settings.BeatorajaScoreDbPath);
                 Assert.IsTrue(fixture.Settings.EnablePlaylistUrlCompletion);
                 if (uiFails) { fixture.Ui.Release.TrySetException(uiFailure); }
@@ -1369,11 +1376,11 @@ public sealed class MainWindowViewModelStartupProgressTests
                 {
                     Assert.AreEqual(0, registrations, "保存済みURL変更でも必須UI失敗時は新規登録しません。");
                     dialog.RequestOpen();
-                    dialog.UseBeatorajaScoreDb = false;
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     Task retry = dialog.CommitScoreSettingsAsync();
                     fixture.Track(retry);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(retry, "settings-score-next-explicit-apply");
-                    Assert.IsFalse(fixture.Settings.UseBeatorajaScoreDb);
+                    Assert.AreEqual(ActiveScoreSource.Lr2, fixture.Settings.ScoreSource);
                     Assert.AreEqual(1, failures.Count);
                     Assert.AreEqual(1, notices.Count, "確定済み保存の案内を再試行で重ねません。");
                 }
@@ -1461,7 +1468,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 values.SkipInitPlaylistLoad = true;
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
-                values.UseBeatorajaScoreDb = true;
+                values.ScoreSource = ActiveScoreSource.Beatoraja;
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "A";
                 values.BeatorajaScoreDbPath = scorePath;
@@ -1633,7 +1640,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                     values.SkipInitPlaylistLoad = true;
                     values.EnablePlaylistUrlCompletion = false;
                     values.EnableBeatorajaBmtOutput = false;
-                    values.UseBeatorajaScoreDb = false;
+                    values.ScoreSource = ActiveScoreSource.Lr2;
                     values.UsePlayeruBMplay = false;
                     values.UsePlayerLR2body = false;
                     values.UsePlayerBMIIDXView = false;

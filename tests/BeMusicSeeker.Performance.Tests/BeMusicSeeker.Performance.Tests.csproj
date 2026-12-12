@@ -10,6 +10,7 @@
     <ProjectReference Include="../../BeMusicSeeker/BeMusicSeeker.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../BeMusicSeeker.Windows.Tests/TestData/video/index-mpeg2.mpg" Link="TestData/video/index-mpeg2.mpg" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../ModuleInitialization/UiModuleLifetime.cs" Link="Infrastructure/ModuleLifetime.cs" />
     <Compile Include="../ModuleInitialization/AssemblySettings.cs" Link="Infrastructure/AssemblySettings.cs" />
   </ItemGroup>

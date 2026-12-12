@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
@@ -147,7 +149,6 @@ public sealed partial class ApplicationCompositionTests
                 canWriteLr2Config: false,
                 canOutputLr2Folders: false,
                 canUseLr2Backup: false,
-                canUseLr2IrScore: false,
                 startupRequiredFileScanReason: "typed-playlist-binding-test");
 
             BMSLibrary library = composition.CreateBmsLibrary(profile);
@@ -220,7 +221,6 @@ public sealed partial class ApplicationCompositionTests
                 canWriteLr2Config: false,
                 canOutputLr2Folders: false,
                 canUseLr2Backup: false,
-                canUseLr2IrScore: false,
                 startupRequiredFileScanReason: "typed-playlist-binding-failure-test");
             Assert.ThrowsExactly<ArgumentException>(
                 () => composition.CreateBmsPlaylist(missingProfile, library));
@@ -366,7 +366,7 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
             var settings = new StartupSettingsSnapshot
             {
-                UsePlayeruBMplay = true,
+                PlaybackPlayer = PlaybackPlayerKind.Ubmplay,
                 uBMplayPath = executablePath
             };
 
@@ -398,7 +398,7 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
             var settings = new StartupSettingsSnapshot
             {
-                UsePlayerBMIIDXView = true,
+                PlaybackPlayer = PlaybackPlayerKind.BmiIdxView,
                 BMIIDXViewPath = executablePath
             };
 
@@ -434,7 +434,7 @@ public sealed partial class ApplicationCompositionTests
             var settings = new StartupSettingsSnapshot
             {
                 OperationModeLR2DB = false,
-                UsePlayerLR2body = true,
+                PlaybackPlayer = PlaybackPlayerKind.Lr2,
                 LR2bodyPath = executablePath
             };
 
@@ -589,7 +589,7 @@ public sealed partial class ApplicationCompositionTests
         Assert.AreEqual("Configured LR2 playback player could not be created.", exception.Message);
     }
 
-    /// <summary>構成済みスコア登録を実譜面pathで開始し、確認・結果通知とhash照会・アップロード先を注入した窓口へ接続します。</summary>
+    /// <summary>構成済みの登録で確認・通知と元バイトの送信を注入先に接続し、非公開の事実を構成のプロファイルに保存して公開一覧準備と共有します。</summary>
     [TestMethod]
     public async Task CompositionScoreViewerWorkflowUsesInjectedDialogService()
     {
@@ -597,7 +597,16 @@ public sealed partial class ApplicationCompositionTests
         string tempDirectory = Path.Combine(migrationWorkspace.RootDirectory, nameof(ApplicationCompositionTests), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         string chartPath = Path.Combine(tempDirectory, "composition-score-viewer.bms");
-        File.WriteAllText(chartPath, "#PLAYER 1\n");
+        byte[] chartBytes = "#PLAYER 1\n"u8.ToArray();
+        File.WriteAllBytes(chartPath, chartBytes);
+        string privatePath = Path.Combine(tempDirectory, "private-score-viewer.bms");
+        byte[] privateBytes = "#PLAYER 1\n#TITLE Private\n"u8.ToArray();
+        File.WriteAllBytes(privatePath, privateBytes);
+        string privateHash = Convert.ToHexStringLower(MD5.HashData(privateBytes));
+        ApplicationPathSnapshot current = ApplicationPathPolicy.Current;
+        var paths = ApplicationPathSnapshot.FromLayout(current.ExecutablePath, current.AssetsDirectory,
+            Path.Combine(tempDirectory, "profile"), current.LanguageDirectory, current.TempDirectory, current.LegacySettingsDirectory);
+        ScoreViewerRegistrationWorkflowOwner? registration = null;
         try
         {
             Settings values = TestSettingsFactory.CreateIsolatedSettings(values =>
@@ -609,9 +618,9 @@ public sealed partial class ApplicationCompositionTests
             {
                 ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.Yes)
             };
-            var gateway = new CompositionScoreViewerGateway();
+            var gateway = new CompositionScoreViewerGateway { PrivateHash = privateHash };
             var composition = new ApplicationComposition(
-                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(paths),
                 settingsEditSession: new FakeSettingsEditSession { Values = values },
                 playlistWorkspaceDialogService: dialogs,
                 uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher),
@@ -621,24 +630,39 @@ public sealed partial class ApplicationCompositionTests
                 dialogService: UndeclaredDialogs.Create());
 
             MainWindowViewModel viewModel = composition.CreateMainWindowViewModel();
-            string compositionHash = new('a', 32);
-            ScoreViewerRegistrationResult result = await viewModel.ScoreViewerRegistration.RunAsync(
+            registration = viewModel.ScoreViewerRegistration;
+            string compositionHash = Convert.ToHexStringLower(MD5.HashData(chartBytes));
+            ScoreViewerRegistrationResult? result = await registration.RunAsync(
                 ScoreViewerMenuDecision.Resolve(
                 [
                     new ScoreViewerCandidate(ChartFileKind.Bms, compositionHash, chartPath, "Composition chart"),
-                    ScoreViewerCandidate.NotTarget
+                    new ScoreViewerCandidate(ChartFileKind.Bms, privateHash, privatePath, "Private chart")
                 ]),
                 logName: "composition-test");
 
             Assert.IsNotNull(result);
             Assert.AreEqual(1, result.UploadedCount);
-            CollectionAssert.AreEqual(new[] { compositionHash }, gateway.StatusHashes.ToArray());
-            CollectionAssert.AreEqual(new[] { chartPath }, gateway.UploadPaths.ToArray());
+            CollectionAssert.AreEqual(new[] { compositionHash, privateHash }, gateway.StatusHashes.ToArray());
+            Assert.AreEqual("composition-score-viewer.bms", Path.GetFileName(gateway.UploadPaths.Single()));
+            Assert.AreNotEqual(chartPath, gateway.UploadPaths.Single());
+            CollectionAssert.AreEqual(chartBytes, gateway.UploadContents.Single());
             Assert.IsNotNull(dialogs.LastConfirmationRequest);
             Assert.IsNotNull(dialogs.LastMessageRequest);
+            Assert.AreEqual(privateHash + "\tPrivate\n", File.ReadAllText(paths.ScoreViewerExclusionsPath));
+
+            ScoreViewerRegistrationCatalogueSnapshot catalogue = await registration.PrepareCatalogueAsync();
+            Assert.IsTrue(catalogue.Contains(compositionHash));
+            Assert.IsTrue(catalogue.Contains(privateHash));
+            Assert.IsTrue(catalogue.Contains(CompositionScoreViewerGateway.PublicHash));
+            Assert.AreEqual(1, gateway.PublicQueryCount);
         }
         finally
         {
+            if (registration != null)
+            {
+                registration.CloseAdmission();
+                await registration.WaitForIdleAsync();
+            }
             if (Directory.Exists(tempDirectory))
             {
                 Directory.Delete(tempDirectory, recursive: true);
@@ -1020,7 +1044,7 @@ public sealed partial class ApplicationCompositionTests
                     var expectedTable = new BMSTable { playlist_id = 17, name = "Summary fixture", symbol = "S" };
                     expectedTable.entries = [PlaylistSummaryAggregationTestSupport.CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null)];
                     playlist.BMSTables = new ObservableCollection<BMSTable>([expectedTable]);
-                    var profile = new LibraryProfile(false, songDb, [root], null, null, false, false, false, false);
+                    var profile = new LibraryProfile(false, songDb, [root], null, null, false, false, false);
                     IStartupLibraryApplicationPort applicationPort = viewModel;
                     applicationPort.AttachStartupLibrary(library);
                     applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1503,19 +1527,34 @@ public sealed partial class ApplicationCompositionTests
 
     private sealed class CompositionScoreViewerGateway : IScoreViewerRegistrationGateway
     {
+        internal static readonly string PublicHash = new('a', 32);
+
+        internal string? PrivateHash { get; init; }
+
         internal List<string> StatusHashes { get; } = [];
 
         internal List<string> UploadPaths { get; } = [];
 
-        public bool IsRegistered(string hash)
+        internal List<byte[]> UploadContents { get; } = [];
+
+        internal int PublicQueryCount { get; private set; }
+
+        public Task<FrozenSet<string>> GetPublicHashesAsync(CancellationToken cancellationToken)
+        {
+            PublicQueryCount++;
+            return Task.FromResult(new[] { PublicHash }.ToFrozenSet(StringComparer.OrdinalIgnoreCase));
+        }
+
+        public ScoreViewerChartStatus QueryStatus(string hash)
         {
             StatusHashes.Add(hash);
-            return false;
+            return hash == PrivateHash ? ScoreViewerChartStatus.Private : ScoreViewerChartStatus.NotFound;
         }
 
         public ScoreViewerUploadResponse Upload(string path)
         {
             UploadPaths.Add(path);
+            UploadContents.Add(File.ReadAllBytes(path));
             return ScoreViewerUploadResponse.Success("composition-hash");
         }
     }

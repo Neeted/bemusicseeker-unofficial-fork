@@ -2,7 +2,7 @@
 
 ## 目的と適用範囲
 
-URL取得とアーカイブ導入で作る一時ファイルを、利用者のファイルと区別して管理します。終了時の一括削除だけに依存せず、不要になったものから回収します。入力の受付と受渡しは[ドロップ導入](../library/drop-install.md)と[URL取得](../playlist/downloads.md)を正本とし、本書は削除してよい範囲と時機を定めます。
+URL取得、アーカイブ導入、譜面ビューア登録で作る一時ファイルを、利用者のファイルと区別して管理します。終了時の一括削除だけに依存せず、不要になったものから回収します。操作の入口は[ドロップ導入](../library/drop-install.md)、[URL取得](../playlist/downloads.md)、[譜面ビューア登録](../ui/external-launch.md#譜面ビューアの項目と登録結果の通知)に従います。
 
 ## 用語
 
@@ -31,7 +31,7 @@ URL取得とアーカイブ導入で作る一時ファイルを、利用者の�
 
 ### 一時フォルダの設定
 
-利用者は、詳細設定の「一時フォルダ」で、管理ルートの親を任意のドライブ・フォルダへ変更できます。設定値は前後の空白を除いて保存し、空なら既定の場所を使います。URL取得、アーカイブの展開、ドロップした入力、自動収集の作業領域、譜面情報の一括取込みは、すべてこの管理ルートの下に置きます。
+利用者は、詳細設定の「一時フォルダ」で、管理ルートの親を任意のドライブ・フォルダへ変更できます。設定値は前後の空白を除いて保存し、空なら既定の場所を使います。URL取得、アーカイブの展開、ドロップした入力、自動収集の作業領域、譜面情報の一括取込み、譜面ビューア登録のコピーは、すべてこの管理ルートの下に置きます。
 
 - **確定の時機**: 管理ルートは、プロセスごとに一度だけ確定します。起動で設定を確認した直後に `TempDirectoryPublisher.StartAsync` が設定値を同期的に受け取り、それより前に領域を取得した場合は既定ルートで確定します。確定後に設定を保存しても、実行中のプロセスの管理ルートは変わらず、次回起動から反映します。
 - **確定の規則**: 空または空白だけの値は既定ルートで、退避ではない。完全修飾でない値は、原因を持つ退避とする。それ以外は `<指定>\BeMusicSeeker\session-<GUID>` の作成と作成印の書込みを確立し、確立できなければ、原因を持つ退避として既定ルートを使い、警告をログに残す。半端に作ったセッションは確立の失敗時に巻き戻す。
@@ -45,6 +45,12 @@ URL取得とアーカイブ導入で作る一時ファイルを、利用者の�
 
 初期化の実際のI/Oが失敗した場合は、取得元へ伝播します。指定した一時フォルダを確立できない場合は、この失敗ではなく既定ルートへの退避として扱います。再試行や別の領域への置換で成功扱いにしません。終了処理が始まった後は、新しい領域を取得できません。
 
+### 譜面ビューア登録の一時コピー
+
+登録ワークフローは、元譜面の実在確認からコピーの実終端まで[L](operation-concurrency-policy.md#音声と独立した読取り)を保持します。一操作の管理一時領域へ譜面ファイルだけをコピーし、元のファイル名とバイト列を保ちます。同名のファイルを区別できるよう、選択行ごとに別のディレクトリに置きます。実在確認後の消失、固定したMD5とコピー内容の不一致、読取りの失敗は該当行のコピー失敗とし、その行を照会・送信へ進めません。
+
+コピーを確定した後は、照会・登録の確認・送信が終わるまで一時コピーを所有します。この間に元譜面の移動や導入が進んでも、登録側の照会・確認・送信は元パスを開き直しません。
+
 ### 削除の時機
 
 | 時機 | 回収するもの・残すもの |
@@ -56,6 +62,7 @@ URL取得とアーカイブ導入で作る一時ファイルを、利用者の�
 | 保留中 | 操作に必要な展開先と、取得した単体の譜面を残す。取得のTaskと導入の管理主体が実際に停止した後も、保留の理由によらずバイト列を保持し、後の明示的な手動導入に使う。 |
 | 適用開始後の失敗・取消 | 確定済みの保留・導入と、部分的な物理変更の後の入力と確認候補を、[ファイルとDBの整合性](../library/file-db-consistency.md)に従って保全する。外側の終端処理で無条件には削除しない。 |
 | 保留一覧から削除 | パッケージのパスが管理一時パスの場合だけ削除する。利用者所有のパスは消さない。 |
+| 譜面ビューア登録の終端 | 完了・中断・失敗のいずれでも、作成した一時物を回収する。開始済みの送信があるときは、その実終端を待って回収する。 |
 | アプリ終了 | 新しい取得を止め、確定が未了なら既定ルートで確定し、開始済みの起動時の回収と一つの起動Taskへ合流して終わってから、現在のセッションを削除する。削除に失敗しても終了を続ける。 |
 
 起動時の回収は、使用中のセッションと過去のセッションを、作成印の排他的な保持で区別します。作成印を開けない、内容が現行の形式と一致しないなど、所有を確認できないセッションは残します。同じ管理一時領域を使う複数のプロセスの回収は、互いに重ならないように順に行います。
@@ -64,7 +71,7 @@ URL取得とアーカイブ導入で作る一時ファイルを、利用者の�
 
 過去のセッションの回収、保留一覧からの削除、終了時の削除は、容量を回収するための補助処理です。失敗はログに残しますが、取得・導入・保留一覧からの削除の結果は変えません。強制終了などで回収できなかった管理領域は、次回起動時の過去のセッションの回収で扱います。
 
-URL取得の要求が所有する一時領域の回収は、要求の終端に含めます。この回収の例外は、その要求の失敗として残します。
+URL取得の要求が所有する一時領域の回収は、要求の終端に含めます。この回収の例外は、その要求の失敗として残します。譜面ビューア登録では回収の試行を操作の終端に含め、回収に失敗した場合はログへ記録します。
 
 ## 実装とテストの対応
 
@@ -82,6 +89,7 @@ URL取得の要求が所有する一時領域の回収は、要求の終端に�
 | URL取得の入力の所有の移転と、保留の保持 | [URL取得](../playlist/downloads.md) | `PlaylistUrlAcquisitionOwnershipTests.DownloadedChart_RealEstimationRetainsPendingBytesForLaterManualInstall` が、実際の推定後の保留の正本・DB・バイト列と、後の明示的な導入を確認する。開始前の回収、未受理、実際の導入中の寿命は、同じクラスの所有のテストが分担する。 |
 | 形式別の保留と、入れ子の導入の局所的な回収 | 同上 | [`BmsLibraryPackageInstallServiceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryManagedArchiveInstallTests.cs) が、実際の7z・RAR・LZHの保留とZIPの入れ子の導入で、借用元を保ち、検証データ自身の展開先のルートだけを回収することを確認する。共有するセッションは削除せず、管理一時領域を共有する系列との並列実行を避ける。 |
 | 正常な管理元の消費と、未引渡しの入力の回収 | [`BMSLibrary.PackageInstall`](../../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs)、[`BmsLibraryPackageInstallService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/BmsLibraryPackageInstallService.cs) | [`BmsLibraryPackageInstallServiceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryManagedArchiveInstallTests.cs) の `AutoInstall_ArchiveAndFolderInputsReachInstallOrPendingEstimation` が、管理ZIP・借用ZIP・フォルダの導入・保留と推定を確認する。[`PackageInstallWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/PackageInstallWorkflowOwnerArchiveTests.cs) の `ProductionImport_PreApplyTerminalReclaimsManagedInputsBeforeAdmissionRelease` が、展開直後の取消、停止の失敗、譜面なし、実際の展開先の消失での回収と、利用者の元のファイルの保護を確認する。 |
+| 譜面ビューア登録でのコピーと実終端の回収 | [`ScoreViewerRegistrationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistrationWorkflowOwner.cs)、[`TempDirectoryPublisher`](../../../BeMusicSeeker/TempDirectoryPublisher.cs) | [`ScoreViewerRegistrationWorkflowOwnerTests` のコピーのケース](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationCopyTests.cs) が、同名の分離、元を移動した後の送信名とバイト列、MD5不一致・読取りの個別失敗、成功・中断・個別失敗後の回収を確認する。単一行の最初の実在確認と、その後に開いたファイルの読取り失敗を扱う分岐は静的にも確認する。 |
 | 終了時の回収 | `TemporaryDirectorySession.RemoveAllAsync`、[終了処理](../runtime/shutdown.md) | `TempDirectoryPublisherTests.RemoveAllStopsGetsAndDrainsCleanupBeforeReleasingLease` が、新しい取得の停止、開始済みの回収の終端までの現在のセッションの保持、その後の削除を確認する。終了処理との接続は終了仕様の対応表で確認する。 |
 
 ## 関連資料

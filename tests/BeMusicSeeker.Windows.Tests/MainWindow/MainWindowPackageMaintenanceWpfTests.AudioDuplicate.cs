@@ -121,18 +121,21 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         {
             MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
             CreateAudioDuplicatePair(charts[0].Directory);
+            var tree = (TreeView)window.FindName("treeView");
             var root = (TreeViewItem)window.FindName("treeViewItemSearchAudioDuplicate");
             Task rootHandler = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => root.IsSelected = true);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(rootHandler, "audio duplicate root selection handler");
             TestUiDispatcherHost.ProcessQueuedPresentation();
-            Assert.IsInstanceOfType<DuplicateMergeCandidateListNode>(root.Items[0]);
+            DuplicateMergeCandidateListNode candidate = Assert.IsInstanceOfType<DuplicateMergeCandidateListNode>(root.Items[0]);
 
-            var node = (TreeViewItem)root.ItemContainerGenerator.ContainerFromIndex(0);
+            // 探索終端後も画面外の子は仮想化されるため、ツリーをスクロールして実コンテナーを生成します。
+            TreeViewItem node = MainWindowTreePresentationWpfTests.RealizeChild(tree, root, 0);
             Task nodeHandler = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => node.IsSelected = true);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(nodeHandler, "audio duplicate candidate list node selection handler");
             CandidateListAwaitSupport.AwaitActive(viewModel.AudioDuplicateCandidateList, "audio duplicate candidate list adoption");
             TestUiDispatcherHost.ProcessQueuedPresentation();
 
+            Assert.AreSame(candidate, tree.SelectedItem);
             Assert.IsTrue(viewModel.AudioDuplicateCandidateList.IsViewActive);
             Assert.AreSame(viewModel.AudioDuplicateCandidateList, viewModel.DisplayedCandidatePresentation);
             var table = (CustomTableView)window.FindName("customTableAudioDuplicateCandidates");

@@ -93,7 +93,7 @@ public sealed partial class MainWindowViewHostTests
                 using (LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(songDbPath)) { }
                 viewModel = composition.CreateMainWindowViewModel();
                 BMSLibrary library = composition.CreateBmsLibrary(new LibraryProfile(false, songDbPath, [],
-                    null, null, false, false, false, false, "notification-terminal"));
+                    null, null, false, false, false, "notification-terminal"));
                 viewModel.PackageInstallWorkflow.AttachLibrary(library);
                 viewModel.PackageInstallWorkflow.FailurePublished += failure =>
                 {
@@ -719,7 +719,7 @@ public sealed partial class MainWindowViewHostTests
         settings.EnablePlaylistUrlCompletion = false;
         settings.ScanBmsFilesOnStartup = false;
         settings.SkipInitPlaylistLoad = true;
-        settings.UseBeatorajaScoreDb = false;
+        settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
         settings.UsePlayeruBMplay = false;
@@ -1431,7 +1431,7 @@ public sealed partial class MainWindowViewHostTests
         settings.EnablePlaylistUrlCompletion = false;
         settings.ScanBmsFilesOnStartup = false;
         settings.SkipInitPlaylistLoad = true;
-        settings.UseBeatorajaScoreDb = false;
+        settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
         settings.UsePlayeruBMplay = false;

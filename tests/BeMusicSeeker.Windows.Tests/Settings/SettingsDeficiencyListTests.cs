@@ -132,7 +132,7 @@ public sealed class SettingsDeficiencyListTests
                     break;
                 case "nested-roots":
                     {
-                        AddNestedSearchRoot(values.LR2ConfigXmlPath, Path.Combine(lr2Root, "Songs", "Child"));
+                        AddSearchRootWithoutValidation(values.LR2ConfigXmlPath, Path.Combine(lr2Root, "Songs", "Child"));
                         expected.Add((SettingsCategory.General, SettingsDeficiencyField.BmsDirectories, null));
                         break;
                     }
@@ -175,20 +175,20 @@ public sealed class SettingsDeficiencyListTests
                         values.BeatorajaPlayerId = "player";
                         values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "player", "score.db");
                         File.Delete(values.BeatorajaScoreDbPath);
-                        values.UseBeatorajaScoreDb = true;
-                        expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath));
+                        values.ScoreSource = ActiveScoreSource.Beatoraja;
+                        expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath));
                         break;
                     }
                 case "beatoraja-root":
                     values.BeatorajaRootPath = missing;
-                    values.UseBeatorajaScoreDb = true;
+                    values.ScoreSource = ActiveScoreSource.Beatoraja;
                     // スコアDBはルートから解決するため、ルートが無効な間はルートの項目だけを出します。
-                    expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
+                    expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
                     break;
                 case "bmt-root":
                     values.BeatorajaRootPath = missing;
                     values.EnableBeatorajaBmtOutput = true;
-                    expected.Add((SettingsCategory.General, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
+                    expected.Add((SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath));
                     break;
                 case "image":
                     values.UseExternalPanelImage = true;
@@ -336,8 +336,8 @@ public sealed class SettingsDeficiencyListTests
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "player", "score.db");
             File.Delete(values.BeatorajaScoreDbPath);
-            values.UseBeatorajaScoreDb = true;
-            AddNestedSearchRoot(values.LR2ConfigXmlPath, Path.Combine(lr2Root, "Songs", "Child"));
+            values.ScoreSource = ActiveScoreSource.Beatoraja;
+            AddSearchRootWithoutValidation(values.LR2ConfigXmlPath, Path.Combine(lr2Root, "Songs", "Child"));
             values.Save();
             // LR2環境が成立する間は、プレイリスト（出力先）とインストール（導入先）の行がページ順どおりに並びます。
             using (var harness = SettingsDialogHarness.Create(values))
@@ -345,7 +345,7 @@ public sealed class SettingsDeficiencyListTests
                 CollectionAssert.AreEqual(new[]
                 {
                     (SettingsCategory.General, SettingsDeficiencyField.BmsDirectories),
-                    (SettingsCategory.General, SettingsDeficiencyField.BeatorajaScoreDb),
+                    (SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb),
                     (SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage),
                     (SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay),
                     (SettingsCategory.Playlist, SettingsDeficiencyField.RootOutput),
@@ -354,7 +354,7 @@ public sealed class SettingsDeficiencyListTests
                 }, harness.Dialog.Deficiencies.Select(item => (item.Category, item.Field)).ToArray(),
                     SettingsDeficiency.FormatDiagnostic(harness.Dialog.Deficiencies));
             }
-            // LR2環境が不備なら先頭に加わり、一般ページ内はLR2環境 → BMSディレクトリ → beatorajaルートの順です（スコアDBに代わりルート）。
+            // 一般のLR2環境が先頭に加わり、プレイヤー連携にはスコアDBに代わってbeatorajaルートの理由が出ます。
             values.LR2SongDBPath = Path.Combine(missing, "song.db");
             values.BeatorajaRootPath = missing;
             values.EnableBeatorajaBmtOutput = true;
@@ -363,8 +363,11 @@ public sealed class SettingsDeficiencyListTests
             {
                 CollectionAssert.AreEqual(new[]
                 {
-                    SettingsDeficiencyField.Lr2Environment, SettingsDeficiencyField.BmsDirectories, SettingsDeficiencyField.BeatorajaRoot
-                }, harness.Dialog.Deficiencies.Where(item => item.Category == SettingsCategory.General).Select(item => item.Field).ToArray(),
+                    (SettingsCategory.General, SettingsDeficiencyField.Lr2Environment),
+                    (SettingsCategory.General, SettingsDeficiencyField.BmsDirectories),
+                    (SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaRoot)
+                }, harness.Dialog.Deficiencies.Where(item => item.Category is SettingsCategory.General or SettingsCategory.PlayerIntegration)
+                    .Select(item => (item.Category, item.Field)).ToArray(),
                     SettingsDeficiency.FormatDiagnostic(harness.Dialog.Deficiencies));
             }
             return Task.CompletedTask;
@@ -496,7 +499,7 @@ public sealed class SettingsDeficiencyListTests
             SettingsDialogViewModel dialog = harness.Dialog;
             (SettingsDeficiencyField field, string reason) = kind switch
             {
-                "score-root" => (SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaRootPath),
+                "score-root" => (SettingsDeficiencyField.BeatorajaRoot, Resources.Error_InvalidBeatorajaRootPath),
                 "score-db" => (SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath),
                 "image" => (SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath),
                 "bmt-root" => (SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaRootPath),
@@ -508,7 +511,7 @@ public sealed class SettingsDeficiencyListTests
             Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);
             switch (kind)
             {
-                case "score-root": case "score-db": dialog.UseBeatorajaScoreDb = true; break;
+                case "score-root": case "score-db": dialog.ScoreSource = ActiveScoreSource.Beatoraja; break;
                 case "image": dialog.UseExternalPanelImage = true; break;
                 case "bmt-root": dialog.EnableBeatorajaBmtOutput = true; break;
                 case "ubmplay": dialog.UsePlayeruBMplay = true; break;
@@ -519,20 +522,20 @@ public sealed class SettingsDeficiencyListTests
             // 候補は保存せず、確定値だけから作る一覧も変えません。
             Assert.AreEqual(0, dialog.Deficiencies.Count);
             Settings saved = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-            Assert.IsFalse(saved.UseBeatorajaScoreDb || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.UsePlayeruBMplay || saved.UsePlayerBMIIDXView);
+            Assert.IsFalse(saved.ScoreSource == ActiveScoreSource.Beatoraja || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.UsePlayeruBMplay || saved.UsePlayerBMIIDXView);
             switch (kind)
             {
                 case "score-root":
                     await dialog.CommitScoreSettingsAsync();
                     Assert.AreEqual(1, dialogs.MessageCount);
                     Assert.AreEqual(reason, dialogs.LastMessageText, "確定時の検査は欄の理由と同じ理由を使います。");
-                    Assert.IsFalse(values.UseBeatorajaScoreDb);
-                    dialog.UseBeatorajaScoreDb = false;
+                    Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource);
+                    dialog.ScoreSource = ActiveScoreSource.Lr2;
                     break;
                 case "score-db":
                     File.WriteAllBytes(values.BeatorajaScoreDbPath, []);
                     await dialog.CommitScoreSettingsAsync();
-                    Assert.IsTrue(values.UseBeatorajaScoreDb, "前提を満たした候補は保存します。");
+                    Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource, "前提を満たした候補は保存します。");
                     break;
                 case "image":
                     {
@@ -598,7 +601,7 @@ public sealed class SettingsDeficiencyListTests
             switch (kind)
             {
                 case "bmt": values.BeatorajaRootPath = missing; values.EnableBeatorajaBmtOutput = true; break;
-                case "score": values.BeatorajaRootPath = beatoraja; File.Delete(values.BeatorajaScoreDbPath); values.UseBeatorajaScoreDb = true; break;
+                case "score": values.BeatorajaRootPath = beatoraja; File.Delete(values.BeatorajaScoreDbPath); values.ScoreSource = ActiveScoreSource.Beatoraja; break;
                 case "image": values.UseExternalPanelImage = true; values.StagefilePath = Path.Combine(missing, "stagefile.png"); break;
             }
             values.Save();
@@ -620,15 +623,15 @@ public sealed class SettingsDeficiencyListTests
                         Assert.IsFalse(values.EnableBeatorajaBmtOutput);
                         break;
                     case ("score", "uncheck"):
-                        dialog.UseBeatorajaScoreDb = false;
+                        dialog.ScoreSource = ActiveScoreSource.Lr2;
                         await dialog.CommitScoreSettingsAsync();
-                        Assert.IsFalse(values.UseBeatorajaScoreDb);
+                        Assert.AreEqual(ActiveScoreSource.Lr2, values.ScoreSource);
                         break;
                     case ("score", "repair-reopen"):
                         File.WriteAllBytes(values.BeatorajaScoreDbPath, []);
                         dialog.SetPresentationActive(false);
                         dialog.SetPresentationActive(true);
-                        Assert.IsTrue(values.UseBeatorajaScoreDb);
+                        Assert.AreEqual(ActiveScoreSource.Beatoraja, values.ScoreSource);
                         break;
                     case ("image", "uncheck"):
                         dialog.UseExternalPanelImage = false;
@@ -735,7 +738,7 @@ public sealed class SettingsDeficiencyListTests
             Settings values = standalone ? CreateStandalone(directory.Path) : CreateLr2(directory.Path);
             string key = nameof(SettingsDeficiencyField.BmsDirectories);
             if (standalone) { values.StandaloneBmsRootPaths = string.Empty; values.BMSRootPath = string.Empty; }
-            else { AddNestedSearchRoot(values.LR2ConfigXmlPath, Path.Combine(directory.Path, "lr2", "Songs", "Child")); }
+            else { AddSearchRootWithoutValidation(values.LR2ConfigXmlPath, Path.Combine(directory.Path, "lr2", "Songs", "Child")); }
             values.Save();
             string added = Directory.CreateDirectory(Path.Combine(directory.Path, "Added")).FullName;
             using var harness = SettingsDialogHarness.Create(values);
@@ -889,6 +892,175 @@ public sealed class SettingsDeficiencyListTests
         }, nameof(StartupUnresolvedLr2Config_ListsLr2EnvironmentAndSuppressesDependentRowsUntilNextRefresh));
     }
 
+    /// <summary>
+    /// 確定BMS一覧に8.3短縮名の要素を含むルートがあれば、動作モードを問わずBMSディレクトリ欄にルートごとに一行の警告を確定一覧の表記のまま出し、
+    /// 不備の一覧・開始ボタンの可否・ページの印・保存値を変えないことを確認します。同じ欄に不備があれば状態は <c>Error</c> のままで、不備の理由と警告を両方出します。
+    /// </summary>
+    /// <remarks>
+    /// 短縮名かどうかは実名の読取りを差し替えて決め、実際の8.3名の生成に依存しません。判定条件そのものは <c>LongPathFileSystemTests</c> が分担します。
+    /// 警告を不備の一覧へ混ぜる誤り、<c>~</c> を含むだけで実名と同じルートに警告する誤り、長い名前へ展開して表示する誤り、保存値を書き換える誤り、
+    /// 不備と重なる場合に状態を <c>Warning</c> へ下げる誤りや不備の理由を落とす誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow("standalone")]
+    [DataRow("lr2")]
+    [DataRow("standalone-nested")]
+    public void BmsDirectoriesField_WarnsConfirmedShortNameRootsWithoutAddingDeficiencies(string kind)
+    {
+        RunOnUiDispatcher(() =>
+        {
+            using var directory = new CaseRoot(CreateTemporaryRoot(CaseWorkspace));
+            bool standalone = kind != "lr2";
+            Settings values = standalone ? CreateStandalone(directory.Path) : CreateLr2(directory.Path);
+            // 手で書き換えた設定を再現するため、短縮名の形をした実在のディレクトリを登録し、そのうち二つだけを読取りで短縮名として扱います。
+            string[] shortRoots = [Path.Combine(directory.Path, "SONGSA~1"), Path.Combine(directory.Path, "SONGSB~1")];
+            string[] registered = [.. shortRoots, Path.Combine(directory.Path, "PLAIN~1")];
+            var longNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [shortRoots[0]] = Path.Combine(directory.Path, "Songs A long name"),
+                [shortRoots[1]] = Path.Combine(directory.Path, "Songs B long name"),
+            };
+            string? ReadLongPath(string path) => longNames.TryGetValue(path.TrimEnd('\\'), out string? actual) ? actual : path;
+            if (standalone)
+            {
+                string library = Path.Combine(directory.Path, "library");
+                var roots = new List<string> { library };
+                if (kind == "standalone-nested") { roots.Add(Directory.CreateDirectory(Path.Combine(library, "Child")).FullName); }
+                roots.AddRange(registered.Select(path => Directory.CreateDirectory(path).FullName));
+                values.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize(roots);
+            }
+            else
+            {
+                foreach (string path in registered) { AddSearchRootWithoutValidation(values.LR2ConfigXmlPath, path); }
+            }
+            values.Save();
+            string key = nameof(SettingsDeficiencyField.BmsDirectories);
+            string general = nameof(SettingsCategory.General);
+
+            // 基準：短縮名を一つも報告しない読取りで、同じ確定値から作った一覧と欄の表示です。
+            string[] baselineList;
+            string[] baselineReasons;
+            bool baselineCanStart;
+            string baselineMark;
+            using (var baseline = SettingsDialogHarness.Create(values, readLongPath: path => path))
+            {
+                baselineList = [.. baseline.Dialog.Deficiencies.Select(item => item.DisplayText)];
+                baselineReasons = SplitReasons(baseline.Dialog.FieldReasons[key]);
+                baselineCanStart = baseline.Dialog.CanStartEnvironment;
+                baselineMark = baseline.Dialog.DeficiencyCategoryMarks[general];
+            }
+            Assert.AreEqual(kind == "standalone-nested", baselineList.Length > 0, string.Join(Environment.NewLine, baselineList));
+            // 保存値は、警告のない基準の構築を経た後の値と比べます。警告の有無で保存値が変わらないことを確かめます。
+            string savedRoots = values.StandaloneBmsRootPaths;
+            byte[] savedConfig = standalone ? [] : File.ReadAllBytes(values.LR2ConfigXmlPath);
+
+            using var harness = SettingsDialogHarness.Create(values, readLongPath: ReadLongPath);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            string[] expectedWarnings = [.. dialog.AvailableBMSDirectories
+                .Where(path => longNames.ContainsKey(path.TrimEnd('\\')))
+                .Select(path => string.Format(CultureInfo.CurrentCulture, Resources.Settings_bms_root_short_name_warning_format, path))];
+            Assert.AreEqual(2, expectedWarnings.Length, string.Join(Environment.NewLine, dialog.AvailableBMSDirectories));
+            string[] reasons = SplitReasons(dialog.FieldReasons[key]);
+            CollectionAssert.IsSubsetOf(baselineReasons, reasons, dialog.FieldReasons[key]);
+            CollectionAssert.AreEquivalent(expectedWarnings, reasons.Except(baselineReasons).ToArray(), dialog.FieldReasons[key]);
+            Assert.IsFalse(reasons.Any(reason => reason.Contains("long name", StringComparison.Ordinal)), dialog.FieldReasons[key]);
+            Assert.AreEqual(kind == "standalone-nested" ? "Error" : "Warning", dialog.FieldReasonStatuses[key]);
+
+            // 不備の一覧・開始ボタン・ページの印は基準と同じで、保存値も書き換えません。
+            CollectionAssert.AreEqual(baselineList, dialog.Deficiencies.Select(item => item.DisplayText).ToArray());
+            Assert.AreEqual(baselineCanStart, dialog.CanStartEnvironment);
+            Assert.AreEqual(baselineMark, dialog.DeficiencyCategoryMarks[general]);
+            Assert.AreEqual(savedRoots, values.StandaloneBmsRootPaths);
+            if (!standalone) { CollectionAssert.AreEqual(savedConfig, File.ReadAllBytes(values.LR2ConfigXmlPath)); }
+            return Task.CompletedTask;
+        }, nameof(BmsDirectoriesField_WarnsConfirmedShortNameRootsWithoutAddingDeficiencies));
+    }
+
+    /// <summary>
+    /// 短縮名の警告は不備の一覧と同じ時機（表示開始、この画面からの項目保存の終端、起動時検査の終端、表示言語の変更）だけで作り直し、
+    /// BMS候補が未確定の間は未確定の案内だけを出し、確定前の候補にだけある短縮名には警告を出さないことを確認します。
+    /// </summary>
+    /// <remarks>
+    /// 欄の理由を読むたびにファイルシステムを照会する誤り、時機での作り直し漏れ、候補の短縮名に警告する誤り、言語変更後に旧言語の行を残す誤りを検出します。
+    /// 確定値を外から書き換えると候補との差が生じて未確定の案内に隠れるため、実名の読取りの答えを変えて作り直しの有無を観測します。
+    /// </remarks>
+    [TestMethod]
+    public void BmsDirectoriesField_RebuildsShortNameWarningsAtDeficiencyListTimingsOnly()
+    {
+        RunOnUiDispatcher(() =>
+        {
+            ResourceService.Current.ChangeCulture("ja-JP");
+            using var directory = new CaseRoot(CreateTemporaryRoot(CaseWorkspace));
+            Settings values = CreateStandalone(directory.Path);
+            string confirmed = Directory.CreateDirectory(Path.Combine(directory.Path, "SONGS~1")).FullName;
+            string candidate = Directory.CreateDirectory(Path.Combine(directory.Path, "OTHER~1")).FullName;
+            values.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize([Path.Combine(directory.Path, "library"), confirmed]);
+            values.Save();
+            bool reportShortNames = true;
+            var longNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [confirmed] = Path.Combine(directory.Path, "Songs long name"),
+                [candidate] = Path.Combine(directory.Path, "Other long name"),
+            };
+            string? ReadLongPath(string path)
+                => reportShortNames && longNames.TryGetValue(path.TrimEnd('\\'), out string? actual) ? actual : path;
+            using var harness = SettingsDialogHarness.Create(values, readLongPath: ReadLongPath);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            string key = nameof(SettingsDeficiencyField.BmsDirectories);
+            string confirmedItem = dialog.AvailableBMSDirectories.Single(path => longNames.ContainsKey(path.TrimEnd('\\')));
+            string Warning() => string.Format(CultureInfo.CurrentCulture, Resources.Settings_bms_root_short_name_warning_format, confirmedItem);
+            try
+            {
+                dialog.SetPresentationActive(true);
+                Assert.AreEqual(Warning(), dialog.FieldReasons[key]);
+                Assert.AreEqual("Warning", dialog.FieldReasonStatuses[key]);
+                Assert.IsTrue(dialog.CanStartEnvironment);
+
+                // 確定前の候補がある間は未確定の案内だけを出し、取り消すと確定ルートの警告だけに戻ります。
+                dialog.BmsRootPathList.Add(candidate);
+                Assert.AreEqual(Resources.Settings_bms_candidate_unconfirmed, dialog.FieldReasons[key]);
+                Assert.AreEqual("Warning", dialog.FieldReasonStatuses[key]);
+                dialog.BmsRootPathList.Remove(candidate);
+                Assert.AreEqual(Warning(), dialog.FieldReasons[key]);
+
+                // 時機の外では、読取りの答えが変わっても作り直しません。項目保存の終端で作り直します。
+                reportShortNames = false;
+                Assert.AreEqual(Warning(), dialog.FieldReasons[key]);
+                dialog.ShowRecommUpdatedMsg = !dialog.ShowRecommUpdatedMsg;
+                Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);
+                Assert.AreEqual(string.Empty, dialog.FieldReasonStatuses[key]);
+
+                // 起動時検査の終端で作り直します。
+                reportShortNames = true;
+                Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);
+                dialog.RefreshStartupDeficiencies(lr2ConfigResolved: true);
+                Assert.AreEqual(Warning(), dialog.FieldReasons[key]);
+
+                // 表示開始で作り直します。
+                reportShortNames = false;
+                dialog.SetPresentationActive(false);
+                dialog.SetPresentationActive(true);
+                Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);
+
+                // 表示言語の変更で作り直し、新しい言語の行にします。
+                reportShortNames = true;
+                string japanese = Warning();
+                dialog.Language = "English";
+                Assert.AreEqual("en-US", Resources.Culture?.Name);
+                Assert.AreNotEqual(japanese, Warning());
+                Assert.AreEqual(Warning(), dialog.FieldReasons[key]);
+            }
+            finally
+            {
+                dialog.SetPresentationActive(false);
+            }
+            return Task.CompletedTask;
+        }, nameof(BmsDirectoriesField_RebuildsShortNameWarningsAtDeficiencyListTimingsOnly));
+    }
+
+    /// <summary>欄の理由を、改行で並べた一件ずつに分けます。理由の中の段落の改行は分けません。</summary>
+    private static string[] SplitReasons(string text) => text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
     /// <summary>ケース専有の一時rootを、ケースの全Taskの終端後に回収します。</summary>
     private sealed record CaseRoot(string Path) : IDisposable
     {
@@ -914,8 +1086,8 @@ public sealed class SettingsDeficiencyListTests
         return values;
     }
 
-    /// <summary>旧版で保存され得た親子関係の検索ルートを、登録時の重なり検査を通さずに設定XMLへ書きます。</summary>
-    private static void AddNestedSearchRoot(string configPath, string child)
+    /// <summary>登録時の検査を通さずに、検索ルートを設定XMLへ書きます。旧版で保存され得た親子関係や、手で書き換えた表記の再現に使います。</summary>
+    private static void AddSearchRootWithoutValidation(string configPath, string child)
     {
         Directory.CreateDirectory(child);
         var document = XDocument.Load(configPath);

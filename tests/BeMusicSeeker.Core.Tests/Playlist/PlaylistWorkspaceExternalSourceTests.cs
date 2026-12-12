@@ -1503,7 +1503,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         await settingsPort.CompleteBeatorajaBmtSettingsAsync(preparation, null);
     }
 
-    /// <summary>en-USで通常名・外部空表名と固定旧日付を通常新規取込みへ通し、不正な実採用追加日は一表保存前に止め、訂正後の成功通知・所属・fresh DBを照合します。外部空表名は実BMT出力終端まで無通知でスキップし、名前なしフォルダと項目を保持します。</summary>
+    /// <summary>en-USで通常名・外部空表名と固定旧日付を通常新規取込みへ通し、成功通知・所属・fresh DBを照合します。外部空表名は実BMT出力終端まで無通知でスキップし、名前なしフォルダと項目を保持します。</summary>
     /// <remarks>条件網羅と実serializer往復はBMSTableLoadTestsへ分担し、ここでは実workspaceと保存の接続を一表で確認します。共有通知の寿命を所有するため単独実行します。</remarks>
     [TestMethod]
     [DataRow("Four digit year import")]
@@ -1531,7 +1531,7 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             DateTime expected = new DateTime(2024, 12, 31, 13, 24, 35).AddTicks(1);
             File.WriteAllText(headerPath, new JObject { ["name"] = tableName, ["symbol"] = "D", ["data_url"] = "./data.json" }.ToString());
             File.WriteAllText(Path.Combine(directory, "data.json"),
-                "[{\"md5\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"title\":\"Date song\",\"adddate\":\"invalid initial date\"}]");
+                "[{\"md5\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"title\":\"Date song\",\"adddate\":\"2024-12-31T13:24:35.0000001\"}]");
             var sourceUri = new Uri(headerPath);
             playlist = new TestBmsPlaylist(databaseScope, databasePath, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot { EnableBeatorajaBmtOutput = true, BeatorajaBmtTablePath = Path.Combine(directory, "bmt") }, () => new CustomFolderOutputSettingsSnapshot(), uiScheduler: new TestUiScheduler(() => null))
             { BMSTables = [] };
@@ -1548,22 +1548,6 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             importObserver = new ExternalPlaylistImportObserver(workspace);
             Assert.AreEqual(0, workspace.CapturePlaylistImportExistingTables().Count);
 
-            Assert.AreEqual(PlaylistImportStartStatus.Started, workspace.TryStartPlaylistImport([sourceUri]).Status);
-            await playlist.WaitForPlaylistMutationIdleAsync();
-            Assert.AreEqual(1, importObserver.StartedCount);
-            ExternalPlaylistImportQueueSummary failed = await importObserver.LastSummaryAsync();
-            Assert.AreEqual(0, failed.ImportedCount);
-            Assert.AreEqual(1, failed.FailedCount);
-            Exception? failure = failed.Outcomes.Single().Exception;
-            Assert.IsInstanceOfType<PlaylistDataParseException>(failure);
-            Assert.IsNotNull(failure);
-            Assert.IsInstanceOfType<PlaylistJsonDateException>(failure.InnerException);
-            StringAssert.Contains(failure.Message, string.Format(BeMusicSeeker.Properties.Resources.Error_PlaylistJsonDateFormat, "adddate"));
-            Assert.AreEqual(0, playlist.BMSTables.Count);
-            using (LR2SongDBExtended rejected = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), databasePath).OpenSongDbReadOnly())
-            { Assert.AreEqual(0, rejected.Table<BMSTable>().Count()); Assert.AreEqual(0, rejected.Table<BMSTableEntry>().Count()); }
-            File.WriteAllText(Path.Combine(directory, "data.json"), "[{\"md5\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"title\":\"Date song\",\"adddate\":\"2024-12-31T13:24:35.0000001\"}]");
-            importObserver.Reset();
             Assert.AreEqual(PlaylistImportStartStatus.Started, workspace.TryStartPlaylistImport([sourceUri]).Status);
             await playlist.WaitForPlaylistMutationIdleAsync();
             Assert.AreEqual(1, importObserver.StartedCount);
@@ -2239,14 +2223,13 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         Assert.IsNull(catalog.Children[0].Children[0].Children);
     }
 
-    /// <summary>通常初回入口でURL転送後のheader/dataを互換読取りし、local JSONのheader/dataはHTTP参照でもStrictに保ちます。local HTMLの分類も本文で決めます。
+    /// <summary>URL転送・ローカルJSON・HTMLからHTTPデータを読み、Unix秒と無効日付の扱いが実DBまで揃うことを確認します。
     /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
     [TestMethod]
     [DataRow("url")]
     [DataRow("local-header")]
-    [DataRow("local-data")]
     [DataRow("local-html")]
-    public async Task TryStartPlaylistImport_DatePolicyFollowsOriginalSourceAndBodyKind(string sourceKind)
+    public async Task TryStartPlaylistImport_ReadsDatesAcrossSources(string sourceKind)
     {
         var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var httpServers = new List<SingleRequestHttpServer>();
@@ -2272,9 +2255,9 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             CultureInfo.CurrentCulture = new CultureInfo("en-US", useUserOverride: false);
             string path = PlaylistTestFixture.CreateTempSongDbPath(databaseScope, directory);
             PlaylistPersistenceRepository.EnsureSchema(databaseScope, path);
-            const string rows = "[{\"title\":\"Keep first\",\"adddate\":\"2026-10-19T03:04:05.0000001\"},{\"title\":\"Keep invalid\",\"artist\":\"Other\",\"adddate\":\"12/11/2025\"}]";
+            const string rows = "[{\"title\":\"Keep first\",\"adddate\":\"2026-10-19T03:04:05.0000001\"},{\"title\":\"Keep invalid\",\"artist\":\"Other\",\"adddate\":\"12/11/2025\"},{\"title\":\"Unix\",\"adddate\":1527318397}]";
             SingleRequestHttpServer data = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, Encoding.UTF8.GetBytes(rows))); servers.Add(data);
-            string headerText = new JObject { ["name"] = "Date policy", ["symbol"] = "D", ["last_update"] = sourceKind == "local-data" ? "2026-10-19" : "2026.10.19", ["data_url"] = data.Address.AbsoluteUri }.ToString();
+            string headerText = new JObject { ["name"] = "Overjoy", ["symbol"] = "D", ["update"] = 1527318397, ["data_url"] = data.Address.AbsoluteUri }.ToString();
             Uri source;
             if (sourceKind == "url")
             {
@@ -2304,33 +2287,20 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             Assert.AreEqual(PlaylistImportStartStatus.Started, workspace.TryStartPlaylistImport([source]).Status);
             await SingleRequestHttpServer.AwaitOperationAsync(playlist.WaitForPlaylistMutationIdleAsync(), httpRequests, httpOperation.Token);
             ExternalPlaylistImportQueueSummary summary = await importObserver.LastSummaryAsync(httpOperation.Token);
-            bool strict = sourceKind is "local-header" or "local-data";
-            Assert.AreEqual(strict ? 0 : 1, summary.ImportedCount);
-            Assert.AreEqual(strict ? 1 : 0, summary.FailedCount);
+            Assert.AreEqual(1, summary.ImportedCount);
+            Assert.AreEqual(0, summary.FailedCount);
             using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path).OpenSongDbReadOnly();
-            if (strict)
-            {
-                Assert.AreEqual(0, playlist.BMSTables.Count);
-                Assert.AreEqual(0, db.Table<BMSTable>().Count());
-                Assert.AreEqual(0, db.Table<BMSTableEntry>().Count());
-                Exception? error = summary.Outcomes.Single().Exception;
-                Assert.IsNotNull(error);
-                Assert.IsInstanceOfType<PlaylistJsonDateException>(error.InnerException);
-                StringAssert.Contains(error.Message, string.Format(BeMusicSeeker.Properties.Resources.Error_PlaylistJsonDateFormat, sourceKind == "local-header" ? "last_update" : "adddate"));
-                Assert.AreEqual(sourceKind == "local-header" ? 0 : 1, data.RequestTargets.Length);
-            }
-            else
-            {
-                BMSTable saved = db.Table<BMSTable>().Single();
-                Assert.AreEqual(new DateTime(2026, 10, 19), saved.last_update);
-                BMSTableEntry[] entries = db.Table<BMSTableEntry>().OrderBy(entry => entry.title).ToArray();
-                Assert.AreEqual(2, entries.Length);
-                Assert.AreEqual(new DateTime(2026, 10, 19, 3, 4, 5).AddTicks(1), entries.Single(entry => entry.title == "Keep first").adddate);
-                BMSTableEntry invalid = entries.Single(entry => entry.title == "Keep invalid");
-                Assert.AreEqual("Other", invalid.artist);
-                Assert.IsTrue(invalid.adddate >= before && invalid.adddate <= DateTime.Now);
-                Assert.IsTrue(workspace.CapturePlaylistSyncStatusSnapshot().Values.All(status => !status.HasFailureStatus));
-            }
+            BMSTable saved = db.Table<BMSTable>().Single();
+            DateTime expected = TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2018, 5, 26, 7, 6, 37, DateTimeKind.Utc), TimeZoneInfo.Local);
+            Assert.AreEqual(expected, saved.last_update);
+            BMSTableEntry[] entries = db.Table<BMSTableEntry>().OrderBy(entry => entry.title).ToArray();
+            Assert.AreEqual(3, entries.Length);
+            Assert.AreEqual(expected, entries.Single(entry => entry.title == "Unix").adddate);
+            Assert.AreEqual(new DateTime(2026, 10, 19, 3, 4, 5).AddTicks(1), entries.Single(entry => entry.title == "Keep first").adddate);
+            BMSTableEntry invalid = entries.Single(entry => entry.title == "Keep invalid");
+            Assert.AreEqual("Other", invalid.artist);
+            Assert.IsTrue(invalid.adddate >= before && invalid.adddate <= DateTime.Now);
+            Assert.IsTrue(workspace.CapturePlaylistSyncStatusSnapshot().Values.All(status => !status.HasFailureStatus));
 
             await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
@@ -2380,10 +2350,10 @@ public sealed class PlaylistWorkspaceExternalSourceTests
         }
     }
 
-    /// <summary>Table URLのheader/data不適合は新しい外部表の全行を採用し、有効cacheへ戻りません。local JSON初回はcacheがあってもStrict拒否を維持します。
+    /// <summary>Table URLのheader/data不適合は新しい外部表の全行を採用し、有効cacheへ戻りません。ローカルJSONも同じ条件で登録します。
     /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
     [TestMethod]
-    public async Task StartBeatorajaTableUrlImport_InvalidOptionalDatesKeepExternalRowsAndStrictLocalCacheBoundary()
+    public async Task StartBeatorajaTableUrlImport_InvalidOptionalDatesKeepExternalRowsWithoutRestoringCache()
     {
         var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var httpServers = new List<SingleRequestHttpServer>();
@@ -2408,11 +2378,11 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             string path = PlaylistTestFixture.CreateTempSongDbPath(databaseScope, directory);
             PlaylistPersistenceRepository.EnsureSchema(databaseScope, path);
             string data = Path.Combine(directory, "data.json");
-            File.WriteAllText(data, "[{\"title\":\"Keep valid\",\"adddate\":\"2026-10-19\"},{\"title\":\"Keep invalid\",\"adddate\":1700000000}]");
+            File.WriteAllText(data, "[{\"title\":\"Keep valid\",\"adddate\":\"2026-10-19\"},{\"title\":\"Keep invalid\",\"adddate\":1700000000000}]");
             SingleRequestHttpServer header = OwnHttpServer(new SingleRequestHttpServer(httpOperation.Token, Encoding.UTF8.GetBytes(new JObject { ["name"] = "External dates", ["last_update"] = "not a date", ["data_url"] = new Uri(data).AbsoluteUri }.ToString())));
             servers.Add(header);
             string local = Path.Combine(directory, "local.json");
-            File.WriteAllText(local, new JObject { ["name"] = "Strict local", ["last_update"] = "not a date", ["data_url"] = new Uri(data).AbsoluteUri }.ToString());
+            File.WriteAllText(local, new JObject { ["name"] = "Local dates", ["last_update"] = "not a date", ["data_url"] = new Uri(data).AbsoluteUri }.ToString());
             string[] urls = [header.Address.AbsoluteUri, new Uri(local).AbsoluteUri];
             string beatoraja = Path.Combine(directory, "beatoraja"), output = Path.Combine(beatoraja, "table");
             Directory.CreateDirectory(output); File.WriteAllBytes(Path.Combine(beatoraja, "beatoraja.jar"), []);
@@ -2435,15 +2405,18 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             operation = importTask;
             BeatorajaTableUrlImportSummary summary = await RequireSummaryAsync(importTask, httpRequests, httpOperation.Token);
             AssertOnlyBeatorajaSummaryPresented(dialogs, summary, 1);
-            Assert.AreEqual(1, summary.ImportedCount); Assert.AreEqual(1, summary.FailedCount);
-            Assert.AreEqual(0, summary.RestoredFromBmtCount); Assert.AreEqual(0, summary.WarningCount);
-            CollectionAssert.AreEqual(new[] { BeatorajaTableUrlImportOutcomeKind.Imported, BeatorajaTableUrlImportOutcomeKind.Failed }, summary.Outcomes.Select(item => item.Kind).ToArray());
-            Assert.IsInstanceOfType<PlaylistHeaderParseException>(summary.Outcomes[1].Exception);
-            Assert.IsInstanceOfType<PlaylistJsonDateException>(summary.Outcomes[1].Exception?.InnerException);
+            Assert.AreEqual(2, summary.ImportedCount);
+            Assert.AreEqual(0, summary.FailedCount);
+            Assert.AreEqual(0, summary.RestoredFromBmtCount);
+            Assert.AreEqual(0, summary.WarningCount);
+            CollectionAssert.AreEqual(new[] { BeatorajaTableUrlImportOutcomeKind.Imported, BeatorajaTableUrlImportOutcomeKind.Imported }, summary.Outcomes.Select(item => item.Kind).ToArray());
             using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path).OpenSongDbReadOnly();
-            Assert.AreEqual("External dates", db.Table<BMSTable>().Single().name);
-            CollectionAssert.AreEquivalent(new[] { "Keep valid", "Keep invalid" }, db.Table<BMSTableEntry>().Select(entry => entry.title).ToArray());
-            Assert.IsFalse(workspace.CapturePlaylistSyncStatusSnapshot()["id:" + playlist.BMSTables.Single().playlist_id].HasFailureStatus);
+            CollectionAssert.AreEquivalent(new[] { "External dates", "Local dates" }, db.Table<BMSTable>().Select(table => table.name).ToArray());
+            foreach (BMSTable table in playlist.BMSTables)
+            {
+                CollectionAssert.AreEquivalent(new[] { "Keep valid", "Keep invalid" }, db.Table<BMSTableEntry>().Where(entry => entry.playlist_id == table.playlist_id).Select(entry => entry.title).ToArray());
+                Assert.IsFalse(workspace.CapturePlaylistSyncStatusSnapshot()["id:" + table.playlist_id].HasFailureStatus);
+            }
             await reservedTasks.JoinBeforeShutdownAsync(reserved => SingleRequestHttpServer.AwaitOperationAsync(reserved, httpRequests, httpOperation.Token));
         }
         catch (Exception error) { primary = error; throw; }

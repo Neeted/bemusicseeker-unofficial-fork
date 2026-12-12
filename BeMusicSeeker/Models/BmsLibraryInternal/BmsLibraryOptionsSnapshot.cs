@@ -51,6 +51,12 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool KeepInstallablePackagesPending { get; init; }
 
+    /// <summary>取り込み時に、音源が見つからない0ノーツのサブフォルダ譜面を無効化するかを固定します。</summary>
+    public bool DisableZeroNoteNestedCharts { get; init; }
+
+    /// <summary>音源が見つからないサブフォルダ譜面を、楽曲パッケージの基点で音源充足率が改善する場合に基点直下へ移動するかを、取り込み開始時に固定します。</summary>
+    public bool MoveNestedChartsWithMissingAudio { get; init; } = true;
+
     /// <summary>同じ取り込み操作の分類に使う全使用リソースの必須設定です。</summary>
     public bool RequireCompleteUsedResourcesForAutoInstall { get; init; }
 
@@ -65,15 +71,18 @@ internal sealed record BmsLibraryOptionsSnapshot
     /// <summary>導入先の自動設定に各譜面が必要とする最低音源充足率を捕捉します。許可範囲は90～100で、範囲外は評価側で拒否します。</summary>
     public int InstallDestinationAutoApplyMinAudioHealth { get; init; } = 99;
 
-    public bool EstimateOfflineScoreRanking { get; init; }
-
     public bool UpdateLr2IrRankingCacheOnStartup { get; init; }
 
-    public bool EnableDownloadLr2IrScoreAndDetectUnsent { get; init; }
-
-    public bool UseBeatorajaScoreDb { get; init; }
+    /// <summary>成績・履歴の取得元を開始時に捕捉し、通常読込み・再取得・推薦で共有します。</summary>
+    public ActiveScoreSource ScoreSource { get; init; } = ActiveScoreSource.Lr2;
 
     public string BeatorajaScoreDbPath { get; init; }
+
+    /// <summary>取得を始めるときに捕捉したBMZ Playerの確定データフォルダです。</summary>
+    public string BmzDataDirectory { get; init; } = string.Empty;
+
+    /// <summary>取得を始めるときに捕捉したBMZ Playerの確定プロファイルIDです。</summary>
+    public string BmzProfileId { get; init; } = string.Empty;
 
     public bool EnableReadOptimizedPragmas { get; init; }
 
@@ -171,15 +180,17 @@ internal sealed record BmsLibraryOptionsSnapshot
             DeletePendingPackageSourceAfterInstall = settings.DeletePendingPackageSourceAfterInstall,
             ShowNewPackageInstallConfirmMsg = settings.ShowNewPackageInstallConfirmMsg,
             KeepInstallablePackagesPending = settings.KeepInstallablePackagesPending,
+            DisableZeroNoteNestedCharts = settings.DisableZeroNoteNestedCharts,
+            MoveNestedChartsWithMissingAudio = settings.MoveNestedChartsWithMissingAudio,
             RequireCompleteUsedResourcesForAutoInstall = settings.RequireCompleteUsedResourcesForAutoInstall,
             AutoApplyAmbiguousInstallDestination = settings.AutoApplyAmbiguousInstallDestination,
             AutoInstallAfterAutomaticEstimation = settings.AutoInstallAfterAutomaticEstimation,
             AutoNewInstallMinAudioHealth = settings.AutoNewInstallMinAudioHealth,
             InstallDestinationAutoApplyMinAudioHealth = settings.InstallDestinationAutoApplyMinAudioHealth,
-            EstimateOfflineScoreRanking = settings.EstimateOfflineScoreRanking,
             UpdateLr2IrRankingCacheOnStartup = settings.UpdateLr2IrRankingCacheOnStartup,
-            EnableDownloadLr2IrScoreAndDetectUnsent = settings.EnableDownloadLr2IrScoreAndDetectUnsent,
-            UseBeatorajaScoreDb = settings.UseBeatorajaScoreDb,
+            ScoreSource = settings.ScoreSource,
+            BmzDataDirectory = settings.BmzDataDirectory,
+            BmzProfileId = settings.BmzProfileId,
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)
                 : settings.BeatorajaScoreDbPath,

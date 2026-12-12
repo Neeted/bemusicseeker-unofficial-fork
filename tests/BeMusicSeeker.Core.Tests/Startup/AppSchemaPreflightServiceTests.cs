@@ -28,7 +28,7 @@ public sealed class AppSchemaPreflightServiceTests
     private readonly ApplicationDatabaseScope databaseScope = new();
 
     /// <summary>
-    /// startup schemaの表・索引・現行版を新しい読取り接続で確認し、刷新履歴の初回保存・読戻しと起動対象の準備漏れを検出する。
+    /// 新規DBの起動準備で現行の表・索引・版を作り、廃止した本人IRの表が作られないことを別接続で確認します。
     /// </summary>
     [TestMethod]
     public void EnsureLibraryStartupSchema_ContainsLibraryOwnedTables()
@@ -38,10 +38,10 @@ public sealed class AppSchemaPreflightServiceTests
         {
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), tempDbPath);
             gateway.EnsureLibraryStartupSchema();
-            AssertIrScoreRefreshMetadataFirstSave(gateway);
 
             using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), tempDbPath).OpenSongDbReadOnly();
             AssertLibraryStartupSchema(db);
+            AssertRetiredIrTablesAbsent(db);
         }
         finally
         {
@@ -65,10 +65,10 @@ public sealed class AppSchemaPreflightServiceTests
         string songDbPath;
         if (entry == "standalone")
         {
-            string executable = Path.Combine(root, "BeMusicSeeker.exe");
-            var paths = ApplicationPathSnapshot.FromLayout(executable, root, Path.Combine(root, "profile"),
-                Path.Combine(root, "lang"), Path.Combine(root, "temp"), Path.Combine(root, "legacy"));
+            ApplicationPathSnapshot paths = CreateStandalonePaths(root);
             songDbPath = StandaloneLibraryDatabase.EnsurePortableSongDb(databaseScope, paths).SongDbPath;
+            using LR2SongDBExtended standalone = databaseScope.OpenSongReadOnly(songDbPath);
+            AssertRetiredIrTablesAbsent(standalone);
         }
         else
         {
@@ -178,7 +178,7 @@ public sealed class AppSchemaPreflightServiceTests
     {
         string[] tableNames = db.Query<ColumnNameRow>("SELECT name FROM sqlite_master WHERE type = 'table';")
             .Select(row => row.name).ToArray();
-        CollectionAssert.IsSubsetOf(new[] { "song", "folder", "install", "maintenance", "ir_score", "ir_score_refresh_metadata", "ir_data",
+        CollectionAssert.IsSubsetOf(new[] { "song", "folder", "install", "maintenance", "ir_data",
             "chart_info", "chart_info_parse_failure", "chart_info_import_history", "app_schema_version" }, tableNames);
         string[] indexNames = db.Query<ColumnNameRow>("SELECT name FROM sqlite_master WHERE type = 'index';")
             .Select(row => row.name).ToArray();
@@ -269,7 +269,7 @@ public sealed class AppSchemaPreflightServiceTests
     }
 
     /// <summary>
-    /// 新規LR2 DBのEnsure・Repairは無警告でapp所有schemaを作成し、preflightの収束とdigest・bmson表、刷新履歴の初回読取り・保存を保証する。
+    /// 新規LR2 DBのEnsure・Repairで事前検査が収束し、digestとbmsonの表が作られ、廃止した本人IRの表が作られないことを確認します。
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -298,7 +298,6 @@ public sealed class AppSchemaPreflightServiceTests
             {
                 gateway.EnsureAppOwnedSchema();
             }
-            AssertIrScoreRefreshMetadataFirstSave(gateway);
 
             AppSchemaPreflightResult result = service.Inspect(tempDbPath);
             Assert.IsFalse(result.NeedsPlaylistEntrySha256Repair);
@@ -310,6 +309,7 @@ public sealed class AppSchemaPreflightServiceTests
             Assert.AreEqual(1L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM app_schema_version WHERE name = 'app_schema' AND version >= 1;"));
             Assert.AreEqual(1L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'chart_digest_map';"));
             Assert.AreEqual(1L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'bmson_song';"));
+            AssertRetiredIrTablesAbsent(verify);
         }
         finally
         {
@@ -318,127 +318,72 @@ public sealed class AppSchemaPreflightServiceTests
     }
 
     /// <summary>
-    /// 既存の刷新履歴・本人スコア・楽曲行を各明示準備の再実行後も保持し、記録あり・未記録の通常読取りで構造版や保存行を変えない。
+    /// 旧版の本人IRの表と行があるDBを各入口で準備しても、表・索引・行と元のLR2楽曲行が維持されることを別接続で確認します。
     /// </summary>
     [TestMethod]
-    public void PrepareSchema_ExistingIrRefreshMetadataPreservesRowsAndReadDoesNotMutateDatabase()
+    [DataRow("startup")]
+    [DataRow("lr2-ensure")]
+    [DataRow("lr2-repair")]
+    [DataRow("standalone")]
+    public void PrepareSchema_PreservesLegacyIrTablesAndRows(string entry)
     {
-        string tempDbPath = CreateEmptySongDbPath();
-        try
+        string root = Path.Combine(CaseWorkspace.RootDirectory, nameof(AppSchemaPreflightServiceTests), Guid.NewGuid().ToString("N"));
+        ApplicationPathSnapshot paths = CreateStandalonePaths(root);
+        string songDbPath = entry == "standalone" ? paths.StandaloneSongDbPath : Path.Combine(root, "song.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(songDbPath)!);
+        const string hash = "0123456789abcdef0123456789abcdef";
+        const string chartPath = @"D:\BMS\chart.bms";
+        const string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const long updatedAt = 639029198450000000L;
+        BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, seed =>
         {
-            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), tempDbPath);
-            gateway.EnsureLibraryStartupSchema();
-            const string hash = "0123456789abcdef0123456789abcdef";
-            const string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-            DateTime updatedAt = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
-            using (LR2SongDBExtended seed = databaseScope.OpenSongWrite(tempDbPath))
-            {
-                seed.RunInTransaction(() =>
-                {
-                    seed.CreateTable<LR2SongDB.song>();
-                    seed.Insert(new LR2SongDB.song { hash = hash, path = @"D:\BMS\chart.bms", title = "Existing song" });
-                    seed.Insert(new LR2SongDBExtended.ir_score { hash = hash, clearValue = 3, notes = 100, pg = 80, gr = 20, lastupdate = 123456 });
-                    seed.Insert(new LR2SongDBExtended.ir_score_refresh_metadata { lr2id = 123, score_digest_sha256 = digest, updated_at = updatedAt });
-                });
-            }
+            seed.CreateTable<LR2SongDB.song>();
+            seed.Insert(new LR2SongDB.song { hash = hash, path = chartPath, title = "Existing song" });
+            seed.Execute("CREATE TABLE ir_score (hash TEXT PRIMARY KEY, clear INTEGER, notes INTEGER, combo INTEGER, pg INTEGER, gr INTEGER, gd INTEGER, bd INTEGER, pr INTEGER, minbp INTEGER, option INTEGER, lastupdate INTEGER);");
+            seed.Execute("CREATE INDEX hashidx_ir_score ON ir_score(hash);");
+            seed.Execute("INSERT INTO ir_score VALUES (?, 3, 100, 90, 80, 20, 2, 1, 0, 12, 8, 123456);", hash);
+            seed.Execute("CREATE TABLE ir_score_refresh_metadata (lr2id INTEGER PRIMARY KEY, score_digest_sha256 TEXT, updated_at INTEGER);");
+            seed.Execute("INSERT INTO ir_score_refresh_metadata VALUES (123, ?, ?);", digest, updatedAt);
+        });
 
-            Action[] prepareSchema = [gateway.EnsureLibraryStartupSchema, gateway.EnsureAppOwnedSchema, gateway.RepairAppOwnedSchema];
-            foreach (Action prepare in prepareSchema)
-            {
-                prepare();
-                int schemaVersion;
-                int appSchemaVersion;
-                using (LR2SongDBExtended beforeRead = gateway.OpenSongDbReadOnly())
-                {
-                    schemaVersion = beforeRead.ExecuteScalar<int>("PRAGMA schema_version;");
-                    appSchemaVersion = beforeRead.ExecuteScalar<int>("SELECT version FROM app_schema_version WHERE name = 'app_schema';");
-                }
-
-                LR2SongDBExtended.ir_score_refresh_metadata metadata = gateway.LoadIrScoreRefreshMetadata(123, out _);
-                Assert.IsNotNull(metadata);
-                Assert.AreEqual(123, metadata.lr2id);
-                Assert.AreEqual(digest, metadata.score_digest_sha256);
-                Assert.AreEqual(updatedAt, metadata.updated_at);
-                Assert.IsNull(gateway.LoadIrScoreRefreshMetadata(456));
-
-                using LR2SongDBExtended verify = gateway.OpenSongDbReadOnly();
-                Assert.AreEqual(schemaVersion, verify.ExecuteScalar<int>("PRAGMA schema_version;"));
-                Assert.AreEqual(appSchemaVersion, verify.ExecuteScalar<int>("SELECT version FROM app_schema_version WHERE name = 'app_schema';"));
-                LR2SongDBExtended.ir_score_refresh_metadata storedMetadata = verify.Table<LR2SongDBExtended.ir_score_refresh_metadata>().Single();
-                Assert.AreEqual(123, storedMetadata.lr2id);
-                Assert.AreEqual(digest, storedMetadata.score_digest_sha256);
-                Assert.AreEqual(updatedAt, storedMetadata.updated_at);
-                LR2SongDBExtended.ir_score score = verify.Table<LR2SongDBExtended.ir_score>().Single();
-                Assert.AreEqual(hash, score.hash);
-                Assert.AreEqual(3, score.clearValue);
-                Assert.AreEqual(100, score.notes);
-                Assert.AreEqual(80, score.pg);
-                Assert.AreEqual(20, score.gr);
-                Assert.AreEqual(123456, score.lastupdate);
-                LR2SongDB.song song = verify.Table<LR2SongDB.song>().Single();
-                Assert.AreEqual(hash, song.hash);
-                Assert.AreEqual(@"D:\BMS\chart.bms", song.path);
-                Assert.AreEqual("Existing song", song.title);
-            }
+        string[] legacySchema;
+        using (LR2SongDBExtended before = databaseScope.OpenSongReadOnly(songDbPath))
+        {
+            legacySchema = ReadLegacyIrSchema(before);
         }
-        finally
+
+        var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
+        Action prepare = entry switch
         {
-            DeleteTempSongDbDirectory(tempDbPath);
-        }
-    }
-
-    /// <summary>
-    /// 刷新履歴表が未準備なら通常読取りの失敗を観測し、未記録nullへの変換や表作成、既存楽曲行の変更を検出する。
-    /// </summary>
-    [TestMethod]
-    public void LoadIrScoreRefreshMetadata_UnpreparedDatabaseFailsWithoutCreatingTableOrChangingRows()
-    {
-        string tempDbPath = CreateEmptySongDbPath();
-        try
+            "startup" => gateway.EnsureLibraryStartupSchema,
+            "lr2-ensure" => gateway.EnsureAppOwnedSchema,
+            "lr2-repair" => gateway.RepairAppOwnedSchema,
+            "standalone" => () => StandaloneLibraryDatabase.EnsurePortableSongDb(databaseScope, paths),
+            _ => throw new ArgumentOutOfRangeException(nameof(entry))
+        };
+        for (int i = 0; i < 2; i++)
         {
-            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), tempDbPath);
-            using (LR2SongDBExtended seed = databaseScope.OpenSongWrite(tempDbPath))
-            {
-                seed.RunInTransaction(() =>
-                {
-                    seed.CreateTable<LR2SongDB.song>();
-                    seed.Insert(new LR2SongDB.song { hash = "0123456789abcdef0123456789abcdef", path = @"D:\BMS\chart.bms", title = "Existing song" });
-                });
-            }
-            int schemaVersion;
-            using (LR2SongDBExtended beforeRead = gateway.OpenSongDbReadOnly())
-            {
-                schemaVersion = beforeRead.ExecuteScalar<int>("PRAGMA schema_version;");
-                Assert.AreEqual(0L, beforeRead.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'ir_score_refresh_metadata';"));
-            }
+            prepare();
 
-            Action[] readMetadata = [() => gateway.LoadIrScoreRefreshMetadata(123), () => gateway.LoadIrScoreRefreshMetadata(123, out _)];
-            foreach (Action read in readMetadata)
-            {
-                bool failed = false;
-                try
-                {
-                    read();
-                }
-                catch (Exception)
-                {
-                    failed = true;
-                }
-                Assert.IsTrue(failed, "未準備DBの刷新履歴読取りは失敗を返す必要があります。");
-            }
-
-            using LR2SongDBExtended verify = gateway.OpenSongDbReadOnly();
-            Assert.AreEqual(schemaVersion, verify.ExecuteScalar<int>("PRAGMA schema_version;"));
-            Assert.AreEqual(0L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'ir_score_refresh_metadata';"));
+            using LR2SongDBExtended verify = databaseScope.OpenSongReadOnly(songDbPath);
+            CollectionAssert.AreEqual(legacySchema, ReadLegacyIrSchema(verify));
+            string[] scores = verify.Query<ColumnNameRow>(
+                "SELECT hash || ':' || clear || ':' || notes || ':' || combo || ':' || pg || ':' || gr || ':' || gd || ':' || bd || ':' || pr || ':' || minbp || ':' || option || ':' || lastupdate AS name FROM ir_score;")
+                .Select(row => row.name).ToArray();
+            CollectionAssert.AreEqual(new[] { hash + ":3:100:90:80:20:2:1:0:12:8:123456" }, scores);
+            string[] metadata = verify.Query<ColumnNameRow>(
+                "SELECT lr2id || ':' || score_digest_sha256 || ':' || updated_at AS name FROM ir_score_refresh_metadata;")
+                .Select(row => row.name).ToArray();
+            CollectionAssert.AreEqual(new[] { FormattableString.Invariant($"123:{digest}:{updatedAt}") }, metadata);
             LR2SongDB.song song = verify.Table<LR2SongDB.song>().Single();
-            Assert.AreEqual("0123456789abcdef0123456789abcdef", song.hash);
-            Assert.AreEqual(@"D:\BMS\chart.bms", song.path);
+            Assert.AreEqual(hash, song.hash);
+            Assert.AreEqual(chartPath, song.path);
             Assert.AreEqual("Existing song", song.title);
         }
-        finally
-        {
-            DeleteTempSongDbDirectory(tempDbPath);
-        }
+
+        static string[] ReadLegacyIrSchema(LR2SongDBExtended db)
+            => db.Query<ColumnNameRow>("SELECT name || ':' || COALESCE(sql, '') AS name FROM sqlite_master WHERE tbl_name IN ('ir_score', 'ir_score_refresh_metadata') ORDER BY name;")
+                .Select(row => row.name).ToArray();
     }
 
     /// <summary>
@@ -1063,17 +1008,15 @@ public sealed class AppSchemaPreflightServiceTests
         }
     }
 
-    private static void AssertIrScoreRefreshMetadataFirstSave(BmsLibraryDbGateway gateway)
+    private static void AssertRetiredIrTablesAbsent(LR2SongDBExtended db)
     {
-        Assert.IsNull(gateway.LoadIrScoreRefreshMetadata(123));
-        const string digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        gateway.UpsertIrScoreRefreshMetadata(123, digest);
-        LR2SongDBExtended.ir_score_refresh_metadata metadata = gateway.LoadIrScoreRefreshMetadata(123, out _);
-        Assert.IsNotNull(metadata);
-        Assert.AreEqual(123, metadata.lr2id);
-        Assert.AreEqual(digest, metadata.score_digest_sha256);
-        Assert.IsTrue(metadata.updated_at > DateTime.MinValue);
+        Assert.AreEqual(0L, db.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ir_score', 'ir_score_refresh_metadata');"));
     }
+
+    private static ApplicationPathSnapshot CreateStandalonePaths(string root)
+        => ApplicationPathSnapshot.FromLayout(Path.Combine(root, "BeMusicSeeker.exe"), root, Path.Combine(root, "profile"),
+            Path.Combine(root, "lang"), Path.Combine(root, "temp"), Path.Combine(root, "legacy"));
 
     private string CreateEmptySongDbPath()
     {

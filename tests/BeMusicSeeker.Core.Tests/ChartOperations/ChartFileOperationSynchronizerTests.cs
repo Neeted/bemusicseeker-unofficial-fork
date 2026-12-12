@@ -55,6 +55,59 @@ public sealed class ChartFileOperationSynchronizerTests
         Assert.IsTrue(synchronizer.TryEnter(out IDisposable nextLease));
         nextLease.Dispose();
     }
+
+    /// <summary>
+    /// 登録用コピーは通常受付・後着コピーと互いに排他であり、コピー中も共通の活動・終端を公開します。
+    /// 閉鎖後は新規コピーを拒否し、コピーに先行された受理済み背景更新は終端を待って通常受付を取得します。
+    /// </summary>
+    [TestMethod]
+    public async Task ScoreViewerCopy_SharesAdmissionAndLetsAcceptedBackgroundWaitThroughClosure()
+    {
+        var owner = new ChartFileOperationSynchronizer();
+        Assert.IsTrue(owner.TryEnter(out IDisposable mutation));
+        using (mutation)
+        {
+            Assert.IsTrue(owner.BlocksOrdinaryPlayback);
+            Assert.IsFalse(owner.TryEnterScoreViewerCopy(out _));
+        }
+
+        Assert.IsTrue(owner.TryEnterScoreViewerCopy(out IDisposable copy));
+        Task<IDisposable>? background = null;
+        try
+        {
+            Assert.IsTrue(owner.IsActive);
+            Assert.IsFalse(owner.CanEnter);
+            Assert.IsFalse(owner.BlocksOrdinaryPlayback);
+            Assert.IsFalse(owner.TryEnter(out _));
+            Assert.IsFalse(owner.TryEnterScoreViewerCopy(out _));
+
+            Task copyIdle = owner.WaitForIdleAsync();
+            background = owner.EnterAcceptedBackgroundAsync();
+            owner.CloseAdmission();
+            Assert.IsFalse(copyIdle.IsCompleted);
+            Assert.IsFalse(background.IsCompleted);
+            Assert.IsFalse(owner.CanEnter);
+
+            copy.Dispose();
+            await copyIdle;
+            using (await background)
+            {
+                Assert.IsTrue(owner.IsActive);
+                Assert.IsTrue(owner.BlocksOrdinaryPlayback);
+                Assert.IsFalse(owner.TryEnter(out _));
+                Assert.IsFalse(owner.TryEnterScoreViewerCopy(out _));
+            }
+            Assert.IsTrue(owner.WaitForIdleAsync().IsCompletedSuccessfully);
+            Assert.IsFalse(owner.IsActive);
+            Assert.IsFalse(owner.TryEnterScoreViewerCopy(out _), "閉鎖後に先行コピーを解放しても新規コピーを受理しません。");
+        }
+        finally
+        {
+            copy.Dispose();
+            if (background != null) { (await background).Dispose(); }
+        }
+    }
+
     /// <summary>
     /// 保証：null・別所有者・解放済み権限の借用を拒否し、有効な内側借用を解放しても元の受付を保持する。
     /// </summary>

@@ -169,7 +169,7 @@ internal static class RegularChartNavigationTestFixture
             {
                 values.OperationModeLR2DB = false;
                 values.StartupSelectInstallPending = false;
-                values.UseBeatorajaScoreDb = false;
+                values.ScoreSource = ActiveScoreSource.Lr2;
             });
             var tasks = new ProjectionTaskCollector(scheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher));
             MainWindowViewModel vm = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new NoOpSettingsEditSession(settings), uiScheduler: tasks,
@@ -331,7 +331,7 @@ internal sealed class DuplicateNavigationTestFixture : IDisposable
         application.AttachStartupLibrary(Library);
         application.AttachStartupServices(new StartupLibraryServices(new LibraryProfile(false, songDb, [directory],
             lr2ConfigOwner: null, lr2ScoreDbPath: null, canWriteLr2Config: false, canOutputLr2Folders: false,
-            canUseLr2Backup: false, canUseLr2IrScore: false), Library, playlist));
+            canUseLr2Backup: false), Library, playlist));
         viewModel.MaintenanceTree.AttachLibrary(Library);
         TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(Library, CancellationToken.None),
             "initial duplicate fixture delivery");

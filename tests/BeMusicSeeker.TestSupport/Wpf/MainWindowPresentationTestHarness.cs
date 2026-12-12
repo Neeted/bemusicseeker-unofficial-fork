@@ -113,7 +113,7 @@ internal static class MainWindowPresentationTestHarness
     }
 
     /// <summary>実 Window の terminal 完了を観測し、共有 test Application の終了を抑止する。</summary>
-    internal sealed class PresentationApplicationLifetime : IApplicationLifetimePort
+    internal sealed class PresentationApplicationLifetime(Action? observeShutdownRequest = null) : IApplicationLifetimePort
     {
         /// <summary>OS終了を実行せず、shellが実終端で発行する終了要求を既存lifetimeへ通知します。</summary>
         internal TaskCompletionSource ShutdownRequested { get; } =
@@ -134,7 +134,11 @@ internal static class MainWindowPresentationTestHarness
         /// <summary>テスト用の寿命は、フォールバックなしで確定済みの管理ルートを返します。</summary>
         public Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync() => BeMusicSeeker.TestSupport.Components.TestApplicationContext.CompletedResolution;
 
-        public void RequestShutdown() => ShutdownRequested.TrySetResult();
+        public void RequestShutdown()
+        {
+            observeShutdownRequest?.Invoke();
+            ShutdownRequested.TrySetResult();
+        }
 
         public Task RestartApplicationAsync() => Task.CompletedTask;
     }

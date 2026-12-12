@@ -34,6 +34,12 @@ GitHubのスター依頼の4項目（`GitHubStarPrompt*`）の既定値、不正
 
 同じ媒体の読取りから置換までを、保存処理の短い保存境界で直列化します。実処理・通知の待機の間は保持しません。起動時の移行、終了、位置の捕捉、右クリックなど、画面外の `Save` も変更済みの項目だけを渡し、別のラッパーが直近に保存した無関係な値と未知のキーを保ちます。
 
+#### BMZ Playerの取得元と準備
+
+取得元の選択は `ScoreSource` に保存します。BMZ Playerでは、データフォルダ `BmzDataDirectory` とプロファイルID `BmzProfileId` を一組として保存します。取得元をBMZ Playerに確定する操作では、三項目を同じ保存境界へ渡します。他を選択したまま準備する場合は後二項目だけを保存します。
+
+解決した `score.db` のパスや `config.toml` の `active_profile` は項目として保存しません。成績を取得する操作では、確定済みの取得元・データフォルダ・プロファイルIDを同じ設定スナップショットに捕捉します。設定の成立と失敗時の表示は[BMZ Playerのデータフォルダとプロファイル](settings.md#bmz-playerのデータフォルダとプロファイル)に従います。
+
 #### 動作モードと出力設定
 
 動作モードの選択は、その回のモードと、確認後の最新の確定したLR2の三項目だけを保存し、無関係な確定値・未知のキーを保ちます。未設定・不正なパスもそのまま保持し、未確定の詳細を採用したり、XMLの成立をモードの保存の条件にしたりしません。保存の成功と、利用開始の必須設定の成立は別です。初回・修復中の設定の継続と、通常の利用中の終了・後継の起動は[設定仕様](settings.md#lr2の場所と設定xml)に従います。
@@ -100,7 +106,8 @@ LR2連携は、XMLの差分保存、必要な設定項目の保存、その回�
 
 | 対象 | 現行の扱い |
 | --- | --- |
-| 再生パネルの旧 `MOVIE` ビット | `BMS` ビットへ変換し、コンパクト表示や未知のビットは保持する。保存値は `PlayerPanelState`（`BeMusicSeeker.Models`）の列挙子名または数値の文字列で、型の完全名を含まない。 |
+| スコアとプレイログの取得元 | 旧 `UseBeatorajaScoreDb` のみが保存されていれば、ONを `ScoreSource` の `Beatoraja`、OFFを `Lr2` へ移す。両方があれば新しい設定を優先し、旧キーを取り除く。どちらもない環境ではLR2が既定。 |
+| 再生パネルの開閉に含まれたプレイヤー面の指定 | `PlayerPanelState` から `BMS_PLAYER` と旧 `MOVIE_PLAYER` のビット（列挙子名と数値のどちらでも）を取り除き、小型表示や未知のビットは保持する。拡大時の表示 `PlayerPanelExpandedView` へは移さず、項目がなければ既定の `BMS_PLAYER` を使う。保存値はどちらも `BeMusicSeeker.Models` の列挙子名または数値の文字列で、型の完全名を含まない。[再生パネルの保存状態](../ui/playback-panel.md#保存状態と有効な表示) |
 | 廃止済みのブラウザー設定、一覧列設定キー | 既知の不要キーを削除する。 |
 | 古い既定URL | 移入時に、対応する現行既定値へ置き換える。独自設定は対象外とする。 |
 | LR2ルートが未設定の旧設定 | 設定XMLとsong DBの配置およびLR2本体を確認できる場合だけ補う。 |
@@ -142,6 +149,7 @@ BMTの異物理先変更は、新先の必要ファイルと管理情報を先�
 | 自動推定後導入のキー欠損と有効・無効の保存 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)、`PortableSettingsProvider` | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` は新規と旧設定の欠損時OFF、`SaveRoundTripsThroughFreshGeneratedSettingsAndPreservesUnknownKeys` はON/OFFを新providerで読み戻すことを確認する。 |
 | 起動時の致命的失敗・警告・回復 | [`ApplicationSettingsLifecycle`](../../../BeMusicSeeker/Models/Settings/ApplicationSettingsLifecycle.cs) | [`ApplicationSettingsLifecycleTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Settings/ApplicationSettingsLifecycleTests.cs) |
 | 列設定のXML互換（クラス名・プロパティ名・列挙名・入れ子の構造を保ち、保存済みの幅・表示位置・表示状態を既定値へ戻さない） | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)、[`CustomTableColumnSettings`](../../../BeMusicSeeker/Models/Settings/CustomTableColumnSettings.cs)、[`PlaylistSummaryColumnSettings`](../../../BeMusicSeeker/Models/Settings/PlaylistSummaryColumnSettings.cs) | [`CustomTableColumnSettingsTests`](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnSettingsTests.cs) が、列設定の型を `BeMusicSeeker.ViewModels` に置いていた版が保存した実XMLの固定入力（[`saved-column-settings.user.config`](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/TestData/saved-column-settings.user.config)）を読んで利用者の値を保ち、保存し直した要素名・列挙名・`serializeAs` が同じことを確認する。固定入力は保存形式を意図して変え移行仕様を定めた場合も旧形式の入力として残す。 |
+| 成績・履歴の取得元の移行と既定値 | [ポータブル設定の正規化](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | `PortableSettingsMigrationTests.ScoreSourceMigration_LoadsLegacyAndPrefersCurrentSelection` が旧ON・OFFと新値の優先を、`ScoreSourceMigration_NewSettingsDefaultToLr2` が新規環境のLR2を確認する。 |
 | 旧設定の移入と正規化 | [`LegacyUserConfigMigrator`](../../../BeMusicSeeker/Properties/LegacyUserConfigMigrator.cs) | [`PortableSettingsMigrationTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsMigrationTests.cs)、[`PlayerPanelStateSettingsCompatibilityTests`](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlayerPanelStateSettingsCompatibilityTests.cs) |
 | LR2 XMLの一回保存・後の確定登録の保全 | [局所出力確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[`PlaylistCustomFolderOutputMaintenanceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputMaintenanceOwner.cs)、[表プロパティ保存](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistPropertySaveService.cs)、[集約編集](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistSummaryBulkEdit.cs)、[表削除](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistRemovalWorkflowOwner.cs) | [`SettingDialogOutputConfirmationTests.OutputConfirmation_LatestSelectionResavesBothMediaAfterPartialFailure`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogOutputConfirmationTests.cs) は部分保存後の最新入力と同値明示保存を実媒体で確認する。表操作の保存・出力は [`BmsPlaylistMigrationAndRegistrationTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistMigrationAndRegistrationTests.cs) / [`BmsPlaylistMigrationAndRegistrationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistMigrationAndRegistrationTests.cs)、[`PlaylistWorkspaceActionWorkflowTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs) / [`PlaylistWorkspaceActionWorkflowTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs)、[`PlaylistSummaryBulkEditTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) / [`PlaylistSummaryBulkEditTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) が分担する。 |
 | BMT準備後の設定採用・採用前後の実保存失敗 | [設定の局所確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[`PlaylistBmtOutputOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistBmtOutputOwner.cs) | `SettingDialogEditCompletionTests.BmtSettingsAdoption_PreservesAdoptedMediaAndAllowsCurrentNextInput`（Windows）が実ファイル/manifest準備失敗、user.config置換失敗、採用後のURL/整理失敗をfresh readerと媒体で区別する。 |

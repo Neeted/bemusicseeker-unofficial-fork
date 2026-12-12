@@ -101,11 +101,11 @@ internal static class RegularChartRefreshViewTestFixture
             if (kind == "score_projection_lookup" && Interlocked.Increment(ref lookups) == 2)
             {
                 changed = true;
-                fixture.Change(0, 40);
-                fixture.Change(1, 5);
+                if (filtered) { fixture.ReloadScores((0, 40), (1, 5)); }
+                else { fixture.ChangeRankings((0, 40), (1, 5)); }
             }
         };
-        Assert.IsFalse(fixture.Build(filtered, subset));
+        Assert.IsFalse(fixture.Build(filtered, subset, sortColumn: filtered ? nameof(LibraryChartRow.score) : null));
         Assert.IsTrue(changed);
         fixture.Library.ScoreSnapshotWorkObserver = null;
         Task delivery = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
@@ -127,7 +127,8 @@ internal static class RegularChartRefreshViewTestFixture
             var work = new ConcurrentDictionary<string, int>();
             fixture.Library.ScoreSnapshotWorkObserver = kind => work.AddOrUpdate(kind, 1, (_, old) => old + 1);
             fixture.Table.RowProjection.NormalInputWorkObserver = (kind, amount) => work.AddOrUpdate(kind, amount, (_, old) => old + amount);
-            fixture.Change(1, 30);
+            if (filtered) { fixture.ReloadScores((1, 30)); }
+            else { fixture.ChangeRankings((1, 30)); }
             Task warm = fixture.Owner.DeliverPendingLibraryChangesAsync(fixture.Library, CancellationToken.None);
             ScheduledScoreOperation patch = await fixture.Scheduler.NextAsync();
             patch.Run(); patch.Complete();
@@ -138,8 +139,11 @@ internal static class RegularChartRefreshViewTestFixture
             Assert.AreEqual(0, work.GetValueOrDefault("order_buffer"));
             Assert.AreEqual(0, work.GetValueOrDefault("projection_buffer"));
             Assert.AreEqual(0, work.GetValueOrDefault("hash_dependency_visit"));
-            Assert.IsTrue(work.GetValueOrDefault("order_key") <= 1);
-            Assert.IsTrue(work.GetValueOrDefault("score_projection_lookup") <= 2);
+            if (!filtered)
+            {
+                Assert.IsTrue(work.GetValueOrDefault("order_key") <= 1);
+                Assert.IsTrue(work.GetValueOrDefault("score_projection_lookup") <= 2);
+            }
             CollectionAssert.AreEqual(new[] { "U", "B", "A" }, rows.Cast<LibraryChartRow>().Select(row => row.Title).ToArray());
             Assert.AreEqual(fixture.Library.ScoreSnapshotVersion, rows.ScorePosition);
         }

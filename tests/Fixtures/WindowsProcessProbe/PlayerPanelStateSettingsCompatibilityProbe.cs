@@ -17,7 +17,6 @@ internal sealed class PlayerPanelStateSettingsCompatibilityProbe
     {
         Assert.AreEqual(0, (int)PlayerPanelState.TITLE_LARGE);
         Assert.AreEqual(1, (int)PlayerPanelState.TITLE_SMALL);
-        Assert.AreEqual(2, (int)PlayerPanelState.BMS_PLAYER);
 
         SettingsProperty metadata = TestSettingsFactory.CreateIsolatedSettings().Properties[nameof(Settings.PlayerPanelState)];
         Assert.IsNotNull(metadata);
@@ -27,11 +26,7 @@ internal sealed class PlayerPanelStateSettingsCompatibilityProbe
         string configPath = files.Path;
         AssertRoundTrips(configPath, "TITLE_LARGE", PlayerPanelState.TITLE_LARGE);
         AssertRoundTrips(configPath, "TITLE_SMALL", PlayerPanelState.TITLE_SMALL);
-        AssertRoundTrips(configPath, "BMS_PLAYER", PlayerPanelState.BMS_PLAYER);
-        AssertRoundTrips(
-            configPath,
-            "TITLE_SMALL, BMS_PLAYER",
-            PlayerPanelState.TITLE_SMALL | PlayerPanelState.BMS_PLAYER);
+        AssertExpandedViewAndAutoToggleRoundTrip(configPath);
     }
     /// <summary>
     /// 保証：旧数値の正規化保存が置換ロックで失敗すると元ファイルを保持し、Settingsの読取りにはメモリ内の正規化値を渡す。
@@ -68,10 +63,29 @@ internal sealed class PlayerPanelStateSettingsCompatibilityProbe
         Settings loaded = TestSettingsFactory.OpenSettings(configPath);
         loaded.Reload();
         Assert.AreEqual(
-            (PlayerPanelState)10,
+            (PlayerPanelState)8,
             loaded.PlayerPanelState,
             "The generated Settings wrapper must consume the in-memory normalized value even when persistence fails.");
     }
+    private static void AssertExpandedViewAndAutoToggleRoundTrip(string configPath)
+    {
+        File.Delete(configPath);
+        TestSettingsFactory.OpenSettings(configPath).Commit(
+            (nameof(Settings.PlayerPanelExpandedView), PlayerPanelExpandedView.SOUND_ONLY),
+            (nameof(Settings.AutoTogglePlayerPanel), false));
+
+        Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+        reloaded.Reload();
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, reloaded.PlayerPanelExpandedView);
+        Assert.IsFalse(reloaded.AutoTogglePlayerPanel);
+        Assert.IsFalse(File.ReadAllText(configPath).Contains("BeMusicSeeker.Models.PlayerPanelExpandedView", StringComparison.Ordinal));
+
+        File.Delete(configPath);
+        Settings defaults = TestSettingsFactory.OpenSettings(configPath);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, defaults.PlayerPanelExpandedView);
+        Assert.IsTrue(defaults.AutoTogglePlayerPanel);
+    }
+
     private static string GetPlayerPanelStateValue(XDocument document)
     {
         return document.Root?

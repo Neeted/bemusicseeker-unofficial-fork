@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Localization;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Update;
@@ -36,7 +37,7 @@ internal static partial class SettingsScenes
             values.Lang = capture.Culture.Name;
             values.LangDisplayName = cultures.Cultures.First(entry => entry.Value == values.Lang).Key;
             values.OperationModeLR2DB = false;
-            values.UseBeatorajaScoreDb = false;
+            values.ScoreSource = ActiveScoreSource.Lr2;
             values.EnableBeatorajaBmtOutput = false;
             values.UseExternalPanelImage = false;
             values.UsePlayeruBMplay = false;
@@ -111,6 +112,21 @@ internal static partial class SettingsScenes
         Require(VisualChildren<ListBox>(general).Any(list => list.Items.Contains(songs)), "確定済みの見本 BMS ディレクトリ");
         SavePage(capture, window, general, "settings-general", Resources.Settings_environment, Resources.Standalone_BMSDirectories);
 
+        UserControl integration = SelectPage(window, "PlayerIntegration", Resources.Player_integration);
+        Require(Find<RadioButton>(integration, "lr2ScoreSourceRadioButton").IsChecked == true, "取得元に選択された LR2");
+        SavePage(capture, window, integration, "settings-player-integration", Resources.Score_and_play_history_source,
+            Resources.PlayerNameBmz, Resources.PlayerNameLr2, Resources.Lr2_song_db_sync_data_resync);
+        double pageHeight = window.Height;
+        window.Height = window.MinHeight;
+        TestUiDispatcherHost.ProcessQueuedPresentation();
+        ScrollPage(window, integration, Resources.PlayerNameBmz);
+        TextBox dataFolder = VisualChildren<TextBox>(integration).Single(box => AutomationProperties.GetName(box) == Resources.Settings_bmz_data_directory);
+        ComboBox profile = Find<ComboBox>(integration, "bmzProfileComboBox");
+        Require(dataFolder.IsVisible && dataFolder.Text.Length == 0 && profile.IsVisible && profile.SelectedItem is null
+            && Find<Button>(integration, "bmzBrowseDataDirectoryButton").IsEnabled, "BMZ Player の初回設定欄");
+        SavePage(capture, window, integration, "settings-bmz-player", Resources.Settings_bmz_data_directory, Resources.Settings_bmz_profile);
+        window.Height = pageHeight;
+
         UserControl appearance = SelectPage(window, "Appearance", Resources.Appearance);
         Require(Find<ComboBox>(appearance, "appearanceFontComboBox").SelectedItem is not null, "アプリのフォント選択値");
         SavePage(capture, window, appearance, "settings-appearance", Resources.Appearance_theme, Resources.Appearance_table);
@@ -134,7 +150,6 @@ internal static partial class SettingsScenes
         UserControl install = SelectPage(window, "Install", Resources.Install);
         Require(VisualChildren<ComboBox>(install).Any(box => box.IsEnabled && Equals(box.SelectedItem, songs)), "選択済みの見本の導入先");
         SavePage(capture, window, install, "settings-install", Resources.Settings_install_destination_section, Resources.Install_foldername);
-        double pageHeight = window.Height;
         window.Height = 630;
         TestUiDispatcherHost.ProcessQueuedPresentation();
         ScrollPage(window, install, Resources.Settings_install_import_section);

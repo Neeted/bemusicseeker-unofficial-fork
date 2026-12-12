@@ -63,7 +63,7 @@
 | --- | --- |
 | 通常一覧のクリア状況 | `nosong NP F AE LAE EC NC HC EXH FC PF MAX`。`defined` / `undefined` は出さない |
 | 履歴の `clear` / `oldclear` / `newclear` | 上記と `defined undefined` |
-| `rank` / `djlevel` / `dj` | `F E D C B A AA AAA MAX defined undefined` |
+| 通常一覧とプレイリスト詳細の `rank` / `djlevel` / `dj` | `F E D C B A AA AAA MAX NP defined undefined` |
 | 難易度 | `beginner normal hyper another insane defined undefined` |
 | 判定 | `veryhard hard normal easy veryeasy defined undefined` |
 | `judge%` / `judgepct` | `defined undefined` |
@@ -77,6 +77,8 @@
 | 履歴の `type` / `kind` | `score bp clear combo play` |
 
 `playlist` / `ref` / `table` の値は、変更不能なプレイリスト候補集合から得ます。大小文字を区別せず前方一致で絞り、重複を除いて並べます。必要な引用符とエスケープを挿入します。`re:` で始まる名前も大小文字を問わず引用し、正規表現の指定ではなく名前全体を通常の検索値として適用します。解析側の別名 `undef` / `null` が使えても、候補からの挿入は `undefined` に統一します。未所持は `nosong` を挿入します。
+
+通常一覧とプレイリスト詳細で、`rank:NP` とその項目別名は現在の成績で未プレイの譜面に一致します。大小文字を区別しません。プレイ済みの譜面では、保存クリアがNPでも、ランクが不明でも一致しません。`rank:F` は記録上のランクがFの場合に一致し、`defined` / `undefined` はランク値の有無を判定します。`clear:NP` はクリア状況のNPを検索します。
 
 ### 候補の適用と古い候補の拒否
 
@@ -124,6 +126,7 @@
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| 通常一覧とプレイリスト詳細のDJレベルNP、F・定義済み・クリアNPとの区別 | [検索式](../../../BeMusicSeeker/ViewModels/Search/GridKeywordSearchQuery.cs)、[補完値](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchCatalog.cs) | [検索式テスト](../../../tests/BeMusicSeeker.Core.Tests/Search/GridKeywordSearchQueryTests.cs)の `MatchesScore_RankNpUsesPlayStateAndPreservesManualRankAndClearTerms` と `KsaCatalog_ExactAuthoritySetsCoverEveryFieldAliasAndContext`。 |
 | 表示先ごとの候補、入力と適用、古い候補の拒否 | [`KeywordSearchAssistanceOwner`](../../../BeMusicSeeker/ViewModels/Search/KeywordSearchAssistance.cs) | [`KeywordSearchPresentationTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Search/KeywordSearchPresentationTests.cs) / [`KeywordSearchPresentationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Search/KeywordSearchPresentationTests.cs)、[`GridKeywordSearchQueryTests`](../../../tests/BeMusicSeeker.Core.Tests/Search/GridKeywordSearchQueryTests.cs)、[`ChartListFilterViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListFilterViewModelTests.cs)、[`ChartListFilterViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListFilterViewModelTests.cs)、[`PlaylistWorkspacePresentationStateTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) / [`PlaylistWorkspacePresentationStateTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) |
 | 値全体とOR選択肢の置換、特殊文字の引用・エスケープ・前後句・caret | 同上 | `GridKeywordSearchQueryTests.KeywordSearchAssistance_ReservedPrefixCandidatesRemainLiteralThroughParser` が実候補の適用結果をparserへ渡し、通常名としての一致と予約prefixを除いた名前への不一致、後続条件と保持したOR選択肢を確認する。`KeywordSearchAssistance_CompletionSurvivesSavedQueryRoundTripAndReediting` は補完から実検索・保存・空入力・再適用・再編集まで原文と結果集合を確認する。 |
 | 正規表現の意味を保持した詳細要求、初回と局所更新の一致 | [`PlaylistRequestFactory`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistRequestFactory.cs)、[`PlaylistDetailVirtualView`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistDetailVirtualView.cs) | `GridKeywordSearchQueryTests.MatchesChartList_RegexCharacterClassCasePreservesMeaning` は通常一覧の表示行とsource行で単一バックスラッシュの6式を評価する。`PlaylistViewPipelineTests.PlaylistRegexRequest_CharacterClassSwitchBuildsDistinctInitialViews` は実factoryから要求合流と初回表示を確認し、実DBへのMEMO保存・譜面TITLE確定後の集合は `PlaylistCatalogViewChangeTests.TitleRegex_EntryMemoCommitsPreserveMembershipAndMetadataChangesReevaluate` が分担する。 |

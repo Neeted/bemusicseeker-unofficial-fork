@@ -768,6 +768,42 @@ public sealed class GridKeywordSearchQueryTests
         Assert.AreEqual(0, fields.GetDiagnostics(GridKeywordSearchContext.PlaylistDetail).Count);
     }
 
+    /// <summary>
+    /// 3つの譜面検索入口でNPはプレイの有無、Fは記録されたランク、definedはランクの値の有無を判定します。
+    /// 明示NPと記録済み0点の併存、プレイ済みかつランク不明、実際の未プレイを混同する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(ClearType.NO_SONG, false, false)]
+    [DataRow(ClearType.NO_PLAY, false, false)]
+    [DataRow(ClearType.NO_PLAY, true, false)]
+    [DataRow(ClearType.NO_PLAY, true, true)]
+    public void MatchesScore_RankNpUsesPlayStateAndPreservesManualRankAndClearTerms(
+        ClearType clear, bool played, bool hasRank)
+    {
+        var score = new ChartScoreSnapshot(clear, hasRank ? RankType.F : RankType.INVALID,
+            score: hasRank ? 0 : null, totalNotes: hasRank ? 100 : null, isPlayed: played);
+        ChartFile file = ChartFileProjection.WithScore(CreateFile(), score);
+        var libraryRow = LibraryChartRow.FromChartFile(file);
+        ChartListSourceRow sourceRow = CreateSourceRow(file);
+        var detailRow = new PlaylistDetailSourceRow(new BMSTableEntry(file), file);
+        Func<GridKeywordSearchQuery, bool>[] targets =
+        [
+            query => query.MatchesLibraryChartRow(libraryRow),
+            query => query.MatchesChartListSourceRow(sourceRow),
+            query => query.MatchesPlaylistDetail(detailRow)
+        ];
+        foreach (Func<GridKeywordSearchQuery, bool> matches in targets)
+        {
+            Assert.AreEqual(!played, matches(GridKeywordSearchQuery.Parse("rank:NP")));
+            Assert.AreEqual(!played, matches(GridKeywordSearchQuery.Parse("djlevel:nP")));
+            Assert.AreEqual(!played, matches(GridKeywordSearchQuery.Parse("DJ:Np")));
+            Assert.AreEqual(hasRank, matches(GridKeywordSearchQuery.Parse("rank:f")));
+            Assert.AreEqual(hasRank, matches(GridKeywordSearchQuery.Parse("rank:defined")));
+            Assert.AreEqual(!hasRank, matches(GridKeywordSearchQuery.Parse("rank:undefined")));
+            Assert.AreEqual(clear == ClearType.NO_PLAY, matches(GridKeywordSearchQuery.Parse("clear:np")));
+        }
+    }
+
     /// <summary>未登録成績のランク・スコア・率・コンボ・BPは欠損別名に一致し、クリアの既定状態は定義済みとなることを確認し、成績項目の欠損区分を一律にする誤りを検出します。</summary>
     [TestMethod]
     public void MatchesChartList_ScoreFieldsSupportUndefinedTerms()
@@ -1333,7 +1369,7 @@ public sealed class GridKeywordSearchQueryTests
         KeywordSearchCatalogSnapshot snapshot = new(41L, ["Alpha", "Beta"]);
         string[] mainClear = ["nosong", "NP", "F", "AE", "LAE", "EC", "NC", "HC", "EXH", "FC", "PF", "MAX"];
         string[] playHistoryClear = ["nosong", "NP", "F", "AE", "LAE", "EC", "NC", "HC", "EXH", "FC", "PF", "MAX", "defined", "undefined"];
-        string[] rank = ["F", "E", "D", "C", "B", "A", "AA", "AAA", "MAX", "defined", "undefined"];
+        string[] rank = ["F", "E", "D", "C", "B", "A", "AA", "AAA", "MAX", "NP", "defined", "undefined"];
         string[] difficulty = ["beginner", "normal", "hyper", "another", "insane", "defined", "undefined"];
         string[] judge = ["veryhard", "hard", "normal", "easy", "veryeasy", "defined", "undefined"];
         string[] defined = ["defined", "undefined"];
@@ -1360,6 +1396,11 @@ public sealed class GridKeywordSearchQueryTests
             AssertSetEqual(rank, snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, field));
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlayHistory, field));
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistSummary, field));
+            var query = GridKeywordSearchQuery.Parse(field + ":NP");
+            Assert.AreEqual(0, query.GetDiagnostics(GridKeywordSearchContext.ChartList).Count);
+            Assert.AreEqual(0, query.GetDiagnostics(GridKeywordSearchContext.PlaylistDetail).Count);
+            Assert.AreEqual(GridKeywordSearchDiagnosticKind.UnknownField, query.GetDiagnostics(GridKeywordSearchContext.PlayHistory).Single().Kind);
+            Assert.AreEqual(GridKeywordSearchDiagnosticKind.UnknownField, query.GetDiagnostics(GridKeywordSearchContext.PlaylistSummary).Single().Kind);
         }
         foreach (string field in new[] { "difficulty" })
         {

@@ -52,7 +52,7 @@ public sealed class ManagedDependencyOutputPolicyTests
         JsonElement depsTarget = depsDocument.RootElement.GetProperty("targets").GetProperty(runtimeTargetName);
         foreach (string packageId in new[]
         {
-            "AngleSharp", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
+            "AngleSharp", "Tomlyn", "Newtonsoft.Json", "ManagedBass", "ManagedBass.Mix", "ManagedBass.Fx",
             "ManagedBass.Enc", "ManagedBass.Asio", "ManagedBass.Wasapi"
         })
         {
@@ -74,6 +74,7 @@ public sealed class ManagedDependencyOutputPolicyTests
             "NLog.dll",
             "SevenZipExtractor.dll",
             "AngleSharp.dll",
+            "Tomlyn.dll",
             "ManagedBass.dll",
             "ManagedBass.Mix.dll",
             "ManagedBass.Fx.dll",
@@ -161,6 +162,29 @@ public sealed class ManagedDependencyOutputPolicyTests
         Assert.IsFalse(
             File.Exists(Path.Combine(repositoryRoot, "libs", "System.Resources.Extensions.dll")),
             "System.Resources.Extensions must not be supplied by a tracked HintPath binary; the .NET 10 WindowsDesktop runtime pack supplies the publish asset.");
+    }
+
+    /// <summary>実ビルドの本体とCoreの出力で、映像bridgeと動的依存四点がlibs/x64に揃うことを確認します。</summary>
+    [TestMethod]
+    public void VideoNativeAssetsAreInTheApplicationAndTestOutputs()
+    {
+        string applicationOutput = ResolveApplicationOutputDirectory();
+        foreach (string fileName in new[] { "bms_video.dll", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swscale-10.dll" })
+        {
+            string relativePath = Path.Combine("libs", "x64", fileName);
+            Assert.IsTrue(File.Exists(Path.Combine(applicationOutput, relativePath)), $"本体出力に{relativePath}がありません。");
+            Assert.IsTrue(File.Exists(Path.Combine(AppContext.BaseDirectory, relativePath)), $"Core出力に{relativePath}がありません。");
+        }
+    }
+
+    /// <summary>追跡されたFFmpeg対応ソースを、リリース署名を検証した公式9.1原本のSHA-256と照合します。</summary>
+    [TestMethod]
+    public void FfmpegSourceMatchesTheSignedUpstreamArchive()
+    {
+        string path = Path.Combine(FindRepositoryRoot(), "third_party", "ffmpeg", "ffmpeg-9.1.tar.xz");
+        const string expected = "1A4D394AE63D190A526CD052EB4415C156B5C5E2DF37EFAB41A7DE0B8FDE2433";
+        using FileStream archive = File.OpenRead(path);
+        Assert.AreEqual(expected, Convert.ToHexString(SHA256.HashData(archive)));
     }
 
     /// <summary>

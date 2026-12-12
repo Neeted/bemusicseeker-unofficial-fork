@@ -403,8 +403,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2338,8 +2337,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2424,8 +2422,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = false,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -2528,8 +2525,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1,
                 LR2CustomFolderOutputBaseDir = unrelatedNormalOutputRootUnderPlaylist ? managedDirectory : string.Empty
@@ -2718,8 +2714,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 OperationModeLR2DB = true,
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
-                EnableDownloadLr2IrScoreAndDetectUnsent = false,
-                UseBeatorajaScoreDb = false,
+                ScoreSource = ActiveScoreSource.Lr2,
                 EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
@@ -5870,7 +5865,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string outputBase = Path.Combine(scope.DirectoryPath, "Output");
@@ -6069,7 +6063,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             LR2CustomFolderOutputBaseDir = string.Empty,
             LR2CustomFolderAdditionalOutputBaseDirs = [],
             LR2CustomFolderOutputBaseDirRootType = string.Empty,
-            EnableDownloadLr2IrScoreAndDetectUnsent = false
         };
         var library = new TestBmsLibrary(scope.DatabaseScope,
             scope.SongDbPath,
@@ -6134,7 +6127,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string rootDirectory = Path.Combine(scope.DirectoryPath, "BMS");
@@ -6226,7 +6218,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
         try
         {
             testSettings.OperationModeLR2DB = true;
-            testSettings.EnableDownloadLr2IrScoreAndDetectUnsent = true;
             ResetLr2FolderDiscoverySettings(testSettings);
             PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
             string rootDirectory = Path.Combine(scope.DirectoryPath, "BMS");

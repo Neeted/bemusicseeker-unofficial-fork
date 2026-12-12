@@ -1,6 +1,6 @@
 BeMusicSeeker Third-Party Notices
 
-Last updated: 2026-11-16
+Last updated: 2026-12-08
 Scope: Third-party files referenced by the current .NET 10 x64 projects and distributed in
        the self-contained x64 publish/package output, native/, and BeMusicSeeker/Assets/.
 
@@ -312,6 +312,17 @@ License Text: third_party/licenses/24-AngleSharp-MIT.txt
 Redistribution Notes: Include the upstream copyright notice and complete MIT license.
 
 ================================================================================
+25) Tomlyn
+================================================================================
+Status: GREEN
+Component: Tomlyn 2.11.1 (Tomlyn.dll, included in BeMusicSeeker.exe)
+Copyright: Copyright (c) 2019-2026, Alexandre Mutel
+License: BSD 2-Clause
+Source: https://www.nuget.org/packages/Tomlyn/2.11.1
+License Text: third_party/licenses/25-Tomlyn-BSD-2-Clause.txt
+Redistribution Notes: Include the upstream copyright notice and complete BSD 2-Clause license.
+
+================================================================================
 Action summary for GitHub release readiness
 ================================================================================
 Blockers that must be addressed immediately (RED):
@@ -326,7 +337,7 @@ Ready for release (GREEN):
   7z.dll, Livet, NLog, MIT runtime dependencies for .NET,
   Everything3_x64.dll, EverythingBridge_x64.dll,
   SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  AngleSharp, bms_vorbis.dll,
+  AngleSharp, Tomlyn, bms_vorbis.dll,
   Vortice.Windows, SharpGen.Runtime,
   Fonts "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
 
@@ -334,3 +345,28 @@ Current release policy:
 - The current release is non-commercial, non-revenue end-user software.
 - Future commercial or monetized distribution triggers a new upstream license
   review; it is not a current YELLOW condition.
+
+================================================================================
+26) FFmpeg 9.1 (Windows x64 shared video decoding libraries)
+================================================================================
+Status: GREEN
+Components: libs/x64/avcodec-63.dll, avformat-63.dll, avutil-61.dll, swscale-10.dll
+Copyright: FFmpeg contributors (see CREDITS and individual source notices)
+License: GNU Lesser General Public License version 2.1 or later (LGPL-2.1-or-later)
+License Text: third_party/licenses/03-LGPL-2.1.txt
+Upstream Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+Corresponding Source: Download ffmpeg-9.1-source.zip from Assets in the GitHub
+  release with the same tag as your copy of BeMusicSeeker.
+  https://github.com/Neeted/bemusicseeker-unofficial-fork/releases
+  The ZIP contains the unmodified third_party/ffmpeg/ffmpeg-9.1.tar.xz and
+  third_party/ffmpeg/README.md with build and replacement instructions,
+  configuration, DLL versions and hashes.
+Redistribution Notes:
+- BeMusicSeeker uses these FFmpeg libraries through the dynamically linked bms_video.dll.
+  Users may replace the four FFmpeg DLLs with interface-compatible builds. Users
+  may modify the work for their own use and reverse engineer it to debug such changes.
+- This software is based in part on the work of the Independent JPEG Group.
+  The IJG-derived files jfdctfst.c, jfdctint_template.c and jrevdct.c are included
+  as released by FFmpeg. Their headers carry the copyright and license notices.
+- The DLLs include portions of the MinGW-w64 runtime. See
+  third_party/licenses/26-MinGW-w64-runtime.txt for the associated notices.

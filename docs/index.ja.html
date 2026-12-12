@@ -475,6 +475,7 @@ hr {
 </ul></details></li>
 <li class="toc-level-2"><a href="#todo">TODO</a></li>
 <li class="toc-level-2"><details open><summary><a href="#ライセンスの適用範囲">ライセンスの適用範囲</a></summary><ul>
+<li class="toc-level-3"><a href="#ffmpeg">FFmpeg</a></li>
 <li class="toc-level-3"><a href="#bassに関する重要事項">BASSに関する重要事項</a></li>
 </ul></details></li>
 </ul></details></li>
@@ -533,7 +534,7 @@ hr {
 <li>一覧表示は独自テーブル表示へ整理し、列設定、ソート、ツールチップ、プレイリストサマリーなどを大規模環境でも扱いやすくしています。</li>
 <li><strong>bmson 対応</strong></li>
 <li>bmson を BMS / PMS と同じく譜面ファイルとしてライブラリ、インストール、重複チェック、プレイリスト表示などで扱えるようにしています。</li>
-<li>bmson 1.0.0 と旧 0.21 の内蔵音声再生と音声ファイル変換に対応しています。詳細は <a href="manual.ja.html#再生録音">マニュアルの再生・録音</a> を参照してください。</li>
+<li>bmson 1.0.0 と旧 0.21 は、内蔵プレイヤーで譜面とBGAを見ながら再生でき、音声ファイルにも変換できます。詳細は <a href="manual.ja.html#再生録音">マニュアルの再生・録音</a> を参照してください。</li>
 </ul>
 <h3 id="その他の主な改善">その他の主な改善</h3>
 <ul>
@@ -548,6 +549,7 @@ hr {
 <li>beatoraja の <code>table</code> フォルダへ全プレイリストの <code>.bmt</code> 難易度表キャッシュを出力できます。beatoraja 側の level 集約処理が重い環境で、BeMusicSeeker 側の集約済みデータを使わせるための互換処理です。</li>
 <li><strong>メンテナンス機能の強化</strong></li>
 <li>LR2互換性警告、ゼロノート検索、解析エラー、リソース不足チェック、重複ファイルチェックなど、状態確認用の画面を拡充しています。</li>
+<li>導入済みBMSから譜面ビューアの未登録候補を検索し、<a href="manual.ja.html#譜面ビューア未登録">表示した譜面を一括登録</a>できます。</li>
 <li><strong>UI・ログ・多言語対応</strong></li>
 <li>テーマ対応、設定ダイアログ整理、ステータスバー進捗表示、ログ出力、多言語リソース管理を改善しています。</li>
 <li><strong>プレイログ機能</strong></li>
@@ -558,11 +560,6 @@ hr {
 <h2 id="todo">TODO</h2>
 <p>現状で思いついたアイデアのメモです。思いついた順で、優先度は混在しています。対応済みになったものは随時この一覧から外します。</p>
 <ol>
-<li>BMS Score Viewer の未登録譜面確認画面<ul>
-<li>（5MB超などのアップロード制限で送れなかった）未登録md5を自前でローカルDBに持つべきか？ そうしないと未登録画面のリストから延々と消えない問題がある。</li>
-<li>基本的には <a href="https://github.com/Neeted/bms-score-uploader">bms-score-uploader</a> のアプローチを踏襲すれば良さそう。</li>
-</ul>
-</li>
 <li>LR2のライバル DB を song.db に取り込んで難易度表毎の WIN/LOSE フォルダを作る機能</li>
 <li>コース内容の表示、および順番編集機能</li>
 </ol>
@@ -579,6 +576,8 @@ hr {
 <li><a href="ThirdPartyNotices.ja.txt"><code>ThirdPartyNotices.ja.txt</code></a>: 各依存コンポーネントごとの注意事項や法的リスク状態のリスト</li>
 <li><a href="third_party/licenses/"><code>third_party/licenses/</code></a>: 同梱されている、プロプライエタリなコンポーネントやフォント等の利用許諾条項の原文ファイル</li>
 </ul>
+<h3 id="ffmpeg">FFmpeg</h3>
+<p>このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。対応ソース、ライセンス、再ビルド手順は、入手したアプリと同じタグの GitHub リリースの <strong>Assets</strong> から <code>ffmpeg-9.1-source.zip</code> をダウンロードして確認できます。<a href="https://ffmpeg.org/">FFmpeg</a> · <a href="https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html">GNU LGPL 2.1</a> · <a href="https://github.com/Neeted/bemusicseeker-unofficial-fork/releases">GitHub リリース一覧</a></p>
 <h3 id="bassに関する重要事項">BASSに関する重要事項</h3>
 <p>本プロジェクトのリリースパッケージには、MITライセンスの適用範囲外となる <code>BASS</code> 関連のオーディオコンポーネントが含まれています。
 これらのネイティブバイナリ群はオープンソースではありません。現行リリースは非商用・非収益のエンドユーザー向けであり、アップストリーム条項に基づき、BASS coreと公式add-on、BASSASIO、BASS_FXをGREENとして扱います。BASS_FXはJOBnik / Arthur Aminovによるthird-party add-onです。将来のリリースを商用または収益化する場合は、配布前に適用されるアップストリーム条項を再確認してください。この将来のトリガーは現行のYELLOW理由ではありません。ManagedBassのバインディングはMITライセンスです。詳細はサードパーティ・ノーティスを参照してください。</p>

@@ -42,6 +42,7 @@ internal sealed class SettingsDialogHarness : IDisposable
     /// <paramref name="dialogs"/> を省略すると既定の <see cref="UndeclaredDialogs"/> の窓口になり、未宣言の要求は項目 <c>D</c> として失敗になります。
     /// <paramref name="composition"/> を渡すと <paramref name="dialogs"/> と <paramref name="applicationLifetime"/> は使わず、構成側の窓口を使います。
     /// <paramref name="applicationLifetime"/> には、管理一時領域の確定の保留・完了・フォールバックを制御する寿命を渡せます。
+    /// <paramref name="readLongPath"/> には、登録ルートの短縮名の判定に使う実名の読取りを渡せます。<paramref name="composition"/> を渡した場合は使いません。
     /// </remarks>
     internal static SettingsDialogHarness Create(Settings values, bool activeLibraryProfile = false,
         Action<Exception>? reportApplyFailure = null, Func<Task>? reloadFileDiff = null,
@@ -52,7 +53,7 @@ internal sealed class SettingsDialogHarness : IDisposable
         ISettingsEditSession? settingsEditSession = null,
         IAudioSettingsGateway? audioSettingsGateway = null,
         AudioDeviceTestWorkflowOwner? audioDeviceTestWorkflow = null,
-        IApplicationLifetimePort? applicationLifetime = null)
+        IApplicationLifetimePort? applicationLifetime = null, Func<string, string?>? readLongPath = null)
     {
         var databaseScope = new ApplicationDatabaseScope();
         var state = new RecordingSettingsStatePort(activeLibraryProfile) { ReloadFileDiffHandler = reloadFileDiff };
@@ -74,7 +75,7 @@ internal sealed class SettingsDialogHarness : IDisposable
                 reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current,
                 applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
                 audioSettingsGateway: audioSettingsGateway ?? new TestAudioSettingsGateway(), requestOperationModeRestart: restart ?? UnexpectedRestart,
-                audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
+                audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault(), readLongPath: readLongPath);
         return new SettingsDialogHarness(dialog, state, workspace, output, history);
     }
 

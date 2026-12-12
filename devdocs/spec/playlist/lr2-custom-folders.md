@@ -111,7 +111,7 @@
 | `ClearFolder` | `CLEAR FOLDER` 配下に番号付きのNO PLAY、FAILED、ASSIST、EASY、CLEAR、HARD、FC、P.A。タイトルには番号を付けない。NO PLAYはscore行なしまたはclear=0とする。LR2のclear=2をEASYビットでASSIST/EASYに分け、FCはP.Aビットを持たないものだけとする。 |
 | `DJLevelFolder` | `DJ LEVEL` 配下のAAA、AA、A、UNDER A。A未満とスコアなしを最後の区分へまとめる。 |
 | `CategoryAllFolder` | `ALL LONG NOTES` と判定種類別。 |
-| `OtherFolder` | `MY BEST`、`NEW SONGS`、`REMOVED SONGS`。IR取得・未送信検知が有効なときは `UNSENT SONGS`。 |
+| `OtherFolder` | `MY BEST`、`NEW SONGS`、`REMOVED SONGS`。 |
 | `RandomFolder` | 対象範囲・レベル・クリア・DJレベルの各出力にランダム版を追加する。`ORDER BY random()` と `#MAXTRACKS 1` の両方が必要。 |
 | `BpmSortFolder` | `chart_info.mainbpm` の昇順、欠損は末尾。パーサー版を条件にしない。 |
 | `BpSortFolder` | 非負の `score.minbp` の昇順、詳細未保存の負値・NULL・スコアなしは末尾。 |
@@ -134,7 +134,7 @@ BP順と `CLEAR FOLDER` の通常版は、0を含む非負のBPを昇順に並�
 
 確定プレイリストと `Lr2FolderFileDefinition` を正本とし、同じ型定義から本文と内部folder行を派生させます。本文の項目順・改行・Shift_JISを維持し、DB行はディレクティブ値の端だけを従来のTrim相当で整えます。SQL内部の空白は変更しません。常に出す項目のnullは空文字、未出現のSubtitle・Banner等はnullです。生成本文の再parseや別編集できるText正本は保持しません。管理外と組込みの物理parse・特殊type・相対pathは維持します。
 
-コマンドはLR2/OpenLR2が `song LEFT JOIN score ON song.hash=score.hash` に適用できるWHERE句断片です。ファイル単位の表は所属MD5へ絞り、フォルダ単位の表は所属MD5から得た `song.folder` へ広げます。`playlist_entry`、`chart_info`、必要な `ir_score` と履歴表も参照します。
+コマンドはLR2/OpenLR2が `song LEFT JOIN score ON song.hash=score.hash` に適用できるWHERE句断片です。ファイル単位の表は所属MD5へ絞り、フォルダ単位の表は所属MD5から得た `song.folder` へ広げます。`playlist_entry`、`chart_info`、履歴表も参照します。
 
 所属範囲の指定は `null` だけを全所属（ALL）とし、非nullは空文字・受理済み空白名を含む実所属として扱います。LEVEL/ADDDATEのソート値も抽出と同じ所属範囲から参照し、同じhashの別所属にあるlevel/adddateを混ぜません。空文字・空白名の保存値は保持し、表示上の表名への置換とは区別します。ALLで同じhashが複数所属にある場合の代表値、スキーマ・索引・ランダムの規則は変更しません。
 
@@ -175,6 +175,8 @@ SQL復元では、LR2連携のとき、DB置換前の実効の絶対配置・基
 起動時は通常・追加の不足検索登録を補い、表header読取り後にROOTの表別登録を補います。LR2モードの出力対象について、現在配置の署名・物理不足・管理行等の既存判定に従って再生成します。保存済みの出力名の衝突と未登録の追加基点で出力を止めた表は、失敗とせず対象外にし、[出力先と事前検査](#出力先と事前検査)の保存済みの出力名の衝突の扱いと通知に従います。過去の改名意図やDBに保存できなかった削除を再現する機構ではありません。
 
 出力状態がない、入力が変わった、物理ファイルが欠落した、ファイル・表ディレクトリ・その配下でファイルの祖先となるディレクトリの更新時刻が変わった場合は再確認対象にします。出力状態は表ディレクトリとその配下だけを表し、出力基点の更新時刻を含みません。再確認対象の表だけ正本から軽量な期待集合を作り、ファイル行・ディレクトリ行の欠落、日時・親の不一致、余分な行を調べます。この照合は本文の定義を生成せず、配置と行だけを比べます。本文の差は検出できないため、出力状態がない表と入力が変わった表は全ファイルを書き直します。ファイル・ディレクトリの更新時刻や祖先ディレクトリの行だけが理由の再確認では、行が期待どおりのファイルを書き直しません。列挙基盤が使えない場合は再作成対象にし、全ファイルの個別存在確認を通常経路にしません。
+
+表ごとの出力状態 `playlist_custom_folder_output_status.enable_unsent` には0を期待し、正常出力後に0を保存します。旧版で1を保存した表は、次の通常修復で入力変更として定義ファイルと `folder` 行を更新します。`REMOVED SONGS` は旧 `UNSENT SONGS` の連番に繰り上がります。保存値がすでに0の表では、ほかの出力条件が同じならファイルの更新時刻を保ちます。
 
 状態が現行ならDB行だけの外部編集を常時監査しません。例外は、次のルート型表のディレクトリ行と、通常・追加通常出力先の祖先ディレクトリ行の二つです。jukeboxへルート型表を補完した直後は、表ディレクトリ自身の行を完全一致パスで確認します。末尾区切り付きパス、`type=1`、`parent=e2977170` に限り、不一致ならその表を再確認対象へ戻します。
 
@@ -233,6 +235,7 @@ ROOT登録の補完・同期、表削除、プロパティ、一括編集は同�
 | BP順・クリア通常版の負値・NULL・スコアなしの末尾配置と新規生成・明示再出力 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) の `MakeBpNullLastOrder` とBP・クリア出力 | [`BmsPlaylistCustomFolderOutputTests.CustomFolderOutput_BpMissingValuesFollowNonnegativeValuesOnCreationAndExplicitReoutput`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) が実ファイルのCOMMANDを実DBへ適用し、0→20→欠損集合、ASSIST・NO PLAYの分類、対象所属・削除除外、rate・playcountの負値を含む降順と保存済みscore不変を確認する。階層・ランダム・ASSIST/EASY分類は同クラスの `ReOutputCustomFolderAndCommitToDB_WritesHierarchicalRandomAndSortFolders`、詳細未保存ASSISTの履歴投影は `PlayHistoryReadModelTests.RowProjectionTreatsInitialLr2ForceEasySentinelsAsClearOnly` が分担する。自動一斉更新を加えないことは差分検査で確認する。 |
 | 名前なし・空白名の所属保持とLEVEL/ADDDATEの所属内ソート、変更保存時の再出力 | [`BMSPlaylist.makeCustomFolderCmdSort`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) | [`BmsPlaylistCustomFolderOutputTests.ReOutputCustomFolderAndCommitToDB_UserFolderSortUsesOwnMembershipValues`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) が実保存値、生成COMMANDのSQLite上の順序と別所属専用曲の除外を確認する。名前なしはLEVEL/ADDDATE両方向、空白名はLEVEL昇順を扱い、名前なしLEVEL昇順だけは方向変更保存後に同じファイルを再読込みして降順を確認する。同じ代表の初回COMMANDは、ケース所有の読取り接続で未指定走査順を反転しても所属内のhash順が不変であることを確認する。ALL/通常名・旧NULL生存行・File/Folderは既存の `ReOutputCustomFolder_RawNullLiveEntriesRemainIncludedAndUsePersistedSortValues`、種類の独立有効化・ランダム・スキーマは既存ケースと分担する。 |
 | 一括生成・旧出力先・状態・受付 | [`PlaylistCustomFolderOutputOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputOwner.cs) | [`PlaylistCustomFolderOutputOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCustomFolderOutputOwnerTests.cs)、[`BmsPlaylistCustomFolderOutputTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) / [`BmsPlaylistCustomFolderOutputTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistCustomFolderOutputTests.cs) |
+| 未送信フォルダの撤去 | [出力状態の比較と保存](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputStatusOwner.cs) | [`ReloadTables_RepairsPreviouslyEnabledUnsentOutputAndPreservesCurrentFiles`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs) が通常修復後の定義本文、繰り上がった削除済み譜面の検索条件、DB行と保存状態、前回OFFの表の更新時刻を確認する。 |
 | 部分修復の開始・更新・全終端の要求識別 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) の `HydrateRequiredAsync` | [`BmsPlaylistPersistenceLifecycleTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistPersistenceLifecycleTests.cs) の `ReloadTables_HydrationRepairRegeneratesBatchPrunesStaleRowsAndPreservesCurrentFiles` と `ReloadTables_ZeroTargetRepairPublishesOnlyInactiveProgress`: 通知元`custom_folder_repair`と要求のSource`playlist_custom_folder_output_repair`、世代・親操作IDを保ち、成功・元の修復失敗・対象0件の全終端まで同じ要求IDを確認する。一括再生成・余分な行の整理・現在ファイルと利用者列の保持、既存の部分修復カウントも維持する。 |
 | 通常・追加先の同一登録維持と親子配置の拒否 | [`CustomFolderOutputBaseSearchRootSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/CustomFolderOutputBaseSearchRootSyncService.cs) | [`LR2ConfigTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/LR2ConfigTests.cs) の `OutputBaseSearchRootValidation_OnlyRootOutputCanContainRegisteredDirectories`、`SyncAdditionalOutputBaseRoots_RejectsParentOrChildWithoutReplacingRegistration`、`RepairNormalOutputBaseRoots_RejectsInvalidAdditionalBeforeAddingDefault`: パス方向、全候補の変更前検証、XML・登録の保持。 |
 | ルート型先の復元と外側の親登録の保護 | [`PlaylistCustomFolderOutputMaintenanceOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputMaintenanceOwner.cs) | [`SettingDialogCustomFolderOutputBaseTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCustomFolderOutputBaseTests.cs) のルート同期テストと `RootOutputBaseSync_RejectsRegisteredParentWithoutChangingRootsOrFiles`: 基点・旧子登録からの復元、未生成ディレクトリの補完、禁止配置の未変更性。 |

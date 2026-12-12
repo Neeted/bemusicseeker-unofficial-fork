@@ -122,6 +122,20 @@
       <Style x:Key="lampWeightedSegmentContainerStyle" TargetType="{x:Type ContentPresenter}">
         <Setter Property="views:PlaylistLampWeightedStackPanel.Weight" Value="{Binding Count}" />
       </Style>
+      <ItemsPanelTemplate x:Key="lampFolderBarPanel">
+        <views:PlaylistLampWeightedStackPanel>
+          <views:PlaylistLampWeightedStackPanel.Style>
+            <Style TargetType="{x:Type views:PlaylistLampWeightedStackPanel}">
+              <Setter Property="Scale" Value="{Binding Count}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType={x:Type views:PlaylistLampViewerWindow}}, Path=DataContext.IsCountMode}" Value="True">
+                  <Setter Property="Scale" Value="{Binding RelativeSource={RelativeSource AncestorType={x:Type views:PlaylistLampViewerWindow}}, Path=DataContext.FolderBarScale}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </views:PlaylistLampWeightedStackPanel.Style>
+        </views:PlaylistLampWeightedStackPanel>
+      </ItemsPanelTemplate>
       <Style x:Key="lampLegendStyle" TargetType="{x:Type Border}">
         <Setter Property="BorderBrush" Value="{DynamicResource App.BorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -232,9 +246,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Grid.Column="0" Text="{Binding FolderName}" Foreground="{DynamicResource App.TextBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding FolderName}" VerticalAlignment="Center" AutomationProperties.AutomationId="PlaylistLampViewerFolderLabel" />
               <Border Grid.Column="2" Height="22" BorderThickness="0" Background="Transparent" AutomationProperties.AutomationId="PlaylistLampViewerClearFolderBarHost">
-                <ItemsControl ItemsSource="{Binding PositiveClearSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel Scale="{Binding ElementName=lampViewerWindow, Path=DataContext.FolderBarScale}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding PositiveClearSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}" ItemsPanel="{StaticResource lampFolderBarPanel}" />
               </Border>
               <TextBlock Grid.Column="4" Width="{Binding ElementName=lampViewerWindow, Path=FolderCountColumnWidth}" Text="{Binding CountText}" Foreground="{DynamicResource App.SubtleTextBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" TextAlignment="Right" AutomationProperties.AutomationId="PlaylistLampViewerFolderCount" />
             </Grid>
@@ -248,9 +260,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Grid.Column="0" Text="{Binding FolderName}" Foreground="{DynamicResource App.TextBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding FolderName}" VerticalAlignment="Center" AutomationProperties.AutomationId="PlaylistLampViewerFolderLabel" />
               <Border Grid.Column="2" Height="22" BorderThickness="0" Background="Transparent" AutomationProperties.AutomationId="PlaylistLampViewerRankFolderBarHost">
-                <ItemsControl ItemsSource="{Binding PositiveRankSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel Scale="{Binding ElementName=lampViewerWindow, Path=DataContext.FolderBarScale}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding PositiveRankSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}" ItemsPanel="{StaticResource lampFolderBarPanel}" />
               </Border>
               <TextBlock Grid.Column="4" Width="{Binding ElementName=lampViewerWindow, Path=FolderCountColumnWidth}" Text="{Binding CountText}" Foreground="{DynamicResource App.SubtleTextBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" TextAlignment="Right" AutomationProperties.AutomationId="PlaylistLampViewerFolderCount" />
             </Grid>
@@ -327,12 +337,12 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
         <Border Grid.Column="0" Height="24" Margin="0,0,8,0" BorderThickness="0" Background="Transparent" AutomationProperties.AutomationId="PlaylistLampViewerClearGraphHost">
           <ItemsControl ItemsSource="{Binding PositiveClearSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel Scale="{Binding OverallBarScale}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           </ItemsControl>
         </Border>
         <Border Grid.Column="1" Height="24" Margin="8,0,0,0" BorderThickness="0" Background="Transparent" AutomationProperties.AutomationId="PlaylistLampViewerRankGraphHost">
           <ItemsControl ItemsSource="{Binding PositiveRankSegments}" ItemTemplate="{StaticResource lampBarTemplate}" ItemContainerStyle="{StaticResource lampWeightedSegmentContainerStyle}">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><views:PlaylistLampWeightedStackPanel Scale="{Binding OverallBarScale}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           </ItemsControl>
         </Border>
       </Grid>

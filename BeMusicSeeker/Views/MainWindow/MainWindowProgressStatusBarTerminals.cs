@@ -16,6 +16,8 @@ internal sealed class MainWindowProgressStatusBarTerminals
 
     private readonly Action cancelStartupUpdate;
 
+    private readonly Action cancelScoreViewerRegistration;
+
     /// <summary>
     /// 行ごとの取消先を初期化します。
     /// </summary>
@@ -25,12 +27,16 @@ internal sealed class MainWindowProgressStatusBarTerminals
     /// <param name="cancelMaintenanceRescan">保守再検査の取消先。</param>
     /// <param name="cancelPlaylistUrlDownload">URL取得の取消先。</param>
     /// <param name="cancelStartupUpdate">起動時の更新ZIPの取得の取消先。</param>
+    /// <param name="cancelScoreViewerRegistration">譜面ビューア登録の中断先。</param>
     internal MainWindowProgressStatusBarTerminals(
         Action cancelInstallPipeline,
         Action cancelMaintenanceRescan,
         Action cancelPlaylistUrlDownload,
-        Action cancelStartupUpdate)
+        Action cancelStartupUpdate,
+        Action cancelScoreViewerRegistration)
     {
+        this.cancelScoreViewerRegistration = cancelScoreViewerRegistration
+            ?? throw new ArgumentNullException(nameof(cancelScoreViewerRegistration));
         this.cancelStartupUpdate = cancelStartupUpdate
             ?? throw new ArgumentNullException(nameof(cancelStartupUpdate));
         this.cancelPlaylistUrlDownload = cancelPlaylistUrlDownload
@@ -55,6 +61,7 @@ internal sealed class MainWindowProgressStatusBarTerminals
             case OperationProgressAction.CancelUrlDownload: cancelPlaylistUrlDownload(); break;
             case OperationProgressAction.CancelMaintenance: cancelMaintenanceRescan(); break;
             case OperationProgressAction.CancelStartupUpdate: cancelStartupUpdate(); break;
+            case OperationProgressAction.CancelScoreViewerRegistration: cancelScoreViewerRegistration(); break;
         }
     }
 
@@ -75,32 +82,37 @@ internal sealed class MainWindowProgressStatusBarTerminals
             viewModel.PlaylistWorkspace.CancelPlaylistUrlDownload,
             viewModel.PackageInstallWorkflow.CancelAll,
             viewModel.MaintenanceRescanWorkflow.Cancel,
-            () => viewModel.StartupUpdateWorkflow.RequestCancel());
+            () => viewModel.StartupUpdateWorkflow.RequestCancel(),
+            viewModel.ScoreViewerRegistration.Cancel);
     }
 
     /// <summary>
-    /// URL取得と導入をそれぞれの取消先へ接続します。
+    /// 行ごとの操作を、それぞれの取消先へ接続します。
     /// </summary>
     /// <param name="cancelPlaylistUrlDownload">URL取得の取消先。</param>
     /// <param name="cancelPackageInstall">パッケージ導入の取消先。</param>
     /// <param name="cancelMaintenanceRescan">保守再検査の取消先。</param>
     /// <param name="cancelStartupUpdate">起動時の更新ZIPの取得の取消先。</param>
+    /// <param name="cancelScoreViewerRegistration">譜面ビューア登録の中断先。</param>
     /// <returns>各操作を一度だけ届ける行固有の操作先。</returns>
     internal static MainWindowProgressStatusBarTerminals CreateCore(
         Action cancelPlaylistUrlDownload,
         Action cancelPackageInstall,
         Action cancelMaintenanceRescan,
-        Action cancelStartupUpdate)
+        Action cancelStartupUpdate,
+        Action cancelScoreViewerRegistration)
     {
         ArgumentNullException.ThrowIfNull(cancelPlaylistUrlDownload);
         ArgumentNullException.ThrowIfNull(cancelPackageInstall);
         ArgumentNullException.ThrowIfNull(cancelMaintenanceRescan);
         ArgumentNullException.ThrowIfNull(cancelStartupUpdate);
+        ArgumentNullException.ThrowIfNull(cancelScoreViewerRegistration);
 
         return new MainWindowProgressStatusBarTerminals(
             cancelPackageInstall,
             cancelMaintenanceRescan,
             cancelPlaylistUrlDownload,
-            cancelStartupUpdate);
+            cancelStartupUpdate,
+            cancelScoreViewerRegistration);
     }
 }

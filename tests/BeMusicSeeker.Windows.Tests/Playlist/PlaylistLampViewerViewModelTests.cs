@@ -188,7 +188,7 @@ public sealed class PlaylistLampViewerViewModelTests
         {
             if (query.SelectedLocalDate.HasValue) { return new ValueTask<PlaylistLampAggregationRequest>(DateCompletion.Task); }
             if (failLatest) { return ValueTask.FromResult(PlaylistLampAggregationRequest.Failed(query.PlaylistId, "capture unavailable", query: query)); }
-            var score = new PlaylistLampScore("hash", "", ClearType.CLEAR, RankType.A, 100, 0, 100, 1);
+            var score = new PlaylistLampScore("hash", "", ClearType.CLEAR, RankType.A, 100, 0, 100);
             var scores = new Dictionary<string, PlaylistLampScore> { ["hash"] = score };
             return ValueTask.FromResult(new PlaylistLampAggregationRequest(query.PlaylistId, ["folder"],
                 [new PlaylistLampEntrySnapshot("folder", "hash", true, md5: "hash", resolvedMd5: "hash")],

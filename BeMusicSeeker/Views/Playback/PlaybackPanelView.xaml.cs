@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -24,8 +25,10 @@ public partial class PlaybackPanelView : UserControl
 {
     private const double CompactPanelHeight = 110d;
     private const double ExpandedPanelHeight = 286d;
-    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed));
-    public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelState), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelState.TITLE_LARGE));
+    private static readonly bool SupportsUbmplaySurface =
+        !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
+    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, ViewerOverlayVisibilityChanged));
+    public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelSurface), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelSurface.TitleImage));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
     private readonly PlaybackPreviousButtonGesture previousButtonGesture = new();
     private readonly Func<Dispatcher, IPreviousButtonTimer> createPreviousButtonTimer;
@@ -38,9 +41,11 @@ public partial class PlaybackPanelView : UserControl
     private EventHandler subscribedPlaybackStartedHandler;
     private Storyboard activePanelStateTransition;
     private bool? appliedCompactPanelState;
+    private double appliedPanelHeight;
     private long playbackPanelSubscriptionVersion;
     private BitmapSource externalPanelImage;
     private bool isClosingOrClosed;
+    private PopupPlacement settingsPlacement;
 
     /// <summary>同じUI Dispatcher上の500msタイマーで前曲ボタンを判定するパネルを作成します。</summary>
     public PlaybackPanelView() : this(dispatcher => new PreviousButtonDispatcherTimer(dispatcher))
@@ -53,15 +58,230 @@ public partial class PlaybackPanelView : UserControl
     {
         this.createPreviousButtonTimer = createPreviousButtonTimer ?? throw new ArgumentNullException(nameof(createPreviousButtonTimer));
         InitializeComponent();
+        InitializeNativeViewer();
+        viewerDensitySurface.RenderFailed += DensityViewerRenderFailed;
+        viewerDensitySurface.IsVisibleChanged += DensityViewerVisibilityChanged;
         DataContextChanged += PlaybackPanelDataContextChanged;
         Loaded += PlaybackPanelLoaded;
         Unloaded += PlaybackPanelUnloaded;
+        IsVisibleChanged += ViewerVisibilityChanged;
     }
 
-    private void PlayerVolumeDragCompleted(object sender, DragCompletedEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => CompletePlayerVolumeInput(sender);
-    private void PlayerVolumeUnloaded(object sender, RoutedEventArgs e) => CompletePlayerVolumeInput(sender);
+    private void PlayerSettingsButtonClicked(object sender, RoutedEventArgs e)
+    {
+        if (playerSettingsPopup.IsOpen)
+        {
+            playerSettingsPopup.IsOpen = false;
+            return;
+        }
+
+        // 開くときにだけ接続し、未使用の設定コマンドを画面表示だけで生成しない。
+        playerSettingsPopup.DataContext = DataContext;
+        PlacePlayerSettingsPopup();
+        playerSettingsPopup.IsOpen = true;
+    }
+
+    /// <summary>
+    /// 開く直前に、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、開く側と大きさの上限を固定します。
+    /// </summary>
+    /// <remarks>
+    /// 内容幅が変わるときは、ボタンを隠さず作業領域に収まるよう横位置だけを調整します。上限を超えた分はパネル内でスクロールできます。
+    /// </remarks>
+    private void PlacePlayerSettingsPopup()
+    {
+        if (PresentationSource.FromVisual(playerSettingsButton) is not HwndSource source || source.CompositionTarget is null)
+        {
+            throw new InvalidOperationException("再生設定ボタンが表示面へ接続されていません。");
+        }
+
+        double scale = source.CompositionTarget.TransformToDevice.M11;
+        Point topLeft = playerSettingsButton.PointToScreen(new Point(0, 0));
+        Point bottomRight = playerSettingsButton.PointToScreen(new Point(playerSettingsButton.ActualWidth, playerSettingsButton.ActualHeight));
+        var deviceAnchor = new Rect(topLeft, bottomRight);
+        // ウィンドウが複数のモニターにまたがっても、ウィンドウ全体ではなくボタンの中心があるモニターを基準にする。
+        Point deviceCenter = new(deviceAnchor.Left + deviceAnchor.Width / 2, deviceAnchor.Top + deviceAnchor.Height / 2);
+        Rect workArea = ScaleFromDevice(MonitorGeometry.WorkAreaAt(deviceCenter), scale);
+        Rect anchor = ScaleFromDevice(deviceAnchor, scale);
+
+        // 縮小しない大きさを、作業領域を上限として測る。
+        Size natural = MeasurePlayerSettings(workArea.Width, workArea.Height);
+        PopupPlacement placement = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+        for (int pass = 0; pass < 3 && placement.Available.Height < natural.Height - 0.5; pass++)
+        {
+            // 高さを制限すると縦スクロールバーの幅が加わるため、制限後の高さで測り直した幅で配置を決め直す。
+            double limitedWidth = MeasurePlayerSettings(workArea.Width, placement.Available.Height).Width;
+            if (limitedWidth <= natural.Width + 0.5)
+            {
+                break;
+            }
+
+            natural = new Size(limitedWidth, natural.Height);
+            placement = PopupPlacementCalculator.Calculate(workArea, anchor, natural);
+        }
+
+        settingsPlacement = placement;
+        playerSettingsContent.MaxWidth = placement.Available.Width;
+        playerSettingsContent.MaxHeight = placement.Available.Height;
+        playerSettingsPopup.HorizontalOffset = placement.BoundsForWidth(natural.Width).Left - anchor.Left;
+        playerSettingsPopup.VerticalOffset = placement.Available.Top - anchor.Top;
+    }
+
+    private void PlayerSettingsContentSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged && playerSettingsPopup.IsOpen)
+        {
+            playerSettingsPopup.HorizontalOffset = settingsPlacement.BoundsForWidth(e.NewSize.Width).Left - settingsPlacement.AnchorLeft;
+        }
+    }
+
+    /// <summary>上限の大きさで再生設定の内容を測り、スキン欄の高さが安定した後の希望寸法を返します。</summary>
+    private Size MeasurePlayerSettings(double maxWidth, double maxHeight)
+    {
+        var limit = new Size(maxWidth, maxHeight);
+        playerSettingsContent.MaxWidth = maxWidth;
+        playerSettingsContent.MaxHeight = maxHeight;
+        // スキン欄の高さが外側の上限で決まるため、安定するまで繰り返す。
+        for (int pass = 0; pass < 3; pass++)
+        {
+            playerSettingsContent.Measure(limit);
+            if (viewerSettingsEditor.Visibility == Visibility.Visible)
+            {
+                ApplySkinSettingsHeight();
+            }
+        }
+
+        playerSettingsContent.Measure(limit);
+        return playerSettingsContent.DesiredSize;
+    }
+
+    private static Rect ScaleFromDevice(Rect device, double scale)
+        => new(device.Left / scale, device.Top / scale, device.Width / scale, device.Height / scale);
+
+    private void PlayerSettingsButtonIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false && playerSettingsPopup != null)
+        {
+            playerSettingsPopup.IsOpen = false;
+        }
+    }
+
+    private void PlayerSettingsPopupOpened(object sender, EventArgs e)
+    {
+        // HWND の破棄を待つ間に開き直した場合も、購読は一つに保つ。
+        InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
+        InputManager.Current.PreProcessInput += PlayerSettingsPopupPreProcessInput;
+        playerSettingsScroll.LayoutUpdated -= FitSkinSettingsHeight;
+        playerSettingsScroll.LayoutUpdated += FitSkinSettingsHeight;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel -= PlayerSettingsSkinMouseWheel;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel += PlayerSettingsSkinMouseWheel;
+        playerSettingsScroll.ScrollToTop();
+        playerSettingsScroll.ScrollToLeftEnd();
+        viewerSettingsEditor.SkinSettingsScroll.ScrollToTop();
+        playerSettingsContent.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+    }
+
+    private void PlayerSettingsPopupClosed(object sender, EventArgs e)
+    {
+        InputManager.Current.PreProcessInput -= PlayerSettingsPopupPreProcessInput;
+        playerSettingsScroll.LayoutUpdated -= FitSkinSettingsHeight;
+        viewerSettingsEditor.SkinSettingsItems.MouseWheel -= PlayerSettingsSkinMouseWheel;
+        CompletePlayerVolumeInput(playerSettingsPopup);
+        playerSettingsPopup.DataContext = null;
+    }
+
+    private void FitSkinSettingsHeight(object sender, EventArgs e)
+    {
+        if (viewerSettingsEditor.SkinSettingsScroll.IsVisible)
+        {
+            ApplySkinSettingsHeight();
+        }
+    }
+
+    private const int SkinSettingsVisibleRows = 6;
+    private const double DefaultSkinRowPitch = 26;
+
+    private void ApplySkinSettingsHeight()
+    {
+        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
+        Thickness border = playerSettingsContent.BorderThickness;
+        Thickness padding = playerSettingsContent.Padding;
+        double height = playerSettingsContent.MaxHeight - border.Top - border.Bottom - padding.Top - padding.Bottom
+            - playerSettingsScroll.Padding.Bottom;
+        double fixedHeight = playerSettingsCommon.DesiredSize.Height
+            + viewerSettingsEditor.ViewerSettingsFields.DesiredSize.Height
+            + viewerSettingsEditor.ResetViewer.DesiredSize.Height;
+        // スキン欄は行のピッチの6行分までとし、一項目を表示する高さを残してもなお収まらない場合は外側のスクロールで到達できるようにします。
+        double pitch = viewerSettingsEditor.SkinRowPitch;
+        double rowsHeight = SkinSettingsVisibleRows * (pitch > 0 ? pitch : DefaultSkinRowPitch);
+        double maxHeight = Math.Clamp(height - fixedHeight, 32d, rowsHeight);
+        if (skin.MaxHeight.Equals(maxHeight))
+        {
+            return;
+        }
+
+        skin.MaxHeight = maxHeight;
+        // 開く前の範囲外の計測では、スキン欄の計測の無効化が祖先へ伝わらず、祖先が高さ制限前の希望寸法を保ったまま
+        // 次の計測を省きます。そのまま開くとスキン欄が広い枠の中央に置かれて上下に空白が残るため、メニューの内容まで無効化します。
+        for (DependencyObject node = skin; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is UIElement element)
+            {
+                element.InvalidateMeasure();
+            }
+
+            if (ReferenceEquals(node, playerSettingsContent))
+            {
+                break;
+            }
+        }
+    }
+
+    private void PlayerSettingsSkinMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        ScrollViewer skin = viewerSettingsEditor.SkinSettingsScroll;
+        if (playerSettingsScroll.ScrollableHeight <= 0
+            || (e.Delta < 0 ? skin.VerticalOffset < skin.ScrollableHeight : skin.VerticalOffset > 0))
+        {
+            return;
+        }
+
+        // WPFの内側のScrollViewerは端でもホイールを消費するため、外側で同じスクロール入力を処理します。
+        e.Handled = true;
+        playerSettingsScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent,
+        });
+    }
+
+    private void PlayerSettingsPopupPreProcessInput(object sender, PreProcessInputEventArgs e)
+    {
+        if (!playerSettingsPopup.IsOpen
+            || e.StagingItem.Input is not MouseButtonEventArgs { ChangedButton: MouseButton.Left } mouse
+            || mouse.RoutedEvent != Mouse.PreviewMouseDownEvent
+            || playerSettingsContent.IsMouseOver
+            || !playerSettingsButton.IsVisible
+            || playerSettingsButton.InputHitTest(mouse.GetPosition(playerSettingsButton)) == null)
+        {
+            return;
+        }
+
+        // Popup の捕捉が解除される前に再生設定ボタンへの押下を消費し、同じ入力で開き直すのを防ぐ。
+        e.Cancel();
+        playerSettingsPopup.IsOpen = false;
+        playerSettingsButton.Focus();
+    }
+
+    private void PlayerSettingsPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && playerSettingsPopup.IsOpen)
+        {
+            e.Handled = true;
+            playerSettingsPopup.IsOpen = false;
+            playerSettingsButton.Focus();
+        }
+    }
+
+    private void PlayerVolumeInputCompleted(object sender, RoutedEventArgs e) => CompletePlayerVolumeInput(sender);
 
     private void PlayerVolumeKeyUp(object sender, KeyEventArgs e)
     {
@@ -71,26 +291,32 @@ public partial class PlaybackPanelView : UserControl
 
     private static void CompletePlayerVolumeInput(object sender)
     {
-        if (sender is Slider { DataContext: PlaybackPanelViewModel panel } slider)
+        if (sender is FrameworkElement { DataContext: PlaybackPanelViewModel panel })
         {
-            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateSource();
+            // 操作中の候補は双方向Bindingで反映済みです。終端では設定の確定だけを要求します。
             panel.CompleteVolumeAdjustment();
-            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
+            if (sender is Slider slider)
+            {
+                slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
+            }
         }
     }
 
     public event RoutedEventHandler PlaybackStarting;
     public event RoutedEventHandler PlaybackStarted;
     public Visibility OverlayVisibility { get => (Visibility)GetValue(OverlayVisibilityProperty); set => SetValue(OverlayVisibilityProperty, value); }
-    public PlayerPanelState EffectivePlayerPanelState { get => (PlayerPanelState)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
+    /// <summary>保存された開閉と拡大時の表示、プレイヤー面を表示できるかから決めた、実際の表示面です。</summary>
+    public PlayerPanelSurface EffectivePlayerPanelState { get => (PlayerPanelSurface)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
     public ICommand SettingsCommand { get => (ICommand)GetValue(SettingsCommandProperty); set => SetValue(SettingsCommandProperty, value); }
     /// <summary>WPFへの接続時に生成される外部プレーヤーの親HWNDを返します。未接続時はゼロです。</summary>
     public IntPtr PlayerHostHandle => externalPlayerHost.Handle;
 
-    /// <summary>外部プレーヤーの終了後、最終ウィンドウ終了時にUIスレッド上でホストを解放します。</summary>
+    /// <summary>最終ウィンドウ終了時に、大型再生面と外部プレーヤーのホストをUIスレッドで解放します。</summary>
     internal void DisposePlayerHost()
     {
         Dispatcher.VerifyAccess();
+        CloseNativeViewerAsync().ObserveFault("PlaybackViewer.Dispose");
+        viewerHwndHost.Dispose();
         externalPlayerHost.Dispose();
     }
     private PlaybackPanelViewModel PlaybackPanel => DataContext as PlaybackPanelViewModel ?? throw new InvalidOperationException("Playback panel DataContext is unavailable.");
@@ -116,6 +342,8 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelLoaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = false;
+        ConnectNativeViewer();
+        SetViewerWindow(Window.GetWindow(this));
         previousButtonGesture.Activate();
         ApplyPlaybackPanelDataContext(DataContext);
     }
@@ -123,16 +351,21 @@ public partial class PlaybackPanelView : UserControl
     private void PlaybackPanelUnloaded(object sender, RoutedEventArgs e)
     {
         isClosingOrClosed = true;
+        DisconnectNativeViewer();
+        SetViewerWindow(null);
+        playerSettingsPopup.IsOpen = false;
         EndSeekDrag();
         CancelPreviousButtonGesture();
-        ApplyPlaybackPanelVisualState(
-            subscribedPlaybackPanel?.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL) ?? false,
-            useTransitions: false);
+        bool compact = subscribedPlaybackPanel?.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL) ?? false;
         SubscribePlaybackPanel(null);
+        UpdatePracticeLoopAdorner(null);
+        ApplyViewerPresentation(null, compact, useTransitions: false);
     }
 
     private void PlaybackPanelDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        // Popup は閉じるまで操作を始めた DataContext を保持し、その音量を確定する。
+        playerSettingsPopup.IsOpen = false;
         // 終了は、替わった後のDataContextではなく、ドラッグの開始を伝えた再生パネルへ送ります。
         EndSeekDrag();
         if (IsLoaded)
@@ -151,10 +384,8 @@ public partial class PlaybackPanelView : UserControl
         }
         var playbackPanel = dataContext as PlaybackPanelViewModel;
         SubscribePlaybackPanel(playbackPanel);
-        ApplyPlaybackPanelState(
-            playbackPanel,
-            playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
-            useTransitions: false);
+        UpdatePracticeLoopAdorner(playbackPanel);
+        ApplyPlaybackPanelState(playbackPanel, useTransitions: false);
         ResetPanelImage();
         ApplyEmptyArtwork(showDefaultImage: dataContext != null);
         if (playbackPanel?.DisplayedChart != null)
@@ -171,6 +402,7 @@ public partial class PlaybackPanelView : UserControl
         }
         if (subscribedPlaybackPanel != null)
         {
+            ClearViewerBga();
             subscribedPlaybackPanel.PropertyChanged -= subscribedPropertyChangedHandler;
             subscribedPlaybackPanel.PlaybackStarting -= subscribedPlaybackStartingHandler;
             subscribedPlaybackPanel.PlaybackStarted -= subscribedPlaybackStartedHandler;
@@ -250,9 +482,17 @@ public partial class PlaybackPanelView : UserControl
         {
             return;
         }
-        if (e.PropertyName == nameof(PlaybackPanelViewModel.PlayerPanelState))
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.LoopStart)
+            or nameof(PlaybackPanelViewModel.LoopEnd)
+            or nameof(PlaybackPanelViewModel.IsPracticeLoopEnabled)
+            or nameof(PlaybackPanelViewModel.CurrentlyPlayingDuration))
         {
-            ApplyPlaybackPanelState(expectedPanel, expectedPanel.PlayerPanelState, useTransitions: true);
+            UpdatePracticeLoopAdorner(expectedPanel.ShowSeekBar ? expectedPanel : null);
+        }
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.PlayerPanelState)
+            or nameof(PlaybackPanelViewModel.PlayerPanelExpandedView))
+        {
+            ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
         }
         if (e.PropertyName == nameof(PlaybackPanelViewModel.UseExternalPanelImage)
             || e.PropertyName == nameof(PlaybackPanelViewModel.StagefilePath))
@@ -264,11 +504,29 @@ public partial class PlaybackPanelView : UserControl
         {
             RefreshArtwork(expectedPanel.DisplayedChart);
         }
-        if (e.PropertyName == nameof(PlaybackPanelViewModel.UsesUbMplay)
-            || e.PropertyName == nameof(PlaybackPanelViewModel.UsesLr2Body)
-            || e.PropertyName == nameof(PlaybackPanelViewModel.UsesBmiIdxView))
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.ControlsPlayerKind)
+            or nameof(PlaybackPanelViewModel.NowPlayingChart)
+            or nameof(PlaybackPanelViewModel.UsesUbMplay)
+            or nameof(PlaybackPanelViewModel.UsesLr2Body)
+            or nameof(PlaybackPanelViewModel.UsesBmiIdxView))
         {
-            ApplySelectedSurface(expectedPanel, expectedPanel.PlayerPanelState);
+            ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
+        }
+        if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlayback))
+        {
+            EndSeekDrag();
+            RefreshViewerData();
+        }
+        else if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlacement)
+            && ReferenceEquals(viewerPlayback, expectedPanel.ViewerPlayback))
+        {
+            RefreshViewerPlacement();
+        }
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar)
+            or nameof(PlaybackPanelViewModel.HasAcceptedViewerSession))
+        {
+            ApplyViewerPresentation(expectedPanel,
+                EffectivePlayerPanelState == PlayerPanelSurface.CompactImage, useTransitions: true);
         }
     }
 
@@ -282,20 +540,24 @@ public partial class PlaybackPanelView : UserControl
         && ReferenceEquals(expectedPanel, subscribedPlaybackPanel)
         && ReferenceEquals(sender, expectedPanel);
 
-    private void ApplyPlaybackPanelState(
-        PlaybackPanelViewModel playbackPanel,
-        PlayerPanelState requestedState,
-        bool useTransitions)
+    private void ApplyPlaybackPanelState(PlaybackPanelViewModel playbackPanel, bool useTransitions)
     {
-        ApplySelectedSurface(playbackPanel, requestedState);
-        ApplyPlaybackPanelVisualState(
-            EffectivePlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL),
-            useTransitions);
+        PlayerPanelSurface previous = EffectivePlayerPanelState;
+        ApplySelectedSurface(playbackPanel);
+        PlayerPanelSurface current = EffectivePlayerPanelState;
+        // 拡大時の表示がBMSプレイヤーの開閉と、プレイヤー面を表示していた・表示する開閉は、アニメーションを使わずに
+        // 最終状態へ切り替えます。再生の終了で譜面面が先に消えてから自動で閉じる場合も、題名の移動を見せません。
+        bool animate = useTransitions
+            && playbackPanel?.PlayerPanelExpandedView != PlayerPanelExpandedView.BMS_PLAYER
+            && previous != PlayerPanelSurface.PlayerSurface
+            && current != PlayerPanelSurface.PlayerSurface;
+        ApplyViewerPresentation(playbackPanel, current == PlayerPanelSurface.CompactImage, animate);
     }
 
-    private void ApplyPlaybackPanelVisualState(bool compact, bool useTransitions)
+    private void ApplyPlaybackPanelVisualState(bool compact, double targetHeight, bool useTransitions)
     {
-        if (useTransitions && appliedCompactPanelState == compact)
+        bool compactChanged = appliedCompactPanelState != compact;
+        if (useTransitions && !compactChanged && appliedPanelHeight == targetHeight)
         {
             return;
         }
@@ -308,7 +570,6 @@ public partial class PlaybackPanelView : UserControl
 
         StopPlaybackPanelTransition(blurEffect);
 
-        double targetHeight = compact ? CompactPanelHeight : ExpandedPanelHeight;
         double targetBlurRadius = compact ? 20d : 0d;
         Thickness targetTitleMargin = compact ? new Thickness(0d, 0d, 0d, -40d) : new Thickness(0d);
         double targetBannerOpacity = compact ? 1d : 0d;
@@ -318,8 +579,9 @@ public partial class PlaybackPanelView : UserControl
         gridBMSPlayerControlsBanner.Opacity = targetBannerOpacity;
         gridBMSPlayerControlsTitle2.Opacity = 1d;
         appliedCompactPanelState = compact;
+        appliedPanelHeight = targetHeight;
 
-        if (!useTransitions)
+        if (!useTransitions || !compactChanged)
         {
             return;
         }
@@ -552,11 +814,10 @@ public partial class PlaybackPanelView : UserControl
         }
     }
 
-    public void RestoreSelectedSurface() => ApplySelectedSurface(PlaybackPanel, PlaybackPanel.PlayerPanelState);
-    public void EnsureSelectedSurfaceAvailable()
-    {
-        ApplySelectedSurface(PlaybackPanel, PlaybackPanel.PlayerPanelState);
-    }
+    public void RestoreSelectedSurface() =>
+        ApplyPlaybackPanelState(PlaybackPanel, useTransitions: true);
+
+    public void EnsureSelectedSurfaceAvailable() => RestoreSelectedSurface();
 
     /// <summary>入力時の接続期間を捕捉し、受付後も同じ接続が生存する場合だけ面を選択します。</summary>
     internal Action CaptureBmsPlayerSurfaceRequest()
@@ -567,65 +828,44 @@ public partial class PlaybackPanelView : UserControl
         {
             if (IsCurrentPlaybackPanelSubscription(expectedPanel, subscriptionVersion, expectedPanel))
             {
-                TrySelectBmsPlayerSurface();
+                RequestPlayerSurface();
             }
         };
     }
 
-    public bool TrySelectBmsPlayerSurface() => PlaybackPanel.TrySelectPanelState(
-        PlayerPanelState.BMS_PLAYER,
-        IsBmsPlayerSurfaceAvailable(PlaybackPanel));
+    /// <summary>外部プレイヤーの面を表示できるときだけ、再生パネルの面の要求を渡します。内蔵プレイヤーの開閉は変えません。</summary>
+    public void RequestPlayerSurface() => PlaybackPanel.RequestExternalPlayerSurface(IsExternalPlayerSurfaceAvailable(PlaybackPanel));
 
-    private bool IsBmsPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel)
+    private static bool IsInternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
+        playbackPanel?.SupportsAbsoluteSeek == true
+        && playbackPanel.HasNowPlayingChart;
+
+    private bool IsExternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
+        externalPlayerHost?.IsEnabled == true
+        && playbackPanel?.HasAttachedWindowHost == true
+        && (playbackPanel.UsesBmiIdxView || (SupportsUbmplaySurface && playbackPanel.UsesUbMplay));
+
+    private void ApplySurfaceButtonAvailability(PlaybackPanelViewModel playbackPanel, bool bmsPlayerSurfaceAvailable)
     {
-        if (playbackPanel == null || externalPlayerHost == null || !externalPlayerHost.IsEnabled)
-        {
-            return false;
-        }
-
-        if (Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012) && playbackPanel.UsesUbMplay)
-        {
-            return false;
-        }
-
-        if (!Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012) && playbackPanel.UsesUbMplay)
-        {
-            return true;
-        }
-
-        if (playbackPanel.UsesLr2Body)
-        {
-            return false;
-        }
-
-        return playbackPanel.UsesBmiIdxView;
+        // 停止中は次回の方式を表示する。面を選べるのは実際のプレイヤーとホストも対応している場合だけ。
+        bool providesSurface = IsInternalPlayerSurfaceAvailable(playbackPanel)
+            || playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.BmiIdxView
+            || (SupportsUbmplaySurface && playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.Ubmplay);
+        buttonBMSPlayerControlsRotatePanelState.Visibility = providesSurface ? Visibility.Visible : Visibility.Collapsed;
+        buttonBMSPlayerControlsRotatePanelState.IsEnabled = providesSurface && bmsPlayerSurfaceAvailable;
     }
 
-    /// <summary>
-    /// Resolves a requested panel state to a surface that can be materialized by this view.
-    /// </summary>
-    /// <param name="requestedState">State requested by the playback panel owner.</param>
-    /// <param name="bmsPlayerSurfaceAvailable">Whether the BMS player surface is usable.</param>
-    /// <returns>The requested state with unavailable BMS surface selection removed.</returns>
-    internal static PlayerPanelState ResolveSurfaceState(
-        PlayerPanelState requestedState,
-        bool bmsPlayerSurfaceAvailable)
+    private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel)
     {
-        PlayerPanelState resolvedState = requestedState;
-        if (resolvedState.HasFlag(PlayerPanelState.BMS_PLAYER) && !bmsPlayerSurfaceAvailable)
-        {
-            resolvedState &= ~PlayerPanelState.BMS_PLAYER;
-        }
-        return resolvedState;
-    }
-
-    private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel, PlayerPanelState state)
-    {
-        PlayerPanelState resolvedState = ResolveSurfaceState(
-            state,
-            IsBmsPlayerSurfaceAvailable(playbackPanel));
-        EffectivePlayerPanelState = resolvedState;
-        if (resolvedState.HasFlag(PlayerPanelState.BMS_PLAYER))
+        bool externalAvailable = IsExternalPlayerSurfaceAvailable(playbackPanel);
+        bool playerSurfaceAvailable = externalAvailable || IsInternalPlayerSurfaceAvailable(playbackPanel);
+        ApplySurfaceButtonAvailability(playbackPanel, playerSurfaceAvailable);
+        PlayerPanelSurface surface = PlayerPanelSurfaces.Resolve(
+            playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
+            playbackPanel?.PlayerPanelExpandedView ?? PlayerPanelExpandedView.SOUND_ONLY,
+            playerSurfaceAvailable);
+        EffectivePlayerPanelState = surface;
+        if (externalAvailable && surface == PlayerPanelSurface.PlayerSurface)
         {
             ShowBmsPlayer();
         }
@@ -636,19 +876,19 @@ public partial class PlaybackPanelView : UserControl
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked(object sender = null, RoutedEventArgs e = null)
     {
-        if (isClosingOrClosed)
+        if (isClosingOrClosed || !buttonBMSPlayerControlsRotatePanelState.IsEnabled)
         {
             return;
         }
 
-        PlaybackPanel.RotatePanelState(IsBmsPlayerSurfaceAvailable(PlaybackPanel));
+        PlaybackPanel.ToggleExpandedView();
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked2(object sender, RoutedEventArgs e) => PlaybackPanel.ToggleCompactPanel();
     private void externalPlayerHostIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (DataContext is PlaybackPanelViewModel playbackPanel)
         {
-            ApplySelectedSurface(playbackPanel, playbackPanel.PlayerPanelState);
+            ApplyPlaybackPanelState(playbackPanel, useTransitions: true);
         }
     }
     private void gridBMSPlayerControlsNextButtonClicked(object sender, MouseButtonEventArgs e)
@@ -673,8 +913,15 @@ public partial class PlaybackPanelView : UserControl
     /// <summary>前曲ボタンのクリック回数を受け、単クリックの遅延判定または前曲への移動を開始します。</summary>
     internal void HandlePreviousButtonClick(int clickCount)
     {
-        if (DataContext is not PlaybackPanelViewModel viewModel)
+        if (DataContext is not PlaybackPanelViewModel viewModel || !viewModel.CanNavigatePlayback)
         {
+            return;
+        }
+        if (viewModel.UsesMbmplayNavigation)
+        {
+            StopPreviousButtonTimer();
+            previousButtonGesture.HandleDelayElapsed();
+            if (clickCount == 1) { viewModel.PreviousCommand.Execute(); }
             return;
         }
         PlaybackPreviousButtonAction action = previousButtonGesture.HandleClick(clickCount);
@@ -694,7 +941,7 @@ public partial class PlaybackPanelView : UserControl
     {
         StopPreviousButtonTimer();
         if (previousButtonGesture.HandleDelayElapsed() == PlaybackPreviousButtonAction.Restart
-            && DataContext is PlaybackPanelViewModel viewModel)
+            && DataContext is PlaybackPanelViewModel { CanControlPlaybackSession: true, UsesMbmplayNavigation: false } viewModel)
         {
             viewModel.RestartCommand.Execute();
         }
@@ -855,7 +1102,11 @@ public partial class PlaybackPanelView : UserControl
 
     private void gridBMSPlayerControlsShowInfoButtonClicked(object sender, RoutedEventArgs e)
     {
-        if (DataContext is PlaybackPanelViewModel viewModel && viewModel.UsesUbMplay)
+        if (DataContext is not PlaybackPanelViewModel { IsInfoAvailable: true } viewModel)
+        {
+            return;
+        }
+        if (viewModel.ControlsPlayerKind == PlaybackPlayerKind.Ubmplay)
         {
             viewModel.ShowInfoCommand.Execute();
         }
@@ -885,10 +1136,14 @@ public partial class PlaybackPanelView : UserControl
     /// <remarks>開始を伝えた再生パネルを保持し、DataContextが替わっても同じ相手へ終了を伝えられるようにします。</remarks>
     internal void SeekDragFromPoint(Point position)
     {
-        if (seekDragPlaybackPanel == null && DataContext is PlaybackPanelViewModel viewModel)
+        if (!sliderPlayer.IsEnabled || subscribedPlaybackPanel is not { ShowSeekBar: true } panel)
         {
-            seekDragPlaybackPanel = viewModel;
-            viewModel.BeginSeekDrag();
+            return;
+        }
+        if (seekDragPlaybackPanel == null)
+        {
+            seekDragPlaybackPanel = panel;
+            panel.BeginSeekDrag();
         }
         SeekFromPoint(position);
     }
@@ -907,7 +1162,8 @@ public partial class PlaybackPanelView : UserControl
     /// <remarks>範囲外はSliderの上下限へ丸めます。位置だけを変更し、再生状態の切替は<see cref="SeekDragFromPoint"/>と<see cref="EndSeekDrag"/>が担います。</remarks>
     internal void SeekFromPoint(Point position)
     {
-        if (sliderPlayer.Template.FindName("PART_Track", sliderPlayer) is not Track track)
+        if (!sliderPlayer.IsEnabled || subscribedPlaybackPanel is not { ShowSeekBar: true }
+            || sliderPlayer.Template?.FindName("PART_Track", sliderPlayer) is not Track track)
         {
             return;
         }

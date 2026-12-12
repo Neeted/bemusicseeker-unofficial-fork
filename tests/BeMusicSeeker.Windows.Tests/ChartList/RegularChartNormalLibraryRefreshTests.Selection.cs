@@ -14,7 +14,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class RegularChartNormalLibraryRefreshTests
 {
-    /// <summary>通常/専用一覧の実score配送で副選択だけを移し、主添字が不変でも選択識別とShift基点を復元します。16/128件で選択二件以外を実体化しません。</summary>
+    /// <summary>通常/専用一覧の実順位配送で副選択だけを移し、主添字が不変でも選択識別とShift基点を復元します。16/128件で選択二件以外を実体化しません。</summary>
     [TestMethod]
     [DataRow(16, false)]
     [DataRow(128, false)]
@@ -35,7 +35,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 ChartFile[] charts = fixture.Library.CaptureNormalLibraryChartSnapshot().BmsRows.ToArray();
                 AssertSelectedTokens(table, charts[0], charts[2]);
                 int realized = rows.RealizedRowCount;
-                fixture.Change(2, 40);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ChangeRankingsAsync((2, 40)), "selection ranking worker");
                 DeliverSelectionChanges(fixture);
                 Assert.AreEqual(0, table.SelectedIndex);
                 Assert.AreEqual(2, rows.IndexOfSelectionIdentity(charts[2].Token));
@@ -67,7 +67,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 table.HandleKeyDown(Key.Up, ModifierKeys.Shift);
                 ChartFile[] charts = fixture.Library.CaptureNormalLibraryChartSnapshot().BmsRows.ToArray();
                 AssertSelectedTokens(table, charts[2], charts[1]);
-                fixture.Change(removeAnchor ? 1 : 2, 1);
+                fixture.ReloadScores((removeAnchor ? 1 : 2, 1));
                 DeliverSelectionChanges(fixture);
                 ChartFile remaining = charts[removeAnchor ? 2 : 1];
                 AssertSelectedTokens(table, remaining);
@@ -76,7 +76,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 AssertSelectedTokens(table, remaining);
                 int clearedNotifications = 0;
                 table.SelectionChanged += (_, e) => { if (e.SelectedCount == 0) { clearedNotifications++; } };
-                fixture.Change(removeAnchor ? 2 : 1, 1);
+                fixture.ReloadScores((removeAnchor ? 2 : 1, 1));
                 DeliverSelectionChanges(fixture);
                 Assert.AreEqual(-1, table.SelectedIndex);
                 Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count);
