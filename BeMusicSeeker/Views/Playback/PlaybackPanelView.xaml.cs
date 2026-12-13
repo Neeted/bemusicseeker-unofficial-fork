@@ -77,12 +77,12 @@ public partial class PlaybackPanelView : UserControl
 
         // 開くときにだけ接続し、未使用の設定コマンドを画面表示だけで生成しない。
         playerSettingsPopup.DataContext = DataContext;
-        PlacePlayerSettingsPopup();
+        playerSettingsLayout.PrepareOpening(PlacePlayerSettingsPopup);
         playerSettingsPopup.IsOpen = true;
     }
 
     /// <summary>
-    /// 開く直前に、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、開く側と大きさの上限を固定します。
+    /// 開くときの最初の計測で、再生設定ボタンのあるモニターの作業領域とパネルの自然な大きさから外形を決め、開く側と大きさの上限を固定します。
     /// </summary>
     /// <remarks>
     /// 内容幅が変わるときは、ボタンを隠さず作業領域に収まるよう横位置だけを調整します。上限を超えた分はパネル内でスクロールできます。
@@ -220,8 +220,7 @@ public partial class PlaybackPanelView : UserControl
         }
 
         skin.MaxHeight = maxHeight;
-        // 開く前の範囲外の計測では、スキン欄の計測の無効化が祖先へ伝わらず、祖先が高さ制限前の希望寸法を保ったまま
-        // 次の計測を省きます。そのまま開くとスキン欄が広い枠の中央に置かれて上下に空白が残るため、メニューの内容まで無効化します。
+        // スキン欄の高さを変えた直後の再計測に新しい希望寸法を反映するため、外枠まで無効化する。
         for (DependencyObject node = skin; node is not null; node = VisualTreeHelper.GetParent(node))
         {
             if (node is UIElement element)
@@ -1175,4 +1174,28 @@ public partial class PlaybackPanelView : UserControl
     }
 
 
+}
+
+#nullable enable
+
+/// <summary>再生設定の内容がWPFのレイアウトに復帰してから、初回の配置に使う寸法を決めます。</summary>
+public sealed class PlaybackSettingsLayout : Decorator
+{
+    private Action? prepare;
+
+    /// <summary>開くたびに一度だけ、子を配置する前にその回の表示位置と寸法上限を決めます。</summary>
+    internal void PrepareOpening(Action place)
+    {
+        prepare = place;
+        InvalidateMeasure();
+    }
+
+    /// <summary>閉じたPopupでは計測が休止するため、表示時の最初の計測で子の制約を設定します。</summary>
+    protected override Size MeasureOverride(Size constraint)
+    {
+        Action? place = prepare;
+        prepare = null;
+        place?.Invoke();
+        return base.MeasureOverride(constraint);
+    }
 }

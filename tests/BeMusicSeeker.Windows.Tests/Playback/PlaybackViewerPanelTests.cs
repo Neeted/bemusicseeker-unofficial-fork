@@ -300,6 +300,92 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.AreEqual("300", greenText.Text);
     }
 
+    private readonly record struct SettingsLayout(Rect Bounds, double Limit);
+
+    /// <summary>停止中に内蔵とmBMplayを切り替えて設定を開き直し、前の方式の寸法で配置や高さが制限されないことを両方向で確認します。</summary>
+    [TestMethod]
+    public void PlayerSettingsReopenAtTheCurrentPlayersInitialSizeAndPosition()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
+        var external = new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, workspace.GetPath("mBMplay.exe"), arguments);
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            var window = new Window { Content = new Grid(), Width = 760, Height = 570, ShowInTaskbar = false };
+            scope.ShowAndWaitForContentRendered(window);
+            double pixel = 1d / VisualTreeHelper.GetDpi(window).DpiScaleY;
+            (SettingsLayout First, SettingsLayout Second) firstInternal = MeasureBoth(startInternal: true);
+            (SettingsLayout First, SettingsLayout Second) firstExternal = MeasureBoth(startInternal: false);
+            Assert.IsTrue(firstInternal.First.Bounds.Height > firstExternal.First.Bounds.Height + pixel);
+            AssertSame(firstInternal.First, firstExternal.Second, "mBMplayから内蔵");
+            AssertSame(firstExternal.First, firstInternal.Second, "内蔵からmBMplay");
+
+            void AssertSame(SettingsLayout expected, SettingsLayout actual, string context)
+            {
+                Assert.AreEqual(expected.Bounds.Height, actual.Bounds.Height, pixel, context);
+                Assert.AreEqual(expected.Bounds.Width, actual.Bounds.Width, pixel, context);
+                Assert.AreEqual(expected.Bounds.Top, actual.Bounds.Top, pixel, context);
+                Assert.AreEqual(expected.Bounds.Left, actual.Bounds.Left, pixel, context);
+                Assert.AreEqual(expected.Limit, actual.Limit, pixel, context);
+            }
+
+            (SettingsLayout First, SettingsLayout Second) MeasureBoth(bool startInternal)
+            {
+                Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+                PlaybackPanelViewModel panel = CreateViewerPanel(new FakeBmsPlayer(), new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_SMALL });
+                ISettingsDialogPlaybackRuntimePort runtime = panel;
+                var view = new PlaybackPanelView { DataContext = panel };
+                var popup = (Popup)view.FindName("playerSettingsPopup");
+                var button = (Button)view.FindName("playerSettingsButton");
+                var content = (Border)view.FindName("playerSettingsContent");
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                try
+                {
+                    Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                    window.Content = view;
+                    scope.TrackPopup(popup);
+                    return (OpenAndClose(startInternal), OpenAndClose(!startInternal));
+                }
+                finally
+                {
+                    popup.IsOpen = false;
+                    window.Content = null;
+                    ClosePanel(panel, view, previousDispatcher);
+                }
+
+                SettingsLayout OpenAndClose(bool useInternal)
+                {
+                    if (useInternal)
+                    {
+                        runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => new FakeBmsPlayer(), supportsBmson: true);
+                    }
+                    else
+                    {
+                        runtime.UseExternalProgramForNextPlayback(external);
+                    }
+
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Click(button);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(popup.IsOpen);
+                    Assert.AreEqual(useInternal, editor.IsVisible);
+                    var bounds = new Rect(new Point(popup.HorizontalOffset, popup.VerticalOffset), content.RenderSize);
+                    double limit = content.MaxHeight;
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void OnClosed(object? sender, EventArgs e) => closed.TrySetResult();
+                    popup.Closed += OnClosed;
+                    try
+                    {
+                        Click(button);
+                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(closed.Task, "player-settings-closed");
+                    }
+                    finally { popup.Closed -= OnClosed; }
+                    return new SettingsLayout(bounds, limit);
+                }
+            }
+        });
+    }
+
     /// <summary>開いた直後の再生設定メニューで、スキン欄の上下とメニューの末尾に1行分以上の空白がないことを表明します。</summary>
     /// <remarks>
     /// 作業領域で高さが制限されない場合はスキン欄が行ピッチの6行分、制限される場合は6行分未満で作業領域に収まることも確認します。

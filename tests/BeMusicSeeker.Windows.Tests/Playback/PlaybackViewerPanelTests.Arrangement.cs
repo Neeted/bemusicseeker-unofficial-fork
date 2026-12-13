@@ -302,7 +302,7 @@ public sealed partial class PlaybackViewerPanelTests
         RunArrangementFixture([PlaybackLaneMode.Beat7], chart, fixture =>
         {
             StartRow(fixture, 0);
-            var content = (Border)fixture.Popup.Child;
+            var content = (Border)fixture.View.FindName("playerSettingsContent");
             var scroll = (ScrollViewer)fixture.View.FindName("playerSettingsScroll");
             TextBox sequence = Named<TextBox>(fixture, "LeftSequence");
             Assert.IsTrue(sequence.IsVisible && sequence.IsEnabled);
