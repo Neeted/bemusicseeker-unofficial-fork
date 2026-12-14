@@ -913,27 +913,28 @@ public sealed partial class PlaybackViewerPanelTests
                 panel.CommitViewerPreferences(panel.ViewerPreferences with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-visibility-ready");
                 var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
-                AssertClockRead("viewer-visible-clock");
+                AssertClockRead("viewer-visible-clock", displayReads);
 
                 container.Visibility = Visibility.Collapsed;
                 AssertNoClockRead("viewer-ancestor-hidden");
                 container.Visibility = Visibility.Visible;
-                AssertClockRead("viewer-ancestor-shown");
+                AssertClockRead("viewer-ancestor-shown", displayReads);
 
                 window.WindowState = WindowState.Minimized;
                 AssertNoClockRead("viewer-minimized");
+                // WindowState の設定中に再開した時計の読取りも数えるため、復元前に回数を控えます。
+                int readsBeforeRestore = displayReads;
                 window.WindowState = WindowState.Normal;
-                AssertClockRead("viewer-window-restored");
+                AssertClockRead("viewer-window-restored", readsBeforeRestore);
 
                 container.Children.Remove(view);
                 AwaitViewerObservation(presentation, () => !view.IsLoaded, "viewer-unloaded");
                 AssertNoClockRead("viewer-disconnected");
                 container.Children.Add(view);
-                AssertClockRead("viewer-reconnected");
+                AssertClockRead("viewer-reconnected", displayReads);
 
-                void AssertClockRead(string stage)
+                void AssertClockRead(string stage, int before)
                 {
-                    int before = displayReads;
                     AwaitViewerObservation(window, () => view.IsLoaded && density.IsVisible && displayReads > before, stage);
                     AwaitViewerPresentation(view, stage + "-native", (scene, _) => scene.Data is { IsSupported: true });
                 }
