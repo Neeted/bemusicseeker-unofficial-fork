@@ -398,7 +398,8 @@ public sealed partial class PlaybackViewerPanelTests
     /// <summary>
     /// 小数倍率で譜面の原点が物理画素の途中にあるとき、ノーツ頭は同じ物理画素行の中のどの位置にあっても
     /// 揃えた行から上へ四捨五入した厚さの画素数で均一に描かれ、同時刻の小節線・小節番号と一緒に1行単位で動きます。
-    /// 頭の縁を補間する、原点を揃えない、厚さを偶数丸めする、注記だけを小数位置に残す誤りを検出します。
+    /// 小節番号と3種類のイベント注記も、最下描画行が対応線の最下行から1画素以内に収まります。
+    /// 頭の縁の補間、原点のずれ、厚さの偶数丸め、注記の小数位置への追従や線中央への配置を検出します。
     /// </summary>
     [TestMethod]
     [DataRow(1.25, 0.3f, 0.375f, 10.0)]
@@ -410,12 +411,18 @@ public sealed partial class PlaybackViewerPanelTests
             const int lane = 1;
             const int otherLane = 3;
             const int row = 130;
-            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(lane, 1)], measures: [new(1, SkinPoint(1))]);
+            var chart = new SkinProbe(PlaybackLaneMode.Beat7, [SkinTap(lane, 1)], measures: [new(1, SkinPoint(1))],
+                controls: [
+                    new(SkinPoint(1.12), PlaybackDisplayControlKind.Scroll, 1.5),
+                    new(SkinPoint(1.24), PlaybackDisplayControlKind.Stop, 0.5),
+                    new(SkinPoint(1.36), PlaybackDisplayControlKind.Bpm, 150),
+                ]);
             PlaybackChartViewerSettings settings = SkinProbe.Settings with
             {
                 Mode = PlaybackChartViewerMode.Time,
                 NoteSkin = PlaybackChartViewerNoteSkin.Simple,
                 NoteThickness = thickness,
+                EventLineThickness = 6,
             };
             int top = NearestEdge(originY * scale);
             int head = RoundedPixels(thickness, scale);
@@ -448,8 +455,26 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.AreEqual(0x1e1e1eu, first.At(otherX, bottom), "小節線の下は白鍵の背景です。");
             first.AssertLaneColors(chart, scale, [PlaybackChartViewerLanes.WhiteNote, 0xffffff]);
 
+            int left = NearestEdge(originX * scale) + NearestEdge(chart.Left * scale);
+            int right = left + NearestEdge(chart.Layout.Width * scale);
+            int marker = RoundedPixels(8, scale);
+            AssertLabelBottom("小節番号", bottom, otherX, 0xffffff, 0, left - marker);
+            AssertLabelBottom("SCROLL", bottom - RoundedPixels(24, scale), left - marker / 2, 0xffff00, 0, left - marker);
+            AssertLabelBottom("STOP", bottom - RoundedPixels(48, scale), left - marker / 2, 0xff00ff, 0, left - marker);
+            AssertLabelBottom("BPM", bottom - RoundedPixels(72, scale), right + marker / 2, 0x00ff00, right + marker, first.Frame.Width);
+
+            void AssertLabelBottom(string name, int edge, int lineX, uint color, int start, int end)
+            {
+                Assert.AreEqual(color, first.At(lineX, edge - 1), $"{name}の線がありません。");
+                Assert.AreNotEqual(color, first.At(lineX, edge), $"{name}の線の下端がずれています。");
+                // 各注記は24 DIP間隔。文字欄の下半分から隣の注記に届かない範囲で最下行を探します。
+                int last = Enumerable.Range(edge - 6, 16).LastOrDefault(
+                    y => Enumerable.Range(start, end - start).Any(x => first.At(x, y) != 0), -1);
+                Assert.IsTrue(Math.Abs(last - (edge - 1)) <= 1, $"{name}の最下行は{last}、線は{edge - 1}です。");
+            }
+
             SkinPixels moved = chart.Render(chart.TimeAtRow(row + 1.375, scale, settings), settings, scale, originY, originX);
-            var moving = new Int32Rect(0, top + row - 60, first.Frame.Width, 66);
+            var moving = new Int32Rect(0, top, first.Frame.Width, row + 6);
             Assert.IsTrue(first.EqualsShifted(moved, moving, 1), "頭・小節線・小節番号はそろって1行下へ移ります。");
         });
     }

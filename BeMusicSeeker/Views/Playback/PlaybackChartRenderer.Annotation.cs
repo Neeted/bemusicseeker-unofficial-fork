@@ -11,7 +11,6 @@ namespace BeMusicSeeker.Views;
 
 internal sealed partial class PlaybackChartRenderer
 {
-    private const double LabelGap = PlaybackChartViewerAnnotationAt.Height;
     private const int AnnotationCacheLimit = 512;
 
     private readonly Dictionary<(PlaybackChartViewerMarkKind Kind, double Value), DrawnLabel> annotationText = [];
@@ -43,10 +42,10 @@ internal sealed partial class PlaybackChartRenderer
                     }
 
                     // 文字は線と同じ物理画素行に揃えて一緒に動かし、譜面の上下端では枠で切ります。
-                    double y = PhysicalRow(line.Y) / dpi.DpiScaleY - LabelGap / 2;
+                    double bottom = PhysicalRow(line.Y) / dpi.DpiScaleY;
                     if (isRight)
                     {
-                        DrawLabel(Annotation(PlaybackChartViewerMarkKind.Bpm, line.BpmOrStop.GetValueOrDefault(), BpmColor), edge, y);
+                        DrawLabel(Annotation(PlaybackChartViewerMarkKind.Bpm, line.BpmOrStop.GetValueOrDefault(), BpmColor), edge, bottom);
                         continue;
                     }
 
@@ -69,7 +68,7 @@ internal sealed partial class PlaybackChartRenderer
                     void DrawLeft(DrawnLabel label, ref double rightEdge)
                     {
                         rightEdge -= label.Width;
-                        DrawLabel(label, rightEdge, y);
+                        DrawLabel(label, rightEdge, bottom);
                         rightEdge -= 3;
                     }
                 }
@@ -121,10 +120,13 @@ internal sealed partial class PlaybackChartRenderer
             throw new InvalidOperationException("注記の書式が準備されていません。");
         }
 
-        IDWriteTextLayout text = textFactory.CreateTextLayout(value, annotationFormat, 8192, (float)LabelGap);
+        IDWriteTextLayout text = textFactory.CreateTextLayout(value, annotationFormat, 8192, (float)PlaybackChartViewerAnnotationAt.Height);
         try
         {
-            return new DrawnLabel(text, text.Metrics.Width, color);
+            TextMetrics metrics = text.Metrics;
+            // 下側のはみ出し量は、レイアウト枠の内側に余白があると負になります。
+            float inkBottom = metrics.LayoutHeight + text.OverhangMetrics.Bottom;
+            return new DrawnLabel(text, metrics.Width, inkBottom, color);
         }
         catch
         {
@@ -133,8 +135,8 @@ internal sealed partial class PlaybackChartRenderer
         }
     }
 
-    private void DrawLabel(DrawnLabel label, double x, double y)
-        => target.DrawTextLayout(new Vector2((float)x, (float)y), label.Layout, solidBrushes[label.Color]);
+    private void DrawLabel(DrawnLabel label, double x, double bottom)
+        => target.DrawTextLayout(new Vector2((float)x, (float)(bottom - label.InkBottom)), label.Layout, solidBrushes[label.Color]);
 
     private void ClearAnnotations()
     {
@@ -153,5 +155,5 @@ internal sealed partial class PlaybackChartRenderer
         textFactory?.Dispose();
     }
 
-    private readonly record struct DrawnLabel(IDWriteTextLayout Layout, float Width, int Color);
+    private readonly record struct DrawnLabel(IDWriteTextLayout Layout, float Width, float InkBottom, int Color);
 }
