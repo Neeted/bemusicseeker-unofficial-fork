@@ -118,11 +118,6 @@ public partial class PlaybackPanelView
         viewerNotice = default;
     }
 
-    private static void ViewerOverlayVisibilityChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (sender is PlaybackPanelView { IsLoaded: true } view) { view.UpdateNativeViewerVisibility(); }
-    }
-
     private void ViewerHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateNativeViewerVisibility();
 
     private void ViewerBgaVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)

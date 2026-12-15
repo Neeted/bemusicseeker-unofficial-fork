@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -686,7 +685,8 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, viewModel.PlaybackPanel.PlayerPanelState);
                     var host = (ExternalPlayerHwndHost)panel.FindName("externalPlayerHost");
                     Assert.AreEqual(Visibility.Collapsed, host.Visibility);
-                    Assert.IsNotNull(BindingOperations.GetMultiBindingExpression(host, UIElement.VisibilityProperty));
+                    Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(host.Handle));
+                    Assert.IsFalse(TestWindowPresentationScope.IsNativeWindowVisible(host.Handle));
                     Assert.AreEqual(Visibility.Visible, ((Grid)panel.FindName("gridPlayerTitle")).Visibility);
                     Assert.AreEqual("Ready対象", ((TextBlock)panel.FindName("gridBMSPlayerControlsTitle")).Text);
                 }

@@ -728,18 +728,9 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
-          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted">
-            <v:PlaybackPanelView.Style>
-              <Style TargetType="{x:Type v:PlaybackPanelView}">
-                <Setter Property="OverlayVisibility" Value="{Binding PlaybackOverlayVisibility, ElementName=window}" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsVisible, ElementName=initialSetupLanguageDialog}" Value="True">
-                    <Setter Property="OverlayVisibility" Value="Visible" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </v:PlaybackPanelView.Style>
-          </v:PlaybackPanelView>
+          <v:PlaybackPanelView x:Name="playbackPanelView" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted"
+                               OverlayVisibility="{Binding IsVisible, ElementName=initialSetupLanguageDialog, Converter={StaticResource booleanToVisibilityCollapsedConverter}}"
+                               ModalWindowVisibility="{Binding PlaybackOverlayVisibility, ElementName=window}" />
           <Border x:Name="mainTableToolbar" BorderThickness="0" Grid.Row="1" Grid.ColumnSpan="1" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}">
             <DockPanel>
               <ComboBox Style="{StaticResource App.Canonical.CompactComboBoxStyle}" DockPanel.Dock="Right" Margin="0,0,4,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="{Binding PlayHistory.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Width="180" FontSize="12" ItemsSource="{Binding PlayHistory.DisplayTargets}" SelectedValue="{Binding PlayHistory.SelectedDisplayTargetIdentity, Mode=TwoWay}" SelectedValuePath="Identity" DisplayMemberPath="DisplayName" />

@@ -3,7 +3,6 @@
   <UserControl.Resources>
     <FontFamily x:Key="LigatureSymbols">/BeMusicSeeker;component/Assets/Fonts/#LigatureSymbols</FontFamily>
     <FontFamily x:Key="Commodore">/BeMusicSeeker;component/Assets/Fonts/#Commodore 64 Rounded</FontFamily>
-    <v:externalPlayerHostVisibilitiesConverter x:Key="externalPlayerHostVisibilitiesConverter" />
     <v:expandedViewToStringConverter x:Key="expandedViewToStringConverter" />
     <v:panelStateToStringConverter2 x:Key="panelStateToStringConverter2" />
     <v:expandedViewToTooltipConverter x:Key="expandedViewToTooltipConverter" />
@@ -125,16 +124,7 @@
         <Border Name="gridBMSPlayerControlsBanner" BorderThickness="0" BorderBrush="{DynamicResource App.BorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="302" Height="80" Margin="0" Opacity="0" />
       </Grid>
       <Grid Name="gridExternalPlayerHost">
-        <v:ExternalPlayerHwndHost x:Name="externalPlayerHost" ClipToBounds="True" VerticalAlignment="Bottom" HorizontalAlignment="Center" MinWidth="587" Height="256" MaxHeight="256" Margin="0" IsEnabledChanged="externalPlayerHostIsEnabledChanged">
-          <UIElement.Visibility>
-            <MultiBinding Converter="{StaticResource externalPlayerHostVisibilitiesConverter}" Mode="OneWay">
-              <Binding Path="OverlayVisibility" ElementName="playbackPanelView" />
-              <Binding Path="IsEnabled" ElementName="externalPlayerHost" />
-              <Binding Path="HasNowPlayingChart" />
-              <Binding RelativeSource="{RelativeSource Self}" />
-            </MultiBinding>
-          </UIElement.Visibility>
-        </v:ExternalPlayerHwndHost>
+        <v:ExternalPlayerHwndHost x:Name="externalPlayerHost" ClipToBounds="True" VerticalAlignment="Bottom" HorizontalAlignment="Center" MinWidth="587" Height="256" MaxHeight="256" Margin="0" Visibility="Collapsed" IsEnabledChanged="externalPlayerHostIsEnabledChanged" />
       </Grid>
       <Grid x:Name="gridInternalPlayerHost" ClipToBounds="True" Visibility="Collapsed" TargetUpdated="ViewerLayerBindingUpdated">
         <Border x:Name="viewerOuterBackground" Background="Black" IsHitTestVisible="False" />

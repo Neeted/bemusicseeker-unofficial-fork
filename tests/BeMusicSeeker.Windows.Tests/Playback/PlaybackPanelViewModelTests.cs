@@ -1671,7 +1671,7 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>親ホストの接続までは面切替を無効にし、保存した要求面を保持します。接続後は停止中でも面を選べ、再生・overlay・切離しと再接続で同じ子HWNDの物理寸法と選択面を保ちます。</summary>
+    /// <summary>親ホストの接続までは面切替を無効にし、保存した要求面を保持します。接続後は停止中でも面を選べ、再生・画面内の重ね合わせ・別窓・切離しと再接続で同じ子HWNDの物理寸法と選択面を保ちます。</summary>
     /// <remarks>実Windowのcompiled controlと子HWNDを使い、外部プロセスとそのウィンドウ操作は既存窓口で代替します。</remarks>
     [TestMethod]
     [DoNotParallelize]
@@ -1738,6 +1738,7 @@ public sealed class PlaybackPanelViewModelTests
                     window.UpdateLayout();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(Visibility.Visible, host.Visibility);
+                    AssertHostVisibility(true);
                     DpiScale dpi = VisualTreeHelper.GetDpi(host);
                     Rect rectangle = ExternalPlayerHostObservation.GetRectangle(handle);
                     Assert.AreEqual(587d, rectangle.Width, 1d);
@@ -1747,20 +1748,38 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.AreEqual(bodyOrigin.X + body.ActualWidth * dpi.DpiScaleX / 2d, rectangle.X + rectangle.Width / 2d, 1d);
                     Assert.AreEqual(bodyOrigin.Y + body.ActualHeight * dpi.DpiScaleY, rectangle.Bottom, 1d);
 
-                    foreach (Visibility overlay in new[] { Visibility.Visible, Visibility.Hidden, Visibility.Collapsed })
+                    // 片方でも退避中なら隠し、両方が解除されたら手動の面復元をせずに再表示します。
+                    AssertHost(Visibility.Collapsed, Visibility.Visible, false);
+                    AssertHost(Visibility.Collapsed, Visibility.Collapsed, true);
+                    AssertHost(Visibility.Visible, Visibility.Collapsed, false);
+                    AssertHost(Visibility.Visible, Visibility.Visible, false);
+                    AssertHost(Visibility.Hidden, Visibility.Visible, false);
+                    AssertHost(Visibility.Hidden, Visibility.Hidden, true);
+                    AssertHost(Visibility.Visible, Visibility.Visible, false);
+                    AssertHost(Visibility.Visible, Visibility.Collapsed, false);
+                    AssertHost(Visibility.Collapsed, Visibility.Collapsed, true);
+
+                    void AssertHost(Visibility overlay, Visibility modal, bool visible)
                     {
                         view.OverlayVisibility = overlay;
-                        if (overlay != Visibility.Visible)
-                        {
-                            // MainWindowのOverlay終了入口は、選択面を復元してから通常表示へ戻します。
-                            view.RestoreSelectedSurface();
-                        }
+                        view.ModalWindowVisibility = modal;
                         window.UpdateLayout();
                         TestUiDispatcherHost.ProcessQueuedPresentation();
-                        Assert.AreEqual(overlay == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible, host.Visibility);
+                        Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
+                        Assert.AreEqual(visible ? Visibility.Visible : Visibility.Collapsed, host.Visibility);
+                        AssertHostVisibility(visible);
+                    }
+
+                    void AssertHostVisibility(bool visible)
+                    {
+                        // 配置確定後に保留されている入力も消化し、WPFと子HWNDの両方の表示を確認します。
+                        TestUiDispatcherHost.ProcessQueuedBackground();
+                        Assert.AreEqual(visible, host.IsVisible);
                         Assert.AreEqual(handle, host.Handle);
                         Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle));
+                        Assert.AreEqual(visible, TestWindowPresentationScope.IsNativeWindowVisible(handle));
                     }
+
                     // E3: 外部プレイヤーの面を表示中に閉じても、アニメーションを使わず最終状態へ切り替わります。
                     panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
                     Assert.AreEqual(PlayerPanelSurface.CompactImage, view.EffectivePlayerPanelState);
@@ -1770,13 +1789,15 @@ public sealed class PlaybackPanelViewModelTests
                     Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
                     Assert.IsFalse(IsPanelAnimated(view), "プレイヤー面を表示する開く操作は即時です。");
 
+                    // 退避中に題名へ切り替わった場合は、別窓を閉じても外部面を再表示しません。
+                    view.ModalWindowVisibility = Visibility.Visible;
                     panel.ToggleExpandedView();
+                    view.ModalWindowVisibility = Visibility.Collapsed;
                     window.UpdateLayout();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, settings.PlayerPanelExpandedView);
                     Assert.AreEqual(Visibility.Collapsed, host.Visibility);
-                    Assert.AreEqual(handle, host.Handle);
-                    Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle));
+                    AssertHostVisibility(false);
 
                     panel.ToggleExpandedView();
                     panel.PlayerPanelState = PlayerPanelState.TITLE_SMALL;

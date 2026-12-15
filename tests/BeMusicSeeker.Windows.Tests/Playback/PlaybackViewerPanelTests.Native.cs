@@ -19,7 +19,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaybackViewerPanelTests
 {
-    /// <summary>大型の実提示は時計に沿ってノーツを動かし、リサイズ、一時停止、オーバーレイの後も現在位置を描きます。曲替え・停止・終端では旧曲の面を残しません。</summary>
+    /// <summary>大型の実提示は別窓の背後でも時計に沿ってノーツとBGAを更新し、一時停止、リサイズ、画面内の重ね合わせの後も現在位置を描きます。曲替え・停止・終端では旧曲の面を残しません。</summary>
     [TestMethod]
     public void NativeViewerPresentsCurrentNotesAcrossResizePauseHideAndSongSwitch()
     {
@@ -32,8 +32,14 @@ public sealed partial class PlaybackViewerPanelTests
             Mode = PlaybackChartViewerMode.Time,
             NoteSkin = PlaybackChartViewerNoteSkin.Simple,
         };
+        const string red = "present-red.png";
+        const string blue = "present-blue.png";
+        WriteBgaImage(workspace.GetPath(red), _ => Colors.Red);
+        WriteBgaImage(workspace.GetPath(blue), _ => Colors.Blue);
         PlaybackChart MakeChart(string path, int lane) => CreateChart(path, path,
-            _ => new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, [SkinTap(lane, noteTime)], [], []));
+            _ => new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, [SkinTap(lane, noteTime)], [], []),
+            createBgaTimeline: _ => new PlaybackBgaTimeline(true,
+                [new(TimeSpan.Zero, red), new(TimeSpan.FromSeconds(0.2), blue), new(TimeSpan.FromSeconds(0.4), red)], [], []));
 
         var clockSource = new ManualPlaybackTimestamp();
         PlaybackChart firstChart = MakeChart(firstPath, 1);
@@ -53,7 +59,9 @@ public sealed partial class PlaybackViewerPanelTests
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
                 Chart = noteSettings,
-                ShowBga = false,
+                ShowBga = true,
+                BgaAspect = PlaybackViewerBgaAspect.Square,
+                BgaPosition = PlaybackViewerBgaPosition.Right,
                 SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                 OuterBackgroundTransparency = 0,
             });
@@ -64,6 +72,7 @@ public sealed partial class PlaybackViewerPanelTests
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 500 };
             var window = new Window { Content = view, Width = 760, Height = 570 };
             var chart = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
+            var bga = (FrameworkElement)view.FindName("viewerBgaSurface");
             var hwndHost = (PlaybackViewerHwndHost)view.FindName("viewerHwndHost");
             try
             {
@@ -72,8 +81,11 @@ public sealed partial class PlaybackViewerPanelTests
                 PlaybackViewerPlayback first = StartAt(0);
                 AdvanceClock(0.10);
                 BitmapSource earlier = At(first, 0.10, "最初のノーツ提示");
+                AwaitBgaPixels(view, bga, "別窓を開く前の赤いBGA", [new(3, Colors.Red)]);
+                view.ModalWindowVisibility = Visibility.Visible;
                 AdvanceClock(0.18);
-                BitmapSource later = At(first, 0.28, "時計を進めた後の提示");
+                BitmapSource later = At(first, 0.28, "別窓を開いて時計を進めた後の提示");
+                AwaitBgaPixels(view, bga, "別窓の背後で更新した青いBGA", [new(3, Colors.Blue)]);
                 Assert.IsTrue(IsWhiteNote(earlier, 1, 0.10));
                 Assert.IsFalse(IsWhiteNote(earlier, 1, 0.28));
                 Assert.IsTrue(IsWhiteNote(later, 1, 0.28));
@@ -84,6 +96,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(panel.IsPaused);
                 AdvanceClock(0.17);
                 BitmapSource paused = At(first, 0.28, "一時停止中の提示");
+                AwaitBgaPixels(view, bga, "一時停止中の青いBGA", [new(3, Colors.Blue)]);
                 Assert.IsFalse(new SkinPixels(paused).DiffersFrom(new SkinPixels(later), ViewerPixelBounds(view, chart)));
 
                 window.Width += 100;
@@ -101,7 +114,9 @@ public sealed partial class PlaybackViewerPanelTests
                 AdvanceClock(0.18);
                 view.OverlayVisibility = Visibility.Collapsed;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                BitmapSource restored = At(first, 0.46, "オーバーレイからの復帰");
+                BitmapSource restored = At(first, 0.46, "別窓を開いたまま画面内の重ね合わせから復帰");
+                AwaitBgaPixels(view, bga, "復帰時の現在位置の赤いBGA", [new(3, Colors.Red)]);
+                view.ModalWindowVisibility = Visibility.Collapsed;
                 Assert.IsTrue(IsWhiteNote(restored, 1, 0.46));
                 Assert.IsFalse(IsWhiteNote(restored, 1, 0.28));
 

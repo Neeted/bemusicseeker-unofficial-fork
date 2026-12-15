@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -27,7 +26,13 @@ public partial class PlaybackPanelView : UserControl
     private const double ExpandedPanelHeight = 286d;
     private static readonly bool SupportsUbmplaySurface =
         !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
-    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, ViewerOverlayVisibilityChanged));
+
+    /// <summary>同じ画面内の重ね合わせの表示状態を受け取ります。</summary>
+    public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(
+        nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, PlaybackOcclusionChanged));
+    /// <summary>独立したモーダル窓の表示状態を受け取ります。</summary>
+    public static readonly DependencyProperty ModalWindowVisibilityProperty = DependencyProperty.Register(
+        nameof(ModalWindowVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, PlaybackOcclusionChanged));
     public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelSurface), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelSurface.TitleImage));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
     private readonly PlaybackPreviousButtonGesture previousButtonGesture = new();
@@ -303,7 +308,10 @@ public partial class PlaybackPanelView : UserControl
 
     public event RoutedEventHandler PlaybackStarting;
     public event RoutedEventHandler PlaybackStarted;
+    /// <summary>画面内に重ねて表示する間は、内蔵・外部とも子ウィンドウを隠します。</summary>
     public Visibility OverlayVisibility { get => (Visibility)GetValue(OverlayVisibilityProperty); set => SetValue(OverlayVisibilityProperty, value); }
+    /// <summary>独立したモーダル窓の表示中は、埋め込み外部プレイヤーだけを隠します。</summary>
+    public Visibility ModalWindowVisibility { get => (Visibility)GetValue(ModalWindowVisibilityProperty); set => SetValue(ModalWindowVisibilityProperty, value); }
     /// <summary>保存された開閉と拡大時の表示、プレイヤー面を表示できるかから決めた、実際の表示面です。</summary>
     public PlayerPanelSurface EffectivePlayerPanelState { get => (PlayerPanelSurface)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
     public ICommand SettingsCommand { get => (ICommand)GetValue(SettingsCommandProperty); set => SetValue(SettingsCommandProperty, value); }
@@ -796,21 +804,24 @@ public partial class PlaybackPanelView : UserControl
         ClearArtwork();
         if (showDefaultImage) { ApplyPanelImage(); }
     }
-    private void ShowBmsPlayer() => RestoreVisibilityBinding(externalPlayerHost, Visibility.Visible);
-    private void CollapseBmsPlayer() => RestoreVisibilityBinding(externalPlayerHost, Visibility.Collapsed);
-    private static void RestoreVisibilityBinding(UIElement element, Visibility visibility)
-    {
-        if (element == null)
-        {
-            return;
-        }
 
-        MultiBinding binding = BindingOperations.GetMultiBindingExpression(element, UIElement.VisibilityProperty)?.ParentMultiBinding;
-        element.Visibility = visibility;
-        if (binding != null)
-        {
-            BindingOperations.SetBinding(element, UIElement.VisibilityProperty, binding);
-        }
+    private static void PlaybackOcclusionChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not PlaybackPanelView { IsLoaded: true } view || view.isClosingOrClosed) { return; }
+
+        view.UpdateExternalPlayerVisibility(view.subscribedPlaybackPanel);
+        if (e.Property == OverlayVisibilityProperty) { view.UpdateNativeViewerVisibility(); }
+    }
+
+    private void UpdateExternalPlayerVisibility(PlaybackPanelViewModel playbackPanel)
+    {
+        // 退避前の可視値ではなく、解除時点の選択・接続・再生対象から表示を決め直します。
+        externalPlayerHost.Visibility = EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface
+            && IsExternalPlayerSurfaceAvailable(playbackPanel)
+            && playbackPanel.HasNowPlayingChart
+            && OverlayVisibility != Visibility.Visible
+            && ModalWindowVisibility != Visibility.Visible
+                ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void RestoreSelectedSurface() =>
@@ -864,14 +875,7 @@ public partial class PlaybackPanelView : UserControl
             playbackPanel?.PlayerPanelExpandedView ?? PlayerPanelExpandedView.SOUND_ONLY,
             playerSurfaceAvailable);
         EffectivePlayerPanelState = surface;
-        if (externalAvailable && surface == PlayerPanelSurface.PlayerSurface)
-        {
-            ShowBmsPlayer();
-        }
-        else
-        {
-            CollapseBmsPlayer();
-        }
+        UpdateExternalPlayerVisibility(playbackPanel);
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked(object sender = null, RoutedEventArgs e = null)
     {
