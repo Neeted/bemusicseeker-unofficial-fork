@@ -1123,7 +1123,7 @@
   "About_original_credit": "Original work: Copyright © 2018 ribbit.xyz",
   "About_fork_credit": "Fork modifications: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ",
   "About_mit_license_link": "MIT ライセンスを表示",
-  "About_ffmpeg_license_link": "FFmpeg のライブラリ（© FFmpeg contributors）を LGPL 2.1 以降の条件で使用しています。ライセンス本文は third_party/licenses/03-LGPL-2.1.txt にあります。入手したアプリと同じタグの GitHub リリースの Assets から ffmpeg-9.1-source.zip をダウンロードしてください。",
+  "About_ffmpeg_license_link": "FFmpeg のライブラリ（© FFmpeg contributors）を LGPL 2.1 以降の条件で使用しています。ライセンス本文は third_party/licenses/03-LGPL-2.1.txt にあります。対応ソースは、入手したアプリと同じタグの GitHub リリースにある Source code (zip) の third_party/ffmpeg/ にあります。",
   "About_links": "リンク",
   "About_project_link": "プロジェクトページ",
   "About_original_site_link": "オリジナルサイト",

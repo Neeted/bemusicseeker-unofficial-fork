@@ -188,24 +188,18 @@ pwsh -NoProfile -File scripts/release.ps1 -CreateDraft -DistributionCatalog "$ca
 
 既定では通常版と、候補にある場合はメタデータ同梱版のアプリZIPを配信します。`-MetadataBundleOnly` を指定すると、`full` で検証した候補から同梱版だけを選びます。メタデータの更新で利用者の手元の再解析を減らしたい版などに使います。通常版は同梱版の内容一致を確かめる基準として候補に残ります。`update.json` には選んだアプリZIPを順に載せ、[v3.1.0.0以前のアプリとの互換](../integration/portable-update.md#v3100以前のアプリとの互換)のため並び順で `kind` を付けます。同じ版の `-CreateDraft` と `-PublishDraft` には同じ指定を使います。
 
-FFmpegのDLLを含む各Releaseには、選んだアプリZIPと共に、対応するソース資産 `ffmpeg-9.1-source.zip` を1点添付します。メタデータ同梱版のみのReleaseとプレビュー版にも同じ条件を適用します。下書きの作成時は、リリースノートの先頭にそのタグのソース資産への案内段落を置きます。各アプリZIPにはDLL、ライセンス本文、権利表示、取得案内を収録します。
+Releaseの資産は、選んだアプリZIPだけです。アプリZIPにはFFmpegのDLL、ライセンス本文、権利表示と対応ソースの取得案内を収録します。
 
-ソース資産は、目録とツリーの照合を終えた候補の生成元コミット（`SourceCommit`）から `git archive` で作成します。[署名を確認した上流の原本と再ビルド手順](../../../third_party/ffmpeg/README.md)、[映像ブリッジのソースとビルド手順](../../../native/VideoBridge)、プロジェクトのライセンス、LGPL本文、MinGW-w64の権利表示をリポジトリと同じ配置で収録します。リリース処理は、ソースZIP内の上流原本のSHA-256を既知の値と照合します。FFmpegの更新時は、対応する原本、ビルド条件、配布DLL、ハッシュ、資産名と取得案内を同じ変更で更新します。過去の版では各タグのReleaseから、その版に対応する資産を取得できます。[FFmpegの配布案内](https://ffmpeg.org/legal.html)、[LGPL 2.1第4条・第6条](../../../third_party/licenses/03-LGPL-2.1.txt)。
+FFmpegの対応ソースは、GitHubが各タグのReleaseに自動で付ける `Source code (zip)` と `Source code (tar.gz)` で提供します。タグのツリーには、[署名を確認した上流の原本と再ビルド手順](../../../third_party/ffmpeg/README.md)、[映像ブリッジのソースとビルド手順](../../../native/VideoBridge)、プロジェクトのライセンス、LGPL本文、MinGW-w64の権利表示が含まれます。これらのファイルは `export-ignore` の対象にしません。テストデータも除外せず、リポジトリ全体をそのまま収録します。
+
+すべてのモードで、候補の照合に続き、生成元コミット（`SourceCommit`）のツリーに上記の対応ソースが揃い、上流原本のSHA-256が既知の値と一致することを確認します。満たさなければ、タグ・コミット・Releaseの操作より前に停止します。FFmpegの更新時は、対応する原本、ビルド条件、配布DLL、ハッシュ、取得案内を同じ変更で更新します。過去の版の対応ソースは、各タグのReleaseから取得できます。[FFmpegの配布案内](https://ffmpeg.org/legal.html)、[LGPL 2.1第4条・第6条](../../../third_party/licenses/03-LGPL-2.1.txt)。
 
 | 操作 | 処理と照合 |
 | --- | --- |
-| `-CreateDraft` | 配信するアプリZIPから公開メタデータとPages HTMLを生成し、生成物だけをコミットする。HEADへ正式タグを付け、タグだけを送信して下書きを作成し、アプリZIPとソース資産を照合する。 |
-| `-PublishDraft` | HEADとローカル・リモートタグ、公開メタデータとローカルのアプリZIPの版・名前・サイズ・SHA-256を照合する。アプリZIPとソース資産の集合・名前・サイズ・SHA-256をGitHub上の資産に照合する。公開mainがHEADの祖先であることを確認し、Release公開、公開後の資産照合、mainへの通常送信、リモートブランチとの一致確認の順に進める。 |
+| `-CreateDraft` | 配信するアプリZIPから公開メタデータとPages HTMLを生成し、生成物だけをコミットする。HEADへ正式タグを付け、タグだけを送信して下書きを作成し、アプリZIPを照合する。 |
+| `-PublishDraft` | HEADとローカル・リモートタグ、公開メタデータとローカルのアプリZIPの版・名前・サイズ・SHA-256を照合する。アプリZIPの集合・名前・サイズ・SHA-256をGitHub上の資産に照合する。公開mainがHEADの祖先であることを確認し、Release公開、公開後の資産照合、mainへの通常送信、リモートブランチとの一致確認の順に進める。 |
 
-本文の先頭は、次の1行を独立した段落にします。`{tag}` には、当該ReleaseのタグをURLのパス成分としてエンコードした値が入ります。
-
-```markdown
-[FFmpeg 9.1 対応ソース (LGPL-2.1-or-later)](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/download/{tag}/ffmpeg-9.1-source.zip)
-```
-
-案内だけの本文は行末の改行を省略できます。本文が続く場合は空行で区切ります。改行にはLFとCRLFを使えます。タイトルと案内段落の後の本文はGitHub上で編集できます。`-CreateDraft` の再実行は、先頭が正しい場合は元の本文をそのまま保ちます。案内の欠落や変更があれば、元の本文をすべて残して先頭に正しい案内段落を追加します。プレビューの作成・再同期でも同じ規則を適用します。
-
-`-PublishDraft` は公開直前と公開直後、既公開の再実行で、そのタグの案内段落が先頭にあることを確認します。先頭の案内が異なる場合はその時点で停止し、公開前なら下書きを保持し、いずれの場合も `main` の送信を止めます。公開後は `main` を `dev` へマージして生成物・修正を引き継ぎます。
+新しい下書きの本文は、リリースノートの内容そのままです。既存の下書きを再同期するときは、GitHub上で編集した本文と題名を書き換えません。`-PublishDraft` は本文の内容を検査しません。公開後は `main` を `dev` へマージして生成物・修正を引き継ぎます。
 
 ```powershell
 pwsh -NoProfile -File scripts/release.ps1 -PublishDraft -DistributionCatalog "$candidate/catalog.json"
@@ -222,7 +216,7 @@ Releaseの公開に失敗したらmainを送信しません。mainへの送信�
 
 ### プレビュー版
 
-`dev` の確定したソースから候補を生成し、`full` に合格した後、`release.ps1 -CreatePrereleaseDraft -PreviewSuffix preview.1 -DistributionCatalog <absolute catalog>` を実行します。HEADにプレビュータグを付け、prereleaseの下書きを作成します。本文の編集後はプレビュータグに対応するソース資産と本文先頭の案内段落を確認し、GitHub上で公開します。追跡中の公開メタデータと公開mainは変更しません。
+`dev` の確定したソースから候補を生成し、`full` に合格した後、`release.ps1 -CreatePrereleaseDraft -PreviewSuffix preview.1 -DistributionCatalog <absolute catalog>` を実行します。HEADにプレビュータグを付け、prereleaseの下書きを作成します。本文を編集した後、GitHub上で公開します。追跡中の公開メタデータと公開mainは変更しません。
 
 次の候補では `preview.2` など新しい接尾辞を使います。`-PublishDraft` は正式版専用です。
 
@@ -233,7 +227,7 @@ Releaseの公開に失敗したらmainを送信しません。mainへの送信�
 | ブランチと作業起点・コミット・統合方法 | [AGENTS.md](../../../AGENTS.md)、[CONTRIBUTING.md](../../../CONTRIBUTING.md)、[エージェント運用](agent-workflow.md)、[開発手順](../../setup.md)、GitHubのブランチ・タグ設定 | 文書と設定を照合する。統合手順は隔離したリポジトリの実Gitでfast-forward、分岐時の停止、作業ブランチのrebase、公開履歴のマージ、最新 `dev` からの次ブランチ作成と統合済み・全ワークツリー未使用の完了ブランチ削除を確認する。責任者による検証・独立レビュー後のローカルコミット、メイン作業ツリーの統合専用運用、準備済み単位からの統合、更新後の必要な検証・レビュー、統合引継ぎの版・根拠と全体ルートの確認は担当間の連絡と対象版を照合する。 |
 | バージョンの正本・互換ファイル不変・公開順序 | [release.ps1](../../../scripts/release.ps1) | [ReleaseScriptVersionSourceTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs) をCoreの日常検証で実行する。実Gitと専有のローカルのリモートを使い、`gh` と文書生成だけを代替して実際の公開は行わず、本番スクリプトの入口から生成物・参照・失敗時の副作用を確認する。 |
 | 正式リリース前の配布物生成と引渡し | [publish.ps1](../../../scripts/publish.ps1)、[検証入口](../../../tools/BeMusicSeeker.Verify/README.md) | `prepare-candidate` で生成・構成検査し、指定した同じ候補の `full` で既存データの利用、更新・起動を確認する。`full` の合格は手順で確認する。 |
-| 公開時の候補と対応ソース、下書きの同期と公開 | [release.ps1](../../../scripts/release.ps1)、[DistributionPreparer](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionPreparer.cs) | [ReleaseScriptVersionSourceTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs) が候補の生成元コミットとHEADの照合、ソース資産の内容、更新情報に載るアプリZIP、正式版・プレビュー版の資産照合と不一致時の停止を確認する。生成元コミットの記録は [DistributionPreparerTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/DistributionPreparerTests.cs) が確認する。 |
+| 公開時の候補と対応ソース、下書きの同期と公開 | [release.ps1](../../../scripts/release.ps1)、[DistributionPreparer](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionPreparer.cs) | [ReleaseScriptVersionSourceTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs) が候補の生成元コミットとHEADの照合、対応ソースの欠落・改変による副作用前の停止、更新情報に載るアプリZIP、正式版・プレビュー版の資産照合と不一致時の停止、下書き本文の保持を確認する。生成元コミットの記録は [DistributionPreparerTests](../../../tests/BeMusicSeeker.Core.Tests/Verification/DistributionPreparerTests.cs) が確認する。 |
 | 表示リソースの整合 | [Resources.resx](../../../BeMusicSeeker/Properties/Resources.resx)、[翻訳](../../../lang) | [LocalizationResourceParityTests](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs)。履歴内容は差分で確認する。 |
 | 実公開 | [release.ps1](../../../scripts/release.ps1) | 自動テストでは実GitHubを変更しない。許可された公開でタグ・資産・リモートブランチの照合結果を確認する。 |
 

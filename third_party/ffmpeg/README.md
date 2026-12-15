@@ -4,7 +4,7 @@ BeMusicSeeker は、動画の復号と画素形式の変換に FFmpeg 9.1 の Wi
 
 ## 配布ファイルと対応ソース
 
-アプリの ZIP の `libs/x64/` には次の4本と `bms_video.dll` が入ります。対応ソースと再ビルドに必要なファイルは、入手したアプリと同じタグの GitHub リリースの **Assets** にある `ffmpeg-9.1-source.zip` で配布します。[GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
+アプリの ZIP の `libs/x64/` には次の4本と `bms_video.dll` が入ります。対応ソースと再ビルドに必要なファイルは、入手したアプリと同じタグの GitHub リリースにある **Source code (zip)** に含まれます。このディレクトリ `third_party/ffmpeg/` と、ブリッジのソースがある `native/VideoBridge/` を参照してください。[GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 | DLL | ライブラリのバージョン | サイズ (B) | SHA-256 |
 | --- | --- | ---: | --- |
@@ -21,7 +21,7 @@ DLL に含まれる MinGW-w64 ランタイムの著作権表示とライセン�
 
 ## 再ビルド
 
-Ubuntu 20.04 x86_64 で Bash、GNU make、GCC、tar、xz、Perl を使用します。空の作業ディレクトリに、ソース ZIP 内の `third_party/ffmpeg/` から `ffmpeg-9.1.tar.xz` と `build-sdk.sh` をコピーし、次の2つのアーカイブも置きます。
+Ubuntu 20.04 x86_64 で Bash、GNU make、GCC、tar、xz、Perl を使用します。空の作業ディレクトリに、このディレクトリから `ffmpeg-9.1.tar.xz` と `build-sdk.sh` をコピーし、次の2つのアーカイブも置きます。
 
 | 入力 | SHA-256 |
 | --- | --- |
@@ -45,6 +45,6 @@ JOBS=2 bash build-sdk.sh build
 
 ## DLL の差し替え
 
-アプリを終了し、配布パッケージの `libs/x64/` にある4本の FFmpeg DLL を、元のファイル名を保ってインターフェース互換の Windows x64 ビルドで置き換えてからアプリを再起動します。アプリは同じディレクトリの `bms_video.dll` を介して FFmpeg を動的にリンクします。ブリッジのソースと再ビルド手順も、展開したソース ZIP で確認できます。[VideoBridge のソースと手順](../../native/VideoBridge/README.md)
+アプリを終了し、配布パッケージの `libs/x64/` にある4本の FFmpeg DLL を、元のファイル名を保ってインターフェース互換の Windows x64 ビルドで置き換えてからアプリを再起動します。アプリは同じディレクトリの `bms_video.dll` を介して FFmpeg を動的にリンクします。ブリッジのソースと再ビルド手順も、同じ Source code (zip) で確認できます。[VideoBridge のソースと手順](../../native/VideoBridge/README.md)
 
 利用者自身の使用を目的とする改変と、その改変のデバッグに必要なリバースエンジニアリングが認められています。

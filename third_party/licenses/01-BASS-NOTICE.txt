@@ -3,21 +3,18 @@ BASS core and official add-ons notice
 Notice Summary (not authoritative full license text)
 ====================================================
 
-This notice covers the native BASS core and official add-ons retained by
+This notice covers the native BASS core and official add-ons included with
 BeMusicSeeker. It does not cover BASSASIO or BASS_FX; those components have
 separate notices in 01a-BASSASIO-NOTICE.txt and 01b-BASS_FX-NOTICE.txt.
 
-Current classification: GREEN
-The current release is non-commercial, non-revenue end-user software. The
-upstream BASS terms state that BASS is free for non-commercial use. A future
-commercial or monetized release is a trigger for a new license review; it is
-not a current YELLOW condition.
+BeMusicSeeker is non-commercial software distributed free of charge. The
+upstream BASS terms state that BASS is free for non-commercial use.
 
 Copyright: Un4seen Developments Ltd.
 License: Proprietary upstream terms; this repository's MIT license does not
 apply to the native binaries.
 
-Current retained x64 components:
+Included x64 components:
 - bass.dll 2.4.18.3 / API 0x02041203
 - bassmix.dll 2.4.13.0 / API 0x02040D00
 - bassenc.dll 2.4.17.0 / API 0x02041100
@@ -30,6 +27,6 @@ Authoritative sources:
 - https://www.un4seen.com/bassenc.html
 - https://www.un4seen.com/basswasapi.html
 
-The retained DLL versions and SHA-256 values are recorded in
+The DLL versions and SHA-256 values are recorded in
 devdocs/spec/runtime/audio-dependencies.md. Keep this summary with every
 distributed package and use the authoritative upstream pages for the terms.

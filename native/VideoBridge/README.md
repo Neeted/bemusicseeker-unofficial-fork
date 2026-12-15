@@ -4,7 +4,7 @@ Windows x64 向けの `bms_video.dll` は、FFmpeg 9.1 の `avformat`、`avcodec
 
 ## ビルド
 
-[FFmpeg SDK の生成手順](../../third_party/ffmpeg/README.md)に従い、生成先の `include` と `bin` を用意します。配布用ブリッジのビルドには Visual Studio 18 の MSVC 19.51.36260 を使用します。x64 Native Tools Command Prompt を開き、リポジトリまたはソース ZIP の展開先のルートで次を実行します。`C:\path\to\sdk` には生成した SDK のディレクトリを指定します。
+[FFmpeg SDK の生成手順](../../third_party/ffmpeg/README.md)に従い、生成先の `include` と `bin` を用意します。配布用ブリッジのビルドには Visual Studio 18 の MSVC 19.51.36260 を使用します。x64 Native Tools Command Prompt を開き、リポジトリのルート（GitHub リリースの Source code (zip) では、展開してできる最上位のフォルダー）で次を実行します。`C:\path\to\sdk` には生成した SDK のディレクトリを指定します。
 
 ```cmd
 native\VideoBridge\build-x64.cmd "C:\path\to\sdk" artifacts\VideoBridge

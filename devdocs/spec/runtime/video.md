@@ -25,7 +25,7 @@ Windows x64 の譜面ビューアーが、ローカルの動画ファイルか�
 
 ### 配布
 
-映像を初めて開く際に、アプリの `libs/x64/` にある `bms_video.dll` と、ブリッジが動的リンクする FFmpeg 9.1 の4ライブラリを読み込みます。アプリの ZIP には映像用 DLL 5本、英日第三者通知、LGPL 2.1 本文、MinGW-w64 ランタイムのライセンスを収録します。正式リリース（メタデータのみの更新を含む）とプレビューリリースでは、アプリと同じタグの GitHub リリースに `ffmpeg-9.1-source.zip` を置きます。ソース ZIP は配布対象のソースコミットから生成し、FFmpeg 公式アーカイブの原本、ビルドスクリプト、ブリッジのソース、再ビルド手順とライセンスを収録します。ビルドの入力、ライブラリの版・ハッシュ、DLL の差し替え方は[再ビルド手順](../../../third_party/ffmpeg/README.md)に記載します。
+映像を初めて開く際に、アプリの `libs/x64/` にある `bms_video.dll` と、ブリッジが動的リンクする FFmpeg 9.1 の4ライブラリを読み込みます。アプリの ZIP には映像用 DLL 5本、英日第三者通知、LGPL 2.1 本文、MinGW-w64 ランタイムのライセンスを収録します。対応ソースは、アプリと同じタグの GitHub リリースに GitHub が自動で付ける `Source code (zip)` で提供します。タグのツリーには、FFmpeg 公式アーカイブの原本、ビルドスクリプト、ブリッジのソース、再ビルド手順とライセンスが含まれます。リリース処理による事前確認は[リリース手順](../development/release.md#下書きと公開)に記載します。ビルドの入力、ライブラリの版・ハッシュ、DLL の差し替え方は[再ビルド手順](../../../third_party/ffmpeg/README.md)に記載します。
 
 検証する組み合わせは MPEG-PS の MPEG-1 Video と MPEG-2 Video、AVI の MPEG-4 Part 2、ASF の WMV2、MP4 の H.264、WebM の VP9 です。拡張子を使った[素材の探索](../../../BeMusicSeeker/Models/Resources/ChartResourceExtensions.cs)の対象には、これら以外の形式も含まれます。
 
@@ -36,7 +36,7 @@ Windows x64 の譜面ビューアーが、ローカルの動画ファイルか�
 | 素材内時刻、前後の移動、末尾のフレーム | [FFmpeg ブリッジ](../../../native/VideoBridge/bms_video.c) | [FfmpegVideoDecoderTests](../../../tests/BeMusicSeeker.Windows.Tests/Playback/FfmpegVideoDecoderTests.cs)が実際の6形式を開き、指定位置の寸法と画素を既知の色列に照合します。複数のキーフレームを含む MPEG-1/2 では、画面に符号化したフレーム番号も読み取ります。 |
 | 画素の所有、素材の切替、失敗と取消 | [マネージド入口](../../../BeMusicSeeker/Ribbit/Media/Video/FfmpegVideoDecoder.cs) | 同じ Windows テストで返却後の画素とファイル解放を確認します。 |
 | x64 の DLL とライセンスの同梱 | [アプリプロジェクト](../../../BeMusicSeeker/BeMusicSeeker.csproj)、[配布レイアウト](../../../scripts/portable-package-layout.ps1) | [配布検証](../../../tests/BeMusicSeeker.TestSupport/Verification/DistributionArtifact.cs)で DLL の SHA-256 と PE を照合し、[配布テスト](../../../tests/BeMusicSeeker.Core.Tests/Verification/DistributionArtifactTests.cs)で欠落と改変を検出します。 |
-| 同じタグへの対応ソースの配布 | [リリーススクリプト](../../../scripts/release.ps1) | [リリーススクリプトのテスト](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs)でソース ZIP の生成と公開資産を確認します。 |
+| 同じタグへの対応ソースの配布 | [リリーススクリプト](../../../scripts/release.ps1) | [リリーススクリプトのテスト](../../../tests/BeMusicSeeker.Core.Tests/Verification/ReleaseScriptVersionSourceTests.cs)で、対応ソースの欠落・改変による停止と、公開資産がアプリ ZIP だけであることを確認します。 |
 
 ## 関連資料
 

@@ -178,8 +178,7 @@ public sealed class UpdaterDeploymentBoundaryTests
                 "x64/bassenc.dll",
                 "x64/bassmix.dll",
                 "x64/basswasapi.dll",
-                "OggVorbis.NET.dll",
-                "ffmpeg-9.1-source.zip"
+                "OggVorbis.NET.dll"
             };
             (string Path, bool IsDirectory, string MembershipPath, string FailurePath)[] forbiddenCases = forbiddenPaths
                 .Select(path => (
@@ -286,9 +285,7 @@ public sealed class UpdaterDeploymentBoundaryTests
         {
             string name = entry.FullName.Replace('\\', '/').Trim('/');
             Assert.IsFalse(name.Equals("third_party/ffmpeg", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("third_party/ffmpeg/", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("ffmpeg-9.1-source.zip", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("ffmpeg-9.1-source.zip/", StringComparison.OrdinalIgnoreCase),
+                || name.StartsWith("third_party/ffmpeg/", StringComparison.OrdinalIgnoreCase),
                 "アプリZIPにFFmpegの対応ソース専用の配置が含まれています: " + entry.FullName);
         }
     }

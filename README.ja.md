@@ -95,16 +95,16 @@
 - **サードパーティ製バイナリ・フォント・SDK等**: 本リリースパッケージに含まれるその他の外部コンポーネントは、それぞれの提供元が定めるライセンスおよび利用規約に従います。
 - 条項が競合する場合、そのコンポーネントについては提供元のライセンス・注意情報が優先されます。
 
-**監査台帳とサードパーティ条項の詳細について：**
+**サードパーティ・ノーティス：**
 
-- [`ThirdPartyNotices.ja.txt`](ThirdPartyNotices.ja.txt): 各依存コンポーネントごとの注意事項や法的リスク状態のリスト
-- [`third_party/licenses/`](third_party/licenses/): 同梱されている、プロプライエタリなコンポーネントやフォント等の利用許諾条項の原文ファイル
+- [`ThirdPartyNotices.ja.txt`](ThirdPartyNotices.ja.txt): 同梱コンポーネントの著作権者、ライセンス、入手元
+- [`third_party/licenses/`](third_party/licenses/): 同梱コンポーネントのライセンス本文とノーティスの要約
 
 ### FFmpeg
 
-このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。対応ソース、ライセンス、再ビルド手順は、入手したアプリと同じタグの GitHub リリースの **Assets** から `ffmpeg-9.1-source.zip` をダウンロードして確認できます。[FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
+このソフトウェアは、GNU Lesser General Public License バージョン 2.1 以降で提供される FFmpeg のライブラリを使用しています。対応ソース、ライセンス、再ビルド手順は、入手したアプリと同じタグの GitHub リリースにある **Source code (zip)** の `third_party/ffmpeg/` で確認できます。[FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub リリース一覧](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### BASSに関する重要事項
 
 本プロジェクトのリリースパッケージには、MITライセンスの適用範囲外となる `BASS` 関連のオーディオコンポーネントが含まれています。
-これらのネイティブバイナリ群はオープンソースではありません。現行リリースは非商用・非収益のエンドユーザー向けであり、アップストリーム条項に基づき、BASS coreと公式add-on、BASSASIO、BASS_FXをGREENとして扱います。BASS_FXはJOBnik / Arthur Aminovによるthird-party add-onです。将来のリリースを商用または収益化する場合は、配布前に適用されるアップストリーム条項を再確認してください。この将来のトリガーは現行のYELLOW理由ではありません。ManagedBassのバインディングはMITライセンスです。詳細はサードパーティ・ノーティスを参照してください。
+これらのネイティブバイナリ群はオープンソースではありません。BASS 本体と公式 add-on、BASSASIO は Un4seen Developments の製品で、上流の条項により非商用の利用は無料です。BASS_FX は JOBnik / Arthur Aminov によるサードパーティ製の add-on です。BeMusicSeeker は無償で配布する非商用のソフトウェアで、これらの条項に基づいて各コンポーネントを同梱しています。ManagedBass のバインディングは MIT ライセンスです。各コンポーネントの条項はサードパーティ・ノーティスを参照してください。

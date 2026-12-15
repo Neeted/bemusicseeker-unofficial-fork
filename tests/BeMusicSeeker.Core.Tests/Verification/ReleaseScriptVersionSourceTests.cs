@@ -15,9 +15,9 @@ public sealed class ReleaseScriptVersionSourceTests
 {
     private const string Version = "9.9.9.9";
     private const string Tag = "v9.9.9.9";
-    private const string SourceZipName = "ffmpeg-9.1-source.zip";
+    // 以前の版が資産へ添付していた名前です。現行は作成せず、過去の下書きに残っていれば余剰資産として削除されます。
+    private const string LegacySourceZipName = "ffmpeg-9.1-source.zip";
     private const string SourceTarPath = "third_party/ffmpeg/ffmpeg-9.1.tar.xz";
-    private const string OriginalTarSha256 = "1A4D394AE63D190A526CD052EB4415C156B5C5E2DF37EFAB41A7DE0B8FDE2433";
     private static readonly string[] SourceFilePaths =
     [
         "LICENSE",
@@ -36,8 +36,8 @@ public sealed class ReleaseScriptVersionSourceTests
     public required TestContext TestContext { get; set; }
 
     /// <summary>
-    /// mainより複数commit先でも正式draftと更新manifestを作り、候補のSourceCommitから対応ソースを添付する。
-    /// 本文先頭の案内と元ノートを確認し、別commitの出力、原本や補助ソースの欠落、更新manifestへの混入、生成物以外のcommit、remote mainの先行更新を検出する。
+    /// mainより複数commit先でも正式draftと更新manifestを作り、Release資産を選んだアプリZIPだけにする。
+    /// 本文が元ノートと完全に一致し、成功後に一時領域が空であることを確認し、別commitの出力、ソースZIPの添付、更新manifestへの混入、生成物以外のcommit、remote mainの先行更新を検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトへ渡す。gh/文書生成は局所fixtureに差し替える。</remarks>
     [TestMethod]
@@ -51,7 +51,6 @@ public sealed class ReleaseScriptVersionSourceTests
             string candidateCommit = await fixture.CreateSameTreeRootCommitAsync();
             Assert.AreNotEqual(aheadHeadBefore, candidateCommit);
             fixture.WriteCatalog(candidateCommit);
-            fixture.CaptureSourceZip = true;
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
 
             ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
@@ -77,18 +76,18 @@ public sealed class ReleaseScriptVersionSourceTests
             AssertManifestAsset(assets[0], fixture.NormalPackagePath, "app", false);
             AssertManifestAsset(assets[1], fixture.MetadataPackagePath, "app-with-metadata", true);
             AssertReleaseAssetNames(fixture, Tag, fixture.NormalPackagePath, fixture.MetadataPackagePath);
-            AssertSourceNotes(fixture, Tag, fixture.ReadOriginalNotes());
-            AssertSourceZip(fixture, candidateCommit);
+            AssertReleaseBodyEquals(fixture, Tag, fixture.ReadOriginalNotes());
+            Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
         });
     }
 
     /// <summary>
-    /// 同梱版のみの指定ではReleaseに同梱版と対応ソース、manifestに同梱版を載せ、旧版が要求するkind=appを同梱版へ付ける。
-    /// 空のノートへの案内追加、日時だけの手書き本文の原文保持を確認し、通常版の誤配信、旧版が拒否するmanifest、同じ指定のない公開で配信集合の不一致を見逃す誤りを検出する。
+    /// 同梱版のみの指定ではReleaseとmanifestに同梱版だけを載せ、旧版が要求するkind=appを同梱版へ付ける。
+    /// 空のノートが空の本文になること、日時だけの手書き本文を再実行でも書き換えないことを確認し、通常版の誤配信、旧版が拒否するmanifest、同じ指定のない公開で配信集合の不一致を見逃す誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
     [TestMethod]
-    public async Task MetadataBundleOnlyPublishesBundleAndSourceWithBundleAsLegacyAppAsset()
+    public async Task MetadataBundleOnlyPublishesOnlyBundleWithBundleAsLegacyAppAsset()
     {
         await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
@@ -117,12 +116,13 @@ public sealed class ReleaseScriptVersionSourceTests
             Assert.IsFalse(createCommand.Contains(normalName, StringComparison.Ordinal), createCommand);
 
             AssertReleaseAssetNames(fixture, Tag, fixture.MetadataPackagePath);
-            AssertSourceNotes(fixture, Tag, string.Empty);
+            AssertReleaseBodyEquals(fixture, Tag, string.Empty);
 
             const string manualNotes = "2026-12-09T01:00:00+09:00";
             fixture.ModifyRemoteRelease(Tag, release => release["body"] = manualNotes);
             AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft", "-MetadataBundleOnly"));
-            AssertSourceNotes(fixture, Tag, manualNotes);
+            AssertReleaseBodyEquals(fixture, Tag, manualNotes);
+            Assert.IsFalse(fixture.GhLogLines().Any(line => line.StartsWith("release edit ", StringComparison.Ordinal)));
 
             ProcessResult withoutOption = await fixture.RunReleaseAsync("-PublishDraft");
 
@@ -404,7 +404,7 @@ public sealed class ReleaseScriptVersionSourceTests
 
     /// <summary>
     /// -CreateDraftの再実行(HEADが生成物のコミットだけ進んだ状態)も成功し、新しいコミットを作らず、タグも同じHEADを指したままにする。
-    /// 生成物だけが異なる候補の拒否、余分なcommit、案内が先頭にある本文の改行・手書きHTML・題名を再編集する誤りを検出する。
+    /// 生成物だけが異なる候補の拒否、余分なcommit、手書き本文の改行・HTML・題名を再編集する誤りを検出する。
     /// </summary>
     [TestMethod]
     public async Task CreateDraftCanBeRunTwiceWithoutCreatingAnotherCommit()
@@ -415,7 +415,7 @@ public sealed class ReleaseScriptVersionSourceTests
             string releaseHead = await fixture.HeadCommitAsync();
             Assert.AreNotEqual(fixture.InitialHead, releaseHead);
             const string humanTitle = "Hand-edited title";
-            string humanBody = $"{SourceParagraph(Tag)}\r\n\r\nRebuild FFmpeg<br>\r\n\r\n<a href='{SourceAssetUrl(Tag)}'>Download here</a>";
+            const string humanBody = "Hand-written notes\r\n\r\nRebuild FFmpeg<br>\r\n\r\n<a href='https://example.invalid/'>Download here</a>";
             fixture.ModifyRemoteRelease(Tag, release =>
             {
                 release["title"] = humanTitle;
@@ -439,15 +439,19 @@ public sealed class ReleaseScriptVersionSourceTests
     /// 生成元とHEADのツリーが一致しても必須ソースの欠落・公式原本の改変は拒否し、生成物、タグ、Releaseを操作せず一時ファイルを回収する。
     /// </summary>
     [TestMethod]
-    [DataRow("missing")]
-    [DataRow("modified-original")]
-    public async Task CreateDraftRejectsMissingOrModifiedCorrespondingSource(string change)
+    [DynamicData(nameof(MissingSourceCases))]
+    public async Task CreateDraftRejectsMissingOrModifiedCorrespondingSource(string mode, string? path)
     {
         await RunCaseAsync(false, RepositoryStart.Clean, async fixture =>
         {
-            if (change == "missing")
+            if (mode == "-CreatePrereleaseDraft")
             {
-                await fixture.RemoveTrackedSourceFileAsync("native/VideoBridge/bms_video.h");
+                // devで実行し、停止の原因を対応ソースの事前検査だけにする。
+                await fixture.CheckoutDevelopmentBranchAsync();
+            }
+            if (path is not null)
+            {
+                await fixture.RemoveTrackedSourceFileAsync(path);
             }
             else
             {
@@ -456,20 +460,35 @@ public sealed class ReleaseScriptVersionSourceTests
             await fixture.WriteCatalogForHeadAsync();
             Func<ProcessResult, Task> assertUnchanged = await CaptureUnchangedStateAsync(fixture);
 
-            ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
+            ProcessResult result = await fixture.RunReleaseAsync(mode);
 
             await assertUnchanged(result);
-            StringAssert.Contains(result.CombinedOutput, change == "missing" ? "git archive" : "SHA-256");
-            StringAssert.Contains(result.CombinedOutput, change == "missing" ? "native/VideoBridge/bms_video.h" : SourceTarPath);
+            // 欠落はgitのpathspecエラー、改変は原本のSHA-256の診断で、対象のパスを特定できる。
+            // 出力の日本語は文字コード変換で崩れるため、ASCIIの部分だけで照合する。
+            StringAssert.Contains(result.CombinedOutput, path is not null
+                ? $"pathspec '{path}' did not match"
+                : $"SHA-256 ");
+            if (path is null) { StringAssert.Contains(result.CombinedOutput, $": {SourceTarPath}"); }
             Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
         });
+    }
+
+    /// <summary>対応ソースの欠落(全パス)と原本の改変を、正式版の下書きで確かめる入力です。プレビュー版はdevへ切り替えたうえで欠落1件を確かめます。</summary>
+    public static IEnumerable<(string Mode, string? Path)> MissingSourceCases()
+    {
+        foreach (string path in SourceFilePaths)
+        {
+            // 原本の欠落はSHA-256の検査の前に、ツリーの欠落として止まる。
+            yield return ("-CreateDraft", path);
+        }
+        yield return ("-CreateDraft", null);
+        yield return ("-CreatePrereleaseDraft", "native/VideoBridge/bms_video.h");
     }
 
     /// <summary>
     /// 目録のハッシュとサイズが一致していても対応ソースを管理対象とするアプリZIPを拒否し、更新でソースを配布する誤りを検出する。
     /// </summary>
     [TestMethod]
-    [DataRow(SourceZipName)]
     [DataRow(SourceTarPath)]
     public async Task CreateDraftRejectsCorrespondingSourceInManagedAppZip(string path)
     {
@@ -482,19 +501,19 @@ public sealed class ReleaseScriptVersionSourceTests
             ProcessResult result = await fixture.RunReleaseAsync("-CreateDraft");
 
             await assertUnchanged(result);
-            string forbiddenPath = path == SourceZipName ? SourceZipName : "third_party/ffmpeg";
             StringAssert.Contains(result.CombinedOutput, "release asset");
-            StringAssert.Contains(result.CombinedOutput, $"{Path.GetFileName(fixture.NormalPackagePath)}: {forbiddenPath}");
+            StringAssert.Contains(result.CombinedOutput, $"{Path.GetFileName(fixture.NormalPackagePath)}: third_party/ffmpeg");
         });
     }
 
     /// <summary>
-    /// 正式/プレビューの再実行で欠落・余剰・同名同サイズで改変された資産を修復する。別タグの案内や手書きリンク、未閉じのマークアップを含む本文を保って先頭に案内を追加し、題名と他のタグも保つ。
+    /// 正式/プレビューの再実行で、以前のソースZIPである余剰資産の削除と、同名同サイズでdigestが改変された資産の再アップロードを行い、変わらない資産は再アップロードしない。
+    /// 欠落資産のアップロードは別のテストで確認する。旧形式の案内段落や未閉じのマークアップを含む手書き本文と題名を書き換えず、他のタグも保つ。
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task DraftRerunRepairsOnlyTheTargetReleaseAssetsAndPrependsSourceParagraph(bool preview)
+    public async Task DraftRerunRepairsOnlyTheTargetReleaseAssetsAndKeepsTheBody(bool preview)
     {
         await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
@@ -504,8 +523,9 @@ public sealed class ReleaseScriptVersionSourceTests
             string otherTag = preview ? Tag : Tag + "-preview.1";
             const string humanTitle = "Hand-edited draft title";
             string unclosedMarkup = preview ? "<!--" : "~~~";
-            string humanBody = $"{SourceParagraph(otherTag)}\r\n\r\n[My source link]({SourceAssetUrl(tag)})\r\n\r\n{unclosedMarkup}\r\nUnclosed section";
-            const string surplus = "old-source.zip";
+            string legacyParagraph = $"[FFmpeg 9.1 対応ソース (LGPL-2.1-or-later)](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/download/{otherTag}/{LegacySourceZipName})";
+            string humanBody = $"{legacyParagraph}\r\n\r\n[My link](https://example.invalid/)\r\n\r\n{unclosedMarkup}\r\nUnclosed section";
+            const string surplus = LegacySourceZipName;
             string normalName = Path.GetFileName(fixture.NormalPackagePath);
             string metadataName = Path.GetFileName(fixture.MetadataPackagePath);
             AssertSuccess(await fixture.RunReleaseAsync(mode));
@@ -517,7 +537,6 @@ public sealed class ReleaseScriptVersionSourceTests
                 JsonArray assets = GetRemoteAssets(release);
                 JsonNode normal = FindRemoteAsset(release, normalName);
                 normal["digest"] = "sha256:" + new string('0', 64);
-                assets.Remove(FindRemoteAsset(release, SourceZipName));
                 assets.Add(new JsonObject { ["name"] = surplus, ["size"] = 1 });
                 release["title"] = humanTitle;
                 release["body"] = humanBody;
@@ -527,12 +546,12 @@ public sealed class ReleaseScriptVersionSourceTests
             AssertSuccess(await fixture.RunReleaseAsync(mode));
 
             AssertReleaseAssetNames(fixture, tag, fixture.NormalPackagePath, fixture.MetadataPackagePath);
-            AssertSourceNotes(fixture, tag, humanBody);
+            AssertReleaseBodyEquals(fixture, tag, humanBody);
             JsonObject after = fixture.ReadRemoteRelease(tag);
             Assert.AreEqual(humanTitle, after["title"]?.GetValue<string>());
             Assert.AreEqual(true, after["isDraft"]?.GetValue<bool>());
             Assert.AreEqual(preview, after["isPrerelease"]?.GetValue<bool>());
-            foreach (string name in new[] { normalName, SourceZipName, metadataName })
+            foreach (string name in new[] { normalName, metadataName })
             {
                 Assert.IsTrue(JsonNode.DeepEquals(FindRemoteAsset(before, name), FindRemoteAsset(after, name)), name);
             }
@@ -541,43 +560,33 @@ public sealed class ReleaseScriptVersionSourceTests
             CollectionAssert.Contains(commands, $"release delete-asset {tag} {surplus} --yes");
             string upload = commands.Single(line => line.StartsWith($"release upload {tag} ", StringComparison.Ordinal));
             StringAssert.Contains(upload, normalName);
-            StringAssert.Contains(upload, SourceZipName);
             Assert.IsFalse(upload.Contains(metadataName, StringComparison.Ordinal));
+            Assert.AreEqual(0, commands.Count(line => line.StartsWith("release edit ", StringComparison.Ordinal)));
             Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
         });
     }
 
     /// <summary>
-    /// 新規の正式下書きと再同期したプレビューで、取得した本文の案内が先頭からずれていれば失敗し、公開mainを保持する。
-    /// ghへ本文を渡したことだけを根拠に成功を返す誤りを検出する。
+    /// 下書きから欠落した資産だけを再実行でアップロードし、残っている資産は再アップロードしない。
     /// </summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task DraftChecksRemoteNotesAfterCreatingOrRepairingSourceParagraph(bool resumePreview)
+    public async Task DraftRerunUploadsOnlyAMissingReleaseAsset()
     {
         await RunCaseAsync(true, RepositoryStart.Clean, async fixture =>
         {
-            string tag = resumePreview ? Tag + "-preview.7" : Tag;
-            string[] arguments = resumePreview
-                ? ["-CreatePrereleaseDraft", "-PreviewSuffix", "preview.7"]
-                : ["-CreateDraft"];
-            if (resumePreview)
-            {
-                await fixture.CheckoutDevelopmentBranchAsync();
-                AssertSuccess(await fixture.RunReleaseAsync(arguments));
-                fixture.ModifyRemoteRelease(tag, release => release["body"] = "Manually edited notes.");
-            }
-            string remoteMainBefore = await fixture.RemoteMainCommitAsync();
-            fixture.PrependRemoteDraftText = true;
+            string normalName = Path.GetFileName(fixture.NormalPackagePath);
+            string metadataName = Path.GetFileName(fixture.MetadataPackagePath);
+            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
+            fixture.ModifyRemoteRelease(Tag, release => GetRemoteAssets(release).Remove(FindRemoteAsset(release, metadataName)));
+            int logStart = fixture.GhLogLines().Count;
 
-            ProcessResult result = await fixture.RunReleaseAsync(arguments);
+            AssertSuccess(await fixture.RunReleaseAsync("-CreateDraft"));
 
-            AssertFailure(result);
-            StringAssert.Contains(result.CombinedOutput, SourceAssetUrl(tag));
-            Assert.AreEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
-            Assert.AreEqual(true, fixture.ReadRemoteRelease(tag)["isDraft"]?.GetValue<bool>());
-            Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
+            AssertReleaseAssetNames(fixture, Tag, fixture.NormalPackagePath, fixture.MetadataPackagePath);
+            string upload = fixture.GhLogLines().Skip(logStart)
+                .Single(line => line.StartsWith($"release upload {Tag} ", StringComparison.Ordinal));
+            StringAssert.Contains(upload, metadataName);
+            Assert.IsFalse(upload.Contains(normalName, StringComparison.Ordinal));
         });
     }
 
@@ -603,13 +612,13 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// 先頭の案内が空行で手書き本文と区切られる場合と段落末尾で本文が終わる場合に、公開状態・remote mainのHEAD一致と編集引数を確認し、本文や題名を再指定する誤りを検出する。
+    /// 手書き本文と旧形式の案内段落を含む本文のどちらでも、本文の内容を検査せず、公開状態・remote mainのHEAD一致と編集引数を確認し、本文や題名を再指定する誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトへ渡す。gh/文書生成は局所fixtureに差し替える。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task PublishDraftPublishesReleaseUpdatesRemoteMainAndUsesOnlyDraftEditArgument(bool paragraphOnly)
+    public async Task PublishDraftPublishesReleaseUpdatesRemoteMainAndUsesOnlyDraftEditArgument(bool legacyParagraph)
     {
         await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
         {
@@ -617,9 +626,9 @@ public sealed class ReleaseScriptVersionSourceTests
             string remoteMainBefore = await fixture.RemoteMainCommitAsync();
 
             const string humanTitle = "Title as approved for publication";
-            string humanBody = paragraphOnly
-                ? SourceParagraph(Tag)
-                : $"{SourceParagraph(Tag)}\n\nBody as approved for publication<br>";
+            string humanBody = legacyParagraph
+                ? $"[FFmpeg 9.1 対応ソース (LGPL-2.1-or-later)](https://example.invalid/{Tag}/{LegacySourceZipName})\n\nBody as approved for publication<br>"
+                : "Body as approved for publication<br>\r\n";
             fixture.ModifyRemoteRelease(Tag, release =>
             {
                 release["title"] = humanTitle;
@@ -647,48 +656,6 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// 本文先頭の案内が欠落、別タグ・資産、または後続本文と同じ段落なら公開とmain送信を止める。
-    /// 既公開の再実行を含め、後方の正しい案内で検査を通過する誤りや手書き本文の書き換えを検出する。
-    /// </summary>
-    [TestMethod]
-    [DataRow("missing")]
-    [DataRow("another-tag")]
-    [DataRow("another-asset")]
-    [DataRow("no-blank-line")]
-    [DataRow("already-published")]
-    public async Task PublishDraftRejectsInvalidSourceParagraphWithoutEditingOrPushingMain(string mismatch)
-    {
-        await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
-        {
-            string remoteMainBefore = await fixture.RemoteMainCommitAsync();
-            fixture.ModifyRemoteRelease(Tag, release =>
-            {
-                release["body"] = mismatch switch
-                {
-                    "missing" => "Hand-edited notes without a source link.",
-                    "another-tag" => $"{SourceParagraph(Tag + "-preview.1")}\n\n{SourceParagraph(Tag)}",
-                    "another-asset" => $"{SourceParagraph(Tag).Replace(SourceZipName, "app.zip", StringComparison.Ordinal)}\n\n{SourceParagraph(Tag)}",
-                    "no-blank-line" => $"{SourceParagraph(Tag)}\r\nHand-edited notes.",
-                    "already-published" => $"Hand-edited notes.\n\n{SourceParagraph(Tag)}",
-                    _ => throw new ArgumentOutOfRangeException(nameof(mismatch))
-                };
-                if (mismatch == "already-published") { release["isDraft"] = false; }
-            });
-            JsonObject releaseBefore = fixture.ReadRemoteRelease(Tag);
-            int logStart = fixture.GhLogLines().Count;
-
-            ProcessResult result = await fixture.RunReleaseAsync("-PublishDraft");
-
-            AssertFailure(result);
-            StringAssert.Contains(result.CombinedOutput, SourceAssetUrl(Tag));
-            Assert.AreEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
-            Assert.IsTrue(JsonNode.DeepEquals(releaseBefore, fixture.ReadRemoteRelease(Tag)));
-            Assert.IsFalse(fixture.GhLogLines().Skip(logStart)
-                .Any(line => line.StartsWith("release edit ", StringComparison.Ordinal)));
-        });
-    }
-
-    /// <summary>
     /// tag・HEAD・ZIPの内容・manifest・remote資産が一致しない各入力で公開とmain更新を止め、未確認資産を正式配信へ進める誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
@@ -701,6 +668,7 @@ public sealed class ReleaseScriptVersionSourceTests
     [DataRow("asset-duplicate")]
     [DataRow("asset-digest-missing")]
     [DataRow("asset-digest-mismatch")]
+    [DataRow("asset-legacy-source-surplus")]
     public async Task PublishDraftRejectsTagHeadZipManifestOrRemoteAssetMismatchWithoutPushingMain(string mismatch)
     {
         await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
@@ -731,7 +699,7 @@ public sealed class ReleaseScriptVersionSourceTests
                         Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fixture.NormalPackagePath))));
                     break;
                 case "asset-size":
-                    fixture.ModifyRemoteAsset(Tag, SourceZipName,
+                    fixture.ModifyRemoteAsset(Tag, Path.GetFileName(fixture.NormalPackagePath),
                         asset => asset["size"] = (asset["size"]?.GetValue<long>() ?? throw new InvalidDataException("size")) + 1);
                     break;
                 case "asset-set":
@@ -741,14 +709,26 @@ public sealed class ReleaseScriptVersionSourceTests
                     fixture.ModifyRemoteRelease(Tag, release =>
                     {
                         JsonArray assets = GetRemoteAssets(release);
-                        assets[0] = FindRemoteAsset(release, SourceZipName).DeepClone();
+                        assets[0] = FindRemoteAsset(release, Path.GetFileName(fixture.MetadataPackagePath)).DeepClone();
                     });
                     break;
                 case "asset-digest-missing":
-                    fixture.ModifyRemoteAsset(Tag, SourceZipName, asset => asset.Remove("digest"));
+                    fixture.ModifyRemoteAsset(Tag, Path.GetFileName(fixture.NormalPackagePath), asset => asset.Remove("digest"));
                     break;
                 case "asset-digest-mismatch":
-                    fixture.ModifyRemoteAsset(Tag, SourceZipName, asset => asset["digest"] = "sha256:" + new string('0', 64));
+                    fixture.ModifyRemoteAsset(Tag, Path.GetFileName(fixture.NormalPackagePath), asset => asset["digest"] = "sha256:" + new string('0', 64));
+                    break;
+                case "asset-legacy-source-surplus":
+                    fixture.ModifyRemoteRelease(Tag, release =>
+                    {
+                        byte[] legacy = Encoding.UTF8.GetBytes("legacy source zip");
+                        GetRemoteAssets(release).Add(new JsonObject
+                        {
+                            ["name"] = LegacySourceZipName,
+                            ["size"] = legacy.Length,
+                            ["digest"] = "sha256:" + Convert.ToHexString(SHA256.HashData(legacy)).ToLowerInvariant()
+                        });
+                    });
                     break;
                 default:
                     Assert.Fail("Unknown mismatch: " + mismatch);
@@ -764,13 +744,12 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// 公開操作が成功を返しても資産の改変、下書き状態の継続、手書き段落の挿入による先頭の案内のずれを検出してmainの送信を止める。
+    /// 公開操作が成功を返しても資産の改変や下書き状態の継続を検出してmainの送信を止める。
     /// </summary>
     [TestMethod]
     [DataRow("digest")]
     [DataRow("still-draft")]
-    [DataRow("source-paragraph")]
-    public async Task PublishDraftChecksAssetsStateAndSourceParagraphAgainBeforePushingMain(string publicationResult)
+    public async Task PublishDraftChecksAssetsAndStateAgainBeforePushingMain(string publicationResult)
     {
         await RunCaseAsync(true, RepositoryStart.PreparedDraft, async fixture =>
         {
@@ -782,11 +761,6 @@ public sealed class ReleaseScriptVersionSourceTests
             AssertFailure(result);
             Assert.AreEqual(remoteMainBefore, await fixture.RemoteMainCommitAsync());
             Assert.IsTrue(fixture.GhLogLines().Any(line => line == $"release edit {Tag} --draft=false"));
-            if (publicationResult == "source-paragraph")
-            {
-                StringAssert.Contains(result.CombinedOutput, SourceAssetUrl(Tag));
-                Assert.AreEqual(false, fixture.ReadRemoteRelease(Tag)["isDraft"]?.GetValue<bool>());
-            }
             Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
         });
     }
@@ -874,7 +848,7 @@ public sealed class ReleaseScriptVersionSourceTests
     }
 
     /// <summary>
-    /// dev HEADからpreview draftを作成してtagを接続し、本文先頭の案内と元ノートを確認する。正式manifest・互換version・mainの内容をpreview版で変更する誤りを検出する。
+    /// dev HEADからpreview draftを作成してtagを接続し、本文が元ノートと完全に一致し、資産がアプリZIPだけであることを確認する。正式manifest・互換version・mainの内容をpreview版で変更する誤りを検出する。
     /// </summary>
     /// <remarks>一時領域の実git履歴とremoteを実スクリプトで操作する。gh/文書生成だけを局所fixtureへ差し替え、外部公開せずtag・commit・配信順の保証を保つ。</remarks>
     [TestMethod]
@@ -893,7 +867,7 @@ public sealed class ReleaseScriptVersionSourceTests
             AssertSuccess(result);
             string previewTag = Tag + "-preview.7";
             AssertReleaseAssetNames(fixture, previewTag, fixture.NormalPackagePath, fixture.MetadataPackagePath);
-            AssertSourceNotes(fixture, previewTag, fixture.ReadOriginalNotes());
+            AssertReleaseBodyEquals(fixture, previewTag, fixture.ReadOriginalNotes());
             Assert.AreEqual(headBefore, await fixture.LocalTagCommitAsync(previewTag));
             Assert.AreEqual(headBefore, await fixture.RemoteTagCommitAsync(previewTag));
             Assert.AreEqual(headBefore, await fixture.HeadCommitAsync());
@@ -928,48 +902,10 @@ public sealed class ReleaseScriptVersionSourceTests
         });
     }
 
-    private static void AssertSourceZip(ReleaseFixture fixture, string candidateCommit)
-    {
-        using ZipArchive zip = ZipFile.OpenRead(fixture.CapturedSourceZipPath);
-        Assert.AreEqual(candidateCommit, zip.Comment);
-        CollectionAssert.AreEquivalent(SourceFilePaths, zip.Entries
-            .Where(entry => entry.Name.Length != 0).Select(entry => entry.FullName).ToArray());
-        foreach (string path in SourceFilePaths)
-        {
-            ZipArchiveEntry entry = zip.GetEntry(path) ?? throw new InvalidDataException(path);
-            Assert.AreEqual(new DateTime(2003, 2, 4, 6, 8, 10), entry.LastWriteTime.DateTime, path);
-            using Stream content = entry.Open();
-            if (path == SourceTarPath)
-            {
-                Assert.AreEqual(OriginalTarSha256, Convert.ToHexString(SHA256.HashData(content)), path);
-                Assert.AreEqual(entry.Length, entry.CompressedLength, path);
-            }
-            else
-            {
-                using var bytes = new MemoryStream();
-                content.CopyTo(bytes);
-                CollectionAssert.AreEqual(File.ReadAllBytes(Path.Combine(fixture.Root, path)), bytes.ToArray(), path);
-            }
-        }
-        Assert.IsEmpty(Directory.GetFileSystemEntries(fixture.ReleaseTempRoot));
-    }
-
-    private static void AssertSourceNotes(ReleaseFixture fixture, string tag, string originalBody)
+    private static void AssertReleaseBodyEquals(ReleaseFixture fixture, string tag, string originalBody)
     {
         string body = fixture.ReadRemoteRelease(tag)["body"]?.GetValue<string>() ?? throw new InvalidDataException("body");
-        string paragraph = SourceParagraph(tag);
-        StringAssert.StartsWith(body, paragraph);
-        StringAssert.EndsWith(body, originalBody);
-        string separator = body[paragraph.Length..^originalBody.Length];
-        Assert.IsTrue(separator is "\n\n" or "\r\n\r\n" or "\n\r\n" or "\r\n\n" ||
-            (originalBody.Length == 0 && separator is "" or "\n" or "\r\n"), body);
-    }
-
-    private static string SourceParagraph(string tag) => $"[FFmpeg 9.1 対応ソース (LGPL-2.1-or-later)]({SourceAssetUrl(tag)})";
-
-    private static string SourceAssetUrl(string tag)
-    {
-        return $"https://github.com/Neeted/bemusicseeker-unofficial-fork/releases/download/{tag}/{SourceZipName}";
+        Assert.AreEqual(originalBody, body);
     }
 
     private static JsonArray GetRemoteAssets(JsonObject release)
@@ -984,7 +920,7 @@ public sealed class ReleaseScriptVersionSourceTests
 
     private static void AssertReleaseAssetNames(ReleaseFixture fixture, string tag, params string[] appPaths)
     {
-        string[] names = appPaths.Select(path => Path.GetFileName(path)).Append(SourceZipName).ToArray();
+        string[] names = appPaths.Select(path => Path.GetFileName(path)).ToArray();
         CollectionAssert.AreEquivalent(names, fixture.RemoteAssetNames(tag));
     }
 
@@ -1177,7 +1113,6 @@ public sealed class ReleaseScriptVersionSourceTests
             FakeBinRoot = workspace.GetPath("fakebin");
             GhReleaseRoot = workspace.GetPath("gh-releases");
             ReleaseTempRoot = workspace.GetPath("release-temp");
-            CapturedSourceZipPath = workspace.GetPath(SourceZipName);
             GhLogPath = workspace.GetPath("gh.log");
             InitialHead = string.Empty;
         }
@@ -1204,13 +1139,7 @@ public sealed class ReleaseScriptVersionSourceTests
 
         public string ReleaseTempRoot { get; }
 
-        public string CapturedSourceZipPath { get; }
-
-        public bool CaptureSourceZip { get; set; }
-
         public string? PublicationResultOverride { get; set; }
-
-        public bool PrependRemoteDraftText { get; set; }
 
         public string GhLogPath { get; }
 
@@ -1491,9 +1420,7 @@ public sealed class ReleaseScriptVersionSourceTests
             var additions = new Dictionary<string, string?>
             {
                 ["GH_FAIL_EDIT"] = FailReleasePublication ? "1" : null,
-                ["GH_PUBLICATION_OVERRIDE"] = PublicationResultOverride,
-                ["GH_PREPEND_DRAFT_TEXT"] = PrependRemoteDraftText ? "1" : null,
-                ["GH_CAPTURE_SOURCE"] = CaptureSourceZip ? CapturedSourceZipPath : null
+                ["GH_PUBLICATION_OVERRIDE"] = PublicationResultOverride
             };
             return RunProcessAsync(pwshPath, new[] { "-NoProfile", "-NonInteractive", "-File", ScriptPath,
                 "-DistributionCatalog", CatalogPath }.Concat(arguments), Root, additions);
@@ -1857,9 +1784,6 @@ public sealed class ReleaseScriptVersionSourceTests
                     $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                     $release.assets = @($release.assets | Where-Object { $_.name -cne $file.Name })
                     $release.assets += @{ name = $file.Name; size = $file.Length; digest = "sha256:$sha" }
-                    if ($file.Name -ceq "ffmpeg-9.1-source.zip" -and $env:GH_CAPTURE_SOURCE) {
-                        Copy-Item -LiteralPath $file.FullName -Destination $env:GH_CAPTURE_SOURCE
-                    }
                 }
             }
             elseif ($operation -eq "delete-asset") {
@@ -1873,11 +1797,7 @@ public sealed class ReleaseScriptVersionSourceTests
                 if ($args -contains "--draft=false") {
                     $release.isDraft = $env:GH_PUBLICATION_OVERRIDE -eq "still-draft"
                     if ($env:GH_PUBLICATION_OVERRIDE -eq "digest") {
-                        $source = $release.assets | Where-Object { $_.name -ceq "ffmpeg-9.1-source.zip" }
-                        $source.digest = "sha256:" + ("0" * 64)
-                    }
-                    elseif ($env:GH_PUBLICATION_OVERRIDE -eq "source-paragraph") {
-                        $release.body = "Manually added paragraph.`n`n$($release.body)"
+                        $release.assets[0].digest = "sha256:" + ("0" * 64)
                     }
                 }
             }
@@ -1885,8 +1805,7 @@ public sealed class ReleaseScriptVersionSourceTests
 
             $notesIndex = [Array]::IndexOf($args, "--notes-file")
             if ($notesIndex -ge 0) {
-                $release.body = Get-Content -LiteralPath $args[$notesIndex + 1] -Raw
-                if ($env:GH_PREPEND_DRAFT_TEXT) { $release.body = "Remote draft text.`n`n$($release.body)" }
+                $release.body = [IO.File]::ReadAllText($args[$notesIndex + 1])
             }
             $release | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $statePath -Encoding utf8
             exit 0

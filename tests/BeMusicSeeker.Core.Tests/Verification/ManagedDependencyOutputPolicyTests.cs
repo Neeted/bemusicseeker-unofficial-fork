@@ -438,7 +438,7 @@ public sealed class ManagedDependencyOutputPolicyTests
     /// 配布するnative音声資産ごとの権利者・notice・実licenseの区別を両言語で確認し、異なる権利条件の混同や配布記載の欠落を検出する。
     /// </summary>
     [TestMethod]
-    public void NativeComplianceNoticeEntriesAreGreenAndSeparated()
+    public void NativeComplianceNoticeEntriesAreSeparated()
     {
         string repositoryRoot = FindRepositoryRoot();
         string english = NormalizeLineEndings(File.ReadAllText(Path.Combine(repositoryRoot, "ThirdPartyNotices.txt")));
@@ -460,7 +460,6 @@ public sealed class ManagedDependencyOutputPolicyTests
         };
         foreach ((string Text, string Component, string Notice, string Copyright) section in englishSections)
         {
-            StringAssert.Contains(section.Text, "Status: GREEN");
             StringAssert.Contains(section.Text, section.Component);
             StringAssert.Contains(section.Text, section.Notice);
             StringAssert.Contains(section.Text, section.Copyright);
@@ -474,7 +473,6 @@ public sealed class ManagedDependencyOutputPolicyTests
         };
         foreach ((string Text, string Component, string Notice, string Copyright) section in japaneseSections)
         {
-            StringAssert.Contains(section.Text, "ステータス: GREEN");
             StringAssert.Contains(section.Text, section.Component);
             StringAssert.Contains(section.Text, section.Notice);
             StringAssert.Contains(section.Text, section.Copyright);
@@ -488,21 +486,12 @@ public sealed class ManagedDependencyOutputPolicyTests
         StringAssert.Contains(japaneseAsio, "bassasio.dll");
         Assert.IsFalse(englishFx.Contains("Copyright: Un4seen", StringComparison.Ordinal));
         Assert.IsFalse(japaneseFx.Contains("著作権所有者: Un4seen", StringComparison.Ordinal));
-        StringAssert.Contains(englishVorbis, "Status: GREEN");
         StringAssert.Contains(englishVorbis, "Component: bms_vorbis.dll (x64; statically linked libogg, libvorbis and libvorbisfile)");
         StringAssert.Contains(englishVorbis, "third_party/licenses/19a-libogg-BSD-3-Clause.txt");
         StringAssert.Contains(englishVorbis, "third_party/licenses/19b-libvorbis-BSD-3-Clause.txt");
-        StringAssert.Contains(japaneseVorbis, "ステータス: GREEN");
         StringAssert.Contains(japaneseVorbis, "コンポーネント: bms_vorbis.dll (x64、libogg・libvorbis・libvorbisfileを静的リンク)");
         StringAssert.Contains(japaneseVorbis, "third_party/licenses/19a-libogg-BSD-3-Clause.txt");
         StringAssert.Contains(japaneseVorbis, "third_party/licenses/19b-libvorbis-BSD-3-Clause.txt");
-
-        StringAssert.Contains(english, "Conditionally releasable with minor remediation (YELLOW):\n(None)\n\nReady for release (GREEN):");
-        StringAssert.Contains(japanese, "追加対応を行うことにより条件付きでリリース可能（YELLOW）:\n(なし)\n\n準備完了（GREEN）:");
-        StringAssert.Contains(english, "BASS core and official add-ons (bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll),\n  BASSASIO, BASS_FX, ManagedBass 4.0.2,");
-        StringAssert.Contains(japanese, "BASS core と公式 add-on（bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll）、\n  BASSASIO、BASS_FX、ManagedBass 4.0.2、");
-        StringAssert.Contains(english, "future commercial or monetized release requires a new upstream license");
-        StringAssert.Contains(japanese, "将来、商用または収益化する場合はアップストリーム条項を再確認します。");
 
         foreach (string noticeName in new[]
         {
