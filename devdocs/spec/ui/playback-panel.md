@@ -98,7 +98,9 @@ BMS/BME/BML/PMSでは、次の曲の開始時に[設定した時刻方式](../li
 
 デバイスを失ったときはD3D11の描画先と素材を作り直します。ハードウェアの描画先を再作成しても提示前に再び消失した場合は、WARPで同じ再生面を描きます。WARPでも回復できなければ子面を隠し、WPFの譜面失敗表示を出します。
 
-表示の準備では、採用済みの同じ曲から譜面とBGAの時系列をそれぞれ一回取り出します。譜面の抽出・索引構築・投影の失敗は譜面欄に通知し、健全なBGAの表示を続けます。索引を準備できない場合も密度帯は再生位置を示し、シークできます。BGAの時系列を取得できない場合は譜面と密度の表示を続け、個々のBGA素材の失敗はその層だけに適用します。音声と曲内時計には、その時点の再生・一時停止状態を引き続き適用します。
+大型の内蔵再生面を表示したまま自然終了から次へ進むとき、前後に送るとき、別譜面や同じ譜面の再生を新たに開始するときは、子ウィンドウを隠さず、描画スレッド、デバイス、スワップチェーンを引き継ぎます。前曲の時計、譜面、BGA、シーク装飾を外し、次曲の用意を待つ間は同じ面で黒い枠を描きます。黒枠に戻した後に前曲の内容を再表示しません。準備が済んでいれば暗転を延ばしません。同じ再生の先頭へ戻すシークは曲内の移動として扱います。
+
+表示の準備では、採用済みの同じ曲から譜面とBGAの時系列をそれぞれ一回、並行して取り出します。音声の開始を待たせず、先に準備できた側から現在の時計に合わせて表示します。取り消した再生の結果は採用せず、両方の準備が終わってから次の準備に移ります。譜面の抽出・索引構築・投影の失敗は譜面欄に通知し、健全なBGAの表示を続けます。索引を準備できない場合も密度帯は再生位置を示し、シークできます。BGAの時系列を取得できない場合は譜面と密度の表示を続け、個々のBGA素材の失敗はその層だけに適用します。音声と曲内時計には、その時点の再生・一時停止状態を引き続き適用します。
 
 #### 配置・色・寸法
 
@@ -187,7 +189,7 @@ beat 10・14鍵では全軸で小節線・拍補助線・判定線をプレイ�
 
 #### BGA表示
 
-大型の内蔵再生面を選んでいる場合は、開始受付からテーマにかかわらず黒い譜面枠とBGA枠を表示します。譜面枠の自然幅はレーンと左右の注記欄の合計で、準備中と非対応の譜面には7鍵の幅を使います。注記の幅は左右各84 DIPです。BGAは既定で譜面の右に置き、ひと組を中央に揃えます。再生設定の「位置」で左右を選べます。縦横比は正方形（既定）と16:9から選びます。外側背景の黒だけに透明度を適用します。既定の50%では背後の画像が半分透け、0%で黒、100%で完全に透過します。
+大型の内蔵再生面を選んでいる場合は、開始受付からテーマにかかわらず黒い譜面枠とBGA枠を表示します。譜面枠の自然幅はレーンと左右の注記欄の合計で、初回の譜面種別が未確定の間と、非対応の譜面には7鍵の幅を使います。曲間は前曲の自然幅だけを保ち、次曲の準備完了（Ready）で鍵配置が決まった時点で新しい幅に切り替えます。注記の幅は左右各84 DIPです。BGAは既定で譜面の右に置き、ひと組を中央に揃えます。再生設定の「位置」で左右を選べます。縦横比は正方形（既定）と16:9から選びます。外側背景の黒だけに透明度を適用します。既定の50%では背後の画像が半分透け、0%で黒、100%で完全に透過します。
 
 「BGA」は既定でオンです。素材の有無と発火時刻にかかわらず、正方形または16:9のうち指定した縦横比の黒枠を確保します。既定は正方形です。横幅が不足すると二つの枠を縮めて収め、BGAの縦横比を保ちます。各素材は黒枠内に縦横比を保って収め、黒い背景の中央で下の層から重ねます。BGAをオフにしたときは、自然幅の譜面枠だけを中央に置きます。小型表示、画像面、停止中および外部プレイヤーでは、BGAの表示と復号を行いません。
 
@@ -738,6 +740,7 @@ WPFの間隔は曲開始の要求から自然終了の回収までの画面更�
 | --- | --- | --- |
 | 描画時の曲内時計、シーク世代、フレーム購読の寿命 | [再生時計](../../../BeMusicSeeker/Ribbit/BMS/BMSPlayer.cs)、[パネルのフレーム更新](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.Viewer.cs) | [Coreの時計試験](../../../tests/BeMusicSeeker.Core.Tests/Playback/BMSPlayerControlTests.cs)の `FrameClockUsesTotalMonotonicElapsedDuringBusyTick` は制御中の120・240 Hz相当の時刻と倍率・一時停止を、`FrameClockHoldsLoopEndUntilControlTickFoldsToStart` は曲末より早いBでの上限と新世代のAを確認します。[実音声の反復](../../../tests/BeMusicSeeker.Windows.Tests/Playback/BmsRealtimeAudioSchedulerTests.cs)の `LoopAtDurationRestoresLongVoicesThroughNativeSeek` は再構築中の位置・世代の保持を、[実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)の `ViewerReadsTheClockOnlyDuringVisibleConnection` は非表示・最小化・切り離しで時計の読取りが止まり、復帰すると再開することを確認します。同じCoreの `ViewerEffectsUseElapsedPlaybackAcrossRateChangesPauseAndSeek` は、短い打点と長い保持の実時間が倍率変更をまたいで連続し、一時停止とシークで期待する位置に戻ることを確認します。 |
 | 内蔵譜面の3軸、配置、密度 | [表示索引](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs) | [譜面の投影と密度](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.cs)で、時間・拍・演奏の各軸の倍率と五つの基準BPM（OFFが譜面のBPMによらずBPM 150を使うこと、STOPで進行を遅くした超高BPMでもノーツが判定線へ潰れないことを含む）、STOPや逆走を挟む打点・保持中のLN、同じ秒に属する打点の内訳を確認します。 |
+| 曲間の黒枠、自然幅の保持、譜面とBGAの個別表示 | [再生面の更新](../../../BeMusicSeeker/Views/Playback/PlaybackPanelView.NativeViewer.cs)、[譜面枠の計測](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSurface.cs)、[表示準備](../../../BeMusicSeeker/Models/Playback/PlaybackViewerPreparation.cs) | [曲替えの実提示](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.SongTransition.cs)で曲間と各準備順の画素、描画資源の継続を、[自然送り](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で次候補の照合中も黒枠を保つことを確認します。 |
 | 次の表示時刻、同一フレームの合成、表示期間 | [DXGIの提示](../../../BeMusicSeeker/Views/Playback/PlaybackViewerPresenter.DeviceResources.cs)、[リフレッシュの推定](../../../BeMusicSeeker/Views/Playback/PlaybackViewerRefreshTiming.cs) | [同期標本の試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerRefreshTimingTests.cs)で固定周期と標本の欠落、移動・変動時の現在時刻への復帰を確認します。[実パネルの読み戻し](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Native.cs)は、ノーツの移動、全面の背景・INFO、表示の切替と終了を確認します。 |
 | デバイス消失後の描画先 | [提示の復旧](../../../BeMusicSeeker/Views/Playback/PlaybackViewerPresenter.DeviceRecovery.cs) | [描画先の回復試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerDeviceRecoveryTests.cs)でハードウェア再提示の成功、再消失からWARPへの移行、遮蔽中の再消失、WARPでも回復できない場合の終端を確認します。 |
 | 動画の色・アルファと拡縮 | [テクスチャへの転送](../../../BeMusicSeeker/Views/Playback/PlaybackViewerBitmap.cs) | [動画のGPU合成](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerVideoLayerTests.cs)で、上層の不透明な黒、半透明色、完全に透明な有色画素の境界を異なるDPIで読み戻します。 |

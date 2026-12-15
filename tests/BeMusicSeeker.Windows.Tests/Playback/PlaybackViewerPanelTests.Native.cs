@@ -268,16 +268,18 @@ public sealed partial class PlaybackViewerPanelTests
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(view.CaptureViewerFrameAsync(), "停止中の採取"));
     }
 
-    private static void AwaitViewerPresentation(PlaybackPanelView view, string stage,
+    private static (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) AwaitViewerPresentation(
+        PlaybackPanelView view, string stage,
         Func<PlaybackViewerScene, PlaybackClockFrame, bool> condition)
     {
-        var reached = new TaskCompletionSource<(bool UiThread, PlaybackViewerFrameTiming Timing)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reached = new TaskCompletionSource<(PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing, bool UiThread)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher ui = view.Dispatcher;
         void OnPresented(PlaybackViewerScene scene, PlaybackClockFrame clock, PlaybackViewerFrameTiming timing)
         {
             if (condition(scene, clock))
             {
-                reached.TrySetResult((ui.CheckAccess(), timing));
+                reached.TrySetResult((scene, clock, timing, ui.CheckAccess()));
             }
         }
 
@@ -285,10 +287,11 @@ public sealed partial class PlaybackViewerPanelTests
         try
         {
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(reached.Task, stage);
-            (bool UiThread, PlaybackViewerFrameTiming Timing) frame = reached.Task.GetAwaiter().GetResult();
+            (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing, bool UiThread) frame = reached.Task.GetAwaiter().GetResult();
             Assert.IsFalse(frame.UiThread, "DXGIの提示通知はWPF Dispatcherから独立しています。");
             Assert.IsTrue(frame.Timing.DrawStarted > 0 && frame.Timing.PresentCompleted >= frame.Timing.DrawStarted);
             Assert.IsTrue(frame.Timing.ClockQpc > 0);
+            return (frame.Scene, frame.Clock, frame.Timing);
         }
         finally
         {

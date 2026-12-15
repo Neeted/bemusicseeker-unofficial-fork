@@ -30,7 +30,7 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    /// <summary>内蔵再生の受付から停止まで黒い密度面を確保します。自然終了から次のReadyまでを含みます。</summary>
+    /// <summary>内蔵再生の受付から停止まで大型再生面と密度帯を維持する期間です。自然終了から次のReadyまでを含みます。</summary>
     internal bool HasAcceptedViewerSession => !shutdownStarted && Volatile.Read(ref viewerSessionAccepted);
 
     // sessionGate 内で参照します。自然終了で時計を失効した後、次曲の受付が旧PLAY・PAUSEを消すまでの状態です。
@@ -188,23 +188,23 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    private long AdvancePlaybackGeneration(bool keepDensityBand = false)
+    private long AdvancePlaybackGeneration(bool keepViewerSession = false)
     {
         bool hadAcceptedSession = HasAcceptedViewerSession;
         long generation = Interlocked.Increment(ref playbackGeneration);
-        Volatile.Write(ref viewerSessionAccepted, keepDensityBand);
+        Volatile.Write(ref viewerSessionAccepted, keepViewerSession);
 
         CaptureViewerPreparation()?.Cancel();
-        PublishViewerPlayback(null, hadAcceptedSession != keepDensityBand);
+        PublishViewerPlayback(null, hadAcceptedSession != keepViewerSession);
         RefreshPracticeState();
         return generation;
     }
 
-    private void ReleaseDensityBand(long generation)
+    private void ReleaseViewerSession(long generation)
     {
         lock (sessionGate)
         {
-            if (!IsCurrentPlaybackGeneration(generation) || !IsViewerContinuationPending) { return; }
+            if (!IsCurrentPlaybackGeneration(generation) || !HasAcceptedViewerSession || ViewerPlayback is not null) { return; }
             Volatile.Write(ref viewerSessionAccepted, false);
             PublishViewerPlayback(null, sessionChanged: true);
         }

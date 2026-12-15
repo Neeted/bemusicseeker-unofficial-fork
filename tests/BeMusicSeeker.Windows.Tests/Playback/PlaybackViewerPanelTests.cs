@@ -1202,7 +1202,7 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>配置未対応の通知を表示しても再生は継続し、自然終了で通知が消えます。</summary>
+    /// <summary>配置未対応の通知は7鍵幅で表示します。再生は継続し、自然終了で通知が消えます。</summary>
     /// <remarks>未対応の譜面を実パネルで採用し、再生の終端通知が譜面面の表示へ反映されることを確認します。</remarks>
     [TestMethod]
     public void ViewerUnsupportedModeStaysLocalAndClearsOnNaturalEnd()
@@ -1234,7 +1234,9 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-unsupported-start");
                 var notice = (TextBlock)view.FindName("viewerUnsupportedNotice");
                 AwaitViewerNotice(notice, "viewer-unsupported-notice");
-                AwaitViewerPresentation(view, "非対応の通知を提示", (scene, _) => scene.Notice.Image is not null);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) frame = AwaitViewerPresentation(view, "非対応の通知を提示", (scene, _) => scene.Notice.Image is not null);
+                Assert.AreEqual(new SkinProbe(PlaybackLaneMode.Beat7, [], panel.ViewerPreferences.Chart).Width,
+                    frame.Scene.ChartBounds.Width, 0.5);
                 Assert.IsTrue(new SkinPixels(AwaitViewerPixels(view, "非対応の通知の画素"))
                     .HasLightText(ViewerPixelBounds(view, notice)));
                 Assert.IsTrue(panel.IsPlaying);
@@ -1283,8 +1285,8 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.IsFalse(string.IsNullOrWhiteSpace(notice.Text));
     }
 
-    /// <summary>自然な曲替えでは密度を選んだ場合だけ帯を保ち、旧曲の集計と入力を解除します。次曲がReadyになってから新しい曲長でシークできます。</summary>
-    /// <remarks>候補照合と出力準備を個別に待たせて、準備中の表示と現曲の長さが実Sliderに届いた後の入力を確認します。</remarks>
+    /// <summary>自然な曲替えでは旧曲の譜面とINFOを消し、密度を選んだ場合だけ帯を保ちます。次曲がReadyになってから新しい曲長でシークできます。</summary>
+    /// <remarks>候補照合と出力準備を別々に保留し、実パネルの提示、シーク入力、密度面を観測します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -1344,6 +1346,9 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsNotNull(firstPlayback);
                 AwaitViewerObservation(window, () => CanUseSeek(firstPlayback.Duration) && (!useDensity || density.Data is not null),
                     "natural-seek-first-visible");
+                Click((Button)view.FindName("playerInfoButton"));
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) firstFrame = AwaitViewerPresentation(view, "natural-viewer-first-presented", (scene, _) =>
+                    ReferenceEquals(scene.Playback, firstPlayback) && scene.Data is { IsSupported: true } && scene.Info.Image is not null);
                 Point formerSeekPoint = new(slider.ActualWidth / 2, slider.ActualHeight / 2);
                 if (useDensity) { density.IsVisibleChanged += OnDensityVisibilityChanged; }
 
@@ -1355,6 +1360,7 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(queue.Entered, "natural-seek-next-lookup");
                 Assert.AreEqual(firstPath, panel.NowPlayingChart?.Path);
                 AssertSeekUnavailable("natural-seek-between-charts");
+                AssertBlackPresentation("natural-viewer-during-candidate-lookup");
                 double valueBeforeInput = slider.Value;
                 view.SeekFromPoint(formerSeekPoint);
                 Assert.AreEqual(valueBeforeInput, slider.Value);
@@ -1362,12 +1368,16 @@ public sealed partial class PlaybackViewerPanelTests
                 queue.ReleaseLookup();
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(nextOutputRequested.Task, "natural-seek-next-output");
                 AssertSeekUnavailable("natural-seek-next-before-ready");
+                AssertBlackPresentation("natural-viewer-before-next-ready");
                 releaseNextOutput.TrySetResult();
 
                 AwaitViewerObservation(window, () => panel.ViewerPlayback is { } playback && playback.Chart.Path == secondPath
                     && CanUseSeek(playback.Duration), "natural-seek-next-ready");
                 PlaybackViewerPlayback? nextPlayback = panel.ViewerPlayback;
                 Assert.IsNotNull(nextPlayback);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) nextFrame = AwaitViewerPresentation(view, "natural-viewer-next-presented", (scene, _) =>
+                    ReferenceEquals(scene.Playback, nextPlayback) && scene.Data is { IsSupported: true });
+                Assert.AreSame(firstFrame.Timing.DeviceIdentity, nextFrame.Timing.DeviceIdentity);
                 Assert.IsFalse(bandHidden);
                 Assert.IsGreaterThan(firstPlayback.Duration, nextPlayback.Duration);
 
@@ -1379,6 +1389,15 @@ public sealed partial class PlaybackViewerPanelTests
                 void AssertSeekUnavailable(string stage) =>
                     AwaitViewerObservation(window, () => !slider.IsVisible && !slider.IsEnabled && density.IsVisible == useDensity
                         && density.Data is null, stage);
+
+                void AssertBlackPresentation(string stage)
+                {
+                    (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) frame = AwaitViewerPresentation(view, stage, (scene, _) =>
+                        scene.Playback is null && scene.Data is null && scene.ReadBga is null);
+                    Assert.IsNull(frame.Scene.Info.Image, "黒枠の提示には旧曲のINFOを重ねません。");
+                    Assert.AreEqual(firstFrame.Scene.ChartBounds.Width, frame.Scene.ChartBounds.Width, 0.5);
+                    Assert.AreSame(firstFrame.Timing.DeviceIdentity, frame.Timing.DeviceIdentity);
+                }
 
                 bool CanUseSeek(TimeSpan duration) => slider.IsVisible && slider.IsEnabled && density.IsVisible == useDensity
                     && slider.Maximum == duration.TotalSeconds;
@@ -1430,23 +1449,31 @@ public sealed partial class PlaybackViewerPanelTests
         }
     }
 
-    /// <summary>表示索引の準備中に停止または終了を受理し、取消後の旧結果を捨てます。終了は音声解放後も索引の実終端まで非同期に待ちます。</summary>
-    /// <remarks>音声解放と索引の終端を分け、停止後の実パネルの表示と終了時の処理回収を確認します。</remarks>
+    /// <summary>表示準備中の停止と終了は譜面とBGAを取り消し、旧結果を捨てます。終了は音声解放後も両方の実終端まで待ちます。</summary>
+    /// <remarks>最後に残す抽出を切り替えて終了時の処理回収を確認し、実パネルで停止後の表示を観測します。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ViewerStoppingOrShuttingDownCancelsPendingPreparation(bool shutdown)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void ViewerStoppingOrShuttingDownCancelsPendingPreparation(bool shutdown, bool waitForBga)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "pending.bms", 120, 0);
         Settings values = TestSettingsFactory.CreateIsolatedSettings();
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bgaEntered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseBga = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         PlaybackChart chart = CreateChart(path, "pending", token =>
         {
             entered.TrySetResult(token);
             release.Task.GetAwaiter().GetResult();
             return ChartDisplay(PlaybackLaneMode.Beat7);
+        }, createBgaTimeline: token =>
+        {
+            bgaEntered.TrySetResult(token);
+            releaseBga.Task.GetAwaiter().GetResult();
+            return PlaybackBgaTimeline.Empty;
         });
         var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
         {
@@ -1468,7 +1495,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
                 scope.ShowAndWaitForContentRendered(window);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-pending-start");
-                TestUiDispatcherHost.AwaitPresentationOnDispatcher(entered.Task, "viewer-pending-prepare");
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(Task.WhenAll(entered.Task, bgaEntered.Task), "viewer-pending-prepare");
                 var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
                 var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
                 Assert.IsTrue(surface.IsVisible && density.IsVisible);
@@ -1480,13 +1507,13 @@ public sealed partial class PlaybackViewerPanelTests
                 if (shutdown)
                 {
                     panel.BeginShutdown();
-                    Assert.IsTrue(entered.Task.Result.IsCancellationRequested);
+                    AssertCancelled();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(player.CloseAudioAsync(), "viewer-pending-audio-closed");
                 }
                 else
                 {
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(view.RequestStopPlayback(), "viewer-pending-stop");
-                    Assert.IsTrue(entered.Task.Result.IsCancellationRequested);
+                    AssertCancelled();
                     Assert.IsFalse(panel.HasNowPlayingChart);
                     var slider = (Slider)view.FindName("sliderPlayer");
                     AwaitViewerObservation(window, () => !slider.IsVisible && !slider.IsEnabled && !density.IsVisible,
@@ -1499,22 +1526,35 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsNull(surface.Data);
                 Assert.IsNull(density.Data);
 
+                // 一方だけ実際に終え、回収されていない側だけが終了を止める状態にします。
+                (waitForBga ? release : releaseBga).TrySetResult();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(preparation.First, "viewer-shutdown-one-preparation-ended");
+                Assert.AreEqual(waitForBga, preparation.First.Result.ChartReady);
+                Assert.IsFalse(preparation.Work.IsCompleted);
+
                 // 音声解放を済ませ、workerからの呼出しの復帰と終了Taskの終端を別に観測します。
                 closing = Task.Factory.StartNew(panel.CloseForShutdown, CancellationToken.None,
                     TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(closing, "viewer-shutdown-returned-task");
-                Assert.IsFalse(closing.Result.IsCompleted, "索引の実終端まで終了を完了しません。");
-                release.TrySetResult();
+                Assert.IsFalse(closing.Result.IsCompleted, "表示準備の実終端まで終了を完了しません。");
+                (waitForBga ? releaseBga : release).TrySetResult();
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(closing.Unwrap(), "viewer-shutdown-joined-preparation");
                 Assert.IsTrue(preparation.Work.IsCompletedSuccessfully);
                 Assert.IsNull(preparation.Work.Result);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsNull(surface.Data);
                 Assert.IsNull(density.Data);
+
+                void AssertCancelled()
+                {
+                    Assert.IsTrue(entered.Task.Result.IsCancellationRequested);
+                    Assert.IsTrue(bgaEntered.Task.Result.IsCancellationRequested);
+                }
             }
             finally
             {
                 release.TrySetResult();
+                releaseBga.TrySetResult();
                 ClosePanel(panel, view, previousDispatcher, closing?.Unwrap());
             }
         });

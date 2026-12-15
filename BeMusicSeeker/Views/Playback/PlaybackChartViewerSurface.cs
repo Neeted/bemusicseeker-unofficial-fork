@@ -3,6 +3,7 @@ using System;
 using System.Windows;
 using System.Windows.Media;
 using BeMusicSeeker.Models;
+using Ribbit.BMS;
 
 namespace BeMusicSeeker.Views;
 
@@ -46,19 +47,20 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
     /// <summary>表示設定と対になる、自然幅の計測に使った現在曲の鍵配置です。</summary>
     internal PlaybackChartViewerPlacement? Placement { get; private set; }
 
-    /// <summary>現在曲の完成済み索引と採用した鍵配置を、表示設定と一緒に受け取ります。</summary>
+    /// <summary>採用した鍵配置で索引完成前から幅を決め、曲間だけは前の自然幅を保持します。</summary>
     internal void SetPresentation(PlaybackChartViewerData? data, PlaybackChartViewerSettings settings,
-        PlaybackChartViewerPlacement? nextPlacement)
+        PlaybackChartViewerPlacement? nextPlacement, bool keepWidth = false)
     {
-        if (ReferenceEquals(Data, data) && Settings == settings && ReferenceEquals(Placement, nextPlacement))
+        if (ReferenceEquals(Data, data) && Settings == settings && ReferenceEquals(Placement, nextPlacement)
+            && (keepWidth || nextPlacement is not null || naturalLaneWidth == 0))
         {
             return;
         }
 
         double previousWidth = NaturalLaneWidth;
-        naturalLaneWidth = data is { IsSupported: true } && nextPlacement is not null
+        naturalLaneWidth = nextPlacement is { Mode: not PlaybackLaneMode.Unsupported }
             ? new PlaybackChartViewerLanes(nextPlacement, settings).Width
-            : 0;
+            : keepWidth ? previousWidth : 0;
         Data = data;
         Settings = settings;
         Placement = nextPlacement;
@@ -71,7 +73,7 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
         }
     }
 
-    /// <summary>レーンと左右の注記欄を含む幅を求めます。準備中と非対応譜面には7鍵幅を使います。</summary>
+    /// <summary>レーンと左右の注記欄を含む幅を求めます。初回の準備中と非対応譜面には7鍵幅を使います。</summary>
     protected override Size MeasureOverride(Size availableSize)
         => new(Math.Min(NaturalLaneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(Settings.ViewHeight, availableSize.Height));
 

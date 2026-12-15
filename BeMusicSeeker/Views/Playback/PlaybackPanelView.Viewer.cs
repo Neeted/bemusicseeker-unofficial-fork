@@ -114,7 +114,8 @@ public partial class PlaybackPanelView
         PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
         if (!ReferenceEquals(viewerPlayback, current))
         {
-            ResetNativeViewer();
+            ClearNativePlayback();
+            nativeViewerFailed = false;
             viewerPlayback = current;
             viewerResult = null;
             chartViewerRenderFailed = false;
@@ -125,6 +126,7 @@ public partial class PlaybackPanelView
         if (viewerPreparation is { } active && (!needsData || !ReferenceEquals(active.Playback, current)))
         {
             active.Cancel();
+            viewerResult = null;
         }
 
         if (current is not null && needsData && viewerPreparation is null && viewerResult is null
@@ -155,10 +157,11 @@ public partial class PlaybackPanelView
         PlaybackChartViewerPlacement? placement = viewerPlayback?.Placement;
         viewerSettingsEditor.SetPlayback(viewerPlayback, placement);
 
-        PlaybackChartViewerData? data = gridInternalPlayerHost.Visibility == Visibility.Visible
-            ? viewerResult?.Chart : null;
+        bool visible = gridInternalPlayerHost.Visibility == Visibility.Visible;
+        PlaybackChartViewerData? data = visible ? viewerResult?.Chart : null;
         PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Chart ?? PlaybackChartViewerSettings.Default;
-        try { chartViewerSurface.SetPresentation(data, settings, data is not null ? placement : null); }
+        bool betweenSongs = visible && placement is null && subscribedPlaybackPanel is { HasAcceptedViewerSession: true };
+        try { chartViewerSurface.SetPresentation(data, settings, visible ? placement : null, betweenSongs); }
         catch (Exception failure)
         {
             chartViewerSurface.SetPresentation(null, settings, null);
@@ -170,7 +173,7 @@ public partial class PlaybackPanelView
     private void UpdateViewerNotices()
     {
         bool showChart = gridInternalPlayerHost.Visibility == Visibility.Visible;
-        bool preparationFailed = viewerResult is { Chart: null };
+        bool preparationFailed = viewerResult is { ChartReady: true, Chart: null };
         bool chartFailed = preparationFailed || chartViewerRenderFailed || nativeViewerFailed;
         chartViewerSurface.Visibility = chartFailed ? Visibility.Hidden : Visibility.Visible;
         viewerUnsupportedNotice.Visibility = showChart && !chartFailed && viewerResult?.Chart is { IsSupported: false }
@@ -203,12 +206,19 @@ public partial class PlaybackPanelView
 
     private async Task AdoptViewerDataAsync(PlaybackViewerPreparation preparation)
     {
-        PlaybackViewerPreparationResult? result = await preparation.Work.ConfigureAwait(false);
         try
         {
-            await Dispatcher.InvokeAsync(() =>
+            PlaybackViewerPreparationResult first = await preparation.First.ConfigureAwait(false);
+            if (!preparation.Work.IsCompleted && !preparation.Cancelled)
             {
-                viewerPreparation = null;
+                await Dispatcher.InvokeAsync(() => Adopt(first, false), DispatcherPriority.DataBind);
+            }
+            PlaybackViewerPreparationResult? result = await preparation.Work.ConfigureAwait(false);
+            await Dispatcher.InvokeAsync(() => Adopt(result, true), DispatcherPriority.DataBind);
+
+            void Adopt(PlaybackViewerPreparationResult? result, bool completed)
+            {
+                if (completed) { viewerPreparation = null; }
                 // 取消中の処理が実際に終わってから、その時点の曲に必要な作業を始めます。
                 if (result is not null && !preparation.Cancelled
                     && WantsViewerData && ReferenceEquals(preparation.Playback, subscribedPlaybackPanel?.ViewerPlayback)
@@ -217,7 +227,7 @@ public partial class PlaybackPanelView
                     viewerResult = result;
                 }
                 RefreshViewerData();
-            }, DispatcherPriority.DataBind);
+            }
         }
         catch (OperationCanceledException) when (Dispatcher.HasShutdownStarted)
         {

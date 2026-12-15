@@ -50,6 +50,8 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
     {
         if (!ReferenceEquals(this.data, data))
         {
+            // 配置も索引を参照するため、次の譜面が描けない場合でも切替時に外します。
+            frame.AnnotationLayout = null;
             ClearAnnotations();
         }
 

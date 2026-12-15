@@ -32,7 +32,7 @@ internal sealed class PlaybackViewerSeekOverlay
 /// <param name="BackgroundOpacity">外側の黒地から背景画像を透かす割合。</param>
 /// <param name="Info">再生情報の表示。</param>
 /// <param name="Notice">譜面枠に重ねる非対応・失敗の説明。</param>
-/// <param name="Playback">この表示に対応する採用曲と音声の時計。</param>
+/// <param name="Playback">この表示に対応する採用曲と音声の時計。曲の準備中はnullのまま黒枠を提示します。</param>
 /// <param name="Data">現在曲から作った完成済みの索引。</param>
 /// <param name="Settings">確定済みの譜面表示設定。</param>
 /// <param name="Placement">表示の更新時に採用した鍵配置。</param>
