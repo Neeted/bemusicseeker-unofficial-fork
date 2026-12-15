@@ -2,6 +2,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace BeMusicSeeker.Views;
 
@@ -44,19 +45,27 @@ public sealed class PlaybackChartViewerLayout : Panel
         double height = double.IsFinite(availableSize.Height) ? availableSize.Height : chart.DesiredSize.Height;
         (double chartWidth, double bgaWidth) = GetWidths(availableSize.Width, height);
         chartFrame.Measure(new Size(chartWidth, height));
-        InternalChildren[1].Measure(new Size(bgaWidth, bgaWidth / aspectRatio));
+        InternalChildren[1].Measure(new Size(bgaWidth, Math.Min(bgaWidth / aspectRatio, height)));
         return new Size(chartWidth + bgaWidth, height);
     }
 
-    /// <summary>同じ幅で比較した二つの枠を、指定された順に中心へ置きます。</summary>
+    /// <summary>二つの枠の物理画素境界を共有し、指定順に中央へ置きます。</summary>
     protected override Size ArrangeOverride(Size finalSize)
     {
         if (InternalChildren.Count != 2) { return finalSize; }
         (double chartWidth, double bgaWidth) = GetWidths(finalSize.Width, finalSize.Height);
         double left = (finalSize.Width - chartWidth - bgaWidth) / 2;
-        double bgaHeight = bgaWidth / aspectRatio;
-        var chartBounds = new Rect(swap ? left + bgaWidth : left, 0, chartWidth, finalSize.Height);
-        var bgaBounds = new Rect(swap ? left : left + chartWidth, (finalSize.Height - bgaHeight) / 2, bgaWidth, bgaHeight);
+        if (UseLayoutRounding && bgaWidth > 0)
+        {
+            // WPFは子ごとに位置と幅を丸めるため、先に二枠と余白を整数画素へ割り付けます。
+            double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            double remaining = Math.Round(finalSize.Width * dpi) - Math.Round(chartWidth * dpi) - Math.Round(bgaWidth * dpi);
+            left = Math.Round(remaining / 2) / dpi;
+        }
+        double boundary = left + (swap ? bgaWidth : chartWidth);
+        double bgaHeight = Math.Min(bgaWidth / aspectRatio, finalSize.Height);
+        var chartBounds = new Rect(swap ? boundary : left, 0, chartWidth, finalSize.Height);
+        var bgaBounds = new Rect(swap ? left : boundary, (finalSize.Height - bgaHeight) / 2, bgaWidth, bgaHeight);
         InternalChildren[0].Arrange(chartBounds);
         InternalChildren[1].Arrange(bgaBounds);
         if (arrangedChartBounds != chartBounds || arrangedBgaBounds != bgaBounds)
@@ -73,7 +82,17 @@ public sealed class PlaybackChartViewerLayout : Panel
         double chart = naturalChartWidth;
         double bga = InternalChildren[1].Visibility == Visibility.Collapsed ? 0 : height * aspectRatio;
         double total = chart + bga;
-        double scale = total > width ? width / total : 1;
-        return (chart * scale, bga * scale);
+        bool constrained = total > width;
+        double scale = constrained ? width / total : 1;
+        if (!UseLayoutRounding || bga <= 0)
+        {
+            return (chart * scale, bga * scale);
+        }
+
+        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double widthPixels = Math.Round(width * dpi);
+        double chartPixels = Math.Round(chart * scale * dpi);
+        double bgaPixels = constrained ? widthPixels - chartPixels : Math.Min(Math.Round(bga * dpi), widthPixels - chartPixels);
+        return (chartPixels / dpi, bgaPixels / dpi);
     }
 }

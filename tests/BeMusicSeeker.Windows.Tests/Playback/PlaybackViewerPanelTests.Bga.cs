@@ -26,7 +26,7 @@ public sealed partial class PlaybackViewerPanelTests
 {
     /// <summary>
     /// 実再生パネルでBMSの静止画・動画とbmsonの元アルファを合成し、シークやA–B反復で現在位置の素材を表示します。
-    /// 左右交換が実際の並び順に反映され、非表示・曲替え・停止で不要な動画ファイルが解放されます。
+    /// 左右交換と幅の変更後も譜面とBGAは実際の提示で接し、非表示・曲替え・停止で不要な動画ファイルが解放されます。
     /// </summary>
     /// <remarks>音声fixtureは実音源セッションを開かないため、音源の復号と先読みを置換します。譜面解析、再生時計、シーク入力、動画復号、DXGIバックバッファーへの描画と提示は製品経路です。</remarks>
     [TestMethod]
@@ -110,12 +110,23 @@ public sealed partial class PlaybackViewerPanelTests
                 ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = bmsonPath },
             ]);
             var view = new PlaybackPanelView { DataContext = panel };
-            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
+            var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false, UseLayoutRounding = true };
             var bga = (FrameworkElement)view.FindName("viewerBgaSurface");
             var chart = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
             var popup = (Popup)view.FindName("playerSettingsPopup");
 
             double HorizontalPosition(FrameworkElement surface) => surface.TranslatePoint(new Point(), view).X;
+
+            void CheckPresentedSeam(bool bgaOnLeft)
+            {
+                double width = ViewerViewport(view).ActualWidth;
+                PlaybackViewerScene scene = AwaitViewerPresentation(view, "左右の枠を現在の幅で提示", (current, _) =>
+                    current.Size.Width == width && current.ChartBounds.Width > 0 && current.BgaBounds.Width > 0
+                    && (current.BgaBounds.Left < current.ChartBounds.Left) == bgaOnLeft).Scene;
+                (Rect left, Rect right) = bgaOnLeft ? (scene.BgaBounds, scene.ChartBounds) : (scene.ChartBounds, scene.BgaBounds);
+                Assert.AreEqual(left.Right * scene.Dpi.DpiScaleX, right.Left * scene.Dpi.DpiScaleX, 0.00001,
+                    "提示した譜面枠とBGA枠の間に隙間も重複もありません。");
+            }
 
             void StartPausedAt(int row, double position)
             {
@@ -178,6 +189,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(chart.IsVisible && bga.IsVisible);
                 Assert.IsTrue(HorizontalPosition(chart) < HorizontalPosition(bga), "左右交換前は譜面が左に表示されます。");
                 Assert.AreEqual(16d / 9, bga.ActualWidth / bga.ActualHeight, 0.02, "BgaAspectのWidescreenでBGA枠が16:9になります（D9）。");
+                CheckPresentedSeam(bgaOnLeft: false);
 
                 var position = (ComboBox)editor.FindName("BgaPosition");
                 SelectChoice(position, Resources.Playback_viewer_position_left);
@@ -186,6 +198,11 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(chart.IsVisible && bga.IsVisible);
                 Assert.IsTrue(HorizontalPosition(bga) < HorizontalPosition(chart), "左右交換後はBGAが左に表示されます。");
+                double previousWidth = ViewerViewport(view).ActualWidth;
+                window.Width += 17;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreNotEqual(previousWidth, ViewerViewport(view).ActualWidth, "幅を変更した再生面を確認します。");
+                CheckPresentedSeam(bgaOnLeft: true);
 
                 var checkbox = (CheckBox)editor.FindName("viewerShowBga");
                 var toggle = (IToggleProvider)new CheckBoxAutomationPeer(checkbox).GetPattern(PatternInterface.Toggle);
