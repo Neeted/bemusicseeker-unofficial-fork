@@ -28,40 +28,36 @@
 
 `MainWindow` は、自分が所有するプロパティ・一括編集のダイアログへも、`OnClosing` の入口で終了を伝えます。受理済みの適用は捨てずに追跡し、ダイアログの終了を全てのPの終端待ちより後に遅らせて循環待ちを作りません。
 
-beatorajaの変更と、必要な旧新のBMT処理は設定側の局所操作で完結し、再起動の前処理へ組み込みません。反映の入口と取消は[設定](settings.md#lr2の場所と設定xml)に従います。
+beatorajaの変更と新旧のBMT処理は再起動を伴わない[設定の局所操作](settings.md#beatorajaの局所反映)です。モード・LR2の反映と取消は[設定](settings.md#lr2の場所と設定xml)に従います。
 
 終了準備は不可逆です。開始後に更新プログラム等の起動が失敗しても、半分停止したアプリとして継続せず、失敗を記録して共通の後片付けと終了へ進みます。
 
 #### 更新の取得中の通常終了
 
-更新プログラムの起動前（ZIPの取得中、または検証後の初期化待ち）の通常終了（ウィンドウを閉じる・動作モード変更の再起動・アプリデータの撤去）は受理し、更新の取消として扱います。終了の入口より前に、更新の状態による受付判定を置きません。
+ZIP取得中・検証後の初期化待ちでも、ウィンドウの閉鎖・モード変更による再起動・アプリデータ撤去を受け付けます。更新状態は終了の受付条件にしません。
 
-- 終了側は更新へ終了を通知し、更新側は取消を発行します。通知は呼出し元が終了側のlockを保持したままでも呼べるよう、取消を非同期に発行してその完了を待たず、更新側の回収・終端の公開・UIへの配送を呼出し元のスレッドで同期実行しません。
-- HTTP・ファイルI/Oの停止、一時物と検証済みZIPの回収、終端 `Closing` の公開の後でなければ閉鎖の受領を完了しません。更新プログラムは起動せず、失敗の表示もしません。
-- 起動時の初期化の結果が来ない場合（最初の描画の前に閉じた場合など）も、初期化の完了の待ちは更新の取消で解け、待ちが残りません。
-- 初期化が成功以外で終わって取消を回収している最中に閉鎖が来ても、閉鎖は取得の終わりまで待ち、終端は一度だけで、先に受け付けた原因（`Cancelled`）のままです。更新の明示取消は、シェルの閉鎖も終了準備も始めません。
-- 更新プログラムを起動して終了準備に入った後は、従来の順序（受付確認、終了準備、`Proceed`、親の終了後の適用）と、終了が先着した場合の中止を変えません。
+| 先に成立した事象 | 終了と更新の扱い |
+| --- | --- |
+| 更新プログラムの起動前に終了 | 更新を取り消し、HTTP・ファイル入出力の停止、一時物と検証済みZIPの回収、`Closing` の公開まで待つ。更新プログラムを起動せず、失敗も表示しない。初回描画前など初期化の結果が届かない場合も、取消で待機を解く。 |
+| 初期化が成功せず取消を回収中に終了 | 取得の終端まで待ち、先に受け付けた `Cancelled` を一度だけ返す。 |
+| 更新だけを明示的に取り消す | アプリの閉鎖・終了準備を始めない。 |
+| 更新プログラムを起動済み | [終了要求の受付](#終了要求の受付)の順序で `Proceed` または `Abort` を送る。 |
+
+終了側がロックを保持していても通知できるよう、取消は非同期で要求し、その場では完了を待ちません。更新の回収・終端の公開・画面への配送を通知元のスレッドで同期実行しません。
 
 ### 終了開始後の画面反映
 
-最初の終了要求を受理した後に戻る表示専用の非同期処理や遅延したDispatcher処理は、結果を破棄し、閉鎖中・閉鎖済みのメイン画面を変更しません。
+最初の終了要求を受理したら、保留中の表示処理は可能なら取り消します。設定画面の表示を含め、反映直前にも終了状態を確認し、遅れて戻ったメニュー・整列・選択・フォーカス・成否の通知で閉鎖中や閉鎖後の画面を変えません。
 
-- 設定画面の表示要求も、UIキューでの実行直前に既存の終了状態を確認します。
-- 保留中の画面処理を所有側で取り消せる場合は取り消し、取り消せない場合も反映直前に終了状態を再確認します。
-- メニュー、整列表示、選択・フォーカス、遅れて戻る成功・失敗の通知などを、終了開始後に新たに画面へ反映しません。
-
-この破棄は表示結果だけに適用します。DB・ファイル・通信などの処理を未完了のまま切り離す理由にはせず、終了準備で待つ対象は、引き続き実完了または規定の取消完了まで所有します。終端処理が明示的に行うウィンドウ状態の捕捉と設定の保存は、[再生の受付停止と終端の順序](#再生の受付停止と終端の順序)に従います。
+破棄するのは表示結果だけです。DB・ファイル・通信などは、実完了または規定の取消完了まで待ちます。ウィンドウ状態の取得と設定保存は[終端の順序](#再生の受付停止と終端の順序)に従います。
 
 #### 設定画面と音声の操作
 
-設定画面から受理した局所処理と明示的な音声テストは、既存の設定ViewModelが単一の実操作のTaskを所有し、画面を閉じたことを完了と扱いません。
+終了開始時に設定画面の表示を失効させ、新規の受付を止めます。通常の閉鎖・再表示や手動同期に伴う自動閉鎖だけで、受理済みの要求を取り消したり完了とみなしたりしません。
 
-- `MainWindow` はWindowごとのTaskを蓄積せず、設定の担当から実際の終端のTaskを直接取得します。
-- 通常のClose・Esc・再表示や、手動同期の先行する自動閉鎖でWindowの参照が変わっても、捕捉済みの要求を取り消しません。初期化の事前準備や、LとPの解放後の必須UIの待機も含む実終端を待ってから、実行基盤を終了します。
-- 終了開始時は表示を失効させ、新規の受付を止めます。
-- 再起動・撤去の要求元の操作自身を、終了の待機へ循環して接続しません。撤去は要求の受理後に設定操作を解放し、その実Taskと通常終了の全ての実処理を回収した終端の段階でだけ行います。成否の通知を待ち、通知に失敗しても終了を続けます。
-
-音声の一覧取得・能力照会・テストは、既存の音声の管理主体が実終端のTaskを所有します。設定画面の表示の失効後に合成した完了のTaskを捕捉し、一覧のバックグラウンド処理、旧い能力照会、方式間の切替とネイティブの解放を含む終端まで待ちます。表示の終了や一覧の可視状態を処理の完了として扱わず、取消できないネイティブ処理を強制的に解放しません。表示の失効後の照会を抑止することで、捕捉したTaskの後に新しい照会を取りこぼしません。詳細は[設定](settings.md#音声一覧の非同期取得)に従います。
+- 局所操作と明示的な音声テストは、画面ごとではなく[設定の単一操作受付](settings.md#画面の所有と単一操作受付)が追跡するTaskを待ちます。初期化の事前準備と、L・P解放後の必須UIの終端も含みます。
+- [音声一覧の取得・能力照会・テスト](settings.md#音声一覧の非同期取得)は、表示の失効で新しい照会を止めてから完了Taskを取得します。背景での列挙・方式間の切替・古い照会・ネイティブ資源の解放まで待ち、取消不能な処理は強制解放しません。
+- 再起動・撤去の要求元自身を待つ循環は作りません。撤去は受理後に設定操作を解放し、そのTaskと通常終了の全処理を回収した後に限ります。成否の通知を待ち、通知に失敗しても終了を続けます。
 
 ### 終了準備で待つもの
 
@@ -88,9 +84,7 @@ beatorajaの変更と、必要な旧新のBMT処理は設定側の局所操作�
 
 #### 待機の時間と診断
 
-アプリ内の正常な終了に、時間超過で未完了の処理を置き去りにする経路はありません。主処理は60秒、キューと事前計算は20秒を遅延の警告の基準とし、超過時に `shutdown wait_slow` を一回記録して待機を続けます。強制終了は外部の責務です。
-
-未完了のTask・idleでない条件の待機へ入るときは、待機の対象を `wait_start target=...` で一回記録します。遅延の警告に達する前の停止箇所も診断でき、診断の失敗で実処理の待機を打ち切りません。
+未完了の処理や待機条件の成立を待ち始めるときに `wait_start target=...` を一回記録します。主処理は60秒、キューと事前計算は20秒を超えたら `shutdown wait_slow` を一回記録し、待機は続けます。時間超過や診断の失敗で未完了の処理を切り離しません。強制終了は外部の責務です。
 
 ### 構成で共有する受付の閉鎖
 
@@ -128,9 +122,9 @@ LR2の試聴の終了は、プレイヤーの終端かプロセスの終了通�
 
 ### 再起動と最終の終了
 
-一時領域全体の終端は、実際の `App` の寿命の管理主体が所有します。Shellは、DB等の開始済みの処理を回収してから、寿命の管理主体が返す一時領域の実Taskを待ち、その後に後継の起動へ進みます。終了時に管理ルートが未確定なら既定ルートで確定し、起動時の回収と一つのTaskへ合流させてから現在のセッションを削除します。headless構成の終了ではプロセス全体の一時領域を削除せず、テストの準備側は自分の末端のディレクトリを回収します。
+アプリ全体の[一時領域](../core/managed-temp-files.md#所有範囲)は、DBなどの開始済みの処理を回収した後、後継の起動前に終了します。管理ルートが未確定なら既定ルートを使います。画面を持たない構成ではプロセス全体の一時領域を削除せず、テストの準備側が自分の末端のディレクトリを回収します。
 
-一時セッションは、専有の範囲の新しいGUIDのディレクトリへ作り、既知のv2の目印を `FileShare.None` で保持してから末端のディレクトリを返します。
+一時セッションは専有範囲に新しいGUIDのディレクトリを作り、v2の目印を `FileShare.None` で保持してから末端のディレクトリを返します。
 
 | 時機 | 扱い |
 | --- | --- |
@@ -138,7 +132,7 @@ LR2の試聴の終了は、プレイヤーの終端かプロセスの終了通�
 | 終了 | 新規の取得を止め、開始済みの回収のTaskの終端、生存中の保持の解放、自分のセッションの削除の順で完了する。繰返しの終了は同じTaskを返し、セッションを復活させない。 |
 | 強制終了 | 残ったセッションは、OSが保持を解放した後の起動で回収する。 |
 
-通常の再起動は、起動時に捕捉した引数を保持し、検証起動では絶対パスのmanifestも引き継ぎます。更新後の再起動も同じ捕捉した引数を使います（[更新](../integration/portable-update.md#引数と境界)）。引用は既存のWindowsのプロセス起動の境界だけで行います。
+通常の再起動と[更新後の再起動](../integration/portable-update.md#引数と境界)は同じ起動時の引数を引き継ぎます。検証起動のmanifestは絶対パスで渡します。引数の引用はWindowsのプロセス起動時だけ行います。
 
 `IApplicationLifetimePort.RequestShutdown` は、通常の準備と後片付けを通過した後にWPFの終了へ接続する境界です。差し替え可能であっても、前段を短絡しません。
 
@@ -193,9 +187,7 @@ sequenceDiagram
 
 #### 接続の所有
 
-`ApplicationComposition` は、アプリの寿命で一つの `ApplicationDatabaseScope` を所有します。同じ構成の再構築前後のライブラリとプレイリスト、全プレイヤーのスコア、履歴、バックアップ、DB構造の操作、撤去と終了処理へ、同じ管理主体を明示的に渡します。別の構成とは、排他・接続数・閉鎖の失敗を共有しません。管理主体を省略する生成経路や、プロセス全体の代替の管理主体は持ちません。
-
-この管理主体は、song・scoreごとの再入可能なMonitorと、接続の寿命を管理します。
+構成ごとに一つの `ApplicationDatabaseScope` が、アプリの寿命を通じて楽曲・スコアDB別の再入可能な排他と接続を管理します。再構築前後のライブラリ・プレイリスト、全プレイヤーのスコアと履歴、バックアップ、DB構造の操作、撤去・終了には同じ管理主体を明示的に渡します。省略やプロセス共通の代替は認めず、構成間で排他・接続数・閉鎖の失敗を共有しません。
 
 | 段階 | 契約 |
 | --- | --- |
@@ -206,7 +198,7 @@ sequenceDiagram
 | 解放 | ネイティブのclose、接続の保持、書込みの排他の順で一度だけ行う。closeの失敗でも接続数は解放するが、その管理主体の累積の失敗を保持する。 |
 | idleの通知 | 最後の接続の保持が実際に解放されたときだけidleのTaskを完了し、次の接続群には新しいidleのTaskを作る。 |
 
-接続数0や、終了準備の開始時との差分0を、closeの成功の証拠にしません。過去のcloseの失敗も終了準備の失敗として既存の結果・通知経路へ渡し、更新の `Proceed` を許可しません。
+接続数が0でも、終了準備の開始時との差分が0でも、接続の解放に成功したとは限りません。過去も含めた `close` の失敗は終了準備の失敗として通知し、更新の `Proceed` を許可しません。
 
 #### 終了時の待機
 
@@ -247,11 +239,11 @@ sequenceDiagram
 | 最大化 | 最大化 |
 | 通常（フラグの有無によらない） | 通常 |
 
-その他の値は従来どおり渡します。位置と通常時の矩形は変えず、渡すフラグは0です。変換は `MainWindowViewSettingsPolicy.ResolveRestorePlacement` の純粋関数が行い、`MainWindow.OnSourceInitialized` が使います。外部プレイヤーのウィンドウの復元（`ExternalPlayerWindowHost`）は別の仕様で、この規則を使いません。
+その他の表示状態と、位置・通常時の矩形は保存値のまま渡し、フラグは0にします。外部プレイヤーのウィンドウにはこの規則を適用しません。
 
 ### 保証の範囲
 
-追跡の対象は、現在把握している長時間のDB・ファイル・通信の処理です。全ての `Task.Run` の意味的な安全性を証明する台帳ではありません。新しい長時間の処理は、終了要求で停止するか、実完了を待つ対象へ登録します。個別の進捗画面が持つ取消も、その所有に従います。未処理の致命的例外からの `Environment.Exit(1)` は、通常終了の整合性の待機を保証しません。構成で共有する受付の閉鎖は[構成で共有する受付の閉鎖](#構成で共有する受付の閉鎖)に従います。
+[終了準備で待つもの](#終了準備で待つもの)に挙げた長時間のDB・ファイル・通信処理を追跡します。すべての非同期処理の安全性を保証するものではありません。長時間の処理を加える場合は終了要求で停止するか、実完了を待つ対象に登録します。個別の進捗画面の取消はその所有者に従います。未処理の致命的例外による `Environment.Exit(1)` では通常終了の整合性の待機を保証しません。共有する受付の扱いは[構成で共有する受付の閉鎖](#構成で共有する受付の閉鎖)に従います。
 
 ## 実装とテストの対応
 
@@ -270,7 +262,7 @@ sequenceDiagram
 | 更新の取得中・初期化待ちの通常終了 | [`StartupUpdateWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupUpdateWorkflowOwner.cs)、[`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | [`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs) の `ShutdownBeforeUpdaterLaunch_CancelsTransferAndWaitsForRecovery` は、実際のShell終了処理と実際の更新の管理主体で、終了の種類（閉鎖・動作モード変更・撤去）と段階（転送中・初期化待ち）の組ごとに、受理、転送中の段階では取得の保持中は閉鎖の受領が未完了で解放後に完了すること（初期化待ちの段階は保持する取得がなく、検証済みZIPの削除の後に閉鎖が完了すること）、`Closing` の終端が一回、起動準備・失敗の表示なし、初期化結果は未完了のままであることを確認する。`ClosingDuringInitializationCancelRecovery_KeepsTheEarlierCancelledCause` は先に受け付けた原因の維持を、`ExplicitUpdateCancel_DoesNotCloseTheShellOrStartShutdownPreparation` は明示取消がシェルへ及ばないことを確認する。終了通知の呼出し元のスレッドで後続処理が走らないことは、`StartupUpdateWorkflowOwnerTests` が確認する。 |
 | 通常・更新時の終了、再入、UI応答、順序とTask共有 | [`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)、[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs)、[`ApplicationCompositionTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/ApplicationCompositionTests.cs) / [`ApplicationCompositionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionTests.cs)。`MainWindowShutdownCapturePrecedesShellCompletion` は終了受付後の即時表示要求と、受付前に予約した遅延表示要求の抑止も確認する。`TerminalAsyncPlayerCloseRunsOnWorkerBeforeUiSettingsSave` は非同期player停止の同期部分も作業スレッドで実行し、解放後の設定保存はUI上で行うことを確認する。 |
 | 実導入・player・保存・終了の順序 | [`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | [`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の `MainWindowPlayerDrainKeepsDispatcherResponsiveAndDefersTerminalClose`: 通常Closeでは実導入実処理の終端前にplayer停止・終端保存・最終終了へ進まず、導入とplayerの全Task終端後に保存と終了を行う。 |
-| 通常設定閉鎖・再表示を越えるTaskと音声native終端のjoin | [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Operation.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | `SettingsWindowPresentationTests.MainWindow_NormalSettingsCloseEndsModalBeforeActualFileDiffTerminates` は実FileDiffのgateとLとPを、`MainWindow_OwnerShutdownWaitsForAcceptedAudioWorkBeforeRuntimeShutdown` は通常閉鎖後の同じ設定Taskと独立音声終端を確認する。`SettingDialogOperationShutdownTests` は初回準備・必須UIと手動同期の先行閉鎖後のjoinを分担する。 |
+| 設定の閉鎖・再表示をまたぐ処理とネイティブ音声処理の終端待機 | [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Operation.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | `SettingsWindowPresentationTests.MainWindow_NormalSettingsCloseEndsModalBeforeActualFileDiffTerminates` は差分処理中の受付とL・Pを、`MainWindow_OwnerShutdownWaitsForAcceptedAudioWorkBeforeRuntimeShutdown` は通常閉鎖後の同じ設定Taskと独立音声終端を確認する。`SettingDialogOperationShutdownTests` は初回準備・必須UIと手動同期の先行閉鎖後の待機を分担する。 |
 | idleのmode変更と最小保存、実Closeとの接続 | [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs)、[`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | [`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の `MainWindowOperationModeRestartDrainsPlayerBeforeStartAndShutdown`、`MainWindowCloseDuringModeConfirmationPreservesEarlierCloseWithoutModeSave`、`MainWindowOperationModeRestartSaveFailureRetainsSettingsWithoutShutdown` は実Close、player終端、実XMLの最小保存、保存失敗時の編集再開・終了抑止を確認する。Busyの保存拒否は設定仕様の実導入caseに分担する。 |
 | 再起動失敗通知の完了・非表示・例外と終端 | [`ApplicationComposition`](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs)、[`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | [`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs) の `ComposedOperationModeRestartFailureAwaitsNotificationBeforeTerminalCompletion`、`ComposedOperationModeRestartNotificationUnavailableCompletesTerminal`、`ComposedOperationModeRestartNotificationExceptionCompletesTerminal` はWindowなしで標準構成の実VM・通知接続を通す。実XMLのmode・履歴だけの保存、元起動失敗の通知、通知保持中の未終端、非表示・通知例外後の終端と報告、最終終了一回を確認する。 |
 | 終端後の再生禁止、先行の曲解決、通常停止後の再開 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) / [`PlaybackPanelViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs) |
@@ -279,8 +271,8 @@ sequenceDiagram
 | 試聴の現在正本による復元、開始・終了失敗と明示再試行 | [`LR2body`](../../../BeMusicSeeker/Models/LR2/LR2body.cs)、[`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`ExternalPlayerProcessGatewayTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)。プロセスの終了後の復元の再試行は、同じクラスの[試聴の管理主体の部分](../../../tests/BeMusicSeeker.Core.Tests/Processes/Lr2PreviewOwnerTests.cs)が確認する。 |
 | 拡張データ削除の受付、実処理終端後の撤去、失敗通知後の終了、LR2既存テーブルの保護 | [`ApplicationDataUninstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Settings/ApplicationDataUninstallWorkflowOwner.cs)、[`LR2SongDB`](../../../BeMusicSeeker/Models/LR2/LR2SongDB.cs) | [`ApplicationDataUninstallWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/ApplicationDataUninstallWorkflowOwnerTests.cs)、[`ShellShutdownWorkflowOwnerTests`の撤去の部分](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownUninstallTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs)、[`LR2SongDBExtendedUninstallTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/LR2SongDBExtendedUninstallTests.cs) |
 | 再起動の引数、実行パス、作業ディレクトリと引渡し順 | [`ApplicationRestartRequest`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs)、[`ApplicationRestartArgumentsPolicy`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs) | [`ApplicationRestartGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ApplicationRestartGatewayTests.cs) |
-| 一時領域の生存leaseと終了順 | [`TemporaryDirectorySession`](../../../BeMusicSeeker/Runtime/TemporaryDirectorySession.cs)、[`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs) | [`TempDirectoryPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/TempDirectoryPublisherTests.cs)が独立ownerで既知・未知・生存markerと実Task終端を、[`RuntimeIsolationProcessTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/RuntimeIsolationProcessTests.cs)が実processの生存中保全・強制停止後回収・scope分離を確認する。Shellの一時回収Task待機と後継起動順は[`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)が分担する。 |
-| 自ownerのreadonly待機とmetadata所有Taskの待機の脱落検出 | `ShellShutdownWorkflowOwner.CollectShutdownPreparationResultAsync` | [`ShellShutdownDatabaseScopeTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownDatabaseScopeTests.cs) は、終了側の `wait_start` 到達通知をClose Taskと競合して待ち、対象待機の呼出し脱落を動的に識別する。待機呼出しを残したまま `await` だけを除く変更までは動的に保証せず、SQLite idleとstartup scheduler待機への二つの呼出しと各helper内の `await` の接続は独立静的レビューで確認する。 |
+| 一時領域の保持と終了順 | [`TemporaryDirectorySession`](../../../BeMusicSeeker/Runtime/TemporaryDirectorySession.cs)、[`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs) | [`TempDirectoryPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/TempDirectoryPublisherTests.cs)が独立した所有者で既知・未知・使用中の目印と回収の終端を、[`RuntimeIsolationProcessTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/RuntimeIsolationProcessTests.cs)が実プロセスの生存中の保全・強制停止後の回収・所有範囲の分離を確認する。一時領域の回収と後継起動の順序は[`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)が分担する。 |
+| 同じ構成の読取り専用接続とメタデータ処理の待機漏れ | `ShellShutdownWorkflowOwner.CollectShutdownPreparationResultAsync` | [`ShellShutdownDatabaseScopeTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownDatabaseScopeTests.cs) は、終了側の `wait_start` 到達通知を終了処理と並行して待ち、待機の呼出し漏れを検出する。呼出しを残して `await` だけを外した場合は検出できないため、SQLiteと起動スケジューラーの待機の呼出しと内部の `await` は独立した静的レビューで確認する。 |
 | 更新Gatewayによる実プロセスの停止 | [`UpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) | [`UpdaterProcessGatewayTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs) は、stdinのreleaseを送らず、製品Gatewayによる実root終了と両pipeのEOFを観測する。その後の親Job回収を正常停止の表明には使わない。 |
 | 最小化のまま終了した次回の表示（最小化のフラグ付きなら最大化、なければ通常） | [`MainWindowViewSettingsPolicy.ResolveRestorePlacement`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewSettingsStore.cs)、[`MainWindow.OnSourceInitialized`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowPlacementRestoreTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowPlacementRestoreTests.cs) の `RestorePlacement_MapsSavedShowCommand` は、最小化とフラグは最大化、フラグなしの最小化は通常、最大化は最大化、通常はフラグがあっても通常、契約外の値は素通しで、結果が最小化にならず渡すフラグが0であることを、`RestorePlacement_KeepsNormalRectangleAndPositions` は位置と矩形の保持を確認する。実HWNDへの `SetWindowPlacement` の結果は自動テストでは確認していない。 |
 

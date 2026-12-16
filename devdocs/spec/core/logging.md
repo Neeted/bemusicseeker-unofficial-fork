@@ -2,9 +2,7 @@
 
 ## 目的と適用範囲
 
-利用者の報告、起動・導入などの性能、外部連携の失敗を調べるためのログの仕様です。ログの出力先・レベル・ローテーション、Taskの診断、記録する事実の粒度を定めます。
-
-診断の失敗で、設定保存・DB更新・ファイル操作の成功、元の例外、取消の意味を変えません。続行の条件と終了の判断は[例外・操作結果・診断](exception-handling.md)を正本とします。ログを記録したことや通知処理が終わったことは、アプリを続行する根拠になりません。
+利用者の報告、起動・導入の性能、外部連携の失敗を調べるため、ログの出力・配送と記録の粒度を定めます。診断が失敗しても、設定保存・DB更新・ファイル操作の成否、元の例外、取消の意味を変えません。ログや通知の完了を続行の根拠にせず、[例外・操作結果・診断](exception-handling.md)の判断に従います。
 
 ## 用語
 
@@ -12,10 +10,8 @@
 
 | 用語 | 意味 |
 | --- | --- |
-| 通常診断 | 警告・エラーと、調査に有用な情報。`log/application.log` へ出力する。 |
-| 性能ログ | 起動、DB、走査、推定、同期などの性能・段階の診断。`log/install-performance.log` へ出力する。 |
-| `LoggingAndPropagate` | 結果を返すTaskに使う診断の拡張。元の結果をそのまま呼出元へ伝える。 |
-| `ObserveFault` | 結果を利用しないTaskの例外を観測する拡張。 |
+| 通常診断 | 警告・エラーと調査に必要な情報。 |
+| 性能ログ | 起動、DB、走査、推定、同期などの性能と処理段階の記録。 |
 
 ## 仕様
 
@@ -25,32 +21,24 @@
 
 ### 診断の保証範囲
 
-通常のログ環境で、主原因と、必要な操作・対象の情報を調査できることを最低限とします。代表となる元の例外を既存の出力先へ渡し、すでに保持している原因を安価に記録できる場合は利用します。次は保証しません。
+通常のログ環境で主原因と必要な操作・対象を調査できるよう、代表となる元の例外を既存の出力先に渡します。保持済みの原因を安価に記録できる場合は利用します。全例外・全スタック・全段階の保存、重複の完全な排除、書込みの成功は保証しません。
 
-- 全例外・全スタック・全段階の完全な保存。
-- 重複の完全な排除。
-- ログの書込みの成功。
+- 業務状態や安全性に影響しないログの取得・整形・出力の失敗だけを、その場で処理します。任意のコールバック、DB更新、必須の参照反映を同じ捕捉に含めません。
+- 記録失敗を成功扱いにせず、元の操作結果にも加えません。診断専用の履歴・運搬構造・代替の保存先を設けず、再通知・再試行で救済し続けません。
+- 回復・続行・終了は実処理の入口が判断します。診断が失敗しても必要な終了を取り消しません。
 
-診断専用の履歴・運搬構造・代替の保存先は追加しません。
-
-業務状態を変更しない純粋な診断出力の失敗は、その狭い境界で局所化します。欠落しても安全性が変わらないことが、局所化の根拠です。
-
-- 局所化してよいのは、ログの取得・整形・出力の範囲だけです。任意のコールバック、DB更新、必要な参照の反映を、同じ捕捉に含めません。
-- ログの失敗を元の操作結果へ合成せず、別の保存先・再通知・再試行で救済し続けません。
-- 記録できなかったことを、記録の成功として扱いません。
-- 元の業務失敗に必要な終了の判断を取り消しません。
-
-Taskの診断拡張は、回復・終了の判断を代行しません。実処理を所有する入口で続行の条件を確認し、条件外の失敗を終了の判断へ接続します。元のTaskが保持する失敗の集合をそのまま渡す契約は、各層で全原因を収集・保存する義務を意味しません。
+未処理例外は元の `Exception` をローカルのロガーへ渡し、内部例外とスタックを既存の例外書式で記録します。メッセージに全文を重ねて連結せず、自動送信しません。既存の例外型による無記録の抑止は再導入しません。続行・終了の判断と終了中の限定条件は[終了](../runtime/shutdown.md#sqliteと失敗の観測)に従います。
 
 ### Taskの結果
 
-結果を返す処理は `LoggingAndPropagate` を使います。元のTaskの完了後に診断し、成功値・元の例外・取消をそのまま呼出元へ伝えます。診断の失敗で結果を置き換えません。結果を利用しない処理の `ObserveFault` は、待機できる結果を返さず、失敗したときだけ例外を観測します。
+| 用途 | 診断拡張 | 呼出元への結果 |
+| --- | --- | --- |
+| 結果を使う | `LoggingAndPropagate` | 元のTaskの完了後に診断し、診断の成否によらず成功値・元の例外・取消をそのまま伝える。 |
+| 結果を使わない | `ObserveFault` | 失敗時だけ例外を観測し、待機できる結果は返さない。 |
 
-- 元のTaskが `Canceled` の場合は、エラーとして記録しません。
-- `Faulted` の `OperationCanceledException` や `TaskCanceledException` を、型だけで取消へ読み替えません。
-- 元のTaskの複数の失敗を、最初の一件へ切り詰めません。
-- 診断のコールバックの失敗を、未観測の例外にしません。
-- ログの継続処理が完了しただけで、本体が成功したと見なす経路は設けません。
+`Canceled` はエラーとして記録しません。`Faulted` は `OperationCanceledException` や `TaskCanceledException` でも型だけで取消に変えません。元のTaskの失敗は最初の一件に絞らず、各層で全原因を集め直すことも求めません。
+
+診断コールバックの失敗を未観測の例外にせず、ログの継続処理の完了を本体の成功とは見なしません。
 
 ### 画面操作の失敗
 
@@ -83,22 +71,17 @@ Taskの診断拡張は、回復・終了の判断を代行しません。実処�
 | ファイル | 内容 |
 | --- | --- |
 | `log/application.log` | 通常診断。 |
-| `log/install-performance.log` | 性能ログ。 |
+| `log/install-performance.log` | 性能ログ（`InstallPerformance*`）。通常診断には重ねて出力しない。 |
 
-`InstallPerformance*` の出力は性能ログへ分け、通常診断へ重複して出力しません。
-
-既定のレベルは `INFO` です。コマンドラインの `--log-level` は次のように解釈します。
+`--log-level` はスイッチ名と値の大文字小文字を区別せず、最後の指定を使います。前後の空白は除去しません。
 
 | 指定 | 扱い |
 | --- | --- |
-| `Info` | 既定と同じ互換の引数。 |
-| `Warn`・`Warning`・`Error` | 明示的な抑制の指定。 |
-| 空の値、空白を含む不正な値 | 互換の規則により `Warn` とし、元の文字列を保持する。 |
+| 指定なし・`Info` | 既定の `INFO`。 |
+| `Warn`・`Warning`・`Error` | 指定に従って出力を抑制。 |
+| 空の値・空白を含む不正な値 | `Warn` を使い、元の文字列を保持する。空白以外の文字を含む場合だけ警告する。 |
 
-- スイッチ名と値の大文字小文字を区別せず、最後の指定を使います。
-- 前後の空白は除去しません。
-- 不正な値が、空・空白以外の文字を含む場合だけ警告します。
-- INFOを抑制する設定では、INFOの性能ログも出力しません。
+INFOを抑制するときは性能ログのINFOも出力しません。
 
 コマンドライン引数の捕捉と、共有する窓口への適用は[起動](../runtime/startup.md#起動時の配置と実行条件)に従います。
 
@@ -115,7 +98,7 @@ Taskの診断拡張は、回復・終了の判断を代行しません。実処�
 
 保存の失敗は、必要な終了やミューテックスの解放を妨げません。出力先の障害、待ち行列の満杯、強制終了での完全な保存は保証しません。
 
-計測の範囲、対象件数、欠測は[データ規模と性能](performance-and-scale.md#計測する完了範囲)に従います。集約した件数と時間を使い、リソースごとの同期ログや、巨大な集合の文字列化は追加しません。推奨する診断のすべてが、既存の経路に実装済みという意味ではありません。
+計測範囲・対象件数・欠測は[データ規模と性能](performance-and-scale.md#計測する完了範囲)に従います。件数と時間を集約し、対象ごとの高頻度な同期ログ、リソースごとの同期ログ、巨大な集合の文字列化や同じ結果の段階ごとの複製は増やしません。推奨する診断が全経路で実装済みとは限りません。
 
 ### 本体表示後の基本環境
 
@@ -131,8 +114,6 @@ Taskの診断拡張は、回復・終了の判断を代行しません。実処�
 
 取得・保存は起動完了の条件にせず、終了時に収集の完了を待ちません。定期的な再取得、操作履歴、機器の識別子、端末名・利用者名、Git・ネットワークへの照会は追加しません。
 
-未処理の例外は、元の `Exception` をローカルのロガーへ渡し、内部例外とスタックを既存の例外の書式で記録します。全文をメッセージにも重複して連結せず、自動送信しません。既存の例外型による無記録の抑止は再導入しません。続行・終了の判断と、終了中の限定条件は[終了](../runtime/shutdown.md#sqliteと失敗の観測)に従います。
-
 ### 初期化・探索・同期の記録
 
 処理ごとに、開始の条件と終端の結果を対応付けます。既存の操作トークン、世代、要求版を持つ経路ではその識別を使い、ログ専用の永続的な識別や再実行の状態を追加しません。画面の表示行と処理の対象を対応させますが、行の描画や通知の排出を、処理の終端の条件にしません。
@@ -140,32 +121,29 @@ Taskの診断拡張は、回復・終了の判断を代行しません。実処�
 | 記録する事実 | 意味 |
 | --- | --- |
 | 処理と対象 | DB読込み、探索、差分判定、解析、反映、補完など、何を扱う処理か。 |
-| 入力条件 | 検索ルート、拡張子、除外の種類と件数、走査方式。省略や代替の走査の理由も区別する。 |
+| 入力条件 | 検索ルート、拡張子、除外条件の出所・種類・件数、走査方式と省略・代替の理由。 |
 | 処理量 | 探索のヒット数、除外後の確認対象数、確認済み数、解析対象数、読込み行数。各対象と単位を区別する。 |
 | 実際の結果 | 変更不要、生成、更新、削除、失敗、互換性による省略など。候補数や生成計画の数を、実際のDBの変更数として使わない。 |
 | 終端 | 成功、不要、入力不完全、失敗、取消を区別し、その理由を記録する。 |
 | 時間 | 記録対象の開始から終端までの実時間と、待機と処理の内訳。未計測・適用対象外を実測の0で補わない。 |
 
-通常のINFOの探索条件は、譜面・リソース・LR2フォルダ・補助テキストなどで、同じ粒度にします。
+譜面・リソース・LR2フォルダ・補助テキストなどの探索条件は、通常のINFOで同じ粒度に揃えます。
 
-- 検索ルートと拡張子、除外条件の出所・種類と件数を記録します。数百のディレクトリなど巨大な除外パスの一覧と、除外を含む問い合わせの全文は省きます。
-- 条件の記録は実際の要求から行います。ログのための再検索・DBの照会・別の対象集合の構築はしません。
-- LR2のアプリ管理の出力ディレクトリによる探索の除外と、組込みカスタムフォルダの設定による候補の除外は、別の理由として記録します。
-- 差分がなくても確認対象は存在するため、確認候補・変更不要・解析対象・実際の反映結果を分けます。親ディレクトリの生成・更新の行数とファイル数も混ぜません。
+- 実際の要求から記録し、巨大な除外パス一覧や除外を含む問い合わせの全文は省きます。ログのための再検索・DB照会・別の対象集合の構築はしません。
+- LR2のアプリ管理出力による探索の除外と、組込みカスタムフォルダの設定による候補の除外を区別します。
+- 差分がなくても確認対象はあります。確認候補・変更不要・解析対象・実際の反映結果を分け、親ディレクトリの生成・更新行数とファイル数も分けます。
 
-主要な件数と結果を読める要約を置き、調査に必要な、検索・読取り・解析・保存・キャッシュ・待機の詳細な内訳は、その処理へ接続します。対象ごとの高頻度の同期ログや、同じ結果を段階ごとに巨大な文字列へ複製する記録は増やしません。
-
-起動全体では、操作可能、必須初期化の完了、後続処理の収束を、別の境界として維持します。入れ子や並行処理の累積時間を足して操作の実時間にせず、詳細な区間と全体の範囲を揃えて比較します。
+主要な件数と結果を要約し、検索・読取り・解析・保存・キャッシュ・待機の内訳を対応付けます。起動は操作可能、必須初期化の完了、後続処理の収束を別々に記録し、入れ子や並行処理の累積時間を足して全体の実時間にしません。
 
 ## 実装とテストの対応
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 起動時のメモリ計測点では、Windowsの現在のプロセスだけを一度照会してプライベートバイト数とワーキングセットを取得する。 | [`StartupMemoryPressureService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/StartupMemoryPressureService.cs) | [`StartupMemoryPressureServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupMemoryPressureServiceTests.cs) が、実行中のプロセスから両方の値を取得できることと、メモリ量・GC回数とログ項目の対応を確認する。照会対象と呼出し回数、構造体の型・フィールドとバイト値の対応、取得に失敗したときの例外伝播は実装を静的に確認する。 |
-| ログの構成、文字コード、ローテーション、元の例外、基本環境、レベルと配送 | [`NLogWrapper`](../../../BeMusicSeeker/Ribbit/Logging/NLogWrapper.cs)、[`ApplicationEnvironmentDiagnostics`](../../../BeMusicSeeker/Diagnostics/ApplicationEnvironmentDiagnostics.cs) | [`NLogWrapperTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/NLogWrapperTests.cs) が、実際のログの日本語のUTF-8、形式、内部例外・スタック、基本環境、名前付きの通常診断と性能ログの分離、レベルの抑制、ローテーションを確認する。出力を止めた状態でも呼出元と上限付きのフラッシュが進み、再開後に保存できることを、実際の配送で確認する。 |
+| ログの出力先・文字コード・ローテーション、元の例外、基本環境、レベルと配送 | [`NLogWrapper`](../../../BeMusicSeeker/Ribbit/Logging/NLogWrapper.cs)、[`ApplicationEnvironmentDiagnostics`](../../../BeMusicSeeker/Diagnostics/ApplicationEnvironmentDiagnostics.cs) | [`NLogWrapperTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/NLogWrapperTests.cs) が、実際のログの日本語のUTF-8、形式、内部例外・スタック、基本環境、名前付きの通常診断と性能ログの分離、レベルの抑制、ローテーションを確認する。出力を止めた状態でも呼出元と上限付きのフラッシュが進み、再開後に保存できることを、実際の配送で確認する。 |
 | 基本環境の背景での収集と、起動への非干渉 | [`App`](../../../BeMusicSeeker/App.cs)、[`ApplicationEnvironmentDiagnostics`](../../../BeMusicSeeker/Diagnostics/ApplicationEnvironmentDiagnostics.cs) | [`ApplicationStartupCompositionOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/ApplicationStartupCompositionOwnerTests.cs) / [`ApplicationStartupCompositionOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/ApplicationStartupCompositionOwnerTests.cs) の `ApplicationEnvironmentCollectionGateDoesNotDelayStartupCompletion` が、収集を止めた状態でも起動のTaskが完了し、取得の失敗を欠測として記録することを確認する。`Show` の後に一回だけ接続すること、UIが所有する値の捕捉、終了時に収集のTaskを待たないことは、静的に確認する。 |
 | 探索条件と、確認対象・解析対象・保存結果の区別 | [`RootFileEnumerationService`](../../../BeMusicSeeker/Models/Utils/Scanning/RootFileEnumeration.cs)、[`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs)、[`Lr2SynchronizationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.Lr2SynchronizationOwner.cs) | [`LibraryFileScanPipelineOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Scanning/LibraryFileScanPipelineOwnerTests.cs) / [`LibraryFileScanPipelineOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Scanning/LibraryFileScanPipelineOwnerTests.cs)、[`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs)、[`BmsLibraryLr2SongDbSyncTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Lr2/BmsLibraryLr2SongDbSyncTests.cs) / [`BmsLibraryLr2SongDbSyncTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Lr2/BmsLibraryLr2SongDbSyncTests.cs) が、処理対象と実際の結果を確認する。条件のログが実際の要求から出力されることは静的に確認する。ログ全文を固定する検査は設けない。 |
-| Taskの成功値、元の失敗の集合、取消の状態・トークン、診断の失敗 | [`TaskEx`](../../../BeMusicSeeker/Ribbit/Util/Extensions/TaskEx.cs)、[アプリの診断のTask拡張](../../../BeMusicSeeker/Models/Utils/TaskEx.cs) | [`TaskLoggingTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/TaskLoggingTests.cs)、[`TaskLoggingTests`（ログ構成）](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/TaskLoggingTests.cs) |
+| Taskの成功値・複数の失敗・取消状態とトークンの保持、診断の失敗 | [`TaskEx`](../../../BeMusicSeeker/Ribbit/Util/Extensions/TaskEx.cs)、[アプリの診断のTask拡張](../../../BeMusicSeeker/Models/Utils/TaskEx.cs) | [`TaskLoggingTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/TaskLoggingTests.cs)、[`TaskLoggingTests`（ログ構成）](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/TaskLoggingTests.cs) |
 | プレイリストの通知の順序、一次失敗、通知が失敗しても再表示しないこと | [`PlaylistOperationNotificationOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistOperationNotificationOwner.cs) | [`PlaylistOperationNotificationOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistOperationNotificationOwnerTests.cs)、[`PlaylistWorkspacePersistenceCommandTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) / [`PlaylistWorkspacePersistenceCommandTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePersistenceCommandTests.cs) |
 | 画面のイベントからの例外の通知 | [`MainWindow.cs`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) の `NotifyMainWindowOperationFailureAsync` と `playlistTableDrop` | 共通サービスへの引渡しと、既存の通知境界を実装で確認する。ダイアログの受付・失敗は[ダイアログの対応表](../ui/dialogs.md)を参照する。 |
 | Windowsのログ検証の構成の分離と復元 | `ApplicationLoggingTestScope` | `ApplicationLoggingTestScopeTests` が、非並列の検証で独立した構成へ交換し、元の構成とFile・Networkの出力先・ロガーの参照を配送の終端後に復元すること、正常時と本体の例外後の、保持したロガーによる実ファイルへの追記、元の出力先の再初期化に失敗した場合の非成功を確認する。元の規則は直接変更しない。 |

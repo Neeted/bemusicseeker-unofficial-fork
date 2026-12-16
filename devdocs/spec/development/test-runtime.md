@@ -16,7 +16,9 @@
 
 #### 比較の方法
 
-同じWindows環境・同じ測定範囲で、変更前の標準 `verify` 一回と最終版の一回を比較することを基本にします。現行版の実行条件が分かる結果があれば基準に使えます。平均や分散を得るためだけの複数回実行は要求しません。反復中は関連する条件を対象moduleの局所MTP実行で確認し、最終版の検証区分と同一版の再実行は[実行範囲の選択](testing.md#実行範囲の選択)と[実行期限と失敗分類](testing.md#実行期限と失敗分類)に従います。`full` を構成する一部の短縮は、まずその部分（対象module・suite・段階）を直接実行して確認し、最初の手段に `full` の通し実行を使いません。通しの所要や統合した状態を確かめる目的があれば `full` を実行して構いません。`full` の結果を比較に使う場合は、対象・構成が同じ範囲だけを使います。
+- **標準検証**：同じWindows環境・測定範囲で変更前と最終版の `verify` を各1回比較するのが基本です。現行版の実行条件が分かる既存の結果も基準にでき、平均や分散のためだけの反復は不要です。
+- **作業中**：対象moduleの局所MTPで関連条件を確認します。最終版の検証区分と同一版の再実行は[実行範囲の選択](testing.md#実行範囲の選択)と[実行期限と失敗分類](testing.md#実行期限と失敗分類)に従います。
+- **`full` の一部**：まず短縮対象のmodule・suite・段階を直接実行します。通しの所要時間や統合状態の確認には `full` を実行でき、対象・構成が同じ範囲だけを比較します。
 
 比較するのはテストプロセスの全体経過時間です。原因の調査では、ホスト別の終了時刻、長いケース、同じ時間帯の待機・共有資源から残る負担を調べます。並列ケースの所要時間を単純合計して全体時間や短縮可能時間と見なさず、スクリプト全体の時間とも区別します。条件が違う結果を同条件の改善実績とは扱いません。
 
@@ -75,7 +77,12 @@ UIの利用者セッションを専有するための排他（session lease）�
 
 環境不足を `Ignore` / `Inconclusive` で飛ばさず失敗にし、未実施を成功として扱いません。[BMS譜面位置の比較ツール](chart-parse-audit.md)は簡易開発用です。変更確認は対象RunnerのReleaseビルドと差分点検に限定し、恒常的なツールのテストは設けません。
 
-Windows moduleの実プロセス境界は、[`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)、[`UpdaterProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs)、[`UpdaterDeploymentBoundaryTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterDeploymentBoundaryTests.cs) が日常検証で担います。`ProcessIntegration` 属性を持つ更新マーカーのケースも、module全件を選択する標準入口では日常検証に含まれます。これらは共通のWindows probeまたは `OwnedProcess` で子プロセスを所有し、起動前から全終端までの制限時間と、一度だけ確定する独立した回収期限を使います。製品側の元の期限や停止の表明を、回収による停止で代替しません。各ケースの制限時間は[検証入口の説明](../../../tools/BeMusicSeeker.Verify/README.md)に示します。
+Windows moduleでは、次の実プロセス境界を日常検証で確認します。
+
+- 外部プレイヤー：[`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)
+- 更新：[`UpdaterProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs)、[`UpdaterDeploymentBoundaryTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterDeploymentBoundaryTests.cs)。module全件を選択する標準入口では `ProcessIntegration` 属性の更新マーカーのケースも含みます。
+
+共通のWindows probeまたは `OwnedProcess` が子プロセスを所有し、起動前から全終端までの[ケースごとの制限時間](../../../tools/BeMusicSeeker.Verify/README.md)とは別に回収期限を一度だけ確定します。回収で停止しても、製品側の期限や停止の表明を満たしたことにはしません。
 
 カテゴリは実行特性を表します。小さい互換性テストや、少数の実部品を接続する検証は通常検証に含められます。`ProcessIntegration` は別プロセス等を扱う区分であり、主体間の接続を確認するすべてのテストを指しません。
 
@@ -94,13 +101,18 @@ Windows moduleの実プロセス境界は、[`ExternalPlayerProcessGatewayTests`
 
 専用環境は利用者の通常データ・設定から隔離し、ACL変更・リンク作成・ドライブ別名の割当と解除・HKCU回復登録の作成と回収が可能なWindowsを用意します。`DoNotParallelize` は別利用者や別プロセスとの競合を防がないため、準備した環境でだけ明示実行します。処理・出力の終端後に所有資源を回収し、作業ディレクトリを変更したケースは復元してからドライブ別名を解除します。準備不足・権限不足は失敗です。
 
-クロスボリューム試験は、`BMS_TEST_CROSS_VOLUME_SOURCE_ROOT` と `BMS_TEST_CROSS_VOLUME_DESTINATION_ROOT` に、既存の書込み可能な入力の基点を絶対パスで指定します。両者は異なるローカルドライブのルート配下で、かつ異なる実ボリュームでなければなりません。[GetVolumePathNameW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew) で末端のマウントポイントを取得し、[GetVolumeNameForVolumeMountPointW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumenameforvolumemountpointw) のボリュームGUIDで同一実体を拒否します。別名だけを別ボリュームと見なしません。環境の探索や書込みの試行は行わず、指定した基点の下へケース固有の子だけを作成・回収し、基点自体は保持します。
+クロスボリューム試験では、`BMS_TEST_CROSS_VOLUME_SOURCE_ROOT` と `BMS_TEST_CROSS_VOLUME_DESTINATION_ROOT` に、書込み可能な既存の基点を絶対パスで指定します。
+
+- 異なるローカルドライブのルート配下で、実ボリュームも異なることが必要です。[GetVolumePathNameW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew) で末端のマウントポイントを取得し、[GetVolumeNameForVolumeMountPointW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumenameforvolumemountpointw) のボリュームGUIDが同じなら別名でも拒否します。
+- 環境の探索や試し書きはしません。指定した基点の下にケースごとの子だけを作成・回収し、基点自体は残します。
 
 外部依存は対象に応じて用意します。Everythingのネイティブ接続は `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` に固定SDKとfixture bridgeの基点を指定し、7-Zip接続は既存のProgram Files配置に7-Zip CLIを導入します。Java参照ツールは `JAVA_HOME` またはPATHでJDKを用意し、[`chartstring-dump/run.ps1`](../../../tools/chartstring-dump/run.ps1) の参照リポジトリと固定譜面を準備します。外部エンコーダーは[外部エンコーダー](#解析大規模データ外部エンコーダー)の環境変数を使います。これらの専用保証はCompatibilityの対応suiteで明示実行します。
 
 DBの準備・観測は検証対象の処理と分けます。入力作成だけの複数行投入・スキーマ準備は一つのトランザクションへまとめ、SELECTだけの観測には既存の読取り専用接続を使います。無関係な一時DBの観測がプロセス共通の書込みロックを取り合わないようにします。スキーマ作成・確定境界自体を保証するテストでは、対象の本番処理とトランザクション境界を維持します。
 
-CoreとWindowsのテストホストだけが、各projectの `RuntimeHostConfigurationOption` で `BeMusicSeeker.Testing.DisableSQLiteDurableSync` を有効にし、製品の全SQLite接続のopen直後に `PRAGMA synchronous=OFF` を適用します。確定ごとのディスク同期がテストプロセス共通の詰まりになるためです。変わるのはOSの異常終了・電源断への耐久性だけで、SQL・ロック・トランザクション・`journal_mode` の意味は変えません。Scenarios・Desktop.E2E・Compatibility・Performanceのテストホスト、実アプリ、`tests/Fixtures` のプロセス、テストが自分で開く接続には適用せず、製品の実行時構成にも入れません。
+CoreとWindowsのテストホストだけは、確定時のディスク同期で他のテストが詰まらないよう、各projectの `RuntimeHostConfigurationOption` で `BeMusicSeeker.Testing.DisableSQLiteDurableSync` を有効にします。製品が開く全SQLite接続に、開いた直後に `PRAGMA synchronous=OFF` を適用します。
+
+変わるのはOS異常終了・電源断への耐久性だけです。SQL・ロック・トランザクション・`journal_mode` の意味は変えません。Scenarios・Desktop.E2E・Compatibility・Performance、実アプリ、`tests/Fixtures` のプロセス、テスト自身が開く接続には適用せず、製品の実行時構成にも含めません。
 
 CoreとWindowsのテストホストだけが、各projectの `TieredPGO` で動的PGOを無効にします。短命なテストプロセスでは、計測用コードの生成と再JITのCPUが回収されず、JIT時間とCPU使用量を増やすためです。変わるのはJITの最適化の選択だけで、ケースの意味は変えません。他のテストhost、`tests/Fixtures` のプロセス、実アプリには適用せず、製品の実行時構成にも入れません。
 
@@ -116,7 +128,14 @@ CoreとWindowsのテストホストだけが、各projectの `TieredPGO` で動�
 
 単なる到達・完了確認には局所的な制限時間を追加せず、停止は検証全体の制限時間で検出します。局所的な制限時間は、外部プロセス、ループバックHTTPのfixture、画面表示、解放、ロックが成立しないことの確認、時間超過の契約の失敗検出に限ります。標準入口の期限・回収を偽プロセスで検査するテストの到達待ちは、外部プロセスでも[プロセスの待機と失敗](#プロセスの待機と失敗)の特則に従い、局所的な制限時間を置きません。固定の `Thread.Sleep` や余裕時間としての `Task.Delay` から成功を推測しません。短い否定観測は、通常完了を待つ方法や時間保証の証明とは区別します。
 
-ロックが成立しないこと・デッドロックの確認は、probeを専用スレッドで動かし、保持側が判定まで保持したまま「保持中に完了したか」で判定します。判定は `ConcurrencyProbe.AssertCompletesWhileHeld`・`AssertCompletesWhileHeldAsync`・`AssertSignalsWhileHeld` で行います。`AssertCompletesWhileHeld(Async)` では保持側のTaskを `holder` に、`AssertSignalsWhileHeld` では通知の生成元Taskを `producer` に渡し、それらの先行終端をその場で失敗にします。期限にはTestSupportの `ConcurrencyProbe.StallTimeout` だけを使い、正しい実装の合否には使いません。`ManualResetEventSlim` や条件の成立を同期的に待つ到達待ちは `ConcurrencyProbe.WaitForSignal`・`WaitUntil` で、期限なしに通知または生成元の終端まで待ちます。非同期の成功通知は前段の `AwaitNotificationAsync` を使います。製品のcallback内など、その場で投げられない箇所では `WaitCompletedWhileHeld` で完了の有無だけを保持し、保持の解放後にprobeを回収してから表明します。
+ロックに阻まれないことやデッドロックの有無は、専用スレッドでprobeを動かし、ロックを解放せずに完了を確認します。停止検出の期限は `ConcurrencyProbe.StallTimeout` だけを使い、正しい実装の合否を経過時間で決めません。
+
+| 待つ対象 | `ConcurrencyProbe` の使い方 |
+| --- | --- |
+| 保持中の完了 | `AssertCompletesWhileHeld`・`AssertCompletesWhileHeldAsync` の `holder` に保持側のTaskを渡し、先に終端したら直ちに失敗する。 |
+| 保持中の通知 | `AssertSignalsWhileHeld` の `producer` に通知の生成元Taskを渡し、先に終端したら直ちに失敗する。 |
+| その場で例外を投げられない製品のコールバックなど | `WaitCompletedWhileHeld` で完了の有無だけを記録し、解放後にprobeを回収してから表明する。 |
+| 単なる同期の到達待ち | `ManualResetEventSlim` や条件の成立は `WaitForSignal`・`WaitUntil` で通知または生成元の終端まで期限なしで待つ。非同期の成功通知は前述の `AwaitNotificationAsync` を使う。 |
 
 不安定なテストは共有状態、順序依存、待機、資源競合を調べます。制限時間の延長、再試行の増加、実行担当数や分割数の削減だけで失敗を隠しません。同一版の再実行は[実行期限と失敗分類](testing.md#実行期限と失敗分類)に従います。
 
@@ -168,7 +187,9 @@ Windows の Application は、親が標準出力と標準エラーを非同期 I
 
 失敗時は、実行中または最後に確認したテスト、経過時間、出力、進捗・TRX・停止診断の場所を残します。元の失敗を後片付けの失敗で置換せず、二次的な診断に保持します。元の失敗がなくても後片付けが失敗したら失敗です。開始前の環境変数と作業ディレクトリも復元します。追跡対象ファイルの指紋による外部変更監視は行いません。
 
-別プロセスがファイルで公開する準備通知や観測結果は、内容を書いて閉じた一時名から完成名へ名前変更して公開します。Windowsでは完成名が見えた後も、名前変更に使った `DELETE` 権限のハンドルが閉じるまで残る区間があり、削除の共有を許さない読取り（`File.ReadAllText` など）はこの区間で共有違反になります。完成名の存在を確認した直後に内容を読むテストは、[`PublishedFile`](../../../tests/BeMusicSeeker.TestSupport/Files/PublishedFile.cs) で名前変更と共有して読み、読み直しや待機の追加で共有違反を避けません。存在だけを確認する通知と、書込み側のプロセスの終端を待ってから読むファイルは対象外です。製品の更新マーカーの読取りが同じ共有条件を使う理由は[更新仕様](../integration/portable-update.md)に示します。
+別プロセスの準備通知や観測結果は、一時名で書いて閉じ、完成名に変更して公開します。Windowsでは完成名が見えても、名前変更に使った `DELETE` 権限のハンドルが残り、`File.ReadAllText` など削除を共有しない読取りは共有違反になることがあります。
+
+完成名を確認してすぐ読むテストは [`PublishedFile`](../../../tests/BeMusicSeeker.TestSupport/Files/PublishedFile.cs) で名前変更と共有して読み、再読込みや追加の待機には頼りません。存在だけを確認する通知と、書込み側のプロセス終了後に読むファイルは対象外です。製品側の同じ共有条件は[更新仕様](../integration/portable-update.md)を参照します。
 
 標準入口の期限・回収を偽プロセスで検査するテストは、次を守ります。
 

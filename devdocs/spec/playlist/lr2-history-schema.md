@@ -14,19 +14,19 @@ LR2のプレイヤー別スコアDBに追加する表・索引・トリガーと
 
 導入する表・索引・トリガーと導入・修復のSQLは、[SQLiteの互換範囲](../core/data-and-indexes.md#sqliteの互換範囲)に従います。既存の `score` と `player` の必要列・型を検査し、本アプリが管理する名前のオブジェクトだけを操作します。
 
-起動・スコア読込み・履歴表示は検査と読取りであり、DDLや自動修復を行いません。設定画面から対象DBを確認して明示的に導入・修復します。履歴導入前のスコアを過去のプレイとして補いません。
+起動・スコア読込み・履歴表示では検査と読取りだけを行い、DDLや自動修復は行いません。設定画面で対象DBを確認して明示的に導入・修復します。
 
 ### 表と索引
 
 | オブジェクト | 役割 |
 | --- | --- |
-| `bms_lr2_play_history` | `history_id INTEGER PRIMARY KEY AUTOINCREMENT`、ハッシュ、Unix秒の `played_at`、既定0の `finalized`、`score_write_type` と旧新のスコア・プレイヤー集計値を保持する。 |
-| `bms_lr2_last_play` | `hash TEXT PRIMARY KEY` と非NULLの `last_play_at INTEGER`。最終プレイ順の参照元。 |
-| `bms_lr2_play_pending` | `id=1` に限定した一行で、履歴ID・ハッシュ・作成時刻を保持する。スコア書込みと直後のプレイヤー集計を結ぶ。 |
+| `bms_lr2_play_history` | プレイごとにハッシュ、日時（Unix秒）、確定状態、書込み種別、旧新のスコアとプレイヤー集計値を記録する。 |
+| `bms_lr2_last_play` | ハッシュ別の最終プレイ時刻。最終プレイ順の参照元。 |
+| `bms_lr2_play_pending` | 履歴ID・ハッシュ・作成時刻を持つ一行で、スコア書込みと直後のプレイヤー集計を結ぶ。 |
 | `idx_bms_lr2_play_history_hash_time` | `(hash, played_at DESC, history_id DESC)`。 |
 | `idx_bms_lr2_play_history_time` | `(played_at DESC, history_id DESC)`。 |
 
-スコア側の旧新値は、プレイ・クリア・失敗回数、クリア種別、BP、EXスコア、コンボ、ノーツ、complete、オプション、シード、scorehashです。EXスコアは `perfect*2+great` です。プレイヤー側はプレイ回数、演奏時間、判定総数・各判定数、最大コンボの旧新値と差分を保持します。
+スコアは譜面ごとの旧新値（EXスコアは `perfect*2+great`）、プレイヤー集計はプレイ回数・演奏時間・判定総数と各判定数・最大コンボの旧新値と対応する差分を保存します。列ごとの型・制約は[永続契約](#アプリ所有表の永続契約)に従います。
 
 ### アプリ所有表の永続契約
 
@@ -59,13 +59,16 @@ LR2のプレイヤー別スコアDBに追加する表・索引・トリガーと
 
 `score_write_type` は `score` 行の追加を `insert`、既存行の更新を `update` として記録します。`old_judge_total` / `new_judge_total` は `perfect + great + good + bad + poor` の累計で、`judge_delta` はその差分です。
 
-初回導入時は `bms_lr2_last_play`、`bms_lr2_play_history`、`bms_lr2_play_pending` を空から開始し、既存 `score` 行から日時や履歴を補いません。通常の `score` 行削除でも `bms_lr2_play_history` と `bms_lr2_last_play` は削除せず、観測済みの履歴と最終プレイ時刻を保持します。履歴自体を消すのは、利用者が表を含む明示削除を選んだ場合だけです。
+初回は上記3表を空で作り、既存の `score` から日時・履歴を補いません。`score` 行を削除しても観測済みの履歴と最終プレイ時刻は保持します。履歴を消すのは利用者が表を含む明示削除を選んだ場合だけです。
 
-`op_best` はbest EXスコアを更新したプレイのオプションのスナップショットであり、bestを更新しなかったプレイの実オプションではありません。`rseed` もbestスコア更新時の値として扱います。`op_history` は個別プレイのオプションではなく、一定以上のクリアで達成済みのオプションbitを累積した値です。履歴表示は旧新値の差から変化を求め、変化していないbest値や累積値をそのプレイの実績として読み替えません。
+`op_best` は最高EXスコア更新時のオプション、`rseed` も最高スコア更新時の値です。`op_history` は一定以上のクリアで達成したオプションビットの累積値です。履歴表示では旧新の差を使い、変化のない値をそのプレイの実績として扱いません。
 
 ### スコア書込み時の記録
 
-`bms_lr2_score_history_after_insert` は `score` の追加で `NEW.playcount>0` の場合だけ履歴を追加します。旧スコアなしは旧値のNULLで表します。`bms_lr2_score_history_after_update_playcount` は `UPDATE OF playcount` で新回数が旧回数を上回る場合だけ旧新値と差分を追加します。単なるベスト値の編集や回数が増えない更新をプレイとして数えません。
+| トリガー | 履歴を追加する条件 |
+| --- | --- |
+| `bms_lr2_score_history_after_insert` | `score` 追加時に `NEW.playcount>0`。旧スコア値はNULL。 |
+| `bms_lr2_score_history_after_update_playcount` | `UPDATE OF playcount` で回数が増えたときだけ旧新値と差分を記録。ベスト値の編集だけでは記録しない。 |
 
 時刻は `CAST(strftime('%s','now') AS INTEGER)` です。追加した履歴を未確定のまま保留一行へ接続し、同じ時刻でハッシュ別最終プレイを `INSERT OR REPLACE` します。次のスコア記録は保留一行を置き換えますが、既存の未確定履歴は消しません。
 
@@ -94,7 +97,7 @@ LR2のプレイヤー別スコアDBに追加する表・索引・トリガーと
 
 ### 検査結果の表示言語
 
-検査結果は、状態・対象DB・詳細な理由・診断を事実として保持します。表示は、現在の言語で状態と詳細を整形します。言語変更では設定の表示通知だけを行い、DBの再読込み・導入・修復・撤去は開始しません。未表示の詳細も現在語で表示し、同じ対象への再表示では結果・対象パス・操作可否を保持します。
+状態・対象DB・理由・診断を保持し、未表示の詳細も含め現在の言語で整形します。言語変更は表示通知のみで、DBの再読込み・導入・修復・撤去は行いません。同じ対象の再表示では結果・対象パス・操作可否を保ちます。
 
 ## 実装とテストの対応
 

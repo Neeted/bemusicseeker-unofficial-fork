@@ -31,39 +31,79 @@
 | モーダルの子ウィンドウ | `ShowWindowAsync` |
 | 重ね合わせ表示 | `ShowOverlayDialog` / `HideOverlayDialog`。初期言語の画面から設定画面への遷移も、この経路で明示的に扱う。 |
 
-ライブラリ操作の表示は、モデルが持つ窓口の型 `IBmsLibraryDialogService` と、構成が注入する実装 [BmsLibraryDialogService](../../../BeMusicSeeker/Views/Dialogs/BmsLibraryDialogService.cs)、[変更結果の表示](../library/mutations.md)の境界に従います。モデルは表示の実装を持たず、既定の実装も作りません。実装は注入された `IUiDialogService` へ表示を委譲し、構成がライブラリへ渡します。表示経路を統一するために、モデルの排他権を保持したまま画面の応答を待つことはしません。
+#### 表示窓口の振分け
 
-この窓口は、同期の `Confirm` と、OK だけの通知を待たずに依頼する `Post` だけを持ちます。同期の `Confirm` を使うのは、受付の前に行う閏年の確認だけで、OK だけの通知は同期に表示しません。変更の確認は所有者が利用者へ確認して判断を渡し、判断が欠けた要求はモデルが確認を表示せず失敗させます。`Post` は、モデルが根の背景処理（走査の警告・起動後の保守の読込み失敗）と、受付の外の経路（自有の公開入口の警告・自有の入口のスコアの取得失敗）が使います。実装は構成の UI の予約先へ表示の開始を予約して戻り、呼出し元のスレッドで表示を始めず、UI スレッドから呼ばれても同期のモーダルにしません。予約した後は、見出しと重要度が同じ通知を一つへまとめ、組を最初に現れた順に、先行の表示の完了を待って表示します。表示の失敗・予約の拒否・予約中の例外は、呼出し元へ伝えず診断へ残し、別の表示手段へ切り替えません。終了の要求の後は、依頼の直前と表示の開始の時点の両方で判定して表示せず、診断へ残します。ライブラリ変更の操作（自動導入・保留導入・導入先の修正・導入先の編集・一括の削除・改名・上書き・選択譜面の変更・重複の整理・フォルダ自動リネーム・通常の譜面一覧のフォルダ名の変更）の通知は、所有者が作る操作ごとの収集先（`LibraryOperationNotices`）へ集め、所有者が受付（借用した外側の受付と対象別の受付を含む）を解放した後に、所有者に注入された窓口でまとめて表示します。収集先は重複を除き、どのスレッドの追加も同じ列へ入れます。所有者は、表示するかどうかの判定（終了の要求・世代の失効）と最初の依頼を、UI の文脈の外で、操作の Task の完了（フォルダ自動リネームでは終端の通知）より前に行い、表示の完了は待ちません。表示の失敗は操作の結果を変えず診断だけに残します。フォルダ自動リネームは、完了・失敗の通知を受付を保持したまま発行した後に受付を解放し、案内の依頼を済ませてから終端を通知します。通常の譜面一覧のフォルダ名の変更は、案内と終端の報告（`FileDbMutationReport.ShowAsync`）をどちらも受付の解放後に依頼します。スコアの取得失敗は、借用した起動・再初期化では結果へ載せて ViewModel が受付の解放後に表示します。
+本番では `App` が共通の窓口を一つ用意します。`ApplicationComposition` の `dialogService` は必須で、nullなら `ArgumentNullException` です。専用の指定があればその経路だけを差し替え、省略時は共通の窓口を使います。
 
-本番の表示窓口は、構成が接続する ViewModel 側の所有者について、`App` が一つだけ作り、`ApplicationComposition` の `dialogService` 引数で構成へ渡します。構成は、再生・音声変換・保守・選択譜面の操作など、構成が作る ViewModel 側のすべての所有者へこの窓口を渡し、所有者ごとに窓口を作りません。本番で `UiDialogCoordinator` を生成するのは `App` と `ApplicationScenarioDialogs`（と `UiDialogCoordinator` 自身のコンストラクターの連鎖）だけで、Views は窓口を生成しません。`MainWindow` は窓口を引数で受けず、構成から `MainWindowViewModel` の `DialogService`（共通の窓口）と `PlaylistWorkspaceDialogService`（プレイリスト作業領域の窓口。専用の指定がなければ共通の窓口と同じ）を取得します。現行の振分けは次のとおりです。共通の窓口へ届くのは、更新案内（表示と内部の通知）、更新失敗、[GitHubのスター依頼](github-star-prompt.md)（表示とブラウザで開けない場合の通知）、`CustomTableView` の通知に加えて、昇格の警告、ドロップの警告、外部操作の失敗、列の初期化の確認、プレイ履歴の取得失敗の通知です。プレイリストの窓口へ届くのは、プロパティ・一括編集・取込み・ランプビューア・beatoraja（確認・通知・要約）・プレイリストの操作通知とプロパティ画面の外部同期の確認に加えて、ライブラリ・導入・保守・右クリックメニューなどシェル全般の操作失敗の通知（`NotifyMainWindowOperationFailureAsync`）です。設定画面の初期化中の適用拒否とプレイ履歴の表示プリセット編集の検証エラーは、設定画面の窓口へ届きます（プリセット編集のダイアログは、設定画面が自分の窓口をコンストラクターで渡します）。すべての表示経路は構成の窓口かシナリオの窓口を通り、固定の窓口を持つ経路は残りません。したがって Views は、窓口を必須の引数で受け取り既定の生成を持ちません。ドロップ・外部操作の失敗・列の初期化の確認は、イベントハンドラーが窓口の完了を `await` し、表示の時機は窓口に従います。昇格の警告は、ハンドラーが同期のまま戻り、非同期の表示が完了または失敗を要求へ一度だけ返します。任意の通知（ドロップ、外部操作の失敗、プレイ履歴の検証エラー）の表示が失敗した場合は、診断へ残すだけで、操作の成否を変えず、`async void` のハンドラーから例外を出しません。設定画面の適用拒否の通知の失敗は、`UiDialogRoute.ThrowIfNotShown` で例外にして呼出し元へ伝えます。列の初期化は明示的な OK のときだけ実行し、表示の失敗を承認とも取消とも読み替えず、所有する入口が一度だけ失敗を案内します。`MainWindow` が別に使う窓口として、`SettingsDialogService`（設定画面とリリースノート）と `FileDbMutationDialogs`（保留中のパッケージの変更の終端）があります。XAML の要素として引数なしで生成される `CustomTableView` だけは、`MainWindow` が生成後に設定メソッドで共通の窓口を渡し、未設定のまま通知しようとした場合は通知の失敗として診断へ残します。個々の ViewModel 側の所有者のコンストラクターは、窓口の既定の生成を持ちません（窓口を省略できる所有者は、省略を通知なしとして扱います）。`ApplicationComposition` の `dialogService` は必須で（null は `ArgumentNullException`）、構成も窓口の既定を作りません。子構成（再生・導入先・保守・選択譜面の操作など）の担当は専用の引数を持たず、構成の内部で同じ `dialogService` を使います。例外として、フォルダ自動リネームは構成のファイル/DB変更の窓口（`fileDbMutationDialogService`。省略時は `dialogService`）を使います。設定・ファイル/DB変更・プレイリスト作業領域・再起動失敗・ライブラリの専用引数は、経路ごとの差し替えです。省略した経路は共通の窓口を使い、指定した経路は専用の窓口が優先されます。シナリオ実行では、`App` が [ApplicationScenarioDialogs](../../../BeMusicSeeker/Runtime/ApplicationScenarioDialogs.cs)（事前に宣言した入力だけを照合して応答する検証用の窓口）を共通の窓口として構成へ渡し、`MainWindow` は同じ窓口を構成から取得します。宣言した入力のない通知は従来どおり内部の表示窓口へ委譲されます。手動導入の失敗報告の入力を宣言している間は、宣言どおりの報告以外の通知を失敗にし、UIスレッド以外から届いた通知も照合せず失敗にします。
+| 窓口 | 対象 |
+| --- | --- |
+| 共通（`DialogService`） | 再生、音声変換、導入先、保守、選択譜面などの担当。更新案内と内部通知、更新失敗、[GitHubのスター依頼](github-star-prompt.md)とブラウザ起動失敗、`CustomTableView` の通知、昇格・ドロップの警告、外部操作の失敗、列初期化の確認、プレイ履歴の取得失敗 |
+| プレイリスト（`PlaylistWorkspaceDialogService`） | プロパティ・外部同期の確認、一括編集、取込み、ランプビューア、beatorajaの確認・通知・要約、プレイリストの操作通知。ライブラリ・導入・保守・右クリックなどメイン画面の操作失敗（`NotifyMainWindowOperationFailureAsync`）もここへ届ける |
+| 設定（`SettingsDialogService`） | 設定画面とリリースノート。初期化中の適用拒否、プレイ履歴の表示プリセット編集の検証エラーにも同じ窓口を渡す |
+| ファイル・DB変更（`FileDbMutationDialogs`） | 保留パッケージの変更の終端、フォルダ自動リネーム |
+| 再起動失敗・ライブラリ | 各専用の指定を優先。ライブラリ操作は[確認と通知](#ライブラリ操作の確認と通知)に従う |
+
+`MainWindow` は `MainWindowViewModel` から窓口を取得します。他の画面やViewModelも独自の既定窓口を作りません。生成元は `App` と `ApplicationScenarioDialogs` に限ります（`UiDialogCoordinator` 自身のコンストラクターの連鎖を除く）。窓口を省略できる担当は省略時に通知しません。XAMLから作る `CustomTableView` は生成後に共通窓口を受け取り、未設定での通知は失敗として診断に残します。
+
+| 操作 | 表示の完了と失敗 |
+| --- | --- |
+| ドロップの警告・外部操作の失敗 | 窓口の完了を非同期に待つ。表示の失敗は診断だけに残し、操作結果を変えずイベント処理から例外を出さない。プレイ履歴の検証エラーも同じ失敗扱い |
+| 列の初期化 | 確認を非同期に待ち、明示的なOKだけで実行する。表示失敗は承認にも取消にもせず、所有する入口が一度だけ案内する |
+| 昇格の警告 | ハンドラーは直ちに戻り、表示完了または失敗を要求元へ一度だけ返す |
+| 設定の適用拒否 | 表示できなければ例外として呼出元に伝える |
+
+シナリオ実行の共通窓口は[`ApplicationScenarioDialogs`](../../../BeMusicSeeker/Runtime/ApplicationScenarioDialogs.cs)です。宣言した入力だけを照合して応答し、未宣言の通知は内部の窓口に委ねます。ただし手動導入の失敗報告の入力を宣言中は、それ以外の通知を失敗にします。UIスレッド以外からの通知も照合せず失敗にします。
+
+#### ライブラリ操作の確認と通知
+
+モデルは `IBmsLibraryDialogService` を使い、表示の実装や既定窓口を持ちません。構成が渡す [`BmsLibraryDialogService`](../../../BeMusicSeeker/Views/Dialogs/BmsLibraryDialogService.cs) が表示を委譲します。モデルの排他権を保持したまま画面の応答を待ちません。[変更結果の表示](../library/mutations.md)も参照します。
+
+| 契機 | 確認・通知 |
+| --- | --- |
+| 閏年の確認 | 受付前に限り同期の `Confirm` を使う |
+| ライブラリ変更の確認 | 所有する入口で確認して判断を渡す。判断がなければモデルで確認せず要求を失敗にする |
+| 背景の走査警告・起動後の保守の読込み失敗、自ら受付を持つ入口の受付外の警告・スコア取得失敗 | OKだけの通知を `Post` で依頼する。UIスレッドからでも同期表示せず、表示開始を予約して戻る |
+| 起動・再初期化の受付を借りたスコア取得失敗 | 結果に含め、受付解放後にViewModelが表示する |
+
+`Post` は見出しと重要度でまとめ、最初に現れた組から一つずつ、前の表示が終わってから次を表示します。予約拒否・予約中の例外・表示失敗は呼出元へ返さず診断に残し、代替表示はしません。依頼直前と表示開始時のどちらでも終了要求後なら表示せず、診断に残します。
+
+自動・保留導入、導入先の修正・編集、一括の削除・改名・上書き、選択譜面の変更、重複整理、フォルダ自動リネーム、通常一覧のフォルダ名変更の通知は、操作ごとに `LibraryOperationNotices` へ集めます。
+
+- スレッドを問わず同じ列に集め、重複を除きます。借用した外側や対象別の受付も含めて解放した後、所有する入口の窓口にまとめて依頼します。
+- 終了要求と世代の失効を調べ、最初の依頼までをUIの文脈の外で操作の完了前に済ませます。表示完了は待たず、表示失敗は診断だけに残し操作結果を変えません。
+- フォルダ自動リネームは受付中に完了・失敗を通知し、解放後に案内を依頼してから終端を通知します。通常一覧でのフォルダ名変更は案内も終端報告（`FileDbMutationReport.ShowAsync`）も解放後に依頼します。
 
 ### プレイリスト側の操作通知
 
-プレイリスト側（P）の操作が表示する通知（操作の通知・操作を実行しなかった理由の案内・出力先の不正・プロパティの入力不備・外部同期の失敗・取込み要約の更新失敗・取込みの集計）は、`MainWindow` のイベントでも同期の待ちでも表示せず、ViewModel 側の表示役（`PlaylistOperationNoticePresenter`）が、プレイリスト作業領域の窓口へ待たずに依頼します。契約は次のとおりです。
+プレイリスト側（P）の操作通知、未実行理由、出力先やプロパティの不備、外部同期・取込み要約の更新失敗、取込みの集計は、`PlaylistOperationNoticePresenter` がプレイリストの窓口へ依頼します。`MainWindow` のイベントは介しません。
 
-- 通知は、操作ごとの収集先（`PlaylistOperationNotificationOwner.OperationNotificationSession`）へ事実として集めます。内側の操作の収集先は、外側の収集先があれば通知を引き継ぎ、最も外側の収集先だけが依頼します。最も外側の収集先は受付（P。取得していれば L を含む）より外側で作り、受付を解放した後に依頼します。例外・取消で終わる操作も、集めた通知を解放後に依頼します。
-- 表示役は、見出しと重要度が同じ通知を一つへまとめます（出力を止めた表の警告だけは例外で、まとめた組の表示後に、他の通知とまとめず本文を省略せず別の一件として表示します）。組は最初に現れた順で、先行の表示の完了を待って順に表示します。一件だけの組は本文のままで、二件以上の組は件数と最大5件の標本にします（ライブラリ側の `FileDbMutationReport.ShowOperationMessagesAsync` と同じ規則です）。出力に失敗したファイル・フォルダを載せる標本には、表名と対象パスを空白も含めて全文表示し、自由記述の原因を一行・200文字以内に収めます。Owner は指定せず、窓口の解決に任せます。表示は発生元の画面（モーダル）の終了後になり得て、そのときは表示時点の窓口の解決（表示中のモーダル、なければアクティブなウィンドウ、なければ `MainWindow`、いずれもなければ親なし）が親を決めます。発生元の画面を親にする保証はありません。
-- 表示するかどうかの判定（終了の要求）と最初の組の依頼は、UI の文脈の外で、操作の Task の完了より前に行い、表示の完了は待ちません。UI スレッドは表示の完了を同期で待たず、窓口の同期のモーダルにもなりません。受付を持たない同期の入口（Busy による拒否など）は、呼出し元へ戻った後に待たずに依頼します。
+- 通知は操作ごとに集め、入れ子では外側へ引き継ぎます。最も外側の収集先は受付前に作ります。そこからだけ、受付（Pと取得したL）を解放した後に依頼します。例外・取消も原則同じです。
+- 見出しと重要度が同じ通知をまとめ、出現順に前の表示の完了を待って表示します。1件は本文のまま、複数は件数と最大5件の標本です（`FileDbMutationReport.ShowOperationMessagesAsync` と共通）。出力を止めた表の警告は最後に単独で全文表示します。
+- 出力失敗の標本では表名と対象パスを空白も含め全文表示し、自由記述の原因だけを1行200文字以内に収めます。
+- 親は発生元に固定せず、表示時のモーダル、アクティブな窓、`MainWindow`、親なしの順です。発生元の窓を閉じた後に表示することもあります。
+- 終了の判定と最初の依頼はUIの文脈の外で操作完了前に済ませ、表示完了は待ちません。UIを同期で止めず、受付を持たない同期の入口（`Busy` など）は呼出元へ戻ってから依頼します。
 - 終了の要求の後は依頼の直前に判定して表示せず、診断へ残します。表示の失敗（失敗の結果・失敗した Task・同期の例外）は診断へ残すだけで、操作の結果・受付の解放・後続の操作の受付を変えず、別の表示手段へ切り替えません。後続の組と、取込みの集計は表示を続けます。
-- 本文と見出しは、依頼の時点の選択言語で整形します（収集した時点の言語に固定しません）。例外の本文は作成時の文字列のままです。
+- 本文と見出しは[依頼時の言語](#操作中に確定した通知の言語)で整形します。
 - 操作を実行しなかった理由（Busy・対象消失・外部同期表）の案内も、同じ収集先へ積み、解放後に一件として依頼します。拒否の結果（DB・ファイル・表を変えず、後で実行しない）は変えません。
-- BMT 出力の失敗は、受付（P）の内側で確定するため、現在の操作の収集先があれば同じ操作の通知として積み、その操作が受付を解放した後に依頼します。収集先がない呼出し（サマリーの `IsBmtOutput` セルの操作が出す BMT 出力など。`PlaylistWorkspaceViewModel.SummaryActions.cs`）は、受付が解放されて空いた後に、UI の文脈の外から依頼します。順序の変更は操作の収集先の内側で実行するため、前者です。いずれも受付を保持したまま依頼せず、表示の完了は待ちません。
+- BMT出力失敗もPの解放後に依頼します。順序変更など操作の収集先があれば同じ操作にまとめ、サマリーの `IsBmtOutput` セルなど収集先がなければ受付が空いた後にUIの文脈の外から依頼します。
 - 収集先を閉じるときに、受け取られないまま残った通知は、失われたことを診断へ残します。外側の収集先がすでに閉じられている場合は、内側の通知を外側へ移さず、内側に残します。
-- ドロップと復元は、主な失敗があり、BMT 出力の失敗と出力を止めた表の警告を除いて警告もエラーもないときに、操作の失敗の通知（ドロップは `Msg_error_unexpected`、復元は `Msg_failed_playlist_restore`）を補い、集めた他の通知と同じ操作の通知として表示します。BMT 出力の失敗と出力を止めた表の警告は操作自身の失敗とは別の事実なので、補う判定には数えず、BMT の警告と操作の失敗の通知の両方を表示します（通知に BMT 由来の印を持たせて区別します）。ドロップは取消のとき通知を捨てます。
+- ドロップと復元で主な失敗があり、BMT由来の通知を除いて警告もエラーもなければ、操作の失敗通知（`Msg_error_unexpected` / `Msg_failed_playlist_restore`）を補います。BMT出力失敗と出力を止めた表の警告は別に扱い、補う判定に数えず両方を表示します。ドロップの取消時は通知を破棄します。
 - 終了と受付の完了待ちは、P の実際の終端を待ち、未完了の表示は待ちません。P の実際の終端までは、競合する P の操作を Busy で拒否します。
 
 したがって `MainWindow` には、プレイリストの窓口の Task を `GetAwaiter().GetResult()` などで同期的に待つ経路がなく、窓口は未完了の Task を返してかまいません。
 
 ### 窓口の Task を待つ表示経路
 
-次の経路は、同期の待ちを持たず、窓口の Task を `await` します。窓口が返す Task は未完了でもかまいません。
+確認や画面の終了は非同期に待ちます。任意の通知については、操作の完了と表示の完了を区別します。
 
 | 経路 | 契約 |
 | --- | --- |
-| beatoraja の表URLの取込み | ViewModel（`PlaylistWorkspaceViewModel`）が、構成のプレイリストの窓口へ直接依頼します（Owner は窓口の解決に任せ、null です）。確認は受付（P）を取得する前に待ち、承認だけが取込みを開始します。確認の表示の失敗は、承認にも取消にも読み替えず、開始せずにログへ残して Error の通知を一件だけ出します。受付を取得した後に決まる通知（最終のルート検証の失敗・URLなし・有効なURLなし）、取込み中に確定した操作通知、要約は、受付を解放した後に、見出し・重要度ごとにまとめた通知、要約の順で依頼します（[プレイリスト側の操作通知](#プレイリスト側の操作通知)と同じ契約です）。要約の本文は ViewModels 側の整形関数が組み立てます。返す Task は、終了の判定と最初の依頼までを含んで完了し、表示の完了は待ちません。結果は、取込みを開始した場合の要約です（確認の取消・開始前の拒否・受付後の早い終了では null）。通知と要約の表示は任意であり、失敗しても診断へ残すだけで、結果と残りの表示を変えず、終了の要求後は表示しません。 |
-| 更新失敗の通知 | 所有者（`StartupUpdateWorkflowOwner`）の `FailurePresentationRequested` は `Func<Exception, Task>` で、`MainWindow` が共通の窓口へ依頼します。表示の要求は、最初の `await` より前に窓口へ渡します。永続した失敗の記録の既読化は、表示の Task が成功した後にだけ行い、表示が失敗（同期の例外・失敗した Task・取消）した場合はログへ残して既読にしません。終端の公開とアプリ終了の要求は、表示の完了を待ちません。 |
-| プロパティ画面の外部同期の切替え | 画面の ViewModel（`PlaylistPropertyDialogViewModel`）が、注入されたプレイリストの窓口へ確認を依頼します（Owner は null）。確認中は値を確定せず、旧値の変更通知で表示を戻します。承認された場合だけ、編集の準備が有効であることを確かめてから値を設定して通知し、取消では値を変えません。確認中のさらなる切替えは表示を戻すだけで、新しい確認を出しません。保存と初期化は、確認の終端を待ってから、確定した値で行います（確認を待つ間は受付を取得しません）。確認の表示の失敗は、値を変えずにログへ残し、この入口から Error の通知を一件だけ試み（通知の失敗はログだけ）、確認中の状態を解除します。 |
-| 設定画面の表示 | `MainWindow` は、設定画面の `ShowWindowAsync` の終端を `await` で待ち、UI スレッドを同期で止めません。設定画面の後片付け（参照の解除と埋め込み外部プレイヤーの退避状態の復元）は表示の終端の後に行い、その後に `MainWindow` の表示の Task が完了します。失敗（取消を含む）は呼出し元へ同期の例外として出さず、Dispatcher の未処理例外へ一度だけ出し、Dispatcher の終了の開始後に届けられない場合はログへ残します。 |
+| beatorajaの表URLの取込み | プレイリストの窓口へ親を指定せず依頼し、Pの取得前に確認を待つ。承認時だけ開始し、確認の表示失敗はログに残しErrorを一度通知する。開始時は要約を返し、取消・開始前の拒否・受付直後の早期終了はnullを返す。 |
+| 更新失敗 | `MainWindow` が最初の非同期待機前に共通窓口へ依頼する。表示成功後だけ失敗記録を既読にする。同期例外・非同期失敗・取消ならログに残し未読を保つ。終端の公開とアプリ終了要求は表示完了を待たない。 |
+| プロパティの外部同期の切替え | 親を指定せずプレイリストの窓口へ確認する。確認中は旧値を表示し、再操作でも確認を増やさない。承認され、編集準備も有効な場合だけ確定・通知する。取消・表示失敗では値を保ち、失敗時はログに残してErrorを一度通知し、確認中の状態を解除する。Errorの通知失敗はログだけ。保存・初期化は受付を取らず確認の終端まで待ち、確定値を使う。 |
+| 設定画面 | `ShowWindowAsync` の終端後に参照を解除し、埋込み外部プレイヤーの退避状態を復元してから表示要求を完了する。失敗・取消は同期例外にせず、Dispatcherの未処理例外へ一度だけ届ける。終了開始後で届けられなければログに残す。 |
+
+beatorajaの受付後に決まる通知（最終ルートの検証失敗・URLなし・有効なURLなし）と取込み中の操作通知は、受付解放後に[プレイリスト側の操作通知](#プレイリスト側の操作通知)の規則でまとめ、続いて要約を依頼します。操作の完了には終了判定と最初の依頼までを含め、表示完了は待ちません。通知や要約の表示失敗は診断だけに残し、結果や後続の表示を変えません。終了要求後は表示しません。
 
 ### 直接表示を許可する実装
 
@@ -171,7 +211,7 @@ LR2の個別参照で確認や選択の表示に失敗した場合は、元の�
 | ライブラリ操作の窓口の実装と注入、モデルの Views 非依存 | [BmsLibraryDialogService](../../../BeMusicSeeker/Views/Dialogs/BmsLibraryDialogService.cs)、`BMSLibrary` のコンストラクター、`ApplicationComposition.CreateBmsLibrary` | [BmsLibraryDialogServiceTests](../../../tests/BeMusicSeeker.Core.Tests/Dialogs/BmsLibraryDialogServiceTests.cs): 注入した表示窓口への通知・確認の振分けと要求の内容、結果の変換、窓口なしのライブラリの拒否に加えて、投函が予約だけで戻ること、見出し・重要度ごとのまとめと表示の順、表示の失敗・予約の拒否・予約中の例外を投函元へ出さず後続を続けること、表示の開始の時点の抑止。[BmsLibraryDialogServiceLogTests](../../../tests/BeMusicSeeker.Windows.Tests/Dialogs/BmsLibraryDialogServiceLogTests.cs): 表示できなかった通知が、元の例外の型と本文または拒否の事実として診断に残ること。[ModelLayerArchitectureTests](../../../tests/BeMusicSeeker.Core.Tests/Dialogs/ModelLayerArchitectureTests.cs): `Models` 配下のソースが `Views` 名前空間を参照しないこと。 |
 | 構成の共通の窓口と専用引数の優先 | `App`、[ApplicationComposition](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs) の `dialogService` と専用引数、`MainWindowChildComposition` が構成の `dialogService` を使う経路 | [ApplicationCompositionDialogRoutingTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionDialogRoutingTests.cs): 共通の窓口だけを渡したライブラリの背景の警告（投函）が共通の窓口へ届くこと、終了の要求の後と、投函の後・表示の前に始まった終了の後は表示しないこと、専用引数が共通より優先されること、子構成の保守の再検査の確認が共通の窓口へ届き専用引数の窓口へ届かないこと。同クラスの `MainWindow_UpdateFailureNotification_UsesCommonDialogService`: 共通の窓口とプレイリストの窓口を別に構成した `MainWindow` で、更新失敗の通知が共通の窓口へちょうど1件（表示時の文化圏の見出し・本文、OK、Error、Owner なし）届き、プレイリストの窓口へ届かないこと。表示の要求は、終端の通知より前に積んだ UI の操作の中で、最初の `await` より前に窓口へ渡すことを待ち合わせの根拠にする。子構成の経路（導入先、重複保守、選択譜面の変更・資源の健全性、譜面情報の解析失敗の削除、音声変換、保守の再検査）と再生・起動失敗の通知が構成の共通の窓口を使い、`MainWindowViewModel` と `ApplicationComposition` に窓口の個別生成が残らないことは、静的確認へ分担する（恒久テストにしない）。 |
 | 本番の窓口の生成元の限定 | `App`、[ApplicationScenarioDialogs](../../../BeMusicSeeker/Runtime/ApplicationScenarioDialogs.cs) | [DialogRouteConsolidationTests](../../../tests/BeMusicSeeker.Windows.Tests/Dialogs/DialogRouteConsolidationTests.cs) の `UiDialogCoordinator_IsConstructedOnlyByAllowedProductionOwners`: コンパイル後の呼出し関係で、`UiDialogCoordinator` のコンストラクターの呼出し元が `App`・`ApplicationScenarioDialogs`・`UiDialogCoordinator` 自身の3つに限られ、`App` からの呼出しがあること。固定生成があると注入した窓口（シナリオの宣言の照合、テストの未宣言要求 `D`）が黙って無効になるため、生成元を限る。 |
-| 同期だった表示経路の宛先・Owner・失敗の扱い | `MainWindow`、[MainWindowColumnResetTerminal](../../../BeMusicSeeker/Views/MainWindow/MainWindowFeatureTerminals.cs)、[SettingsWindow](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs)、[PlayHistoryFolderDisplayPresetEditDialog](../../../BeMusicSeeker/Views/PlayHistory/PlayHistoryFolderDisplayPresetEditDialog.cs) | [MainWindowChartPresentationWpfTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) の `MainColumnResetClickConfirmsThroughInjectedDialogAndResetsOnlyOnExplicitOk`: 列の初期化の確認が構成の共通の窓口へ1件届き、明示的な OK のときだけ初期化し、表示の失敗では初期化せずプレイリストの窓口へ失敗を一度だけ案内すること。[ApplicationCompositionDialogRoutingTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionDialogRoutingTests.cs) の `MainWindow_DropWarning_UsesCommonDialogServiceAndKeepsDropOutcome`: ドロップの警告の宛先・内容・Owner、通知の前に確定した `Effects` と `Handled`、表示失敗でも例外を出さないこと。[SettingsWindowPresentationTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) の `SettingsWindow_ApplyBlockedNotification_UsesWindowDialogsAndPropagatesPresentationFailure`: 適用拒否の通知が設定の窓口へ届き、表示失敗が呼出し元の Task の失敗になり、確認と再同期が始まらないこと。同クラスの `PlayHistoryPresetDialog_ValidationError_UsesSettingsDialogsAndKeepsStateOnPresentationFailure`: 検証エラーが設定の窓口へ届き、表示失敗でも閉じず、プリセットと保存値が変わらないこと。外部操作の失敗（`IsLoaded` の条件がある）と昇格の警告（実際の昇格の判定がある）は恒久テストにせず、静的確認へ分担する。昇格の警告の受け手は `ElevatedProcessWarningWorkflowOwnerTests` が確認する。 |
+| 通知・列初期化の宛先・親ウィンドウ・表示失敗の扱い | `MainWindow`、[MainWindowColumnResetTerminal](../../../BeMusicSeeker/Views/MainWindow/MainWindowFeatureTerminals.cs)、[SettingsWindow](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs)、[PlayHistoryFolderDisplayPresetEditDialog](../../../BeMusicSeeker/Views/PlayHistory/PlayHistoryFolderDisplayPresetEditDialog.cs) | [MainWindowChartPresentationWpfTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) の `MainColumnResetClickConfirmsThroughInjectedDialogAndResetsOnlyOnExplicitOk`: 列の初期化の確認が構成の共通の窓口へ1件届き、明示的な OK のときだけ初期化し、表示の失敗では初期化せずプレイリストの窓口へ失敗を一度だけ案内すること。[ApplicationCompositionDialogRoutingTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionDialogRoutingTests.cs) の `MainWindow_DropWarning_UsesCommonDialogServiceAndKeepsDropOutcome`: ドロップの警告の宛先・内容・Owner、通知の前に確定した `Effects` と `Handled`、表示失敗でも例外を出さないこと。[SettingsWindowPresentationTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) の `SettingsWindow_ApplyBlockedNotification_UsesWindowDialogsAndPropagatesPresentationFailure`: 適用拒否の通知が設定の窓口へ届き、表示失敗が呼出し元の Task の失敗になり、確認と再同期が始まらないこと。同クラスの `PlayHistoryPresetDialog_ValidationError_UsesSettingsDialogsAndKeepsStateOnPresentationFailure`: 検証エラーが設定の窓口へ届き、表示失敗でも閉じず、プリセットと保存値が変わらないこと。外部操作の失敗（`IsLoaded` の条件がある）と昇格の警告（実際の昇格の判定がある）は恒久テストにせず、静的確認へ分担する。昇格の警告の受け手は `ElevatedProcessWarningWorkflowOwnerTests` が確認する。 |
 | beatoraja の確認・受付の解放後の表示・順序・実終端・失敗・終了中・要約の形 | [PlaylistWorkspaceViewModel.BeatorajaTableUrlImport](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs)、[BeatorajaTableUrlImportOutcome](../../../BeMusicSeeker/ViewModels/Playlist/BeatorajaTableUrlImportOutcome.cs) | [BeatorajaTableUrlImportPresentationTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BeatorajaTableUrlImportPresentationTests.cs): 確認が受付の前に一件届き未完了の間は受付が空いていること、取消・表示の失敗（失敗結果・失敗した Task・同期の例外）では開始せず Error の通知を出すこと、受付の後に決まった通知と操作通知・要約が受付の解放後に届き、返す Task が表示の完了を待たずに最初の依頼で完了すること、通知から要約の順、表示の失敗がログだけで取込みの結果と残りの表示を変えないこと、終了中は表示しないこと。[BeatorajaTableUrlImportSummaryFormatTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BeatorajaTableUrlImportSummaryFormatTests.cs): 要約の本文（件数の段落、警告・失敗の節の順、標本5件と「- ...」、名前の代替）。[SettingDialogEditCompletionTests](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `BeatorajaTableUrlButton_DeliversConfirmedRootToWorkspace`: 設定画面からの取込みで、確認・通知・要約が設定の窓口とは別のプレイリストの窓口へ届き、要約の表示を保持したまま、実終端が完了すること（表示の完了を待たない）。 |
 | 更新失敗の既読化 | [StartupUpdateWorkflowOwner](../../../BeMusicSeeker/ViewModels/Startup/StartupUpdateWorkflowOwner.cs) | [StartupUpdateWorkflowOwnerTests](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupUpdateWorkflowOwnerTests.cs) の `FailurePresentation_*`: 既読化が表示の Task の成功後にだけ一度行われること、表示の失敗（同期の例外・失敗した Task・取消）では既読にせず警告の診断へ残すこと、未完了の表示が終端の公開とアプリ終了の要求を待たせないこと。 |
 | プロパティ画面の外部同期の確認 | [PlaylistPropertyDialogViewModel](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistPropertyDialogViewModel.cs) | [PlaylistWorkspaceActionWorkflowTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs) の `PlaylistPropertyDialog_PendingExternalSyncConfirmation_*`: 確認中は値を確定せず再切替えで確認を重ねないこと、保存と初期化が確認の終端を待ち受付を保持しないこと、承認なら確定値・取消なら変更前の値を保存すること。同クラスの `PlaylistPropertyDialog_ExternalSyncConfirmationDisplayFailure_*`: 確認の表示の失敗で setter が例外を出さず、値を変えず、Error の通知が一件で、次の切替えが新しい確認を出すこと。 |

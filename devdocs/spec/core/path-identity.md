@@ -22,8 +22,7 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 
 | 処理 | 使うキー |
 | --- | --- |
-| 旧い行の照合 | 行自身のキー。照合の前に小文字化、`Trim`、`GetFullPath` などで別の文字列へ変換しない。 |
-| 削除 | 旧い行自身のキー。 |
+| 旧い行の照合・削除 | 行自身のキー。小文字化、`Trim`、`GetFullPath` などで照合前に変換しない。 |
 | 追加・更新 | 現在の走査、または確定した操作結果のキー。 |
 | 保存用のパスの生成 | 入力時の生成・正規化の規則（[長いパスとファイル入出力](path-length-and-io.md#保存形式と実ファイルの操作)）。既存の行の識別とは別の処理。 |
 
@@ -42,14 +41,9 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 | `{A, B}` | `{A, B}` | `{A, B}`。現在の別のキーとして両方を保持する。 |
 | `{B}` | `{B}` | `{B}`。再適用で不要な追加・削除を繰り返さない。 |
 
-次の場合は、この規則を理由に全DBを置き換えません。対象範囲と失敗時の保証は[譜面ファイルの読取り](../library/chart-file-reading.md)と[ファイルとDBの整合性](../library/file-db-consistency.md)に従います。
+不完全な走査、利用できないルート、空の走査に対する保護、個別の読取り・解析失敗、DB失敗の場合は、この規則で全DBを置き換えません。対象範囲と失敗時の保証は[譜面ファイルの読取り](../library/chart-file-reading.md)と[ファイルとDBの整合性](../library/file-db-consistency.md)に従います。
 
-- 不完全な走査、利用できないルート。
-- 空の走査に対する保護。
-- 個別のファイルの読取り・解析の失敗。
-- DBの失敗。
-
-`ReloadFileDiff` は、現在のメモリ上の集合と走査結果を比較し、外部で編集されたDBを読み直しません。外部の編集も取り込む場合は `FullReinitialize` を使います。任意の再読込みが、常に全DBを収束させるわけではありません。
+`ReloadFileDiff` が走査結果と比較するのは現在のメモリ上の集合です。外部で編集されたDBも読み直すには `FullReinitialize` を使います。
 
 ### 完全一致を維持する経路
 
@@ -91,15 +85,11 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 
 受付は、既存の排他的な変更権を取得した後、同じ権利を保持したまま、準備完了をO(1)で再確認します。未確認なら直ちに権利を解放し、ファイル・DB・所持集合を変更せずに拒否します。操作ごとの全カタログの走査は追加しません。
 
-次はこの追加条件の対象外です。既存の共通の排他は維持します。
-
-- 収束を作る走査自身。
-- プレイリストの読込みとDB編集、LR2カスタムフォルダ。
-- 保留パッケージだけの追加・削除・導入先の解除・元の整理。
-
-自動導入は、準備完了が未確認でも探索と保留への登録を行い、実ライブラリへの導入だけを抑えて、候補を保留に残します。
-
-個別の譜面の、継続可能な読取り・軽量解析の失敗は、ディレクトリの列挙全体の不完全さとは区別します。列挙と反映が完全に終われば、読めない譜面があっても準備完了にできます。詳細な譜面情報の解析失敗も、基本のカタログ行の登録を止める条件にはしません。
+| 操作・条件 | 準備完了の扱い |
+| --- | --- |
+| 走査自身、プレイリストの読込み・DB編集、LR2カスタムフォルダ、保留パッケージだけの追加・削除・導入先の解除・元の整理 | 準備完了を追加条件にしない。共通の排他は維持する。 |
+| 未確認時の自動導入 | 探索・保留登録は行い、実ライブラリへの導入だけを抑えて候補を保留に残す。 |
+| 個別譜面の継続可能な読取り・軽量解析の失敗 | 列挙と反映が完全に終われば準備完了にできる。詳細解析の失敗も基本行の登録を妨げない。 |
 
 ### LR2同期との分担
 
@@ -113,26 +103,17 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 
 ### folderの追加時刻
 
-`folder.path` の旧い集合と必要な集合は、元の文字列の `Ordinal` の完全一致で比較します。追加時刻 `adddate` は次のように扱います。
+`folder.path` は元の文字列を `Ordinal` で比較します。走査・生成では対象範囲のうち、必要な集合に完全一致しない旧いキーを削除します。通常のフォルダ、全表の再整合、カスタムフォルダとその親には次の規則を適用します。
 
-| 場合 | `adddate` |
-| --- | --- |
-| 通常のフォルダ、全表の再整合、カスタムフォルダとその親の生成で、完全一致で存続する行 | NULLも含めて保持する。 |
-| 走査・生成で新しいキーを作る | 通常の生成時刻 `GeneratedAtUtc` のUnix秒で初期化する。別のキーの値を検索・継承しない。 |
-| 成功が明示的に確認されたフォルダと、管理外のカスタムフォルダの改名・移動 | 確認した旧→新の物理移転の事実に従って、元の値をNULLも含めて引き継ぐ。 |
-
-改名・移動での引継ぎは、未知の別のキーを推測で結び付ける走査・生成とは区別します。完全一致する別の宛先の所有・衝突の処理と、`song` の利用者列の扱いは、各操作の契約を維持します。
-
-次の表は、走査・生成による必要な集合の比較を表します。
-
-| 旧いfolderの集合 | 必要な集合 | 追加時刻と退役 |
+| 条件 | 旧い集合 → 必要な集合の例 | 追加時刻 `adddate` |
 | --- | --- | --- |
-| `{a}` | `{A}` | `a` を削除し、`A` は通常の新規の値。 |
-| `{a, A}` | `{A}` | `a` を削除し、完全一致する `A` の値を保持。 |
-| `{A}` | `{A}` | 生成列を更新し、完全一致する `A` の値を保持。 |
-| `{a}` | `{B}` | `a` を削除し、`B` は通常の新規の値。 |
+| 完全一致で存続 | `{A} → {A}`、`{a, A} → {A}` | 生成列を更新しても `A` の値をNULLも含めて保持する。 |
+| 走査・生成で新しいキーを作る | `{a} → {A}`、`{a} → {B}` | `GeneratedAtUtc` のUnix秒で初期化し、別のキーの値を探して継承しない。 |
+| フォルダ・管理外のカスタムフォルダの改名・移動に成功 | 旧→新の物理移転を明示的に確認 | 走査からの推測ではなく、その事実に従って元の値をNULLも含めて引き継ぐ。 |
 
-走査・生成では、ASCII・非ASCIIの大文字小文字の差と、通常の別のパスへの変更に、同じ規則を使います。mtimeが同値であることを、追加・削除を省く理由にはしません。必要な集合を生成した後に、同値で存続する行の保存だけを省略します。物理的なルートの包含やメタデータの位置の照合に使う `OrdinalIgnoreCase` と、保存キーの識別を混同しません。全登録の完全な走査と局所的な変更の範囲は[LR2楽曲DB](../integration/lr2-song-db.md#folderの全体生成)に従います。
+ASCII・非ASCIIの大文字小文字の差にも同じ規則を使います。物理ルートの包含やメタデータの位置の照合に使う `OrdinalIgnoreCase` で保存キーをまとめません。mtimeが同じでも追加・削除は省かず、必要な集合を生成した後で、同値のまま存続する行の保存だけを省略します。
+
+完全一致する別の宛先の所有・衝突と `song` の利用者列は各操作の契約に従います。全登録の走査と局所変更の範囲は[LR2楽曲DB](../integration/lr2-song-db.md#folderの全体生成)を参照します。
 
 管理出力の基点の表記を訂正するときは、確認した旧・新の各表ディレクトリを、対象を限定したDB読取りへ渡します。
 
@@ -142,28 +123,24 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 
 ### 同一内容の移転に伴う保存値の引継ぎ
 
-通常のBMSファイル差分では、同じMD5の削除候補が一件、新規追加候補が一件の場合だけ、旧い行の `favorite`、`tag`、`adddate` を新しい行へ引き継ぎます。大文字小文字だけの差分も除外しません。これは内容のハッシュに基づく引継ぎであり、同じ物理ファイルや明示的な移動の証明ではありません。
+通常のBMSファイル差分では、同じMD5の削除候補と新規候補が各一件の場合だけ、保存値を引き継ぎます。大文字小文字だけの違いも対象です。ハッシュの一致は同じ物理ファイルや明示的な移動の証明にはなりません。
 
 | 候補 | 条件 |
 | --- | --- |
 | 削除候補 | その差分で古いと確定した旧い行。 |
 | 新規候補 | 完全一致する既存の行がなく、読取りと基本解析に成功したBMS。 |
 
-候補数は差分全体で数えます。大文字小文字を畳む、列挙順で代表を選ぶ、旧い保存値を読めなかった行を候補数から落とす、といった方法で、一対一に見せません。旧・新のどちらかが複数なら引き継ぎません。既存の移転先Bがある `{A, B} → {B}` では、同じMD5でも、Bの保存値をAで上書きしません。旧いキーの保存値を捕捉できた一対一の組だけを、DB確定後に新しい完全一致キーへ復元します。
+候補は差分全体で数えます。大文字小文字を畳んだり、列挙順で代表を選んだり、保存値を読めない行を除いたりしません。`{A, B} → {B}` のように移転先が既にあれば、同じMD5でもBの値をAで上書きしません。
 
-引継ぎの範囲と保証は次のとおりです。
-
-- 引き継ぐのは `Lr2SongUserColumns` の三列だけです。新しいパス・時刻・フォルダCRC・生成メタデータ・メンテナンス情報は現在の入力から作り、旧い行全体を移植しません。
-- BMSONへは、このBMS専用の引継ぎを拡張しません。別のパスのメンテナンス情報も自動では移植しません。
-- 復元の失敗は伝播します。複数の分割をまたぐ原子性、再試行、再起動後の保存値の回復は保証しません。
+- 一対一で旧い値を捕捉できた場合、DB確定後に新しい完全一致キーへ `Lr2SongUserColumns` の `favorite`、`tag`、`adddate` だけを復元します。
+- パス・時刻・フォルダCRC・生成メタデータ・メンテナンス情報は現在の入力から作ります。別パスのメンテナンス情報は自動移植せず、BMSONへもこの引継ぎを適用しません。
+- 復元の失敗は伝播します。分割をまたぐ原子性、再試行、再起動後の回復は保証しません。
 
 ### 登録ルートの8.3短縮名
 
 登録BMSルートの範囲の判定（走査の範囲、取り込み時の登録済みライブラリの除外、整理直前の保護など）は、保存形式へ正規化したパスの文字列で比較し、Windowsの8.3短縮名を長い名前へ展開しません。同じフォルダを短縮名と長い名前で指すと、別の場所として扱われることがあります。
 
-通常の登録経路は長い名前を保存します。設定画面のフォルダ選択とドラッグ＆ドロップは長い名前を返し、LR2本体の通常の操作でLR2設定XMLに短縮名が入る事例も確認されていません。短縮名の登録は、設定ファイルを手で書き換えた場合に生じます。
-
-このため、別名の解決、保存値の自動書換え、DBキーの移行は行いません。確定した登録ルートに短縮名の要素があれば、設定画面のBMSディレクトリ欄に対応が必須ではない警告を出すだけにします（[欄の理由](../runtime/settings.md#欄の理由)）。
+設定画面のフォルダ選択とドラッグ＆ドロップは長い名前を返します。設定ファイルの手動編集などで登録ルートに短縮名が入った場合は、BMSディレクトリ欄に警告し、修正は必須としません。別名の解決、保存値の自動書換え、DBキーの移行は行いません（[欄の理由](../runtime/settings.md#欄の理由)）。
 
 ## 実装とテストの対応
 
@@ -173,10 +150,10 @@ DB行の識別に使うパス（`song.path`、`folder.path`、`maintenance.path`
 | 所持集合、参照解決、同じ物理ファイルの処理結果の共有 | [`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs)、[`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.cs) | [`OwnedChartCollectionProjectionTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionProjectionTests.cs)、[`OwnedChartCollectionReferenceIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartCollectionReferenceIndexTests.cs)、[`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs)、[`BmsLibraryDuplicateServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) / [`BmsLibraryDuplicateServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) |
 | 実際の導入の確定パスと、準備完了が未確認の間の保留 | [`BmsLibraryPackageInstallService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/BmsLibraryPackageInstallService.cs) | [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) |
 | 走査の収束、再適用、個別の解析失敗 | [`LibraryFileScanPipelineOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/LibraryFileScanPipelineOwner.cs)、[`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs)、[`BmsLibraryInitializationInlineChartInfoTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationInlineChartInfoTests.cs)、[`Lr2SongDbWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2SongDbWriterTests.cs) |
-| folderの元の文字列の完全一致と追加時刻 | [`Lr2FolderRowGenerator`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderRowGenerator.cs)、[`Lr2FolderGenerationScopePlanner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderGenerationScopePlanner.cs) | [`Lr2NormalFolderDbSyncServiceTests.Sync_UsesRawExactFolderSet`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2NormalFolderDbSyncServiceTests.cs) が、実際の限定取得からDB保存までで、ASCII・CP932のギリシャ文字・通常の移動、NULLの保持、対象外の保全、再適用を確認する。`FullReinitialize` と `ReloadFileDiff` の取得面と逆順は `BmsLibraryInitializationLr2NormalFolderTests.ApplyFileScanDiff_ReusesOperationFolderSnapshot` が分担する。 |
+| `folder.path` の完全一致と `adddate` の保持・初期化 | [`Lr2FolderRowGenerator`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderRowGenerator.cs)、[`Lr2FolderGenerationScopePlanner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderGenerationScopePlanner.cs) | [`Lr2NormalFolderDbSyncServiceTests.Sync_UsesRawExactFolderSet`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2NormalFolderDbSyncServiceTests.cs) が、実際の限定取得からDB保存までで、ASCII・CP932のギリシャ文字・通常の移動、NULLの保持、対象外の保全、再適用を確認する。`FullReinitialize` と `ReloadFileDiff` の取得面と逆順は `BmsLibraryInitializationLr2NormalFolderTests.ApplyFileScanDiff_ReusesOperationFolderSnapshot` が分担する。 |
 | 管理出力の旧・新の前方一致による、対象を限定した取得 | [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs)、[`Lr2FolderFileDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderFileDbSyncService.cs) | `Lr2FolderFileDbSyncServiceTests.Sync_ReplacesCaseDriftedExistingPath` が、ASCII・CP932のギリシャ文字の旧い行の退役と新規の追加時刻を確認する。`SettingDialogLr2OwnerTests.NormalOutputScan_PreservesManagedHierarchyAndConvergesConfirmedPaths` が、ギリシャ文字の稼働中の訂正と、ASCIIの次回起動での初検出から、保存表記と子のCRCが同じ操作の中で収束することを確認する。 |
-| 一対一の保存値の引継ぎ、既存の移転先、曖昧な候補 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) の `ApplyFileScanDiff_MovedBmsWithSameMd5PreservesUserSongColumns`、`ApplyFileScanDiff_MovedBmsWithExistingDestinationPreservesDestinationUserColumns`、旧・新の候補が複数の各テストが、通常の表記と大文字小文字だけの差分で、DB・メモリ・メンテナンス情報と二回目の走査の結果を確認する。 |
-| 登録ルートの8.3短縮名の判定と警告 | [`LongPathFileSystem`](../../../BeMusicSeeker/Models/Utils/FileOperations/LongPathFileSystem.cs) の `ContainsShortNameElement`・`TryReadLongPath`、[`SettingsDialogViewModel.Deficiencies`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Deficiencies.cs) | 分担は[設定の編集と反映](../runtime/settings.md#実装とテストの対応)の「BMSディレクトリ欄の8.3短縮名の警告」の行に示す。 |
+| 同一MD5での一対一の引継ぎ、既存の移転先、曖昧な候補 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) の `ApplyFileScanDiff_MovedBmsWithSameMd5PreservesUserSongColumns`、`ApplyFileScanDiff_MovedBmsWithExistingDestinationPreservesDestinationUserColumns`、旧・新の候補が複数の各テストが、通常の表記と大文字小文字だけの差分で、DB・メモリ・メンテナンス情報と二回目の走査の結果を確認する。 |
+| 登録ルートの8.3短縮名の判定と任意対応の警告 | [`LongPathFileSystem`](../../../BeMusicSeeker/Models/Utils/FileOperations/LongPathFileSystem.cs) の `ContainsShortNameElement`・`TryReadLongPath`、[`SettingsDialogViewModel.Deficiencies`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Deficiencies.cs) | 分担は[設定の編集と反映](../runtime/settings.md#実装とテストの対応)の「BMSディレクトリ欄の8.3短縮名の警告」の行に示す。 |
 | 導入先の一時状態と、表示行の完全一致 | [`InstallDestinationStateOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/InstallDestinationStateOwner.cs) | [`InstallDestinationStateOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Install/InstallDestinationStateOwnerTests.cs)、[`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs) |
 
 ## 関連資料

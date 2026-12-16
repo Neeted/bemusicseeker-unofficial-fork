@@ -2,7 +2,7 @@
 
 ## 目的と適用範囲
 
-ステータスバーの表示行、`StartupProgressWorkflowOwner` が管理する親進捗、操作の識別、完了の順序、追加処理の表示を定めます。表示対象の一覧は[ステータスバーに表示する処理](statusbar-progress.md)、処理の内容・準備条件・並列実行と依存は[起動仕様](startup.md)を正本とします。
+ステータスバーの親進捗、操作の識別、完了の順序、追加処理の表示を定めます。処理名と行の所属は[ステータスバーに表示する処理](statusbar-progress.md)、処理の内容・準備条件・並列実行と依存は[起動仕様](startup.md)を正本とします。
 
 ## 用語
 
@@ -18,19 +18,13 @@
 
 ### 所有と計算
 
-`StartupProgressWorkflowOwner` は、初期化・再読込みの予定、完了、失敗、操作トークンと親のゲージを所有します。`OperationProgressHubViewModel` は、各機能が送る事実を表示行へ投影します。画面の親は処理の接続と配置を担当し、表示のために処理の受付・保存・実行順を画面へ移しません。
+`StartupProgressWorkflowOwner` は初期化・再読込みの予定、完了、失敗、操作トークンと親のゲージを管理します。`OperationProgressHubViewModel` は各機能からの通知を表示行にまとめます。画面は接続と配置を担当し、処理の受付・保存・実行順を決めません。
 
-必須初期化・再読込みの親進捗は、開始時に予定する段階を固定し、最大値をその件数、現在値を予定済みかつ完了済みの件数とします。
-
-- 後から予約した処理で分母を増やしません。
-- 不要な段階は、スキップの確定後に完了とします。
-- 背景への要求が必要な段階を、要求・スキップの決定前に完了させません。
-
-追加親は[追加処理の段階と終端](#追加処理の段階と終端)に従います。
+必須初期化・再読込みの親進捗は、開始時に固定した予定段階数を分母、そのうち完了した数を分子とします。後からの予約で分母は増えません。背景処理を伴う段階は要求の要否を決める前に完了とせず、不要な段階は省略が確定した時点で完了とします。[追加親](#追加処理の段階と終端)は別に数えます。
 
 操作トークンは、共通のセマフォの取得後、実際の開始の直前に作ります。初回はモデルの作成後に基準を捕捉します。遅延表示、フォルダの更新、外部同期、参照の反映は、予約時と現在のトークンが一致する場合だけ段階を進めます。
 
-必須の終端の公開順序と局所結果は[起動の流れと完了境界](startup.md#起動の流れと完了境界)に従います。UIへの反映の予約だけを成功に数えず、終了による取消・実際のUIの失敗・旧いトークンを成功として完了させません。記録用のストップウォッチや背景のidleも、必須の完了条件にしません。
+必須の終端の公開順序と局所結果は[起動の流れと完了境界](startup.md#起動の流れと完了境界)に従います。UIへの反映予約、終了による取消、UIの失敗、古い操作の通知は成功に数えません。ログ・経過時間・スケジューラーの登録閉鎖や待機状態も完了の根拠にしません。
 
 ### 操作ごとの予定
 
@@ -42,7 +36,7 @@
 | `ScoreOnly` | 開始、保存済みスコア・必要な表示と操作解禁。 |
 | `ReloadTables` | 開始、項目・参照・利用者が要求した外部同期、必要な表示と操作解禁。 |
 
-段階数は表示のための集約です。順位・保守・導入可能譜面の保守・譜面情報の補完などの任意処理は親の初期の予定へ入れず、要求の同一性を持つ後続・独立した行として追跡します。親進捗は、直接待った必須の手続きと必須UIの終端で完了し、ログ・スケジューラーの登録の閉鎖・全体のidleを成功条件にしません。
+順位・保守・導入可能譜面の保守・譜面情報の補完などの任意処理は、この予定に含めず、要求を識別して後続の行または独立行で追います。
 
 ### 段階の意味
 
@@ -65,25 +59,14 @@
 
 ### 行の単位と配置
 
-実行中の親の名前は「初期化」「ファイル差分の再読込み」「スコアの再読込み」「プレイリストの再読込み」「全再初期化」で固定し、操作可能への到達で切り替えません。完了・失敗は各操作名へ状態を添えます。
+[親行の操作名](statusbar-progress.md#親行)は操作可能になっても変えず、完了・失敗時に状態を添えます。補足には明示的な失敗理由だけを使い、未完了の子の名前では補いません。
 
-- 通常の親に、未完了の子を一つ選んだ補足は出さず、明示的な失敗理由だけを保持します。理由が空なら、推測した子の名前を補いません。
-- 画面準備は、起動のデータ準備の完了から操作可能まで子行で示します。
+- 操作全体を親行、実行中の処理を子行とし、同じ形式で子行を字下げし、原則二段までにします。画面準備はデータ準備の完了から操作解禁まで子行に示します。待機の理由があれば示し、未開始の全予定は並べなくて構いません。
+- 独立したURL取得・導入・推定などは同時に一行ずつ表示します。一つの処理の読取り・解析・反映は同じ行の段階で表し、ワーカーやファイルごとの行は作りません。同じ仕事のスケジューラー通知と機能専用の通知は一行にまとめます。
+- 行の順序は処理の種類で固定し、件数では変えません。左にゲージ、必要なら末尾に取消を置き、残りの幅に処理名・状態・件数・対象を示します。省略した対象名はツールチップで全文を読めるようにします。高さは一行に固定せず、行数の計算値ではなく実際の表示に合わせます。
+- 取消は行の所有者へ届けます。LR2の明示的な同期は設定画面から行います。
 
-並行する独立した処理は、それぞれ一行で同時に表示します。
-
-- 初期化など全体の進捗が必要な操作は親行、そこで実行中の処理はインデントした子行とし、原則二段までにします。
-- 逐次進む一つの処理の読取り・解析・反映は、同じ行の段階の変更で表します。内部のワーカーや個々のファイルは独立した行にしません。
-
-各行は、左のゲージ、残りの幅を使う処理名・状態・件数・対象、必要な末尾の取消で構成します。対象名は幅に応じて省略し、全文をツールチップへ渡します。ステータスバー全体を固定の一行の高さにせず、詳細の文字列にも固定の幅を設けません。画面の実測の高さを配置に使い、行数から別の高さの状態を管理しません。
-
-表示順は処理の意味ごとに固定し、件数の更新で並べ替えません。
-
-- 実行中の行を中心に表示し、進めない理由がある待機はその理由を示します。未開始の全ての予定を子行として並べる必要はありません。
-- 同じ仕事のスケジューラーの通知と機能専用の通知は、一つの行へ統合します。独立したURL取得、導入、推定を、優先順位で一つの表示枠へまとめません。
-- 取消は、対象行の本来の所有者へ届きます。LR2の明示的な同期は設定画面から行います。
-
-プレイリストも要求元の処理を区別します。外部同期、通常の表URLの取込み、beatorajaの表URLの取込み、選択した表の再同期、サマリーの一括編集は、それぞれの開始・進捗・終端を同じ要求元の識別へ渡します。既存の操作IDがある場合は保持し、受付が一つに制限される経路に、表示用の新しい操作の台帳を追加しません。外部同期のスケジューラーの行は、同じ外部同期の専用行がある場合だけ統合し、別の取込み・編集の行を理由に隠しません。
+プレイリストは外部同期、通常・beatorajaの表URL取込み、選択した表の再同期、サマリー一括編集を要求元ごとに区別します。外部同期のスケジューラー通知は同じ外部同期の専用行にだけ統合し、別の取込み・編集の行があっても隠しません。
 
 ### 件数と通知
 
@@ -91,7 +74,7 @@
 
 表示識別は受付時に捕捉し、通知を受信した時点の現在の操作で付け直しません。
 
-- 再利用されるワーカーは、各周の要求版・識別・通知先を同じ既存のロックで取り出します。
+- ワーカーを再利用する場合は、処理のたびに要求版・識別・通知先を一組で取得します。
 - 呼出しの文脈がない新規の受付は、その時点の表示世代とトークン0で独立した要求とし、旧い文脈がある要求の世代を付け直しません。
 - スケジューラーの版と、機能の要求版を横断して比較しません。
 - 参照・外部同期・項目の読込みの共用の完了スロットには、表示用の要求元と実際の要求版を添え、既存の最大版と完了の計算を保ちます。
@@ -111,8 +94,8 @@
 | 処理 | 契約 |
 | --- | --- |
 | 譜面情報の読込み | 一つのワーカーが後から予約された要求も処理する。進捗の件数にはその処理が捕捉した要求版を保持し、現在の親操作が必要とする要求版と一致する値だけを反映する。ワーカーの開始時点や通知の受信時点の操作の識別で、新しい要求や旧い要求を読み替えない。 |
-| 譜面情報の補完 | 件数と対象パスは、要求（表示世代・操作トークン・要求元・要求版）が等しい汎用の実行通知の行へだけ反映する。要求版の数値だけで照合せず、別の要求・世代の件数で現在の行を更新しない。行の存在は同じ要求の汎用の実行通知の開始から終了までで決め、件数通知だけでは行を作らない。補完を開始前に終えた要求は件数通知だけが届き、行は残らない。終了後に遅れた件数で行は戻らない。起動・全再初期化由来で追加親の操作トークン・世代と一致する要求は追加親の子、それ以外は独立行とし、補完の件数を追加親の分母・分子へ混ぜない。 |
-| 譜面情報の補完の表示世代 | 補完は受理済みの継続で新しい操作に置き換えられず、実行中は操作の受付を保持して他の操作を拒否する。全件再解析の間、拒否の理由と残り量を示す行が必要なため、新しい操作の開始による表示世代の更新（旧い背景の行の消去）でも、実行中の補完の行はその要求が実際に終端するまで消さず、自分の件数を持つ独立行（追加親は解除される）として残す。補完は受理後の待機（読込みの完了待ちと受付の取得）を経て開始するため、その間に表示世代が更新されても、開始通知は世代によらず採用する。終端は補完の所有者が `try/finally` で対にした汎用の終了通知で決め、旧世代の同じ要求の終了通知も採用する。開始と終了は同じ配送の順序で届くため、終端の後に開始が届くことはない。所属は要求の識別で決まり、旧世代・別の操作トークンなら独立行になる。この例外は補完の実行行だけに適用し、旧世代の通知を他の行へ適用する規則と、他の種類の行の世代規則は変えない。 |
+| 譜面情報の補完 | 汎用の実行開始から終了まで一行を表示し、表示識別が一致する件数と対象パスだけを反映する。件数だけでは開始前・終了後に行を作らない。起動・全再初期化で追加親と操作トークン・世代が一致すればその子、それ以外は独立行。補完の件数を追加親の段階数には加えない。 |
+| 譜面情報の補完の表示世代 | 補完は受理済みの継続で、実行中は他の操作を拒否する。拒否の理由と残量を示すため、この行だけは読込み・受付の待機中や実行中に表示世代が変わっても、同じ要求の開始・終了を順に受け付ける。旧世代の補完は独立行で自分の件数を示し、所有者が開始に対応して必ず送る終了通知で消す。他の行に旧世代の通知は適用しない。 |
 | スコア・順位の更新 | 受付時に表示世代を捕捉し、ワーカーは各周の要求版とその通知先を一緒に取り出す。同じワーカーが次の要求を処理しても、旧い要求の終端と新しい要求の開始を混ぜない。スコアは表示識別が現在の予定・追跡要求と一致する場合だけ子行にし、それ以外は独立した行とする。順位は、どの操作の予定・追跡要求にも入らない任意処理であり、常に独立した行とする。 |
 
 表示のために、実行・依存の解除・収束の条件を変えません。
@@ -125,7 +108,7 @@
 - 終端の通知は件数の比較の対象外とし、0件から始まる次の要求や、別の要求・世代の既存の識別を保ちます。
 - 全ての中間値の描画は保証しません。分子・補足・複合の終端は[ステータスバーの処理行](statusbar-progress.md#実行中の処理行)に従います。
 
-譜面情報の補完の件数通知は、譜面ごとに作業スレッドから届き、全件で数十万件規模になり得ます。`OperationProgressHubViewModel` は要求ごとの最新値だけを保持し、未反映の表示への投入を高々一件に抑えます。反映時に最新値を読み、反映後に届いた通知は新しい投入にします。通知ごとにDispatcherへ投入せず、作業スレッドから表示の反映を同期的に待ちません。集約の状態はスレッド安全に保ち、表示故障の扱いは[表示と後続処理の区別](#表示と後続処理の区別)に従って補完の処理を止めません。件数は要求の終端で破棄し、実行行を持たない件数は小さな上限で有界に保ちます。表示世代の更新では破棄しません。世代変更の後に開始する補完の件数を保つためです。
+譜面情報の補完は数十万件規模の通知を受けるため、要求ごとの最新値だけをスレッド間で安全に共有し、画面への未反映の予約を高々一件に抑えます。反映時に最新値を読み、その後の通知は改めて予約します。作業側は反映を同期的に待たず、[表示の故障](#表示と後続処理の区別)でも補完を続けます。実行行のない件数の保持には小さな上限を設け、件数は世代変更ではなく要求の終端で破棄します。
 
 共通の通知の集約は最新値を使い、短い処理の開始・中間値が描画されることを必須にしません。実処理の完了は表示の排出を待たず、保存の成功・失敗を処理済みの件数100%から判断しません。通常の成功の行は終端で消え、初期化の親の完了の余韻は維持します。LR2の未完了・失敗など、利用者の操作が必要な状態は、他の進捗と同時に残します。
 
@@ -141,9 +124,7 @@
 - 生成元は翻訳済みの文字列を保持せず、翻訳済みの文字列から引数を逆算しません。
 - 利用者名、URI、パス、`ScannerLabel`、導入の表示名、一般の例外のメッセージなどの原文は変えません。
 
-進捗行と `StartupProgress` の表示の言語追従については、`ResourceService.Current` の `Resources` の通知を `OperationProgressHubViewModel` だけが購読します。購読はメイン画面の寿命（`AttachLanguagePresentation` / `DetachLanguagePresentation`）に従い、閉鎖中・切離し後は何も通知しません。
-
-言語の通知を受けたHubは、実行中の `StartupProgress` の表示値を現在の状態から現在の言語で再適用し、`Rows` を一回だけ再通知します。自動収集の子行がある場合は `PlaylistCollectionRows` も再通知し、次の転送や段階の変化を待たずに表示言語を更新します。
+メイン画面の表示中は進捗の表示担当だけが言語変更を購読します。実行中の `StartupProgress` に新しい言語を適用し、`Rows` を一回だけ再通知します。自動収集の子行があれば `PlaylistCollectionRows` も再通知し、次の転送や段階の変化を待ちません。閉鎖中・切離し後は通知しません。
 
 - 再適用は、完了の記録・完了の通知・非表示の予約・操作の準備を行わず、非アクティブの親には何も出しません。
 - 失敗理由は、登録フォルダの検査の失敗なら事実として保持して現在の言語のリソースから作り、一般の例外は技術的な診断として原文のまま保持します。
@@ -197,11 +178,9 @@
 追加親は、登録の閉鎖・開始済みで、対象の起動の受理した仕事と事前準備がすべて実終端したときに消します。
 
 - 登録の開放中の0件や、一時的な100%では消しません。
-- スケジューラー全体のidleを消去の条件にせず、独立した仕事が残っていても対象の起動の終端で消します。独立した処理や独立した読取りの遅延表示で、表示の寿命を延ばしません。
+- スケジューラー全体の待機状態には依存せず、独立した処理や読取りの遅延表示が残っていても消します。
 - 追加親の寿命は、`startup_post_initialization_maintenance_complete` の記録や、終了の待機が持つ全ての追跡対象の実終端とは区別します（[終了の待機](shutdown.md#終了準備で待つもの)）。
 - 別の操作が起動を置き換えたときは、古い表示を無効にします。終了時の画面の破棄の後までプロセス内の値が残ることは許容します。
-
-親子は既存の共通の行テンプレートを使い、子の左の余白20pxを維持します。
 
 ### LR2フォルダの確認と反映
 
@@ -279,7 +258,7 @@ Playlist・通常フォルダ・差分更新・出力先の設定変更・カタ
 | 自動収集の親子進捗と表示領域 | `PlaylistUrlDownloadStatusSnapshot`、`OperationProgressHubViewModel`、`MainWindow.xaml` | `OperationProgressHubViewModelTests.PlaylistCollectionRows_ShowOnlyActiveWorkAndKeepTransferUnitsSeparateFromChartCounts` と `MainWindowProgressStatusBarWpfTests.PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork` で、譜面件数、取得元別のバイト量・不定ゲージ、子行の消去、親以外を取り消さずスクロールできることを確認する。 |
 | URL取得・自動収集の進捗通知の反映順 | [`OperationProgressHubViewModel.AttachPlaylistProgressSources`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs) | [収集の進捗テスト](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistUrlAcquisitionOwnershipTests.Collection.cs)の `CollectionProgress_LateActivityCannotRestoreFinishedRows` は終了後に古い進捗が届いても親子行が復活しないことを、`CollectionProgress_LateCompletionCannotClearNextRows` は前回の終了通知が次の収集の親子行を消さないことを確認する。 |
 | 進捗の生成元が種別・段階・生の対象名の事実だけを渡すこと | [`PlaylistSyncProgressSnapshot`](../../../BeMusicSeeker/Models/Playlist/PlaylistSyncProgressSnapshot.cs)、`PlaylistUrlDownloadStatusSnapshot`、`PlaylistCustomFolderOutputMaintenanceOwner`、`PlaylistWorkspaceViewModel` の進捗生成元 | `BmsPlaylistCustomFolderOutputTests.ReOutputCustomFoldersAndCommitHeadersToDB_ProgressReportsStageFactsWithRawTableName`（Core）、`PlaylistSummaryBulkEditTests`（Core）、`PlaylistWorkspaceExternalSourceTests`（Core）、`BmsPlaylistExternalReloadTests`（Core）、`PlaylistUrlAcquisitionOwnershipTests.PlaylistUrlProgressAttachedHubPublishesActiveCancelAndTerminalStates`（Core）は、各通知の種別・段階・生の対象名・URIと、URL取得・自動収集の取消後も同じ種別の書式であることを確認する。 |
-| 処理別の行、伸縮する配置と行固有の操作 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowProgressStatusBarWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowProgressStatusBarWpfTests.cs) |
+| 処理別の行、伸縮する配置と行固有の操作 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowProgressStatusBarWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowProgressStatusBarWpfTests.cs) の `StartupPostInitialization_ActualWorkReflectsThroughCompiledStatusBarBinding` は追加処理の親子の表示と子行の左余白20px、`PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork` は自動収集の子行をスクロールしても親と他の処理が隠れないことを確認する。 |
 | プレイリストの要求元ごとの生産・終端、同じ外部同期だけの表示統合 | [`PlaylistWorkspaceViewModel.SyncProgress`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.SyncProgress.cs)、[`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs) | [`PlaylistWorkspaceExternalSourceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs)、[`BmsPlaylistExternalReloadTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/BmsPlaylistExternalReloadTests.cs) / [`BmsPlaylistExternalReloadTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/BmsPlaylistExternalReloadTests.cs)、[`PlaylistSummaryBulkEditTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) は実操作からの進捗・終端を確認する。[`MainWindowPlaylistWorkspaceWpfTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `MainWindowPlaylistSync_UsesHttpAndUiTerminalBeforeAcceptingAnotherEdit` は実Queue外部同期の要求元・対象・終端と既存の受付・UI終端を確認する。[`OperationProgressHubViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs) の `PlaylistRows_SyncAndBeatorajaImportRemainIndependentInEitherCompletionOrder` は進捗受付境界への開始・更新・終端入力で、併存・同源だけの統合・両完了順の片側保持・保留表示排出後の消去を確認する。 |
 | 行の任意購読先故障と受理済み管理主体・次操作の継続 | [`OperationProgressHubViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.cs) | [`OperationProgressHubViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs) の `ThrowingRowsObserverDoesNotStopAcceptedOwnerOrNextOperation` が実導入管理主体の終端・行消去・次受付を確認する。既存の `StartupBackgroundInitializationPresentation_IsolatesThrowingSubscriber` が起動背景表示の通知分離を担う。連続故障時の診断頻度は局所配線の静的点検に分担する。 |
 | LR2事前準備の件数通知と保存カーソル未指定 | [`PlaylistCustomFolderOutputOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistCustomFolderOutputOwner.cs)、[`Lr2SongDbSyncStatusMapper`](../../../BeMusicSeeker/ViewModels/Lr2/Lr2SongDbSyncStatusMapper.cs) | [`PlaylistCustomFolderOutputOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCustomFolderOutputOwnerTests.cs) は、2表3ファイル（1件変更不要）の実出力、不要ファイル・空子ディレクトリの再帰整理と有限復帰、専用通知例外での同等結果を確認する。`BmsPlaylistCustomFolderOutputTests.Lr2SongDbSyncPreparation_ReportsActualTablesAndFilesThroughWorkflowWithoutSavingFolderRows`（Core）は、実Workflowから通知・保存済み出力状態・準備入力・folder表不変・予約解放までを確認し、空表と空ファイル投影での件数段階の通知省略も確認する。保存位置なしの表示は `Lr2SongDbSyncStatusMapperTests.Create_PreparationStageCountsDoNotAppearAsSavedPosition`（Core）が確認する。 |

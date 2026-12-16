@@ -39,7 +39,7 @@ BMSは `BMSDecoder`、`Section`、`BMSModel`、`TimeLine`、BMSONは `BMSONDecod
 
 #### 使用要求の集め方
 
-健全性と導入先推定は、定義行の全数ではなく、使用されるIDから解決したファイルを要求します。同じ種別・正規化済みの相対キーを複数のIDが参照していても一件です。詳細解析のノート配置やRANDOMの選択結果は、軽量解析へ持ち込みません。
+健全性と導入先推定の要求は、使用IDから解決したファイルです。条件や記載順を問わず同じ使用IDの全定義を対象とし、種別・正規化済みの相対キーが同じものは一件にまとめます。詳細解析の配置・RANDOM選択や再生時の分岐・LNOBJ判定は使いません。
 
 | 形式・記述 | 使用要求の条件 |
 | --- | --- |
@@ -52,9 +52,7 @@ BMSは `BMSDecoder`、`Section`、`BMSModel`、`TimeLine`、BMSONは `BMSONDecod
 | BMSONのBGA/LAYER/POORイベント | 数値IDで参照されたヘッダーを対象にし、参照されないヘッダーは要求しない。 |
 | 補助画像 | STAGEFILE・BANNER・BACKBMPなどの既存の明示参照を、別の用途として維持する。 |
 
-同じ使用IDの定義先は、条件の有無や行の順序を問わずすべて要求へ含め、同じ種別・正規化済みのパスの重複を除きます。LNOBJによる除外は行いません。これは詳細なノート解析や、再生側の条件分岐・LNOBJの解釈とは別の契約です。
-
-WAV00・BMP00の省略や、定義のない使用WAV・BMPのIDは要求に含めません。BMSONのBGA/LAYER/POORイベントも同じです。対象外の定義と未定義のIDは、健全性・不足の警告・導入の自動設定を変えません。名前付きで照合できない参照と取得の失敗を、正常な要求0件へ読み替えません。未使用の定義の欠損や親参照は、使用要求の完全性を妨げません。
+省略されたWAV00・BMP00、未定義の使用WAV・BMP IDとBMSONの未定義のBGA/LAYER/POOR IDは要求に含めません。対象外の定義と未定義IDは健全性・不足警告・導入の自動設定に影響しません。未使用定義の欠損・親参照も完全性を妨げませんが、名前付き非照合や取得失敗は正常な要求0件とは区別します。
 
 #### 原文の分類
 
@@ -163,7 +161,9 @@ RANDOMは、すべて分岐1を最初に試します。使用フラグは行の�
 
 `speedchange` は初期BPMと時刻0で始め、各時点の `bpm * scroll` を記録します。停止中は速度0とし、変化の時刻は参照実装のミリ秒値です。最後の記録と最終イベントの時刻が異なれば、末尾を補います。時刻、イベント数、数値の文字列表現を分けて検証します。
 
-`mainbpm` は滞在時間ではなく、BPMごとの `getTotalNotes()` の合計で選びます。同点の場合は、参照実装のJava `HashMap<Double, Integer>` の走査順に合わせます。 バケットの容量と同じバケット内の順には、打鍵が0のBPMも含めます。内蔵再生用の主BPMも[同じ選択処理](../../../BeMusicSeeker/Ribbit/BMS/MainBpmSelection.cs)を使い、採用した譜面の打鍵を数えます。無打鍵時は有効な初期BPMを表示の基準にします。判定点の扱いは[BMSの譜面ビューア](ribbit-timing.md#譜面ビューアに渡す配置と制御)と[bmsonの譜面ビューア](bmson-playback.md#譜面ビューアに渡す配置と制御)を参照します。
+`mainbpm` は滞在時間でなくBPM別の `getTotalNotes()` の合計で決めます。同点時はJavaの `HashMap<Double, Integer>` の走査順に合わせ、打鍵0のBPMもバケット容量と同一バケット内の順序に含めます。
+
+内蔵再生も[同じ選択処理](../../../BeMusicSeeker/Ribbit/BMS/MainBpmSelection.cs)で採用譜面の打鍵を数え、無打鍵なら有効な初期BPMを使います。判定点は[BMS](ribbit-timing.md#譜面ビューアに渡す配置と制御)・[bmson](bmson-playback.md#譜面ビューアに渡す配置と制御)の譜面ビューア仕様に従います。
 
 ### 譜面文字列とハッシュ
 
@@ -171,7 +171,7 @@ RANDOMは、すべて分岐1を最初に試します。使用フラグは行の�
 
 整数はInvariantCultureのASCII数字と負号、doubleはJavaの書式で書き、OSの地域設定によらず同じ文字列とハッシュを作ります。保存済みの成功行の再利用と通常の補完は[解析器の版による最新性](chart-info.md#最新性の判定)に従い、地域設定に依存した旧いハッシュだけを理由に再解析しません。
 
-`ParseBytesDetailed` は、既定では同じUTF-8の出力から検証用の文字列を保持します。末尾の引数 `retainChartString: false` を指定した結果の `ChartString` はnullです。`Parse`・`ParseBytes`・`ChartInfoBuildService.EvaluateSnapshot` は保持を要求せず、行・診断・ハッシュは保持する場合と一致します。出力の方式は[詳細解析の座標索引と出力の判断](../../decisions/chart-info-position-index.md#数値互換と出力)を参照します。
+`ParseBytesDetailed` は既定で同じUTF-8出力から検証用の文字列を保持します。`retainChartString: false` では `ChartString` がnullになります。`Parse`・`ParseBytes`・`ChartInfoBuildService.EvaluateSnapshot` は保持を要求せず、行・診断・ハッシュは同じです。[出力方式の判断](../../decisions/chart-info-position-index.md#数値互換と出力)を参照します。
 
 LNの記号と音声長は、文字列の単純な連結ではなく、記号の整数値と長さの加算に対応します。BMSONの音声の切出しの開始・長さも反映します。差異の調査では `tools/chartstring-dump` と `ChartInfoParseResult.ChartString` を行単位で比較し、生成に使ったJava版を明示します。
 
@@ -229,13 +229,13 @@ BGAの使用は、BMSのBGA・LAYERチャンネルか、BMSONの `bga_events` �
 
 ファイルの読取り不能、無効なBMSON、最終的な解析不能、予期しない例外、時間超過だけを通常の警告ログへ出します。既知のコマンドの不正、未定義の参照、数値やチャンネルの不正、LN・地雷の衝突は、原則として解析の診断に留めます。
 
-一譜面の解析時間の上限は60秒で、導入時と補完時で同じです。時間超過は解析失敗として扱います。解析器の版は、結果の意味が変わる場合だけ上げます。ハッシュを作れた入力の解析失敗と時間超過は保存できますが、内部故障・資源不足や診断の出力先の故障を、恒久的な解析不能として保存しません。`chart_info` には成功した行だけを保存します。BMSのハッシュ対応と、BMSONのSHA-256優先の区別は維持します。保存と最新性の扱いは[譜面情報](chart-info.md#失敗)に従います。
+解析の上限は導入・補完とも一譜面60秒で、超過は解析失敗です。解析器の版は結果の意味が変わる場合だけ上げます。`chart_info` には成功行だけを保存し、BMSのハッシュ対応とBMSONのSHA-256優先を区別します。ハッシュ取得後の[保存できる解析失敗と時間超過](chart-info.md#失敗)に内部故障・資源不足・診断先の故障は含めません。
 
 ### 参照データとの比較
 
 比較の母集団は、beatorajaの `song` と `information` の共通部分です。RANDOMによる値の差、BMSONがMD5を持たないこと、レベルの0とNULLによる未定義の表現を区別します。BPMは整数部、その他のdoubleは所定の許容誤差で比較します。
 
-`chart_info_production_diff` と `chart_info_production_latest_diff` の検証データは、基本項目、時刻・分布・密度、速度、譜面ハッシュを検証します。追加のデータは既存のデータと重複させて複製しません。Java版による文字列の差を期待値の根拠とする場合は、検証データに対応した版で比較します。過去の差分の件数や処理時間を、現行版の無条件の保証にはしません。
+`chart_info_production_diff` と `chart_info_production_latest_diff` で基本項目、時刻・分布・密度、速度、譜面ハッシュを検証します。データは重複追加せず、Java版による文字列差は対応する版で比較します。差分件数や処理時間は測定条件を超えて保証しません。
 
 ## 実装とテストの対応
 

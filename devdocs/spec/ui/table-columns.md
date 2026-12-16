@@ -291,7 +291,18 @@ LR2互換性警告の画面は、LR2連携モードと単独動作モードの�
 
 ### 初期非表示の列
 
-すべてのメイン一覧の設定は、共通の列設定群を持ちます。主な初期非表示の列は、`EntryLevel`（80）、`Tag`（50）、`Memo`（200）、`Sha256`（480）、`Ranking`（95）、`RankingLastupdate`（95）、`Score`（40）、`Combo`（40）です。括弧内は幅です。`Ranking`（`RANKING`）と `RankingLastupdate`（`RANK UPDATE`）に使う値は[LR2IR順位の反映](../integration/lr2-ranking.md#一覧への反映)に従います。
+メイン一覧の列設定は共通です。主な初期非表示列と幅は次のとおりです。
+
+| 列 | 幅 |
+| --- | ---: |
+| `EntryLevel` | 80 |
+| `Tag` | 50 |
+| `Memo` | 200 |
+| `Sha256` | 480 |
+| `Ranking`（`RANKING`）・`RankingLastupdate`（`RANK UPDATE`） | 各95 |
+| `Score`・`Combo` | 各40 |
+
+順位と更新日時は[LR2IR順位の反映](../integration/lr2-ranking.md#一覧への反映)に従います。
 
 譜面一覧とプレイリスト詳細の `BP%` は初期非表示、幅60で、`BP` の直後に配置します。旧設定でもこの列の位置が未設定のときに一度だけ補い、既存列の相対順・幅・表示状態を保持します。以後は他の列と同様に、利用者が保存した位置・幅・表示状態を使います。
 
@@ -346,7 +357,12 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 
 ツールチップの幅は列ごとに決めます。幅の指定がない列は、文字列をそのまま表示します。`Comment`・`Memo` は、420 DIPの固定幅で折り返します。統合候補一覧（分裂配置の一覧を含む）と整理候補一覧の `STATUS` は、420 DIPを最小幅として内容の幅まで広げ、フルパスを含む行を途中で折り返しません。上限は主モニターの作業領域の幅から48 DIPを引いた幅で、これを超える行だけを折り返します。
 
-意味付きの説明がない通常のテキスト列は、原則として、省略時に全文を表示します。ただし、メイン一覧の `Status`、`Mode`、`Clear`、`Rank`、`Rate`、`ChartDifficulty`、`ChartJudge`、`WavHealth`、`BgaHealth`、`MovieHealth` は対象外です。プレイリスト一覧では、`PlaylistId`、`OutputBase`、`CompatPrefix`、`Symbol`、`IsExternalSync`、`IsRootFolder`、`BmtSort`、`IsBmtOutput` を対象外とします。
+意味付きの説明がない通常のテキスト列は、原則として省略時に全文を表示します。次の列は対象外です。
+
+| 一覧 | 対象外の列 |
+| --- | --- |
+| メイン | `Status`、`Mode`、`Clear`、`Rank`、`Rate`、`ChartDifficulty`、`ChartJudge`、`WavHealth`、`BgaHealth`、`MovieHealth` |
+| プレイリスト | `PlaylistId`、`OutputBase`、`CompatPrefix`、`Symbol`、`IsExternalSync`、`IsRootFolder`、`BmtSort`、`IsBmtOutput` |
 
 ### リソース健全性の3列
 
@@ -364,7 +380,7 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 
 `CustomTableColumn` は識別子、見出し、設定、並べ替え項目、文字列・色・説明・チェック状態の取得方法、セルの種類、編集先と候補取得方法を定義します。セルの種類は `Text`、`DownloadIcon`、`FolderIcon`、`StatusIcon`、`ActionText`、`CheckBox` です。`FolderIcon` は表示だけのアイコンで、クリックしても操作を起こしません。`SortMemberPath` がなければ並べ替え不可、`EditPropertyName` がなければ編集不可です。
 
-列を追加・変更するときは、設定プロパティ、生成処理、列選択メニュー、並べ替え・説明・表示形式、編集・操作、保存値の互換性補完を同じ変更で揃えます。
+列を追加・変更しても、設定プロパティ・生成される列・列選択メニューの対応を保ち、並べ替え・説明・表示形式・編集・操作の可否と保存値の互換性を揃えます。
 
 ## 実装とテストの対応
 

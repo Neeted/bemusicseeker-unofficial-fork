@@ -2,70 +2,47 @@
 
 ## 目的と適用範囲
 
-カタログ・DB・索引・キャッシュ、導入・削除・走査、一覧、起動の設計と、性能の受入の正本です。新規の実装と変更する箇所へ適用する要件であり、現行の全経路を代表規模で測定済みという宣言ではありません。未達の既存の経路は制約として示し、無関係な全面改修を一律には要求しません。
+カタログ・DB・索引・キャッシュと、導入・削除・走査・一覧・起動の性能要件と受入条件を定めます。対象は新規実装と変更箇所です。全経路を代表規模で測定済みとは見なさず、既存の未達は制約として示します。無関係な経路の全面改修は求めません。
 
 索引の所有・識別・更新の規則は[データと索引](data-and-indexes.md)、受付と並行可否は[操作の競合ポリシー](operation-concurrency-policy.md)を正本とします。
 
 ## 用語
 
-[共通用語集](../glossary.md)の実時間、処理量、差分、計測点、分割問い合わせを使います。規模を表す記号は次のとおりです。
-
-| 記号 | 意味 |
-| --- | --- |
-| `C` | 所持譜面数 |
-| `D` | 譜面フォルダ数 |
-| `K` | 逆引きキー数 |
-| `E` | フォルダ別のリソース登録数 |
-| `F` | 列挙件数 |
-| `L` | プレイリストの項目数 |
-| `P` | 一操作のパッケージ数 |
-| `Δ` | 変更対象 |
+[共通用語集](../glossary.md)の実時間、処理量、差分、計測点、分割問い合わせを使います。`Δ` は変更対象、`P` は一操作のパッケージ数です。カタログと索引の規模を表す記号は[代表規模](#代表規模)に示します。
 
 ## 仕様
 
 ### 優先するもの
 
-同じ仕事を正しく完了するまでの時間の短縮と、処理量の向上を最優先にします。索引の保持、計算結果の再利用、一括処理、独立した計算の並列化を認め、CPU使用率や常駐メモリが高いことだけでは不合格にしません。メモリを減らすために、同じDB取得・ファイル読取り・ハッシュ計算・解析・索引構築を繰り返しません。
+同じ仕事を正しく完了するまでの実時間の短縮と処理量の向上を最優先にします。最初の表示を早めるために処理を後回しにした場合も、その完了と次の操作への影響まで測ります。
 
-並列度を最大にすること自体も目的ではありません。ロックやI/Oの競合、GC、ページング、一時コピーが遅延の原因なら、その原因を減らします。固定のRAM・CPUの上限や、キャッシュを最小にする目標は置きません。資源の上限が必要な機能では、その理由と速度への影響を示します。
+- 索引の保持、計算結果の再利用、一括処理、独立した計算の並列化を認めます。メモリ節約のために同じDB取得、ファイル読取り、ハッシュ計算、解析、索引構築を繰り返しません。
+- CPU使用率・常駐メモリの高さだけで不合格とせず、固定の上限、キャッシュの最小化、並列度の最大化を目標にしません。ロック・I/Oの競合、GC、ページング、一時コピーが遅延の原因なら減らします。資源の上限を設ける場合は理由と速度への影響を示します。
+- メモリ不足、停止、破損、不要な旧世代の無期限の保持、取消・終了・WPFのスレッド制約の違反は許容しません。
 
-走査・同期・保守などのパイプラインで、キューの受取り・追加や同期待機によって操作全体の間ブロックする段は、[`BlockingPipelineStage`](../../../BeMusicSeeker/Models/Utils/BlockingPipelineStage.cs) で専用スレッドに置きます。スレッドプールに置くと、並行する操作や呼出元の同期待機とプールのスレッドを奪い合い、プールの増加を待って停滞するためです。段の内部の短い並列ループは、スレッドプールを使います。
-
-次は許容しません。
-
-- メモリ不足、停止、破損。
-- 不要になった旧世代の無期限の保持。
-- 取消・終了・WPFのスレッド制約の違反。
-
-UIの外の計算を並列化することと、UIスレッドで重い同期処理をすることは別です。最初の表示だけを早くし、必要な仕事を後処理・遅延取得・次の操作へ移した場合は、その完了と、後続の操作への影響も測ります。
+走査・同期・保守などで、キューの受取り・追加や同期待機のために操作中ずっとブロックする段は、[`BlockingPipelineStage`](../../../BeMusicSeeker/Models/Utils/BlockingPipelineStage.cs) で専用スレッドに置きます。並行操作や呼出元とスレッドプールを奪い合い、スレッドの増加待ちで停滞するのを防ぎます。段の内部の短い並列ループにはスレッドプールを使います。
 
 ### 代表規模
 
-[代表ライブラリの測定記録](../../acceptance/performance-reference-2026-09-09.md)の規模を、少なくとも検討・検証する規模として使います。入力の上限ではなく、より大きい入力を切り捨てる根拠にもしません。
+設計・検証では少なくとも次の規模を想定します。入力上限ではなく、より大きい入力を切り捨てません。実測の内訳、比較に使う版と条件は[代表ライブラリの測定記録](../../acceptance/performance-reference-2026-09-09.md)を参照します。
 
-| 対象 | 規模 | 数え方・制約 |
+| 対象 | 代表規模 | 数え方・制約 |
 | --- | --- | --- |
-| 所持カタログ `C` | 約21万譜面 | BMS・BMSONが混在する。同じMD5の複数の配置を含み、ハッシュの種類数とは異なる。 |
-| 譜面フォルダ `D` | 約3万 | 直下・祖先込み・物理列挙の数は区別する。 |
-| 逆引きキー `K` | 約800万台 | 音声・画像・動画のカテゴリ別のキーの合計。実ファイル数ではない。 |
-| フォルダ別の登録 `E` | 約1,200万台 | 譜面フォルダごとのリソース登録。複数のフォルダの関係を含む。 |
-| 列挙件数 `F` | 約1,200万台 | 列挙した仕事量。異なるキーの数と区別する。 |
-| `song` / `bmson_song` | BMS約21万行 / BMSON約1千行 | 同じハッシュが別のパスに存在し得る。BMSONをLR2の `song` に入れない。 |
-| フォルダ行 | 約3万台 | 通常のフォルダ、祖先、独自の出力の範囲を区別する。 |
-| 譜面情報など | 各約21万件級 | `chart_digest_map`、`chart_info`、`maintenance`。部分的なキャッシュ、所持主体のない情報、解析失敗を区別する。 |
-| 表・項目 `L` | 約500表 / 約58万項目 | 同じ譜面の複数の表への所属と、未所持の項目を含む。 |
-| 独自フォルダの出力 | 約31万件 | 物理的な出力の件数。DB行・表の数とは別。 |
-| スコア・IR | 約2万行級の読込み | 参照記録での観測であり、履歴の総数や容量の上限ではない。 |
+| 所持譜面数 `C` | 約21万譜面 | BMS約21万行（`song`）とBMSON約1千行（`bmson_song`）が混在。BMSONをLR2の `song` に入れない。同じMD5の複数配置を含み、ハッシュの種類数とは異なる。 |
+| 譜面フォルダ数 `D` | 約3万 | 直下、祖先込み、物理列挙を区別。DBのフォルダ行も3万行台で、通常・祖先・独自出力の範囲を区別する。 |
+| 逆引きキー数 `K` | 約800万 | 音声・画像・動画のカテゴリ別キー数の合計。実ファイル数ではない。 |
+| フォルダ別リソース登録数 `E` | 約1,200万 | 譜面フォルダごとに数え、複数フォルダに関係する登録も含む。 |
+| 列挙件数 `F` | 約1,200万 | 列挙した仕事量。異なるキーの数とは別。 |
+| 譜面情報など | 各約21万件 | `chart_digest_map`、`chart_info`、`maintenance`。部分的なキャッシュ、所持主体のない情報、解析失敗を区別する。 |
+| プレイリストの項目数 `L` | 約500表・約58万項目 | 同一譜面の複数表への所属と未所持項目を含む。 |
+| 独自フォルダ出力 | 約31万件 | 物理出力を数え、DB行数・表数と区別する。 |
+| スコア・IR | 約2万行の読込み | 履歴の総数や容量を表さない。 |
 
-正確な件数・ログ名・チェックサムは、測定記録へ集約します。DB容量、索引の容量、文字列・BLOBの長さ、逆引きの候補数の分布は、この件数だけでは分かりません。必要な比較では、ファイル容量、実際の行数・索引・キーの分布も記録します。
+件数だけではDB・索引の容量、文字列・BLOBの長さ、逆引きの候補数の分布は決まりません。必要な比較ではファイル容量、実際の行数・索引・キーの分布も記録します。
 
-操作の基準は、20個のZIPの一括投入と、単一のパッケージです。
+操作の基準は単一のパッケージと20個のZIPの一括投入です。一つのパッケージに複数の譜面と数百のリソースが入る場合を想定し、リソース数が千件級の入力も検証します。共有リソース、逆引きの変更が0件の場合、物理的な存在確認の回数を区別します。パッケージごとのリソース数の分布・最大値は未測定です。
 
-- 参照した操作は20パッケージ・24譜面・20削除フォルダですが、一般に一つのZIPが一つの譜面とは限りません。パッケージは、複数の譜面と数百のリソースを含み得ます。
-- 検証には千件級も含めますが、実際の分布や最大値は未測定のため、上限には使いません。
-- 複数の譜面が共有するリソース、逆引きの変更が0件の場合、物理的な存在確認の回数を区別します。
-
-導入先推定の探索上限は別の契約です。[導入先推定](../library/install-estimation.md)では通常10,000ファイル未満を想定し、ディレクトリ型のパッケージのルートごとに50,000項目で探索を打ち切って、不完全な結果を使わずに警告します（[推定用探索の上限](path-length-and-io.md#推定用探索の上限)）。この安全境界を、ライブラリ全体の容量の上限と混同しません。
+[導入先推定](../library/install-estimation.md)は通常10,000ファイル未満を想定します。ディレクトリ型パッケージの[推定用探索の上限](path-length-and-io.md#推定用探索の上限)はルートごとに既定で50,000項目です。超過時は不完全な候補を渡さず警告します。ライブラリ全体の上限ではありません。
 
 ### 全件処理と局所処理
 
@@ -79,7 +56,15 @@ UIの外の計算を並列化することと、UIスレッドで重い同期処�
 | フォルダ判定・LR2同期 | 対象のパス、関連フォルダ、祖先を既存の索引から得る。少数の存在確認だけのために、全BMSの一覧を作らない。 |
 | 複数の対象の変更 | 一操作の変更セッションで、前処理、DB・索引の反映、LR2同期、必要な公開を集約する。 |
 | 一覧の絞込み・整列 | 全件が必要な問い合わせと、可視行の表示を分ける。無関係な更新で全順序を捨てない。 |
-| 統合候補一覧の安全性確認 | 走査はグループごとに逐次、フォルダごとの列挙は一回。資源と保護対象の読取りは比較が必要な同名のファイルに限り、同じファイルを相手ごとに読み直さず、相手のいないファイルは読まない。内容の比較は、全量読取りの上限以下は全量、超える場合は先頭・中央・末尾の固定長の区間だけを読む。所持譜面は既存の索引から対象フォルダの範囲だけを取得し、所持集合の全件走査を対象数だけ繰り返さない。別のグループとの重なりは、全グループのフォルダの索引を確認ごとに一度だけ作って問い合わせ、全フォルダの総当たりをしない。モデルのロックとDBトランザクションを保持したままファイルを読まない。音源・静止画はサイズを問わず全量を読む。全量読取りの上限は動画で192 KiB、その他の資源で32 MiBとし、部分読取りの各区間は64 KiBとする。 |
+| 統合候補一覧の安全性確認 | グループごとに逐次走査し、各フォルダの列挙は一回。所持譜面は既存の索引で対象フォルダに絞る。グループ間の重なりは全グループのフォルダ索引を確認ごとに一度作って調べ、全所持譜面の反復走査や全フォルダの総当たりをしない。 |
+
+統合候補一覧の安全性確認では、資源・保護対象のうち比較が必要な同名ファイルだけを読み、相手ごとに読み直しません。モデルのロックやDBトランザクションを保持したままファイルを読みません。
+
+| ファイル | 全量を読む範囲 | 上限を超える場合 |
+| --- | --- | --- |
+| 音源・静止画 | サイズを問わない | 対象外 |
+| 動画 | 192 KiB以下 | 先頭・中央・末尾の各64 KiBだけ |
+| その他の資源 | 32 MiB以下 | 先頭・中央・末尾の各64 KiBだけ |
 
 共通の所持集合から形式別の範囲を読む場合は、前に並ぶ形式の件数に比例する読み捨てや、範囲の末端より後の訪問をしません。項目ごとの木の添字検索や全範囲の事前の複製を避け、途中で打ち切る列挙での範囲内の先読みは、実際の訪問として計測します。通常一覧のBMS専用の表示は、捕捉の前からBMSONの準備・整列を省きます。背景の件数によらない範囲取得と、捕捉後の不変性は、[データと索引](data-and-indexes.md#共通現在値の格納識別順序)の対応表で確認します。
 
@@ -92,8 +77,7 @@ UIの外の計算を並列化することと、UIスレッドで重い同期処�
 - 必要な祖先は、同じ操作の中で一度だけ取得・置換します。走査ルートの包含による縮約で、下位の必要な項目を捨てません。
 - 少数の対象のために、新しい全カタログの走査や全項目の複製を追加しません。既存の移動処理の全キーの照合とは区別します。
 - 検証では、対象・祖先・資源を固定して、無関係な背景の項目と、同じ親の譜面数を別々に増やし、項目の訪問、祖先の判定、変更、逆引きの書込み、実際の列挙の範囲・件数を確認します。
-- 実際の終端までの時間は、修正前後のReleaseを同じ条件で交互に、原則各5回以上測ります。初回と再利用時、祖先の取得の部分を分け、全値・中央値・範囲を比較します。
-- 旧い版の祖先の不整合を、結果が同等であることを理由に性能の成功と見なしません。合成した小さい入力から、代表規模での成功を主張しません。
+- [比較条件と受入](#比較条件と受入)に従い、変更前後のReleaseを原則各5回以上測ります。操作の終端までと祖先の取得区間を分け、初回と再利用時を別に比較します。変更前にもあった祖先の不整合を、版間で結果が同じという理由で合格にしません。小さな合成入力だけで代表規模の合格を主張しません。
 
 ### 再利用と保存
 
@@ -107,12 +91,12 @@ UIの外の計算を並列化することと、UIスレッドで重い同期処�
 
 DBは、問い合わせの数だけでなく、読み出す行数・列・索引を確認します。少数のパスの処理を、全テーブルの取得後の絞込みに戻しません。既存のDB窓口で、パラメーター化、集合での取得・更新、分割問い合わせを使います。パスの識別、同じハッシュの複数の所持、動作モード、部分的なキャッシュの意味を変えません。
 
-DBの読込み方式は、起動時に捕捉した変更不能な `BmsDatabaseLoadOptions` で指定します。
+起動時に楽曲カタログ・`maintenance`・譜面情報の補完読込みの方式を、変更不能な `BmsDatabaseLoadOptions` に固定します。`ApplicationRuntimeOptions` から各DB窓口と初期化サービスへ渡し、読込みごとに環境変数を再参照しません。同一プロセスで別の構成を作っても先の構成には影響しません。
 
-- 楽曲カタログ、`maintenance`、譜面情報の補完読込みの三つの方式を、`ApplicationRuntimeOptions` から各DB窓口と初期化サービスへ明示的に渡します。読込みのたびに環境変数を再参照しません。
-- 環境変数の値は、大文字小文字を区別しない `sqlite_net` だけを従来のプロバイダーの方式（false）、それ以外を生の値の方式（true）とする意味を維持します。
-- 同じプロセスの中で別の構成が異なる方式を使っても、先に作った構成が捕捉した方式は変わりません。
-- 生の値の方式に固有の列の射影と型の保持、プロバイダーの方式による行の読込みは、それぞれの互換条件を維持します。
+| 環境変数の値 | 読込み方式 |
+| --- | --- |
+| `sqlite_net`（大文字小文字を区別しない） | プロバイダーで行を読む（`false`）。 |
+| その他 | 生の値を読む（`true`）。この方式に固有の列の射影と型の保持を維持する。 |
 
 起動時の `chart_info` と `playlist_entry` の生の射影は、SQLiteのINTEGER・REALを型のまま読み、必要な文字列の列だけを取得します。毎行の文字列配列やボックス化、全行のORM化を中間の段階に増やしません。現在の行は同期的なコールバックの中だけで借用し、コールバック先は未公開のモデルを生成するだけとします。読取りの途中で、DB・UI・他の管理主体のロックへ再入しません。従来の文字列のAPIも同じ読取りの経路を共用し、元の例外とSQL文の解放を維持します。値の解釈は次のとおりです。消費側の既定値と行の採否は、各機能の仕様に従います。
 
@@ -135,11 +119,11 @@ DBの読込み方式は、起動時に捕捉した変更不能な `BmsDatabaseLo
 
 ### 操作単位の反映
 
-競合する操作の受付、一操作の中の独立した計算の並列化、対象の逐次処理は分けます。先行するパッケージの実際の成功が次の分類に必要なら、操作内の成功差分で渡します。逐次の判断を、対象ごとのDB確定・索引の更新・通知の理由にしません。
+競合する操作の受付と、受理後の計算の並列度は別に決めます。物理処理や判定が逐次でも、先行するパッケージの成功は操作内の成功差分で伝え、対象ごとに確定しません。
 
-一回の確定要求は、一つの変更セッション（`LibraryMutationSession`）にまとめます。物理的な処理は対象ごとで構いません。成功した旧新の事実を追加し、DB、保存行、参照、所持集合、逆引き、関連するキャッシュ、LR2、必要な公開は、各管理主体へ原則一回だけ反映します。SQLの分割や別のDBのトランザクションは認めますが、同じ全体処理を対象の数だけ繰り返しません。
+一回の確定要求につき一つの変更セッション（`LibraryMutationSession`）に成功した旧新の事実を集めます。DB、保存行、参照、所持集合、逆引き、関連キャッシュ、LR2、必要な公開は各管理主体へ原則一回だけ反映します。SQLの分割や別DBのトランザクションは認めますが、全体処理を対象数だけ繰り返しません。
 
-事前に判断できるスキップ・衝突・古い対象は、通常の結果に集約します。予期しない例外は安全でない後続を止め、成功済みと未確認の対象を残します。全対象を元へ戻す擬似的なトランザクションは要求しません。具体的な保証は[ライブラリ変更](../library/mutations.md)と[ファイルとDBの整合性](../library/file-db-consistency.md)に従います。
+事前に判断できるスキップ・衝突・古い対象は通常の結果に集約します。予期しない例外では安全でない後続を止め、成功済みと未確認の対象を残します。全対象の巻戻しは求めません（[ライブラリ変更](../library/mutations.md)、[ファイルとDBの整合性](../library/file-db-consistency.md)）。
 
 取り込みの自動推定は、確定後も同じ論理的な受付の中で直接待ちます。準備済みの入力元のリソースと、所持・未所持の分割を、同じ操作の中で再利用し、競合後の再捕捉・再評価を通常のコストに含めません。単一の対象の候補の並列度は `max(1, CPU数-1)`、一括の対象は外側を並列にして候補の内側を1とすることを維持します。受付は、開始したすべてのTaskと後片付けの終端まで保持します。
 
@@ -173,7 +157,7 @@ DBの読込み方式は、起動時に捕捉した変更不能な `BmsDatabaseLo
 | `lr2SyncCount` | LR2同期の管理主体の呼出しの数。モードが無効、またはBMSの変更がなく内部の処理が不要でも、呼出しは数える。 |
 | `requiredPublicationCount` | 準備した通常の通知のグループの数。後の必須の失敗で非公開になり得る。通知先の実行・成功の数や、失敗の診断の数ではない。 |
 | `folderDbTargetRows` | 移転成功の結果記録にある、実際の既存のフォルダ行の数。要求したパスの数ではない。対象なし、またはDB失敗で成功の記録がない場合は0。 |
-| `folderDbFullScanCount` | カタログの移転でのフォルダの全件取得の数。現在は完全一致の分割問い合わせだけのため0。別の目的のLR2の全体同期は含めない。 |
+| `folderDbFullScanCount` | カタログの移転でのフォルダの全件取得の数。完全一致の分割問い合わせだけを使うため0。別の目的のLR2の全体同期は含めない。 |
 
 各回数は呼出しの直前に加算し、途中で失敗しても到達した段階を残します。未到達は0、変更なしは全て0とし、失敗後に成功用の固定値へ置き換えません。正常な複数の対象の操作で、同じ反映が対象の数に比例して増える状態は、構造上の退行です。
 
@@ -196,9 +180,14 @@ DBの読込み方式は、起動時に捕捉した変更不能な `BmsDatabaseLo
 - 実行物とビルド設定、ハードウェア・OS・ランタイム。
 - DBと入力、設定・表示列、Everything、容量、キャッシュ、並行処理、ログ。
 
-通常は各5回以上を目安に順序を交互にし、全値・中央値・範囲を残します。初回・再利用・起動直後は別の群とし、異なる20パッケージを20回の反復とは数えません。少数の標本から、安定したp95や有意差を主張しません。
+通常は各版5回以上を目安に交互に測り、全値・中央値・範囲を記録します。初回・再利用・起動直後は分けます。一括投入したパッケージの数を反復回数にせず、少数の標本から安定したp95や有意差を主張しません。
 
-受入では、結果・安全性・警告を維持し、操作別の再現する悪化を、他の操作の短縮で相殺しません。局所的な変更で全件の仕事を増やさず、反映の回数と実測を確認し、後処理や次の操作への遅延の付替えも調べます。未測定・条件不足は制約として示し、機能テストの成功を大規模な性能の成功とは見なしません。固定の秒数の目標や許容する退行率は、基準データと反復測定なしには定めません。検証の実行の360秒などの制限時間は、アプリの性能予算ではありません。
+| 受入の観点 | 判定 |
+| --- | --- |
+| 同等性 | 結果・安全性・警告を維持する。 |
+| 完了時間 | 再現する悪化を他の操作の短縮で相殺しない。後処理や次の操作への遅延の付替えも調べる。 |
+| 仕事量 | 局所変更で全件処理を増やさず、反映回数と実測の両方で確認する。 |
+| 測定の限界 | 未測定・条件不足は明記する。機能テストの成功だけでは代表規模での性能を判定しない。基準データと反復測定なしに秒数目標や許容退行率を決めず、検証の制限時間をアプリの性能予算にしない。 |
 
 管理出力との交差判定は、保存・適用済みの基点と、現在の正本の対象を使い、全所持譜面の走査・複製を追加しません。日常の非交差のライブラリの反映とプレイリストの反映は並行し、全体同期の一括生成・短期のDBの保護・大規模な入力の再利用を維持します。
 
@@ -218,16 +207,16 @@ DBの読込み方式は、起動時に捕捉した変更不能な `BmsDatabaseLo
 | 差分の走査のコミット幅、並列の合流、故障時の終端 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) が、小さいケースで、分割した保存、既存と新規の混在での複数の作業の実際の入場、トランザクション前のログの故障、後の分割の実際のSQLの故障による先頭の部分の保全とrollbackを確認する。Performanceの [`FileScan_ProductionDefaultsPersistGeneratedLibrary`](../../../tests/BeMusicSeeker.Performance.Tests/Scanning/BmsLibraryInitializationFileScanTests.cs) が、既定のコミット幅を超える件数の実際のBMSを既定の設定で保存し、末尾と全行を確認する。 |
 | パイプラインのブロッキング段の専用スレッド | [`BlockingPipelineStage`](../../../BeMusicSeeker/Models/Utils/BlockingPipelineStage.cs)、`FileScanParseCommitOwner`、`ChartInfoBuildService`、`BmsLibraryMaintenanceService`、`Lr2SongDbSyncService`、`BmsLibraryIrService` | [`BlockingPipelineStageTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/BlockingPipelineStageTests.cs) が、補助が段をスレッドプール外で実行し例外を保持することを確認する。各パイプラインのブロッキング段がこの補助を使うことは、差分で静的に確認する。 |
 | 一時コピーの競合と、量に対する所有の追跡 | [`temporarilyCopyFiles`](../../../BeMusicSeeker/ViewModels/ChartOperations/temporarilyCopyFiles.cs) | [`TemporaryCopyFilesTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/TemporaryCopyFilesTests.cs) の日常のケースが、実際のファイルと操作単位の並列度で両方の作業の入場を観測し、全バイト・全回収・入力の保全を確認する。Performanceの [`CopyTracking_RepeatedParallelOwnership`](../../../tests/BeMusicSeeker.Performance.Tests/ChartOperations/TemporaryCopyFilesTests.cs) が、既定の並列度で多数の追跡と回収を担当する。 |
-| 統合候補一覧の安全性確認の走査量（列挙一回、読取りの範囲、所持譜面の範囲） | [`DuplicateMergeSafetyInspector`](../../../BeMusicSeeker/Models/Library/DuplicateMerge/DuplicateMergeSafetyInspector.cs)、[`DuplicateMergeContentComparer`](../../../BeMusicSeeker/Models/Library/DuplicateMerge/DuplicateMergeContentComparer.cs)、`BMSLibrary.DuplicateMergeCandidates` | [`DuplicateMergeSafetyInspectorTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMergeSafetyInspectorTests.cs) が、相手のいないファイル・サイズの違うファイル・簡易チェックの一致を読まないこと、全量と部分の境界、部分読取りの区間を、排他ロックしたファイルと仕様値を用いた実ファイルから確認する。同じファイルを相手ごとに読み直さないこと、フォルダごとの列挙が一回であること、ロックを保持したままファイルを読まないことは、実装の構造で静的に守り、計測口は設けない |
+| 統合候補一覧の安全性確認（列挙一回、種類・サイズ別の読取り範囲、所持譜面の範囲） | [`DuplicateMergeSafetyInspector`](../../../BeMusicSeeker/Models/Library/DuplicateMerge/DuplicateMergeSafetyInspector.cs)、[`DuplicateMergeContentComparer`](../../../BeMusicSeeker/Models/Library/DuplicateMerge/DuplicateMergeContentComparer.cs)、`BMSLibrary.DuplicateMergeCandidates` | [`DuplicateMergeSafetyInspectorTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMergeSafetyInspectorTests.cs) が、相手のいないファイル・サイズの違うファイル・簡易チェックの一致を読まないこと、全量と部分の境界、部分読取りの区間を、排他ロックしたファイルと仕様値を用いた実ファイルから確認する。同じファイルを相手ごとに読み直さないこと、フォルダごとの列挙が一回であること、ロックを保持したままファイルを読まないことは、実装の構造で静的に守り、計測口は設けない |
 | 起動時の生の射影の型の保持、固定のTEXTの互換、SQL文の寿命 | [`LR2SongDBExtended.SQLiteCommandExtended`](../../../BeMusicSeeker/Models/LR2/LR2SongDBExtended.cs) | [`SQLiteProviderRuntimeTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/SQLiteProviderRuntimeTests.cs) の `SQLiteCommandExtended_PreservesRawTextAndNullValues` が、実際のSQLiteのdoubleのビット、ticks、原文、NULLと、従来の文字列のAPIを確認する。`SQLiteCommandExtended_TypedGettersKeepStorageTypeAndFixedTextGrammar` が、複数の地域設定での型・範囲・TEXTの互換・不適合を確認する。既存の一括・逐次の読取りの失敗と `SQLiteCommandExtended_TypedCallbackPreservesExceptionAndReleasesStatement` が、元の例外と、解放後の明示的なSQLを確認する。読取り専用の借用の寿命、共用する読取りとモデルの生成の非再入は静的に確認する。最終的な集合の精度は各読込みのテストへ分担し、大規模な性能の成功と区別する。 |
 | SQLiteのネイティブなbusy待機と、外側の再試行がないこと | `SQLiteConnectionEx`、`LR2SongDBExtended`、`LR2ScoreDBExtended` | `SQLiteProviderRuntimeTests` の `SQLiteConnectionEx_WriteContentionExecutesOnceAndPreservesData` が、実際のDeleteとInsertOrReplaceを別の接続のロックで失敗させ、SQLが一回だけ実行されることと保存値の不変を確認する。`Lr2Connections_KeepNativeBusyTimeoutForReadAndWrite` が実際の接続の60秒の設定を、`SQLiteConnectionEx_CommitBusyRemainsFailureAndRollsBackUncommittedChanges` がCommitの失敗とrollback、次の明示的なトランザクションを確認する。外側のループと未使用の補助処理がないことは、差分でも確認する。 |
-| 構成ごとに固定するDBの読込み方式 | `BmsDatabaseLoadOptions`、`BmsLibraryDbGateway`、`BmsLibraryInitializationService` | [`BmsLibraryInitializationLoadTests.LoadSongTable_RawCatalogLoaderPreservesSongColumns`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationLoadTests.cs) と [`ChartInfoInlineHydrationTests.LoadChartInfoHydrationData_UsesRawProjectionAndPreservesCurrentness`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoInlineHydrationTests.cs) が、同じプロセスで生の値・プロバイダー・生の値の順に実際に読み、方式と結果の独立を確認する。`maintenance` は、既存の生の値・プロバイダーの両方のケースが分担する。生の値に固有の射影とTEXTの互換を、プロバイダーの方式へ拡張しない。 |
+| 起動時に構成ごとに固定するDBの読込み方式 | `BmsDatabaseLoadOptions`、`BmsLibraryDbGateway`、`BmsLibraryInitializationService` | [`BmsLibraryInitializationLoadTests.LoadSongTable_RawCatalogLoaderPreservesSongColumns`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationLoadTests.cs) と [`ChartInfoInlineHydrationTests.LoadChartInfoHydrationData_UsesRawProjectionAndPreservesCurrentness`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoInlineHydrationTests.cs) が、同じプロセスで生の値・プロバイダー・生の値の順に実際に読み、方式と結果の独立を確認する。`maintenance` は、既存の生の値・プロバイダーの両方のケースが分担する。生の値に固有の射影とTEXTの互換を、プロバイダーの方式へ拡張しない。 |
 | 複数のフォルダ・拡張子の反映の集約とDBの失敗 | `LibraryMutationSession`、`CommitCatalogSessionChanges` | [`BmsLibraryFolderRenameRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) の `AutoRenameChartFolders_BatchesMultipleFolderMutationsIntoOneRefresh`、`MoveLibraryRootFolder_MixedFoldersPublishesOneOperationNotification`、`MoveLibraryRootFolder_DatabaseApplyFailureKeepsConfirmedPhysicalMoves`、`RenameBMSFilesExtensionsWithReceipt_MultipleExtensionFamiliesUseSingleSession` が、反映の回数をファイル・SQLite・通知・索引と対照する。 |
 | 複数のパッケージと、失敗時の非公開 | `CommitInstalledSessionChanges` | [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `PendingResourcePackages_InstallThroughLibraryAndPreserveEarlierResourceSnapshot`、`InstallPendingPackagesToEstimatedDestinations_CanonicalApplyFailureKeepsPreparedTargetsWithoutPartialPublication` が、旧い世代と、成功後の対象集合を確認する。 |
 | 修正・削除・統合・LR2の失敗 | ライブラリ変更の管理主体と、統合後の保守 | [`BmsLibraryFolderRenameRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) の `FixInstallationDirectoryCharts_MultipleRepairsShareOneCatalogTransaction`、`RemoveLibraryCharts_CommitsCatalogBeforePublishingOwnedCollectionChange`、`AutoRenameChartFolders_Lr2FinalizationFailureReturnsDurableNonSuccess` と、[`BmsLibraryDuplicateServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) / [`BmsLibraryDuplicateServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) の `MergeChartDirectory_RechecksResourcesWithinAcceptedOperation`。 |
 | 実際のフォルダ行の数 | `BmsLibraryDbGateway.ReplaceFolderRecords` | [`CatalogMutationOwnerTests.ApplyRelocation_CombinedBmsBmsonAndFolderEmitsDurableReceipt`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) が、対象の行数と移転後の行を確認する。 |
 | 全候補の評価の明示的な性能計測と、解析器の入力規模 | 導入先推定・解析器 | [`InstallEstimationPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Install/InstallEstimationPerformanceTests.cs) が、要求数・同梱率・候補数を変えた条件で、単体の逐次・上限付きの並列と同一の複数の入力、初回のプロフィールの構築・再利用について、全値・中央値・範囲・割当・逆引きの訪問・実際の比較数を繰り返し測る。索引の準備を別に記し、検証データが所有するプロフィールの供給キャッシュを使うサービスの、捕捉済みの入力の評価までが対象。同じ系列で、実際のカタログのプロフィールの解決と診断カウンターを使い、単体・複数の要求での初回の共有と再利用も別の区間で測る。実際のファイルシステム・DB保存・UIの終端は含まない。[`Net10ScanParserPerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/Chart/Net10ScanParserPerformanceTests.cs) の同じ位置のノート系列は、全規模の全位置の探索を計時し、結果の配列も事前に確保して、全位置がnullであることを計時後に確認する。走査の回数や速度の閾値は保証しない。 |
-| 明示的な性能検査と、実際の規模の区別 | [性能検証の入口](../../../tools/BeMusicSeeker.Verify/README.md#明示性能suite)、[Performanceモジュール](../../../tests/BeMusicSeeker.Performance.Tests) | [診断の書出しのケース](../../../tests/BeMusicSeeker.Core.Tests/Performance/Net10PerformanceCorpusContractTests.cs)と、小型の機能保証は、Coreの日常の検証に維持する。実際の負荷は固定の検査群を、Release・単一の作業・セッションの排他で実行し、全規模を環境値で縮小しない。走査・LR2・フォルダ・コピーは、準備と表明を除く操作の呼出しから実際の終端までを記録する。固定の秒数は監視の上限であり、速度の目標でも、移管だけによる性能改善の証拠でもない。実際のDBの全規模や800万の逆引きを自動で構築する保証へは拡張しない。 |
+| 明示的な性能検査と代表規模での受入の区別 | [性能検証の入口](../../../tools/BeMusicSeeker.Verify/README.md#明示性能suite)、[Performanceモジュール](../../../tests/BeMusicSeeker.Performance.Tests) | [診断の書出しのケース](../../../tests/BeMusicSeeker.Core.Tests/Performance/Net10PerformanceCorpusContractTests.cs)と、小型の機能保証は、Coreの日常の検証に維持する。実際の負荷は固定の検査群を、Release・単一の作業・セッションの排他で実行し、全規模を環境値で縮小しない。走査・LR2・フォルダ・コピーは、準備と表明を除く操作の呼出しから実際の終端までを記録する。固定の秒数は監視の上限であり、速度の目標でも、移管だけによる性能改善の証拠でもない。実際のDBの全規模や800万の逆引きを自動で構築する保証へは拡張しない。 |
 
 ## 関連資料
 

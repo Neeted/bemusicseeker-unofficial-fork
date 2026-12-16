@@ -2,7 +2,7 @@
 
 ## 目的と適用範囲
 
-しばらく使い続けた利用者へ、このフォーク版のGitHubリポジトリにスターを付けるよう一度だけ依頼する画面です。起動の数え方、表示する条件と時機、画面の配置、選択の保存、失敗の扱いを定めます。
+このフォーク版のGitHubリポジトリへのスターを依頼する画面です。条件を満たした起動につき1回、通算で最大3回表示します。
 
 依頼は任意の案内です。起動の成否、操作の受付、他の案内の表示を変えません。スターが実際に付いたかは確認しません。
 
@@ -41,7 +41,7 @@
 未終了で表示回数が上限未満のとき、数える起動ごとに次を行い、変わった項目だけを保存します。
 
 1. 次の表示予定が未設定なら、現在時刻の14日後を設定します。
-2. 起動の回数が10未満なら1を加えます。10に達した後は加えず、保存もしません。
+2. 起動回数は10未満なら1を加え、10以上なら10とします。
 
 依頼の終了後と表示回数の上限に達した後は、読み取るだけで保存しません。数える起動に当たらない起動は、回数も予定も変えません。
 
@@ -132,7 +132,7 @@
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 起動の数え方、表示の条件（保存値）、選択の反映、合意した流れ（初回の10回・14日、あとでの10回・30日、表示3回まで） | [`GitHubStarPromptPolicy`](../../../BeMusicSeeker/Models/Settings/GitHubStarPromptPolicy.cs) | [`GitHubStarPromptPolicyTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/GitHubStarPromptPolicyTests.cs): 予定の一度だけの設定と回数の頭打ち、終了・上限での不変、境界を含む表示可否、選択ごとの値、時刻の列による通しの流れ。 |
+| 起動の数え方、表示の条件（保存値）、選択の反映、初回（起動10回・14日）と「あとで」の後（起動10回・30日）、表示上限3回 | [`GitHubStarPromptPolicy`](../../../BeMusicSeeker/Models/Settings/GitHubStarPromptPolicy.cs) | [`GitHubStarPromptPolicyTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/GitHubStarPromptPolicyTests.cs): 予定の一度だけの設定と回数の頭打ち、終了・上限での不変、境界を含む表示可否、選択ごとの値、時刻の列による通しの流れ。 |
 | 保存する項目の既定値・保存形式・不正値・未知の状態の保持・保存失敗の伝播 | [`SettingsGitHubStarPromptStore`](../../../BeMusicSeeker/Models/Settings/SettingsGitHubStarPromptStore.cs)、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs) | [`GitHubStarPromptStoreTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/GitHubStarPromptStoreTests.cs): 実際のproviderで、欠損時の既定、異なる文化圏での往復とXMLの値、不正値・未知の状態を読んでも書き換えないこと、読取り専用ファイルでの例外。 |
 | 表示の時機、起動の結果と更新確認の条件、検証起動、失敗の扱い、UIスレッドでの確認 | [`GitHubStarPromptWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/GitHubStarPromptWorkflowOwner.cs) | [`GitHubStarPromptWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/GitHubStarPromptWorkflowOwnerTests.cs): 計数の保存が更新確認の終端より先なこと、終端の順序によらない結果、表示しない条件ごとの計数の保存と依頼なし、数えない起動、無効時にストアへ触れないこと、保存・表示の失敗。 |
 | 起動との接続（初期化の後に開始し、起動のTaskを待たせない） | [`ShellActivationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellActivationWorkflowOwner.cs) | [`ShellActivationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/ShellActivationWorkflowOwnerTests.cs): 依頼を保留したまま起動のTaskと `StartupCompletion` が完了すること。 |
