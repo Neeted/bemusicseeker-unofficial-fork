@@ -144,9 +144,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
         }
         else
         {
-            low = view.Coordinate(view.Height + thickness);
-            if (thickness > 0) { low = Math.BitIncrement(low); }
-            high = view.Coordinate(0);
+            (low, high) = BottomAnchoredCoordinateRange(view, thickness);
         }
         if (view.Mode != PlaybackChartViewerMode.Game)
         {
@@ -193,6 +191,16 @@ internal sealed partial class PlaybackChartViewerPointIndex
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 投影位置を下端とする点の座標抽出範囲を返します。短線と、その注記を補う候補とで同じ端点を使います。
+    /// </summary>
+    internal static (double Low, double High) BottomAnchoredCoordinateRange(PlaybackChartViewerProjection view, double thickness)
+    {
+        double low = view.Coordinate(view.Height + thickness);
+        if (thickness > 0) { low = Math.BitIncrement(low); }
+        return (low, view.Coordinate(0));
     }
 
     private void CollectRows(ReadOnlySpan<PlaybackChartViewerMark> marks, double low, double high, PlaybackChartViewerProjection view,

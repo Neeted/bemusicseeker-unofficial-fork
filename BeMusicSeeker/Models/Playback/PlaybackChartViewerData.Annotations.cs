@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 
 namespace BeMusicSeeker.Models;
@@ -32,7 +33,7 @@ internal sealed partial class PlaybackChartViewerData
     /// </summary>
     /// <remarks>
     /// 演奏軸で判定線を過ぎた点や上端の打切りより先の点は描かないだけで、配置には残します。
-    /// 描かない点を配置から外すと、それに譲っていた注記が現れ、再生位置で表示が入れ替わるためです。
+    /// 元の行はそのままに、逆走で注記が欠けるときだけ、画面内にあるSCROLLを空いた位置に補います。
     /// </remarks>
     private void CollectAnnotations(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey upper,
         PlaybackChartViewerFrame frame)
@@ -64,11 +65,55 @@ internal sealed partial class PlaybackChartViewerData
             return;
         }
 
+        PlaybackChartViewerPointIndex? reversedScrolls = view.Mode == PlaybackChartViewerMode.Game && scrolls is { HasReversedGameOrder: true }
+            ? scrolls : null;
+        List<double> occupied = frame.LeftAnnotationRows;
         layout.ExtendTo(top);
         AddRows(layout.Measures, priority: 3);
         AddRows(layout.Scrolls, priority: 2);
         AddRows(layout.Stops, priority: 1);
         AddRows(layout.Bpms, priority: 0);
+        if (reversedScrolls != null)
+        {
+            AddScrollSupplements(reversedScrolls);
+        }
+
+        void AddScrollSupplements(PlaybackChartViewerPointIndex index)
+        {
+            occupied.Sort();
+            (double Low, double High) lineRange = PlaybackChartViewerPointIndex.BottomAnchoredCoordinateRange(view, settings.Skin.EventLineThickness);
+            double maxY = view.Height;
+            const double height = PlaybackChartViewerAnnotationAt.Height;
+            // 画面の下から順に、既に表示する行から上下に文字の高さ分を空けて探します。
+            for (int i = occupied.Count - 1; i >= -1 && maxY >= 0; i--)
+            {
+                double minY = i >= 0 ? ClearYBelow(occupied[i]) : 0;
+                while (index.TryFindFirstReversedGameMark(view, start, upper, lineRange, minY, maxY, out PlaybackChartViewerMark mark))
+                {
+                    double y = view.Y(mark.Point.Game);
+                    frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(false, y, mark.Point.Key, null, mark.Value, null));
+                    maxY = ClearYAbove(y);
+                }
+
+                if (i >= 0)
+                {
+                    maxY = Math.Min(maxY, ClearYAbove(occupied[i]));
+                }
+            }
+
+            // 間隔が丸めで文字の高さを下回る場合だけ、一つ外側の表現可能なYまで離します。
+            static double ClearYBelow(double y)
+            {
+                double boundary = y + height;
+                return boundary - y < height ? Math.BitIncrement(boundary) : boundary;
+            }
+
+            static double ClearYAbove(double y)
+            {
+                double boundary = y - height;
+                return y - boundary < height ? Math.BitDecrement(boundary) : boundary;
+            }
+        }
 
         void AddRows(PlaybackChartViewerAnnotationLayout.Chain? chain, int priority)
         {
@@ -93,6 +138,11 @@ internal sealed partial class PlaybackChartViewerData
                 {
                     frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(true, y, annotation.Key, null, null, annotation.Value));
                     continue;
+                }
+
+                if (reversedScrolls != null)
+                {
+                    occupied.Add(y);
                 }
 
                 // 配置した点と同じ時刻・拍の優先の低い注記は、その点に重なるため配置されず、同じ行にまとめて示します。

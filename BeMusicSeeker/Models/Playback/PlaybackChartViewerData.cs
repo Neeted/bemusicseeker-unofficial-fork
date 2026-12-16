@@ -87,6 +87,9 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>間引いた後に画面内へ描く注記の行です。</summary>
     internal List<PlaybackChartViewerAnnotationAt> Annotations { get; } = [];
 
+    /// <summary>SCROLL注記を補う際に、画面内にある左の注記の、画素行へ揃える前のY座標（DIP）です。</summary>
+    internal List<double> LeftAnnotationRows { get; } = [];
+
     /// <summary>
     /// 譜面の先頭から詰めた注記の配置です。表示索引・表示方式・尺度・表示設定が変わるまで、<see cref="Reset"/> をまたいで使い回します。
     /// </summary>
@@ -145,6 +148,7 @@ internal sealed class PlaybackChartViewerFrame
         Effects.Clear();
         Judgments.Clear();
         Annotations.Clear();
+        LeftAnnotationRows.Clear();
         GlowPhase = null;
         Head = PlaybackHeadGeometry.For(settings.Skin, projection.Dpi);
         Pulse = 0;

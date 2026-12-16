@@ -234,6 +234,195 @@ public sealed partial class PlaybackChartViewerTests
     }
 
     /// <summary>
+    /// 逆走で同じ高さに来るSCROLLは、譲っていた小節が通過済みになれば補います。
+    /// 既に読める行と短線を保ち、通過・巻戻し・DPIによって同じ条件の結果が変わらないことを確認します。
+    /// </summary>
+    [TestMethod]
+    public void GameAnnotationsFillVacancyAfterPassingAMeasure()
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(1, BeatPoint(1))],
+            [new PlaybackDisplayControl(BeatPoint(2), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(3), PlaybackDisplayControlKind.Scroll, 2)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+
+        data.Collect(TimeSpan.FromSeconds(1), 320, 1, settings, frame);
+        CollectionAssert.AreEqual(new (double Beat, double Y, int? Measure, double? Scroll)[] { (1, 256, 1, null), (2, 192, null, -1) }, Rows(frame));
+
+        var folded = TimeSpan.FromSeconds(1.5);
+        data.Collect(folded, 320, 1, settings, frame);
+        (double Beat, double Y, int? Measure, double? Scroll)[] expected = [(2, 224, null, -1), (3, 288, null, 2)];
+        CollectionAssert.AreEqual(expected, Rows(frame));
+        CollectionAssert.AreEqual(new[] { 224d, 288d },
+            frame.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Scroll).Select(mark => mark.Y).Order().ToArray());
+
+        data.Collect(TimeSpan.FromSeconds(3.25), 320, 1, settings, frame);
+        Assert.IsEmpty(frame.Annotations);
+        data.Collect(folded, 320, 1.25, settings, frame);
+        CollectionAssert.AreEqual(expected, Rows(frame));
+        var fresh = new PlaybackChartViewerFrame();
+        data.Collect(folded, 320, 1.25, settings, fresh);
+        CollectionAssert.AreEqual(Rows(fresh), Rows(frame));
+
+        data.Collect(folded, 320, 1, settings with { Skin = settings.Skin with { ShowScroll = false } }, frame);
+        Assert.IsEmpty(frame.Annotations);
+        Assert.IsFalse(frame.Marks.Any(mark => mark.Kind == PlaybackChartViewerMarkKind.Scroll));
+
+        static (double Beat, double Y, int? Measure, double? Scroll)[] Rows(PlaybackChartViewerFrame current)
+            => current.Annotations.OrderBy(row => row.Key).Select(row => (row.Key.Beat, row.Y, row.Measure, row.Scroll)).ToArray();
+    }
+
+    /// <summary>
+    /// 逆走で上端の打切りより先にある小節へ譲ったSCROLLを補います。打切り後のSCROLLは本来の位置が画面内でも補いません。
+    /// 左のSTOPとの12 DIP境界および右のBPMから独立した配置を確認します。
+    /// </summary>
+    /// <param name="gap">画面内に残るSTOPとSCROLLの間隔（DIP）です。</param>
+    /// <param name="fills">STOPの位置を保ったままSCROLLを補えるかです。</param>
+    [TestMethod]
+    [DataRow(8, false)]
+    [DataRow(12, true)]
+    public void GameAnnotationsFillOnlyBeforeCutoffAndAtClearSpacing(int gap, bool fills)
+    {
+        double stop = 1 - gap / 64d;
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(10, BeatPoint(9.9375))],
+            [new PlaybackDisplayControl(BeatPoint(stop), PlaybackDisplayControlKind.Stop, 0),
+             new PlaybackDisplayControl(BeatPoint(1), PlaybackDisplayControlKind.Bpm, 60),
+             new PlaybackDisplayControl(BeatPoint(1), PlaybackDisplayControlKind.Scroll, 2),
+             new PlaybackDisplayControl(BeatPoint(4), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(8), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(10), PlaybackDisplayControlKind.Scroll, 1)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.5), 320, 1, settings, frame);
+
+        PlaybackChartViewerMarkAt line = frame.Marks.Single(mark => mark.Kind == PlaybackChartViewerMarkKind.Scroll);
+        Assert.AreEqual(1d, line.Key.Beat);
+        Assert.AreEqual(224d, line.Y);
+        PlaybackChartViewerAnnotationAt stopRow = frame.Annotations.Single(row => !row.IsRight && row.BpmOrStop != null);
+        Assert.AreEqual((stop, 224d + gap, (double?)0), (stopRow.Key.Beat, stopRow.Y, stopRow.BpmOrStop));
+        PlaybackChartViewerAnnotationAt bpmRow = frame.Annotations.Single(row => row.IsRight);
+        Assert.AreEqual((1d, 224d, (double?)60), (bpmRow.Key.Beat, bpmRow.Y, bpmRow.BpmOrStop));
+        Assert.HasCount(fills ? 3 : 2, frame.Annotations);
+        if (fills)
+        {
+            PlaybackChartViewerAnnotationAt row = frame.Annotations.Single(row => row.Scroll != null);
+            Assert.AreEqual((1d, 224d, (double?)2), (row.Key.Beat, row.Y, row.Scroll));
+        }
+    }
+
+    /// <summary>極端なSCROLLで積算座標の丸めが12 DIPの座標差を吸収しても、固定された行を同じ高さに補い直しません。</summary>
+    [TestMethod]
+    public void GameAnnotationsFillDoesNotRepeatALargeFixedCoordinate()
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(3, BeatPoint(3))],
+            [new PlaybackDisplayControl(BeatPoint(0), PlaybackDisplayControlKind.Scroll, 4503599627370496),
+             new PlaybackDisplayControl(BeatPoint(1), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(2), PlaybackDisplayControlKind.Scroll, 1)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(1.5), 320, 1, settings, frame);
+
+        PlaybackChartViewerAnnotationAt row = frame.Annotations.Single(annotation => annotation.Scroll != null);
+        Assert.AreEqual((2d, 288d, (double?)1), (row.Key.Beat, row.Y, row.Scroll));
+    }
+
+    /// <summary>積算座標の差が丸めで小さくても、投影後にSTOPからちょうど12 DIP離れたSCROLLを補います。</summary>
+    [TestMethod]
+    public void GameAnnotationsFillAtTwelveDipWithAFractionalCoordinate()
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(8, BeatPoint(8))],
+            [new PlaybackDisplayControl(BeatPoint(2), PlaybackDisplayControlKind.Stop, 0),
+             new PlaybackDisplayControl(BeatPoint(13d / 6), PlaybackDisplayControlKind.Scroll, 2),
+             new PlaybackDisplayControl(BeatPoint(4), PlaybackDisplayControlKind.Scroll, -0.9),
+             new PlaybackDisplayControl(BeatPoint(8), PlaybackDisplayControlKind.Scroll, 1)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.5), 352, 1, settings, frame);
+
+        Assert.HasCount(2, frame.Annotations);
+        Assert.AreEqual(180d, frame.Annotations.Single(row => row.BpmOrStop != null).Y);
+        PlaybackChartViewerAnnotationAt scroll = frame.Annotations.Single(row => row.Scroll != null);
+        Assert.AreEqual((168d, (double?)2), (scroll.Y, scroll.Scroll));
+    }
+
+    /// <summary>
+    /// 通過済みの小節に譲った演奏座標0のSCROLLを、表示中のSCROLLからちょうど12 DIP上に補います。
+    /// 空きの端を譜面座標へ逆変換したときの丸めで、座標0の候補を取りこぼす誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void GameAnnotationsFillAtZeroCoordinateWithTwelveDipGap()
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(0, BeatPoint(0))],
+            [new PlaybackDisplayControl(BeatPoint(1), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(2.1875), PlaybackDisplayControlKind.Scroll, 1),
+             new PlaybackDisplayControl(BeatPoint(2.375), PlaybackDisplayControlKind.Scroll, 2)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.1), 320, 1, settings, frame);
+
+        (double Beat, double Y, double? Scroll)[] expected = [(1, 198.4, -1), (2.1875, 274.4, 1), (2.375, 262.4, 2)];
+        CollectionAssert.AreEqual(expected, frame.Annotations.OrderBy(row => row.Key).Select(row => (row.Key.Beat, row.Y, row.Scroll)).ToArray());
+    }
+
+    /// <summary>
+    /// 逆走のSCROLLは投影位置が画面内でも、短線の抽出範囲外なら倍率を補いません。
+    /// 大きな演奏座標で短線なしに倍率だけ出る誤りを検出し、範囲内の短線と倍率の位置は維持します。
+    /// </summary>
+    [TestMethod]
+    public void GameAnnotationsFillOnlyWithinScrollLineRange()
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(1, BeatPoint(1))],
+            [new PlaybackDisplayControl(BeatPoint(0), PlaybackDisplayControlKind.Scroll, 1e15),
+             new PlaybackDisplayControl(BeatPoint(1), PlaybackDisplayControlKind.Scroll, 1),
+             new PlaybackDisplayControl(BeatPoint(2), PlaybackDisplayControlKind.Scroll, -1),
+             new PlaybackDisplayControl(BeatPoint(3), PlaybackDisplayControlKind.Scroll, 2)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            Skin = AnnotationSettings.Skin with { LiftDip = 65, EventLineThickness = 1 },
+        };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(2), 320, 1, settings, frame);
+
+        Assert.AreEqual(318.75, frame.Projection.Y(1e15), "拍3の投影位置は画面内にあります。");
+        PlaybackChartViewerMarkAt line = frame.Marks.Single(mark => mark.Kind == PlaybackChartViewerMarkKind.Scroll);
+        Assert.AreEqual((2d, 255d, -1d), (line.Key.Beat, line.Y, line.Value));
+        Assert.IsFalse(frame.Annotations.Any(row => row.Key.Beat == 3 && row.Scroll != null), "短線の抽出範囲外のSCROLLは補いません。");
+        PlaybackChartViewerAnnotationAt row = frame.Annotations.Single();
+        Assert.AreEqual((2d, 255d, (double?)-1), (row.Key.Beat, row.Y, row.Scroll));
+    }
+
+    /// <summary>
+    /// 固定行のYに12 DIPを足した境界とSCROLLの位置が一致しても、投影位置の差が12 DIP未満なら補いません。
+    /// 表示中の倍率と両方の短線の高さは維持します。
+    /// </summary>
+    [TestMethod]
+    public void GameAnnotationsFillDoesNotRoundAGapUpToTwelveDip()
+    {
+        const double reverseScroll = -0.749999999999999;
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 60, 60, [],
+            [new PlaybackMeasureLine(0, BeatPoint(0))],
+            [new PlaybackDisplayControl(BeatPoint(0.25), PlaybackDisplayControlKind.Scroll, reverseScroll),
+             new PlaybackDisplayControl(BeatPoint(0.5), PlaybackDisplayControlKind.Scroll, 2)]));
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
+        var frame = new PlaybackChartViewerFrame();
+        data.Collect(TimeSpan.FromSeconds(0.1), 320, 1, settings, frame);
+
+        PlaybackChartViewerMarkAt[] lines = [.. frame.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Scroll).OrderBy(mark => mark.Key)];
+        CollectionAssert.AreEqual(new[] { (0.25, 246.4), (0.5, 258.4) }, lines.Select(line => (line.Key.Beat, line.Y)).ToArray());
+        Assert.IsLessThan(12d, lines[1].Y - lines[0].Y);
+        Assert.IsFalse(frame.Annotations.Any(row => row.Key.Beat == 0.5 && row.Scroll != null), "投影後に12 DIP離れていないSCROLLは補いません。");
+        PlaybackChartViewerAnnotationAt row = frame.Annotations.Single();
+        Assert.AreEqual((0.25, 246.4, (double?)reverseScroll), (row.Key.Beat, row.Y, row.Scroll));
+    }
+
+    /// <summary>
     /// 演奏軸で表示の高さにより間隔が12 DIPの前後に変わっても、STOPを先頭から一定の周期で並べ、連なりが全滅しません。
     /// 区間の代表で間引いて12 DIP弱で一つしか残らない誤りと、画面の下端から詰めて周期の起点がずれる誤りを検出します。
     /// </summary>
