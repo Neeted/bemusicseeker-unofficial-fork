@@ -1097,94 +1097,209 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>200%では判定線が黒3・赤10・黒3物理画素になり、曲内の明滅は赤帯だけに出ます。</summary>
-    /// <remarks>黒縁・陰影と各位相を比較し、強いピークの赤帯だけが明るくなること、グロー・点滅OFF・他軸の独立を確認します。</remarks>
+    /// <summary>点滅するPMSの判定線は最低時の暗い上下端まで赤く発光し、最大時の暖色の芯は中央の細い範囲に収まります。</summary>
+    /// <remarks>承認済みの見本を縦6倍で描いた色と幅の範囲を、画面外の実描画で確認します。</remarks>
+    [TestMethod]
+    public void ViewerPmsFlashDrawsWarmNarrowCoreAndLitEdges()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int scale = 6, height = 8 * scale;
+            const int bottom = SkinProbe.Judge * scale, top = bottom - height;
+            PlaybackChartViewerSettings settings = PmsJudgmentFlashSettings();
+            var chart = new SkinProbe(PlaybackLaneMode.Popn9, [], settings);
+            int x = chart.LaneCenter(5) * scale;
+            SkinPixels dim = chart.Render(0, settings, scale);
+            SkinPixels peak = chart.Render(1.5, settings, scale);
+
+            Assert.AreEqual(dim.At(x, top - 1), peak.At(x, top - 1), "線上の譜面背景は発光しません。");
+            Assert.AreEqual(dim.At(x, bottom), peak.At(x, bottom), "線下の譜面背景は発光しません。");
+            Color[] darkRows = ReadRows(dim);
+            Color[] brightRows = ReadRows(peak);
+            Color center = brightRows.MaxBy(PmsLineBrightness);
+            for (int row = 0; row < height; row++)
+            {
+                Color hot = brightRows[row];
+                Assert.IsTrue(hot.R > hot.G && hot.G > hot.B, $"最大時の行 {row} が暖色ではありません: {hot}");
+                Assert.IsTrue(PmsLineBrightness(hot) > PmsLineBrightness(darkRows[row]), $"行 {row} は最低時より明るくなります。");
+            }
+
+            AssertReferenceColor(brightRows[0], 125, 21, 16);
+            AssertReferenceColor(center, 255, 185, 168);
+            AssertReferenceColor(brightRows[^1], 134, 38, 32);
+            Assert.AreEqual(7d, PmsLineBrightness(darkRows[0]), 3);
+            Assert.AreEqual(7d, PmsLineBrightness(darkRows[^1]), 3);
+            Assert.AreEqual(33d, PmsLineBrightness(darkRows[11]), 5);
+            Assert.AreEqual(33d, PmsLineBrightness(darkRows[36]), 5);
+            Assert.AreEqual(84d, darkRows.Max(PmsLineBrightness), 5);
+            Assert.AreEqual(111d, PmsLineBrightness(brightRows[11]), 5);
+            Assert.AreEqual(199d, PmsLineBrightness(center), 5);
+            Assert.AreEqual(124d, PmsLineBrightness(brightRows[36]), 5);
+
+            int[] lit = [.. Enumerable.Range(0, height).Where(row => PmsLineBrightness(brightRows[row]) >= 175)];
+            Assert.IsTrue(lit.Length is >= 8 and <= 10, $"中央の明芯の幅は {lit.Length} 物理行です。");
+            Assert.AreEqual(lit.Length, lit[^1] - lit[0] + 1, "芯が途中で途切れたり複数に分かれたりしません。");
+            Assert.IsTrue(lit[0] < height / 2 && lit[^1] >= height / 2, "明芯は線の中央付近に収まります。");
+
+            Console.WriteLine($"9KEYS判定線: 最低/最大の中央Y′={darkRows.Max(PmsLineBrightness):F2}/{PmsLineBrightness(center):F2}; "
+                + $"最大の上下端Y′={PmsLineBrightness(brightRows[0]):F2}/{PmsLineBrightness(brightRows[^1]):F2}; 芯={lit.Length / (double)scale:F2} DIP");
+
+            Color[] ReadRows(SkinPixels frame) =>
+                [.. Enumerable.Range(top, height).Select(y => SkinColor(frame.At(x, y)))];
+        });
+
+        static void AssertReferenceColor(Color pixel, double r, double g, double b)
+        {
+            Assert.AreEqual(r, pixel.R, 6, $"R: {pixel}");
+            Assert.AreEqual(g, pixel.G, 6, $"G: {pixel}");
+            Assert.AreEqual(b, pixel.B, 6, $"B: {pixel}");
+        }
+    }
+
+    /// <summary>PMSは曲内時刻で最低・中・最低・最大を繰り返し、各行の明暗を直線補間します。</summary>
+    /// <remarks>山の上り下り、STOP中の曲内時計、二周期目とグローの独立を実描画で確認します。</remarks>
     [TestMethod]
     public void ViewerPmsFlashAndGlowAreIndependent()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            const double scale = 2;
-            const int top = 344, bottom = 360, x = 478;
-            PlaybackChartViewerSettings baseline = PmsSettings(PlaybackChartViewerNoteSkin.PopStatic);
-            PlaybackChartViewerSettings settings = baseline with
-            {
-                Mode = PlaybackChartViewerMode.Game,
-                Skin = baseline.Skin with { JudgmentLineThickness = 8, FlashJudgmentLine = true },
-            };
+            const int scale = 2, height = 8 * scale;
+            const int bottom = SkinProbe.Judge * scale, top = bottom - height;
+            PlaybackChartViewerSettings settings = PmsJudgmentFlashSettings();
             var chart = new SkinProbe(PlaybackLaneMode.Popn9, [], settings);
-            var strip = new Int32Rect(x, top - 1, 1, bottom - top + 2);
-            SkinPixels unlit = chart.Render(0, settings, scale);
-            SkinPixels first = chart.Render(.5, settings, scale);
-            SkinPixels second = chart.Render(1.5, settings, scale);
-            Assert.IsFalse(unlit.DiffersFrom(chart.Render(1, settings, scale), strip));
-            Assert.IsFalse(unlit.DiffersFrom(chart.Render(2, settings, scale), strip));
-            foreach (SkinPixels frame in new[] { unlit, first, second })
+            int x = chart.LaneCenter(5) * scale;
+            var strip = new Int32Rect(x, top, 1, height);
+            SkinPixels dark = chart.Render(0, settings, scale);
+            SkinPixels middle = chart.Render(.5, settings, scale);
+            SkinPixels bright = chart.Render(1.5, settings, scale);
+            Assert.IsTrue(PmsLineBrightness(Row(middle, top + height / 2)) > PmsLineBrightness(Row(dark, top + height / 2)) + 40,
+                "弱い山も最低時とはっきり区別できます。");
+            AssertMix(middle, .5);
+            Assert.IsFalse(dark.DiffersFrom(chart.Render(1, settings, scale), strip));
+            Assert.IsFalse(dark.DiffersFrom(chart.Render(2, settings, scale), strip));
+            Assert.IsFalse(middle.DiffersFrom(chart.Render(2.5, settings, scale), strip));
+            Assert.IsFalse(bright.DiffersFrom(chart.Render(3.5, settings, scale), strip));
+            Assert.IsFalse(middle.DiffersFrom(chart.Render(1.25, settings, scale), strip));
+            Assert.IsFalse(middle.DiffersFrom(chart.Render(1.75, settings, scale), strip));
+
+            foreach ((double seconds, double amount) in new[] { (.125, .125), (.625, .375), (1.125, .25), (1.625, .75), (1.875, .25) })
             {
-                Assert.AreEqual(0x582020u, frame.At(x, top - 1));
-                Assert.AreEqual(0x582020u, frame.At(x, bottom));
+                AssertMix(chart.Render(seconds, settings, scale), amount);
+            }
+
+            // 各頂点の前後25 msも変化するため、山の頂点に保持はありません。
+            foreach ((double seconds, SkinPixels summit) in new[] { (.5, middle), (1.5, bright) })
+            {
+                int y = top + height / 2;
+                double summitY = PmsLineBrightness(Row(summit, y));
+                foreach (double nearby in new[] { seconds - .025, seconds + .025 })
+                {
+                    double actual = PmsLineBrightness(Row(chart.Render(nearby, settings, scale), y));
+                    Assert.IsTrue(summitY - actual > 1, $"{nearby:F3} 秒では頂点より暗いこと。");
+                }
+            }
+
+            var stoppedBeat = new SkinProbe(PlaybackLaneMode.Popn9, [], settings,
+                controls: [new(SkinPoint(1.24), PlaybackDisplayControlKind.Stop, 0.5)]);
+            AssertMix(stoppedBeat.Render(1.375, settings, scale), .75);
+
+            SkinPixels glow = chart.Render(1.5, settings with { Skin = settings.Skin with { ShowHitGlow = true } }, scale);
+            Assert.IsFalse(glow.DiffersFrom(bright, strip));
+            Assert.AreNotEqual(bright.At(x, top - 6), glow.At(x, top - 6));
+
+            var five = new SkinProbe(PlaybackLaneMode.Popn5, [], settings);
+            SkinPixels fivePeak = five.Render(1.5, settings, scale);
+            for (int y = top; y < bottom; y++)
+            {
+                Assert.AreEqual(bright.At(x, y), fivePeak.At(five.LaneCenter(3) * scale, y), $"5鍵PMSと9鍵PMSの行 {y}");
+            }
+
+            Color Row(SkinPixels frame, int y) => SkinColor(frame.At(x, y));
+
+            void AssertMix(SkinPixels frame, double amount)
+            {
                 for (int y = top; y < bottom; y++)
                 {
-                    if (y < 347 || y >= 357)
-                    {
-                        Assert.AreEqual(0u, frame.At(x, y), $"黒縁の行 {y}");
-                    }
-                    else
-                    {
-                        Color color = SkinColor(frame.At(x, y));
-                        Assert.IsTrue(color.R > color.G && color.R > color.B, $"赤帯の行 {y}: {color}");
-                    }
+                    Color from = Row(dark, y), to = Row(bright, y), actual = Row(frame, y);
+                    Assert.AreEqual(from.R + (to.R - from.R) * amount, actual.R, 3, $"行{y} R（{amount}）");
+                    Assert.AreEqual(from.G + (to.G - from.G) * amount, actual.G, 3, $"行{y} G（{amount}）");
+                    Assert.AreEqual(from.B + (to.B - from.B) * amount, actual.B, 3, $"行{y} B（{amount}）");
                 }
-                double middle = Brightness(frame.At(x, 351));
-                Assert.IsTrue(middle > Brightness(frame.At(x, 347)) + 20);
-                Assert.IsTrue(middle > Brightness(frame.At(x, 356)) + 20);
             }
-
-            Assert.IsFalse(first.DiffersFrom(chart.Render(1.25, settings, scale), strip), "弱い山と同じ発光量までは増光しません。");
-            Assert.IsFalse(first.DiffersFrom(chart.Render(1.75, settings, scale), strip), "強い山の減衰側でも弱い山以下は変えません。");
-            SkinPixels rising = chart.Render(1.375, settings, scale);
-            Assert.IsFalse(rising.DiffersFrom(chart.Render(1.625, settings, scale), strip), "強い山の前後で同じ明るさです。");
-            double previousShoulder = 1.5 * Brightness(first.At(x, 351)) - 0.5 * Brightness(unlit.At(x, 351));
-            Assert.IsTrue(Brightness(rising.At(x, 351)) > previousShoulder + 20);
-            Assert.IsTrue(Brightness(second.At(x, 351)) > Brightness(rising.At(x, 351)));
-
-            // 旧配色を複製せず、暗い状態と弱い山の実測から従来の強い発光を外挿する。
-            double minLift = double.PositiveInfinity, maxLift = double.NegativeInfinity;
-            for (int y = 347; y < 357; y++)
-            {
-                double oldPeak = 2 * Brightness(first.At(x, y)) - Brightness(unlit.At(x, y));
-                double lift = Brightness(second.At(x, y)) - oldPeak;
-                Assert.AreEqual(107d, lift, 7, $"強い山の行 {y} の増光");
-                minLift = Math.Min(lift, minLift);
-                maxLift = Math.Max(lift, maxLift);
-            }
-
-            // 色の丸めを許容しても、増光で帯の上下と中央の濃淡差を潰してはならない。
-            Assert.IsTrue(maxLift - minLift < 4, $"行による増光量の範囲: {minLift:F2}～{maxLift:F2}");
-
-            // 200%の7.5 DIPなら赤帯が9行で、中央を横切る物理画素を直接読めます。
-            PlaybackChartViewerSettings oddBand = settings with { Skin = settings.Skin with { JudgmentLineThickness = 7.5 } };
-            uint centerPixel = chart.Render(1.5, oddBand, scale).At(x, 352);
-            Color peak = SkinColor(centerPixel);
-            Console.WriteLine($"9KEYS 判定線ピーク中央: #{peak.R:X2}{peak.G:X2}{peak.B:X2} / Y′={Brightness(centerPixel):F2}");
-            Assert.AreEqual(253, peak.R, 2, "案Cの中央の赤成分です。");
-            Assert.AreEqual(227, peak.G, 2, "案Cの中央の緑成分です。");
-            Assert.AreEqual(229, peak.B, 2, "案Cの中央の青成分です。");
-            Assert.AreEqual(232d, Brightness(centerPixel), 2, "案Cのピーク中央の明るさです。");
-            SkinPixels glow = chart.Render(1.5, settings with { Skin = settings.Skin with { ShowHitGlow = true } }, scale);
-            Assert.IsFalse(glow.DiffersFrom(second, new Int32Rect(x, top, 1, bottom - top)));
-            Assert.AreNotEqual(second.At(x, top - 6), glow.At(x, top - 6));
-            Assert.IsFalse(unlit.DiffersFrom(chart.Render(1.5, settings with { Skin = settings.Skin with { FlashJudgmentLine = false } }, scale), strip));
-            Assert.IsFalse(unlit.DiffersFrom(chart.Render(1.5, settings with { Mode = PlaybackChartViewerMode.Time }, scale), strip));
-            Assert.IsFalse(unlit.DiffersFrom(chart.Render(1.5, settings with { Mode = PlaybackChartViewerMode.Beat }, scale), strip));
         });
-
-        static double Brightness(uint pixel)
-        {
-            Color color = SkinColor(pixel);
-            return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B;
-        }
     }
+
+    /// <summary>点滅OFFや他軸では、事前に点滅ブラシを準備しても従来の黒縁と赤帯を保ちます。</summary>
+    [TestMethod]
+    public void ViewerPmsNonFlashingAxesKeepTheirBlackBorders()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int scale = 2;
+            const int bottom = SkinProbe.Judge * scale, top = bottom - 8 * scale;
+            PlaybackChartViewerSettings settings = PmsJudgmentFlashSettings();
+            var chart = new SkinProbe(PlaybackLaneMode.Popn9, [], settings);
+            int x = chart.LaneCenter(5) * scale;
+            var strip = new Int32Rect(x, top, 1, bottom - top);
+            PlaybackChartViewerSettings off = settings with { Skin = settings.Skin with { FlashJudgmentLine = false } };
+            SkinPixels still = chart.Render(1.5, off, scale, prepareFirst: settings);
+            Assert.IsFalse(still.DiffersFrom(chart.Render(.5, off, scale), strip));
+            Assert.IsFalse(still.DiffersFrom(chart.Render(1.5, settings with { Mode = PlaybackChartViewerMode.Time }, scale), strip));
+            Assert.IsFalse(still.DiffersFrom(chart.Render(1.5, settings with { Mode = PlaybackChartViewerMode.Beat }, scale), strip));
+            Assert.IsTrue(still.DiffersFrom(chart.Render(0, settings, scale), strip), "点滅中の最低色は静止時の配色とは別です。");
+
+            for (int y = top; y < bottom; y++)
+            {
+                uint pixel = still.At(x, y);
+                if (y < top + 3 || y >= bottom - 3)
+                {
+                    Assert.AreEqual(0u, pixel, $"静止時の黒縁 {y}");
+                }
+                else
+                {
+                    Color color = SkinColor(pixel);
+                    Assert.IsTrue(color.R > color.G && color.R > color.B, $"静止時の赤帯 {y}: {color}");
+                }
+            }
+            double center = PmsLineBrightness(SkinColor(still.At(x, top + 7)));
+            Assert.IsTrue(center > PmsLineBrightness(SkinColor(still.At(x, top + 3))) + 20);
+            Assert.IsTrue(center > PmsLineBrightness(SkinColor(still.At(x, bottom - 4))) + 20);
+        });
+    }
+
+    /// <summary>演奏軸の投影が有限範囲を超えたときも、従来の静止した判定線を準備順に依存せず描きます。</summary>
+    [TestMethod]
+    public void ViewerPmsInvalidProjectionKeepsItsStaticJudgmentLine()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int scale = 2, height = 8 * scale;
+            const int bottom = SkinProbe.Judge * scale, top = bottom - height;
+            PlaybackChartViewerSettings on = PmsJudgmentFlashSettings();
+            PlaybackChartViewerSettings off = on with { Skin = on.Skin with { FlashJudgmentLine = false } };
+            // 先頭の有限なSCROLL倍率では、0.25秒の投影は有限、1.5秒（3拍）の積分は+∞になります。
+            var chart = new SkinProbe(PlaybackLaneMode.Popn9, [], on,
+                controls: [new(SkinPoint(0), PlaybackDisplayControlKind.Scroll, 1e308)]);
+            int x = chart.LaneCenter(5) * scale;
+            var strip = new Int32Rect(x, top, 1, height);
+            SkinPixels still = chart.Render(1.5, off, scale);
+            Assert.IsFalse(still.DiffersFrom(chart.Render(1.5, on, scale), strip));
+            Assert.IsFalse(still.DiffersFrom(chart.Render(1.5, on, scale, prepareFirst: off), strip));
+            Assert.IsTrue(still.DiffersFrom(chart.Render(.25, on, scale), strip), "投影が有限の間は点滅します。");
+        });
+    }
+
+    private static PlaybackChartViewerSettings PmsJudgmentFlashSettings()
+    {
+        PlaybackChartViewerSettings baseline = PmsSettings(PlaybackChartViewerNoteSkin.PopStatic);
+        return baseline with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            Skin = baseline.Skin with { JudgmentLineThickness = 8, FlashJudgmentLine = true },
+        };
+    }
+
+    private static double PmsLineBrightness(Color color) => .2126 * color.R + .7152 * color.G + .0722 * color.B;
 
     /// <summary>正の太さ3 DIP以下は丸めで赤を漏らさず黒だけ、太さ0では有色背景のままです。</summary>
     /// <remarks>先に太い線を準備し、ブラシが再利用される設定変更を含めます。</remarks>

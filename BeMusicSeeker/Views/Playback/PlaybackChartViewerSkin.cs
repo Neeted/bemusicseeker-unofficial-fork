@@ -23,14 +23,9 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private const double BeatLabelWidth = 77, BeatHeight = 35, BeatDigitWidth = 17, BeatGap = 3, BeatTopAboveJudge = 86;
     private const double PopnLabelWidth = 75, PopnDigitWidth = 10.5, PopnTextHeight = 14.25, PopnTopAboveJudge = 67;
     private const double PmsJudgmentBorder = 1.5;
-    private const double PmsWeakFlashOpacity = 50d / 255;
-    // 案Cのプレビューの明るさになるよう、実描画の補間・丸めを含む中央画素に合わせます。
-    private const float PmsStrongLumaLift = 111f / 255;
 
     private static readonly Color4 PmsBandEdge = new(0.48f, 0.065f, 0.095f, 1);
     private static readonly Color4 PmsBandCenter = new(0.92f, 0.23f, 0.29f, 1);
-    private static readonly Color4 PmsFlashEdge = new(0.79f, 0.16f, 0.22f, 1);
-    private static readonly Color4 PmsFlashCenter = new(1, 0.57f, 0.60f, 1);
 
     private static readonly Typeface JudgmentTypeface = new(
         new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
@@ -60,8 +55,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private ID2D1LinearGradientBrush? popnBeam;
     private ID2D1LinearGradientBrush? popnCore;
     private ID2D1LinearGradientBrush? popnJudgmentBand;
-    private ID2D1LinearGradientBrush? popnJudgmentFlash;
-    private ID2D1LinearGradientBrush? popnJudgmentCrest;
+    private ID2D1LinearGradientBrush? popnJudgmentDim;
+    private ID2D1LinearGradientBrush? popnJudgmentPeak;
     private PlaybackViewerBitmap? bomb;
     private GlyphSet? beatGlyphs;
     private GlyphSet? popnGlyphs;
@@ -74,11 +69,13 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         sprites.Prepare(settings, popn, dpi);
         if (popn && settings.Skin.JudgmentLineThickness > 2 * PmsJudgmentBorder)
         {
-            popnJudgmentBand ??= CreateJudgmentBand(PmsBandEdge, PmsBandCenter);
+            // 演奏軸の投影が確定しないフレームでも静止した判定線を描けるようにします。
+            popnJudgmentBand ??= CreateJudgmentGradient(
+                [new(0, PmsBandEdge), new(0.5f, PmsBandCenter), new(1, PmsBandEdge)]);
             if (settings.Mode == PlaybackChartViewerMode.Game && settings.Skin.FlashJudgmentLine)
             {
-                popnJudgmentFlash ??= CreateJudgmentBand(PmsFlashEdge, PmsFlashCenter);
-                popnJudgmentCrest ??= CreateJudgmentCrest();
+                popnJudgmentDim ??= CreateJudgmentDim();
+                popnJudgmentPeak ??= CreateJudgmentPeak();
             }
         }
 
@@ -170,27 +167,31 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         FillBeam(popnCore, x + edge, width - 2 * edge, judge, coreLength);
     }
 
-    /// <summary>画素に揃えた判定線の黒地に、上下各1.5 DIPを除いた赤帯と発光を描きます。</summary>
+    /// <summary>判定線の黒地に、点滅中は総厚いっぱいの明暗、点滅対象外では黒縁を残した赤帯を描きます。</summary>
     /// <remarks>元の太さが3 DIP以下なら、総厚の丸めで隙間ができても赤帯は描きません。</remarks>
     internal void DrawPmsJudgmentBand(double x, double width, double judge, double alignedHeight, double requestedHeight,
-        double flashOpacity)
+        double? flashOpacity)
     {
         double bandHeight = alignedHeight - 2 * PmsJudgmentBorder;
-        if (requestedHeight <= 2 * PmsJudgmentBorder || bandHeight <= 0 || popnJudgmentBand is not { } band) { return; }
+        if (requestedHeight <= 2 * PmsJudgmentBorder || bandHeight <= 0) { return; }
 
-        double bottom = judge - PmsJudgmentBorder;
-        SetBeam(band, bottom, bandHeight, 1);
-        FillBeam(band, x, width, bottom, bandHeight);
-        if (flashOpacity <= 0 || popnJudgmentFlash is not { } flash) { return; }
-
-        // 弱い山までは元の合成を保ち、それを超える分だけ、強い頂点の帯へ移行します。
-        SetBeam(flash, bottom, bandHeight, Math.Min(flashOpacity, PmsWeakFlashOpacity));
-        FillBeam(flash, x, width, bottom, bandHeight);
-        if (flashOpacity > PmsWeakFlashOpacity && popnJudgmentCrest is { } crest)
+        if (flashOpacity is double amount)
         {
-            double amount = Math.Min(1, (flashOpacity - PmsWeakFlashOpacity) / PmsWeakFlashOpacity);
-            SetBeam(crest, bottom, bandHeight, amount);
-            FillBeam(crest, x, width, bottom, bandHeight);
+            if (popnJudgmentDim is not { } dim || popnJudgmentPeak is not { } peak) { return; }
+
+            // 山の強さを線全体に適用し、同じ値なら上りでも下りでも同じ濃さにします。
+            if (amount < 1) { DrawBand(dim, judge, alignedHeight, 1); }
+            if (amount > 0) { DrawBand(peak, judge, alignedHeight, amount); }
+        }
+        else if (popnJudgmentBand is { } band)
+        {
+            DrawBand(band, judge - PmsJudgmentBorder, bandHeight, 1);
+        }
+
+        void DrawBand(ID2D1LinearGradientBrush brush, double bottom, double height, double opacity)
+        {
+            SetBeam(brush, bottom, height, opacity);
+            FillBeam(brush, x, width, bottom, height);
         }
     }
 
@@ -436,37 +437,53 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
     }
 
-    private ID2D1LinearGradientBrush CreateJudgmentBand(Color4 edge, Color4 center)
+    private ID2D1LinearGradientBrush CreateJudgmentGradient(Vortice.Direct2D1.GradientStop[] gradient)
     {
-        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
-            [new(0, edge), new(0.5f, center), new(1, edge)]);
-        return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
-    }
-
-    private ID2D1LinearGradientBrush CreateJudgmentCrest()
-    {
-        // 元の強い頂点のRGBから、赤帯の各点で同じだけ表示上の輝度を上げる。
-        // 白への補間で色相を保ち、中央を明るくする元の縦方向の濃淡を残します。
-        const float oldPeakOpacity = (float)(2 * PmsWeakFlashOpacity);
-        Color4 oldEdge = Mix(PmsBandEdge, PmsFlashEdge, oldPeakOpacity);
-        Color4 oldCenter = Mix(PmsBandCenter, PmsFlashCenter, oldPeakOpacity);
-        Color4 white = new(1, 1, 1, 1);
-        var gradient = new Vortice.Direct2D1.GradientStop[9];
-        for (int i = 0; i < gradient.Length; i++)
-        {
-            float position = (float)i / (gradient.Length - 1);
-            float center = 1 - Math.Abs(2 * position - 1);
-            Color4 color = Mix(oldEdge, oldCenter, center);
-            float luma = 0.2126f * color.R + 0.7152f * color.G + 0.0722f * color.B;
-            gradient[i] = new(position, Mix(color, white, Math.Min(1, PmsStrongLumaLift / (1 - luma))));
-        }
-
         using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(gradient);
         return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
-
-        static Color4 Mix(Color4 from, Color4 to, float amount) =>
-            new(from.R + (to.R - from.R) * amount, from.G + (to.G - from.G) * amount, from.B + (to.B - from.B) * amount, 1);
     }
+
+    // 最低時は上下対称で、両端に黒に近い赤をわずかに残します。
+    private ID2D1LinearGradientBrush CreateJudgmentDim()
+    {
+        Vortice.Direct2D1.GradientStop[] half =
+        [
+            LineStop(0f, 17, 4, 3),
+            LineStop(.09f, 42, 2, 1),
+            LineStop(.18f, 99, 1, 1),
+            LineStop(.27f, 164, 5, 3),
+            LineStop(.34f, 191, 14, 10),
+            LineStop(.41f, 212, 28, 20),
+            LineStop(.47f, 222, 42, 33),
+            LineStop(.50f, 224, 50, 43),
+        ];
+        var gradient = new Vortice.Direct2D1.GradientStop[2 * half.Length - 1];
+        half.CopyTo(gradient, 0);
+        for (int i = 0; i < half.Length - 1; i++)
+        {
+            gradient[gradient.Length - 1 - i] = new(1 - half[i].Position, half[i].Color);
+        }
+        return CreateJudgmentGradient(gradient);
+    }
+
+    // 最大時は中央付近に橙寄りの細い芯を置き、上下端でも赤を消しません。
+    private ID2D1LinearGradientBrush CreateJudgmentPeak() =>
+        CreateJudgmentGradient(
+        [
+            LineStop(0f, 119, 19, 14),
+            LineStop(.11f, 185, 43, 35),
+            LineStop(.24f, 236, 78, 70),
+            LineStop(.34f, 252, 108, 95),
+            LineStop(.46f, 251, 171, 150),
+            LineStop(.545f, 255, 188, 171),
+            LineStop(.65f, 255, 139, 132),
+            LineStop(.76f, 245, 92, 83),
+            LineStop(.89f, 189, 53, 44),
+            LineStop(1f, 128, 36, 31),
+        ]);
+
+    private static Vortice.Direct2D1.GradientStop LineStop(float position, byte red, byte green, byte blue) =>
+        new(position, new Color4(red / 255f, green / 255f, blue / 255f, 1));
 
     private static void SetBeam(ID2D1LinearGradientBrush brush, double bottom, double height, double opacity)
     {
@@ -537,8 +554,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         popnBeam?.Dispose();
         popnCore?.Dispose();
         popnJudgmentBand?.Dispose();
-        popnJudgmentFlash?.Dispose();
-        popnJudgmentCrest?.Dispose();
+        popnJudgmentDim?.Dispose();
+        popnJudgmentPeak?.Dispose();
         bomb?.Dispose();
         beatGlyphs?.Dispose();
         popnGlyphs?.Dispose();

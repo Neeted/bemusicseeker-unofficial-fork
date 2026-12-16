@@ -104,8 +104,8 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>アニメーション有効時の閉眼相です。拍が止まっていても曲内時計に追従します。</summary>
     internal bool ClosedEyes { get; set; }
 
-    /// <summary>PMSの赤い判定線の上に重ねる発光の不透明度です。</summary>
-    internal double FlashOpacity { get; set; }
+    /// <summary>PMSの判定線を発光色へ合成する割合（0～1）です。点滅を描かない場合はnullです。</summary>
+    internal double? JudgmentFlashOpacity { get; set; }
 
     private readonly Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind, int Row), int> markIndices = [];
 
@@ -149,7 +149,7 @@ internal sealed class PlaybackChartViewerFrame
         Head = PlaybackHeadGeometry.For(settings.Skin, projection.Dpi);
         Pulse = 0;
         ClosedEyes = false;
-        FlashOpacity = 0;
+        JudgmentFlashOpacity = null;
     }
 }
 
@@ -431,7 +431,7 @@ internal sealed partial class PlaybackChartViewerData
             if (gameMode && settings.Skin.FlashJudgmentLine && settings.Skin.JudgmentLineThickness > 0)
             {
                 double seconds = ticks % (2 * TimeSpan.TicksPerSecond) / (double)TimeSpan.TicksPerSecond;
-                frame.FlashOpacity = (1 - Math.Abs(seconds % 1 * 2 - 1)) * (seconds < 1 ? 50 : 100) / 255;
+                frame.JudgmentFlashOpacity = (1 - Math.Abs(seconds % 1 * 2 - 1)) * (seconds < 1 ? 0.5 : 1);
             }
         }
 

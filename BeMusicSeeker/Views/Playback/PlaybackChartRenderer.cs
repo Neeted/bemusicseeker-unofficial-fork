@@ -157,7 +157,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 DrawPmsBeams(layout, left, xScale, judge, beamField);
                 FillColumns(Black, beamField, judgeRow - judgmentPixels, judgeRow);
                 skin.DrawPmsJudgmentBand(beamField.Left / dpi.DpiScaleX, (beamField.Right - beamField.Left) / dpi.DpiScaleX,
-                    judge, judgmentPixels / dpi.DpiScaleY, settings.Skin.JudgmentLineThickness, frame.FlashOpacity);
+                    judge, judgmentPixels / dpi.DpiScaleY, settings.Skin.JudgmentLineThickness, frame.JudgmentFlashOpacity);
             }
             else
             {
