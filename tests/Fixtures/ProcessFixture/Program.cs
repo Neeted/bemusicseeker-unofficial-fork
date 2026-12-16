@@ -176,12 +176,25 @@ internal static class Program
                 new InvalidOperationException("audio-secondary-second")
             };
         }
-        if (mode == "diagnostic-write-failed") { Directory.CreateDirectory(workspace.GetPath("audio-owner-unreleased.txt")); }
-        AudioEncoderTestTermination.Complete(observation, workspace,
-            ProcessDeadline.Import(Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable)
-                ?? throw new InvalidOperationException("親の共有期限が必要です。")), primary, "managed cleanup observation: " + mode);
-        File.WriteAllText(Path.Combine(runRoot, "audio-next-initialization"), "reached");
-        return primary is null ? 0 : 7;
+        if (mode == "diagnostic-write-failed")
+        {
+            Directory.CreateDirectory(workspace.GetPath("audio-owner-unreleased.txt"));
+            // テストランナーに捕捉された管理ライターへ書くだけでは、親が診断を受け取れない。
+            Console.SetError(TextWriter.Null);
+        }
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.WriteAllText(Path.Combine(runRoot, "audio-process-exit"), "reached");
+        try
+        {
+            AudioEncoderTestTermination.Complete(observation, workspace,
+                ProcessDeadline.Import(Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable)
+                    ?? throw new InvalidOperationException("親の共有期限が必要です。")), primary, "managed cleanup observation: " + mode);
+            File.WriteAllText(Path.Combine(runRoot, "audio-next-initialization"), "reached");
+            return primary is null ? 0 : 7;
+        }
+        finally
+        {
+            File.WriteAllText(Path.Combine(runRoot, "audio-finally"), "reached");
+        }
     }
 
     // 既存process fixtureで通信だけを検査します。製品起動や保存の成功oracleには使いません。

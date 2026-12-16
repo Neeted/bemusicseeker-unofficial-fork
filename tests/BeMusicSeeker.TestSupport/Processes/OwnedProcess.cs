@@ -78,6 +78,9 @@ public sealed class OwnedProcess : IAsyncDisposable
     public Task<int> RootExit { get; }
     /// <summary>root、両 pipe、Job の全子孫の終端です。</summary>
     public Task<ProcessCompletion> Completion { get; }
+    /// <summary>回収前の診断として、所有 Job の現在の生存プロセス数を取得します。Job を持たない場合は null です。</summary>
+    internal uint? GetActiveJobProcessCount() => job?.GetActiveProcessCount();
+
     /// <summary>最初の非成功終了・待機失敗です。回収失敗とは別に保持します。</summary>
     public Exception? PrimaryFailure => primaryFailure;
     /// <summary>正常終了要求・強制停止・回収で発生した失敗です。</summary>
